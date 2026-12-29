@@ -291,15 +291,11 @@ func __png_pixels(file: __PngFile, data: Bytes, layout: PixelLayout, out: ViewMu
     if file.parts.len() == 2 {
         return __png_unpack(file, data.slice(file.parts[0], file.parts[0] + file.parts[1]), layout, out)
     }
-    var packed = fill(file.packed, UInt8(0))
-    var to = 0
+    var joined = StringBuilder.with_capacity(file.packed)
     for i in range(file.parts.len() / 2) {
-        val at = file.parts[2 * i]
-        val length = file.parts[2 * i + 1]
-        packed.view_mut().slice(to, to + length).copy_from(data.slice(at, at + length))
-        to += length
+        joined.push_bytes(data.slice(file.parts[2 * i], file.parts[2 * i] + file.parts[2 * i + 1]))
     }
-    return __png_unpack(file, packed, layout, out)
+    return __png_unpack(file, joined.finish(), layout, out)
 }
 
 -- Decompresses `packed`, which has to hold the whole picture, and undoes the
@@ -320,7 +316,7 @@ func __png_unpack(file: __PngFile, packed: Bytes, layout: PixelLayout, out: View
     val total = file.raw_bytes()
     val row = 1 + (file.width * file.bits() + 7) / 8
     var room = total
-    if not file.interlaced { room = min(total, max(row, __FLATE_INFLATE_FAR) + 393216) }
+    if not file.interlaced { room = min(total, max(row, __FLATE_INFLATE_FAR) + 786432) }
     var raw = fill(room, UInt8(0))
     var work = __png_work(file, layout, file.width)
     var state = __FlateInflater()
@@ -365,11 +361,12 @@ func __png_unpack(file: __PngFile, packed: Bytes, layout: PixelLayout, out: View
 }
 
 -- Moves the `count` bytes at `from` to the start.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func __png_move_down(bytes: ViewMut[UInt8], from: Int, count: Int) {
     var i = 0
-    while i <= count - 16 {
-        Simd[UInt8, 16].load(bytes.as_view(), from + i).store(bytes, i)
-        i += 16
+    while i <= count - 32 {
+        Simd[UInt8, 32].load(bytes.as_view(), from + i).store(bytes, i)
+        i += 32
     }
     while i < count {
         bytes[i] = bytes[from + i]
@@ -629,17 +626,35 @@ func __png_undo_sub4(src: Bytes, out: ViewMut[UInt8], edge: Int) {
 -- pixel at a time, all its bytes at once: eight bytes are read and written,
 -- those after the pixel are written again by the next.
 
--- The mean rounded down is ~((~left | ~up) - ((~left ^ ~up) >> 1)), and what
--- is in the brackets is the mean rounded up of the inverted bytes, for which
--- processors have an instruction. So the pixel to the left is kept inverted.
+-- The mean of bytes rounded down is the mean rounded up of the inverted ones,
+-- inverted, and for that processors have an instruction. So the pixel to the
+-- left is kept inverted. Returns the next one, inverted as well.
+//iron:inline
+func __png_next_average(left: Simd[UInt8, 16], up: Simd[UInt8, 16], src: Simd[UInt8, 16]) -> Simd[UInt8, 16] {
+    val sum = left.convert[Simd[UInt16, 16]]() + (~up).convert[Simd[UInt16, 16]]() + 1
+    return (sum >> 1).convert[Simd[UInt8, 16]]() - src
+}
+
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func __png_undo_average(src: Bytes, up: Bytes, out: ViewMut[UInt8], step: Int, edge: Int) {
     val n = out.len()
     var i = 0
     var left = ~Simd[UInt32, 4].splat(UInt32(edge & 255) << 24).bitcast[Simd[UInt8, 16]]()
+    if step == 4 {
+        while i <= n - 32 {
+            val s = src.slice(i, i + 32)
+            val u = up.slice(i, i + 32)
+            val o = out.slice(i, i + 32)
+            for k in range(4) {
+                left = __png_next_average(left, Simd[UInt8, 16].load(u, 4 * k), Simd[UInt8, 16].load(s, 4 * k))
+                val made = ~left
+                made.store(o, 4 * k)
+            }
+            i += 16
+        }
+    }
     while i <= n - 16 {
-        val b = ~Simd[UInt8, 16].load(up, i)
-        left = (left | b) - ((left ^ b) >> 1) - Simd[UInt8, 16].load(src, i)
+        left = __png_next_average(left, Simd[UInt8, 16].load(up, i), Simd[UInt8, 16].load(src, i))
         val made = ~left
         made.store(out, i)
         i += step
@@ -652,6 +667,18 @@ func __png_undo_average(src: Bytes, up: Bytes, out: ViewMut[UInt8], step: Int, e
     }
 }
 
+//iron:inline
+func __png_next_paeth(a: Simd[Int16, 8], b: Simd[Int16, 8], c: Simd[Int16, 8], src: Simd[UInt8, 8]) -> Simd[Int16, 8] {
+    val to_a = b - c
+    val to_b = a - c
+    val pa = to_a.abs()
+    val pb = to_b.abs()
+    val pc = (to_a + to_b).abs()
+    val least = pa.min(pb).min(pc)
+    val guess = (pa == least).select(a, (pb == least).select(b, c))
+    return (src.convert[Simd[Int16, 8]]() + guess) & 255
+}
+
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func __png_undo_paeth(src: Bytes, up: Bytes, out: ViewMut[UInt8], step: Int, edge: Int) {
     val n = out.len()
@@ -659,18 +686,24 @@ func __png_undo_paeth(src: Bytes, up: Bytes, out: ViewMut[UInt8], step: Int, edg
     val outside = Int16(edge & 255)
     var a = Simd[Int16, 8](0, 0, 0, outside, 0, 0, 0, 0)
     var c = a
+    if step == 4 {
+        while i <= n - 32 {
+            val s = src.slice(i, i + 32)
+            val u = up.slice(i, i + 32)
+            val o = out.slice(i, i + 32)
+            for k in range(4) {
+                val b = Simd[UInt8, 8].load(u, 4 * k).convert[Simd[Int16, 8]]()
+                a = __png_next_paeth(a, b, c, Simd[UInt8, 8].load(s, 4 * k))
+                a.narrow_sat[Simd[UInt8, 8]]().store(o, 4 * k)
+                c = b
+            }
+            i += 16
+        }
+    }
     while i <= n - 8 {
         val b = Simd[UInt8, 8].load(up, i).convert[Simd[Int16, 8]]()
-        val to_a = b - c
-        val to_b = a - c
-        val pa = to_a.abs()
-        val pb = to_b.abs()
-        val pc = (to_a + to_b).abs()
-        val least = pa.min(pb).min(pc)
-        val guess = (pa == least).select(a, (pb == least).select(b, c))
-        val x = (Simd[UInt8, 8].load(src, i).convert[Simd[Int16, 8]]() + guess) & 255
-        x.narrow_sat[Simd[UInt8, 8]]().store(out, i)
-        a = x
+        a = __png_next_paeth(a, b, c, Simd[UInt8, 8].load(src, i))
+        a.narrow_sat[Simd[UInt8, 8]]().store(out, i)
         c = b
         i += step
     }
