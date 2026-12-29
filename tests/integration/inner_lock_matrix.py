@@ -9,10 +9,11 @@ guard. Each way of reaching it is written
 
   reject   beside a task that uses the object by a name outside the lock, or
            under another lock. ThreadSanitizer reports each of them (--tsan);
-  accept   with the same lock on both sides, however many names it has, or
-           with nothing to race on;
+  accept   with the same lock on both sides, however many names it has, with
+           many locks and no object in two of them, or with nothing to race
+           on;
   over     correct, and refused by what the rule says: the lock is not named
-           the same way on both sides;
+           the same way on both sides, and an object may be in two;
   gap      a race that is still accepted, with the issue that holds it.
 
 The turns of a parallel `for` are compared by every build. A pair of turns that
@@ -630,12 +631,118 @@ object Cs impl Sh {
 }
 ''')
 
-    GAPS['many.set_named_before'] = (3866, REJECT.pop('many.set_named_before'))
+    # Named after it is put there: the lock keeps no use of that name out.
+    GAPS['many.set_named_after'] = (3866, program(CELL + '''func mk() -> shared Cell { return shared Cell(0) }
+func bump(c: shared Cell) {
+    val own = Mutex(0)
+    for i in range(2000) {
+        own.lock().set(i)
+        c.v += 1
+    }
+}
+func go(m: shared Mutex[shared Cell]) {
+    val n = mk()
+    m.lock().set(n)
+    bump(n)
+}
+''', 'c.v = 1\nval m = shared Mutex(mk())', beside('for i in range(300) { go(m) }', 'for i in range(100000) { m.lock().get().v += 1 }')))
+
+    # A lock made with its type written out is a lock like any other.
+    typed = into.replace('Mutex(', 'Mutex[shared Cell](')
+    both = 'e.hit(0)\n        e.hit(1)', 'e.hit(1)\ne.hit(0)'
+    one('typed_new', typed % ('mk()', 'mk()'))
+    two('typed', typed % ('c', 'c'), sides=both)
+    two('typed_optional', into.replace('Mutex(', 'Mutex[shared Cell?](') % ('c', 'c'), sides=both,
+        base=EN.replace('Mutex[shared Cell]', 'Mutex[shared Cell?]').replace('self.a.lock().get().v += 1', '{ val x = self.a.lock()\n val y = x.get()\n if y != null { y.v += 1 } }').replace(
+            'self.b.lock().get().v += 1', '{ val x = self.b.lock()\n val y = x.get()\n if y != null { y.v += 1 } }'))
+    two('typed_rwlock', 'val e = shared Er(RWLock[shared Cell](c), RWLock[shared Cell](c))', '''object Er {
+    val a: RWLock[shared Cell]
+    val b: RWLock[shared Cell]
+    readonly func hit(k: Int) { for i in range(10000) { if k == 0 { self.a.write().get().v += 1 } else { self.b.write().get().v += 1 } } }
+}
+''', sides=both)
+    two('typed_init', 'val e = shared En(mk())', base=ENI.replace('y: shared Cell', '').replace('shared Cell, )', 'shared Cell)').replace('Mutex(y)', 'Mutex[shared Cell](x)').replace('Mutex(x)', 'Mutex[shared Cell](x)'), sides=both)
+    two('typed_global', 'val d = gc', 'val gc = shared Cell(0)\nval ga = Mutex[shared Cell](gc)\nval gb = Mutex[shared Cell](gc)\n'
+        'func hit(k: Int) { for i in range(10000) { if k == 0 { ga.lock().get().v += 1 } else { gb.lock().get().v += 1 } } }\n', sides=('hit(0)', 'hit(1)'))
+
+    # What a private value is made of is asked of the code that makes it: a
+    # lock that other code makes changes nothing.
+    made = EN.replace('    readonly func hit', '''    init() {
+        self.a = Mutex(mk())
+        self.b = Mutex(mk())
+    }
+    readonly func hit''', 1)
+    lone = 'func lone(q: shared Cell) -> Int {\n    val m = Mutex(q)\n    return m.lock().get().v\n}\n'
+    one('made', 'val e = shared En()', base=made)
+    one('made_beside_a_function', 'val e = shared En()', lone, base=made)
+    one('made_beside_a_call', 'val e = shared En()\nif lone(c) < 0 { return }', lone, base=made)
+    one('made_beside_a_lock', 'val e = shared En()\nval m = Mutex(c)\nif m.lock().get().v + c.v < 0 { return }', base=made)
+    one('used_before', 'val e = shared En()', base=made.replace('self.a = Mutex(mk())', 'val x = mk()\n        x.v = 5\n        for i in range(3) { x.v += i }\n        self.a = Mutex(x)'))
+    two('used_before_and_twice', 'val e = shared En()', base=made.replace('self.a = Mutex(mk())', 'val x = mk()\n        x.v = 5\n        self.a = Mutex(x)').replace('Mutex(mk())', 'Mutex(x)'), sides=both)
+    two('refilled', 'val e = shared En()\ne.refill()', base=made.replace('    readonly func hit', '''    readonly func refill() {
+        val x = mk()
+        self.a.lock().set(x)
+        self.b.lock().set(x)
+    }
+    readonly func hit''', 1), sides=both)
+    two('refilled_by_a_function', 'val e = shared En()\nrefill(e)', 'func refill(e: shared En) {\n    val x = mk()\n    e.a.lock().set(x)\n    e.b.lock().set(x)\n}\n', base=made, sides=both)
+    two('refilled_here', 'val e = shared En()\nval x = mk()\ne.a.lock().set(x)\ne.b.lock().set(x)', base=made, sides=both)
+    two('assigned_here', 'val e = shared En()\nval x = mk()\ne.a = Mutex(x)\ne.b = Mutex(x)', base=made.replace('val a: Mutex', 'var a: Mutex').replace('val b: Mutex', 'var b: Mutex'), sides=both)
+    one('lock_in_a_lock', 'val e = shared Eb()', '''object Bi {
+    val m: Mutex[shared Cell]
+    init() { self.m = Mutex(mk()) }
+    readonly func put() { self.m.lock().get().v += 1 }
+}
+object Eb {
+    val a: Mutex[shared Bi]
+    init() { self.a = Mutex(shared Bi()) }
+    readonly func hit() { for i in range(3000) { self.a.lock().get().put() } }
+}
+''', sides=('e.hit()', 'e.hit()'))
+
+    # An interface method called on what a read guard hands out.
+    see = '''interface Sh {
+    func up()
+    readonly func see() -> Int
+}
+object Cs impl Sh {
+    var v: Int
+    init(v: Int) { self.v = v }
+    func up() { self.v += 1 }
+    readonly func see() -> Int { return self.v }
+}
+func ms() -> shared Sh {
+    val x: Sh = Cs(0)
+    return shared x.take()
+}
+func up(x: shared Sh) { x.up() }
+func see(x: shared Sh) -> Int { return x.see() }
+func hit(k: shared RWLock[shared Sh]) { for i in range(20000) { %s } }
+'''
+    held = 'val k = shared RWLock(ms())'
+    bound = 'val g = k.read()\n val x = g.get()\n '
+    for name, use in (('direct', 'k.read().get().up()'), ('bound', bound + 'x.up()'), ('given', 'up(k.read().get())'), ('bound_given', bound + 'up(x)')):
+        two('read_guard_' + name, held, see % use, sides=('hit(k)', 'hit(k)'))
+    for name, use in (('see', 'if k.read().get().see() < 0 { return }'), ('bound_see', bound + 'if x.see() < 0 { return }'), ('given_see', 'if see(k.read().get()) < 0 { return }'),
+                      ('write', 'k.write().get().up()'), ('bound_write', bound.replace('read', 'write') + 'x.up()')):
+        one('read_guard_' + name, held, see % use, sides=('hit(k)', 'hit(k)'))
 
     # A callee that only puts another value in the lock uses no object in it.
     keep = 'val keep = [shared Mutex([shared Cell(0)]), shared Mutex([shared Cell(0)])]\nval named = [shared Cell(1), shared Cell(2)]\n'
     clear = keep + 'func clear(i: Int) {\n    val g = keep[i].lock()\n    g.set([])\n}\n'
     fillk = 'for i in range(2) { keep[i].lock().set([named[i]]) }'
+    two('replaced_and_named_after', 'val z = 0', '''val slots = [shared Mutex(shared Cell(0)), shared Mutex(shared Cell(0))]
+func go(i: Int) {
+    val n = shared Cell(0)
+    slots[i].lock().set(n)
+    val own = Mutex(0)
+    for i in range(2000) {
+        own.lock().set(i)
+        n.v += 1
+    }
+}
+func hit(i: Int) { for x in range(10000) { slots[i].lock().get().v += 1 } }
+''', sides=('for i in range(20) { go(0) }', 'for i in range(20) { hit(0) }'))
     one('replaced', fillk, clear, sides=('clear(0)', 'clear(1)'))
     one('replaced_argument', 'val k = shared Mutex([c])', 'func clear(k: shared Mutex[[shared Cell]]) { k.lock().set([]) }\n', sides=('clear(k)', 'println("{c.v}")'))
     two('replaced_and_read', fillk.replace('named[i]', 'named[0]'), clear.replace('    g.set([])', '    for x in range(10000) {\n        val l = g.get()\n        val o = l[0]\n        o.v += 1\n    }'), sides=('clear(0)', 'clear(1)'))
@@ -718,7 +825,7 @@ def interfaces():
     one('two_implementors', own, 'b.put()', 'b.put()', NOP + FAR + BS)
     one('global', 'gs.put()', 'gs.put()', 'gs.put()\ngo()', 'val gs: Sv = Bx(D(shared Cell(0), 1))\nfunc go() { gs.put() }\n')
     one('copied', cop + '\nval d = b.copy()', 'b.put()', 'b.put()', base=alone)
-    one('copied_twice', cop + '\nval d = b.copy()', 'd.put()', 'b.put()', into=OVER, base=alone)
+    one('copied_twice', cop + '\nval d = b.copy()', 'd.put()', 'b.put()', base=alone)
     one('two_of_their_own', own + '\n' + own.replace('val b', 'val d'), 'b.put()', 'd.put()')
     ACCEPT['same.interface.workers'] = program(base, own, *(f'val t{i} = spawn("w") {{ b.put() return 1 }}' for i in range(4)),
                                                'b.put()', 'println("{await t0} {await t1} {await t2} {await t3}")')
@@ -734,7 +841,7 @@ def interfaces():
     turns = 'for i in range(4) parallel { if i % 2 == 0 { b1.put() } else { b2.put() } }'
     UNMARKED['turn_interfaces'] = program(alone, '\n'.join(cop.replace('val b', 'val b' + i) for i in '12'), turns)
     UNMARKED['turn_interface_elements'] = program(alone, 'val bs: [Sv] = [Bs(shared Mutex(D(shared Cell(0), 1))), Bs(shared Mutex(D(shared Cell(0), 1)))]', 'for i in range(2) parallel { bs[i].put() }')
-    OVER['same.interface.sent'] = program(alone + 'val ch = Channel[Sv](1)\n', cop, beside(TAKE, 'ch.send(b.copy())\nb.put()'))
+    ACCEPT['same.interface.sent'] = program(alone + 'val ch = Channel[Sv](1)\n', cop, beside(TAKE, 'ch.send(b.copy())\nb.put()'))
 
 
 def functions():
@@ -783,8 +890,8 @@ def functions():
         'val t = spawn("w") {\n    for i in range(2) {\n        val j = jobs.recv()\n        j()\n    }\n    return 1\n}',
         'val u = spawn("w") {\n    for i in range(2) {\n        val j = jobs.recv()\n        j()\n    }\n    return 1\n}',
         'for i in range(4) {\n    jobs.send(func() {\n        val g = m.lock()\n        g.set(g.get() + i)\n    })\n}', 'println("{await t} {await u} {m.lock().get()}")')
-    one('result_and_handle', OWN + '\nval f = of(b)', 'f()', 'b.put()', of, OVER)
-    OVER['same.function.sent'] = program(base + of + pool, OWN, beside('val j = jobs.recv()\n        j()', 'jobs.send(of(b))\nb.put()'))
+    one('result_and_handle', OWN + '\nval f = of(b)', 'f()', 'b.put()', of)
+    ACCEPT['same.function.sent'] = program(base + of + pool, OWN, beside('val j = jobs.recv()\n        j()', 'jobs.send(of(b))\nb.put()'))
     one('copied', OWN + '\nval f = of(b)\nval g = f', 'f()', 'g()', of)
     one('copied_field', OWN + '\nval h = Hook(of(b))\nval f = h.f\nval k = h', 'f()', 'k.f()', of)
     one('made_into_field', OWN + '\nval f = of(b)\nval h = Hook(f)', 'f()', 'h.f()', of)
@@ -793,7 +900,7 @@ def functions():
     # not show which one a value is does that take its name away.
     twice = 'func many(a: shared Bx, b: shared Bx) -> threadsafe func() -> Void { return func() { a.put() b.put() } }\n'
     one('beside_one_of_two_locks', OWN + '\nval f = func() { b.put() }\nval g = many(b, b)\ng()', 'f()', 'f()\nb.put()', twice)
-    one('hides_two_locks', TWO.replace('D(c, 1)', 'D(shared Cell(0), 1)') + '\nval g = many(b1, b2)', 'g()', 'g()', twice, OVER)
+    one('hides_two_locks', TWO.replace('D(c, 1)', 'D(shared Cell(0), 1)') + '\nval g = many(b1, b2)', 'g()', 'g()', twice)
     apart('function.hides_two_locks', TWO + '\nval g = many(b1, b2)', 'g()', 'g()', twice, base)
 
 

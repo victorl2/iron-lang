@@ -4267,9 +4267,35 @@ lock is reported by the checked modes only (`shut`), since a default build does
 not say which lock is held where; a pair with one side outside any lock is an
 error of every build.
 
-Refused though correct: one lock whose handle comes from a list, a channel or a
-field that an `init` of the program sets, or is in a part of a value whose block
-takes it, since no name shows it is one lock.
+**An object in one lock.** `RegexEngine` keeps eight caches, each behind a lock of
+its own, and a search takes one of them: no name says which. None is needed when
+no object of the type is in two locks. `lock_stores` reads every value the program
+puts in a lock: each must be new at every depth with no other name (`fresh_in`, or
+`named_while_held` for `val made = ..`, `g.set(made)`, `made.f()` under `g`). A
+parameter that an `init` puts in a lock is followed to the calls of the `init`
+(`only_param`). A value that is anything else marks every type it leads to
+(`Ctx.mixed`). Two accesses that are both `alone`, each made with the lock that holds
+the object held and with nothing behind another lock in it (`each_lock_alone`,
+`guard_alone`), of a type that is not marked, are ordered (`lone_object`). What a
+guard hands out cannot reach a second lock: the guard rule keeps it in the guard.
+The answer is one for the program, so `iron_borrow_hidden_reach_hash` has it.
+
+**A callee that only replaces.** `takes_held` in a summary says that the function,
+or what it calls, takes a value with a handle in it out of a guard, a channel or a
+task. One that does not (`keep[i].lock().set([])`) uses none of the objects its
+locks hold (`replaced_only`), unless a `drop` or `copy` block of what they hold touches
+an object behind a handle (`blocks_quiet`).
+
+**A capture that keeps its objects.** An access through a capture nobody else can
+reach the objects of was left out, since the capture's own window finds the
+starter's use of it. That window reports nothing for a value that threads may
+share as it is, and `init(x) { self.a = Mutex(x) self.b = Mutex(x) }` was
+accepted. The access is kept, and compared with uses of the same capture only
+(`HolderUse.through`).
+
+Refused though correct, when an object of the type may be in two locks: one lock whose
+handle comes from a list, a channel or a field that an `init` of the program sets, or is
+in a part of a value whose block takes it, since no name shows it is one lock.
 Not followed: a lock that a function takes from a channel it is given (#3707), and
 a lock named by the `val` of a loop whose task of an earlier turn still runs
 (#3703). A lock inside an interface or a function value is followed since #3702

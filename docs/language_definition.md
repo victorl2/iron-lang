@@ -9466,7 +9466,20 @@ the program has ("Values that hide state" below).
   holds, under that lock. Two calls of one such value (`sink.put()` in four
   tasks, `hook.f()` in two) are ordered when every type that implements the
   interface, or every closure of the function type, has one lock for that
-  object.<!-- /unreleased --> A write through
+  object.
+  **Many locks.** A lock needs no name when no object is in two of them: an
+  engine with a cache behind each of eight locks may be used by any number
+  of tasks, and so may the elements of a list of locks. Two accesses, each made
+  with the lock of its object held, are then ordered whichever lock that is. The
+  program shows it by what it puts in its locks (`Mutex(x)`, `RWLock(x)`,
+  `g.set(x)`): each value from which an object of that type is reached is new and has no
+  other name. It is made there (`Mutex(shared Cache())`, or by a function that
+  makes all it returns), or is a local `val` that is named nowhere else, or one
+  used only while the guard it is put in with is held. A parameter that an `init` puts in
+  a lock is asked about where the `init` is called. One value of the type put in a
+  lock in any other way, anywhere in the program, and each lock needs its name again.
+  A function that only puts another value in a lock (`g.set([])`) and takes no
+  handle out of one uses none of the objects in it.<!-- /unreleased --> A write through
   what a read guard hands out is not ordered against the other readers.
   Between the tasks of one spawn in a loop the name must also stand for
   one lock on every turn: a lock declared in the loop, in a closure
@@ -9521,7 +9534,8 @@ the program has ("Values that hide state" below).
   handle to an unrelated `T`<!-- unreleased -->; or both sides take one lock that is not
   named the same way on both, because its handle, or the interface or
   function value it is in, comes from a list, a channel, a `copy()` or a
-  field that an `init` sets<!-- /unreleased -->.
+  field that an `init` sets, and an object of that type may be in two
+  locks<!-- /unreleased -->.
 - **Tasks a task leaves running.** `await t` orders what `t` did, and
   starting another task is one of those things, but what that task does
   is not. An `await` ends the window of a task only when the task's body,
