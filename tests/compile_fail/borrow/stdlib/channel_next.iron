@@ -1,0 +1,20 @@
+-- Channel.next is declared `self>result`: what it returns is what the
+-- channel was given.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func last(spare: *P) -> *P {
+    val p = P(8)
+    val ch = Channel[*P](1)
+    ch.send(p)
+    val got = ch.next()
+    if got == null { return spare }
+    return got
+}
+
+func main() {
+    val spare = P(1)
+    println("{last(spare).hp}")
+}

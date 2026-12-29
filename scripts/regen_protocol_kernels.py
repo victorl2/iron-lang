@@ -64,9 +64,10 @@ def main():
             # A library pins the views it is given while it reads them, for
             # the task that may change what they are of (#3004). What a
             # kernel reads is a buffer of the runtime, or a view that the
-            # Iron code that calls it has pinned over the call.
+            # Iron code that calls it has pinned over the call. Nor does a
+            # list of objects cross to it that a program may keep in columns.
             subprocess.run([ironc, "build", "--emit-archive", "--emit-c", source.name],
-                           cwd=tmp, check=True, env={**os.environ, "IRON_LIR_SKIP": "taskpins"})
+                           cwd=tmp, check=True, env={**os.environ, "IRON_LIR_SKIP": "taskpins,sharedcolumns"})
             generated = (Path(tmp) / ".iron-build" / source.with_suffix(".c").name).read_text()
         # These functions are included directly by the runtime. Keep the
         # C names its callers use, without the archive's namespace.

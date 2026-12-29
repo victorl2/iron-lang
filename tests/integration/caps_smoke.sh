@@ -323,7 +323,7 @@ pub object Plain {
 IRON
 "${IRON}" build > build.log 2>&1 || { cat build.log; fail "library build"; }
 STUB=target/files.iron-stub
-[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 12" ] || { cat "${STUB}"; fail "stub format"; }
+[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 13" ] || { cat "${STUB}"; fail "stub format"; }
 above() {   # $1: signature, $2: a line among the hints directly above it
     local n; n="$(grep -nF -- "$1" "${STUB}" | head -1 | cut -d: -f1)"
     [ -n "${n}" ] || { cat "${STUB}"; fail "stub has no \`$1\`"; }
@@ -405,7 +405,7 @@ grep -q '`ends` may use `io`, `net`, .*a `func` value that may come from the lib
     || { echo "${out}"; fail "closures that may come from a library: no E0384"; }
 [ "$(grep -c 'error\[' <<< "${out}")" = 1 ] || { echo "${out}"; fail "closures that may come from a library: other errors"; }
 # A stub of an earlier format states none: its functions can do anything.
-sed 's/^-- iron-stub-borrow: 12$/-- iron-stub-borrow: 4/' lib/target/files.iron-stub > old.stub
+sed 's/^-- iron-stub-borrow: 13$/-- iron-stub-borrow: 4/' lib/target/files.iron-stub > old.stub
 printf '//iron:caps none\nfunc measure(n: Int) -> Int {\n    return twice(n)\n}\n\nfunc main() {\n    println("{measure(1)}")\n}\n' > old_use.iron
 pack old.stub old_use.iron
 out="$("${IRONC}" check --packed-source package.iron 2>&1)" && { echo "${out}"; fail "format 4 stub taken as stating capabilities"; }
@@ -471,5 +471,46 @@ pack chainlib/target/chain.iron-stub chain_use.iron
 out="$("${IRONC}" check --packed-source package.iron 2>&1)" && { echo "${out}"; fail "chain: a consumer bound to none holds a library value that prints"; }
 grep -q '`hold` may use `io`, which its `//iron:caps none` does not allow: it uses a value of the library type `Deep`' <<< "${out}" \
     || { echo "${out}"; fail "chain: stub block capabilities"; }
+
+# A library starts even when the program calls none of its functions
+# (#3305). Only the initialization needs io.
+printf 'func main() {}\n' > empty.iron
+pack lib/target/files.iron-stub empty.iron
+expect_ok "${IRONC}" check --packed-source package.iron --caps=none
+mkdir -p startup/src
+cd startup
+printf '[package]\nname = "startup"\nversion = "0.1.0"\ntype = "lib"\n' > iron.toml
+cat > src/lib.iron <<'IRON'
+func seed() -> Int {
+    println("the library started")
+    return 1
+}
+val SEED: Int = seed()
+pub func twice(n: Int) -> Int { return n * 2 * SEED }
+IRON
+expect_ok "${IRON}" build
+cd "${WORK}"
+STUB=startup/target/startup.iron-stub
+printf 'func main() { if twice(2) == 4 { return } }\n' > called.iron
+for app in empty called; do
+    pack "${STUB}" "${app}.iron"
+    expect_fail 'E0384.*initializer.*startup.*`io`' "${IRONC}" check --packed-source package.iron --caps=none
+    expect_ok "${IRONC}" check --packed-source package.iron --caps=io
+done
+above 'func __iron_library_init_startup(' '//iron:caps io'
+above 'pub func twice(' '//iron:caps none'
+out="$("${IRONC}" check --packed-source package.iron --report-caps=json)" || fail "startup report"
+grep -E '"kind": "initializer".*"caps": \["io"\]' <<< "${out}" | grep -q startup ||
+    { echo "${out}"; fail "missing startup capability"; }
+# A stub without the line gives no guarantee, even in the current format.
+grep -vxF '//iron:caps io' "${STUB}" > missing.stub
+pack missing.stub empty.iron
+expect_fail 'E0384.*initializer.*`net`.*`ffi`' "${IRONC}" check --packed-source package.iron --caps=io
+# The upper archive runs the lower one's initialization too.
+echo 'pub func four() -> Int { return twice(2) }' > upper.iron
+pack "${STUB}" upper.iron
+expect_ok "${IRONC}" build --packed-source package.iron --emit-archive --pkg-name upper -o libupper.a
+STUB=upper.iron-stub
+above 'func __iron_library_init_upper(' '//iron:caps io'
 
 echo "caps_smoke OK"

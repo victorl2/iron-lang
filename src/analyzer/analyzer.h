@@ -54,6 +54,10 @@ typedef struct {
     /* The capabilities of the package's functions (analyzer/caps.h), for
      * `--report-caps`. Arena-owned; NULL when analysis stopped before. */
     struct Iron_CapsResult *caps;
+    /* What the functions of the package may allocate and what may stop
+     * them, for `--report-allocs` and `--report-panics` (analyzer/may.h).
+     * Arena-owned; NULL unless iron_may_request asked for it. */
+    struct Iron_MayResult *may;
 } Iron_AnalyzeResult;
 
 /* Run the complete semantic analysis pipeline on the given program:
@@ -99,6 +103,15 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
                                            bool force_comptime,
                                            IronBuildTarget target,
                                            const _Atomic bool *cancel_flag);
+
+/* Whether the analyses on this thread are asked for their diagnostics alone
+ * (default false; `ironc check` turns it on unless it reports on the borrow
+ * check). What only code generation, the reports and the editor read is then
+ * not computed: the marks of functions that take the address of a local, the
+ * interface registry (left empty) and what each function reaches, except
+ * where a diagnostic depends on it (borrow_reach.c). */
+void iron_analysis_set_diagnostics_only(bool on);
+bool iron_analysis_diagnostics_only(void);
 
 /* What an analysis leaves on its thread (the generic instances and the
  * interface answers) is released when its arena is freed on the same

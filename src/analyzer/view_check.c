@@ -21,6 +21,7 @@
  *     in execution order, including later iterations and deferred uses. */
 
 #include "analyzer/view_check.h"
+#include "analyzer/check_reuse.h"
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_operands.h"
@@ -4331,7 +4332,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
     for (int i = 0; i < program->decl_count; i++) {
         if (cancel_flag && atomic_load_explicit(cancel_flag, memory_order_relaxed)) break;
         Iron_Node *d = program->decls[i];
-        if (!d) continue;
+        if (!d || iron_check_reuse_skip(d, diags)) continue;
         switch ((int)d->kind) {
             case IRON_NODE_OBJECT_DECL: {
                 Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
@@ -4419,6 +4420,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
                 break;
         }
     }
+    (void)iron_check_reuse_skip(NULL, diags);
     free_outs(&ctx);
     hmfree(ctx.heap_refused);
     iron_method_index_free(ctx.methods);
@@ -4444,7 +4446,7 @@ void iron_hint_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *di
     if (!program) return;
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *d = program->decls[i];
-        if (!d || d->kind != IRON_NODE_FUNC_DECL) continue;
+        if (!d || d->kind != IRON_NODE_FUNC_DECL || iron_check_reuse_skip(d, diags)) continue;
         Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
         if (!(fd->hints & IRON_HINT_INLINE) || !fd->body) continue;
         SelfCall sc = { d, false };
@@ -4459,6 +4461,7 @@ void iron_hint_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *di
                        iron_arena_strdup(arena, msg, strlen(msg)),
                        "a recursive function is inlined at most one level; remove the hint");
     }
+    (void)iron_check_reuse_skip(NULL, diags);
 }
 
 /* ── //iron:align ──────────────────────────────────────────────────────────
@@ -4617,7 +4620,7 @@ void iron_align_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *d
     AlignCtx ac = { arena, diags };
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *d = program->decls[i];
-        if (!d) continue;
+        if (!d || iron_check_reuse_skip(d, diags)) continue;
         if (d->kind == IRON_NODE_OBJECT_DECL) {
             Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
             unsigned natural = 1;
@@ -4666,6 +4669,7 @@ void iron_align_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *d
         Iron_Visitor v = { .ctx = &ac, .visit_node = align_visit, .post_visit = NULL };
         iron_ast_walk(body, &v);
     }
+    (void)iron_check_reuse_skip(NULL, diags);
 }
 
 /* ── The slice in the header of a `for` loop (#2357) ─────────────────────── */
@@ -4675,8 +4679,7 @@ static bool header_slice_place(const Iron_Node *e) {
         if (e->kind == IRON_NODE_IDENT) return true;
         if (e->kind != IRON_NODE_FIELD_ACCESS) return false;
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
-        /* A `pub` field is read through a getter. */
-        if (fa->is_pub_access || fa->is_enum_candidate) return false;
+        if (fa->is_enum_candidate) return false;
         e = fa->object;
     }
     return false;
