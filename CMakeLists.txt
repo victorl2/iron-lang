@@ -2880,6 +2880,19 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
             PASS_REGULAR_EXPRESSION "lent_names_matrix OK")
     endif()
+    # The turns of a parallel `for` reach another turn's element by a second
+    # name of the list (#2429): an error in the three modes, its correct
+    # neighbours accepted without the checker. (`--run` runs them all.)
+    if(NOT WIN32)
+        add_test(
+            NAME test_turn_second_name_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/turn_second_name_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2
+        )
+        set_tests_properties(test_turn_second_name_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "turn_second_name_matrix OK")
+    endif()
     # The programs of #2608 (98: a call written in the initializer of a
     # global): each is accepted or rejected as its twin with the call moved
     # into main is, and rejected with the checker on unless listed.

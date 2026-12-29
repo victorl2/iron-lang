@@ -8882,7 +8882,8 @@ the program has ("Values that hide state" below).
   pointer, as a function whose parallel `for` uses a pointer parameter
   is for every call. Name the binding itself in the body (`book.xs[i]`),
   or copy what the turns need before the loop
-  (`val first = p.xs[0]`).
+  (`val first = p.xs[0]`).<!-- unreleased --> For a parallel `for` this is an error
+  of every build, also in a function that is not borrow-checked.<!-- /unreleased -->
 - **Values that hide state.** The type of a function value or of an
   interface value does not show what the value holds. The program does: a
   `func` value is one of the program's closures of that type, and an
@@ -9103,7 +9104,8 @@ the program has ("Values that hide state" below).
   before the guard", below), a function that writes a global in a loop
   whose turns a lock could order, a function value or an interface value
   the loop captures whose type hides what it holds, and a `ViewMut` the
-  loop captures. In a function that is not borrow-checked a turn that
+  loop captures<!-- unreleased --> and slices at a place the turn works out (every other use of
+  one is held to the turn's own element in every build, 7.4)<!-- /unreleased -->. In a function that is not borrow-checked a turn that
   races in one of these ways is accepted: mark the function
   `//iron:borrow`.
   **Locks.** An access through what a guard's `get()` hands out, made
@@ -11537,7 +11539,29 @@ turn starts and may be used freely. Under the thread rule the same holds through
 second binding of a `shared` object that holds the list (6.9.8). A
 checked pointer taken before the loop would be one more name of the
 list, and under the thread rule a parallel `for` may not capture one at
-all (6.9.8, "Pointers and views").
+all (6.9.8, "Pointers and views").<!-- unreleased --> That is an error of every build (`E0379`).
+
+The list is held to this under every name the program gives it, in every
+build. A handle bound to another handle (`val k = h`), an alternative of
+an `if`, a view kept in a `val` and what a function returns a view of are
+the list they were made from. A closure made before the loop reaches what
+its body reaches (`val rd = func() -> Int { return b.xs[0] }`, then
+`b.xs[i] = rd()`), and so does a function a turn calls, by its name,
+through a parameter (`apply(rd)`), or as a function value: a value that
+does not show its function may be any function or closure of that type
+that the program stores in a value. A turn runs the methods it calls, for
+an interface those of every type that implements it, and the `init` of
+what it constructs. Two handles to one type may hold one
+object unless one of them holds a new object that nothing else holds.
+
+A writable view taken outside the loop is a name of the list too. With
+`v` a `ViewMut`, a turn may read any element of `v` when no turn writes
+one, and otherwise it writes and reads `v[i]` alone; it may not give `v`
+to a function that can write through it, to a method that is not
+`readonly`, or to a task. A slice that starts where the turn says
+(`v.slice(i * w, i * w + w)`) is accepted without a look at whether two slices
+overlap: only the borrow checker reports it, as a captured `ViewMut`
+(6.9.8).<!-- /unreleased -->
 
 Two names of a function are one value when its caller gives it the same
 value for both. A method whose parallel `for` writes `self.xs[i]` and
