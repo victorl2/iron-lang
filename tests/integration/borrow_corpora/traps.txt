@@ -238,3 +238,4 @@ tests/integration/v4/regressions/view_element_pointer_kept_by_receiver.iron | st
 tests/integration/v4/regressions/view_element_pointer_kept_by_try.iron | stale | E0376
 tests/integration/v4/regressions/view_element_pointer_kept_in_binding.iron | stale | E0376
 tests/integration/v4/regressions/view_element_pointer_outlives_block.iron | stale | E0376
+tests/integration/v4/soa/row_replaced_under_a_pointer.iron | stale | E0376

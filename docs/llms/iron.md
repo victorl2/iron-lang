@@ -503,7 +503,12 @@ integer converts to a narrower integer type with `n.to_int32()` (and
 `to_int8`, `to_uint8`, ... for every integer type), a
 `Result[Int32, RangeError]` with `enum RangeError { TooSmall, TooLarge }`,
 or with `n.to_int32_or(default)`; plain `Int32(n)` is for a value known to
-fit and warns (`W0601`) otherwise. A `Float`
+fit and warns (`W0601`) otherwise. <!-- unreleased -->Integer `+`, `-`, `*` and negation wrap in
+an ordinary build and stop the program (`iron: integer overflow`, with the
+line) in a build that checks: `--check-overflow`, `check_overflow = "on"`
+under `[build]` in `iron.toml`, or `--debug`. Arithmetic that wraps on
+purpose, as in a hash, is written `a.wrapping_add(b)`, `wrapping_sub`,
+`wrapping_mul` or `wrapping_neg()`, which wrap in every build. <!-- /unreleased -->A `Float`
 prints as the shortest decimal that reads back (`100`, `0.1`, `-0`, `inf`,
 `-inf`, `NaN`) and `to_float()` reads every one of those back, so test
 `x.is_finite()` (or `x.is_nan()`) on a number read from text before a range
@@ -684,6 +689,33 @@ its task cannot finish there: do not hold `val g = m.lock()` declared before
 the handle of a task that locks `m` (declare the handle first), and do not
 return before the `send` the task waits for.
 
+A receiver that does not know how many items come reads with `ch.next()`, a
+`T?` that is `null` once the channel was closed with `ch.close()` and is empty.
+Close it when nobody sends any more: `send` on a closed channel stops the
+program, and so does `recv` when no item is left.
+
+```iron
+func main() {
+    val lines = Channel[String](2)
+    val reader = spawn("reader") {
+        var n = 0
+        while true {
+            val line = lines.next()
+            if line == null { break }
+            n += line.len()
+        }
+        return n
+    }
+    for word in ["one", "two", "three"] { lines.send(word) }
+    lines.close()
+    println("{await reader}")
+}
+```
+
+```output
+11
+```
+
 To stop tasks, start them in a `TaskGroup` (no import). Stopping is a request:
 the task sees it in `Tasks.cancelled()` and returns by itself. Every call below
 waits for its tasks and gives their own answers, an `Ok` that came late too. The
@@ -715,7 +747,8 @@ true
 ```
 
 `g.race(tasks)` gives every answer, the first task to finish at index 0. In a task
-that was asked: `Time.sleep` returns early, `ch.recv_or_stop()` gives `null`,
+that was asked: `Time.sleep` returns early, `ch.recv_or_stop()` gives `null`
+(as at the end of a closed channel),
 `ch.send_or_stop(v)` gives `false` instead of waiting for room, and network and
 MySQL calls give `Err(NetError.Cancelled(..))`, `HttpError.Cancelled(phase, status)`,
 `WebSocketError.Cancelled(usable)` or `MysqlError.Cancelled(not_delivered)`. A
@@ -748,7 +781,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | <!-- unreleased -->`binary` | `Binary` | the numbers of a binary record: `Binary.read_u32_le(bytes, offset)` gives a `Result` with a `BinaryError` (`Truncated(offset, required, remaining)`, `NegativeOffset(offset, required)`), never a padded number; `Binary.write_u32_le(out, value)` appends the exact bits to a `StringBuilder`; the same for `i16`, `u16`, `i32`, `u32`, `i64` (`Int`), `u64`, `f32`, `f64` (`Float`), each with `_le` and `_be`. `bytes` is lent a `String`, a `[UInt8]` or a slice<!-- /unreleased --> |
 | <!-- unreleased -->`csv` | `CsvReader`, `CsvWriter`, `Csv` | delimited text, strict by default. `var r = CsvReader.of(text)` (or `try CsvReader.open(path)`, `from_file(handle)`, `mapped(file)`; `_with(..., options)` for each); `try r.read_header()`; `val price = try r.column("price")`; `while try r.next() { ... }`. The reader is the record: `len()`, `field(i)` (bytes, lent until the next `next()`), `text(i)`, `int(i)`, `float(i)`, `bool(i)` (each a `Result`), `is_empty(i)`, `record()`, `position()`. No header is assumed. `CsvOptions()` and `CsvOptions.tsv()` have fields to set: `delimiter`, `quote`, `escape`, `comment`, `trim`, `blank_lines`, `ragged`, `lax_quotes`, `crlf` and the limits. `CsvError` has the place (`FieldCount(expected, found, at)`: `next()` goes on after it); `Csv.describe(e)` is its text; `Csv.parse(text)` gives `[[String]]`, `Csv.count(text)` the number of records. `Csv.decode[T](text)` gives `[T]` and `r.read[T]()` the current record for an object with `impl CsvDecodable`, whose fields are read from the columns of their names (`//csv:NAME`, `//csv:skip`; an optional field is `null` when empty), with every wrong field of the record in one `CsvError.Fields`. `var w = CsvWriter.text()` (or `try CsvWriter.create(path)`): `field`, `int`, `float`, `bool`, `bytes_field`, `empty`, `end_record`, `record(list)`, then `finish()`, a `Result[String, CsvError]` that has to be called (`E0315`)<!-- /unreleased --> |
 | `json` | `Json` | JSON values, `parse`, `to_string`, `JsonWriter`, `JsonReader`<!-- unreleased -->: `JsonReader.parse(text)` checks the whole text first (the default); `JsonReader.stream(text)` gives values before the rest is checked, and `finish()` has to be called and its `Result` used on every way out (`E0315`, `E0316`); `key_bytes()` and `string_bytes()` lend text until the next step; `Json.decode[T](text)` reads into objects that say `impl JsonDecodable`<!-- /unreleased --> |
-| <!-- unreleased -->`regex` | `Regex` | regular expressions in linear time (no backreferences, no look-around), the first match the pattern prefers as in Perl: `Regex.compile(pattern)` for UTF-8 text and `Regex.compile_bytes(pattern)` for bytes, each a `Result` with a `RegexError` (`Invalid(at, text)`, `Unsupported(at, text)`, `TooLarge(at, text)`; `Regex.describe(e)`); `is_match(text)`, `find(text)` (a `RegexMatch?` with `start`, `end` in bytes and `text(source)`), `find_from(text, start)`, `find_after(text, m)`, `find_all(text)`, `captures(text)` and `captures_all(text)` (`get(i)`, `named(name)`, each a `RegexMatch?`), `replace(text, "$1")`, `replace_first`, `split(text)`; `Regex.escape(text)`. Write `\\d\{4}` in a string for `\d{4}`. `\w`, `\d`, `\s`, `\b` are ASCII; `\p{Lu}` takes a Unicode general category<!-- /unreleased --> |
+| <!-- unreleased -->`regex` | `Regex` | regular expressions in linear time (an engine in safe Iron; no backreferences, no look-around), the first match the pattern prefers as in Perl: `Regex.compile(pattern)` for UTF-8 text and `Regex.compile_bytes(pattern)` for bytes, each a `Result` with a `RegexError` (`Invalid(at, text)`, `Unsupported(at, text)`, `TooLarge(at, text)`; `Regex.describe(e)`); `is_match(text)`, `find(text)` (a `RegexMatch?` with `start`, `end` in bytes and `text(source)`), `find_from(text, start)`, `find_after(text, m)`, `find_all(text)`, `captures(text)` and `captures_all(text)` (`get(i)`, `named(name)`, each a `RegexMatch?`), `replace(text, "$1")`, `replace_first`, `split(text)`; `Regex.escape(text)`. Write `\\d\{4}` in a string for `\d{4}`. `\w`, `\d`, `\s`, `\b` are ASCII; `\p{Lu}` takes a Unicode general category<!-- /unreleased --> |
 | `crypto` | `Crypto`, `Hasher` | SHA-1/2/3, MD5, HMAC, HKDF, PBKDF2, scrypt, `hash_password` / `verify_password`, `random_bytes`, `random_token`, AES-256-GCM and ChaCha20-Poly1305 (`encrypt` / `decrypt`), RSA-OAEP |
 | `encoding` | `Hex`, `Base64` | hex and base64 (standard and URL-safe) |
 | `mysql` | `Mysql` | MySQL/MariaDB client: connections, prepared statements, typed results, a thread-safe pool ([guide](../mysql.md)) |

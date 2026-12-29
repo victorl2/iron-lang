@@ -1,0 +1,34 @@
+-- #2437: the turns call a function held in a field whose type is a
+-- `threadsafe func`, and a plain one is called outside the turns only.
+val total = Mutex(0)
+
+object Handler {
+    val on_item: threadsafe func(Int) -> Void
+    val done: func(Int) -> Void
+    init(on_item: threadsafe func(Int) -> Void, done: func(Int) -> Void) {
+        self.on_item = on_item
+        self.done = done
+    }
+    readonly func fire(i: Int) {
+        self.on_item(i)
+    }
+}
+
+func add(i: Int) {
+    val g = total.lock()
+    g.set(g.get() + i)
+}
+
+func show(i: Int) {
+    println("done {i}")
+}
+
+func main() {
+    val h = Handler(add, show)
+    for i in range(100) parallel {
+        h.on_item(i)
+        h.fire(i)
+    }
+    h.done(100)
+    println("{total.lock().get()}")
+}

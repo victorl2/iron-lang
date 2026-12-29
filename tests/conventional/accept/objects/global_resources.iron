@@ -1,0 +1,47 @@
+// Resources kept in globals: each has one owner, and other globals read it,
+// point at it, build their own from it or share it through a handle.
+nocopy object Session {
+    val id: Int
+    drop { println("close {self.id}") }
+}
+
+object Desk {
+    val session: Session
+    val name: String
+}
+
+func open_session(id: Int) -> Session {
+    return Session(id)
+}
+
+func id_of(s: Session) -> Int {
+    return s.id
+}
+
+val MAIN = open_session(1)
+val BACKUP = Session(MAIN.id + 1)
+val MAIN_ID = MAIN.id
+val BACKUP_ID = id_of(BACKUP)
+val DESK = Desk(Session(3), "fx")
+val DESK_SESSION_ID = DESK.session.id
+val SHARED = shared Session(4)
+val SAME_SHARED = SHARED
+val GATE = Mutex(10)
+val GATES = shared Mutex(20)
+val SAME_GATES = GATES
+
+func main() {
+    println("{MAIN_ID} {BACKUP_ID} {DESK_SESSION_ID} {DESK.name}")
+    println("{SHARED.id} {SAME_SHARED.id}")
+    {
+        val g = GATE.lock()
+        g.set(g.get() + 1)
+    }
+    {
+        val g = SAME_GATES.lock()
+        g.set(g.get() + 1)
+    }
+    val a = GATE.lock()
+    val b = GATES.lock()
+    println("{a.get()} {b.get()}")
+}
