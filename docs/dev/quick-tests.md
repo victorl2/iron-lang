@@ -67,7 +67,7 @@ The subset is chosen for what it covers per second:
 - run fixtures: the ones registered one by one for every section of the
   language definition, and a sample of the build-and-run corpus
   (`test_quick_fixtures_1` to `_4`): the first fixture of every directory
-  of `tests/integration/v4` and every second after it
+  of `tests/integration/v4` and every third after it
   (`IRON_QUICK_SAMPLE` in `tests/quick/CMakeLists.txt`), and the fixtures pinned
   in `tests/quick/fixtures.txt`, one or two programs for each list layout
   of the manual: `[T]`, `[T, layout: soa]`, `[I]`, `[I, unordered]`,
@@ -278,8 +278,8 @@ subset) holds the check to this on repositories it builds.
 
 ## The limit and its guard
 
-The limit is five minutes for the run of the subset with eight workers on
-the development machine, and on a GitHub-hosted Linux runner. It is the
+The limit is five minutes for the run of the subset on a GitHub-hosted
+Linux runner, with its four workers. It is the
 owner's decision; nothing in the repository raises it. The record holds
 it, not the clock of the run being checked: the speed of a hosted runner
 is not a property of the change (#2104, operator's decision of
@@ -288,7 +288,7 @@ is not a property of the change (#2104, operator's decision of
 What holds it:
 
 - `tests/quick/times.txt` is the recorded run of the subset: the wall time
-  with eight workers and the seconds of every test. `test_quick_budget`,
+  with four workers and the seconds of every test. `test_quick_budget`,
   itself in the subset and in the full suite, fails when the recorded wall
   time is over 300 seconds, when the recorded tests add up to more than
   1200 seconds (what the four processors of a hosted runner get through in
@@ -328,12 +328,38 @@ What the decision accepted: a test that became slower without failing is
 seen at the next `--record`, or in the check when the run as a whole
 doubles; the check does not see it before.
 
-Record after any change of the list, on a machine that is otherwise idle,
-with every fixture run:
+The record is taken where the check runs, on a hosted runner (#3775). A
+record of another machine compares two machines. Push the branch, then
+start the workflow by hand and take the file it uploads:
 
 ```sh
-IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs 8 --record
+gh workflow run quick.yml --ref BRANCH -f record=true
+gh run download RUN -n quick-times -D tests/quick
 ```
+
+It runs `IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs 4 --record`,
+which runs every fixture. A run in which a test needed a second pass is
+not recorded, and neither is one over the limit; the file it uploads is
+then the old one or one that `test_quick_budget` refuses.
+
+Record after any change of the list, and when the corpus has grown by about
+a tenth: the record does not see a test that became longer because it has
+more fixtures. Take three recordings. Hosted runners differ by about 1.6
+times in speed; the time of the build step tells them apart (about 50 s, 75 s
+and 110 s on 2026-12-29).
+Commit the one with the median sum of tests. When the median is over the
+limit, make the subset smaller; do not pick a faster runner's record.
+
+| run on 2026-12-29, sample one in three | build | tests | test-seconds |
+|---|---|---|---|
+| 52463994306 | 48 s | 279.4 s | 815.0 |
+| 52463981210, the record | 51 s | 294.6 s | 857.4 |
+| 52463967705, refused: over 300 s | 78 s | 401.8 s | 1179.8 |
+
+Three runs before them, not recorded together: 838.8, 1083.0 and 1402.5
+test-seconds with builds of 53, 63 and 112 s. So a run on a slow runner is
+at about 1.64 times this record. The wall time of the record is 5 s under
+the limit: the next growth of the corpus needs a smaller subset.
 
 When the subset is over the limit, or close to it, take tests out of
 `tests/quick/tests.txt` or raise `IRON_QUICK_SAMPLE`; do not raise the limit.
@@ -385,8 +411,8 @@ The three it misses, and the kinds they stand for:
 
 - a wrong program that only its one run fixture shows, when that fixture is
   not in the sample (#1680: one fixture, at an odd position). The sample
-  holds every second fixture; the whole corpus would have caught this one
-  too, for about twice the fixture time;
+  held every second fixture then; the whole corpus would have caught this
+  one too, for about twice the fixture time;
 - a data race (#1583): the unit test passes without the fix unless it runs
   under ThreadSanitizer, which the subset leaves out;
 - a program wrongly rejected whose regression test is in the corpus of
@@ -394,7 +420,8 @@ The three it misses, and the kinds they stand for:
   borrow run (`test_borrow_corpus`, over a minute) checks it.
 
 The share depends on the sample: with every fourth fixture it was 34 of 40,
-with the whole corpus 38 of 40. This measures whether a bug of the kind
+with the whole corpus 38 of 40. It has held every third since #3775, which
+was not measured this way; the merge train runs every fixture. This measures whether a bug of the kind
 that was fixed would be seen if it came back, since the tests that show it
 were written with the fix; a new bug that no test describes yet is caught
 by neither the subset nor the full suite.
