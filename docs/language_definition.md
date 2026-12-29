@@ -3607,6 +3607,11 @@ reads more memory. To keep the columns, give C an element type of its own.
 This holds for the libraries of the program too, whichever of them declares
 the `extern func`. C that makes a list of such an element type for the
 program sets every byte of the list's header to zero before it fills it in.
+
+The same holds for the address of an element. `Ptr.of(list[i])` is where the
+elements from `i` on begin, for C that is given a count with it and for
+`Ptr.offset`, so where the program takes the address of a `T` or of a part of
+one with `Ptr.of`, every list of `T` has whole elements.
 <!-- /unreleased -->
 
 ```iron

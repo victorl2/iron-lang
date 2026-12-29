@@ -146,6 +146,18 @@ Q1 *madeBehind(void) {
     return &h;
 }
 
+/* A run of elements that begins at the address of one (`Ptr.of`): the
+ * functions are one, each for an element type of its own. */
+static int64_t run(const Q *q, int64_t n) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < n; i++) s = s * 100 + q[i].x;
+    return s;
+}
+#define RUN(k) int64_t addressRun##k(const Q *q, int64_t n) { return run(q, n); }
+RUN(0) RUN(1) RUN(2) RUN(3) RUN(4) RUN(5) RUN(6) RUN(7) RUN(8) RUN(9)
+RUN(10) RUN(11) RUN(12) RUN(13) RUN(14)
+int64_t addressField(const int64_t *x, int64_t n) { return run((const Q *)(const void *)x, n); }
+
 /* The natives of the stand-in module `Rows` (see native_rows.py). */
 typedef struct { float x, y; } V;
 LIST(V, Vs);

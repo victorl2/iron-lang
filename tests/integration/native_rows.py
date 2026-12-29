@@ -208,6 +208,60 @@ extern func rowSum(ps: [P]) -> Int
 
 SAYS = {"behindView": 1021, "calledWithList": 3065}
 
+# The address of an element, taken with `Ptr.of`, is where a run of them
+# begins: C is given it with a count, or `Ptr.offset` steps from it (#3650).
+# No type says that a list is behind it. Each way has an element type of its
+# own (`$`; `@` is an object with the list `qs`): declarations, statements, and
+# the expression that must be 102. `C` is the C function of the way.
+OWNER = ("object Own$ {\n    val n: Int\n    var qs: [$]\n    init(n: Int, qs: [$]) {\n        self.n = n\n"
+         "        self.qs = qs.copy()\n    }\n%s}\n")
+ADDRESS = {
+    "local": ("", "    var a = made$()\n", "C(Ptr.of(a[0]), 2)"),
+    "grown": ("", "    var a = made$()\n    for k in [3, 4, 5, 6, 7] { a.push($(k, k)) }\n", "C(Ptr.of(a[0]), 2)"),
+    "field": ("", "    var h = @(1, made$())\n", "C(Ptr.of(h.qs[0]), 2)"),
+    "global": ("var all$: [$, layout: soa] = [$(1, 10), $(2, 20)]\n", "", "C(Ptr.of(all$[0]), 2)"),
+    "nested": ("", "    var a = [made$(), made$()]\n", "C(Ptr.of(a[1][0]), 2)"),
+    "handle": ("", "    val h = shared @(1, made$())\n", "C(Ptr.of(h.qs[0]), 2)"),
+    "list parameter": ("func go$(var a: [$]) -> Int { return C(Ptr.of(a[0]), 2) }\n", "    var a = made$()\n", "go$(a)"),
+    "element parameter": (OWNER % "" + "func go$(var q: $) -> Int { return C(Ptr.of(q), 2) }\n",
+                          "    var h = Own$(1, made$())\n", "go$(h.qs[0])"),
+    "self": ("patch object $ {\n    func go() -> Int { return C(Ptr.of(self), 2) }\n}\n",
+             "    var h = @(1, made$())\n", "h.qs[0].go()"),
+    "field of self": (OWNER % "    func go() -> Int { return C(Ptr.of(self.qs[0]), 2) }\n",
+                      "    var h = Own$(1, made$())\n", "h.go()"),
+    "result": ("func at$(var h: @) -> *unchecked $ { return Ptr.of(h.qs[0]) }\n",
+               "    var h = @(1, made$())\n    val p = at$(h)\n", "C(p, 2)"),
+    "closure": ("", "    val f = func() -> Int {\n        var h = @(1, made$())\n        return C(Ptr.of(h.qs[0]), 2)\n    }\n", "f()"),
+    "part": ("extern func addressField(p: *unchecked Int, n: Int) -> Int\n",
+             "    var h = @(1, made$())\n", "addressField(Ptr.of(h.qs[0].x), 2)"),
+    "offset": ("", "    var h = @(1, made$())\n    val p: *unchecked $ = Ptr.offset(Ptr.of(h.qs[0]), 1)\n", "p.x * 41 + p.z"),
+    "void": ("extern func addressRun14(p: *unchecked Void, n: Int) -> Int\n",
+             "    var h = @(1, made$())\n", "addressRun14(Ptr.cast[Void](Ptr.of(h.qs[0])), 2)"),
+}
+
+
+def addresses():
+    """The program of the table, and what it prints. The last element type has
+    no address taken of it, and keeps its columns."""
+    types, body, says = "", "func main() {\n", ""
+    for i, (name, (decl, before, asked)) in enumerate(ADDRESS.items()):
+        text = (f"object $ {{\n    val x: Int\n    val z: Int\n}}\nobject @ {{\n    val n: Int\n    val qs: [$]\n}}\n"
+                f"func made$() -> [$] {{\n    val qs: [$, layout: soa] = [$(1, 10), $(2, 20)]\n    return qs\n}}\n"
+                + (f"extern func C(p: *unchecked $, n: Int) -> Int\n" if "C(" in decl + before + asked else "") +
+                f"{decl}func run$() {{\n{before}    println(\"{name} {{{asked}}}\")\n}}\n")
+        types += text.replace("C(", f"addressRun{i}(").replace("$", f"Q{i}").replace("@", f"Holder{i}")
+        body += f"    runQ{i}()\n"
+        says += f"{name} 102\n"
+    return types + """object Kept {
+    val x: Int
+    val z: Int
+}
+""" + body + """    val kept: [Kept, layout: soa] = [Kept(1, 10), Kept(2, 20)]
+    println("{kept[1].z}")
+}
+""", says + "20\n"
+
+
 RAYLIB = """import raylib
 func inside(p: Vector2, ps: [Vector2]) -> Bool { return p.inside_polygon(ps) }
 func main() {
@@ -376,13 +430,23 @@ pub func fresh() -> [Own] {
     return all
 }
 pub func early() -> [Own] { return kept.copy() }
+pub object Step {
+    pub val x: Int
+    pub val z: Int
+}
+pub func next(var s: Step) -> Int {
+    val q: *unchecked Step = Ptr.offset(Ptr.of(s), 1)
+    return q.x
+}
 """
 SHARED_USER = """extern func behindHandle(h: shared OwnHolder) -> Int
+var steps: [Step, layout: soa] = [Step(1, 10), Step(2, 20)]
 func main() {
     val qs: [Q, layout: soa] = [Q(1, 10), Q(2, 20)]
     println("library {ask(Holder(1, qs.copy()))} {qs[1].z}")
     println("program {behindHandle(shared OwnHolder(1, fresh()))}")
     println("early {behindHandle(shared OwnHolder(1, early()))}")
+    println("next {next(steps[0])}")
 }
 """
 
@@ -442,15 +506,15 @@ def main():
                     return f"{name}: valgrind: {out[:3000]}"
             return None
 
-        def behind_an_address():
-            text, says = behind()
-            failed = twins("behind", text, says=says) or twins("behind-release", text, flags=("--release",), says=says)
+        def in_rows(name, made_program, kept):
+            text, says = made_program()
+            failed = twins(name, text, says=says) or twins(name + "-release", text, flags=("--release",), says=says)
             if failed:
                 return failed
-            # Only the element type that is given by value alone has columns.
-            rc, out = sh([ironc, "build", "--borrow-check=off", "--emit-c", "p.iron"], work / "behind", env)
-            made = [c for f in (work / "behind").rglob("p.c") for c in re.findall(r"(\w+)_create_soa\(void\)", f.read_text())]
-            return None if made == ["Iron_List_Iron_P"] else f"behind: lists in columns: {made} {out[:500] if rc else ''}"
+            # Only the element type `kept` has columns.
+            rc, out = sh([ironc, "build", "--borrow-check=off", "--emit-c", "p.iron"], work / name, env)
+            made = [c for f in (work / name).rglob("p.c") for c in re.findall(r"(\w+)_create_soa\(void\)", f.read_text())]
+            return None if made == [f"Iron_List_Iron_{kept}"] else f"{name}: lists in columns: {made} {out[:500] if rc else ''}"
 
         def library(name, text, source=LIBRARY):
             lib = work / f"{name}-lib"
@@ -479,7 +543,8 @@ def main():
             lambda: library("library", LIBRARY_USER),
             lambda: library("library-columns", LIBRARY_USER.replace("val mine: [P, layout: soa]", "val mine: [P]")),
             lambda: library("shared", SHARED_USER, SHARED),
-            behind_an_address,
+            lambda: in_rows("behind", behind, "P"),
+            lambda: in_rows("address", addresses, "Kept"),
             lambda: twins("var", VAR, rows_env),
             held,
         ]
