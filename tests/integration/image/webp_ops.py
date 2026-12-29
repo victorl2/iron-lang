@@ -24,7 +24,7 @@ The options are those of image_ops.py, and two for who has libwebp 1.3.2:
 --dwebp=PATH compares --count new drawn files of each kind with that program,
 and --record=N writes webps/drawn.txt with N of each. About one lossy file in
 3,000 differs: one of its numbers is so large that the transform passes 16
-bits, which no encoder writes and where the ways of libwebp to do it differ.
+bits.
 
 Usage: webp_ops.py IRONC_BIN [--sanitize] [--valgrind] [--count=N] [--seed=N] [--flags=...]
 """
