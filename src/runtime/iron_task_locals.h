@@ -39,6 +39,8 @@ typedef struct { _Alignas(16) unsigned char bytes[512]; }  IronTlThreads;
 typedef struct { _Alignas(16) unsigned char bytes[64]; }   IronTlPanic;
 typedef struct { _Alignas(16) unsigned char bytes[272]; }  IronTlGens;
 typedef struct { _Alignas(16) unsigned char bytes[128]; }  IronTlAllocCount;
+typedef struct { _Alignas(16) unsigned char bytes[32]; }   IronTlEnding;
+typedef struct { _Alignas(16) unsigned char bytes[32]; }   IronTlEndingTodo;
 
 typedef struct IronTaskLocals {
     struct IronVt *vt;              /* NULL: an OS thread */
@@ -65,6 +67,8 @@ typedef struct IronTaskLocals {
     struct Iron_Arena_RT        *arena_top;
 
     IronTlAllocCount alloc_count;   /* `iron test --allocations` */
+    IronTlEnding     ending;        /* objects that end with the globals */
+    IronTlEndingTodo ending_todo;
     IronTlPanic     panic;
     IronTlThreads   threads;
     IronTlHeapTrack heap;
