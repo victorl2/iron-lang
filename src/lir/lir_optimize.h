@@ -176,6 +176,11 @@ void lower_genchecks(IronLIR_Module *module);
  * taken (#537). Runs first in iron_lir_optimize. */
 void iron_lir_prune_stack_scopes(IronLIR_Module *module);
 
+/* May anything be freed on a way from the instruction `from` to `to`, by an
+ * instruction or by what a call runs? True whenever it is not known. */
+bool iron_lir_may_free_between(IronLIR_Func *fn, IronLIR_Instr *from, IronLIR_Instr *to,
+                               IronLIR_FuncSummaryEntry *summaries);
+
 /* The array of fixed size or bounded vector the view value `view` was made
  * of, or a part of (`*sliced`; may be NULL), when this function made the
  * view out of a variable, `self`, a field of one or an element of an array

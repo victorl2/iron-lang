@@ -5,6 +5,12 @@
 //   faults zeros|arange|linear|archive|synchronize|seed_then_zeros
 //       under another bridge ABI or operator table: the first ml call of
 //       the program, whatever it is, is an error that names both ABIs.
+//   faults seed|determinism
+//       under a generator that cannot be seeded: Ml.manual_seed and
+//       Ml.enable_full_determinism say so (#1926).
+//   faults grad
+//       under a bridge that cannot hand over a gradient: a panic, since
+//       null means that there is none (#1926).
 //   faults guard
 //       under another bridge ABI, or a bridge that cannot make a guard:
 //       a panic, since a guard that does nothing would leave gradients on.
@@ -83,6 +89,16 @@ func main(args: [String]) {
         Ml.manual_seed(7)
         Ml.set_grad_enabled(false)
         report("zeros after a seed", Ml.zeros([2]))
+    } elif what == "seed" {
+        status("seed", Ml.manual_seed(7))
+    } elif what == "determinism" {
+        status("determinism", Ml.enable_full_determinism(7))
+        println("deterministic algorithms: {Ml.are_deterministic_algorithms_enabled()}")
+    } elif what == "grad" {
+        val x = ok(ok(Ml.from_floats([1.0, 2.0], [2], MlDevice.cpu())).requires_grad_())
+        println("a gradient before backward: {x.grad() != null}")
+        status("backward", ok(x.sum()).backward())
+        println("a gradient after backward: {x.grad() != null}")
     } elif what == "guard" {
         println("gradients before the guard: {Ml.is_grad_enabled()}")
         val g = MlNoGradGuard.new()

@@ -622,8 +622,8 @@ static bool returns_cell_nocopy(ListOwnCtx *c, Iron_Node *value) {
     if (!nc) nc = iron_type_kept_nocopy_part(t);
     if (!nc) return false;
     if (t == nc && nc->kind == IRON_TYPE_OBJECT && nocopy_already_reported(c, value)) return true;
-    /* (an optional lock or channel is never destroyed, #1871: nothing is
-     * dropped twice) */
+    /* (a copy of an optional lock or channel takes a count of its own,
+     * #1871: nothing is dropped twice) */
     if (t->kind == IRON_TYPE_NULLABLE && iron_type_is_shared_handle(strip_nullable(t)))
         return false;
     const char *name = iron_ownership_expr(value, c->arena);
@@ -682,8 +682,8 @@ static void check_return(ListOwnCtx *c, Iron_Node *value) {
         heap = true;
     }
     const Iron_Type *t = node_type(value);
-    /* (an optional lock or channel is never destroyed, #1871: nothing is
-     * dropped twice, and it stays accepted until that is settled) */
+    /* (a copy of an optional lock or channel takes a count of its own,
+     * #1871: nothing is dropped twice, and the return stays accepted) */
     if (value->kind == IRON_NODE_IDENT && t && t->kind == IRON_TYPE_NULLABLE &&
         iron_type_is_shared_handle(strip_nullable(t)))
         return;
@@ -747,8 +747,8 @@ static bool captured_return_visit(Iron_Visitor *v, Iron_Node *n) {
      * no reference. So does the value behind a `heap` binding. */
     const Iron_Type *nc = iron_type_nocopy_part(t);
     if (!nc) nc = iron_type_kept_nocopy_part(t);
-    /* (an optional lock or channel is never destroyed, #1871, so nothing
-     * is freed twice: left as it is until that is settled) */
+    /* (a copy of an optional lock or channel takes a count of its own,
+     * #1871, so nothing is freed twice) */
     if (nc && t->kind == IRON_TYPE_NULLABLE && iron_type_is_shared_handle(strip_nullable(t)))
         return true;
     if (nc) {
@@ -812,8 +812,9 @@ static void check_deferred_return(ListOwnCtx *c, Iron_Node *value) {
     /* (the type checker reports a nocopy object itself, but not a narrowed
      * optional local, which moves where no deferred block names it) */
     if (t == nc && nc->kind == IRON_TYPE_OBJECT && !iron_narrowed_optional_local(value)) return;
-    /* (an optional lock or channel is never destroyed, #1871: nothing is
-     * dropped twice, and it moves as before) */
+    /* (a copy of an optional lock or channel takes a count of its own,
+     * #1871: the caller gets one, and the local is dropped after the
+     * deferred block) */
     if (t->kind == IRON_TYPE_NULLABLE && iron_type_is_shared_handle(strip_nullable(t))) return;
     bool named = false;
     for (int i = w->base; i < (int)arrlen(w->pending) && !named; i++)

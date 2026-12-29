@@ -69,6 +69,11 @@ def main():
             subprocess.run([ironc, "build", "--emit-archive", "--emit-c", source.name],
                            cwd=tmp, check=True, env={**os.environ, "IRON_LIR_SKIP": "taskpins,sharedcolumns"})
             generated = (Path(tmp) / ".iron-build" / source.with_suffix(".c").name).read_text()
+        # These functions are included directly by the runtime. Keep the
+        # C names its callers use, without the archive's namespace.
+        word = source.stem.replace("_", "__")
+        generated = generated.replace("Iron__iron_lib_", "Iron_")
+        generated = generated.replace(f"Iron__iron_lib{len(word)}_{word}_", "Iron_")
         # A library asks at every store whether a running call reads the
         # bytes (#2876). What a kernel writes is the runtime's own: a local
         # of the C function that calls it, a packet or an output buffer,

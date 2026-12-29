@@ -109,6 +109,11 @@ typedef struct {
 static void report(RawCtx *c, Iron_Span span, const char *what) {
     char msg[320];
     c->reported++;
+    /* What a reflection loop (`for f in fields(T)`) wrote stands at the
+     * field of T, which may be in the standard library: say it at the
+     * function that is checked. */
+    const char *file = c->fn->decl->span.filename;
+    if (span.filename && file && strcmp(span.filename, file) != 0) span = c->fn->decl->span;
     snprintf(msg, sizeof(msg), "%s in a function that is borrow-checked", what);
     iron_borrow_violation(c->fn, c->arena, c->diags, IRON_ERR_BORROW_RAW_MEMORY, span, msg,
                           "move this into a function marked `//iron:noborrow`");

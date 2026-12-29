@@ -1,0 +1,71 @@
+-- The ways a program takes a decision from a byte and acts on it later: a
+-- length before a field, the class of a byte as the way of a `match`, a
+-- table of classes, a position found by a vector comparison. The first byte
+-- changes from 3 to 200 while they run (flip.c).
+import binary
+
+extern func flipRound(step: Int)
+extern func flipArm(byte: *unchecked UInt8, to: Int)
+extern func flipDisarm()
+extern func flipEnd(right: Bool)
+
+-- The field after its length, or 0 where the bytes end before it does.
+func field_sum(bytes: Bytes, from: Int) -> Int {
+    val rest = bytes.slice(from, bytes.len())
+    if rest.len() < 1 + Int(rest[0]) { return 0 }
+    var sum = 0
+    for b in rest.slice(1, 1 + Int(rest[0])) { sum += Int(b) }
+    return sum
+}
+
+func size_of(bytes: Bytes, from: Int) -> Int {
+    val rest = bytes.slice(from, bytes.len())
+    match rest[0] {
+        0 -> { return 11 }
+        1 -> { return 25 }
+        2 -> { return 32 }
+        3 -> { return 47 }
+        4 -> { return 58 }
+        5 -> { return 63 }
+        6 -> { return 74 }
+        7 -> { return 86 }
+        else -> { return 0 }
+    }
+}
+
+func class_name(bytes: Bytes, from: Int) -> Int {
+    val rest = bytes.slice(from, bytes.len())
+    val sizes: [Int; 8] = [11, 25, 32, 47, 58, 63, 74, 86]
+    if rest[0] >= 8 { return 0 }
+    return sizes[Int(rest[0])]
+}
+
+-- The value after the first byte that is 3, by the lane it is in.
+func after_three(bytes: Bytes, from: Int) -> Int {
+    val rest = bytes.slice(from, bytes.len())
+    val hits = (Simd[UInt8, 16].load(rest, 0) == 3).bits()
+    if hits == 0 { return 0 }
+    return Int(rest[hits.trailing_zeros() + 1])
+}
+
+func text_size(bytes: Bytes, from: Int) -> Int {
+    return Int(Binary.read_u16_le(bytes, from).expect("in range"))
+}
+
+//iron:noborrow: The byte is changed behind the back of the program, which is what is tested.
+func main() {
+    var bytes: [UInt8] = []
+    for i in range(24) { bytes.push(UInt8(20 + i)) }
+    bytes[1] = UInt8(3)
+    flipRound(1)
+    flipArm(Ptr.of(bytes[1]), 200)
+    val sum = field_sum(bytes, 1)
+    val size = size_of(bytes, 1)
+    val class = class_name(bytes, 1)
+    val after = after_three(bytes, 1)
+    val number = text_size(bytes, 1)
+    flipDisarm()
+    -- (22 + 23 + 24, and what each function gives for the byte 200)
+    flipEnd((sum == 69 or sum == 0) and (size == 47 or size == 0) and (class == 47 or class == 0) and
+            (after == 22 or after == 0) and (number == 3 + 22 * 256 or number == 200 + 22 * 256))
+}

@@ -2568,7 +2568,7 @@ def races(prog, lines=None, turns=False):
     names the two ways the place was reached, the task-side one last when
     one side is the first thread. With TURNS, only the races between two
     turns of one parallel `for` (the tasks a turn starts are in the turn):
-    what a build with no marker and no `--borrow-check` rejects (#2216)."""
+    what a build with no marker and `--borrow-check=off` rejects (#2216)."""
     seen, out = set(), []
     prog, lines = model_view(prog, lines)
     run = Run(prog, lines)

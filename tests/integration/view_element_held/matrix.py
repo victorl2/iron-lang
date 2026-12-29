@@ -5,7 +5,7 @@ An element given to a `*T` parameter by its place in a list pins the list:
 a later argument or the callee that grows, clears or replaces the list
 stops the program (#543, #2791). The same element reached through a view,
 `two(v[1], grow(ys))` with `val v = ys.view()`, has no list to pin: a view
-carries a buffer. The checker reported E0377, a default build accepted the
+carries a buffer. The checker reported E0377, a build without the checker accepted the
 program and the callee read the buffer the list had given back. The report
 is now one of every build, for a view of anything: a local, a parameter, a
 field of the receiver, a field of a local, a list in an element.
@@ -47,7 +47,7 @@ This writes one program for every combination that makes sense of
 and requires
 
   - a change: `ironc check` reports E0377 (or E0370, where the view and
-    the list are given to one function) with nothing set, with
+    the list are given to one function) with the checker off, with
     `--borrow-check=on` and with `strict`; built with `--no-borrow-check`
     the program makes an invalid read under valgrind or does not print
     the note of the element (--prove: that is what makes the rejection a
@@ -55,15 +55,15 @@ and requires
     has come back out of the call it was lent to stops the program at its
     first read instead (#2998), in a near miss too, as by the name of the
     list;
-  - a near miss: accepted in the three modes, and a default build runs to
+  - a near miss: accepted in the three modes, and a build without the checker runs to
     its end under valgrind with no invalid read and prints the note. The
     receiver that is read out of a copy, and the change of another
-    element, are accepted by a plain check whatever runs beside them and
+    element, are accepted by a check with the checker off whatever runs beside them and
     run the same way (the checker compares places without their
-    subscripts and holds a receiver: only the plain check is asked). The
+    subscripts and holds a receiver: only the check with the checker off is asked). The
     pointer that comes back out of a function (`two(first(v[1]), n)`) is
     E0376 with the checker whatever runs beside it (#2754), so only the
-    plain check is asked there.
+    check with the checker off is asked there.
 
 A view parameter is not a source here: a function cannot be given a view
 and the list it is a view of (E0370), so what runs under the pointer
@@ -74,8 +74,8 @@ reaches the list by a global (#2840) or by a shared handle (#2963).
 
 --stride N takes every Nth program (the suite runs a part; the whole
 matrix is run by hand when the rule changes). --expect-open is for a
-compiler from before #2821: a change that a plain check accepts is counted
-and is no failure, and must then fail in a default build as --prove says.
+compiler from before #2821: a change that a check with the checker off accepts is counted
+and is no failure, and must then fail in a build without the checker as --prove says.
 """
 import os
 import re
@@ -329,7 +329,7 @@ def check(ironc, d, mode):
 
 
 def built(ironc, d, flags, valgrind):
-    rc, o, e = run([ironc, 'build'] + flags + ['p.iron', '-o', 'p'], d)
+    rc, o, e = run([ironc, 'build', '--borrow-check=off'] + flags + ['p.iron', '-o', 'p'], d)
     if rc != 0:
         return 'no-build: ' + (o + e).strip()[-300:]
     rc, o, e = run([valgrind, '-q', '--error-exitcode=9', './p'], d)
@@ -348,7 +348,7 @@ def one(args):
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, 'p.iron'), 'w') as f:
         f.write(program(source, view, operand, change))
-    modes = [check(ironc, d, m) for m in ([], ['--borrow-check=on'], ['--borrow-check=strict'])]
+    modes = [check(ironc, d, m) for m in (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict'])]
     problems, opens = [], []
     verdict = ' | '.join(modes)
     if change in NEAR or operand in COPIED:
@@ -373,7 +373,7 @@ def one(args):
         if EXPECT_OPEN and operand in RETURNED and label != 'default' and m == 'E0376':
             continue
         if m == 'accepted' and label == 'default':
-            opens.append('accepted by a plain check')
+            opens.append('accepted by a check with the checker off')
         else:
             problems.append('%s: %s, expected E0377' % (label, m))
     # (The Strings of the array a `pop` let go are given back, and the
@@ -448,7 +448,7 @@ def main():
             print('%s %s: %s' % ('open' if expect_open else 'FAIL', name, p))
         bad += len(problems) > 0 or (len(opens) > 0 and not expect_open)
         n_open += len(opens) > 0
-    print('%d programs, %d accepted by a plain check, %d failed' % (len(results), n_open, bad))
+    print('%d programs, %d accepted by a check with the checker off, %d failed' % (len(results), n_open, bad))
     if bad:
         return 1
     print('view_element_held_matrix OK')
