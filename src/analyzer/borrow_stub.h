@@ -75,7 +75,22 @@
  * `writes-shared(a)`, `writes-within(a)`, `hands(a>result)`,
  * `hands-part(a>b)` and `globals(o: g)`, `globals(h: g)`. In a stub of an
  * older format a function says nothing of the objects behind the handles
- * it is given: a call of it is accepted, as it was. */
+ * it is given: a call of it is accepted, as it was.
+ *
+ * Format 14 adds the summary items `task-reads(T)`, `task-writes(T)`,
+ * `task-locked(T)`, and `result-reads(T)`, `result-writes(T)`,
+ * `result-locked(T)` (#2555). In a stub of an older
+ * format nothing is said: the call is accepted, as it was.
+ *
+ * Format 15 adds a `//iron:summary` above a `drop` or a `copy` block and
+ * above `__iron_changes_blocks_<package>`, there for the blocks a consumer
+ * does not see (of a private type, of what a lambda captures): the tasks it starts, the globals
+ * it uses and, as `touches(r)` or `touches(w)`, whether it reads or writes
+ * an object its value reaches through a handle (#3684). A block without the
+ * line does none of that. It adds the function `__iron_changes_code_<name>`
+ * under the line of what the functions a public global holds start (#3673).
+ * In a stub of an older format a block may write what its value reaches,
+ * and starts nothing. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -88,7 +103,9 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 13
+#define IRON_STUB_BORROW_VERSION 15
+/* The first format that states what a `drop` or `copy` block touches. */
+#define IRON_STUB_BLOCKS_FORMAT 15
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot

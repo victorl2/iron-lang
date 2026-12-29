@@ -1,0 +1,13 @@
+-- B7: a map changed through another name of its handle is the map the code
+-- beside the task changes (#2439).
+//iron:borrow
+func main() {
+    val m = shared Map[Int, Int]()
+    val same = m
+    val t = spawn("t") {
+        for i in range(100) { m.put(i, i) }
+    }
+    for i in range(100) { same.put(i, 0) }
+    await t
+    println("{m.len()}")
+}

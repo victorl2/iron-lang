@@ -40,6 +40,13 @@ typedef enum {
  * parameter itself is a handle to, or one reached from its value. */
 #define IRON_BORROW_SHARED_OWN    1u
 #define IRON_BORROW_SHARED_WITHIN 2u
+/* `items` of a parameter. TAKEN: it may take one and use it. LOOSE: a channel
+ * that carried only new values, each reached through its item alone, may do so
+ * no longer: something else is sent on it, an item taken is kept, or the
+ * channel itself is. */
+#define IRON_BORROW_ITEMS_TAKEN 1u
+#define IRON_BORROW_ITEMS_LOOSE 2u
+#define IRON_BORROW_ITEMS_GIVEN 4u   /* what is returned may be an item: the caller's use of it decides */
 
 /* Where a handle goes: it is the result, it can be reached from the result,
  * or it is stored under a parameter, which has the bit of its slot. */
@@ -101,6 +108,12 @@ typedef struct Iron_BorrowParamSummary {
      * `hands-part(a>self.f)`. */
     uint8_t     shared_writes;
     uint64_t    hands;
+    /* What the function does with the items of a channel the parameter is or
+     * leads to (IRON_BORROW_ITEMS_*), and bit j: it sends slot j there. An
+     * item that threads may share has a lock of its own, and who takes it uses
+     * what that lock holds (#3707). The thread rule's alone, inferred only. */
+    uint8_t     items;
+    uint64_t    items_from;
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */
     const char *hands_field;
@@ -143,7 +156,18 @@ typedef struct Iron_BorrowGlobal {
     uint64_t         hands;
 } Iron_BorrowGlobal;
 
-typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE } Iron_TaskFactKind;
+/* READS and WRITES: a task the function may leave running, or that a
+ * function value it makes may start, reads (writes) an object of the named
+ * type which the caller may hold too: one it reached through what it was
+ * given, or one it hands back (#2555, #2557). LOCKED: it does so, reading
+ * or writing, under a lock the caller gave it or a global one. The RESULT forms say the same
+ * of the one task whose handle is the function's result: an `await` of the
+ * result ends it. */
+typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE, IRON_TASK_READS,
+               IRON_TASK_WRITES, IRON_TASK_LOCKED,
+               IRON_TASK_RESULT_READS, IRON_TASK_RESULT_WRITES, IRON_TASK_RESULT_LOCKED } Iron_TaskFactKind;
+static inline bool iron_task_fact_object(Iron_TaskFactKind k) { return k >= IRON_TASK_READS; }
+static inline bool iron_task_fact_result(Iron_TaskFactKind k) { return k >= IRON_TASK_RESULT_READS; }
 typedef struct {
     Iron_TaskFactKind kind;
     const char *name;
@@ -205,6 +229,10 @@ typedef struct Iron_BorrowSummary {
     bool                     reads_globals;
     bool                     writes_globals;
     bool                     detaches;        /* starts a task it does not await */
+    /* Of a `drop` or `copy` block of a library, or of all of them, read
+     * from its stub (`touches(r)`, `touches(w)`): the most it does to an
+     * object its value reaches through a handle (#3684). */
+    uint8_t                  block_touches;
     /* It touches, itself or through what it calls, a global that
      * synchronizes its users and so is in neither list above: in the hint
      * syntax `globals(guarded)`. Only B1's "one local alone holds the
@@ -215,6 +243,13 @@ typedef struct Iron_BorrowSummary {
      * (iron_borrow_global_holds_handle). Inferred only; B7 reads it: a
      * handle to the same object may be held outside the lock (#1318). */
     bool                     handle_lock;
+    /* It takes items, itself or through what it calls, from a channel that no
+     * parameter shows: a global one, or one it was handed some other way.
+     * Inferred only; the thread rule reads it (#3707). */
+    bool                     takes_items;
+    /* The inference asked whether a function that nothing names takes one, and
+     * asks again when one more does. For its loop only, no fact of the function. */
+    bool                     asks_items;
     /* It runs, itself or through what it calls, a function value that
      * nothing in it shows the function of, whatever the value's type
      * (iron_borrow_call_runs_unknown). Inferred only; B7's rule for a lock
@@ -228,6 +263,12 @@ typedef struct Iron_BorrowSummary {
      * of a parallel `for` in a default build reads it: such a function
      * may take a lock that orders the turns (#2325). */
     bool                     calls_foreign;
+    /* The signature of an interface method, when every method it can run is
+     * in view: the program has a `main`, the interface and the types that
+     * implement it are its own, and each of their methods has a body here.
+     * The summary is then what those methods do, and the call is not one
+     * of code that is not shown (#2445). */
+    bool                     all_in_view;
     /* It must run on the main thread, itself or through what it calls
      * outside a closure or a task of its own: the label of the function
      * that says so (`Window.init`), NULL when it runs anywhere. A library
@@ -242,6 +283,12 @@ typedef struct Iron_BorrowSummary {
      * `calls-unfollowed`. B7 reads it: a task may not make such a call
      * (#1763). */
     const char              *unfollowed_call;
+    /* One of those calls runs a function nothing in the program names at the
+     * call: not only the function a global `val` is bound to
+     * (iron_borrow_global_callee), whose summary says what it does. What it
+     * runs may write any global (#3673). A stub that says `calls-unfollowed`
+     * says this too. */
+    bool                     runs_any;
     /* The same for a function value held in a field (#2437): the turns of
      * a parallel `for` may not make such a call in any build. A summary
      * that was declared does not say where the value is held and has both. */
@@ -276,6 +323,10 @@ typedef struct Iron_BorrowSummary {
 
 /* The summaries of one program. */
 typedef struct Iron_BorrowSummaries Iron_BorrowSummaries;
+
+/* Iron_BorrowSummary.block_touches */
+#define IRON_BORROW_BLOCK_READS  1u
+#define IRON_BORROW_BLOCK_WRITES 2u
 
 /* E0382 on a `//iron:summary` outside the standard library and library
  * stubs (#1132): the reason, and what to do instead. */
@@ -489,6 +540,30 @@ const Iron_Node *iron_borrow_interface_signature(const struct Iron_Type *t, cons
  * function wherever it is named. NULL for anything else: a `var`, a
  * global, a field, an element, the result of a call. */
 const Iron_Node *iron_borrow_function_value(const Iron_Node *e);
+/* ── Functions held by globals (#3673) ───────────────────────────────────── */
+
+/* A global that holds functions has a declaration of its own in the table,
+ * made when it is built, and a summary: what the functions its initializer
+ * names or writes do, as for a function that names them. For
+ * `val f = func(c: shared Cell) {..}` it has the parameters and the body of
+ * the lambda. `e` names the global, or a local `val` bound to it; NULL when
+ * it names none that holds functions. */
+const Iron_Node *iron_borrow_global_code(const Iron_BorrowSummaries *table, const Iron_Node *e);
+/* The same for the global itself, by its declaration. */
+const Iron_Node *iron_borrow_code_of_global(const Iron_BorrowSummaries *table, const Iron_Node *global);
+/* The function `e` is when it is held by a global `val` bound to one: the
+ * function named, or the declaration above for a lambda. NULL for a `var`, a
+ * list, a field: which function that is depends on the run. */
+const Iron_Node *iron_borrow_global_callee(const Iron_BorrowSummaries *table, const Iron_Node *e);
+/* What inference runs over: the declarations, `*count` of them. */
+const Iron_Node *const *iron_borrow_global_codes(const Iron_BorrowSummaries *table, int *count);
+/* Can a value of the type hold a function? */
+bool iron_borrow_type_holds_function(const struct Iron_Type *t);
+/* Does the call, whose `calls-unfollowed` is known, run a function that no
+ * name in the program shows (Iron_BorrowSummary.runs_any)? */
+bool iron_borrow_call_runs_any(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                               const Iron_Node *owner);
+
 /* The function a value made a `threadsafe func` is (#2175): what
  * iron_borrow_function_value shows, and also the function or the lambda a
  * global `val` of a plain function type is bound to, itself or through
@@ -548,16 +623,14 @@ const Iron_Node *iron_borrow_called_lambda(const Iron_Node *callee);
  * call that names its function itself. */
 const Iron_Node *iron_borrow_bound_callee(const Iron_Node *call);
 const Iron_Node *iron_borrow_call_target(const Iron_BorrowSummaries *table, const Iron_Node *n);
-/* Does the method change the list, the map or the set it is called on:
- * its elements or entries, in place or by adding and removing them? One
- * list for the thread rule's writes and for what a summary records as a
- * write of the receiver (#2325). */
-bool iron_borrow_collection_method_changes(const struct Iron_Type *t, const char *method);
 /* Is the declaration code that is not in view and may take a lock: code
  * that is not Iron and not the standard library's runtime (an `extern
  * func`, a function or method of a library's `.iron-stub`), or one of the
  * standard library's atomic operations on a bare handle (#2325)? */
-bool iron_borrow_callee_foreign(const Iron_Node *decl);
+bool iron_borrow_callee_foreign(const Iron_BorrowSummary *s, const Iron_Node *decl);
+/* Has the program a `main`? Then every type of it is in view; a library's
+ * interface may be implemented by the program that uses it. */
+bool iron_borrow_whole_program(const Iron_Program *program);
 
 /* The method `type_name.method_name`, or the signature of that name in the
  * interface `type_name`; NULL when there is none. */

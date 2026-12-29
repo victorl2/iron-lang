@@ -38,7 +38,10 @@ bool iron_origin_is_library_stub(const char *filename);
 #define IRON_STUB_CHANGES_PREFIX "__iron_changes_"
 #define IRON_STUB_CHANGES_TYPES  IRON_STUB_CHANGES_PREFIX "types_"
 #define IRON_STUB_CHANGES_BLOCKS IRON_STUB_CHANGES_PREFIX "blocks_"
-/* `func_name` in the stub `filename` is one of the two. */
+/* And one for each public global that holds a function that starts a task,
+ * with the global's name. */
+#define IRON_STUB_GLOBAL_CODE    IRON_STUB_CHANGES_PREFIX "code_"
+/* `func_name` in the stub `filename` is one of them. */
 bool iron_origin_is_stub_changes_types(const char *filename, const char *func_name);
 
 /* The function a library stub declares for the library's initialization
