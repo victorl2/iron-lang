@@ -906,6 +906,73 @@ object Shelves {
         self.other = other
     }
 }
+-- #3508: a view of bytes beside a parameter that may be the same place is
+-- pinned over what may free or move the bytes of a String or a list of
+-- them, and not over a change of other numbers.
+object Log {
+    var marks: [Int]
+    var seen: Float
+    init() {
+        self.marks = []
+        self.seen = 0.0
+    }
+    func note(n: Int) {
+        self.marks.push(n)
+        if self.marks.len() > 9 { self.marks = [n] }
+        self.seen += 1.0
+    }
+}
+object Page {
+    var title: String
+    init(i: Int) { self.title = name(i) }
+}
+func quiet_view_numbers(text: Bytes, var out: [Int]) -> Int {
+    out.push(1)
+    out = [2]
+    return Int(text[0])
+}
+func quiet_view_object(text: Bytes, var log: Log) -> Int {
+    log.note(3)
+    log = Log()
+    return Int(text[0])
+}
+func quiet_view_atomic(text: Bytes, hits: AtomicInt, var out: [Int]) -> Int {
+    out.push(hits.add(1))
+    return Int(text[0])
+}
+func quiet_view_lock(text: Bytes, m: Mutex[shared Log], var out: [Int]) -> Int {
+    val g = m.lock()
+    out.push(g.get().marks.len())
+    return Int(text[0])
+}
+func kept_view_byte_list(text: Bytes, var out: [UInt8]) -> Int {
+    out.push(1)
+    return Int(text[0])
+}
+func kept_view_text(text: Bytes, var page: Page) -> Int {
+    page.title = name(4)
+    return Int(text[0])
+}
+func kept_view_optional_text(text: Bytes, var note: String?) -> Int {
+    note = null
+    return Int(text[0])
+}
+func kept_view_object_with_text(text: Bytes, var pages: [Page]) -> Int {
+    pages.clear()
+    return Int(text[0])
+}
+func kept_view_handle(text: Bytes, var page: shared Page) -> Int {
+    page = shared Page(5)
+    return Int(text[0])
+}
+func kept_view_function_value(text: Bytes, f: func() -> Void) -> Int {
+    f()
+    return Int(text[0])
+}
+func kept_view_implementor(text: Bytes, var k: Kept) -> Int {
+    k = Unlined(4)
+    return Int(text[0])
+}
 func quiet_pin_val_field(s: Shelves) -> Int { return s.fixed.rename() }
 func kept_pin_var_field(s: Shelves) -> Int { return s.other.rename() }
 func kept_pin_behind_handle(s: shared Shelves) -> Int { return s.fixed.rename() }
@@ -1036,5 +1103,20 @@ func main() {
     val shelves = Shelves(h, shared Shelf())
     val pf = quiet_pin_val_field(shelves) + kept_pin_var_field(shelves) + kept_pin_behind_handle(shared shelves.copy())
     println("{ph} {pf} {hits.get()} {open.get()}")
+    val words = name(7)
+    var log = Log()
+    var pages = [Page(1)]
+    var page = Page(2)
+    var held = shared Page(3)
+    var note: String? = name(8)
+    var bytes: [UInt8] = []
+    val locked = Mutex(shared Log())
+    val vw = quiet_view_numbers(words.bytes(), marks) + quiet_view_object(words.bytes(), log) +
+            quiet_view_atomic(words.bytes(), hits, marks) + quiet_view_lock(words.bytes(), locked, marks) +
+            kept_view_byte_list(words.bytes(), bytes) + kept_view_text(words.bytes(), page) +
+            kept_view_optional_text(words.bytes(), note) + kept_view_object_with_text(words.bytes(), pages) +
+            kept_view_handle(words.bytes(), held) + kept_view_function_value(words.bytes(), func() { }) +
+            kept_view_implementor(words.bytes(), spare_kept)
+    println("{vw}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }

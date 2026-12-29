@@ -684,6 +684,33 @@ its task cannot finish there: do not hold `val g = m.lock()` declared before
 the handle of a task that locks `m` (declare the handle first), and do not
 return before the `send` the task waits for.
 
+A receiver that does not know how many items come reads with `ch.next()`, a
+`T?` that is `null` once the channel was closed with `ch.close()` and is empty.
+Close it when nobody sends any more: `send` on a closed channel stops the
+program, and so does `recv` when no item is left.
+
+```iron
+func main() {
+    val lines = Channel[String](2)
+    val reader = spawn("reader") {
+        var n = 0
+        while true {
+            val line = lines.next()
+            if line == null { break }
+            n += line.len()
+        }
+        return n
+    }
+    for word in ["one", "two", "three"] { lines.send(word) }
+    lines.close()
+    println("{await reader}")
+}
+```
+
+```output
+11
+```
+
 To stop tasks, start them in a `TaskGroup` (no import). Stopping is a request:
 the task sees it in `Tasks.cancelled()` and returns by itself. Every call below
 waits for its tasks and gives their own answers, an `Ok` that came late too. The
@@ -715,7 +742,8 @@ true
 ```
 
 `g.race(tasks)` gives every answer, the first task to finish at index 0. In a task
-that was asked: `Time.sleep` returns early, `ch.recv_or_stop()` gives `null`,
+that was asked: `Time.sleep` returns early, `ch.recv_or_stop()` gives `null`
+(as at the end of a closed channel),
 `ch.send_or_stop(v)` gives `false` instead of waiting for room, and network and
 MySQL calls give `Err(NetError.Cancelled(..))`, `HttpError.Cancelled(phase, status)`,
 `WebSocketError.Cancelled(usable)` or `MysqlError.Cancelled(not_delivered)`. A
