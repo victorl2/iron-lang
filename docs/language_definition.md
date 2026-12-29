@@ -4041,8 +4041,11 @@ with `//iron:caps` above it or above its object (there, the bound of the
 object is the declaration of its runtime functions; its Iron methods are
 inferred). A library is used through its stub, which states the
 capabilities of each public function (section 6.9.11); a stub that states
-none has every capability.<!-- unreleased --> It does not state what the
-initializers of the library's globals do.<!-- /unreleased -->
+none has every capability.<!-- unreleased --> The program runs the
+library's initialization before `main`, even if it calls no function of
+the library. The program's package bound applies to that initialization.
+If the stub gives no capabilities for it, it counts as having them
+all.<!-- /unreleased -->
 
 **The report.** `iron check --report-caps` (or `ironc check FILE
 --report-caps`) lists each function of the program with its capabilities,
@@ -4058,7 +4061,8 @@ capabilities: io 2, time 1
 ```
 <!-- unreleased -->
 A global whose initializer has a capability has a line too, marked
-`(initializer)`; the others are not listed.
+`(initializer)`; the others are not listed. The same holds for the
+initialization of each library used through a stub.
 <!-- /unreleased -->
 
 `--report-caps=json` prints the same as one JSON object: `functions`, each
@@ -10382,7 +10386,11 @@ Each public function and method also has the `//iron:caps` of what it
 may use (section 5.11), `none` included, and a public object whose blocks
 use a capability has `//iron:caps blocks LIST`; `blocks` is accepted only in
 a stub. A stub of an earlier format states no capabilities: each of its
-functions and types has them all.
+functions and types has them all.<!-- unreleased --> Above
+`__iron_library_init_NAME`, `//iron:caps` lists what the initializers of
+the library's globals may use, including the initialization of libraries
+it uses in turn. A library whose initialization needs no capability
+states `//iron:caps none`.<!-- /unreleased -->
 
 The compiler writes `//iron:stamp` and `//iron:changes`; `//iron:stamp`
 anywhere but above a function, a method or an object of a stub, or with
@@ -15828,6 +15836,11 @@ compiler flags (separated by spaces, at most 16) to the compilation of the
 program and of the runtime built into it, for example
 `IRON_CFLAGS="-g -fsanitize=address,undefined" iron build` for a sanitizer
 build.
+<!-- unreleased -->
+A library build passes the same flags to the C compiler for the objects
+in its archive. To instrument a library and its caller, set `IRON_CFLAGS`
+when building each of them.
+<!-- /unreleased -->
 
 `iron debug` builds the program with `--debug` and starts gdb on it (lldb
 on macOS; `--gdb` and `--lldb` choose), `iron dap` is the debug adapter
