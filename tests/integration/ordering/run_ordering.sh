@@ -31,6 +31,9 @@ if [ "${1:-}" = "--tsan" ]; then
     shift
 fi
 IRONC="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../../support/borrow_mode.sh"
+build_unchecked
 MEASURE=""
 if [ -n "${2:-}" ]; then
     MEASURE="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"

@@ -12,7 +12,7 @@
 # (#2032, #2088): a String, a handle and a function value are retained; a
 # list, a map, a set and what an object, an optional or an enum payload owns
 # are pinned. So each program of for_round_iface_handed does one of two
-# things, in the default mode, with --release, --debug and --no-optimize:
+# things, without the checker, with --release, --debug and --no-optimize:
 #   reads_*.iron    the method replaces a part that is retained: the callee
 #       reads the value as it was when the call was made, and the program
 #       runs to its end without a memory error or a leak;
@@ -30,12 +30,15 @@
 # argument of a method called on the element itself, as an earlier argument
 # of a call whose later argument changes the element, and as the binding of
 # a type match; the implementor is plain, has a drop block, is nocopy or
-# owns a Mutex. A default build accepts each program; with
+# owns a Mutex. A build without the checker accepts each program; with
 # --borrow-check=on and strict each is E0377.
 # Usage: for_round_iface_handed_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "for_round_iface_handed_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -53,7 +56,7 @@ for f in "${TESTS}"/integration/for_round_iface_handed/*.iron; do
     name="$(basename "${f}" .iron)"
     expected="${f%.iron}.expected"
     [ -f "${expected}" ] || fail "no expected output: ${f}"
-    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected without the checker: ${f}"; }
     for mode in "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode}): ${f}"; }

@@ -30,7 +30,7 @@ This writes one program for every combination that makes sense of
 
 and requires of each program `ironc check` accepts
 
-  - a default build makes no invalid read, write or free under valgrind;
+  - a build without the checker makes no invalid read, write or free under valgrind;
   - it runs to its end or is stopped by the runtime with a message;
   - it ends as its twin does, the same program with the object in a
     variable, a field or an element instead of behind the handle: the same
@@ -406,11 +406,11 @@ def outcome(ironc, d, stem, src, valgrind):
     """(how it ends, what it printed)"""
     with open(os.path.join(d, stem + '.iron'), 'w') as f:
         f.write(src)
-    rc, o, e = run([ironc, 'check', stem + '.iron'], d)
+    rc, o, e = run([ironc, 'check', '--borrow-check=off', stem + '.iron'], d)
     if rc != 0:
         found = sorted(set(re.findall(r'error\[(E\d+)\]', o + e)))
         return 'rejected: %s' % (','.join(found) or 'rc=%d' % rc), ''
-    rc, o, e = run([ironc, 'build', stem + '.iron', '-o', stem], d)
+    rc, o, e = run([ironc, 'build', '--borrow-check=off', stem + '.iron', '-o', stem], d)
     if rc != 0:
         return 'no-build: ' + (o + e).strip()[-300:], ''
     rc, o, e = run([valgrind, '-q', '--error-exitcode=9', './' + stem], d)
