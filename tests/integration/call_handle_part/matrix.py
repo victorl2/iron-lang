@@ -23,7 +23,7 @@ One program is written for every combination of
            (CHANGED by CHANGES)
 
 and beside it its twin, which binds the handle first. Required of every
-program `ironc check` accepts, in a default build under valgrind:
+program `ironc check` accepts, in a build without the checker under valgrind:
 
   - no invalid read, write or free and no lost block;
   - it ends as the twin does: with status 0, or with the same message of
@@ -335,7 +335,7 @@ End = collections.namedtuple('End', 'kind detail lines drops')
 def outcome(ironc, valgrind, d, stem, src):
     with open(os.path.join(d, stem + '.iron'), 'w') as f:
         f.write(src)
-    rc, o, e = run([ironc, 'build', stem + '.iron', '-o', stem], d)
+    rc, o, e = run([ironc, 'build', '--borrow-check=off', stem + '.iron', '-o', stem], d)
     if rc != 0:
         found = sorted(set(re.findall(r'error\[(E\d+)\]', o + e)))
         return End('rejected' if found else 'no-build', ','.join(found) or (o + e)[-300:], [], None)

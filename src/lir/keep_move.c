@@ -185,7 +185,9 @@ static bool km_quiet_object(IronLIR_Module *m, KmNames *copy_methods,
         return km_loud(q, "an object the runtime implements");
     if (!m->user_glue_known || shgeti(m->user_glue, od->name) >= 0)
         return km_loud(q, "a drop or a copy block");
-    if (shgeti(copy_methods, od->name) >= 0) return km_loud(q, "a method named copy");
+    /* (a lookup in an empty table makes one, which only this copy of the
+     * pointer would hold) */
+    if (copy_methods && shgeti(copy_methods, od->name) >= 0) return km_loud(q, "a method named copy");
     /* An object that holds itself (in a list, an optional): quiet
      * unless something else in it is not. */
     for (int i = 0; i < q->depth; i++)
@@ -797,7 +799,7 @@ static bool km_forward_hold(const IronLIR_Func *fn, const IronLIR_Block *blk, in
         if (in->call.args[0] != pv) continue;
         /* (A hold of an interface value that yields the value the call
          * is given has a third operand, that value: #2088.) */
-        if ((strcmp(n, "$hold_pin") == 0 && in->call.arg_count == 1) ||
+        if ((strcmp(n, "$hold_pin") == 0 && (in->call.arg_count == 1 || in->call.pin_row)) ||
             (strcmp(n, "$match_hold") == 0 &&
              (in->call.arg_count == 2 || iron_lir_hold_yields(fn, in))))
             *pin = in;
@@ -808,7 +810,7 @@ static bool km_forward_hold(const IronLIR_Func *fn, const IronLIR_Block *blk, in
     for (int j = i + 1; j < blk->instr_count; j++) {
         IronLIR_Instr *in = blk->instrs[j];
         if (in->kind == IRON_LIR_FUNC_REF) continue;
-        if (in->kind != IRON_LIR_CALL || in->call.arg_count != 1) break;
+        if (in->kind != IRON_LIR_CALL || (in->call.arg_count != 1 && !in->call.pin_row)) break;
         const char *n = km_call_name(fn, in);
         if (!n) break;
         bool list = strcmp(n, "$hold_unpin") == 0;
@@ -818,7 +820,7 @@ static bool km_forward_hold(const IronLIR_Func *fn, const IronLIR_Block *blk, in
             if (*unpin) return false;
             *unpin = in;
         }
-        if (keyed && *pin && (*pin)->call.arg_count >= 2 &&
+        if (keyed && *pin && (*pin)->call.arg_count >= 2 && !(*pin)->call.pin_row &&
             in->call.args[0] == (*pin)->call.args[1]) {
             if (*unpin) return false;
             *unpin = in;
@@ -826,7 +828,7 @@ static bool km_forward_hold(const IronLIR_Func *fn, const IronLIR_Block *blk, in
     }
     if (!*pin && !*unpin) return true;
     if (!*pin || !*unpin) return false;
-    bool keyed = (*pin)->call.arg_count >= 2;
+    bool keyed = (*pin)->call.arg_count >= 2 && !(*pin)->call.pin_row;
     const char *un = km_call_name(fn, *unpin);
     if (strcmp(un, keyed ? "$match_unhold" : "$hold_unpin") != 0) return false;
     /* Nothing else lets go of this hold, and the key holds nothing else. */
@@ -1163,6 +1165,7 @@ static bool km_patch_site(IronLIR_Func *fn, IronLIR_Instr *site, IronLIR_ValueId
         /* The list as it was given, in place of its clone. */
         Iron_Type *t = site->type;
         IronLIR_ValueId id = site->id;
+        arrfree(site->call.args);
         memset(&site->call, 0, sizeof(site->call));
         site->kind = IRON_LIR_LOAD;
         site->id = id;

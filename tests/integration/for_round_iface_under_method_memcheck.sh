@@ -14,8 +14,8 @@
 #       round started with where the same program with an implementor kept
 #       in its column showed the ones the method left. Such a round now
 #       reads its element where it lies, as it did for the column: in the
-#       default mode, with --release, --debug and --no-optimize, without a
-#       memory error or a leak. A default build accepts each; with
+#       unchecked mode, with --release, --debug and --no-optimize, without a
+#       memory error or a leak. A build without the checker accepts each; with
 #       --borrow-check=on and strict the call that runs the method is E0377
 #       (a call through an interface has the clashes of the methods that
 #       implement it).
@@ -27,6 +27,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "for_round_iface_under_method_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -35,7 +38,7 @@ trap 'rm -rf "${work}"' EXIT
 in_place=0
 for f in "${TESTS}"/integration/for_round_iface_under_method/*.iron; do
     name="$(basename "${f}" .iron)"
-    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected without the checker: ${f}"; }
     for mode in "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode}): ${f}"; }
@@ -66,7 +69,7 @@ done
 stops=0
 for f in "${TESTS}"/integration/for_round_iface_under_method_stops/*.iron; do
     name="stop_$(basename "${f}" .iron)"
-    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected without the checker: ${f}"; }
     for flavor in "" "--release"; do
         (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }

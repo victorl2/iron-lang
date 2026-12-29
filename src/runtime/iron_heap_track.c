@@ -29,7 +29,7 @@
 #include <stdlib.h>  /* malloc, free, abort */
 #include <string.h>  /* memset (DBG-01 poison) */
 #include <stdbool.h>
-/* The size of a block of the allocator (iron_view_free_check). */
+/* The size of a block of the allocator (block_size). */
 #if defined(__APPLE__)
 #include <malloc/malloc.h>
 #elif defined(_WIN32) || defined(__linux__) || defined(__EMSCRIPTEN__)
@@ -196,7 +196,9 @@ bool iron_gen_end(uint64_t gen) {
     return true;
 }
 
+static void guard_shelf_thread_exit(void);
 void iron_gen_thread_exit(void) {
+    guard_shelf_thread_exit();
     if (t_gen_nfree == 0) return;
     gen_lock();
     if (s_gen_nfree + (size_t)t_gen_nfree > s_gen_cap) {
@@ -229,27 +231,36 @@ static iron_spin_t s_pin_lock = IRON_SPIN_INIT;
  * at `end` (NULL for the other kinds), 5 the same for a view of bytes, which
  * may be the text of a String */
 #define PIN_IS_VIEW(kind) ((kind) == 4 || (kind) == 5)
-/* `rows`: how many of the `count` pins of a list are of an element lent by
- * its position (iron_list_row_pin, #2884) */
+/* `row`: the index + 1 of the element a call has where it is
+ * (iron_list_row_pin, #2884, #3153), 0 for any other pin. Such a pin is an
+ * entry of its own, and a pin of the list to who asks for one (kind 0). */
 static struct {
     const void *buf;
     const void *end;
-    uint64_t    count, rows;
+    uint64_t    count;
+    int64_t     row;
     int64_t     id;     /* of the pin of a view, which is one entry each; 0 */
     int         kind;
 } *s_pins;
 static size_t s_npins, s_pincap;
 
-static void pin_lock(void)   { iron_spin_lock(&s_pin_lock); }
+/* pin_lock is for everything that may look at the guards of lent values
+ * (s_guards): it first brings in those the threads keep on shelves of their
+ * own (guard_shelf_add, #3558), so that whoever holds it sees every guard
+ * there is. pin_lock_no_guards is for what only touches the other tables
+ * under this lock; a function that takes it must not read s_guards. */
+static void guard_shelves_gather(void);
+static void pin_lock_no_guards(void) { iron_spin_lock(&s_pin_lock); }
+static void pin_lock(void)   { pin_lock_no_guards(); guard_shelves_gather(); }
 static void pin_unlock(void) { iron_spin_unlock(&s_pin_lock); }
 
-static void addr_pin_entry(const void *buf, const void *end, int kind, uint64_t rows, int64_t *id) {
+static void addr_pin_entry(const void *buf, const void *end, int kind, int64_t row, int64_t *id) {
     static int64_t last_id;
     pin_lock();
     size_t i = 0;
     /* (Two views that start at one place end where each ends.) */
     if (id) i = s_npins;
-    while (i < s_npins && !(s_pins[i].buf == buf && s_pins[i].kind == kind)) i++;
+    while (i < s_npins && !(s_pins[i].buf == buf && s_pins[i].kind == kind && s_pins[i].row == row)) i++;
     if (i == s_npins) {
         if (s_npins == s_pincap) {
             size_t cap = s_pincap ? s_pincap * 2 : 16;
@@ -263,12 +274,11 @@ static void addr_pin_entry(const void *buf, const void *end, int kind, uint64_t 
         s_pins[s_npins].id = 0;
         if (id) *id = s_pins[s_npins].id = ++last_id;
         s_pins[s_npins].count = 0;
-        s_pins[s_npins].rows = 0;
+        s_pins[s_npins].row = row;
         s_pins[s_npins].kind = kind;
         s_npins++;
     }
     s_pins[i].count++;
-    s_pins[i].rows += rows;
     atomic_fetch_add_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
     pin_unlock();
 }
@@ -277,15 +287,12 @@ static void addr_pin(const void *buf, int kind) { addr_pin_entry(buf, NULL, kind
 static void addr_pin_to(const void *buf, const void *end, int kind, int64_t *id) {
     addr_pin_entry(buf, end, kind, 0, id);
 }
-static void addr_pin_rows(const void *buf, int kind, uint64_t rows) {
-    addr_pin_entry(buf, NULL, kind, rows, NULL);
-}
+static void addr_pin_row(const void *buf, int kind, int64_t row) { addr_pin_entry(buf, NULL, kind, row, NULL); }
 
-static void addr_unpin_rows(const void *buf, int kind, uint64_t rows) {
+static void addr_unpin_row(const void *buf, int kind, int64_t row) {
     pin_lock();
     for (size_t i = 0; i < s_npins; i++) {
-        if (s_pins[i].buf != buf || s_pins[i].kind != kind) continue;
-        s_pins[i].rows -= rows;
+        if (s_pins[i].buf != buf || s_pins[i].kind != kind || s_pins[i].row != row) continue;
         if (--s_pins[i].count == 0) s_pins[i] = s_pins[--s_npins];
         atomic_fetch_sub_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
         break;
@@ -293,7 +300,7 @@ static void addr_unpin_rows(const void *buf, int kind, uint64_t rows) {
     pin_unlock();
 }
 
-static void addr_unpin(const void *buf, int kind) { addr_unpin_rows(buf, kind, 0); }
+static void addr_unpin(const void *buf, int kind) { addr_unpin_row(buf, kind, 0); }
 
 /* Whether the last pinned interface value a check of this thread found
  * was one a call uses as an implementor (kind 3), for the text of the
@@ -420,21 +427,23 @@ void iron_elem_pins_share_slow(void) {
     pin_unlock();
 }
 
+/* The index of the element of the vector (its length at `len`, its elements
+ * at `data`) that is pinned by `p`, or has what is pinned in its bytes: a
+ * place the element holds by value goes with it. -1 when there is none. */
+static int64_t pinned_elem_index(const IronOptPin *p, const void *len, const char *data, size_t elem_size) {
+    const char *at = opt_pin_addr(p);
+    if (at == (const char *)len && p->need) return (int64_t)p->need - 1;
+    uintptr_t off = (uintptr_t)at - (uintptr_t)data;
+    if (elem_size == 0 || off >= (uintptr_t)*(const uint32_t *)len * elem_size) return -1;
+    return (int64_t)(off / elem_size);
+}
+
 /* Whether the element pinned by `p` is one of those that leave their
- * slots, or lies in one: a pin in the bytes of an element is of a place
- * the element holds by value, which goes with it. */
+ * slots, or lies in one. */
 static bool elem_shifted(const IronOptPin *p, const void *len, const char *data, size_t elem_size,
                          int64_t index, int64_t gone) {
-    const char *at = opt_pin_addr(p);
-    int64_t i;
-    if (at == (const char *)len && p->need) {
-        i = (int64_t)p->need - 1;
-    } else {
-        uintptr_t off = (uintptr_t)at - (uintptr_t)data;
-        if (elem_size == 0 || off >= (uintptr_t)*(const uint32_t *)len * elem_size) return false;
-        i = (int64_t)(off / elem_size);
-    }
-    if (i < index) return false;
+    int64_t i = pinned_elem_index(p, len, data, elem_size);
+    if (i < 0 || i < index) return false;
     s_opt_hit_element = true;
     s_opt_hit_moved = i >= index + gone;
     return true;
@@ -449,6 +458,33 @@ bool iron_bvec_shift_hits(const void *len, const void *data, size_t elem_size, i
         uint32_t n = atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed);
         for (uint32_t i = 0; i < n && !hit; i++)
             hit = elem_shifted(&s_shared_elems[i], len, data, elem_size, index, gone);
+        pin_unlock();
+    }
+    return hit;
+}
+
+/* Whether a reverse or a sort of the elements at `data`, of a bounded vector
+ * or an array of fixed size whose length is kept at `len`, takes the element
+ * pinned by `p` out of its slot. A reverse leaves the middle one of an odd
+ * number where it is. */
+static bool elem_reordered(const IronOptPin *p, const void *len, const char *data, size_t elem_size,
+                           bool reversed) {
+    int64_t i = pinned_elem_index(p, len, data, elem_size);
+    if (i < 0 || (reversed && i == (int64_t)*(const uint32_t *)len - 1 - i)) return false;
+    s_opt_hit_element = s_opt_hit_moved = true;
+    return true;
+}
+
+bool iron_elems_reordered_hit(const void *len, const void *data, size_t elem_size, bool reversed) {
+    if (*(const uint32_t *)len < 2) return false;
+    bool hit = false;
+    for (uint32_t i = iron_opt_pin_count; i > 0 && !hit; i--)
+        hit = elem_reordered(opt_pin_slot(i - 1), len, data, elem_size, reversed);
+    if (!hit && atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) {
+        pin_lock();
+        uint32_t n = atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed);
+        for (uint32_t i = 0; i < n && !hit; i++)
+            hit = elem_reordered(&s_shared_elems[i], len, data, elem_size, reversed);
         pin_unlock();
     }
     return hit;
@@ -554,26 +590,30 @@ void iron_list_unpin(const void *buf, uint64_t gen) {
     if (buf) addr_unpin(buf, 0);
 }
 
-uint64_t iron_list_row_pin(const void *buf) {
-    if (buf) addr_pin_rows(buf, 0, 1);
+uint64_t iron_list_row_pin(const void *buf, int64_t index) {
+    if (buf) addr_pin_row(buf, 0, index + 1);
     return iron_gen_new(false);
 }
 
-void iron_list_row_unpin(const void *buf, uint64_t gen) {
+void iron_list_row_unpin(const void *buf, uint64_t gen, int64_t index) {
     (void)iron_gen_end(gen);
-    if (buf) addr_unpin_rows(buf, 0, 1);
+    if (buf) addr_unpin_row(buf, 0, index + 1);
 }
 
-void iron_list_row_hold(const void *buf) { if (buf) addr_pin_rows(buf, 0, 1); }
-void iron_list_row_unhold(const void *buf) { if (buf) addr_unpin_rows(buf, 0, 1); }
+void iron_list_row_hold(const void *buf, int64_t index) { if (buf) addr_pin_row(buf, 0, index + 1); }
+void iron_list_row_unhold(const void *buf, int64_t index) { if (buf) addr_unpin_row(buf, 0, index + 1); }
 
-bool iron_list_row_is_lent(const void *buf) {
-    bool lent = false;
+bool iron_list_row_moves(const void *buf, int64_t count, bool reversed) {
+    bool moves = false;
+    if (count < 2) return false;
     pin_lock();
-    for (size_t i = 0; i < s_npins && !lent; i++)
-        lent = s_pins[i].buf == buf && s_pins[i].kind == 0 && s_pins[i].rows > 0;
+    for (size_t i = 0; i < s_npins && !moves; i++) {
+        if (s_pins[i].buf != buf || s_pins[i].kind != 0 || s_pins[i].row == 0) continue;
+        int64_t at = s_pins[i].row - 1;
+        moves = !reversed || at != count - 1 - at;
+    }
     pin_unlock();
-    return lent;
+    return moves;
 }
 
 /* ── The pin of an element lent by value (#2310) ─────────────────────────
@@ -791,7 +831,7 @@ void iron_view_sort_check(const void *base, int64_t count, size_t stride,
 }
 
 /* The bytes of a block of the allocator from its start. Where the platform
- * does not say, only a view that starts with the block is found. */
+ * does not say, only what starts with the block is found. */
 static size_t block_size(const void *block) {
 #if defined(_WIN32)
     return _msize((void *)(uintptr_t)block);
@@ -1114,8 +1154,17 @@ static struct {
     /* With `copy`: replacing the object ends the entry and does not stop
      * the program (iron_lent_copy_ends_replaced). */
     bool ends;
+    /* A track whose element the variable of a loop is a copy of, once a
+     * view was made of an array in that variable (#3105): the bytes at
+     * `off` in the variable at `var` stand for the ones at `at`. 0 on
+     * every other entry. */
+    uintptr_t var;
 } *s_guards;
 static size_t s_nguards, s_guardcap;
+
+/* The entries of s_guards and s_gone: while there are none, a key can only
+ * be on the shelf of its own thread (guard_shelf_add). */
+static _Atomic uint64_t s_guards_shared;
 
 /* One more entry, a copy of `e`. Called with the pin lock held. */
 static void guard_put(const __typeof__(*s_guards) *e) {
@@ -1128,10 +1177,148 @@ static void guard_put(const __typeof__(*s_guards) *e) {
         s_guardcap = cap;
     }
     s_guards[s_nguards++] = entry;
+    atomic_fetch_add_explicit(&s_guards_shared, 1, memory_order_relaxed);
     if (entry.home) atomic_fetch_add_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
     /* The moves the holds follow are followed by the guards as well. */
     atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
+}
+
+/* ── The guards a thread keeps to itself (#3558) ─────────────────────────
+ * A function that hands a lent object on takes a guard for that call and
+ * gives it back after it (iron_lent_guard_object, iron_lent_unguard), and
+ * between the two hardly anybody asks. In one table all threads met at its
+ * lock twice for each such call. So a plain guard of an object goes on a
+ * shelf of the thread that takes it, under a lock no other thread wants
+ * until somebody asks. Who asks takes the pin lock, and pin_lock moves what
+ * lies on every shelf into s_guards before anything is looked at: from
+ * there on it is a guard like any other, and its end finds it there.
+ *
+ * iron_lent_guard_count and iron_match_hold_count, which say without a lock
+ * whether there is anything to ask, count a shelf that holds something as
+ * one. A guard that was taken before the question (by the order of the
+ * program) is therefore never missed: its shelf was counted before.
+ *
+ * A shelf is never freed and never moves, so a thread that ends without
+ * telling the runtime leaves one that can still be read. */
+#define GUARD_SHELF_ROOM 32
+#define GUARD_SHELVES_FIRST 64      /* without the allocator */
+typedef struct GuardShelf {
+    _Alignas(64) iron_spin_t lock;
+    _Atomic uint32_t n;             /* written under `lock` */
+    struct { const void *key; uintptr_t at; size_t size; } e[GUARD_SHELF_ROOM];
+    struct GuardShelf *next;        /* all of them; never changes once linked */
+    struct GuardShelf *next_free;   /* under the pin lock */
+} GuardShelf;
+static GuardShelf s_first_shelves[GUARD_SHELVES_FIRST];
+static size_t s_nfirst_shelves;                 /* under the pin lock */
+static GuardShelf *s_shelves, *s_free_shelves;  /* under the pin lock */
+static _Thread_local GuardShelf *t_shelf;
+
+static void shelf_counted(bool in) {
+    if (in) {
+        atomic_fetch_add_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
+    } else {
+        atomic_fetch_sub_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
+        atomic_fetch_sub_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
+    }
+}
+
+/* What lies on `sh` goes into s_guards. Called with the pin lock held. The
+ * entries are counted there before the shelf stops being counted. */
+static void guard_shelf_empty(GuardShelf *sh) {
+    if (atomic_load_explicit(&sh->n, memory_order_relaxed) == 0) return;
+    iron_spin_lock(&sh->lock);
+    uint32_t n = atomic_load_explicit(&sh->n, memory_order_relaxed);
+    for (uint32_t i = 0; i < n; i++) {
+        __typeof__(*s_guards) e;
+        memset(&e, 0, sizeof e);
+        e.key = sh->e[i].key;
+        e.at = sh->e[i].at;
+        e.size = sh->e[i].size;
+        e.whole = true;
+        e.count = 1;
+        guard_put(&e);
+    }
+    if (n) {
+        /* (release: the thread of the shelf that reads this 0 without the
+         * lock then sees s_guards_shared with its entries, guard_shelf_end) */
+        atomic_store_explicit(&sh->n, 0, memory_order_release);
+        shelf_counted(false);
+    }
+    iron_spin_unlock(&sh->lock);
+}
+
+static void guard_shelves_gather(void) {
+    for (GuardShelf *sh = s_shelves; sh; sh = sh->next) guard_shelf_empty(sh);
+}
+
+/* The shelf of this thread; NULL without memory for one (the guard then
+ * goes into the table). */
+static GuardShelf *guard_shelf(void) {
+    if (t_shelf) return t_shelf;
+    pin_lock_no_guards();
+    GuardShelf *sh = s_free_shelves;
+    if (sh) {
+        s_free_shelves = sh->next_free;
+    } else {
+        if (s_nfirst_shelves < GUARD_SHELVES_FIRST) {
+            sh = &s_first_shelves[s_nfirst_shelves++];
+        } else {
+            sh = iron_mem_alloc_aligned(sizeof *sh, 64);
+            if (sh) memset(sh, 0, sizeof *sh);
+        }
+        if (sh) {
+            sh->next = s_shelves;
+            s_shelves = sh;
+        }
+    }
+    pin_unlock();
+    return t_shelf = sh;
+}
+
+/* False: the shelf is full, or there is none. */
+static bool guard_shelf_add(const void *key, const void *addr, size_t size) {
+    GuardShelf *sh = guard_shelf();
+    if (!sh) return false;
+    iron_spin_lock(&sh->lock);
+    uint32_t n = atomic_load_explicit(&sh->n, memory_order_relaxed);
+    if (n < GUARD_SHELF_ROOM) {
+        sh->e[n].key = key;
+        sh->e[n].at = (uintptr_t)addr;
+        sh->e[n].size = size;
+        if (n == 0) shelf_counted(true);
+        atomic_store_explicit(&sh->n, n + 1, memory_order_relaxed);
+    }
+    iron_spin_unlock(&sh->lock);
+    return n < GUARD_SHELF_ROOM;
+}
+
+/* The guards of `key` on the shelf of this thread end. */
+static void guard_shelf_end(const void *key) {
+    GuardShelf *sh = t_shelf;
+    if (!sh || atomic_load_explicit(&sh->n, memory_order_acquire) == 0) return;
+    iron_spin_lock(&sh->lock);
+    uint32_t had = atomic_load_explicit(&sh->n, memory_order_relaxed), n = had;
+    for (uint32_t i = n; i-- > 0;)
+        if (sh->e[i].key == key) sh->e[i] = sh->e[--n];
+    atomic_store_explicit(&sh->n, n, memory_order_relaxed);
+    if (had && !n) shelf_counted(false);
+    iron_spin_unlock(&sh->lock);
+}
+
+/* This thread ends: a guard it leaves behind goes on counting, as it did
+ * in the table, and the shelf goes to the next thread. */
+static void guard_shelf_thread_exit(void) {
+    GuardShelf *sh = t_shelf;
+    if (!sh) return;
+    t_shelf = NULL;
+    pin_lock_no_guards();
+    guard_shelf_empty(sh);
+    sh->next_free = s_free_shelves;
+    s_free_shelves = sh;
+    pin_unlock();
 }
 
 /* The entry at `g` goes; the last one takes its place. Called with the pin
@@ -1139,6 +1326,7 @@ static void guard_put(const __typeof__(*s_guards) *e) {
 static void guard_del(size_t g) {
     if (s_guards[g].home) atomic_fetch_sub_explicit(&iron_list_pin_count, 1, memory_order_relaxed);
     s_guards[g] = s_guards[--s_nguards];
+    atomic_fetch_sub_explicit(&s_guards_shared, 1, memory_order_relaxed);
     atomic_fetch_sub_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
     atomic_fetch_sub_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
 }
@@ -1204,6 +1392,7 @@ static struct {
     bool changed, lent;
     bool ends;                  /* releasing it ends the entry (iron_lent_copy_ends_replaced) */
     uintptr_t changed_at;       /* where it lay when it was changed */
+    uintptr_t var;              /* as for a track */
 } *s_gone;
 static size_t s_ngone, s_gonecap;
 
@@ -1223,12 +1412,14 @@ static void gone_put(const __typeof__(*s_gone) *e) {
     memcpy(bytes, entry.bytes, entry.size);
     entry.bytes = bytes;
     s_gone[s_ngone++] = entry;
+    atomic_fetch_add_explicit(&s_guards_shared, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
 }
 
 static void gone_del(size_t i) {
     free(s_gone[i].bytes);
     s_gone[i] = s_gone[--s_ngone];
+    atomic_fetch_sub_explicit(&s_guards_shared, 1, memory_order_relaxed);
     atomic_fetch_sub_explicit(&iron_lent_guard_count, 1, memory_order_relaxed);
 }
 
@@ -1266,6 +1457,7 @@ static void lent_object_leaves(void *leaving, size_t off, size_t size, size_t al
     e.type = type;
     e.bytes = (unsigned char *)at;
     e.loop = s_guards[best].loop;
+    e.var = s_guards[best].var;
     gone_put(&e);
 }
 
@@ -1471,6 +1663,25 @@ int iron_lent_same_string(const Iron_String *a, const Iron_String *b) {
     if (a->heap.flags & 1) return a->heap.data == b->heap.data ? IRON_LENT_SAME_OWNS : 0;
     return a->sso.len == b->sso.len && a->sso.len <= IRON_STRING_SSO_MAX &&
            memcmp(a->sso.data, b->sso.data, a->sso.len) == 0;
+}
+
+/* The `home` of a track in a block nothing names: a view is an address and
+ * a length, and what it was made of is not known where it is read (#3105).
+ * It ends with the block all the same: what gives a block back or empties
+ * a list says which bytes those are (iron_lent_bytes_gone). */
+#define VIEW_HOME ((uintptr_t)1)
+
+/* The `size` bytes at `lo` hold nothing any more. Is one of them read by an
+ * operation that was lent an element found through a view? If not, what
+ * goes by them ends. Called with the pin lock held. */
+static bool guards_bytes_gone(uintptr_t lo, size_t size, bool stops) {
+    for (size_t g = s_nguards; g-- > 0;) {
+        if (s_guards[g].home != VIEW_HOME || s_guards[g].track || s_guards[g].at - lo >= size) continue;
+        if (stops) return true;
+        guard_del(g);
+    }
+    tracks_split(lo, size, true);
+    return false;
 }
 
 /* The block at `home` ends or loses what is in it (a list that is cleared
@@ -1763,6 +1974,7 @@ void iron_lent_guard(const void *key, const void *addr, size_t size) {
 }
 
 void iron_lent_guard_object(const void *key, const void *addr, size_t size) {
+    if (!addr || size == 0 || guard_shelf_add(key, addr, size)) return;
     guard_add(key, addr, size, true, false, false, NULL, 0);
 }
 
@@ -1922,6 +2134,100 @@ void iron_lent_track_part(const void *span, const void *addr, size_t size, size_
     pin_unlock();
 }
 
+/* A round of a loop over a view has begun (#3105). The loop reads each
+ * element where the view has it, `addr`, so the element is there now, and
+ * `key` follows it from here. Where the view is of an array in the variable
+ * of a loop around this one (iron_lent_track_var), the element is where
+ * the element of that loop is, or what is left of it. */
+void iron_lent_track_at(const void *key, const void *addr, size_t size, IronLentParts parts) {
+    if (!addr || size == 0) return;
+    uintptr_t lo = (uintptr_t)addr, hi = lo + size;
+    bool in_variable = false;
+    pin_lock();
+    uint64_t loop = ++s_track_loops;
+    size_t n = s_nguards;
+    for (size_t g = 0; g < n; g++) {
+        if (!s_guards[g].track || !s_guards[g].var) continue;
+        uintptr_t from = s_guards[g].var + s_guards[g].off, to = from + s_guards[g].size;
+        uintptr_t a = from > lo ? from : lo, b = to < hi ? to : hi;
+        if (a >= b) continue;
+        in_variable = true;
+        __typeof__(*s_guards) e = s_guards[g];
+        e.key = key;
+        e.at += a - from;
+        e.off = a - lo;
+        e.size = b - a;
+        e.var = 0;
+        e.first = 0;
+        e.parts = parts;
+        e.whole_size = size;
+        e.loop = loop;
+        guard_put(&e);
+    }
+    /* What left the element of that loop is no less gone here. */
+    n = s_ngone;
+    for (size_t i = 0; i < n; i++) {
+        uintptr_t at = s_gone[i].var + s_gone[i].off;
+        if (!s_gone[i].var || s_gone[i].lent || at < lo || at + s_gone[i].size > hi) continue;
+        in_variable = true;
+        __typeof__(*s_gone) e = s_gone[i];
+        e.key = key;
+        e.first = 0;
+        e.off = at - lo;
+        e.loop = loop;
+        e.var = 0;
+        gone_put(&e);
+    }
+    if (!in_variable) {
+        __typeof__(*s_guards) e;
+        memset(&e, 0, sizeof e);
+        e.key = key;
+        e.at = lo;
+        e.size = size;
+        e.count = 1;
+        e.track = true;
+        e.home = VIEW_HOME;
+        e.parts = parts;
+        e.whole_size = size;
+        e.loop = loop;
+        guard_put(&e);
+    }
+    pin_unlock();
+}
+
+/* A view is made of an array in the variable at `var` of the round `round`,
+ * whose element the round follows. */
+void iron_lent_track_var(const void *round, const void *var) {
+    pin_lock();
+    for (size_t g = 0; g < s_nguards; g++)
+        if (s_guards[g].track && s_guards[g].key == round) s_guards[g].var = (uintptr_t)var;
+    for (size_t i = 0; i < s_ngone; i++)
+        if (s_gone[i].key == round && !s_gone[i].lent) s_gone[i].var = (uintptr_t)var;
+    pin_unlock();
+}
+
+/* The `size` bytes at `from` are about to be given back, or the list in
+ * them emptied (#3105, IRON_LENT_BYTES_GONE). */
+void iron_lent_bytes_gone(const void *from, size_t size) {
+    if (!from || size == 0) return;
+    pin_lock();
+    bool lent = guards_bytes_gone((uintptr_t)from, size, true);
+    pin_unlock();
+    if (lent) iron_list_lent_panic();
+}
+
+/* The same of a block that goes back to the allocator. */
+void iron_lent_block_gone(const void *block) {
+    if (block) iron_lent_bytes_gone(block, block_size(block));
+}
+
+/* IRON_LENT_OBJECT_GONE. */
+void iron_lent_object_gone(const void *object, size_t size) {
+    pin_lock();
+    (void)guards_bytes_gone((uintptr_t)object, size, false);
+    pin_unlock();
+}
+
 /* The round of the element that had the index `index` when the loop
  * started has begun: where that element is, or what is left of it, goes to
  * the key of the round, or is forgotten without one. */
@@ -1961,7 +2267,12 @@ void iron_lent_track_next(const void *span, size_t index, const void *key) {
  * since the loop began is no longer there: a guard of the whole value goes
  * to the parts that are left, and an object or an implementor with a part
  * of its own that was replaced is still the same one where it is. In a row
- * kept in columns each member is recorded where its column has it. */
+ * kept in columns each member is recorded where its column has it.
+ *
+ * Without a `round` the same for an element read through a view (#3105):
+ * where that lies in the variable of a loop the view was made of
+ * (iron_lent_track_var), the element of that loop is meant. Anywhere else
+ * it is where the view has it, and nothing is moved. */
 void iron_lent_guard_to_round(const void *key, const void *var, size_t size, const void *round) {
     uintptr_t lo = (uintptr_t)var;
     pin_lock();
@@ -1969,26 +2280,27 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
     for (size_t g = 0; g < n; g++) {
         if (s_guards[g].track || s_guards[g].key != key || s_guards[g].at - lo >= size) continue;
         __typeof__(*s_guards) e = s_guards[g];
-        size_t from = e.at - lo, to = from + e.size;
-        bool one = e.copy && !e.place;
+        uintptr_t from = e.at, to = from + e.size;
+        bool one = e.copy && !e.place, found = round != NULL;
         size_t best = (size_t)-1;
         for (size_t t = 0; t < n; t++) {
-            if (!s_guards[t].track || s_guards[t].key != round) continue;
-            size_t a = s_guards[t].off, b = a + s_guards[t].size;
+            if (!s_guards[t].track || (round ? s_guards[t].key != round : !s_guards[t].var)) continue;
+            uintptr_t a = (round ? lo : s_guards[t].var) + s_guards[t].off, b = a + s_guards[t].size;
             if (a >= to || b <= from) continue;
+            found = true;
             if (one && !s_guards[t].column) {
-                if (best == (size_t)-1 || a < s_guards[best].off) best = t;
+                if (best == (size_t)-1 || s_guards[t].off < s_guards[best].off) best = t;
                 continue;
             }
             __typeof__(*s_guards) part = e;
-            size_t x = from > a ? from : a, y = to < b ? to : b;
+            uintptr_t x = from > a ? from : a, y = to < b ? to : b;
             part.at = s_guards[t].at + (x - a);
             part.size = y - x;
             part.home = s_guards[t].home;
             guard_put(&part);
         }
         if (best != (size_t)-1) {
-            e.at = s_guards[best].at + from - s_guards[best].off;
+            e.at = s_guards[best].at + from - (round ? lo : s_guards[best].var) - s_guards[best].off;
             e.home = s_guards[best].home;
             guard_put(&e);
         }
@@ -1996,18 +2308,20 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
          * (gone_changes). */
         size_t ngone = s_ngone;
         for (size_t i = 0; e.copy && e.whole && !e.place && i < ngone; i++) {
-            if (s_gone[i].key != round || s_gone[i].lent || s_gone[i].off < from ||
-                s_gone[i].off + s_gone[i].size > to)
-                continue;
+            if (s_gone[i].lent || (round ? s_gone[i].key != round : !s_gone[i].var)) continue;
+            uintptr_t a = (round ? lo : s_gone[i].var) + s_gone[i].off;
+            if (a < from || a + s_gone[i].size > to) continue;
+            found = true;
             __typeof__(*s_gone) l = s_gone[i];
             l.key = key;
+            l.var = 0;
             l.lent = true;
             l.ends = e.ends;
             gone_put(&l);
         }
         /* The entry on the variable goes at the end: it is emptied here,
          * so that the entries before `n` stay where they are. */
-        s_guards[g].size = 0;
+        if (found) s_guards[g].size = 0;
     }
     for (size_t g = s_nguards; g-- > 0;)
         if (s_guards[g].size == 0) guard_del(g);
@@ -2037,7 +2351,9 @@ void iron_lent_track_home(const void *from, const void *to) {
 
 /* The object at `home` has been released. */
 void iron_lent_home_gone(const void *home) {
-    pin_lock();
+    /* (A guard on a shelf has no home.) */
+    if (atomic_load_explicit(&s_guards_shared, memory_order_relaxed) == 0) return;
+    pin_lock_no_guards();
     guards_home_ends(home);
     pin_unlock();
 }
@@ -2669,7 +2985,12 @@ static void guards_end(const void *key) {
 }
 
 void iron_lent_unguard(const void *key) {
-    pin_lock();
+    guard_shelf_end(key);
+    /* (An entry of this key in the table was put there by this thread, or
+     * taken off its shelf by another one: guard_shelf_end has seen that,
+     * and with it the count.) */
+    if (atomic_load_explicit(&s_guards_shared, memory_order_relaxed) == 0) return;
+    pin_lock_no_guards();
     guards_end(key);
     pin_unlock();
 }
@@ -2788,7 +3109,7 @@ static void match_hold_add(const void *place, const void *key, void **view,
                            const void *base, size_t size, uint64_t *gen,
                            void *rcopy, size_t rsize, bool round, size_t psize,
                            bool (*same)(const void *, const void *)) {
-    pin_lock();
+    pin_lock_no_guards();
     if (s_nholds == s_holdcap) {
         size_t cap = s_holdcap ? s_holdcap * 2 : 16;
         void *n = realloc(s_holds, cap * sizeof(*s_holds));
@@ -2872,11 +3193,12 @@ void iron_match_view_gen_end(uint64_t *gen) {
 
 void *iron_match_unhold(const void *key) {
     IronMatchParked *last = NULL;
-    pin_lock();
+    guard_shelf_end(key);
+    pin_lock_no_guards();
     /* The newest entry of the key: an arm of a function that is running
      * twice on one frame address cannot be, and the newest is the one a
      * loop or a recursion took last. */
-    if (s_nguards) guards_end(key);
+    if (s_nguards || s_ngone) guards_end(key);
     for (size_t i = s_nholds; i-- > 0;) {
         if (s_holds[i].key != key) continue;
         IronMatchParked *p = s_holds[i].parked;
@@ -3065,6 +3387,7 @@ void iron_list_reversing_slow(const void *base, size_t count, size_t size) {
     if (atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) &&
         iron_recv_pinned_reversed(base, count, size))
         iron_recv_pinned_panic();
+    IRON_LIST_ROW_CHECK(base, count, true);
     iron_payload_reversed(base, count, size);
     if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))
         iron_match_reversed_slow(base, count, size);
@@ -3531,9 +3854,10 @@ void iron_place_written_slow(const void *place, size_t size) { payload_replaced(
  * replaced or moved, the generation of the row itself. The generation of
  * an element of a bounded vector stays: the slot may hold an element as
  * before.
- * PL_ELEMS_LEFT: the bytes are slots of a bounded vector that hold no
- * element any more. The generations of those elements end, and those of
- * the elements of the vectors kept in them.
+ * PL_ELEMS_LEFT: the bytes are slots of a bounded vector whose elements
+ * leave them, out of the vector or for other slots. The generations of
+ * those elements end, and those of the elements of the vectors kept in
+ * them.
  * PL_WRITTEN: the bytes were written or moved. The generation of
  * an element of a bounded vector whose length lies in them ends when the
  * vector now there has no element in the slot, and that of the value of an
@@ -3892,6 +4216,7 @@ void iron_heap_free_dbg(Iron_FatPtr fp, const char *free_file, int free_line) {
 
     /* DBG-01: poison the user payload so any UAF read hits 0xDD garbage. */
     IRON_LENT_HOME_GONE(fp.addr);
+    IRON_LENT_OBJECT_GONE(fp.addr, hdr->size & ~IRON_ALLOC_PADDED);
     memset(fp.addr, 0xDD, (size_t)(hdr->size & ~IRON_ALLOC_PADDED));
     IRON_ATOMIC_U64_STORE_RELEASE(hdr->gen, 0);
     /* Retain rather than free: the poison above and the free-site recorded in
@@ -3924,6 +4249,7 @@ void iron_heap_free_dbg(Iron_FatPtr fp, const char *free_file, int free_line) {
      * IRON_LEAK_CHECK is unset. No poison in release. */
     iron_leakcheck_unregister(fp.addr);
     IRON_LENT_HOME_GONE(fp.addr);
+    IRON_LENT_OBJECT_GONE(fp.addr, hdr->size & ~IRON_ALLOC_PADDED);
     iron_payload_free(hdr, hdr->size);
 }
 

@@ -1,0 +1,50 @@
+-- B3 (#1738): the same list changed by a function that is given the object.
+object N0 {
+    var xs: [Int]
+    init() { self.xs = [1, 2, 3] }
+}
+object N1 {
+    var c: N0
+    init() { self.c = N0() }
+}
+object N2 {
+    var c: N1
+    init() { self.c = N1() }
+}
+object N3 {
+    var c: N2
+    init() { self.c = N2() }
+}
+object N4 {
+    var c: N3
+    init() { self.c = N3() }
+}
+object N5 {
+    var c: N4
+    init() { self.c = N4() }
+}
+object N6 {
+    var c: N5
+    init() { self.c = N5() }
+}
+object N7 {
+    var c: N6
+    init() { self.c = N6() }
+}
+object N8 {
+    var c: N7
+    init() { self.c = N7() }
+}
+object N9 {
+    var c: N8
+    init() { self.c = N8() }
+}
+func wipe(var a: N9) { a.c.c.c.c.c.c.c.c.c.xs.clear() }
+//iron:borrow
+func main() {
+    var a = N9()
+    for x in a.c.c.c.c.c.c.c.c.c.xs {
+        wipe(a)
+        println("{x}")
+    }
+}

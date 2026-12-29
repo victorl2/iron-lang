@@ -48,6 +48,12 @@ _STAMPS = (
 )
 
 
+def _borrow_errors(client, uri):
+    """The last three digits of the borrow errors (E0374 to E0381)."""
+    codes = [str(d.code)[-3:] for d in client.diagnostics.get(uri, [])]
+    return sorted(c for c in codes if "374" <= c <= "381")
+
+
 async def _open(client, uri, text):
     client.text_document_did_open(
         types.DidOpenTextDocumentParams(
@@ -112,8 +118,8 @@ async def test_freed_here_is_related_information(client, tmp_path):
 async def test_hover_shows_stamp_and_summary(client, tmp_path):
     uri = (tmp_path / "stamps.iron").as_uri()
     await _open(client, uri, _STAMPS)
-    # no borrow diagnostics: nothing here is enforced
-    assert not [d for d in client.diagnostics.get(uri, []) if "E037" in str(d.code)]
+    # `raw` calls C and is not vouched for: the one error of the default mode
+    assert _borrow_errors(client, uri) == ["374"], client.diagnostics.get(uri, [])
 
     foreign = await _hover(client, uri, 0, 14)      # getenv
     assert "borrow check: foreign" in foreign, foreign
@@ -271,3 +277,36 @@ async def test_borrow_why_command_column_and_field(client, tmp_path):
     assert hp["carrier"] == "field" and hp["whole"] is False, hp
     assert hp["through"]["callee"] == "keep", hp
     assert [o["name"] for o in hp["origins"]] == ["a"], hp
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("manifest, vendored, wanted", [
+    (None, None, ["375"]),                  # no package: the default, on
+    ("", None, ["375"]),
+    ('borrow_check = "on"', None, ["375"]),
+    ('borrow_check = "strict"', None, ["375"]),
+    ('borrow_check = "off"', None, []),
+    # vendored code takes the mode of its own manifest only
+    ("", "", []),
+    ('borrow_check = "strict"', "", []),
+    ('borrow_check = "off"', 'borrow_check = "on"', ["375"]),
+])
+async def test_the_mode_is_the_one_of_the_build(client, tmp_path, manifest, vendored, wanted):
+    """What `iron check` with no flag reports is what the editor shows (#3252)."""
+    root = tmp_path / "pkg"
+    (root / "src").mkdir(parents=True)
+    head = '[package]\nname = "pkg"\nversion = "0.1.0"\n'
+    if manifest is not None:
+        (root / "iron.toml").write_text(head + manifest + "\n")
+    text = _USE_AFTER_FREE.replace("//iron:borrow\n", "")
+    path = root / "src" / "main.iron"
+    if vendored is not None:
+        path.write_text("func main() {}\n")
+        path = root / "vendor" / "own" / "src" / "lib.iron"
+        path.parent.mkdir(parents=True)
+        (root / "vendor" / "own" / "iron.toml").write_text(
+            head.replace("pkg", "own") + 'type = "lib"\n' + vendored + "\n")
+        text = text.replace("func main()", "pub func own_main()")
+    path.write_text(text)
+    await _open(client, path.as_uri(), text)
+    assert _borrow_errors(client, path.as_uri()) == wanted, client.diagnostics.get(path.as_uri(), [])

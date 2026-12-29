@@ -17,6 +17,9 @@ set -uo pipefail
 IRON_BIN=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 shift
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=tests/support/borrow_mode.sh
+. "$REPO/tests/support/borrow_mode.sh"
+export -f borrow_flag
 if [ "$#" -eq 0 ]; then
     set -- "$REPO/tests/integration/v4" "$REPO/tests/algorithms"
 fi
@@ -81,7 +84,8 @@ check_one() {
     if echo "$head20" | grep -qE '@compile-only|@expected-pass-after|@expect-panic|@skip-no-optimize|@file:'; then
         echo "SKIP $((SECONDS - started))s $f"; return 0
     fi
-    local name dir fixture_timeout
+    local name dir fixture_timeout borrow
+    borrow=$(borrow_flag "$f")
     name=$(basename "$f" .iron)
     dir="$WORK/$(echo "$f" | tr '/' '_')"
     mkdir -p "$dir/o" "$dir/n"
@@ -95,9 +99,9 @@ check_one() {
 
     # Run the second compiler beside the first only when both slots fit.
     local bo bn po
-    (cd "$dir/o" && "$IRON_BIN" build "$f" >/dev/null 2>"$dir/o.err") & po=$!
+    (cd "$dir/o" && "$IRON_BIN" build $borrow "$f" >/dev/null 2>"$dir/o.err") & po=$!
     if [ "$JOBS" -eq 1 ]; then wait "$po"; bo=$?; fi
-    (cd "$dir/n" && "$IRON_BIN" build --no-optimize "$f" >/dev/null 2>"$dir/n.err"); bn=$?
+    (cd "$dir/n" && "$IRON_BIN" build $borrow --no-optimize "$f" >/dev/null 2>"$dir/n.err"); bn=$?
     if [ "$JOBS" -gt 1 ]; then wait "$po"; bo=$?; fi
     if [ $bo -ne 0 ] && [ $bn -ne 0 ]; then
         echo "SKIP $((SECONDS - started))s $f (does not build)"; return 0

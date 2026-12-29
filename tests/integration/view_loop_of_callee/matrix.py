@@ -5,7 +5,7 @@ through, and a change of that global under its other name (#2996).
     matrix.py IRONC WORK_DIR [-j N] [--stride N] [--only NAME]
 
 The call that gives the function one place for both names is told of every
-hold the function has there: the loop, which a default build pins or keeps
+hold the function has there: the loop, which a build without the checker pins or keeps
 for the round, and the view, which nothing keeps. The loop used to be the
 only one told, and is an error of the checker alone.
 
@@ -14,7 +14,7 @@ place by one way of making the change. What is asked of each:
 
   every    E0377 from a plain `ironc check`; built with the rule waived the
            run reads freed memory or stops
-  checker  accepted by a plain check, E0377 with --borrow-check=on, and the
+  checker  accepted by a check with the checker off, E0377 with --borrow-check=on, and the
            run reads no freed memory (it may stop at the pin of the loop)
   right    accepted in both modes, and runs clean
 
@@ -209,14 +209,14 @@ def run_one(job):
         f.write(src)
 
     def check(*flags):
-        r = subprocess.run([ironc, 'check', *flags, path], capture_output=True, text=True,
+        r = subprocess.run([ironc, 'check', '--borrow-check=off', *flags, path], capture_output=True, text=True,
                            timeout=120, cwd=d)
         return r.returncode, sorted(CODE.findall(r.stdout + r.stderr)), r.stdout + r.stderr
     bad = []
     rc, codes, text = check()
     plain = (['E0377'] if want == 'every' else [])
     if set(codes) != set(plain) or (rc != 0) != bool(plain):
-        bad.append(f'plain check: {codes or "accepted"}, wanted {want}')
+        bad.append(f'check with the checker off: {codes or "accepted"}, wanted {want}')
     rc, codes, text = check('--borrow-check=on')
     checked = [] if want == 'right' else ['E0377']
     if set(codes) != set(checked) or (rc != 0) != bool(checked):
@@ -224,7 +224,7 @@ def run_one(job):
     if prove and not bad:
         exe = os.path.join(d, 'p')
         flags = ['--no-borrow-check'] if want == 'every' else []
-        r = subprocess.run([ironc, 'build', *flags, path, '-o', exe], capture_output=True,
+        r = subprocess.run([ironc, 'build', '--borrow-check=off', *flags, path, '-o', exe], capture_output=True,
                            text=True, timeout=300, cwd=d)
         if not os.path.exists(exe):
             bad.append('does not build: ' + (r.stdout + r.stderr)[:200])
@@ -236,7 +236,7 @@ def run_one(job):
             if want == 'every' and not reads and r.returncode == 0:
                 bad.append('rejected, and runs clean with the rule waived')
             if want != 'every' and reads:
-                bad.append('accepted by a default build, and reads freed memory')
+                bad.append('accepted by a build without the checker, and reads freed memory')
             if want == 'right' and r.returncode != 0:
                 bad.append(f'a right program that ends with {r.returncode}')
     shutil.rmtree(d, ignore_errors=True) if not bad else None

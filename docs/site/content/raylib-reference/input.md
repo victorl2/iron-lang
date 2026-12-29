@@ -265,11 +265,17 @@ val p = Touch.get_position(Int32(0))
 
 Category: [Gestures](#gestures) · raylib: `SetGesturesEnabled`
 
-The `Gesture` to detect. One per call: Iron enum values do not combine with `|`.
+<!-- unreleased -->The gestures to detect, in place of those enabled before. All are enabled until the first call; an empty list enables none.<!-- /unreleased --><!-- released: The `Gesture` to detect. One per call: Iron enum values do not combine with `|`. -->
 
 ```iron
 Gestures.set_enabled(Gesture.TAP)
 ```
+
+<!-- unreleased -->
+```iron
+Gestures.set_enabled([Gesture.TAP, Gesture.DRAG])
+```
+<!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2322) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 

@@ -37,4 +37,18 @@ patch object Channel {
     //iron:caps none
     //iron:summary self>result
     func recv[T]() -> T {}
+
+    -- ch.send_or_stop(value: T) -> Bool: send, for a task that may be asked to
+    -- stop (manual 7.6). False when it would have to wait and the task was
+    -- asked: nothing was sent, and the value is dropped.
+    //iron:caps none
+    //iron:summary value>self
+    func send_or_stop[T](value: T) -> Bool {}
+
+    -- ch.recv_or_stop() -> T?: recv, for a task that may be asked to stop.
+    -- Null once it was asked, also when items are queued: they stay in the
+    -- channel.
+    //iron:caps none
+    //iron:summary self>result
+    func recv_or_stop[T]() -> T? {}
 }
