@@ -1,0 +1,132 @@
+/* The decoders of raylib are given files that are short, damaged or made to
+ * mislead (#1972). A file that is not valid gives an invalid value and
+ * nothing is read or written outside its memory.
+ *
+ *     test_raylib_assets ASSETS [short|damaged|NAME]
+ *
+ * Every file of ASSETS/good loads and every file of ASSETS/bad does not, or
+ * loads as much as it has. Then each good file is cut at every length
+ * (`short`) and has each of its bytes changed (`damaged`), whatever that
+ * gives: CI runs this under AddressSanitizer and UndefinedBehaviorSanitizer.
+ * NAME restricts the run to the files whose name contains it, all three
+ * ways. */
+#include "../raylib/load_asset.h"
+#undef NDEBUG
+#include <assert.h>
+#include <dirent.h>
+#include <unistd.h>
+
+static const char *assets;
+static int wrong;
+
+/* Damaged so that part of it can be used: these may load. */
+static const char *const partly[] = {
+    "claims_more.wav", "claims_more.qoa", "glyphs_missing.fnt", "one_point_off_the_curve.ttf",
+    "offsets_leave_int.otf", "prediction_leaves_int.wav", "rate_of_4_ghz.ogg",
+    "division_99.mod", "loop_after_sample.mod", "loop_of_four_bytes.mod", "turns_round.mod",
+    "no_tempo.xm", "starts_again_at_200.xm", "notes_after_the_last.xm", "notes_past_the_end.xm", "row_99.xm",
+    "envelope_of_200_points.xm", "envelope_loops_at_250.xm", "loop_past_the_sample.xm", "loop_after_the_sample.xm",
+    "sample_of_4_gb.xm", "repeats_no_sample.xm", "note_below_the_first.xm", "period_0.xm", "turns_round.xm",
+};
+
+typedef struct {
+    char name[256];
+    uint8_t bytes[16384];
+    size_t size;
+} Asset;
+
+static void read_asset(Asset *asset, const char *directory, const char *name) {
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/%s/%s", assets, directory, name);
+    snprintf(asset->name, sizeof(asset->name), "%s", name);
+    FILE *file = fopen(path, "rb");
+    assert(file);
+    asset->size = fread(asset->bytes, 1, sizeof(asset->bytes), file);
+    assert(asset->size < sizeof(asset->bytes));
+    fclose(file);
+}
+
+static bool load(const Asset *asset, size_t size) {
+    /* Beside the page a .fnt file names. */
+    char scratch[4096];
+    snprintf(scratch, sizeof(scratch), "%s/good/scratch_%ld", assets, (long)getpid());
+    return load_asset(strrchr(asset->name, '.'), asset->bytes, size, scratch);
+}
+
+static int whole(const char *directory, const char *only) {
+    static Asset asset;
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/%s", assets, directory);
+    DIR *files = opendir(path);
+    assert(files);
+    int count = 0;
+    for (struct dirent *entry; (entry = readdir(files));) {
+        if (entry->d_name[0] == '.' || strncmp(entry->d_name, "scratch_", 8) == 0) continue;
+        if (only && !strstr(entry->d_name, only)) continue;
+        read_asset(&asset, directory, entry->d_name);
+        bool loaded = load(&asset, asset.size), some = false;
+        for (size_t i = 0; i < sizeof(partly) / sizeof(partly[0]); i++) some |= strcmp(partly[i], asset.name) == 0;
+        if (!some && loaded != (strcmp(directory, "good") == 0)) {
+            fprintf(stderr, "%s/%s %s\n", directory, asset.name, loaded ? "loads" : "does not load");
+            wrong++;
+        }
+        count++;
+    }
+    closedir(files);
+    return count;
+}
+
+static int changed(bool shorter, const char *only) {
+    static Asset asset;
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/good", assets);
+    DIR *files = opendir(path);
+    assert(files);
+    int count = 0;
+    for (struct dirent *entry; (entry = readdir(files));) {
+        if (entry->d_name[0] == '.' || strncmp(entry->d_name, "scratch_", 8) == 0) continue;
+        if (only && !strstr(entry->d_name, only)) continue;
+        read_asset(&asset, "good", entry->d_name);
+        for (size_t i = 0; i < asset.size; i++) {
+            if (shorter) {
+                load(&asset, i);
+                count++;
+                continue;
+            }
+            uint8_t was = asset.bytes[i];
+            const uint8_t values[] = {0xFF, (uint8_t)(was ^ 0x80)};
+            for (size_t v = 0; v < sizeof(values); v++) {
+                asset.bytes[i] = values[v];
+                load(&asset, asset.size);
+                count++;
+            }
+            asset.bytes[i] = was;
+        }
+    }
+    closedir(files);
+    return count;
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2 || argc == 3);
+    assets = argv[1];
+    const char *part = argc == 3 ? argv[2] : NULL;
+    bool named = part && strcmp(part, "short") != 0 && strcmp(part, "damaged") != 0;
+    iron_runtime_init(0, NULL);
+    SetTraceLogLevel(LOG_NONE);
+    Iron_String title = asset_text("assets");
+    Iron_window_init(16, 16, title);
+    iron_string_release(&title);
+    Iron_audio_init();
+    assert(Iron_window_is_ready() && Iron_audio_is_ready());
+    int count = 0;
+    if (!part || named) count += whole("good", part) + whole("bad", part);
+    if (named || (part && strcmp(part, "short") == 0)) count += changed(true, named ? part : NULL);
+    if (named || (part && strcmp(part, "damaged") == 0)) count += changed(false, named ? part : NULL);
+    assert(count > 0 && wrong == 0);
+    Iron_audio_close();
+    Iron_window_close();
+    iron_runtime_shutdown();
+    printf("raylib assets: %d files OK\n", count);
+    return 0;
+}

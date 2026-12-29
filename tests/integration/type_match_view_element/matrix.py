@@ -25,12 +25,12 @@ combination that makes sense of
           and then replaces the element or clears it
   form    the match as a statement and as a value
 
-Required of a default build and of `--release` under valgrind when the
-default mode accepts the program: no memory error, no lost block, no
+Required of a build without the checker and of `--release` under valgrind when the
+unchecked mode accepts the program: no memory error, no lost block, no
 `drop` block that runs twice, and an index that is a call runs once. An
 arm that changes nothing of the value ends normally, prints the value and
 drops every object made once. An arm that changes it ends the same way or
-is stopped by a message of the runtime. The default mode may reject a
+is stopped by a message of the runtime. That mode may reject a
 change under the arm with E0377.
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]... [--stride N]
@@ -362,7 +362,7 @@ def one(args):
         f.write(program(cell))
     ok, end = True, ''
     for mode in modes:
-        rc, o, e = run([ironc, 'build'] + mode + ['p.iron', '-o', 'p'], d)
+        rc, o, e = run([ironc, 'build', '--borrow-check=off'] + mode + ['p.iron', '-o', 'p'], d)
         if rc != 0:
             codes = ','.join(sorted(set(re.findall(r'error\[(E\d+)\]', o + e))))
             end = 'rejected ' + codes if codes else 'no-build: ' + (o + e).strip()[-300:]

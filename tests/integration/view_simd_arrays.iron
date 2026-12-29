@@ -1,0 +1,30 @@
+-- view_simd_arrays.iron: a view held across the operations of vectors that
+-- are given an array of numbers, beside a parameter that owns memory.
+
+func turned(text: Bytes, at: Int, var names: [String]) -> UInt32 {
+    val a = Simd[UInt8, 16].load(text, at).bitcast[Simd[UInt32, 4]]()
+    val b = Simd.shuffle(a, a, [3, 2, 1, 0])
+    if b[0] == 0 { names.push("zero") }
+    return b[0] + UInt32(text[at])
+}
+
+func lanes(text: Bytes, given: [UInt8; 16], var names: [String]) -> Bool {
+    val a = Simd[UInt8, 16].from_array(given)
+    val same = (a == Simd[UInt8, 16].load(text, 0)).all()
+    if same { names.push("same") }
+    return same
+}
+
+func renamed(text: Bytes, var names: [String], change: func(Int) -> Int) -> UInt8 {
+    val at = change(1)
+    if at > 5 { names.push("late") }
+    return text[at]
+}
+
+func main() {
+    var names: [String] = []
+    val text = "0123456789abcdef"
+    val same: [UInt8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
+    println("{turned(text.bytes(), 0, names)} {lanes(text.bytes(), same, names)}")
+    println("{renamed(text.bytes(), names, func(n: Int) -> Int { return n + 1 })} {names.len()}")
+}
