@@ -1,0 +1,43 @@
+-- A view of an array in the variable of a loop given to a function: what the
+-- function reads through it is the loop's copy (#3688).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Slot {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+object Farm {
+    var conns: [Conn; 2]
+    var slots: [Slot; 2]
+    init(i: Int) {
+        self.conns = [Conn(i), Conn(i + 1)]
+        self.slots = [Slot(i), Slot(i + 1)]
+    }
+}
+var farms: [Farm] = [Farm(1), Farm(3)]
+func use(c: Conn, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {c.name}")
+    return c.open
+}
+func look(v: View[Conn], f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {v[0].name}")
+    return v[0].open
+}
+func run(f: func() -> Void) { f() }
+func main() {
+    for farm in farms {
+        println("open {look(farm.conns.view(), func() { farms[0].conns[0].close() })}")
+        break
+    }
+}

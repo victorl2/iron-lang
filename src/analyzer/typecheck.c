@@ -25,6 +25,7 @@
  */
 
 #include "analyzer/int_convert.h"
+#include "lir/c_names.h"
 #include "analyzer/channel_methods.h"
 #include "analyzer/stdlib_private.h"
 #include "analyzer/typecheck.h"
@@ -125,6 +126,18 @@ static int iron_sat_appendf(char *buf, int pos, size_t bufsz,
  * target-dependent intrinsics, but cannot call a target-only function. */
 enum { IRON_CPU_DISPATCH_CONTEXT = 1u << 8 };
 
+/* What a function is compiled for, as one number: the target it asks for, or
+ * the list of its copies. A call between two functions with the same number
+ * stays in code for one processor, so vectors of any width can cross it. */
+static unsigned target_context(const Iron_FuncDecl *fd) {
+    if (!fd) return 0;
+    return fd->multiversion ? IRON_CPU_DISPATCH_CONTEXT | (unsigned)fd->multiversion << 16 : fd->target_features;
+}
+
+static bool is_wide_simd(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128;
+}
+
 typedef enum {
     RETURN_TO_FUNCTION,
     RETURN_TO_SPAWN,
@@ -204,6 +217,9 @@ typedef struct {
      * once. */
     Iron_Node         *expected_node;
     Iron_Type         *expected_type;
+    /* The element type a Box, a Mutex or an RWLock under construction is
+     * to hold (check_container_construct); read once by ctor_element. */
+    Iron_Type         *ctor_elem;
     /* Phase 84 MUTTIER-02/03: tracks whether the enclosing method is readonly
      * or pure. Both bits saved/restored around every method body in
      * check_method_decl (mirrors in_synth_accessor pattern). `in_readonly_method`
@@ -259,6 +275,14 @@ typedef struct {
      * and restored around loop bodies (possibly-zero-iteration correctness).
      * Freed and the previous pointer restored at init body exit. */
     InitUnassignedEntry *unassigned_fields;
+    /* The fields the `defer` statements of the open blocks of the init
+     * store (stb_ds array of names): each is assigned where its block ends,
+     * and unassigned until then. */
+    const char        **deferred_fields;
+    /* Inside the body of a lambda, a `spawn` or a parallel loop: it is
+     * compiled as a function of its own, so a store in it is an ordinary
+     * assignment, which ends the value the field held (#3241). */
+    bool               in_own_function;
     NarrowEntry       *narrowed;             /* stb_ds map: sym name -> narrowed type */
     /* Bindings whose null-check narrowing an assignment ended (stb_ds
      * array, in order). A block, branch or loop restores the narrowing map
@@ -354,9 +378,9 @@ typedef struct {
     /* The expression that is a statement of its own: the one place a call
      * that returns nothing may stand (E0388 elsewhere). */
     const Iron_Node   *stmt_expr;
-    /* The receiver of the method call being checked: Void there is E0220,
-     * which names the method. */
-    const Iron_Node   *void_receiver;
+    /* A static call or a module constant can name a type. A Void
+     * receiver gets E0220, which names the method. */
+    const Iron_Node   *member_receiver;
     /* Set by the caller for the next annotation resolved: it is the pointee
      * of `*unchecked`, a type argument of an enum or of `Ptr.cast`, where a
      * bare `Void` is allowed. Read and cleared on entry. */
@@ -378,6 +402,9 @@ typedef struct {
     Iron_MethodIndex  *methods;
     /* Its objects by name (tc_objects), for iron_generics_is_template. */
     Iron_ObjectIndex  *objects;
+    /* The call with an optional receiver being checked
+     * (Iron_MethodCallExpr.receiver_is_optional). */
+    const Iron_MethodCallExpr *optional_call;
     /* The file of the function or method whose body is being checked. The
      * nodes of a reflection loop's expansion carry the span of the field
      * they were expanded for, which may be in another file: what the
@@ -756,6 +783,33 @@ static bool type_has_hole(const Iron_Type *t) {
     return t && type_hole_scan(t, 0, &err) && !err;
 }
 
+/* Whether t is, or holds, a `Box.null()` that nothing gave an element
+ * type. (A hole of another kind can be built: `Box(null).is_null()`.) */
+static bool box_lacks_element(const Iron_Type *t, int depth) {
+    if (!t || depth > 24) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE: return box_lacks_element(t->nullable.inner, depth + 1);
+        case IRON_TYPE_RC:       return box_lacks_element(t->rc.inner, depth + 1);
+        case IRON_TYPE_ARRAY:    return box_lacks_element(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (box_lacks_element(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            for (int i = 0; t->enu.type_args && i < t->enu.type_arg_count; i++)
+                if (box_lacks_element(t->enu.type_args[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_OBJECT:
+            if (!t->object.elem)
+                return t->object.decl && t->object.decl->name &&
+                       strcmp(t->object.decl->name, "Box") == 0;
+            return box_lacks_element(t->object.elem, depth + 1) ||
+                   (t->object.elem2 && box_lacks_element(t->object.elem2, depth + 1));
+        default:
+            return false;
+    }
+}
+
 /* ── Mangling helpers ────────────────────────────────────────────────────── */
 
 /* Return the C-identifier-safe name component for a type when building a
@@ -897,21 +951,29 @@ static Iron_Symbol *tc_lookup(TypeCtx *ctx, const char *name) {
     return iron_scope_lookup(ctx->current_scope, name);
 }
 
-/* A type name where a value goes (`a * Int`, `val t = Int`, `"{String}"`):
- * it has no value, and the C read an undeclared Iron_Int. A local named
- * like a type shadows it. */
-static void reject_type_as_value(TypeCtx *ctx, Iron_Node *n) {
-    if (!n || n->kind != IRON_NODE_IDENT) return;
-    Iron_Ident *id = (Iron_Ident *)n;
-    if (!id->resolved_sym || !id->name ||
-        (id->resolved_sym->sym_kind != IRON_SYM_TYPE &&
-         id->resolved_sym->sym_kind != IRON_SYM_ENUM))
-        return;
-    Iron_Symbol *s = iron_scope_lookup(ctx->current_scope, id->name);
-    if (s && (s->sym_kind == IRON_SYM_VARIABLE || s->sym_kind == IRON_SYM_PARAM)) return;
-    char msg[256];
-    snprintf(msg, sizeof(msg), "'%s' is a type, not a value", id->name);
-    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, n->span, msg, NULL);
+static bool is_type_symbol(const Iron_Symbol *sym) {
+    return sym && (sym->sym_kind == IRON_SYM_TYPE || sym->sym_kind == IRON_SYM_ENUM ||
+                   sym->sym_kind == IRON_SYM_INTERFACE);
+}
+
+/* Check the symbol in the current scope first. A local or parameter
+ * can shadow a type that the resolver saw (#2253). */
+static bool names_type(TypeCtx *ctx, const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)n;
+    Iron_Symbol *sym = tc_lookup(ctx, id->name);
+    return is_type_symbol(sym ? sym : id->resolved_sym);
+}
+
+static Iron_Type *reject_type_as_value(TypeCtx *ctx, Iron_Ident *id) {
+    /* Some calls check an argument again with its expected type. */
+    if (!id->resolved_type || id->resolved_type->kind != IRON_TYPE_ERROR) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "'%s' is a type, not a value", id->name);
+        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, id->span, msg, NULL);
+        id->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+    }
+    return id->resolved_type;
 }
 
 /* Phase 18 PARM-03: derive whether an argument expression yields a
@@ -1905,7 +1967,9 @@ static bool report_private_use(TypeCtx *ctx, Iron_Span decl_span, Iron_Span use_
              what, decl_span.filename, use_file,
              expanded ? ": a reflection loop of this function uses it" : "");
     emit_error(ctx, IRON_ERR_CROSS_MODULE_PRIVATE, expanded ? ctx->body_span : use_span, msg,
-               "mark it `pub` to use it from other files");
+               iron_origin_is_library_stub(decl_span.filename)
+                   ? "use the library's public declarations instead"
+                   : "mark it `pub` to use it from other files");
     return true;
 }
 
@@ -2145,6 +2209,54 @@ static void init_unassigned_clone(InitUnassignedEntry **out,
     for (ptrdiff_t i = 0; i < shlen(src); i++) {
         shput(*out, src[i].key, 1);
     }
+}
+
+/* Leaves in `into` every field that is unassigned in it or in `from`: what
+ * holds after code that ran one of two ways. Frees `from`. */
+static void init_unassigned_join(InitUnassignedEntry **into,
+                                 InitUnassignedEntry  *from) {
+    for (ptrdiff_t i = 0; i < shlen(from); i++)
+        shput(*into, from[i].key, 1);
+    shfree(from);
+}
+
+static bool init_field_deferred(const TypeCtx *ctx, const char *field) {
+    for (ptrdiff_t i = 0; i < arrlen(ctx->deferred_fields); i++)
+        if (strcmp(ctx->deferred_fields[i], field) == 0) return true;
+    return false;
+}
+
+/* The `defer` statements of a block run where it ends: the fields they
+ * store are assigned from there on. */
+static void init_deferred_end(TypeCtx *ctx, ptrdiff_t mark) {
+    while (arrlen(ctx->deferred_fields) > mark) {
+        const char *field = arrpop(ctx->deferred_fields);
+        if (ctx->unassigned_fields) (void)shdel(ctx->unassigned_fields, field);
+    }
+}
+
+/* `node` is the `self` of an init (or of a lambda or a task written in one)
+ * while a field of it holds nothing yet: that field, or NULL. */
+static const char *init_partial_self(const TypeCtx *ctx, const Iron_Node *node) {
+    if (!ctx->unassigned_fields || shlen(ctx->unassigned_fields) == 0) return NULL;
+    if (!node || node->kind != IRON_NODE_IDENT) return NULL;
+    const char *name = ((const Iron_Ident *)node)->name;
+    return name && strcmp(name, "self") == 0 ? ctx->unassigned_fields[0].key : NULL;
+}
+
+/* E0249: the object as a whole is given to other code (a method, a function,
+ * a copy, a container) while a field holds nothing. That code would read the
+ * field, or end a value in it that was never made (#3241). */
+static void check_partial_self(TypeCtx *ctx, const Iron_Node *object, Iron_Span span,
+                               const char *what) {
+    const char *field = init_partial_self(ctx, object);
+    if (!field) return;
+    char msg[320];
+    snprintf(msg, sizeof(msg),
+             "%s partially-constructed self (field '%s' still unassigned)", what, field);
+    emit_error(ctx, IRON_ERR_INIT_METHOD_ON_PARTIAL, span, msg,
+               "assign every field of self first; what needs only some of the values can "
+               "take those fields or the init's parameters instead");
 }
 
 static int type_bit_width(const Iron_Type *t) {
@@ -2837,6 +2949,11 @@ static bool fold_int_impl(Iron_Node *node, long long *out, int depth, int *bindi
     }
     if (node->kind == IRON_NODE_UNARY) {
         Iron_UnaryExpr *ue = (Iron_UnaryExpr *)node;
+        /* Read the sign with the magnitude before strtoll sees it alone. */
+        if (iron_is_int_min_literal(node)) {
+            *out = LLONG_MIN;
+            return true;
+        }
         long long v;
         if (!fold_int_impl(ue->operand, &v, depth + 1, bindings)) return false;
         if (ue->op == IRON_TOK_MINUS) {
@@ -2892,9 +3009,7 @@ static bool try_get_constant_int(Iron_Node *node, long long *out) {
     return fold_constant_int(node, out, 0);
 }
 
-/* `-9223372036854775808`, the one spelling of the smallest Int: its literal
- * alone does not fit in Int, so the fold above has no value for it. */
-static bool is_int_min_literal(const Iron_Node *node) {
+bool iron_is_int_min_literal(const Iron_Node *node) {
     if (!node || node->kind != IRON_NODE_UNARY) return false;
     const Iron_UnaryExpr *ue = (const Iron_UnaryExpr *)node;
     if (ue->op != IRON_TOK_MINUS || !ue->operand ||
@@ -3069,6 +3184,7 @@ typedef struct RangeFact {
     const char       *name;
     Iron_Node        *decl;   /* the binding's declaration; NULL: the name was assigned */
     IntRange          r;
+    bool              nonzero; /* the value is not 0, which `r` alone may not say */
     struct RangeFact *next;
 } RangeFact;
 
@@ -3109,6 +3225,18 @@ static bool range_fact_get(TypeCtx *ctx, const char *name, Iron_Node *decl, IntR
     return range_fact_get_in(ctx->range_facts, name, decl, out);
 }
 
+static bool range_excludes_zero(IntRange r) { return r.lo > 0 || r.hi < 0; }
+
+/* Does the fact in force say that the binding is not 0 (`if d != 0`)? */
+static bool range_fact_nonzero(RangeFact *head, const char *name, const Iron_Node *decl) {
+    for (RangeFact *f = head; f; f = f->next) {
+        if (strcmp(f->name, name) != 0) continue;
+        if (!f->decl) return false;
+        if (f->decl == decl) return f->nonzero || range_excludes_zero(f->r);
+    }
+    return false;
+}
+
 static void range_fact_push(TypeCtx *ctx, const char *name, Iron_Node *decl, IntRange r);
 
 /* After an `if`: a variable its branches assigned holds, whichever branch
@@ -3135,16 +3263,19 @@ static void range_facts_join(TypeCtx *ctx, RangeFact **ends, int end_count, int 
         }
         if (!decl) continue;
         IntRange all = { 0, 0 };
-        bool ok = true;
+        bool ok = true, nonzero = true;
         for (int b = 0; b < end_count && ok; b++) {
             IntRange r;
+            nonzero = nonzero && range_fact_nonzero(ends[b], name, decl);
             ok = range_fact_get_in(ends[b], name, decl, &r);
             if (!ok) break;
             if (b == 0) { all = r; continue; }
             if (r.lo < all.lo) all.lo = r.lo;
             if (r.hi > all.hi) all.hi = r.hi;
         }
-        if (ok) range_fact_push(ctx, name, decl, all);
+        if (!ok) continue;
+        range_fact_push(ctx, name, decl, all);
+        if (nonzero) ctx->range_facts->nonzero = true;
     }
 }
 
@@ -3157,7 +3288,8 @@ static void range_fact_push(TypeCtx *ctx, const char *name, Iron_Node *decl, Int
     }
     RangeFact *f = ARENA_ALLOC(ctx->arena, RangeFact);
     if (!f) iron_oom_abort("typecheck.c:range fact");
-    *f = (RangeFact){ .name = name, .decl = decl, .r = r, .next = ctx->range_facts };
+    *f = (RangeFact){ .name = name, .decl = decl, .r = r, .next = ctx->range_facts,
+                      .nonzero = decl && range_fact_nonzero(ctx->range_facts, name, decl) };
     ctx->range_facts = f;
 }
 
@@ -3356,10 +3488,58 @@ static bool range_of_expr(TypeCtx *ctx, Iron_Node *node, IntRange *out, int *bud
     return true;
 }
 
+/* `d != 0` that is true, `d == 0` that is false: d is not 0. */
+static void range_fact_from_zero_test(TypeCtx *ctx, Iron_BinaryExpr *be, bool truth) {
+    if ((int)be->op != (truth ? (int)IRON_TOK_NOT_EQUALS : (int)IRON_TOK_EQUALS)) return;
+    Iron_Node *sides[2] = { be->left, be->right };
+    for (int i = 0; i < 2; i++) {
+        Iron_Node *decl = range_binding(ctx, sides[i]);
+        long long v;
+        int budget = 256;
+        IntRange tr;
+        if (!decl || !fold_int_impl(sides[1 - i], &v, 0, &budget) || v != 0 ||
+            !type_int_range(((Iron_ExprNode *)sides[i])->resolved_type, &tr))
+            continue;
+        range_fact_push(ctx, ((Iron_Ident *)sides[i])->name, decl, tr);
+        ctx->range_facts->nonzero = true;
+        return;
+    }
+}
+
+/* Records what is known of the operand that can make an operation stop the
+ * program (Iron_OperandProof). */
+static void operand_proof_note(unsigned char *proof, bool safe) {
+    if (!safe) *proof = IRON_OPERAND_MAY_STOP;
+    else if (*proof == IRON_OPERAND_UNCHECKED) *proof = IRON_OPERAND_SAFE;
+}
+
+/* The right operand of the integer operation `op`, once it is checked: a
+ * divisor must not be 0, a shift count not negative. */
+static void operand_proof_right(TypeCtx *ctx, int op, Iron_Node *right, unsigned char *proof) {
+    bool divides = op == IRON_TOK_SLASH || op == IRON_TOK_PERCENT || op == IRON_TOK_SLASH_ASSIGN;
+    bool shifts = op == IRON_TOK_SHL || op == IRON_TOK_SHR || op == IRON_TOK_SHL_ASSIGN ||
+                  op == IRON_TOK_SHR_ASSIGN;
+    if ((!divides && !shifts) || !right ||
+        !iron_type_is_integer(((Iron_ExprNode *)right)->resolved_type))
+        return;
+    IntRange r;
+    int budget = 256;
+    bool known = range_of_expr(ctx, right, &r, &budget);
+    if (shifts) {
+        operand_proof_note(proof, known && r.lo >= 0);
+        return;
+    }
+    Iron_Node *decl = range_binding(ctx, right);
+    operand_proof_note(proof, (known && range_excludes_zero(r)) ||
+                              (decl && range_fact_nonzero(ctx->range_facts,
+                                                          ((Iron_Ident *)right)->name, decl)));
+}
+
 /* What a comparison that turned out `truth` says about the bindings it
  * compares: `n < 100` bounds n above, `lo <= n` below, `a < b` both. */
 static void range_facts_for_comparison(TypeCtx *ctx, Iron_BinaryExpr *be, bool truth) {
     int op = (int)be->op;
+    range_fact_from_zero_test(ctx, be, truth);
     if (!truth) {
         switch (op) {
             case IRON_TOK_LESS:       op = IRON_TOK_GREATER_EQ; break;
@@ -5407,6 +5587,20 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
 
     ann->simd_type = was_simd ? base : NULL;
     return base;
+}
+
+/* The type of a field of `od` as its declaration names it, whatever
+ * declaration is being checked: an object of the library can name a type of
+ * a module that the program does not import (AtomicInt in regex_engine.iron,
+ * #3396). */
+static Iron_Type *declared_field_type(TypeCtx *ctx, Iron_ObjectDecl *od, Iron_Field *f) {
+    Iron_Scope *global = ctx->global_scope, *current = ctx->current_scope;
+    Iron_Scope *scope = iron_decl_scope(global, (Iron_Node *)od, ctx->arena);
+    if (scope != global) ctx->global_scope = ctx->current_scope = scope;
+    Iron_Type *t = resolve_type_annotation(ctx, f->type_ann);
+    ctx->global_scope = global;
+    ctx->current_scope = current;
+    return t;
 }
 
 /* ── Type tests on bindings other code can replace (#2022) ───────────────── */
@@ -7554,7 +7748,7 @@ static Iron_Type *check_generated_fields_call(TypeCtx *ctx, Iron_MethodCallExpr 
     for (int i = 0; i < mc->arg_count; i++) {
         Iron_Field *f = (Iron_Field *)od->fields[i];
         Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type
-                                              : resolve_type_annotation(ctx, f->type_ann))
+                                              : declared_field_type(ctx, od, f))
                           : NULL;
         Iron_Type *at = check_field_value(ctx, od->name, f, &mc->args[i], ft, f->name);
         if (at && ft && at->kind != IRON_TYPE_ERROR && ft->kind != IRON_TYPE_ERROR &&
@@ -7635,6 +7829,17 @@ static bool check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                           ((Iron_Ident *)mc->object)->name &&
                           strcmp(((Iron_Ident *)mc->object)->name, "self") == 0;
         if (!delegation) report_init_on_value(ctx, mc, md);
+        for (int i = 0; i < mc->arg_count; i++) (void)check_expr(ctx, mc->args[i]);
+        return true;
+    }
+    /* The String wrapper declares from_byte like its other runtime
+     * methods, but the C constructor takes no receiver. Check the resolved
+     * method so pointers and handles follow the same rule (#2481). */
+    if (!via_type && md->method_name && strcmp(md->method_name, "from_byte") == 0 &&
+        md->type_name && strcmp(md->type_name, "String") == 0) {
+        emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span,
+                   "from_byte is not a String instance method",
+                   "call it on the type: String.from_byte(b)");
         for (int i = 0; i < mc->arg_count; i++) (void)check_expr(ctx, mc->args[i]);
         return true;
     }
@@ -8302,6 +8507,7 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         recv = IRON_INTR_RECV_INT | (intr_is_signed(recv_t) ? IRON_INTR_RECV_SIGNED : 0);
     else if (iron_type_is_float(recv_t)) recv = IRON_INTR_RECV_FLOAT;
     else if (recv_t->kind == IRON_TYPE_STRING) recv = IRON_INTR_RECV_STRING;
+    else if (recv_t->kind == IRON_TYPE_BOOL) recv = IRON_INTR_RECV_BOOL;
     else if (recv_t->kind == IRON_TYPE_ARRAY) recv = IRON_INTR_RECV_LIST;
     else if (recv_t->kind == IRON_TYPE_VIEW)
         recv = IRON_INTR_RECV_VIEW |
@@ -8375,7 +8581,13 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);
             intr_arg(ctx, mc, 0, recv_t);
             return intr_finish(mc, info->id, intr_tuple2(ctx, recv_t, intr_unsigned_of(recv_t)));
+        case IRON_INTR_WRAPPING_NEG:
+            if (!intr_argc(ctx, mc, 0, info)) return intr_error(mc);
+            return intr_finish(mc, info->id, recv_t);
         case IRON_INTR_MUL_HIGH:
+        case IRON_INTR_WRAPPING_ADD:
+        case IRON_INTR_WRAPPING_SUB:
+        case IRON_INTR_WRAPPING_MUL:
             if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);
             intr_arg(ctx, mc, 0, recv_t);
             return intr_finish(mc, info->id, recv_t);
@@ -8393,6 +8605,30 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         case IRON_INTR_TO_BITS:
             if (!intr_argc(ctx, mc, 0, info)) return intr_error(mc);
             return intr_finish(mc, info->id, intr_unsigned_of(recv_t));
+
+        /* The primitive keys admitted by the Hashable constraint (#3351).
+         * Their equality compares two keys of the same type, without
+         * constructing an interface value. Keep explicit patch methods. */
+        case IRON_INTR_KEY_HASH:
+        case IRON_INTR_KEY_EQUALS: {
+            const char *name = iron_type_to_string(recv_t, ctx->arena);
+            if (iron_method_index_find(tc_methods(ctx), name, mc->method, NULL)) return NULL;
+            if (mc->generic_arg_count) {
+                emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span,
+                           "a key method takes no type arguments", info->signature);
+                return intr_error(mc);
+            }
+            bool eq = info->id == IRON_INTR_KEY_EQUALS;
+            if (!intr_argc(ctx, mc, eq ? 1 : 0, info)) return intr_error(mc);
+            /* Key methods need an instance. intr_arg checks the argument
+             * as a value, but a method receiver may name a type. */
+            if (names_type(ctx, mc->object)) {
+                reject_type_as_value(ctx, (Iron_Ident *)mc->object);
+                return intr_error(mc);
+            }
+            if (eq) intr_arg(ctx, mc, 0, recv_t);
+            return intr_finish(mc, info->id, eq ? bool_t : int_t);
+        }
 
         /* ── views ── */
         case IRON_INTR_STRING_BYTES:
@@ -8689,6 +8925,25 @@ static Iron_Type *simd_written_type(TypeCtx *ctx, Iron_Node **slot) {
     ((n) && ((n)->kind == IRON_NODE_INDEX || \
              ((n)->kind == IRON_NODE_IDENT && SIMD_NAME_START(((Iron_Ident *)(n))->name))))
 
+/* `Box.null()` in a place that gives it no element type (manual 6.5). */
+static void emit_box_without_element(TypeCtx *ctx, Iron_Span span) {
+    emit_error(ctx, IRON_ERR_EMPTY_LITERAL_NO_TYPE, span,
+               "cannot infer the element type of 'Box'",
+               "`Box.null()` takes it from where it is used: bind the box to a name with a "
+               "type first, e.g. `val b: Box[Int] = Box.null()`");
+}
+
+/* The value a Box, a Mutex or an RWLock is constructed from, checked
+ * against the element type its construct is to hold, when that is known.
+ * A second check without it would take back what only the element type
+ * gives the value: the element of `Box.null()`, the type arguments of
+ * `Map()`, the type of a `null` in a tuple (#3369). */
+static Iron_Type *ctor_element(TypeCtx *ctx, Iron_Node **slot) {
+    Iron_Type *want = ctx->ctor_elem;
+    ctx->ctor_elem = NULL;
+    return want ? check_expected(ctx, slot, want, "the element", false) : check_expr(ctx, *slot);
+}
+
 /* `type_sym`: the symbol of a vector type written out (simd_written_type);
  * NULL for a name, which is looked up. */
 static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
@@ -8753,9 +9008,10 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
         move_kept_match_value(ctx, &args[0]);
         Iron_Type *container = expected_container(expd, type_name);
         want_elem = explicit_elem ? explicit_elem : container ? container->object.elem : NULL;
-        if (want_elem) check_expected(ctx, &args[0], want_elem, "the element", false);
     }
+    ctx->ctor_elem = want_elem;   /* (the value is checked once, by ctor_element) */
     Iron_Type *t = check_expr(ctx, (Iron_Node *)mc);
+    ctx->ctor_elem = NULL;
     if (!t || t->kind == IRON_TYPE_ERROR) return iron_type_make_primitive(IRON_TYPE_ERROR);
     if (want_elem && want_elem->kind != IRON_TYPE_ERROR && t->kind == IRON_TYPE_OBJECT &&
         t->object.elem && t->object.elem->kind != IRON_TYPE_ERROR &&
@@ -10552,10 +10808,22 @@ static bool is_void_source(const Iron_Node *node) {
 }
 
 static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
+    const Iron_MethodCallExpr *outer_optional = ctx->optional_call;
+    if (node && node->kind == IRON_NODE_METHOD_CALL &&
+        ((Iron_MethodCallExpr *)node)->receiver_is_optional)
+        ctx->optional_call = (Iron_MethodCallExpr *)node;
     /* Read before the operands are checked: a lambda among them has
      * statements of its own. */
-    bool is_stmt = node && (ctx->stmt_expr == node || ctx->void_receiver == node);
+    bool is_stmt = node && (ctx->stmt_expr == node || ctx->member_receiver == node);
     Iron_Type *t = check_expr_impl(ctx, node);
+    ctx->optional_call = outer_optional;
+    /* The receiver of the call of an interpolated `T?` is the `T`: the call
+     * runs only when there is one. */
+    if (node && outer_optional && outer_optional->object == node && t &&
+        t->kind == IRON_TYPE_NULLABLE) {
+        t = t->nullable.inner;
+        ((Iron_ExprNode *)node)->resolved_type = t;
+    }
     /* A value match among the arguments was moved in front of this call's
      * statement and may change the receiver (match_value.c). Program order
      * holds when the method works on the receiver where it lives; a
@@ -10821,7 +11089,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_INTERP_STRING: {
             Iron_InterpString *n = (Iron_InterpString *)node;
             for (int i = 0; i < n->part_count; i++) {
-                reject_type_as_value(ctx, n->parts[i]);
                 Iron_Type *part_type = check_expr(ctx, n->parts[i]);
                 /* The text of an object is what its to_string() returns:
                  * code written elsewhere (see "Field paths"). */
@@ -10837,8 +11104,13 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     continue;
                 /* An object (or an rc to one) with to_string() is
                  * interpolated through that method: the part becomes the
-                 * call, so the rest of the pipeline sees a String. */
-                Iron_Type *obj_t = part_type->kind == IRON_TYPE_RC ? part_type->rc.inner : part_type;
+                 * call, so the rest of the pipeline sees a String. A T? of
+                 * one (#451) becomes the same call, marked: it gives "null"
+                 * without running when there is no value. Every rule about
+                 * what a call does reads this node (#3686). */
+                bool optional = part_type->kind == IRON_TYPE_NULLABLE;
+                Iron_Type *obj_t = optional ? part_type->nullable.inner : part_type;
+                if (obj_t && obj_t->kind == IRON_TYPE_RC) obj_t = obj_t->rc.inner;
                 if (obj_t && obj_t->kind == IRON_TYPE_OBJECT && is_stringifiable(ctx, obj_t)) {
                     /* Interpolation reads the value: to_string() has to be
                      * readonly (or pure), or a `val` could not be printed. */
@@ -10860,44 +11132,13 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     mc->span = n->parts[i]->span;
                     mc->object = n->parts[i];
                     mc->method = "to_string";
+                    mc->receiver_is_optional = optional;
                     n->parts[i] = (Iron_Node *)mc;
                     Iron_Type *st = check_expr(ctx, (Iron_Node *)mc);
                     if (st && st->kind != IRON_TYPE_STRING && st->kind != IRON_TYPE_ERROR) {
                         emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->span,
                                    "to_string() must return String to be used in interpolation", NULL);
                     }
-                    continue;
-                }
-                /* A T? of such an object (#451) prints "null" or the
-                 * to_string() text: hir_to_lir lowers the part to a null
-                 * test around the call. */
-                Iron_Type *opt_obj = part_type->kind == IRON_TYPE_NULLABLE ? part_type->nullable.inner : NULL;
-                if (opt_obj && opt_obj->kind == IRON_TYPE_RC) opt_obj = opt_obj->rc.inner;
-                if (opt_obj && opt_obj->kind == IRON_TYPE_OBJECT && opt_obj->object.decl &&
-                    is_stringifiable(ctx, opt_obj)) {
-                    const char *on = opt_obj->object.decl->name;
-                    Iron_MethodDecl *ts_md =
-                        iron_method_index_find(tc_methods(ctx), on, "to_string", NULL);
-                    if (ts_md && !ts_md->is_readonly && !ts_md->is_pure) {
-                        char msg[256];
-                        snprintf(msg, sizeof(msg), "'%s'.to_string() must be readonly to be interpolated",
-                                 on);
-                        emit_error(ctx, IRON_ERR_NOT_STRINGABLE, n->parts[i]->span, msg,
-                                   "declare it as `readonly func to_string() -> String`");
-                        continue;
-                    }
-                    bool returns_string = false;
-                    if (ts_md && ts_md->resolved_return_type)
-                        returns_string = ts_md->resolved_return_type->kind == IRON_TYPE_STRING;
-                    else if (ts_md && ts_md->return_type &&
-                             ts_md->return_type->kind == IRON_NODE_TYPE_ANNOTATION) {
-                        Iron_TypeAnnotation *rta = (Iron_TypeAnnotation *)ts_md->return_type;
-                        returns_string = rta->name && strcmp(rta->name, "String") == 0 &&
-                                         !rta->is_nullable && !rta->is_array;
-                    }
-                    if (!returns_string)
-                        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, n->parts[i]->span,
-                                   "to_string() must return String to be used in interpolation", NULL);
                     continue;
                 }
                 if (!is_stringifiable(ctx, part_type)) {
@@ -10934,6 +11175,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_IDENT: {
             Iron_Ident *id = (Iron_Ident *)node;
+            if (!id->names_part) check_partial_self(ctx, node, id->span, "use of");
 
             /* Phase 84 MUTTIER-03 E0241: pure-tier read of a mutable
              * top-level `var`. Detected by looking up the name in
@@ -10974,6 +11216,21 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                "use a multiversion entry point or an equally capable target on the caller");
                 }
             }
+            /* A function value goes through the dispatcher, whose callers
+             * may be compiled for any processor. */
+            if (target_sym && node != ctx->call_callee && target_sym->sym_kind == IRON_SYM_FUNCTION &&
+                target_sym->decl_node && target_sym->decl_node->kind == IRON_NODE_FUNC_DECL &&
+                ((Iron_FuncDecl *)target_sym->decl_node)->multiversion &&
+                target_sym->type && target_sym->type->kind == IRON_TYPE_FUNC) {
+                const Iron_Type *ft = target_sym->type;
+                for (int i = -1; i < ft->func.param_count; i++) {
+                    if (!is_wide_simd(i < 0 ? ft->func.return_type : ft->func.param_types[i])) continue;
+                    emit_error(ctx, IRON_ERR_SIMD_ABI, node->span,
+                               "a multiversion function with wide SIMD arguments or results has no function value",
+                               "call it from a function with the same //iron:multiversion list, or pass a view instead");
+                    break;
+                }
+            }
             /* A built-in function (println, len, ...) has no function
              * value: the C emitter writes its calls inline. Naming one
              * anywhere but as a callee built a closure from nothing. */
@@ -10992,13 +11249,22 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
+            /* A constructor or cast can name a type, as can the receiver
+             * of a static call or a module constant. Everywhere else an
+             * identifier needs a value. A local can shadow the type (#2253). */
+            Iron_Symbol *value_sym = target_sym ? target_sym : id->resolved_sym;
+            if (node != ctx->call_callee && node != ctx->member_receiver &&
+                is_type_symbol(value_sym)) {
+                result = reject_type_as_value(ctx, id);
+                break;
+            }
+
             /* A function with a `var` parameter has no function value
              * (#1541): a function type does not say which parameters are
              * `var`, so a call through the value passed a copy of the
              * argument and the callee freed the list the caller still
              * held. Naming it anywhere but as the callee is an error in
              * every mode; the type is kept so nothing follows from it. */
-            Iron_Symbol *value_sym = target_sym ? target_sym : id->resolved_sym;
             if (id->name && node != ctx->call_callee && value_sym &&
                 value_sym->decl_node &&
                 value_sym->decl_node->kind == IRON_NODE_FUNC_DECL) {
@@ -11069,8 +11335,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_BINARY: {
             Iron_BinaryExpr *be = (Iron_BinaryExpr *)node;
-            reject_type_as_value(ctx, be->left);
-            reject_type_as_value(ctx, be->right);
             Iron_Type *lt = check_expr(ctx, be->left);
             Iron_Type *rt = NULL;
             if ((int)be->op == (int)IRON_TOK_AND || (int)be->op == (int)IRON_TOK_OR) {
@@ -11116,6 +11380,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
 
             int op = be->op;
+            operand_proof_right(ctx, op, be->right, &be->operand_proof);
             bool is_comparison = (op == IRON_TOK_EQUALS || op == IRON_TOK_NOT_EQUALS ||
                                    op == IRON_TOK_LESS   || op == IRON_TOK_GREATER   ||
                                    op == IRON_TOK_LESS_EQ || op == IRON_TOK_GREATER_EQ);
@@ -11450,7 +11715,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_UNARY: {
             Iron_UnaryExpr *ue = (Iron_UnaryExpr *)node;
-            reject_type_as_value(ctx, ue->operand);
             if ((int)ue->op == IRON_TOK_MINUS && ue->operand &&
                 ue->operand->kind == IRON_NODE_INT_LIT)
                 ctx->int_lit_negated = true;
@@ -12028,7 +12292,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     } else {
                         for (int i = 0; i < ce->arg_count; i++) {
                             Iron_Field *fld = (Iron_Field *)od->fields[i];
-                            Iron_Type *fld_t = resolve_type_annotation(ctx, fld->type_ann);
+                            Iron_Type *fld_t = declared_field_type(ctx, od, fld);
                             Iron_Type *arg_t = check_field_value(ctx, od->name, fld, &ce->args[i], fld_t, fld->name);
                             if (arg_t && fld_t &&
                                 arg_t->kind  != IRON_TYPE_ERROR &&
@@ -12249,12 +12513,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     fd_for_parm = (Iron_FuncDecl *)fn_sym->decl_node;
                 }
             }
-            if (ctx->target_features != (fd_for_parm ? fd_for_parm->target_features : 0u)) {
+            if (ctx->target_features != target_context(fd_for_parm)) {
                 for (int i = -1; i < expected_count; i++) {
-                    Iron_Type *t = i < 0 ? callee_type->func.return_type : callee_type->func.param_types[i];
-                    if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128)
+                    if (is_wide_simd(i < 0 ? callee_type->func.return_type : callee_type->func.param_types[i]))
                         emit_error(ctx, IRON_ERR_SIMD_ABI, ce->span,
-                                   "wide SIMD arguments and results cannot cross a target boundary", "pass a view instead");
+                                   "wide SIMD arguments and results cannot cross a target boundary",
+                                   "give both functions the same //iron:multiversion list, or pass a view instead");
                 }
             }
 
@@ -12426,6 +12690,13 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 break;
             }
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
+            /* Phase 85 INIT-09 E0249: any call on `self` in an init while a
+             * field is unassigned. Before every branch below, so that a
+             * method the compiler provides (`self.copy()`) is one too. */
+            if (init_partial_self(ctx, mc->object)) {
+                ((Iron_Ident *)mc->object)->names_part = true;
+                check_partial_self(ctx, mc->object, mc->span, "method call on");
+            }
             if (narrow_refused_member_use(ctx, mc->object, mc->method, mc->span)) {
                 for (int ai = 0; ai < mc->arg_count; ai++) (void)check_expr(ctx, mc->args[ai]);
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
@@ -12445,7 +12716,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
             /* A receiver that is a call returning nothing is reported
              * below, with the method named (E0220). */
-            ctx->void_receiver = mc->object;
+            ctx->member_receiver = mc->object;
             /* A method on an `rc [T]` handle is a method on its list. */
             rc_list_unwrap_expr(ctx, &mc->object);
 
@@ -12501,7 +12772,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
              * object that declares its own copy method (Image.copy) keeps
              * it; the `copy { }` hook is not callable and runs inside. */
             if (mc->method && strcmp(mc->method, "copy") == 0 &&
-                mc->arg_count == 0 && mc->object) {
+                mc->arg_count == 0 && mc->object &&
+                !names_type(ctx, mc->object)) {
                 Iron_Type *ct = check_expr(ctx, mc->object);
                 if (ct && ct->kind == IRON_TYPE_OBJECT && ct->object.decl &&
                     !hash_container_kind(ct) &&   /* Map/Set copy is their _clone */
@@ -12606,24 +12878,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                      * the value, as for an object (#1566). */
                     mc->is_value_copy = !iron_type_owns_list(ct) && !copy_is_made_by_glue(ct);
                     result = ct;
-                    mc->resolved_type = result;
-                    break;
-                }
-            }
-
-            /* String.from_byte(b) is a static constructor. Called on a
-             * String value it passed the receiver as an extra C argument. */
-            if (mc->method && strcmp(mc->method, "from_byte") == 0 && mc->object &&
-                !(mc->object->kind == IRON_NODE_IDENT &&
-                  ((Iron_Ident *)mc->object)->name &&
-                  strcmp(((Iron_Ident *)mc->object)->name, "String") == 0)) {
-                Iron_Type *recv_t = check_expr(ctx, mc->object);
-                if (recv_t && recv_t->kind == IRON_TYPE_STRING) {
-                    emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span,
-                               "from_byte is not a String instance method",
-                               "call it on the type: String.from_byte(b)");
-                    for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
-                    result = iron_type_make_primitive(IRON_TYPE_ERROR);
                     mc->resolved_type = result;
                     break;
                 }
@@ -12845,7 +13099,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         mc->resolved_type = result;
                         break;
                     }
-                    Iron_Type *elem_t = check_expr(ctx, mc->args[0]);
+                    Iron_Type *elem_t = ctor_element(ctx, &mc->args[0]);
                     if (!elem_t || elem_t->kind == IRON_TYPE_ERROR) {
                         result = iron_type_make_primitive(IRON_TYPE_ERROR);
                         mc->resolved_type = result;
@@ -12932,7 +13186,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                          * element type is the first arg for the generic ctors. */
                         Iron_Type *arg0_t = NULL;
                         for (int ai = 0; ai < mc->arg_count; ai++) {
-                            Iron_Type *t = check_expr(ctx, mc->args[ai]);
+                            Iron_Type *t = ai == 0 ? ctor_element(ctx, &mc->args[0])
+                                                   : check_expr(ctx, mc->args[ai]);
                             if (ai == 0) arg0_t = t;
                         }
                         Iron_Symbol *sym =
@@ -12990,8 +13245,15 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     break;
                 }
             }
-            ctx->void_receiver = mc->object;
+            ctx->member_receiver = mc->object;
             Iron_Type *obj_type_mc = check_expr(ctx, mc->object);
+            /* The receiver of a method has no expected type. */
+            if (box_lacks_element(obj_type_mc, 0)) {
+                emit_box_without_element(ctx, mc->object->span);
+                for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
+                result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             /* A method of the prelude's Result is a call of the function
              * that stands behind it. (Decided on the one check of the
              * receiver: checking it a second time doubled the cost of
@@ -13569,13 +13831,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
-            /* Phase 85 INIT-09 E0249 + INIT-14 E0251: inside an init body,
-             *   (a) calling self.<anything> while any field is still
-             *       unassigned emits E0249 (method call on partial self);
-             *   (b) calling self.init(...) OR self.<named_init>() where
+            /* Phase 85 INIT-14 E0251: inside an init body,
+             *   (a) calling self.init(...) OR self.<named_init>() where
              *       <named_init> matches an is_init=true MethodDecl on the
              *       enclosing type emits E0251 (init delegation);
-             *   (c) calling Type.<named_init>() where Type is the enclosing
+             *   (b) calling Type.<named_init>() where Type is the enclosing
              *       object type and <named_init> is a named init on that
              *       type also emits E0251 (explicit named-init delegation).
              * Both fire regardless of whether the callee is later found in
@@ -13586,18 +13846,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 bool object_is_self = obj_id_init->name &&
                                       strcmp(obj_id_init->name, "self") == 0;
                 if (object_is_self) {
-                    /* E0249: any self.<method>() while unassigned set non-empty. */
-                    if (ctx->unassigned_fields &&
-                        shlen(ctx->unassigned_fields) > 0) {
-                        const char *first = ctx->unassigned_fields[0].key;
-                        char msg[256];
-                        snprintf(msg, sizeof(msg),
-                                 "method call on partially-constructed self "
-                                 "(field '%s' still unassigned)",
-                                 first ? first : "?");
-                        emit_error(ctx, IRON_ERR_INIT_METHOD_ON_PARTIAL,
-                                   mc->span, msg, NULL);
-                    }
                     /* E0251: delegation via self.init(...) or self.<named>. */
                     if (mc->method) {
                         bool is_anon_delegation = strcmp(mc->method, "init") == 0;
@@ -13614,7 +13862,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         }
                     }
                 } else {
-                    /* E0251 case (c): Type.<named_init>() where the IDENT
+                    /* E0251 case (b): Type.<named_init>() where the IDENT
                      * resolves to SYM_TYPE matching the enclosing current
                      * type AND <named_init> is an is_init=true MethodDecl
                      * on that type. */
@@ -14450,13 +14698,21 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
+            if (init_partial_self(ctx, fa->object)) ((Iron_Ident *)fa->object)->names_part = true;
             if (narrow_refused_member_use(ctx, fa->object, fa->field, fa->span)) {
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
                 fa->resolved_type = result;
                 break;
             }
             if (fa->object && fa->object->kind == IRON_NODE_IDENT) {
-                const char *ns = ((Iron_Ident *)fa->object)->name;
+                const Iron_Ident *owner = (const Iron_Ident *)fa->object;
+                const char *ns = owner->name;
+                /* The module headers supply Math.PI and Log.DEBUG as
+                 * constants. A program's own field still needs a value. */
+                if (ns && (!strcmp(ns, "Math") || !strcmp(ns, "Log")) &&
+                    owner->resolved_sym && owner->resolved_sym->decl_node &&
+                    decl_in_stdlib_prelude(ctx->program, owner->resolved_sym->decl_node))
+                    ctx->member_receiver = fa->object;
                 if (ns && (!strcmp(ns, "Target") || !strcmp(ns, "CpuFeature")) && !tc_lookup(ctx, ns)) {
                     if (!strcmp(ns, "Target") && ctx->program) {
                         if (!strcmp(fa->field, "arch")) fa->target_text = ctx->program->target_arch;
@@ -14508,19 +14764,24 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
              * accessor-dispatch error. Suppressed when this FIELD_ACCESS
              * node is the immediate target of an enclosing assignment
              * (`self.x = ...` is a write, not a read). */
-            if (ctx->in_init_method && fa->object &&
-                fa->object->kind == IRON_NODE_IDENT && fa->field &&
-                ctx->cur_assign_target != (Iron_Node *)fa) {
-                Iron_Ident *fo = (Iron_Ident *)fa->object;
-                if (fo->name && strcmp(fo->name, "self") == 0 &&
-                    ctx->unassigned_fields &&
-                    shget(ctx->unassigned_fields, fa->field) == 1) {
-                    char msg[256];
+            if (fa->field && init_partial_self(ctx, fa->object) &&
+                shget(ctx->unassigned_fields, fa->field) == 1) {
+                char msg[256];
+                if (ctx->cur_assign_target != (Iron_Node *)fa) {
                     snprintf(msg, sizeof(msg),
-                             "field '%s' read before assignment in init",
-                             fa->field);
-                    emit_error(ctx, IRON_ERR_INIT_READ_BEFORE_ASSIGN,
-                               fa->span, msg, NULL);
+                             "field '%s' read before assignment in init", fa->field);
+                    emit_error(ctx, IRON_ERR_INIT_READ_BEFORE_ASSIGN, fa->span, msg,
+                               ctx->in_own_function
+                                   ? "assign the field first, then write the lambda, task or "
+                                     "parallel loop that reads it"
+                                   : NULL);
+                } else if (ctx->in_own_function) {
+                    snprintf(msg, sizeof(msg),
+                             "field '%s' stored by a lambda, a task or a parallel loop "
+                             "before the init assigns it", fa->field);
+                    emit_error(ctx, IRON_ERR_INIT_METHOD_ON_PARTIAL, fa->span, msg,
+                               "assign the field in the init first: the store then "
+                               "replaces that value");
                 }
             }
 
@@ -14613,7 +14874,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             for (int i = 0; od && i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
                 if (f && f->name && strcmp(f->name, fa->field) == 0) {
-                    field_type    = resolve_type_annotation(ctx, f->type_ann);
+                    field_type    = declared_field_type(ctx, od, f);
                     matched_field = f;
                     break;
                 }
@@ -14810,7 +15071,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 } else {
                     for (int i = 0; i < ce->arg_count; i++) {
                         Iron_Field *fld = (Iron_Field *)od->fields[i];
-                        Iron_Type *fld_t = resolve_type_annotation(ctx, fld->type_ann);
+                        Iron_Type *fld_t = declared_field_type(ctx, od, fld);
                         Iron_Type *arg_t = check_field_value(ctx, od->name, fld, &ce->args[i], fld_t, fld->name);
                         if (arg_t && fld_t &&
                             arg_t->kind  != IRON_TYPE_ERROR &&
@@ -14989,6 +15250,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                    idx_e->index->span, msg, NULL);
                     }
                 }
+                IntRange at;
+                int budget = 256;
+                operand_proof_note(&idx_e->operand_proof,
+                                   obj_type->array.size >= 0 && !obj_type->array.is_bounded &&
+                                   range_of_expr(ctx, idx_e->index, &at, &budget) &&
+                                   at.lo >= 0 && at.hi < obj_type->array.size);
             } else if (obj_type && obj_type->kind == IRON_TYPE_SIMD) {
                 result = obj_type->simd.mask ? iron_type_make_primitive(IRON_TYPE_BOOL) : obj_type->simd.elem;
                 if (!idx_type || !iron_type_is_integer(idx_type))
@@ -15206,8 +15473,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_RC: {
             Iron_RcExpr *re = (Iron_RcExpr *)node;
             /* (The value of a match moves into the shared cell, #2964. Not
-             * a handle: `shared` of a handle has no settled meaning, and a
-             * handle made in place is never released by the cell, #2684.) */
+             * a handle, which is reported below.) */
             if (match_value_read(ctx, &re->inner)) {
                 Iron_Type *mt = check_expr(ctx, re->inner);
                 if (mt && mt->kind != IRON_TYPE_RC && mt->kind != IRON_TYPE_WEAK_RC)
@@ -15273,6 +15539,29 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                              "`val x = ...` then `if x != null { shared x }`; a 'shared %s?' "
                              "is null or a handle to a value of type '%s'", bt, bt);
                 emit_error(ctx, IRON_ERR_SHARED_OF_OPTIONAL, re->span, msg, help);
+                result = re->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
+            /* A handle is not the value of another one. `shared shared T`
+             * and `shared weak T` are E0297 written as a type; made by an
+             * expression the C called methods of a type without a name, and
+             * a handle made in place was never released (#2684). */
+            if (inner && (inner->kind == IRON_TYPE_RC || inner->kind == IRON_TYPE_WEAK_RC)) {
+                bool strong = inner->kind == IRON_TYPE_RC;
+                const char *nm = re->inner && re->inner->kind == IRON_NODE_IDENT
+                    ? ((Iron_Ident *)re->inner)->name : NULL;
+                char msg[512], help[256];
+                snprintf(msg, sizeof(msg), "`shared` cannot wrap '%s': the value is a handle already",
+                         iron_type_to_string(inner, ctx->arena));
+                if (!strong)
+                    snprintf(help, sizeof(help), "use the weak handle as it is, or `.upgrade()` for "
+                             "a shared one");
+                else if (nm)
+                    snprintf(help, sizeof(help), "write `%s` alone: a copy of the handle refers to "
+                             "the same value", nm);
+                else
+                    snprintf(help, sizeof(help), "drop this `shared`");
+                emit_error(ctx, IRON_ERR_RC_BAD_POSITION, re->span, msg, help);
                 result = re->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
                 break;
             }
@@ -15478,6 +15767,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 ctx->return_target = RETURN_TO_FUNCTION;
                 ctx->in_init_method = false;
                 ctx->in_drop_method = false;
+                bool saved_own = ctx->in_own_function;
+                ctx->in_own_function = true;
                 int saved_iterables = ctx->iterable_count;
                 ctx->iterable_count = 0;
                 unsigned saved_target = ctx->target_features;
@@ -15501,6 +15792,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 ctx->return_target = saved_return_target;
                 ctx->in_init_method = saved_init;
                 ctx->in_drop_method = saved_drop;
+                ctx->in_own_function = saved_own;
             }
             check_missing_return_body(ctx, ret_t, le->body, NULL);
             tc_pop_scope(ctx);
@@ -16703,7 +16995,6 @@ static void check_match_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
     if (vd && !vd->declared_type) {
         /* The first arm that gives a value: as `var name = value`. */
         int errs_before = ctx->diags->error_count;
-        reject_type_as_value(ctx, as->value);
         Iron_Type *vt = check_expected(ctx, &as->value, NULL, vd->name, false);
         if (vt && vt->kind == IRON_TYPE_VOID) {
             emit_error(ctx, IRON_ERR_MATCH_ARM_NO_VALUE, as->value->span,
@@ -16789,6 +17080,25 @@ static void warn_result_lost(TypeCtx *ctx, Iron_Span span, const char *fmt, cons
     char msg[512];
     snprintf(msg, sizeof(msg), fmt, iron_type_to_string(type, ctx->arena));
     emit_warning(ctx, IRON_WARN_RESULT_DISCARDED, span, msg, help);
+}
+
+/* `val b = a` of a nocopy value that has an owner gives it a second one, and
+ * both drop it: E0286 (DROP-08). A binding, a field and an element are such
+ * places; a constructor, a call's result and `heap` make a fresh value. Asked
+ * of every binding with an initializer, a local as well as a global (#3832):
+ * list_ownership.c leaves the name of a nocopy object to this check. */
+static void check_nocopy_initializer(TypeCtx *ctx, const Iron_Type *decl_type,
+                                     const Iron_Type *init_type, Iron_Node *init) {
+    if (!init || !init_type || init_type->kind != IRON_TYPE_OBJECT ||
+        !init_type->object.decl || !init_type->object.decl->is_nocopy)
+        return;
+    if (decl_type && decl_type->kind != IRON_TYPE_OBJECT) return;
+    if (init->kind != IRON_NODE_IDENT && init->kind != IRON_NODE_INDEX &&
+        init->kind != IRON_NODE_FIELD_ACCESS)
+        return;
+    if (iron_lent_parameter(init)) return;
+    iron_report_nocopy(ctx->diags, ctx->arena, init, init->span, true, init_type,
+                       "assignment", "read the original value through a pointer (`*T`), or allocate it with `shared`");
 }
 
 /* Every statement is checked here, for the rules of "Field paths": a
@@ -16935,7 +17245,6 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     /* Thread the annotation like VAR_DECL does, so
                      * `val xs: [T] = []` infers its element type instead of
                      * failing E0229 (W0613 tells users to write exactly this). */
-                    reject_type_as_value(ctx, vd->init);
                     init_type = check_expected(ctx, &vd->init, decl_type, vd->name, false);
                 }
             }
@@ -17065,20 +17374,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
-            /* Phase 24 DROP-08 (Plan 24-02): nocopy type assigned by value — E0286.
-             * Site (a): IRON_NODE_VAL_DECL. Only fires when the init is an IDENT
-             * (copying from an existing binding). Constructors, call-returns, and
-             * heap-allocs are moves/initializations — not copies — so they are safe
-             * for nocopy types. */
-            if (init_type && init_type->kind == IRON_TYPE_OBJECT &&
-                init_type->object.decl && init_type->object.decl->is_nocopy &&
-                (!decl_type || decl_type->kind == IRON_TYPE_OBJECT) &&
-                vd->init && (vd->init->kind == IRON_NODE_IDENT ||
-                             vd->init->kind == IRON_NODE_INDEX ||
-                             vd->init->kind == IRON_NODE_FIELD_ACCESS) && !iron_lent_parameter(vd->init)) {
-                iron_report_nocopy(ctx->diags, ctx->arena, vd->init, vd->init->span, true, init_type,
-                                   "assignment", "read the original value through a pointer (`*T`), or allocate it with `shared`");
-            }
+            check_nocopy_initializer(ctx, decl_type, init_type, vd->init);
 
             vd->declared_type = decl_type;
             if (vd->binding_count > 0) {
@@ -17131,7 +17427,6 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     check_stmt(ctx, vd->init);
                     init_type = task_type(ctx, ((Iron_SpawnStmt *)vd->init)->result_type);
                 } else {
-                    reject_type_as_value(ctx, vd->init);
                     init_type = check_expected(ctx, &vd->init, decl_type, vd->name, false);
                 }
             }
@@ -17252,18 +17547,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
-            /* Phase 24 DROP-08 (Plan 24-02): nocopy type assigned by value — E0286.
-             * Site (a): IRON_NODE_VAR_DECL. Only fires when the init is an IDENT
-             * (copy from an existing binding). Constructors and call-returns are moves. */
-            if (init_type && init_type->kind == IRON_TYPE_OBJECT &&
-                init_type->object.decl && init_type->object.decl->is_nocopy &&
-                (!decl_type || decl_type->kind == IRON_TYPE_OBJECT) &&
-                vd->init && (vd->init->kind == IRON_NODE_IDENT ||
-                             vd->init->kind == IRON_NODE_INDEX ||
-                             vd->init->kind == IRON_NODE_FIELD_ACCESS) && !iron_lent_parameter(vd->init)) {
-                iron_report_nocopy(ctx->diags, ctx->arena, vd->init, vd->init->span, true, init_type,
-                                   "assignment", "read the original value through a pointer (`*T`), or allocate it with `shared`");
-            }
+            check_nocopy_initializer(ctx, decl_type, init_type, vd->init);
 
             vd->declared_type = decl_type;
 
@@ -17492,7 +17776,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             Iron_Type *path_to = path_key ? narrowing_get(ctx, path_key) : NULL;
             if (path_to) (void)shdel(ctx->narrowed, path_key);
             Iron_Node *prev_assign_target = ctx->cur_assign_target;
-            ctx->cur_assign_target = as->target;
+            /* `self.x += v` reads the field too. */
+            ctx->cur_assign_target = (int)as->op == (int)IRON_TOK_ASSIGN ? as->target : NULL;
             Iron_Type *target_type = check_expr(ctx, as->target);
             ctx->cur_assign_target = prev_assign_target;
             /* The value is read before the assignment: still narrowed. */
@@ -17820,9 +18105,11 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                         }
                         if (field_found && target_is_val &&
                             ctx->unassigned_fields &&
-                            shget(ctx->unassigned_fields, tfa->field) == 0) {
+                            (shget(ctx->unassigned_fields, tfa->field) == 0 ||
+                             init_field_deferred(ctx, tfa->field))) {
                             /* Field is a val AND was already removed from
-                             * the unassigned set => second assignment. */
+                             * the unassigned set, or a `defer` stores it
+                             * => second assignment. */
                             char msg[256];
                             snprintf(msg, sizeof(msg),
                                      "val field '%s' assigned more than once in init",
@@ -17963,6 +18250,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
 
             /* `x <<= k` is `x = x << k`: the count may have any integer
              * type, as for the operator (manual 3.2, 4.3). */
+            operand_proof_right(ctx, (int)as->op, as->value, &as->operand_proof);
             bool shift_count = (as->op == IRON_TOK_SHL_ASSIGN || as->op == IRON_TOK_SHR_ASSIGN) &&
                                target_type && value_type &&
                                iron_type_is_integer(target_type) && iron_type_is_integer(value_type);
@@ -18028,7 +18316,6 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_RETURN: {
             Iron_ReturnStmt *rs = (Iron_ReturnStmt *)node;
-            reject_type_as_value(ctx, rs->value);
             Iron_Type *ret_type = NULL;
 
             /* A deferred body runs while its scope exits, possibly on a
@@ -18134,19 +18421,23 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
              *   return type, this blocks value-carrying returns in the body);
              *   E0250 fires when the return is reached with any field still
              *   in unassigned_fields (early-return before full assignment),
-             *   regardless of whether the return carries a value. */
-            if (ctx->in_init_method) {
+             *   regardless of whether the return carries a value.
+             * A return in a task or a parallel loop ends that, not the init. */
+            if (ctx->in_init_method && ctx->return_target == RETURN_TO_FUNCTION) {
                 if (rs->value) {
                     emit_error(ctx, IRON_ERR_INIT_RETURN_VALUE, rs->span,
                                "init cannot return a value", NULL);
                 }
-                if (ctx->unassigned_fields &&
-                    shlen(ctx->unassigned_fields) > 0) {
-                    const char *first = ctx->unassigned_fields[0].key;
+                /* The `defer` statements of the open blocks run first. */
+                const char *first = NULL;
+                for (ptrdiff_t i = 0; !first && i < shlen(ctx->unassigned_fields); i++)
+                    if (!init_field_deferred(ctx, ctx->unassigned_fields[i].key))
+                        first = ctx->unassigned_fields[i].key;
+                if (first) {
                     char msg[256];
                     snprintf(msg, sizeof(msg),
                              "init cannot return before field '%s' is assigned on this path",
-                             first ? first : "?");
+                             first);
                     emit_error(ctx, IRON_ERR_INIT_EARLY_RETURN, rs->span, msg, NULL);
                 }
             }
@@ -18663,6 +18954,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 ctx->defer_depth = 0;
                 ctx->return_target = RETURN_FROM_ITERATION;
             }
+            bool saved_own = ctx->in_own_function;
+            if (fs->is_parallel) ctx->in_own_function = true;
             /* A binding the body assigns may be null on the next pass. */
             narrowing_kill_assigned_in(ctx, fs->body);
             narrowing_end_paths(ctx, fs->span, iron_unseen_code_name(IRON_NODE_FOR), NULL);
@@ -18691,6 +18984,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             ctx->target_features = saved_target;
             ctx->defer_depth = saved_defer;
             ctx->return_target = saved_return_target;
+            ctx->in_own_function = saved_own;
             if (iter_pushed) ctx->iterable_count--;
             loop_outer_checked_pop(ctx, loop_checked_mark);
             ctx->loop_depth--;
@@ -18764,12 +19058,28 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 subject_type && subject_type->kind == IRON_TYPE_ENUM && subject_type->enu.decl &&
                 subject_type->enu.decl->has_payloads &&
                 result_receiver_is_temporary(ctx, ms->subject);
-            for (int i = 0; i < ms->case_count; i++) {
-                if (ms->cases[i]) check_stmt(ctx, ms->cases[i]);
+            /* One arm runs: a field is assigned after the match when every
+             * arm assigned it, as after an `if` with an `else`. (An arm
+             * removed it for all that follow, so a field stored in one of
+             * them passed as stored on every path, #3241.) */
+            InitUnassignedEntry *arm_start = ctx->unassigned_fields;
+            InitUnassignedEntry *arm_ends = NULL;
+            if (arm_start) sh_new_strdup(arm_ends);
+            for (int i = 0; i <= ms->case_count; i++) {
+                Iron_Node *arm = i < ms->case_count ? ms->cases[i] : ms->else_body;
+                if (i == ms->case_count) {
+                    ctx->match_subject_type = prev_subject;
+                    ctx->match_subject_temporary = prev_temporary;
+                }
+                if (!arm) continue;
+                if (arm_start) init_unassigned_clone(&ctx->unassigned_fields, arm_start);
+                check_stmt(ctx, arm);
+                if (arm_start) init_unassigned_join(&arm_ends, ctx->unassigned_fields);
             }
-            ctx->match_subject_type = prev_subject;
-            ctx->match_subject_temporary = prev_temporary;
-            if (ms->else_body) check_stmt(ctx, ms->else_body);
+            if (arm_start) {
+                shfree(arm_start);
+                ctx->unassigned_fields = arm_ends;
+            }
             /* A type match (#179): each implementor at most once, and all of
              * them unless there is an else arm (the set of implementors is
              * closed: the whole program is known). */
@@ -18843,18 +19153,12 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                         neg_operand = ((Iron_UnaryExpr *)orig)->operand;
                     bool is_lit = orig->kind == IRON_NODE_INT_LIT || neg_operand;
                     /* The arm's value: signed (`sv`), or above the largest
-                     * Int (`big`, `uv`). The signed fold refuses a literal
-                     * above the largest Int and `-9223372036854775808`
-                     * (it folds the literal before the minus); the
-                     * unsigned fold has no unary operators. */
+                     * Int (`big`, `uv`). */
                     long long sv = 0;
                     unsigned long long uv = 0;
                     bool have = false, big = false;
                     if (try_get_constant_int(orig, &sv)) {
                         have = true;
-                    } else if (is_int_min_literal(orig)) {
-                        have = true;
-                        sv = LLONG_MIN;
                     } else if (fold_constant_u64(orig, &uv, 0)) {
                         have = true;
                         big = uv > (unsigned long long)LLONG_MAX;
@@ -19317,8 +19621,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     unsigned long long ucv;
                     if (mc->pattern->kind == IRON_NODE_INT_LIT ||
                         try_get_constant_int(mc->pattern, &cv) ||
-                        fold_constant_u64(mc->pattern, &ucv, 0) ||
-                        is_int_min_literal(mc->pattern)) {
+                        fold_constant_u64(mc->pattern, &ucv, 0)) {
                         /* a constant */
                     } else if (is_constant_int_shape(mc->pattern, 0)) {
                         emit_error(ctx, IRON_ERR_MATCH_ARM_NOT_CONSTANT, mc->pattern->span,
@@ -19422,7 +19725,22 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 int saved_depth = ctx->loop_depth;
                 ctx->loop_depth = 0;   /* a deferred body runs at scope exit */
                 ctx->defer_depth++;
+                InitUnassignedEntry *now = ctx->unassigned_fields;
+                if (now) init_unassigned_clone(&ctx->unassigned_fields, now);
                 if (ds->expr) check_stmt(ctx, ds->expr);
+                if (now) {
+                    /* What the body assigns is assigned when it runs, where
+                     * the block ends (init_deferred_end). */
+                    for (ptrdiff_t i = 0; i < shlen(now); i++)
+                        if (shget(ctx->unassigned_fields, now[i].key) == 0) {
+                            const char *field = iron_arena_strdup(ctx->arena, now[i].key,
+                                                                  strlen(now[i].key));
+                            if (!field) iron_oom_abort("typecheck.c:field stored by a defer");
+                            arrput(ctx->deferred_fields, field);
+                        }
+                    shfree(ctx->unassigned_fields);
+                    ctx->unassigned_fields = now;
+                }
                 ctx->defer_depth--;
                 ctx->loop_depth = saved_depth;
             }
@@ -19475,7 +19793,10 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 ctx->return_target = RETURN_TO_SPAWN;
                 unsigned saved_target = ctx->target_features;
                 ctx->target_features = 0;
+                bool saved_own = ctx->in_own_function;
+                ctx->in_own_function = true;
                 if (ss->body) check_stmt(ctx, ss->body);
+                ctx->in_own_function = saved_own;
                 ctx->target_features = saved_target;
                 ctx->return_target = saved_return_target;
                 ctx->loop_depth = saved_depth;
@@ -19589,6 +19910,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                      st->object.elem, IRON_HELP_TASK_RESULT_LOST);
                 }
             }
+            if (box_lacks_element(((Iron_ExprNode *)node)->resolved_type, 0))
+                emit_box_without_element(ctx, node->span);
             break;
     }
 }
@@ -19600,11 +19923,13 @@ static void check_block_stmts(TypeCtx *ctx, Iron_Node **stmts, int count) {
     NarrowEntry *saved = narrowing_copy(ctx);
     RangeFact *saved_ranges = ctx->range_facts;
     int kill_mark = narrowing_mark(ctx);
+    ptrdiff_t deferred_mark = arrlen(ctx->deferred_fields);
     for (int i = 0; i < count; i++) {
         /* HARD-05: cancel poll at top of block-statement bulk walker. */
         if (iron_cancel_requested(ctx->cancel_flag)) break;
         check_stmt(ctx, stmts[i]);
     }
+    init_deferred_end(ctx, deferred_mark);
     shfree(ctx->narrowed);
     ctx->narrowed = saved;
     ctx->range_block_end = ctx->range_facts;
@@ -19674,7 +19999,7 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
         for (int i = 0; i < od->field_count && !result; i++) {
             Iron_Field *f = (Iron_Field *)od->fields[i];
             if (!f || !f->type_ann) continue;
-            Iron_Type *ft = resolve_type_annotation(ctx, f->type_ann);
+            Iron_Type *ft = declared_field_type(ctx, od, f);
             /* Cache the field's resolved type for emit_helpers.c codegen use */
             if (!f->field_type_cached) f->field_type_cached = ft;
             if (compute_has_user_copy_rec(ft, ctx, &here))
@@ -19777,7 +20102,7 @@ static void cyc_walk_decl(CycWalk *w, Iron_Node *decl, Iron_Type *enum_t) {
             /* (field_type_cached may hold a type from an earlier round,
              * before a generic instance existed.) */
             Iron_Type *ft = f->resolved_type ? f->resolved_type
-                          : resolve_type_annotation(ctx, f->type_ann);
+                          : declared_field_type(ctx, od, f);
             cyc_walk_type(w, ft, 0);
         }
     } else if (decl->kind == IRON_NODE_INTERFACE_DECL) {
@@ -19931,7 +20256,7 @@ static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
         if (!f || !f->type_ann) continue;
         Iron_Type *ft = f->field_type_cached
                         ? f->field_type_cached
-                        : resolve_type_annotation(ctx, f->type_ann);
+                        : declared_field_type(ctx, od, f);
         if (arena_type_has_nontrivial_dtor(ft, ctx, seen)) return true;
     }
     return false;
@@ -20024,7 +20349,7 @@ static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
                  * Iron_Field has no resolved_type field — field types are obtained
                  * via resolve_type_annotation (RESEARCH Pitfall 3 / FIX-03 §1). */
                 Iron_Type *ft = f->type_ann
-                    ? resolve_type_annotation(ctx, f->type_ann)
+                    ? declared_field_type(ctx, od, f)
                     : NULL;
                 if (!ft || !is_readonly_compatible_type(ft, ctx)) {
                     ((Iron_Type *)t)->is_readonly_compatible = false;
@@ -20401,12 +20726,6 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
     if (fd->target_features || fd->multiversion) {
         if (fd->name && !strcmp(fd->name, "main"))
             emit_error(ctx, IRON_ERR_SIMD_TARGET, fd->span, "main must use the program baseline", NULL);
-        for (int i = -1; fd->multiversion && i < fd->param_count; i++) {
-            Iron_Type *t = i < 0 ? ret_type : param_types[i];
-            if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128)
-                emit_error(ctx, IRON_ERR_SIMD_ABI, fd->span,
-                           "wide SIMD arguments and results cannot cross a target boundary", "pass a view instead");
-        }
     }
 
     /* Build and assign function type to the global symbol */
@@ -20433,7 +20752,7 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
 
     unsigned saved_target = ctx->target_features;
     /* A dispatched body may call baseline helpers, but its clones use differing vector ABIs. */
-    ctx->target_features = fd->multiversion ? IRON_CPU_DISPATCH_CONTEXT : fd->target_features;
+    ctx->target_features = target_context(fd);
     if (fd->body && fd->body->kind == IRON_NODE_BLOCK) {
         Iron_Block *body = (Iron_Block *)fd->body;
         NarrowFacts facts = { .body = fd->body, .ret = ctx->current_return_type };
@@ -20775,7 +21094,11 @@ static void report_library_interface(TypeCtx *ctx, const Iron_ObjectDecl *od,
  * E0840 from the thread check. */
 static void check_interface_name(TypeCtx *ctx, const char *name, Iron_Span span) {
     if (!name || strcmp(name, "ThreadSafe") == 0) return;
-    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
+    /* A module that is there only because another one needs it (net under
+     * `import websocket`) is hidden from the program, not from itself. */
+    Iron_Symbol *sym = iron_stdlib_origin_classify(span.filename) == 1
+        ? iron_scope_lookup_any(ctx->global_scope, name)
+        : iron_scope_lookup(ctx->global_scope, name);
     if (sym && sym->sym_kind != IRON_SYM_TYPE && sym->sym_kind != IRON_SYM_ENUM &&
         sym->sym_kind != IRON_SYM_INTERFACE)
         sym = NULL;
@@ -21242,6 +21565,56 @@ static bool report_big_int_literal(Iron_Visitor *v, Iron_Node *node) {
     return true;
 }
 
+/* Compare the prototypes C sees (#3428). The ordinary C type names
+ * account for aliases such as Int and Int64, also behind a raw pointer.
+ * Only the outermost type gets the string and void pointer conversions
+ * of emit_extern_prototypes. */
+static const char *extern_type_name(TypeCtx *ctx, const Iron_Type *t, bool result) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) {
+        const Iron_Type *inner = t->nullable.inner;
+        if (iron_type_is_void_pointer(inner) || (result && inner && inner->kind == IRON_TYPE_STRING))
+            t = inner;
+    }
+    if (t && t->kind == IRON_TYPE_STRING) return "const char *";
+    return iron_c_type_name(t, NULL, ctx->arena);
+}
+
+static bool same_extern_signature(TypeCtx *ctx, const Iron_FuncDecl *a, const Iron_FuncDecl *b) {
+    if (a->param_count != b->param_count ||
+        strcmp(extern_type_name(ctx, a->resolved_return_type, true),
+               extern_type_name(ctx, b->resolved_return_type, true)) != 0) return false;
+    for (int i = 0; i < a->param_count; i++) {
+        const Iron_Param *pa = (const Iron_Param *)a->params[i];
+        const Iron_Param *pb = (const Iron_Param *)b->params[i];
+        if (strcmp(extern_type_name(ctx, pa->resolved_type, false),
+                   extern_type_name(ctx, pb->resolved_type, false)) != 0) return false;
+    }
+    return true;
+}
+
+static void check_extern_declarations(TypeCtx *ctx, Iron_Program *program) {
+    struct { const char *key; Iron_FuncDecl *value; } *seen = NULL;
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_FUNC_DECL) continue;
+        Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
+        if (!fd->is_extern || !fd->extern_c_name) continue;
+        Iron_FuncDecl *first = shget(seen, fd->extern_c_name);
+        if (!first) {
+            shput(seen, fd->extern_c_name, fd);
+            continue;
+        }
+        if (same_extern_signature(ctx, first, fd)) continue;
+        char msg[512];
+        snprintf(msg, sizeof(msg), "extern funcs '%s' and '%s' declare the C function '%s' "
+                 "with different signatures", first->name, fd->name, fd->extern_c_name);
+        iron_diag_emit_labeled(ctx->diags, ctx->arena, IRON_DIAG_ERROR, IRON_ERR_DUPLICATE_DECL,
+                               fd->span, msg, NULL, first->span, "first declaration here",
+                               NULL, "use the same parameter and result types in both declarations");
+    }
+    shfree(seen);
+}
+
 /* Methods of two types whose generated names coincide (#481): a method
  * is named after its type lowercased up to the first underscore, so
  * `A_b.c` and `A.b_c` (or `Ab.m` and `AB.m`) would share one function
@@ -21408,6 +21781,8 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     ctx.in_copy_method      = false;
     ctx.cur_assign_target   = NULL;
     ctx.unassigned_fields   = NULL;
+    ctx.deferred_fields     = NULL;
+    ctx.in_own_function     = false;
     ctx.narrowed            = NULL;
     ctx.program             = program;
     ctx.mono_registry       = NULL;
@@ -21610,7 +21985,10 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             /* An interface method's parameter types, for the dispatcher the
              * C emitter writes: from the annotation's bare name it typed a
              * `String?` parameter Iron_String. `Self` is left to the
-             * annotation path. */
+             * annotation path. Resolve the signatures each round. Even a
+             * plain enum has a new type each round, and the old one's
+             * payload may still be waiting for a generic instance. Keeping
+             * it hides the instance from type reachability (#3127). */
             Iron_InterfaceDecl *iface = (Iron_InterfaceDecl *)decl;
             for (int k = 0; k < iface->method_count; k++) {
                 Iron_Node *sn = iface->method_sigs[k];
@@ -21618,10 +21996,8 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 Iron_FuncDecl *sig = (Iron_FuncDecl *)sn;
                 for (int j = 0; j < sig->param_count; j++) {
                     Iron_Param *p = (Iron_Param *)sig->params[j];
-                    if (!p || p->resolved_type || !p->type_ann ||
+                    if (!p || !p->type_ann ||
                         p->type_ann->kind != IRON_NODE_TYPE_ANNOTATION) continue;
-                    Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)p->type_ann;
-                    (void)ta;
                     if (iron_type_ann_mentions_self(p->type_ann)) continue;
                     /* Kept only once every part is resolved: a generic
                      * instance inside (`[Mb[Gb[Bool]]]`) may exist only from
@@ -21633,7 +22009,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 /* The return type too: a function or pointer type has no
                  * annotation name, and the dispatcher returned Iron_func
                  * or Iron_. */
-                if (!sig->resolved_return_type && sig->return_type &&
+                if (sig->return_type &&
                     sig->return_type->kind == IRON_NODE_TYPE_ANNOTATION) {
                     Iron_TypeAnnotation *ra = (Iron_TypeAnnotation *)sig->return_type;
                     if (!ra->is_self_type && !(ra->name && strcmp(ra->name, "Self") == 0)) {
@@ -21683,6 +22059,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
              * previously `val g: Int = "hello"` at top level passed). */
             check_top_level_binding_init(&ctx, decl_type, init_type,
                                          vd->type_ann, vd->init, vd->span);
+            check_nocopy_initializer(&ctx, decl_type, init_type, vd->init);
             /* A destructuring `val (a, b) = e`: each name's global takes
              * its component. */
             if (vd->binding_count > 0) {
@@ -21714,6 +22091,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             /* B9 soundness fix: same annotation-vs-initializer check. */
             check_top_level_binding_init(&ctx, decl_type, init_type,
                                          vd->type_ann, vd->init, vd->span);
+            check_nocopy_initializer(&ctx, decl_type, init_type, vd->init);
             /* Update the resolver's existing symbol with the resolved type */
             Iron_Symbol *sym = vd->name
                 ? iron_scope_lookup(ctx.global_scope, vd->name) : NULL;
@@ -21981,6 +22359,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     check_iface_tier_strengthening(&ctx, program);
 
     check_method_name_collisions(&ctx, program);
+    if (!ctx.diags->error_count) check_extern_declarations(&ctx, program);
 
     check_by_value_cycles_late(&cyc);
 
@@ -21988,6 +22367,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     shfree(ctx.narrow_paths);
     hmfree(ctx.narrow_reads);
     arrfree(ctx.narrow_kills);
+    arrfree(ctx.deferred_fields);
     arrfree(ctx.loop_outer_checked);
     /* FIX-03 / AUDIT-04 §2: explicit shfree of the mono_registry stb_ds
      * string-keyed hashmap. Pre-Phase-67 the registry was shput-filled in

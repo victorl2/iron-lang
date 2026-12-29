@@ -1,0 +1,11 @@
+-- B3 (#3283): two constant indices that differ are two elements only while
+-- nothing moves the elements. The change is made by a closure, which is not read for its indices.
+func run(f: func() -> Void) { f() }
+//iron:borrow
+func main() {
+    var books: [[Int]] = [[1, 2], [3, 4]]
+    for x in books[0] {
+        run(func() { books[1].push(x) })
+    }
+    println("{books.len()}")
+}

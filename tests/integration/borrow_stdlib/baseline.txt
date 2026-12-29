@@ -14,6 +14,7 @@ module decimal.iron verified=32 vouched=0 foreign=0
 module encoding.iron verified=0 vouched=0 foreign=9
 module filehandle.iron verified=2 vouched=0 foreign=8
 module float.iron verified=0 vouched=0 foreign=1
+module float_text.iron verified=26 vouched=0 foreign=0
 module hint.iron verified=0 vouched=0 foreign=2
 module http.iron verified=12 vouched=0 foreign=54
 module int.iron verified=0 vouched=0 foreign=2
@@ -24,7 +25,7 @@ module kernels/json.iron verified=45 vouched=1 foreign=19
 module kernels/mysql_length.iron verified=6 vouched=0 foreign=0
 module list.iron verified=0 vouched=0 foreign=5
 module log.iron verified=0 vouched=0 foreign=5
-module math.iron verified=3 vouched=0 foreign=21
+module math.iron verified=19 vouched=0 foreign=21
 module ml.iron verified=144 vouched=0 foreign=62
 module ml_autograd.iron verified=48 vouched=0 foreign=27
 module ml_cuda.iron verified=6 vouched=0 foreign=3
@@ -39,7 +40,12 @@ module net.iron verified=0 vouched=0 foreign=18
 module os.iron verified=1 vouched=0 foreign=8
 module ptr.iron verified=0 vouched=0 foreign=2
 module raylib.iron verified=29 vouched=0 foreign=709
-module regex.iron verified=29 vouched=0 foreign=12
+module regex.iron verified=28 vouched=0 foreign=12
+module regex_engine.iron verified=14 vouched=0 foreign=0
+module regex_parse.iron verified=71 vouched=0 foreign=0
+module regex_program.iron verified=44 vouched=0 foreign=0
+module regex_search.iron verified=63 vouched=0 foreign=0
+module regex_unicode.iron verified=6 vouched=0 foreign=0
 module result.iron verified=7 vouched=0 foreign=0
 module rwlock.iron verified=0 vouched=0 foreign=9
 module string.iron verified=5 vouched=0 foreign=30

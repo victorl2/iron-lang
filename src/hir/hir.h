@@ -178,6 +178,8 @@ typedef struct {
     bool           is_mutable;
     bool           is_boxed;     /* a var a closure writes: lives in a counted cell (#210) */
     bool           needs_storage; /* Ptr.of addresses this binding or a place inside it */
+    bool           is_captured;  /* a lambda, a task or the body of a parallel `for` captures it (#3107) */
+    bool           is_loop_copy; /* the variable of a `for` over elements, or a capture of one (#3107) */
     bool           is_taken;     /* some `x.take()` moves this local binding out (#1473) */
     /* The binding of a value match (#2245). It holds nothing until an arm
      * stores its value, so its flag starts as moved. Without a take() it
@@ -235,8 +237,8 @@ typedef struct {
      * (#1612): the program declares it, and neither initializes nor drops
      * it. */
     bool        is_library_decl;
-    /* Declared `pub`: in a library archive its definition is linked by
-     * name by the programs that use the stub. */
+    /* Linked by name by programs that use the stub: a pub binding or a
+     * private binding a generic body of the stub needs. */
     bool        is_pub;
 } IronHIR_Global;
 
@@ -302,6 +304,7 @@ struct IronHIR_Stmt {
              * (lower_lent_subject, #2397). */
             bool           subject_lent;
             struct IronHIR_ViewUse *view_uses;
+            const IronHIR_Block *view_arm;  /* the arm of a `type_view` */
             /* `//iron:align=N` on the binding (IRON_ALIGN_CACHELINE for
              * cacheline); 0 = natural. The binding gets a stack slot. */
             uint16_t       align;
@@ -449,6 +452,9 @@ struct IronHIR_Expr {
             IronHIR_BinOp  op;
             IronHIR_Expr  *left;
             IronHIR_Expr  *right;
+            /* The step of a counter the compiler added: --check-overflow
+             * does not apply to it (#3613). */
+            bool           counter;
         } binop;
 
         /* IRON_HIR_EXPR_UNOP */
@@ -706,6 +712,8 @@ struct IronHIR_Func {
     /* True for an object's `init`: its fields start uninitialized, so field
      * writes there never release / drop a previous value. */
     bool               is_init;
+    /* True for an object's `drop` block. */
+    bool               is_drop;
     /* The closing brace of the body: the location of the implicit return
      * and of the scope-exit cleanup before it (--debug line mapping). */
     Iron_Span          end_span;
@@ -777,10 +785,10 @@ struct IronHIR_Module {
 
 /* Module */
 IronHIR_Module *iron_hir_module_create(const char *name);
-/* Whether the modules lowered from now on are library archives: every
+/* Package of the archive being lowered, NULL for a program. Every
  * `pub` global of the package is then defined, read or not, since the
  * programs that use the stub link it by name (#1612). */
-void            iron_hir_lower_set_archive(bool on);
+void            iron_hir_lower_set_archive(const char *package, const char **private_globals);
 void            iron_hir_module_destroy(IronHIR_Module *mod);
 
 /* Variable allocation */

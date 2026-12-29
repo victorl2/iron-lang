@@ -3,11 +3,11 @@
 # (cmake/QuickTests.cmake), not here.
 # The sample of the build-and-run corpus is one fixture in this many of each
 # directory. Raise it when the subset nears its limit: the corpus grows.
-set(IRON_QUICK_SAMPLE 2)
+set(IRON_QUICK_SAMPLE 4)
 
 if(NOT WIN32)
     # A sample of the build-and-run corpus: the first fixture of each
-    # directory of tests/integration/v4 and every second after it, and the
+    # directory of tests/integration/v4 and every fourth after it, and the
     # pinned fixtures of fixtures.txt (one or two per list layout). Four
     # serial shards, as the acceptance shards: CTest owns the parallelism.
     foreach(_shard RANGE 1 4)

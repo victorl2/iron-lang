@@ -1,0 +1,5 @@
+-- @expected-error: E0292
+func main() {
+    val n: Int64 = -9223372036854775809
+    println("{n}")
+}

@@ -25,6 +25,7 @@ void setUp(void) {
     arena = iron_arena_create(131072);
     diags = iron_diaglist_create();
     iron_borrow_config_reset();
+    iron_borrow_config_set_default(IRON_BORROW_OFF);   /* a test turns the checker on itself */
     iron_stdlib_origin_reset();
 }
 
@@ -338,8 +339,8 @@ void test_reset_restores_the_default(void) {
     iron_borrow_config_set_default(IRON_BORROW_STRICT);
     iron_borrow_config_add_path("vendor/", IRON_BORROW_ON);
     iron_borrow_config_reset();
-    TEST_ASSERT_EQUAL_INT(IRON_BORROW_OFF, iron_borrow_config_default());
-    TEST_ASSERT_EQUAL_INT(IRON_BORROW_OFF, iron_borrow_mode_for_file("vendor/a.iron"));
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_ON, iron_borrow_config_default());
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_ON, iron_borrow_mode_for_file("vendor/a.iron"));
 }
 
 int main(void) {

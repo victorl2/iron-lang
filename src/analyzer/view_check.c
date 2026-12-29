@@ -21,6 +21,7 @@
  *     in execution order, including later iterations and deferred uses. */
 
 #include "analyzer/view_check.h"
+#include "analyzer/check_reuse.h"
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_operands.h"
@@ -238,6 +239,7 @@ static Iron_Node *view_source(ViewCtx *ctx, Iron_Node *e) {
             return mc->object;
         args = mc->args;
         method = method_of(ctx, mc);
+        if (iron_method_lends_receiver(method)) return mc->object;
     } else if (e->kind == IRON_NODE_CALL) {
         args = ((Iron_CallExpr *)e)->args;
     } else {
@@ -1285,7 +1287,7 @@ static void held_views_of(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_No
  * parameter types where a lambda leaves them to be inferred. Returns the
  * parameter the result comes from, NULL when no view is returned or the
  * signature is an error. */
-static Iron_Param *check_signature(ViewCtx *ctx, const char *fname, Iron_Node **params, int pcount,
+static Iron_Param *check_signature(ViewCtx *ctx, const Iron_Node *decl, const char *fname, Iron_Node **params, int pcount,
                                    int first_param, Iron_Type **types, Iron_Type *ret_t,
                                    Iron_Node *ret_ann, Iron_Span span) {
     for (int i = 0; i < pcount; i++) {
@@ -1295,6 +1297,10 @@ static Iron_Param *check_signature(ViewCtx *ctx, const char *fname, Iron_Node **
     }
     check_type_pos(ctx, ret_t, ret_ann ? ret_ann->span : span, "a result type");
     if (!is_view(ret_t)) return NULL;
+    /* (The library's own, and the native functions those are made of.) */
+    if (decl && decl->kind == IRON_NODE_METHOD_DECL &&
+        (((const Iron_MethodDecl *)decl)->hints & IRON_HINT_LENDS))
+        return NULL;
     int n = 0; Iron_Param *src = NULL;
     for (int i = first_param; i < pcount; i++) {
         if (!params[i] || params[i]->kind != IRON_NODE_PARAM) continue;
@@ -1328,7 +1334,7 @@ static void check_lambda_signature(FnCtx *f, Iron_Node *n) {
     Iron_Type *ft = le->resolved_type;
     if (!ft || ft->kind != IRON_TYPE_FUNC) return;
     Iron_Type **types = ft->func.param_count == le->param_count ? ft->func.param_types : NULL;
-    Iron_Param *src = check_signature(f->ctx, NULL, le->params, le->param_count, 0, types,
+    Iron_Param *src = check_signature(f->ctx, n, NULL, le->params, le->param_count, 0, types,
                                       ft->func.return_type, le->return_type, le->span);
     if (src) hmput(f->lambda_sources, n, src);
 }
@@ -3919,7 +3925,7 @@ static bool read_outs(ViewCtx *ctx, const Iron_Node *decl) {
     f.ctx = ctx;
     f.fname = "?";
     f.collect = &found;
-    f.result_source = check_signature(ctx, f.fname, params, pcount, first, NULL, ret_t, ret_ann,
+    f.result_source = check_signature(ctx, decl, f.fname, params, pcount, first, NULL, ret_t, ret_ann,
                                       span);
     check_flow(&f, (Iron_Node *)decl);
     ctx->outs_depth--;
@@ -4081,7 +4087,7 @@ static void check_function(ViewCtx *ctx, Iron_Node *root, const char *fname, Iro
     FnCtx f = { 0 };
     f.ctx = ctx;
     f.fname = fname ? fname : "?";
-    f.result_source = check_signature(ctx, f.fname, params, pcount, first_param, NULL, ret_t,
+    f.result_source = check_signature(ctx, root, f.fname, params, pcount, first_param, NULL, ret_t,
                                       ret_ann, span);
     check_flow(&f, root);
 }
@@ -4326,7 +4332,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
     for (int i = 0; i < program->decl_count; i++) {
         if (cancel_flag && atomic_load_explicit(cancel_flag, memory_order_relaxed)) break;
         Iron_Node *d = program->decls[i];
-        if (!d) continue;
+        if (!d || iron_check_reuse_skip(d, diags)) continue;
         switch ((int)d->kind) {
             case IRON_NODE_OBJECT_DECL: {
                 Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
@@ -4414,6 +4420,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
                 break;
         }
     }
+    (void)iron_check_reuse_skip(NULL, diags);
     free_outs(&ctx);
     hmfree(ctx.heap_refused);
     iron_method_index_free(ctx.methods);
@@ -4439,7 +4446,7 @@ void iron_hint_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *di
     if (!program) return;
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *d = program->decls[i];
-        if (!d || d->kind != IRON_NODE_FUNC_DECL) continue;
+        if (!d || d->kind != IRON_NODE_FUNC_DECL || iron_check_reuse_skip(d, diags)) continue;
         Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
         if (!(fd->hints & IRON_HINT_INLINE) || !fd->body) continue;
         SelfCall sc = { d, false };
@@ -4454,6 +4461,7 @@ void iron_hint_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *di
                        iron_arena_strdup(arena, msg, strlen(msg)),
                        "a recursive function is inlined at most one level; remove the hint");
     }
+    (void)iron_check_reuse_skip(NULL, diags);
 }
 
 /* ── //iron:align ──────────────────────────────────────────────────────────
@@ -4612,7 +4620,7 @@ void iron_align_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *d
     AlignCtx ac = { arena, diags };
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *d = program->decls[i];
-        if (!d) continue;
+        if (!d || iron_check_reuse_skip(d, diags)) continue;
         if (d->kind == IRON_NODE_OBJECT_DECL) {
             Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
             unsigned natural = 1;
@@ -4661,6 +4669,7 @@ void iron_align_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *d
         Iron_Visitor v = { .ctx = &ac, .visit_node = align_visit, .post_visit = NULL };
         iron_ast_walk(body, &v);
     }
+    (void)iron_check_reuse_skip(NULL, diags);
 }
 
 /* ── The slice in the header of a `for` loop (#2357) ─────────────────────── */
@@ -4670,8 +4679,7 @@ static bool header_slice_place(const Iron_Node *e) {
         if (e->kind == IRON_NODE_IDENT) return true;
         if (e->kind != IRON_NODE_FIELD_ACCESS) return false;
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
-        /* A `pub` field is read through a getter. */
-        if (fa->is_pub_access || fa->is_enum_candidate) return false;
+        if (fa->is_enum_candidate) return false;
         e = fa->object;
     }
     return false;

@@ -14,6 +14,13 @@ When older Iron material disagrees with this guide, trust this guide.
 
 - `iron` manages projects: `iron init` (binary) or `iron init --lib`,
   `iron build`, `iron run`, `iron check`, `iron test`, `iron fmt <file>`.
+<!-- unreleased -->
+  A command repeated with nothing changed uses its kept result; `--no-cache`
+  (or `IRON_NO_CACHE=1`) does everything again. `iron build --dev` (also `run`,
+  `test`; `[build] dev = "on"` in `iron.toml`) compiles the C without
+  optimization: the same program, built faster, running slower. Use it while
+  editing, not to measure speed.
+<!-- /unreleased -->
 - `ironc` compiles single files: `ironc run hello.iron`, `ironc build x.iron`.
   `iron run file.iron` forwards to `ironc`.
 - A project is a directory with `iron.toml`, `src/main.iron` (or `src/lib.iron`
@@ -26,6 +33,19 @@ version = "0.1.0"
 type = "bin"            # or "lib"
 iron = ">= 4.1.0"       # optional minimum compiler version
 ```
+
+<!-- unreleased -->
+### The borrow checker is on by default
+
+`iron` and `ironc` refuse a program that uses a pointer after its storage is
+gone, changes a list while it is iterated or lent, or shares unlocked data
+between threads (`E0374` to `E0380`). Fix the program: copy what you need
+out first, end the loop before the change, keep shared state inside a
+`Mutex`. A function that calls an `extern func` or uses raw memory is
+marked `//iron:noborrow: <reason>`. `--borrow-check=off`, or
+`borrow_check = "off"` under `[package]`, builds without the checker; the
+run-time checks stay.
+<!-- /unreleased -->
 
 <!-- unreleased -->
 ### Diagnostics as JSON
@@ -483,7 +503,12 @@ integer converts to a narrower integer type with `n.to_int32()` (and
 `to_int8`, `to_uint8`, ... for every integer type), a
 `Result[Int32, RangeError]` with `enum RangeError { TooSmall, TooLarge }`,
 or with `n.to_int32_or(default)`; plain `Int32(n)` is for a value known to
-fit and warns (`W0601`) otherwise. A `Float`
+fit and warns (`W0601`) otherwise. <!-- unreleased -->Integer `+`, `-`, `*` and negation wrap in
+an ordinary build and stop the program (`iron: integer overflow`, with the
+line) in a build that checks: `--check-overflow`, `check_overflow = "on"`
+under `[build]` in `iron.toml`, or `--debug`. Arithmetic that wraps on
+purpose, as in a hash, is written `a.wrapping_add(b)`, `wrapping_sub`,
+`wrapping_mul` or `wrapping_neg()`, which wrap in every build. <!-- /unreleased -->A `Float`
 prints as the shortest decimal that reads back (`100`, `0.1`, `-0`, `inf`,
 `-inf`, `NaN`) and `to_float()` reads every one of those back, so test
 `x.is_finite()` (or `x.is_nan()`) on a number read from text before a range
@@ -555,6 +580,12 @@ Result.Err(e) -> ... }`; a status outside 2xx is `Ok`), and
 `Http.header(headers, name)` returns `String?`. `websocket`, `json`,
 `crypto` and `mysql` return a `Result` too, with `WebSocketError`, `JsonError`,
 `CryptoError` and `MysqlError`.
+<!-- unreleased -->
+To serve many connections from one task, use `Net.poller()`:
+`poller.add(socket, token, NetInterest.Read)`, then `poller.wait(timeout)`
+gives a `[NetReady]` with `token`, `readable` and `writable`. After it, call
+`read`, `write` and `accept` with a timeout of 0.
+<!-- /unreleased -->
 
 ## Memory
 
@@ -734,8 +765,8 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 
 | Import | Object | Contents |
 |---|---|---|
-| `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, <!-- unreleased -->`replace_file(path, content)` (a durable, atomic replacement for checkpoints: `Ok(ReplaceSync.Complete)`, `Ok(ReplaceSync.ContentsOnly)` where a directory cannot be synced, `Err(ReplaceError.NotReplaced(e))` with the old file intact, `Err(ReplaceError.Uncertain(e))` after the replacement), <!-- /unreleased -->`file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
-| `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics<!-- /unreleased --> |
+| `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, <!-- unreleased -->`replace_file(path, content)` (a durable, atomic replacement for checkpoints: `Ok(ReplaceSync.Complete)`, `Ok(ReplaceSync.ContentsOnly)` where a directory cannot be synced, `Err(ReplaceError.NotReplaced(e))` with the old file intact, `Err(ReplaceError.Uncertain(e))` after the replacement), <!-- /unreleased -->`file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr`<!-- unreleased -->; `MappedFile.open(path)` gives a `shared MappedFile` whose `bytes()` lends the whole file without a copy (`len`, `check`, `close`, `read_in_order`, `preload(from, to)`, `unload(from, to)`): another program that writes the file can change the bytes, which `close()` reports as `IOError.Changed`, and one that cuts it stops the reader; `MappedFile.snapshot(path)` maps a clone nobody else can reach (APFS, btrfs, XFS; else `IOError.Unsupported`)<!-- /unreleased --> |
+| `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics. Sums in a stated order: `Math.sum(xs)` and `Math.dot(a, b)` from the left; `Math.parallel_sum(xs, pool)` and `Math.parallel_dot(a, b, pool)` in fixed parts, the same bits with any number of threads (not the bits of `sum` and `dot`). `Math.cholesky_solve(a, b)`, `a` row after row, is a `Result[[Float], CholeskyError]` (`Dimensions(entries, n)`, `Pivot(row, value)`). `RandomStream.v1(seed, trial, replication)`: a stream that is the same whichever task makes it (example below)<!-- /unreleased --> |
 | `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, <!-- unreleased -->`sleep_ns`, <!-- /unreleased -->timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |
 | `os` | `OS` | environment (`env`, `env_or`), `trap_shutdown_signals` / `shutdown_signal` (an `Int?`: `null` until a signal arrives), `exit` (a status of 0 to 255, anything else panics), `pid`, `cpu_count` |
@@ -748,13 +779,47 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | `decimal` | `Decimal` | exact decimal numbers for money: `Decimal.parse(text)` (a `Result` with a `ParseError`), `from_int`, `from_scaled(units, scale)`; `add`, `sub`, `mul` exact, `mul_to(b, scale, mode)`, `div(b, scale, mode)`, `round`, `rescale` with a `RoundingMode` (`HalfEven`, `HalfUp`, `TowardZero`, `Floor`, `Ceiling`); a result that does not fit is `Err(DecimalError.Overflow)`; a zero divisor is `Err(DecimalError.DivisionByZero)`, never a panic; `compare`, `equals` (`1.0` equals `1.00`), usable as a `Map` key; no operators: `a.add(b)` |
 | <!-- unreleased -->`compress` | `Zstd`, `Gzip`, `Lz4` | compression in the formats of the reference tools, the same members on each: `Zstd.compress(data, level)` and `Zstd.decompress(data)` on whole buffers (binary data is a `String`); `Zstd.open(path)` gives a `shared CompressReader` that decodes a file piece by piece (`read(max_bytes)`, `""` at the end; `read_line()`, `null` after the last line), `Zstd.create(path, level)` a `shared CompressWriter` (`write(data)`, then `finish()`, without which the archive is incomplete); `reader(file)` and `writer(file, level)` work on an open `FileHandle`. Every failure is a `Result` with a `CompressError` (`Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(text)`, `TooLarge(limit)`, `OutOfMemory`, `Io(IOError)`); `Compress.describe(e)` gives its text. Levels: zstd 1 to 22, gzip 1 to 9, lz4 1 to 12. `Lz4` also works without a `String` or a copy, from a `Bytes` into a `ViewMut[UInt8]` of the program: `Lz4.compress_block(data, out)` and `Lz4.decompress_block(data, out)` for a bare block, `Lz4.compress_frame(data, out)` and `Lz4.decompress_frame(data, out)` for a frame, each `Result[Int, CompressError]` with the number of bytes written; `Lz4.block_bound(length)` and `Lz4.frame_bound(length)` are the lengths of `out` that are always enough, and `TooLarge(out.len())` says that `out` is too short. The format is always named by the program: nothing is detected from a file's name or content. Not available for the web target<!-- /unreleased --> |
 | <!-- unreleased -->`binary` | `Binary` | the numbers of a binary record: `Binary.read_u32_le(bytes, offset)` gives a `Result` with a `BinaryError` (`Truncated(offset, required, remaining)`, `NegativeOffset(offset, required)`), never a padded number; `Binary.write_u32_le(out, value)` appends the exact bits to a `StringBuilder`; the same for `i16`, `u16`, `i32`, `u32`, `i64` (`Int`), `u64`, `f32`, `f64` (`Float`), each with `_le` and `_be`. `bytes` is lent a `String`, a `[UInt8]` or a slice<!-- /unreleased --> |
-| `json` | `Json` | JSON values, `parse`, `to_string`, `JsonWriter`, `JsonReader` |
-| <!-- unreleased -->`regex` | `Regex` | regular expressions in linear time (no backreferences, no look-around), the first match the pattern prefers as in Perl: `Regex.compile(pattern)` for UTF-8 text and `Regex.compile_bytes(pattern)` for bytes, each a `Result` with a `RegexError` (`Invalid(at, text)`, `Unsupported(at, text)`, `TooLarge(at, text)`; `Regex.describe(e)`); `is_match(text)`, `find(text)` (a `RegexMatch?` with `start`, `end` in bytes and `text(source)`), `find_from(text, start)`, `find_after(text, m)`, `find_all(text)`, `captures(text)` and `captures_all(text)` (`get(i)`, `named(name)`, each a `RegexMatch?`), `replace(text, "$1")`, `replace_first`, `split(text)`; `Regex.escape(text)`. Write `\\d\{4}` in a string for `\d{4}`. `\w`, `\d`, `\s`, `\b` are ASCII; `\p{Lu}` takes a Unicode general category<!-- /unreleased --> |
+| `json` | `Json` | JSON values, `parse`, `to_string`, `JsonWriter`, `JsonReader`<!-- unreleased -->: `JsonReader.parse(text)` checks the whole text first (the default); `JsonReader.stream(text)` gives values before the rest is checked, and `finish()` has to be called and its `Result` used on every way out (`E0315`, `E0316`); `key_bytes()` and `string_bytes()` lend text until the next step<!-- /unreleased --> |
+| <!-- unreleased -->`regex` | `Regex` | regular expressions in linear time (an engine in safe Iron; no backreferences, no look-around), the first match the pattern prefers as in Perl: `Regex.compile(pattern)` for UTF-8 text and `Regex.compile_bytes(pattern)` for bytes, each a `Result` with a `RegexError` (`Invalid(at, text)`, `Unsupported(at, text)`, `TooLarge(at, text)`; `Regex.describe(e)`); `is_match(text)`, `find(text)` (a `RegexMatch?` with `start`, `end` in bytes and `text(source)`), `find_from(text, start)`, `find_after(text, m)`, `find_all(text)`, `captures(text)` and `captures_all(text)` (`get(i)`, `named(name)`, each a `RegexMatch?`), `replace(text, "$1")`, `replace_first`, `split(text)`; `Regex.escape(text)`. Write `\\d\{4}` in a string for `\d{4}`. `\w`, `\d`, `\s`, `\b` are ASCII; `\p{Lu}` takes a Unicode general category<!-- /unreleased --> |
 | `crypto` | `Crypto`, `Hasher` | SHA-1/2/3, MD5, HMAC, HKDF, PBKDF2, scrypt, `hash_password` / `verify_password`, `random_bytes`, `random_token`, AES-256-GCM and ChaCha20-Poly1305 (`encrypt` / `decrypt`), RSA-OAEP |
 | `encoding` | `Hex`, `Base64` | hex and base64 (standard and URL-safe) |
 | `mysql` | `Mysql` | MySQL/MariaDB client: connections, prepared statements, typed results, a thread-safe pool ([guide](../mysql.md)) |
 | `ml` | | tensors and automatic differentiation backed by LibTorch ([guide](../ml.md)) |
 | `raylib` | | graphics, input, audio (ships with the compiler) |
+
+<!-- unreleased -->
+Random numbers that must repeat come from a `RandomStream`, not from
+`Math.random`. Make one for each replication, inside the task that uses it:
+it depends on the seed, the trial and the replication only. `next_float()`
+is in `[0, 1)`, `next_int(min, max)` includes both ends, `next_uint()` is 64
+bits; `state()` is a line of text that `RandomStream.restore(text)` takes
+back (a `Result` with a `RandomStateError`). Bind it with `var`.
+
+```iron
+import math
+
+func main() {
+    val workers = Pool("study", 4)
+    var means = fill(8, 0.0)
+    for r in range(8) parallel(workers) {
+        var stream = RandomStream.v1(42, 0, r)
+        var xs: [Float] = []
+        for i in range(100) { xs.push(stream.next_float()) }
+        means[r] = Math.sum(xs) / 100.0
+    }
+    println("{means[0].to_fixed(4)} {means[7].to_fixed(4)}")
+    match Math.cholesky_solve([4.0, 2.0, 2.0, 3.0], [2.0, 1.0]) {
+        Result.Ok(x) -> println("{x[0]} {x[1]}")
+        Result.Err(e) -> println("not positive definite")
+    }
+}
+```
+
+```output
+0.5132 0.4412
+0.5 0
+```
+<!-- /unreleased -->
 
 Strings have methods such as `upper`, `lower`, `trim`, `split`, `contains`,
 `replace`, `starts_with`, `to_int` (a `Result`, see Errors). Strings also
