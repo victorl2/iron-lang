@@ -1,0 +1,4 @@
+-- expect: E0220
+-- A binding can have the name of the type.
+func shadow(String: String) -> String { return String.from_byte(65) }
+func main() {}

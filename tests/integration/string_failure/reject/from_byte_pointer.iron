@@ -1,0 +1,7 @@
+-- expect: E0220
+-- A pointer still supplies a receiver to the type-only constructor (#2481).
+func make(p: *String) -> String { return p.from_byte(65) }
+func main() {
+    val s = "abc"
+    println(make(s))
+}

@@ -1,0 +1,3 @@
+-- expect: E0220
+func handle(p: shared String) -> String { return p.from_byte(65) }
+func main() {}
