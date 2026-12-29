@@ -705,6 +705,26 @@ void Iron_window_set_icon(const struct Iron_Image *image) {
     SetWindowIcon(icon);
 }
 
+void Iron_window_set_icons(Iron_List_Iron_Image images) {
+    IRON_RL_NEED_WINDOW("Window.set_icons");
+    int count = images.items && images.count > 0 && images.count <= INT32_MAX ? (int)images.count : 0;
+    Image *icons = count > 0 ? calloc((size_t)count, sizeof(Image)) : NULL;
+    int64_t *uses = count > 0 ? calloc((size_t)count, sizeof(int64_t)) : NULL;
+    if (count > 0 && (!icons || !uses)) iron_oom_abort("Window.set_icons");
+    /* An image that did not load has no pixels; without one that has, the
+     * window gets its default icon, as from set_icon. */
+    int loaded = 0;
+    for (int i = 0; i < count; i++) {
+        uses[i] = begin_use(images.items[i]._held, "Image", "Window.set_icons");
+        Image icon = rl_image(&images.items[i]);
+        if (icon.data) icons[loaded++] = icon;
+    }
+    SetWindowIcons(icons, loaded);
+    for (int i = 0; i < count; i++) end_use(&uses[i]);
+    free(uses);
+    free(icons);
+}
+
 void Iron_window_set_title(Iron_String title) {
     IRON_RL_NEED_WINDOW("Window.set_title");
     SetWindowTitle(iron_string_cstr(&title));
@@ -933,6 +953,13 @@ int32_t Iron_keyboard_get_pressed(void) {
  * as Int32 on the Iron side. */
 int32_t Iron_keyboard_get_char_pressed(void) {
     return (int32_t)GetCharPressed();
+}
+
+/* NULL for a key that types nothing, and when no window is open. */
+Iron_String Iron_keyboard_get_name(int32_t key) {
+    const char *name = GetKeyName((int)key);
+    if (!name) name = "";
+    return iron_string_from_cstr(name, strlen(name));
 }
 
 void Iron_keyboard_set_exit_key(int32_t key) {
@@ -1432,6 +1459,28 @@ void Iron_draw_line_ex(struct Iron_Vector2 start, struct Iron_Vector2 end, float
     DrawLineEx(s, e, thick, c);
 }
 
+void Iron_draw_line_dashed(struct Iron_Vector2 start, struct Iron_Vector2 end, int32_t dash_size, int32_t space_size,
+                           struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.line_dashed");
+    Vector2 s, e;
+    Color c;
+    memcpy(&s, &start, sizeof(Vector2));
+    memcpy(&e, &end,   sizeof(Vector2));
+    memcpy(&c, &color, sizeof(Color));
+    if (space_size < 0) space_size = 0;
+    /* raylib walks the line dash by dash in floats, and draws a solid one
+     * when it is too short for a dash. A line of more than 2^20 dashes is
+     * solid too: near 2^24 the step is lost in the sum and the walk does not
+     * end, nor does it for a line without an end. */
+    float step = (float)dash_size + (float)space_size;
+    float length = hypotf(e.x - s.x, e.y - s.y);
+    if (dash_size <= 0 || !(length / step <= (float)(1 << 20)) || step > (float)(1 << 30)) {
+        DrawLineV(s, e, c);
+        return;
+    }
+    DrawLineDashed(s, e, (int)dash_size, (int)space_size, c);
+}
+
 void Iron_draw_line_bezier(struct Iron_Vector2 start, struct Iron_Vector2 end, float thick, struct Iron_Color color) {
     IRON_RL_NEED_WINDOW("Draw.line_bezier");
     Vector2 s, e;
@@ -1520,6 +1569,24 @@ void Iron_draw_ellipse_lines(int32_t cx, int32_t cy, float rh, float rv, struct 
     Color rl;
     memcpy(&rl, &color, sizeof(Color));
     DrawEllipseLines((int)cx, (int)cy, rh, rv, rl);
+}
+
+void Iron_draw_ellipse_v(struct Iron_Vector2 center, float rh, float rv, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.ellipse_v");
+    Vector2 c;
+    Color rl;
+    memcpy(&c, &center, sizeof(Vector2));
+    memcpy(&rl, &color, sizeof(Color));
+    DrawEllipseV(c, rh, rv, rl);
+}
+
+void Iron_draw_ellipse_lines_v(struct Iron_Vector2 center, float rh, float rv, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.ellipse_lines_v");
+    Vector2 c;
+    Color rl;
+    memcpy(&c, &center, sizeof(Vector2));
+    memcpy(&rl, &color, sizeof(Color));
+    DrawEllipseLinesV(c, rh, rv, rl);
 }
 
 /* Ring primitives (DRAW2D-11) */
@@ -5164,6 +5231,17 @@ struct Iron_Vector2 Iron_font_measure_ex(struct Iron_Font font, Iron_String text
     RL_USE(Font, font, f, &font, "Font.measure_ex");
     Vector2 rv = MeasureTextEx(f, iron_string_cstr(&text), font_size, spacing);
     struct Iron_Vector2 out;
+    memcpy(&out, &rv, sizeof(struct Iron_Vector2));
+    return out;
+}
+
+struct Iron_Vector2 Iron_font_measure_codepoints(struct Iron_Font font, Iron_List_int32_t codepoints,
+                                                 float font_size, float spacing) {
+    RL_USE(Font, font, f, &font, "Font.measure_codepoints");
+    struct Iron_Vector2 out = {0};
+    if (!codepoints.items || codepoints.count <= 0 || codepoints.count > INT32_MAX) return out;
+    if (!iron_rl_font_has_glyphs(&f)) return out;
+    Vector2 rv = MeasureTextCodepoints(f, (const int *)codepoints.items, (int)codepoints.count, font_size, spacing);
     memcpy(&out, &rv, sizeof(struct Iron_Vector2));
     return out;
 }
