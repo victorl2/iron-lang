@@ -7752,6 +7752,17 @@ static bool check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         for (int i = 0; i < mc->arg_count; i++) (void)check_expr(ctx, mc->args[i]);
         return true;
     }
+    /* The String wrapper declares from_byte like its other runtime
+     * methods, but the C constructor takes no receiver. Check the resolved
+     * method so pointers and handles follow the same rule (#2481). */
+    if (!via_type && md->method_name && strcmp(md->method_name, "from_byte") == 0 &&
+        md->type_name && strcmp(md->type_name, "String") == 0) {
+        emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span,
+                   "from_byte is not a String instance method",
+                   "call it on the type: String.from_byte(b)");
+        for (int i = 0; i < mc->arg_count; i++) (void)check_expr(ctx, mc->args[i]);
+        return true;
+    }
     if (md->is_static && !via_type) {
         /* `v.f()` on a static function: there is no receiver to pass. */
         char msg[256], help[256];
@@ -12786,24 +12797,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                      * the value, as for an object (#1566). */
                     mc->is_value_copy = !iron_type_owns_list(ct) && !copy_is_made_by_glue(ct);
                     result = ct;
-                    mc->resolved_type = result;
-                    break;
-                }
-            }
-
-            /* String.from_byte(b) is a static constructor. Called on a
-             * String value it passed the receiver as an extra C argument. */
-            if (mc->method && strcmp(mc->method, "from_byte") == 0 && mc->object &&
-                !(mc->object->kind == IRON_NODE_IDENT &&
-                  ((Iron_Ident *)mc->object)->name &&
-                  strcmp(((Iron_Ident *)mc->object)->name, "String") == 0)) {
-                Iron_Type *recv_t = check_expr(ctx, mc->object);
-                if (recv_t && recv_t->kind == IRON_TYPE_STRING) {
-                    emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span,
-                               "from_byte is not a String instance method",
-                               "call it on the type: String.from_byte(b)");
-                    for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
-                    result = iron_type_make_primitive(IRON_TYPE_ERROR);
                     mc->resolved_type = result;
                     break;
                 }
