@@ -43,6 +43,14 @@ val CELL = shared Cell(0)
 val GATE = Mutex(0)
 val OTHER = Mutex(0)
 val ONE = Mutex(1)
+var NEXT: shared Mutex[Int]? = null
+var STRONG: shared Cell? = shared Cell(0)
+func weak_of() -> weak Cell {
+    val c = shared Cell(1)
+    STRONG = c
+    return c.weak()
+}
+val WEAK = weak_of()
 val SECOND = GATE
 var LATEST = shared Mutex(0)
 var taken = 0
@@ -123,6 +131,20 @@ func add_in(b: shared Bank) {
 
 func three() -> Int { return 3 }
 func one(n: Int) -> Int { return n }
+func claim_null() -> Bool {
+    val g = GATE.lock()
+    if NEXT == null {
+        NEXT = shared Mutex(0)
+        return true
+    }
+    return false
+}
+func claim_alive() -> Bool {
+    val g = GATE.lock()
+    if WEAK.shared() == null { return false }
+    STRONG = null
+    return true
+}
 func run_it(f: func() -> Void) { f() }
 func claim_second() -> Bool {
     if GATE.lock().get() == 0 {
@@ -442,6 +464,10 @@ if true {
 }
 val h = own.lock()
 if h.get() == 1 { bump() }""", True, 1), None))
+    # Whether there is a handle changes under the lock that asks it.
+    for f in ("claim_null", "claim_alive"):
+        out.append(("written by the turn that is %s" % f, "ordered",
+                    program("", "if %s() { bump() }" % f, False, 1), 1))
     out.append(("two locks after a closure was given", "race",
                 program("", "run_it(func() { val x = 1 })\nif i % 2 == 0 { under_gate() } else { under_other() }", False, ROUNDS), None))
     out.append(("two locks after a method that locks", "race",

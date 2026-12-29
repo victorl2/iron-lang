@@ -3765,7 +3765,9 @@ order they run in. Three things see to it:
   that one came to its lock through a handle.
 - *What a lock guards is not known.* When a turn takes a lock, it forgets what
   globals hold that a turn may change (`may_change`: by the summaries of what
-  the loop calls) and what lies behind handles. So `if owner == 0 { owner = 1; .. }`
+  the loop calls), what lies behind handles, whether an optional lock is there
+  and whether a weak handle is alive. What the turn itself made is known until
+  it puts it where others find it (`give`). So `if owner == 0 { owner = 1; .. }`
   under a lock ends the turn's way.
 - *What a lock holds* is one value for every turn when all of them only read
   it (`M.lock().get()`, or a `val` guard with nothing but `get()`), else it is

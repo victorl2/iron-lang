@@ -450,8 +450,8 @@ static Val slot_get(Run *r, int obj, const char *name, const Iron_Type *type) {
     Slot *s = slot_in(r, obj, name);
     if (s) return s->v;
     const Obj o = r->objs[obj];
-    /* (a lock stays the one it is) */
-    if (o.lost && !((o.shared || o.base >= 0) && is_lock(type))) return unknown(0);
+    /* (a lock stays the one it is, but whether there is one may change) */
+    if (o.lost && !((o.shared || o.base >= 0) && is_lock(type) && type->kind != IRON_TYPE_NULLABLE)) return unknown(0);
     if (o.base >= 0) {
         Val v = slot_get(r, o.base, name, type);
         s = slot_in(r, obj, name);
@@ -1390,6 +1390,8 @@ static Val eval_method(Run *r, const Iron_Node *e) {
             recv.may_be_null = true;
             recv.key = name_of(19, key_of(r, recv), 1);
         }
+        /* Another turn may have ended it under a lock that this one took. */
+        if (arrlen(r->taken)) recv.key = 0;
         return recv;
     }
     Iron_ReceiverUse use = iron_builtin_receiver_use(type_of(object), mc->method);
@@ -2092,6 +2094,7 @@ static bool hash_visit(Iron_Visitor *v, Iron_Node *n) {
         h->h = hash_str(hash_str(h->h, found[i].name), found[i].place);
         h->h = hash_str(hash_str(h->h, found[i].first_lock), found[i].second_lock);
         h->h = hash_u64(hash_u64(h->h, (uint64_t)found[i].first), (uint64_t)found[i].second);
+        h->h = hash_u64(h->h, found[i].counted);
     }
     arrfree(found);
     iron_arena_free(&scratch);
