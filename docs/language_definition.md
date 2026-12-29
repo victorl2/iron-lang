@@ -15010,7 +15010,8 @@ func main() {
         Result.Ok(back) -> {
             println("{back.width} x {back.height}")
             for y in range(back.height) {
-                println("{back.pixels.view().slice(back.row_start(y), back.row_start(y + 1)).to_list()}")
+                val row = back.pixels.view().slice(back.row_start(y), back.row_start(y + 1))
+                println("red {row[0]}, green {row[1]}, blue {row[2]}, alpha {row[3]}")
             }
         }
         Result.Err(e) -> println(Bitmap.describe(e))
@@ -15024,8 +15025,8 @@ func main() {
 
 ```output
 2 x 2
-[255, 0, 0, 255, 0, 255, 0, 255]
-[0, 0, 255, 255, 255, 255, 255, 255]
+red 255, green 0, blue 0, alpha 255
+red 0, green 0, blue 255, alpha 255
 the data is not in this format
 ```
 
@@ -15084,7 +15085,7 @@ of `Zlib`, 1 to 9. The file has the layout of the picture, but an alpha that
 is opaque everywhere is left out, so an opaque `Rgba8` reads back as `Rgb8`.
 
 **Failure.** Bad data is never a panic, and nothing of a damaged picture is
-given.
+given; `decode_into` may have written to its buffer.
 
 | `ImageError` | Meaning |
 |---------|---------|
