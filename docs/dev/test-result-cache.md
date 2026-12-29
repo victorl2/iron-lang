@@ -18,7 +18,9 @@ A record is the file `<root>/<inputs digest>/<build key>.pass`.
 is made from (`src/cli/cc_cache.h`, "Build key"):
 
 - the generated C of the program, by content (the standard library code
-  lowered into it is part of it);
+  lowered into it is part of it), and of each unit when it is cut into
+  units (`src/cli/c_units.h`), so a cut program has another key than the
+  same program in one file;
 - every C source of the runtime and standard library the build compiles,
   and every header any of them reads, system headers included, by content;
 - the C compiler (path, toolchain version, size, modification time and

@@ -636,6 +636,7 @@ endif()
 add_executable(test_toml_web
     test_toml_web.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     # Phase 5 Plan 05-01 fix: toml.c calls iron_fmt_options_default()
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
@@ -650,6 +651,7 @@ set_tests_properties(test_toml_web PROPERTIES LABELS "unit")
 add_executable(test_toml_legacy_deps
     test_toml_legacy_deps.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
 target_include_directories(test_toml_legacy_deps PRIVATE
@@ -687,6 +689,7 @@ set_tests_properties(test_quote_arg PROPERTIES LABELS "unit")
 add_executable(test_toml_iron_field
     test_toml_iron_field.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
 target_include_directories(test_toml_iron_field PRIVATE
@@ -700,6 +703,7 @@ set_tests_properties(test_toml_iron_field PROPERTIES LABELS "unit")
 add_executable(test_toml_borrow_check
     test_toml_borrow_check.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
 target_include_directories(test_toml_borrow_check PRIVATE
@@ -824,6 +828,15 @@ target_link_libraries(test_help_registry unity)
 add_test(NAME test_help_registry COMMAND test_help_registry)
 set_tests_properties(test_help_registry PROPERTIES LABELS "unit")
 
+# The generated C cut into units (#3513).
+add_executable(test_c_units
+    test_c_units.c
+    ${CMAKE_SOURCE_DIR}/src/cli/c_units.c
+)
+target_link_libraries(test_c_units iron_compiler unity)
+add_test(NAME test_c_units COMMAND test_c_units)
+set_tests_properties(test_c_units PROPERTIES LABELS "unit")
+
 # ── Phase 5 plan-03: web_main_loop_split pass test (WEB-EMIT-01..04) ─────────
 add_executable(test_web_main_loop_split test_web_main_loop_split.c)
 target_link_libraries(test_web_main_loop_split iron_compiler unity)
@@ -884,6 +897,7 @@ set_tests_properties(test_shell_subst PROPERTIES LABELS "unit;phase13")
 add_executable(test_asset_path
     test_asset_path.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     # Phase 5 Plan 05-01 fix: toml.c calls iron_fmt_options_default()
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
@@ -1328,6 +1342,7 @@ add_executable(test_fmt_options_parse
     test_fmt_options_parse.c
     # Phase 5 Plan 05-01 fix: pull cli/toml.c directly (not in iron_compiler lib)
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
 )
 target_link_libraries(test_fmt_options_parse iron_compiler iron_runtime unity)
 add_test(NAME test_fmt_options_parse COMMAND test_fmt_options_parse)
