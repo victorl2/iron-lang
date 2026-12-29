@@ -1,0 +1,6 @@
+-- The built-in copy duplicates a value. A type cannot supply it (#2253).
+object Item { val x: Int }
+func main() {
+    val x = Item.copy()
+    println("{x.x}")
+}

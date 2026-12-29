@@ -1,0 +1,108 @@
+-- What goes on running when an object declared nocopy is lent through a view, or
+-- the view is given to a function (#3688): the calls that stop are
+-- operand_kept/changed_nocopy_*view* and changed_view_of_loop_variable_given*.
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Slot {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+object Farm {
+    var conns: [Conn; 2]
+    var slots: [Slot; 2]
+    init(i: Int) {
+        self.conns = [Conn(i), Conn(i + 1)]
+        self.slots = [Slot(i), Slot(i + 1)]
+    }
+}
+var farms: [Farm] = [Farm(1), Farm(3)]
+func use(c: Conn, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {c.name}")
+    return c.open
+}
+func look(v: View[Conn], f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {v[0].name}")
+    return v[0].open
+}
+func run(f: func() -> Void) { f() }
+interface Named {
+    func shut()
+    readonly func open() -> Bool
+}
+object Site impl Named {
+    var conns: [Conn; 2]
+    init(i: Int) { self.conns = [Conn(i), Conn(i + 1)] }
+    func shut() { self.conns[0].close() }
+    readonly func open() -> Bool { return self.conns[0].open }
+}
+object Yard impl Named {
+    var n: Int
+    init(i: Int) { self.n = i }
+    func shut() { self.n = 0 }
+    readonly func open() -> Bool { return self.n > 0 }
+}
+object Bank {
+    var conns: [Conn]
+    init(i: Int) { self.conns = [Conn(i), Conn(i + 1)] }
+}
+var banks: [Bank] = [Bank(1), Bank(3)]
+var sites: [Named] = [Site(1), Yard(2)]
+func close_first() { farms[0].conns[0].close() }
+func close_bank() { banks[0].conns[0].close() }
+func main() {
+    -- another object of the array, another element of the list
+    for farm in farms {
+        val v = farm.conns.view()
+        println("other {use(v[0], func() { farms[0].conns[1].close() })}")
+        println("given {look(v, func() { farms[1].conns[0].close() })}")
+        break
+    }
+    -- an object replaced under the call: the loop has the one that was lent
+    farms = [Farm(1), Farm(3)]
+    for farm in farms {
+        val v = farm.conns.view()
+        println("part {use(farm.slots.view()[0].c, func() { farms[0].slots[0].c = Conn(7) })}")
+        println("replaced {look(v, func() { farms[0].conns[0] = Conn(8) })}")
+        -- and the new one is another object
+        println("new {look(v, func() { farms[0].conns[0].close() })}")
+        break
+    }
+    -- a change before the call or after it
+    farms = [Farm(1), Farm(3)]
+    for farm in farms {
+        println("quiet {look(farm.conns.view(), func() { println("nothing") })}")
+        close_first()
+        println("after the call {farms[0].conns[0].open}")
+        break
+    }
+    -- a view that reads the element itself shows the change
+    farms = [Farm(1), Farm(3)]
+    println("no loop {look(farms[0].conns.view(), close_first)}")
+    farms = [Farm(1), Farm(3)]
+    for farm in farms {
+        println("by index {farm.conns.len()} {look(farms[0].conns.view(), close_first)}")
+        break
+    }
+    for bank in banks {
+        println("list {look(bank.conns.view(), close_bank)}")
+        break
+    }
+    -- the variable of a loop over interface values follows its element
+    for s in sites {
+        if s is Site {
+            println("interface {look(s.conns.view(), func() { sites[0].shut() })}")
+            run(func() { println("captured {use(s.conns.view()[1], func() { sites[0].shut() })}") })
+        }
+    }
+}
