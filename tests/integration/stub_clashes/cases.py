@@ -376,13 +376,30 @@ pub func show_{name}(f: func() -> Void) {{
     f()
     println(v[0])
 }}''') for name in ('left', 'right')]
-    high = archive('high', '''pub func forward(f: func() -> Void) { show_left(f) }
-pub func replace() { reset_right() }''', *libs)
+    # The stub cannot name Bag[Int], so the changes of `mixed` are not all
+    # listed (no `exact`). The list it replaces in `left` still counts.
+    high = archive('high', '''object Bag[T] {
+    var xs: [T]
+    init(x: T) { self.xs = [x] }
+}
+var bags: [shared Bag[Int]] = [shared Bag[Int](1)]
+pub func forward(f: func() -> Void) { show_left(f) }
+pub func replace() { reset_right() }
+pub func mixed() {
+    bags[0].xs = [2]
+    reset_left()
+}''', *libs)
+    line = re.search(r'//iron:clashes (.*)\n(?://.*\n)*pub func mixed', high)
+    if not line or 'exact;' in line[1]:
+        bad.append('mixed: the stub lists every change, so the case tests nothing')
     # The next archive has only the intermediate stub at build time.
-    top = archive('top', 'pub func again(f: func() -> Void) { forward(f) }', high)
+    top = archive('top', '''pub func again(f: func() -> Void) { forward(f) }
+pub func mixed_again() { mixed() }''', high)
     for show, reset, expected in (('again', 'reset_left', NO), ('again', 'reset_right', OK),
                                   ('forward', 'reset_left', NO), ('forward', 'reset_right', OK),
-                                  ('show_left', 'replace', OK), ('show_right', 'replace', NO)):
+                                  ('show_left', 'replace', OK), ('show_right', 'replace', NO),
+                                  ('forward', 'mixed', NO), ('show_right', 'mixed', OK),
+                                  ('again', 'mixed_again', NO), ('show_right', 'mixed_again', OK)):
         call = f'{show}({reset})'
         for stubs in ([*libs, high, top], [top, high, *reversed(libs)]):
             path = pack(stubs, f'func main() {{ {call} }}')

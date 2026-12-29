@@ -5135,17 +5135,16 @@ static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes
         EffectSet does = { NULL, NULL, NULL }, may = { NULL, NULL, NULL };
         StubLine line = { NULL, -1, NULL, &does, &may, false };
         bool exact = stub_clashes_read(decl, &line) && line.exact;
-        Effect *stated = effect_set_take(&does);
-        if (exact) {
-            for (int i = 0; i < (int)arrlen(*routed); i++) add_effect(&may, &(*routed)[i]);
-            arrfree(*routed);
-            *routed = effect_set_take(&may);
-            return stated;
-        }
-        arrfree(stated);
-        stated = effect_set_take(&may);
-        arrfree(stated);
-        return summary_effects(decl, *writes);
+        /* Where one change could not be written, `//iron:changes` answers
+         * for it. Those that are listed still count: that line has no name
+         * for a private global of another library (#3767). */
+        Effect *rest = exact ? NULL : summary_effects(decl, *writes);
+        for (int i = 0; i < (int)arrlen(rest); i++) add_effect(&does, &rest[i]);
+        arrfree(rest);
+        for (int i = 0; i < (int)arrlen(*routed); i++) add_effect(&may, &(*routed)[i]);
+        arrfree(*routed);
+        *routed = effect_set_take(&may);
+        return effect_set_take(&does);
     }
     EffectWalk w = { decl, { NULL, NULL, NULL }, 0, NULL, NULL, NULL, NULL,
                      iron_borrow_operand_any_blocks(), 0, { NULL, NULL, 0 }, { NULL, NULL, NULL },
@@ -18040,6 +18039,7 @@ static void structural_free(Structural *c) {
  *     may PLACE                                 one held to views (routed_of)
  *     exact                                     every change is listed: without
  *                                               it `//iron:changes` answers
+ *                                               for the others
  *     unlisted                                  there is a clash or a loop that
  *                                               cannot be written here
  *
