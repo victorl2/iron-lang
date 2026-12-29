@@ -370,6 +370,7 @@ tests/integration/operand_kept/kept_interface_variant_size.iron | E0377 | correc
 tests/integration/operand_kept/kept_lent_beside_view.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_box_receiver_routes.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_box_value.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_lent_by_holder.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_columns_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_get_argument.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_nocopy_implementor_large.iron | E0377 | correct-rejection
