@@ -5350,8 +5350,8 @@ static bool library_closure_keeps(const Iron_Node *callee) {
 /* Loan summaries describe the pointers carried by a value. For an inferred
  * summary, a handle to a pointer-free object need not appear in those
  * facts at all. Also require that there is nowhere to put a handle. */
-bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node *call,
-                             const Iron_Node *id) {
+static bool rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node *call, const Iron_Node *id,
+                          bool globals) {
     if (iron_loan_rc_table_call(call, id)) return true;
     Callee k = {0};
     k.decl = iron_borrow_call_target(table, call);
@@ -5378,10 +5378,18 @@ bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node 
                 * runs a function it does not name, which may, and which globals
                 * it uses: one of them may be where the handle went, #3855.) */
                (k.s->declared && (p->hands || k.s->unfollowed_call || !library_closure_keeps(k.decl))
-                    ? !p->hands && !k.s->unfollowed_call && !touches_globals(k.s)
+                    ? !p->hands && !k.s->unfollowed_call && (globals || !touches_globals(k.s))
                     : rc_call_keeps_sole(k, call, id));
     }
     return false;
+}
+
+bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node *call, const Iron_Node *id) {
+    return rc_local_call(table, call, id, false);
+}
+
+bool iron_loan_rc_handed_nowhere(const Iron_BorrowSummaries *table, const Iron_Node *call, const Iron_Node *id) {
+    return rc_local_call(table, call, id, true);
 }
 
 /* One mention of a local that may be the only holder of an `rc` object.

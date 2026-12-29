@@ -87,6 +87,7 @@ typedef struct {
     const char      *name;
     const Iron_Type *type;     /* ROOT_SHARED: the object */
     const void      *fresh;    /* ROOT_SHARED: the local that was given the new object */
+    const void      *local;    /* ROOT_SHARED: the local, a `var` too, that has the handle */
     Iron_BorrowFunc *fresh_in; /* ... and the function it is a local of */
     bool             by_global; /* ROOT_SHARED: what a global leads to, for the callee that names it */
     const Iron_Node *global;   /* ROOT_SHARED: the global `name` whose handle this is */
@@ -166,6 +167,9 @@ typedef struct {
     struct ValueGlobal { Iron_BorrowGlobal g; bool write; } *by_values;   /* stb_ds */
     bool                        by_values_built;
     NodeSet                    *staying;     /* the local of a new object -> 1: no global leads to it, 2: one may */
+    const Iron_Node            *spawn;       /* the task whose pairs are placed, or NULL */
+    Iron_Node                 **window;      /* stb_ds: what runs while it may */
+    NodeSet                    *made;        /* `val a = f()` -> 1: `f` returns a new object, 2: it may not */
     NodeSet                    *copied;      /* globals whose handle gets another name */
     bool                        copied_built;
     bool                        hidden;
@@ -526,7 +530,7 @@ static const Iron_Node *global_of(const Place *p) {
 }
 
 static bool same_place(const Place *a, const Place *b) {
-    if (a->root != b->root || a->id != b->id || a->n != b->n || a->open != b->open || a->fresh != b->fresh)
+    if (a->root != b->root || a->id != b->id || a->n != b->n || a->open != b->open || a->fresh != b->fresh || a->local != b->local)
         return false;
     if (a->root == ROOT_SHARED && a->type != b->type && !same_type(a->type, b->type)) return false;
     if (a->unnamed != b->unnamed || a->by_global != b->by_global || global_of(a) != global_of(b)) return false;
@@ -667,11 +671,20 @@ static const Iron_Node *matched_by(Lent *c, const Iron_Node *d) {
 
 /* A `val` that was given a new object and nothing else holds it unless it
  * was copied: two such locals hold two objects. */
-static const void *fresh_local(const Iron_Symbol *sym) {
+static const void *fresh_local(Lent *c, const Iron_Symbol *sym) {
     const Iron_Node *d = sym ? sym->decl_node : NULL;
-    if (!d || d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->is_global) return NULL;
+    if (!d || d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->is_global ||
+        ((const Iron_ValDecl *)d)->binding_count)
+        return NULL;
     const Iron_Node *init = ((const Iron_ValDecl *)d)->init;
-    return init && init->kind == IRON_NODE_RC ? sym : NULL;
+    if (!init || init->kind == IRON_NODE_RC) return init ? sym : NULL;
+    if (init->kind != IRON_NODE_CALL && init->kind != IRON_NODE_METHOD_CALL) return NULL;
+    ptrdiff_t at = hmgeti(c->made, d);
+    if (at < 0) {
+        hmput(c->made, d, iron_borrow_makes_object(c->program, c->summaries, init) ? 1 : 2);
+        at = hmgeti(c->made, d);
+    }
+    return c->made[at].value == 1 ? sym : NULL;
 }
 
 /* The declaration of what a handle to `t` shares: an object, or the
@@ -697,7 +710,7 @@ static void through(Lent *c, Place p, const Iron_Type *t, int depth, Place **out
         }
         Place q = { .root = ROOT_SHARED, .name = p.name, .type = behind(t),
                     .id = shared_decl(behind(t)),
-                    .fresh = fresh_local(sym), .fresh_in = c->fn,
+                    .fresh = fresh_local(c, sym), .local = sym, .fresh_in = c->fn,
                     .global = p.root == ROOT_GLOBAL && p.n == 0 ? p.id : NULL,
                     .renamed = p.renamed, .base = p.base, .by_pointer = true,
                     .by_handle = true };
@@ -1735,14 +1748,18 @@ static void build_values(Lent *c) {
     }
 }
 
-/* The object of `p` is new, held by a local, and no global leads to it. */
+/* The object of `p` is new, held by a local, and no global leads to it, or
+ * none does before the task that is asked about is over. */
 static bool stays_local(Lent *c, const Place *p) {
-    if (!p->fresh) return false;
-    ptrdiff_t at = hmgeti(c->staying, (const Iron_Node *)p->fresh);
+    const Iron_Symbol *sym = p->local;
+    if (!sym || !sym->decl_node || !p->fresh_in) return false;
+    ptrdiff_t at = hmgeti(c->staying, sym->decl_node);
     if (at < 0) {
-        bool stays = iron_borrow_object_stays(p->fresh_in, c->program, c->summaries, c->arena, p->fresh);
-        hmput(c->staying, (const Iron_Node *)p->fresh, stays ? 1 : 2);
-        at = hmgeti(c->staying, (const Iron_Node *)p->fresh);
+        bool here = c->spawn && p->fresh_in == c->fn;
+        bool stays = iron_borrow_object_stays(p->fresh_in, c->program, c->summaries, c->arena, sym,
+                                              here ? c->spawn : NULL, here ? c->window : NULL);
+        hmput(c->staying, sym->decl_node, stays ? 1 : 2);
+        at = hmgeti(c->staying, sym->decl_node);
     }
     return c->staying[at].value == 1;
 }
@@ -2029,8 +2046,11 @@ static void check_task(Tasks *t, Iron_SpawnStmt *sp) {
             if (shared) shared_uses(c, nodes[i], &beside);
         }
         hmfree(seen);
-        arrfree(nodes);
+        c->window = nodes;
     }
+    /* (An answer about a local is for this task.) */
+    hmfree(c->staying);
+    c->spawn = (const Iron_Node *)sp;
     for (ptrdiff_t i = 0; i < arrlen(beside); i++) {
         for (ptrdiff_t k = 0; k < arrlen(mine); k++) {
             Pair p = { mine[k], beside[i], sp->name ? sp->name : "task", owner_name(c, owner) };
@@ -2039,6 +2059,9 @@ static void check_task(Tasks *t, Iron_SpawnStmt *sp) {
             if (met) report_here(c, (const Iron_Node *)sp, &p);
         }
     }
+    hmfree(c->staying);
+    c->spawn = NULL;
+    arrfree(c->window);
     arrfree(mine);
     arrfree(beside);
 }
@@ -2364,6 +2387,7 @@ void iron_borrow_lent_check(Iron_Program *program, Iron_BorrowResult *result, Ir
     hmfree(c.written);
     arrfree(c.by_values);
     hmfree(c.staying);
+    hmfree(c.made);
     arrfree(c.written_names);
     hmfree(c.copied);
     arrfree(c.following);

@@ -56,10 +56,15 @@ const struct Iron_Type *iron_borrow_global_type(const Iron_Node *g, const char *
  * (`on`) before they are asked, and released. */
 void iron_borrow_hidden_table(Iron_Program *program, bool on);
 
-/* The local `sym` of `fn`, a `val`, was given a new object: true when no use of it
- * can have left the handle where a global leads to (#3856). */
+/* The local `sym` of `fn` holds objects made for it: true when no use of it
+ * can have left the handle where a global leads to before the task of
+ * `spawn` was over, whose window is `beside` (stb_ds). With no `spawn`, at
+ * any time (#3856). */
 bool iron_borrow_object_stays(Iron_BorrowFunc *fn, Iron_Program *program,
                               const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
-                              const Iron_Symbol *sym);
+                              const Iron_Symbol *sym, const Iron_Node *spawn, Iron_Node *const *beside);
+/* Is the value of `n` a `shared` object made for it: `shared T(..)`, or a call
+ * of a function that returns one? */
+bool iron_borrow_makes_object(Iron_Program *program, const Iron_BorrowSummaries *summaries, const Iron_Node *n);
 
 #endif
