@@ -1,6 +1,7 @@
 /* B7 summary transfer. The inference and reporting walks use the same
  * callee and argument mapping, including receivers and constructors. */
 #include "analyzer/borrow_summary.h"
+#include "analyzer/channel_methods.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_flow.h"
 #include "vendor/stb_ds.h"
@@ -349,7 +350,7 @@ static bool task_visit(Iron_Visitor *v, Iron_Node *n) {
         if (w->own && m->object && m->method) {
             const Iron_Type *t = ((Iron_ExprNode *)m->object)->resolved_type;
             if (m->arg_count && t && t->kind == IRON_TYPE_OBJECT && t->object.decl &&
-                strcmp(t->object.decl->name, "Channel") == 0 && strcmp(m->method, "send") == 0)
+                strcmp(t->object.decl->name, "Channel") == 0 && iron_channel_sends(m->method))
                 given_value(w, m->args[0], n->span, 0);
             if (w->tasks) {
                 Iron_FieldAccess fa = { .object = m->object, .field = m->method };

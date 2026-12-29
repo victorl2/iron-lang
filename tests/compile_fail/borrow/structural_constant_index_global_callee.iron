@@ -1,0 +1,11 @@
+-- B3 (#3283): two constant indices that differ are two elements only while
+-- nothing moves the elements. The list is a global, which a function the body calls turns.
+var G: [[Int]] = [[1, 2], [3, 4]]
+func turn() { G.reverse() }
+//iron:borrow
+func main() {
+    for x in G[0] {
+        turn()
+        G[1].push(x)
+    }
+}

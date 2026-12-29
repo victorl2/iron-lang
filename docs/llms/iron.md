@@ -14,6 +14,13 @@ When older Iron material disagrees with this guide, trust this guide.
 
 - `iron` manages projects: `iron init` (binary) or `iron init --lib`,
   `iron build`, `iron run`, `iron check`, `iron test`, `iron fmt <file>`.
+<!-- unreleased -->
+  A command repeated with nothing changed uses its kept result; `--no-cache`
+  (or `IRON_NO_CACHE=1`) does everything again. `iron build --dev` (also `run`,
+  `test`; `[build] dev = "on"` in `iron.toml`) compiles the C without
+  optimization: the same program, built faster, running slower. Use it while
+  editing, not to measure speed.
+<!-- /unreleased -->
 - `ironc` compiles single files: `ironc run hello.iron`, `ironc build x.iron`.
   `iron run file.iron` forwards to `ironc`.
 - A project is a directory with `iron.toml`, `src/main.iron` (or `src/lib.iron`
@@ -26,6 +33,19 @@ version = "0.1.0"
 type = "bin"            # or "lib"
 iron = ">= 4.1.0"       # optional minimum compiler version
 ```
+
+<!-- unreleased -->
+### The borrow checker is on by default
+
+`iron` and `ironc` refuse a program that uses a pointer after its storage is
+gone, changes a list while it is iterated or lent, or shares unlocked data
+between threads (`E0374` to `E0380`). Fix the program: copy what you need
+out first, end the loop before the change, keep shared state inside a
+`Mutex`. A function that calls an `extern func` or uses raw memory is
+marked `//iron:noborrow: <reason>`. `--borrow-check=off`, or
+`borrow_check = "off"` under `[package]`, builds without the checker; the
+run-time checks stay.
+<!-- /unreleased -->
 
 <!-- unreleased -->
 ### Diagnostics as JSON
@@ -555,6 +575,12 @@ Result.Err(e) -> ... }`; a status outside 2xx is `Ok`), and
 `Http.header(headers, name)` returns `String?`. `websocket`, `json`,
 `crypto` and `mysql` return a `Result` too, with `WebSocketError`, `JsonError`,
 `CryptoError` and `MysqlError`.
+<!-- unreleased -->
+To serve many connections from one task, use `Net.poller()`:
+`poller.add(socket, token, NetInterest.Read)`, then `poller.wait(timeout)`
+gives a `[NetReady]` with `token`, `readable` and `writable`. After it, call
+`read`, `write` and `accept` with a timeout of 0.
+<!-- /unreleased -->
 
 ## Memory
 
@@ -657,6 +683,45 @@ for by nothing, and the end of `main` stops it. A handle waits for ever when
 its task cannot finish there: do not hold `val g = m.lock()` declared before
 the handle of a task that locks `m` (declare the handle first), and do not
 return before the `send` the task waits for.
+
+To stop tasks, start them in a `TaskGroup` (no import). Stopping is a request:
+the task sees it in `Tasks.cancelled()` and returns by itself. Every call below
+waits for its tasks and gives their own answers, an `Ok` that came late too. The
+end of the group waits for all its tasks without asking them to stop.
+
+```iron
+func count(limit: Int) -> Int {
+    var n = 0
+    while n < limit and not Tasks.cancelled() { n += 1 }
+    return n
+}
+
+func main() {
+    val g = TaskGroup()
+    val slow = spawn("slow", g) { return count(4000000000000000000) }
+    val n = g.await_within(20, slow)        -- after 20 ms asks the task to stop
+    println("{n < 4000000000000000000}")
+    val a = spawn("a", g) { return count(10) }
+    val b = spawn("b", g) { return count(20) }
+    val both = g.all([a.take(), b.take()])  -- in the order given; an Err asks the rest to stop
+    println("{both[0]} {both[1]}")
+    g.cancel()                              -- asks every task of g; does not wait
+}
+```
+
+```output
+true
+10 20
+```
+
+`g.race(tasks)` gives every answer, the first task to finish at index 0. In a task
+that was asked: `Time.sleep` returns early, `ch.recv_or_stop()` gives `null`,
+`ch.send_or_stop(v)` gives `false` instead of waiting for room, and network and
+MySQL calls give `Err(NetError.Cancelled(..))`, `HttpError.Cancelled(phase, status)`,
+`WebSocketError.Cancelled(usable)` or `MysqlError.Cancelled(not_delivered)`. A
+plain `recv`, `send`, `lock` or `await` keeps waiting: do not use `recv()` in a task
+that has to stop. A cancelled request may already have been sent: look at the
+phase, the bytes or the flag before repeating it.
 <!-- /unreleased -->
 
 ## Standard library
@@ -668,8 +733,8 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | Import | Object | Contents |
 |---|---|---|
 | `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, <!-- unreleased -->`replace_file(path, content)` (a durable, atomic replacement for checkpoints: `Ok(ReplaceSync.Complete)`, `Ok(ReplaceSync.ContentsOnly)` where a directory cannot be synced, `Err(ReplaceError.NotReplaced(e))` with the old file intact, `Err(ReplaceError.Uncertain(e))` after the replacement), <!-- /unreleased -->`file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
-| `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics<!-- /unreleased --> |
-| `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, timers |
+| `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics. Sums in a stated order: `Math.sum(xs)` and `Math.dot(a, b)` from the left; `Math.parallel_sum(xs, pool)` and `Math.parallel_dot(a, b, pool)` in fixed parts, the same bits with any number of threads (not the bits of `sum` and `dot`). `Math.cholesky_solve(a, b)`, `a` row after row, is a `Result[[Float], CholeskyError]` (`Dimensions(entries, n)`, `Pivot(row, value)`). `RandomStream.v1(seed, trial, replication)`: a stream that is the same whichever task makes it (example below)<!-- /unreleased --> |
+| `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, <!-- unreleased -->`sleep_ns`, <!-- /unreleased -->timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |
 | `os` | `OS` | environment (`env`, `env_or`), `trap_shutdown_signals` / `shutdown_signal` (an `Int?`: `null` until a signal arrives), `exit` (a status of 0 to 255, anything else panics), `pid`, `cpu_count` |
 | `log` | `Log` | `info`, `warn`, `error`, `debug`, `set_level` |
@@ -689,6 +754,40 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | `mysql` | `Mysql` | MySQL/MariaDB client: connections, prepared statements, typed results, a thread-safe pool ([guide](../mysql.md)) |
 | `ml` | | tensors and automatic differentiation backed by LibTorch ([guide](../ml.md)) |
 | `raylib` | | graphics, input, audio (ships with the compiler) |
+
+<!-- unreleased -->
+Random numbers that must repeat come from a `RandomStream`, not from
+`Math.random`. Make one for each replication, inside the task that uses it:
+it depends on the seed, the trial and the replication only. `next_float()`
+is in `[0, 1)`, `next_int(min, max)` includes both ends, `next_uint()` is 64
+bits; `state()` is a line of text that `RandomStream.restore(text)` takes
+back (a `Result` with a `RandomStateError`). Bind it with `var`.
+
+```iron
+import math
+
+func main() {
+    val workers = Pool("study", 4)
+    var means = fill(8, 0.0)
+    for r in range(8) parallel(workers) {
+        var stream = RandomStream.v1(42, 0, r)
+        var xs: [Float] = []
+        for i in range(100) { xs.push(stream.next_float()) }
+        means[r] = Math.sum(xs) / 100.0
+    }
+    println("{means[0].to_fixed(4)} {means[7].to_fixed(4)}")
+    match Math.cholesky_solve([4.0, 2.0, 2.0, 3.0], [2.0, 1.0]) {
+        Result.Ok(x) -> println("{x[0]} {x[1]}")
+        Result.Err(e) -> println("not positive definite")
+    }
+}
+```
+
+```output
+0.5132 0.4412
+0.5 0
+```
+<!-- /unreleased -->
 
 Strings have methods such as `upper`, `lower`, `trim`, `split`, `contains`,
 `replace`, `starts_with`, `to_int` (a `Result`, see Errors). Strings also

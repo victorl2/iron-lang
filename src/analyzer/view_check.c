@@ -4675,8 +4675,7 @@ static bool header_slice_place(const Iron_Node *e) {
         if (e->kind == IRON_NODE_IDENT) return true;
         if (e->kind != IRON_NODE_FIELD_ACCESS) return false;
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
-        /* A `pub` field is read through a getter. */
-        if (fa->is_pub_access || fa->is_enum_candidate) return false;
+        if (fa->is_enum_candidate) return false;
         e = fa->object;
     }
     return false;
