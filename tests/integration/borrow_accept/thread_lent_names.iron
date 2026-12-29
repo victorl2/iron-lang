@@ -1,0 +1,74 @@
+-- What a task is lent and its owner may do beside it under another name
+-- (#3494): write after the await, write a copy, another part or another
+-- object, read, and write under the lock the task reads under. Accepted, and
+-- clean under the thread sanitizer.
+object Book {
+    var bids: [Int]
+    var last: Int
+    init() {
+        self.bids = [0, 0]
+        self.last = 0
+    }
+}
+
+var feed: Book = Book()
+
+//iron:borrow
+func publish(bids: [Int], var other: Book) {
+    val reader = spawn("reader") {
+        var sum = 0
+        for i in range(500) {
+            sum += bids[0]
+        }
+        return sum
+    }
+    for i in range(500) {
+        other.bids[0] = i
+        other.last = i
+    }
+    println("{await reader}")
+}
+
+//iron:borrow
+func main() {
+    var book = Book()
+    var second = Book()
+    val p: *Book = book
+
+    -- another part, and a read
+    val a = spawn("a") {
+        var sum = 0
+        for i in range(500) {
+            sum += p.last
+        }
+        return sum
+    }
+    for i in range(500) {
+        book.bids[0] = i
+    }
+    println("{book.last} {await a}")
+
+    -- after the await
+    book.last = 5
+
+    -- two values, and a copy
+    publish(book.bids, second)
+    publish(feed.bids.copy(), feed)
+
+    -- one lock around both
+    val gate = shared Mutex[Int](0)
+    val b = spawn("b") {
+        var sum = 0
+        for i in range(500) {
+            val g = gate.lock()
+            sum += p.last + g.get()
+        }
+        return sum >= 0
+    }
+    for i in range(500) {
+        val g = gate.lock()
+        book.last = i + g.get()
+    }
+    println("{await b}")
+    println("{book.last} {second.last} {feed.last}")
+}

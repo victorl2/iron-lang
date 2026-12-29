@@ -3,8 +3,7 @@
 -- The object behind the handle lies in no list: the list may grow and be
 -- cleared under the method (no pin is taken on it), and the handle is
 -- kept for the call when the list lets go of it.
--- (With --borrow-check=on the checker takes the element for borrowed,
--- E0377: listed in borrow_corpora/rejections.txt.)
+-- (Accepted with --borrow-check=on since #3285.)
 object Res {
     var n: Int
     init(i: Int) { self.n = i }
