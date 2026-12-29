@@ -1,0 +1,1 @@
+error[E0379]: `rows` is written while task `reader`, which reads it as `row`, may be running
