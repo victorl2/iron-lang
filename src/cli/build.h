@@ -52,6 +52,10 @@ typedef struct {
     IronBuildTarget target;   /* --target=native|web|<os>-<arch>. Default IRON_TARGET_NATIVE. */
     const struct IronCrossTarget *cross_target; /* when target == IRON_TARGET_CROSS */
     bool            release;  /* --release flag. Native: clang -O3. Web: Phase 7 consumes for -Oz -flto -sASSERTIONS=0. */
+    /* --dev: the C is compiled at -O0 and everything else is as in a
+     * default build, so the program does the same and compiles faster. The
+     * web target and libraries are compiled so without it. */
+    bool            dev;
     bool            strict_v3; /* --strict-v3: Phase 88 BREAK gate (enables E0260..E0264 rejections) */
     bool            emit_archive;  /* Phase 94 LIB-01: produce target/lib<name>.a, not exe.
                                     * Pipeline: clang -c -o <obj>.o <c_file>, then llvm-ar (or ar
@@ -71,15 +75,28 @@ typedef struct {
      * lists them (`--iron-list`) and runs one (`--iron-test <n>`) instead
      * of the program's main. Other builds drop them after checking. */
     bool            test_mode;
+    const char     *program_c;     /* the generated C, set by iron_build for
+                                    * the compile step, which may cut it into
+                                    * units (c_units.h) */
     bool            quiet;         /* no "Built: <path>" line (iron test) */
     /* --borrow-audit: the program carries the stamp table of the borrow
      * audit (cli/borrow_audit.h). Also on for test builds and under
      * IRON_BORROW_AUDIT=1; never with --release. */
     bool            borrow_audit;
+    /* --build-manifest[=FILE], --check-build-manifest=FILE (build_manifest.h):
+     * write the record of what the program is built from, or compare it with
+     * one and build nothing. manifest_file is NULL for <output>.manifest.json. */
+    bool            manifest;
+    const char     *manifest_file;
+    const char     *manifest_check;
     /* `iron test --allocations`: the test binary counts its allocations
      * (runtime/iron_alloc_count.h). */
     bool            count_allocations;
 } IronBuildOpts;
+
+/* How the C compiler contracts float operations in every native build: not
+ * at all, so each one rounds (manual 10.6). In the build manifest too. */
+#define IRON_CC_FP_CONTRACT "off"
 
 /* Build a .iron source file to a native binary.
  * source_path: path to the .iron file
@@ -95,6 +112,7 @@ int iron_build(const char *source_path, const char *output_path,
  * and iron_check, so every build of the invocation follows it (also the
  * ones `ironc test` starts). */
 void iron_warnings_as_errors_set(bool on);
+bool iron_warnings_as_errors(void);
 
 /* How many warnings of `diags` stop the build: none unless the setting is
  * on; otherwise every warning outside the standard library, whose warnings

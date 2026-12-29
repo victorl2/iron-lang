@@ -2,7 +2,7 @@
 # A field of an element assigned through a writable view (#2296), under
 # valgrind. tests/integration/v4/regressions/view_mut_element_field_*.iron:
 # each is accepted in the three modes, prints its .expected lines, reads
-# and writes no invalid memory and leaks nothing, in the default build and
+# and writes no invalid memory and leaks nothing, in the unchecked build and
 # with --release, --debug and --no-optimize. Before, the store went into a
 # loaded copy of the element: the element kept a released String, an
 # integer kept its old value behind a view parameter, and the new value
@@ -11,6 +11,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "view_mut_element_field_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -20,7 +23,7 @@ runs=0
 for f in "${TESTS}"/integration/v4/regressions/view_mut_element_field_*.iron; do
     [ -e "${f}" ] || continue
     name="$(basename "${f}" .iron)"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
     done
     for flavor in "" "--release" "--debug" "--no-optimize"; do

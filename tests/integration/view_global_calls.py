@@ -8,7 +8,7 @@ variants; the shapes of #2570; the `shared` handles of #2669; the comments
 of 2026-12-22). Each has a twin with the global moved to the start of
 `main` (the lines between `//@G{` and `//@G}`). For every program:
 
-  - the default mode, `--borrow-check=on` and `--borrow-check=strict` each
+  - the unchecked mode, `--borrow-check=on` and `--borrow-check=strict` each
     accept the program exactly when they accept its twin: an initializer is
     read as a function body is;
   - with the checker on and strict the program is rejected, unless its name
@@ -26,12 +26,12 @@ import sys
 # E0376 in a function, accepted in an initializer, stopped at run time: the
 # pointer rules do not read an initializer (#2340, item 3).
 KNOWN = {'g5_loan_first': 2340, 'g5_loan_keep': 2340, 'g5_loan_note': 2340}
-# The twin is another program in the default mode: moved into `main` the
+# The twin is another program without the checker: moved into `main` the
 # list becomes a local that the lambda captures (E0328), or the lambda
 # comes under the marker of `main`, which an initializer cannot carry
 # (#2915).
 DEFAULT_DIFFERS = {'g3_lambda_list_element', 'g3_gl_lambda_issue'}
-MODES = ['', '--borrow-check=on', '--borrow-check=strict']
+MODES = ['--borrow-check=off', '--borrow-check=on', '--borrow-check=strict']
 
 progs = {}
 def add(n, s): progs[n] = s.strip('\n') + '\n'
@@ -536,15 +536,15 @@ def one(args):
         if 'crash' in g or 'timeout' in g or 'crash' in m or 'timeout' in m:
             out.append('FAIL %s: no verdict (global %s, in main %s)' % (label, g, m))
         elif name in KNOWN:
-            if mode and (g != 'ok' or m == 'ok'):
+            if '--borrow-check=off' not in mode and (g != 'ok' or m == 'ok'):
                 out.append('FAIL %s: global %s, in main %s; listed against #%d as accepted in the '
                            'initializer and rejected in main: take it off KNOWN'
                            % (label, g, m, KNOWN[name]))
-        elif not mode and name in DEFAULT_DIFFERS:
+        elif '--borrow-check=off' in mode and name in DEFAULT_DIFFERS:
             pass
         elif (g == 'ok') != (m == 'ok'):
             out.append('FAIL %s: global %s, in main %s' % (label, g, m))
-        elif mode and g == 'ok':
+        elif '--borrow-check=off' not in mode and g == 'ok':
             out.append('FAIL %s: accepted' % label)
     return out
 

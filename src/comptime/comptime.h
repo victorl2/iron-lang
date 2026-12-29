@@ -96,6 +96,13 @@ Iron_ComptimeVal *iron_comptime_eval_expr(Iron_ComptimeCtx *ctx, Iron_Node *node
  * relative path against the directory of the calling file. */
 void iron_comptime_set_package_root(const char *dir);
 const char *iron_comptime_package_root(void);   /* NULL outside a package */
+
+/* Called with the path and the bytes of every file `comptime read_file`
+ * reads from then on: they are inputs of the build (cli/build_manifest.h).
+ * NULL, the default, calls nothing. */
+typedef void (*Iron_ComptimeReadHook)(const char *path, const void *bytes, size_t len);
+void iron_comptime_set_read_hook(Iron_ComptimeReadHook hook);
+
 /* The floating-point remainder of x / y with the sign of x, exactly as C's
  * fmod (and Iron's run-time `%` on floats) computes it, written with
  * integer operations only: the compiler does not link libm. */

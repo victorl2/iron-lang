@@ -8,10 +8,6 @@ The view itself goes on. A cell is a list, the way the element is given, and
 whether the view is a local or a parameter of the function that makes the
 call. One that is accepted is run and has to print what stands beside it.
 
-A bounded vector goes on in every cell: the manual says of one that is
-reversed while an element is lent that the call sees the value that is there
-(#3160).
-
 Usage: lent_element.py IRONC [--jobs N] [--only TEXT]
 """
 import os
@@ -141,6 +137,20 @@ def cells():
                 yield f'{lk}/{uk}/{rk}', text + route.replace('USE', use), want
 
 
+# Elements of a bounded vector that is accepted and stopped (#3160): a pointer
+# that is read once its element has moved, and an array in the element, whose
+# address the call has pinned.
+STALE = 'stale pointer dereference'
+MOVED = 'an element moved in its bounded vector while a call that uses it is running'
+STOPS = {
+    'bounded/pointer/local': STALE,
+    'bounded/lambda/local': STALE,
+    'bounded/field/local': STALE,
+    'bounded/array_in_it/local': MOVED,
+    'bounded/array_in_it/parameter': MOVED,
+}
+
+
 def run_cell(ironc, work, cell):
     key, text, want = cell
     path = os.path.join(work, key.replace('/', '_') + '.iron')
@@ -164,6 +174,9 @@ def run_cell(ironc, work, cell):
     p = subprocess.run([binary], cwd=work, stdin=subprocess.DEVNULL, text=True,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     os.unlink(binary)
+    if key in STOPS:
+        stopped = p.returncode != 0 and p.stdout.startswith('iron: ' + STOPS[key])
+        return key, None if stopped else f'exit {p.returncode}, printed {p.stdout!r}, expected a stop'
     if p.returncode or p.stdout.strip() != want:
         return key, f'exit {p.returncode}, printed {p.stdout!r}, expected {want!r}'
     return key, None

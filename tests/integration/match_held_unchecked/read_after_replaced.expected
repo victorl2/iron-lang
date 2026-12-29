@@ -1,0 +1,41 @@
+round 0 round first item
+round 1 round second item
+  drop round first item
+  drop round second item
+continue 2 continue second item
+continue 3 continue second item
+  drop continue first item
+  drop continue second item
+break break second item
+  drop break first item
+  drop break second item
+branch branch first item
+  drop branch first item
+  drop branch second item
+not replaced
+branch branch first item
+  drop branch first item
+  drop branch second item
+replaced
+defer defer first item
+  drop defer first item
+  drop defer second item
+before
+deferred deferred first item
+  drop deferred first item
+  drop deferred second item
+loop loop first item
+loop loop second item
+  drop loop first item
+  drop loop second item
+inner inner first item
+  drop inner first item
+  drop inner second item
+  drop method first item
+  drop method second item
+method method second item
+  drop method first item
+  drop method second item
+parallel done
+  drop parallel item
+task 7

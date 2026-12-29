@@ -1,0 +1,920 @@
+-- regex_parse.iron -- the parser of the regex module: a pattern to a syntax
+-- tree, or an error with its position. The syntax is in the manual, 9.16.
+--
+-- It recurses on the nesting of the pattern, which is limited, and on
+-- nothing else.
+
+-- What a pattern may be, so that no pattern, however it was made, takes
+-- unreasonable time or memory.
+val _RX_MAX_REPEAT = 1000
+val _RX_MAX_NEST = 250
+
+val _RX_MAX_CHAR = 0x10FFFF
+val _RX_INF = -1
+
+-- Kinds of node.
+val _RX_EMPTY = 0
+val _RX_CLASS = 1
+val _RX_CAT = 2
+val _RX_ALT = 3
+val _RX_REP = 4
+val _RX_CAP = 5
+val _RX_ASSERT = 6
+
+-- What must hold between two bytes. Bits, since the simulation computes all
+-- of them for a position at once.
+val _RX_TEXT_START = 1
+val _RX_TEXT_END = 2
+val _RX_LINE_START = 4
+val _RX_LINE_END = 8
+val _RX_WORD = 16
+val _RX_NOT_WORD = 32
+
+-- The flags of (?imsx).
+val _RX_CASE = 1
+val _RX_MULTI = 2
+val _RX_DOTALL = 4
+val _RX_SPACE = 8
+
+-- ── Sets of characters ─────────────────────────────────────────────────────
+-- A list of ranges, each one number: the first character times 2^32 and the
+-- last one. Their order as numbers is the order of the ranges.
+
+func _rx_range(lo: Int, hi: Int) -> Int { return (lo << 32) | hi }
+func _rx_lo(range: Int) -> Int { return range >> 32 }
+func _rx_hi(range: Int) -> Int { return range & 0xFFFFFFFF }
+
+func _rx_letter(c: Int) -> Bool { return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) }
+func _rx_digit(c: Int) -> Bool { return c >= 48 and c <= 57 }
+func _rx_word(c: Int) -> Bool { return _rx_letter(c) or _rx_digit(c) or c == 95 }
+
+-- Sorted, and no two ranges touch.
+func _rx_tidy(var s: [Int]) {
+    if s.len() < 2 { return }
+    s.sort()
+    var out = 0
+    for step in range(s.len() - 1) {
+        val i = 1 + step
+        val r = s[i]
+        if _rx_lo(r) <= _rx_hi(s[out]) + 1 {
+            if _rx_hi(r) > _rx_hi(s[out]) { s[out] = _rx_range(_rx_lo(s[out]), _rx_hi(r)) }
+        } else {
+            out += 1
+            s[out] = r
+        }
+    }
+    while s.len() > out + 1 { s.pop() }
+}
+
+func _rx_append(var s: [Int], more: View[Int]) {
+    for r in more { s.push(r) }
+}
+
+-- Everything in 0 to `max` that is not in the set.
+func _rx_negate(var s: [Int], max: Int) {
+    _rx_tidy(s)
+    var out: [Int] = []
+    var next = 0
+    for r in s {
+        if next > max { break }
+        if _rx_lo(r) > next { out.push(_rx_range(next, _rx_lo(r) - 1)) }
+        next = _rx_hi(r) + 1
+    }
+    if next <= max { out.push(_rx_range(next, max)) }
+    s = out.take()
+}
+
+-- Adds the characters equal to one of the set when case is ignored.
+func _rx_fold(var s: [Int], bytes: Bool) {
+    _rx_tidy(s)
+    val n = s.len()
+    for i in range(n) {
+        val lo = _rx_lo(s[i])
+        val hi = _rx_hi(s[i])
+        if bytes {
+            for step in range(26) {
+                val c = 97 + step
+                if lo <= c and c <= hi { s.push(_rx_range(c - 32, c - 32)) }
+                if lo <= c - 32 and c - 32 <= hi { s.push(_rx_range(c, c)) }
+            }
+            continue
+        }
+        var a = 0
+        var b = _RX_FOLD_COUNT
+        while a < b {
+            val m = (a + b) / 2
+            if Int(_RX_FOLD_FROM[m]) < lo { a = m + 1 } else { b = m }
+        }
+        while a < _RX_FOLD_COUNT and Int(_RX_FOLD_FROM[a]) <= hi {
+            val c = Int(_RX_FOLD_TO[a])
+            s.push(_rx_range(c, c))
+            a += 1
+        }
+    }
+    _rx_tidy(s)
+}
+
+-- ── UTF-8 ──────────────────────────────────────────────────────────────────
+
+-- The length of the valid UTF-8 character at s[at], 0 when there is none.
+func _rx_char_len(s: Bytes, at: Int) -> Int {
+    val n = s.len() - at
+    if n <= 0 { return 0 }
+    val c = Int(s[at])
+    if c < 0x80 { return 1 }
+    if c < 0xC2 or c > 0xF4 or n < 2 { return 0 }
+    val d = Int(s[at + 1])
+    if c < 0xE0 {
+        if (d & 0xC0) == 0x80 { return 2 }
+        return 0
+    }
+    var lo = 0x80
+    var hi = 0xBF
+    if c == 0xE0 { lo = 0xA0 }
+    if c == 0xF0 { lo = 0x90 }
+    if c == 0xED { hi = 0x9F }
+    if c == 0xF4 { hi = 0x8F }
+    if d < lo or d > hi or n < 3 or (Int(s[at + 2]) & 0xC0) != 0x80 { return 0 }
+    if c < 0xF0 { return 3 }
+    if n >= 4 and (Int(s[at + 3]) & 0xC0) == 0x80 { return 4 }
+    return 0
+}
+
+-- Byte `i` of the `n` that encode the character `c`.
+func _rx_char_byte(c: Int, n: Int, i: Int) -> Int {
+    if n == 1 { return c }
+    if i > 0 { return 0x80 | ((c >> (6 * (n - 1 - i))) & 0x3F) }
+    if n == 2 { return 0xC0 | (c >> 6) }
+    if n == 3 { return 0xE0 | (c >> 12) }
+    return 0xF0 | (c >> 18)
+}
+
+func _rx_char_size(c: Int) -> Int {
+    if c < 0x80 { return 1 }
+    if c < 0x800 { return 2 }
+    if c < 0x10000 { return 3 }
+    return 4
+}
+
+-- ── Syntax tree ────────────────────────────────────────────────────────────
+
+-- A node, known by its place in RegexTree.nodes.
+//iron:caps none
+object RegexNode {
+    val kind: Int
+    val nullable: Bool      -- can match the empty text
+    val lazy: Bool          -- _RX_REP
+    val min: Int            -- _RX_REP; the number of an _RX_CAP, what an _RX_ASSERT asks for
+    val max: Int            -- _RX_REP
+    val first: Int          -- _RX_CLASS: its ranges are ranges[first .. first + count];
+    val count: Int          -- others: its children are kids[first .. first + count]
+}
+
+-- The parser, and the tree it makes.
+//iron:caps none
+nocopy object RegexTree {
+    val bytes: Bool
+    var nodes: [RegexNode]
+    var kids: [Int]
+    var ranges: [Int]
+    var names: [String]     -- by group number, "" without a name
+    var groups: Int
+    -- The first error: 0, or the number of a variant of RegexError.
+    var error: Int
+    var error_at: Int
+    var error_text: String
+    var at: Int
+    var flags: Int
+    var depth: Int
+    var stack: [Int]        -- children of the lists being read
+    var flags_only: Bool    -- the last group was (?i) and the like
+    var min: Int            -- the last repetition
+    var max: Int
+
+    init(bytes: Bool) {
+        self.bytes = bytes
+        self.nodes = []
+        self.kids = []
+        self.ranges = []
+        self.names = [""]
+        self.groups = 0
+        self.error = 0
+        self.error_at = 0
+        self.error_text = ""
+        self.at = 0
+        self.flags = 0
+        self.depth = 0
+        self.stack = []
+        self.flags_only = false
+        self.min = 0
+        self.max = 0
+    }
+}
+
+patch object RegexTree {
+    -- The root of the tree of `pat`, -1 on an error.
+    func parse(pat: Bytes) -> Int {
+        var i = 0
+        while i < pat.len() {
+            val n = _rx_char_len(pat, i)
+            if n == 0 { return self.invalid(i, "the pattern is not valid UTF-8") }
+            i += n
+        }
+        val root = self.alternation(pat)
+        if root >= 0 and self.at < pat.len() { return self.invalid(self.at, "a ) without its (") }
+        return root
+    }
+
+    func fail(kind: Int, at: Int, text: String) -> Int {
+        if self.error == 0 {
+            self.error = kind
+            self.error_at = at
+            self.error_text = text
+        }
+        return -1
+    }
+    func invalid(at: Int, text: String) -> Int { return self.fail(1, at, text) }
+    func unsupported(at: Int, text: String) -> Int { return self.fail(2, at, text) }
+
+    -- The byte `ahead` of the next one, -1 at the end.
+    readonly func peek_at(pat: Bytes, ahead: Int) -> Int {
+        if self.at + ahead < pat.len() { return Int(pat[self.at + ahead]) }
+        return -1
+    }
+    readonly func peek(pat: Bytes) -> Int { return self.peek_at(pat, 0) }
+
+    readonly func max_char() -> Int {
+        if self.bytes { return 0xFF }
+        return _RX_MAX_CHAR
+    }
+
+    -- The next character; the pattern is known to be valid UTF-8.
+    func char(pat: Bytes) -> Int {
+        val n = _rx_char_len(pat, self.at)
+        var c = Int(pat[self.at])
+        if n == 2 { c = c & 0x1F }
+        if n == 3 { c = c & 0x0F }
+        if n == 4 { c = c & 0x07 }
+        for step in range(n - 1) {
+            val i = 1 + step
+            c = (c << 6) | (Int(pat[self.at + i]) & 0x3F)
+        }
+        self.at += n
+        return c
+    }
+
+    func add(node: RegexNode) -> Int {
+        self.nodes.push(node)
+        return self.nodes.len() - 1
+    }
+
+    func add_assert(which: Int) -> Int { return self.add(RegexNode(_RX_ASSERT, true, false, which, 0, 0, 0)) }
+
+    -- A class node of the set, which is made tidy.
+    func add_class(var s: [Int]) -> Int {
+        _rx_tidy(s)
+        val first = self.ranges.len()
+        for r in s {
+            val lo = _rx_lo(r)
+            val hi = _rx_hi(r)
+            -- The surrogates are not characters: valid UTF-8 has none.
+            if self.bytes or hi < 0xD800 or lo > 0xDFFF {
+                self.ranges.push(r)
+                continue
+            }
+            if lo < 0xD800 { self.ranges.push(_rx_range(lo, 0xD7FF)) }
+            if hi > 0xDFFF { self.ranges.push(_rx_range(0xE000, hi)) }
+        }
+        return self.add(RegexNode(_RX_CLASS, false, false, 0, 0, first, self.ranges.len() - first))
+    }
+
+    func add_kids(base: Int) -> Int {
+        val first = self.kids.len()
+        for step in range(self.stack.len() - base) {
+            val i = base + step
+            self.kids.push(self.stack[i])
+        }
+        while self.stack.len() > base { self.stack.pop() }
+        return first
+    }
+
+    -- The nodes on the stack from `base` on as one node.
+    func add_list(kind: Int, base: Int) -> Int {
+        val n = self.stack.len() - base
+        if n == 0 { return self.add(RegexNode(_RX_EMPTY, true, false, 0, 0, 0, 0)) }
+        if n == 1 { return self.stack.pop() }
+        var nullable = kind == _RX_CAT
+        for step in range(self.stack.len() - base) {
+            val i = base + step
+            val one = self.nodes[self.stack[i]].nullable
+            if kind == _RX_CAT { nullable = nullable and one } else { nullable = nullable or one }
+        }
+        val first = self.add_kids(base)
+        return self.add(RegexNode(kind, nullable, false, 0, 0, first, n))
+    }
+
+    -- A node with the one child `kid`.
+    func add_over(kind: Int, kid: Int, nullable: Bool, lazy: Bool, min: Int, max: Int) -> Int {
+        self.kids.push(kid)
+        return self.add(RegexNode(kind, nullable, lazy, min, max, self.kids.len() - 1, 1))
+    }
+
+    -- One character of the pattern, as text: with the flags in force.
+    func add_char(c: Int, from_escape: Bool) -> Int {
+        var s: [Int] = []
+        if self.bytes and c > 0x7F and not from_escape {
+            -- A character beyond ASCII is its UTF-8 bytes.
+            val n = _rx_char_size(c)
+            val base = self.stack.len()
+            for i in range(n) {
+                val b = _rx_char_byte(c, n, i)
+                s.clear()
+                s.push(_rx_range(b, b))
+                val one = self.add_class(s)
+                self.stack.push(one)
+            }
+            return self.add_list(_RX_CAT, base)
+        }
+        s.push(_rx_range(c, c))
+        if (self.flags & _RX_CASE) != 0 { _rx_fold(s, self.bytes) }
+        return self.add_class(s)
+    }
+
+    -- \p{..} and \P{..}, with `at` after the p. -1 on an error.
+    func property(pat: Bytes, var out: [Int], complement: Bool, start: Int) -> Int {
+        if self.bytes { return self.unsupported(start, "\\p is for text, and this pattern matches bytes") }
+        var negated = complement
+        var a = 0
+        var b = 0
+        var n = 0
+        if self.peek(pat) == 123 {
+            self.at += 1
+            if self.peek(pat) == 94 {
+                negated = not negated
+                self.at += 1
+            }
+            while self.at < pat.len() and pat[self.at] != 125 {
+                if n == 0 { a = Int(pat[self.at]) }
+                if n == 1 { b = Int(pat[self.at]) }
+                n += 1
+                self.at += 1
+            }
+            if self.at == pat.len() { return self.invalid(start, "\\p\{ without its }") }
+            self.at += 1
+        } elif _rx_letter(self.peek(pat)) {
+            a = Int(pat[self.at])
+            n = 1
+            self.at += 1
+        }
+        if n == 0 { return self.invalid(start, "\\p without the name of a category, as in \\p\{Lu}") }
+        var wanted = 0
+        if n <= 2 {
+            val names = _RX_GC_NAMES.bytes()
+            for i in range(names.len() / 2) {
+                if Int(names[2 * i]) == a and (n == 1 or Int(names[2 * i + 1]) == b) { wanted |= 1 << i }
+            }
+        }
+        if wanted == 0 {
+            return self.unsupported(start, "\\p takes a Unicode general category, one letter or two, as L or Lu")
+        }
+        var s: [Int] = []
+        for i in range(_RX_GC_COUNT) {
+            val run = Int(_RX_GC[i])
+            if ((wanted >> (run & 0xFF)) & 1) == 0 { continue }
+            var last = _RX_MAX_CHAR
+            if i + 1 < _RX_GC_COUNT { last = (Int(_RX_GC[i + 1]) >> 8) - 1 }
+            s.push(_rx_range(run >> 8, last))
+        }
+        if (self.flags & _RX_CASE) != 0 { _rx_fold(s, false) }
+        if negated { _rx_negate(s, _RX_MAX_CHAR) }
+        _rx_append(out, s)
+        return 0
+    }
+
+    -- The next byte as a hexadecimal digit, -1 when it is none.
+    readonly func peek_hex(pat: Bytes) -> Int {
+        val c = self.peek(pat)
+        if _rx_digit(c) { return c - 48 }
+        val lower = c | 32
+        if c >= 0 and lower >= 97 and lower <= 102 { return lower - 87 }
+        return -1
+    }
+
+    -- An escape that stands for one character, with `at` on the byte after
+    -- the backslash: the character, or -1 with an error.
+    func escaped_char(pat: Bytes) -> Int {
+        val start = self.at - 1
+        val c = self.peek(pat)
+        if c < 0 { return self.invalid(start, "a \\ at the end of the pattern") }
+        if c > 0x7F { return self.invalid(start, "a \\ before a character that needs none") }
+        self.at += 1
+        if c == 110 { return 10 }
+        if c == 114 { return 13 }
+        if c == 116 { return 9 }
+        if c == 102 { return 12 }
+        if c == 118 { return 11 }
+        if c == 97 { return 7 }
+        if c == 120 {
+            var v = 0
+            var digits = 0
+            if self.peek(pat) == 123 {
+                self.at += 1
+                while self.peek_hex(pat) >= 0 {
+                    if v <= _RX_MAX_CHAR { v = v * 16 + self.peek_hex(pat) }
+                    digits += 1
+                    self.at += 1
+                }
+                if self.peek(pat) != 125 or digits == 0 {
+                    return self.invalid(start, "\\x\{ takes hexadecimal digits and a }")
+                }
+                self.at += 1
+            } else {
+                while digits < 2 and self.peek_hex(pat) >= 0 {
+                    v = v * 16 + self.peek_hex(pat)
+                    digits += 1
+                    self.at += 1
+                }
+                if digits != 2 {
+                    return self.invalid(start, "\\x takes two hexadecimal digits, or \\x\{...}")
+                }
+            }
+            if self.bytes and v > 0xFF {
+                return self.invalid(start, "a \\x\{...} over FF in a pattern that matches bytes")
+            }
+            if v > _RX_MAX_CHAR or (v >= 0xD800 and v <= 0xDFFF) {
+                return self.invalid(start, "\\x\{...} is not a Unicode character")
+            }
+            return v
+        }
+        if _rx_letter(c) { return self.invalid(start, "an escape that means nothing") }
+        if _rx_digit(c) { return self.invalid(start, "an escaped digit: a character by its number is \\x41") }
+        return c
+    }
+
+    -- [[:name:]], with `at` on the [. 0 when this is no such thing, -1 on an
+    -- error.
+    func posix_class(pat: Bytes, var sets: [Int]) -> Int {
+        var n = 0
+        while _rx_letter(self.peek_at(pat, 2 + n)) or self.peek_at(pat, 2 + n) == 94 { n += 1 }
+        if self.peek_at(pat, 2 + n) != 58 or self.peek_at(pat, 3 + n) != 93 { return 0 }
+        val from = self.at + 2
+        var name = pat.slice(from, from + n).to_string()
+        val other = n > 0 and pat[from] == 94
+        if other { name = pat.slice(from + 1, from + n).to_string() }
+        var s: [Int] = []
+        _rx_posix(name, s)
+        if s.len() == 0 { return self.invalid(self.at, "no class has this name") }
+        if (self.flags & _RX_CASE) != 0 { _rx_fold(s, true) }
+        if other { _rx_negate(s, self.max_char()) }
+        _rx_append(sets, s)
+        self.at += n + 4
+        return 1
+    }
+
+    -- A character in a class, for one end of a range: -1 on an error, -2
+    -- when it was a set (\d, \p{..}), which went into `sets`.
+    func class_item(pat: Bytes, var sets: [Int]) -> Int {
+        val start = self.at
+        if self.peek(pat) != 92 {
+            val c = self.char(pat)
+            if self.bytes and c > 0x7F {
+                return self.invalid(start, "a class of a pattern that matches bytes holds bytes: write \\xE9")
+            }
+            return c
+        }
+        self.at += 1
+        val c = self.peek(pat)
+        if c == 112 or c == 80 {
+            self.at += 1
+            if self.property(pat, sets, c == 80, start) < 0 { return -1 }
+            return -2
+        }
+        if c == 98 { return self.invalid(start, "\\b in a class: a backspace is \\x08") }
+        if _rx_perl(c) {
+            self.at += 1
+            _rx_add_perl(sets, c, self.max_char())
+            return -2
+        }
+        return self.escaped_char(pat)
+    }
+
+    func char_class(pat: Bytes) -> Int {
+        val start = self.at
+        self.at += 1
+        var chars: [Int] = []       -- only these are folded
+        var sets: [Int] = []
+        var negated = false
+        var first = true
+        if self.peek(pat) == 94 {
+            negated = true
+            self.at += 1
+        }
+        while true {
+            val c = self.peek(pat)
+            if c < 0 { return self.invalid(start, "a [ without its ]") }
+            if c == 93 and not first {
+                self.at += 1
+                break
+            }
+            if c == 91 and self.peek_at(pat, 1) == 58 {
+                val named = self.posix_class(pat, sets)
+                if named < 0 { return -1 }
+                if named > 0 {
+                    first = false
+                    continue
+                }
+            }
+            val item = self.at
+            if c == 45 and not first and self.range_follows(pat) {
+                return self.invalid(item, "a - in a class is first, last or escaped")
+            }
+            first = false
+            val lo = self.class_item(pat, sets)
+            if lo == -1 { return -1 }
+            if self.peek(pat) == 45 and self.range_follows(pat) {
+                self.at += 1
+                var hi = -2
+                if lo != -2 and not (self.peek(pat) == 91 and self.peek_at(pat, 1) == 58) {
+                    hi = self.class_item(pat, sets)
+                }
+                if hi == -1 { return -1 }
+                if hi == -2 {
+                    return self.invalid(item, "a range that does not go from a character to a character")
+                }
+                if hi < lo { return self.invalid(item, "a range whose end comes before its start") }
+                chars.push(_rx_range(lo, hi))
+            } elif lo >= 0 {
+                chars.push(_rx_range(lo, lo))
+            }
+        }
+        if (self.flags & _RX_CASE) != 0 { _rx_fold(chars, self.bytes) }
+        _rx_append(chars, sets)
+        if negated { _rx_negate(chars, self.max_char()) }
+        return self.add_class(chars)
+    }
+
+    -- Whether the - at `at` has an end of a range after it.
+    readonly func range_follows(pat: Bytes) -> Bool {
+        val after = self.peek_at(pat, 1)
+        return after >= 0 and after != 93
+    }
+
+    -- White space and comments between items, under (?x).
+    func skip_space(pat: Bytes) {
+        if (self.flags & _RX_SPACE) == 0 { return }
+        while true {
+            val c = self.peek(pat)
+            if c == 35 {
+                while self.at < pat.len() and pat[self.at] != 10 { self.at += 1 }
+            } elif c == 32 or (c >= 9 and c <= 13) {
+                self.at += 1
+            } else {
+                return
+            }
+        }
+    }
+
+    -- The name of a group, with `at` on its first character; "" on an error.
+    func group_name(pat: Bytes, group_at: Int) -> String {
+        val start = self.at
+        while _rx_word(self.peek(pat)) { self.at += 1 }
+        if self.peek(pat) != 62 {
+            self.invalid(group_at, "the name of a group is letters, digits and _, and ends with >")
+            return ""
+        }
+        if self.at == start or _rx_digit(Int(pat[start])) {
+            self.invalid(group_at, "the name of a group starts with a letter or _")
+            return ""
+        }
+        val name = pat.slice(start, self.at).to_string()
+        self.at += 1
+        for other in self.names {
+            if other == name {
+                self.invalid(group_at, "two groups with one name")
+                return ""
+            }
+        }
+        return name
+    }
+
+    -- What follows a "(?" that Iron does not have; "" when it is something else.
+    readonly func foreign_group(pat: Bytes) -> String {
+        val c = self.peek(pat)
+        val d = self.peek_at(pat, 1)
+        if c == 61 or c == 33 { return "look-ahead" }
+        if c == 60 and (d == 61 or d == 33) { return "look-behind" }
+        if c == 62 { return "an atomic group" }
+        if c == 40 { return "a conditional" }
+        if c == 124 { return "a branch reset group" }
+        if c == 80 and d == 61 { return "a backreference" }
+        if c == 35 { return "a (?#...) comment: (?x) allows # comments" }
+        if (c == 80 and d == 62) or c == 82 or c == 38 or _rx_digit(c) { return "recursion into a group" }
+        if c == 39 { return "a name in quotes: write (?<name>...)" }
+        return ""
+    }
+
+    -- A group, or the flags of (?i), which is an empty node with
+    -- `flags_only` set.
+    func group(pat: Bytes) -> Int {
+        val start = self.at
+        self.at += 1
+        val saved = self.flags
+        var captures = true
+        var name = ""
+        self.flags_only = false
+        if self.peek(pat) == 42 { return self.unsupported(start, "a backtracking verb") }
+        if self.peek(pat) == 63 {
+            self.at += 1
+            val foreign = self.foreign_group(pat)
+            if foreign != "" { return self.unsupported(start, foreign) }
+            val c = self.peek(pat)
+            if c == 60 or (c == 80 and self.peek_at(pat, 1) == 60) {
+                if c == 80 { self.at += 1 }
+                self.at += 1
+                name = self.group_name(pat, start)
+                if name == "" { return -1 }
+            } else {
+                captures = false
+                if self.group_flags(pat, start) < 0 { return -1 }
+                if self.flags_only { return self.add_list(_RX_CAT, self.stack.len()) }
+            }
+        }
+        if captures {
+            self.groups += 1
+            self.names.push(name)
+        }
+        val number = self.groups
+        self.depth += 1
+        if self.depth > _RX_MAX_NEST { return self.fail(3, start, "groups nested over 250 deep") }
+        val inner = self.alternation(pat)
+        self.depth -= 1
+        if inner < 0 { return -1 }
+        self.flags_only = false
+        if self.peek(pat) != 41 { return self.invalid(start, "a ( without its )") }
+        self.at += 1
+        self.flags = saved
+        if not captures { return inner }
+        return self.add_over(_RX_CAP, inner, self.nodes[inner].nullable, false, number, 0)
+    }
+
+    -- The flags after a "(?", up to and with the : or the ). -1 on an error.
+    func group_flags(pat: Bytes, start: Int) -> Int {
+        var on = true
+        var any = false
+        var flags = self.flags
+        while true {
+            val c = self.peek(pat)
+            var bit = 0
+            if c == 105 { bit = _RX_CASE }
+            if c == 109 { bit = _RX_MULTI }
+            if c == 115 { bit = _RX_DOTALL }
+            if c == 120 { bit = _RX_SPACE }
+            if c == 45 and on {
+                on = false
+                any = false
+            } elif bit == 0 {
+                break
+            } else {
+                any = true
+                if on { flags = flags | bit } else { flags = flags & ~bit }
+            }
+            self.at += 1
+        }
+        val c = self.peek(pat)
+        if c < 0 { return self.invalid(start, "a ( without its )") }
+        if (c != 58 and c != 41) or (not any and (c == 41 or not on)) {
+            if _rx_letter(c) or c == 94 { return self.unsupported(start, "the flags are i, m, s and x") }
+            return self.invalid(start, "(? starts nothing here")
+        }
+        self.at += 1
+        self.flags = flags
+        self.flags_only = c == 41
+        return 0
+    }
+
+    func escape(pat: Bytes) -> Int {
+        val start = self.at
+        self.at += 1
+        val c = self.peek(pat)
+        var s: [Int] = []
+        if _rx_perl(c) {
+            self.at += 1
+            _rx_add_perl(s, c, self.max_char())
+            return self.add_class(s)
+        }
+        if c == 112 or c == 80 {
+            self.at += 1
+            if self.property(pat, s, c == 80, start) < 0 { return -1 }
+            return self.add_class(s)
+        }
+        var which = 0
+        if c == 98 { which = _RX_WORD }
+        if c == 66 { which = _RX_NOT_WORD }
+        if c == 65 { which = _RX_TEXT_START }
+        if c == 122 { which = _RX_TEXT_END }
+        if which != 0 {
+            self.at += 1
+            return self.add_assert(which)
+        }
+        if c == 90 {
+            return self.unsupported(start, "\\Z, which engines disagree about: the end of the text is \\z")
+        }
+        if c == 107 or c == 103 or (c >= 49 and c <= 57) { return self.unsupported(start, "a backreference") }
+        if c == 117 or c == 85 {
+            return self.unsupported(start, "an escape of another engine: a character by its number is \\x\{20AC}")
+        }
+        if c >= 0 and "GKQERXCNhHV".bytes().index_of(UInt8(c & 0xFF)) != null {
+            return self.unsupported(start, "an escape of another engine")
+        }
+        val v = self.escaped_char(pat)
+        if v < 0 { return -1 }
+        return self.add_char(v, c == 120)
+    }
+
+    -- The repetition at `at`, into `min` and `max`: 0 when there is none, -1
+    -- on an error.
+    func repetition(pat: Bytes) -> Int {
+        val c = self.peek(pat)
+        val start = self.at
+        if c != 42 and c != 43 and c != 63 and c != 123 { return 0 }
+        self.at += 1
+        self.min = Int(c == 43)
+        self.max = _RX_INF
+        if c == 63 { self.max = 1 }
+        if c != 123 { return 1 }
+        val least = self.repeat_count(pat)
+        var most = least
+        if self.peek(pat) == 44 {
+            self.at += 1
+            most = self.repeat_count(pat)
+        }
+        if self.peek(pat) != 125 or least < 0 {
+            return self.invalid(start, "a \{ that is not a repetition such as \{2,5} is written \\\{")
+        }
+        self.at += 1
+        if least > _RX_MAX_REPEAT or most > _RX_MAX_REPEAT {
+            return self.fail(3, start, "a repetition of more than 1000 times")
+        }
+        if most >= 0 and most < least {
+            return self.invalid(start, "a repetition whose maximum is below its minimum")
+        }
+        self.min = least
+        self.max = most
+        return 1
+    }
+
+    -- A number of a repetition, -1 without a digit. Over the limit its
+    -- value means nothing more than that.
+    func repeat_count(pat: Bytes) -> Int {
+        var v = -1
+        while _rx_digit(self.peek(pat)) {
+            if v < 0 { v = 0 }
+            if v <= _RX_MAX_REPEAT { v = v * 10 + self.peek(pat) - 48 }
+            self.at += 1
+        }
+        return v
+    }
+
+    -- One item of a sequence that starts with the byte `c`.
+    func item(pat: Bytes, c: Int) -> Int {
+        val start = self.at
+        if c == 40 { return self.group(pat) }
+        if c == 91 { return self.char_class(pat) }
+        if c == 92 { return self.escape(pat) }
+        if c == 46 {
+            self.at += 1
+            var s: [Int] = []
+            if (self.flags & _RX_DOTALL) != 0 {
+                s.push(_rx_range(0, self.max_char()))
+            } else {
+                s.push(_rx_range(0, 9))
+                s.push(_rx_range(11, self.max_char()))
+            }
+            return self.add_class(s)
+        }
+        if c == 94 or c == 36 {
+            self.at += 1
+            val lines = (self.flags & _RX_MULTI) != 0
+            if c == 94 {
+                if lines { return self.add_assert(_RX_LINE_START) }
+                return self.add_assert(_RX_TEXT_START)
+            }
+            if lines { return self.add_assert(_RX_LINE_END) }
+            return self.add_assert(_RX_TEXT_END)
+        }
+        if c == 42 or c == 43 or c == 63 {
+            return self.invalid(start, "a repetition with nothing before it")
+        }
+        if c == 123 {
+            return self.invalid(start, "a \{ that is not a repetition such as \{2,5} is written \\\{")
+        }
+        return self.add_char(self.char(pat), false)
+    }
+
+    func sequence(pat: Bytes) -> Int {
+        val base = self.stack.len()
+        while true {
+            self.skip_space(pat)
+            val c = self.peek(pat)
+            if c < 0 or c == 124 or c == 41 { return self.add_list(_RX_CAT, base) }
+            self.flags_only = false
+            var node = self.item(pat, c)
+            if node < 0 { return -1 }
+            var repeatable = not self.flags_only
+            if self.nodes[node].kind == _RX_ASSERT and c != 40 { repeatable = false }
+            self.skip_space(pat)
+            val rep_at = self.at
+            val repeats = self.repetition(pat)
+            if repeats < 0 { return -1 }
+            if repeats > 0 {
+                if not repeatable { return self.invalid(rep_at, "a repetition with nothing before it") }
+                val min = self.min
+                val max = self.max
+                var lazy = false
+                if self.peek(pat) == 63 {
+                    lazy = true
+                    self.at += 1
+                } elif self.peek(pat) == 43 {
+                    return self.unsupported(rep_at, "a possessive repetition")
+                }
+                self.skip_space(pat)
+                val again = self.peek(pat)
+                if again == 42 or again == 43 or again == 63 or again == 123 {
+                    return self.invalid(self.at, "a repetition of a repetition: put the first one in (?:...)")
+                }
+                node = self.add_over(_RX_REP, node, min == 0 or self.nodes[node].nullable, lazy, min, max)
+            }
+            self.stack.push(node)
+        }
+        return -1
+    }
+
+    func alternation(pat: Bytes) -> Int {
+        val base = self.stack.len()
+        while true {
+            val n = self.sequence(pat)
+            if n < 0 { return -1 }
+            self.stack.push(n)
+            if self.peek(pat) != 124 { return self.add_list(_RX_ALT, base) }
+            self.at += 1
+        }
+        return -1
+    }
+}
+
+-- \d, \w, \s and their complements.
+func _rx_add_perl(var out: [Int], which: Int, max: Int) {
+    var s: [Int] = []
+    val lower = which | 32
+    if lower == 115 {
+        s.push(_rx_range(9, 13))
+        s.push(_rx_range(32, 32))
+    } else {
+        s.push(_rx_range(48, 57))
+    }
+    if lower == 119 {
+        s.push(_rx_range(65, 90))
+        s.push(_rx_range(95, 95))
+        s.push(_rx_range(97, 122))
+    }
+    if which < 97 { _rx_negate(s, max) }
+    _rx_append(out, s)
+}
+
+-- Whether \c is one of \d \w \s \D \W \S.
+func _rx_perl(c: Int) -> Bool {
+    return c == 100 or c == 119 or c == 115 or c == 68 or c == 87 or c == 83
+}
+
+-- The ranges of the POSIX class `name`; none when there is no such class.
+func _rx_posix(name: String, var s: [Int]) {
+    if name == "alnum" or name == "digit" or name == "word" or name == "xdigit" { s.push(_rx_range(48, 57)) }
+    if name == "alnum" or name == "alpha" or name == "upper" or name == "word" { s.push(_rx_range(65, 90)) }
+    if name == "alnum" or name == "alpha" or name == "lower" or name == "word" { s.push(_rx_range(97, 122)) }
+    if name == "word" { s.push(_rx_range(95, 95)) }
+    if name == "ascii" { s.push(_rx_range(0, 127)) }
+    if name == "blank" {
+        s.push(_rx_range(9, 9))
+        s.push(_rx_range(32, 32))
+    }
+    if name == "cntrl" {
+        s.push(_rx_range(0, 31))
+        s.push(_rx_range(127, 127))
+    }
+    if name == "graph" { s.push(_rx_range(33, 126)) }
+    if name == "print" { s.push(_rx_range(32, 126)) }
+    if name == "punct" {
+        s.push(_rx_range(33, 47))
+        s.push(_rx_range(58, 64))
+        s.push(_rx_range(91, 96))
+        s.push(_rx_range(123, 126))
+    }
+    if name == "space" {
+        s.push(_rx_range(9, 13))
+        s.push(_rx_range(32, 32))
+    }
+    if name == "xdigit" {
+        s.push(_rx_range(65, 70))
+        s.push(_rx_range(97, 102))
+    }
+}

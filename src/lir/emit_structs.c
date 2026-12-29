@@ -11,6 +11,7 @@
  *   - emit_type_decls() orchestrator (called from iron_lir_emit_c)
  */
 
+#include "lir/emit_c.h"
 #include "lir/emit_structs.h"
 #include "lir/emit_split.h"
 #include "lir/shared_change.h"
@@ -466,6 +467,7 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
             "void Iron_List_%s_clear(Iron_List_%s *self) {\n"
             "    IRON_LIST_PIN_CHECK(self->items);\n"
             "    IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(*self->items));\n"
+            "    IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof(*self->items));\n"
             "    IRON_LIST_CANCEL_SPARE(self);\n"
             "    self->count = 0;\n"
             "}\n\n",
@@ -963,6 +965,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  @_move(self, i + 1, i, self->count - 1 - i);\n"
         "  @_write(self, i, v);\n}\n"
         "void @_reverse(@ *self) {\n"
+        /* (The columns stay where they are, and the row a call was given
+         * reads another element: the pin is by `items` in both layouts.) */
+        "  if (self->soa) IRON_LIST_ROW_CHECK(self->items, self->count, true);\n"
         "  if (!self->soa) IRON_LIST_REVERSING(self->items, self->count, sizeof($));\n");
     /* Each column is reversed where it is: what is held in one follows
      * its value there (#2020). */
@@ -999,7 +1004,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
              * The count is the walk's: the list was left empty for it.) */
             "  if (!_walk.soa) IRON_SLOT_LEFT(self->items, (size_t)_walk.count * sizeof($));\n");
     if (!drop)
-        SOA("  if (!self->soa) IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof($));\n");
+        SOA("  if (!self->soa) {\n"
+            "    IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof($));\n"
+            "    IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof($));\n  }\n");
     SOA("  self->count = 0;\n}\n"
         "void @_free(@ *self) {\n"
         "  @_clear(self);\n"
@@ -2006,7 +2013,11 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
 
         /* Union of payloads */
         iron_strbuf_appendf(&ctx->struct_bodies, "typedef union {\n");
-        iron_strbuf_appendf(&ctx->struct_bodies, "    char _dummy;\n");
+        /* An enum such as `Tree { Empty, Node(Tree, Tree) }` has no tag
+         * (emit_enum_is_tagless). Its payload is then the first member of
+         * the union, so that `{0}` clears all of it. */
+        bool tagless = emit_enum_is_tagless(td->type, NULL, NULL);
+        if (!tagless) iron_strbuf_appendf(&ctx->struct_bodies, "    char _dummy;\n");
         for (int j = 0; j < ed->variant_count; j++) {
             Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
             if (ev->payload_count <= 0) continue;
@@ -2021,10 +2032,16 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
         /* The ADT struct */
         iron_strbuf_appendf(&ctx->struct_bodies,
                              "struct %s {\n", mangled);
-        iron_strbuf_appendf(&ctx->struct_bodies,
-                             "    %s_Tag tag;\n", mangled);
+        if (!tagless)
+            iron_strbuf_appendf(&ctx->struct_bodies,
+                                 "    %s_Tag tag;\n", mangled);
         iron_strbuf_appendf(&ctx->struct_bodies,
                              "    %s_data_t data;\n", mangled);
+        /* A debugger shows the empty variant by its name, and dsymutil
+         * keeps only the types that something in the program refers to. The
+         * member has no elements and takes no room. */
+        if (tagless && iron_lir_emit_debug_build())
+            iron_strbuf_appendf(&ctx->struct_bodies, "    %s_Tag tags[0];\n", mangled);
         iron_strbuf_appendf(&ctx->struct_bodies, "};\n\n");
         emit_flush_pending_bodies(ctx, false, mangled);
 
@@ -2042,9 +2059,11 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                 iron_strbuf_appendf(&eq,
                     "static inline bool %s_eq(%s a, %s b) { return %s_eq_at(&a, &b); }\n"
                     "static inline bool %s_eq_at(const %s *a, const %s *b) {\n"
-                    "    if (a->tag != b->tag) return false;\n"
-                    "    switch (a->tag) {\n",
-                    mangled, mangled, mangled, mangled, mangled, mangled, mangled);
+                    "    if (%s != %s) return false;\n"
+                    "    switch (%s) {\n",
+                    mangled, mangled, mangled, mangled, mangled, mangled, mangled,
+                    emit_enum_tag(ctx, td->type, "(*a)"), emit_enum_tag(ctx, td->type, "(*b)"),
+                    emit_enum_tag(ctx, td->type, "(*a)"));
                 for (int j = 0; j < ed->variant_count; j++) {
                     Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
                     if (ev->payload_count <= 0) continue;
@@ -2112,7 +2131,16 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
             }
             iron_strbuf_appendf(&ctx->struct_bodies,
                 "static inline %s *%s_cell(%s v) {\n", mangled, mangled, mangled);
-            if (units.len > 0)
+            /* (The cell of a tagless enum's empty variant is all zero, which
+             * is the table's first whatever number the variant has.) */
+            if (tagless)
+                iron_strbuf_appendf(&ctx->struct_bodies,
+                    "    if (%s == %s_TAG_%s && IRON_ZERO_CELL_FITS(%s)) return (%s *)iron_unit_cell(0);\n",
+                    emit_enum_tag(ctx, td->type, "v"), mangled,
+                    emit_c_user_identifier(((Iron_EnumVariant *)ed->variants[
+                        ((Iron_EnumVariant *)ed->variants[0])->payload_count > 0 ? 1 : 0])->name, ctx->arena),
+                    mangled, mangled);
+            else if (units.len > 0)
                 iron_strbuf_appendf(&ctx->struct_bodies,
                     "    switch (v.tag) {\n%s"
                     "        if (IRON_UNIT_CELL_FITS(%s, v.tag)) return (%s *)iron_unit_cell((unsigned)v.tag);\n"
@@ -2200,7 +2228,8 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                         const char *pc = emit_type_to_c(pt, ctx);
                         if (drop)
                             iron_strbuf_appendf(&protos, "static void %s_free(%s *box);\n", pc, pc);
-                    } else if (arm.len > before &&
+                    } else if (arm.len > before && !iron_type_is_shared_handle(pt) &&
+                        /* (a lock's helpers are declared with its type) */
                         (pt->kind == IRON_TYPE_OBJECT || pt->kind == IRON_TYPE_INTERFACE ||
                          pt->kind == IRON_TYPE_TUPLE ||
                          pt->kind == IRON_TYPE_NULLABLE ||
@@ -2243,8 +2272,8 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                     iron_strbuf_appendf(&ctx->struct_bodies,
                         "    if (!v) return;\n"
                         "    if (!iron_match_park(v, sizeof(*v), _Alignof(__typeof__(*v)))) {\n"
-                        "    switch (v->tag) {\n%s    default: break;\n    }\n    }\n",
-                        iron_strbuf_get(&cell_body));
+                        "    switch (%s) {\n%s    default: break;\n    }\n    }\n",
+                        emit_enum_tag(ctx, td->type, "(*v)"), iron_strbuf_get(&cell_body));
                 else
                     iron_strbuf_appendf(&ctx->struct_bodies, "    %s_free(v);\n", mangled);
                 iron_strbuf_appendf(&ctx->struct_bodies, "    iron_mem_free(v);\n}\n");
@@ -2261,18 +2290,19 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                     "%s"
                     "    if (iron_match_park(v, sizeof(*v), _Alignof(__typeof__(*v)))) return;\n"
                     "%s%s%s"
-                    "    switch (v->tag) {\n%s    default: break;\n    }\n%s}\n"
+                    "    switch (%s) {\n%s    default: break;\n    }\n%s}\n"
                     "static void %s_drop(%s *v) { %s_free(v); }\n\n",
                     mangled, mangled,
                     emit_type_drop_part(ctx, td->type) ? "    IRON_LENT_ROUND_CHECK(v, sizeof(*v));\n" : "",
                     noted ? "    IRON_ENDING_ENTER(v, \"" : "", noted ? mangled : "", noted ? "\");\n" : "",
-                    iron_strbuf_get(&body), noted ? "    IRON_ENDING_LEAVE();\n" : "",
+                    emit_enum_tag(ctx, td->type, "(*v)"), iron_strbuf_get(&body),
+                    noted ? "    IRON_ENDING_LEAVE();\n" : "",
                     mangled, mangled, mangled);
             } else {
                 iron_strbuf_appendf(&ctx->struct_bodies,
                     "static void %s_copied(%s *v) {\n"
-                    "    switch (v->tag) {\n%s    default: break;\n    }\n}\n\n",
-                    mangled, mangled, iron_strbuf_get(&body));
+                    "    switch (%s) {\n%s    default: break;\n    }\n}\n\n",
+                    mangled, mangled, emit_enum_tag(ctx, td->type, "(*v)"), iron_strbuf_get(&body));
             }
             iron_strbuf_free(&body);
             iron_strbuf_free(&cell_body);
@@ -3108,7 +3138,9 @@ void emit_type_decls(EmitCtx *ctx) {
             } else if (ir_type_decl_is_adt(it->td)) {
                 emit_enum_decl(ctx, it->td);
             } else {
-                emit_object_struct_body(ctx, it->td, ctx->next_type_tag++);
+                /* (a type of the runtime has no body here, and takes no tag) */
+                if (!ir_is_runtime_provided_type(it->td->name))
+                    emit_object_struct_body(ctx, it->td, ctx->next_type_tag++);
             }
         }
         if (structs > 0) iron_strbuf_appendf(&ctx->struct_bodies, "\n");

@@ -10,7 +10,7 @@ where it is written, uses a stale pointer:
     use(mk(xs[0]).p)        # func mk(p: *Holder) -> Keep { return Keep(p) }
 
 Before #2754 the checker reported only `f(g(xs[0]))` with `g` returning the
-pointer itself, and only in a function with a binding; and a default build
+pointer itself, and only in a function with a binding; and a build without the checker
 that inlined the small callee lost the pin and the generation of the call,
 so the pointer was read after the list had moved (invalid reads).
 
@@ -34,7 +34,7 @@ and requires of each
   check                       accepted (the rule is the checker's)
   check --borrow-check=on     E0376
   check --borrow-check=strict E0376
-  default build, run          stops (a stale pointer, or the list changed
+  unchecked build, run          stops (a stale pointer, or the list changed
                               under a pointer in use) with no invalid read
                               under valgrind
 
@@ -230,19 +230,19 @@ def one(args):
     problems = []
     opens = []
     codes = []
-    for mode in ('', '--borrow-check=on', '--borrow-check=strict'):
+    for mode in ('--borrow-check=off', '--borrow-check=on', '--borrow-check=strict'):
         rc, o, e = run([ironc, 'check'] + ([mode] if mode else []) + ['p.iron'], d)
         found = sorted(set(re.findall(r'error\[(E\d+)\]', o + e)))
         codes.append('%s' % (','.join(found) or 'ok'))
         label = mode or 'check'
         if rc == -99:
             problems.append('%s: timeout' % label)
-        elif expect is None and mode:
+        elif expect is None and mode != '--borrow-check=off':
             if 'E0376' not in found:
                 opens.append('%s: no E0376 (%s)' % (label, ','.join(found) or 'accepted'))
         elif rc != 0:
             problems.append('%s: rejected (%s)' % (label, ','.join(found)))
-    rc, o, e = run([ironc, 'build', 'p.iron', '-o', 'p'], d)
+    rc, o, e = run([ironc, 'build', '--borrow-check=off', 'p.iron', '-o', 'p'], d)
     if rc != 0:
         problems.append('build failed: %s' % (o + e).strip()[-300:])
         return name, problems, opens, codes + ['no-build']
