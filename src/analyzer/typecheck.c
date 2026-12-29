@@ -378,9 +378,9 @@ typedef struct {
     /* The expression that is a statement of its own: the one place a call
      * that returns nothing may stand (E0388 elsewhere). */
     const Iron_Node   *stmt_expr;
-    /* The receiver of the method call being checked: Void there is E0220,
-     * which names the method. */
-    const Iron_Node   *void_receiver;
+    /* A static call or a module constant can name a type. A Void
+     * receiver gets E0220, which names the method. */
+    const Iron_Node   *member_receiver;
     /* Set by the caller for the next annotation resolved: it is the pointee
      * of `*unchecked`, a type argument of an enum or of `Ptr.cast`, where a
      * bare `Void` is allowed. Read and cleared on entry. */
@@ -951,21 +951,29 @@ static Iron_Symbol *tc_lookup(TypeCtx *ctx, const char *name) {
     return iron_scope_lookup(ctx->current_scope, name);
 }
 
-/* A type name where a value goes (`a * Int`, `val t = Int`, `"{String}"`):
- * it has no value, and the C read an undeclared Iron_Int. A local named
- * like a type shadows it. */
-static void reject_type_as_value(TypeCtx *ctx, Iron_Node *n) {
-    if (!n || n->kind != IRON_NODE_IDENT) return;
-    Iron_Ident *id = (Iron_Ident *)n;
-    if (!id->resolved_sym || !id->name ||
-        (id->resolved_sym->sym_kind != IRON_SYM_TYPE &&
-         id->resolved_sym->sym_kind != IRON_SYM_ENUM))
-        return;
-    Iron_Symbol *s = iron_scope_lookup(ctx->current_scope, id->name);
-    if (s && (s->sym_kind == IRON_SYM_VARIABLE || s->sym_kind == IRON_SYM_PARAM)) return;
-    char msg[256];
-    snprintf(msg, sizeof(msg), "'%s' is a type, not a value", id->name);
-    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, n->span, msg, NULL);
+static bool is_type_symbol(const Iron_Symbol *sym) {
+    return sym && (sym->sym_kind == IRON_SYM_TYPE || sym->sym_kind == IRON_SYM_ENUM ||
+                   sym->sym_kind == IRON_SYM_INTERFACE);
+}
+
+/* Check the symbol in the current scope first. A local or parameter
+ * can shadow a type that the resolver saw (#2253). */
+static bool names_type(TypeCtx *ctx, const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)n;
+    Iron_Symbol *sym = tc_lookup(ctx, id->name);
+    return is_type_symbol(sym ? sym : id->resolved_sym);
+}
+
+static Iron_Type *reject_type_as_value(TypeCtx *ctx, Iron_Ident *id) {
+    /* Some calls check an argument again with its expected type. */
+    if (!id->resolved_type || id->resolved_type->kind != IRON_TYPE_ERROR) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "'%s' is a type, not a value", id->name);
+        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, id->span, msg, NULL);
+        id->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+    }
+    return id->resolved_type;
 }
 
 /* Phase 18 PARM-03: derive whether an argument expression yields a
@@ -8612,11 +8620,13 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             }
             bool eq = info->id == IRON_INTR_KEY_EQUALS;
             if (!intr_argc(ctx, mc, eq ? 1 : 0, info)) return intr_error(mc);
-            reject_type_as_value(ctx, mc->object);
-            if (eq) {
-                intr_arg(ctx, mc, 0, recv_t);
-                reject_type_as_value(ctx, mc->args[0]);
+            /* Key methods need an instance. intr_arg checks the argument
+             * as a value, but a method receiver may name a type. */
+            if (names_type(ctx, mc->object)) {
+                reject_type_as_value(ctx, (Iron_Ident *)mc->object);
+                return intr_error(mc);
             }
+            if (eq) intr_arg(ctx, mc, 0, recv_t);
             return intr_finish(mc, info->id, eq ? bool_t : int_t);
         }
 
@@ -10804,7 +10814,7 @@ static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
         ctx->optional_call = (Iron_MethodCallExpr *)node;
     /* Read before the operands are checked: a lambda among them has
      * statements of its own. */
-    bool is_stmt = node && (ctx->stmt_expr == node || ctx->void_receiver == node);
+    bool is_stmt = node && (ctx->stmt_expr == node || ctx->member_receiver == node);
     Iron_Type *t = check_expr_impl(ctx, node);
     ctx->optional_call = outer_optional;
     /* The receiver of the call of an interpolated `T?` is the `T`: the call
@@ -11079,7 +11089,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_INTERP_STRING: {
             Iron_InterpString *n = (Iron_InterpString *)node;
             for (int i = 0; i < n->part_count; i++) {
-                reject_type_as_value(ctx, n->parts[i]);
                 Iron_Type *part_type = check_expr(ctx, n->parts[i]);
                 /* The text of an object is what its to_string() returns:
                  * code written elsewhere (see "Field paths"). */
@@ -11240,13 +11249,22 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
+            /* A constructor or cast can name a type, as can the receiver
+             * of a static call or a module constant. Everywhere else an
+             * identifier needs a value. A local can shadow the type (#2253). */
+            Iron_Symbol *value_sym = target_sym ? target_sym : id->resolved_sym;
+            if (node != ctx->call_callee && node != ctx->member_receiver &&
+                is_type_symbol(value_sym)) {
+                result = reject_type_as_value(ctx, id);
+                break;
+            }
+
             /* A function with a `var` parameter has no function value
              * (#1541): a function type does not say which parameters are
              * `var`, so a call through the value passed a copy of the
              * argument and the callee freed the list the caller still
              * held. Naming it anywhere but as the callee is an error in
              * every mode; the type is kept so nothing follows from it. */
-            Iron_Symbol *value_sym = target_sym ? target_sym : id->resolved_sym;
             if (id->name && node != ctx->call_callee && value_sym &&
                 value_sym->decl_node &&
                 value_sym->decl_node->kind == IRON_NODE_FUNC_DECL) {
@@ -11317,8 +11335,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_BINARY: {
             Iron_BinaryExpr *be = (Iron_BinaryExpr *)node;
-            reject_type_as_value(ctx, be->left);
-            reject_type_as_value(ctx, be->right);
             Iron_Type *lt = check_expr(ctx, be->left);
             Iron_Type *rt = NULL;
             if ((int)be->op == (int)IRON_TOK_AND || (int)be->op == (int)IRON_TOK_OR) {
@@ -11699,7 +11715,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_UNARY: {
             Iron_UnaryExpr *ue = (Iron_UnaryExpr *)node;
-            reject_type_as_value(ctx, ue->operand);
             if ((int)ue->op == IRON_TOK_MINUS && ue->operand &&
                 ue->operand->kind == IRON_NODE_INT_LIT)
                 ctx->int_lit_negated = true;
@@ -12701,7 +12716,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
             /* A receiver that is a call returning nothing is reported
              * below, with the method named (E0220). */
-            ctx->void_receiver = mc->object;
+            ctx->member_receiver = mc->object;
             /* A method on an `rc [T]` handle is a method on its list. */
             rc_list_unwrap_expr(ctx, &mc->object);
 
@@ -12757,7 +12772,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
              * object that declares its own copy method (Image.copy) keeps
              * it; the `copy { }` hook is not callable and runs inside. */
             if (mc->method && strcmp(mc->method, "copy") == 0 &&
-                mc->arg_count == 0 && mc->object) {
+                mc->arg_count == 0 && mc->object &&
+                !names_type(ctx, mc->object)) {
                 Iron_Type *ct = check_expr(ctx, mc->object);
                 if (ct && ct->kind == IRON_TYPE_OBJECT && ct->object.decl &&
                     !hash_container_kind(ct) &&   /* Map/Set copy is their _clone */
@@ -13229,7 +13245,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     break;
                 }
             }
-            ctx->void_receiver = mc->object;
+            ctx->member_receiver = mc->object;
             Iron_Type *obj_type_mc = check_expr(ctx, mc->object);
             /* The receiver of a method has no expected type. */
             if (box_lacks_element(obj_type_mc, 0)) {
@@ -14689,7 +14705,14 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 break;
             }
             if (fa->object && fa->object->kind == IRON_NODE_IDENT) {
-                const char *ns = ((Iron_Ident *)fa->object)->name;
+                const Iron_Ident *owner = (const Iron_Ident *)fa->object;
+                const char *ns = owner->name;
+                /* The module headers supply Math.PI and Log.DEBUG as
+                 * constants. A program's own field still needs a value. */
+                if (ns && (!strcmp(ns, "Math") || !strcmp(ns, "Log")) &&
+                    owner->resolved_sym && owner->resolved_sym->decl_node &&
+                    decl_in_stdlib_prelude(ctx->program, owner->resolved_sym->decl_node))
+                    ctx->member_receiver = fa->object;
                 if (ns && (!strcmp(ns, "Target") || !strcmp(ns, "CpuFeature")) && !tc_lookup(ctx, ns)) {
                     if (!strcmp(ns, "Target") && ctx->program) {
                         if (!strcmp(fa->field, "arch")) fa->target_text = ctx->program->target_arch;
@@ -16972,7 +16995,6 @@ static void check_match_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
     if (vd && !vd->declared_type) {
         /* The first arm that gives a value: as `var name = value`. */
         int errs_before = ctx->diags->error_count;
-        reject_type_as_value(ctx, as->value);
         Iron_Type *vt = check_expected(ctx, &as->value, NULL, vd->name, false);
         if (vt && vt->kind == IRON_TYPE_VOID) {
             emit_error(ctx, IRON_ERR_MATCH_ARM_NO_VALUE, as->value->span,
@@ -17204,7 +17226,6 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     /* Thread the annotation like VAR_DECL does, so
                      * `val xs: [T] = []` infers its element type instead of
                      * failing E0229 (W0613 tells users to write exactly this). */
-                    reject_type_as_value(ctx, vd->init);
                     init_type = check_expected(ctx, &vd->init, decl_type, vd->name, false);
                 }
             }
@@ -17400,7 +17421,6 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     check_stmt(ctx, vd->init);
                     init_type = task_type(ctx, ((Iron_SpawnStmt *)vd->init)->result_type);
                 } else {
-                    reject_type_as_value(ctx, vd->init);
                     init_type = check_expected(ctx, &vd->init, decl_type, vd->name, false);
                 }
             }
@@ -18301,7 +18321,6 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_RETURN: {
             Iron_ReturnStmt *rs = (Iron_ReturnStmt *)node;
-            reject_type_as_value(ctx, rs->value);
             Iron_Type *ret_type = NULL;
 
             /* A deferred body runs while its scope exits, possibly on a
