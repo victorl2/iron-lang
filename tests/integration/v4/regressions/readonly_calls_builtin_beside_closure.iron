@@ -28,6 +28,7 @@ func ask(f: func(Int) -> Int) -> Int { return f(70) }
 
 func main() {
     val c = Conn(1)
+    -- The closure ends its own copy of `c`.
     println("{ask(func(k: Int) -> Int { return c.id + k })}")
     println("{Numbers().total()}")
 }
