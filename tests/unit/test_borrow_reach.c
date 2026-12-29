@@ -24,6 +24,7 @@ void setUp(void) {
     arena = iron_arena_create(131072);
     diags = iron_diaglist_create();
     iron_borrow_config_reset();
+    iron_borrow_config_set_default(IRON_BORROW_OFF);   /* a test turns the checker on itself */
     iron_stdlib_origin_reset();
     iron_file_markers_set_test_mode(true);
 }
@@ -45,6 +46,11 @@ void tearDown(void) {
     "}\n"                                                                    \
     "pub func bad_read() -> Int {\n"                                         \
     "    val buf = heap Buffer(99)\n"                                        \
+    "    free buf\n"                                                         \
+    "    return buf.id\n"                                                    \
+    "}\n"                                                                    \
+    "pub func bad_step(n: Int) -> Int {\n"                                   \
+    "    val buf = heap Buffer(n)\n"                                         \
     "    free buf\n"                                                         \
     "    return buf.id\n"                                                    \
     "}\n"                                                                    \
@@ -167,6 +173,43 @@ void test_function_value_is_pessimistic(void) {
     TEST_ASSERT_TRUE(find(res, "plain")->fully_verified);
 }
 
+/* A function of the runtime (a list method, say) has no body to follow: it
+ * calls what it is given (#3355). The list methods are declared in the
+ * prelude, which these tests do not load. */
+#define RUNTIME                                                              \
+    "-- @file: stdlib/run.iron\n"                                            \
+    "func run1(f: func(Int) -> Int) -> Int {}\n"                             \
+    "func run2(f: func(Int, Int) -> Int) -> Int {}\n"                        \
+    "-- @file: src/main.iron\n"
+
+void test_function_given_to_code_without_a_body(void) {
+    iron_stdlib_origin_add("stdlib/run.iron");
+    Iron_BorrowResult *res = analyze_mode(
+        RUNTIME
+        "func risky(n: Int) -> Int { return bad_read() + n }\n"
+        "func fine(n: Int) -> Int { return n }\n"
+        "func by_name() -> Int { return run1(risky) }\n"
+        "func by_val() -> Int {\n    val f = risky\n    return run1(f)\n}\n"
+        "func by_param(f: func(Int) -> Int) -> Int { return run1(f) }\n"
+        "func other(f: func(Int, Int) -> Int) -> Int { return run2(f) }\n"
+        "func plain() -> Int {\n    val f = fine\n    return run1(fine) + run1(f)\n}\n"
+        "func keeps() -> Int {\n    var fs: [func(Int) -> Int] = []\n    fs.push(fine)\n"
+        "    return fs.len()\n}\n"
+        "func hands_out() -> func(Int) -> Int { return risky }\n"
+        "func main() {}\n",
+        IRON_BORROW_ON);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_STRING("risky -> bad_read (E0375 at dep/lib.iron:8)",
+                             find(res, "by_name")->unverified_path);
+    TEST_ASSERT_FALSE(find(res, "by_val")->fully_verified);
+    TEST_ASSERT_FALSE(find(res, "by_param")->fully_verified);
+    TEST_ASSERT_TRUE(find(res, "other")->fully_verified);
+    TEST_ASSERT_TRUE(find(res, "plain")->fully_verified);
+    TEST_ASSERT_TRUE(find(res, "keeps")->fully_verified);
+    /* It calls nothing; whoever it gives the value to may. */
+    TEST_ASSERT_FALSE(find(res, "hands_out")->fully_verified);
+}
+
 void test_function_value_without_unverified_candidates(void) {
     Iron_BorrowResult *res = analyze_mode(
         "func apply(g: func() -> Int) -> Int {\n    return g()\n}\n"
@@ -227,6 +270,21 @@ void test_strict_once_per_call(void) {
 void test_on_accepts_the_same_program(void) {
     analyze_mode("func b() -> Int {\n    return deep()\n}\n", IRON_BORROW_ON);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+}
+
+/* One error for each call that gives the function away, and none where its
+ * value is only kept (#3355). */
+void test_strict_function_given_to_code_without_a_body(void) {
+    iron_stdlib_origin_add("stdlib/run.iron");
+    analyze_mode(RUNTIME
+                 "func main() {\n"
+                 "    println(\"{run1(bad_step)} {run1(func(n: Int) -> Int { return n })}\")\n"
+                 "}\n",
+                 IRON_BORROW_STRICT);
+    /* The lambda calls nothing: one error, for the function by name. */
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+    TEST_ASSERT_EQUAL_STRING("`run1` may call `bad_step`, which is given to it here and is not verified",
+                             first_code(IRON_ERR_BORROW_STRICT_CALL)->message);
 }
 
 void test_strict_accepts_verified_vouched_and_foreign(void) {
@@ -458,12 +516,14 @@ int main(void) {
     RUN_TEST(test_direct_chain);
     RUN_TEST(test_interface_counts_every_implementor);
     RUN_TEST(test_function_value_is_pessimistic);
+    RUN_TEST(test_function_given_to_code_without_a_body);
     RUN_TEST(test_function_value_without_unverified_candidates);
     RUN_TEST(test_recursion);
     RUN_TEST(test_strict_rejects_a_call_that_reaches_unverified_code);
     RUN_TEST(test_strict_direct_call);
     RUN_TEST(test_strict_once_per_call);
     RUN_TEST(test_on_accepts_the_same_program);
+    RUN_TEST(test_strict_function_given_to_code_without_a_body);
     RUN_TEST(test_strict_accepts_verified_vouched_and_foreign);
     RUN_TEST(test_strict_does_not_repeat_an_enforced_failure);
     RUN_TEST(test_strict_through_an_interface_and_a_value);

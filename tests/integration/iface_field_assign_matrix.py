@@ -40,7 +40,7 @@ reference). For every program:
     iface_field_assign_matrix.expected;
   - a program that is accepted with the checker on runs clean and prints
     what its reference prints, unless KNOWN names why it stops;
-  - a program whose view is accepted by the default mode does the same;
+  - a program whose view is accepted by the unchecked mode does the same;
     the ones it rejects stop at the pin of the view when a function value, a
     lambda or a method called through an interface makes the change, and most
     others read freed memory or a wrong value;
@@ -49,7 +49,7 @@ reference). For every program:
 The programs in iface_field_assign/ are those of the issues, and two where
 the loop or the view is in a method of the implementor that is called
 through the interface value while a function it calls replaces that value
-(the default build stops there: "an interface value was replaced while one
+(the unchecked build stops there: "an interface value was replaced while one
 of its methods is running"): each is
 rejected (the `-- expect:` line: E0377 with the checker on, or on every
 build) and fails when it is built without the rule as its `-- without the
@@ -76,7 +76,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXPECTED = os.path.join(HERE, 'iface_field_assign_matrix.expected')
 FIXED = os.path.join(HERE, 'iface_field_assign')
-MODES = ([], ['--borrow-check=on'], ['--borrow-check=strict'])
+MODES = (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict'])
 HOLDS = ('loop', 'view_val', 'view_lent')
 CHANGES = ('direct', 'method', 'global', 'fvalue', 'lambda', 'local', 'iface_param',
            'nested_holder', 'iface_routed', 'optional', 'holder_replaced', 'list_elem')
@@ -410,7 +410,7 @@ def fixed_programs(ironc, work, valgrind, only):
                 failures.append((fn, 'verdict', f'{v}, expected ok/ok/ok'))
                 continue
             binary = os.path.join(work, fn[:-5] + '.bin')
-            r = subprocess.run([ironc, 'build', path, '-o', binary], capture_output=True, timeout=600)
+            r = subprocess.run([ironc, 'build', '--borrow-check=off', path, '-o', binary], capture_output=True, timeout=600)
             if r.returncode != 0:
                 failures.append((fn, 'nobuild', (r.stdout + r.stderr).decode(errors='replace')))
                 continue
@@ -465,7 +465,7 @@ def main():
             if on != 'ok' and name in KNOWN:
                 failures.append((name, 'known', f'is {v} now: take it out of KNOWN ({KNOWN[name]})'))
             if default == 'ok' and '__view_' in name and what != 'clean':
-                failures.append((name, 'view', f'a view accepted by the default mode, and it is {what}\n{detail}'))
+                failures.append((name, 'view', f'a view accepted by the unchecked mode, and it is {what}\n{detail}'))
             if not a.write and not a.expect_broken:
                 want = expected.get(name)
                 # without valgrind an invalid read is seen only when it changes what is printed
@@ -477,7 +477,7 @@ def main():
     failures += fixed_failures
     if a.write:
         with open(EXPECTED, 'w') as f:
-            f.write('# program, `ironc check` in the default mode / --borrow-check=on / strict,\n'
+            f.write('# program, `ironc check` without the checker / --borrow-check=on / strict,\n'
                     '# and what it does when built with --no-borrow-check (under valgrind).\n'
                     '# Written by iface_field_assign_matrix.py --write.\n')
             for name, v, what in sorted(table):

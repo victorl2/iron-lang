@@ -73,7 +73,7 @@ def main():
                 paths[depth] = os.path.join(work, '%s_%d.iron' % (name, depth))
                 with open(paths[depth], 'w') as f:
                     f.write(program(depth, bound, in_global))
-            for mode in ('', '--borrow-check=on'):
+            for mode in ('--borrow-check=off', '--borrow-check=on'):
                 low = peak_kb(ironc, paths[SHALLOW], mode)
                 high = peak_kb(ironc, paths[DEEP], mode)
                 count += 1
