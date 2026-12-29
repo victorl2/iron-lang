@@ -99,6 +99,7 @@ typedef struct {
     int                unstable;    /* the last step whose storage a change above it frees; -1 */
     bool               far_global;  /* a global of a library, which has no declaration here */
     const Iron_Type   *type;        /* of the place itself */
+    const Iron_Type   *cut_from;    /* cut by its depth: of the value the last kept step leads to */
     /* A change: made by a function without a body, whose summary names the
      * place and not what is done under it. */
     bool               opaque;
@@ -138,6 +139,7 @@ typedef struct {
     bool                        view_assigned;   /* a variable became a view after its declaration */
     struct { const Iron_Node *key; int value; } *views_first, *views_last; /* a declaration -> its entries of `views` */
     struct { const Iron_Node *key; const Iron_Node *value; } *headers;     /* what a `for` is over -> the loop */
+    struct NarrowOpen          *open;            /* the call being checked: see "A part of an interface value" */
     /* The walk is made for the callers of the function (round_facts,
      * #2726): the loops are noted, each with the bindings that view its
      * element, and nothing is reported. */
@@ -415,7 +417,9 @@ static void implementor_blocks(const char *name, const Iron_Node ***out, const I
  * they hold, not any block of the program.
  *
  * `owned`: not those of what lies behind a `shared` handle or in a function
- * value, which other holders may keep. */
+ * value, which other holders may keep.
+ *
+ * Without `open`: only the blocks the type itself shows. */
 static void collect_blocks(const Iron_Type *first, bool implementors, bool owned,
                            const Iron_Node ***out, bool *open) {
     /* The set of types met: a short list, and past TYPES_LISTED of them a
@@ -484,7 +488,7 @@ static void collect_blocks(const Iron_Type *first, bool implementors, bool owned
                 }
                 /* fall through */
             case IRON_TYPE_FUNC: case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_ERROR:
-                if (owned && t->kind == IRON_TYPE_FUNC) break;
+                if (!open || (owned && t->kind == IRON_TYPE_FUNC)) break;
                 /* What an interface value is, what a closure captured and what
                  * a type parameter stands for are not known here: any block of
                  * the program. */
@@ -645,6 +649,7 @@ static bool is_getter(const Iron_BorrowSummaries *table, const Iron_Node *e) {
 
 /* The place goes on for `more` steps, which are not kept. */
 static void path_goes_on(Path *p, int more) {
+    if (!p->cut) p->cut_from = p->type;
     if (!p->cut || p->past > 0) p->past += more;
     p->cut = true;
 }
@@ -2009,6 +2014,17 @@ void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *read_in_place,
     if (!may_run_blocks(n, read_in_place)) return;
     const Iron_Node **blocks = blocks_of(((const Iron_ExprNode *)n)->resolved_type);
     for (int k = 0; k < (int)arrlen(blocks); k++) arrput(*out, blocks[k]);
+}
+
+bool iron_borrow_block_shown(const Iron_Node *n, const Iron_Node *block) {
+    if (!is_expression(n)) return false;
+    const Iron_Node **found = NULL;
+    bool shown = false;
+    read_blocks();
+    collect_blocks(((const Iron_ExprNode *)n)->resolved_type, false, false, &found, NULL);
+    for (int i = 0; !shown && i < (int)arrlen(found); i++) shown = found[i] == block;
+    arrfree(found);
+    return shown;
 }
 
 /* Finds a use of `self` that is not another field of it by name. */
@@ -4444,6 +4460,13 @@ typedef struct {
     /* Held by a callee that is running when the change is made: it may
      * have read an element before the element is replaced. */
     bool             during;
+    /* The place lies in an interface value that an `is` test narrowed, and
+     * the call uses it there: the interface value is the first `narrowed`
+     * steps of the path (mark_narrowed). 0: no such place. */
+    int              narrowed;
+    /* Of a place a callee lends that its list does not name in full: it may
+     * lie in such an interface value (`narrowed` is 1). */
+    bool             unnamed;
     /* Not an operand of the call: a place the callee `lender` lends to a
      * call of its own while it runs a function this call gives it (#1534). */
     const Iron_Node *lender;
@@ -4509,6 +4532,7 @@ static bool is_mutable_global(const Path *p) {
 }
 
 static const Iron_Type *end_type(const Path *p);
+static int function_param(const Iron_Node *decl, const Iron_Node *d);
 
 /* Are the steps of the place its own: all of them, or the first ones? */
 static bool steps_known(const Path *p) { return !p->cut || p->past > 0; }
@@ -4805,6 +4829,211 @@ static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
         if (!part || !whole || type_holds(whole, part, false, seen, &seen_count)) return true;
     }
     return false;
+}
+
+/* ── A part of an interface value (#3447) ────────────────────────────────────
+ *
+ * `if self.shape is Sq { self.shape.e.go() }`: the interface value keeps
+ * its implementor in its own bytes, so `go` is given an address in it, and
+ * a function that runs meanwhile and replaces `self.shape` takes the
+ * storage away. The generated code pins the interface value for the call
+ * (iron_narrow_pin) and the replacement stops the program. The same for a
+ * `var` and a pointer parameter, and for a list, a map or an interface
+ * value given by value, which is read where it lies.
+ *
+ * A change that is known to be of the interface value, or of a value around
+ * it, is E0377: both places start at one variable and have the same steps.
+ * A change that is only possible is not: a function value the callee runs,
+ * the same field of an object that may be this one or another, a value
+ * that may hold this object, a function whose list is "anything". A method
+ * that runs a handler, or that changes another object of the type, is
+ * right far more often than not. But nothing shows then that the program
+ * does not stop there, so the function is not fully verified, and `strict`
+ * reports the call (E0381, iron_borrow_call_unproved).
+ *
+ * (A list, a map or an object that holds one, given by value, was compared
+ * by type before this rule and is still E0377 there: change_hits.) */
+
+typedef enum { NARROW_KEPT, NARROW_POSSIBLE, NARROW_CHANGED } NarrowChange;
+
+typedef struct NarrowOpen {
+    bool   set;
+    Hold   hold;
+    Change change;
+} NarrowOpen;
+
+/* The declared type of the field `step` of a value of type `from`, or of
+ * its element. Unlike step_type, also for a generic object: a type
+ * parameter is no interface. */
+static const Iron_Type *declared_step(const Iron_Type *from, const char *step) {
+    from = referred(from);
+    if (!from) return NULL;
+    if (!step) return from->kind == IRON_TYPE_ARRAY ? from->array.elem : NULL;
+    if (from->kind != IRON_TYPE_OBJECT || !from->object.decl) return NULL;
+    const Iron_ObjectDecl *od = from->object.decl;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f && f->kind == IRON_NODE_FIELD && f->name && strcmp(f->name, step) == 0)
+            return f->resolved_type ? f->resolved_type : f->field_type_cached;
+    }
+    return NULL;
+}
+
+/* The number of steps to the last interface value the path goes into: the
+ * value there is read as an implementor and was declared as the interface.
+ * 0 when there is none. (A path that is cut at STEPS has the steps up to
+ * there; a test narrows no place that is deeper.) */
+static int narrowed_steps(const Path *p) {
+    for (int k = p->depth; k > 0; k--) {
+        const Iron_Type *read = strip_null(k < p->depth ? p->types[k] : p->cut ? p->cut_from : p->type);
+        if (!read || read->kind == IRON_TYPE_INTERFACE) continue;
+        const Iron_Type *declared = strip_null(declared_step(p->types[k - 1], p->steps[k - 1]));
+        if (declared && declared->kind == IRON_TYPE_INTERFACE) return k;
+    }
+    return 0;
+}
+
+/* A value given to a call by value that the call reads where it lies, with
+ * a pin: it holds a list, a map, a set or an interface value. Anything else
+ * (a number, a String, a handle, a function) is held by a count or copied. */
+static bool lent_in_place(const Iron_Type *t, int depth) {
+    if (!t || depth > 8) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_INTERFACE: return true;
+        case IRON_TYPE_NULLABLE:  return lent_in_place(t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY:
+            return t->array.size < 0 || lent_in_place(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (lent_in_place(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            return t->enu.decl && t->enu.decl->has_payloads;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || t->object.elem || t->object.elem2) return true;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                if (f && f->kind == IRON_NODE_FIELD &&
+                    lent_in_place(f->resolved_type ? f->resolved_type : f->field_type_cached, depth + 1))
+                    return true;
+            }
+            return false;
+        }
+        default: return false;
+    }
+}
+
+/* Whether anything outside the function can reach the place at all. */
+static bool narrowed_reachable(const Path *p) {
+    return p->alias >= 0 && !is_constant_global(p);
+}
+
+/* The operands of a call that lie in an interface value an `is` test
+ * narrowed, and that the call uses where they are. Returns their number. */
+static int mark_narrowed(Hold *holds, const bool *address, const bool *stored, int count, int kept) {
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        Hold *h = &holds[i];
+        const Iron_Node *e = h->expr;
+        h->narrowed = 0;
+        if (!e || stored[i] || i == kept || !is_expression(e) || h->view_through) continue;
+        bool by_address = address[i] ||
+                          (e->kind == IRON_NODE_UNARY &&
+                           ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS);
+        const Iron_Type *t = expr_type(e);
+        /* A handle is retained for the call, a function value is held. */
+        /* (Nor does the end of an interface value lent as a whole end it for
+         * the call: it is parked, #2023.) */
+        const Iron_Type *value = strip_null(t);
+        if (!by_address && (h->how != HELD_VALUE || is_handle(t) || is_func_type(t) ||
+                            (value && value->kind == IRON_TYPE_INTERFACE) || !lent_in_place(t, 0)))
+            continue;
+        if (!narrowed_reachable(&h->path)) continue;
+        h->narrowed = narrowed_steps(&h->path);
+        if (h->narrowed > 0) n++;
+    }
+    return n;
+}
+
+/* Whether the path crosses a handle or a pointer past its step `from`. */
+static bool crosses_after(const Path *p, int from) {
+    for (int i = from + 1; i < p->depth; i++) {
+        const Iron_Type *t = strip_null(p->types[i]);
+        if (!t || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || t->kind == IRON_TYPE_PTR)
+            return true;
+    }
+    return false;
+}
+
+/* What the change `ch`, made by the callee while the call runs, does to the
+ * interface value the held place lies in. `decl`: the function that makes
+ * the call. */
+static NarrowChange narrowed_change(const Iron_Node *decl, const Hold *h, const Change *ch) {
+    const Path *p = &h->path;
+    /* Every change that has a name was compared with it (change_hits). */
+    if (h->unnamed && ch->kind != IRON_OPW_UNKNOWN) return NARROW_KEPT;
+    switch ((int)ch->kind) {
+        case IRON_OPW_UNKNOWN:
+            /* A parameter of this function: its callers are told that the
+             * place is lent while it runs (lend_note), and compare. */
+            if (ch->arg_known || (ch->fn_decl && function_param(decl, ch->fn_decl) >= 0)) return NARROW_KEPT;
+            return NARROW_POSSIBLE;
+        case IRON_OPW_ALL:
+            return ch->listed ? NARROW_KEPT : NARROW_POSSIBLE;
+        case IRON_OPW_GLOBALS:
+            return NARROW_POSSIBLE;
+        case IRON_OPW_CALLS: case IRON_OPW_BLOCKS: case IRON_OPW_LENDS: case IRON_OPW_HELD:
+        case IRON_OPW_GIVES: case IRON_OPW_PASSES:
+            return NARROW_KEPT;
+        default:
+            break;
+    }
+    const Path *q = &ch->path;
+    bool same = (p->self && q->self) ||
+                (p->decl && p->decl == q->decl &&
+                 (!p->root || !q->root || p->root == q->root ||
+                  (p->root->name && q->root->name && strcmp(p->root->name, q->root->name) == 0)));
+    /* The change is of the interface value or of a value around it: no step
+     * past it, and the steps it has are those of the place. */
+    if (same) {
+        int common = 0;
+        while (common < q->depth && common < h->narrowed && step_eq(p->steps[common], q->steps[common]))
+            common++;
+        if (common == q->depth) return q->cut ? NARROW_POSSIBLE : NARROW_CHANGED;
+        /* Another part of one value, unless the steps go on through a
+         * handle or a pointer (`self.next.shape`), which may lead back.
+         * Compared by type below. */
+        if (!q->cut && !crosses_after(p, common) && !crosses_after(q, common)) return NARROW_KEPT;
+    }
+    if (q->alias < 0 || (!p->indirect && !q->indirect && !q->cut)) return NARROW_KEPT;
+    if ((own_storage(p) && in_shared_object(q)) || (own_storage(q) && in_shared_object(p)))
+        return NARROW_KEPT;
+    if (q->cut) return NARROW_POSSIBLE;
+    const Iron_Type *replaced = end_type(q);
+    if (replaced && !owns_memory(replaced, 0)) return NARROW_KEPT;
+    bool p_variable = variable_storage(p), q_variable = variable_storage(q);
+    for (int i = p->alias; i <= h->narrowed; i++) {
+        const Iron_Type *pt = referred(i < p->depth ? p->types[i] : p->type);
+        for (int j = q->alias; pt && j <= q->depth; j++) {
+            const Iron_Type *qt = referred(j < q->depth ? q->types[j] : q->type);
+            if ((q_variable && j == 0 && i > 0) || (p_variable && i == 0 && j > 0)) continue;
+            if (!qt || !iron_type_equals(pt, qt) || q->depth - j > h->narrowed - i) continue;
+            bool meet = true;
+            for (int k = 0; meet && k < q->depth - j; k++) meet = step_eq(p->steps[i + k], q->steps[j + k]);
+            /* The same field of some object of the type: this one or
+             * another. */
+            if (meet) return NARROW_POSSIBLE;
+        }
+    }
+    /* Another value that may own the object the place is in. */
+    const Iron_Type *referent = referred(p->alias < p->depth ? p->types[p->alias] : p->type);
+    const Iron_Type *seen[32];
+    int seen_count = 0;
+    if (p->indirect && !kept_by_handle(p) &&
+        (!referent || !replaced || type_holds(replaced, referent, true, seen, &seen_count)))
+        return NARROW_POSSIBLE;
+    return NARROW_KEPT;
 }
 
 /* ── Reports ─────────────────────────────────────────────────────────────── */
@@ -5109,6 +5338,66 @@ static void report(Operands *c, const Iron_Node *op, const Hold *h, const Change
                   : "evaluate the later operand into a `val` before this statement, or pass a copy of the earlier one");
 }
 
+/* The call `op` uses a part of an interface value that something it runs
+ * may replace, which nothing here shows it does (narrowed_change). */
+static void report_open(Operands *c, const Iron_Node *op, const NarrowOpen *o) {
+    if (iron_borrow_violation_at(c->fn, IRON_ERR_BORROW_STRICT_CALL, op->span)) return;
+    const Change *ch = &o->change;
+    char held[160], part[160], who[160], msg[640], label[520], where[320];
+    /* A place behind a handle has no root to name: `Desk.shape`. */
+    Path whole = o->hold.path;
+    const Iron_Type *of = referred(whole.pointee);
+    Iron_Symbol named = { .name = of && of->kind == IRON_TYPE_OBJECT && of->object.decl
+                                      ? of->object.decl->name : NULL };
+    if (!whole.self && !whole.root && !whole.decl && named.name) whole.root = &named;
+    path_text(&whole, part, sizeof(part));
+    whole.depth = o->hold.narrowed;
+    path_text(&whole, held, sizeof(held));
+    where[0] = who[0] = '\0';
+    if (ch->cause.line != 0) {
+        const char *file = ch->cause.filename ? ch->cause.filename : "";
+        const char *slash = strrchr(file, '/');
+        snprintf(where, sizeof(where), ", %s:%u", slash ? slash + 1 : file, (unsigned)ch->cause.line);
+    }
+    if (ch->callee) callee_text(ch->callee, who, sizeof(who));
+    if (o->hold.lender) callee_text(o->hold.lender, who, sizeof(who));
+    if (o->hold.unnamed)
+        snprintf(msg, sizeof(msg),
+                 "this call may use a part of an interface value, and may run code that replaces it");
+    else if (o->hold.path.cut)
+        snprintf(msg, sizeof(msg),
+                 "this call uses a part of the interface value `%s`, and may run code that replaces `%s`", held, held);
+    else if (o->hold.path.depth > o->hold.narrowed)
+        snprintf(msg, sizeof(msg),
+                 "this call uses `%s`, a part of the interface value `%s`, and may run code that replaces `%s`",
+                 part, held, held);
+    else
+        snprintf(msg, sizeof(msg),
+                 "this call uses the interface value `%s` as what its test found, and may run code that replaces it",
+                 held);
+    char does[280];
+    if (o->hold.unnamed) {
+        snprintf(does, sizeof(does), "runs a function value while it uses a place that its list of changes "
+                 "does not name, and nothing says what the function changes");
+    } else if (ch->kind == IRON_OPW_UNKNOWN) {
+        snprintf(does, sizeof(does), "runs a function value, and nothing says what it changes");
+    } else if (ch->kind == IRON_OPW_PARAM) {
+        char what[160] = "";
+        if (ch->path.decl || ch->path.self) path_text(&ch->path, what, sizeof(what));
+        snprintf(does, sizeof(does), "replaces %s%s%s, which may be this value or hold it",
+                 what[0] ? "`" : "", what[0] ? what : "a value behind a pointer or a handle",
+                 what[0] ? "`" : "");
+    } else {
+        snprintf(does, sizeof(does), "may change anything");
+    }
+    snprintf(label, sizeof(label), "%s%s%s %s%s", who[0] ? "`" : "", who[0] ? who : "this call",
+             who[0] ? "`" : "", does, where);
+    iron_borrow_call_unproved(c->fn, c->arena, c->diags, op->span, msg, label,
+                              "make the call on a copy of the implementor in a local `var` and assign "
+                              "the interface value from it, run the function after the call, or mark "
+                              "this function `//iron:noborrow` once it has been reviewed");
+}
+
 /* ── The walk ────────────────────────────────────────────────────────────── */
 
 static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -5154,6 +5443,16 @@ static void later_sink(void *ctx, const Change *ch) {
      * after running it (check_call). */
     if (l->own && ch->kind == IRON_OPW_UNKNOWN && ch->arg_known) return;
     for (int i = 0; i < l->count && !l->done; i++) {
+        if (l->own && l->holds[i].narrowed > 0 && ch->through != l->holds[i].expr) {
+            NarrowChange nc = narrowed_change(l->c->fn->decl, &l->holds[i], ch);
+            NarrowOpen *o = l->c->open;
+            if (nc == NARROW_POSSIBLE && o && !o->set) *o = (NarrowOpen){ true, l->holds[i], *ch };
+            if (nc == NARROW_CHANGED && l->holds[i].how != HELD_VALUE) {
+                report(l->c, l->op, &l->holds[i], ch, true);
+                l->done = settled(l->c, l->op);
+                continue;
+            }
+        }
         if (l->holds[i].how == HELD_NOT || !change_hits(l->c, &l->holds[i], ch)) continue;
         /* A function value the callee runs reaches a global, and a local
          * that a closure or a pointer of this function shares. Whether it
@@ -5697,6 +5996,8 @@ static bool lend_hold(const Operands *c, const Iron_BorrowSummaries *table, cons
         p->alias = 0;
         p->indirect = true;
         p->cut = true;
+        h->unnamed = w->kind == IRON_OPW_LENDS;
+        h->narrowed = h->unnamed ? 1 : 0;
         return true;
     }
     /* The steps, as if the place were written here: each from the type the
@@ -5715,6 +6016,20 @@ static bool lend_hold(const Operands *c, const Iron_BorrowSummaries *table, cons
     if (unknown) p->cut = true;
     /* Somewhere under the place (note_base). */
     if (w->opaque && (w->kind == IRON_OPW_HELD || w->kind == IRON_OPW_GIVES)) p->cut = true;
+    if (w->kind == IRON_OPW_LENDS && !p->cut && narrowed_reachable(p)) {
+        /* A part of an interface value (mark_narrowed). An entry has the
+         * type each step is taken from and not the type at the end; a whole
+         * interface value is lent by address only as what a test found. */
+        const Iron_Type *end = strip_null(p->type);
+        if (w->by_address && p->depth > 0 && end && end->kind == IRON_TYPE_INTERFACE)
+            h->narrowed = p->depth;
+        else if (w->by_address || (end && end->kind != IRON_TYPE_INTERFACE && lent_in_place(p->type, 0)))
+            h->narrowed = narrowed_steps(p);
+        if (w->by_address && h->narrowed > 0 && p->unstable < 0) h->how = HELD_NOT;
+    } else if (w->kind == IRON_OPW_LENDS && p->cut && narrowed_reachable(p)) {
+        h->unnamed = true;
+        h->narrowed = 1;
+    }
     return true;
 }
 
@@ -5781,7 +6096,8 @@ static void lend_note(LendSink *s, int index) {
     for (int i = 0; i < s->count; i++) {
         const Hold *h = &s->holds[i];
         const Path *p = &h->path;
-        if (h->how == HELD_NOT) continue;
+        if (h->how == HELD_NOT && h->narrowed == 0) continue;
+        bool by_address = h->how == HELD_ADDRESS || (h->how == HELD_NOT && h->narrowed > 0);
         /* A private local, a parameter passed by value and a `val` global
          * are out of the function's reach. (Not what a view parameter is a
          * view of: that is the caller's list.) */
@@ -5810,7 +6126,7 @@ static void lend_note(LendSink *s, int index) {
                 w.steps[w.depth++] = p->steps[k];
             }
             if (w.depth == 0) w.types[0] = h->part_of;
-            w.by_address = h->how == HELD_ADDRESS;
+            w.by_address = by_address;
         } else {
             if (!lend_place(s->decl, p, &place)) continue;
             w.base = place.kind;
@@ -5820,7 +6136,7 @@ static void lend_note(LendSink *s, int index) {
             w.depth = place.depth;
             memcpy(w.steps, place.steps, sizeof(w.steps));
             memcpy(w.types, place.types, sizeof(w.types));
-            w.by_address = h->how == HELD_ADDRESS;
+            w.by_address = by_address;
         }
         add_write(s->found, &w);
     }
@@ -5954,7 +6270,9 @@ static void lend_visit(const Iron_BorrowSummaries *table, const Iron_Node *decl,
         int base, kept;
         const Iron_Node *callee;
         int count = call_operands(table, n, &x, &base, &kept, &callee);
-        if (count > 0 && call_holds(NULL, table, &x, count, base, kept) > 0) {
+        int lent = count > 0 ? call_holds(NULL, table, &x, count, base, kept) : 0;
+        if (count > 0) lent += mark_narrowed(x.holds, x.address, x.stored, count, kept);
+        if (lent > 0) {
             LendSink s = { decl, found, x.holds, count, n };
             for (int i = 0; i < argc; i++) lend_argument(table, &s, args[i]);
             /* The parameter is the function that is called, and is given
@@ -8081,6 +8399,7 @@ static void check_call_in(Operands *c, Iron_Node *n, CallScratch *x) {
     if (!c->collect && iron_borrow_violation_at(c->fn, IRON_ERR_BORROW_STRUCTURAL, n->span) &&
         !lends_some_source(c, n))
         return;
+    held += mark_narrowed(holds, address, stored, count, kept);
     if (held && !already_ownership_error(c, operands, count)) check_call_own(c, n, callee, holds, count, args, argc);
     if (c->collect) return;
     /* What the callee lends to a call of its own while it runs a function
@@ -8175,7 +8494,11 @@ static void check_call(Operands *c, Iron_Node *n) {
     if (x.operands && x.address && x.stored && x.holds && x.mine) {
         memset(x.address, 0, sizeof(bool) * (size_t)cap);
         memset(x.stored, 0, sizeof(bool) * (size_t)cap);
+        NarrowOpen open = { 0 };
+        c->open = &open;
         check_call_in(c, n, &x);
+        c->open = NULL;
+        if (open.set && hmgeti(c->reported, n) < 0) report_open(c, n, &open);
     } else {
         /* Not checked is not verified. */
         c->fn->incomplete = true;
