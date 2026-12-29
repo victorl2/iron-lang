@@ -47,11 +47,14 @@ way, with the standard library where it has the piece.
 ## Where the two sides are not the same thing
 
 - **`bgrep` and `bjq` are general tools**: they read a pattern or a filter
-  and work it out when they start. Iron has no regular expressions and no jq,
-  so its programs do that one search or filter. This favours Iron. The rows
-  "Blood same program" are the Iron programs written in Blood
-  ([blood/main.blood](blood/main.blood)) with the same steps, the same reads
-  of 256 KiB and its standard library: that row is the fair one.
+  and work it out when they start. On "log regex" Iron's program does so too,
+  with the `regex` module, for a pattern that is a constant and without other
+  options. On "log count" and "json filter" its programs do that one search
+  or filter, which favours Iron. The rows "Blood same program" are Iron
+  programs written in Blood ([blood/main.blood](blood/main.blood)) with the
+  same steps, the same reads of 256 KiB and its standard library: that row is
+  the fair one. For "log regex" it is the search written by hand that Iron's
+  program was before it used the module.
 - **zlib and gzip.** Blood's benchmark uses the zlib container, which Iron's
   `compress` module does not have. Both hold the same deflate data; gzip ends
   with a CRC-32 instead of an Adler-32. "Blood gzip" reads the same archives
