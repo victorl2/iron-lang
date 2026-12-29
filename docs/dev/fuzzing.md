@@ -45,6 +45,20 @@ instrumented. For a longer run by hand, with any seed:
 build/tests/unit/test_compress_fuzz zstd 2000000 7 tests/integration/compress/fixtures
 ```
 
+`Lz4.compress_block`, `decompress_block`, `compress_frame` and
+`decompress_frame` are written in Iron, so their fuzzer is an Iron
+program, `tests/integration/compress/lz4_buffers.iron`. It changes blocks
+and frames at random and compares what Iron and liblz4 say of each: both
+refuse it for the same reason, or both give the same data. Bytes around
+the output buffer must not change. `test_compress_ops` runs it with a
+fixed seed, and `test_compress_ops_sanitized` with AddressSanitizer and
+UBSan. For a longer run by hand, with any seed:
+
+```sh
+build/ironc build tests/integration/compress/lz4_buffers.iron -o lz4_buffers
+./lz4_buffers fuzz 1000000 7 tests/integration/compress/fixtures
+```
+
 The regex target is built the same way: `regex_fuzz` runs
 `build/tests/unit/test_regex_fuzz ITERATIONS SEED` over patterns and texts
 made from pieces of the syntax with a fixed seed. Every search is made by the
