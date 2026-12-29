@@ -15,6 +15,8 @@
 set -u
 IRON=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); shift
 SRC=$(cd "$(dirname "$0")/../.." && pwd)/src
+# shellcheck source=tests/support/borrow_mode.sh
+. "$SRC/../tests/support/borrow_mode.sh"
 # The same clang ironc compiles with (the pinned toolchain bundle).
 CLANG="$("$IRON" toolchain path)/bin/clang" || exit 1
 RES=$("$CLANG" -print-resource-dir)
@@ -38,7 +40,7 @@ for dir in "$@"; do
         name=$(basename "$src" .iron)
         abs=$(cd "$(dirname "$src")" && pwd)/$(basename "$src")
         if head -n 10 "$src" | grep -qE '^[[:space:]]*(--|//)[[:space:]]*@(compile-only|expected-pass-after)'; then continue; fi
-        if ! mkdir -p "$work/$name" || ! (cd "$work/$name" && "$IRON" build --emit-c "$abs" >/dev/null 2>"$work/$name.build"); then
+        if ! mkdir -p "$work/$name" || ! (cd "$work/$name" && "$IRON" build $(borrow_flag "$abs") --emit-c "$abs" >/dev/null 2>"$work/$name.build"); then
             # A fixture that does not build (a @posix-only path, a missing library) is not this oracle's concern.
             skipped=$((skipped+1)); continue
         fi

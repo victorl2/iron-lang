@@ -17,7 +17,7 @@ and, for three of the values and four of the places, for every
   view    what the view is of and how the block changes it (VIEWS)
 
 `again__*` are two stores of a field in an `init` (AGAIN). Each is E0377 in
-the default mode and with --borrow-check=on and strict,
+the unchecked mode and with --borrow-check=on and strict,
 and reads freed memory (valgrind) when it is built with
 --no-borrow-check: no rejection is of a program that would have run clean. The programs of
 CLEAN are the near misses: accepted in the three modes, and clean under
@@ -164,7 +164,7 @@ AGAIN = {
                               'self.s = Quiet()\nprintln(v[0].upper())\n}',
 }
 
-MODES = ([], ['--borrow-check=on'], ['--borrow-check=strict'])
+MODES = (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict'])
 
 
 def program(change, top, body):
@@ -216,7 +216,7 @@ def run_cell(job):
         return name, None
     binary = os.path.join(work, name + '.bin')
     build = ['--no-borrow-check'] if wrong else []
-    r = subprocess.run([ironc, 'build', *build, path, '-o', binary], capture_output=True, timeout=600)
+    r = subprocess.run([ironc, 'build', '--borrow-check=off', *build, path, '-o', binary], capture_output=True, timeout=600)
     if r.returncode != 0:
         return name, 'build: ' + (r.stdout + r.stderr).decode(errors='replace')[-1200:]
     r = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full', binary],

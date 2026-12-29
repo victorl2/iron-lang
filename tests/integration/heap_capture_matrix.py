@@ -6,7 +6,7 @@ Such a binding has the type of its value and is stored as a handle. An
 environment has to hold the handle, or the cell of the handle when the
 binding is a `var`. The inner body was given the address of the object
 instead and kept and released it as a cell, which corrupted the heap in a
-default build of an accepted program; a parallel `for` and any capture of a
+unchecked build of an accepted program; a parallel `for` and any capture of a
 `val` made with `heap(in: arena)` did not compile in C.
 
   binding  varheap, valheap      `heap Own(1)`: owns a String, has a drop block
@@ -22,7 +22,7 @@ default build of an accepted program; a parallel `for` and any capture of a
            pfor    a parallel `for`
 
 Beside them, the programs of the issues. Each program must pass `check` in
-the default mode and with --borrow-check=strict, build, print what this
+the unchecked mode and with --borrow-check=strict, build, print what this
 script computes, and run under valgrind with no memory error and no leak. The strict check may
 refuse the `free x` at the end with E0375: it takes a closure bound, or a
 task awaited, in a body that has ended for one that still runs (#3132).
@@ -253,14 +253,14 @@ def run_cell(args, root, name, cell):
     def call(cmd):
         return subprocess.run(cmd, cwd=where, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors='replace', timeout=300)
-    for mode in ([], ['--borrow-check=strict']):
+    for mode in (['--borrow-check=off'], ['--borrow-check=strict']):
         r = call([ironc, 'check'] + mode + [path])
-        if mode and r.returncode != 0 and set(re.findall(r'error\[(E\d+)\]', r.stdout)) == {'E0375'}:
+        if '--borrow-check=off' not in mode and r.returncode != 0 and set(re.findall(r'error\[(E\d+)\]', r.stdout)) == {'E0375'}:
             continue  # #3132
         if r.returncode != 0:
             return f'check {" ".join(mode)} rejects it:\n{r.stdout}'
     exe = os.path.join(where, name)
-    r = call([ironc, 'build', path, '-o', exe])
+    r = call([ironc, 'build', '--borrow-check=off', path, '-o', exe])
     if r.returncode != 0:
         return f'does not build:\n{r.stdout[-1500:]}'
     if stop:
