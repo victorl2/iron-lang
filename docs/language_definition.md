@@ -10440,9 +10440,9 @@ and a call that gives a function a view of what it frees is `E0377` on every
 build. A global of another library, private or not, is written with the
 library that owns it, `extern(NAME)in(PACKAGE)` (borrow format 14), so the
 rule also holds where the view and the change come through different stubs.
-The form of the items belongs to the compiler and changes with the format. A line that cannot be read is an error (`E0382`). A stub of an older
-format has no such line, and those calls are not reported: rebuild the
-library.
+The form of the items belongs to the compiler and changes with the format.
+A line that cannot be read is an error (`E0382`). A stub of an older format
+has no such line, and those calls are not reported: rebuild the library.
 <!-- /unreleased -->
 
 `PATH` is the steps from there to the place, each after the type of the
