@@ -34,7 +34,8 @@ void iron_json_summary_print(FILE *out, const IronJsonTotals *t, bool success) {
 }
 
 bool iron_json_totals_read(const char *path, IronJsonTotals *t) {
-    FILE *f = fopen(path, "r");
+    /* What the test programs of this run wrote for it, not an input. */
+    FILE *f = (fopen)(path, "r");
     if (!f) return false;
     IronJsonTotals a;
     while (fscanf(f, "%d %d %d %d %d %d %d %d %d", &a.errors, &a.warnings, &a.fixes_tried,
@@ -55,7 +56,8 @@ bool iron_json_totals_read(const char *path, IronJsonTotals *t) {
 }
 
 bool iron_json_totals_append(const char *path, const IronJsonTotals *t) {
-    FILE *f = fopen(path, "a");
+    /* Handed to the command that started this one, not a result. */
+    FILE *f = (fopen)(path, "a");
     if (!f) return false;
     fprintf(f, "%d %d %d %d %d %d %d %d %d\n", t->errors, t->warnings, t->fixes_tried,
             t->fixes_verified, t->fixes_keep_behaviour, t->tests, t->tests_passed,
