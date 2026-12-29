@@ -9120,7 +9120,13 @@ the program has ("Values that hide state" below).
   under another lock: beside a task that reads `cell`, `slot.put()` is
   `E0379` when what `slot.m` holds may have a handle to `cell`. A lock inside what
   another lock holds is another lock: `val m = pool.lock().get()[i]`, then
-  `m.lock()`, is ordered by the inner lock only, and an element has no name.<!-- /unreleased --> A write through
+  `m.lock()`, is ordered by the inner lock only, and an element has no name.
+  An interface value or a function value may have the lock inside
+  it, in the object or in what the closure captured: calling it uses what that lock
+  holds, under that lock. Two calls of one such value (`sink.put()` in four
+  tasks, `hook.f()` in two) are ordered when every type that implements the
+  interface, or every closure of the function type, has one lock for that
+  object.<!-- /unreleased --> A write through
   what a read guard hands out is not ordered against the other readers.
   Between the tasks of one spawn in a loop the name must also stand for
   one lock on every turn: a lock declared in the loop, in a closure
@@ -9173,8 +9179,9 @@ the program has ("Values that hide state" below).
   tuple part, a weak upgrade, a channel, a loop variable or a lock that
   holds another object, or calls a method on an object that holds a
   handle to an unrelated `T`<!-- unreleased -->; or both sides take one lock that is not
-  named the same way on both, because its handle comes from a list, a
-  channel or a field that an `init` sets<!-- /unreleased -->.
+  named the same way on both, because its handle, or the interface or
+  function value it is in, comes from a list, a channel, a `copy()` or a
+  field that an `init` sets<!-- /unreleased -->.
 - **Tasks a task leaves running.** `await t` orders what `t` did, and
   starting another task is one of those things, but what that task does
   is not. An `await` ends the window of a task only when the task's body,

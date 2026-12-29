@@ -1891,6 +1891,21 @@ func guarded(g: MutexGuard[shared Cell]) {
 '''
 
 
+def hidden():
+    return os.environ.get('THREAD_FUZZ_HIDDEN') == '1'
+
+
+def _as_hidden(src):
+    """The boxed program with the lock out of sight (#3702): `locked` is given a
+    `threadsafe func` that captured the handle, written where it is given, held
+    by a `val` or by a field of an object made there."""
+    forms = ('locked(func() {{ {0}.poke() }})', 'if true {{ val hf: threadsafe func() -> Void = func() {{ {0}.poke() }} locked(hf) }}',
+             'if true {{ val hh = LockHook(func() {{ {0}.poke() }}) hh.f() }}')
+    src = re.sub(r'(?<!func )\blocked\((\w+)\)', lambda m: forms[(m.start() + sum(map(ord, m[1]))) % 3].format(m[1]), src)
+    src = src.replace('func locked(m: shared LockBox) {\n    m.poke()\n', 'func locked(f: threadsafe func() -> Void) {\n    f()\n')
+    return src + 'object LockHook { val f: threadsafe func() -> Void }\n'
+
+
 def _as_boxed(src):
     """The program with each lock of a cell the field of an object behind a
     `shared` handle, line for line: `m.lock()` is `m.m.lock()`, and the
@@ -1902,14 +1917,15 @@ def _as_boxed(src):
     for name, box in names.items():
         src = re.sub(rf'\bval {name} = (?:shared )?Mutex\(', f'val {name} = shared {box}(', src)
         src = re.sub(rf'\b{name}\.lock\(\)', f'{name}.m.lock()', src)
-        if sum(map(ord, name)) % 3 == 0:
+        if sum(map(ord, name)) % 3 == 0 and not hidden():
             src = re.sub(rf'\blocked\({name}\)', f'guarded({name}.m.lock())', src)
     if not names:
         return src
     src = re.sub(r'\(m: (?:shared )?Mutex\[shared Cell\]\)', '(m: shared LockBox)', src)
     src = src.replace('func locked(m: shared LockBox) {\n    val g = m.lock()\n    val q: shared Cell = g.get()\n'
                       '    q.v = q.v + 1\n', 'func locked(m: shared LockBox) {\n    m.poke()\n\n\n')
-    return re.sub(r'(func slip\(m: shared LockBox\) \{\n.*)\bm\.lock\(\)', r'\1m.m.lock()', src) + BOXED
+    src = re.sub(r'(func slip\(m: shared LockBox\) \{\n.*)\bm\.lock\(\)', r'\1m.m.lock()', src) + BOXED
+    return _as_hidden(src) if hidden() else src
 
 
 def render(prog):

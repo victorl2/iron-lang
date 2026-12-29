@@ -1,0 +1,30 @@
+-- B7: the lock is inside what a `threadsafe func` captured (#3702). The task reads
+-- the object by a name outside the lock.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+func rd(c: shared Cell) -> Int {
+    var a = 0
+    for i in range(200000) { a += c.v }
+    return a
+}
+
+object Slot {
+    val m: Mutex[shared Cell]
+    init(c: shared Cell) { self.m = Mutex(c) }
+    readonly func put() { self.m.lock().get().v += 1 }
+}
+
+object Hook { val f: threadsafe func() -> Void }
+
+//iron:borrow
+func main() {
+    val c = shared Cell(0)
+    val b = shared Slot(c)
+    val h = Hook(func() { b.put() })
+    val t = spawn("t") { return rd(c) }
+    h.f()
+    println("{await t}")
+}

@@ -1317,7 +1317,7 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
         k->h = mix(k->h, k->global_writes);
         /* And what interface values and closures reach. */
         if (!k->hidden_reach_known) {
-            k->hidden_reach = iron_borrow_hidden_reach_hash(k->program);
+            k->hidden_reach = iron_borrow_hidden_reach_hash(k->program, k->summaries);
             k->hidden_reach = mix(k->hidden_reach, iron_borrow_interface_locks_hash(k->program));
             k->hidden_reach_known = true;
         }

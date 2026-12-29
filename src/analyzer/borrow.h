@@ -370,7 +370,7 @@ bool iron_borrow_type_inert(const struct Iron_Type *t);
 bool iron_borrow_type_may_hold(const struct Iron_Type *t, const void *object);
 /* What interface values and closures of the program reach, as one number:
  * the result cache keys every function with a task or a send on it. */
-uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program);
+uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program, const struct Iron_BorrowSummaries *summaries);
 /* Which interfaces only have values without a lock in them, as one number:
  * the turns of a parallel for are read by it (type_lock_free). */
 uint64_t iron_borrow_interface_locks_hash(Iron_Program *program);

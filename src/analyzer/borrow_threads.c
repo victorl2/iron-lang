@@ -94,6 +94,9 @@ typedef struct {
     const Iron_Node *decl;
     const char      *name;
     const Iron_Node *as;
+    /* The lock is inside an interface or a function value it holds: no
+     * summary says who uses it (uses_lock_global). */
+    bool             hidden;
 } LockGlobal;
 
 struct BoundDone { const Iron_Node *lambda; const Iron_Node *task; bool called; };
@@ -1577,11 +1580,23 @@ static void reach_types(const Iron_Type *t, const void ***out, const void ***see
  * lambdas reach. The table is made when the thread rule starts on a
  * function and is off everywhere else (the guard rule, the facts the cache
  * keys on); the cache keys every function with a task or a send on
- * iron_borrow_hidden_reach_hash. */
+ * iron_borrow_hidden_reach_hash.
+ *
+ * What only the locks of such a value lead to is listed apart (`held`,
+ * #3702). `one`: whichever implementor or lambda the value is, it reaches
+ * the object through one lock, the same one every time. Then the value
+ * names the lock (lock_path_in). */
+typedef struct {
+    const void *type;
+    bool one;
+} HeldType;
+
 typedef struct {
     const char *iface;        /* an interface, by name; or */
-    const Iron_Type *fn;      /* a function type */
+    const Iron_Type *fn;      /* a function type, */
+    bool promised;            /* `threadsafe` or not */
     const void **types;       /* stb_ds: object declarations reached */
+    HeldType *held;           /* stb_ds: those reached under locks only */
 } HiddenRow;
 
 static _Thread_local HiddenRow *g_hidden;   /* stb_ds */
@@ -1618,51 +1633,450 @@ static bool objects_meet(const void *a, const void *b) {
 
 bool iron_borrow_objects_meet(const void *a, const void *b) { return a && b && objects_meet(a, b); }
 
-static HiddenRow *hidden_row(const char *iface, const Iron_Type *fn, bool make) {
+static HiddenRow *hidden_row(const char *iface, const Iron_Type *fn, bool promised, bool make) {
     for (ptrdiff_t i = 0; i < arrlen(g_hidden); i++) {
         HiddenRow *r = &g_hidden[i];
         if (iface ? (r->iface && strcmp(r->iface, iface) == 0)
-                  : (r->fn && (r->fn == fn || iron_type_equals(r->fn, fn))))
+                  : (r->fn && r->promised == promised && (r->fn == fn || iron_type_same_value(r->fn, fn))))
             return r;
     }
     if (!make) return NULL;
-    HiddenRow r = { iface, iface ? NULL : fn, NULL };
+    HiddenRow r = { iface, iface ? NULL : fn, promised, NULL, NULL };
     arrput(g_hidden, r);
     return &g_hidden[arrlen(g_hidden) - 1];
 }
 
-static bool hidden_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
-    bool *changed = v->ctx;
-    if (n->kind != IRON_NODE_LAMBDA) return true;
-    const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)n;
-    if (!le->resolved_type || le->resolved_type->kind != IRON_TYPE_FUNC) return true;
-    for (int i = 0; i < le->capture_count; i++) {
-        const Iron_Symbol *sym = le->captures[i].sym;
-        const Iron_Type *ct = le->captures[i].type ? le->captures[i].type : sym ? sym->type : NULL;
-        if (!ct) continue;
-        const void **types = NULL, **seen = NULL;
-        reach_types_in(ct, &types, &seen, LOCKS_CLOSED, 0);
-        if (arrlen(types)) {
-            HiddenRow *r = hidden_row(NULL, le->resolved_type, true);
-            for (ptrdiff_t k = 0; k < arrlen(types); k++) {
-                bool had = false;
-                for (ptrdiff_t j = 0; j < arrlen(r->types); j++) had |= r->types[j] == types[k];
-                if (!had) { arrput(r->types, types[k]); *changed = true; }
-            }
-        }
+/* The row of an interface or a function type, NULL when it hides nothing. */
+static const HiddenRow *hidden_row_of(const Iron_Type *t) {
+    if (!g_hidden_on || !t) return NULL;
+    if (t->kind == IRON_TYPE_INTERFACE)
+        return t->interface.decl ? hidden_row(t->interface.decl->name, NULL, false, false) : NULL;
+    return t->kind == IRON_TYPE_FUNC ? hidden_row(NULL, t, t->func.is_threadsafe, false) : NULL;
+}
+
+static HeldType *held_type(const HiddenRow *r, const void *type) {
+    for (ptrdiff_t i = 0; r && i < arrlen(r->held); i++)
+        if (r->held[i].type == type) return &r->held[i];
+    return NULL;
+}
+
+static bool in_types(const void *const *types, const void *type) {
+    for (ptrdiff_t i = 0; i < arrlen(types); i++)
+        if (types[i] == type) return true;
+    return false;
+}
+
+/* A reading of the program for the table: what the implementors and the
+ * lambdas reach, then what their locks hold, then through how many locks. */
+enum { HIDDEN_OPEN, HIDDEN_HELD, HIDDEN_COUNT };
+typedef struct {
+    int stage;
+    bool changed;
+} HiddenPass;
+
+/* The type of part `i`, a field or a capture, of what a hidden value may be.
+ * `var`: the part may be another value later. */
+typedef const Iron_Type *(*HiddenPart)(const Iron_Node *from, int i, bool *var);
+
+static const Iron_Type *hidden_field(const Iron_Node *from, int i, bool *var) {
+    const Iron_Field *f = (const Iron_Field *)((const Iron_ObjectDecl *)from)->fields[i];
+    if (f) *var = f->is_var;
+    return f ? f->resolved_type : NULL;
+}
+
+static const Iron_Type *hidden_capture(const Iron_Node *from, int i, bool *var) {
+    const Iron_CaptureEntry *e = &((const Iron_LambdaExpr *)from)->captures[i];
+    *var = e->is_mutable;
+    return e->type ? e->type : e->sym ? e->sym->type : NULL;
+}
+
+static int locks_to(const Iron_Type *t, const void *want);
+
+static void hidden_note(HiddenPass *p, const char *iface, const Iron_Type *fn, bool promised,
+                        const Iron_Node *from, int n, HiddenPart part) {
+    const void **types = NULL, **seen = NULL;
+    bool var = false;
+    for (int i = 0; i < n; i++) reach_types_in(part(from, i, &var), &types, &seen, LOCKS_CLOSED, 0);
+    arrfree(seen);
+    /* A lambda that reaches an object with no lock is no `threadsafe func`
+     * (E0840), and often one of the same signature is. */
+    if (promised && !fn->func.is_threadsafe && arrlen(types)) {
         arrfree(types);
-        arrfree(seen);
+        return;
     }
+    if (p->stage == HIDDEN_OPEN) {
+        HiddenRow *r = arrlen(types) ? hidden_row(iface, fn, promised, true) : NULL;
+        for (ptrdiff_t k = 0; k < arrlen(types); k++)
+            if (!in_types(r->types, types[k])) { arrput(r->types, types[k]); p->changed = true; }
+    } else if (p->stage == HIDDEN_HELD) {
+        const void **held = NULL;
+        for (int i = 0; i < n; i++) reach_types_in(part(from, i, &var), &held, &seen, LOCKS_ALL, 0);
+        HiddenRow *r = arrlen(held) ? hidden_row(iface, fn, promised, true) : NULL;
+        for (ptrdiff_t k = 0; k < arrlen(held); k++)
+            if (!in_types(r->types, held[k]) && !held_type(r, held[k])) {
+                arrput(r->held, ((HeldType){ held[k], true }));
+                p->changed = true;
+            }
+        arrfree(held);
+        arrfree(seen);
+    } else {
+        HiddenRow *r = hidden_row(iface, fn, promised, false);
+        for (ptrdiff_t k = 0; r && k < arrlen(r->held); k++) {
+            int locks = 0;
+            for (int i = 0; i < n && locks < 2 && r->held[k].one; i++) {
+                var = false;
+                const Iron_Type *t = part(from, i, &var);
+                int more = locks_to(t, r->held[k].type);
+                locks += var && more ? 2 : more;
+            }
+            if (locks > 1) { r->held[k].one = false; p->changed = true; }
+        }
+    }
+    arrfree(types);
+}
+
+/* What a hidden value may be: the objects that implement an interface and
+ * the lambdas that capture something. */
+static bool hidden_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
+    const Iron_Node ***sources = v->ctx;
+    const Iron_LambdaExpr *le = n->kind == IRON_NODE_LAMBDA ? (const Iron_LambdaExpr *)n : NULL;
+    if (le && le->capture_count > 0 && le->resolved_type && le->resolved_type->kind == IRON_TYPE_FUNC)
+        arrput(*sources, (const Iron_Node *)n);
     return true;
 }
 
+static const Iron_Node **hidden_sources(const Iron_Program *program) {
+    const Iron_Node **sources = NULL;
+    Iron_Visitor v = { &sources, hidden_lambda_visit, NULL };
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d) continue;
+        if (d->kind == IRON_NODE_OBJECT_DECL && ((const Iron_ObjectDecl *)d)->implements_count > 0)
+            arrput(sources, (const Iron_Node *)d);
+        else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL)
+            iron_ast_walk(d, &v);
+    }
+    return sources;
+}
+
+/* ── May a function value leave a task running? (#3702) ─────────────────────
+ *
+ * `await t` ends what `t` did only when nothing it called left a task
+ * running (task_unended). A call through a function value whose body is not
+ * in view may run any lambda, and any function named as a value, of that
+ * type. It leaves none when no task is started in the bodies of those, nor
+ * in those of what they may call, awaited or not. The bodies are read, not
+ * their summaries, which are not final while they are made; a declaration
+ * without its body (of the standard library) has a summary of its own.
+ * With the stub of a library in the program the answer is that it may: the
+ * library's lambdas are not in it. */
+typedef struct {
+    const Iron_Type *type;
+    bool may;
+} FnLeaves;
+
+static _Thread_local FnLeaves *g_fn_leaves;            /* stb_ds */
+static _Thread_local const Iron_Node **g_fn_values;    /* stb_ds: lambdas, names of functions */
+static _Thread_local bool g_fn_values_read;
+static _Thread_local bool g_fn_unknown;                /* a library, or a block that starts a task */
+
+static void fn_leaves_free(void) {
+    arrfree(g_fn_leaves);
+    arrfree(g_fn_values);
+    g_fn_leaves = NULL;
+    g_fn_values = NULL;
+    g_fn_values_read = g_fn_unknown = false;
+}
+
+typedef struct {
+    const Iron_Program *program;
+    const Iron_BorrowSummaries *summaries;
+    struct { const void *key; char value; } *seen;     /* declarations read */
+    struct { char *key; char value; } *names;          /* method names read */
+    const Iron_Type **types;                           /* stb_ds: function types called */
+    bool may;
+} FnScan;
+
+static void fn_scan_decl(FnScan *k, const Iron_Node *d);
+static bool sends_handle(const Iron_Type *t, Iron_ThreadPart *part);
+
+static bool type_is_open(const Iron_Type *t, int depth) {
+    if (!t || depth > 32) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_ERROR: return true;
+        case IRON_TYPE_NULLABLE: return type_is_open(t->nullable.inner, depth + 1);
+        case IRON_TYPE_RC:       return type_is_open(t->rc.inner, depth + 1);
+        case IRON_TYPE_WEAK_RC:  return type_is_open(t->weak_rc.inner, depth + 1);
+        case IRON_TYPE_PTR:      return type_is_open(t->ptr.pointee, depth + 1);
+        case IRON_TYPE_ARRAY:    return type_is_open(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (type_is_open(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_FUNC:
+            for (int i = 0; i < t->func.param_count; i++)
+                if (type_is_open(t->func.param_types[i], depth + 1)) return true;
+            return t->func.return_type && type_is_open(t->func.return_type, depth + 1);
+        case IRON_TYPE_INT: case IRON_TYPE_FLOAT: case IRON_TYPE_BOOL: case IRON_TYPE_STRING:
+        case IRON_TYPE_VOID: case IRON_TYPE_INTERFACE:
+            return false;
+        case IRON_TYPE_OBJECT:
+            /* (Of a generic object: an element type that is one.) */
+            return (t->object.elem && type_is_open(t->object.elem, depth + 1)) ||
+                   (t->object.elem2 && type_is_open(t->object.elem2, depth + 1)) ||
+                   (t->object.decl && t->object.decl->generic_param_count > 0 && !t->object.elem);
+        case IRON_TYPE_ENUM:
+            return t->enu.decl && t->enu.decl->generic_param_count > 0;
+        default:
+            return iron_type_is_numeric(t) ? false : true;
+    }
+}
+
+/* May a value of type `value` be what a call through one of type `called`
+ * runs? Of one type, or of as many parameters when a type parameter in one
+ * of them hides what it is. */
+static bool may_be_called_as(const Iron_Type *value, const Iron_Type *called) {
+    if (!value || !called || value->kind != IRON_TYPE_FUNC) return true;
+    if (value->func.param_count != called->func.param_count) return false;
+    return iron_type_same_value(value, called) || type_is_open(value, 0) || type_is_open(called, 0);
+}
+
+static const char *sig_name(const Iron_Node *sig) {
+    return !sig ? NULL
+        : sig->kind == IRON_NODE_FUNC_DECL   ? ((const Iron_FuncDecl *)sig)->name
+        : sig->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)sig)->method_name : NULL;
+}
+
+/* Every method of the name, on whatever type, and every field that holds a
+ * function under it; or every `init` of the type `name`. */
+static void fn_scan_methods(FnScan *k, const char *name, bool init_of) {
+    char key[256];
+    int n = snprintf(key, sizeof(key), "%s%s", init_of ? "=" : "", name ? name : "");
+    if (!name || n < 0 || n >= (int)sizeof(key)) { k->may = true; return; }
+    if (shgeti(k->names, key) >= 0) return;
+    shput(k->names, key, 1);
+    int total = k->program->decl_count + k->program->prelude_decl_count;
+    for (int i = 0; i < total && !k->may; i++) {
+        const Iron_Node *d = k->program->decls[i];
+        if (!d) continue;
+        if (d->kind == IRON_NODE_METHOD_DECL) {
+            const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+            const char *own = init_of ? (md->is_init ? md->type_name : NULL) : md->method_name;
+            if (own && strcmp(own, name) == 0) fn_scan_decl(k, d);
+        } else if (d->kind == IRON_NODE_INTERFACE_DECL && !init_of) {
+            /* (A body an interface gives is a method of each implementor, or
+             * is read here.) */
+            const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)d;
+            for (int m = 0; m < id->method_count; m++) {
+                const char *own = sig_name(id->method_sigs[m]);
+                if (own && strcmp(own, name) == 0) fn_scan_decl(k, id->method_sigs[m]);
+            }
+        } else if (d->kind == IRON_NODE_OBJECT_DECL) {
+            /* `h.f()`: a field that holds a function. */
+            const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+            if (init_of) {
+                if (od->name && strcmp(od->name, name) == 0) fn_scan_decl(k, d);
+                continue;
+            }
+            for (int f = 0; f < od->field_count; f++) {
+                const Iron_Field *fd = (const Iron_Field *)od->fields[f];
+                const Iron_Type *t = fd && fd->name && strcmp(fd->name, name) == 0 ? fd->resolved_type : NULL;
+                while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+                if (t && t->kind == IRON_TYPE_FUNC) arrput(k->types, t);
+                else if (t && type_is_open(t, 0)) k->may = true;
+            }
+        }
+    }
+}
+
+static bool fn_scan_visit(Iron_Visitor *v, Iron_Node *n) {
+    FnScan *k = v->ctx;
+    if (k->may) return false;
+    if (n->kind == IRON_NODE_SPAWN) {
+        k->may = true;
+    } else if (n->kind == IRON_NODE_CONSTRUCT) {
+        fn_scan_methods(k, ((const Iron_ConstructExpr *)n)->type_name, true);
+    } else if (n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+        if (ce->is_primitive_cast) return true;
+        /* `Map[String, Int]()`: a type of the language has no symbol. */
+        const Iron_Node *named = ce->callee && ce->callee->kind == IRON_NODE_INDEX
+                                     ? ((const Iron_IndexExpr *)ce->callee)->object : ce->callee;
+        const char *name = named && named->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)named)->name : NULL;
+        const Iron_Symbol *sym = name && named == ce->callee ? ((const Iron_Ident *)named)->resolved_sym : NULL;
+        const Iron_Type *made = ce->resolved_type;
+        bool makes = name && !sym && made && made->kind == IRON_TYPE_OBJECT && made->object.decl &&
+                     made->object.decl->name && strcmp(made->object.decl->name, name) == 0;
+        const Iron_Type *t = ce->callee ? ((const Iron_ExprNode *)ce->callee)->resolved_type : NULL;
+        while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        if (makes || (sym && sym->sym_kind == IRON_SYM_TYPE)) {
+            fn_scan_methods(k, name, true);
+        } else if (sym && sym->sym_kind == IRON_SYM_FUNCTION) {
+            if (sym->decl_node) fn_scan_decl(k, sym->decl_node);
+            else for (int i = 0; i < ce->arg_count; i++) {
+                /* A function of the language that is given another one. */
+                const Iron_Type *at = ce->args[i] ? ((const Iron_ExprNode *)ce->args[i])->resolved_type : NULL;
+                if (!at || at->kind == IRON_TYPE_FUNC) k->may = true;
+            }
+        } else if (sym && sym->sym_kind == IRON_SYM_METHOD) {
+            fn_scan_methods(k, sym->name, false);
+        } else if (t && t->kind == IRON_TYPE_FUNC) {
+            arrput(k->types, t);
+        } else {
+            k->may = true;
+        }
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        const Iron_Type *ot = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+        while (ot && (ot->kind == IRON_TYPE_NULLABLE || ot->kind == IRON_TYPE_RC))
+            ot = ot->kind == IRON_TYPE_RC ? ot->rc.inner : ot->nullable.inner;
+        const Iron_Node *d = ot && ot->kind == IRON_TYPE_OBJECT ? iron_borrow_call_target(k->summaries, n) : NULL;
+        if (d) fn_scan_decl(k, d);
+        else fn_scan_methods(k, mc->method, false);
+        /* A handle given to another task is used there (sends_handle). */
+        Iron_ThreadPart part;
+        if (mc->method && strcmp(mc->method, "send") == 0)
+            for (int i = 0; i < mc->arg_count; i++)
+                k->may |= !mc->args[i] || sends_handle(((const Iron_ExprNode *)mc->args[i])->resolved_type, &part);
+    }
+    return !k->may;
+}
+
+static void fn_scan_decl(FnScan *k, const Iron_Node *d) {
+    if (k->may || hmgeti(k->seen, (const void *)d) >= 0) return;
+    hmput(k->seen, (const void *)d, 1);
+    const Iron_FuncDecl *fd = d->kind == IRON_NODE_FUNC_DECL ? (const Iron_FuncDecl *)d : NULL;
+    const Iron_MethodDecl *md = d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
+    bool elided = fd ? fd->body_elided : md && md->body_elided;
+    if (elided) {
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(k->summaries, d);
+        if (!s || s->detaches || s->incomplete) { k->may = true; return; }
+    }
+    if (elided || iron_borrow_decl_is_foreign(d)) {
+        /* It may call what it is given. */
+        Iron_Node *const *params = fd ? fd->params : md ? md->params : NULL;
+        int count = fd ? fd->param_count : md ? md->param_count : 0;
+        for (int i = 0; i < count; i++) {
+            const Iron_Type *t = params[i] ? ((const Iron_Param *)params[i])->resolved_type : NULL;
+            while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+            if (t && t->kind == IRON_TYPE_FUNC) arrput(k->types, t);
+            if (t && t->kind == IRON_TYPE_GENERIC_PARAM) t = t->generic_param.constraint;
+            else if (!t || t->kind == IRON_TYPE_ERROR) k->may = true;
+            const Iron_InterfaceDecl *id = t && t->kind == IRON_TYPE_INTERFACE ? t->interface.decl : NULL;
+            for (int m = 0; id && m < id->method_count; m++)
+                fn_scan_methods(k, sig_name(id->method_sigs[m]), false);
+        }
+        return;
+    }
+    Iron_Visitor v = { k, fn_scan_visit, NULL };
+    iron_ast_walk((Iron_Node *)d, &v);
+}
+
+/* Every lambda and every function named as a value: a name that is not what
+ * a call calls. */
+static bool fn_values_visit(Iron_Visitor *v, Iron_Node *n) {
+    const Iron_Node ***callees = v->ctx;
+    if (n->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)n)->callee)
+        arrput(*callees, (const Iron_Node *)((const Iron_CallExpr *)n)->callee);
+    if (n->kind == IRON_NODE_LAMBDA) arrput(g_fn_values, (const Iron_Node *)n);
+    if (n->kind != IRON_NODE_IDENT) return true;
+    const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+    if (!sym || sym->sym_kind != IRON_SYM_FUNCTION || !sym->decl_node) return true;
+    bool called = arrlen(*callees) && arrlast(*callees) == n;
+    if (!called) arrput(g_fn_values, (const Iron_Node *)n);
+    return true;
+}
+
+static bool fn_leaves(const Iron_Program *program, const Iron_BorrowSummaries *summaries,
+                      const Iron_Type *called) {
+    if (!program) return true;
+    int total = program->decl_count + program->prelude_decl_count;
+    if (!g_fn_values_read) {
+        g_fn_values_read = true;
+        FnScan blocks = { .program = program, .summaries = summaries };
+        sh_new_strdup(blocks.names);
+        for (int i = 0; i < total && !g_fn_unknown; i++) {
+            Iron_Node *d = program->decls[i];
+            if (!d) continue;
+            if (d->span.filename && iron_borrow_is_library_stub(d->span.filename)) g_fn_unknown = true;
+            const Iron_Node **callees = NULL;
+            Iron_Visitor v = { &callees, fn_values_visit, NULL };
+            iron_ast_walk(d, &v);
+            arrfree(callees);
+            const Iron_MethodDecl *md = d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
+            /* What runs with no call written for it. */
+            static const char *const unwritten[] = { "hash", "equals", "compare", "clone", "to_string" };
+            bool runs = md && (md->is_drop || md->is_copy);
+            for (size_t u = 0; md && md->method_name && u < sizeof(unwritten) / sizeof(unwritten[0]); u++)
+                runs |= strcmp(md->method_name, unwritten[u]) == 0;
+            if (runs) fn_scan_decl(&blocks, d);
+            g_fn_unknown |= blocks.may || arrlen(blocks.types) > 0;
+        }
+        hmfree(blocks.seen);
+        shfree(blocks.names);
+        arrfree(blocks.types);
+    }
+    if (g_fn_unknown || !called || called->kind != IRON_TYPE_FUNC) return true;
+    for (ptrdiff_t i = 0; i < arrlen(g_fn_leaves); i++)
+        if (g_fn_leaves[i].type == called || iron_type_same_value(g_fn_leaves[i].type, called))
+            return g_fn_leaves[i].may;
+    FnScan k = { .program = program, .summaries = summaries };
+    sh_new_strdup(k.names);
+    arrput(k.types, called);
+    for (ptrdiff_t at = 0; at < arrlen(k.types) && !k.may; at++) {
+        bool any = false, again = false;
+        for (ptrdiff_t j = 0; j < at && !again; j++)
+            again = k.types[j] == k.types[at] || iron_type_same_value(k.types[j], k.types[at]);
+        if (again) continue;
+        for (ptrdiff_t i = 0; i < arrlen(g_fn_values) && !k.may; i++) {
+            const Iron_Node *f = g_fn_values[i];
+            if (!may_be_called_as(((const Iron_ExprNode *)f)->resolved_type, k.types[at])) continue;
+            any = true;
+            fn_scan_decl(&k, f->kind == IRON_NODE_LAMBDA ? f : ((const Iron_Ident *)f)->resolved_sym->decl_node);
+        }
+        /* A value that nothing in the program makes comes from elsewhere. */
+        if (!any) k.may = true;
+    }
+    bool may = k.may;
+    hmfree(k.seen);
+    shfree(k.names);
+    arrfree(k.types);
+    arrput(g_fn_leaves, ((FnLeaves){ called, may }));
+    return may;
+}
+
 static void hidden_free(void) {
-    for (ptrdiff_t i = 0; i < arrlen(g_hidden); i++) arrfree(g_hidden[i].types);
+    fn_leaves_free();
+    for (ptrdiff_t i = 0; i < arrlen(g_hidden); i++) {
+        arrfree(g_hidden[i].types);
+        arrfree(g_hidden[i].held);
+    }
     arrfree(g_hidden);
     g_hidden = NULL;
     arrfree(g_impls);
     g_impls = NULL;
     g_hidden_on = false;
+}
+
+/* Every implementor and every lambda, once. */
+static bool hidden_pass(const Iron_Node *const *sources, int stage) {
+    HiddenPass p = { stage, false };
+    for (ptrdiff_t i = 0; i < arrlen(sources); i++) {
+        const Iron_Node *n = sources[i];
+        if (n->kind == IRON_NODE_LAMBDA) {
+            /* A `threadsafe func` is a `func` too. */
+            const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)n;
+            for (int promised = 0; promised < 2; promised++)
+                hidden_note(&p, NULL, le->resolved_type, promised, n, le->capture_count, hidden_capture);
+            continue;
+        }
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)n;
+        for (int k = 0; k < od->implements_count; k++)
+            if (od->implements_names[k])
+                hidden_note(&p, od->implements_names[k], NULL, false, n, od->field_count, hidden_field);
+    }
+    return p.changed;
 }
 
 static void hidden_build(const Iron_Program *program) {
@@ -1677,38 +2091,14 @@ static void hidden_build(const Iron_Program *program) {
             if (od->implements_names[k]) arrput(g_impls, ((ImplRow){ od->implements_names[k], od->name }));
     }
     /* A field of an implementor may itself be an interface value, and a
-     * capture a closure: until nothing is added. */
-    for (int pass = 0; pass < 8; pass++) {
-        bool changed = false;
-        for (int i = 0; i < total; i++) {
-            Iron_Node *d = program->decls[i];
-            if (!d) continue;
-            if (d->kind == IRON_NODE_OBJECT_DECL) {
-                const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
-                if (od->implements_count <= 0) continue;
-                const void **types = NULL, **seen = NULL;
-                for (int f = 0; f < od->field_count; f++) {
-                    const Iron_Field *fd = (const Iron_Field *)od->fields[f];
-                    if (fd) reach_types_in(fd->resolved_type, &types, &seen, LOCKS_CLOSED, 0);
-                }
-                for (int k = 0; arrlen(types) && k < od->implements_count; k++) {
-                    if (!od->implements_names[k]) continue;
-                    HiddenRow *r = hidden_row(od->implements_names[k], NULL, true);
-                    for (ptrdiff_t t = 0; t < arrlen(types); t++) {
-                        bool had = false;
-                        for (ptrdiff_t j = 0; j < arrlen(r->types); j++) had |= r->types[j] == types[t];
-                        if (!had) { arrput(r->types, types[t]); changed = true; }
-                    }
-                }
-                arrfree(types);
-                arrfree(seen);
-            } else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) {
-                Iron_Visitor v = { &changed, hidden_lambda_visit, NULL };
-                iron_ast_walk(d, &v);
-            }
-        }
-        if (!changed) break;
-    }
+     * capture a closure: until nothing is added. The third stage starts
+     * from one lock for all: a value that holds another such value has the
+     * lock of that one, and since a value is made of finite parts, `one`
+     * stands until a part of some implementor shows two. */
+    const Iron_Node **sources = hidden_sources(program);
+    for (int stage = HIDDEN_OPEN; stage <= HIDDEN_COUNT; stage++)
+        while (hidden_pass(sources, stage)) {}
+    arrfree(sources);
 }
 
 static uint64_t hidden_mix(uint64_t h, uint64_t v) {
@@ -1744,7 +2134,7 @@ static uint64_t hidden_sig(const Iron_Type *t, int depth) {
     }
 }
 
-uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program) {
+uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program, const Iron_BorrowSummaries *summaries) {
     hidden_build(program);
     uint64_t h = 0x68696464;
     /* Which function and interface values may hide state (#1467). */
@@ -1753,12 +2143,21 @@ uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program) {
     iron_thread_hidden_free();
     for (ptrdiff_t i = 0; i < arrlen(g_hidden); i++) {
         const HiddenRow *r = &g_hidden[i];
-        h = r->iface ? hidden_str(h, r->iface) : hidden_mix(h, hidden_sig(r->fn, 0));
+        h = r->iface ? hidden_str(h, r->iface) : hidden_mix(h, hidden_sig(r->fn, 0) + r->promised);
         for (ptrdiff_t k = 0; k < arrlen(r->types); k++)
             h = hidden_str(h, type_name_of(r->types[k]));
+        for (ptrdiff_t k = 0; k < arrlen(r->held); k++)
+            h = hidden_mix(hidden_str(h, type_name_of(r->held[k].type)), r->held[k].one ? 3 : 5);
     }
     for (ptrdiff_t i = 0; i < arrlen(g_impls); i++)
         h = hidden_str(hidden_str(h, g_impls[i].iface), g_impls[i].type);
+    /* Which types of function may leave a task running. (A type that no
+     * value has is one that may.) */
+    (void)fn_leaves(program, summaries, NULL);
+    for (ptrdiff_t i = 0; i < arrlen(g_fn_values); i++) {
+        const Iron_Type *t = ((const Iron_ExprNode *)g_fn_values[i])->resolved_type;
+        if (!fn_leaves(program, summaries, t)) h = hidden_mix(h, hidden_sig(t, 0));
+    }
     hidden_free();
     return h;
 }
@@ -1782,12 +2181,13 @@ static void reach_table(const Iron_Type *table) {
     arrput(*g_reach_tables, table);
 }
 
-static void reach_hidden(const HiddenRow *r, const void ***out) {
-    for (ptrdiff_t k = 0; r && k < arrlen(r->types); k++) {
-        bool had = false;
-        for (ptrdiff_t j = 0; j < arrlen(*out); j++) had |= (*out)[j] == r->types[k];
-        if (!had) arrput(*out, r->types[k]);
-        if (is_table_decl(r->types[k])) reach_table(NULL);
+/* What a value of the row reaches; with `held`, what its locks hold too. */
+static void reach_hidden(const HiddenRow *r, const void ***out, bool held) {
+    ptrdiff_t open = r ? arrlen(r->types) : 0;
+    for (ptrdiff_t k = 0; r && k < open + (held ? arrlen(r->held) : 0); k++) {
+        const void *type = k < open ? r->types[k] : r->held[k - open].type;
+        if (!in_types(*out, type)) arrput(*out, type);
+        if (is_table_decl(type)) reach_table(NULL);
     }
 }
 
@@ -1802,7 +2202,8 @@ static bool enum_seen(const Iron_Type *t, const void ***seen) {
 }
 
 /* The handles a walk stops at, for the walk that asks (only_under): each is to
- * something with a lock of its own. */
+ * something with a lock of its own.
+ * And the interface and function values it meets, which may hide one. */
 static _Thread_local const Iron_Type ***g_reach_inner;   /* stb_ds */
 /* And at every lock: the walk is of what several readers hold at once. */
 static _Thread_local bool g_reach_shared;
@@ -1811,12 +2212,11 @@ static void reach_types_in(const Iron_Type *t, const void ***out, const void ***
                            int depth) {
     if (!t || depth > 64) return;
     switch ((int)t->kind) {
+        /* (Such a value does not say whether its locks are its own.) */
         case IRON_TYPE_INTERFACE:
-            if (g_hidden_on && t->interface.decl)
-                reach_hidden(hidden_row(t->interface.decl->name, NULL, false), out);
-            return;
         case IRON_TYPE_FUNC:
-            if (g_hidden_on) reach_hidden(hidden_row(NULL, t, false), out);
+            if (g_reach_inner) arrput(*g_reach_inner, t);
+            reach_hidden(hidden_row_of(t), out, locks == LOCKS_ALL);
             return;
         case IRON_TYPE_RC:
         case IRON_TYPE_WEAK_RC: {
@@ -1903,12 +2303,19 @@ static const Iron_Node *lent_place(const Iron_Node *n) {
 
 static bool keeps_value(Ctx *c, const Iron_Node *var);
 
+/* Is a copy of a value of this type another name for what it reaches? A
+ * handle is, and so is a function value: its captures are made once. */
+static bool copy_is_same(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return is_handle(t) || (t && t->kind == IRON_TYPE_FUNC);
+}
+
 static const Iron_Node *steady_place(Ctx *c, const Iron_Node *n, int depth);
 
-/* What the field `name` of the local `base` was made from: `m` for the
+/* What the `val` field `name` of the local `base` was given: `m` for the
  * field of `val f = Fin(m)`, when the object has no `init` of its own, so
  * that its fields are its arguments in order. NULL when that is not so. */
-static const Iron_Node *made_from(Ctx *c, const Iron_Node *base, const char *name) {
+static const Iron_Node *field_given(Ctx *c, const Iron_Node *base, const char *name) {
     const Iron_Symbol *sym = base->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)base)->resolved_sym : NULL;
     const Iron_Node *d = sym ? sym->decl_node : NULL;
     if (!d || d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->binding_count ||
@@ -1938,17 +2345,20 @@ static const Iron_Node *made_from(Ctx *c, const Iron_Node *base, const char *nam
     if (!od || od->field_count != count) return NULL;
     for (int i = 0; i < count; i++) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
-        if (!f || !f->name || strcmp(f->name, name) != 0) continue;
-        const Iron_Type *at = args[i] ? ((const Iron_ExprNode *)args[i])->resolved_type : NULL;
-        if (at && at->kind == IRON_TYPE_NULLABLE) at = at->nullable.inner;
-        /* (Another handle to one object. An object is copied.) */
-        return !f->is_var && is_handle(at) ? args[i] : NULL;
+        if (f && f->name && strcmp(f->name, name) == 0) return f->is_var ? NULL : args[i];
     }
     return NULL;
 }
 
+/* ... when that is another name for one object. (An object is copied.) */
+static const Iron_Node *made_from(Ctx *c, const Iron_Node *base, const char *name) {
+    const Iron_Node *given = field_given(c, base, name);
+    return given && copy_is_same(((const Iron_ExprNode *)given)->resolved_type) ? given : NULL;
+}
+
 /* `o` for the local `base` declared as `val z = o`, an object that is copied,
- * when its field `name` is a handle and no `copy` block of the program runs.
+ * when its field `name` is a handle or a function value and no `copy` block
+ * of the program runs.
  * NULL otherwise. */
 static const Iron_Node *copied_from(const Iron_Node *base, const char *name) {
     const Iron_Symbol *sym = base->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)base)->resolved_sym : NULL;
@@ -1963,7 +2373,7 @@ static const Iron_Node *copied_from(const Iron_Node *base, const char *name) {
     if (!od || iron_borrow_copy_block_in(t)) return NULL;
     for (int i = 0; i < od->field_count; i++) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
-        if (f && f->name && strcmp(f->name, name) == 0) return !f->is_var && is_handle(f->resolved_type) ? from : NULL;
+        if (f && f->name && strcmp(f->name, name) == 0) return !f->is_var && copy_is_same(f->resolved_type) ? from : NULL;
     }
     return NULL;
 }
@@ -2000,8 +2410,8 @@ static const Iron_Node *same_handle(Ctx *c, const Iron_Node *n) {
 
 /* The place `n` names, when it names one object wherever it is written: a
  * `val`, a parameter, a `var` that is never given another value, or a
- * chain of `val` fields of one. A local copy of a handle stands for the
- * place it was copied from (`val m2 = m`, #1405; `val d = app.b`; what a
+ * chain of `val` fields of one. A local copy of a handle or of a function
+ * value stands for the place it was copied from (`val m2 = m`, #1405; `val d = app.b`; what a
  * `weak` handle gives back), so that both names are one. NULL otherwise. */
 static const Iron_Node *steady_place(Ctx *c, const Iron_Node *n, int depth) {
     n = lent_place(n);
@@ -2040,8 +2450,7 @@ static const Iron_Node *steady_place(Ctx *c, const Iron_Node *n, int depth) {
     }
     const Iron_Type *it = init && (init->kind == IRON_NODE_IDENT || init->kind == IRON_NODE_FIELD_ACCESS)
                               ? ((const Iron_ExprNode *)init)->resolved_type : NULL;
-    if (it && it->kind == IRON_TYPE_NULLABLE) it = it->nullable.inner;
-    const Iron_Node *from = is_handle(it) ? steady_place(c, init, depth + 1) : NULL;
+    const Iron_Node *from = copy_is_same(it) ? steady_place(c, init, depth + 1) : NULL;
     return from ? from : n;
 }
 
@@ -2059,7 +2468,13 @@ static const Iron_Node *lock_place(Ctx *c, const Iron_Node *n) {
  * calls are ordered when they mean one lock, which `b` names when the
  * object is reached from it through one lock and no other: by a chain of
  * `val` fields, behind handles or not. Then the lock is that chain written
- * after `b`, as the code of `put` would write it after `self`. */
+ * after `b`, as the code of `put` would write it after `self`.
+ *
+ * An interface or a function value on the way does not show the rest of
+ * the chain. When the table says it is one lock whatever the value is
+ * (HeldType), the value and the object it is asked for stand for it: the
+ * chain ends in the name of that type, which no field of such a value has
+ * (#3702). */
 enum { LOCK_PATH_MAX = 16 };
 
 typedef struct {
@@ -2068,6 +2483,8 @@ typedef struct {
     int         depth;
     const char *found[LOCK_PATH_MAX];
     int         found_depth;
+    bool        hidden;                   /* the last of `found` is a HeldType, */
+    bool        many;                     /* and not of one lock for every value */
     int         locks;                    /* locks it is reached through: 2 is many */
     const void *open[LOCK_PATH_MAX];      /* the object types around */
     int         open_count;
@@ -2097,7 +2514,10 @@ static bool only_under(const Iron_Type *lock, const void *want) {
     bool only = type_reaches(lock->object.elem, want, LOCKS_OWN);
     g_reach_inner = outer;
     g_reach_shared = shared;
-    for (ptrdiff_t i = 0; only && i < arrlen(inner); i++) only = !type_reaches(inner[i], want, LOCKS_ALL);
+    for (ptrdiff_t i = 0; only && i < arrlen(inner); i++) {
+        bool hides = inner[i]->kind == IRON_TYPE_INTERFACE || inner[i]->kind == IRON_TYPE_FUNC;
+        only = hides ? !held_type(hidden_row_of(inner[i]), want) : !type_reaches(inner[i], want, LOCKS_ALL);
+    }
     arrfree(inner);
     return only;
 }
@@ -2119,11 +2539,23 @@ static void lock_path_in(LockPath *p, const Iron_Type *t) {
           : t->kind == IRON_TYPE_RC       ? t->rc.inner
           : t->kind == IRON_TYPE_WEAK_RC  ? t->weak_rc.inner : t->ptr.pointee;
     if (!t || p->locks > 1 || !type_reaches(t, p->want, LOCKS_ALL)) return;
+    const HeldType *hidden = held_type(hidden_row_of(t), p->want);
+    if (hidden) {
+        if (p->depth == LOCK_PATH_MAX) { p->locks = 2; return; }
+        p->locks++;
+        p->many = !hidden->one;
+        p->at[p->depth] = type_name_of(p->want);
+        p->found_depth = p->depth + 1;
+        p->hidden = true;
+        memcpy(p->found, p->at, sizeof(p->found));
+        return;
+    }
     const Iron_ObjectDecl *od = t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
     if (od && iron_sync_type(t)) {
         if (only_under(t, p->want)) p->locks++;
         else p->locks = 2;
         p->found_depth = p->depth;
+        p->hidden = p->many = false;
         memcpy(p->found, p->at, sizeof(p->found));
         return;
     }
@@ -2165,16 +2597,81 @@ static void lock_path_in(LockPath *p, const Iron_Type *t) {
     p->open_count--;
 }
 
+/* How many locks lead from a value of type `t` to the object: 0, 1 or 2
+ * for many. */
+static int locks_to(const Iron_Type *t, const void *want) {
+    LockPath p = { .want = want };
+    lock_path_in(&p, t);
+    return p.many ? 2 : p.locks;
+}
+
+static const Iron_Node *lock_behind(Ctx *c, const Iron_Node *place, const Iron_Type *t, const void *want, int depth);
+
+/* The lock that the interface or function value `place` hides. Where the
+ * code shows which value it is, the lock has the name it has there: `b.m`
+ * for `val f = func() { b.put() }` and for `val s: shared Sv = b`. Elsewhere
+ * the value names it, unless a value of its type may hide `many`. */
+static const Iron_Node *hidden_lock(Ctx *c, const Iron_Node *place, const void *want, bool many, int depth) {
+    const Iron_Node *made = place->kind == IRON_NODE_LAMBDA ? place : NULL;
+    if (place->kind == IRON_NODE_IDENT) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)place)->resolved_sym;
+        const Iron_Type *t = sym ? sym->type : NULL;
+        while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC))
+            t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+        if (t && t->kind == IRON_TYPE_OBJECT) return lock_behind(c, place, t, want, depth + 1);
+        const Iron_Node *d = sym ? sym->decl_node : NULL;
+        if (d && d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->binding_count)
+            made = ((const Iron_ValDecl *)d)->init;
+    } else if (place->kind == IRON_NODE_FIELD_ACCESS) {
+        made = field_given(c, ((const Iron_FieldAccess *)place)->object, ((const Iron_FieldAccess *)place)->field);
+    }
+    const Iron_LambdaExpr *le = made && made->kind == IRON_NODE_LAMBDA ? (const Iron_LambdaExpr *)made : NULL;
+    /* The one capture that reaches the object. (A `copy` block may give the
+     * lambda's own copy of an object another lock.) */
+    int reaching = 0, at = 0;
+    for (int i = 0; le && i < le->capture_count; i++) {
+        bool var = false;
+        const Iron_Type *t = hidden_capture(made, i, &var);
+        if (!t || !type_reaches(t, want, LOCKS_ALL)) continue;
+        reaching += var || !le->captures[i].sym || iron_borrow_copy_block_in(t) ? 2 : 1;
+        at = i;
+    }
+    if (reaching == 1) {
+        Iron_Symbol *sym = le->captures[at].sym;
+        bool var = false;
+        const Iron_Type *t = hidden_capture(made, at, &var);
+        Iron_Ident *id = ARENA_ALLOC(c->arena, Iron_Ident);
+        if (!id) return NULL;
+        memset(id, 0, sizeof(*id));
+        id->span = made->span;
+        id->kind = IRON_NODE_IDENT;
+        id->name = sym->name;
+        id->resolved_sym = sym;
+        id->resolved_type = (struct Iron_Type *)t;
+        const Iron_Node *lock = lock_behind(c, steady_place(c, (const Iron_Node *)id, 0), t, want, depth + 1);
+        if (lock) return lock;
+    }
+    if (many) return NULL;
+    return made == place ? NULL : steady_field(c, place, type_name_of(want), 0);
+}
+
 /* The lock under which the object `want` is reached from the value of type
  * `t` that `place` names (steady_place), and only under it; NULL when that
  * is not one lock with a name. */
-static const Iron_Node *lock_beyond(Ctx *c, const Iron_Node *place, const Iron_Type *t, const void *want) {
-    if (!place || !c->arena) return NULL;
+static const Iron_Node *lock_behind(Ctx *c, const Iron_Node *place, const Iron_Type *t, const void *want, int depth) {
+    /* (A closure may hold itself.) */
+    if (!place || !c->arena || depth > 16) return NULL;
     LockPath p = { .want = want };
     lock_path_in(&p, t);
     if (p.locks != 1) return NULL;
-    for (int i = 0; place && i < p.found_depth; i++) place = steady_field(c, place, p.found[i], 0);
+    for (int i = 0; place && i < p.found_depth; i++)
+        place = p.hidden && i == p.found_depth - 1 ? hidden_lock(c, place, want, p.many, depth)
+                                                       : steady_field(c, place, p.found[i], 0);
     return place;
+}
+
+static const Iron_Node *lock_beyond(Ctx *c, const Iron_Node *place, const Iron_Type *t, const void *want) {
+    return lock_behind(c, place, t, want, 0);
 }
 
 static bool same_place(const Iron_Node *a, const Iron_Node *b) {
@@ -2411,7 +2908,8 @@ static void value_accesses(const Ctx *cc, const Iron_Node *v, CallAccess **out) 
     for (ptrdiff_t i = 0; i < arrlen(plain); i++)
         arrput(*out, ((CallAccess){ .type = plain[i].type, .root = v, .table = plain[i].table }));
     arrfree(plain);
-    held_accesses(c, v, t, steady_place(c, v, 0), out);
+    /* (A lambda written here is known without a name: hidden_lock.) */
+    held_accesses(c, v, t, v->kind == IRON_NODE_LAMBDA ? v : steady_place(c, v, 0), out);
 }
 
 /* A lock, or a value with a lock in it, that holds such a handle: what a
@@ -2447,6 +2945,14 @@ static const Iron_Node *lock_global_node(Ctx *c, const Iron_ValDecl *vd, const c
     return (const Iron_Node *)one;
 }
 
+static bool only_hidden_lock(const Iron_Node *d, const char *name) {
+    bool on = g_hidden_on;
+    g_hidden_on = false;
+    bool plain = iron_borrow_global_holds_handle(d, name);
+    g_hidden_on = on;
+    return !plain;
+}
+
 /* The lock globals of the program that hold a handle to an object that can
  * be written: each with its declaration, which a destructuring one shares
  * with the other names it declares. */
@@ -2461,7 +2967,7 @@ static const LockGlobal *lock_globals(const Ctx *cc) {
             /* (What it holds at the next access may be another object.) */
             const char *name = ((const Iron_VarDecl *)d)->name;
             if (name && iron_borrow_global_holds_handle(d, name))
-                arrput(c->lock_globals, ((LockGlobal){ d, name, NULL }));
+                arrput(c->lock_globals, ((LockGlobal){ d, name, NULL, only_hidden_lock(d, name) }));
             continue;
         }
         if (!d || d->kind != IRON_NODE_VAL_DECL || !((const Iron_ValDecl *)d)->is_global) continue;
@@ -2469,7 +2975,7 @@ static const LockGlobal *lock_globals(const Ctx *cc) {
         for (int k = 0; k < (vd->binding_count ? vd->binding_count : 1); k++) {
             const char *name = vd->binding_count ? vd->binding_names[k] : vd->name;
             if (name && iron_borrow_global_holds_handle(d, name))
-                arrput(c->lock_globals, ((LockGlobal){ d, name, lock_global_node(c, vd, name) }));
+                arrput(c->lock_globals, ((LockGlobal){ d, name, lock_global_node(c, vd, name), only_hidden_lock(d, name) }));
         }
     }
     return c->lock_globals;
@@ -2482,11 +2988,25 @@ static const LockGlobal *lock_globals(const Ctx *cc) {
  * of, whatever its type: a parameter, a field, an element, the result of
  * a call. So does a callee that runs such a value itself (`runs_unknown`
  * in its summary), and a call that is given a function which does, since
- * nothing says the callee does not run it. */
-static bool call_uses_lock_global(const Ctx *c, const Iron_Node *call, int depth);
+ * nothing says the callee does not run it.
+ *
+ * `g` is the global asked about. A summary is made without the hidden-reach
+ * table and does not say that a lock in an interface value is used: it says
+ * that the global is read, or that some global `Mutex` is touched (#3702). */
+static bool call_uses_lock_global(const Ctx *c, const Iron_Node *call, const LockGlobal *g, int depth);
+
+static bool uses_lock_global(const Iron_BorrowSummary *s, const LockGlobal *g) {
+    if (!s || s->runs_unknown || !g->hidden) return s && (s->runs_unknown || s->handle_lock);
+    if (s->reads_globals || (s->touches_guarded && global_is_guarded(g->decl, g->name))) return true;
+    for (int i = 0; i < s->read_global_count; i++)
+        if (s->read_globals[i].decl == g->decl && s->read_globals[i].name && strcmp(s->read_globals[i].name, g->name) == 0)
+            return true;
+    return false;
+}
 
 typedef struct {
     const Ctx *c;
+    const LockGlobal *g;
     int depth;
     bool found;
 } LockCalls;
@@ -2495,33 +3015,29 @@ static bool lock_calls_visit(Iron_Visitor *v, Iron_Node *n) {
     LockCalls *k = v->ctx;
     if (k->found) return false;
     if ((n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
-         n->kind == IRON_NODE_CONSTRUCT) && call_uses_lock_global(k->c, n, k->depth + 1))
+         n->kind == IRON_NODE_CONSTRUCT) && call_uses_lock_global(k->c, n, k->g, k->depth + 1))
         k->found = true;
     return !k->found;
 }
 
 /* `f`: what iron_borrow_function_value says a function-typed value is. */
-static bool function_uses_lock_global(const Ctx *c, const Iron_Node *f, int depth) {
+static bool function_uses_lock_global(const Ctx *c, const Iron_Node *f, const LockGlobal *g, int depth) {
     if (!f || f->kind == IRON_NODE_PARAM || depth > 8) return true;
-    if (f->kind == IRON_NODE_FUNC_DECL) {
-        const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, f);
-        return s && (s->handle_lock || s->runs_unknown);
-    }
+    if (f->kind == IRON_NODE_FUNC_DECL) return uses_lock_global(iron_borrow_summary_of(c->summaries, f), g);
     if (f->kind != IRON_NODE_LAMBDA) return true;
     if (!((const Iron_LambdaExpr *)f)->body) return false;
-    LockCalls k = { c, depth, false };
+    LockCalls k = { c, g, depth, false };
     Iron_Visitor v = { &k, lock_calls_visit, NULL };
     iron_ast_walk(((const Iron_LambdaExpr *)f)->body, &v);
     return k.found;
 }
 
-static bool call_uses_lock_global(const Ctx *c, const Iron_Node *call, int depth) {
+static bool call_uses_lock_global(const Ctx *c, const Iron_Node *call, const LockGlobal *g, int depth) {
     const Iron_Node *d = iron_borrow_call_target(c->summaries, call);
-    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
-    if (s && (s->handle_lock || s->runs_unknown)) return true;
+    if (uses_lock_global(d ? iron_borrow_summary_of(c->summaries, d) : NULL, g)) return true;
     const Iron_Node *held = NULL;
     if (iron_borrow_value_call(c->summaries, call, &held) &&
-        function_uses_lock_global(c, held, depth))
+        function_uses_lock_global(c, held, g, depth))
         return true;
     Iron_Node **args = NULL;
     int argc = 0;
@@ -2550,12 +3066,12 @@ static bool call_uses_lock_global(const Ctx *c, const Iron_Node *call, int depth
             if (!sym) continue;
             if (sym->sym_kind == IRON_SYM_FUNCTION) {
                 if (fd && fd->kind == IRON_NODE_FUNC_DECL &&
-                    function_uses_lock_global(c, fd, depth))
+                    function_uses_lock_global(c, fd, g, depth))
                     return true;
                 continue;
             }
         }
-        if (function_uses_lock_global(c, iron_borrow_function_value(args[i]), depth)) return true;
+        if (function_uses_lock_global(c, iron_borrow_function_value(args[i]), g, depth)) return true;
     }
     return false;
 }
@@ -2565,9 +3081,12 @@ static bool call_uses_lock_global(const Ctx *c, const Iron_Node *call, int depth
  * the lock (`store.lock().set(cell)`), and nothing else shows the callee's
  * access (#1318). */
 static void global_lock_accesses(const Ctx *c, const Iron_Node *call, CallAccess **out) {
-    if (!arrlen(lock_globals(c)) || !call_uses_lock_global(c, call, 0)) return;
     const LockGlobal *locks = lock_globals(c);
+    int plain = -1;                          /* (one answer for all that hide nothing) */
     for (ptrdiff_t g = 0; g < arrlen(locks); g++) {
+        bool uses = locks[g].hidden || plain < 0 ? call_uses_lock_global(c, call, &locks[g], 0) : plain;
+        if (!locks[g].hidden) plain = uses;
+        if (!uses) continue;
         const Iron_Type *t = global_type(locks[g].decl, locks[g].name);
         ptrdiff_t first = arrlen(*out);
         held_accesses((Ctx *)c, NULL, t, locks[g].as, out);
@@ -3868,7 +4387,8 @@ static bool task_uses_visit(Iron_Visitor *v, Iron_Node *n) {
     if ((u->after || u->nested) && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL)) {
         /* A function that uses what a lock global holds: a handle to that
          * object may be held outside the lock (#1318). */
-        if (arrlen(lock_globals(u->c)) && call_uses_lock_global(u->c, n, 0)) u->bad = true;
+        const LockGlobal *locks = lock_globals(u->c);
+        for (ptrdiff_t g = 0; !u->bad && g < arrlen(locks); g++) u->bad = call_uses_lock_global(u->c, n, &locks[g], 0);
     }
     if (n->kind == IRON_NODE_FIELD_ACCESS) {
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)n;
@@ -4905,7 +5425,7 @@ static const Iron_Node *reach_lock(Ctx *c, const Iron_Node *v, bool *read_guard)
  *     closure held by a local `val` that is only called is walked at its
  *     calls, so one never called starts nothing (#1264);
  *   - no call in it goes to a function whose summary `detaches`, or
- *     through a function value whose body is not in view, and no value it
+ *     through a function value that may leave one (fn_leaves), and no value it
  *     ends or copies has a block that leaves a task running (#3684);
  *   - nothing it sends on a channel holds a `shared` or `weak` handle,
  *     unless the channel stays in the task (channel_stays_local). */
@@ -5007,7 +5527,7 @@ static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
                 Iron_Node *body = lambda_value(callee);
                 bool seen = false;
                 for (ptrdiff_t i = 0; body && i < arrlen(l->lambdas); i++) seen |= l->lambdas[i] == body;
-                if (!body) l->unended = true;
+                if (!body) l->unended = fn_leaves(l->c->program, l->c->summaries, t);
                 else if (!seen) {
                     arrput(l->lambdas, (const Iron_Node *)body);
                     const Iron_Node *outer = l->entering;

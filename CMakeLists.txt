@@ -4631,7 +4631,8 @@ if(UNIX)
     # An object under a lock that is also named outside it (#3700): the lock
     # behind a `shared` handle, the guard a parameter. The race is E0379 or
     # E0380 with `on` and `strict`; one lock on both sides is accepted. The
-    # turns of a parallel `for` are checked with no marker as well.
+    # turns of a parallel `for` are checked with no marker as well. So is a
+    # lock inside an interface value or a `threadsafe func` (#3702).
     add_test(NAME test_inner_lock_matrix
         COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/inner_lock_matrix.py
             $<TARGET_FILE:ironc> --jobs 4)

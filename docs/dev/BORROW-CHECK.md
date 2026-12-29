@@ -4167,14 +4167,65 @@ error of every build.
 Refused though correct: one lock whose handle comes from a list, a channel or a
 field that an `init` of the program sets, or is in a part of a value whose block
 takes it, since no name shows it is one lock.
-Not followed: a lock inside an interface or a function value (#3702), a lock that
-a function takes from a channel it is given (#3707), and a lock
-named by the `val` of a loop whose task of an earlier turn still runs (#3703).
+Not followed: a lock that a function takes from a channel it is given (#3707), and
+a lock named by the `val` of a loop whose task of an earlier turn still runs
+(#3703). A lock inside an interface or a function value is followed since #3702
+(below).
 
 `tests/integration/inner_lock_matrix.py` holds the ways to the lock by what is
 on the other side; `--tsan` builds each program and compares with the thread
 sanitizer. In the model `thread_fuzz.py --boxed` writes each lock as a field
 behind one or two `shared` handles.
+
+### A lock inside an interface or a function value (#3702)
+
+The type of such a value shows no lock. The hidden-reach table was built with
+locks closed, so an implementor or a capture that holds `Mutex[shared Cell]` showed
+nothing, and `b.put()` or `h.f()` beside a task that uses the `Cell` by name was
+accepted. The table is now built in three stages (`hidden_pass`): what the
+implementors and the lambdas reach in the open, then what their locks hold and
+nothing else reaches (`HiddenRow.held`), then through how many locks
+(`HeldType.one`).
+
+- `one` says that every implementor (every lambda of that signature) reaches the
+  object through one lock and one chain of `val` parts. It starts true and is taken
+  back until nothing changes; a value that holds another such value has the lock of
+  that one. A captured `var`, two locks or a list of them give no name.
+- With `one`, the value names the lock: `lock_path_in` ends the chain in the name of
+  the object's type, so two uses of one value meet and two values do not. Where the
+  code shows what the value is, `hidden_lock` gives the lock the name it has there:
+  `b.m` for `val f = func() { b.put() }`, for a lambda written as an argument and for
+  a field given one by the constructor. So `f()` and `b.put()` are one lock.
+  That holds without `one` too. A copy of a function value is followed as a copy of a
+  handle is (`copy_is_same`): the captures are made once.
+- A `threadsafe func` has a row of its own. A lambda that reaches an object in the
+  open cannot be one (`E0840`), and must not count against one of the same signature.
+- A summary is made without the table, so it does not say that a function uses a
+  lock inside an interface value a global holds. `uses_lock_global` reads the globals
+  it lists, or `touches_guarded` when the global is itself a lock.
+- `await t` ends what `t` did only when nothing it called left a task running. Now that
+  such a call has accesses, a call of a function value whose body is not in view needs
+  a finer answer than "it may": `fn_leaves` reads the bodies of the lambdas and of the
+  functions named as values of that type, and of what they may call. No task started
+  there, awaited or not, means none is left. The stub of a library in the program, or
+  a `drop` or `copy` block that starts a task, makes the answer "it may" for every type.
+- Such an access is `shut`: the turns of a parallel `for` that both make one are left
+  to the checked modes.
+
+Not seen: what a closure or an implementor made inside a compiled library reaches,
+since the library's stub has no bodies (#3712).
+
+Refused though correct: a value that has no name on one side. It comes from a list,
+a channel, a `copy()`, or is the function that a call returned beside the handle it
+captured. A function value that the code does not show, when another lambda of its
+signature (another implementor, for an interface value) reaches the object through two
+locks. A method or a function that leaves a task running which uses such a value,
+called beside another use of it. Two interface values made over one lock. A pool of workers that runs `threadsafe func` jobs from a channel is
+refused when a job reaches, under a lock, an object that has a handle: two jobs may
+hold one object under two locks. Jobs whose locks hold plain values are not affected.
+
+`inner_lock_matrix.py` (`interfaces`, `functions`) holds the shapes, and
+`thread_fuzz.py --hidden` gives the lock of `--boxed` as a function that captured it.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 

@@ -96,6 +96,68 @@ FIN = '''object Fin {
 '''
 HOOK = 'object Hook { val f: threadsafe func() -> Void }\n'
 
+# The same behind an interface: `sv(c)` is a `shared Sv` around `c`. A task
+# cannot capture that one (E0379), it uses a `val` of the type `Sv`.
+SV = '''threadsafe interface Sv {
+    readonly func put()
+    readonly func get() -> Int
+    readonly func twice() {
+        self.put()
+        self.put()
+    }
+}
+func sv(c: shared Cell) -> shared Sv {
+    val x: Sv = Bx(D(c, 1))
+    return shared x.take()
+}
+'''
+BX_SV = BX.replace('object Bx {', 'object Bx impl Sv {')
+NOP = 'object Nop impl Sv {\n    val n: Int\n    readonly func put() {}\n    readonly func get() -> Int { return self.n }\n}\n'
+FAR = 'object Far impl Sv {\n    val next: shared Bx\n    readonly func put() { self.next.put() }\n    readonly func get() -> Int { return self.next.get() }\n}\n'
+LOG = 'threadsafe interface Out { readonly func put() }\nobject Log impl Out {\n    val next: Sv\n    readonly func put() { self.next.put() }\n}\n'
+# One that can be copied: each copy has a handle to the one lock.
+BS = '''object Bs impl Sv {
+    val m: shared Mutex[D]
+    readonly func put() { for i in range(3000) { self.m.lock().get().c.v += 1 } }
+    readonly func get() -> Int { return self.m.lock().get().c.v }
+}
+'''
+TW = '''threadsafe interface Tw {
+    readonly func one()
+    readonly func other()
+}
+object Bz impl Tw {
+    val m: Mutex[D]
+    val k: Mutex[D]
+    init(v: D, w: D) {
+        self.m = Mutex(v)
+        self.k = Mutex(w)
+    }
+    readonly func one() { for i in range(3000) { self.m.lock().get().c.v += 1 } }
+    readonly func other() { for i in range(3000) { self.k.lock().get().c.v += 1 } }
+}
+'''
+BV = '''object Bv impl Tw {
+    val m: shared Mutex[D]
+    val k: shared Mutex[D]
+    readonly func one() { for i in range(3000) { self.m.lock().get().c.v += 1 } }
+    readonly func other() { for i in range(3000) { self.k.lock().get().c.v += 1 } }
+}
+'''
+BL = '''object Bl impl Tw {
+    val ms: [shared Mutex[D]]
+    readonly func one() { for i in range(3000) { self.ms[0].lock().get().c.v += 1 } }
+    readonly func other() { for i in range(3000) { self.ms[1].lock().get().c.v += 1 } }
+}
+'''
+BW = '''object Bw impl Tw {
+    val a: Sv
+    val b: Sv
+    readonly func one() { self.a.put() }
+    readonly func other() { self.b.put() }
+}
+'''
+
 MADE = 'val b = shared Bx(D(c, 1))'          # `c` is named outside the lock
 OWN = 'val b = shared Bx(D(shared Cell(0), 1))'
 TWO = 'val b1 = shared Bx(D(c, 1))\nval b2 = shared Bx(D(c, 1))'
@@ -413,17 +475,209 @@ def neighbours():
     same('field_by_init', OWN + '\nval a = App(b)', 'a.b.put()', 'b.put()', KEEP, into=OVER)
     OVER['same.sent'] = program(B + CHANNEL, OWN, beside(TAKE, 'ch.send(b)\nb.put()'))
 
-    hidden = BX.replace('object Bx {', 'object Bx impl Sv {')
-    GAPS['interface'] = (3702, program(CELL + 'threadsafe interface Sv {\n    readonly func put()\n}\n' + hidden,
-                                       'val x: Sv = Bx(D(c, 1))\nval b = shared x.take()', READS, 'b.put()\nprintln("{await t}")'))
-    GAPS['function'] = (3702, program(B + HOOK, MADE + '\nval h = Hook(func() { b.put() })', READS, 'h.f()\nprintln("{await t}")'))
     GAPS['loop_val'] = (3703, program(CELL, 'val ms = [shared Mutex(c), shared Mutex(c)]\nfor i in range(2) {\n    val m = ms[i]\n'
                                       '    for k in range(3000) { m.lock().get().v += 1 }\n    spawn("t") {\n        var s = 0\n'
                                       '        for k in range(30000) { s += m.lock().get().v }\n        println("{s >= 0}")\n    }\n}'))
 
 
+def interfaces():
+    """The lock is inside an interface value (#3702)."""
+    alone = CELL + SV.split('func sv')[0] + BS
+    base, sv, held = CELL + SV + BX_SV, 'val b = sv(c)', 'val b: Sv = Bx(D(c, 1))'
+    cop, own, two = 'val b: Sv = Bs(shared Mutex(D(shared Cell(0), 1)))', held.replace('D(c', 'D(shared Cell(0)'), '\n'.join(held.replace('val b', 'val b' + i) for i in '12')
+
+    def over(name, setup, main, decls=''):
+        reader('interface.' + name, setup, main, decls, base)
+    over('handle', sv, 'b.put()')
+    over('argument', sv, 'go(b)', 'func go(b: shared Sv) { b.put() }\n')
+    over('local', held, 'b.put()')
+    over('lent', held, 'go(b)', 'func go(b: Sv) { b.put() }\n')
+    over('field', 'val a = App(sv(c))', 'a.b.put()', 'object App { val b: shared Sv }\n')
+    over('field_handle', 'val a = shared App(sv(c))', 'go(a)', 'object App { val b: shared Sv }\nfunc go(a: shared App) { a.b.put() }\n')
+    over('field_owned', 'val a = shared App(Bx(D(c, 1)))', 'a.b.put()', 'object App { val b: Sv }\n')
+    over('list', 'val bs = [sv(c)]', 'bs[0].put()')
+    over('loop', 'val bs = [sv(c)]', 'for b in bs { b.put() }')
+    over('map', 'var bs = Map[Int, shared Sv]()\nbs.put(1, sv(c))', 'val z = bs.get(1)\nif z != null { z.put() }')
+    over('optional', 'val b: shared Sv? = sv(c)', 'if b != null { b.put() }')
+    over('weak', sv + '\nval w = b.weak()', 'val u = w.shared()\nif u != null { u.put() }')
+    over('payload', 'val e = E.Some(sv(c))', 'go(e)', 'enum E { Some(shared Sv), None }\nfunc go(e: E) { match e { E.Some(b) -> { b.put() } E.None -> {} } }\n')
+    over('generic', 'val w = Wr[shared Sv](sv(c))', 'w.x.put()', 'object Wr[T] { val x: T }\n')
+    over('closure', sv + '\nval f = func() { b.put() }', 'f()')
+    over('defaulted', sv, 'b.twice()')
+    over('in_a_lock', 'val m = shared Mutex(sv(c))', 'go(m)', 'func go(m: shared Mutex[shared Sv]) {\n    val x = m.lock().get()\n    x.put()\n}\n')
+    over('two_implementors', 'val x: Sv = Nop(1)\nval bs = [shared x.take(), sv(c)]', 'bs[1].put()', NOP)
+    over('wrapped', 'val b: Out = Log(Bx(D(c, 1)))', 'b.put()', LOG)
+    over('handle_inside', 'val b: Sv = Far(shared Bx(D(c, 1)))', 'b.put()', FAR)
+    over('global_var', 'gb = sv(c)', 'go()', 'var gb: shared Sv? = null\nfunc go() {\n    val x = gb\n    if x != null { x.put() }\n}\n')
+    over('global_mutex', 'gm.lock().set(sv(c))', 'go()',
+         'val gm: Mutex[shared Sv?] = Mutex(null)\nfunc go() {\n    val x = gm.lock().get()\n    if x != null { x.put() }\n}\n')
+    for name, use in (('global_val', 'go()'), ('global_val_direct', 'gs.put()'), ('global_val_given', 'run(go)'),
+                      ('global_val_lambda', 'run(func() { go() })')):
+        REJECT['reader.interface.' + name] = program(
+            base + 'val gc = shared Cell(0)\nval gs = sv(gc)\nfunc go() { gs.put() }\nfunc run(f: func() -> Void) { f() }\n', 'val d = gc',
+            'val t = spawn("t") { return rd(d) }', use, 'println("{await t}")')
+    REJECT['reader.function.global'] = program(
+        B + 'val gc = shared Cell(0)\nval gb = shared Bx(D(gc, 1))\nval gf: threadsafe func() -> Void = func() { gb.put() }\nfunc go() { gf() }\n',
+        'val d = gc', 'val t = spawn("t") { return rd(d) }', 'go()', 'println("{await t}")')
+    writer('interface', held, 'b.put()', base=base)
+    REJECT['writer.interface.sent'] = program(base + 'val ch = Channel[shared Sv](1)\n', sv, beside(TAKE, 'ch.send(b)\nprintln("{rd(c)}")'))
+    apart('interface.two', two, 'b1.put()', 'b2.put()', base=base)
+    apart('interface.fields', 'val a = App(Bx(D(c, 1)), Bx(D(c, 1)))', 'a.b.put()', 'a.e.put()', 'object App {\n    val b: Sv\n    val e: Sv\n}\n', base)
+    apart('interface.outside_lock', LOCK + '\n' + held, 'for i in range(3000) { m.lock().get().c.v += 1 }', 'b.put()', base=base)
+    # An implementor that takes one lock here and another there.
+    apart('interface.two_locks', 'val b: Tw = Bz(D(c, 1), D(c, 2))', 'b.one()', 'b.other()', base=CELL + TW)
+    apart('interface.var_lock', 'val b: Tw = Bv(shared Mutex(D(c, 1)), shared Mutex(D(c, 2)))', 'b.one()', 'b.other()',
+          base=CELL + TW.split('object')[0] + BV)
+    apart('interface.lock_list', 'val b: Tw = Bl([shared Mutex(D(c, 1)), shared Mutex(D(c, 2))])', 'b.one()', 'b.other()',
+          base=CELL + TW.split('object')[0] + BL)
+    apart('interface.wrapped_twice', 'val b: Tw = Bw(Bx(D(c, 1)), Bx(D(c, 1)))', 'b.one()', 'b.other()',
+          base=base + TW.split('object')[0] + BW)
+    REJECT['apart.interface.elements'] = program(base, 'val bs: [Sv] = [Bx(D(c, 1)), Bx(D(c, 1))]', beside('bs[0].put()', 'bs[1].put()\nprintln("{await t}")', False))
+
+    def one(name, setup, task, main, decls='', into=None, base=base):
+        same('interface.' + name, setup, task, main, decls, base, into)
+    one('handle', own, 'b.put()', 'b.put()\nprintln("{b.get()}")')
+    one('named_before', held, 'b.put()', 'b.put()')
+    one('argument', own, 'go(b)', 'go(b)\nb.put()', 'func go(b: Sv) { b.put() }\n')
+    one('defaulted', own, 'b.twice()', 'b.put()\nb.twice()')
+    one('closure', own, 'run(func() { b.put() })', 'run(func() { b.put() })\nb.put()', 'func run(f: func() -> Void) { f() }\n')
+    one('field', 'val a = App(Bx(D(shared Cell(0), 1)))', 'a.b.put()', 'go(a)', 'object App { val b: Sv }\nfunc go(a: App) { a.b.put() }\n')
+    one('wrapped', 'val b: Out = Log(Bx(D(shared Cell(0), 1)))', 'b.put()', 'b.put()', LOG)
+    one('two_implementors', own, 'b.put()', 'b.put()', NOP + FAR + BS)
+    one('global', 'gs.put()', 'gs.put()', 'gs.put()\ngo()', 'val gs: Sv = Bx(D(shared Cell(0), 1))\nfunc go() { gs.put() }\n')
+    one('copied', cop + '\nval d = b.copy()', 'b.put()', 'b.put()', base=alone)
+    one('copied_twice', cop + '\nval d = b.copy()', 'd.put()', 'b.put()', into=OVER, base=alone)
+    one('two_of_their_own', own + '\n' + own.replace('val b', 'val d'), 'b.put()', 'd.put()')
+    ACCEPT['same.interface.workers'] = program(base, own, *(f'val t{i} = spawn("w") {{ b.put() return 1 }}' for i in range(4)),
+                                               'b.put()', 'println("{await t0} {await t1} {await t2} {await t3}")')
+    ACCEPT['same.interface.turns'] = program(alone, cop, 'for i in range(8) parallel { b.put() }')
+    ACCEPT['same.interface.parameter'] = (base + 'func f(b: Sv) {\n' + lines(beside('b.put()', 'b.put()')) + '}\n' + program('', own, 'f(b)'))
+    ACCEPT['same.interface.object'] = program(base + 'object Srv {\n    val b: Sv\n    func run() {\n' +
+                                              '    ' + lines(beside('self.b.put()', 'self.b.put()')).replace('\n', '\n    ').rstrip(' ') + '}\n}\n', 'var s = Srv(Bx(D(shared Cell(0), 1)))', 's.run()')
+    ACCEPT['interface.ended'] = program(base, sv, READS, 'println("{await t}")\nb.put()')
+    ACCEPT['interface.new_object'] = program(base, own, READS, 'b.put()\nprintln("{await t}")')
+    ACCEPT['interface.numbers'] = program(CELL + 'threadsafe interface Up { readonly func up() }\nobject Ct impl Up {\n    val m: Mutex[Int]\n    init() { self.m = Mutex(0) }\n'
+                                          '    readonly func up() {\n        val g = self.m.lock()\n        g.set(g.get() + 1)\n    }\n}\n',
+                                          'val x: Up = Ct()\nval b = shared x.take()', READS, 'b.up()\nprintln("{await t}")')
+    turns = 'for i in range(4) parallel { if i % 2 == 0 { b1.put() } else { b2.put() } }'
+    UNMARKED['turn_interfaces'] = program(alone, '\n'.join(cop.replace('val b', 'val b' + i) for i in '12'), turns)
+    UNMARKED['turn_interface_elements'] = program(alone, 'val bs: [Sv] = [Bs(shared Mutex(D(shared Cell(0), 1))), Bs(shared Mutex(D(shared Cell(0), 1)))]', 'for i in range(2) parallel { bs[i].put() }')
+    OVER['same.interface.sent'] = program(alone + 'val ch = Channel[Sv](1)\n', cop, beside(TAKE, 'ch.send(b.copy())\nb.put()'))
+
+
+def functions():
+    """The lock is inside what a function value captured (#3702)."""
+    base = B + HOOK
+    hook, tf = MADE + '\nval h = Hook(func() { b.put() })', 'func() { b.put() }'
+    of = 'func of(b: shared Bx) -> threadsafe func() -> Void { return func() { b.put() } }\n'
+    run = 'func run(f: threadsafe func() -> Void) { f() }\n'
+    ownh = 'val h = Hook(of(shared Bx(D(shared Cell(0), 1))))'
+
+    def over(name, setup, main, decls=''):
+        reader('function.' + name, setup, main, decls, base)
+    over('field', hook, 'h.f()')
+    over('field_handle', MADE + '\nval h = shared Hook(func() { b.put() })', 'go(h)', 'func go(h: shared Hook) { h.f() }\n')
+    over('typed', MADE + '\nval f: threadsafe func() -> Void = ' + tf, 'f()')
+    over('result', 'val f = of(shared Bx(D(c, 1)))', 'f()', of)
+    over('given', MADE + '\nval f = of(b)', 'run(f)', of + run)
+    over('given_lambda', MADE, 'run(' + tf + ')', run)
+    over('list', 'val fs = [of(shared Bx(D(c, 1)))]', 'for f in fs { f() }', of)
+    over('captured_lock', LOCK + '\nval h = Hook(func() { for i in range(3000) { m.lock().get().c.v += 1 } })', 'h.f()')
+    over('captured_function', hook + '\nval f = func() { h.f() }', 'f()')
+    over('captured_object', LOCK + '\nval a = Ax(m)\nval h = Hook(func() { a.put() })', 'h.f()',
+         'object Ax {\n    val m: shared Mutex[D]\n    readonly func put() { for i in range(3000) { self.m.lock().get().c.v += 1 } }\n}\n')
+    over('with_unsafe_twin', hook + '\nval k = shared Cell(1)\nval u = func() { k.v += 1 }\nu()', 'h.f()')
+    writer('function', hook, 'h.f()', base=base)
+    pool = 'val jobs = Channel[threadsafe func() -> Void](4)\n'
+    REJECT['writer.function.sent'] = program(base + of + pool, MADE, beside('val j = jobs.recv()\n        j()', 'jobs.send(of(b))\nprintln("{rd(c)}")'))
+    apart('function.two', TWO + '\nval h = Hook(func() { b1.put() })\nval k = Hook(func() { b2.put() })', 'h.f()', 'k.f()', base=base)
+    apart('function.two_results', TWO + '\nval f = of(b1)\nval g = of(b2)', 'f()', 'g()', of, base)
+    apart('function.two_in_one', TWO + '\nval f = func(i: Int) { if i == 0 { b1.put() } else { b2.put() } }', 'f(0)', 'f(1)', base=base)
+    apart('function.beside_handle', TWO + '\nval f = of(b1)', 'f()', 'b2.put()', of, base)
+    apart('function.captured_var', TWO + '\nvar b = b1\nval f = func() { b.put() }\nb = b2', 'b1.put()', 'f()', base=base)
+
+    def one(name, setup, task, main, decls='', into=None):
+        same('function.' + name, setup, task, main, decls, base, into)
+    one('field', OWN + '\nval h = Hook(func() { b.put() })', 'h.f()', 'h.f()\nb.put()')
+    one('typed', OWN + '\nval f: threadsafe func() -> Void = ' + tf, 'f()', 'f()\nb.put()')
+    one('result', ownh, 'h.f()', 'h.f()', of)
+    one('given', ownh + '\nval f = of(shared Bx(D(shared Cell(0), 1)))', 'f()', 'f()\nrun(f)', of + run)
+    one('two_closures', OWN + '\nval f = func() { b.put() }\nval g = func() { b.put() }', 'f()', 'g()')
+    one('with_unsafe_twin', ownh + '\nval k = shared Cell(1)\nval u = func() { k.v += 1 }\nu()', 'h.f()', 'h.f()', of)
+    ACCEPT['same.function.workers'] = program(base + of, ownh, 'for i in range(4) { spawn("w") { h.f() } }\nh.f()')
+    ACCEPT['same.function.turns'] = program(base + of, ownh, 'for i in range(8) parallel { h.f() }')
+    ACCEPT['function.pool_of_numbers'] = program(
+        CELL + pool, 'val m = shared Mutex(0)',
+        'val t = spawn("w") {\n    for i in range(2) {\n        val j = jobs.recv()\n        j()\n    }\n    return 1\n}',
+        'val u = spawn("w") {\n    for i in range(2) {\n        val j = jobs.recv()\n        j()\n    }\n    return 1\n}',
+        'for i in range(4) {\n    jobs.send(func() {\n        val g = m.lock()\n        g.set(g.get() + i)\n    })\n}', 'println("{await t} {await u} {m.lock().get()}")')
+    one('result_and_handle', OWN + '\nval f = of(b)', 'f()', 'b.put()', of, OVER)
+    OVER['same.function.sent'] = program(base + of + pool, OWN, beside('val j = jobs.recv()\n        j()', 'jobs.send(of(b))\nb.put()'))
+    one('copied', OWN + '\nval f = of(b)\nval g = f', 'f()', 'g()', of)
+    one('copied_field', OWN + '\nval h = Hook(of(b))\nval f = h.f\nval k = h', 'f()', 'k.f()', of)
+    one('made_into_field', OWN + '\nval f = of(b)\nval h = Hook(f)', 'f()', 'h.f()', of)
+    apart('function.copied', TWO + '\nval f = of(b1)\nval g = f\nval h = of(b2)', 'g()', 'h()', of, base)
+    # Another function of the type has two locks: only where the code does
+    # not show which one a value is does that take its name away.
+    twice = 'func many(a: shared Bx, b: shared Bx) -> threadsafe func() -> Void { return func() { a.put() b.put() } }\n'
+    one('beside_one_of_two_locks', OWN + '\nval f = func() { b.put() }\nval g = many(b, b)\ng()', 'f()', 'f()\nb.put()', twice)
+    one('hides_two_locks', TWO.replace('D(c, 1)', 'D(shared Cell(0), 1)') + '\nval g = many(b1, b2)', 'g()', 'g()', twice, OVER)
+    apart('function.hides_two_locks', TWO + '\nval g = many(b1, b2)', 'g()', 'g()', twice, base)
+
+
+def leaving():
+    """Does a call of a function value leave a task running? Then `await`
+    does not end what the task did (#3702)."""
+    take = 'func(shared Cell) -> Void'
+    left = 'spawn("x") { for i in range(30000) { c.v += 1 } }'
+    run = f'func run(f: {take}, c: shared Cell) {{ f(c) }}\n'
+    lk = f'func lk(c: shared Cell) {{ {left} }}\n'
+    quiet = 'func once(c: shared Cell) { for i in range(3000) { c.v += 1 } }\n'
+    ends = 'await t\nprintln("{rd(c)}")'
+
+    def row(name, decls, call, more='', setup=''):
+        t = 'val t = spawn("t") {\n    ' + call + '\n    return 1\n}'
+        REJECT['leaving.' + name] = program(CELL + run + lk + more + decls, setup, t, ends)
+        ACCEPT['ended.' + name] = program(CELL + run + quiet.replace('once', 'lk') + more.replace(left, 'c.v += 1') +
+                                          decls.replace(left, 'c.v += 1'), setup, t, ends)
+    row('function', '', 'run(lk, c)')
+    row('lambda', '', 'run(func(c: shared Cell) { lk(c) }, c)')
+    row('lambda_itself', 'func go(c: shared Cell) { run(func(c: shared Cell) { ' + left + ' }, c) }\n', 'go(c)')
+    row('method', 'object Wk {\n    val n: Int\n    readonly func go(c: shared Cell) { ' + left + ' }\n}\n',
+        'run(func(c: shared Cell) { Wk(1).go(c) }, c)')
+    row('interface', 'interface Go { readonly func go(c: shared Cell) }\nobject Wk impl Go {\n    val n: Int\n    readonly func go(c: shared Cell) { '
+        + left + ' }\n}\nfunc on(g: Go, c: shared Cell) { g.go(c) }\n', 'run(func(c: shared Cell) { on(Wk(1), c) }, c)')
+    row('init', 'object Wk {\n    val n: Int\n    init(c: shared Cell) {\n        self.n = 1\n        ' + left + '\n    }\n}\n',
+        'run(func(c: shared Cell) {\n        val w = Wk(c)\n        println("{w.n}")\n    }, c)')
+    row('generic', 'func ap[T](f: func(T) -> Void, x: T) { f(x) }\n', 'ap(lk, c)')
+    row('second_step', f'func pass(f: {take}, c: shared Cell) {{ run(f, c) }}\n', 'pass(lk, c)')
+    # What such a value captured is under its lock, and `c` is read after it.
+    of = 'func of(b: shared Bx) -> threadsafe func() -> Void { return func() { b.put() } }\n'
+    lv = 'func of(b: shared Bx) -> threadsafe func() -> Void { return func() { spawn("x") { b.put() println("x") } } }\n'
+    for name, setup, call in (('hidden', 'val h = of(b)', 'h()'), ('hidden_field', 'val h = Hook(of(b))', 'h.f()'),
+                              ('hidden_given', 'val h = of(b)', 'run(h)')):
+        for into, key, decl in ((REJECT, 'leaving.', lv), (ACCEPT, 'ended.', of)):
+            into[key + name] = program(B + HOOK + 'func run(f: threadsafe func() -> Void) { f() }\n' + decl, MADE + '\n' + setup,
+                                       'val t = spawn("t") {\n    ' + call + '\n    return 1\n}', ends)
+
+    # Where nothing beside the call names the function: only the type of the
+    # value tells what it may be.
+    held = 'threadsafe func(shared Bx) -> Void'
+    for key, into, left in (('leaving.', REJECT, 'spawn("x") { b.put() }'), ('ended.', ACCEPT, 'b.put()')):
+        base = B + 'func lk(b: shared Bx) { ' + left + ' }\n'
+        kept = base + f'val kept: {held} = lk\n'
+        jobs = base + f'val jobs = Channel[{held}](4)\n'
+        t = 'val t = spawn("t") {\n    %s\n    return 1\n}'
+        into[key + 'global'] = program(kept, MADE, t % 'kept(b)', ends)
+        into[key + 'global_in_call'] = program(
+            kept + 'func go(b: shared Bx, c: shared Cell) {\n    val t = spawn("t") {\n        kept(b)\n        return 1\n    }\n'
+            '    await t\n    println("{rd(c)}")\n}\n', MADE, 'go(b, c)')
+        into[key + 'sent'] = program(jobs, MADE, 'val p = spawn("p") {\n    jobs.send(lk)\n    return 1\n}\nawait p',
+                                     t % 'val j = jobs.recv()\n    j(b)', ends)
+
+
 def cells():
-    for part in (ways, guards, locks, neighbours, parts, pools, read_guards, channels, names):
+    for part in (ways, guards, locks, neighbours, parts, pools, read_guards, channels, names, interfaces, functions, leaving):
         part()
     out = [('reject', n, p) for n, p in REJECT.items()] + [('accept', n, p) for n, p in ACCEPT.items()]
     out += [('over', n, p) for n, p in OVER.items()] + [('gap', n, p) for n, (_, p) in GAPS.items()]

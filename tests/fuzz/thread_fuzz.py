@@ -2,13 +2,13 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--boxed]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden]
     thread_fuzz.py suite IRONC OUTDIR [--part K/N]
                                              fixed seeds and the stored cases; with --part,
                                              part K of them (0 the stored cases, 1 to N the
                                              seeds of SUITE, at most PART_SEEDS each)
     thread_fuzz.py parts [N]                 list the parts; fails unless there are N
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--boxed] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -251,7 +251,9 @@ With `--boxed` every lock that is made around a cell, or around an object
 that holds one, is the field of an object behind a `shared` handle (#3700),
 and a function that is given the lock is given that handle, or a guard of
 the lock. The trees, the races and the documented verdict are those of the
-program without it. `suite` runs it plain and with `--objects`.
+program without it. `suite` runs it plain and with `--objects`. With
+`--hidden` the function is given a `threadsafe func` that captured the
+handle instead, in place, by a `val` or in a field (#3702).
 
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
@@ -2617,7 +2619,7 @@ def cases(ironc, outdir, handles=False):
 # `thread_fuzz.py parts` then reports more parts, the count in
 # CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
 SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
-             'TURNS', 'POINTERS', 'STARTED', 'LENT', 'RECEIVERS', 'BOXED', 'OWNED')
+             'TURNS', 'POINTERS', 'STARTED', 'LENT', 'RECEIVERS', 'BOXED', 'HIDDEN', 'OWNED')
 SUITE = [
     ((), {}, 400, 'plain'),
     ((), {'handles': True}, 400, 'plain'),
@@ -2701,6 +2703,9 @@ SUITE = [
     # #3700: a lock reached through a `shared` handle to the object it is in.
     (('BOXED',), {}, 250, 'private'),
     (('BOXED',), {'objects': True}, 250, 'private'),
+    # #3702: the same, given as a `threadsafe func` that captured the handle.
+    (('BOXED', 'HIDDEN'), {}, 250, 'private'),
+    (('BOXED', 'HIDDEN'), {'objects': True}, 250, 'private'),
     # #3284: a turn's own element of a list global, beside every other use.
     (('OWNED',), {}, 400, 'plain'),
     (('OWNED', 'TURNS'), {'parallel': True}, 300, 'plain'),
@@ -2811,6 +2816,8 @@ def main(argv):
         os.environ['THREAD_FUZZ_RECEIVERS'] = '1'
     if '--boxed' in argv:
         os.environ['THREAD_FUZZ_BOXED'] = '1'
+    if '--hidden' in argv:
+        os.environ['THREAD_FUZZ_BOXED'] = os.environ['THREAD_FUZZ_HIDDEN'] = '1'
     if '--lent' in argv:
         os.environ['THREAD_FUZZ_LENT'] = '1'
     if '--promised' in argv:
