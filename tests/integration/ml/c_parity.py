@@ -58,18 +58,19 @@ def canon_literals(text):
     return LIT_USE.sub(lambda m: "_iron_lit_" + names.get(m.group(1), m.group(1)), text)
 
 
-TASK = re.compile(r"\b__(spawn|lambda)_(\d+)(?![0-9])")
-TASK_DEF = re.compile(r"\b__(spawn|lambda)_(\d+)\([^;{]*\) \{\n")
+TASK = re.compile(r"\b__(spawn|lambda|pfor)_(\d+)(?![0-9])")
+TASK_DEF = re.compile(r"\b__(spawn|lambda|pfor)_(\d+)\([^;{]*\) \{\n")
 SITE = re.compile(r'#define IRON_SITE ("(?:[^"\\]|\\.)*", \d+)')
 
 
 def canon_tasks(text):
-    """A spawned block's or lambda's function (`__spawn_86`) is numbered
-    among all of the program's, the library's included. Name each by the
-    source line its body starts at instead (the first IRON_SITE of its
-    definition), so that a library lambda the whole file keeps and the
-    pruned one does not leaves the others' names alone; one without a
-    site is numbered by first use in the file."""
+    """The function of a spawned block (`__spawn_86`), of a lambda or of the
+    body of a `parallel for` is numbered among all of the program's, the
+    library's included. Name each by the source line its body starts at
+    instead (the first IRON_SITE of its definition), so that a library
+    lambda the whole file keeps and the pruned one does not leaves the
+    others' names alone; one without a site is numbered by first use in
+    the file."""
     ids = {}
     seen = {}
     for m in TASK_DEF.finditer(text):
@@ -146,6 +147,10 @@ def main():
     for c in ps:
         known.update(IDENT.findall(c))
     for c in sorted(ws - ps):
+        if c.strip() in ("#else", "#endif"):
+            # Between the two forms of a declaration (a vector type, a clone):
+            # what the arms declare is compared by itself.
+            continue
         h = TYPE_HELPER.match(c.strip())
         if h and h.group(1).rsplit("_", 1)[0] in known:
             continue

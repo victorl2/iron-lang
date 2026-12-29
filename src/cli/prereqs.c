@@ -14,6 +14,7 @@
   #include <sys/wait.h>
   extern char **environ;
 #endif
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 /* ── Capturing the compiler's stderr ───────────────────────────────────── */
 
@@ -261,7 +262,7 @@ bool iron_cc_capture_finish(IronCcCapture *c, bool cc_failed) {
     if (c->fd >= 0) { close(c->fd); c->fd = -1; }
 #endif
     if (!c->path[0]) return false;
-    FILE *f = fopen(c->path, "rb");
+    FILE *f = (fopen)(c->path, "rb");   /* this process's own file */
     char *buf = NULL;
     size_t len = 0;
     if (f) {

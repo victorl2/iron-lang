@@ -27,6 +27,14 @@ static const char *const partly[] = {
     "no_tempo.xm", "starts_again_at_200.xm", "notes_after_the_last.xm", "notes_past_the_end.xm", "row_99.xm",
     "envelope_of_200_points.xm", "envelope_loops_at_250.xm", "loop_past_the_sample.xm", "loop_after_the_sample.xm",
     "sample_of_4_gb.xm", "repeats_no_sample.xm", "note_below_the_first.xm", "period_0.xm", "turns_round.xm",
+    "normal_9.obj", "no_normals.obj", "exponent.obj", "empty_words.obj", "long_name.mtl", "zeros.mtl",
+    "colors_past_white.glb", "image_without_type.glb", "image_past_the_end.glb", "joint_200.glb", "no_joints.glb",
+    "animation_of_a_year.glb", "animation_has_no_end.glb", "fewer_poses_than_times.glb",
+    "moved_by_four_numbers.glb", "times_at_an_odd_byte.glb",
+    /* The model without its animations, or the animations without the model. */
+    "names_past_the_end.iqm", "more_channels_than_frames_have.iqm", "frames_past_the_end.iqm",
+    "array_past_the_end.iqm", "mesh_past_its_corners.iqm", "mesh_past_its_triangles.iqm", "index_9.iqm",
+    "voxel_outside.vox",
 };
 
 typedef struct {
@@ -107,6 +115,81 @@ static int changed(bool shorter, const char *only) {
     return count;
 }
 
+/* A bone of bones.glb turns by a linear sampler and grows by a stepped one:
+ * each channel has its own way, not the one of the bone's last channel. */
+static void interpolation(void) {
+    char path[4096];
+    int count = 0;
+    snprintf(path, sizeof(path), "%s/good/bones.glb", assets);
+    ModelAnimation *animations = LoadModelAnimations(path, &count);
+    assert(count == 1 && animations[0].keyframeCount == 4 && animations[0].boneCount == 2);
+    Transform first = animations[0].keyframePoses[0][0], second = animations[0].keyframePoses[1][0];
+    assert(first.rotation.z == 0 && second.rotation.z > 0.4f && second.rotation.z < 0.6f);
+    assert(first.scale.y == second.scale.y);
+    UnloadModelAnimations(animations, count);
+}
+
+/* A face of any number of corners, on a line of any length, is a fan of
+ * triangles around its first corner (#3553). */
+static void polygons(void) {
+    enum { corners = 3000 };
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/good/scratch_%ld.obj", assets, (long)getpid());
+    FILE *file = fopen(path, "w");
+    assert(file);
+    for (int i = 0; i < corners; i++) fprintf(file, "v %d 0 0\n", i);
+    fprintf(file, "f");
+    for (int i = 1; i <= corners; i++) fprintf(file, " %d", i);
+    fprintf(file, "\nf 1 2 3%*s\nf 1 2\nf -1 -2 -3", 9000, "");
+    fclose(file);
+    Model model = LoadModel(path);
+    remove(path);
+    assert(model.meshCount == 1 && model.meshes[0].triangleCount == corners - 2 + 2);
+    const float *x = model.meshes[0].vertices;
+    for (int t = 0; t < corners - 2; t++, x += 9) assert(x[0] == 0 && x[3] == t + 1 && x[6] == t + 2);
+    assert(x[0] == 0 && x[3] == 1 && x[6] == 2);
+    assert(x[9] == corners - 1 && x[12] == corners - 2 && x[15] == corners - 3);
+    UnloadModel(model);
+
+    /* The faces of an object are in its mesh, cut into triangles or not. */
+    snprintf(path, sizeof(path), "%s/good/two_objects.obj", assets);
+    model = LoadModel(path);
+    assert(model.meshCount == 2);
+    assert(model.meshes[0].triangleCount == 4 && model.meshes[1].triangleCount == 5);
+    UnloadModel(model);
+}
+
+/* What an .m3d file holds is what the model has, deflated or not (#3552). */
+static void m3d_parts(const char *name) {
+    char path[4096];
+    int count = 0;
+    snprintf(path, sizeof(path), "%s/good/%s", assets, name);
+    Model model = LoadModel(path);
+    assert(model.meshCount == 2 && model.materialCount == 3);
+    assert(model.meshMaterial[0] == 1 && model.meshMaterial[1] == 2);
+    const Mesh *mesh = &model.meshes[0];
+    assert(mesh->triangleCount == 1 && mesh->vertices[3] == 1 && mesh->vertices[7] == 1);
+    assert(mesh->texcoords[2] == 1 && mesh->normals[2] == 1);
+    /* The second corner has two bones, the third too, the first one. */
+    assert(mesh->boneWeights[0] == 1 && mesh->boneIndices[0] == 0);
+    assert(mesh->boneWeights[4] < 0.4f && mesh->boneWeights[5] > 0.6f && mesh->boneIndices[5] == 1);
+    const MaterialMap *map = &model.materials[1].maps[MATERIAL_MAP_DIFFUSE];
+    assert(map->texture.width == 2 && map->texture.height == 1 && map->color.r == 255 && map->color.g == 0);
+    assert(model.materials[1].maps[MATERIAL_MAP_SPECULAR].value == 2.5f);
+    assert(model.materials[1].maps[MATERIAL_MAP_SPECULAR].texture.id == 0);
+    assert(model.skeleton.boneCount == 3 && model.skeleton.bones[1].parent == 0);
+    assert(strcmp(model.skeleton.bones[1].name, "knee") == 0 && model.skeleton.bindPose[1].translation.x == 1);
+    UnloadTexture(map->texture);
+    MemFree(model.currentPose); /* as Iron_model_unload() does */
+    MemFree(model.boneMatrices);
+    UnloadModel(model);
+    ModelAnimation *animations = LoadModelAnimations(path, &count);
+    assert(count == 1 && strcmp(animations[0].name, "walk") == 0);
+    assert(animations[0].keyframeCount == 100 / 17 && animations[0].boneCount == 3);
+    assert(animations[0].keyframePoses[0][1].translation.x == 1 && animations[0].keyframePoses[3][1].translation.y == 1);
+    UnloadModelAnimations(animations, count);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2 || argc == 3);
     assets = argv[1];
@@ -120,6 +203,10 @@ int main(int argc, char **argv) {
     Iron_audio_init();
     assert(Iron_window_is_ready() && Iron_audio_is_ready());
     int count = 0;
+    if (!part) interpolation();
+    if (!part) polygons();
+    if (!part) m3d_parts("everything.m3d");
+    if (!part) m3d_parts("inflated.m3d");
     if (!part || named) count += whole("good", part) + whole("bad", part);
     if (named || (part && strcmp(part, "short") == 0)) count += changed(true, named ? part : NULL);
     if (named || (part && strcmp(part, "damaged") == 0)) count += changed(false, named ? part : NULL);
