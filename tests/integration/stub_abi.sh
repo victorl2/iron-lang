@@ -71,6 +71,17 @@ pub object Res {
     pub func twice() -> Int { return self.id * 2 }
 }
 
+-- A field reader, a method missing from the stub and a method only
+-- the consumer declares can each have a free function's name (#1624).
+pub func res_id(r: Res) -> Int { return r.id + 10 }
+pub func ures_id(r: Res) -> Int { return res_id(r) + 20 }
+pub func local_read() -> Int { return 40 }
+object HiddenName {
+    val n: Int
+    readonly func read() -> Int { return self.n }
+}
+pub func hiddenname_read() -> Int { return HiddenName(50).read() + 1 }
+
 -- Names the compiler gives a meaning in the standard library: a type
 -- whose methods are native there, and prefixes of native functions.
 pub object Text {
@@ -278,6 +289,23 @@ func main() {
 }
 IRON
     [ "${want}" = "false" ] || fail "${mode} issue: expected false, got ${want}"
+
+    # The first case above does not call the colliding functions. Now
+    # call them directly, through a function value and inside the library.
+    run_case collisions <<'IRON'
+object Local {
+    val n: Int
+    readonly func read() -> Int { return self.n }
+}
+func main() {
+    val r = Res(2)
+    val read: func(Res) -> Int = res_id
+    println("{r.id()} {res_id(r)} {read(r)} {ures_id(r)}")
+    println("{local_read()} {Local(7).read()} {hiddenname_read()}")
+}
+IRON
+    [ "${want}" = "2 12 12 32
+40 7 51" ] || fail "${mode} collisions: got ${want}"
 
     run_case methods <<'IRON'
 func main() {

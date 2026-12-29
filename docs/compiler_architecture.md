@@ -253,6 +253,14 @@ consumer's own pass finds the method there and makes no second copy. It makes
 them for the instances of a generic object, which are its own.
 `tests/integration/stub_iface_defaults.sh` runs them.
 
+A free function of an archive has the same name in both builds
+(`plan_user_func_names`, `hir_lower.c`). Its HIR name starts with `@lib`,
+which no source name can do, and its C name with `Iron__iron_lib`.
+A private function also carries the package word from the stub's
+initialization and its length. The methods in either build cannot change
+these names, and two libraries can each define a private helper of the
+same name. An `extern func` keeps its C name.
+
 The two builds also each emit the types that cross between them. For an
 interface that means its tag enum, its union and its split list
 (`Iron_SplitList_<Iface>`), all of which a whole-program build shapes from

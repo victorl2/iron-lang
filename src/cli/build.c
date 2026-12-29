@@ -2957,7 +2957,21 @@ int iron_build(const char *source_path, const char *output_path,
     /* 6. Lower AST to HIR (module creates its own internal arena). From
      * here on a fixed-size array is its bounded-vector representation. */
     iron_type_fixed_arrays_as_bounded();
-    iron_hir_lower_set_archive(opts.emit_archive);
+    /* A library archive defines the initialization its stub declares,
+     * named after the package as the stub names it (#1612). */
+    char library_package[256];
+    library_package[0] = '\0';
+    if (opts.emit_archive) {
+        if (opts.pkg_name) {
+            snprintf(library_package, sizeof(library_package), "%s", opts.pkg_name);
+        } else {
+            char *derived = output_path ? NULL : derive_output_name(source_path);
+            archive_base_name(output_path ? output_path : derived ? derived : "",
+                              library_package, sizeof(library_package));
+            free(derived);
+        }
+    }
+    iron_hir_lower_set_archive(opts.emit_archive ? library_package : NULL);
     /* (read by the lowering already: iron_lir_prune_round_holds) */
     iron_lir_set_archive_abi(opts.emit_archive);
     IronHIR_Module *hir_module = iron_hir_lower((Iron_Program *)ast,
@@ -3102,20 +3116,6 @@ int iron_build(const char *source_path, const char *output_path,
         iron_lir_emit_set_line_directives(opts.debug_info && !opts.release);
         iron_lir_emit_set_count_allocations(opts.count_allocations);
         reserve_runtime_symbols();
-        /* A library archive defines the initialization its stub declares,
-         * named after the package as the stub names it (#1612). */
-        char library_package[256];
-        library_package[0] = '\0';
-        if (opts.emit_archive) {
-            if (opts.pkg_name) {
-                snprintf(library_package, sizeof(library_package), "%s", opts.pkg_name);
-            } else {
-                char *derived = output_path ? NULL : derive_output_name(source_path);
-                archive_base_name(output_path ? output_path : derived ? derived : "",
-                                  library_package, sizeof(library_package));
-                free(derived);
-            }
-        }
         iron_lir_emit_set_library_package(opts.emit_archive ? library_package : NULL);
         c_src = iron_lir_emit_c(ir_module, &arena, &diags, &optimize_info,
                                 &analysis.iface_registry,
