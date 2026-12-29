@@ -436,7 +436,7 @@ A window can be opened again after it was closed.
 <!-- unreleased -->
 ## Files that are not what they say
 
-A font, a picture or a sound that is short, damaged or something else
+A font, a picture, a sound or a 3D model that is short, damaged or something else
 altogether loads as a missing file does: the value is not valid
 (`is_valid()`), and `Font.load_data` gives no glyphs. That holds for a file
 and for a list given to a `load_from_memory`, and nothing outside the bytes
@@ -454,8 +454,11 @@ of the file is read, whatever its header says.
   or patterns without rows, is not loaded. A sample that was cut plays as far
   as it goes, and a loop that leaves its sample ends with it.
 
-The loaders of 3D models are not checked in this way: load those from files
-you trust.
+- A model (`.obj`, `.gltf`, `.glb`, `.iqm`, `.vox`, `.m3d`) with a corner, a triangle,
+  a joint or an array the file does not have is not loaded, and an animation
+  file like that gives no animations. An `.obj` whose normal or texture corner
+  is missing loads without it. A face may have any number of corners: it is cut
+  into triangles from its first corner.
 <!-- /unreleased -->
 
 ## Numbers outside a range

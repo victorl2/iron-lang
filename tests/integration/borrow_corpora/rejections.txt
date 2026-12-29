@@ -563,7 +563,6 @@ tests/integration/v4/regressions/extern_string_result.iron | E0374 | raw-memory
 tests/integration/v4/regressions/for_iface_list_impl_change_ok.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/for_iface_list_later_element_new_impl.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/for_iface_list_new_impl_by_callee.iron | E0377 | correct-rejection
-tests/integration/v4/regressions/for_iface_list_pin_ok.iron | E0377 | over-rejection
 tests/integration/v4/regressions/for_iface_list_within_capacity.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/http_poller_keep_alive.iron | E0379 | correct-rejection
 tests/integration/v4/regressions/iface_list_elem_method_assigned_kept.iron | E0377 | correct-rejection

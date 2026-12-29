@@ -67,7 +67,7 @@ The subset is chosen for what it covers per second:
 - run fixtures: the ones registered one by one for every section of the
   language definition, and a sample of the build-and-run corpus
   (`test_quick_fixtures_1` to `_4`): the first fixture of every directory
-  of `tests/integration/v4` and every second after it
+  of `tests/integration/v4` and every fourth after it
   (`IRON_QUICK_SAMPLE` in `tests/quick/CMakeLists.txt`), and the fixtures pinned
   in `tests/quick/fixtures.txt`, one or two programs for each list layout
   of the manual: `[T]`, `[T, layout: soa]`, `[I]`, `[I, unordered]`,
@@ -84,8 +84,8 @@ The subset is chosen for what it covers per second:
   (`test_stdlib_imports`, `test_stdlib_private`, `test_enum_visibility`,
   `test_reflection_visibility`), library stubs, packages and the command
   line;
-- the part of the Windows job that costs seconds (`test_windows_syntax`,
-  `test_fixture_tmp_paths`; see below).
+- the part of the Windows job that costs seconds (`test_fixture_tmp_paths`,
+  `test_node_import_paths`; see below).
 
 No absolute instruction budget is in it. `test_diagnostic_budget` was, and
 on 2026-12-24 main itself was over its 150 million instructions by the
@@ -105,7 +105,10 @@ programs; and #1901 made file operations return a `Result`, which showed
 that two run fixtures had always failed to write under `/tmp` on Windows.
 The Windows job takes most of an hour and nobody waits for it.
 
-Three tests of the subset now find these kinds on Linux:
+Three tests find these kinds on Linux. The second and the third are in the
+subset. The first was, until 2026-12-29: it takes all four processors for 40
+to 57 s, and the full suite runs it before anything is merged (#3775). Run it
+yourself after a change to C code that Windows builds.
 
 - `test_windows_syntax` (`scripts/ci/windows_syntax.py`) configures the
   tree for Windows with the MinGW-w64 cross compiler, which makes CMake
@@ -114,8 +117,8 @@ Three tests of the subset now find these kinds on Linux:
   built. It is skipped
   without the cross compiler (`apt install mingw-w64`), and a skipped
   test checks nothing: read the skipped lines of the report.
-  `IRON_REQUIRE_WINDOWS_SYNTAX=1` makes a missing compiler a failure; the
-  pull request check must install `mingw-w64` and set it. MinGW-w64 is not
+  `IRON_REQUIRE_WINDOWS_SYNTAX=1` makes a missing compiler a failure.
+  MinGW-w64 is not
   the Windows SDK the real build uses, and `src/util/os.h` leaves three
   declarations to MinGW-w64 that it makes itself for the SDK. Two kinds of
   difference the test finds for itself.
@@ -278,8 +281,8 @@ subset) holds the check to this on repositories it builds.
 
 ## The limit and its guard
 
-The limit is five minutes for the run of the subset with eight workers on
-the development machine, and on a GitHub-hosted Linux runner. It is the
+The limit is five minutes for the run of the subset on a GitHub-hosted
+Linux runner, with its four workers. It is the
 owner's decision; nothing in the repository raises it. The record holds
 it, not the clock of the run being checked: the speed of a hosted runner
 is not a property of the change (#2104, operator's decision of
@@ -288,7 +291,7 @@ is not a property of the change (#2104, operator's decision of
 What holds it:
 
 - `tests/quick/times.txt` is the recorded run of the subset: the wall time
-  with eight workers and the seconds of every test. `test_quick_budget`,
+  with four workers and the seconds of every test. `test_quick_budget`,
   itself in the subset and in the full suite, fails when the recorded wall
   time is over 300 seconds, when the recorded tests add up to more than
   1200 seconds (what the four processors of a hosted runner get through in
@@ -328,12 +331,40 @@ What the decision accepted: a test that became slower without failing is
 seen at the next `--record`, or in the check when the run as a whole
 doubles; the check does not see it before.
 
-Record after any change of the list, on a machine that is otherwise idle,
-with every fixture run:
+The record is taken where the check runs, on a hosted runner (#3775). A
+record of another machine compares two machines. Push the branch, then
+start the workflow by hand and take the file it uploads:
 
 ```sh
-IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs 8 --record
+gh workflow run quick.yml --ref BRANCH -f record=true
+gh run download RUN -n quick-times -D tests/quick
 ```
+
+It runs `IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs 4 --record`,
+which runs every fixture. A run in which a test needed a second pass is
+not recorded, and neither is one over the limit; the file it uploads is
+then the old one or one that `test_quick_budget` refuses.
+
+Record after any change of the list, and when the corpus has grown by about
+a tenth: the record does not see a test that became longer because it has
+more fixtures. Take three recordings. Hosted runners differ by about 1.6
+times in speed; the time of the build step tells them apart (about 50 s, 75 s
+and 110 s on 2026-12-29).
+Commit the one with the median sum of tests. When the median is over the
+limit, make the subset smaller; do not pick a faster runner's record.
+
+| run on 2026-12-29, 685 tests | build | tests | test-seconds |
+|---|---|---|---|
+| 52511555367 | 50 s | 219.0 s | 663.8 |
+| 52511567830, the record | 75 s | 293.0 s | 915.0 |
+| 52511542584, refused: over 300 s | 111 s | 348.8 s | 1095.2 |
+
+Six recordings on the same day with a larger subset (one fixture in three, or
+with `test_windows_syntax` and `lsp_stdlib_visibility`) had medians of 318 and
+358 s and were not used. A test that takes several processors costs more than
+its own time: `test_windows_syntax` took all four, so 52 s of it were 52 s of
+the run. The record is 7 s under the limit on a runner of middle speed: the
+next growth of the corpus needs a smaller subset.
 
 When the subset is over the limit, or close to it, take tests out of
 `tests/quick/tests.txt` or raise `IRON_QUICK_SAMPLE`; do not raise the limit.
@@ -385,16 +416,16 @@ The three it misses, and the kinds they stand for:
 
 - a wrong program that only its one run fixture shows, when that fixture is
   not in the sample (#1680: one fixture, at an odd position). The sample
-  holds every second fixture; the whole corpus would have caught this one
-  too, for about twice the fixture time;
+  held every second fixture then; the whole corpus would have caught this
+  one too, for about twice the fixture time;
 - a data race (#1583): the unit test passes without the fix unless it runs
   under ThreadSanitizer, which the subset leaves out;
 - a program wrongly rejected whose regression test is in the corpus of
   accepted programs of the borrow rule (#1580): only the whole-corpus
   borrow run (`test_borrow_corpus`, over a minute) checks it.
 
-The share depends on the sample: with every fourth fixture it was 34 of 40,
-with the whole corpus 38 of 40. This measures whether a bug of the kind
+The share depends on the sample: with every fourth fixture, as now, it was 34
+of 40, with the whole corpus 38 of 40. This measures whether a bug of the kind
 that was fixed would be seen if it came back, since the tests that show it
 were written with the fix; a new bug that no test describes yet is caught
 by neither the subset nor the full suite.
@@ -474,7 +505,10 @@ The job `quick` of `.github/workflows/quick.yml` runs `scripts/ci/quick.sh`
 on a GitHub-hosted Linux runner for every pull request, with a job limit of
 15 minutes. It does not use the self-hosted runners, whose queue can be an
 hour deep, and it has its own concurrency group, so only a newer push to
-the same pull request cancels it. It keeps the record of passes between runs in the Actions cache. It
+the same pull request cancels it. It keeps no
+record of passes between runs since #3776: hosted runners differ in
+processor and kernel, which are in the key, so it skipped fixtures in 1 of
+75 runs (#1798). It
 checks out the history of the pull request and of `origin/main`
 (`fetch-depth: 0`) and sets `QUICK_REQUIRE_BASE=1`, so that the file-list
 check runs and is not skipped.
