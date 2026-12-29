@@ -1007,8 +1007,9 @@ if(IRON_BUILD_GRAMMARS)
         LABELS "phase-m5-invariant;phase-m1-invariant")
 
     add_test(NAME test_grammar_keyword_drift_tree_sitter
-        COMMAND ${CMAKE_COMMAND} -E compare_files
-                "${_gr_ts_committed}" "${_gr_ts_gen}")
+        COMMAND ${CMAKE_COMMAND} "-DGENERATED=${_gr_ts_gen}"
+                -P "${CMAKE_SOURCE_DIR}/tests/grammars/tree_sitter/drift.cmake"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties(test_grammar_keyword_drift_tree_sitter PROPERTIES
         LABELS "phase-m5-invariant;phase-m1-invariant")
 
@@ -1333,7 +1334,7 @@ add_test(NAME diag_help_quality
         -DSOURCE=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/help_quality.iron
         -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/help_quality.expected_help
         -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
-# Exponent literals and tuple positions: a help line, and no cascade.
+# Incomplete exponents and tuple positions: a help line, and no cascade.
 add_test(NAME diag_literal_help
     COMMAND ${CMAKE_COMMAND}
         -DIRONC=$<TARGET_FILE:ironc>
@@ -1725,10 +1726,7 @@ if(NOT WIN32)
 
     add_test(
         NAME test_ironc_target_web_smoke
-        # Runs ironc build --target=web on a trivial fixture.
-        # Accepts either outcome: emcc found (banner on stdout) or emcc absent (install one-liner on stderr).
-        # Both prove dispatch reached build_web.c — neither is a parse error.
-        COMMAND /bin/sh -c "echo 'func main() {}' > /tmp/iron_test_target_web.iron && $<TARGET_FILE:ironc> build --target=web /tmp/iron_test_target_web.iron 2>&1 | grep -qE 'using emcc|emcc not found in PATH'"
+        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/integration/web/modules.sh $<TARGET_FILE:ironc>
     )
 endif()
 
@@ -2447,6 +2445,19 @@ if(NOT WIN32)
                 LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
                 PASS_REGULAR_EXPRESSION "plain_in_optional_matrix OK")
         endforeach()
+    endif()
+    # `"{a}"` for a `T?` is the call of T.to_string() (#3686): where the
+    # value lies by what to_string() does beside it, the same answer for a
+    # `T?` as for a `T` in the three modes; what is accepted runs the same.
+    if(NOT WIN32)
+        add_test(
+            NAME test_optional_text_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/optional_text_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_optional_text_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "optional_text_matrix OK")
     endif()
     # A `nocopy` value in an optional, given by value and read at the
     # caller's place after the place was left null or given another value
@@ -4816,6 +4827,16 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "match_payload_route_matrix OK")
 
+    # An optional handle given to a task by the ways it was given its object
+    # (#3785): one verdict with the plain handle, in every mode.
+    add_test(NAME test_optional_handle_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/optional_handle_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_optional_handle_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "optional_handle_matrix OK")
+
     # The matrix of #2745: every method that changes a list by how the list
     # is reached, under a view that is read afterwards. The methods are read
     # out of borrow_builtins.c, so one that is added there needs a cell.
@@ -6993,10 +7014,11 @@ if(Python3_EXECUTABLE)
         # object is recorded where the element lies by then (#3042), with
         # those that lend the object itself out of the variable (#3106) and
         # the same through a view (#3105) and out of a lambda or a task that
-        # captured the variable (#3107). Every 211th of the 85838 programs.
+        # captured the variable (#3107), or the object, out of a view of an
+        # array in the variable (#3688). Every 293rd of the 117722 programs.
         add_test(NAME test_for_round_lent_nocopy_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_nocopy_matrix.py
-                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 211 --valgrind)
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 293 --valgrind)
         set_tests_properties(test_for_round_lent_nocopy_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_lent_nocopy_matrix (OK|SKIPPED)")

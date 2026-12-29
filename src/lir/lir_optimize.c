@@ -9360,9 +9360,12 @@ static void prune_iter_pins(IronLIR_Module *module) {
                      * they were read from keeps it. So does a write of the
                      * element for a call that is lent the copy a loop has
                      * of it (#3106). */
-                    if (pin->call.converted || pin->call.of_loop_copy) {
+                    if (pin->call.converted || pin->call.of_loop_copy || pin->call.of_view) {
                         by_copy = true;
-                        copy_root = lent_place_root(fn, pin->call.args[0]);
+                        /* (What is written is the element the view reads a
+                         * copy of, and no slot says where that is, #3688.) */
+                        copy_root = pin->call.of_view ? IRON_LIR_VALUE_INVALID
+                                                      : lent_place_root(fn, pin->call.args[0]);
                         if (!writes) writes = iron_lir_shared_write_compute(module);
                     }
                 }

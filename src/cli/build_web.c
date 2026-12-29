@@ -677,36 +677,16 @@ int iron_build_web_link(const char *c_file_path, IronBuildOpts opts,
         use_temp_shell = 1;
     }
 
-    /* 3. Resolve source file paths (Iron runtime + util + web-compatible
-     *    stdlib, mirroring build_src_list in build.c but substituting
-     *    iron_time_web.c for iron_time.c and dropping iron_net*.c).
-     *
-     *    Files linked on web (13 .c files total + the emitted C):
-     *      src/util/stb_ds_impl.c
-     *      src/util/arena.c
-     *      src/util/strbuf.c
-     *      src/runtime/iron_string.c
-     *      src/runtime/iron_rc.c
-     *      src/runtime/iron_builtins.c
-     *      src/runtime/iron_threads.c
-     *      src/runtime/iron_collections.c
-     *      src/stdlib/iron_io.c
-     *      src/stdlib/iron_log.c
-     *      src/stdlib/iron_math.c
-     *      src/stdlib/iron_hint.c
-     *      src/stdlib/iron_time_web.c      (NOT iron_time.c)
-     *
-     *    Explicitly NOT linked on web:
-     *      src/stdlib/iron_net.c          (networking stdlib — Phase 14)
-     *      src/stdlib/iron_time.c         (native time shim — replaced by iron_time_web.c)
+    /* 3. Runtime and standard library for web. Time has its own shim,
+     * raylib is added separately, and check_web_imports rejects modules
+     * whose native implementation is unavailable here.
      *
      *    lib_dir comes from get_iron_lib_dir() in build.c, resolving to either
      *    ../lib/ (installed layout) or IRON_SOURCE_DIR (dev builds).
      */
     const char *iron_src_dir = lib_dir ? lib_dir : "src";
 
-#define IRON_WEB_SRC_COUNT 23
-    const char *rel_paths[IRON_WEB_SRC_COUNT] = {
+    const char *const rel_paths[] = {
         "util/stb_ds_impl.c",
         "util/arena.c",
         "util/strbuf.c",
@@ -731,8 +711,10 @@ int iron_build_web_link(const char *c_file_path, IronBuildOpts opts,
         "stdlib/iron_hint.c",
         "stdlib/iron_time_web.c",
         "stdlib/iron_json.c",
+        "stdlib/iron_encoding.c",
         "stdlib/iron_testing.c",   /* a package may import testing for its tests */
     };
+    enum { IRON_WEB_SRC_COUNT = sizeof(rel_paths) / sizeof(rel_paths[0]) };
     char *abs_paths[IRON_WEB_SRC_COUNT] = {0};
     for (int i = 0; i < IRON_WEB_SRC_COUNT; i++) {
         size_t need = strlen(iron_src_dir) + 1 + strlen(rel_paths[i]) + 1;

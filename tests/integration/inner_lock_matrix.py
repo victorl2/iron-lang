@@ -440,6 +440,7 @@ def items():
         'func go(q: Channel[shared Mutex[D]]) {\n    val x = q.recv()\n    for i in range(10000) { x.lock().get().c.v += 1 }\n}\n')
     row('in_place', sent, 'go(q)', 'func go(q: Channel[shared Bx]) { q.recv().put() }\n')
     row('or_stop', sent, 'go(q)', 'func go(q: Channel[shared Bx]) {\n    val x = q.recv_or_stop()\n    if x != null { x.put() }\n}\n')
+    row('next', sent, 'go(q)', 'func go(q: Channel[shared Bx]) {\n    val x = q.next()\n    if x != null { x.put() }\n}\n')
     row('handle', MADE + '\nval q = shared Channel[shared Bx](4)\nq.send(b)', 'go(q)', go.replace('q: Channel', 'q: shared Channel'))
     row('further', sent, 'on(q)', go + 'func on(q: Channel[shared Bx]) { go(q) }\n')
     row('recursive', sent, 'on(q, 2)', 'func on(q: Channel[shared Bx], n: Int) {\n    if n > 0 { on(q, n - 1) } else {\n        ' + use.replace('\n', '\n    ') + '\n    }\n}\n')
@@ -514,6 +515,9 @@ def items():
     fine('pool_in_a_loop', jobs, 'val done = Channel[Int](4)\nfor i in range(2) { spawn("w") { work(q, done) } }', new, 'println("{done.recv() + done.recv()}")',
          decls='func work(q: Channel[shared Job], done: Channel[Int]) {\n    while true {\n        val x = q.recv()\n        x.put()\n        done.send(x.get() - x.get())\n    }\n}\n')
     fine('pool_or_stop', jobs, pool, new, decls='func work(q: Channel[shared Job]) {\n    while true {\n        val x = q.recv_or_stop()\n        if x == null { break }\n        x.put()\n    }\n}\n')
+    until = 'func work(q: Channel[shared Job]) {\n    while true {\n        val x = q.next()\n        if x == null { break }\n        x.put()\n    }\n}\n'
+    fine('pool_closed', jobs, pool, new, 'q.close()', decls=until)
+    fine('pool_closed_by_a_call', jobs, pool, 'feed(q)', decls=until + 'func feed(q: Channel[shared Job]) {\n    for i in range(2) { q.send(shared Job()) }\n    q.close()\n}\n')
     fine('pipeline', jobs + '\nval p = Channel[shared Job](4)', 'for i in range(2) { spawn("w") { work(q, p) } }', new, 'println("{p.recv().get() >= 0}")',
          decls='func work(q: Channel[shared Job], p: Channel[shared Job]) {\n    val x = q.recv()\n    x.put()\n    p.send(x)\n}\n')
     # A function hands the item on, or sends what it is given; a job goes back on
@@ -553,6 +557,7 @@ def items():
     loose('next_kept', jobs, 'val ks = Channel[shared Cell](4)', 'for i in range(2) { spawn("w") { work(q, ks) } }',
           'q.send(shared Job(D(shared Cell(0), 1)))\nprintln("{rd(ks.recv())}")',
           decls=nxt + 'func work(q: Channel[shared Job], ks: Channel[shared Cell]) {\n    val x = next(q)\n    ks.send(x.m.lock().get().c)\n    x.put()\n}\n')
+    loose('closed', jobs, pool, f'for i in range(2) {{ q.send({mine}) }}\nq.close()', decls=until)
     loose('submit', jobs, pool, f'for i in range(2) {{\n    val j = {mine}\n    sub(q, j)\n}}', decls=work + give)
     loose('submit_other', jobs, pool, 'val u = shared Job(D(shared Cell(0), 1))\nfor i in range(2) { sub(q, u) }',
           decls=work + 'func sub(q: Channel[shared Job], j: shared Job) { q.send(shared Job(D(j.m.lock().get().c, 1))) }\n')

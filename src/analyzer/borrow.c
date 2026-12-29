@@ -52,7 +52,8 @@ static bool is_stub_file(const char *filename) {
 
 /* No Iron body to analyze: an `extern func`, a runtime stub of the standard
  * library, a declaration read from a library's `.iron-stub`. The test for a
- * runtime stub is the one lowering uses (hir_lower.c). */
+ * runtime stub is the one lowering uses (hir_lower.c): a generic instance made
+ * from a stub has its body here, even an empty one (#1694). */
 bool iron_borrow_decl_is_foreign(const Iron_Node *d) {
     /* A body set aside (stdlib_reach.h) is still an Iron body: calls
      * resolve to it as they would to the whole function. */
@@ -60,12 +61,12 @@ bool iron_borrow_decl_is_foreign(const Iron_Node *d) {
     if (d->kind == IRON_NODE_FUNC_DECL) {
         const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
         if (fd->is_extern || !fd->body) return true;
-        return empty_block(fd->body) && is_stub_file(fd->span.filename);
+        return !fd->is_generic_instance && empty_block(fd->body) && is_stub_file(fd->span.filename);
     }
     if (d->kind == IRON_NODE_METHOD_DECL) {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
         if (!md->body) return true;
-        return empty_block(md->body) && is_stub_file(md->span.filename);
+        return !md->is_generic_instance && empty_block(md->body) && is_stub_file(md->span.filename);
     }
     return false;
 }
