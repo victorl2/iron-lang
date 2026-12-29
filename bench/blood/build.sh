@@ -19,8 +19,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 dir=${BLOOD_BENCH_DIR:-$HOME/.cache/iron-blood-bench}
 IRONC=${IRONC:-ironc} BLOOD=${BLOOD:-blood}
 src=$dir/src/blood tests=$dir/src/blood-benchmarks/benches deps=$dir/deps ws=$dir/ws
-rm -rf "$dir/bin" "$dir/archives" "$dir/build.json"
-mkdir -p "$dir/bin" "$dir/archives"
+rm -rf "$dir/bin" "$dir/archives" "$dir/lz4" "$dir/build.json"
+mkdir -p "$dir/bin" "$dir/archives" "$dir/lz4"
 bin=$(cd "$dir/bin" && pwd)
 
 case $(uname -sm) in
@@ -40,7 +40,7 @@ fi
 
 # json_stream, floats and the others are what a program would be: a release
 # build, for the processor the others are built for.
-for p in log_search json_filter json_filter_modes json_stream json_stream_modes floats gzip_files; do
+for p in log_search json_filter json_filter_modes json_stream json_stream_modes floats gzip_files lz4_files; do
     "$IRONC" build --release --target-cpu="$IRON_CPU" "$here/$p.iron" -o "$bin/iron_$p"
 done
 
@@ -69,6 +69,9 @@ if command -v "$BLOOD" >/dev/null; then
     rm -rf "$ws/float" && mkdir -p "$ws/float" && cp "$tests"/float-url/float/blood/* "$ws/float/"
     workspace zlib bench
     mkdir -p "$ws/zlib/bench" && cp "$tests"/zlib/blood/*.blood "$ws/zlib/bench/"
+    workspace lz4 pkg/lz4 bench
+    mkdir -p "$ws/lz4/pkg" "$ws/lz4/bench"
+    cp -R "$src/pkg/lz4" "$ws/lz4/pkg/lz4" && cp "$tests"/lz4/blood/*.blood "$ws/lz4/bench/"
     workspace tools pkg/regex pkg/walk pkg/verify pkg/binfmt pkg/tar apps/bgrep apps/bjq apps/bdev apps/bbench
     mkdir -p "$ws/tools/pkg" "$ws/tools/apps"
     for p in regex walk verify binfmt tar; do cp -R "$src/pkg/$p" "$ws/tools/pkg/$p"; done
@@ -77,10 +80,11 @@ if command -v "$BLOOD" >/dev/null; then
     cp -R "$here/blood" "$ws/controls/controls"
     (cd "$ws/json" && "$BLOOD" load .)
     (cd "$ws/float" && "$BLOOD" load .)
-    for w in zlib tools controls; do (cd "$ws/$w" && "$BLOOD" load --stage-only .); done
+    for w in zlib lz4 tools controls; do (cd "$ws/$w" && "$BLOOD" load --stage-only .); done
     blood_build json bench_json.main blood-json-thin --lto=thin
     blood_build float float_bench.main float_blood_thin --lto=thin
     blood_build zlib zdriver.main zlib-blood
+    blood_build lz4 lz4bench.main lz4-blood
     blood_build tools bgrep.main bgrep
     blood_build tools bjq.main bjq
     blood_build tools bbench.main bbench
@@ -91,6 +95,8 @@ fi
 
 lib=$deps/libdeflate-1.27
 "$CC" -O3 -DNDEBUG $march -I"$lib" "$tests/zlib/c/main.c" "$lib"/lib/*.c "$lib/lib/$lib_arch"/*.c -o "$bin/zlib-libdeflate"
+lz4=$deps/lz4-1.10.0/lib
+"$CC" -O3 $march -DNDEBUG -I"$lz4" "$tests/lz4/c/main.c" "$lz4"/lz4.c "$lz4"/lz4frame.c "$lz4"/lz4hc.c "$lz4"/xxhash.c -o "$bin/lz4-c"
 $CXX -O3 -std=c++17 $march -DUSE_FAST_FLOAT -I"$deps" "$tests/float-url/float/cpp/main.cpp" -o "$bin/float_fast_float"
 $CXX -O3 -std=c++17 $march $extra -flto=thin -fuse-ld=lld -DSIMDJSON_EXCEPTIONS=0 -I"$deps/simdjson" \
     "$tests/json/cpp/simdjson_bench.cpp" "$deps/simdjson/simdjson.cpp" -o "$bin/simdjson_bench"
@@ -113,6 +119,21 @@ PY
         "$bin/zlib-libdeflate" vz 1 $level "$check" "$dir"/data/silesia/*
     fi
 done
+# lz4: liblz4 writes the blocks and frames that are decompressed, and reads
+# the ones the others write. Iron's have to be liblz4's, byte for byte.
+"$bin/lz4-c" dump_c 1 "$dir/lz4" "$dir"/data/silesia/*
+for p in iron_lz4_files lz4-blood; do
+    [ -x "$bin/$p" ] || continue
+    rm -rf "$check" && mkdir -p "$check"
+    for mode in bc fc; do "$bin/$p" $mode 1 "$check" "$dir"/data/silesia/* > "$check/log" 2>&1; done
+    "$bin/lz4-c" verify_b 1 "$check" "$dir"/data/silesia/*
+    "$bin/lz4-c" verify_f 1 "$check" "$dir"/data/silesia/*
+    [ $p = iron_lz4_files ] || continue
+    for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
+        cmp "$check/b$i.lz4b" "$dir/lz4/cb$i.lz4b"
+        cmp "$check/f$i.lz4" "$dir/lz4/cf$i.lz4"
+    done
+done
 rm -rf "$check"
 "$bin/zlib-libdeflate" zc 1 6 "$dir/archives" "$dir"/data/silesia/*
 "$bin/iron_gzip_files" c 1 6 "$dir/archives" "$dir"/data/silesia/*
@@ -125,6 +146,6 @@ e = os.environ
 c = re.search(r"version (\S+)", e["C_VERSION"])[1]
 json.dump({"iron_version": e["IRON_VERSION"].split()[0], "cpu": e["CPU"], "iron_cpu": e["IRON_CPU"], "march": e["MARCH"],
            "versions": {"iron": e["IRON_VERSION"], "blood": e["BLOOD_VERSION"].removeprefix("blood "), "c": f"clang {c}",
-                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "fast_float": "9.0.1", "simdjson": "5.4.1",
+                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "liblz4": "1.10.0", "fast_float": "9.0.1", "simdjson": "5.4.1",
                         "ripgrep": "16.0.0", "jq": "1.8.2"}}, open(sys.argv[1], "w"), indent=1)
 PY
