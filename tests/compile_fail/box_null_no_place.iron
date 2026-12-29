@@ -1,0 +1,9 @@
+-- The receiver of a method and an expression statement give `Box.null()`
+-- no element type (#3369): the C named a type that does not exist.
+func main() {
+    println("{Box.null().is_null()}")
+    println("{Box(Box.null()).is_null()}")
+    if Box.null().is_null() { println("empty") }
+    Box.null()
+    Mutex(Box.null())
+}

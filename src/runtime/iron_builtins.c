@@ -48,6 +48,15 @@ void Iron_assert(bool cond, Iron_String msg) {
     }
 }
 
+#ifdef iron_assert_text_failed
+#undef iron_assert_text_failed
+IRON_COLD_FN _Noreturn void iron_assert_text_failed(const char *text, size_t len);
+#endif
+void iron_assert_text_failed(const char *text, size_t len) {
+    Iron_assert(false, iron_string_from_literal(text, len));
+    abort();
+}
+
 /* ── read_file ──────────────────────────────────────────────────────────── */
 
 /* read_file without the panic (the --debug wrapper in iron_runtime.h traps

@@ -27,3 +27,112 @@ object IronTaskTicket {
 nocopy object IronTaskHandle {
     val ticket: shared IronTaskTicket
 }
+
+-- Tasks that belong together and can be asked to stop (manual 7.6, #3348).
+-- `spawn("name", group) { ... }` starts one. The end of the group waits for
+-- every task started in it, and does not ask them to stop.
+--
+-- To ask is `cancel()`, a time limit, the first Err of `all` and the winner
+-- of `race`. The task sees it in `Tasks.cancelled()` and in the waits that
+-- end early; it is never stopped in the middle. Each of these three waits
+-- for the tasks it was given, and gives every answer.
+-- (the handles are the runtime's own pointers, as in Pool)
+//iron:noborrow
+nocopy object TaskGroup {
+    val handle: *unchecked UInt8
+
+    init() {
+        self.handle = iron_task_group_open()
+    }
+
+    drop {
+        iron_task_group_close(self.handle)
+    }
+
+    -- Asks every task of the group to stop, and the groups those tasks
+    -- started. Does not wait: `await`, or the end of the group, does. A task
+    -- started in the group from now on starts as asked.
+    readonly func cancel() { iron_task_group_cancel(self.handle) }
+
+    -- The answer of `task`. After `ms` milliseconds the task is asked to
+    -- stop, and still waited for: the answer is its own, `Ok` when it was
+    -- done after all. This is the one `await` of the handle.
+    //iron:noborrow
+    readonly func await_within[T](ms: Int, task: Task[T]) -> T {
+        val watch = iron_task_watch_open(self.handle, 1, "await_within")
+        iron_task_watch_add(watch, task.ticket)
+        iron_task_watch_within(watch, ms)
+        return await task
+    }
+
+    -- Every answer, in the order of `tasks`. The first Result.Err asks the
+    -- other tasks of the list to stop.
+    //iron:noborrow
+    readonly func all[T](tasks: [Task[T]]) -> [T] {
+        val watch = iron_task_watch_open(self.handle, tasks.len(), "all")
+        var i = 0
+        while i < tasks.len() {
+            iron_task_watch_add(watch, tasks[i].ticket)
+            i += 1
+        }
+        iron_task_watch_all(watch)
+        var answers: [T] = []
+        i = 0
+        while i < tasks.len() {
+            answers.push(await tasks[i])
+            i += 1
+        }
+        return answers.take()
+    }
+
+    -- Every answer: first that of the task that finished first, then the
+    -- others in the order of `tasks`. The first to finish wins, also with a
+    -- Result.Err, and the others are asked to stop.
+    //iron:noborrow
+    readonly func race[T](tasks: [Task[T]]) -> [T] {
+        val watch = iron_task_watch_open(self.handle, tasks.len(), "race")
+        var i = 0
+        while i < tasks.len() {
+            iron_task_watch_add(watch, tasks[i].ticket)
+            i += 1
+        }
+        val first = iron_task_watch_race(watch)
+        var answers: [T] = []
+        i = 0
+        while i < tasks.len() {
+            if i == first { answers.insert(0, await tasks[i]) }
+            else { answers.push(await tasks[i]) }
+            i += 1
+        }
+        return answers.take()
+    }
+}
+
+//iron:caps none
+object Tasks {
+    -- Was the task that runs this asked to stop? False in `main` and in a
+    -- task of no group. A turn of a parallel `for` answers for the task the
+    -- loop is in.
+    -- (a question to the runtime, which answers from a record of its own)
+    //iron:noborrow
+    static func cancelled() -> Bool { return iron_task_cancelled() }
+}
+
+//iron:caps spawn
+extern func iron_task_group_open() -> *unchecked UInt8
+//iron:caps none
+extern func iron_task_group_close(group: *unchecked UInt8)
+//iron:caps none
+extern func iron_task_group_cancel(group: *unchecked UInt8)
+//iron:caps none
+extern func iron_task_watch_open(group: *unchecked UInt8, count: Int, call: String) -> *unchecked UInt8
+//iron:caps none
+extern func iron_task_watch_add(watch: *unchecked UInt8, ticket: shared IronTaskTicket)
+//iron:caps none
+extern func iron_task_watch_within(watch: *unchecked UInt8, ms: Int)
+//iron:caps none
+extern func iron_task_watch_all(watch: *unchecked UInt8)
+//iron:caps none
+extern func iron_task_watch_race(watch: *unchecked UInt8) -> Int
+//iron:caps none
+extern func iron_task_cancelled() -> Bool

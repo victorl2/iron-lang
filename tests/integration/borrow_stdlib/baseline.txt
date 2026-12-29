@@ -6,14 +6,15 @@ module arena.iron verified=0 vouched=0 foreign=7
 module atomic.iron verified=12 vouched=0 foreign=8
 module binary.iron verified=35 vouched=0 foreign=1
 module box.iron verified=0 vouched=0 foreign=6
-module channel.iron verified=0 vouched=0 foreign=4
-module concurrency.iron verified=0 vouched=2 foreign=2
+module channel.iron verified=0 vouched=0 foreign=6
+module concurrency.iron verified=0 vouched=6 foreign=12
 module compress.iron verified=34 vouched=0 foreign=18
 module crypto.iron verified=36 vouched=0 foreign=26
 module decimal.iron verified=32 vouched=0 foreign=0
 module encoding.iron verified=0 vouched=0 foreign=9
 module filehandle.iron verified=2 vouched=0 foreign=8
 module float.iron verified=0 vouched=0 foreign=1
+module float_text.iron verified=26 vouched=0 foreign=0
 module hint.iron verified=0 vouched=0 foreign=2
 module http.iron verified=12 vouched=0 foreign=54
 module image.iron verified=29 vouched=0 foreign=0
@@ -27,7 +28,7 @@ module kernels/json.iron verified=45 vouched=1 foreign=19
 module kernels/mysql_length.iron verified=6 vouched=0 foreign=0
 module list.iron verified=0 vouched=0 foreign=5
 module log.iron verified=0 vouched=0 foreign=5
-module math.iron verified=3 vouched=0 foreign=21
+module math.iron verified=19 vouched=0 foreign=21
 module ml.iron verified=144 vouched=0 foreign=62
 module ml_autograd.iron verified=48 vouched=0 foreign=27
 module ml_cuda.iron verified=6 vouched=0 foreign=3
@@ -43,6 +44,11 @@ module os.iron verified=1 vouched=0 foreign=8
 module ptr.iron verified=0 vouched=0 foreign=2
 module raylib.iron verified=29 vouched=0 foreign=709
 module regex.iron verified=29 vouched=0 foreign=12
+module regex_engine.iron verified=13 vouched=0 foreign=0
+module regex_parse.iron verified=71 vouched=0 foreign=0
+module regex_program.iron verified=41 vouched=0 foreign=0
+module regex_search.iron verified=52 vouched=0 foreign=0
+module regex_unicode.iron verified=6 vouched=0 foreign=0
 module result.iron verified=7 vouched=0 foreign=0
 module rwlock.iron verified=0 vouched=0 foreign=9
 module string.iron verified=5 vouched=0 foreign=30
@@ -54,6 +60,10 @@ module url.iron verified=28 vouched=0 foreign=0
 module websocket.iron verified=0 vouched=0 foreign=19
 vouched concurrency.iron Pool.drop
 vouched concurrency.iron Pool.init
+vouched concurrency.iron TaskGroup.cancel
+vouched concurrency.iron TaskGroup.drop
+vouched concurrency.iron TaskGroup.init
+vouched concurrency.iron Tasks.cancelled
 vouched kernels/json.iron json_compact_walk
 exclude hashable.iron | declares the Hashable interface only: its two methods have no body and no stub
 exclude map.iron | declares the Map object only: its methods are resolved by name in the compiler

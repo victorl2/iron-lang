@@ -1,0 +1,15 @@
+-- A pointer to an element of a bounded vector: a write to the vector has to
+-- ask whether the pointer ends (IRON_PLACE_WRITTEN, #2848).
+object Part {
+    var n: Int
+
+    init(n: Int) { self.n = n }
+}
+
+var parts: [Part; <=3] = [Part(1), Part(2)]
+
+func main() {
+    val p: *Part = parts[1]
+    parts = [Part(3), Part(4), Part(5)]
+    println("{p.n}")
+}
