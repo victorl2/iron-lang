@@ -165,7 +165,7 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         if (p->to_result || p->to_param || p->task.line || p->escapes || p->restructures || p->resets ||
             p->releases || p->consumes || p->stale || p->calls || p->writes || p->changes || p->lent ||
-            p->shared_writes || p->hands || p->replaces)
+            p->shared_writes || p->hands || p->shared_read_count || p->replaces)
             return false;
     }
     return true;
@@ -396,6 +396,41 @@ bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *fiel
     return true;
 }
 
+/* Is every object `way` leads to one of those of `by`? */
+static bool way_covered(const char *way, const char *by) {
+    size_t n = strlen(by);
+    if (n == 0 || by[n - 1] != '*') return strcmp(way, by) == 0;
+    if (n == 1) return true;
+    n -= 2;   /* `m.*`: `m` itself and what is beneath */
+    return strncmp(way, by, n) == 0 && (way[n] == '\0' || way[n] == '.');
+}
+
+bool iron_borrow_summary_add_read(Iron_BorrowParamSummary *p, const char *way, Iron_Arena *arena) {
+    if (!p || !way) return false;
+    for (int i = 0; i < p->shared_read_count; i++)
+        if (way_covered(way, p->shared_reads[i])) return false;
+    const char **next = BORROW_ARRAY(arena, const char *, (size_t)p->shared_read_count + 1);
+    int n = 0;
+    bool placed = false;
+    way = summary_string(arena, way, strlen(way));
+    for (int i = 0; i < p->shared_read_count; i++) {
+        if (way_covered(p->shared_reads[i], way)) continue;
+        if (!placed && strcmp(way, p->shared_reads[i]) < 0) {
+            next[n++] = way;
+            placed = true;
+        }
+        next[n++] = p->shared_reads[i];
+    }
+    if (!placed) next[n++] = way;
+    if (n > IRON_BORROW_READ_MAX) {
+        next[0] = "*";
+        n = 1;
+    }
+    p->shared_reads = next;
+    p->shared_read_count = n;
+    return true;
+}
+
 static bool set_fact(bool *flag, Iron_Span *cause, Iron_Span from) {
     if (*flag) return false;
     *flag = true;
@@ -435,6 +470,8 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->hands_field) changed |= iron_borrow_summary_hand_field(d, p->hands_field);
+        for (int k = 0; k < p->shared_read_count; k++)
+            changed |= iron_borrow_summary_add_read(d, p->shared_reads[k], arena);
         /* consumes requires a definite callee. */
         if (p->lent && !d->lent) { d->lent = true; changed = true; }
         if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }
@@ -628,6 +665,8 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
         if (p->changes) text_add(t, "changes(%s)", p->name);
         if (p->shared_writes & IRON_BORROW_SHARED_OWN) text_add(t, "writes-shared(%s)", p->name);
         if (p->shared_writes & IRON_BORROW_SHARED_WITHIN) text_add(t, "writes-within(%s)", p->name);
+        for (int k = 0; k < p->shared_read_count; k++)
+            text_add(t, *p->shared_reads[k] ? "reads-within(%s.%s)" : "reads-shared(%s)", p->name, p->shared_reads[k]);
         if (p->hands & IRON_BORROW_HANDS_RESULT) text_add(t, "hands(%s>result)", p->name);
         if (p->hands & IRON_BORROW_HANDS_OUT_OF) text_add(t, "hands(%s.part>result)", p->name);
         if (p->hands & IRON_BORROW_HANDS_IN_RESULT) text_add(t, "hands-part(%s>result)", p->name);
@@ -1547,7 +1586,7 @@ void iron_borrow_summaries_set_caller(Iron_BorrowSummaries *table, const Iron_No
 
 static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), releases(a), "
-    "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), hands(a>result), hands(a.part>result), hands-part(a>b), hands-part(a>self.f), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
+    "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), reads-shared(a), reads-within(a.m), hands(a>result), hands(a.part>result), hands-part(a>b), hands-part(a>self.f), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(guarded), detaches, main-thread, none";
 
 typedef struct {
@@ -1949,6 +1988,20 @@ static void read_item(Hint *h, const char *s, size_t len) {
             if (slot >= 0)
                 sum->params[slot].shared_writes |= is_word(name, name_len, "writes-shared")
                                                        ? IRON_BORROW_SHARED_OWN : IRON_BORROW_SHARED_WITHIN;
+            return;
+        }
+        if (is_word(name, name_len, "reads-shared") || is_word(name, name_len, "reads-within")) {
+            const char *dot = memchr(arg, '.', arg_len);
+            size_t of = dot ? (size_t)(dot - arg) : arg_len;
+            if (!dot != is_word(name, name_len, "reads-shared") || (dot && of + 1 == arg_len)) {
+                hint_error(h, "name the parameter, or the way from it to the handle: reads-shared(a), reads-within(a.m)",
+                           "invalid item `%.*s` in `//iron:summary`", shown, s);
+                return;
+            }
+            int slot = slot_of(h, arg, of);
+            if (slot >= 0)
+                iron_borrow_summary_add_read(&sum->params[slot],
+                                             dot ? summary_string(h->arena, dot + 1, arg_len - of - 1) : "", h->arena);
             return;
         }
         if (is_word(name, name_len, "hands") || is_word(name, name_len, "hands-part")) {

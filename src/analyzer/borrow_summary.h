@@ -48,6 +48,11 @@ typedef enum {
 #define IRON_BORROW_HANDS_OUT_OF    ((uint64_t)1 << 61)   /* the result is a handle found in it */
 #define IRON_BORROW_ANY_FIELD "*"
 #define IRON_BORROW_HANDS_SLOTS     61
+/* The steps kept of a place that is read through a handle, and the places
+ * kept of one parameter: past either, anything beneath. */
+#define IRON_BORROW_READ_ITEM  "[]"
+#define IRON_BORROW_READ_STEPS 4
+#define IRON_BORROW_READ_MAX   8
 
 typedef struct Iron_BorrowParamSummary {
     const char *name;         /* `self` for the receiver */
@@ -104,6 +109,14 @@ typedef struct Iron_BorrowParamSummary {
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */
     const char *hands_field;
+    /* The objects behind `shared` handles that may be read, each by the
+     * way from the parameter to the handle: `` for the handle it is,
+     * `m`, `book.levels`, `xs.[]` for one in it, and `m.*` or `*` for any
+     * at the end of the way or beneath (#3852, borrow_handles.c). Sorted,
+     * none covered by another. The thread rule's alone. In the hint syntax
+     * `reads-shared(a)` and `reads-within(a.m)`. */
+    const char *const *shared_reads;
+    int         shared_read_count;
     /* The result stands for it: what is later stored in the result is
      * stored in the parameter too (a lock guard and its lock). In the hint
      * syntax `result>a`. */
@@ -321,6 +334,9 @@ int iron_borrow_summary_slot(const Iron_BorrowSummary *s, const Iron_Node *calle
 /* The facts of one slot; those of the default when `s` is NULL or the slot
  * is out of range. Never NULL. */
 const Iron_BorrowParamSummary *iron_borrow_summary_param(const Iron_BorrowSummary *s, int slot);
+
+/* Adds a way to `shared_reads`; false when it is covered already. */
+bool iron_borrow_summary_add_read(Iron_BorrowParamSummary *p, const char *way, Iron_Arena *arena);
 
 /* May the loans of slot `from` end up in something reached from slot `to`? */
 bool iron_borrow_summary_flows(const Iron_BorrowSummary *s, int from, int to);

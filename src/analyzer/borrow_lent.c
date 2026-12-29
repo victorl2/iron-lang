@@ -28,6 +28,10 @@
  * of a parameter is a write of anything under the argument, as a write of
  * a captured `var` is for the rest of the rule.
  *
+ * What a callee reads through the `shared` handles in what it is given is
+ * its summary's too (#3852): the way from the value to each handle, which
+ * use_reads takes to the object by the types along it.
+ *
  * What is not lent is no concern of this rule: an object, an optional, a
  * tuple or an enum a task captures from a `val` is a copy of its own, and
  * one a function is given by value is protected by the run time for as
@@ -37,6 +41,7 @@
 
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
+#include "analyzer/borrow_handles.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_stub.h"
@@ -233,6 +238,11 @@ static bool cancelled(const Lent *c) {
 static bool named(const Iron_Type *t, const char *name) {
     return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
            strcmp(t->object.decl->name, name) == 0;
+}
+
+static const Iron_Type *field_type(const Iron_Node *field) {
+    const Iron_Field *f = (const Iron_Field *)field;
+    return !f ? NULL : f->resolved_type ? f->resolved_type : f->field_type_cached;
 }
 
 /* Does a value of this type hold a checked pointer? */
@@ -1079,6 +1089,126 @@ static void use_held(Doing *d, const Iron_Node *e) {
     add_places(d, e, ps, false, false);
 }
 
+/* A handle of type `t` may be read through: the object it shares. */
+static void object_read(const Iron_Type *t, const Iron_Type ***out) {
+    const Iron_Type *in = behind(t);
+    if (!in || iron_sync_type(in)) return;
+    for (ptrdiff_t i = 0; i < arrlen(*out); i++)
+        if (same_type((*out)[i], in)) return;
+    arrput(*out, in);
+}
+
+/* The objects behind every handle that can be reached from a value of the
+ * type, through handles, pointers and what an interface value may be. What
+ * a lock holds is reached under the lock, and a function value a task runs
+ * was held to what a task may do. */
+static void objects_in(Lent *c, const Iron_Type *t, Iron_TypeSeen *seen, const Iron_Type ***out, int depth) {
+    t = bare(t);
+    if (!t || depth > 64) return;
+    switch ((int)t->kind) {
+        case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC:
+            object_read(t, out);
+            objects_in(c, behind(t), seen, out, depth + 1);
+            return;
+        case IRON_TYPE_PTR:   objects_in(c, t->ptr.pointee, seen, out, depth + 1); return;
+        case IRON_TYPE_VIEW:  objects_in(c, t->view.elem, seen, out, depth + 1); return;
+        case IRON_TYPE_ARRAY: objects_in(c, t->array.elem, seen, out, depth + 1); return;
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++) objects_in(c, t->tuple.elem_types[i], seen, out, depth + 1);
+            return;
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            if (!iron_type_enter(seen, t)) return;
+            for (int v = 0; ed && t->enu.variant_payload_types && v < ed->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[v];
+                for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
+                    objects_in(c, t->enu.variant_payload_types[v][k], seen, out, depth + 1);
+            }
+            return;
+        }
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || iron_sync_type(t) || !iron_type_enter(seen, t)) return;
+            objects_in(c, t->object.elem, seen, out, depth + 1);
+            objects_in(c, t->object.elem2, seen, out, depth + 1);
+            for (int i = 0; i < od->field_count; i++) objects_in(c, field_type(od->fields[i]), seen, out, depth + 1);
+            return;
+        }
+        case IRON_TYPE_INTERFACE: {
+            if (!t->interface.decl || !t->interface.decl->name || !iron_type_enter(seen, t)) return;
+            if (!c->methods) c->methods = iron_method_index_new(c->program->decls, c->program->decl_count);
+            int count = 0;
+            Iron_ObjectDecl **impls = iron_method_index_implementors(c->methods, t->interface.decl->name, &count);
+            for (int i = 0; i < count; i++)
+                for (int k = 0; impls[i] && iron_seen_enter(seen, impls[i]) && k < impls[i]->field_count; k++)
+                    objects_in(c, field_type(impls[i]->fields[k]), seen, out, depth + 1);
+            return;
+        }
+        default: return;
+    }
+}
+
+/* The objects a callee reads on the way `way` from a value of type `t`
+ * (`shared_reads`). A step the types do not show is any. */
+static void objects_on(Lent *c, const Iron_Type *t, const char *way, const Iron_Type ***out) {
+    for (;;) {
+        size_t n = strcspn(way, ".");
+        const Iron_Type *in = t, *next = NULL;
+        if (n == 0) {
+            if (is_shared(t)) {
+                object_read(t, out);
+                return;
+            }
+        } else {
+            while (is_shared(in) || is_pointer(in)) in = behind(in);
+            in = bare(in);
+        }
+        if (n == 2 && strncmp(way, IRON_BORROW_READ_ITEM, 2) == 0) {
+            next = in && in->kind == IRON_TYPE_ARRAY ? in->array.elem : in && in->kind == IRON_TYPE_VIEW ? in->view.elem : NULL;
+        } else if (n && *way != '*' && in && in->kind == IRON_TYPE_OBJECT && in->object.decl && !in->object.elem &&
+                   !in->object.elem2) {
+            const Iron_ObjectDecl *od = in->object.decl;
+            for (int i = 0; i < od->field_count && !next; i++) {
+                const char *name = ((const Iron_Field *)od->fields[i])->name;
+                if (name && strlen(name) == n && strncmp(name, way, n) == 0) next = field_type(od->fields[i]);
+            }
+        }
+        if (!next || (bare(next) && bare(next)->kind == IRON_TYPE_GENERIC_PARAM)) {
+            Iron_TypeSeen seen;
+            iron_seen_init(&seen);
+            objects_in(c, t, &seen, out, 0);
+            iron_seen_free(&seen);
+            return;
+        }
+        t = next;
+        way += n;
+        if (*way == '.') way++;
+    }
+}
+
+/* What the call reads through the handles in what it is given. A handle
+ * that is itself the receiver or an argument is a use of its own. */
+static void use_reads(Doing *d, const Iron_Node *call) {
+    Iron_BorrowCallRead *reads = NULL;
+    iron_borrow_call_reads(d->c->summaries, call, &reads);
+    for (ptrdiff_t i = 0; i < arrlen(reads); i++) {
+        if (!*reads[i].way) continue;
+        const Iron_Type **objects = NULL;
+        objects_on(d->c, type_of(reads[i].value), reads[i].way, &objects);
+        const Iron_Ident *id = root_ident(reads[i].value);
+        d->text = id ? id->name : "a value it is given";
+        for (ptrdiff_t k = 0; k < arrlen(objects); k++)
+            add_use(d, (Place){ .root = ROOT_SHARED, .name = d->text, .type = objects[k],
+                                .id = objects[k]->kind == IRON_TYPE_OBJECT ? objects[k]->object.decl : NULL,
+                                .open = true, .by_pointer = true, .by_handle = true,
+                                .base = id ? id->resolved_sym : NULL },
+                    false, false);
+        d->text = NULL;
+        arrfree(objects);
+    }
+    arrfree(reads);
+}
+
 static void use_globals(Doing *d, const Iron_BorrowSummary *s) {
     if (!s) return;
     for (int pass = 0; pass < 3; pass++) {
@@ -1317,6 +1447,7 @@ static void use_call(Doing *d, const Iron_Node *n) {
         args = ((const Iron_ConstructExpr *)n)->args;
         argc = ((const Iron_ConstructExpr *)n)->arg_count;
     }
+    use_reads(d, n);
     const Iron_Node *held = NULL;
     bool value = !target && iron_borrow_value_call(c->summaries, n, &held);
     if (value && n->kind == IRON_NODE_CALL) use_function_value(d, ((const Iron_CallExpr *)n)->callee);

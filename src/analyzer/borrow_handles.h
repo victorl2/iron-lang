@@ -25,4 +25,15 @@ typedef void (*Iron_BorrowHandleWrite)(void *ctx, const Iron_Node *at, const Iro
 void iron_borrow_handle_writes(const Iron_Node *decl, const Iron_BorrowSummaries *table,
                                Iron_BorrowHandleWrite write, void *ctx);
 
+/* What a call reads through the handles in the values it is given (#3852):
+ * the receiver or an argument, and the way from it to a handle whose object
+ * is read, as in `shared_reads` of a parameter. */
+typedef struct {
+    const Iron_Node *value;
+    const char      *way;
+} Iron_BorrowCallRead;
+/* (stb_ds, added to `*out`) */
+void iron_borrow_call_reads(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                            Iron_BorrowCallRead **out);
+
 #endif /* IRON_BORROW_HANDLES_H */
