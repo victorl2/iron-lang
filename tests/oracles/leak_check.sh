@@ -38,6 +38,8 @@ self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 rc_lib=$(dirname "$self")/../support/result_cache.sh
 # shellcheck source=tests/support/result_cache.sh
 . "$rc_lib"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$rc_lib")/borrow_mode.sh"
 if [ -z "${LEAK_CHECK_DETECTOR_ID:-}" ]; then
     if [ "$detector" = leaks ]; then
         LEAK_CHECK_DETECTOR_ID="leaks $(sw_vers -productVersion 2>/dev/null)"
@@ -56,16 +58,17 @@ fi
 # report indented). Fixtures run in parallel, so each writes into its own
 # directory.
 check_one() {
-    local src=$1 dir name abs_src d bin out inputs rc_dir=""
+    local borrow src=$1 dir name abs_src d bin out inputs rc_dir=""
     dir=$(dirname "$src"); name=$(basename "$src" .iron)
     abs_src=$(cd "$dir" && pwd)/$(basename "$src")
+    borrow=$(borrow_flag "$abs_src")
     d="$work/$name.$$.$RANDOM"; mkdir -p "$d"
     if iron_rc_enabled && iron_rc_deterministic "$abs_src"; then
         inputs=$(iron_rc_inputs "leak_check.sh" "file:$self" "file:$rc_lib" "file:$abs_src" \
-            "text:$LEAK_CHECK_DETECTOR_ID" "file:${HOME:-/nonexistent}/.valgrindrc" "file:$PWD/.valgrindrc") && rc_dir=$(iron_rc_dir "$inputs") || rc_dir=""
+            "text:$LEAK_CHECK_DETECTOR_ID" "text:borrow $borrow" "file:${HOME:-/nonexistent}/.valgrindrc" "file:$PWD/.valgrindrc") && rc_dir=$(iron_rc_dir "$inputs") || rc_dir=""
     fi
     if ! (cd "$d" && IRON_BUILD_KEY_FILE="$d/key" IRON_BUILD_KEY_DIR="$rc_dir" \
-            "$IRON" build "$abs_src" >/dev/null 2>"$d/build.log"); then
+            "$IRON" build $borrow "$abs_src" >/dev/null 2>"$d/build.log"); then
         echo "[FAIL] ${dir%/}/$name (build failed)"; sed 's/^/    /' "$d/build.log"; return
     fi
     if [ -n "$rc_dir" ] && iron_rc_unlinked "$d/key"; then

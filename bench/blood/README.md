@@ -33,6 +33,7 @@ for Linux x86-64
 | log count | `bgrep -j1 -c ERROR` over the same log | `log_search.iron count` |
 | json filter | `bjq -r '.[] \| select(.status >= 500) \| .id'` on a 15 MB array | `json_filter.iron`, `JsonReader` |
 | json stream | `benches/json`, mode `pull`: reads every value of a document and hashes every string, 20 to 80 passes | `json_stream.iron`, `JsonReader` |
+| json filter and json stream, other ways to read | the same | `json_filter_modes.iron`, `json_stream_modes.iron`: `lent` (`JsonReader.parse`, keys and strings lent), `stream` (`JsonReader.stream`), `stream-lent` (both), `doc` (`JsonDoc.vector` and its tree). No suite of `suites.py`: run by hand, `bin/iron_json_filter_modes MODE FILE` and `bin/iron_json_stream_modes MODE FILE PASSES` |
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
 | inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `zlib_files.iron`, `Zlib.compress_into` and `Zlib.decompress_into` |
 | lz4 | `benches/lz4`: the same files as blocks and as frames, 2 to 10 passes, against liblz4 1.10.0 | `lz4_files.iron`, `Lz4.compress_block` and its companions |
@@ -80,6 +81,14 @@ way, with the standard library where it has the piece.
   and views of it. The time of both includes reading the file once.
 - **json stream** is mostly the hash of the strings on gsoc-2018, for every
   program, so the ratio there says little about JSON.
+
+- **What the work is written in.** Blood's reader is written in Blood. The
+  steps of Iron's readers are C in the runtime (`src/stdlib/iron_json_reader.h`,
+  `src/stdlib/iron_json_stream.h`), and so is `String.to_float`; only the check
+  that `JsonReader.parse` makes first is Iron. RESULTS.md says for each JSON
+  row which it is. Only a row whose work is done by safe Iron says something
+  about the language; the others say what a program that uses the library
+  gets. The mode `doc` is there for that: its scan is Iron.
 
 Blood's WebP rows and the size of its WebAssembly output, two other
 published figures, are left out: Iron's standard library does not read this format yet,

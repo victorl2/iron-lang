@@ -56,6 +56,7 @@ typedef struct {
     char *ml_backend;
     char *target_cpu;   /* [build] settings forwarded to ironc */
     char *simd;
+    char *dev;          /* "on" or "off": --dev; any other value sets `error` */
 
     /* Legacy [dependencies] table. It is no longer supported (no package
      * manager); the parser only records what it saw so the iron CLI can

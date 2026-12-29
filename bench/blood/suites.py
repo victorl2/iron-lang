@@ -23,9 +23,10 @@ _JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
 _COMPRESS = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _PNG = (IRON_SAFE, ["src/stdlib/image_png.iron", "src/stdlib/image.iron", "src/stdlib/compress.iron"])
 _JPEG = (IRON_SAFE, ["src/stdlib/image_jpeg.iron"])
-_TEXT_C = (RUNTIME_C, ["src/runtime/iron_string.c"])   # the check and count of the characters of what was read
+_SEARCH = (IRON_SAFE, ["bench/blood/log_search.iron"])
+_TO_FLOAT = (IRON_SAFE, ["src/stdlib/float_text.iron"])
 HOT_PATHS = {
-    "log-regex": _TEXT_C, "log-count": _TEXT_C, "json-filter": _JSON_C, "floats-canada": _TEXT_C,
+    "log-regex": _SEARCH, "log-count": _SEARCH, "json-filter": _JSON_C, "floats-canada": _TO_FLOAT,
     "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON_C, "stream-gsoc-2018": _JSON_C,
     "decompress": _COMPRESS, "compress-1": _COMPRESS, "compress-6": _COMPRESS, "compress-9": _COMPRESS,
     "lz4-block-decompress": _COMPRESS, "lz4-block-compress": _COMPRESS,

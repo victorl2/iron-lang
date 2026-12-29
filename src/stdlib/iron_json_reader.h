@@ -573,3 +573,36 @@ bool Iron_jsonnative_reader_bool_or(Iron_JsonReader *r, bool fallback) {
     bool value;
     return jr_read_bool(r, &value) ? value : fallback;
 }
+
+/* The `len` bytes at `src` of a checked string, lent: where they are, or
+ * decoded into the reader. */
+static inline Iron_View_uint8_t jr_lend(Iron_JsonReader *r, const uint8_t *src, size_t len, bool escaped) {
+    if (__builtin_expect(escaped, 0)) {
+        iron_string_release(&r->decoded);
+        jr_escaped_string(&r->decoded, src, len);
+        return iron_string_bytes(&r->decoded);
+    }
+    return (Iron_View_uint8_t){(uint8_t *)src, (int64_t)len};
+}
+
+Iron_View_uint8_t Iron_jsonnative_reader_key_bytes(Iron_JsonReader *r) {
+    JR_AT(r);
+    if (__builtin_expect(r->next != IRON_JSON_OP_KEY || i >= n, 0))
+        jw_panic("JsonReader: key_bytes() where there is no key (ask next_item() first)");
+    bool escaped;
+    size_t quote = jr_quote(p, i + 1, n, &escaped);
+    Iron_View_uint8_t out = jr_lend(r, p + i + 1, quote - i - 1, escaped);
+    jr_after_key(p, n, quote, r);
+    return out;
+}
+
+Iron_View_uint8_t Iron_jsonnative_reader_string_bytes(Iron_JsonReader *r) {
+    JR_AT(r);
+    if (__builtin_expect(r->next != IRON_JSON_OP_STR || i >= n, 0))
+        jw_panic("JsonReader: string_bytes() where the next value is not a string (ask peek() first)");
+    bool escaped;
+    size_t quote = jr_quote(p, i + 1, n, &escaped);
+    Iron_View_uint8_t out = jr_lend(r, p + i + 1, quote - i - 1, escaped);
+    jr_after(p, n, quote + 1, r);
+    return out;
+}

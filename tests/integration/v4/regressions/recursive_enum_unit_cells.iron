@@ -55,6 +55,17 @@ func nodes(t: Tree) -> Int {
     return 0
 }
 
+-- What happens between the match and the calls may release something.
+func nodes_after(t: Tree, var names: [String]) -> Int {
+    match t {
+        Tree.Empty -> { return 0 }
+        Tree.Node(l, r) -> {
+            names = []
+            return nodes(l) + nodes(r)
+        }
+    }
+}
+
 func leaf(t: Tree) -> Bool {
     match t {
         Tree.Empty -> return false
@@ -129,6 +140,8 @@ func chain() -> Chain {
 }
 
 func main() {
+    var names = ["a", "b"]
+    println("{nodes_after(build(3), names)} {names.len()}")
     var t = build(3)
     val before = t
     t = Tree.Node(t, Tree.Empty)
