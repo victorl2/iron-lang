@@ -503,7 +503,12 @@ integer converts to a narrower integer type with `n.to_int32()` (and
 `to_int8`, `to_uint8`, ... for every integer type), a
 `Result[Int32, RangeError]` with `enum RangeError { TooSmall, TooLarge }`,
 or with `n.to_int32_or(default)`; plain `Int32(n)` is for a value known to
-fit and warns (`W0601`) otherwise. A `Float`
+fit and warns (`W0601`) otherwise. <!-- unreleased -->Integer `+`, `-`, `*` and negation wrap in
+an ordinary build and stop the program (`iron: integer overflow`, with the
+line) in a build that checks: `--check-overflow`, `check_overflow = "on"`
+under `[build]` in `iron.toml`, or `--debug`. Arithmetic that wraps on
+purpose, as in a hash, is written `a.wrapping_add(b)`, `wrapping_sub`,
+`wrapping_mul` or `wrapping_neg()`, which wrap in every build. <!-- /unreleased -->A `Float`
 prints as the shortest decimal that reads back (`100`, `0.1`, `-0`, `inf`,
 `-inf`, `NaN`) and `to_float()` reads every one of those back, so test
 `x.is_finite()` (or `x.is_nan()`) on a number read from text before a range
@@ -684,6 +689,33 @@ its task cannot finish there: do not hold `val g = m.lock()` declared before
 the handle of a task that locks `m` (declare the handle first), and do not
 return before the `send` the task waits for.
 
+A receiver that does not know how many items come reads with `ch.next()`, a
+`T?` that is `null` once the channel was closed with `ch.close()` and is empty.
+Close it when nobody sends any more: `send` on a closed channel stops the
+program, and so does `recv` when no item is left.
+
+```iron
+func main() {
+    val lines = Channel[String](2)
+    val reader = spawn("reader") {
+        var n = 0
+        while true {
+            val line = lines.next()
+            if line == null { break }
+            n += line.len()
+        }
+        return n
+    }
+    for word in ["one", "two", "three"] { lines.send(word) }
+    lines.close()
+    println("{await reader}")
+}
+```
+
+```output
+11
+```
+
 To stop tasks, start them in a `TaskGroup` (no import). Stopping is a request:
 the task sees it in `Tasks.cancelled()` and returns by itself. Every call below
 waits for its tasks and gives their own answers, an `Ok` that came late too. The
@@ -715,7 +747,8 @@ true
 ```
 
 `g.race(tasks)` gives every answer, the first task to finish at index 0. In a task
-that was asked: `Time.sleep` returns early, `ch.recv_or_stop()` gives `null`,
+that was asked: `Time.sleep` returns early, `ch.recv_or_stop()` gives `null`
+(as at the end of a closed channel),
 `ch.send_or_stop(v)` gives `false` instead of waiting for room, and network and
 MySQL calls give `Err(NetError.Cancelled(..))`, `HttpError.Cancelled(phase, status)`,
 `WebSocketError.Cancelled(usable)` or `MysqlError.Cancelled(not_delivered)`. A
@@ -732,7 +765,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 
 | Import | Object | Contents |
 |---|---|---|
-| `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, <!-- unreleased -->`replace_file(path, content)` (a durable, atomic replacement for checkpoints: `Ok(ReplaceSync.Complete)`, `Ok(ReplaceSync.ContentsOnly)` where a directory cannot be synced, `Err(ReplaceError.NotReplaced(e))` with the old file intact, `Err(ReplaceError.Uncertain(e))` after the replacement), <!-- /unreleased -->`file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
+| `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, <!-- unreleased -->`replace_file(path, content)` (a durable, atomic replacement for checkpoints: `Ok(ReplaceSync.Complete)`, `Ok(ReplaceSync.ContentsOnly)` where a directory cannot be synced, `Err(ReplaceError.NotReplaced(e))` with the old file intact, `Err(ReplaceError.Uncertain(e))` after the replacement), <!-- /unreleased -->`file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr`<!-- unreleased -->; `MappedFile.open(path)` gives a `shared MappedFile` whose `bytes()` lends the whole file without a copy (`len`, `check`, `close`, `read_in_order`, `preload(from, to)`, `unload(from, to)`): another program that writes the file can change the bytes, which `close()` reports as `IOError.Changed`, and one that cuts it stops the reader; `MappedFile.snapshot(path)` maps a clone nobody else can reach (APFS, btrfs, XFS; else `IOError.Unsupported`)<!-- /unreleased --> |
 | `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics. Sums in a stated order: `Math.sum(xs)` and `Math.dot(a, b)` from the left; `Math.parallel_sum(xs, pool)` and `Math.parallel_dot(a, b, pool)` in fixed parts, the same bits with any number of threads (not the bits of `sum` and `dot`). `Math.cholesky_solve(a, b)`, `a` row after row, is a `Result[[Float], CholeskyError]` (`Dimensions(entries, n)`, `Pivot(row, value)`). `RandomStream.v1(seed, trial, replication)`: a stream that is the same whichever task makes it (example below)<!-- /unreleased --> |
 | `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, <!-- unreleased -->`sleep_ns`, <!-- /unreleased -->timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |

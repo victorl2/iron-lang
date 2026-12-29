@@ -52,4 +52,14 @@ bool        Iron_io__input_ended(void);
 int64_t     Iron_io__write_stdout(Iron_String s);
 int64_t     Iron_io__write_stderr(Iron_String s);
 
+/* ── MappedFile (iron_io_map.h) ──────────────────────────────────────────── */
+int64_t           Iron_mappedfile__open(Iron_String path, bool snapshot);
+int64_t           Iron_mappedfile__size(int64_t file);
+Iron_String       Iron_mappedfile__path(int64_t file);
+Iron_View_uint8_t Iron_mappedfile__bytes(int64_t file);
+int64_t           Iron_mappedfile__check(int64_t file);
+int64_t           Iron_mappedfile__close(int64_t file);
+void              Iron_mappedfile__advise(int64_t file, int64_t from, int64_t to, int64_t what);
+void              Iron_mappedfile__release(int64_t file);
+
 #endif /* IRON_IO_H */

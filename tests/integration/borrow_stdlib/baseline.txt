@@ -6,7 +6,7 @@ module arena.iron verified=0 vouched=0 foreign=7
 module atomic.iron verified=12 vouched=0 foreign=8
 module binary.iron verified=35 vouched=0 foreign=1
 module box.iron verified=0 vouched=0 foreign=6
-module channel.iron verified=0 vouched=0 foreign=6
+module channel.iron verified=0 vouched=0 foreign=8
 module concurrency.iron verified=0 vouched=6 foreign=12
 module compress.iron verified=34 vouched=0 foreign=18
 module crypto.iron verified=36 vouched=0 foreign=26
