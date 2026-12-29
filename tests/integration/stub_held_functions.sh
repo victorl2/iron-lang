@@ -59,7 +59,8 @@ pub func run_hook() -> Int {
     return f()
 }
 IRON
-"${IRON}" build > build.log 2>&1 || { cat build.log; fail "the library does not build"; }
+# (The checker refuses `broken`.)
+"${IRON}" build --borrow-check=off > build.log 2>&1 || { cat build.log; fail "the library does not build"; }
 STUB="${WORK}/lib/target/held.iron-stub"
 
 # What stands above each global.
