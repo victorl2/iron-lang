@@ -1,0 +1,89 @@
+-- net_poller.py runs it with a number of connections and a limit on
+-- open files (#3609). Every connection has both ends here; one poller
+-- watches the served ends, each sends one byte, and each token must be read
+-- once. Past the limit it says what the first call that failed gave.
+import net
+
+
+val WAIT = 120000
+
+func listen() -> (TcpListener, Int) {
+    for offset in range(12000) {
+        match Net.tcp_listen("127.0.0.1", 20000 + offset) {
+            Result.Ok(l) -> return (l, 20000 + offset)
+            Result.Err(_) -> {}
+        }
+    }
+    println("no free port")
+    return (TcpListener(-1, 0), 0)
+}
+
+func refused(what: String, e: NetError) {
+    match e {
+        NetError.Other(endpoint, errno, message) -> println("{what}: Other({endpoint != ""}, {errno}, {message})")
+        else -> println("{what}: {e}")
+    }
+}
+
+func main(args: [String]) {
+    val n = args[0].to_int().expect("a number of connections")
+    val (listener, port) = listen()
+    val poller = Net.poller().expect("a poller")
+    var clients: [TcpSocket] = []
+    var served: [TcpSocket] = []
+    var open = true
+    while open and served.len() < n {
+        match Net.tcp_dial("127.0.0.1", port, WAIT) {
+            Result.Ok(s) -> { clients.push(s) }
+            Result.Err(e) -> {
+                refused("dial", e)
+                open = false
+            }
+        }
+        if open {
+            match TcpListener.accept(listener, WAIT) {
+                Result.Ok(s) -> {
+                    poller.add(s, served.len(), NetInterest.Read).expect("an open socket")
+                    served.push(s)
+                }
+                Result.Err(e) -> {
+                    refused("accept", e)
+                    open = false
+                }
+            }
+        }
+    }
+    if not open {
+        match Net.poller() {
+            Result.Ok(_) -> println("a poller")
+            Result.Err(e) -> refused("poller", e)
+        }
+        -- What is open goes on working, and a close makes room.
+        TcpSocket.close(clients[0])
+        println("ready: {poller.wait(WAIT).expect("a peer that closed")[0].token}")
+        TcpSocket.close(served[0])
+        TcpSocket.close(Net.tcp_dial("127.0.0.1", port, WAIT).expect("there is room again"))
+        return
+    }
+    println("watched: {poller.count()}")
+    for c in clients { TcpSocket.write(c, "x", WAIT).expect("a byte fits") }
+    var read = 0
+    var sum = 0
+    var most = 0
+    while read < n {
+        val ready = poller.wait(WAIT).expect("sockets that are ready")
+        if ready.len() > most { most = ready.len() }
+        for r in ready {
+            val byte = TcpSocket.read(served[r.token], 10, 0).expect("a byte is there")
+            if byte != null and byte == "x" {
+                read += 1
+                sum += r.token
+            }
+        }
+    }
+    println("read: {read}, every token once: {sum == n * (n - 1) / 2}, at most 1024 at a time: {most <= 1024}")
+    for s in served { TcpSocket.close(s) }
+    println("watched after the closes: {poller.count()}")
+    for c in clients { TcpSocket.close(c) }
+    TcpListener.close(listener)
+}

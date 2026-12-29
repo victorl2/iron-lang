@@ -1,0 +1,26 @@
+-- #3558: a task replaces a part with a `drop` block under a call of another
+-- thread that was handed the value on. The task asks about a guard that the
+-- other thread keeps to itself, and the program stops before the block runs.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var r: Res
+    init(i: Int) { self.r = Res(i) }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func hand_on(h: Holder, f: func() -> Void) -> Int { return read(h, f) }
+func main() {
+    var h = Holder(1)
+    println("before")
+    val n = hand_on(h, func() {
+        val t = spawn("other") { h.r = Res(2) }
+        await t
+    })
+    println("not reached {n}")
+}

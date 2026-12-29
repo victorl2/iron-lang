@@ -847,7 +847,11 @@ static void implicit_calls(EffCtx *c, const Iron_Node *n) {
         case IRON_TYPE_FUNC: {
             if (names_lent_param(n, t)) return;
             /* What a closure known by where it is written holds is counted
-             * there, and a function named as a value holds nothing. */
+             * there, and a function named as a value holds nothing. Nor does
+             * a built-in one (`range`), which has no declaration. */
+            const Iron_Symbol *sym =
+                n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+            if (sym && sym->sym_kind == IRON_SYM_FUNCTION && !sym->decl_node) return;
             const Iron_Node *f = iron_borrow_function_value(n);
             if (f && (f->kind == IRON_NODE_LAMBDA || f->kind == IRON_NODE_FUNC_DECL)) return;
             break;

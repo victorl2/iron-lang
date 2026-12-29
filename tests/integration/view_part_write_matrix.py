@@ -17,7 +17,7 @@ What is read and what is written (WHAT): the view `b` of a part of
     ret       the bytes of a String field, as a function given `X[0].kids`
               returns them; the field is given another String
     for       a `for` loop over a list field that is given another list (the
-              default build stops at the pin: an error of the checked modes)
+              unchecked build stops at the pin: an error of the checked modes)
 
 Where the list lies (CONTAINERS): a global list, an array of fixed size, a field
 of a global, `self`, a `var` parameter, and `caller`: `b` is of the global and
@@ -40,7 +40,7 @@ Every cell is one program written twice: the write under the list `b` is of
 misses more (`ret` the second): `field`, where `b` is of another field of the outer element, and
 `other`, where it is of a field of the same name in a list of elements of
 another type. A break is E0377 in the three modes, or E0370 where one function
-takes both views (`for`: E0377 in the checked modes; the default build stops
+takes both views (`for`: E0377 in the checked modes; the unchecked build stops
 the program), and a near miss is accepted. A break that is E0377, built without
 the rule, reads freed memory under valgrind, and a near miss runs clean.
 
@@ -92,7 +92,7 @@ func toy_text(p: [Toy]) -> Bytes { return p[0].label.bytes() }
 # What one function takes through a returned view: a second view (`k`), or the
 # view that is held, so there are steps nobody knows in the middle of the place
 # (Fact.gap in view_check.c). A break is E0370 and a near miss is accepted by a
-# default build, and runs clean. (The checker takes the write to end `m`: #2851.)
+# unchecked build, and runs clean. (The checker takes the write to end `m`: #2851.)
 CHAIN_DECLS = """func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Kid {
     var label: String
@@ -338,9 +338,9 @@ def expected(cell, mode):
     # The view a function takes itself is E0370's, on every build.
     if writer == "direct" and what != "for" and cont != "caller":
         return "E0370"
-    # The default build stops such a loop at the pin of the list; it says
+    # The unchecked build stops such a loop at the pin of the list; it says
     # E0377 only for what else the function holds.
-    if what == "for" and not mode:
+    if what == "for" and '--borrow-check=off' in mode:
         return "any" if writer in ("lambda", "direct") else "accept"
     return "E0377"
 
@@ -351,7 +351,7 @@ def observe(ironc, work, cell, runs):
     path = os.path.join(work, name + ".iron")
     with open(path, "w") as f:
         f.write(program(*cell))
-    for mode in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
+    for mode in (["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]):
         rc, out = run([ironc, "check", path] + mode, work)
         got = "accept" if rc == 0 else \
             "+".join(sorted(set(re.findall(r"error\[(E\d+)\]", out)))) or f"rc={rc}"
@@ -376,13 +376,13 @@ def observe_chain(ironc, work, name, runs):
     path = os.path.join(work, f"chain_{name}.iron")
     with open(path, "w") as f:
         f.write(CHAIN_DECLS + "".join(f"    {line}\n" for line in CHAINS[name]) + f"    {READ}\n}}\n")
-    rc, out = run([ironc, "check", path], work)
+    rc, out = run([ironc, "check", "--borrow-check=off", path], work)
     found = sorted(set(re.findall(r"error\[(E\d+)\]", out)))
     if found != (["E0370"] if name.startswith("break") else []):
         return f"chain {name}: {found or 'accepted'}\n{out[:1500]}"
     if name.startswith("break") or not runs:
         return None
-    rc, out = run([ironc, "build", path, "-o", f"chain_{name}.bin"], work)
+    rc, out = run([ironc, "build", "--borrow-check=off", path, "-o", f"chain_{name}.bin"], work)
     if rc != 0:
         return f"chain {name}: does not build\n{out[:1500]}"
     rc, out = run(["valgrind", "-q", "--error-exitcode=77",

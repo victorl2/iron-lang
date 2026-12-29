@@ -257,14 +257,14 @@ def run_one(args):
     with open(path, 'w') as fh:
         fh.write(src)
     exe = os.path.join(work, name + '.bin')
-    for mode in ((), ('--borrow-check=on',), ('--borrow-check=strict',)):
+    for mode in (('--borrow-check=off',), ('--borrow-check=on',), ('--borrow-check=strict',)):
         chk = subprocess.run([ironc, 'check', *mode, path], capture_output=True, text=True, timeout=120)
         if chk.returncode != 0:
             # where the checker runs it may see the change (E0377)
-            if mode and want is None and 'error[E0377]' in chk.stdout + chk.stderr:
+            if '--borrow-check=off' not in mode and want is None and 'error[E0377]' in chk.stdout + chk.stderr:
                 continue
             return name, 'check', f'{" ".join(mode) or "default"}: {(chk.stdout + chk.stderr)[:600]}'
-    bld = subprocess.run([ironc, 'build', path, '-o', exe], capture_output=True, text=True,
+    bld = subprocess.run([ironc, 'build', '--borrow-check=off', path, '-o', exe], capture_output=True, text=True,
                          timeout=300, cwd=work + '/' + name if os.path.isdir(work + '/' + name) else work)
     if bld.returncode != 0:
         return name, 'build', (bld.stdout + bld.stderr)[:600]
