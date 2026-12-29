@@ -142,6 +142,7 @@ var maybe: shared Page? = shared Page()
 val slot = Slot.Full(shared Page())
 val pair = (shared Page(), 1)
 val pages: [shared Page] = [shared Page(), shared Page(), shared Page(), shared Page()]
+val table: Map[Int, shared Page] = filled()
 val holds: [Hold] = [Hold(shared Page(), shared Page()), Hold(shared Page(), shared Page()),
                      Hold(shared Page(), shared Page()), Hold(shared Page(), shared Page())]
 
@@ -176,9 +177,28 @@ func poke_shelf_local(h: Shelf, i: Int) {
 func walk(h: shared Page, k: Int) {
     if k > 0 { walk(h, k - 1) } else { h.n += 1 }
 }
+func nth(h: shared Page, k: Int) -> shared Page {
+    val x = h.next
+    if k > 0 and x != null { return nth(x, k - 1) }
+    return h
+}
+func poke_nth(h: shared Page, k: Int) {
+    val x = h.next
+    if k > 0 and x != null { poke_nth(x, k - 1) } else { h.n += 1 }
+}
 func poke_renewed(var h: Hold) {
     h.renew()
     poke(h.page)
+}
+func filled() -> Map[Int, shared Page] {
+    var m: Map[Int, shared Page] = Map()
+    for k in range(4) { m.put(k, shared Page()) }
+    return m
+}
+func chain(k: Int) -> shared Page {
+    val h = shared Page()
+    if k > 1 { h.next = chain(k - 1) }
+    return h
 }
 func peek(h: shared Page) -> Int { return h.n }
 func get() -> shared Page { return page }
@@ -255,7 +275,9 @@ RACES = {
     'recursion': 'walk(page, i % 3)',
     'drop_block': 'val t = Tick(i); val k = t.k',
     'deferred': 'val h = page; defer h.add()',
-    'last_of_chain': 'var h = linked; while h.next != null { val k = h.next; if k != null { h = k } }; h.n += 1',
+    'handle_copied': 'val h = page.copy(); h.n += 1',
+    'handle_in_alias': 'val w = shared Hold(page, shared Page()); val z = w; z.page.n += 1',
+    'wrapper_in_loop': 'for k in range(3) { val w = Hold(page, shared Page()); w.page.n += 1 }',
     # kinds of write
     'var_parameter': 'val h = page; poke_var(h.n)',
     'rows_sorted': 'val h = page; h.rows.sort()',
@@ -310,6 +332,15 @@ OWN = {
     'wrapper_of_element': 'var w = Hold(pages[i % 4], page); w.fill(); poke_hold(w); w.page.n += 1',
     'picker': 'val w = Picker(i); w.page.n += 1',
     'recursion_element': 'walk(pages[i % 4], i % 3)',
+    'alias_field_replaced': 'val w = shared Hold(page, shared Page()); val z = w; z.page = shared Page(); w.page.n += 1',
+    'alias_renewed': 'val w = shared Hold(page, shared Page()); val z = w; z.renew(); w.page.n += 1',
+    'element_of_map': 'val h = table.get(i % 4); if h != null { h.n += 1 }',
+    'element_next': 'val h = pages[i % 4]; val k = h.next; if k != null { k.n += 1 }',
+    'linked_element': 'val h = shared Page(); h.next = pages[i % 4]; val k = h.next; if k != null { k.n += 1 }',
+    'chain_walked': 'var h = linked; for k in range(i % 4) { val x = h.next; if x != null { h = x } }; h.n += 1',
+    'chain_recursion': 'nth(linked, i % 4).n += 1',
+    'chain_recursion_local': 'val h = nth(linked, i % 4); poke(h)',
+    'chain_recursion_write': 'poke_nth(linked, i % 4)',
     'loop_replaced': 'var h = page; for k in range(3) { h = shared Page(); h.n += 1 }',
     'read': 'val h = page; val k = h.n',
     'read_helper': 'val k = peek(page)',
@@ -357,6 +388,8 @@ KNOWN = {
     'fixed_element': 'val h = pages[0]; h.n += 1',
     'list_of_one': 'val xs = [page]; val h = xs[0]; h.n += 1',
     'every_element': 'for h in pages { h.n += 1 }',
+    # how far it is differs, or not
+    'last_of_chain': 'var h = linked; while h.next != null { val k = h.next; if k != null { h = k } }; h.n += 1',
     # a part of a new value that a call made
     'tuple_from_call': 'val (a, b) = both(page); a.n += 1',
 }
@@ -367,7 +400,7 @@ LAMBDA = ['local', 'helper', 'field', 'returned', 'weak_global', 'text', 'wrappe
 
 def program(stmts, locks, bound):
     lines = '\n'.join('        ' + s for s in stmts.split('; '))
-    setup = '    linked.next = shared Page()\n    page.rows = [0, 0, 0, 0]\n'
+    setup = '    linked.next = chain(3)\n    page.rows = [0, 0, 0, 0]\n'
     if bound:
         return (HEAD + '\nfunc main() {\n' + setup + '    val add = func(i: Int) {\n' + lines +
                 '\n    }\n    for i in range(4) parallel { add(i) }\n}\n')

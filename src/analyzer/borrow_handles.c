@@ -34,7 +34,9 @@
  * index, no element of a loop and no new value in between. A write at the
  * end of such a way is of one place, whoever makes it. The rest of this file
  * says what MAY be written; this says what surely is one place, so anything
- * the walk cannot tell apart takes it away (`changed_since`).
+ * the walk cannot tell apart takes it away: what was stored since
+ * (`changed_since`), and a number of steps that the function decides
+ * (`cur = cur.next` in a loop, or in a function that calls itself).
  *
  * A lock, a channel or an atomic orders its users: what comes out of one is
  * not followed, as a global that is one is not listed (I4). */
@@ -113,6 +115,7 @@ typedef struct {
     Scope                      *scopes;  /* stb_ds, in the order they start */
     int                         scope;   /* the one around the node, or -1 */
     int                         seq;     /* the number of the node met */
+    uint64_t                    steps;   /* parameters that a call of the function itself is given another value for (slot_bit) */
     TypeMemo                   *carries; /* stb_ds */
     Iron_BorrowGlobal         **named;   /* stb_ds: globals named in the body */
     /* The question being answered. */
@@ -435,10 +438,17 @@ static bool is_binding(const Iron_Node *e) {
     return e && e->kind == IRON_NODE_IDENT;
 }
 
+static int slot_of(const Handles *h, const Iron_Symbol *sym);
+
 static void call_values(Handles *h, const Iron_Node *n) {
     Call c;
     call_of(h, n, &c);
     ptrdiff_t count = arrlen(c.args);
+    for (ptrdiff_t i = 0; c.decl == h->decl && i < count; i++) {
+        const Iron_Node *x = c.args[i].expr;
+        const Iron_Symbol *sym = x->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)x)->resolved_sym : NULL;
+        if (c.args[i].slot >= 0 && (!sym || slot_of(h, sym) != c.args[i].slot)) h->steps |= slot_bit(c.args[i].slot);
+    }
     /* What the callee leaves in one argument out of another, or out of a
      * global. Of a function whose body is not Iron (`list.push`, `Map.put`)
      * the receiver may keep every argument. */
@@ -474,7 +484,8 @@ static void call_values(Handles *h, const Iron_Node *n) {
         if (c.decl && i >= recv && is_var_param(c.decl, first + (int)i - recv)) changes = true;
         /* (`w.page.add()` changes what the handle shares, not `w.page`) */
         if (changes && sym && !is_global(sym->decl_node) && (is_binding(c.args[i].expr) || !is_handle(type_of(c.args[i].expr))))
-            add_value(h, sym->decl_node, (Value){ .how = VALUE_CHANGED, .name = sym->name, .field = first_field(c.args[i].expr) });
+            add_value(h, sym->decl_node, (Value){ .how = VALUE_CHANGED, .name = sym->name, .field = first_field(c.args[i].expr),
+                                                .shared = is_handle(type_of(c.args[i].expr)) });
     }
     /* A lambda is given what the call is given: `cells.each(func(c) {..})`.
      * One the call names runs with these arguments. */
@@ -598,7 +609,7 @@ static bool named_visit(Iron_Visitor *v, Iron_Node *n) {
 
 static bool has_value(const Value *values, const Value *v) {
     for (ptrdiff_t i = 0; i < arrlen(values); i++)
-        if (values[i].how == VALUE_INTO && values[i].expr == v->expr && values[i].global == v->global &&
+        if (values[i].how == v->how && values[i].expr == v->expr && values[i].global == v->global &&
             values[i].seq == v->seq &&
             (!values[i].name || (v->name && strcmp(values[i].name, v->name) == 0)) &&
             (!values[i].field || (v->field && strcmp(values[i].field, v->field) == 0)))
@@ -614,7 +625,8 @@ static void spread(Handles *h) {
     Item *work = NULL;
     for (ptrdiff_t i = 0; i < hmlen(h->values); i++)
         for (ptrdiff_t k = 0; k < arrlen(h->values[i].value); k++)
-            if (h->values[i].value[k].how == VALUE_INTO && h->values[i].value[k].shared)
+            if ((h->values[i].value[k].how == VALUE_INTO || h->values[i].value[k].how == VALUE_CHANGED) &&
+                h->values[i].value[k].shared)
                 arrput(work, ((Item){ h->values[i].key, h->values[i].value[k] }));
     while (arrlen(work)) {
         Item it = arrpop(work);
@@ -750,6 +762,35 @@ static int changed_since(const Handles *h, const Value *values, const char *name
     return n;
 }
 
+typedef struct { const Iron_Node *decl; const char *name; bool found; } Mention;
+
+static bool mention_visit(Iron_Visitor *v, Iron_Node *n) {
+    Mention *m = v->ctx;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    if (sym && sym->decl_node == m->decl && (!m->name || !sym->name || strcmp(m->name, sym->name) == 0))
+        m->found = true;
+    return !m->found;
+}
+
+/* `cur = cur.next` in a loop, also by way of another local (`val n =
+ * cur.next`, `cur = n`): how far the binding has gone is not in the way. */
+static bool walks(Handles *h, const Value *values, const Iron_Node *decl, const char *name) {
+    for (ptrdiff_t i = 0; i < arrlen(values); i++) {
+        const Value *v = &values[i];
+        if (v->how != VALUE_WHOLE || !v->expr || scope_at(h, v->seq, SCOPE_LOOP) < 0) continue;
+        if (v->name && name && strcmp(v->name, name) != 0) continue;
+        Mention m = { decl, name, false };
+        Iron_Visitor see = { &m, mention_visit, NULL };
+        iron_ast_walk((Iron_Node *)v->expr, &see);
+        const Iron_Symbol *by = root_of(v->expr);
+        ptrdiff_t at = !m.found && by && by->decl_node != decl ? hmgeti(h->values, by->decl_node) : -1;
+        for (ptrdiff_t k = 0; at >= 0 && !m.found && k < arrlen(h->values[at].value); k++)
+            if (h->values[at].value[k].expr) iron_ast_walk((Iron_Node *)h->values[at].value[k].expr, &see);
+        if (m.found) return true;
+    }
+    return false;
+}
+
 /* `field`: only what is in that field of the binding is asked about. */
 static void ask_values(Handles *h, const Iron_Node *decl, const char *name, const char *field, Ask what) {
     if (!first_time(h, decl, name, field, what)) return;
@@ -757,6 +798,7 @@ static void ask_values(Handles *h, const Iron_Node *decl, const char *name, cons
     /* Whatever is stored in what a handle shares, the handle is the same. */
     int changed = at >= 0 && (field || what == ASK_WITHIN) ? changed_since(h, h->values[at].value, name, field) : 0;
     Way way = h->way;
+    if (at >= 0 && way.fixed && walks(h, h->values[at].value, decl, name)) way.fixed = h->way.fixed = false;
     for (ptrdiff_t i = 0; at >= 0 && i < arrlen(h->values[at].value); i++, h->way = way) {
         Value v = h->values[at].value[i];
         if (v.how == VALUE_CHANGED) continue;
@@ -847,7 +889,7 @@ static void ask_binding(Handles *h, const Iron_Symbol *sym, const Iron_Type *t, 
     ptrdiff_t given = slot >= 0 ? hmgeti(h->values, d) : -1;
     if (slot >= 0 && (given < 0 || holds_at(h, h->values[given].value, sym->name, NOWHERE, h->asked)))
         found(h, (Origin){ .slot = slot, .field = h->way.field,
-                           .fixed = h->way.fixed && (given < 0 || what == ASK_ITSELF ||
+                           .fixed = h->way.fixed && !(h->steps & slot_bit(slot)) && (given < 0 || what == ASK_ITSELF ||
                                                      !changed_since(h, h->values[given].value, sym->name, h->way.field)),
                            .shared = what == ASK_STORAGE ? 0
                                    : what == ASK_ITSELF && is_handle(t) ? IRON_BORROW_SHARED_OWN
