@@ -93,6 +93,22 @@ with AddressSanitizer and UBSan. For a longer run by hand:
 tests/integration/image/image_ops.py build/ironc --count=100000 --seed=7
 ```
 
+The sqlite module is fuzzed through a program that uses it.
+`test_sqlite_read` has SQLite write databases of random shapes, compares
+what the module reads with what SQLite answers, and then changes bytes in
+them: each damaged file has to give rows or an error, and one in which
+SQLite's own `integrity_check` finds nothing has to read as SQLite reads
+it. For a longer run, with a seed, the number of databases and the number
+of damaged files:
+
+```sh
+python3 tests/integration/sqlite/sqlite_read.py build/ironc /tmp/sqlite 7 500 50000
+```
+
+With `SQLITE_TOOL` set to another build of
+`tests/integration/sqlite/sqlite_dump.iron`, one with sanitizers for
+instance, that program is tested.
+
 ## The fuzz workflow
 
 Fuzzing is not part of the CI path: `.github/workflows/fuzz.yml` has no

@@ -18,6 +18,7 @@ import compress
 import binary
 import regex
 import image
+import sqlite
 import json
 import crypto
 import encoding

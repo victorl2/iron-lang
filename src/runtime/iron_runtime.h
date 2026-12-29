@@ -4925,6 +4925,12 @@ int64_t               Iron_filehandle__truncate(int64_t fd, int64_t stamp, int64
 int64_t               Iron_filehandle__seek(int64_t fd, int64_t stamp, int64_t offset);
 int64_t               Iron_filehandle__position(int64_t fd, int64_t stamp);
 int64_t               Iron_filehandle__size(int64_t fd, int64_t stamp);
+int64_t               Iron_filehandle__try_lock_range(int64_t fd, int64_t stamp, int64_t offset,
+                                                      int64_t length, bool shared);
+int64_t               Iron_filehandle__unlock_range(int64_t fd, int64_t stamp, int64_t offset,
+                                                    int64_t length);
+int64_t               Iron_filehandle__range_is_locked(int64_t fd, int64_t stamp, int64_t offset,
+                                                       int64_t length);
 int64_t               Iron_linereader__newline_at(Iron_String text, int64_t from);
 int64_t               Iron_filehandle__error_code(void);
 int64_t               Iron_filehandle__error_errno(void);

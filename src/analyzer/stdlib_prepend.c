@@ -612,6 +612,13 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
+    /* sqlite.iron is pure Iron (#3381). */
+    if (prelude_imports(&pre, "sqlite")) {
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/sqlite.iron",
+                                      line_markers);
+    }
+
     /* regex.iron (#3291), whose engine in C is linked by cli/build.c, and
      * the engine written in Iron (#3396). */
     if (prelude_imports(&pre, "regex")) {
