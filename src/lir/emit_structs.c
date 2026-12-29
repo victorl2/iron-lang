@@ -642,43 +642,60 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     SOA("}\n");
 
     /* An element written over one that is there: the write, after a look for
-     * a view of bytes that lie in the element itself (#3081). */
-    SOA("static inline void @_viewed(const @ *self, int64_t i, int64_t n) {\n"
-        "  (void)self; (void)i; (void)n;\n");
+     * a view of bytes that lie in the element itself (#3081), and before one
+     * for a view of more elements than a bounded vector in it has now
+     * (#3167). Every function that assigns a whole element asks both:
+     * `_viewed` and `_shortened` of an element of a list in either layout,
+     * `_viewed_at` and `_shortened_at` of a value at an address, which is an
+     * element in rows or what a `var` parameter names. */
+    Iron_StrBuf before = iron_strbuf_create(256), before_at = iron_strbuf_create(256);
+    Iron_StrBuf after = iron_strbuf_create(256), after_at = iron_strbuf_create(256);
     EACH {
         if (!ms[f].type) continue;
-        Iron_StrBuf cols = iron_strbuf_create(128), rows = iron_strbuf_create(128);
         char base[256], lv[300], row[300];
         snprintf(base, sizeof(base), "_c%d", f);
         snprintf(lv, sizeof(lv), "_c%d[0]", f);
         snprintf(row, sizeof(row), "_r[0].%s", ms[f].name);
-        if (emit_view_rows_check(&cols, 2, ctx, base, "n", ms[f].type, lv, 0, 0)) {
-            emit_view_rows_check(&rows, 2, ctx, "_r", "n", ms[f].type, row, 0, 0);
-            iron_strbuf_appendf(sb,
-                "  if (self->soa) {\n    __typeof__(((%s *)0)->%s) *_c%d = &Iron_List_%s_col%d(self)[i];\n%s"
-                "  } else {\n    %s *_r = &self->items[i];\n%s  }\n",
-                m, ms[f].name, f, m, f, iron_strbuf_get(&cols), m, iron_strbuf_get(&rows));
+        Iron_StrBuf cols = iron_strbuf_create(128);
+        if (emit_view_rows_check(&cols, 1, ctx, base, "n", ms[f].type, lv, 0, 0)) {
+            iron_strbuf_appendf(&before,
+                "  __typeof__(((%s *)0)->%s) *_c%d = &Iron_List_%s_col%d(self)[i];\n%s",
+                m, ms[f].name, f, m, f, iron_strbuf_get(&cols));
+            emit_view_rows_check(&before_at, 1, ctx, "_r", "n", ms[f].type, row, 0, 0);
         }
         iron_strbuf_free(&cols);
-        iron_strbuf_free(&rows);
+        if (!emit_may_run_under_view_pin(ctx)) continue;
+        if (emit_view_left_check(NULL, 0, ctx, ms[f].type, "", 0)) {
+            iron_strbuf_appendf(&after, "  __typeof__(((%s *)0)->%s) *_c%d = &Iron_List_%s_col%d(self)[i];\n",
+                                m, ms[f].name, f, m, f);
+            emit_view_left_check(&after, 1, ctx, ms[f].type, lv, 0);
+            emit_view_left_check(&after_at, 1, ctx, ms[f].type, row, 0);
+        }
     }
+    SOA("static inline void @_viewed_at(const $ *_r, int64_t n) {\n  (void)_r; (void)n;\n");
+    iron_strbuf_appendf(sb, "%s", iron_strbuf_get(&before_at));
+    SOA("}\n"
+        "static inline void @_viewed(const @ *self, int64_t i, int64_t n) {\n"
+        "  if (!self->soa) { @_viewed_at(&self->items[i], n); return; }\n");
+    iron_strbuf_appendf(sb, "%s", iron_strbuf_get(&before));
+    SOA("}\n"
+        "static inline void @_shortened_at(const $ *_r) {\n  (void)_r;\n");
+    if (after_at.len > 0)
+        iron_strbuf_appendf(sb, "  if (!atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) return;\n%s",
+                            iron_strbuf_get(&after_at));
+    SOA("}\n"
+        "static inline void @_shortened(const @ *self, int64_t i) {\n"
+        "  if (!self->soa) { @_shortened_at(&self->items[i]); return; }\n");
+    if (after.len > 0)
+        iron_strbuf_appendf(sb, "  if (!atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) return;\n%s",
+                            iron_strbuf_get(&after));
     SOA("}\n"
         "static inline void @_store(@ *self, int64_t i, $ v) {\n"
-        "  @_viewed(self, i, 1);\n  @_write(self, i, v);\n");
-    /* And once it is written, for a view of more elements than a bounded
-     * vector in it has now (#3167). */
-    EACH {
-        if (!ms[f].type || !emit_may_run_under_view_pin(ctx)) continue;
-        Iron_StrBuf left = iron_strbuf_create(128);
-        if (emit_view_left_check(&left, 2, ctx, ms[f].type, "(*_c)", 0))
-            iron_strbuf_appendf(sb,
-                "  if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {\n"
-                "    const __typeof__(((%s *)0)->%s) *_c = self->soa ? &Iron_List_%s_col%d(self)[i]"
-                " : &self->items[i].%s;\n%s  }\n",
-                m, ms[f].name, m, f, ms[f].name, iron_strbuf_get(&left));
-        iron_strbuf_free(&left);
-    }
-    SOA("}\n");
+        "  @_viewed(self, i, 1);\n  @_write(self, i, v);\n  @_shortened(self, i);\n}\n");
+    iron_strbuf_free(&before);
+    iron_strbuf_free(&before_at);
+    iron_strbuf_free(&after);
+    iron_strbuf_free(&after_at);
 
     /* The address of one member of an element: inside its column. */
     EACH iron_strbuf_appendf(sb,
@@ -786,7 +803,12 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
         "static inline void @_store_ref($ *p, $ value) { IronRowRef r; "
-        "if (iron_row_find(p, &r)) @_store((@ *)r.list, r.index, value); else *p = value; }\n");
+        "if (iron_row_find(p, &r)) { @_store((@ *)r.list, r.index, value); return; } "
+        "@_viewed_at(p, 1); *p = value; @_shortened_at(p); }\n"
+        /* C wrote the element it was given by its address, which may be the
+         * copy of one in columns; anywhere else it is written already. */
+        "static inline void @_put_ref($ *p) { IronRowRef r; "
+        "if (iron_row_find(p, &r)) @_store((@ *)r.list, r.index, *p); }\n");
     /* The assignment of a whole element whose old value a pointer or a
      * running method may still use: what an assignment of any other place
      * asks where it is written (emit_instr, #2105, #2848), asked of each
@@ -802,16 +824,18 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "    @_replacing(&self->items[i], sizeof($), what);\n"
         "    self->items[i] = value;\n"
         "    @_replaced(&self->items[i], sizeof($), what);\n"
+        "    @_shortened_at(&self->items[i]);\n"
         "    return;\n  }\n");
     EACH iron_strbuf_appendf(sb,
         "  Iron_List_%s_replacing(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d, what);\n", m, m, f, m, f);
     SOA("  @_write(self, i, value);\n");
     EACH iron_strbuf_appendf(sb,
         "  Iron_List_%s_replaced(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d, what);\n", m, m, f, m, f);
-    SOA("}\n"
+    SOA("  @_shortened(self, i);\n}\n"
         "static inline void @_replace_ref($ *p, $ value, int what) { IronRowRef r; "
         "if (iron_row_find(p, &r)) { @_replace((@ *)r.list, r.index, value, what); return; } "
-        "@_replacing(p, sizeof($), what); *p = value; @_replaced(p, sizeof($), what); }\n");
+        "@_viewed_at(p, 1); @_replacing(p, sizeof($), what); *p = value; "
+        "@_replaced(p, sizeof($), what); @_shortened_at(p); }\n");
     /* What a write through such a place writes into, for the question a
      * store asks about memory an operation reads (#2876): the row where
      * its first member lies, the place itself otherwise. */

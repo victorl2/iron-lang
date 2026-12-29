@@ -291,6 +291,15 @@ func renamed(var f: RowsFile) {
     f.id = Float32(50.0)
     println("lent on {Rows.lent(f)}")
 }
+-- The C writes this one where it lies, and not its name, which is read on
+-- (made here, so its bytes lie in the object).
+var kept: RowsOwner = RowsOwner("kept{1 + 1}", [Vector2(1.0, 2.0)])
+func change() { Rows.owner(kept) }
+func hold(f: func() -> Void) {
+    val name = kept.name.bytes()
+    f()
+    println("{name.to_string()} {kept.vs.len()}")
+}
 func main() {
     var a: [Vector2, layout: soa] = [Vector2(0.0, 1.0), Vector2(10.0, 2.0), Vector2(10.0, 20.0)]
     Rows.bump(a)
@@ -330,6 +339,8 @@ func main() {
     var owners: [RowsOwner, layout: soa] = [RowsOwner("owner", a.copy())]
     Rows.owner(owners[0])
     show(owners[0].vs)
+    val holds: [func(func() -> Void) -> Void] = [hold]
+    holds[0](change)
 }
 """
 HELD = """-- The C makes a list longer while an operation reads one of its elements:

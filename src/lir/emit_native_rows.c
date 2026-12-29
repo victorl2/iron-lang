@@ -645,7 +645,7 @@ static void emit_native(EmitCtx *ctx, const Native *n, const IronLIR_Func *fn, I
         } else {
             if (row) {
                 iron_strbuf_appendf(&before, "    Iron_List_%s_fresh_ref(_p%d);\n", row, i);
-                iron_strbuf_appendf(&after, "    Iron_List_%s_store_ref(_p%d, *_p%d);\n", row, i, i);
+                iron_strbuf_appendf(&after, "    Iron_List_%s_put_ref(_p%d);\n", row, i);
             }
             if (holds) {
                 ensure_walk(ctx, t, WALK_MADE);
