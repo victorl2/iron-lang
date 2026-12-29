@@ -1,0 +1,232 @@
+// The csv module: every operation of the reader and the writer, and what each
+// says when it fails.
+import csv
+import io
+
+func shown(e: CsvError) -> String { return "error: " + Csv.describe(e) }
+
+func print_all(text: String, options: CsvOptions) {
+    var r = CsvReader.of_with(text, options)
+    while true {
+        match r.next() {
+            Result.Ok(more) -> {
+                if not more { return }
+                var line = "line {r.position().line}:"
+                for i in range(r.len()) { line = line + " [" + r.text(i).value_or("?") + "]" }
+                println(line)
+            }
+            Result.Err(e) -> {
+                println(shown(e))
+                match e {
+                    CsvError.FieldCount(_, _, _) -> {}
+                    else -> { return }
+                }
+            }
+        }
+    }
+}
+
+func total(text: String) -> Result[Float, CsvError] {
+    var r = CsvReader.of(text)
+    try r.read_header()
+    val price = try r.column("price")
+    val size = try r.column("size")
+    var sum = 0.0
+    while try r.next() { sum += try r.float(price) * Float(try r.int(size)) }
+    return Result.Ok(sum)
+}
+
+func print_total(text: String) {
+    match total(text) {
+        Result.Ok(x) -> println("total {x}")
+        Result.Err(e) -> println(shown(e))
+    }
+}
+
+func flags(text: String) -> Result[Void, CsvError] {
+    var r = CsvReader.of(text)
+    r.set_header(["on"])
+    while try r.next() { println("{try r.bool(0)} {r.is_empty(0)} {r.is_empty(1)} {r.column_name(0)} {r.column_name(1)}") }
+    return Result.Ok()
+}
+
+func written(path: String) -> Result[String, CsvError] {
+    var w = try CsvWriter.create(path)
+    w.record(["name", "count", "ratio", "note"])
+    for i in range(3000) {
+        w.field("row {i}")
+        w.int(i * 1000)
+        w.float(Float(i) / 7.0)
+        if i % 3 == 0 { w.empty() } elif i % 3 == 1 { w.field("a \"quote\", and\r\na line") } else { w.bool(i % 2 == 0) }
+        w.end_record()
+    }
+    return w.finish()
+}
+
+func read_back(var r: CsvReader) -> Result[Void, CsvError] {
+    try r.read_header()
+    println("|".join(r.header()))
+    var rows = 0
+    var counts = 0
+    var ratios = 0.0
+    var notes = 0
+    while try r.next() {
+        rows += 1
+        counts += try r.int(1)
+        ratios += try r.float(2) - Float(rows - 1) / 7.0
+        notes += r.field(3).len()
+    }
+    println("{rows} rows, {counts}, {ratios}, {notes}, line {r.position().line}")
+    return Result.Ok()
+}
+
+func files(dir: String) -> Result[Void, CsvError] {
+    val path = dir + "/written.csv"
+    println("finish gives '{try written(path)}'")
+    var first = try CsvReader.open(path)
+    try read_back(first)
+    match MappedFile.open(path) {
+        Result.Ok(map) -> {
+            var mapped = CsvReader.mapped(map)
+            try read_back(mapped)
+        }
+        Result.Err(e) -> { return Result.Err(CsvError.Io(e)) }
+    }
+    match FileHandle.open(path, OpenMode.Append) {
+        Result.Ok(file) -> {
+            var more = CsvWriter.to_file(file)
+            more.record(["row 3000", "0", "0", ""])
+            val _ = try more.finish()
+            match file.write("row 3001,x,0,\n") {
+                Result.Ok(_) -> {}
+                Result.Err(e) -> { return Result.Err(CsvError.Io(e)) }
+            }
+        }
+        Result.Err(e) -> { return Result.Err(CsvError.Io(e)) }
+    }
+    var last = try CsvReader.open(path)
+    try read_back(last)
+    return Result.Ok()
+}
+
+func print_written(r: Result[String, CsvError]) {
+    match r {
+        Result.Ok(text) -> print(text)
+        Result.Err(e) -> println(shown(e))
+    }
+}
+
+func main(args: [String]) {
+    println("-- records")
+    print_all("", CsvOptions())
+    print_all("a,b\n1,2", CsvOptions())
+    print_all("a,b\r\n\r\n\"x, \"\"y\"\"\",\"two\nlines\"\r\nlast,\r\n", CsvOptions())
+    print_all("a,b\n1\n2,3,4\n5,6\n", CsvOptions())
+    print_all("a,b\n1,x\"y\n", CsvOptions())
+    print_all("a,b\n\"1\"x,y\n", CsvOptions())
+    print_all("a,b\n1,\"open\n\n", CsvOptions())
+    print_all("a\n\xFF\n", CsvOptions())
+    print_all("\xFF\xFEa\x00", CsvOptions())
+    print_all("\xEF\xBB\xBFa,é,\"b\"\"\"x\n", CsvOptions())
+
+    println("-- options")
+    var o = CsvOptions()
+    o.delimiter = ";"
+    o.quote = "'"
+    o.escape = "\\"
+    o.comment = "#"
+    o.trim = true
+    o.ragged = true
+    print_all("# a comment, 'x\n a ; 'b\\'; ' ;c\\;d\n;\n#\n\ne\n", o)
+    var lax = CsvOptions.tsv()
+    lax.lax_quotes = true
+    lax.blank_lines = true
+    lax.ragged = true
+    print_all("5\" pipe\t\"a\" b\t\"c\"\n\nd\n", lax)
+    var limits = CsvOptions()
+    limits.max_field_bytes = 3
+    print_all("abc,def\nabc,defg\n", limits)
+    limits.max_field_bytes = 100
+    limits.max_fields = 2
+    print_all("a,b\na,b,c\n", limits)
+    var short = CsvOptions()
+    short.max_record_bytes = 100000
+    print_all("a\n\"" + "0123456789".repeat(20000) + "\"\n", short)
+    var many = CsvOptions()
+    many.max_fields = 100001
+    var wide = CsvReader.of_with(",".repeat(100000) + "\n" + ",".repeat(100001) + "\n", many)
+    println("{wide.next().value_or(false)} {wide.len()}")
+    match wide.next() {
+        Result.Ok(_) -> println("no error")
+        Result.Err(e) -> println(shown(e))
+    }
+
+    println("-- fields")
+    print_total("price,size\n1.5,2\n2,10\n")
+    print_total("price,sizes\n1.5,2\n")
+    print_total("price,size,price\n1.5,2,3\n")
+    print_total("price,size\n1.5,\n")
+    print_total("price,size\n1.5,2.5\n")
+    print_total("price,size\n1.5,92233720368547758080\n")
+    print_total("price,size\n\"1\n.5\",2\n")
+    match flags("true\nFALSE\nyes\n") {
+        Result.Ok(_) -> println("no error")
+        Result.Err(e) -> println(shown(e))
+    }
+    println("{Csv.count("a,b\n\n1\n\"x\ny\"\n").value_or(-1)}")
+    match Csv.parse("a,b\n1,\"2\"\n") {
+        Result.Ok(all) -> println("{all.len()} {all[1][1]}")
+        Result.Err(e) -> println(shown(e))
+    }
+
+    println("-- writing")
+    var w = CsvWriter.text()
+    w.record(["plain", "a,b", "a\"b", "a\nb", " a", "a\t", ""])
+    w.record(["", "\xEF\xBB\xBF", "é", "'", "#", "\\", "x"])
+    print_written(w.finish())
+    var one = CsvWriter.text()
+    one.record([""])
+    one.record(["\r"])
+    print_written(one.finish())
+    var open = CsvWriter.text()
+    open.int(1)
+    open.empty()
+    print_written(open.finish())
+    var uneven = CsvWriter.text()
+    uneven.record(["a", "b"])
+    uneven.record(["c"])
+    uneven.record(["d", "e"])
+    print_written(uneven.finish())
+    var own = CsvWriter.text_with(o)
+    own.record(["#a", "it's", "a;b", "back\\slash"])
+    print_written(own.finish())
+    o.quote = ""
+    var bare = CsvWriter.text_with(o)
+    bare.record(["#a", "it's", "a;b", "back\\slash"])
+    print_written(bare.finish())
+    o.escape = ""
+    var none = CsvWriter.text_with(o)
+    none.record(["a", "b;c"])
+    print_written(none.finish())
+    var digits = CsvOptions()
+    digits.delimiter = "-"
+    var odd = CsvWriter.text_with(digits)
+    odd.int(-5)
+    odd.float(-0.5)
+    odd.int(5)
+    print_written(odd.finish())
+
+    println("-- files")
+    match files(args[0]) {
+        Result.Ok(_) -> println("no error")
+        Result.Err(e) -> println(shown(e))
+    }
+    match CsvReader.open("missing.csv") {
+        Result.Ok(_) -> println("no error")
+        Result.Err(e) -> println(shown(e))
+    }
+    match CsvWriter.create("missing/x.csv") {
+        Result.Ok(_) -> println("no error")
+        Result.Err(e) -> println(shown(e))
+    }
+}

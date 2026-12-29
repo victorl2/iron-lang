@@ -1,0 +1,32 @@
+// try on a Result whose error has an object with a field of an enum that
+// carries values, none of which can hold a borrow (#3727).
+enum Problem { Missing, Expected(String) }
+
+object Bad {
+    val column: String
+    val problem: Problem
+}
+
+enum Failure { Fields([Bad]), Other(Int) }
+
+func read(n: Int) -> Result[Int, Failure] {
+    if n == 0 { return Result.Err(Failure.Fields([Bad("size", Problem.Expected("a number"))])) }
+    return Result.Ok(n)
+}
+
+func twice(n: Int) -> Result[Int, Failure] {
+    val a = try read(n)
+    return Result.Ok(a * 2)
+}
+
+func main() {
+    for n in [2, 0] {
+        match twice(n) {
+            Result.Ok(x) -> println("Ok {x}")
+            Result.Err(e) -> match e {
+                Failure.Fields(list) -> println("Err {list.len()} {list[0].column}")
+                Failure.Other(x) -> println("Err {x}")
+            }
+        }
+    }
+}

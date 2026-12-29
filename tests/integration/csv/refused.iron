@@ -1,0 +1,20 @@
+// Two mistakes the compiler refuses.
+import csv
+
+func kept(text: String) -> Result[Int, CsvError] {
+    var r = CsvReader.of(text)
+    val more = try r.next()
+    val first = r.field(0)
+    val again = try r.next()
+    return Result.Ok(first.len())
+}
+
+func unfinished() {
+    var w = CsvWriter.text()
+    w.record(["a", "b"])
+}
+
+func main() {
+    println("{kept("a\nb\n").value_or(0)}")
+    unfinished()
+}

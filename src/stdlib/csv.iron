@@ -386,14 +386,13 @@ object CsvRecord {
 func __csv_is_space(c: Int, delimiter: Int) -> Bool { return (c == 32 or c == 9) and c != delimiter }
 
 // Writes data[from, to) at `behind` without the bytes that only mark the one
-// after them, `escape` before any byte or a quote before a quote, and returns
-// where it ends. `behind` is after all input.
+// after them, which are `quote` and `escape`, and returns where it ends. `behind` is after all input.
 func __csv_decode(data: ViewMut[UInt8], from: Int, to: Int, quote: Int, escape: Int, behind: Int) -> Int {
     var out = behind
     var i = from
     while i < to {
         val c = Int(data[i])
-        if i + 1 < to and (c == escape or (c == quote and escape == 256)) { i += 1 }
+        if i + 1 < to and (c == escape or c == quote) { i += 1 }
         data[out] = data[i]
         out += 1
         i += 1
@@ -426,7 +425,7 @@ func __csv_record(data: ViewMut[UInt8], n: Int, at: Int, last: Bool, bytes: CsvB
     }
     while true {
         val field = p
-        if out.count == max_fields { return CsvFound.ManyFields }
+        if out.count == max_fields or 2 * out.count + 2 > spans.len() { return CsvFound.ManyFields }
         // The bytes of the field, and whether some only mark the next one.
         var from = p
         var to = p
@@ -491,7 +490,9 @@ func __csv_record(data: ViewMut[UInt8], n: Int, at: Int, last: Bool, bytes: CsvB
         }
         if marks {
             val behind = out.behind
-            out.behind = __csv_decode(data, from, to, quote, escape, behind)
+            var mark = quote
+            if not whole { mark = 256 }
+            out.behind = __csv_decode(data, from, to, mark, escape, behind)
             from = behind
             to = out.behind
         }
@@ -605,10 +606,11 @@ nocopy object CsvReader {
     // No input follows what is in memory.
     var last: Bool
     // The byte of the input that is the first one in memory, and the line
-    // that the byte `mark` of the memory is in.
+    // and the column that the byte `mark` of the memory is in.
     var base: Int
     var mark: Int
     var mark_line: Int
+    var mark_column: Int
     // The lists of __csv_scan, and where a scan goes on: at `s.after`.
     var s: CsvScan
     var spans: [UInt32]
@@ -652,6 +654,7 @@ nocopy object CsvReader {
         self.base = 0
         self.mark = 0
         self.mark_line = 1
+        self.mark_column = 1
         self.s = CsvScan()
         self.spans = []
         self.rows = []
@@ -805,18 +808,18 @@ patch object CsvReader {
     //iron:noinline
     func _special() -> Bool {
         self.moved = -1
-        if self.count > self.options.max_fields {
-            self._fail(CsvError.TooLarge("max_fields", self.options.max_fields, self._place(self._start())))
-            return false
-        }
         val start = self._start()
         var behind = self.filled
         for k in range(self.count) {
+            if k == self.options.max_fields {
+                self._fail(CsvError.TooLarge("max_fields", self.options.max_fields, self._place(start)))
+                return false
+            }
             val at = 2 * (self.first + k)
             var from = Int(self.spans[at])
             var to = Int(self.spans[at + 1])
             if to - from > self.options.max_field_bytes {
-                self._fail(CsvError.TooLarge("max_field_bytes", self.options.max_field_bytes, self._place(from)))
+                self._fail(CsvError.TooLarge("max_field_bytes", self.options.max_field_bytes, self._place(self._opened(from))))
                 return false
             }
             if self.pair < self.s.pairs and Int(self.pairs[self.pair]) < to {
@@ -869,10 +872,8 @@ patch object CsvReader {
             }
         }
         self._scan()
-        if self.s.full and self.s.rows == 0 {
-            self._fail(CsvError.TooLarge("max_fields", self.options.max_fields, self._place(self.s.after)))
-            return 3
-        }
+        // A record too long for the lists.
+        if self.s.full and self.s.rows == 0 { self.s.stopped = true }
         return 0
     }
 
@@ -918,6 +919,10 @@ patch object CsvReader {
                 CsvFound.AfterQuote -> { self._fail(CsvError.AfterQuote(self._place(at))) }
                 CsvFound.UnclosedQuote -> { self._fail(CsvError.UnclosedQuote(self._place(at))) }
                 CsvFound.ManyFields -> {
+                    if self.record.count < self.options.max_fields {
+                        self.spans = fill(2 * self.spans.len(), UInt32(0))
+                        continue
+                    }
                     self._fail(CsvError.TooLarge("max_fields", self.options.max_fields, self._place(at)))
                 }
                 CsvFound.LongField -> {
@@ -932,9 +937,10 @@ patch object CsvReader {
     // Before the first record: the lists, the first piece, and a byte order
     // mark.
     func _begin() -> Bool {
-        var most = __CSV_PIECE
+        // A quarter of a piece is enough for all but the shortest fields,
+        // for which one piece takes several scans.
+        var most = __CSV_PIECE / 4
         if self.source == 0 and self.text.byte_len() < most { most = self.text.byte_len() }
-        if self.options.max_fields < most { most = self.options.max_fields }
         self.spans = fill(2 * most + 264, UInt32(0))
         self.rows = fill(most + 130, UInt32(0))
         self.pairs = fill(most + 130, UInt32(0))
@@ -967,10 +973,7 @@ patch object CsvReader {
             return false
         }
         if gone > 0 {
-            if gone > self.mark {
-                self.mark_line += __csv_line_ends(self.piece.view().slice(0, self.filled), self.mark, gone)
-                self.mark = gone
-            }
+            self._mark_at(gone)
             var i = 0
             while i < kept {
                 self.piece[i] = self.piece[gone + i]
@@ -1032,8 +1035,10 @@ patch object CsvReader {
         return true
     }
 
-    // Where the record starts, a quote included.
+    // Where the record starts, a quote included; after the last one and before
+    // the first, where the next would.
     readonly func _start() -> Int {
+        if self.count == 0 { return self.s.after }
         if self.moved >= 0 { return self.moved }
         return self._opened(Int(self.spans[2 * self.first]))
     }
@@ -1045,6 +1050,14 @@ patch object CsvReader {
         return from
     }
 
+    func _mark_at(at: Int) {
+        if at <= self.mark { return }
+        val place = self._place(at)
+        self.mark = at
+        self.mark_line = place.line
+        self.mark_column = place.column
+    }
+
     // The place of a byte in memory, at or after the last mark.
     //iron:noinline
     readonly func _place(at: Int) -> CsvPosition {
@@ -1053,6 +1066,7 @@ patch object CsvReader {
         var from = at
         while from > self.mark and data[from - 1] != 10 and data[from - 1] != 13 { from -= 1 }
         var column = 1
+        if from == self.mark { column = self.mark_column }
         for i in range(at - from) {
             if (data[from + i] & 192) != 128 { column += 1 }
         }
@@ -1149,16 +1163,12 @@ patch object CsvReader {
         return Result.Ok(out.take())
     }
 
-    /// Where the record starts.
+    /// Where the record starts; after the last one, the end of the input.
     func position() -> CsvPosition {
         // The mark goes along, so that asking for every record does not
         // count the lines before it again.
-        val at = self._start()
-        if at > self.mark {
-            self.mark_line += __csv_line_ends(self.piece.view().slice(0, self.filled), self.mark, at)
-            self.mark = at
-        }
-        return self._place(at)
+        self._mark_at(self._start())
+        return self._place(self.mark)
     }
 
     /// Where field `i` starts, its quote included; for a field that the
@@ -1179,7 +1189,10 @@ patch object CsvReader {
         val delimiter = self.bytes.delimiter
         var p = at
         if self.options.trim { while p < data.len() and __csv_is_space(Int(data[p]), delimiter) { p += 1 } }
+        var escape = self.bytes.escape
         if p < data.len() and Int(data[p]) == self.bytes.quote {
+            // After its quotes a field has no escapes.
+            escape = 256
             p += 1
             while p < data.len() {
                 if Int(data[p]) == self.bytes.escape { p += 1 }
@@ -1191,7 +1204,7 @@ patch object CsvReader {
             }
         }
         while p < data.len() and Int(data[p]) != delimiter {
-            if Int(data[p]) == self.bytes.escape { p += 1 }
+            if Int(data[p]) == escape { p += 1 }
             p += 1
         }
         return p + 1
@@ -1372,7 +1385,8 @@ patch object CsvWriter {
         for i in range(value.len()) {
             val c = Int(value[i])
             var marked = c == quote or c == escape
-            if quote == 256 { marked = marked or c == self.bytes.delimiter or c == 10 or c == 13 or i == 0 }
+            if quote == 256 { marked = marked or c == self.bytes.delimiter or c == 10 or c == 13 or
+                                               (i == 0 and (c == self.bytes.comment or c >= 0xEF)) }
             if marked {
                 if i > from { self.out.push_bytes(value.slice(from, i)) }
                 if escape < 256 { self.out.push_byte(UInt8(escape & 255)) } else { self.out.push_byte(UInt8(quote & 255)) }
@@ -1534,7 +1548,25 @@ patch object Csv {
                 }
                 return out
             }
-            CsvError.Io(e) -> { return "file error: {e}" }
+            CsvError.Io(e) -> { return Csv._describe_io(e) }
+        }
+        return ""
+    }
+
+    static func _describe_io(error: IOError) -> String {
+        match error {
+            IOError.NotFound(path) -> { return path + ": there is no such file" }
+            IOError.PermissionDenied(path) -> { return path + ": access is denied" }
+            IOError.IsDirectory(path) -> { return path + " is a directory" }
+            IOError.NotDirectory(path) -> { return path + ": a part of the path is not a directory" }
+            IOError.AlreadyExists(path) -> { return path + " exists" }
+            IOError.InvalidPath(path) -> { return "'" + path + "' names no file" }
+            IOError.TooLarge(path, limit) -> { return path + " has more than {limit} bytes" }
+            IOError.DiskFull(path, _) -> { return path + ": no space is left" }
+            IOError.Closed(path) -> { return path + " was closed" }
+            IOError.Changed(path) -> { return path + " changed while it was read" }
+            IOError.Unsupported(path) -> { return path + ": the file cannot do this" }
+            IOError.Other(path, _, message) -> { return path + ": " + message }
         }
         return ""
     }

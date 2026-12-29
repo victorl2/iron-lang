@@ -1,0 +1,17 @@
+-- The other side of #3727: the enum in the field of the error's object can
+-- hold a pointer, so try stays refused.
+enum Held { None, Place(*Int) }
+object Bad { val held: Held }
+
+func read(n: Int) -> Result[Int, Bad] {
+    if n == 0 { return Result.Err(Bad(Held.None)) }
+    return Result.Ok(n)
+}
+
+//iron:borrow
+func twice(n: Int) -> Result[Int, Bad] {
+    val a = try read(n)
+    return Result.Ok(a * 2)
+}
+
+func main() { println("{twice(2).is_ok()}") }

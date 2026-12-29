@@ -821,8 +821,9 @@ static bool can_carry(const Iron_Type *t, int depth) {
 }
 
 /* Can a value of this type hold a pointer, a function value or an
- * interface value, looking inside enums too? (can_carry answers yes for
- * every enum with a payload; this is for the operand of `try`, a Result.) */
+ * interface value, looking inside enums too, and inside the enums of its
+ * fields? (can_carry answers yes for every enum with a payload; this is for
+ * the operand of `try`, a Result.) */
 static bool may_hold_borrow(const Iron_Type *t, int depth) {
     if (!t) return false;
     if (depth > 6) return true;
@@ -854,7 +855,20 @@ static bool may_hold_borrow(const Iron_Type *t, int depth) {
             }
             return false;
         }
-        case IRON_TYPE_OBJECT: return can_carry(t, depth);
+        case IRON_TYPE_OBJECT: {
+            if (may_hold_borrow(t->object.elem, depth) || may_hold_borrow(t->object.elem2, depth)) return true;
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od) return false;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Node *fn = od->fields[i];
+                if (!fn || fn->kind != IRON_NODE_FIELD) continue;
+                const Iron_Field *fd = (const Iron_Field *)fn;
+                const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
+                if (!ft && fd->type_ann) return true;   /* not resolved: assume it can */
+                if (may_hold_borrow(ft, depth + 1)) return true;
+            }
+            return false;
+        }
         default:
             return false;
     }

@@ -682,6 +682,23 @@ static void move_kept_match_value(TypeCtx *ctx, Iron_Node **slot);
 static Iron_Ident *match_value_read(TypeCtx *ctx, Iron_Node **slot);
 static void check_block_stmts(TypeCtx *ctx, Iron_Node **stmts, int count);
 static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node);
+static void enter_decl(TypeCtx *ctx, Iron_Scope *global, Iron_Node *decl);
+
+/* The type of a field, by the names its object sees where it is declared: an
+ * object of the library may hold a value of a module that the program did not
+ * import (CsvReader has a MappedFile of `io`, #3377). The type parameters of
+ * a generic object are names of the place that asks. */
+static Iron_Type *field_type_as_declared(TypeCtx *ctx, Iron_ObjectDecl *od, Iron_Field *f) {
+    if (!ctx->program_scope || od->generic_param_count > 0)
+        return resolve_type_annotation(ctx, f->type_ann);
+    Iron_Scope *global = ctx->global_scope;
+    Iron_Scope *current = ctx->current_scope;
+    enter_decl(ctx, ctx->program_scope, (Iron_Node *)od);
+    Iron_Type *type = resolve_type_annotation(ctx, f->type_ann);
+    ctx->global_scope = global;
+    ctx->current_scope = current;
+    return type;
+}
 static bool lambda_omits_types(const Iron_Node *n);
 static void unify_generic(Iron_Node *ann_node, Iron_Type *actual,
                           Iron_Node **gps, int ngp, Iron_Type **bind);
@@ -14554,7 +14571,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             for (int i = 0; od && i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
                 if (f && f->name && strcmp(f->name, fa->field) == 0) {
-                    field_type    = resolve_type_annotation(ctx, f->type_ann);
+                    field_type    = field_type_as_declared(ctx, od, f);
                     matched_field = f;
                     break;
                 }
@@ -19556,8 +19573,6 @@ typedef struct HucPath {
     const struct HucPath  *up;
 } HucPath;
 
-static void enter_decl(TypeCtx *ctx, Iron_Scope *global, Iron_Node *decl);
-
 static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
                                       const HucPath *up) {
     if (!t) return false;
@@ -19600,23 +19615,15 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
         for (int i = 0; i < mn && !result; i++)
             if (ms[i]->is_copy) result = true;
         /* (b) any field transitively has user copy — also populate field_type_cached */
-        /* A field's type is named where the object is declared: a type of
-         * the library may hold one of a module the program did not import
-         * (CsvReader has a MappedFile of `io`, #3377). */
-        Iron_Scope *outer_global = ctx->global_scope;
-        Iron_Scope *outer_current = ctx->current_scope;
-        enter_decl(ctx, ctx->program_scope, (Iron_Node *)od);
         for (int i = 0; i < od->field_count && !result; i++) {
             Iron_Field *f = (Iron_Field *)od->fields[i];
             if (!f || !f->type_ann) continue;
-            Iron_Type *ft = resolve_type_annotation(ctx, f->type_ann);
+            Iron_Type *ft = field_type_as_declared(ctx, od, f);
             /* Cache the field's resolved type for emit_helpers.c codegen use */
             if (!f->field_type_cached) f->field_type_cached = ft;
             if (compute_has_user_copy_rec(ft, ctx, &here))
                 result = true;
         }
-        ctx->global_scope = outer_global;
-        ctx->current_scope = outer_current;
     }
     t->has_user_copy_transitive = result;
     t->has_user_copy_cached = true;
@@ -19868,7 +19875,7 @@ static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
         if (!f || !f->type_ann) continue;
         Iron_Type *ft = f->field_type_cached
                         ? f->field_type_cached
-                        : resolve_type_annotation(ctx, f->type_ann);
+                        : field_type_as_declared(ctx, od, f);
         if (arena_type_has_nontrivial_dtor(ft, ctx, seen)) return true;
     }
     return false;
@@ -19961,7 +19968,7 @@ static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
                  * Iron_Field has no resolved_type field — field types are obtained
                  * via resolve_type_annotation (RESEARCH Pitfall 3 / FIX-03 §1). */
                 Iron_Type *ft = f->type_ann
-                    ? resolve_type_annotation(ctx, f->type_ann)
+                    ? field_type_as_declared(ctx, od, f)
                     : NULL;
                 if (!ft || !is_readonly_compatible_type(ft, ctx)) {
                     ((Iron_Type *)t)->is_readonly_compatible = false;
