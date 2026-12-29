@@ -11,6 +11,9 @@ patch object Time {
     static func now_ns() -> Int {}
     static func unix_ms() -> Int {}
     static func sleep(ms: Int) {}
+    -- As sleep, for a time in nanoseconds: until a deadline of now_ns, or
+    -- less than a millisecond.
+    static func sleep_ns(ns: Int) {}
     static func since(start: Float) -> Float {}
     //iron:caps none
     static func Timer(duration: Float) -> Timer {}

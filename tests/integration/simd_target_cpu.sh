@@ -83,6 +83,27 @@ cpus="native"
 [ "$(uname -m)" = x86_64 ] && cpus="native x86-64 x86-64-v2 x86-64-v3 x86-64-v4"
 has() { [ "$(uname -s)" != Linux ] || grep -qw "$1" /proc/cpuinfo; }
 cd "$WORK" || exit 1
+
+# A vector wider than the registers of the default processor in a signature
+# is nothing to warn about.
+cat > wide.iron <<'IRON'
+func twice(v: Simd[Int16, 16]) -> Simd[Int16, 16] {
+    return v + v
+}
+
+func main(args: [String]) {
+    var v = Simd[Int16, 16].iota()
+    for a_ in args { v = twice(v) }
+    println("{v.reduce_add()}")
+}
+IRON
+for mode in "" --release --simd=dispatch --simd=baseline --simd=off; do
+    # shellcheck disable=SC2086
+    "$IRONC" build wide.iron $mode -o wide > log 2>&1 || fail "a vector in a signature does not build $mode"
+    ! grep -q warning log || { cat log; fail "warnings for a vector in a signature $mode"; }
+    [ "$(./wide a a)" = 480 ] || fail "a vector in a signature is wrong $mode"
+done
+
 "$IRONC" build tails.iron --simd=off -o expected > log 2>&1 || fail "does not build with --simd=off"
 ./expected > expected.out 2>&1 || fail "does not run with --simd=off"
 [ "$(wc -l < expected.out)" -eq 1 ] || { cat expected.out; fail "wrong with --simd=off"; }
@@ -101,4 +122,16 @@ for cpu in "" $cpus; do
         ran=$((ran + 1))
     done
 done
+
+# The lanes of a shuffle are given to the C compiler as numbers, so 32 of them
+# are no loop (#3751).
+cat > lanes.iron <<'IRON'
+func main() {
+    val a = Simd[UInt8, 32].iota()
+    val b = Simd.shuffle(a, a + 32, [32, 0, 33, 1, 34, 2, 35, 3, 36, 4, 37, 5, 38, 6, 39, 7, 40, 8, 41, 9, 42, 10, 43, 11, 44, 12, 45, 13, 46, 14, 47, 15])
+    println("{b[0]} {b[31]}")
+}
+IRON
+"$IRONC" build lanes.iron --emit-c > log 2>&1 || fail "a shuffle of 32 lanes does not build"
+grep -rq 'iron_t_simd_shuffle_lanes(' --include='*.c' . || fail "a shuffle does not have its lanes in the call"
 echo "simd_target_cpu OK: $ran builds, $(cat expected.out)"

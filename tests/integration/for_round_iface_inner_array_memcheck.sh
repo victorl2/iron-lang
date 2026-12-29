@@ -5,7 +5,7 @@
 # loop reads its element where the element lies once a method has changed
 # it (#2218, #2327, #2473), and the inner loop read its elements out of
 # the bytes of the array as they were when it started, with no count
-# taken: once code the round ran had replaced the array, a default build
+# taken: once code the round ran had replaced the array, a build without the checker
 # read freed memory.
 #   for_round_iface_inner_array/kept_*.iron    the array (of Strings, of
 #       arrays of Strings; in the variable
@@ -31,14 +31,17 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
-# Accepted in the default mode, or rejected with E0377 alone (#2840).
+# Accepted without the checker, or rejected with E0377 alone (#2840).
 every=0
 default_check() {
     local out
     out="$("${IRONC}" check "$1" 2>&1)" && return 0
     grep -q 'error\[E0377\]' <<< "${out}" && [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
-        { echo "${out}"; fail "rejected in the default mode, not by E0377 alone: $1"; }
+        { echo "${out}"; fail "rejected without the checker, not by E0377 alone: $1"; }
     every=$((every + 1))
 }
 command -v valgrind > /dev/null 2>&1 || { echo "for_round_iface_inner_array_memcheck SKIPPED (no valgrind)"; exit 0; }
@@ -53,7 +56,7 @@ for f in "${TESTS}"/integration/for_round_iface_inner_array/*.iron; do
     if [ "${kind}" = "kept" ]; then
         default_check "${f}"
     else
-        out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+        out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected without the checker: ${f}"; }
     fi
     for mode in "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)"

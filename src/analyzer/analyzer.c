@@ -11,6 +11,7 @@
 #include "analyzer/expand.h"
 #include "analyzer/init_check.h"
 #include "analyzer/take_check.h"
+#include "analyzer/must_end.h"
 #include "analyzer/global_order.h"
 #include "analyzer/list_ownership.h"
 #include "analyzer/view_check.h"
@@ -376,6 +377,10 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
 
     /* Step 3.52: a binding moved by take() is not used again (#1473). */
     iron_take_check(program, arena, diags, cancel_flag);
+
+    /* Step 3.53: a value the library wants ended by a call (a JsonStream by
+     * finish()) is, on every path, and the result is used (#3332). */
+    iron_must_end_check(program, arena, diags, cancel_flag);
 
     /* Step 3.55: lists get new owners only as fresh values (#174). */
     iron_list_ownership_check(program, arena, diags, cancel_flag);

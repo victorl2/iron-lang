@@ -1,3 +1,4 @@
+// @unchecked
 // A global bound to a lambda that calls itself and reads a view. The
 // program is E0345 (a global read while it is initialized); the view check
 // walks the initializer (#2639) and must not follow the call of the global

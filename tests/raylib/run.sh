@@ -47,6 +47,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/../.." && pwd)"
 IRONC="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
 MODE="${2:?mode: nowindow, window or examples}"
 FILTER="${3:-}"
 SHOTS="${ROOT}/docs/site/public/raylib/examples/screenshots"
@@ -88,15 +90,16 @@ directive() {  # directive FILE KEY -> value(s), one per line
 }
 
 build() {  # build SOURCE NAME [FLAG] -> ${WORK}/NAME/NAME, prototypes checked
-    local src="$1" name="$2" dir="${WORK}/$2" flag="${3:-}"
+    local src="$1" name="$2" dir="${WORK}/$2" flag="${3:-}" borrow
+    borrow="$(borrow_flag "${src}")"
     mkdir -p "${dir}"
     cp "${src}" "${dir}/${name}.iron"
-    if ! (cd "${dir}" && "${IRONC}" build ${flag} "${name}.iron" >build.log 2>&1); then
+    if ! (cd "${dir}" && "${IRONC}" build ${borrow} ${flag} "${name}.iron" >build.log 2>&1); then
         echo "FAIL ${name}: does not build"
         sed 's/^/    /' "${dir}/build.log" | head -40
         return 1
     fi
-    if ! (cd "${dir}" && "${IRONC}" build --emit-c "${name}.iron" >emit.log 2>&1 &&
+    if ! (cd "${dir}" && "${IRONC}" build ${borrow} --emit-c "${name}.iron" >emit.log 2>&1 &&
           python3 "${HERE}/check_shim_abi.py" "${ROOT}" --emitted ".iron-build/${name}.c" >abi.log 2>&1); then
         echo "FAIL ${name}: the compiler and iron_raylib.h disagree on a shim"
         sed 's/^/    /' "${dir}/abi.log" "${dir}/emit.log" | head -20
