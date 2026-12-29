@@ -8,13 +8,16 @@ and take lists back from it. Each is built as it is and with `layout: soa`
 taken out: both must run and print the same, clean under valgrind when that
 is installed. The C side is native_rows/native.c.
 
-Five programs: `extern func`s; lists C reaches behind an address or through a
+The programs: `extern func`s; lists C reaches behind an address or through a
 function value, which stay in rows (#3650); functions of raylib, called and as function
 values; a library that calls C, with the list in columns on either side; and
 the natives of a module `Rows` this test adds to a copy of the standard
 library, which take a list as `var` (none of the real ones takes a list of
 objects so) and an element by its address. The last one also grows a list
 while an element of it is lent, which must stop the program.
+
+They are built with the borrow checker off: a checked function may not call an
+`extern func`, and what the C is given does not depend on the checker.
 
 usage: native_rows.py IRONC IRON SOURCE_DIR
 """
@@ -421,7 +424,7 @@ def main():
             here.mkdir()
             (here / "p.iron").write_text(text, encoding="utf-8")
             source = ["--packed-source", "p.iron"] if text.startswith("-- @file") else ["p.iron"]
-            rc, out = sh([ironc, "build", *source, "-o", "p", *flags, f"-L{work}", "-lnative"], here, env)
+            rc, out = sh([ironc, "build", "--borrow-check=off", *source, "-o", "p", *flags, f"-L{work}", "-lnative"], here, env)
             if rc:
                 return -1, "does not build\n" + out[:3000]
             return sh([here / "p"], here, env, 60)
@@ -445,7 +448,7 @@ def main():
             if failed:
                 return failed
             # Only the element type that is given by value alone has columns.
-            rc, out = sh([ironc, "build", "--emit-c", "p.iron"], work / "behind", env)
+            rc, out = sh([ironc, "build", "--borrow-check=off", "--emit-c", "p.iron"], work / "behind", env)
             made = [c for f in (work / "behind").rglob("p.c") for c in re.findall(r"(\w+)_create_soa\(void\)", f.read_text())]
             return None if made == ["Iron_List_Iron_P"] else f"behind: lists in columns: {made} {out[:500] if rc else ''}"
 
@@ -454,7 +457,7 @@ def main():
             (lib / "src").mkdir(parents=True)
             (lib / "iron.toml").write_text('[package]\nname = "sums"\nversion = "0.1.0"\ntype = "lib"\n')
             (lib / "src/lib.iron").write_text(source)
-            rc, out = sh([iron, "build"], lib, env)
+            rc, out = sh([iron, "build", "--borrow-check=off"], lib, env)
             if rc:
                 return f"{name}: the library does not build\n{out[:3000]}"
             stub = (lib / "target/sums.iron-stub").read_text().rstrip("\n") + "\n"

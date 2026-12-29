@@ -11429,6 +11429,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ").items);\n");
                 }
                 if (col_el && whole_row && unkept) {
+                    /* An element given to a parameter of its own type as its
+                     * bytes (#2420, below) is given as a copy, as the loop's
+                     * copy of one is (#3106), and is recorded as that is
+                     * (#3117). */
+                    if (!iron_type_lent_part(gt) || emit_hold_takes(fn, instr->call.args[1]))
+                        instr->call.of_loop_copy = true;
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "%s_lent_guard(",
                                         emit_type_to_c(emit_get_value_type(fn, col_el->index.array), ctx));
@@ -11444,14 +11450,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * the call (#2572, below): the record is made where
                      * the element lies, which in columns is member by
                      * member (#2938). */
-                    /* So is the record of an element given to a parameter
-                     * of its own type as its bytes (#2420, below), which
-                     * was left out here (#3117), and of one that is lent
-                     * out of a loop variable (#3106). */
-                    bool as_bytes = unkept &&
-                        (!iron_type_lent_part(gt) || emit_hold_takes(fn, instr->call.args[1]));
-                    if (converted || as_bytes ||
-                        (instr->call.of_loop_copy && emit_type_lent_single(ctx, gt)))
+                    if (converted || (instr->call.of_loop_copy && emit_type_lent_single(ctx, gt)))
                         emit_converted_row_record(sb, fn, ctx, col_el, IRON_LIR_VALUE_INVALID, gt,
                                                   instr->call.args[1], emit_type_lent_single(ctx, gt),
                                                   converted && emit_type_lent_listed(ctx, gt), ind);

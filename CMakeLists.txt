@@ -2925,6 +2925,16 @@ if(NOT WIN32)
         set_tests_properties(test_library_columns PROPERTIES
             LABELS "integration" PROCESSORS 4 TIMEOUT 600
             PASS_REGULAR_EXPRESSION "library_columns OK")
+        # A list kept in columns given to C, which reads rows (#3601).
+        add_test(
+            NAME test_native_rows
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/native_rows.py
+                    $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_native_rows PROPERTIES
+            LABELS "integration" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "native_rows OK"
+        )
     endif()
     # An element of a list of interface values read on one side of a
     # library boundary (the variable of a `for` loop, the binding of an arm
@@ -3351,16 +3361,6 @@ if(NOT WIN32)
             LABELS "integration;borrow;tsan"
             PASS_REGULAR_EXPRESSION "foreign_callbacks OK"
             TIMEOUT 600
-        )
-        # A list kept in columns given to C, which reads rows (#3601).
-        add_test(
-            NAME test_native_rows
-            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/native_rows.py
-                    $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}
-        )
-        set_tests_properties(test_native_rows PROPERTIES
-            LABELS "integration" PROCESSORS 4 TIMEOUT 600
-            PASS_REGULAR_EXPRESSION "native_rows OK"
         )
         # The happens-before litmus tests of manual 7.5.2 under the thread
         # sanitizer (#1162).
