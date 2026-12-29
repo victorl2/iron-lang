@@ -168,7 +168,7 @@ READS = 'val t = spawn("t") { return rd(c) }'
 REJECT, ACCEPT, OVER, GAPS = {}, {}, {}, {}
 EVERY, UNMARKED = {}, {}                # refused, and accepted, by a build with no marker
 
-MODES = {'every': ['default'], 'unmarked': ['default']}
+MODES = {'every': ['off', 'default'], 'unmarked': ['off']}
 
 
 def lines(*parts):
@@ -475,9 +475,82 @@ def neighbours():
     same('field_by_init', OWN + '\nval a = App(b)', 'a.b.put()', 'b.put()', KEEP, into=OVER)
     OVER['same.sent'] = program(B + CHANNEL, OWN, beside(TAKE, 'ch.send(b)\nb.put()'))
 
-    GAPS['loop_val'] = (3703, program(CELL, 'val ms = [shared Mutex(c), shared Mutex(c)]\nfor i in range(2) {\n    val m = ms[i]\n'
-                                      '    for k in range(3000) { m.lock().get().v += 1 }\n    spawn("t") {\n        var s = 0\n'
-                                      '        for k in range(30000) { s += m.lock().get().v }\n        println("{s >= 0}")\n    }\n}'))
+
+def turns():
+    """The lock is named by a binding of a loop's turn (#3703): on the next turn
+    the name is another lock, and the task of the turn before may still run."""
+    put = 'for k in range(3000) { m.lock().get().v += 1 }'
+    get = 'spawn("t") {\n        var s = 0\n        for k in range(30000) { s += m.lock().get().v }\n        println("{s >= 0}")\n        return 1\n    }'
+    ms = 'val ms = [shared Mutex(c), shared Mutex(c)]'
+    bs = 'val bs = [shared Bx(D(c, 1)), shared Bx(D(c, 1))]'
+    see = 'spawn("t") {\n        for k in range(3000) { println("{b.get() >= 0}") }\n        return 1\n    }'
+
+    def loop(*body, head='for i in range(2)'):
+        return head + ' {\n    ' + '\n    '.join(body) + '\n}'
+
+    def later(name, *parts, decls='', base=CELL):
+        REJECT['turn.' + name] = program(base + decls, *parts)
+
+    def alone(name, *parts, decls='', base=CELL, into=None):
+        (ACCEPT if into is None else into)['turn.' + name] = program(base + decls, *parts)
+    own = 'val m = ms[i]'
+    later('val', ms, loop(own, put, get))
+    later('after_the_task', ms, loop(own, get, put))
+    later('object', bs, loop('val b = bs[i]', 'b.put()', see), base=B)
+    later('given', bs, loop('val b = bs[i]', 'go(b)', see), base=B, decls='func go(b: shared Bx) { b.put() }\n')
+    later('each', ms, loop(put, get, head='for m in ms'))
+    later('while', ms, 'var i = 0', loop('i += 1', 'val m = ms[i - 1]', put, get, head='while i < 2'))
+    later('tuple', ms, loop('val (m, n) = (ms[i], i)', put, get, 'println("{n}")'))
+    later('payload', 'val es = [E.Some(shared Mutex(c)), E.Some(shared Mutex(c))]',
+          loop('match es[i] {', '    E.Some(m) -> {', put, get, '    }', '    E.None -> {}', '}'),
+          decls='enum E { Some(shared Mutex[shared Cell]), None }\n')
+    later('optional', 'val ms: [shared Mutex[shared Cell]?] = [shared Mutex(c), shared Mutex(c)]',
+          loop('val m = ms[i]', 'if m != null {', put, get, '}'))
+    later('copied', ms, loop('val x = ms[i]', 'val m = x', put, get))
+    later('new_lock', loop('val m = shared Mutex(c)', put, get))
+    later('lambda', ms, 'val f = func(m: shared Mutex[shared Cell]) {\n    ' + put + '\n    ' + get + '\n}\nf(ms[0])\nf(ms[1])')
+    later('lambda_loop', 'val f = func(ms: [shared Mutex[shared Cell]]) {\n' + loop(own, put, get) + '\n}', 'f([shared Mutex(c), shared Mutex(c)])')
+    later('nested', ms, loop('for k in range(1) {', own, put, get, '}'))
+    later('handle_moved', ms, 'var ts: [Task[Int]] = []', loop(own, put, 'val t = ' + get, 'ts.push(t.take())'))
+    later('no_handle', ms, loop(own, put, 'val _ = ' + get))
+    later('other_task', ms, loop(own, 'spawn("w") {', put, '}', get))
+    later('in_a_task', ms, 'val o = spawn("o") {', loop(own, put, get), 'return 1', '}', 'println("{await o}")')
+    later('called', ms, loop(own, 'val f = func() {', put, '}', 'f()', get))
+    later('left_by_a_call', ms, loop(own, put, 'go(m)'),
+          decls='func go(m: shared Mutex[shared Cell]) {\n    ' + get + '\n}\n')
+    later('returned_by_a_call', ms, 'var ts: [Task[Int]] = []', loop(own, put, 'val t = go(m)', 'ts.push(t.take())'),
+          decls='func go(m: shared Mutex[shared Cell]) -> Task[Int] {\n    val t = ' + get + '\n    return t.take()\n}\n')
+    later('rwlock', 'val ms = [shared RWLock(c), shared RWLock(c)]',
+          loop(own, put.replace('lock()', 'write()'), get.replace('lock()', 'read()')))
+    later('set_later', loop('val m: shared Mutex[shared Cell?] = shared Mutex(null)', 'm.lock().set(c)', get2 := get.replace(
+        's += m.lock().get().v', 'val g = m.lock()\n            val x = g.get()\n            if x != null { s += x.v }'), get2.replace('s += x.v', 'x.v += 1')))
+    later('interface', 'val bs = [sv(c), sv(c)]', loop('val b = bs[i]', 'b.put()', see), base=CELL + SV + BX_SV)
+
+    # The task is over before its lock's name is another lock.
+    end = 'println("{await t}")'
+    alone('awaited', ms, loop(own, 'val t = ' + get, put, end))
+    alone('awaited_first', ms, loop(own, put, 'val t = ' + get, end, put))
+    alone('awaited_object', bs, loop('val b = bs[i]', 'b.put()', 'val t = ' + see, 'b.put()', end), base=B)
+    alone('awaited_each', ms, loop(put, 'val t = ' + get, put, end, head='for m in ms'), into=OVER)
+    alone('awaited_lambda', ms, 'val f = func(m: shared Mutex[shared Cell]) {\n    val t = ' + get + '\n    ' + put + '\n    ' + end + '\n}\nf(ms[0])\nf(ms[1])')
+    alone('awaited_call', ms, loop(own, 'val t = go(m)', put, end),
+          decls='func go(m: shared Mutex[shared Cell]) -> Task[Int] {\n    val t = ' + get + '\n    return t.take()\n}\n')
+    alone('left_at_the_end', ms, loop(own, 'val t = ' + get, put, 'if i == 1 { break }', end))
+    # (The end of its handle waits for a task, 7.1.)
+    alone('one_awaited', ms, loop(own, put, 'val t = ' + get, 'if i == 1 { println("{await t}") }'))
+    alone('continued', ms, loop(own, put, 'val t = ' + get, 'if i == 0 { continue }', end))
+    alone('handle_ends', ms, loop(own, put, 'val t = ' + get))
+    # One lock, declared outside the loop or a copy of that one.
+    alone('one_lock', 'val m = shared Mutex(shared Cell(0))', loop(put, get))
+    alone('one_lock_copied', 'val x = shared Mutex(shared Cell(0))', loop('val m = x', put, get))
+    alone('one_field', OWN, loop('val m = b', 'm.put()', see), base=B)
+    # Each turn has an object and a lock of its own.
+    alone('own_object', loop('val m = shared Mutex(shared Cell(0))', put, get))
+    alone('own_object_read', loop('val m = shared Mutex(shared Cell(0))', get, put))
+    alone('own_boxed', loop('val b = shared Bx(D(shared Cell(0), 1))', 'b.put()', see), base=B)
+    alone('own_guard', loop('val m = shared Mutex(shared Cell(0))', 'if true {', '    val g = m.lock()', '    g.get().v = 1', '}', get))
+    alone('numbers', 'val ns = [shared Mutex(0), shared Mutex(0)]',
+          loop('val m = ns[i]', 'm.lock().set(1)', 'spawn("t") { println("{m.lock().get()}") }'))
 
 
 def interfaces():
@@ -677,7 +750,7 @@ def leaving():
 
 
 def cells():
-    for part in (ways, guards, locks, neighbours, parts, pools, read_guards, channels, names, interfaces, functions, leaving):
+    for part in (ways, guards, locks, neighbours, parts, pools, read_guards, channels, names, turns, interfaces, functions, leaving):
         part()
     out = [('reject', n, p) for n, p in REJECT.items()] + [('accept', n, p) for n, p in ACCEPT.items()]
     out += [('over', n, p) for n, p in OVER.items()] + [('gap', n, p) for n, (_, p) in GAPS.items()]
@@ -700,7 +773,7 @@ def sanitized(ironc, want, path):
     """An unchecked build under ThreadSanitizer: three runs of a program with
     no race, up to twelve of one with a race, which a run may miss."""
     exe = path[:-5] + '.bin'
-    rc, text = run([ironc, 'build', path, '-o', exe], {'IRON_CFLAGS': '-fsanitize=thread -g -O1'}, os.path.dirname(path))
+    rc, text = run([ironc, 'build', path, '--borrow-check=off', '-o', exe], {'IRON_CFLAGS': '-fsanitize=thread -g -O1'}, os.path.dirname(path))
     if rc != 0:
         # (The turns of a parallel `for` are checked by every build.)
         return want == 'reject' and 'E0379' in text, 'not built'
