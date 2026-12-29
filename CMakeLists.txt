@@ -6875,6 +6875,12 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_element_unheld_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_element_unheld_matrix (OK|SKIPPED)")
+        # A function that only computes with numbers does not count the
+        # String it reads (#3532).
+        add_test(NAME test_text_read_by_numbers
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/text_read_by_numbers.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_text_read_by_numbers PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 300 PASS_REGULAR_EXPRESSION "text_read_by_numbers OK")
         # The pin of a view in a function with two parameters that are one
         # place only when the program runs (#3001): what the view is of and what
         # changes it, by how the two become one place, by whether they are.
