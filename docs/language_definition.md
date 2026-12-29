@@ -9493,9 +9493,13 @@ the program has ("Values that hide state" below).
   function writes a global too when it writes the object the global shares
   under another name: through a local (`val n = g`, then `n.v = 3`), a
   field, an element or a result that holds the handle, or by a function it
-  gives the handle to (`poke(g)`). A part
+  gives the handle to (`poke(g)`). A field,
+  an element, a method that only reads (`m.len()`, `m.has(k)`) and a `for`
+  read the object of a handle, also one that no binding names
+  (`pick().len()`); `h.weak()` and `w.shared()` do not. A part
   of a `shared` object may be that part of any object of the type, unless
-  both are new objects held by locals. Uses under one lock (`val g =
+  both are new objects held by locals, or one is and the other is that of
+  a global `val` declared with a new object. Uses under one lock (`val g =
   m.lock()` before each, on the same `m`) are ordered.
 
   A view is a part of what it was taken of, anywhere in it, so a use of a

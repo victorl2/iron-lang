@@ -694,15 +694,52 @@ static void through(Lent *c, Place p, const Iron_Type *t, int depth, Place **out
     arrput(*out, p);
 }
 
+/* Is `e` a handle that no binding names: what a call returns, a part of
+ * that? One made there (`shared T(..)`) is a new object. */
+static bool nameless_handle(const Iron_Node *e) {
+    return e && is_shared(type_of(e)) && !root_ident(e) && e->kind != IRON_NODE_RC;
+}
+
+/* What a message calls such a handle. */
+static const char *nameless_text(Lent *c, const Iron_Node *e) {
+    const char *name = NULL;
+    if (e->kind == IRON_NODE_FIELD_ACCESS) return ((const Iron_FieldAccess *)e)->field;
+    if (e->kind == IRON_NODE_METHOD_CALL) name = ((const Iron_MethodCallExpr *)e)->method;
+    const Iron_Node *f = e->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)e)->callee : NULL;
+    if (f && f->kind == IRON_NODE_IDENT) name = ((const Iron_Ident *)f)->name;
+    if (!name) return "a `shared` handle";
+    char text[160];
+    snprintf(text, sizeof(text), "%s()", name);
+    return iron_arena_strdup(c->arena, text, strlen(text));
+}
+
+/* The objects the handle `e` shares. One that no binding names may be any
+ * of its type, as one a local was given by a call is. */
+static void shared_by(Lent *c, const Iron_Node *e, int depth, Place **out) {
+    const Iron_Type *t = type_of(e);
+    if (nameless_handle(e)) {
+        through(c, (Place){ .root = ROOT_LOCAL, .name = nameless_text(c, e) }, t, depth, out);
+        return;
+    }
+    Place *kept = NULL;
+    places_of(c, e, depth + 1, &kept);
+    for (ptrdiff_t i = 0; i < arrlen(kept); i++) through(c, kept[i], t, depth, out);
+    arrfree(kept);
+}
+
 static void step_into(Lent *c, const Iron_Node *object, Step st, int depth, Place **out) {
-    Place *from = NULL, *at = NULL;
-    places_of(c, object, depth + 1, &from);
+    Place *at = NULL;
     const Iron_Type *t = type_of(object);
-    if (is_pointer(t) || is_shared(t)) {
-        for (ptrdiff_t i = 0; i < arrlen(from); i++) through(c, from[i], t, depth, &at);
-        arrfree(from);
+    if (is_shared(t)) {
+        shared_by(c, object, depth, &at);
     } else {
-        at = from;
+        places_of(c, object, depth + 1, &at);
+        if (is_pointer(t)) {
+            Place *from = at;
+            at = NULL;
+            for (ptrdiff_t i = 0; i < arrlen(from); i++) through(c, from[i], t, depth, &at);
+            arrfree(from);
+        }
     }
     for (ptrdiff_t i = 0; i < arrlen(at); i++) {
         add_step(&at[i], st);
@@ -1016,10 +1053,7 @@ static void use_value(Doing *d, const Iron_Node *e, bool write, bool exact) {
     if (is_pointer(t)) {
         pointed_to(d->c, e, false, 0, &ps);
     } else if (is_shared(t)) {
-        Place *kept = NULL;
-        places_of(d->c, e, 0, &kept);
-        for (ptrdiff_t i = 0; i < arrlen(kept); i++) through(d->c, kept[i], t, 0, &ps);
-        arrfree(kept);
+        shared_by(d->c, e, 0, &ps);
     } else {
         places_of(d->c, e, 0, &ps);
     }
@@ -1057,14 +1091,15 @@ static void use_globals(Doing *d, const Iron_BorrowSummary *s) {
             add_use(d, (Place){ .root = ROOT_GLOBAL, .id = g[i].decl, .name = g[i].name, .open = true },
                     pass < 2, false);
             /* What a handle the global holds shares, written through it. */
-            const void **objects = NULL;
+            Iron_SharedObject *objects = NULL;
             if (pass < 2) {
                 hidden_on(d->c);
                 iron_borrow_type_shared_objects(iron_borrow_global_type(g[i].decl, g[i].name), &objects);
             }
             for (ptrdiff_t k = 0; k < arrlen(objects); k++)
-                add_use(d, (Place){ .root = ROOT_SHARED, .id = objects[k], .name = g[i].name, .open = true,
-                                    .global = g[i].decl, .renamed = true, .by_pointer = true },
+                add_use(d, (Place){ .root = ROOT_SHARED, .id = objects[k].decl, .type = objects[k].table,
+                                    .name = g[i].name, .open = true, .global = g[i].decl, .renamed = true,
+                                    .by_pointer = true },
                         true, false);
             arrfree(objects);
         }
@@ -1326,6 +1361,15 @@ static void use_call(Doing *d, const Iron_Node *n) {
     }
 }
 
+/* `h.weak()` and `w.shared()` make another handle and leave the object
+ * alone. Every other method the language has for a list, a map or a set
+ * reads what the handle shares, or changes it. */
+static bool handle_method(Lent *c, const Iron_Node *call) {
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    return !iron_borrow_call_target(c->summaries, call) && mc->arg_count == 0 && mc->method &&
+           (strcmp(mc->method, "weak") == 0 || strcmp(mc->method, "shared") == 0);
+}
+
 /* A name read: the whole place it stands at the head of. */
 static void use_name(Doing *d, Iron_Node *id) {
     Lent *c = d->c;
@@ -1343,7 +1387,8 @@ static void use_name(Doing *d, Iron_Node *id) {
      * to: what is done with it is. */
     bool receiver = p && p->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)p)->object == top;
     if (is_pointer(type_of(top)) || is_shared(type_of(top))) {
-        if (receiver && iron_borrow_call_target(c->summaries, p) && !iron_sync_type(behind(type_of(top))))
+        bool walked = p && p->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)p)->iterable == top;
+        if ((walked || (receiver && !handle_method(c, p))) && !iron_sync_type(behind(type_of(top))))
             use_value(d, top, false, false);
         return;
     }
@@ -1363,8 +1408,28 @@ static void use_name(Doing *d, Iron_Node *id) {
     add_places(d, top, ps, false, exact);
 }
 
+/* A read through a handle that no binding names (use_name starts at one):
+ * `pick().n`, `pick()[0]`, `pick().len()`, `for x in pick()`. */
+static void use_nameless(Doing *d, const Iron_Node *n) {
+    const Iron_Node *of = n->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)n)->object
+                        : n->kind == IRON_NODE_INDEX        ? ((const Iron_IndexExpr *)n)->object
+                        : n->kind == IRON_NODE_METHOD_CALL  ? ((const Iron_MethodCallExpr *)n)->object
+                        : n->kind == IRON_NODE_FOR          ? ((const Iron_ForStmt *)n)->iterable : NULL;
+    if (!nameless_handle(of) || iron_sync_type(behind(type_of(of)))) return;
+    if (n->kind == IRON_NODE_METHOD_CALL && handle_method(d->c, n)) return;
+    if (n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_FOR) {
+        Doing read = { d->c, n->kind == IRON_NODE_FOR ? of : n, d->out, NULL };
+        use_value(&read, of, false, false);
+        return;
+    }
+    Place *ps = NULL;
+    places_of(d->c, n, 0, &ps);
+    add_places(d, n, ps, false, false);
+}
+
 static void uses_of(Lent *c, Iron_Node *n, Use **out) {
     Doing d = { c, n, out, NULL };
+    use_nameless(&d, n);
     switch ((int)n->kind) {
         case IRON_NODE_ASSIGN: {
             const Iron_Node *target = ((const Iron_AssignStmt *)n)->target;
@@ -1394,14 +1459,14 @@ static void uses_of(Lent *c, Iron_Node *n, Use **out) {
 /* The objects a call may write through the handles that what it is given
  * holds, at any depth, as the rule for `shared` handles counts them. */
 static void shared_uses(Lent *c, const Iron_Node *n, Use **out) {
-    const void **objects = NULL;
+    Iron_SharedObject *objects = NULL;
     hidden_on(c);
     iron_borrow_call_shared_writes(c->program, c->fn, c->summaries, c->arena, n, &objects);
     Doing d = { c, n, out, NULL };
     for (ptrdiff_t i = 0; i < arrlen(objects); i++) {
-        const Iron_ObjectDecl *od = objects[i];
-        add_use(&d, (Place){ .root = ROOT_SHARED, .id = od, .name = "a `shared` object", .open = true,
-                                 .unnamed = true, .renamed = true, .by_pointer = true, .by_handle = true },
+        add_use(&d, (Place){ .root = ROOT_SHARED, .id = objects[i].decl, .type = objects[i].table,
+                                 .name = "a `shared` object", .open = true, .unnamed = true, .renamed = true,
+                                 .by_pointer = true, .by_handle = true },
                 true, false);
     }
     arrfree(objects);
@@ -1498,22 +1563,29 @@ static const Iron_Node *global_init(const Iron_ValDecl *vd, const char *name) {
     return NULL;
 }
 
-/* Is the global of `p` the only handle to its object? A `val` made with a
- * new object that holds no handle itself, whose handle nothing copies. A
- * `pub` one may be copied by a program that uses the library. */
-static bool sole_handle(Lent *c, const Place *p) {
+/* Is the object of the global of `p` one that its declaration makes, and
+ * the only one the global reaches? `val g = shared T(..)`, where no part of
+ * a `T` is a handle. */
+static bool makes_its_object(Lent *c, const Place *p) {
     const Iron_ValDecl *vd = (const Iron_ValDecl *)p->global;
-    if (!vd || vd->kind != IRON_NODE_VAL_DECL || vd->is_pub) return false;
+    if (!vd || vd->kind != IRON_NODE_VAL_DECL) return false;
     if (vd->span.filename && iron_borrow_is_library_stub(vd->span.filename)) return false;
     const Iron_Node *init = global_init(vd, p->name);
     const Iron_Type *t = iron_borrow_global_type(p->global, p->name);
     if (!init || init->kind != IRON_NODE_RC || !is_shared(t)) return false;
-    const void **inner = NULL;
+    Iron_SharedObject *inner = NULL;
     hidden_on(c);
     iron_borrow_type_shared_objects(behind(t), &inner);
     bool holds = arrlen(inner) > 0;
     arrfree(inner);
-    if (holds) return false;
+    return !holds;
+}
+
+/* Is the global of `p` the only handle to its object? A `val` that makes
+ * it and whose handle nothing copies. A `pub` one may be copied by a
+ * program that uses the library. */
+static bool sole_handle(Lent *c, const Place *p) {
+    if (!makes_its_object(c, p) || ((const Iron_ValDecl *)p->global)->is_pub) return false;
     if (!c->copied_built) {
         c->copied_built = true;
         Copies k = { c, NULL };
@@ -1527,10 +1599,12 @@ static bool sole_handle(Lent *c, const Place *p) {
     return hmgeti(c->copied, global_of(p)) < 0;
 }
 
-/* `b` is a handle that was followed, and not to the global `a` is of, which
- * nothing copies: another object. */
+/* `b` is a handle that was followed, and not to the global `a` is of:
+ * another object when nothing copies that global, or when each of the two
+ * was declared with an object it makes. */
 static bool other_object(Lent *c, const Place *a, const Place *b) {
-    return a->global && b->by_handle && !b->unnamed && global_of(b) != global_of(a) && sole_handle(c, a);
+    if (!a->global || !b->by_handle || b->unnamed || global_of(b) == global_of(a)) return false;
+    return b->fresh ? makes_its_object(c, a) : sole_handle(c, a);
 }
 
 static bool one_root(Lent *c, const Place *a, const Place *b) {

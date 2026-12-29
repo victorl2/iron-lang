@@ -3606,6 +3606,46 @@ One fixture of the tree changed its verdict: `ptr_iface_payload_task_reads`
 (#2339), which stops at a stale pointer on every run. The rule does not ask
 whether a channel puts the write before the read, as for a captured `var`.
 
+### What a task reads of a shared table (#3706)
+
+`borrow_lent.c` counted a read through a handle in two cases: where the
+place went on behind the handle (`c.n`, and `xs.len()` of a list, whose
+receiver the type checker writes as the value of the handle), and where the
+method called on the handle was written in Iron. A method the language has
+for a map or a set has no declaration, and its receiver is the handle
+itself, so `a.len()`, `a.has(k)`, `a.get(k)` and a `for` over a set read
+nothing. With `val a = M` in the task and a function beside it that calls
+`M.put(..)`, the program was accepted in every mode while `put` moved the
+storage under the reader.
+
+**The rule.** Every method called on a handle, and a `for` over one, reads
+what the handle shares (`use_name`), but for `weak()` and `shared()`, which
+make a handle (`handle_method`).
+
+**A handle no binding names.** `use_name` starts at a name, so `pick().n`,
+`pick()[0]`, `row().c.peek()` and `o.get(1).len()` were reads of nothing for
+every type. `use_nameless` reads them, and `shared_by` gives such a handle
+the place a local gets that is given the result of a call: any object of its
+type.
+
+**Which table, and which object.** All maps are one declaration. The writes
+of a global and of what a call reaches carry the type of the table now
+(`Iron_SharedObject`), so a `Map[Int, Bool]` is not a `Map[Int, String]`
+here either. A local declared with `shared T(..)` is not the object of a
+global `val` declared with one, also when the global has other names
+(`makes_its_object`); before, one copy of the global's handle was enough to
+refuse it, for objects and lists as well.
+
+**Not followed.** What a `readonly` method, or a function, reads through a
+handle that lies in the value it is given (`v.size()`, whose body is
+`self.m.len()`): only what a callee may write that way is counted
+(`shared_uses`). It is so for every type.
+
+`test_shared_reads_matrix` has every reading method of the table in
+`borrow_builtins.c` by the ways to have the handle, with the write by the
+name of the global and under another, and the neighbours that must be
+accepted.
+
 ### The object of a global under another name (#3664, #1731)
 
 `g.v = 3` is a write of `g` in the summary of the function that makes it.

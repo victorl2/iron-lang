@@ -1,0 +1,22 @@
+-- B7: a method of a map that only reads is a read of what the handle
+-- shares, under any name of it: `change` moves the storage of the map while
+-- the task looks for a key (#3706).
+val M = shared Map[Int, String]()
+
+func change() {
+    for i in range(1000) { M.put(i, "a value long enough for the heap {i}") }
+}
+
+//iron:borrow
+func main() {
+    val a = M
+    val t = spawn("t") {
+        var s = 0
+        for i in range(1000) {
+            if a.has(i) { s += 1 }
+        }
+        return s
+    }
+    change()
+    println("{await t >= 0}")
+}
