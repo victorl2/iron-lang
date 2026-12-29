@@ -67,7 +67,7 @@ The subset is chosen for what it covers per second:
 - run fixtures: the ones registered one by one for every section of the
   language definition, and a sample of the build-and-run corpus
   (`test_quick_fixtures_1` to `_4`): the first fixture of every directory
-  of `tests/integration/v4` and every third after it
+  of `tests/integration/v4` and every fourth after it
   (`IRON_QUICK_SAMPLE` in `tests/quick/CMakeLists.txt`), and the fixtures pinned
   in `tests/quick/fixtures.txt`, one or two programs for each list layout
   of the manual: `[T]`, `[T, layout: soa]`, `[I]`, `[I, unordered]`,

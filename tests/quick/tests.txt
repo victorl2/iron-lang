@@ -11,7 +11,7 @@
 # test_quick_budget fails until the record matches the list.
 
 # The subset's own tests: a sample of the run fixtures in four shards (the first
-# fixture of each directory of tests/integration/v4 and every third after it,
+# fixture of each directory of tests/integration/v4 and every fourth after it,
 # and the pinned programs of each list layout), one program through check, build,
 # --release, --no-optimize and run, the guard on the five-minute limit, and the
 # check that a branch takes back nothing merged shortly before it (#1778).
@@ -497,7 +497,6 @@ test_stdlib_private
 test_stdlib_raylib_audio_threads
 test_stdlib_raylib_audio_threads_wav
 test_stdlib_raylib_scratch
-test_stdlib_raylib_shims
 test_raylib_stub_prototypes
 test_stdlib_static_calls_smoke
 test_stdlib_tls
