@@ -21753,7 +21753,10 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             /* An interface method's parameter types, for the dispatcher the
              * C emitter writes: from the annotation's bare name it typed a
              * `String?` parameter Iron_String. `Self` is left to the
-             * annotation path. */
+             * annotation path. Resolve the signatures each round. Even a
+             * plain enum has a new type each round, and the old one's
+             * payload may still be waiting for a generic instance. Keeping
+             * it hides the instance from type reachability (#3127). */
             Iron_InterfaceDecl *iface = (Iron_InterfaceDecl *)decl;
             for (int k = 0; k < iface->method_count; k++) {
                 Iron_Node *sn = iface->method_sigs[k];
@@ -21761,10 +21764,8 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 Iron_FuncDecl *sig = (Iron_FuncDecl *)sn;
                 for (int j = 0; j < sig->param_count; j++) {
                     Iron_Param *p = (Iron_Param *)sig->params[j];
-                    if (!p || p->resolved_type || !p->type_ann ||
+                    if (!p || !p->type_ann ||
                         p->type_ann->kind != IRON_NODE_TYPE_ANNOTATION) continue;
-                    Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)p->type_ann;
-                    (void)ta;
                     if (iron_type_ann_mentions_self(p->type_ann)) continue;
                     /* Kept only once every part is resolved: a generic
                      * instance inside (`[Mb[Gb[Bool]]]`) may exist only from
@@ -21776,7 +21777,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 /* The return type too: a function or pointer type has no
                  * annotation name, and the dispatcher returned Iron_func
                  * or Iron_. */
-                if (!sig->resolved_return_type && sig->return_type &&
+                if (sig->return_type &&
                     sig->return_type->kind == IRON_NODE_TYPE_ANNOTATION) {
                     Iron_TypeAnnotation *ra = (Iron_TypeAnnotation *)sig->return_type;
                     if (!ra->is_self_type && !(ra->name && strcmp(ra->name, "Self") == 0)) {
