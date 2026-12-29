@@ -4596,6 +4596,46 @@ static IronLIR_Instr *emit_loop_guard_of(IronLIR_Func *fn, IronLIR_ValueId slot)
     return NULL;
 }
 
+/* The view `view` is given to an operation (#3688). Where it is of an array
+ * in the variable of a loop its elements are the loop's copies, and the
+ * objects declared `nocopy` in them are recorded where the element of the
+ * loop has them, and so is the order of the elements. */
+static void emit_lent_view_record(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, IronLIR_ValueId view,
+                                  IronLIR_ValueId key, int ind) {
+    Iron_Type *vt = emit_get_value_type(fn, view);
+    const Iron_Type *et = vt->view.elem;
+    Iron_StrBuf walk = iron_strbuf_create(256);
+    if (emit_type_lent_single(ctx, et)) emit_copy_guard_value(ctx, &walk, et, "(*_gp)", "_gk");
+    if (walk.len > 0) {
+        const char *etc = emit_type_to_c(et, ctx);
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "{ %s _gv = ", emit_type_to_c(vt, ctx));
+        emit_expr_to_buf(sb, view, fn, ctx, ctx->current_block_id, 0);
+        iron_strbuf_appendf(sb, "; const size_t _gn = (size_t)_gv.len * sizeof(%s); const void *_gk = (const void *)",
+                            etc);
+        emit_receiver_addr(sb, fn, ctx, key, ctx->current_block_id);
+        iron_strbuf_appendf(sb, ";\n");
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "if (IRON_LENT_IN_ROUND(_gv.ptr, _gn)) {\n");
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "for (int64_t _gi = 0; _gi < _gv.len; _gi++) { %s *_gp = (%s *)&_gv.ptr[_gi];\n%s",
+                            etc, etc, iron_strbuf_get(&walk));
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "}\n");
+        /* (One that is replaced is no longer there; the loop keeps the old
+         * one, which is what the view goes on showing.) */
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "iron_lent_copy_ends_replaced(_gk);\n");
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "iron_lent_copy_guard_view(_gk, (const void *)_gv.ptr, sizeof(*_gv.ptr), (size_t)_gv.len);\n");
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "IRON_LENT_GUARD_OF_VIEW(_gk, _gv.ptr, _gn);\n");
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "} }\n");
+    }
+    iron_strbuf_free(&walk);
+}
+
 /* What was guarded and recorded under `key` for an operation that is lent
  * `place`, a variable this lambda or task has captured by its address or a
  * part in its bytes: where it is the variable of a loop it goes to the
@@ -11726,6 +11766,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * slot whose address names the guard. */
                 bool behind_rc = false;
                 Iron_Type *gt = emit_lent_guard_type(fn, instr->call.args[0], &behind_rc);
+                if (gt && gt->kind == IRON_TYPE_VIEW) {
+                    emit_lent_view_record(sb, fn, ctx, instr->call.args[0], instr->call.args[1], ind);
+                    break;
+                }
                 IronLIR_Instr *gk = emit_def_instr(fn, instr->call.args[1]);
                 if (!gt || !gk || gk->kind != IRON_LIR_ALLOCA) {
                     /* A guard that silently does nothing is a read of a
@@ -11742,6 +11786,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 bool unkept = emit_type_lent_unkept(ctx, gt);
                 if (!unkept && !converted) break;
                 bool recorded = false;
+                /* The element of a view the place is or lies in. */
+                IronLIR_ValueId element = instr->call.arg_count == 2
+                                          ? emit_view_element(fn, instr->call.args[0]) : IRON_LIR_VALUE_INVALID;
                 /* The variable of a loop over an array of fixed size or a
                  * bounded vector (#3042): the guard and the records are
                  * taken on its bytes as the round read them, and go to the
@@ -11903,6 +11950,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * itself a copy of the element (#3106). */
                 bool read_copy = !iron_type_lent_part(gt) || instr->call.of_loop_copy ||
                                  emit_hold_takes(fn, instr->call.args[1]);
+                /* An element of a view that is lent where it lies is the
+                 * loop's copy when that is in the variable of a round
+                 * (#3688). */
+                bool in_round = !read_copy && instr->call.of_view && element != IRON_LIR_VALUE_INVALID;
+                if (in_round) {
+                    read_copy = true;
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "if (IRON_LENT_IN_ROUND(");
+                    emit_receiver_addr(sb, fn, ctx, element, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s))) {\n",
+                                        emit_type_to_c(emit_get_value_type(fn, element), ctx));
+                }
                 if (read_copy &&
                     emit_type_lent_single(ctx, gt) && row_guard) {
                     /* (a row of a list in columns, or an object that may
@@ -11936,6 +11995,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(sb, "}\n");
                     }
                     iron_strbuf_free(&walk);
+                }
+                if (in_round) {
+                    if (recorded && emit_type_declared_nocopy(gt->kind == IRON_TYPE_NULLABLE ? gt->nullable.inner : gt)) {
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "iron_lent_copy_ends_replaced((const void *)");
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ");\n");
+                    }
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "}\n");
                 }
                 }
                 /* An object of a concrete type that is converted to an
@@ -11999,8 +12068,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 /* An element read through a view, which may be of an array
                  * in the variable of a loop (#3105). */
-                IronLIR_ValueId element = instr->call.arg_count == 2
-                                          ? emit_view_element(fn, instr->call.args[0]) : IRON_LIR_VALUE_INVALID;
                 if (element != IRON_LIR_VALUE_INVALID) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "IRON_LENT_GUARD_OF_VIEW(");
@@ -12107,7 +12174,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "IRON_LENT_REARRANGE_CHECK(");
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
-                    iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(wt, ctx));
+                    iron_strbuf_appendf(sb, ", sizeof(%s), ", emit_type_to_c(wt, ctx));
+                    if (wt->kind == IRON_TYPE_ARRAY && wt->array.elem)
+                        iron_strbuf_appendf(sb, "sizeof(%s));\n", emit_type_to_c(wt->array.elem, ctx));
+                    else
+                        iron_strbuf_appendf(sb, "0);\n");
                 }
                 break;
             }
@@ -23385,7 +23456,7 @@ static void emit_pin_questions(EmitCtx *ctx) {
         "iron_lent_guard(", "iron_lent_guard_object(", "iron_lent_guard_cell(", "iron_lent_guard_round(",
         "iron_lent_guard_round_held(", "iron_lent_guard_span(", "iron_lent_guard_span_held(",
         "iron_lent_guard_to_round(", "iron_lent_guard_to_element(", "iron_lent_copy_guard(",
-        "iron_lent_copy_guard_object(", "iron_lent_copy_guard_place(", NULL};
+        "iron_lent_copy_guard_object(", "iron_lent_copy_guard_place(", "iron_lent_copy_guard_view(", NULL};
     /* What a call reads through a copy of the value that owns it
      * (IRON_LENT_WRITE_CHECK, #2876): recorded only by a walk with a key. */
     static const char *const range[] = {"iron_lent_walk_key = _", "iron_lent_walk_key = (", "iron_lent_range_pin(", NULL};

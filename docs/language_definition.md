@@ -8681,7 +8681,10 @@ keeps an operand that is in use by value, in every mode:
   read when the round began, and for a view of an array in the variable of
   another loop, which stands for the array in the element of that loop. A
   lambda or a task that captured the variable and lends it to a call lends
-  the same element. A
+  the same element. An object declared `nocopy` that is lent out of a view
+  of an array in the variable stands for the one in the element too, and
+  so does each element of such a view that is given to a call, where a
+  change of their order counts as well. A
   `StringBuilder` is an object declared `nocopy`: pushing to it, reserving,
   clearing or finishing it is a change. Taking a pointer to a place in
   the object (`Ptr.of`) or a writable view of an array in it counts as
@@ -10574,8 +10577,17 @@ those name. These are private to the stub in the same way: calling one
 from another file is `E0320`, and a function of the program with the name
 of one is `E0201`. A name is taken from the text, so a private function
 named like a parameter or a field of what the stub prints is declared too.
+<!-- unreleased -->
+A private global that such a body reads or writes is declared without
+`pub`. The body uses the binding in the library's archive. A change the
+body makes to it is visible to the library and to every other instance.
+A private integer constant used as an array size keeps its value in the
+stub. Naming one of these bindings from the program is `E0320`.
+<!-- /unreleased -->
+<!-- released:
 A private global that such a source reads or writes is not declared: a
 program that instantiates the source gets `E0200`.
+-->
 
 A value of an interface, and a list of them, is stored the same way in the
 library and in a program that uses its stub, whatever the code of either

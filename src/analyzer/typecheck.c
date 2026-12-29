@@ -402,6 +402,9 @@ typedef struct {
     Iron_MethodIndex  *methods;
     /* Its objects by name (tc_objects), for iron_generics_is_template. */
     Iron_ObjectIndex  *objects;
+    /* The call with an optional receiver being checked
+     * (Iron_MethodCallExpr.receiver_is_optional). */
+    const Iron_MethodCallExpr *optional_call;
     /* The file of the function or method whose body is being checked. The
      * nodes of a reflection loop's expansion carry the span of the field
      * they were expanded for, which may be in another file: what the
@@ -10800,10 +10803,22 @@ static bool is_void_source(const Iron_Node *node) {
 }
 
 static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
+    const Iron_MethodCallExpr *outer_optional = ctx->optional_call;
+    if (node && node->kind == IRON_NODE_METHOD_CALL &&
+        ((Iron_MethodCallExpr *)node)->receiver_is_optional)
+        ctx->optional_call = (Iron_MethodCallExpr *)node;
     /* Read before the operands are checked: a lambda among them has
      * statements of its own. */
     bool is_stmt = node && (ctx->stmt_expr == node || ctx->void_receiver == node);
     Iron_Type *t = check_expr_impl(ctx, node);
+    ctx->optional_call = outer_optional;
+    /* The receiver of the call of an interpolated `T?` is the `T`: the call
+     * runs only when there is one. */
+    if (node && outer_optional && outer_optional->object == node && t &&
+        t->kind == IRON_TYPE_NULLABLE) {
+        t = t->nullable.inner;
+        ((Iron_ExprNode *)node)->resolved_type = t;
+    }
     /* A value match among the arguments was moved in front of this call's
      * statement and may change the receiver (match_value.c). Program order
      * holds when the method works on the receiver where it lives; a
@@ -11085,8 +11100,13 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     continue;
                 /* An object (or an rc to one) with to_string() is
                  * interpolated through that method: the part becomes the
-                 * call, so the rest of the pipeline sees a String. */
-                Iron_Type *obj_t = part_type->kind == IRON_TYPE_RC ? part_type->rc.inner : part_type;
+                 * call, so the rest of the pipeline sees a String. A T? of
+                 * one (#451) becomes the same call, marked: it gives "null"
+                 * without running when there is no value. Every rule about
+                 * what a call does reads this node (#3686). */
+                bool optional = part_type->kind == IRON_TYPE_NULLABLE;
+                Iron_Type *obj_t = optional ? part_type->nullable.inner : part_type;
+                if (obj_t && obj_t->kind == IRON_TYPE_RC) obj_t = obj_t->rc.inner;
                 if (obj_t && obj_t->kind == IRON_TYPE_OBJECT && is_stringifiable(ctx, obj_t)) {
                     /* Interpolation reads the value: to_string() has to be
                      * readonly (or pure), or a `val` could not be printed. */
@@ -11108,44 +11128,13 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     mc->span = n->parts[i]->span;
                     mc->object = n->parts[i];
                     mc->method = "to_string";
+                    mc->receiver_is_optional = optional;
                     n->parts[i] = (Iron_Node *)mc;
                     Iron_Type *st = check_expr(ctx, (Iron_Node *)mc);
                     if (st && st->kind != IRON_TYPE_STRING && st->kind != IRON_TYPE_ERROR) {
                         emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->span,
                                    "to_string() must return String to be used in interpolation", NULL);
                     }
-                    continue;
-                }
-                /* A T? of such an object (#451) prints "null" or the
-                 * to_string() text: hir_to_lir lowers the part to a null
-                 * test around the call. */
-                Iron_Type *opt_obj = part_type->kind == IRON_TYPE_NULLABLE ? part_type->nullable.inner : NULL;
-                if (opt_obj && opt_obj->kind == IRON_TYPE_RC) opt_obj = opt_obj->rc.inner;
-                if (opt_obj && opt_obj->kind == IRON_TYPE_OBJECT && opt_obj->object.decl &&
-                    is_stringifiable(ctx, opt_obj)) {
-                    const char *on = opt_obj->object.decl->name;
-                    Iron_MethodDecl *ts_md =
-                        iron_method_index_find(tc_methods(ctx), on, "to_string", NULL);
-                    if (ts_md && !ts_md->is_readonly && !ts_md->is_pure) {
-                        char msg[256];
-                        snprintf(msg, sizeof(msg), "'%s'.to_string() must be readonly to be interpolated",
-                                 on);
-                        emit_error(ctx, IRON_ERR_NOT_STRINGABLE, n->parts[i]->span, msg,
-                                   "declare it as `readonly func to_string() -> String`");
-                        continue;
-                    }
-                    bool returns_string = false;
-                    if (ts_md && ts_md->resolved_return_type)
-                        returns_string = ts_md->resolved_return_type->kind == IRON_TYPE_STRING;
-                    else if (ts_md && ts_md->return_type &&
-                             ts_md->return_type->kind == IRON_NODE_TYPE_ANNOTATION) {
-                        Iron_TypeAnnotation *rta = (Iron_TypeAnnotation *)ts_md->return_type;
-                        returns_string = rta->name && strcmp(rta->name, "String") == 0 &&
-                                         !rta->is_nullable && !rta->is_array;
-                    }
-                    if (!returns_string)
-                        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, n->parts[i]->span,
-                                   "to_string() must return String to be used in interpolation", NULL);
                     continue;
                 }
                 if (!is_stringifiable(ctx, part_type)) {

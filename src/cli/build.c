@@ -3267,12 +3267,31 @@ static int build_program(const char *source_path, const char *output_path,
             free(derived);
         }
     }
-    iron_hir_lower_set_archive(opts.emit_archive ? library_package : NULL);
+    /* Plan the stub once, before lowering: the globals it declares for
+     * its generic bodies must be defined in the archive (#1614). Publish
+     * the text only if code generation succeeds. */
+    Iron_LibraryStub stub = {0};
+    if (opts.emit_archive) {
+        Iron_StubBorrow writer = iron_borrow_stub_writer(analysis.borrow, (const Iron_Program *)ast);
+        if (!iron_prepare_library_stub((Iron_Program *)ast, &arena, &stub, library_package,
+                                       opts.pkg_version ? opts.pkg_version : "0.0.0",
+                                       analysis.borrow ? &writer : NULL)) {
+            fprintf(stderr, "error: cannot prepare the library stub\n");
+            iron_diaglist_free(&diags);
+            iron_arena_free(&arena);
+            free(source);
+            free(base_dir);
+            return 1;
+        }
+    }
+    iron_hir_lower_set_archive(opts.emit_archive ? library_package : NULL, stub.private_globals);
+    arrfree(stub.private_globals);
     /* (read by the lowering already: iron_lir_prune_round_holds) */
     iron_lir_set_archive_abi(opts.emit_archive);
     IronHIR_Module *hir_module = iron_hir_lower((Iron_Program *)ast,
                                                analysis.global_scope,
                                                NULL, &diags);
+    iron_hir_lower_set_archive(NULL, NULL);
     if (!hir_module || diags.error_count > 0) {
         iron_diag_report(&report);
         iron_diaglist_free(&diags);
@@ -3663,15 +3682,11 @@ static int build_program(const char *source_path, const char *output_path,
             snprintf(stub_path, sizeof(stub_path), "%s%s.iron-stub", outdir, base_buf);
         }
 
-        /* Phase 94 LIB-02: write the .iron-stub companion file. The pub-decl
-         * count drives the empty-pub-surface warning below. NULL fallbacks:
-         * pkg_name -> derived basename (base_buf), pkg_version -> "0.0.0". */
-        const char *stub_pkg_name    = opts.pkg_name    ? opts.pkg_name    : base_buf;
-        const char *stub_pkg_version = opts.pkg_version ? opts.pkg_version : "0.0.0";
         FILE *stub_f = fopen(stub_path, "w");
-        int pub_count = 0;
-        if (!stub_f) {
-            fprintf(stderr, "error: cannot create %s: %s\n", stub_path, strerror(errno));
+        bool written = stub_f && fwrite(stub.text, 1, stub.len, stub_f) == stub.len;
+        if (stub_f && fclose(stub_f) != 0) written = false;
+        if (!written) {
+            fprintf(stderr, "error: cannot write %s: %s\n", stub_path, strerror(errno));
             free(c_file_path);
             free(derived_output);
             iron_diaglist_free(&diags);
@@ -3680,16 +3695,7 @@ static int build_program(const char *source_path, const char *output_path,
             free(base_dir);
             return 1;
         }
-        /* The stub carries each function's borrow stamp and summary, so a
-         * consumer checks calls into the library like calls into its own
-         * code (analyzer/borrow_stub.h). */
-        Iron_StubBorrow stub_borrow = iron_borrow_stub_writer(analysis.borrow, (const Iron_Program *)ast);
-        pub_count = iron_print_pub_stubs_borrow((Iron_Program *)ast, stub_f,
-                                                stub_pkg_name, stub_pkg_version,
-                                                analysis.borrow ? &stub_borrow : NULL);
-        fclose(stub_f);
-
-        if (pub_count == 0) {
+        if (stub.public_count == 0) {
             fprintf(stderr,
                     "warning: no `pub` symbols in src/lib.iron — the archive will be empty.\n"
                     "  hint: add `pub` to declarations you want to expose.\n");

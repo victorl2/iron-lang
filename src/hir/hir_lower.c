@@ -496,7 +496,14 @@ static Iron_Node *global_decl_init(Iron_Node *decl) {
 static bool g_lower_archive = false;
 static char g_archive_word[256];
 
-void iron_hir_lower_set_archive(const char *package) {
+/* The private globals a generic body in the stub needs. Keep these
+ * per binding: a destructuring can export just one of its names. */
+static struct { char *key; int value; } *g_stub_globals;
+
+void iron_hir_lower_set_archive(const char *package, const char **private_globals) {
+    shfree(g_stub_globals);
+    for (ptrdiff_t i = 0; i < arrlen(private_globals); i++)
+        shput(g_stub_globals, (char *)private_globals[i], 1);
     g_lower_archive = package != NULL;
     iron_origin_package_word(package, g_archive_word, sizeof(g_archive_word));
 }
@@ -515,7 +522,9 @@ static bool global_decl_always_active(Iron_Node *decl) {
     if (global_decl_init(decl)) return true;
     bool is_pub = decl->kind == IRON_NODE_VAR_DECL ? ((Iron_VarDecl *)decl)->is_pub
                                                    : ((Iron_ValDecl *)decl)->is_pub;
-    return g_lower_archive && is_pub;
+    /* A bare var has no initializer and the library may never use it. */
+    return g_lower_archive && (is_pub || (g_stub_globals && decl->kind == IRON_NODE_VAR_DECL &&
+        shgeti(g_stub_globals, ((Iron_VarDecl *)decl)->name) >= 0));
 }
 
 /* Remove module-global names from a capture list (compacts in place; returns
@@ -3110,7 +3119,21 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         Iron_InterpString *is = (Iron_InterpString *)node;
         IronHIR_Expr **parts = NULL;
         for (int i = 0; i < is->part_count; i++) {
-            IronHIR_Expr *p = lower_expr_hir(ctx, is->parts[i]);
+            /* The checker wrote the to_string() call of an interpolated `T?`
+             * and typed its receiver `T` (#3686): the value is the `T?`,
+             * and the call is made below, where there is one. */
+            Iron_Node *part = is->parts[i];
+            Iron_ExprNode *opt = NULL;
+            Iron_Type *payload = NULL;
+            if (part && part->kind == IRON_NODE_METHOD_CALL &&
+                ((Iron_MethodCallExpr *)part)->receiver_is_optional) {
+                part = ((Iron_MethodCallExpr *)part)->object;
+                opt = (Iron_ExprNode *)part;
+                payload = opt->resolved_type;
+                opt->resolved_type = iron_type_make_nullable(mod->arena, payload);
+            }
+            IronHIR_Expr *p = lower_expr_hir(ctx, part);
+            if (opt) opt->resolved_type = payload;
             /* A checked pointer to a scalar interpolates as its pointee,
              * like an unchecked one, through a generation checked load. */
             if (p && p->type && p->type->kind == IRON_TYPE_PTR &&
@@ -5312,6 +5335,8 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
         globals[gi].is_pub     = decl->kind == IRON_NODE_VAR_DECL
                                      ? ((Iron_VarDecl *)decl)->is_pub
                                      : vd->is_pub;
+        if (g_stub_globals && shgeti(g_stub_globals, nm) >= 0)
+            globals[gi].is_pub = true;
         {
             ptrdiff_t ci = shgeti(const_inits, nm);
             globals[gi].const_init = ci >= 0 ? const_inits[ci].value : NULL;
