@@ -130,8 +130,55 @@ def chunks(path):
     return out
 
 
+# The hold of a parameter for the length of the call, taken at the entry and
+# given back at each exit.
+HOLD = re.compile(r"^    (?:Iron_\w+_(copied|drop)|iron_string_(retain|release))\(&(_v\d+)\);$")
+VALUE = re.compile(r"\b_v\d+\b")
+
+
+def numbered(chunk):
+    """The values of a function numbered by first use: a hold takes numbers
+    of its own, so those after it differ."""
+    ids = {}
+    return VALUE.sub(lambda m: ids.setdefault(m.group(0), "_v#%d" % len(ids)), chunk)
+
+
+def without_holds(whole, pruned):
+    """A function takes no hold of a parameter that every caller of the
+    program holds (#3526). A caller that does not may be a left-out operator:
+    then the whole C has the hold and the pruned C does not. `whole` without
+    the holds of the parameters that `pruned` holds nowhere, when it takes
+    and gives back each of them."""
+    w = whole.split("\n")
+    params = set(VALUE.findall(next(l for l in w if l.strip())))
+    kinds = {}
+    for m in filter(None, map(HOLD.match, w)):
+        if m.group(3) in params:
+            kinds.setdefault(m.group(3), set()).add(m.group(1) or m.group(2))
+    held = {m.group(3) for m in map(HOLD.match, pruned.split("\n")) if m}
+    gone = {v for v, k in kinds.items() if k in ({"copied", "drop"}, {"retain", "release"}) and v not in held}
+    return "\n".join(l for l in w if not (HOLD.match(l) and HOLD.match(l).group(3) in gone))
+
+
+def signature(chunk):
+    first = next((l for l in chunk.split("\n") if l.strip()), "")
+    return first if first.endswith(") {") else None
+
+
+def held_alike(whole, pruned):
+    """The declarations of the whole C, each function that differs from the
+    pruned one only by such holds as the pruned C has it."""
+    fewer = {signature(c): c for c in set(pruned) - set(whole) if signature(c)}
+    out = []
+    for c in whole:
+        p = fewer.get(signature(c))
+        out.append(p if p and numbered(without_holds(c, p)) == numbered(p) else c)
+    return out
+
+
 def main():
     whole, pruned = chunks(sys.argv[1]), chunks(sys.argv[2])
+    whole = held_alike(whole, pruned)
     # Sets: a declaration repeated (a prototype before each helper that
     # calls it) says nothing more the second time.
     ws, ps = set(whole), set(pruned)
@@ -147,7 +194,7 @@ def main():
     for c in ps:
         known.update(IDENT.findall(c))
     for c in sorted(ws - ps):
-        if c.strip() in ("#else", "#endif"):
+        if c.strip() in ("#else", "#endif") or c.strip().startswith("#if defined(IRON_SIMD_BASELINE) ||"):
             # Between the two forms of a declaration (a vector type, a clone):
             # what the arms declare is compared by itself.
             continue

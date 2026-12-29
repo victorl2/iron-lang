@@ -168,6 +168,8 @@ func io_code(e: IOError) -> Int {
         IOError.TooLarge(path, limit) -> return 7000 + path.len() + limit
         IOError.DiskFull(path, written) -> return 8000 + path.len() + written
         IOError.Closed(path) -> return 8500 + path.len()
+        IOError.Changed(path) -> return 8600 + path.len()
+        IOError.Unsupported(path) -> return 8700 + path.len()
         IOError.Other(path, errno, message) -> return 9000 + path.len() + errno + message.len()
     }
     return 0

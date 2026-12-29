@@ -112,6 +112,12 @@ void test_comments_are_kept(void) {
                "  println(\"{x}\")\n}\n"));
 }
 
+void test_exponents_are_kept(void) {
+    const char *formatted = fmt_ok("func main() {\n  val x = 1e-9 + 2.5E+10 - 3e0\n}\n");
+    TEST_ASSERT_EQUAL_STRING("func main() {\n    val x = 1e-9 + 2.5E+10 - 3e0\n}\n", formatted);
+    TEST_ASSERT_EQUAL_STRING(formatted, fmt_ok(formatted));
+}
+
 void test_tokens_are_kept(void) {
     const char *src =
         "func divmod(a: Int, b: Int) -> (Int, Int) {\n"
@@ -255,6 +261,7 @@ int main(void) {
     RUN_TEST(test_null_opts_equivalent_to_defaults);
     RUN_TEST(test_comments_are_kept);
     RUN_TEST(test_tokens_are_kept);
+    RUN_TEST(test_exponents_are_kept);
     RUN_TEST(test_reindents_and_collapses_blank_lines);
     RUN_TEST(test_multiline_string_is_verbatim);
     RUN_TEST(test_wide_lane_literal_is_wrapped);
