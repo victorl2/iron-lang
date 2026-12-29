@@ -18,3 +18,13 @@ nested 21
 type 5 20
 given 7 42
 now 9
+view 0 2 1
+view 1 2 1
+view 2 2 1
+view 3 2 1
+view 4 2 1
+fixed view 2 1
+bounded view 2 1
+holder view 2 1
+inner view 2 1
+moved view 2 1

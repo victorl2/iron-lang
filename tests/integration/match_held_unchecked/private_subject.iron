@@ -202,6 +202,96 @@ func types() {
     println("now {s.area()}")
 }
 
+func empty_first(m: ViewMut[Tree]) {
+    m[0] = Tree.Empty
+}
+
+func first(m: ViewMut[Tree]) -> ViewMut[Tree] {
+    return m.slice(0, 1)
+}
+
+func apply(m: ViewMut[Tree], f: func(ViewMut[Tree]) -> Void) {
+    f(m)
+}
+
+-- The arm replaces the subject through a view that was taken before the
+-- match, so that it does not name the subject's binding: by an assignment,
+-- by a call, by a function value, through a part of the view and through
+-- one a function returned.
+func through_a_view(way: Int) {
+    var ts = [deep(), Tree.Empty]
+    val m = ts.view_mut()
+    val part = first(ts.view_mut())
+    match ts[0] {
+        Tree.Node(l, r) -> {
+            if way == 0 {
+                m[0] = Tree.Empty
+            } elif way == 1 {
+                empty_first(m)
+            } elif way == 2 {
+                apply(m, empty_first)
+            } elif way == 3 {
+                val again = m
+                again[0] = Tree.Empty
+            } else {
+                part[0] = Tree.Empty
+            }
+            println("view {way} {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+}
+
+func view_of_a_place() {
+    var fixed: [Tree; 2] = [deep(), Tree.Empty]
+    val f = fixed.view_mut()
+    match fixed[0] {
+        Tree.Node(l, r) -> {
+            f[0] = Tree.Empty
+            println("fixed view {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+    var some: [Tree; <=4] = [deep(), Tree.Empty]
+    val b = some.view_mut()
+    match some[0] {
+        Tree.Node(l, r) -> {
+            b[0] = Tree.Empty
+            println("bounded view {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+    var holders = [Holder(deep())]
+    val h = holders.view_mut()
+    match holders[0].tree {
+        Tree.Node(l, r) -> {
+            h[0].tree = Tree.Empty
+            println("holder view {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+    var lists = [[deep()], [Tree.Empty]]
+    val inner = lists[0].view_mut()
+    match lists[0][0] {
+        Tree.Node(l, r) -> {
+            inner[0] = Tree.Empty
+            println("inner view {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+    var ts = [deep()]
+    var others = [deep()]
+    var moved = others.view_mut()
+    moved = ts.view_mut()
+    match ts[0] {
+        Tree.Node(l, r) -> {
+            moved[0] = Tree.Empty
+            println("moved view {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+}
+
 func main() {
     replace(deep())
     replace(Tree.Many([deep(), Tree.Empty]))
@@ -213,4 +303,8 @@ func main() {
     in_a_loop()
     println("nested {nested()}")
     types()
+    for way in range(5) {
+        through_a_view(way)
+    }
+    view_of_a_place()
 }

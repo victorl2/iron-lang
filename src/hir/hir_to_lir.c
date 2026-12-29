@@ -13237,13 +13237,24 @@ static bool match_arm_views_payload(const IronHIR_MatchArm *arm) {
  * binding or an assignment, an index, an argument of a type that owns
  * nothing), copying it, and asking a list or a String for its length or an
  * element release nothing, and neither does writing a part that owns nothing.
- * Everything else that names it counts. `uses` are identifiers that stand
- * for the arm's own view of the subject, which are not looked at. */
+ * Everything else that names it counts. So does a `ViewMut` of elements that
+ * own something, wherever it is not only read: it may have been taken of
+ * the subject before the match, and a write through it names the view
+ * alone. (No closure and no field holds a view, so it is always a binding.)
+ * `uses` are identifiers that stand for the arm's own view of the subject,
+ * which are not looked at. */
 typedef struct {
     HIR_to_LIR_Ctx        *ctx;
     IronHIR_VarId          vid;
     const IronHIR_ViewUse *uses;
 } ReplaceWalk;
+
+/* A value through which a part that owns something can be replaced. */
+static bool type_writes_owner(const HIR_to_LIR_Ctx *ctx, const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && t->kind == IRON_TYPE_VIEW && t->view.is_mut &&
+           (!t->view.elem || type_needs_drop(t->view.elem, ctx->program));
+}
 
 static bool block_may_replace(const ReplaceWalk *w, const IronHIR_Block *b);
 static bool expr_may_replace(const ReplaceWalk *w, const IronHIR_Expr *e, bool read);
@@ -13276,7 +13287,7 @@ static bool expr_may_replace(const ReplaceWalk *w, const IronHIR_Expr *e, bool r
     case IRON_HIR_EXPR_INTERP_STRING:
         return exprs_may_replace(w, e->interp_string.parts, e->interp_string.part_count, true);
     case IRON_HIR_EXPR_IDENT:
-        if (e->ident.var_id != w->vid) return false;
+        if (e->ident.var_id != w->vid) return !read && type_writes_owner(w->ctx, e->type);
         for (const IronHIR_ViewUse *u = w->uses; u; u = u->next)
             if (u->expr == e) return false;
         return !read && (!e->type || type_needs_drop(e->type, w->ctx->program));
@@ -13309,7 +13320,8 @@ static bool expr_may_replace(const ReplaceWalk *w, const IronHIR_Expr *e, bool r
             return expr_may_replace(w, o, read) ||
                    exprs_may_replace(w, e->method_call.args, e->method_call.arg_count, true);
         /* (`x.copy()`, "$copy" once lowered, reads x; "$take" moves it.) */
-        bool asks = (builtin && (strcmp(m, "len") == 0 || strcmp(m, "is_empty") == 0)) ||
+        bool counted = builtin || (m && ot && ot->kind == IRON_TYPE_VIEW);
+        bool asks = (counted && (strcmp(m, "len") == 0 || strcmp(m, "is_empty") == 0)) ||
                     (m && strcmp(m, "$copy") == 0);
         return expr_may_replace(w, o, asks) ||
                exprs_may_replace(w, e->method_call.args, e->method_call.arg_count, asks);
@@ -13439,8 +13451,8 @@ static bool match_arm_replaces(HIR_to_LIR_Ctx *ctx, const IronHIR_Stmt *stmt, Ir
  * Not held, each a fact of the source alone:
  *   - a subject that is no place (a call's result: the match owns it);
  *   - a private place (place_is_private) that no arm may replace: only a
- *     statement of this function that names the binding can change it
- *     (match_arm_replaces). Reading the payload after such a statement is
+ *     statement of this function that names the binding, or a `ViewMut`
+ *     taken of it, can change it (match_arm_replaces). Reading the payload after such a statement is
  *     E0377 where the borrow checker is on; without it the hold keeps what
  *     the arm reads (#3429);
  *   - a part of a view (a binding of an outer arm) reached through no
