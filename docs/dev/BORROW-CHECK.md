@@ -9905,7 +9905,7 @@ hold, so it counts until it is taken back.
 | Which places | `lent_guard_place`: a place with one address (`operand_place_has_address`); what `get` lends from a list, as the element `xs[i]` read again where that only reads (`match_hold_place`); what `get_unchecked` lends, which is lowered to the element where it is; and the places of #2580, below |
 | `Type.method(x)` | The receiver of a method that does not change it, written as the first argument, is noted as an operand of the call (`ufcs_static` in the lowering of a method call), as the receiver of `x.method()` is. Before, nothing was kept for it: a receiver that owns a list was read after the list was freed, and a temporary receiver was never dropped. Fixtures `released_lent_type_method`, `stopped_lent_type_method`, `kept_lent_type_method` |
 | Handed out | `pop()` and `remove(i)` of a growable list ask `IRON_LENT_HANDOUT_CHECK` as those of a bounded vector do (`Iron_List_<T>_pop`, `_remove` in iron_runtime.h and emit_structs.c): the new owner would drop the element where no guard looks. `remove`, `insert` and `reverse` of a bounded vector take the guards along (`IRON_MATCH_SHIFTED`, `IRON_MATCH_REVERSED`) when the element holds such a part, not only when it holds a held place |
-| When it is removed | `prune_iter_pins`, with the fact that removes `$hold_pin`: nothing between the guard and its end changes a place that is not the function's own (shared_change.h). A release of such a part is the drop of a value that is not a local's, a `drop` block, a `take()` or a list changed by the runtime, each of which that table counts |
+| When it is removed | `prune_iter_pins`, with the fact that removes `$hold_pin`: nothing between the guard and its end changes a place that is not the function's own (shared_change.h). A release of such a part is the drop of a value that is not a local's, a `drop` block, a `take()` or a list changed by the runtime, each of which that table counts. The guard also goes when what changes neither is nor owns a guarded part (`iron_lir_instr_releases_part`, #3478): the question is written only where a value of such a type is released or moved, so a store asks by the type of the place it writes, and an interface value, a function value, foreign code and a place whose type is not known keep the guard |
 | Other passes | `iter_pin_glue` names both calls, so the regions of other pins and holds read them as quiet; `func_summary.c` and `shared_change.c` count them as freeing and changing nothing; `lir_collect_receiver_loads` roots the place so that the load is not forwarded to a stored copy |
 | Follows the value | As the guards of #2320: `iron_match_shifted_slow` (a list that grows, an element that shifts), `_moved_slow`, `_reversed_slow` |
 
@@ -16503,6 +16503,19 @@ change, and each is placed by one name. A choice in which a name is read
 as an expression that names itself (a cursor, `r = r[0].subs.view()` in a
 loop) names no list and is not read (`picks_circular()`); the view rule
 of #2721 answers for the cursor as before.
+
+**A `var` view parameter that the function assigns (#3198)** is read as
+the caller's view by a name of the parameter, and that can be the very
+name that is read: the first one the function writes. `picks_circular()`
+took this for a name that stands in what it is read as, and the reading
+was left out. So in `m[0].label = x; m = m.slice(0, 1)` the write had no
+place, the function had no effect for its callers, and a view the write
+ends was read after it, in every mode. The same reading was missing after
+`m = m[0].subs.view_mut()`, whose own `m` is that name. A name read as
+the parameter ends there (`pick_is_parameter()`), as `view_origin_of()`
+reads it. `tests/integration/view_param_assigned_matrix.py` writes the
+shapes: how the parameter is assigned, before or after which write, and
+in which function.
 
 The walks that read a site this way: the walk of the holds
 (`walk_site()`), the effects of a function (`effect_site()`), the loops

@@ -20,7 +20,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 # is native, neither `readonly` nor `pure`, changes its object (#2446).
 # raylib.iron sees `Box.free` alone.
 DECLARED_ALL=$((25 + 3))
-DECLARED_RAYLIB=$((351 + 1))
+DECLARED_RAYLIB=$((356 + 1))
 
 report() {
     local f="$1" out
