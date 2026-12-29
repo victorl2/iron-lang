@@ -56,7 +56,10 @@
  * built for it must not get a bridge that steps a tied weight twice.
  * 24 adds iron_ml_cudnn_version, and its cudnn_* entries fail where
  * cuDNN is missing instead of ending the process (#2810, #2811); a
- * program built for it must not get a bridge that aborts there. */
+ * program built for it must not get a bridge that aborts there. 25 makes
+ * the state of the parameters of a group added to an Adagrad and refuses
+ * to save an empty state (#2838): a program built for it must not get a
+ * bridge that ends the process in that save. */
 
 #include <stdint.h>
 
@@ -64,7 +67,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 24
+#define IRON_ML_ABI_VERSION 25
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)

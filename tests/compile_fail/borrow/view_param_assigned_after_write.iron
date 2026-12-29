@@ -1,0 +1,22 @@
+-- B3 (#3198): the function writes through its view parameter and then assigns it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    var subs: [Kid]
+    init(i: Int, s: [Kid]) {
+        self.label = name(i)
+        self.subs = s.copy()
+    }
+}
+var g: [Kid] = [Kid(1, [Kid(2, [])])]
+func uses(var m: ViewMut[Kid]) {
+    val b = g[0].label.bytes()
+    m[0].label = name(77)
+    m = m.slice(0, 1)
+    println("{b[0]}")
+}
+//iron:borrow
+func main() {
+    var v = g.view_mut()
+    uses(v)
+}

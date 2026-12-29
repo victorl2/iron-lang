@@ -1,0 +1,9 @@
+-- #3284: an index that is not the variable of the loop: two turns have one value.
+var G: [Int] = [0, 0, 0, 0]
+//iron:borrow
+func main() {
+    val at = [0, 0, 1, 1]
+    for i in range(4) parallel {
+        G[at[i]] = i
+    }
+}
