@@ -10148,8 +10148,12 @@ or object; each private object that implements an interface the stub
 declares; and, in turn, the private types those name. They are private to
 the stub: naming one from another file is `E0320`, as between the files of
 a package (section 5.10), and a program that declares a type of the same
-name is `E0201`. A value of one can still be held and given back
-(`val l = make()`, `take(l)`). Above a private object stand the stamps of
+name is `E0201`. <!-- released: A value of one can still be held and given back
+(`val l = make()`, `take(l)`). --><!-- unreleased -->A public signature cannot name a private type.
+The library build reports `E0320` for a parameter or result, including
+those of a method, initializer or interface, a generic bound, a public
+field, an enum payload or a public global, even when the type of the
+global is inferred. A private field or a function body may use one.<!-- /unreleased --> Above a private object stand the stamps of
 its blocks, as above a public one.
 
 The source of a generic function, and of the methods of a generic object,

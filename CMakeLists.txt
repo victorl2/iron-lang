@@ -296,6 +296,7 @@ add_library(iron_compiler STATIC
     src/analyzer/types.c
     src/analyzer/scope.c
     src/analyzer/resolve.c
+    src/analyzer/library.c
     src/analyzer/typecheck.c
     src/analyzer/typo_candidate.c
     src/analyzer/stdlib_prepend.c
