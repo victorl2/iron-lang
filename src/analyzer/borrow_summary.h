@@ -36,6 +36,19 @@ typedef enum {
 /* to_param is one bit per slot: a summary describes the first 64 slots. */
 #define IRON_BORROW_SUMMARY_MAX_SLOTS 64
 
+/* Which object behind the handles of a parameter is written: the one the
+ * parameter itself is a handle to, or one reached from its value. */
+#define IRON_BORROW_SHARED_OWN    1u
+#define IRON_BORROW_SHARED_WITHIN 2u
+
+/* Where a handle goes: it is the result, it can be reached from the result,
+ * or it is stored under a parameter, which has the bit of its slot. */
+#define IRON_BORROW_HANDS_RESULT    ((uint64_t)1 << 63)
+#define IRON_BORROW_HANDS_IN_RESULT ((uint64_t)1 << 62)
+#define IRON_BORROW_HANDS_OUT_OF    ((uint64_t)1 << 61)   /* the result is a handle found in it */
+#define IRON_BORROW_ANY_FIELD "*"
+#define IRON_BORROW_HANDS_SLOTS     61
+
 typedef struct Iron_BorrowParamSummary {
     const char *name;         /* `self` for the receiver */
     bool        to_result;
@@ -78,6 +91,19 @@ typedef struct Iron_BorrowParamSummary {
      * (#2435). The rules about pointers have their own lists of such
      * changes, which say what each one moves. Inferred only. */
     bool        changes;
+    /* An object behind a `shared` handle the parameter is, or leads to,
+     * may be written (IRON_BORROW_SHARED_*), and where such a handle may be
+     * handed on (IRON_BORROW_HANDS_*, and a bit for each parameter). The
+     * thread rule's alone, as `changes` is (#3664, borrow_handles.c). In
+     * the hint syntax `writes-shared(a)`, `writes-within(a)`,
+     * `hands(a>result)`, `hands(a.part>result)`, `hands-part(a>result)`,
+     * `hands-part(a>b)` and
+     * `hands-part(a>self.f)`. */
+    uint8_t     shared_writes;
+    uint64_t    hands;
+    /* Of what goes to `self`: the one field it is stored under, NULL when
+     * nothing was, or IRON_BORROW_ANY_FIELD. */
+    const char *hands_field;
     /* The result stands for it: what is later stored in the result is
      * stored in the parameter too (a lock guard and its lock). In the hint
      * syntax `result>a`. */
@@ -108,6 +134,13 @@ typedef struct Iron_BorrowGlobal {
      * as a whole (`g = v`), not only a field or an element of it. Inferred
      * only: a declared summary and a stub leave it false. */
     bool             assigned;
+    /* In `changed_globals`: the writes known are of an object the global
+     * shares, all under another name (#3664). What every build says of the
+     * turns of a parallel `for` leaves them out: each turn may write an
+     * object of its own. Inferred only. */
+    bool             renamed;
+    /* In `handed_globals`: where the handle goes (IRON_BORROW_HANDS_*). */
+    uint64_t         hands;
 } Iron_BorrowGlobal;
 
 typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE } Iron_TaskFactKind;
@@ -156,10 +189,16 @@ typedef struct Iron_BorrowSummary {
     const Iron_BorrowGlobal *written_globals;
     int                      written_global_count;
     /* Globals in which a list, a map or a set may be changed where it is,
-     * by the function or what it calls (#2435): writes for the thread
-     * rule, which is the only reader. Inferred only. */
+     * by the function or what it calls (#2435), or whose shared object it
+     * may write under another name (#3664): writes for the thread rule,
+     * which is the only reader. In the hint syntax `globals(c: g h)`. */
     const Iron_BorrowGlobal *changed_globals;
     int                      changed_global_count;
+    /* Globals a handle of which may be the result, be reached from it, or
+     * be left under a parameter (borrow_handles.c). In the hint syntax
+     * `globals(o: g)` for the first and `globals(h: g)` for the others. */
+    const Iron_BorrowGlobal *handed_globals;
+    int                      handed_global_count;
     /* It may read, or write, mutable globals the summary cannot name: what
      * `globals(r)`, `globals(w)` and `globals(rw)` declare, handed up to
      * every caller. */
@@ -319,6 +358,15 @@ bool iron_borrow_summary_add_global(Iron_BorrowSummary *s, const Iron_Node *glob
 bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
                                             const char *name, const Iron_Node *toucher,
                                             Iron_Arena *arena);
+/* `writer` changes an object the global `g` shares under another name. The
+ * global may be a library's, which has no declaration here. */
+bool iron_borrow_summary_add_renamed_write(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
+                                           const Iron_Node *writer, Iron_Arena *arena);
+/* What the parameter leaves in `self` goes under `field` (NULL: any). */
+bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field);
+/* A handle of the global `g` goes where `g->hands` says. */
+bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
+                                     Iron_Arena *arena);
 /* The function assigns the global as a whole (`g = v`): a write that is
  * marked `assigned`. */
 bool iron_borrow_summary_assign_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,

@@ -1,0 +1,6 @@
+-- stops: 4 9223372036854775807 + 1 does not fit in Int
+func main() {
+    val xs = [1, 9223372036854775807]
+    val ys = xs.map(func(x: Int) -> Int { return x + 1 })
+    println("not reached {ys.len()}")
+}
