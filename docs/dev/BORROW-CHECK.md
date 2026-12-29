@@ -1859,16 +1859,33 @@ true never enters a branch where it is false.
 The conditions and what a branch decides of them are in
 `borrow_conditions.c`, which B1, B2 and the W0607 warning share.
 
-- *Which conditions* (`cond_fixed`): literals and number, `Bool` or enum
-  values of a local `val`, a parameter that is not `var` or a loop
-  variable, under `not`, `-`, comparisons, arithmetic, `and` and `or`. No
+- *Which conditions* (`cond_fixed`): literals, enum constants and number,
+  `Bool` or enum values of a local `val`, a parameter that is not `var` or a
+  loop variable, under `not`, `-`, comparisons, arithmetic, `and` and `or`;
+  and whether such a binding is null (`cond_null_fixed`: not a `weak` handle
+  or a Box, whose null says more than what was stored, and for a parameter
+  only one that is copied, a plain value or a pointer). No
   such binding can be assigned, lent to a `var` parameter or written
   through a pointer (E0203, E0266, E0270), so no alias can change the
-  condition. A `var` (assigned or not), a field, an element and a call are
-  not followed, and a test of one selects nothing.
+  condition. A field, an element, a call and a `var` parameter are not
+  followed, and a test of one selects nothing.
+- *A local `var`* (`cond_assigned_only`, #3387) is followed when nothing but
+  an assignment written in the function can change it: every mention of it
+  is the target of an assignment, an operand, a condition or a part of a
+  text, outside every closure, task, parallel loop and `defer`. Any other
+  mention (an argument, a receiver, an initializer, which may make a
+  pointer to it) leaves it out. These conditions are chosen after the
+  others and are the first to be given up at a bound, so they never cost a
+  function a condition it had.
+- *What is one condition* (`cond_relation`, #3387): the same question
+  written in another way, or its opposite. `a != b` is not `a == b`, in
+  either order; `a > b` is `b < a`; between integers `a >= b` is not
+  `a < b` and `a <= b` is not `b < a`; `not (x and y)` is `not x or not y`.
+  Between floats only the first two hold: with a NaN `a < b` and `a >= b`
+  are both false.
 - *When it is forgotten* (`cond_declare`): when one of its bindings is
-  declared again, which is what the next turn of a loop does. A condition
-  over bindings from outside the loop keeps its value across the back edge.
+  assigned, or declared again, which is what the next turn of a loop does.
+  A condition over bindings from outside the loop keeps its value across the back edge.
 - *How it is made* (`cond_join`): in a branch where the condition is known,
   every fact exists only where it holds. Nothing is written down there; at
   the join, a fact keeps a condition when each side that has the fact has
@@ -1901,8 +1918,10 @@ functions of 16 borrowing `var`s and 8 conditions each tested twice 241.4 to
 270.6 (+12 %), of 200 `var`s 2,193 to 2,233. One edit in the language
 server: 531 million on a file of 5,000 lines, before and after.
 
-**Left (#3387), each a refusal of a correct program:** a `var` that nothing changes
-between the tests; `==` against `!=`, `<` against `>=`; the condition of a
+**Left (#3387), each a refusal of a correct program:** a `var` that is given
+to a function or named in a closure; a condition over a `String`, a field or a global `val`;
+two conditions that exclude each other (`side == Side.Buy`, then
+`side == Side.Sell`); the condition of a
 `while`; a `match` or an `is`; a borrow copied out of a `var` before the
 second test (`w = v`); facts that depend on two conditions at once (`v`
 borrows one origin where `x` and not `y`, another where `y`).
@@ -1932,7 +1951,12 @@ with the reference model (`prog_fuzz_borrow_paths`), and
 `test_borrow_loans`. For B2: `cond_free_*`,
 `borrow_accept/cond_free_paths.iron`, the area `freepaths`
 (`prog_fuzz_borrow_freepaths`), `test_borrow_consume`, and `test_escape` for
-W0607.
+W0607. For the forms of a condition: `cond_form_*`,
+`borrow_accept/cond_forms.iron`, the area `condforms`
+(`prog_fuzz_borrow_condforms`), `test_borrow_loans`. For a `var`:
+`cond_var_*`, `borrow_accept/cond_vars.iron`, the area `condvars`
+(`prog_fuzz_borrow_condvars`; the model gives each value of the `var` a name
+of its own), `test_borrow_loans`.
 
 ## The reference model of the thread rule
 
