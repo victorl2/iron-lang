@@ -4076,6 +4076,54 @@ from the borrow check: `--report-borrow` does not show them.
 
 The checks run in every build; the cost is one pass over the call graph
 the borrow checker already builds.
+<!-- unreleased -->
+
+**What may allocate, what may panic (prototype).** `--report-allocs` and
+`--report-panics` list, over the same call graph, whether each function of
+the program may ask for memory and whether something may stop it, with one
+path to where that happens:
+
+```text
+no       Ratio.scaled  p.iron:7
+may      Ratio.per  p.iron:4
+           p.iron:5  Ratio.per: divides by a value that may be zero
+unknown  poll  p.iron:14
+           p.iron:15  poll: calls `c_poll`
+           p.iron:12  c_poll: an `extern func`: what C code does is not known
+panics: may 1, unknown 1, no 1
+```
+
+They report and enforce nothing: no annotation goes with them, and their
+form may change. `may` is an operation the function can reach that does it
+for some value, not for the values this program has. `unknown` is a call of
+code nothing states it for: an `extern func`, a library read through its
+stub, a function value that is stored, a runtime function the report has no
+fact about. A function that calls a function it is given as a parameter is
+answered for its own code and names the parameter (`[and what it is given:
+f]`); what the value does counts in the function that writes it.
+
+- *Counted as an allocation:* a list, a map or a set that gets elements, a
+  copy of one, a String that is built, `heap`, `shared`, a container of the
+  runtime, a closure with captures, a task, a value of a recursive enum.
+  Buffers of the C library are not.
+- *Counted as a panic:* a broken contract of an operation. That is a divisor
+  that may be zero, a shift count that may be negative, an index or a range
+  that may be outside, `pop` of a list that may be empty, `assert`,
+  `OS.exit`. The report knows a divisor, a count or an index of a fixed array where a test
+  or a loop around it bounds a local or a parameter (`if n != 0 { ... }`).
+  An index of a growable list always counts. The checks that a pointer is
+  live and that a value is not changed while it is held count only in a
+  function the borrow checker did not verify (6.9), at what it found. A
+  mistake the borrow checker is known to miss is missed here too.
+- *Counted as neither:* a resource that runs out (memory, the stack, a
+  thread the system refuses). It can happen at any call, so every answer
+  would be `may`.
+
+`=json` prints one JSON object: `report` (`allocates` or `panics`),
+`functions`, each with `name`, `kind`, `file`, `line`, `answer`, `calls`
+(the parameters it calls) and `path` (steps of `function`, `file`, `line`
+and `what`, empty for `no`), and `totals`.
+<!-- /unreleased -->
 
 ---
 

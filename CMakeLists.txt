@@ -356,6 +356,7 @@ add_library(iron_compiler STATIC
     src/analyzer/unseen_code.c
     src/analyzer/caps.c
     src/analyzer/effects.c
+    src/analyzer/may.c
     src/analyzer/method_index.c
     src/analyzer/iface_collect.c
     src/analyzer/iface_defaults.c
@@ -2133,6 +2134,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "caps_smoke OK"
         TIMEOUT 600
     )
+    # What a function may allocate and what may stop it: --report-allocs and
+    # --report-panics (#3341).
+    add_test(
+        NAME test_may_report
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/may_report_test.py
+                $<TARGET_FILE:ironc>)
+    set_tests_properties(test_may_report PROPERTIES
+        LABELS "integration" TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "may_report OK")
     # The record of what a program was built from (src/cli/build_manifest.h):
     # it repeats, one change changes one entry, and it can be checked later.
     add_test(
