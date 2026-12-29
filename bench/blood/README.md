@@ -38,6 +38,7 @@ for Linux x86-64
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
 | inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `gzip_files.iron`, `Gzip` |
 | lz4 | `benches/lz4`: the same files as blocks and as frames, 2 to 10 passes, against liblz4 1.10.0 | `lz4_files.iron`, `Lz4.compress_block` and its companions |
+| connections | `benches/http-c10k`: 10,000 and 100,000 connections open at the same moment, HTTP/1.1 and WebSocket, server and client, against C with epoll, Rust and Go | `connections.iron`, `Net.poller` |
 | scheduler | `benches/scheduler`, `s1` to `s6`, `r1` to `r4` and `steady`: tasks, trees of tasks, locks, channels, sockets and timers on eight threads, against Go, C with pthreads and Rust | `scheduler.iron`, `spawn`, `Pool`, `Channel`, `Mutex` |
 
 Blood's programs are built from its sources, unchanged, with the flags of its
@@ -70,12 +71,19 @@ way, with the standard library where it has the piece.
   into Strings once and parses those in every pass. Blood's keeps one buffer
   and views of it. The time of both includes reading the file once.
 - **Scheduler.** The tasks of Go and Blood are not threads of the system, and
-  Iron's are: a task that sleeps or waits for a socket or a channel has a
-  thread of its own (`spawn`), as in the C program, and tasks that compute run
-  on a `Pool` of eight workers. Iron has no way to wait for many sockets at
-  once, so `r1` has a thread for each of its 256 connections. The parts of
+  Iron's are: a task that sleeps or waits for a channel has a thread of its
+  own (`spawn`), as in the C program, and tasks that compute run on a `Pool`
+  of eight workers. One task waits for the 256 connections of `r1` with a
+  `NetPoller`. The parts of
   Blood's suite that limit a control group (`t1` to `t6`) are left out. The
   suite runs on Linux and also needs Go and cargo.
+- **Connections.** All programs do the protocol themselves: the head of a
+  request, the frames, masks, SHA-1 and Base64 of WebSocket. Iron's is one
+  task with a `NetPoller` for each shard, the shape of the C and mio programs.
+  Blood's is its `bench/concurrency-arena`, at the tag of the compiler, since
+  the commit its published figures name is not public. The other end of every
+  measurement is the C program. The suite runs on Linux and also needs Go and
+  cargo.
 - **json stream** is mostly the hash of the strings on gsoc-2018, for every
   program, so the ratio there says little about JSON.
 - **json typed.** Iron and Blood make the objects of a document, with their
@@ -98,7 +106,8 @@ and the two web targets do not produce the same kind of module.
 
 `suites.py` lists the programs and the commands of every suite; `capture.py`
 runs them and prints the tables or writes the receipts, with `threads.py` for
-the programs that use eight threads; `stats.py` and
+the programs that use eight threads; `connections.py` runs the connection suite
+on its own; `stats.py` and
 `gates.py` hold what it computes, and `validate_receipts.py` checks it.
 `gen_corpus.py` writes the log and the records of Blood's command-line suite
 (`cli-suite-corpus-v3`), byte for byte.
