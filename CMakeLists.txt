@@ -356,6 +356,7 @@ add_library(iron_compiler STATIC
     src/analyzer/unseen_code.c
     src/analyzer/caps.c
     src/analyzer/effects.c
+    src/analyzer/may.c
     src/analyzer/method_index.c
     src/analyzer/iface_collect.c
     src/analyzer/iface_defaults.c
@@ -381,6 +382,7 @@ add_library(iron_compiler STATIC
     src/lir/fusion_safety.c
     src/lir/layout_analysis.c
     src/lir/value_range.c
+    src/lir/overflow_ranges.c
     src/lir/print.c
     src/lir/verify.c
     src/lir/lir_optimize.c
@@ -2134,6 +2136,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "caps_smoke OK"
         TIMEOUT 600
     )
+    # What a function may allocate and what may stop it: --report-allocs and
+    # --report-panics (#3341).
+    add_test(
+        NAME test_may_report
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/may_report_test.py
+                $<TARGET_FILE:ironc>)
+    set_tests_properties(test_may_report PROPERTIES
+        LABELS "integration" TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "may_report OK")
     # The record of what a program was built from (src/cli/build_manifest.h):
     # it repeats, one change changes one entry, and it can be checked later.
     add_test(
@@ -2708,6 +2719,18 @@ if(NOT WIN32)
         set_tests_properties(test_task_group PROPERTIES
             LABELS "integration;tsan" TIMEOUT 3600
             PASS_REGULAR_EXPRESSION "task_group OK")
+    endif()
+    # ch.close() and ch.next() (#3611): a close that races with those that
+    # send, receive and wait, as task_group above.
+    if(NOT WIN32)
+        add_test(
+            NAME test_channel_close
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/channel_close.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_channel_close PROPERTIES
+            LABELS "integration;tsan" TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "channel_close OK")
     endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
@@ -5223,6 +5246,13 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_int_conversion PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "int_conversion OK")
+        # Integer overflow stops the program in a checked build: every type
+        # and operator at its ends, the flags, the manifest key (#3613).
+        add_test(NAME test_check_overflow
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/check_overflow.sh
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_check_overflow PROPERTIES
+            LABELS "integration" TIMEOUT 900 PASS_REGULAR_EXPRESSION "check_overflow OK")
         # A match that gives a value: subjects, arm forms, positions,
         # program order, ownership, and what is rejected (#2036).
         add_test(NAME test_match_value
@@ -6837,10 +6867,11 @@ if(Python3_EXECUTABLE)
         # stage, over an array of fixed size or a bounded vector: the
         # object is recorded where the element lies by then (#3042), with
         # those that lend the object itself out of the variable (#3106) and
-        # the same through a view (#3105). Every 97th of the 18707 programs.
+        # the same through a view (#3105) and out of a lambda or a task that
+        # captured the variable (#3107). Every 211th of the 85838 programs.
         add_test(NAME test_for_round_lent_nocopy_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_nocopy_matrix.py
-                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 97 --valgrind)
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 211 --valgrind)
         set_tests_properties(test_for_round_lent_nocopy_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_lent_nocopy_matrix (OK|SKIPPED)")
@@ -9335,6 +9366,10 @@ if(NOT IRON_COMPILER_OPT_FLAGS STREQUAL "")
         endif()
     endforeach()
 endif()
+
+# A new test goes into a file of its own next to its sources,
+# tests/.../NAME.test.cmake, and not into this file.
+include(cmake/TestFiles.cmake)
 
 # The quick subset (#1730). Keep these two lines last: the label is added
 # to tests registered above, and a later set_tests_properties(... LABELS ...)

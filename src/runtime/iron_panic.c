@@ -827,6 +827,65 @@ void iron_panic_negative_shift(const char *site_file, int site_line, int64_t cou
     abort();
 }
 
+/* `v` as a value of the integer type named `type`: "Int8" keeps 8 bits,
+ * "Int" and "UInt" all 64. */
+static uint64_t overflow_operand(const char *type, uint64_t v) {
+    const char *digits = type + strcspn(type, "0123456789");
+    int width = *digits ? atoi(digits) : 64;
+    if (width >= 64) return v;
+    v &= (UINT64_C(1) << width) - 1;
+    if (type[0] != 'U' && (v >> (width - 1))) v |= ~((UINT64_C(1) << width) - 1);
+    return v;
+}
+
+const char *iron_int_overflow_text(char *buf, size_t size, char op, const char *type,
+                                   uint64_t left, uint64_t right) {
+    if (op == '+') left -= right;
+    else if (op == '-') left += right;
+    left = overflow_operand(type, left);
+    right = overflow_operand(type, right);
+    char l[32], r[32];
+    if (type[0] == 'U') {
+        snprintf(l, sizeof(l), "%llu", (unsigned long long)left);
+        snprintf(r, sizeof(r), "%llu", (unsigned long long)right);
+    } else {
+        snprintf(l, sizeof(l), "%lld", (long long)left);
+        snprintf(r, sizeof(r), "%lld", (long long)right);
+    }
+    if (op == 'n') snprintf(buf, size, l[0] == '-' ? "-(%s) does not fit in %s"
+                                                   : "-%s does not fit in %s", l, type);
+    else snprintf(buf, size, "%s %c %s does not fit in %s", l, op, r, type);
+    return buf;
+}
+
+/* An integer result that does not fit in its type (--check-overflow, #3613).
+ * JSON channel:  {"panic":"integer_overflow","site":{...},"operation":"..."}
+ * Text channel:  iron: integer overflow
+ *                  site: <file>:<line>
+ *                  operation: 250 + 10 does not fit in UInt8 */
+void iron_panic_int_overflow(const char *site_file, int site_line, char op, const char *type,
+                             uint64_t left, uint64_t right) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("integer overflow", site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    char text[128];
+    iron_int_overflow_text(text, sizeof(text), op, type, left, right);
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"integer_overflow\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"operation\":\"%s\"}\n", text);
+    } else {
+        fputs("iron: integer overflow\n", stderr);
+        fprintf(stderr, "  site: %s:%d\n  operation: %s\n", sf, site_line, text);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* fill(n, v) with a negative count: a list cannot have fewer than zero
  * elements, and the caller could have ruled the count out before the call.
  * JSON channel:  {"panic":"fill_negative_count","site":{...},"count":N}
@@ -1012,6 +1071,28 @@ void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t c
         fprintf(stderr, "iron: %s\n", what);
         fprintf(stderr, "  site: %s:%d\n  capacity: %lld\n", sf, site_line,
                 (long long)capacity);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+void iron_panic_channel_closed(const char *site_file, int site_line, bool send) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *what = send ? "send on a closed channel" : "recv on a closed channel that is empty";
+    if (iron_in_destructor) {
+        iron_destructor_panic(what, site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fprintf(stderr, "{\"panic\":\"channel_closed\",\"call\":\"%s\",\"site\":", send ? "send" : "recv");
+        write_json_site(sf, site_line);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: %s\n  site: %s:%d\n", what, sf, site_line);
+        fputs(send ? "  close a channel when nobody sends on it any more\n"
+                   : "  next() gives null when no more items come\n", stderr);
     }
     fflush(stdout);
     fflush(stderr);
