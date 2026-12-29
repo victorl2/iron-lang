@@ -228,6 +228,8 @@ typedef struct {
     Assumed                    *world;      /* stb_ds: answered for all turns alike */
     bool                        worlds;     /* it is asked there */
     bool                        joint;      /* the turns run in one state, one after or in the other */
+    bool                        trusts;     /* what is declared is taken to be there at the start of the loop */
+    bool                        unsure;     /* something else than the turns changes what was asked for */
     bool                        asks;       /* something was assumed at all */
     bool                        leaves;     /* a turn was left somewhere */
     struct Pair                *pair;       /* two turns that are run against each other */
@@ -1339,6 +1341,7 @@ static bool declared_of(Run *r, const Iron_Symbol *sym, Val *v) {
         r->declaring--;
         if (outside) swap_objects(r);
         if (!outside) swap_objects(r);
+        if (known && (made.kind == V_LOCK || made.kind == V_SYNC) && !r->made[made.obj].path) r->made[made.obj].root = d;
         if (known) name_made(r, made, is_global(d) ? sym->name : joined(r, "outer ", sym->name), is_global(d) ? d : NULL, sym->name);
         if (!outside) swap_objects(r);
         r->total += r->steps / 8;
@@ -1354,8 +1357,16 @@ static bool declared_of(Run *r, const Iron_Symbol *sym, Val *v) {
 static bool changes(Run *r, Iron_PlaceKind kind, const Iron_Node *decl, const char *name, const Iron_Type *type) {
     if (!r->facts_read) r->facts = iron_turn_facts(r->table, r->program, r->loop);
     r->facts_read = true;
-    return iron_turn_facts_changes(r->facts, false, kind, decl, name, type) ||
+    bool outside = iron_turn_facts_changes(r->facts, false, kind, decl, name, type);
+    r->unsure |= outside;
+    return (outside && !(r->trusts && r->facts)) ||
            (!r->joint && iron_turn_facts_changes(r->facts, true, kind, decl, name, type));
+}
+
+/* May what the lock, the atomic or the channel holds change? */
+static bool lock_changes(Run *r, int obj) {
+    const Obj *o = &r->objs[obj];
+    return changes(r, IRON_PLACE_SYNC, o->from >= 0 ? o->root : NULL, o->global_name, NULL);
 }
 
 /* May the slot get another value? */
@@ -1363,7 +1374,7 @@ static bool slot_changes(Run *r, int obj, const char *name, const Iron_Type *typ
     const Obj *o = &r->objs[obj];
     if (*name == '\0')
         return !o->root || (o->root->kind != IRON_NODE_VAL_DECL && changes(r, IRON_PLACE_BINDING, o->root, o->global_name, NULL));
-    if (*name == '#') return changes(r, IRON_PLACE_SYNC, NULL, NULL, NULL);
+    if (*name == '#') return lock_changes(r, obj);
     if (*name == '[') return changes(r, IRON_PLACE_ELEMENT, NULL, NULL, type);
     return name[strlen(name) - 1] == ']' || changes(r, IRON_PLACE_FIELD, NULL, name, NULL);
 }
@@ -1408,12 +1419,13 @@ static bool from_declared(Run *r, int obj, const char *name, const Iron_Type *ty
         o->path = was.path;
         o->global = was.global;
         o->global_name = was.global_name;
+        if (kind == V_LOCK || kind == V_SYNC) o->root = was.root;
         o->reach = handle ? REACH_OWN : of.reach;
         o->type = was.type;
         o->variant = was.variant;
         o->room = was.room;
         if (kind == V_SYNC && was.room) {
-            if (changes(r, IRON_PLACE_SYNC, NULL, NULL, NULL)) o->room = 0;
+            if (lock_changes(r, now.obj)) o->room = 0;
             else o->len = was.len;
         }
         if (was.list && !was.lost && was.len >= 0) {
@@ -2874,7 +2886,7 @@ static bool in_no_other_place(const World *all, const World *w, int turn, const 
     return true;
 }
 
-static void against_each_other(Run *r, Iron_TurnClash **out) {
+static void run_worlds(Run *r, Iron_TurnClash **out) {
     Pair pair;
     World *all = NULL;
     memset(&pair, 0, sizeof(pair));
@@ -2913,6 +2925,25 @@ static void against_each_other(Run *r, Iron_TurnClash **out) {
     arrfree(pair.log);
     r->pair = NULL;
     r->worlds = r->joint = false;
+}
+
+/* When other code changes a lock, an atomic or a global that the turns ask,
+ * any value may be there when the loop starts. Many of them never are: a
+ * count of free places is not set to what makes the turns collide. So the
+ * turns must collide from the declared values as well. */
+static void against_each_other(Run *r, Iron_TurnClash **out) {
+    Iron_TurnClash *found = NULL, *again = NULL;
+    r->unsure = false;
+    run_worlds(r, &found);
+    if (arrlen(found) && r->unsure) {
+        r->trusts = true;
+        run_worlds(r, &again);
+        r->trusts = false;
+    }
+    if (arrlen(found) && (!r->unsure || (arrlen(again) && again[0].global == found[0].global && strcmp(again[0].name, found[0].name) == 0)))
+        arrput(*out, found[0]);
+    arrfree(found);
+    arrfree(again);
 }
 
 /* ── The loop ────────────────────────────────────────────────────────────── */

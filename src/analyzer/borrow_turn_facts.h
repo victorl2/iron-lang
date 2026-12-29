@@ -19,7 +19,7 @@ typedef enum {
     IRON_PLACE_FIELD,      /* `name`: a field of that name, of any object */
     IRON_PLACE_ELEMENT,    /* `type`: an element of a list or a map of these */
     IRON_PLACE_LENGTH,     /* `type`: how many there are of them */
-    IRON_PLACE_SYNC        /* what a lock, an atomic or a channel holds */
+    IRON_PLACE_SYNC        /* what a lock, an atomic or a channel holds: the one that the declaration `decl` made, or any (NULL) */
 } Iron_PlaceKind;
 
 /* May the turns change such a place (`turns`), or any other code: what runs

@@ -4,7 +4,9 @@
  * it, and then a turn of a parallel `for` that asks what it holds gets that.
  * "Nothing changes it" is read off every body of the program, by kind of
  * place: `x.n = 1` changes the field `n` of any object, `xs[0] = x` an
- * element of any list of such values. So no alias has to be followed.
+ * element of any list of such values. So no alias has to be followed. A lock,
+ * an atomic or a channel that its declaration made is told from the others,
+ * as long as it is only used by its name.
  *
  * Two sets are kept: what the turns do, in the body of the loop and in all
  * that it calls, and what everything else does. A function that both run is
@@ -31,6 +33,7 @@ typedef struct { const Iron_Node *key; int value; } Seen;
 typedef struct {
     Changed          *changed;   /* stb_ds */
     bool              all;       /* something that is not told apart */
+    bool              locks;     /* what any lock holds */
     Seen             *seen;
     const Iron_Node **work;      /* stb_ds: bodies to be read */
 } Side;
@@ -40,13 +43,18 @@ struct Iron_TurnFacts {
     const Iron_Program         *program;
     const Iron_ForStmt         *loop;
     Side                        side[2];    /* 0: all other code, 1: the turns */
+    Changed                    *given;      /* stb_ds: the locks that are named and not used there */
 };
 
 typedef struct {
     Iron_TurnFacts  *f;
     Side            *s;
     const Iron_Node *decl;    /* the function being read */
+    Seen            *used;    /* stb_ds: names of locks that are used where they stand */
 } Scan;
+
+/* A change of a lock that is known by its name, and of one that is not. */
+#define SOME_LOCK "#?"
 
 static const Iron_Type *value_type(const Iron_Node *e) {
     if (!e || e->kind < IRON_NODE_INT_LIT || e->kind > IRON_NODE_AWAIT) return NULL;
@@ -65,7 +73,8 @@ static void key_of(char *out, size_t n, Iron_PlaceKind kind, const Iron_Node *de
     } else if (kind == IRON_PLACE_FIELD) {
         snprintf(out, n, ".%s", name ? name : "");
     } else if (kind == IRON_PLACE_SYNC) {
-        snprintf(out, n, "#");
+        if (decl) snprintf(out, n, "#%p/%s", (const void *)decl, name ? name : "");
+        else snprintf(out, n, SOME_LOCK);
     } else {
         t = iron_receiver_type(t);
         const char *of = t && t->kind == IRON_TYPE_OBJECT && t->object.decl ? t->object.decl->name : "";
@@ -86,6 +95,11 @@ bool iron_turn_facts_changes(const Iron_TurnFacts *f, bool turns, Iron_PlaceKind
     Side *s = (Side *)&f->side[turns];
     char key[256];
     key_of(key, sizeof(key), kind, decl, name, type);
+    if (kind == IRON_PLACE_SYNC) {
+        if (s->all || !decl) return s->all || s->locks;
+        return (s->changed && shgeti(s->changed, key) >= 0) ||
+               (s->changed && shgeti(s->changed, SOME_LOCK) >= 0 && f->given && shgeti(((Iron_TurnFacts *)f)->given, key) >= 0);
+    }
     return s->all || (s->changed && shgeti(s->changed, key) >= 0);
 }
 
@@ -174,6 +188,31 @@ static void add_args(Scan *x, const Iron_Node *callee, Iron_Node *const *args, i
         for (int i = 0; i < argc; i++) x->s->all |= !plain(value_type(args[i]));
 }
 
+static const Iron_Node *without_address(const Iron_Node *e) {
+    while (e && e->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+        e = ((const Iron_UnaryExpr *)e)->operand;
+    return e;
+}
+
+/* The name of the lock, when its declaration made it: `M`, `M.lock()`, or
+ * `g` of a `val g = M.lock()`. NULL when it may be any. */
+static const Iron_Symbol *lock_named(const Iron_Node *e, int depth) {
+    e = without_address(e);
+    if (e && e->kind == IRON_NODE_METHOD_CALL) return lock_named(((const Iron_MethodCallExpr *)e)->object, depth);
+    if (!e || e->kind != IRON_NODE_IDENT || depth > 4) return NULL;
+    const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+    const Iron_ValDecl *d = sym && sym->decl_node && sym->decl_node->kind == IRON_NODE_VAL_DECL
+                                ? (const Iron_ValDecl *)sym->decl_node : NULL;
+    const Iron_Node *made = d && d->binding_count == 0 ? d->init : NULL;
+    if (made && made->kind == IRON_NODE_RC) made = ((const Iron_RcExpr *)made)->inner;
+    if (!made) return NULL;
+    const Iron_Node *callee = made->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)made)->callee
+                            : made->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)made)->object : NULL;
+    const Iron_Symbol *of = callee && callee->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)callee)->resolved_sym : NULL;
+    if (made->kind == IRON_NODE_CONSTRUCT || (of && of->sym_kind == IRON_SYM_TYPE)) return sym;
+    return made->kind == IRON_NODE_METHOD_CALL ? lock_named(((const Iron_MethodCallExpr *)made)->object, depth + 1) : NULL;
+}
+
 static bool visit(Iron_Visitor *v, Iron_Node *n) {
     Scan *x = v->ctx;
     if (x->s->all) return false;
@@ -191,6 +230,12 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_IDENT: {
             const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
             if (sym && sym->sym_kind == IRON_SYM_FUNCTION) reach(x, sym->decl_node);
+            if (sym && sym->decl_node && iron_sync_type(iron_receiver_type(value_type(n))) && hmgeti(x->used, (const Iron_Node *)n) < 0) {
+                char key[256];
+                key_of(key, sizeof(key), IRON_PLACE_SYNC, sym->decl_node, sym->name, NULL);
+                if (!x->f->given) sh_new_strdup(x->f->given);
+                shput(x->f->given, key, 1);
+            }
             const Iron_Node *fn = iron_borrow_function_value(n);
             if (fn && fn->kind == IRON_NODE_FUNC_DECL) reach(x, fn);
             /* A closure that a name from elsewhere holds runs here. */
@@ -238,8 +283,13 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             const Iron_Symbol *of = mc->object && mc->object->kind == IRON_NODE_IDENT
                                         ? ((const Iron_Ident *)mc->object)->resolved_sym : NULL;
             if (iron_sync_type(t) && !(of && of->sym_kind == IRON_SYM_TYPE)) {
-                if (strcmp(m, "get") != 0 && strcmp(m, "lock") != 0 && strcmp(m, "read") != 0 && strcmp(m, "write") != 0)
-                    add(x, IRON_PLACE_SYNC, NULL, NULL, NULL);
+                const Iron_Node *name = without_address(mc->object);
+                if (name && name->kind == IRON_NODE_IDENT) hmput(x->used, name, 1);
+                if (strcmp(m, "get") != 0 && strcmp(m, "lock") != 0 && strcmp(m, "read") != 0 && strcmp(m, "write") != 0) {
+                    const Iron_Symbol *lock = lock_named(name, 0);
+                    x->s->locks = true;
+                    add(x, IRON_PLACE_SYNC, lock ? lock->decl_node : NULL, lock ? lock->name : NULL, NULL);
+                }
                 break;
             }
             add_args(x, callee, mc->args, mc->arg_count);
@@ -294,15 +344,22 @@ Iron_TurnFacts *iron_turn_facts(const Iron_BorrowSummaries *table, const Iron_Pr
     for (int i = 0; i < program->decl_count; i++) {
         const Iron_Node *d = program->decls[i];
         const Iron_MethodDecl *m = d && d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
+        const Iron_FuncDecl *fn = d && d->kind == IRON_NODE_FUNC_DECL ? (const Iron_FuncDecl *)d : NULL;
         if (!d || !body_of(d)) continue;
-        if (hmgeti(in.s->seen, d) < 0 || (m && (m->is_drop || m->is_copy))) reach(&out, d);
+        /* All else is run by one of these. */
+        if ((m && (m->is_drop || m->is_copy)) || (fn && fn->name && strcmp(fn->name, "main") == 0) || d->kind == IRON_NODE_VAL_DECL ||
+            d->kind == IRON_NODE_VAR_DECL)
+            reach(&out, d);
     }
     read_all(&out);
+    hmfree(in.used);
+    hmfree(out.used);
     return f;
 }
 
 void iron_turn_facts_free(Iron_TurnFacts *f) {
     if (!f) return;
+    shfree(f->given);
     for (int i = 0; i < 2; i++) {
         shfree(f->side[i].changed);
         hmfree(f->side[i].seen);
