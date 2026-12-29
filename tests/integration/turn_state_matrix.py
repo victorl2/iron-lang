@@ -130,6 +130,8 @@ RACES = {
     # Atomics and channels.
     "after an atomic": ("", "val c = COUNT.add(1)\nput(pages[i % 2])"),
     "atomic asked": ("", "if COUNT.get() == 0 { put(pages[i % 2]) }\nCOUNT.set(1)"),
+    "atomic that main puts back": ("", "if COUNT.get() == 0 { put(pages[i % 2]) }\nCOUNT.set(1)", "COUNT.set(0)"),
+    "atomic beside an enum": ("enum State {\n    Idle,\n    Busy(Int)\n}\nval OTHER = Mutex(State.Idle)", "if COUNT.add(1) > 0 { put(pages[i % 2]) }"),
     "atomic claimed twice": ("", "if FLAG.compare_and_set(false, true) {\n    FLAG.set(false)\n    bump()\n}"),
     "after a channel": ("", "WIDE.send(1)\nput(pages[i % 2])"),
     "element by a channel": ("", "WIDE.send(0)\nval k = WIDE.recv()\nput(pages[k])"),
@@ -179,6 +181,24 @@ OWN = {
     "map of names": ("", 'var m: Map[String, Int] = Map()\nm.put("a", i % 2)\nm.put("b", i)\nval v = m.get("b")\nif v != null { put(pages[v]) }', 8),
     "view": ("func step(v: View[shared Page], i: Int) { put(v[i]) }", "step(pages.view(), i)", 8),
     "free places that main sets": ("val LATER = Mutex(0)", "if enter(LATER) {\n    bump()\n    leave(LATER)\n}", None, "", "LATER.lock().set(1)"),
+
+    # What a declaration says is read out of its turn, so all that it reads
+    # must be the same at any time.
+    "count by an initializer": ("object Ctr {\n    var c: Int\n    init() { self.c = 0 }\n    readonly func get() -> Int { return self.c }\n}\nfunc next(c: shared Ctr) -> Int {\n    c.c += 1\n    return c.c\n}\nval C = shared Ctr()\nval FIRST = next(C)\nval SECOND = next(C)", "if SECOND == 1 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
+    "read after a change": ("object Ctr {\n    var c: Int\n    init() { self.c = 0 }\n    readonly func get() -> Int { return self.c }\n}\nfunc next(c: shared Ctr) -> Int {\n    c.c += 1\n    return c.c\n}\nval C = shared Ctr()\nfunc go(i: Int, k: Int) { if k == 0 { put(pages[i % 2]) } else { put(pages[i]) } }\nfunc again() {\n    C.c = 3\n    val k = C.c\n    for i in range(8) parallel { go(i, k) }\n}", "put(pages[i])", 16, "", "again()"),
+    "read by a method after a change": ("object Ctr {\n    var c: Int\n    init() { self.c = 0 }\n    readonly func get() -> Int { return self.c }\n}\nfunc next(c: shared Ctr) -> Int {\n    c.c += 1\n    return c.c\n}\nval C = shared Ctr()\nfunc go(i: Int, k: Int) { if k == 0 { put(pages[i % 2]) } else { put(pages[i]) } }\nfunc again() {\n    C.c = 3\n    val k = C.get()\n    for i in range(8) parallel { go(i, k) }\n}", "put(pages[i])", 16, "", "again()"),
+    "length after a change": ("func go(i: Int, k: Int) { if k == 2 { put(pages[i % 2]) } else { put(pages[i]) } }\nfunc again() {\n    val xs: shared [Int] = shared [1, 2]\n    xs.push(3)\n    val k = xs.len()\n    for i in range(8) parallel { go(i, k) }\n}", "put(pages[i])", 16, "", "again()"),
+    "object that was replaced": ("object Two {\n    var p: shared Page\n    init() { self.p = shared Page(0) }\n}\nval H = shared Two()\nval OLD = H.p\nval NOW: [shared Two] = [H]\nval WAS: [shared Page] = [OLD]\nfunc pick(i: Int) -> shared Page {\n    if i == 0 { return WAS[i] }\n    if i == 1 { return NOW[i - 1].p }\n    return pages[i]\n}", "put(pick(i))", 6, "", "H.p = shared Page(0)"),
+    # A guard may go elsewhere, and then what its lock holds changes there.
+    "number taken through a guard": ("func claim(g: MutexGuard[Int]) -> Int {\n    val n = g.get()\n    g.set(n + 1)\n    return n\n}", "var n = 0\nif true {\n    val g = M.lock()\n    n = claim(g)\n}\nput(pages[n])", 8),
+    "number taken through a `var` guard": ("", "var n = 0\nif true {\n    var g = M.lock()\n    n = g.get()\n    g.set(n + 1)\n}\nput(pages[n])", 8),
+    "atomic by two names": ("val TWIN = COUNT", "TWIN.set(1)\nif COUNT.get() == 0 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
+    "atomic by a map": ("var BY: Map[Int, AtomicInt] = Map()", "BY.get(1).set(1)\nif COUNT.get() == 0 { put(pages[i % 2]) } else { put(pages[i]) }", 8, "", "BY.put(1, COUNT)"),
+    "atomic that main sets": ("", "if COUNT.get() == 0 { put(pages[i % 2]) }", 0, "", "COUNT.set(1)"),
+    # The parameter is what was given, though the caller's value changes.
+    "interface given while it changes": ("interface Cell {\n    func inc()\n    readonly func value() -> Int\n}\nobject CA impl Cell {\n    var v: Int\n    init(v: Int) { self.v = v }\n    func inc() { self.v += 1 }\n    readonly func value() -> Int { return self.v }\n}\nfunc both(var a: Cell, b: Cell) -> Int {\n    a.inc()\n    return b.value()\n}", "var h: Cell = CA(1)\nif both(h, h) == 2 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
+    "pointer": ("object Ctr {\n    var c: Int\n    init() { self.c = 0 }\n    readonly func get() -> Int { return self.c }\n}\nfunc next(c: shared Ctr) -> Int {\n    c.c += 1\n    return c.c\n}", "var v = Ctr()\nval p: *Ctr = v\nv.c = 5\nif p.c == 0 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
+    "copy block of a map": ("object Cp {\n    var c: Int\n    init(c: Int) { self.c = c }\n    copy { self.c += 100 }\n}", "var m: Map[Int, Cp] = Map()\nm.put(1, Cp(1))\nif m.get(1).c == 1 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
 }
 
 
