@@ -3069,6 +3069,7 @@ int iron_build(const char *source_path, const char *output_path,
         int pruned = iron_lir_prune_unreachable(ir_module, &reach);
         if (opts.verbose)
             fprintf(stderr, "note: %d unreachable functions not emitted\n", pruned);
+        iron_lir_keep_used_implementors(ir_module, &analysis.iface_registry);
     }
 
     /* 7a''. The frame loop of a web build becomes a function the browser

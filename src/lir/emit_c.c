@@ -13787,7 +13787,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     bool fill_reserved = !fill_soa &&
                         !(instr->type && instr->type->kind == IRON_TYPE_ARRAY &&
                           instr->type->array.storage_align);
-                    if (fill_soa)
+                    /* A list of interface values keeps its elements by
+                     * implementor: it starts empty, and a value goes to the
+                     * array its tag names (#2940). */
+                    bool fill_split = fet && fet->kind == IRON_TYPE_INTERFACE && ctx->iface_reg;
+                    if (fill_split)
+                        iron_strbuf_appendf(sb, " = {0};\n");
+                    else if (fill_soa)
                         iron_strbuf_appendf(sb, " = %s_create_soa();\n", list_type);
                     else if (!fill_reserved)
                         iron_strbuf_appendf(sb, " = %s_create();\n", list_type);
@@ -13829,7 +13835,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ";\n");
                     emit_copy_fixup_lvalue(sb, ind + 1, ctx, fet, "_fill_v");
                     emit_indent(sb, ind + 1);
-                    iron_strbuf_appendf(sb, "%s_push(&", list_type);
+                    iron_strbuf_appendf(sb, "%s_%s(&", list_type, fill_split ? "_append" : "push");
                     emit_val(sb, instr->id);
                     iron_strbuf_appendf(sb, ", _fill_v);\n");
                     emit_indent(sb, ind);
