@@ -153,6 +153,13 @@ MORE = {
     'threadsafe':  ('func ap(k: threadsafe func() -> shared Cell) { k().v += 1 }\n', 'ap(get)'),
     'deferred':    ('func ap(k: func() -> shared Cell) {\n    defer k().v += 1\n    println("x")\n}\n', 'ap(get)'),
 }
+# The object is behind a handle to an interface value.
+SHAPE = ('interface Tally {\n    func up()\n    readonly func now() -> Int\n}\nobject Num impl Tally {\n    var n: Int\n'
+         '    init() { self.n = 0 }\n    func up() { self.n += 1 }\n    readonly func now() -> Int { return self.n }\n}\n'
+         'func made() -> shared Tally {\n    var x: Tally = Num()\n    return shared x.copy()\n}\n'
+         'val H = made()\nfunc gt() -> shared Tally { return H }\nfunc up(k: func() -> shared Tally) { k().up() }\n'
+         'func now(k: func() -> shared Tally) { println("{k().now()}") }\n')
+SHAPED = 'val d = H\nval t = spawn("t") { println("{d.now()}") return 0 }\n%s\nawait t'
 # Nothing here writes the object of `g`.
 APART = {
     'number':   ('func ap(k: func() -> Int) { println("{k()}") }\nfunc n() -> Int { return g.v }\n', 'ap(n)'),
@@ -161,13 +168,17 @@ APART = {
 }
 # The task and the code beside it are in the function that was given `k`.
 TOLD = (HOOK + AP + 'func rd(k: func() -> shared Cell) { println("{k().v}") }\n'
+        'func rt(k: threadsafe func() -> shared Cell) { println("{k().v}") }\n'
         'func fr(k: func() -> shared Pot) { k().n += 1 }\nfunc np() -> shared Pot { return shared Pot(1) }\n'
         'func run(h: Hook) {\n    val f = h.f\n    f().v += 1\n}\n')
+TS = 'k: threadsafe func() -> shared Cell'
 INSIDE = {
     'writes':    (True, F, 'val a = k()\n' + READER + 'ap(k)\nawait t', 'inner(get)'),
     'reads':     (True, F, 'val a = k()\n' + WRITER + 'rd(k)\nawait t', 'inner(get)'),
-    'in_task':   (True, 'k: threadsafe func() -> shared Cell', 'val a = k()\nval t = spawn("t") { ap(k) return 0 }\nprintln("{look(a)}")\nawait t', 'inner(get)'),
+    'in_task':   (True, TS, 'val a = k()\nval t = spawn("t") { ap(k) return 0 }\nprintln("{look(a)}")\nawait t', 'inner(get)'),
     'held':      (True, 'h: Hook', 'val f = h.f\nval a = f()\n' + READER + 'run(h)\nawait t', 'inner(Hook(get))'),
+    'threadsafe_reads': (True, TS, 'val a = k()\n' + WRITER + 'rt(k)\nawait t', 'inner(get)'),
+    'threadsafe_both_read': (False, TS, 'val a = k()\n' + READER + 'rt(k)\nawait t', 'inner(get)'),
     'both_read': (False, F, 'val a = k()\n' + READER + 'rd(k)\nawait t', 'inner(get)'),
     'joined':    (False, F, 'val a = k()\n' + READER + 'await t\nap(k)', 'inner(get)'),
     'other_type': (False, F + ', p: func() -> shared Pot', 'val a = k()\n' + READER + 'fr(p)\nawait t', 'inner(get, np)'),
@@ -236,6 +247,8 @@ def cells_of():
         good[f'starts.{who}.other_type'] = program(pre + f'val b = shared Pot(0)\nap({k})\npour(b)', WRITE, extra + go % 'add(c)')
     for name, (extra, call) in MORE.items():
         bad[f'more.{name}'] = program('val a = g\n' + READER + call + '\nawait t', WRITE, extra)
+    bad['interface_handle.writes'] = program(SHAPED % 'up(gt)', WRITE, SHAPE)
+    good['interface_handle.both_read'] = program(SHAPED % 'now(gt)', WRITE, SHAPE)
     for name, (extra, call) in APART.items():
         good[f'apart.{name}'] = program('val a = g\n' + READER + call + '\nawait t', WRITE, extra)
     for name, (want, params, body, call) in INSIDE.items():

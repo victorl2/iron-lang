@@ -1149,8 +1149,10 @@ static void use_result(Doing *d, const Iron_Node *param, bool within, bool write
  * it, so its result has no name here. */
 static void use_function_value(Doing *d, const Iron_Node *f, bool given) {
     const Iron_Type *t = bare(type_of(f));
-    if (t && t->kind == IRON_TYPE_FUNC && t->func.is_threadsafe) return;
     const Iron_Node *held = iron_borrow_function_value(f);
+    /* (whoever runs it reads what it returns, whatever it was held to) */
+    if (given && held && held->kind == IRON_NODE_PARAM) use_result(d, held, false, false);
+    if (t && t->kind == IRON_TYPE_FUNC && t->func.is_threadsafe) return;
     if (held && held->kind == IRON_NODE_LAMBDA) return;
     if (!held) held = iron_borrow_global_callee(d->c->summaries, f);
     if (held && held->kind == IRON_NODE_FUNC_DECL) {
@@ -1158,8 +1160,6 @@ static void use_function_value(Doing *d, const Iron_Node *f, bool given) {
     } else if (held && held->kind == IRON_NODE_PARAM) {
         const char *name = ((const Iron_Param *)held)->name;
         add_use(d, (Place){ .root = ROOT_CALLS, .id = held, .name = name ? name : "?" }, true, false);
-        /* (whoever runs it reads what it returns) */
-        if (given) use_result(d, held, false, false);
     } else {
         add_use(d, (Place){ .root = ROOT_ANY, .name = "a function value", .by_value = true }, true, false);
     }
