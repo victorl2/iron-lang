@@ -1,0 +1,43 @@
+-- Strict: functions that are verified, given to code without a body. The
+-- one that is not verified is kept in no list and given to nothing.
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read(n: Int) -> Int {
+    val buf = heap Buffer(n)
+    free buf
+    return buf.id
+}
+
+pub func good(n: Int) -> Int {
+    return n + 1
+}
+
+pub func bad_sum(total: Int, n: Int) -> Int {
+    return total + bad_read(n)
+}
+
+-- @file: src/main.iron
+var seen: Int = 0
+
+func note(n: Int) {
+    seen = seen + n
+}
+
+func twice(f: func(Int) -> Int, n: Int) -> [Int] {
+    return [n].map(f).map(f)
+}
+
+func main() {
+    val f = good
+    val xs = [1, 2]
+    var fs: [func(Int) -> Int] = [good]
+    fs.push(f)
+    println("{[1, 2].map(good).map(f).map(fs[1]).reduce(0, func(a: Int, b: Int) -> Int { return a + b })}")
+    println("{twice(good, 3)[0]} {[1, 2].filter(func(n: Int) -> Bool { return n > 1 }).len()}")
+    xs.forEach(note)
+    println("{seen}")
+}

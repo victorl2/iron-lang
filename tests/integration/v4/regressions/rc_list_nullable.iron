@@ -36,6 +36,27 @@ func count(xs: shared [Int]?) -> Int {
     }
     return -1
 }
+-- A literal owns each present handle, even when a plain handle has to
+-- become an optional first (#3221). Read the original after the arrays go.
+object Log {
+    val n: Int
+    drop { println("drop {self.n}") }
+}
+func optional_elements() {
+    val a = shared Log(1)
+    {
+        val f: [shared Log?; 2] = [a, null]
+        val o = f[0]
+        if o != null { println("{o.n}") }
+        val maybe: shared Log? = a
+        val v: [shared Log?; <=4] = [a, maybe, null]
+        val xs: [shared Log?] = [a, null, shared Log(2)]
+        val inferred = [a, null]
+        println("{f[1] == null} {v[0] != null} {v[1] != null} {v[2] == null}")
+        println("{xs[0] != null} {xs[1] == null} {xs[2] != null} {inferred[0] != null}")
+    }
+    println("after {a.n}")
+}
 func main() {
     val q: shared [Int]? = shared [1]
     val b: Bool = q != null
@@ -57,4 +78,5 @@ func main() {
     k.xs = shared []
     k.xs = shared [5, 6, 7]
     println("{count(k.xs)}")
+    optional_elements()
 }

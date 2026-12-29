@@ -178,6 +178,12 @@ bool iron_caps_limit_for_file(const char *filename, uint8_t *limit, const char *
     return false;
 }
 
+bool iron_caps_default_bound(uint8_t *bound) {
+    if (!g_has_default || g_default == IRON_CAP_ALL) return false;
+    *bound = g_default;
+    return true;
+}
+
 bool iron_caps_bound_for_file(const char *filename, uint8_t *bound) {
     if (!filename) return false;
     if (iron_stdlib_origin_classify(filename) == 1 || iron_origin_is_library_stub(filename))
@@ -188,11 +194,9 @@ bool iron_caps_bound_for_file(const char *filename, uint8_t *bound) {
         if (strncmp(filename, r->prefix, r->len) != 0) continue;
         if (!best || r->len > best->len) best = r;
     }
-    uint8_t b = best ? best->bound : g_default;
-    if (!best && !g_has_default) return false;
-    /* `all` bounds nothing. */
-    if (b == IRON_CAP_ALL) return false;
-    *bound = b;
+    if (!best) return iron_caps_default_bound(bound);
+    if (best->bound == IRON_CAP_ALL) return false;
+    *bound = best->bound;
     return true;
 }
 
