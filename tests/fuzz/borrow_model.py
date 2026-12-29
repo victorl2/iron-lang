@@ -851,6 +851,90 @@ def home_of(scope):
     return None
 
 
+def version_vars(fn):
+    """Gives each value of a `var` that an `if` tests a name of its own, so
+    that the conditions of a path over it are as fixed as over a `val`
+    (#3387): the assignment `x = e` becomes the declaration of `x#2`, which
+    the statements after it mention. Done for a `var` that only assignments
+    change: it is only read by operators, conditions and texts, outside
+    closures and `defer`. One that is assigned in another block than the
+    one that declares it is left, and named in `fn.unversioned`: the model
+    does not say what is known of it where the blocks meet."""
+    decls, blocks, tested, bad, assigned = {}, {}, set(), set(), {}
+
+    def seen(e, ok, closed):
+        if isinstance(e, Node) and e.kind == 'name':
+            if not ok or closed:
+                bad.add(e.name)
+        else:
+            walk(e, closed, None)
+
+    def walk(n, closed, block):
+        if isinstance(n, (list, tuple)):
+            for v in n:
+                seen(v, False, closed)
+            return
+        if not isinstance(n, Node):
+            return
+        k = n.kind
+        if k == 'block':
+            for x in n.stmts:
+                walk(x, closed, n)
+            return
+        if k == 'decl':
+            decls.setdefault(n.name, []).append(n)
+            blocks[n.name] = block
+        if k == 'for':
+            decls.setdefault(n.var, []).append(n)
+        if k == 'assign' and n.target.kind == 'name':
+            assigned.setdefault(n.target.name, []).append((n, block))
+        if k == 'if':
+            tested.update(names_in(n.cond))
+        closed = closed or k in ('lambda', 'spawn', 'defer')
+        reads = {'assign': ('target',), 'bin': ('left', 'right'), 'not': ('value',), 'neg': ('value',),
+                 'if': ('cond',), 'while': ('cond',)}.get(k, ())
+        for key, v in n.__dict__.items():
+            if key in ('kind', 'line'):
+                continue
+            if k == 'str' and key == 'parts':
+                for x in v:
+                    seen(x, True, closed)
+            elif isinstance(v, Node) and v.kind == 'block':
+                walk(v, closed, None)
+            else:
+                seen(v, key in reads, closed)
+
+    walk(fn.body, False, None)
+    fn.unversioned = set()
+    params = {p[0] for p in fn.params}
+    for name in sorted(tested):
+        ds = decls.get(name, [])
+        if name in params or name in bad or len(ds) != 1 or ds[0].kind != 'decl' or not ds[0].mut:
+            continue
+        home = blocks[name]
+        if home is None or any(b is not home for _, b in assigned.get(name, [])):
+            fn.unversioned.add(name)
+            continue
+        ds[0].mut = False
+        now = name
+        after = False
+        for i, st in enumerate(home.stmts):
+            if st is ds[0]:
+                after = True
+                continue
+            if not after:
+                continue
+            change = st.kind == 'assign' and st.target.kind == 'name' and st.target.name == name
+            for x in walk_nodes(st.value if change else st):
+                if x.kind == 'name' and x.name == name:
+                    x.name = now
+            if change:
+                value = st.value if st.op == '=' else Node('bin', st.line, op=st.op[0], right=st.value,
+                                                           left=Node('name', st.line, name=now))
+                now = f'{name}#{i}'
+                home.stmts[i] = Node('decl', st.line, mut=False, name=now, type=ds[0].type, init=value)
+
+
 def names_in(node, out=None):
     """The names an expression or statement mentions."""
     if out is None:
@@ -882,6 +966,21 @@ def expr_text(e):
     if e.kind == 'index':
         return expr_text(e.obj) + '[' + expr_text(e.index) + ']'
     return f'<{e.kind}>'
+
+
+def atom(c):
+    """(text, negated) of a condition: two ways to write one question give
+    one text (the generated programs compare integers). `a != b` is not
+    `a == b`, in either order, `a > b` is `b < a`, `a >= b` is not `a < b`."""
+    if c.kind != 'bin' or c.op not in ('==', '!=', '<', '>', '<=', '>='):
+        return expr_text(c), False
+    left, right = expr_text(c.left), expr_text(c.right)
+    if c.op in ('==', '!='):
+        left, right = sorted((left, right))
+        return f'({left}=={right})', c.op == '!='
+    if c.op in ('>', '<='):
+        left, right = right, left
+    return f'({left}<{right})', c.op in ('>=', '<=')
 
 
 # ---------------------------------------------------------------- analysis
@@ -973,7 +1072,7 @@ class Analysis:
             if n.kind == 'if' and not closure:
                 for c in split(n.cond):
                     if names_in(c) and plain(c):
-                        atoms.setdefault(expr_text(c), names_in(c))
+                        atoms.setdefault(atom(c)[0], names_in(c))
             closure = closure or n.kind in ('lambda', 'spawn')
             for k, v in n.__dict__.items():
                 if k not in ('kind', 'line'):
@@ -999,7 +1098,9 @@ class Analysis:
             sides = (self.decide(c.left), self.decide(c.right))
             stop = c.op == 'or'
             return stop if stop in sides else None if None in sides else not stop
-        return self.truth.get(expr_text(c))
+        text, negated = atom(c)
+        v = self.truth.get(text)
+        return None if v is None else v != negated
 
     # -- reporting
     def violate(self, line, code, msg, known=None):
@@ -2332,6 +2433,9 @@ def decl_names(body):
 class Model:
     def __init__(self, src):
         self.prog = Program(parse(src))
+        for f in self.prog.funcs.values():
+            if f.body is not None:
+                version_vars(f)
         self.analyses = {}
         self.busy = set()
         self.global_binds = {}
@@ -2373,6 +2477,8 @@ class Model:
         way the conditions can come out. None when it tests none."""
         merged = self.analysis(name)
         atoms = merged.path_atoms()
+        if merged.node.unversioned and merged.violations:
+            raise Outside('a tested `var` that another block assigns')
         if not atoms:
             return None
         found = {}

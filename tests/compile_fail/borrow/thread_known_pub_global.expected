@@ -1,0 +1,1 @@
+error[E0380]: task `reader` and its starter access the same field `n` of a global written through its stored address
