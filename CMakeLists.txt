@@ -349,6 +349,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_handles.c
     src/analyzer/borrow_takes.c
     src/analyzer/borrow_builtins.c
+    src/analyzer/borrow_receiver.c
     src/analyzer/borrow_cache.c
     src/analyzer/borrow_fix.c
     src/analyzer/diag_fix.c
@@ -4836,6 +4837,19 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_change_matrix (OK|SKIPPED)")
 
+    # The matrix of #2453: does a call change what it is called on, by the
+    # method (every built-in of a list, a map, a set and a StringBuilder,
+    # one behind an interface, one that hands its object to native code)
+    # and by how the value is named. Each method is run, and the thread
+    # rule refuses it in two threads exactly when its receiver changed.
+    add_test(NAME test_receiver_writes_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/receiver_writes_matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_receiver_writes_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "receiver_writes_matrix OK")
+
     # A place is compared the same however deep it lies (#1738): each hold by
     # each route of a change at depths up to 24, with the verdict of the
     # same program with a short path as the oracle. Only `check` runs.
@@ -5152,7 +5166,7 @@ if(Python3_EXECUTABLE)
     # stays within its limit on the sanitized macOS job as groups are added.
     # thread_fuzz_parts fails when the table needs more parts than are
     # registered here; raise the count with it.
-    set(IRON_THREAD_FUZZ_PARTS 10)
+    set(IRON_THREAD_FUZZ_PARTS 11)
     foreach(k RANGE 0 ${IRON_THREAD_FUZZ_PARTS})
         add_test(NAME thread_fuzz_${k}
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/thread_fuzz.py

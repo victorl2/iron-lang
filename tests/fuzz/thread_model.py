@@ -97,6 +97,7 @@ the answers they give for the first writing (#1405).
 
 import os
 import random
+import re
 
 PRELUDE = '''import atomic
 
@@ -1798,7 +1799,89 @@ def _global_verdict(prog, lines):
     return judge(prog.body, False)
 
 
+# `--receivers` (#2453): every cell is a map behind a `shared` handle,
+# written by `put` and read by `get_or`, and of the globals that are cells
+# one in three stays such a map, one is an interface value and one a
+# StringBuilder, changed and read by their methods. What a call changes is
+# then said by the method and not by an assignment: the run, its races and
+# the documented verdict are those of the program without it.
+RECEIVERS = '''interface Act {
+    func hit()
+    readonly func count() -> Int
+}
+object Tick impl Act {
+    var n: Int
+    init() { self.n = 0 }
+    func hit() { self.n += 1 }
+    readonly func count() -> Int { return self.n }
+}
+object Still impl Act {
+    val n: Int
+    init() { self.n = 0 }
+    func hit() {}
+    readonly func count() -> Int { return self.n }
+}
+func table_of(v: Int) -> shared Map[Int, Int] {
+    val m = shared Map[Int, Int]()
+    m.put(0, v)
+    return m
+}
+'''
+_VALUE = r'([A-Za-z_]\w*(?:\[\d+\]|\.\w+(?:\(\))?)*)'
+
+
+def receivers():
+    return os.environ.get('THREAD_FUZZ_RECEIVERS') == '1'
+
+
+def _as_receivers(src):
+    """The program with its cells written as maps, line for line."""
+    end = src.index('object Holder {')
+    head, text = src[:end], src[end:]
+    for name in sorted(set(re.findall(r'^val (gc\d+) = ', text, re.M))):
+        kind = int(name[2:]) % 3
+        if kind == 1:
+            continue
+        ty, new, write, read = (('Act', 'Tick()', 'hit()', 'count()') if kind == 2 else
+                                ('StringBuilder', 'StringBuilder.new()', 'push_int(1)', 'len()'))
+        text = re.sub(rf'^val {name} = .*$', f'var {name}: {ty} = {new}', text, flags=re.M)
+        text = re.sub(rf'\b{name}\.v = .*$', f'{name}.{write}', text, flags=re.M)
+        text = re.sub(rf'\b(?:touch\({name}\)|{name}\.bump\(\))', f'{name}.{write}', text)
+        text = re.sub(rf'\b{name}\.(?:v\b|peek\(\))', f'{name}.{read}', text)
+    # The handles, by the names the program gives them.
+    cells = set(re.findall(r'\b(\w+)(?:: shared Cell\b| = shared Cell\()', text))
+    cells |= set(re.findall(r'\bval \((\w+), \w+\) = ', text))
+    more = True
+    while more:
+        found = {a for a, b in re.findall(r'\bva[lr] (\w+) = (\w+)$', text, re.M) if b in cells}
+        found |= {a for a, b in re.findall(r'\bfor (\w+) in (\w+)\b', text) if b != 'range'}
+        found |= set(re.findall(r'\bval (strong\d+|taken\d+|pitem\d+) = ', text))
+        more = not found <= cells
+        cells |= found
+
+    def method(m):
+        return m.group(1).split('.')[-1] in cells or m.group(1).endswith(('.c', ']'))
+
+    text = re.sub(_VALUE + r'\.bump\(\)', lambda m: f'{m.group(1)}.put(0, 1)' if method(m) else m.group(0), text)
+    text = re.sub(_VALUE + r'\.peek\(\)', lambda m: f'{m.group(1)}.get_or(0, 0)' if method(m) else m.group(0), text)
+    text = re.sub(_VALUE + r'\.v \+= 1', r'\1.put(0, 1)', text)
+    text = re.sub(_VALUE + r'\.v = (.*)$', r'\1.put(0, \2)', text, flags=re.M)
+    text = re.sub(_VALUE + r'\.v\b', r'\1.get_or(0, 0)', text)
+    # A cell made from what another holds: the read stays.
+    text = re.sub(r'\bshared Cell\(\d+\)', 'shared Map[Int, Int]()', text)
+    text = re.sub(r'\bshared Cell\(', 'table_of(', text)
+    text = re.sub(r'\bshared Cell\b', 'shared Map[Int, Int]', text)
+    return head + text + RECEIVERS
+
+
 def render(prog):
+    if receivers():
+        src, lines = _render(prog.like(split=False))
+        return _as_receivers(src), lines
+    return _render(prog)
+
+
+def _render(prog):
     """The program as Iron source, and the line of every statement (by
     identity of its tuple)."""
     takes = getattr(prog, 'takes', False)

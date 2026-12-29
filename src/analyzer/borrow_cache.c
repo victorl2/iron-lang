@@ -884,7 +884,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->writes_globals ? 8u : 0u) | (s->detaches ? 16u : 0u) |
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
                    (s->handle_lock ? 4096u : 0u) | (s->runs_unknown ? 8192u : 0u) |
-                   (s->calls_foreign ? 16384u : 0u) |
+                   (s->calls_foreign ? 16384u : 0u) | (s->all_in_view ? 32768u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
                    (s->returns_pointer_arg ? 2048u : 0u));
@@ -1318,6 +1318,7 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
         /* And what interface values and closures reach. */
         if (!k->hidden_reach_known) {
             k->hidden_reach = iron_borrow_hidden_reach_hash(k->program);
+            k->hidden_reach = mix(k->hidden_reach, iron_borrow_interface_locks_hash(k->program));
             k->hidden_reach_known = true;
         }
         k->h = mix(k->h, k->hidden_reach);
