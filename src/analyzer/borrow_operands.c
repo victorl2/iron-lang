@@ -417,7 +417,9 @@ static void implementor_blocks(const char *name, const Iron_Node ***out, const I
  * they hold, not any block of the program.
  *
  * `owned`: not those of what lies behind a `shared` handle or in a function
- * value, which other holders may keep. */
+ * value, which other holders may keep.
+ *
+ * Without `open`: only the blocks the type itself shows. */
 static void collect_blocks(const Iron_Type *first, bool implementors, bool owned,
                            const Iron_Node ***out, bool *open) {
     /* The set of types met: a short list, and past TYPES_LISTED of them a
@@ -486,7 +488,7 @@ static void collect_blocks(const Iron_Type *first, bool implementors, bool owned
                 }
                 /* fall through */
             case IRON_TYPE_FUNC: case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_ERROR:
-                if (owned && t->kind == IRON_TYPE_FUNC) break;
+                if (!open || (owned && t->kind == IRON_TYPE_FUNC)) break;
                 /* What an interface value is, what a closure captured and what
                  * a type parameter stands for are not known here: any block of
                  * the program. */
@@ -2012,6 +2014,17 @@ void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *read_in_place,
     if (!may_run_blocks(n, read_in_place)) return;
     const Iron_Node **blocks = blocks_of(((const Iron_ExprNode *)n)->resolved_type);
     for (int k = 0; k < (int)arrlen(blocks); k++) arrput(*out, blocks[k]);
+}
+
+bool iron_borrow_block_shown(const Iron_Node *n, const Iron_Node *block) {
+    if (!is_expression(n)) return false;
+    const Iron_Node **found = NULL;
+    bool shown = false;
+    read_blocks();
+    collect_blocks(((const Iron_ExprNode *)n)->resolved_type, false, false, &found, NULL);
+    for (int i = 0; !shown && i < (int)arrlen(found); i++) shown = found[i] == block;
+    arrfree(found);
+    return shown;
 }
 
 /* Finds a use of `self` that is not another field of it by name. */
