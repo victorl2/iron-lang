@@ -2901,6 +2901,13 @@ static int build_program(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
+    /* sqlite.iron is pure Iron (#3381), with no C module. */
+    if (iron_detect_import(source, source_path, "sqlite", &detect_arena)) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/sqlite.iron",
+                                line_markers);
+    }
+
     /* `import regex` prepends regex.iron (#3291) and its engine (#3396). */
     if (iron_detect_import(source, source_path, "regex", &detect_arena)) {
         static const char *const files[] = {
