@@ -64,7 +64,7 @@ says some function writes it, or its type leads through a handle or a
 pointer, the initializer also reaches every function whose value is taken
 with the same number of parameters (`close_holders`).
 `Iron_BorrowResult.held` keeps the answer, and the stub writer puts it above
-the global (stub format 13). In a consumer the global is a unit of the pass
+the global (stub format 15). In a consumer the global is a unit of the pass
 with the stamp of the stub, and a source of function values once it is
 named, so a call through a function value, or `map`, finds it like a
 function of the program. Naming one that can change (a `var`, or through a

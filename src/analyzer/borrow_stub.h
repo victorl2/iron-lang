@@ -99,7 +99,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 14
+#define IRON_STUB_BORROW_VERSION 15
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot

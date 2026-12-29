@@ -201,13 +201,13 @@ IRON
 # A program that calls no function value has nothing to do with them.
 accepted "${STUB}" <<< 'func main() { println("{number}") }'
 
-# A stub written before format 13.
-sed -e 's/^-- iron-stub-borrow: 13$/-- iron-stub-borrow: 12/' "${STUB}" |
+# A stub written before format 15.
+sed -e 's/^-- iron-stub-borrow: 15$/-- iron-stub-borrow: 14/' "${STUB}" |
     awk '{ if (held != "" && $0 !~ /^pub va[lr] /) print held; held = ""
            if ($0 ~ /^\/\/iron:stamp /) held = $0; else print }' > old.stub
-grep -q '^-- iron-stub-borrow: 12$' old.stub || fail "format 12: the version line was not rewritten"
-grep -B1 '^pub va[lr] ' old.stub | grep -q 'iron:stamp' && fail "format 12: a stamp is left above a global"
-grep -q '^//iron:stamp verified full$' old.stub || fail "format 12: the stamps of the functions are gone"
+grep -q '^-- iron-stub-borrow: 14$' old.stub || fail "format 14: the version line was not rewritten"
+grep -B1 '^pub va[lr] ' old.stub | grep -q 'iron:stamp' && fail "format 14: a stamp is left above a global"
+grep -q '^//iron:stamp verified full$' old.stub || fail "format 14: the stamps of the functions are gone"
 refused old.stub 'the function value called here may be one the library'"'"'s global `fine` holds, whose stub does not say whether it is verified' \
     <<< 'func main() { println("{fine(1)}") }'
 accepted old.stub <<< 'func main() { println("{number}") }'

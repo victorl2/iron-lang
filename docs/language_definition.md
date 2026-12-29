@@ -10421,7 +10421,7 @@ pub object Res {
 
 <!-- unreleased -->
 Above a `pub` global that holds a function, itself or inside its value,
-stands the stamp of its initializer (borrow format 13), with ` full` when
+stands the stamp of its initializer (borrow format 15), with ` full` when
 every function it may hold is fully verified (6.9.10):
 
 ```text

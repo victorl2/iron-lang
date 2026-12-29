@@ -564,17 +564,17 @@ static void library_global(const char *version, const char *stamp, bool strict_e
 }
 
 void test_a_global_of_a_stub_that_holds_verified_functions(void) {
-    library_global("-- iron-stub-borrow: 13\n", "//iron:stamp verified full\n", false, NULL);
+    library_global("-- iron-stub-borrow: 15\n", "//iron:stamp verified full\n", false, NULL);
 }
 
 void test_a_global_of_a_stub_that_may_hold_another(void) {
-    library_global("-- iron-stub-borrow: 13\n", "//iron:stamp verified\n", true,
+    library_global("-- iron-stub-borrow: 15\n", "//iron:stamp verified\n", true,
                    "the function value called here may be one the library's global `g` holds, which "
                    "can reach code that is not verified");
 }
 
 void test_a_global_of_a_stub_that_does_not_say(void) {
-    library_global("-- iron-stub-borrow: 12\n", "", true,
+    library_global("-- iron-stub-borrow: 14\n", "", true,
                    "the function value called here may be one the library's global `g` holds, whose "
                    "stub does not say whether it is verified");
 }
