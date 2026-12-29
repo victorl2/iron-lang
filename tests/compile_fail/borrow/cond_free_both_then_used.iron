@@ -1,0 +1,22 @@
+// Released under a condition and under its complement: released on every
+// path from there (#3386).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(first: Bool) {
+    val a = heap P(1)
+    if first {
+        free a
+    }
+    if not first {
+        free a
+    }
+    println("{a.hp}")
+}
+func main() {
+    read(true)
+}

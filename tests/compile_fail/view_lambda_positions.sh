@@ -16,7 +16,7 @@ for f in view_lambda_shapes*.iron; do
            | sed -E 's/^([0-9]+):.*\/\/ (E[0-9]{4}).*/\2@\1/' | sort -t@ -k2n | paste -sd' ' -)
     # Nothing compared is no comparison (#2243).
     [ -n "$want" ] || { echo "FAIL $f: no marked line was read"; fail=1; }
-    for mode in "" --borrow-check=on --borrow-check=strict; do
+    for mode in "--borrow-check=off" --borrow-check=on --borrow-check=strict; do
         # (no `timeout`: macOS has none, and ctest holds the time limit, #2500)
         out=$("$IRONC" check $mode "$f" 2>&1)
         rc=$?

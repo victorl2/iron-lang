@@ -34,6 +34,11 @@ add_test(NAME test_parser_errors COMMAND test_parser_errors)
 set_tests_properties(test_parser_errors PROPERTIES LABELS "unit")
 
 # Phase 16 Wave 0: v4 keyword tokenization (RED until Plan 16-02 lands lexer additions).
+add_executable(test_lex_imports test_lex_imports.c)
+target_link_libraries(test_lex_imports iron_compiler unity)
+add_test(NAME test_lex_imports COMMAND test_lex_imports)
+set_tests_properties(test_lex_imports PROPERTIES LABELS "unit")
+
 add_executable(test_lexer_v4_keywords test_lexer_v4_keywords.c)
 target_link_libraries(test_lexer_v4_keywords iron_compiler unity)
 add_test(NAME test_lexer_v4_keywords COMMAND test_lexer_v4_keywords)
@@ -305,6 +310,10 @@ add_executable(test_runtime_threads test_runtime_threads.c)
 target_link_libraries(test_runtime_threads iron_runtime unity)
 add_test(NAME test_runtime_threads COMMAND test_runtime_threads)
 set_tests_properties(test_runtime_threads PROPERTIES LABELS "unit;ordering")
+add_executable(test_runtime_pool_lanes test_runtime_pool_lanes.c)
+target_link_libraries(test_runtime_pool_lanes iron_runtime unity)
+add_test(NAME test_runtime_pool_lanes COMMAND test_runtime_pool_lanes)
+set_tests_properties(test_runtime_pool_lanes PROPERTIES LABELS "unit;ordering" TIMEOUT 600)
 
 add_executable(test_runtime_deadline test_runtime_deadline.c)
 target_link_libraries(test_runtime_deadline iron_runtime unity)
@@ -623,10 +632,7 @@ if(NOT WIN32)
 endif()
 
 # ── Phase 2 (CLI + TOML scaffold) tests ──────────────────────────────────────
-# test_toml_web compiles src/cli/toml.c directly because toml.c is not currently
-# part of any static library (it's linked straight into the ironc executable in
-# the root CMakeLists.txt). A future refactor could extract an iron_cli_toml
-# library, but for Phase 2 this direct-compile approach keeps the diff minimal.
+# test_toml_web compiles src/cli/toml.c directly and links no static library.
 add_executable(test_toml_web
     test_toml_web.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
@@ -2184,7 +2190,15 @@ if(NOT IRON_ENABLE_FUZZING)
     target_compile_definitions(test_regex_fuzz PRIVATE IRON_FUZZ_STANDALONE)
     target_link_libraries(test_regex_fuzz iron_regex iron_runtime)
     add_test(NAME regex_fuzz COMMAND test_regex_fuzz 400000 1)
-    set_tests_properties(regex_fuzz PROPERTIES
+    # The same with so little memory for the states of the automaton that it
+    # runs out of them all the time.
+    add_executable(test_regex_fuzz_small ${CMAKE_SOURCE_DIR}/tests/fuzz/regex/fuzz_regex.c
+        ${CMAKE_SOURCE_DIR}/src/stdlib/iron_regex.c)
+    target_include_directories(test_regex_fuzz_small PRIVATE ${CMAKE_SOURCE_DIR}/src/vendor)
+    target_compile_definitions(test_regex_fuzz_small PRIVATE IRON_FUZZ_STANDALONE RX_DFA_BYTES=6000)
+    target_link_libraries(test_regex_fuzz_small iron_runtime)
+    add_test(NAME regex_fuzz_small COMMAND test_regex_fuzz_small 200000 2)
+    set_tests_properties(regex_fuzz regex_fuzz_small PROPERTIES
         LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "regex fuzz OK")
 endif()
 

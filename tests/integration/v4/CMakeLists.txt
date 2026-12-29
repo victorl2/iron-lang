@@ -118,6 +118,13 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_codegen_byte_loops_smoke PROPERTIES LABELS "integration")
+    add_test(
+        NAME test_codegen_field_element_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/codegen_field_element_smoke.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_codegen_field_element_smoke PROPERTIES LABELS "integration")
 
     # A branch hint is on the branch it is written in.
     add_test(
