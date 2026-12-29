@@ -22,6 +22,7 @@
 #include <errno.h>
 
 #include "util/pthread_compat.h"
+#include "util/io_record.h"   /* last: what is read here is recorded */
 /* WR-10: <sys/stat.h> and <errno.h> were only needed by the
  * comptime_cache_{read,write} functions, which have been deleted as
  * dead code (cache read returned a value that was always discarded,
