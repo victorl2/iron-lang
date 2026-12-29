@@ -293,6 +293,7 @@ add_library(iron_compiler STATIC
     src/lexer/lexer.c
     src/parser/ast.c
     src/parser/parser.c
+    src/parser/decl_text.c
     src/parser/printer.c
     src/analyzer/types.c
     src/analyzer/scope.c
@@ -305,6 +306,7 @@ add_library(iron_compiler STATIC
     src/analyzer/int_convert.c
     src/analyzer/stdlib_private.c
     src/analyzer/stdlib_reach.c
+    src/analyzer/check_reuse.c
     src/cli/iron_import_detect.c
     src/analyzer/escape.c
     src/analyzer/capture.c
@@ -361,6 +363,7 @@ add_library(iron_compiler STATIC
     src/analyzer/unseen_code.c
     src/analyzer/caps.c
     src/analyzer/effects.c
+    src/analyzer/may.c
     src/analyzer/method_index.c
     src/analyzer/iface_collect.c
     src/analyzer/iface_defaults.c
@@ -381,10 +384,12 @@ add_library(iron_compiler STATIC
     src/lir/c_names.c
     src/lir/emit_structs.c
     src/lir/emit_split.c
+    src/lir/emit_native_rows.c
     src/lir/emit_fusion.c
     src/lir/fusion_safety.c
     src/lir/layout_analysis.c
     src/lir/value_range.c
+    src/lir/overflow_ranges.c
     src/lir/print.c
     src/lir/verify.c
     src/lir/lir_optimize.c
@@ -855,6 +860,17 @@ if(NOT WIN32)
   target_include_directories(ironc_elide_measure PRIVATE src)
   target_compile_definitions(ironc_elide_measure PRIVATE IRON_ELIDE_MEASURE=1)
   target_link_libraries(ironc_elide_measure iron_compiler iron_runtime iron_stdlib m pthread ${CMAKE_DL_LIBS})
+endif()
+
+# A compiler for one test only (#3515): it can make the keys of check_reuse.c
+# without one of their parts (IRON_CHECK_REUSE_LEAVE_OUT), to see that the
+# test notices. Never installed or shipped.
+if(NOT WIN32)
+  add_executable(ironc_reuse_mutant $<TARGET_OBJECTS:ironc_cli> src/cli/elide_force.c
+                 src/analyzer/check_reuse.c)
+  target_include_directories(ironc_reuse_mutant PRIVATE src)
+  target_compile_definitions(ironc_reuse_mutant PRIVATE IRON_CHECK_REUSE_MUTANT=1)
+  target_link_libraries(ironc_reuse_mutant iron_compiler iron_runtime iron_stdlib m pthread ${CMAKE_DL_LIBS})
 endif()
 
 # ── ironls language server executable (Phase 2 M1 LSP Core) ──────────────────
@@ -2138,6 +2154,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "caps_smoke OK"
         TIMEOUT 600
     )
+    # What a function may allocate and what may stop it: --report-allocs and
+    # --report-panics (#3341).
+    add_test(
+        NAME test_may_report
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/may_report_test.py
+                $<TARGET_FILE:ironc>)
+    set_tests_properties(test_may_report PROPERTIES
+        LABELS "integration" TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "may_report OK")
     # The record of what a program was built from (src/cli/build_manifest.h):
     # it repeats, one change changes one entry, and it can be checked later.
     add_test(
@@ -3061,6 +3086,27 @@ if(NOT WIN32)
         set_tests_properties(test_heap_cell_matrix PROPERTIES
             LABELS "integration" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "heap_cell_matrix (OK|SKIPPED)")
+    endif()
+    # A list kept in columns, or an element of one, given to a library or
+    # made by one (#3117, #3164).
+    if(NOT WIN32)
+        add_test(
+            NAME test_library_columns
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/library_columns.py $<TARGET_FILE:iron>
+        )
+        set_tests_properties(test_library_columns PROPERTIES
+            LABELS "integration" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "library_columns OK")
+        # A list kept in columns given to C, which reads rows (#3601).
+        add_test(
+            NAME test_native_rows
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/native_rows.py
+                    $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_native_rows PROPERTIES
+            LABELS "integration" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "native_rows OK"
+        )
     endif()
     # An element of a list of interface values read on one side of a
     # library boundary (the variable of a `for` loop, the binding of an arm
@@ -4142,6 +4188,26 @@ if(Python3_FOUND)
     set_tests_properties(test_check_passes_parity PROPERTIES
         LABELS "integration" PASS_REGULAR_EXPRESSION "check_passes_parity OK"
         FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+    # A check that leaves out the functions it knows to have nothing to report
+    # prints what a full one does, after random edits (#3515).
+    add_test(NAME test_check_reuse_edits
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/check_reuse_edits.py
+                     $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4
+                     --iron $<TARGET_FILE:iron>)
+    set_tests_properties(test_check_reuse_edits PROPERTIES
+        LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_edits OK"
+        FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+    # Each part of the key of such a function, taken away, is noticed.
+    if(NOT WIN32)
+        add_test(NAME test_check_reuse_parts
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_SOURCE_DIR}/tests/integration/check_reuse_parts.py
+                         $<TARGET_FILE:ironc_reuse_mutant> ${CMAKE_SOURCE_DIR} -j 2)
+        set_tests_properties(test_check_reuse_parts PROPERTIES
+            LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_parts OK"
+            FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 2 TIMEOUT 3600)
+    endif()
 endif()
 # The kernel32 functions the Windows bundle ships for C adapters (#1796):
 # the probe imports exactly the listed names and runs under Wine.
@@ -5265,6 +5331,14 @@ if(Python3_EXECUTABLE)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_ops.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_filehandle_ops PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "filehandle_ops OK")
+        # MappedFile (#3610): every mode of the checker, sanitizers, valgrind,
+        # a file that is cut while it is mapped, the handler of SIGBUS beside
+        # those of C code, and the views that would outlive the mapping.
+        add_test(NAME test_mapped_file
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/mapped_file.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_mapped_file PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "mapped_file OK")
         # IO.replace_file: the order of its calls, what is left when each
         # step fails or the process is killed there (a preloaded library
         # injects the fault, on Linux), and several writers at once (#3269).
@@ -5297,6 +5371,13 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_int_conversion PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "int_conversion OK")
+        # Integer overflow stops the program in a checked build: every type
+        # and operator at its ends, the flags, the manifest key (#3613).
+        add_test(NAME test_check_overflow
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/check_overflow.sh
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_check_overflow PROPERTIES
+            LABELS "integration" TIMEOUT 900 PASS_REGULAR_EXPRESSION "check_overflow OK")
         # A match that gives a value: subjects, arm forms, positions,
         # program order, ownership, and what is rejected (#2036).
         add_test(NAME test_match_value
@@ -6540,6 +6621,18 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "glue_walk_matrix (OK|SKIPPED)")
     endif()
+    # An arena lives as long as a handle to it (#3168): every place an
+    # arena lies in by what gives the place another one, each with every way
+    # of reading the arena before the change and using it after, under
+    # valgrind.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_arena_handles_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/arena_handles/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/arena_handles_matrix)
+        set_tests_properties(test_arena_handles_matrix PROPERTIES
+            LABELS "codegen;borrow;memcheck" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "arena_handles OK")
+    endif()
     # A `drop` block that names the place of the value that is ending
     # (#2805): every kind of value by the place it is in, an assignment or
     # the end of the program, and what the block does there, under valgrind.
@@ -6911,10 +7004,11 @@ if(Python3_EXECUTABLE)
         # stage, over an array of fixed size or a bounded vector: the
         # object is recorded where the element lies by then (#3042), with
         # those that lend the object itself out of the variable (#3106) and
-        # the same through a view (#3105). Every 97th of the 18707 programs.
+        # the same through a view (#3105) and out of a lambda or a task that
+        # captured the variable (#3107). Every 211th of the 85838 programs.
         add_test(NAME test_for_round_lent_nocopy_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_nocopy_matrix.py
-                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 97 --valgrind)
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 211 --valgrind)
         set_tests_properties(test_for_round_lent_nocopy_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_lent_nocopy_matrix (OK|SKIPPED)")

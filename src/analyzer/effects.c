@@ -1,6 +1,7 @@
 /* Transitive effects: the purity tiers and checked capabilities. See
  * effects.h and caps.h. */
 #include "analyzer/effects.h"
+#include "analyzer/may.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
@@ -98,6 +99,9 @@ typedef struct {
     /* `lib_type` is no type of the library but a value that may come from
      * it, an interface or a function value, and hold anything. */
     bool        lib_unknown;
+    /* A library type whose stub says its values run blocks, whatever their
+     * capabilities. */
+    const char *lib_blocks;
 } TypeBlocks;
 
 /* A closure of the program that owns values: it ends them (#1776). */
@@ -131,6 +135,7 @@ typedef struct {
     bool                         in_pure;
     bool                         limits;      /* a vendored library has one */
     Iron_MethodIndex            *methods;     /* built when first asked */
+    Iron_May                    *may;         /* NULL: no report asked (may.h) */
 } EffCtx;
 
 /* ── Labels and hints ────────────────────────────────────────────────────── */
@@ -478,6 +483,8 @@ static void add_edge(EffCtx *c, int to, Iron_Span at, EdgeKind kind) {
     arrput(c->nodes[c->cur].callees, e);
     EffCaller k = { c->cur, (int)arrlen(c->nodes[c->cur].callees) - 1 };
     arrput(c->nodes[to].callers, k);
+    /* (What a `comptime` calls runs in the compiler, not in the program.) */
+    if (c->may && kind != EDGE_BUILD) iron_may_edge(c->may, c->cur, to, at, kind == EDGE_IMPLICIT);
 }
 
 /* A call to `decl`: the function itself, or every implementation of an
@@ -609,13 +616,15 @@ static bool var_arg_is_global(EffCtx *c, Iron_Node *n, const Iron_Node *target) 
 }
 
 /* The capabilities a library type's blocks have, as its stub states. */
-static uint8_t stub_block_caps(EffCtx *c, const Iron_ObjectDecl *od) {
+static uint8_t stub_block_caps(EffCtx *c, const Iron_ObjectDecl *od, bool *has_blocks) {
     const char *file = od->span.filename;
+    if (has_blocks) *has_blocks = true;
     if (iron_borrow_stub_unreadable(file) || iron_stub_borrow_version(file) < STUB_CAPS_FORMAT)
         return IRON_CAP_ALL;
     uint8_t caps = 0;
     bool blocks = false;
     if (read_hint(c, (const Iron_Node *)od, &caps, NULL, &blocks) > 0 && blocks) return caps;
+    if (has_blocks) *has_blocks = false;
     return 0;
 }
 
@@ -686,7 +695,9 @@ static void type_blocks(EffCtx *c, const Iron_Type *first, TypeBlocks *out) {
     #define OBJECT(d, ELEMS) do {                                                          \
         const Iron_ObjectDecl *od_ = (d);                                                  \
         if (iron_origin_is_library_stub(od_->span.filename)) {                             \
-            uint8_t lib_ = stub_block_caps(c, od_);                                        \
+            bool runs_ = false;                                                            \
+            uint8_t lib_ = stub_block_caps(c, od_, &runs_);                                \
+            if (runs_ && !out->lib_blocks) out->lib_blocks = od_->name;                    \
             if (lib_ & ~out->lib) { out->lib_type = od_->name; out->lib_unknown = false; } \
             out->lib |= lib_;                                                              \
         }                                                                                  \
@@ -702,6 +713,7 @@ static void type_blocks(EffCtx *c, const Iron_Type *first, TypeBlocks *out) {
     #define FROM_LIBRARY(name) do {                                                        \
         if (IRON_CAP_ALL & ~out->lib) { out->lib_type = (name); out->lib_unknown = true; } \
         out->lib = IRON_CAP_ALL;                                                           \
+        if (!out->lib_blocks) out->lib_blocks = (name);                                    \
     } while (0)
     HELD(first);
     while (arrlen(todo) > 0) {
@@ -784,7 +796,7 @@ static void type_blocks(EffCtx *c, const Iron_Type *first, TypeBlocks *out) {
 static const TypeBlocks *blocks_of(EffCtx *c, const Iron_Type *t) {
     ptrdiff_t at = hmgeti(c->of_type, t);
     if (at < 0) {
-        TypeBlocks b = { NULL, 0, NULL, false };
+        TypeBlocks b = { NULL, 0, NULL, false, NULL };
         type_blocks(c, t, &b);
         hmput(c->of_type, t, b);
         at = hmgeti(c->of_type, t);
@@ -810,6 +822,12 @@ static bool names_lent_param(const Iron_Node *n, const Iron_Type *t) {
 static void add_blocks(EffCtx *c, const Iron_Type *t, Iron_Span at) {
     const TypeBlocks *b = blocks_of(c, t);
     for (int i = 0; i < (int)arrlen(b->nodes); i++) add_edge(c, b->nodes[i], at, EDGE_IMPLICIT);
+    if (c->may && b->lib_blocks) {
+        char what[256];
+        snprintf(what, sizeof(what), "uses a `%s`, which may run blocks of a library",
+                 b->lib_blocks);
+        iron_may_library(c->may, c->cur, iron_arena_strdup(c->arena, what, strlen(what)), at);
+    }
     if (b->lib) {
         char buf[256];
         snprintf(buf, sizeof(buf), "%s%s", b->lib_unknown ? "library value " : "library type ",
@@ -938,6 +956,11 @@ static bool visit_direct(Iron_Visitor *v, Iron_Node *n) {
         default:
             break;
     }
+    if (c->may)
+        iron_may_node(c->may, c->cur, n,
+                      n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+                              n->kind == IRON_NODE_CONSTRUCT
+                          ? iron_borrow_call_target(c->table, n) : NULL);
     if (c->any_blocks && n->kind >= IRON_NODE_INT_LIT && n->kind <= IRON_NODE_AWAIT)
         implicit_calls(c, n);
     return true;
@@ -1233,7 +1256,7 @@ static void collect_impls(EffCtx *c, int total) {
  * (borrow_fix.c). Of a library type, what its stub states too. */
 static uint8_t object_block_caps(EffCtx *c, const Iron_ObjectDecl *od) {
     uint8_t caps = 0;
-    if (iron_origin_is_library_stub(od->span.filename)) caps |= stub_block_caps(c, od);
+    if (iron_origin_is_library_stub(od->span.filename)) caps |= stub_block_caps(c, od, NULL);
     ptrdiff_t at = od->name ? shgeti(c->blocks, od->name) : -1;
     for (int i = 0; at >= 0 && i < (int)arrlen(c->blocks[at].value); i++)
         caps |= c->nodes[c->blocks[at].value[i]].caps;
@@ -1272,11 +1295,14 @@ static int cmp_funcs(const void *a, const void *b) {
 
 Iron_CapsResult *iron_effects_check(Iron_Program *program,
                                     Iron_Scope *global_scope,
-                                    const struct Iron_BorrowSummaries *calls,
+                                    const struct Iron_BorrowResult *borrow,
                                     Iron_Arena *arena,
                                     Iron_DiagList *diags,
-                                    const _Atomic bool *cancel_flag) {
+                                    const _Atomic bool *cancel_flag,
+                                    struct Iron_MayResult **may) {
     (void)global_scope;
+    const Iron_BorrowSummaries *calls = borrow ? borrow->summaries : NULL;
+    if (may) *may = NULL;
     if (!program || !calls) return NULL;
     EffCtx c;
     memset(&c, 0, sizeof(c));
@@ -1359,6 +1385,14 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
         if (c.limits) settle_origin(&c.nodes[i]);
     }
     collect_impls(&c, total);
+    if (may && iron_may_requested()) {
+        c.may = iron_may_new(borrow, arena);
+        for (int i = 0; i < (int)arrlen(c.nodes); i++) {
+            const EffNode *e = &c.nodes[i];
+            iron_may_add(c.may, e->decl, e->label, e->foreign, e->caps,
+                         e->body && reported_group(e->decl->span.filename));
+        }
+    }
 
     /* Direct effects and edges. */
     Iron_Visitor direct = { &c, visit_direct, NULL };
@@ -1370,6 +1404,7 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
         iron_ast_walk(c.nodes[i].body, &direct);
     }
     hmfree(c.cur_edges);
+    if (c.may) *may = iron_may_solve(c.may);
 
     if (c.limits) {
         propagate_all(&c, true);
@@ -1474,5 +1509,6 @@ done:
     arrfree(c.hinted);
     arrfree(c.reported);
     if (c.methods) iron_method_index_free(c.methods);
+    iron_may_free(c.may);
     return result;
 }

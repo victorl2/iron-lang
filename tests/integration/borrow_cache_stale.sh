@@ -637,4 +637,14 @@ grep -q 'E0377' plain.txt || { cat plain.txt; fail "ended: uncached, no E0377"; 
 "${IRON}" check > warm.txt 2>&1 && fail "ended: a warm cache accepted"
 cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "ended: warm and uncached differ"; }
 
+# ── Only the command line changes ─────────────────────────────────────────
+# The program is accepted with the checker off, and has an error with it on.
+ended_with "impl Step "
+moded() {   # $1: the flag
+    "$(dirname "${IRON}")/ironc" check "$1" "--borrow-cache-dir=${WORK}/moded" src/main.iron
+}
+moded --no-borrow-check > cold.txt 2>&1 || { cat cold.txt; fail "mode: rejected with the checker off"; }
+moded --borrow-check=on > warm.txt 2>&1 && fail "mode: a table filled with the checker off hid an error"
+grep -q 'E0377' warm.txt || { cat warm.txt; fail "mode: no E0377"; }
+
 echo "borrow_cache_stale OK"
