@@ -1,4 +1,7 @@
 -- A name of a type can also name a local or a parameter (#2253).
+import math
+import log
+
 object Item {
     val x: Int
     static func make(n: Int) -> Item { return Item(n) }
@@ -14,6 +17,7 @@ func main() {
     val b = Item.make(3)
     val items = [a, b]
     val c = Choice.First
+    println("{Math.PI > 3.0} {Log.WARN > Log.INFO}")
     val Int = 1
     println("{number(items[Int].x)} {ident[Int](a.x)} {c == Choice.First}")
 }

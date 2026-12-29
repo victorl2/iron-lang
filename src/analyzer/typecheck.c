@@ -377,9 +377,9 @@ typedef struct {
     /* The expression that is a statement of its own: the one place a call
      * that returns nothing may stand (E0388 elsewhere). */
     const Iron_Node   *stmt_expr;
-    /* The direct receiver can name a type for a static call. A Void
+    /* A static call or a module constant can name a type. A Void
      * receiver gets E0220, which names the method. */
-    const Iron_Node   *method_receiver;
+    const Iron_Node   *member_receiver;
     /* Set by the caller for the next annotation resolved: it is the pointee
      * of `*unchecked`, a type argument of an enum or of `Ptr.cast`, where a
      * bare `Void` is allowed. Read and cleared on entry. */
@@ -10676,7 +10676,7 @@ static bool is_void_source(const Iron_Node *node) {
 static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
     /* Read before the operands are checked: a lambda among them has
      * statements of its own. */
-    bool is_stmt = node && (ctx->stmt_expr == node || ctx->method_receiver == node);
+    bool is_stmt = node && (ctx->stmt_expr == node || ctx->member_receiver == node);
     Iron_Type *t = check_expr_impl(ctx, node);
     /* A value match among the arguments was moved in front of this call's
      * statement and may change the receiver (match_value.c). Program order
@@ -11130,10 +11130,10 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
 
             /* A constructor or cast can name a type, as can the receiver
-             * of a static call. Everywhere else an identifier must have a
-             * value (#2253). A parameter or local can shadow the type. */
+             * of a static call or a module constant. Everywhere else an
+             * identifier needs a value. A local can shadow the type (#2253). */
             Iron_Symbol *value_sym = target_sym ? target_sym : id->resolved_sym;
-            if (node != ctx->call_callee && node != ctx->method_receiver &&
+            if (node != ctx->call_callee && node != ctx->member_receiver &&
                 is_type_symbol(value_sym)) {
                 /* Some calls check an argument again with its expected type. */
                 if (!id->resolved_type || id->resolved_type->kind != IRON_TYPE_ERROR) {
@@ -12601,7 +12601,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
             /* A receiver that is a call returning nothing is reported
              * below, with the method named (E0220). */
-            ctx->method_receiver = mc->object;
+            ctx->member_receiver = mc->object;
             /* A method on an `rc [T]` handle is a method on its list. */
             rc_list_unwrap_expr(ctx, &mc->object);
 
@@ -13149,7 +13149,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     break;
                 }
             }
-            ctx->method_receiver = mc->object;
+            ctx->member_receiver = mc->object;
             Iron_Type *obj_type_mc = check_expr(ctx, mc->object);
             /* The receiver of a method has no expected type. */
             if (box_lacks_element(obj_type_mc, 0)) {
@@ -14600,7 +14600,14 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 break;
             }
             if (fa->object && fa->object->kind == IRON_NODE_IDENT) {
-                const char *ns = ((Iron_Ident *)fa->object)->name;
+                const Iron_Ident *owner = (const Iron_Ident *)fa->object;
+                const char *ns = owner->name;
+                /* The module headers supply Math.PI and Log.DEBUG as
+                 * constants. A program's own field still needs a value. */
+                if (ns && (!strcmp(ns, "Math") || !strcmp(ns, "Log")) &&
+                    owner->resolved_sym && owner->resolved_sym->decl_node &&
+                    decl_in_stdlib_prelude(ctx->program, owner->resolved_sym->decl_node))
+                    ctx->member_receiver = fa->object;
                 if (ns && (!strcmp(ns, "Target") || !strcmp(ns, "CpuFeature")) && !tc_lookup(ctx, ns)) {
                     if (!strcmp(ns, "Target") && ctx->program) {
                         if (!strcmp(fa->field, "arch")) fa->target_text = ctx->program->target_arch;
