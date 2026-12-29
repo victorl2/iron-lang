@@ -194,6 +194,12 @@ static void lock_facts(Infer *x, Iron_Program *program, const int *order,
                        const _Atomic bool *cancel_flag) {
     if (!x->turns) return;
     Iron_MethodIndex *methods = iron_lock_method_index(program);
+    /* A call through an interface runs an implementation (calls_itself). */
+    for (int i = 0; i < (int)arrlen(x->nodes); i++)
+        for (int k = 0; k < (int)arrlen(x->nodes[i].sigs); k++) {
+            int sig = node_of(x, x->nodes[i].sigs[k]);
+            if (sig >= 0) arrput(x->nodes[sig].callees, i);
+        }
     for (int pass = 0; pass < 2; pass++) {
         for (bool grew = true; grew;) {
             grew = false;

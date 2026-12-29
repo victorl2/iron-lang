@@ -333,8 +333,7 @@ static void add_ident(Iron_LockPlaces *p, const Iron_Node *n) {
         unsigned kinds = iron_lock_kinds(p->methods, it ? it : sym->type);
         if (!(kinds & (IRON_LOCK_SCOPED | IRON_LOCK_BY_HAND))) return;
         /* A name for what came from elsewhere is one more name of it. */
-        int whose = b.decl->kind == IRON_NODE_VAL_DECL || b.decl->kind == IRON_NODE_VAR_DECL ||
-                    b.decl->kind == IRON_NODE_FOR ? p->whose[inside] : FROM_OUTSIDE;
+        int whose = p->whose[inside];
         Mention m = { p->next - 1, inside };
         arrput(p->mentions, m);
         if (whose != FROM_BODY) add_kinds(p, n, kinds, whose == FROM_PARAM);
@@ -405,6 +404,11 @@ static bool same_visit(Iron_Visitor *v, Iron_Node *n) {
     switch ((int)n->kind) {
         case IRON_NODE_INT_LIT: case IRON_NODE_BINARY: case IRON_NODE_UNARY:
             break;
+        case IRON_NODE_METHOD_CALL: {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+            x->same &= !iron_borrow_call_target(x->p->table, n) && mc->method && strcmp(mc->method, "len") == 0;
+            break;
+        }
         case IRON_NODE_CALL:
             x->same &= !iron_borrow_call_target(x->p->table, n) &&
                        !iron_borrow_call_runs_unknown(x->p->table, n, NULL);
@@ -446,19 +450,27 @@ static bool is_choice(const Iron_Node *n) {
 }
 
 /* May a round of this loop be the last one because of what it read? */
+typedef struct { int loops; bool leaves; } Leaves;
+
 static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
-    if (n->kind == IRON_NODE_LAMBDA) return false;
-    if (n->kind == IRON_NODE_BREAK || n->kind == IRON_NODE_RETURN) *(bool *)v->ctx = true;
+    Leaves *x = v->ctx;
+    if (n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_WHILE) x->loops++;
+    /* (A lambda is read too: what it returns from may only be itself.) */
+    x->leaves |= n->kind == IRON_NODE_RETURN || (n->kind == IRON_NODE_BREAK && x->loops == 0);
     return true;
+}
+
+static void leaves_post(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_WHILE) ((Leaves *)v->ctx)->loops--;
 }
 
 static bool may_wait(const Iron_Node *n) {
     if (n->kind == IRON_NODE_WHILE) return true;
     if (n->kind != IRON_NODE_FOR) return false;
-    bool leaves = false;
-    Iron_Visitor v = { &leaves, leaves_visit, NULL };
+    Leaves x = { 0, false };
+    Iron_Visitor v = { &x, leaves_visit, leaves_post };
     iron_ast_walk(((const Iron_ForStmt *)n)->body, &v);
-    return leaves;
+    return x.leaves;
 }
 
 static bool visit(Iron_Visitor *v, Iron_Node *n) {
@@ -537,47 +549,78 @@ static int whose_in(const Iron_LockPlaces *p, int seq, int end) {
     return whose;
 }
 
+/* The binding stands for what the nodes from `seq` to `end` name: each
+ * leads to the locks the others lead to, those put under one of them later
+ * too. */
+static void one_with(Iron_LockPlaces *p, Iron_FlowBinding b, int seq, int end) {
+    int binding = iron_flow_binding_index(p->inside, b);
+    if (binding < 0) return;
+    comes_from(p, binding, whose_in(p, seq, end));
+    for (ptrdiff_t i = arrlen(p->mentions) - 1; i >= 0; i--)
+        if (p->mentions[i].seq >= seq && p->mentions[i].seq <= end)
+            comes_from(p, p->mentions[i].binding, p->whose[binding]);
+}
+
 /* The node `n` is read: a binding it gives a value, or lets a call put one
  * under, leads to the locks that value leads to. */
 static void settle(Iron_LockPlaces *p, const Iron_Node *n, int seq, int end) {
     switch ((int)n->kind) {
-        case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL: {
-            int whose = whose_in(p, seq, end);
-            if (whose == FROM_BODY) return;
-            Iron_FlowBinding b = { n, n->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)n)->name
-                                                                   : ((const Iron_VarDecl *)n)->name };
-            const Iron_ValDecl *vd = n->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)n : NULL;
-            for (int i = 0; vd && i < vd->binding_count; i++) {
-                Iron_FlowBinding part = { n, vd->binding_names[i] };
-                comes_from(p, iron_flow_binding_index(p->inside, part), whose);
-            }
-            if (!vd || vd->binding_count == 0) comes_from(p, iron_flow_binding_index(p->inside, b), whose);
+        case IRON_NODE_VAL_DECL: {
+            const Iron_ValDecl *d = (const Iron_ValDecl *)n;
+            for (int i = 0; i < d->binding_count; i++)
+                one_with(p, (Iron_FlowBinding){ n, d->binding_names[i] }, seq, end);
+            if (d->binding_count == 0) one_with(p, (Iron_FlowBinding){ n, d->name }, seq, end);
             return;
         }
+        case IRON_NODE_VAR_DECL:
+            one_with(p, (Iron_FlowBinding){ n, ((const Iron_VarDecl *)n)->name }, seq, end);
+            return;
         case IRON_NODE_FOR: {
             const Iron_ForStmt *f = (const Iron_ForStmt *)n;
             ptrdiff_t at = f->iterable ? hmgeti(p->spots, (const Iron_Node *)f->iterable) : -1;
-            int whose = at >= 0 ? whose_in(p, p->spots[at].value.seq, p->spots[at].value.end) : FROM_OUTSIDE;
-            Iron_FlowBinding a = { n, f->var_name }, b = { n, f->var_name2 };
-            if (whose == FROM_BODY) return;
-            comes_from(p, iron_flow_binding_index(p->inside, a), whose);
-            if (f->var_name2) comes_from(p, iron_flow_binding_index(p->inside, b), whose);
+            if (at < 0) return;
+            Spot over = p->spots[at].value;
+            one_with(p, (Iron_FlowBinding){ n, f->var_name }, over.seq, over.end);
+            if (f->var_name2) one_with(p, (Iron_FlowBinding){ n, f->var_name2 }, over.seq, over.end);
+            return;
+        }
+        case IRON_NODE_MATCH: {
+            /* What an arm binds is a part of the subject. */
+            const Iron_Node *subject = ((const Iron_MatchStmt *)n)->subject;
+            ptrdiff_t at = subject ? hmgeti(p->spots, subject) : -1;
+            if (at < 0) return;
+            Spot of = p->spots[at].value;
+            for (int i = 0; i < iron_flow_binding_count(p->inside); i++) {
+                Iron_FlowBinding b = iron_flow_binding_at(p->inside, i);
+                ptrdiff_t d = b.decl && b.decl->kind == IRON_NODE_PATTERN ? hmgeti(p->spots, b.decl) : -1;
+                if (d >= 0 && p->spots[d].value.seq > seq) one_with(p, b, of.seq, of.end);
+            }
             return;
         }
         case IRON_NODE_ASSIGN: case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: case IRON_NODE_CONSTRUCT: {
-            bool named = arrlen(p->mentions) && arrlast(p->mentions).seq >= seq;
-            int whose = named || n->kind == IRON_NODE_ASSIGN ? whose_in(p, seq, end) : FROM_BODY;
+            int whose = whose_in(p, seq, end);
             for (ptrdiff_t i = arrlen(p->mentions) - 1; whose && i >= 0 && p->mentions[i].seq >= seq; i--)
                 comes_from(p, p->mentions[i].binding, whose);
             for (ptrdiff_t i = arrlen(p->held) - 1; i >= 0; i--) {
                 if (p->held[i].lock != n) continue;
-                whose = whose_in(p, seq, end);
                 p->held[i].param = whose == FROM_PARAM;
                 if (whose == FROM_BODY) p->held[i].lock = NULL;   /* a lock of the turn's own */
             }
             return;
         }
         default: return;
+    }
+}
+
+/* Whoever runs a lambda gives it its values: a lock of any that the body
+ * leads to, or one from code not in view. */
+static void settle_lambdas(Iron_LockPlaces *p) {
+    int whose = p->given ? FROM_OUTSIDE : whose_in(p, 0, p->next);
+    for (int i = 0; whose && i < iron_flow_binding_count(p->inside); i++) {
+        const Iron_Node *d = iron_flow_binding_at(p->inside, i).decl;
+        if (d && d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL &&
+            d->kind != IRON_NODE_FOR && d->kind != IRON_NODE_PATTERN)
+            comes_from(p, i, whose);
     }
 }
 
@@ -626,6 +669,7 @@ Iron_LockPlaces *iron_lock_places(const Iron_BorrowSummaries *table, Iron_Method
         arrsetlen(p->mentions, 0);
         Iron_Visitor v = { p, visit, post };
         iron_ast_walk(body, &v);
+        settle_lambdas(p);
     } while (p->grew);
     for (ptrdiff_t i = 0; i < arrlen(p->uses); i++)
         if (p->uses[i].looped) p->uses[i].by_hand = true;

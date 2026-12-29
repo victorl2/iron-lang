@@ -542,8 +542,6 @@ LOCKED = {
     'atomic': 'while not stop.compare_and_set(false, true) {}; val h = page; h.n += 1; stop.set(false)',
 }
 KNOWN = {
-    # the function names a global that holds a lock, which it does not take
-    'beside_a_lock_holder': 'val d = desk; d.n += 1; TOTAL += 1',
     # which element, or whether, is said by a parameter that no turn varies
     'index_given': 'val h = pick_of(pages, 0); h.n += 1',
     'every_element_changed_by_call': 'for h in pages { if h.n < 100 { h.add() } }',

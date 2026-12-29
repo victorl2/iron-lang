@@ -90,6 +90,24 @@ func wait_a() {
     if not try_gate() { wait_b() }
 }
 func wait_b() { wait_a() }
+enum Slot {
+    Has(shared Bank),
+    Free
+}
+object Hold {
+    var bank: shared Bank
+    init(b: shared Bank) { self.bank = b }
+    func put(b: shared Bank) { self.bank = b }
+    readonly func run() { self.bank.add() }
+}
+interface Again { readonly func again() }
+object Retry impl Again {
+    val k: Int
+    readonly func again() { wait_c(self) }
+}
+func wait_c(r: Again) {
+    if not try_gate() { r.again() }
+}
 func add_in(b: shared Bank) {
     val c = b
     c.add()
@@ -210,7 +228,9 @@ RACING_BODIES = {
     "drop block and function value": ("val fs = [three]", "val t = Tail(1)\nval a = fs[0]()"),
     "shared object": ("", "poke()\nval g = GATE.lock()"),
     "lambda": ("val fs = [three]\nval f = func() { bump() }", "val a = fs[0]()\nf()"),
-    "in a task after a lock": ("", "log_it()\nval h = spawn { bump() }\nawait h"),
+    "own lock in a match": ("", "val e = Slot.Has(shared Bank())\nmatch e {\n    Slot.Has(b) -> { b.add() }\n    Slot.Free -> {}\n}"),
+    "own lock given to a lambda": ("", "val f = func(b: shared Bank) { b.add() }\nf(shared Bank())"),
+    "in a task after a lock": ("", "log_it()\nval h = spawn(\"t\") { bump() }\nawait h"),
     "write, then its own lock": ("", "late()"),
     "every turn, then a channel": ("val ch: Channel[Int] = Channel[Int](100000)", "send_late(ch)"),
     "function with a function value": ("val fs = [three]", "asks(fs)"),
@@ -224,6 +244,9 @@ ORDERED_BODIES = {
     "takes its own": ("", "careful()"),
     "takes that of a second name": ("val bank = shared Bank()", "val b = bank\nb.add()"),
     "takes that of a global's second name": ("", "val b = BANK\nb.add()"),
+    "takes that of a match": ("val e = Slot.Has(BANK)", "match e {\n    Slot.Has(b) -> { b.add() }\n    Slot.Free -> {}\n}"),
+    "takes that put under a second name": ("val bank = shared Bank()", "val h = shared Hold(shared Bank())\nval k = h\nk.put(bank)\nh.run()"),
+    "waits by recursion through an interface": ("", "val r: Again = Retry(1)\nwait_c(r)\nbump()\nopen_gate()"),
     "takes that of a result": ("", "the_bank().add()"),
     "takes that of a result's name": ("", "val b = the_bank()\nb.add()"),
     "takes that of an element": ("val banks = [shared Bank()]", "val b = banks[0]\nb.add()"),
