@@ -782,7 +782,7 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         const Iron_BorrowSummary *summary = iron_borrow_summary_of(result->summaries, f->decl);
         for (int j = 0; summary && j < summary->task_fact_count; j++) {
             const Iron_TaskFact *fact = &summary->task_facts[j];
-            if (fact->kind != IRON_TASK_TYPE)
+            if (fact->kind != IRON_TASK_TYPE && !iron_task_fact_object(fact->kind))
                 fprintf(out, "            note: %s `%s` reaches a task (line %u)\n",
                         fact->kind == IRON_TASK_FIELD ? "field" : "interface", fact->name, fact->at.line);
         }
