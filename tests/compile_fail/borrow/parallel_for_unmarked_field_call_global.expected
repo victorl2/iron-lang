@@ -1,0 +1,1 @@
+error[E0380]: the parallel `for` calls `H.fire`, which calls a function value that is not `threadsafe`: the function it holds is not in view there

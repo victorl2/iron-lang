@@ -1,0 +1,28 @@
+-- #2437: the function writes a global, and the loop is in a function that
+-- is given the object. The turns call the field through a method.
+var last: String = "a"
+
+object H {
+    val cb: func(Int) -> Void
+    init(cb: func(Int) -> Void) {
+        self.cb = cb
+    }
+    readonly func fire(i: Int) {
+        self.cb(i)
+    }
+}
+
+func note(i: Int) {
+    last = "a long enough replaced string number {i}"
+}
+
+func run(h: H) {
+    for i in range(200000) parallel {
+        h.fire(i)
+    }
+}
+
+func main() {
+    run(H(note))
+    println("{last.starts_with("a long")}")
+}

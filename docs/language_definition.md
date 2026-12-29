@@ -9096,6 +9096,17 @@ the program has ("Values that hide state" below).
   that is given the loop variable and writes the turn's own element
   (`set(i)`) is rejected, as a function that is given the whole list is
   (7.4).
+  <!-- unreleased -->**A function held in a field, in every build.** A turn may not call a
+  function held in a field unless its type is `threadsafe func` (5.3.1):
+  two turns run it at once, and nothing at the loop shows what it does.
+  That is `h.cb(i)`, an element of a list in a field (`h.cbs[0](i)`), a
+  local that was given one (`val f = h.cb`), one given to a function that
+  calls what it is given (`run(h.cb)`), and a call of a function or a
+  method that makes such a call itself (`h.fire(i)`). It is `E0380` in
+  every build, whatever the function does and whether or not a lock is
+  held. Declare the field `val cb: threadsafe func(Int) -> Void`. Only a
+  function that is not borrow-checked may make the call in a loop whose
+  turns all take one lock first.<!-- /unreleased -->
   The other checks of this section stay those of a borrow-checked
   function, and four of them are what finds a race between two turns: a
   function that is given a lock and keeps the handle it takes from the
@@ -15767,7 +15778,7 @@ codes cited in this manual:
 | E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; an operand used in place through a narrowed path of fields and followed, in the same operation, by an operand that may replace the field (an error on every build); the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); an element that owns memory, or such a part of it, replaced while a `for` loop over its list or array runs (an error on every build when the body of the loop does it); a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var`<!-- unreleased -->, or a value lent under another name,<!-- /unreleased --> is written while the other thread may use it, in a borrow-checked function; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build |
-| E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function; a turn of a parallel `for` that runs a function which writes a global, or which reads a global list whose own element the turn writes, where no lock could order the turns (6.9.8), in every build |
+| E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function; a turn of a parallel `for` that runs a function which writes a global, or which reads a global list whose own element the turn writes, where no lock could order the turns (6.9.8), in every build<!-- unreleased -->; a turn that calls a function held in a field whose type is not `threadsafe` (6.9.8), in every build<!-- /unreleased --> |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method<!-- unreleased -->; `//iron:clashes` there, or one in a stub that cannot be read<!-- /unreleased --> |
 | E0383 | pointee access or arithmetic on an opaque unchecked pointer |

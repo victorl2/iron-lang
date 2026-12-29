@@ -1,0 +1,27 @@
+-- The program of #2437: no marker and no `--borrow-check`. The turns call
+-- a function held in a field, which writes an object they all share.
+object Tot {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func add(i: Int) {
+        self.n = self.n + i
+    }
+}
+
+object H {
+    val cb: func(Int) -> Void
+    init(cb: func(Int) -> Void) {
+        self.cb = cb
+    }
+}
+
+func main() {
+    val t = shared Tot()
+    val h = H(func(i: Int) { t.add(i) })
+    for i in range(64) parallel {
+        h.cb(i)
+    }
+    println("{t.n}")
+}
