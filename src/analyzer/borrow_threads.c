@@ -1607,6 +1607,12 @@ static void reach_types_in(const Iron_Type *t, const void ***out, const void ***
             if (iron_sync_type(t)) {
                 if (locks && (is_named_object(t, "Mutex") || is_named_object(t, "RWLock") || is_guard(t)))
                     reach_types_in(t->object.elem, out, seen, locks, depth + 1);
+                /* (What is handed over is used with no name by whoever takes
+                 * it. One that needs a lock of its own to be shared.) */
+                Iron_ThreadPart part;
+                if (locks == LOCKS_ALL && is_named_object(t, "Channel") && t->object.elem &&
+                    !iron_thread_unsafe_type(t->object.elem, false, false, &part))
+                    reach_types_in(t->object.elem, out, seen, locks, depth + 1);
                 return;
             }
             reach_types_in(t->object.elem, out, seen, locks, depth + 1);
@@ -1848,7 +1854,7 @@ static void lock_path_in(LockPath *p, const Iron_Type *t) {
     if (!t || p->locks > 1 || !type_reaches(t, p->want, LOCKS_ALL)) return;
     const Iron_ObjectDecl *od = t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
     if (od && iron_sync_type(t)) {
-        if (only_under(t, p->want)) p->locks++;
+        if (!is_named_object(t, "Channel") && only_under(t, p->want)) p->locks++;
         else p->locks = 2;
         p->found_depth = p->depth;
         memcpy(p->found, p->at, sizeof(p->found));

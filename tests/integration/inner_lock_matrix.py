@@ -343,6 +343,20 @@ def pools():
     same('pool', f'val m = shared Mutex([{own}, {own}])', 'go(m, 0)', 'go(m, 1)', lists, CELL, into=OVER)
 
 
+def channels():
+    """A function that takes the lock from a channel it is given, or from a
+    global one."""
+    ch = 'val q = Channel[shared Bx](1)'
+    go = 'func go(q: Channel[shared Bx]) {\n    val x = q.recv()\n    x.put()\n}\n'
+    apart('channel_given', f'{TWO}\n{ch}\nq.send(b2)', 'b1.put()', 'go(q)', go)
+    apart('channel_global', f'{TWO}\nQ.send(b2)', 'b1.put()', 'go()',
+          'val Q = Channel[shared Bx](1)\nfunc go() {\n    val x = Q.recv()\n    x.put()\n}\n')
+    reader('channel_given', f'{MADE}\n{ch}\nq.send(b)', 'go(q)', go)
+    # (Nothing says that `feed` only sends.)
+    same('channel_fed', ch, 'val x = q.recv()\nx.put()', 'feed(q)',
+         'func feed(q: Channel[shared Bx]) { q.send(shared Bx(D(shared Cell(0), 1))) }\n', into=OVER)
+
+
 def names():
     """Other names of one lock."""
     same('tuple', 'val (b, n) = mk()', 'b.put()', 'b.put()\nprintln("{n}")',
@@ -404,7 +418,7 @@ def neighbours():
 
 
 def cells():
-    for part in (ways, guards, locks, neighbours, parts, pools, names):
+    for part in (ways, guards, locks, neighbours, parts, pools, channels, names):
         part()
     out = [('reject', n, p) for n, p in REJECT.items()] + [('accept', n, p) for n, p in ACCEPT.items()]
     out += [('over', n, p) for n, p in OVER.items()] + [('gap', n, p) for n, (_, p) in GAPS.items()]
