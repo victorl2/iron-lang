@@ -1,0 +1,19 @@
+-- A name of a type can also name a local or a parameter (#2253).
+object Item {
+    val x: Int
+    static func make(n: Int) -> Item { return Item(n) }
+}
+
+enum Choice { First, Second }
+
+func number(Item: Int) -> Int { return Item }
+func ident[T](x: T) -> T { return x }
+
+func main() {
+    val a = Item(2)
+    val b = Item.make(3)
+    val items = [a, b]
+    val c = Choice.First
+    val Int = 1
+    println("{number(items[Int].x)} {ident[Int](a.x)} {c == Choice.First}")
+}
