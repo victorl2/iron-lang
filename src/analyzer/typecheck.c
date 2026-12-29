@@ -19556,6 +19556,8 @@ typedef struct HucPath {
     const struct HucPath  *up;
 } HucPath;
 
+static void enter_decl(TypeCtx *ctx, Iron_Scope *global, Iron_Node *decl);
+
 static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
                                       const HucPath *up) {
     if (!t) return false;
@@ -19598,6 +19600,12 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
         for (int i = 0; i < mn && !result; i++)
             if (ms[i]->is_copy) result = true;
         /* (b) any field transitively has user copy — also populate field_type_cached */
+        /* A field's type is named where the object is declared: a type of
+         * the library may hold one of a module the program did not import
+         * (CsvReader has a MappedFile of `io`, #3377). */
+        Iron_Scope *outer_global = ctx->global_scope;
+        Iron_Scope *outer_current = ctx->current_scope;
+        enter_decl(ctx, ctx->program_scope, (Iron_Node *)od);
         for (int i = 0; i < od->field_count && !result; i++) {
             Iron_Field *f = (Iron_Field *)od->fields[i];
             if (!f || !f->type_ann) continue;
@@ -19607,6 +19615,8 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
             if (compute_has_user_copy_rec(ft, ctx, &here))
                 result = true;
         }
+        ctx->global_scope = outer_global;
+        ctx->current_scope = outer_current;
     }
     t->has_user_copy_transitive = result;
     t->has_user_copy_cached = true;

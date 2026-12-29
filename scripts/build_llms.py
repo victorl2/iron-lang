@@ -90,6 +90,7 @@ PRIMARY_MODULES = {
     "testing": "Gen: generated input for test blocks, run by iron test over seeds, with --fuzz and --replay; Testing.check_hashable: the laws of a key type on samples",
     "decimal": "Decimal: exact decimal numbers for money, with explicit rounding and reported overflow",
     "compress": "Zstd, Gzip and Lz4: whole buffers, and readers and writers that stream a file",
+    "csv": "CsvReader and CsvWriter: CSV files of any size, fields lent without a copy",
     "binary": "Binary: checked reads and exact writes of the numbers in a binary record",
 }
 # Built-in types and runtime surfaces that need no import.

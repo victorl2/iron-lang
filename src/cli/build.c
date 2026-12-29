@@ -2403,8 +2403,10 @@ int iron_build(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
-    /* 1e. Detect "import io" and prepend io.iron */
-    if (iron_detect_import(source, source_path, "io", &detect_arena)) {
+    /* 1e. Detect "import io" and prepend io.iron; csv.iron reads a
+     * MappedFile, so `import csv` seats it too. */
+    bool imports_csv = iron_detect_import(source, source_path, "csv", &detect_arena);
+    if (imports_csv || iron_detect_import(source, source_path, "io", &detect_arena)) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/io.iron",
                                 line_markers);
@@ -2563,6 +2565,13 @@ int iron_build(const char *source_path, const char *output_path,
     if (iron_detect_import(source, source_path, "binary", &detect_arena)) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/binary.iron",
+                                line_markers);
+    }
+
+    /* csv.iron is pure Iron (#3377), with no C module. */
+    if (imports_csv) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/csv.iron",
                                 line_markers);
     }
 
