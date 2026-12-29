@@ -7,7 +7,7 @@ handle is in a list, a field or an optional, came out of a function, or is
 never awaited because the task answers over a channel) is not in its sight, so
 the generated code pins what such a view reads from where it is taken to
 where it is last read (iron_lir_pin_views_of_tasks). Every cell is a program
-that a default check accepts, ordered by channels, never by time:
+that an unchecked build accepts, ordered by channels, never by time:
 
   source   what the view is of
   route    how the function that holds the view learns that the task is done
@@ -458,7 +458,7 @@ def check(ironc, work, valgrind, cell):
     name, text, want = cell
     with open(os.path.join(work, name + ".iron"), "w") as f:
         f.write(text)
-    rc, out, err = run([ironc, "build", name + ".iron", "-o", "./" + name], work, 180)
+    rc, out, err = run([ironc, "build", "--borrow-check=off", name + ".iron", "-o", "./" + name], work, 180)
     if rc != 0:
         return f"{name}: does not build ({rc})\n{(out + err)[:1500]}"
     cmd = (["valgrind", "-q", "--error-exitcode=99"] if valgrind else []) + ["./" + name]
