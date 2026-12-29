@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #define IRON_BORROW_PATH_MAX 64
 

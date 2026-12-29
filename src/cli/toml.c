@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 /* ── Minimal iron.toml parser ────────────────────────────────────────────── */
 /*
@@ -623,6 +624,15 @@ IronProject *iron_toml_parse(const char *path) {
             } else if (!strcmp(key, "simd")) {
                 free(proj->simd);
                 proj->simd = extract_value(val_str);
+            } else if (!strcmp(key, "dev")) {
+                free(proj->dev);
+                proj->dev = extract_value(val_str);
+                const char *d = proj->dev;
+                if (!proj->error && (!d || (strcmp(d, "off") != 0 && strcmp(d, "on") != 0))) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "line %d: [build] dev must be \"off\" or \"on\"", lineno);
+                    proj->error = strdup(msg);
+                }
             } else {
                 name_error(proj, lineno, "unknown [build] key", key, "",
                            did_you_mean(key, BUILD_KEYS));
@@ -767,6 +777,7 @@ void iron_toml_free(IronProject *proj) {
     free(proj->borrow_vouch_reasons);
     free(proj->target_cpu);
     free(proj->simd);
+    free(proj->dev);
     free(proj->ml_backend);
     free(proj->legacy_dep_name);
     for (int i = 0; i < proj->vendor_count; i++) {

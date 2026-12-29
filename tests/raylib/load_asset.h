@@ -10,6 +10,7 @@
 
 #include "stdlib/iron_raylib.h"
 #include "raylib/raylib.h"
+#include "raylib/raymath.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -90,6 +91,55 @@ static bool use_music(struct Iron_Music music) {
     return valid;
 }
 
+/* Draws the model, posed by each of the animations of its file. */
+static bool use_model(Iron_String name) {
+    struct Iron_Model model = Iron_model_load((struct Iron_Model){0}, name);
+    /* Not is_valid(): it looks for buffers on the GPU, and the software renderer has none. */
+    bool valid = model.meshCount > 0 && model._meshes;
+    if (Iron_model_is_valid(model)) asset_sum++;
+    const struct Iron_Color white = {255, 255, 255, 255};
+    if (valid) {
+        /* The software renderer turns positions into int without a look at them. */
+        bool near = true;
+        const Mesh *meshes = (const Mesh *)model._meshes;
+        for (int i = 0; i < model.meshCount; i++) {
+            Mesh mesh = meshes[i];
+            size_t n = (size_t)mesh.vertexCount;
+            for (size_t v = 0; mesh.vertices && v < n * 3; v++) near &= mesh.vertices[v] > -1000 && mesh.vertices[v] < 1000;
+            if (mesh.vertices) read_bytes(mesh.vertices, n * 12);
+            if (mesh.normals) read_bytes(mesh.normals, n * 12);
+            if (mesh.texcoords) read_bytes(mesh.texcoords, n * 8);
+            if (mesh.texcoords2) read_bytes(mesh.texcoords2, n * 8);
+            if (mesh.tangents) read_bytes(mesh.tangents, n * 16);
+            if (mesh.colors) read_bytes(mesh.colors, n * 4);
+            /* It reads the corners of every triangle. */
+            Ray ray = {{0.25f, 0.25f, 9}, {0, 0, -1}};
+            if (GetRayCollisionMesh(ray, mesh, MatrixIdentity()).hit) asset_sum++;
+        }
+        if (Iron_model_bounding_box(model).max.x > 1) asset_sum++;
+        if (near) Iron_model_draw(model, (struct Iron_Vector3){0, 0, 0}, 1, white);
+    }
+    Iron_List_Iron_ModelAnimation animations = Iron_modelanimation_load((struct Iron_ModelAnimation){0}, name);
+    for (int64_t i = 0; i < animations.count; i++) {
+        const struct Iron_ModelAnimation *animation = &animations.items[i];
+        for (int f = 0; valid && f < 3 && f < animation->keyframeCount; f++)
+            Iron_model_update_animation(model, animation, (float)f + 0.5f);
+    }
+    bool some = valid || animations.count > 0;
+    Iron_modelanimation_unload_all((struct Iron_ModelAnimation){0}, animations);
+    free(animations.items);
+    Iron_model_unload(model);
+    return some;
+}
+
+static bool use_materials(Iron_String name) {
+    Iron_List_Iron_Material materials = Iron_material_load((struct Iron_Material){0}, name);
+    for (int64_t i = 0; i < materials.count; i++) Iron_material_unload(materials.items[i]);
+    bool some = materials.count > 0;
+    free(materials.items);
+    return some;
+}
+
 static bool is_one_of(const char *ext, const char *list) {
     const char *at = strstr(list, ext);
     return at && (at[strlen(ext)] == ' ' || at[strlen(ext)] == '\0');
@@ -114,13 +164,15 @@ static bool load_asset(const char *ext, const uint8_t *data, size_t size, const 
         for (int32_t kind = 0; kind < 3; kind++)
             some |= use_glyphs(Iron_font_load_data((struct Iron_Font){0}, list, length, kind == 2 ? 12 : 20, any, kind));
         some |= use_font(Iron_font_from_memory((struct Iron_Font){0}, type, list, length, 20, any));
-    } else if (is_one_of(ext, ".fnt")) {
+    } else if (is_one_of(ext, ".fnt .obj .mtl .gltf .glb .iqm .vox .m3d")) {
         char path[4096];
         snprintf(path, sizeof(path), "%s%s", scratch, ext);
         FILE *file = fopen(path, "wb");
         if (!file || fwrite(own, 1, size, file) != size || fclose(file) != 0) abort();
         Iron_String name = asset_text(path);
-        some = use_font(Iron_font_load((struct Iron_Font){0}, name));
+        if (is_one_of(ext, ".fnt")) some = use_font(Iron_font_load((struct Iron_Font){0}, name));
+        else if (is_one_of(ext, ".mtl")) some = use_materials(name);
+        else some = use_model(name);
         iron_string_release(&name);
         remove(path);
     } else {
