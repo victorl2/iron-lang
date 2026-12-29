@@ -371,6 +371,14 @@ Image LoadImageAnim(const char *fileName, int *frames)
         frameCount = 1;
     }
 
+    // Iron: as LoadImageFromMemory()
+    if ((image.data == NULL) || (image.width < 1) || (image.height < 1) || (frameCount < 1))
+    {
+        RL_FREE(image.data);
+        image = (Image){ 0 };
+        frameCount = 0;
+    }
+
     *frames = frameCount;
     return image;
 }
@@ -409,6 +417,14 @@ Image LoadImageAnimFromMemory(const char *fileType, const unsigned char *fileDat
     {
         image = LoadImageFromMemory(fileType, fileData, dataSize);
         frameCount = 1;
+    }
+
+    // Iron: as LoadImageFromMemory()
+    if ((image.data == NULL) || (image.width < 1) || (image.height < 1) || (frameCount < 1))
+    {
+        RL_FREE(image.data);
+        image = (Image){ 0 };
+        frameCount = 0;
     }
 
     *frames = frameCount;
@@ -511,7 +527,14 @@ Image LoadImageFromMemory(const char *fileType, const unsigned char *fileData, i
         if (fileData != NULL)
         {
             qoi_desc desc = { 0 };
-            image.data = qoi_decode(fileData, dataSize, &desc, (int) fileData[12]);
+            // Iron: the number of channels is read by the decoder, which looks at the size first; and a byte of the
+            // file stands for 62 pixels at the most, a header that asks for more than that is not of this file
+            if (dataSize >= QOI_HEADER_SIZE)
+            {
+                unsigned long long width = ((unsigned int)fileData[4] << 24) | (fileData[5] << 16) | (fileData[6] << 8) | fileData[7];
+                unsigned long long height = ((unsigned int)fileData[8] << 24) | (fileData[9] << 16) | (fileData[10] << 8) | fileData[11];
+                if ((height == 0) || (width <= 62ULL*dataSize/height)) image.data = qoi_decode(fileData, dataSize, &desc, 0);
+            }
             image.width = desc.width;
             image.height = desc.height;
             image.format = (desc.channels == 4)? PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 : PIXELFORMAT_UNCOMPRESSED_R8G8B8;
@@ -551,8 +574,19 @@ Image LoadImageFromMemory(const char *fileType, const unsigned char *fileData, i
 #endif
     else TRACELOG(LOG_WARNING, "IMAGE: Data format not supported");
 
+    // Iron: a header with a width or a height of 0 is decoded to no pixels
+    if ((image.data != NULL) && ((image.width < 1) || (image.height < 1)))
+    {
+        RL_FREE(image.data);
+        image.data = NULL;
+    }
+
     if (image.data != NULL) TRACELOG(LOG_INFO, "IMAGE: Data loaded successfully (%ix%i | %s | %i mipmaps)", image.width, image.height, rlGetPixelFormatName(image.format), image.mipmaps);
-    else TRACELOG(LOG_WARNING, "IMAGE: Failed to load image data");
+    else
+    {
+        TRACELOG(LOG_WARNING, "IMAGE: Failed to load image data");
+        image = (Image){ 0 };   // Iron: a decoder that fails can have set the size
+    }
 
     return image;
 }
@@ -5529,7 +5563,12 @@ static float HalfToFloat(unsigned short x)
     const unsigned int m = (x & 0x03ff) << 13; // Mantissa
     uni.fm = (float)m;
     const unsigned int v = uni.ui >> 23; // Evil log2 bit hack to count leading zeros in denormalized format
-    uni.ui = (x & 0x8000) << 16 | (e != 0)*((e + 112) << 23 | m) | ((e == 0)&(m != 0))*((v - 37) << 23 | ((m << (150 - v)) & 0x007fe000)); // sign : normalized : denormalized
+
+    // Iron: one branch is computed, not both: the shift of the other one may be out of range, which is undefined
+    unsigned int bits = 0;
+    if (e != 0) bits = (e + 112) << 23 | m;                                         // normalized
+    else if (m != 0) bits = (v - 37) << 23 | ((m << (150 - v)) & 0x007fe000);       // denormalized
+    uni.ui = (unsigned int)(x & 0x8000) << 16 | bits;
 
     result = uni.fm;
 
@@ -5551,7 +5590,12 @@ static unsigned short FloatToHalf(float x)
     const unsigned int e = (b & 0x7f800000) >> 23; // Exponent
     const unsigned int m = b & 0x007fffff; // Mantissa; in line below: 0x007ff000 = 0x00800000-0x00001000 = decimal indicator flag - initial rounding
 
-    result = (b & 0x80000000) >> 16 | (e > 112)*((((e - 112) << 10) & 0x7c00) | m >> 13) | ((e < 113) & (e > 101))*((((0x007ff000 + m) >> (125 - e)) + 1) >> 1) | (e > 143)*0x7fff; // sign : normalized : denormalized : saturate
+    // Iron: one branch is computed, not all: the shift of the others may be out of range, which is undefined
+    unsigned int bits = 0;
+    if (e > 143) bits = 0x7fff;                                                     // saturate
+    else if (e > 112) bits = (((e - 112) << 10) & 0x7c00) | m >> 13;                // normalized
+    else if (e > 101) bits = (((0x007ff000 + m) >> (125 - e)) + 1) >> 1;            // denormalized
+    result = (unsigned short)((b & 0x80000000) >> 16 | bits);
 
     return result;
 }

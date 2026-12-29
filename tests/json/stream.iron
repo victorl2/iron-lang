@@ -1,0 +1,541 @@
+-- JsonStream against JsonReader: the same steps on the same document give
+-- the same answers, for written and generated documents and any order of
+-- reads; a text that is not JSON gives, at finish(), the error parse() gives.
+-- Then where the error shows, the limits, and the shapes the compiler
+-- accepts. Prints one line per part.
+import json
+import os
+
+object Tally {
+    var checks: Int
+    var failed: Int
+
+    init() {
+        self.checks = 0
+        self.failed = 0
+    }
+
+    func ok(good: Bool, what: String) {
+        self.checks += 1
+        if not good {
+            self.failed += 1
+            if self.failed <= 40 { println("FAIL {what}") }
+        }
+    }
+}
+
+func pick(yes: Bool, a: Int, b: Int) -> Int {
+    if yes { return a }
+    return b
+}
+
+object Random {
+    var state: Int
+
+    init(seed: Int) { self.state = seed }
+
+    func below(n: Int) -> Int {
+        self.state = self.state * 48271 % 2147483647
+        return self.state / 8 % n
+    }
+}
+
+func space(var out: StringBuilder, var rnd: Random) {
+    val spaces = [32, 9, 10, 13]
+    if rnd.below(3) != 0 { return }
+    val n = rnd.below(pick(rnd.below(8) == 0, 40, 3))
+    for step in range(n) { out.push_byte(UInt8(spaces[rnd.below(4)])) }
+}
+
+func digits(var out: StringBuilder, var rnd: Random, n: Int) {
+    for step in range(n) { out.push_byte(UInt8(48 + rnd.below(10))) }
+}
+
+func number(var out: StringBuilder, var rnd: Random) {
+    if rnd.below(3) == 0 { out.push_byte(45) }
+    if rnd.below(4) == 0 {
+        out.push_byte(48)
+    } else {
+        out.push_byte(UInt8(49 + rnd.below(9)))
+        digits(out, rnd, rnd.below(pick(rnd.below(4) == 0, 25, 6)))
+    }
+    if rnd.below(2) == 0 {
+        out.push_byte(46)
+        digits(out, rnd, 1 + rnd.below(pick(rnd.below(4) == 0, 30, 16)))
+    }
+    if rnd.below(6) == 0 {
+        out.push_str(["e", "E", "e-", "e+"][rnd.below(4)])
+        out.push_int(rnd.below(30))
+    }
+}
+
+func string(var out: StringBuilder, var rnd: Random) {
+    val parts = [
+        "a", "id", "é", "漢字", "😀", "\\n", "\\\"", "\\\\", "\\/", "\\u0041", "\\u00e9", "\\ud83d\\ude00", "\\u0000", "\\b\\f\\r\\t",
+        "plain text ", "[{", "}],:", "0123456789abcdef"
+    ]
+    out.push_byte(34)
+    val plain = rnd.below(2) == 0
+    val n = rnd.below(pick(rnd.below(6) == 0, 60, 5))
+    for step in range(n) {
+        if plain { digits(out, rnd, 1 + rnd.below(8)) } else { out.push_str(parts[rnd.below(parts.len())]) }
+    }
+    out.push_byte(34)
+}
+
+func document(var out: StringBuilder, var rnd: Random, depth: Int) {
+    space(out, rnd)
+    val kind = rnd.below(pick(depth > 0, 9, 5))
+    if kind == 0 {
+        out.push_str(["null", "true", "false"][rnd.below(3)])
+    } elif kind < 3 {
+        number(out, rnd)
+    } elif kind < 5 {
+        string(out, rnd)
+    } else {
+        val is_object = kind < 7
+        out.push_byte(UInt8(pick(is_object, 123, 91)))
+        val n = rnd.below(6)
+        for i in range(n) {
+            if i > 0 { out.push_byte(44) }
+            if is_object {
+                space(out, rnd)
+                string(out, rnd)
+                space(out, rnd)
+                out.push_byte(58)
+            }
+            document(out, rnd, depth - 1)
+        }
+        if n == 0 { space(out, rnd) }
+        out.push_byte(UInt8(pick(is_object, 125, 93)))
+    }
+    space(out, rnd)
+}
+
+func text_same(a: String?, b: String?) -> Bool {
+    if a == null or b == null { return a == null and b == null }
+    return a == b
+}
+
+func int_same(a: Int?, b: Int?) -> Bool {
+    if a == null or b == null { return a == null and b == null }
+    return a == b
+}
+
+func bool_same(a: Bool?, b: Bool?) -> Bool {
+    if a == null or b == null { return a == null and b == null }
+    return a == b
+}
+
+func pick_text(var r: JsonReader, key: Bool) -> String? {
+    if key { return r.next_key() }
+    if r.peek() != JsonKind.String { return null }
+    return r.string()
+}
+
+func lent(var r: JsonReader, key: Bool) -> String {
+    if key { return r.key_bytes().to_string() }
+    return r.string_bytes().to_string()
+}
+
+-- One of the steps both readers have, on both; whether they agree.
+func step(var a: JsonReader, var b: JsonStream, op: Int) -> Bool {
+    if op == 0 { return a.begin_object() == b.begin_object() }
+    if op == 1 { return a.begin_array() == b.begin_array() }
+    if op == 2 { return a.next_item() == b.next_item() }
+    if op == 3 { return text_same(a.next_key(), b.next_key()) }
+    if op == 4 { return int_same(a.int(), b.int()) }
+    if op == 5 { return a.float_or(-1.5).to_bits() == b.float_or(-1.5).to_bits() }
+    if op == 6 { return text_same(a.string(), b.string()) }
+    if op == 7 { return bool_same(a.bool(), b.bool()) }
+    if op == 8 { return a.int_or(-7) == b.int_or(-7) }
+    if op == 9 {
+        val x = a.float()
+        val y = b.float()
+        if x == null or y == null { return x == null and y == null }
+        return x.to_bits() == y.to_bits()
+    }
+    if op == 10 { return a.string_or("?") == b.string_or("?") }
+    if op == 11 { return a.bool_or(true) == b.bool_or(true) }
+    if op == 12 { return a.null() == b.null() }
+    if op == 13 {
+        a.skip()
+        b.skip()
+        return true
+    }
+    if op == 15 or op == 16 {
+        -- The lent bytes are those of the String that is read.
+        var c = a
+        val want = pick_text(c, op == 15)
+        if want == null { return true }
+        val x = lent(a, op == 15)
+        if op == 15 {
+            val y = b.key_bytes()
+            return x == want and y.equals(want.bytes())
+        }
+        val y = b.string_bytes()
+        return x == want and y.equals(want.bytes())
+    }
+    val x = a.value()
+    val y = b.value()
+    if x == null or y == null { return x == null and y == null }
+    return x.to_string() == y.to_string()
+}
+
+-- The step that reads what is next, most of the time.
+func fitting(kind: JsonKind, var rnd: Random) -> Int {
+    if rnd.below(12) == 0 { return rnd.below(15) }
+    match kind {
+        JsonKind.Object -> return 0
+        JsonKind.Array -> return 1
+        JsonKind.String -> return [6, 10, 16, 16][rnd.below(4)]
+        JsonKind.Int -> return [4, 8, 5][rnd.below(3)]
+        JsonKind.Float -> return [5, 9][rnd.below(2)]
+        JsonKind.Bool -> return [7, 11][rnd.below(2)]
+        JsonKind.Null -> return [2, 3, 12, 15, 15][rnd.below(5)]
+    }
+}
+
+func why(r: Result[Void, JsonError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return Json.describe(e)
+    }
+}
+
+func same(var t: Tally, var rnd: Random, name: String, text: String) {
+    match JsonReader.parse(text) {
+        Result.Ok(reader) -> {
+            var a = reader
+            var b = JsonReader.stream(text)
+            var steps = 0
+            while a.pos < text.byte_len() and steps < 3000 {
+                if a.peek() != b.peek() {
+                    t.ok(false, "{name}: peek after {steps} steps of {text}")
+                    break
+                }
+                val op = fitting(a.peek(), rnd)
+                if not step(a, b, op) {
+                    t.ok(false, "{name}: step {steps} ({op}) of {text}")
+                    break
+                }
+                steps += 1
+            }
+            t.ok(steps == 3000 or b.peek() == JsonKind.Null, "{name}: the end")
+            val end = why(b.finish())
+            t.ok(end == "ok", "{name}: finish says {end}")
+        }
+        Result.Err(e) -> {
+            val want = Json.describe(e)
+            -- Found by finish() alone, and after any reads.
+            var whole = JsonReader.stream(text)
+            val alone = why(whole.finish())
+            t.ok(alone == want, "{name}: finish says {alone}, parse {want}")
+            var b = JsonReader.stream(text)
+            for i in range(rnd.below(60)) {
+                match b.peek() {
+                    JsonKind.Null -> { if not b.null() and not b.next_item() { b.skip() } }
+                    JsonKind.Object -> { b.begin_object() }
+                    JsonKind.Array -> { b.begin_array() }
+                    JsonKind.String -> { b.string_or("") }
+                    JsonKind.Int -> { b.int_or(0) }
+                    JsonKind.Float -> { b.float_or(0.0) }
+                    JsonKind.Bool -> { b.bool_or(false) }
+                }
+            }
+            val after = why(b.finish())
+            t.ok(after == want, "{name}: after reads finish says {after}, parse {want}")
+        }
+    }
+}
+
+func written(var t: Tally) {
+    var rnd = Random(7)
+    val texts = [
+        "0", "-0", "7", "-7", "0.0", "-0.0", "1e5", "1E+5", "1e-5", "\"\"", "\"a\"", "null", "true", "false", "[]", "\{}", " [ ] ", " \{ } ",
+        "9223372036854775807", "-9223372036854775808", "9223372036854775808", "-9223372036854775809", "18446744073709551616",
+        "[9223372036854775807,-9223372036854775808,9223372036854775808,1234567,12345678,123456789,-1234567,-12345678]",
+        "[99999999999999999999, 0.1, 0.30000000000000004, 123456.7890123, 1.7976931348623157e308, 4.9e-324, 2.2250738585072011e-308]",
+        "[9007199254740993.0, 9007199254740993, 9007199254740992.5, 0.000000000000000000000000000001, 1234567.1234567890123]",
+        "[12345678.5, 1234567.5, 0.12345678, 0.1234567, 1.123456789012345678, 1.1234567890123456789, 5e-324, 1e400]",
+        "[-65.613616999999977,43.420273000000009]", "\{\"a\":\"b\",\"b\":[\"a\",\"b\"],\"c\":\{\"d\":\"e\"}}",
+        "[\"0123456789abcde\",\"0123456789abcdef\",\"0123456789abcdef0\",\"0123456789abcdef012345\",\"0123456789abcdef0123456\",\"0123456789abcdef01234567\"]",
+        "[1,]", "[1 2]", "\{\"a\"}", "\"abc", "[", "", " ", "nul", "01", "1.", "[1]]", "\"\\u12\"", "\"\\ud800\""
+    ]
+    for text in texts {
+        for round in range(20) { same(t, rnd, text, text) }
+    }
+    for n in range(70) {
+        val plain = "x".repeat(n)
+        val gap = " ".repeat(n)
+        for piece in ["", "\\n", "\\\\", "\\\"", "é", "漢", "😀", "\\u00e9", "\\ud83d\\ude00", "\t", "\\x", "\\ud83d", "\\u12g4"] {
+            same(t, rnd, "{piece} after {n}", "\"{plain}{piece}\"")
+            same(t, rnd, "{piece} after {n} and more", "[\"{plain}{piece}yz\", \"{piece}{plain}\", 1.5]")
+            same(t, rnd, "{piece} in a key after {n}", "\{\"{plain}{piece}\":1,\"{piece}{plain}\" : 2}")
+        }
+        same(t, rnd, "{n} spaces", "{gap}[{gap}1{gap},{gap}\{{gap}\"k\"{gap}:{gap}2.5{gap}}{gap}]{gap}")
+    }
+    for depth in [1, 2, 62, 63, 64, 65, 66, 127, 128, 129, 130, 200] {
+        var text = "1"
+        for i in range(depth) {
+            if (i * 7) % 3 == 0 {
+                text = "\{\"k\":{text},\"after\":\"s\"}"
+            } else {
+                text = "[\"s\",{text},\"after\",2]"
+            }
+        }
+        for round in range(20) { same(t, rnd, "depth {depth}", text) }
+        same(t, rnd, "depth {depth}, cut", text.byte_slice(0, text.byte_len() - 1))
+    }
+}
+
+func generated(var t: Tally) {
+    var rnd = Random(20270102)
+    for i in range(20000) {
+        var out = StringBuilder()
+        document(out, rnd, rnd.below(6))
+        same(t, rnd, "generated {i}", out.finish())
+    }
+}
+
+-- A document with a few bytes taken out, put in or changed: any bytes, so
+-- that some are not UTF-8.
+func broken(var t: Tally) {
+    var rnd = Random(20270103)
+    var wide = 0
+    val likely = "\\\"[]\{},:0123456789.-+eEtfnul \n"
+    for i in range(20000) {
+        var whole = StringBuilder()
+        document(whole, rnd, 1 + rnd.below(5))
+        val text = whole.finish()
+        var out = StringBuilder()
+        var at = 0
+        for change in range(1 + rnd.below(2)) {
+            val place = at + rnd.below(text.byte_len() - at + 1)
+            out.push_bytes(text.bytes().slice(at, place))
+            at = place
+            val kind = rnd.below(4)
+            if kind != 0 {
+                if rnd.below(3) == 0 {
+                    out.push_byte(UInt8(rnd.below(256)))
+                } else {
+                    out.push_byte(likely.bytes()[rnd.below(likely.byte_len())])
+                }
+            }
+            if kind != 1 and at < text.byte_len() { at += 1 }
+        }
+        if rnd.below(6) != 0 { out.push_bytes(text.bytes().slice(at, text.byte_len())) }
+        val changed = out.finish()
+        match Json.parse(changed) {
+            Result.Err(e) -> { if Json.describe(e).contains("UTF-8") { wide += 1 } }
+            else -> {}
+        }
+        same(t, rnd, "broken {i}", changed)
+    }
+    t.ok(wide > 200, "only {wide} documents that are not UTF-8")
+}
+
+-- What is read before the error is right, and nothing is read after it.
+func where_it_shows(var t: Tally) {
+    var r = JsonReader.stream("[1, 2, \"three\", oops, 5]")
+    t.ok(r.begin_array() and r.int_or(0) == 1 and r.int_or(0) == 2, "the first elements")
+    t.ok(r.string_or("") == "three", "the last good element")
+    t.ok(r.peek() == JsonKind.Null and not r.next_item() and r.int() == null, "nothing after the error")
+    t.ok(r.value() == null and r.next_key() == null and r.string_or("no") == "no" and not r.null(), "nothing at all")
+    val error = why(r.finish())
+    t.ok(error.starts_with("expected a value, found"), "the error: {error}")
+    -- A string is checked before it is given.
+    var s = JsonReader.stream("[\"abc\\q\"]")
+    t.ok(s.begin_array() and s.string() == null, "a broken string is not given")
+    t.ok(not why(s.finish()).starts_with("ok"), "a broken string is an error")
+    -- So is a tree.
+    var v = JsonReader.stream("[[1, 2, \{\"a\": tru}], 3]")
+    t.ok(v.begin_array() and v.value() == null, "a broken tree is not given")
+    t.ok(not why(v.finish()).starts_with("ok"), "a broken tree is an error")
+    -- The text after the value counts.
+    var w = JsonReader.stream("7 8")
+    t.ok(w.int_or(0) == 7, "the value")
+    t.ok(not why(w.finish()).starts_with("ok"), "something after the document")
+    var x = JsonReader.stream("[1, 2]")
+    t.ok(why(x.finish()) == "ok", "nothing read at all")
+}
+
+func checked(text: String, limits: JsonLimits) -> String {
+    match Json.parse_with(text, limits) {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return Json.describe(e)
+    }
+}
+
+func limits(var t: Tally) {
+    for depth in [-3, 0, 1, 2, 63, 64, 65, 66, 128, 129, 512, 513, 4095, 4096, 4097, 9000] {
+        for nested in [1, 2, 63, 64, 65, 66, 128, 129, 130, 512, 513, 4096, 4097] {
+            val text = "[".repeat(nested) + "]".repeat(nested)
+            val limits = JsonLimits(depth, -1)
+            val want = checked(text, limits)
+            var r = JsonReader.stream_with_limits(text, limits)
+            val got = why(r.finish())
+            t.ok(got == want, "{nested} deep with a limit of {depth}: {got} against {want}")
+        }
+    }
+    for size in [-1, 0, 1, 2, 3, 4] {
+        val limits = JsonLimits(8, size)
+        for text in ["", "1", "12", "[1]", "[1", "x"] {
+            val want = checked(text, limits)
+            var r = JsonReader.stream_with_limits(text, limits)
+            val got = why(r.finish())
+            t.ok(got == want, "'{text}' with a limit of {size}: {got} against {want}")
+        }
+    }
+}
+
+-- Lent text: the loop of the manual, and views that live side by side with
+-- what is read before them.
+func lending(var t: Tally) {
+    val text = "\{\"id\": 7, \"n\\u0061me\": \"caf\\u00e9 of some length, past the inline one\", \"tags\": [\"a\", \"\", \"b\\n\"]}"
+    for round in range(2) {
+        var id = 0
+        var name = ""
+        var tags = 0
+        var r = JsonReader.stream(text)
+        t.ok(r.begin_object(), "an object")
+        while r.next_item() {
+            val key = r.key_bytes()
+            if key.equals("id".bytes()) {
+                id = r.int_or(0)
+            } elif key.equals("name".bytes()) {
+                name = r.string_bytes().to_string()
+            } elif r.begin_array() {
+                while r.next_item() {
+                    val tag = r.string_bytes()
+                    tags += tag.len()
+                }
+            }
+        }
+        r.finish().expect("the text is JSON")
+        t.ok(id == 7 and name == "café of some length, past the inline one" and tags == 3, "what was lent: {id} {name} {tags}")
+    }
+    -- A text short enough to be kept inside the reader.
+    var s = JsonReader.parse("[\"ab\",\"\\t\"]").expect("the text is JSON")
+    s.begin_array()
+    val first = s.string_bytes()
+    t.ok(first.len() == 2 and first[0] == 97 and first[1] == 98, "a short text")
+    val other = s
+    val second = s.string_bytes()
+    t.ok(second.len() == 1 and second[0] == 9 and other.peek() == JsonKind.String, "a short escape")
+}
+
+-- What the compiler takes: every reader is finished or handed on.
+func opened(text: String) -> JsonStream {
+    var r = JsonReader.stream(text)
+    r.begin_array()
+    return r.take()
+}
+
+func handed_on(text: String) -> JsonStream {
+    var r = JsonReader.stream(text)
+    if text.byte_len() > 5 { return r.take() }
+    var other = r.take()
+    return other.take()
+}
+
+func first_of(var r: JsonStream) -> Int { return r.int_or(0) }
+
+func first(text: String) -> Result[Int, JsonError] {
+    var r = opened(text)
+    val n = first_of(r)
+    try r.finish()
+    return Result.Ok(n)
+}
+
+func either_way(text: String, all: Bool) -> Result[Int, JsonError] {
+    var r = handed_on(text)
+    if not all {
+        try r.finish()
+        return Result.Ok(0)
+    }
+    var n = 0
+    r.begin_array()
+    while r.next_item() {
+        if r.peek() != JsonKind.Int {
+            r.skip()
+            continue
+        }
+        n += r.int_or(0)
+        if n > 100 { break }
+    }
+    match r.finish() {
+        Result.Ok(_) -> return Result.Ok(n)
+        Result.Err(e) -> return Result.Err(e)
+    }
+}
+
+func one_after_another(texts: [String]) -> Int {
+    var bad = 0
+    var r = JsonReader.stream("0")
+    for text in texts {
+        if r.finish().is_err() { bad += 1 }
+        r = JsonReader.stream(text)
+    }
+    val last = r.finish()
+    if last.is_err() { bad += 1 }
+    return bad
+}
+
+func at_the_end(text: String, var t: Tally) {
+    var r = JsonReader.stream(text)
+    defer r.finish().expect("the text is JSON")
+    r.begin_array()
+    t.ok(r.int_or(0) == 1, "read before a deferred finish()")
+}
+
+func shapes(var t: Tally) {
+    t.ok(first("[4, 5]").value_or(-1) == 4, "handed over by return")
+    t.ok(first("[4, 5").is_err(), "the error passed on by try")
+    t.ok(either_way("[1, \"a\", 2]", true).value_or(-1) == 3, "moved by take()")
+    t.ok(either_way("[7]", false).value_or(-1) == 0, "the short way out")
+    t.ok(either_way("[7}", false).is_err(), "the error on the short way out")
+    t.ok(one_after_another(["1", "[", "2", "\{"]) == 2, "one variable for many")
+    at_the_end("[1]", t)
+    val task = spawn("read") {
+        var r = JsonReader.stream("[1, 2]")
+        r.begin_array()
+        val n = r.int_or(0)
+        r.finish().expect("the text is JSON")
+        return n
+    }
+    t.ok(await task == 1, "in a task")
+}
+
+func part(name: String, t: Tally) {
+    if t.failed == 0 {
+        println("{name}: ok")
+    } else {
+        println("{name}: {t.failed} of {t.checks} checks failed")
+    }
+}
+
+func main() {
+    var a = Tally()
+    written(a)
+    part("written", a)
+    var b = Tally()
+    generated(b)
+    part("generated", b)
+    var c = Tally()
+    broken(c)
+    part("broken", c)
+    var d = Tally()
+    where_it_shows(d)
+    part("where the error shows", d)
+    var e = Tally()
+    limits(e)
+    part("limits", e)
+    var f = Tally()
+    shapes(f)
+    part("shapes", f)
+    var g = Tally()
+    lending(g)
+    part("lending", g)
+    if a.failed + b.failed + c.failed + d.failed + e.failed + f.failed + g.failed > 0 { OS.exit(1) }
+}

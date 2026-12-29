@@ -1,0 +1,1 @@
+error[E0379]: `book` and `feed` are one value in this call (`feed`): task `writer` of `record` writes the one while the code beside it reads the other

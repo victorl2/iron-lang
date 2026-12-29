@@ -19,11 +19,16 @@ func main() {
     Time.sleep(0)
     Time.sleep(-1)
     Time.sleep(-86400000)
+    Time.sleep_ns(0)
+    Time.sleep_ns(-9223372036854775807)
     println("a sleep of zero or less returns")
 
     val before_whole = Time.now_ms()
     Time.sleep(50)
     println("a sleep without a signal is whole: {Time.now_ms() - before_whole >= 50}")
+    val before_part = Time.now_ns()
+    Time.sleep_ns(1500000)
+    println("so is one of a millisecond and a half: {Time.now_ns() - before_part >= 1500000}")
 
     OS.trap_shutdown_signals()
     println("no signal yet: {OS.shutdown_signal() == null}")

@@ -12,6 +12,7 @@
 /* On Windows util/os.h brings windows.h and process.h (_beginthreadex). */
 
 #include "cli/build.h"
+#include "cli/build_manifest.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_config.h"
 #include "analyzer/borrow_contract.h"
@@ -229,6 +230,8 @@ static int ironc_command(int argc, char **argv) {
     bool test_build = false;
     const char *test_filter = NULL;
     const char *test_fuzz = NULL, *test_replay = NULL;   /* --fuzz, --replay */
+    bool test_allocations = false;                       /* --allocations[=N] */
+    const char *test_warmup = NULL;
     bool in_package = false;
     bool force_comptime = false;
     bool dump_ir_passes = false;
@@ -250,6 +253,8 @@ static int ironc_command(int argc, char **argv) {
     bool update_contracts = false;   /* --update-contracts (borrow_contract.h) */
     int report_caps = 0;     /* --report-caps: 1 text, 2 json */
     bool update_ratchet = false;     /* --update-ratchet (borrow_ratchet.h) */
+    bool manifest = false;           /* --build-manifest[=FILE] (build_manifest.h) */
+    const char *manifest_file = NULL, *manifest_check = NULL;
     IronBuildTarget target = IRON_TARGET_NATIVE;
     const IronCrossTarget *cross_target = NULL;
     const char *target_cpu = NULL, *simd_mode = NULL;
@@ -294,6 +299,32 @@ static int ironc_command(int argc, char **argv) {
             debug_info = true;
         } else if (strcmp(argv[i], "--test") == 0) {
             test_build = true;
+        } else if (strcmp(argv[i], "--build-manifest") == 0) {
+            manifest = true;
+        } else if (strncmp(argv[i], "--build-manifest=", 17) == 0 ||
+                   strncmp(argv[i], "--check-build-manifest=", 23) == 0) {
+            const char *file = strchr(argv[i], '=') + 1;
+            if (!*file) {
+                fprintf(stderr, "error: %s takes a file\n", argv[i]);
+                return 1;
+            }
+            if (argv[i][2] == 'c') manifest_check = file;
+            else { manifest = true; manifest_file = file; }
+        } else if (strcmp(argv[i], "--check-build-manifest") == 0) {
+            fprintf(stderr, "error: --check-build-manifest takes a file: "
+                            "--check-build-manifest=FILE\n");
+            return 1;
+        } else if (strcmp(argv[i], "--build-manifest-value") == 0) {
+            fprintf(stderr, "error: --build-manifest-value takes NAME=VALUE: "
+                            "--build-manifest-value=NAME=VALUE\n");
+            return 1;
+        } else if (strncmp(argv[i], "--build-manifest-value=", 23) == 0) {
+            if (!iron_build_manifest_add_value(argv[i] + 23)) {
+                fprintf(stderr, "error: --build-manifest-value takes NAME=VALUE, each NAME once "
+                                "and of letters, digits, `_`, `-` and `.`, not '%s'\n",
+                        argv[i] + 23);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--emit-c") == 0) {
             emit_c = true;
         } else if (strcmp(argv[i], "--force-comptime") == 0) {
@@ -394,6 +425,11 @@ static int ironc_command(int argc, char **argv) {
             test_fuzz = argv[i] + 7;
         } else if (strcmp(cmd, "test") == 0 && strncmp(argv[i], "--replay=", 9) == 0) {
             test_replay = argv[i] + 9;
+        } else if (strcmp(cmd, "test") == 0 && strcmp(argv[i], "--allocations") == 0) {
+            test_allocations = true;
+        } else if (strcmp(cmd, "test") == 0 && strncmp(argv[i], "--allocations=", 14) == 0) {
+            test_allocations = true;
+            test_warmup = argv[i] + 14;
         } else if (strcmp(argv[i], "--packed-source") == 0) {
             /* Internal (iron): the source is a package packed into one
              * file (target/combined.iron, target/tests.iron), whose files
@@ -405,6 +441,12 @@ static int ironc_command(int argc, char **argv) {
             if (i + 1 < argc) {
                 iron_comptime_set_package_root(argv[++i]);
                 in_package = true;
+                /* (read by the report of `iron test --allocations`) */
+#ifdef _WIN32
+                _putenv_s("IRON_TEST_SOURCES", argv[i]);
+#else
+                setenv("IRON_TEST_SOURCES", argv[i], 1);
+#endif
             } else {
                 fprintf(stderr, "%s: --package-root requires a value\n", IRON_BINARY_NAME);
                 return 1;
@@ -677,6 +719,21 @@ static int ironc_command(int argc, char **argv) {
                         "output: run them separately\n");
         return 1;
     }
+    if ((manifest || manifest_check || iron_build_manifest_value_count() > 0) &&
+        strcmp(cmd, "build") != 0) {
+        fprintf(stderr, "error: a build manifest belongs to the build command: "
+                        "%s build --build-manifest\n", IRON_BINARY_NAME);
+        return 1;
+    }
+    if (manifest && (manifest_check || emit_c)) {
+        fprintf(stderr, "error: --build-manifest describes a program that was built: it does not "
+                        "go with %s\n", manifest_check ? "--check-build-manifest" : "--emit-c");
+        return 1;
+    }
+    if (iron_build_manifest_value_count() > 0 && !manifest) {
+        fprintf(stderr, "error: --build-manifest-value needs --build-manifest\n");
+        return 1;
+    }
     if (update_contracts) {
         if (strcmp(cmd, "check") != 0) {
             fprintf(stderr, "error: --update-contracts belongs to the check command: "
@@ -788,7 +845,10 @@ static int ironc_command(int argc, char **argv) {
             .extra_link_flags = extra_link_flag_count > 0 ? extra_link_flags_buf : NULL,
             .extra_link_flag_count = extra_link_flag_count,
             .test_mode      = test_build,
-            .borrow_audit   = borrow_audit
+            .borrow_audit   = borrow_audit,
+            .manifest       = manifest,
+            .manifest_file  = manifest_file,
+            .manifest_check = manifest_check
         };
         return iron_build(source_file, output_file, opts);
     }
@@ -916,13 +976,13 @@ static int ironc_command(int argc, char **argv) {
         if (pl > 5 && strcmp(path + pl - 5, ".iron") == 0) {
             char command[1100];
             snprintf(command, sizeof(command), "ironc test %s", path);
-            IronTestOpts topts = { test_filter, test_fuzz, test_replay,
+            IronTestOpts topts = { test_filter, test_fuzz, test_replay, test_allocations, test_warmup,
                                    in_package ? "iron test" : command };
             return iron_test_file(path, &topts);
         }
-        if (test_fuzz || test_replay) {
+        if (test_fuzz || test_replay || test_allocations) {
             fprintf(stderr, "error: %s takes a .iron file with `test` blocks, not a directory\n",
-                    test_fuzz ? "--fuzz" : "--replay");
+                    test_fuzz ? "--fuzz" : test_replay ? "--replay" : "--allocations");
             return 1;
         }
         return iron_test(path);

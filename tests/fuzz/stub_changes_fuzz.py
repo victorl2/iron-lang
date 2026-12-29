@@ -594,7 +594,7 @@ def one(iron, ironc, work, seed, far=False, tests=14, loops=False, with_globals=
     with open(os.path.join(d, 'app.iron'), 'w') as f:
         f.write(app)
     env_path = os.path.dirname(iron) + os.pathsep + os.environ.get('PATH', '')
-    p = subprocess.run([iron, 'build'], cwd=os.path.join(d, 'lib'), capture_output=True, text=True,
+    p = subprocess.run([iron, 'build', '--borrow-check=off'], cwd=os.path.join(d, 'lib'), capture_output=True, text=True,
                        timeout=300, env=dict(os.environ, PATH=env_path))
     if p.returncode != 0:
         return f'seed {seed}: the library does not build\n{p.stdout}{p.stderr}'
@@ -604,8 +604,8 @@ def one(iron, ironc, work, seed, far=False, tests=14, loops=False, with_globals=
                 f'-- @file: "app.iron" @line: 1\n{app}')
     with open(os.path.join(d, 'vendored.iron'), 'w') as f:
         f.write(lib + '\n' + app)
-    _, with_stub = run([ironc, 'check', '--packed-source', 'package.iron'], d)
-    _, with_source = run([ironc, 'check', 'vendored.iron'], d)
+    _, with_stub = run([ironc, 'check', '--borrow-check=off', '--packed-source', 'package.iron'], d)
+    _, with_source = run([ironc, 'check', '--borrow-check=off', 'vendored.iron'], d)
     a, b = verdicts(with_stub), verdicts(with_source)
     other = sorted({c for v in list(a.values()) + list(b.values()) for c in v} - {'E0377'})
     stray = [l for l in (with_stub + with_source).splitlines()
