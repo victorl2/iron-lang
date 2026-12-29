@@ -42,7 +42,7 @@ fi
 
 # json_stream, floats and the others are what a program would be: a release
 # build, for the processor the others are built for.
-for p in log_search json_filter json_filter_modes json_stream json_stream_modes json_typed floats gzip_files lz4_files scheduler one_billion_rows; do
+for p in log_search json_filter json_filter_modes json_stream json_stream_modes json_typed floats zlib_files lz4_files scheduler one_billion_rows; do
     "$IRONC" build --release --target-cpu="$IRON_CPU" "$here/$p.iron" -o "$bin/iron_$p"
 done
 
@@ -165,21 +165,21 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 
 # The archives, and the proof that every compressor's output is the input again:
-# libdeflate reads Blood's archives, Python's zlib reads Iron's.
+# libdeflate and Python's zlib read what the others write.
 check=$dir/roundtrip
 for level in 1 6 9; do
-    rm -rf "$check" && mkdir -p "$check"
-    "$bin/iron_gzip_files" c 1 $level "$check" "$dir"/data/silesia/* > "$check/log" 2>&1
-    python3 - "$check" "$dir"/data/silesia/* <<'PY'
+    for p in "iron_zlib_files zc" "iron_zlib_files zcs" "zlib-blood zc"; do
+        [ -x "$bin/${p% *}" ] || continue
+        rm -rf "$check" && mkdir -p "$check"
+        "$bin/${p% *}" "${p#* }" 1 $level "$check" "$dir"/data/silesia/* > "$check/log" 2>&1
+        "$bin/zlib-libdeflate" vz 1 $level "$check" "$dir"/data/silesia/*
+        python3 - "$check" "$dir"/data/silesia/* <<'PY'
 import sys, zlib
 for i, name in enumerate(sys.argv[2:]):
-    if zlib.decompress(open(f"{sys.argv[1]}/in{i}.gz", "rb").read(), 31) != open(name, "rb").read():
-        sys.exit(f"build.sh: the archive of {name} is not the file")
+    if zlib.decompress(open(f"{sys.argv[1]}/b{i}.zz", "rb").read()) != open(name, "rb").read():
+        sys.exit(f"build.sh: the stream of {name} is not the file")
 PY
-    if [ -x "$bin/zlib-blood" ]; then
-        "$bin/zlib-blood" zc 1 $level "$check" "$dir"/data/silesia/* > "$check/log" 2>&1
-        "$bin/zlib-libdeflate" vz 1 $level "$check" "$dir"/data/silesia/*
-    fi
+    done
 done
 # lz4: liblz4 writes the blocks and frames that are decompressed, and reads
 # the ones the others write. Iron's have to be liblz4's, byte for byte.
@@ -198,7 +198,6 @@ for p in iron_lz4_files lz4-blood; do
 done
 rm -rf "$check"
 "$bin/zlib-libdeflate" zc 1 6 "$dir/archives" "$dir"/data/silesia/*
-"$bin/iron_gzip_files" c 1 6 "$dir/archives" "$dir"/data/silesia/*
 
 iron_version=$("$IRONC" --version | sed -n '1s/^ironc //p')
 IRON_VERSION=$iron_version C_VERSION=$("$CC" --version | sed -n 1p) MARCH=$march CPU=$CPU IRON_CPU=$IRON_CPU \

@@ -15,7 +15,7 @@ targets.
 | `typecheck` | `build/tests/fuzz/fuzz_typecheck` | token blob (`tests/fuzz/iron_gen.c`) | parser, resolve, typecheck |
 | `hir_to_lir` | `build/tests/fuzz/fuzz_hir_to_lir` | token blob | the above, HIR lowering, HIR to LIR |
 | `check` | `build/tests/fuzz/fuzz_check` | Iron source bytes | analysis as `ironc check` and the language server run it (stdlib prelude, broken buffers included), formatter idempotence |
-| `compress_zstd`, `compress_gzip`, `compress_lz4` | `build/tests/fuzz/fuzz_compress_zstd` (and `_gzip`, `_lz4`) | bytes | the decoders and encoders of the `compress` module: the input as an archive (whole, through a reader in pieces, by lines; the three must agree) and as data (compressed whole and through a writer, read back) |
+| `compress_zstd`, `compress_gzip`, `compress_lz4`, `compress_zlib` | `build/tests/fuzz/fuzz_compress_zstd` (and `_gzip`, `_lz4`, `_zlib`) | bytes | the decoders and encoders of the `compress` module: the input as an archive (whole, through a reader in pieces, by lines; the three must agree) and as data (compressed whole and through a writer, read back) |
 | `regex` | `build/tests/fuzz/fuzz_regex` | bytes | the engine in C the one of the `regex` module was written after: a pattern and a text; the matches are in order and on character boundaries, and the ways of asking for them agree |
 | `lsp_frame` | `build/tests/fuzz/lsp/fuzz_lsp_frame` | bytes | Content-Length framing |
 | `lsp_json` | `build/tests/fuzz/lsp/fuzz_lsp_json` | bytes | JSON parsing into the arena |
@@ -37,9 +37,9 @@ The compress targets (`tests/fuzz/compress/fuzz_compress.c`) start from
 the archives the reference tools wrote, `tests/integration/compress/fixtures`,
 and take no dictionary. The same source builds without libFuzzer in every
 normal build (`test_compress_fuzz`): the tests `compress_fuzz_zstd`,
-`compress_fuzz_gzip` and `compress_fuzz_lz4` run it over 6,000 archives
-changed at random with a fixed seed, and the sanitizer builds run it
-instrumented. For a longer run by hand, with any seed:
+`compress_fuzz_gzip`, `compress_fuzz_lz4` and `compress_fuzz_zlib` run it
+over 6,000 archives changed at random with a fixed seed, and the
+sanitizer builds run it instrumented. For a longer run by hand, with any seed:
 
 ```sh
 build/tests/unit/test_compress_fuzz zstd 2000000 7 tests/integration/compress/fixtures
@@ -58,6 +58,11 @@ UBSan. For a longer run by hand, with any seed:
 build/ironc build tests/integration/compress/lz4_buffers.iron -o lz4_buffers
 ./lz4_buffers fuzz 1000000 7 tests/integration/compress/fixtures
 ```
+
+`Zlib.compress_into` and `decompress_into` have the same kind of fuzzer in
+`tests/integration/compress/zlib_buffers.iron`, which needs no fixtures
+(`./zlib_buffers fuzz 1000000 7`). It compares with `Zlib.decompress`, so
+with zlib.
 
 The regex target is built the same way: `regex_fuzz` runs
 `build/tests/unit/test_regex_fuzz ITERATIONS SEED` over patterns and texts

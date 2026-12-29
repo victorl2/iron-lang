@@ -2188,7 +2188,7 @@ if(NOT IRON_ENABLE_FUZZING)
     add_executable(test_compress_fuzz ${CMAKE_SOURCE_DIR}/tests/fuzz/compress/fuzz_compress.c)
     target_compile_definitions(test_compress_fuzz PRIVATE IRON_FUZZ_STANDALONE)
     target_link_libraries(test_compress_fuzz iron_compress iron_runtime)
-    foreach(_fmt zstd gzip lz4)
+    foreach(_fmt zstd gzip lz4 zlib)
         add_test(NAME compress_fuzz_${_fmt}
             COMMAND test_compress_fuzz ${_fmt} 6000 1
                 ${CMAKE_SOURCE_DIR}/tests/integration/compress/fixtures)

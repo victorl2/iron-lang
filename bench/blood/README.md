@@ -37,7 +37,7 @@ for Linux x86-64
 | json typed | `benches/json`, mode `typed`: reads a document into objects with named fields and sums them, 20 to 80 passes | `json_typed.iron`, `Json.decode` |
 | json filter and json stream, other ways to read | the same | `json_filter_modes.iron`, `json_stream_modes.iron`: `lent` (`JsonReader.parse`, keys and strings lent), `stream` (`JsonReader.stream`), `stream-lent` (both), `doc` (`JsonDoc.vector` and its tree). No suite of `suites.py`: run by hand, `bin/iron_json_filter_modes MODE FILE` and `bin/iron_json_stream_modes MODE FILE PASSES` |
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
-| inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `gzip_files.iron`, `Gzip` |
+| inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `zlib_files.iron`, `Zlib.compress_into` and `Zlib.decompress_into` |
 | lz4 | `benches/lz4`: the same files as blocks and as frames, 2 to 10 passes, against liblz4 1.10.0 | `lz4_files.iron`, `Lz4.compress_block` and its companions |
 | one billion rows | `benches/1brc`: the lowest, mean and highest temperature of each station of a file of lines, 10 million on one thread and on eight, and one billion on eight, against Blood's C program and the fastest C program | `one_billion_rows.iron`, `Simd`, `FileHandle`, `spawn` |
 | connections | `benches/http-c10k`: 10,000 and 100,000 connections open at the same moment, HTTP/1.1 and WebSocket, server and client, against C with epoll, Rust and Go | `connections.iron`, `Net.poller` |
@@ -58,14 +58,15 @@ way, with the standard library where it has the piece.
   same steps, the same reads of 256 KiB and its standard library: that row is
   the fair one. For "log regex" it is the search written by hand that Iron's
   program was before it used the module.
-- **zlib and gzip.** Blood's benchmark uses the zlib container, which Iron's
-  `compress` module does not have. Both hold the same deflate data; gzip ends
-  with a CRC-32 instead of an Adler-32. "Blood gzip" reads the same archives
-  as Iron with `std.compress.gzip`. The archives are Iron's own (68.22 MB,
-  and 66.78 MB with the encoder of #3279) for the gzip rows and libdeflate's
-  (67.51 MB) for the zlib rows.
-- **The output buffer.** Blood's driver decompresses into one buffer that it
-  keeps; `Gzip.decompress` returns a new String each time.
+- **zlib.** The three programs do the same work: the files are read first,
+  every output goes to one buffer of 64 MiB that they keep, decompression
+  reads the streams that libdeflate wrote at level 6 and prints a digest of
+  the first pass, compression reports the size. The sizes are not the same,
+  since each encoder chooses its own matches. All of Iron's is Iron
+  (`src/stdlib/compress.iron`). The row "Iron, Zlib in C" is the same program
+  with `Zlib.compress` and `Zlib.decompress`, which return a new String each
+  time and are C (`iron_compress_fast_*.h`); it is a control and not Iron's
+  result.
 - **lz4.** The three programs do the same work into one buffer that they
   keep, and all of Iron's is Iron (`src/stdlib/compress.iron`). Iron's blocks
   and frames are byte for byte those of `LZ4_compress_default` and of
