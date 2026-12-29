@@ -793,6 +793,29 @@ def web_refusal(ironc, work):
           "web target: exit %d, %s" % (done.returncode, err[-300:]))
 
 
+def lz4_buffers(ironc, work, env, extra_env, quick):
+    """Lz4 on the program's own buffers, written in Iron, beside liblz4
+    (lz4_buffers.iron). The digests are those of the blocks and frames that
+    liblz4 1.10.0 writes for the same data (LZ4_compress_default and
+    LZ4F_compressFrame)."""
+    binary = os.path.join(work, "lz4_buffers")
+    built = subprocess.run([ironc, "build", os.path.join(HERE, "lz4_buffers.iron"), "-o", binary],
+                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+    if built.returncode != 0 or not os.path.exists(binary):
+        check(False, "lz4_buffers builds: " + built.stdout.decode("utf-8", "replace"))
+        return
+    rounds = "3000" if quick else "30000"
+    for args, expected in (
+            (["edges"], "edges OK 5082 d4b2b43578c37878 c74576fb6e7bec68"),
+            (["malformed"], "malformed OK"),
+            (["fuzz", rounds, "1", os.path.join(HERE, "fixtures")], "fuzz OK " + rounds)):
+        run = subprocess.run([binary, *args], env=dict(os.environ, **extra_env), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, timeout=3000)
+        said = run.stdout.decode("utf-8", "replace")
+        check(run.returncode == 0 and said.startswith(expected),
+              "lz4_buffers %s: status %d, %s" % (args[0], run.returncode, said[-2000:]))
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     flags = {a for a in sys.argv[1:] if a.startswith("--")}
@@ -866,6 +889,7 @@ def main():
             ("whole buffers", lambda: whole_buffers(tool, work, quick)),
             ("closed and panics", lambda: closed_and_panics(tool, work, paths)),
             ("tasks and embedded", lambda: tasks_and_embedded(tool, work, sets, paths)),
+            ("lz4 buffers", lambda: windows or lz4_buffers(ironc, work, env, extra_env, quick)),
             ("web target", lambda: web_refusal(ironc, work)),
         ]
         for label, stage in stages:
