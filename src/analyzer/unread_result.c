@@ -26,6 +26,7 @@ typedef struct {
     const char      *name;
     const Iron_Type *type;
     Iron_Span        span;
+    bool             answers;    /* a list of them: what the tasks of a TaskGroup answered */
     bool             read;
 } Held;
 
@@ -41,8 +42,16 @@ static void hold(Walk *w, const Iron_Node *decl, const char *name, const Iron_Ty
     /* `_` drops the value on purpose; `__match_N` is not in the source. */
     if (!name || strcmp(name, "_") == 0 || iron_is_match_result_name(name)) return;
     if (!iron_type_carries_result(type)) return;
-    Held h = { decl, name, type, span, false };
+    Held h = { decl, name, type, span, false, false };
     arrput(w->held, h);
+}
+
+/* `val answers = g.race(tasks)` (#3348). */
+static void hold_answers(Walk *w, const Iron_Node *decl, const char *name, const Iron_Node *init,
+                         Iron_Span span) {
+    ptrdiff_t before = arrlen(w->held);
+    hold(w, decl, name, iron_task_group_answer(init), span);
+    if (arrlen(w->held) > before) w->held[before].answers = true;
 }
 
 /* `val name`, without the value. */
@@ -70,6 +79,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             const Iron_Type *t = vd->declared_type;
             if (vd->binding_count == 0) {
                 hold(w, n, vd->name, t, name_span(vd->span, vd->name));
+                hold_answers(w, n, vd->name, vd->init, name_span(vd->span, vd->name));
             } else if (t && t->kind == IRON_TYPE_TUPLE) {
                 for (int i = 0; i < vd->binding_count && i < t->tuple.elem_count; i++)
                     hold(w, n, vd->binding_names[i], t->tuple.elem_types[i], vd->span);
@@ -79,6 +89,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_VAR_DECL: {
             const Iron_VarDecl *vd = (const Iron_VarDecl *)n;
             hold(w, n, vd->name, vd->declared_type, name_span(vd->span, vd->name));
+            hold_answers(w, n, vd->name, vd->init, name_span(vd->span, vd->name));
             return true;
         }
         case IRON_NODE_ASSIGN: {
@@ -118,6 +129,10 @@ static void report(const Held *h, Iron_Arena *arena, Iron_DiagList *diags) {
         snprintf(msg, sizeof(msg),
                  "the task '%s' is never awaited, so the '%s' it returns is not used",
                  h->name, iron_type_to_string(h->type->object.elem, arena));
+    else if (h->answers)
+        snprintf(msg, sizeof(msg),
+                 "'%s' is never read, so the answers it holds are not used, and each is a '%s'",
+                 h->name, iron_type_to_string(h->type, arena));
     else
         snprintf(msg, sizeof(msg), "'%s' is never read, so the '%s' it holds is not used",
                  h->name, iron_type_to_string(h->type, arena));

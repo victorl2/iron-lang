@@ -1,0 +1,107 @@
+-- Two lists beside each other a dozen steps down: one is read in a loop or
+-- through a view while the other changes, by name, by a method, and by a
+-- function that is given the outermost object. And a tree whose names grow at
+-- every depth while a list near the root is read (#1738).
+func label(i: Int) -> String { return "label number {i} long enough for the heap" }
+object Leaf {
+    var bids: [String]
+    var asks: [String]
+    var hits: Int
+    init() {
+        self.bids = [label(1), label(2)]
+        self.asks = [label(3)]
+        self.hits = 0
+    }
+    func add_ask(i: Int) { self.asks.push(label(i)) }
+}
+object Venue {
+    var venue: Leaf
+    init() { self.venue = Leaf() }
+}
+object Book {
+    var book: Venue
+    init() { self.book = Venue() }
+}
+object Side {
+    var side: Book
+    init() { self.side = Book() }
+}
+object Levels {
+    var levels: Side
+    init() { self.levels = Side() }
+}
+object Region {
+    var region: Levels
+    init() { self.region = Levels() }
+}
+object Desk {
+    var desk: Region
+    init() { self.desk = Region() }
+}
+object Group {
+    var group: Desk
+    init() { self.group = Desk() }
+}
+object Feed {
+    var feed: Group
+    init() { self.feed = Group() }
+}
+object Shard {
+    var shard: Feed
+    init() { self.shard = Feed() }
+}
+object Slot {
+    var slot: Shard
+    init() { self.slot = Shard() }
+}
+object Store {
+    var store: Slot
+    init() { self.store = Slot() }
+}
+func add_to(var w: Store) { w.store.slot.shard.feed.group.desk.region.levels.side.book.venue.asks.push(label(20)) }
+func hit(var w: Store) { w.store.slot.shard.feed.group.desk.region.levels.side.book.venue.hits += 1 }
+object Node {
+    var kids: [Node]
+    var tags: [String]
+    var names: [String]
+    init() {
+        self.kids = []
+        self.tags = [label(5)]
+        self.names = []
+    }
+}
+func tree(depth: Int) -> Node {
+    var n = Node()
+    if depth > 0 { n.kids.push(tree(depth - 1)) }
+    return n
+}
+func name_all(var n: Node) {
+    n.names.push(label(6))
+    if n.kids.len() > 0 { name_all(n.kids[0]) }
+}
+func count(n: Node) -> Int {
+    if n.kids.len() == 0 { return n.names.len() }
+    return n.names.len() + count(n.kids[0])
+}
+var world: Store = Store()
+var root: Node = tree(11)
+func grow() { world.store.slot.shard.feed.group.desk.region.levels.side.book.venue.add_ask(30) }
+func name_root() { name_all(root) }
+//iron:borrow
+func main() {
+    var w = Store()
+    for b in w.store.slot.shard.feed.group.desk.region.levels.side.book.venue.bids {
+        w.store.slot.shard.feed.group.desk.region.levels.side.book.venue.asks.push(label(10))
+        w.store.slot.shard.feed.group.desk.region.levels.side.book.venue.add_ask(11)
+        add_to(w)
+        hit(w)
+        println(b)
+    }
+    println("{w.store.slot.shard.feed.group.desk.region.levels.side.book.venue.asks.len()} {w.store.slot.shard.feed.group.desk.region.levels.side.book.venue.hits}")
+    val v = world.store.slot.shard.feed.group.desk.region.levels.side.book.venue.bids.view()
+    grow()
+    println(v[1])
+    val t = root.kids[0].kids[0].tags.view()
+    name_root()
+    println("{t[0]} {count(root)}")
+}

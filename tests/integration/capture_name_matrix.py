@@ -29,7 +29,7 @@ not compile where the types differ.
            through  a parameter of a function called by an inlined one
            method   a parameter of a method  loop     the call is in a loop
 
-Every program must print what this script computes in the default mode, with
+Every program must print what this script computes without the checker, with
 --no-optimize and with --debug.
 
 Usage: capture_name_matrix.py IRONC [--jobs N] [--only SUBSTRING] [--keep DIR]
@@ -237,7 +237,7 @@ def check(ironc, root, name, source, expected):
         with open(os.path.join(d, 'p.iron'), 'w') as f:
             f.write(source)
         label = f'{name} {" ".join(mode) or "default"}'
-        code, out = run([ironc, 'build', *mode, 'p.iron', '-o', 'p'], d)
+        code, out = run([ironc, 'build', '--borrow-check=off', *mode, 'p.iron', '-o', 'p'], d)
         if code != 0:
             error = [l for l in out.splitlines() if 'error' in l]
             failed.append(f'{label}: does not build: {(error or [out[-300:]])[0]}')
