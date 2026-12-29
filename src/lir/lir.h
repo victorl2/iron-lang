@@ -4,6 +4,7 @@
 #include "diagnostics/diagnostics.h"
 #include "analyzer/types.h"
 #include "util/arena.h"
+#include "util/name_index.h"
 #include "parser/ast.h"
 #include "vendor/stb_ds.h"
 #include <stdbool.h>
@@ -288,6 +289,12 @@ struct IronLIR_Instr {
              * under -Werror=switch-enum and stay untouched. Default NULL
              * via alloc_instr's memset. */
             const char *global_name;
+            /* With global_name: a local of `main` that the frame loop of a
+             * web build goes on using (web_main_loop_split.c), and not a
+             * module-level binding. The static is declared by the first
+             * function that names it, and `_vN` is a macro for it, so the
+             * emitter reads and writes it as it does a local. */
+            bool        frame_static;
             IronLIR_ValueId reference_param; /* slot aliases this incoming var parameter, or zero */
             /* The slot is the caller's place of the parameter
              * reference_param names (IronLIR_Func.param_lends_source): it
@@ -1013,7 +1020,7 @@ struct IronLIR_Func {
      * from, NULL for lambdas, spawn bodies and glue (#1133). */
     const struct Iron_Node *source_decl;
 
-    /* PARM-02: see the block comment above web_frame_captures. */
+    /* The var parameter flags select the C by-reference ABI and exclude caller-owned storage from value optimizations. */
     bool              *param_is_var;
     bool              *param_is_lent; /* const pointer to caller storage */
     /* A parameter that is given the address of the caller's place beside
@@ -1023,11 +1030,6 @@ struct IronLIR_Func {
      * function takes of the parameter is taken at the address (an ALLOCA
      * with source_param). NULL: none. */
     bool              *param_lends_source;
-
-    /* The var parameter flags select the C by-reference ABI and exclude caller-owned storage from value optimizations. */
-    Iron_CaptureEntry *web_frame_captures;
-    int                web_frame_capture_count;
-    IronLIR_ValueId   *web_frame_slots;  /* the ALLOCA of each web_frame_captures entry */
 
     /* Phase 20 PTR-10 (Plan 20-02b): propagated from
      * IronHIR_Func.takes_local_addr (which mirrors Iron_FuncDecl /
@@ -1119,12 +1121,16 @@ struct IronLIR_Module {
 
     IronLIR_Func      **funcs;         /* stb_ds array */
     int                func_count;
+    Iron_NameIndex    *func_index;     /* iron_lir_module_find_func */
 
     /* Module globals (2026-07 remediation): declaration-order, arena-owned.
      * NULL/0 when no top-level binding is referenced (iron_lir_module_create
      * memsets the struct, so builds without globals are byte-identical). */
     IronLIR_Global    *globals;
     int                global_count;
+    /* One round of the frame loop of a web build, made from `main` by
+     * iron_lir_web_main_loop_split; NULL when there is no such loop. */
+    IronLIR_Func      *web_frame;
     /* Mirror of IronHIR_Module.library_inits (arena-owned). */
     const char       **library_inits;
     int                library_init_count;
@@ -1143,6 +1149,10 @@ struct IronLIR_Module {
     bool               implementor_parts_known;
     /* Some call carries IronLIR_Instr.call.hold_for. */
     bool               has_callee_holds;
+    /* An object declared `nocopy` can end with a function value: a closure
+     * of the module owns a share of a variable or a handle one can lie in
+     * (#3234, type_ends_nocopy in hir_to_lir.c). */
+    bool               closures_end_nocopy;
     /* The interfaces whose `[I, unordered]` loops hir_to_lir wrote by
      * position (#2286, iron_lir_ifaces_changed_by_position): such a loop
      * reads each element through the order of the list, and the emitter
@@ -1179,6 +1189,16 @@ void           iron_lir_func_destroy(IronLIR_Func *fn);
 IronLIR_Func   *iron_lir_func_create(IronLIR_Module *mod, const char *name,
                                     IronLIR_Param *params, int param_count,
                                     Iron_Type *return_type);
+
+/* The first function of the name in the order of `funcs`, or NULL. */
+IronLIR_Func *iron_lir_module_find_func(const IronLIR_Module *mod, const char *name);
+/* All of them, for a caller that wants another than the first:
+ *     for (int i = iron_lir_module_first_func(mod, name); i >= 0;
+ *          i = iron_lir_module_next_func(mod, i)) ... mod->funcs[i] ... */
+int iron_lir_module_first_func(const IronLIR_Module *mod, const char *name);
+int iron_lir_module_next_func(const IronLIR_Module *mod, int i);
+/* After functions were taken out of `funcs`. */
+void iron_lir_module_funcs_removed(IronLIR_Module *mod);
 
 IronLIR_Block  *iron_lir_block_create(IronLIR_Func *func, const char *label);
 
@@ -1381,6 +1401,9 @@ void iron_lir_phi_add_incoming(IronLIR_Instr *phi, IronLIR_ValueId value,
 
 /* Helpers */
 bool iron_lir_is_terminator(IronLIR_InstrKind kind);
+
+/* Set preds and succs of every block from the terminators (lir_optimize.c). */
+void iron_lir_rebuild_cfg_edges(IronLIR_Func *fn);
 
 /* Fixed operands followed by the instruction's variable-length operands.
  * Both the optimizer and verifier must see every use of a value. */

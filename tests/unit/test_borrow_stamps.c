@@ -301,11 +301,12 @@ void test_json_report_is_stable(void) {
     char *a = render(res, true);
     char *b = render(res, true);
     TEST_ASSERT_EQUAL_STRING(a, b);
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(a, "\"version\": 1"), a);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(a, "\"version\": 2"), a);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(a,
         "{\"group\": \"package\", \"file\": \"src/main.iron\", \"line\": 1, \"name\": \"c_abs\", "
         "\"stamp\": \"foreign\", \"enforcement\": \"off\", \"summary\": \"none\", "
-        "\"violations\": 0, \"reason\": null, \"fully_verified\": false}"), a);
+        "\"violations\": 0, \"reason\": null, \"fully_verified\": false, "
+        "\"origin\": \"trusted_declaration\"}"), a);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(a,
         "\"reason\": {\"code\": \"E0375\", \"line\": 23, \"message\": \"a \\\"quoted\\\" reason\"}"), a);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(a, "\"name\": \"test \\\"adds\\\"\""), a);

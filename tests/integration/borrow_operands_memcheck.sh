@@ -169,6 +169,17 @@
 #       changed_array_loop_variable_renamed_and_stored_again (#3104): the
 #       element, or what its array lies in, was taken out by value and
 #       stored again before the call.
+#       changed_array_loop_variable_replaced_where_stored_again,
+#       changed_array_loop_variable_replaced_in_a_variable,
+#       changed_array_loop_variable_replaced_all_zero (#3233): and is
+#       replaced there under the call, without memory of its own or after
+#       it was changed.
+#       changed_array_loop_variable_replaced_in_an_interface_value,
+#       changed_array_loop_variable_replaced_behind_its_owner (#3234): and
+#       what is replaced under the call only owns the element.
+#       kept_lent_array_loop_variable_own_type_replaced: a call lent the
+#       object in its own type goes on with the copy of the loop when it is
+#       replaced there.
 #       changed_loop_variable_nocopy_field, _nocopy_receiver,
 #       changed_array_loop_variable_nocopy_itself,
 #       changed_loop_variable_nocopy_stored_again,
@@ -654,6 +665,9 @@ for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
         # `for` fixtures measure is the keep of the loop variable (#2136).
         quiet_for_*) pat="${FOR_KEEPS}" ;;
         quiet_stage_*) pat="${STAGE_KEEPS}" ;;
+        # The guard of the bytes a lent value lies in, not the count of the
+        # handle they are read through (#3478).
+        quiet_guard_*) pat='iron_lent_guard' ;;
         *) pat="${KEEPS}" ;;
     esac
     if grep -qE "${pat}" <<< "${b}"; then echo "${b}"; fail "${fn} keeps an operand that nothing can free"; fi
@@ -666,13 +680,14 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     pat="${KEEPS}"
     case "${fn}" in
         kept_stage_*) pat="${STAGE_KEEPS}" ;;
+        kept_guard_*) pat='iron_lent_guard' ;;
         # The pin of the list itself (#2881).
         kept_nested_*) pat='iron_list_iter_pin|_hold_pin' ;;
     esac
     grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 61 ] && [ "${costly}" -ge 57 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 65 ] && [ "${costly}" -ge 64 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.

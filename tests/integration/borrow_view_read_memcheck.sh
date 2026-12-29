@@ -423,6 +423,7 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_later_closure_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_reordered_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_left_in_variable_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_bounded_shorter_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_given_closure_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_call_element_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_param_lent_near_misses.iron" \

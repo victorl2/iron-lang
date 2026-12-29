@@ -127,11 +127,7 @@ static bool module_has_user_drop(IronLIR_Module *module, const char *type_name) 
         dn[ci] = (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch;
     }
     memcpy(dn + tl, "_drop", 6);
-    for (int mf = 0; mf < module->func_count; mf++)
-        if (module->funcs[mf] && module->funcs[mf]->name &&
-            strcmp(module->funcs[mf]->name, dn) == 0)
-            return true;
-    return false;
+    return iron_lir_module_find_func(module, dn) != NULL;
 }
 
 /* ── SoA/AoS layout selection helpers (Phase 48-02) ─────────────────────── */

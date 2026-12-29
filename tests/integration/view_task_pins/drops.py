@@ -164,7 +164,7 @@ def cells():
 func change() {{ {change}  done.send(1) }}
 func start() {{
     val h = shared D()
-    val t = spawn("a") {{ {WAIT}  println("{{h.n}}") }}
+    spawn("a") {{ {WAIT}  println("{{h.n}}") }}
 }}
 func main() {{
     start()

@@ -292,7 +292,9 @@ tests/integration/narrowed_pin/stopped_function_value.iron | E0377 | correct-rej
 tests/raylib/nowindow/audio_ownership.iron | E0375 | correct-rejection
 tests/raylib/nowindow/freed_resources.iron | E0375 | correct-rejection
 tests/raylib/window/freed_gpu_resources.iron | E0375 | correct-rejection
+tests/raylib/web/c_functions.iron | E0374 | raw-memory
 tests/integration/operand_kept/changed_array_loop_variable_renamed_and_stored_again.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_array_loop_variable_replaced_in_a_variable.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_array_loop_variable_stored_again.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_large_variant_nocopy.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_interface_list_element.iron | E0377 | correct-rejection

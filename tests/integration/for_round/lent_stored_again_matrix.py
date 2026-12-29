@@ -26,6 +26,7 @@ that is changed under the call, and runs otherwise.
   target   what the function value changes: the object given (`own`), the
            other one of the array (`other`), one of another array (`far`),
            nothing (`none`); `release` replaces what holds the object
+           with another one, `spare` what holds the other one (#3233)
 
   lent_stored_again_matrix.py IRONC WORKDIR [-j N] [--list]
                    [--only SUBSTRING] [--stride N] [--valgrind] [--expect-stale]
@@ -156,7 +157,7 @@ MOVES = {
     'gone': ('list', FIXED, 'gs[0].xs', 'val t = gs.remove(0)'),
 }
 BETWEENS = ('none', 'changed', 'assigned')
-TARGETS = ('own', 'other', 'far', 'none', 'release')
+TARGETS = ('own', 'other', 'far', 'none', 'release', 'spare')
 
 
 def program(kind, move):
@@ -249,6 +250,7 @@ func act() {{
     if target == "other" {{ chg(2) }}
     if target == "far" {{ chg(22) }}
     if target == "release" {{ put(1) }}
+    if target == "spare" {{ put(2) }}
 }}
 func use(p: {pty}, f: func() -> Void) -> String {{
     f()
@@ -274,21 +276,23 @@ def expected(kind, move, between, target):
     if target == 'own':
         return ('stop',)
     if target == 'release':
-        # An object that was changed since, one replaced in a variable and
-        # one that owns no memory are not found when they are released: the
-        # callee reads the object as it ended.
-        # Nor does releasing one stop a call that was lent the loop's copy of
-        # it in its own type, which keeps what it owns (#3106).
-        if kind in WEAK + OWN_TYPE or between != 'none' or move == 'field':
+        # The assignment knows the type of what it replaces, so the object
+        # is found also when it owns no memory, was changed since it left
+        # or lies in a variable of its own (#3233).
+        # But a call that was lent the loop's copy of it in its own type goes
+        # on: the loop keeps what its copy owns (#3106).
+        if kind in OWN_TYPE:
             return ('ok', 'stop', 'pin')
         return ('stop',)
     if target == 'far' and between != 'none' and kind in NO_VAL:
         # Nothing tells the changed object from one of another array.
         return ('ok', 'stop')
-    if target == 'other' and between != 'none' and kind in WEAK + ('inner',):
+    if target in ('other', 'spare') and between != 'none' and kind in WEAK + ('inner',):
         # (`inner`: the object in it that is changed is a number)
         # It may have the value the other one left with.
         return ('ok', 'stop')
+    if target == 'spare' and kind == 'owner':
+        return ('ok', 'pin')    # (the round pins the list of each element)
     return ('ok',)
 
 
@@ -303,7 +307,7 @@ def run_one(ironc, work, kind, move, valgrind):
         return [(name, 'fail', 'does not build: ' + (b.stderr + b.stdout)[:600])]
     out = []
     for between, target in itertools.product(BETWEENS, TARGETS):
-        if move in ('optelem', 'optlist') and target == 'other':
+        if move in ('optelem', 'optlist') and target in ('other', 'spare'):
             continue            # (it is not looked up in there)
         want = expected(kind, move, between, target)
         cell = f'{name}_{between}_{target}'

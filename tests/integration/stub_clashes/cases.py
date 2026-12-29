@@ -92,6 +92,16 @@ pub func holds_el(m: ViewMut[El]) {
     m[0].items = [name(9)]
     println(v[0])
 }
+-- The same through a view parameter that the function assigns (#3198).
+pub func refill_on(var m: ViewMut[El]) {
+    m[0].items = [name(9)]
+    m = m.slice(0, 1)
+}
+pub func holds_el_on(var m: ViewMut[El]) {
+    val v = shelves[0].els[0].items.view()
+    refill_on(m)
+    println(v[0])
+}
 pub func holds_first(var p: [Shelf]) {
     val v = shelves[0].els[0].items.view()
     fill_first(p)
@@ -226,6 +236,15 @@ CASES = {
     'near_write_through_result_changes': (
         'func keep(v: View[String]) {\n    fill_shelf()\n    println(v[0])\n}\n',
         'keep(shelves[0].spare.view())', OK, OK),
+    # A write through a view parameter that the function assigns (#3198).
+    'write_through_assigned': (
+        'func go() {\n    var m = shelves[0].els.view_mut()\n    holds_el_on(m)\n}\n', 'go()', NO, NO),
+    'write_through_assigned_changes': (
+        'func keep(var m: ViewMut[El]) {\n    val v = shelves[0].els[0].items.view()\n'
+        '    refill_on(m)\n    println(v[0])\n}\n'
+        'func go() {\n    var m = shelves[0].els.view_mut()\n    keep(m)\n}\n', 'go()', NO, NO),
+    'near_write_through_assigned': (
+        'func go() {\n    var m = others[0].els.view_mut()\n    holds_el_on(m)\n}\n', 'go()', OK, OK),
     # A change behind a handle without a name (#2909), under a view behind a
     # global handle: every build. Where the holder is given its handle beside
     # the function the change may be of another object: the checker says it,

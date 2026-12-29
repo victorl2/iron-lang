@@ -533,6 +533,15 @@ pointer, a view or a function without a declared summary are marked
 `"summary": "assumed"` there: for them the checker assumes the default,
 that they keep nothing. Read the C code behind each one, and keep what it
 keeps inside the `//iron:noborrow` function that calls it.
+<!-- unreleased -->
+
+Those counts are of the whole package. To see what the program itself
+depends on, read the part of the report headed `entry point main`: each
+vouched, foreign or unverified function `main` can reach, with the calls that
+lead there (`main -> bridge (vouched) -> c_fill (assumed)`). In the JSON it is
+`entry`, sorted and stable, so CI can compare it with a list you reviewed
+(manual, section 6.9.2).
+<!-- /unreleased -->
 
 ## Libraries
 
