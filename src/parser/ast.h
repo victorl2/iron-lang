@@ -288,6 +288,9 @@ typedef struct {
     /* Names kept for error recovery after removing an object that
      * redeclares one from a library (#1903). */
     struct Iron_RejectedObject *rejected_objects;
+    /* What runs before main, including the libraries this one uses. */
+    uint8_t       initializer_caps;
+    bool          initializer_caps_known;
 } Iron_Program;
 
 /* ── Phase 3 NAV-15: sealed-AST contract debug enforcement ───────────────────
