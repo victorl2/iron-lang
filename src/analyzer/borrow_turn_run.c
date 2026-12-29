@@ -149,6 +149,7 @@ typedef struct {
     Reach            reach;     /* of what is shared: how it was come to */
     bool             given;     /* the turn's own, and put where others find it */
     bool             by_hand;   /* an atomic or a channel */
+    bool             in_call;   /* a call has it: not known there any more once another object is put in its place */
     bool             either;    /* a call has `base` itself or a copy: what changes there is not known here */
     int              maker;     /* in Run.made: the declaration whose initializer made it */
     int              base;      /* what it is a copy of, where it has no slot; -1 */
@@ -1599,6 +1600,15 @@ static Val read_place(Run *r, Place p, const Iron_Type *type) {
 
 static void write_place(Run *r, Place p, Val v, const Iron_Type *type) {
     if (r->left) return;
+    const Slot *slot = p.local ? NULL : slot_in(r, p.at, p.name);
+    Val old = p.local ? r->bindings[p.at].v : slot ? slot->v : unknown(0);
+    if (old.kind == V_OBJ && !(v.kind == V_OBJ && v.obj == old.obj)) {
+        if (r->objs[old.obj].in_call) {
+            arrsetlen(r->objs[old.obj].slots, 0);
+            r->objs[old.obj].lost = true;
+        }
+        seen_by_calls(r, old.obj, NULL);
+    }
     if (p.local) {
         r->bindings[p.at].v = v;
     } else {
@@ -1675,7 +1685,10 @@ static Go run_statement(Run *r, const Iron_Node *s);
 static Val passed(Run *r, Val v, bool lent) {
     if (v.kind != V_OBJ) return v;
     const Iron_ObjectDecl *is = r->objs[v.obj].type;
-    if (is && is->is_nocopy && !r->objs[v.obj].built) return v;   /* there is only the one */
+    if (is && is->is_nocopy && !r->objs[v.obj].built) {   /* there is only the one */
+        r->objs[v.obj].in_call = true;
+        return v;
+    }
     bool built = r->objs[v.obj].built;
     r->either = lent || r->objs[v.obj].lent;
     v = copied(r, v, false);
@@ -1966,6 +1979,17 @@ static const Iron_ObjectDecl *type_behind(Run *r, int obj, const Iron_InterfaceD
     return NULL;
 }
 
+/* The parts of the list or the view that `e` is. */
+static const Iron_Type *part_of(const Iron_Node *e) {
+    const Iron_Type *t = behind(type_of(without_address(e)));
+    return !t ? NULL : t->kind == IRON_TYPE_ARRAY ? t->array.elem : t->kind == IRON_TYPE_VIEW ? t->view.elem : NULL;
+}
+
+static bool same_length(Run *r, int obj, const Iron_Node *e) {
+    const Iron_Type *part = part_of(e);
+    return same_at_any_time(r, obj, part ? "[0]" : "", part);
+}
+
 static Val eval_method(Run *r, const Iron_Node *e) {
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
     const Iron_Node *decl = iron_borrow_call_target(r->table, e);
@@ -1998,7 +2022,8 @@ static Val eval_method(Run *r, const Iron_Node *e) {
         (recv.kind == V_REF || recv.kind == V_OBJ) && r->objs[recv.obj].list && !r->objs[recv.obj].lost)
         return (Val){ .kind = V_REF, .obj = recv.obj };
     if (mc->intrinsic == IRON_INTR_VIEW_LEN && recv.kind == V_REF)
-        return r->objs[recv.obj].len >= 0 && !r->objs[recv.obj].lost ? number(r->objs[recv.obj].len) : unknown(0);
+        return !same_length(r, recv.obj, object) ? stop(r)
+             : r->objs[recv.obj].len >= 0 && !r->objs[recv.obj].lost ? number(r->objs[recv.obj].len) : unknown(0);
     if (mc->intrinsic || mc->is_builtin_to_string) {
         if (!is_scalar(type_of(object))) return stop(r);
         uint64_t key = name_of(16, hash_str(17, mc->method) | 1, key_of(r, recv));
@@ -2085,6 +2110,7 @@ static Val eval_call(Run *r, const Iron_Node *e) {
         if (strcmp(id->name, "len") == 0 && ce->arg_count == 1) {
             Val v = eval(r, ce->args[0]);
             if (r->left || (v.kind != V_REF && v.kind != V_OBJ) || !r->objs[v.obj].list || r->objs[v.obj].lost) return unknown(0);
+            if (!same_length(r, v.obj, ce->args[0])) return stop(r);
             const Obj *o = &r->objs[v.obj];
             return o->len >= 0 ? number(o->len) : o->shared ? datum(name_of(10, hash_str(11, o->path) | 1, 1)) : unknown(0);
         }
@@ -2148,6 +2174,10 @@ static Val eval_name(Run *r, const Iron_Node *e) {
 static Val eval(Run *r, const Iron_Node *e) {
     if (!e || r->left) return stop(r);
     if (++r->steps > r->steps_max) return stop(r);
+    /* A pointer leads to a place, and what lies there may be replaced. Only
+     * the object that was there when it was made is known here. */
+    const Iron_Type *is = bare(type_of(e));
+    if (is && is->kind == IRON_TYPE_PTR && e->kind != IRON_NODE_NULL_LIT) return stop(r);
     switch ((int)e->kind) {
         case IRON_NODE_INT_LIT: {
             const char *s = ((const Iron_IntLit *)e)->value;
@@ -2402,15 +2432,13 @@ static int plain_operator(int op) {
     }
 }
 
-static bool is_pointer(const Iron_Type *t) { t = bare(t); return t && t->kind == IRON_TYPE_PTR; }
-
 static Go run_one(Run *r, const Iron_Node *s) {
     switch ((int)s->kind) {
         case IRON_NODE_BLOCK: return run_block(r, s);
         case IRON_NODE_VAL_DECL: {
             const Iron_ValDecl *d = (const Iron_ValDecl *)s;
             if (d->binding_count == 0) {
-                Val v = is_pointer(d->declared_type) ? eval(r, d->init) : kept(r, d->init);
+                Val v = kept(r, d->init);
                 if (!r->left) bind(r, s, d->name, v);
                 return GO_ON;
             }
@@ -2428,7 +2456,7 @@ static Go run_one(Run *r, const Iron_Node *s) {
         }
         case IRON_NODE_VAR_DECL: {
             const Iron_VarDecl *d = (const Iron_VarDecl *)s;
-            Val v = !d->init ? unknown(0) : is_pointer(d->declared_type) ? eval(r, d->init) : kept(r, d->init);
+            Val v = d->init ? kept(r, d->init) : unknown(0);
             if (!r->left) bind(r, s, d->name, v);
             return GO_ON;
         }
@@ -2440,7 +2468,7 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 return GO_ON;
             }
             if (a->op == (Iron_OpKind)IRON_TOK_ASSIGN) {
-                Val v = is_pointer(type) ? eval(r, a->value) : kept(r, a->value);
+                Val v = kept(r, a->value);
                 Place p;
                 if (place_of(r, a->target, &p)) write_place(r, p, v, type);
                 return GO_ON;

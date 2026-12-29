@@ -198,6 +198,10 @@ OWN = {
     # The parameter is what was given, though the caller's value changes.
     "interface given while it changes": ("interface Cell {\n    func inc()\n    readonly func value() -> Int\n}\nobject CA impl Cell {\n    var v: Int\n    init(v: Int) { self.v = v }\n    func inc() { self.v += 1 }\n    readonly func value() -> Int { return self.v }\n}\nfunc both(var a: Cell, b: Cell) -> Int {\n    a.inc()\n    return b.value()\n}", "var h: Cell = CA(1)\nif both(h, h) == 2 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
     "pointer": ("object Ctr {\n    var c: Int\n    init() { self.c = 0 }\n    readonly func get() -> Int { return self.c }\n}\nfunc next(c: shared Ctr) -> Int {\n    c.c += 1\n    return c.c\n}", "var v = Ctr()\nval p: *Ctr = v\nv.c = 5\nif p.c == 0 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
+    "length by a function after a change": ("func go(i: Int, k: Int) { if k == 2 { put(pages[i % 2]) } else { put(pages[i]) } }\nfunc again() {\n    val xs: shared [Int] = shared [1, 2]\n    xs.push(3)\n    val k = len(xs)\n    for i in range(8) parallel { go(i, k) }\n}", "put(pages[i])", 16, "", "again()"),
+    "pointer in an object": ("object Ctr {\n    var c: Int\n    init() { self.c = 0 }\n}\nobject Hp { val p: *Ctr }", "var v = Ctr()\nval h = Hp(v)\nv.c = 5\nif h.p.c == 0 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
+    "pointer to what is replaced": ("object Ctr {\n    var c: Int\n    init(c: Int) { self.c = c }\n}", "var v = Ctr(0)\nval p: *Ctr = v\nv = Ctr(5)\nif p.c == 0 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
+    "only one, replaced in a call": ("nocopy object One { val c: Int }\nfunc both(n: One, var m: One) -> Int {\n    m = One(9)\n    return n.c\n}", "var n = One(1)\nif both(n, n) == 1 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
     "copy block of a map": ("object Cp {\n    var c: Int\n    init(c: Int) { self.c = c }\n    copy { self.c += 100 }\n}", "var m: Map[Int, Cp] = Map()\nm.put(1, Cp(1))\nif m.get(1).c == 1 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
 }
 
