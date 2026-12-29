@@ -4,7 +4,7 @@
 # The variable of such a loop reads its element where the element lies
 # once a method has changed it (#2218, #2327, #2473), so a view of a String
 # or of a list in it pointed into what the element owned when the view was
-# made, and a default build read freed memory after the next change in
+# made, and a build without the checker read freed memory after the next change in
 # place.
 #   for_round_iface_view/kept_*.iron    a view of a String in the variable
 #       (made of the variable narrowed by `is`, of the binding of an arm of
@@ -26,7 +26,7 @@
 #   for_round_iface_view_stops/*.iron   a view of a list in the variable is
 #       read after the list was replaced or grew out of its buffer: the
 #       program stops at the pin of the keep, without a memory error. A
-#       default build accepts each or rejects it with E0377 alone (#2840).
+#       unchecked build accepts each or rejects it with E0377 alone (#2840).
 #   for_round_iface_view_stops/builder_*.iron   the bytes of a
 #       StringBuilder in the variable are read after the builder grew out
 #       of its buffer or was finished (#2883): the program stops at the pin
@@ -36,15 +36,18 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
-# Accepted in the default mode, or rejected with E0377 alone when the view
+# Accepted without the checker, or rejected with E0377 alone when the view
 # is of a part of a global that code which is called changes (#2840).
 every=0
 default_check() {
     local out
     out="$("${IRONC}" check "$1" 2>&1)" && return 0
     grep -q 'error\[E0377\]' <<< "${out}" && [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
-        { echo "${out}"; fail "rejected in the default mode, not by E0377 alone: $1"; }
+        { echo "${out}"; fail "rejected without the checker, not by E0377 alone: $1"; }
     every=$((every + 1))
 }
 command -v valgrind > /dev/null 2>&1 || { echo "for_round_iface_view_memcheck SKIPPED (no valgrind)"; exit 0; }
@@ -60,7 +63,7 @@ for f in "${TESTS}"/integration/for_round_iface_view/*.iron; do
     if [ "${kind}" = "kept" ]; then
         default_check "${f}"
     else
-        out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+        out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected without the checker: ${f}"; }
     fi
     for mode in "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)"

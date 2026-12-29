@@ -38,7 +38,9 @@ for f in "${DIR}"/accept_*.iron; do
     [ -z "${err}" ] || { echo "${err}"; fail "diagnostic in: ${f}"; }
     out="$("${IRONC}" check "${f}" --borrow-check=strict --borrow-check-path=dep/=off \
            --report-borrow=json 2>/dev/null)" || fail "no report: ${f}"
-    grep '"name": "main"' <<< "${out}" | grep -q '"fully_verified": true' \
+    # Not `| grep -q`: it ends at the first match, and with pipefail the
+    # first grep, still writing, would fail the pipe.
+    grep '"name": "main"' <<< "${out}" | grep '"fully_verified": true' > /dev/null \
         || { grep '"name": "main"' <<< "${out}"; fail "main is not fully verified: ${f}"; }
     bad="$(grep '"group": "stdlib"' <<< "${out}" | grep '"stamp": "verified"' | grep '"fully_verified": false')"
     [ -z "${bad}" ] || { echo "${bad}"; fail "standard library function not fully verified (${f})"; }
@@ -59,7 +61,7 @@ out="$("${IRONC}" check "${DIR}/accept_only_prints.iron" --borrow-check=strict -
     || { echo "${out}"; fail "json report of accept_only_prints"; }
 grep -qF '"foreign_boundary": {"runtime": 1, "extern": 0, "assumed": 0, "functions": [{"name": "println", "kind": "runtime"}]}' <<< "${out}" \
     || { echo "${out}"; fail "report: foreign boundary by name"; }
-grep '"name": "main"' <<< "${out}" | grep -qF '"foreign": ["println"]' \
+grep '"name": "main"' <<< "${out}" | grep -F '"foreign": ["println"]' > /dev/null \
     || { echo "${out}"; fail "report: the foreign functions main calls"; }
 out="$("${IRONC}" check "${DIR}/accept_only_prints.iron" --borrow-check=strict --report-borrow 2>&1)" \
     || { echo "${out}"; fail "report of accept_only_prints"; }
