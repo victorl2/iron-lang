@@ -452,6 +452,9 @@ struct IronHIR_Expr {
             IronHIR_BinOp  op;
             IronHIR_Expr  *left;
             IronHIR_Expr  *right;
+            /* The step of a counter the compiler added: --check-overflow
+             * does not apply to it (#3613). */
+            bool           counter;
         } binop;
 
         /* IRON_HIR_EXPR_UNOP */

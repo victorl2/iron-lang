@@ -2388,6 +2388,32 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_negative_shift(const char *f, in
 #define iron_panic_negative_shift(...) iron_dbg_panic_negative_shift(__VA_ARGS__)
 #endif
 
+/* The result of an integer `+`, `-`, `*`, `/` or negation does not fit in its
+ * type, in a build with --check-overflow (#3613). `op` is the operator, 'n'
+ * for a negation; `type` the Iron type. For `+` and `-`, `left` is the
+ * wrapped result and not the left operand, which is computed from it: the
+ * check then keeps no value alive that the program does not. Definition in
+ * iron_panic.c; iron_int_overflow_text writes the message into buf. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn, cold))
+#endif
+void iron_panic_int_overflow(const char *site_file, int site_line, char op, const char *type,
+                             uint64_t left, uint64_t right);
+const char *iron_int_overflow_text(char *buf, size_t size, char op, const char *type,
+                                   uint64_t left, uint64_t right);
+#ifdef IRON_DEBUG_TRAPS_ON
+IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_int_overflow(const char *f, int l, char op,
+                                                            const char *type, uint64_t left,
+                                                            uint64_t right) {
+    char buf[128];
+    if (iron_debug_panic_stop(f, l, "integer overflow (%s)",
+                              iron_int_overflow_text(buf, sizeof(buf), op, type, left, right)))
+        IRON_DEBUG_BREAK();
+    iron_panic_int_overflow(f, l, op, type, left, right);
+}
+#define iron_panic_int_overflow(...) iron_dbg_panic_int_overflow(__VA_ARGS__)
+#endif
+
 /* fill(n, v) with a negative count. Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
@@ -2599,6 +2625,77 @@ IRON_CHECK_FN uint64_t iron_umod64(uint64_t a, uint64_t b,
     if (b == 0) iron_panic_div_by_zero(site_file, site_line);
     return a % b;
 }
+
+/* The counter of a loop, which the Iron compiler proved is never negative:
+ * the C compiler then drops the overflow checks that cannot fail. Written
+ * only in a build with --check-overflow. */
+#if defined(__clang__)
+#define IRON_NEVER_NEGATIVE(x) __builtin_assume((x) >= 0)
+#else
+#define IRON_NEVER_NEGATIVE(x) do { if ((x) < 0) __builtin_unreachable(); } while (0)
+#endif
+
+/* Integer arithmetic of a build with --check-overflow (#3613): what the
+ * operators written in the program are there, instead of the plain C ones.
+ * `type` is the Iron type, for the message. A division overflows in one
+ * case, the smallest value by -1. The builtins are those of GCC and clang,
+ * which add_overflow (iron_intrinsics.h) needs as well; clang-cl has them. */
+#define IRON_CHECKED_INT(S, T)                                                    \
+    IRON_CHECK_FN T iron_ck_add_##S(T a, T b, const char *type,                   \
+                                    const char *site_file, int site_line) {       \
+        T r;                                                                      \
+        if (__builtin_expect(__builtin_add_overflow(a, b, &r), 0))                \
+            iron_panic_int_overflow(site_file, site_line, '+', type,              \
+                                    (uint64_t)r, (uint64_t)b);                    \
+        return r;                                                                 \
+    }                                                                             \
+    IRON_CHECK_FN T iron_ck_sub_##S(T a, T b, const char *type,                   \
+                                    const char *site_file, int site_line) {       \
+        T r;                                                                      \
+        if (__builtin_expect(__builtin_sub_overflow(a, b, &r), 0))                \
+            iron_panic_int_overflow(site_file, site_line, '-', type,              \
+                                    (uint64_t)r, (uint64_t)b);                    \
+        return r;                                                                 \
+    }                                                                             \
+    IRON_CHECK_FN T iron_ck_mul_##S(T a, T b, const char *type,                   \
+                                    const char *site_file, int site_line) {       \
+        T r;                                                                      \
+        if (__builtin_expect(__builtin_mul_overflow(a, b, &r), 0))                \
+            iron_panic_int_overflow(site_file, site_line, '*', type,              \
+                                    (uint64_t)a, (uint64_t)b);                    \
+        return r;                                                                 \
+    }                                                                             \
+    IRON_CHECK_FN T iron_ck_neg_##S(T a, const char *type,                        \
+                                    const char *site_file, int site_line) {       \
+        T r;                                                                      \
+        if (__builtin_expect(__builtin_sub_overflow((T)0, a, &r), 0))             \
+            iron_panic_int_overflow(site_file, site_line, 'n', type,              \
+                                    (uint64_t)a, 0);                              \
+        return r;                                                                 \
+    }
+#define IRON_CHECKED_INT_DIV(S, T, MIN)                                           \
+    IRON_CHECK_FN T iron_ck_div_##S(T a, T b, const char *type,                   \
+                                    const char *site_file, int site_line) {       \
+        if (b == 0) iron_panic_div_by_zero(site_file, site_line);                 \
+        if (__builtin_expect(b == -1 && a == (MIN), 0))                           \
+            iron_panic_int_overflow(site_file, site_line, '/', type,              \
+                                    (uint64_t)a, (uint64_t)b);                    \
+        return (T)(a / b);                                                        \
+    }
+IRON_CHECKED_INT(i8,  int8_t)
+IRON_CHECKED_INT(i16, int16_t)
+IRON_CHECKED_INT(i32, int32_t)
+IRON_CHECKED_INT(i64, int64_t)
+IRON_CHECKED_INT(u8,  uint8_t)
+IRON_CHECKED_INT(u16, uint16_t)
+IRON_CHECKED_INT(u32, uint32_t)
+IRON_CHECKED_INT(u64, uint64_t)
+IRON_CHECKED_INT_DIV(i8,  int8_t,  INT8_MIN)
+IRON_CHECKED_INT_DIV(i16, int16_t, INT16_MIN)
+IRON_CHECKED_INT_DIV(i32, int32_t, INT32_MIN)
+IRON_CHECKED_INT_DIV(i64, int64_t, INT64_MIN)
+#undef IRON_CHECKED_INT
+#undef IRON_CHECKED_INT_DIV
 
 /* Float to integer conversions. In C a value outside the target's range
  * (or NaN) is undefined: Int(1.0 / 0.0) printed whatever the optimizer
@@ -3454,6 +3551,61 @@ const char *iron_fmt_int(int64_t v, char *out);
 const char *iron_fmt_uint(uint64_t v, char *out);
 
 static inline int64_t Iron_range(int64_t n) { return n; }
+
+/* The same checks written where the arithmetic is, for a program built with
+ * --check-overflow (its C defines IRON_CHECK_OVERFLOW). The C compiler
+ * follows ranges through a function before it inlines the helpers above,
+ * which every caller shares, and so could prove nothing about a check inside
+ * one. A --debug build calls them: a debugger does not enter those. */
+#if defined(IRON_CHECK_OVERFLOW) && !defined(IRON_DEBUG_TRAPS_ON)
+#define Iron_range(n) ((int64_t)(n))
+#define IRON_CK_OP(T, builtin, op, left, a, b, type, ...)                          \
+    __extension__({                                                               \
+        T _ck_a = (a), _ck_b = (b), _ck_r;                                        \
+        if (__builtin_expect(builtin(_ck_a, _ck_b, &_ck_r), 0))                   \
+            iron_panic_int_overflow(__VA_ARGS__, op, type, (uint64_t)(left), (uint64_t)_ck_b); \
+        _ck_r;                                                                    \
+    })
+#define IRON_CK_NEG(T, a, type, ...)                                              \
+    __extension__({                                                               \
+        T _ck_a = (a), _ck_r;                                                     \
+        if (__builtin_expect(__builtin_sub_overflow((T)0, _ck_a, &_ck_r), 0))     \
+            iron_panic_int_overflow(__VA_ARGS__, 'n', type, (uint64_t)_ck_a, 0);  \
+        _ck_r;                                                                    \
+    })
+#define iron_ck_add_i8(a, b, ...) IRON_CK_OP(int8_t, __builtin_add_overflow, '+', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_sub_i8(a, b, ...) IRON_CK_OP(int8_t, __builtin_sub_overflow, '-', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_mul_i8(a, b, ...) IRON_CK_OP(int8_t, __builtin_mul_overflow, '*', _ck_a, a, b, __VA_ARGS__)
+#define iron_ck_neg_i8(a, ...) IRON_CK_NEG(int8_t, a, __VA_ARGS__)
+#define iron_ck_add_i16(a, b, ...) IRON_CK_OP(int16_t, __builtin_add_overflow, '+', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_sub_i16(a, b, ...) IRON_CK_OP(int16_t, __builtin_sub_overflow, '-', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_mul_i16(a, b, ...) IRON_CK_OP(int16_t, __builtin_mul_overflow, '*', _ck_a, a, b, __VA_ARGS__)
+#define iron_ck_neg_i16(a, ...) IRON_CK_NEG(int16_t, a, __VA_ARGS__)
+#define iron_ck_add_i32(a, b, ...) IRON_CK_OP(int32_t, __builtin_add_overflow, '+', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_sub_i32(a, b, ...) IRON_CK_OP(int32_t, __builtin_sub_overflow, '-', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_mul_i32(a, b, ...) IRON_CK_OP(int32_t, __builtin_mul_overflow, '*', _ck_a, a, b, __VA_ARGS__)
+#define iron_ck_neg_i32(a, ...) IRON_CK_NEG(int32_t, a, __VA_ARGS__)
+#define iron_ck_add_i64(a, b, ...) IRON_CK_OP(int64_t, __builtin_add_overflow, '+', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_sub_i64(a, b, ...) IRON_CK_OP(int64_t, __builtin_sub_overflow, '-', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_mul_i64(a, b, ...) IRON_CK_OP(int64_t, __builtin_mul_overflow, '*', _ck_a, a, b, __VA_ARGS__)
+#define iron_ck_neg_i64(a, ...) IRON_CK_NEG(int64_t, a, __VA_ARGS__)
+#define iron_ck_add_u8(a, b, ...) IRON_CK_OP(uint8_t, __builtin_add_overflow, '+', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_sub_u8(a, b, ...) IRON_CK_OP(uint8_t, __builtin_sub_overflow, '-', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_mul_u8(a, b, ...) IRON_CK_OP(uint8_t, __builtin_mul_overflow, '*', _ck_a, a, b, __VA_ARGS__)
+#define iron_ck_neg_u8(a, ...) IRON_CK_NEG(uint8_t, a, __VA_ARGS__)
+#define iron_ck_add_u16(a, b, ...) IRON_CK_OP(uint16_t, __builtin_add_overflow, '+', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_sub_u16(a, b, ...) IRON_CK_OP(uint16_t, __builtin_sub_overflow, '-', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_mul_u16(a, b, ...) IRON_CK_OP(uint16_t, __builtin_mul_overflow, '*', _ck_a, a, b, __VA_ARGS__)
+#define iron_ck_neg_u16(a, ...) IRON_CK_NEG(uint16_t, a, __VA_ARGS__)
+#define iron_ck_add_u32(a, b, ...) IRON_CK_OP(uint32_t, __builtin_add_overflow, '+', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_sub_u32(a, b, ...) IRON_CK_OP(uint32_t, __builtin_sub_overflow, '-', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_mul_u32(a, b, ...) IRON_CK_OP(uint32_t, __builtin_mul_overflow, '*', _ck_a, a, b, __VA_ARGS__)
+#define iron_ck_neg_u32(a, ...) IRON_CK_NEG(uint32_t, a, __VA_ARGS__)
+#define iron_ck_add_u64(a, b, ...) IRON_CK_OP(uint64_t, __builtin_add_overflow, '+', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_sub_u64(a, b, ...) IRON_CK_OP(uint64_t, __builtin_sub_overflow, '-', _ck_r, a, b, __VA_ARGS__)
+#define iron_ck_mul_u64(a, b, ...) IRON_CK_OP(uint64_t, __builtin_mul_overflow, '*', _ck_a, a, b, __VA_ARGS__)
+#define iron_ck_neg_u64(a, ...) IRON_CK_NEG(uint64_t, a, __VA_ARGS__)
+#endif
 
 /* ── Iron_Pool (fixed-size thread pool) ──────────────────────────────────────
  * Iron_Pool manages a set of worker threads and a FIFO work queue.

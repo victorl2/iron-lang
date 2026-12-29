@@ -879,7 +879,10 @@ static bool emit_inline_list_hof(Iron_StrBuf *sb, int ind, IronLIR_Func *fn,
      * data[0 .. len); a list's live in its buffer, items[0 .. count). The
      * runtime's Iron_List_<T>_sum covers lists; only vectors need the loop. */
     bool is_bvec = lt->array.is_bounded;
-    if (m == M_SUM && !is_bvec) return false;
+    const char *sum_type = NULL;
+    const char *sum_check = m == M_SUM && ctx->module->check_overflow
+                                ? iron_int_check_suffix(lt->array.elem, &sum_type) : NULL;
+    if (m == M_SUM && !is_bvec && !sum_check) return false;
     const char *f_items = is_bvec ? "data" : "items";
     const char *f_count = is_bvec ? "len" : "count";
     if (get_stack_array_origin(ctx, self_arg) != IRON_LIR_VALUE_INVALID) return false;
@@ -898,6 +901,16 @@ static bool emit_inline_list_hof(Iron_StrBuf *sb, int ind, IronLIR_Func *fn,
         emit_expr_to_buf(sb, self_arg, fn, ctx, ctx->current_block_id, 0);
         iron_strbuf_appendf(sb, ".%s; _i++) ", f_count);
         emit_val(sb, instr->id);
+        if (sum_check) {
+            /* A build with --check-overflow: a total that does not fit
+             * stops the program, as the `+` of a loop would (#3613). */
+            iron_strbuf_appendf(sb, " = iron_ck_add_%s(", sum_check);
+            emit_val(sb, instr->id);
+            iron_strbuf_appendf(sb, ", ");
+            emit_expr_to_buf(sb, self_arg, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(sb, ".%s[_i], \"%s\", IRON_SITE);\n", f_items, sum_type);
+            return true;
+        }
         iron_strbuf_appendf(sb, " += ");
         if (emit_list_has_columns(ctx, lt)) {
             iron_strbuf_appendf(sb, "%s_read(", emit_type_to_c(lt, ctx));
@@ -6281,6 +6294,41 @@ static void emit_shift_expr(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func 
     iron_strbuf_appendf(sb, ", IRON_SITE)");
 }
 
+/* Integer arithmetic whose overflow stops the program (#3613), through the
+ * iron_ck_* helpers of iron_runtime.h. False, and nothing written, for an
+ * instruction that is not checked. */
+static bool emit_checked_arith(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func *fn,
+                               EmitCtx *ctx, IronLIR_BlockId use_block_id, int depth) {
+    if (!instr->overflow_checked) return false;
+    const char *type = NULL, *sfx = iron_int_check_suffix(instr->type, &type);
+    if (!sfx) return false;
+    const char *op;
+    switch ((int)instr->kind) {
+        case IRON_LIR_ADD: op = "add"; break;
+        case IRON_LIR_SUB: op = "sub"; break;
+        case IRON_LIR_MUL: op = "mul"; break;
+        case IRON_LIR_NEG: op = "neg"; break;
+        case IRON_LIR_DIV: {
+            int64_t k = 0;
+            if (emit_divisor_const_int(fn, instr->binop.right, &k) && k != 0 && k != -1)
+                return false;   /* the plain operator */
+            op = "div";
+            break;
+        }
+        default: return false;
+    }
+    iron_strbuf_appendf(sb, "iron_ck_%s_%s(", op, sfx);
+    if (instr->kind == IRON_LIR_NEG) {
+        emit_expr_to_buf(sb, instr->unop.operand, fn, ctx, use_block_id, depth + 1);
+    } else {
+        emit_expr_to_buf(sb, instr->binop.left, fn, ctx, use_block_id, depth + 1);
+        iron_strbuf_appendf(sb, ", ");
+        emit_expr_to_buf(sb, instr->binop.right, fn, ctx, use_block_id, depth + 1);
+    }
+    iron_strbuf_appendf(sb, ", \"%s\", IRON_SITE)", type);
+    return true;
+}
+
 /* Does `==` or `!=` on two values of an enum with payloads compare more than
  * the tags? Not when the enum has no equality (the checker allows only a
  * variant without payload on one side), nor when one side is written as such
@@ -6465,6 +6513,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
     /* The same holds for 32 bit values computed by a 64-bit helper
      * (iron_idiv64, iron_shl_i64, ...): `~(31 / d)` on UInt32 complemented
      * the int64_t quotient. */
+    if (emit_checked_arith(sb, instr, fn, ctx, use_block_id, depth)) return;
     if (!narrow_wrapped && instr->type &&
         (instr->type->kind == IRON_TYPE_INT8 || instr->type->kind == IRON_TYPE_INT16 ||
          instr->type->kind == IRON_TYPE_UINT8 || instr->type->kind == IRON_TYPE_UINT16 ||
@@ -8951,6 +9000,23 @@ static void emit_lent_write_checks(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLI
     }
 }
 
+/* The statement form of emit_checked_arith. */
+static bool emit_checked_stmt(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func *fn,
+                              EmitCtx *ctx, int ind, bool is_hoisted) {
+    if (!instr->overflow_checked) return false;
+    Iron_StrBuf value = iron_strbuf_create(64);
+    bool checked = emit_checked_arith(&value, instr, fn, ctx, ctx->current_block_id, 0);
+    if (checked) {
+        emit_indent(sb, ind);
+        if (!is_hoisted)
+            iron_strbuf_appendf(sb, "%s ", emit_local_decl_type(fn, instr, instr->type, ctx));
+        emit_val(sb, instr->id);
+        iron_strbuf_appendf(sb, " = %s;\n", iron_strbuf_get(&value));
+    }
+    iron_strbuf_free(&value);
+    return checked;
+}
+
 /* Escapes a literal for C source embedding: the value holds raw bytes
  * (newlines, quotes, control bytes, zero bytes), each control byte written
  * through a C escape. Octal escapes are always three digits, so a following
@@ -9315,6 +9381,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
     /* ── Arithmetic ─────────────────────────────────────────────────────── */
 
     case IRON_LIR_ADD:
+        if (emit_checked_stmt(sb, instr, fn, ctx, ind, is_hoisted)) break;
         emit_indent(sb, ind);
         if (!is_hoisted) iron_strbuf_appendf(sb, "%s ",
             emit_local_decl_type(fn, instr, instr->type, ctx));
@@ -9327,6 +9394,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         break;
 
     case IRON_LIR_SUB:
+        if (emit_checked_stmt(sb, instr, fn, ctx, ind, is_hoisted)) break;
         emit_indent(sb, ind);
         if (!is_hoisted) iron_strbuf_appendf(sb, "%s ",
             emit_local_decl_type(fn, instr, instr->type, ctx));
@@ -9339,6 +9407,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         break;
 
     case IRON_LIR_MUL:
+        if (emit_checked_stmt(sb, instr, fn, ctx, ind, is_hoisted)) break;
         emit_indent(sb, ind);
         if (!is_hoisted) iron_strbuf_appendf(sb, "%s ",
             emit_local_decl_type(fn, instr, instr->type, ctx));
@@ -9351,6 +9420,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         break;
 
     case IRON_LIR_DIV: {
+        if (emit_checked_stmt(sb, instr, fn, ctx, ind, is_hoisted)) break;
         /* Integer division routes through the DIV-01 checked runtime helper
          * (panic on b == 0, wrap on INT64_MIN / -1); float division keeps the
          * raw C operator for IEEE inf/nan semantics. Constant nonzero
@@ -9690,6 +9760,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
     /* ── Unary ──────────────────────────────────────────────────────────── */
 
     case IRON_LIR_NEG:
+        if (emit_checked_stmt(sb, instr, fn, ctx, ind, is_hoisted)) break;
         emit_indent(sb, ind);
         if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
         emit_val(sb, instr->id);
@@ -20142,6 +20213,31 @@ static void emit_structured_loop(Iron_StrBuf *sb, IronLIR_Func *fn,
     emit_expr_to_buf(sb, branch->branch.cond, fn, ctx,
                      ctx->current_block_id, 0);
     iron_strbuf_appendf(sb, " )) break;\n");
+    /* A build with --check-overflow (overflow_ranges.c): the C compiler
+     * learns that the counter is not negative, and drops the checks of the
+     * body that cannot fail then. It loses what it knew of the counter of an
+     * outer loop at the head of an inner one, so that is said again. */
+    ptrdiff_t outer_counters = arrlen(ctx->loop_counters);
+    IronLIR_ValueId cond_id = branch->branch.cond;
+    const IronLIR_Instr *cond = (ptrdiff_t)cond_id < arrlen(fn->value_table)
+                                    ? fn->value_table[cond_id] : NULL;
+    if (ctx->module->check_overflow && cond && cond->never_negative) {
+        for (int side = 1; side <= 2; side++) {
+            IronLIR_ValueId v = side == 1 ? cond->binop.left : cond->binop.right;
+            const IronLIR_Instr *d = (ptrdiff_t)v < arrlen(fn->value_table) ? fn->value_table[v] : NULL;
+            if (!(cond->never_negative & side) || !d ||
+                (d->kind != IRON_LIR_LOAD && d->kind != IRON_LIR_ALLOCA && d->kind != IRON_LIR_PHI))
+                continue;
+            Iron_StrBuf name = iron_strbuf_create(32);
+            emit_expr_to_buf(&name, v, fn, ctx, ctx->current_block_id, 0);
+            arrput(ctx->loop_counters, iron_arena_strdup(ctx->arena, name.data, name.len));
+            iron_strbuf_free(&name);
+        }
+        for (ptrdiff_t i = 0; i < arrlen(ctx->loop_counters); i++) {
+            emit_indent(sb, ctx->indent);
+            iron_strbuf_appendf(sb, "IRON_NEVER_NEGATIVE(%s);\n", ctx->loop_counters[i]);
+        }
+    }
 
     /* The true successor is emitted first, so the proven header edge becomes
      * ordinary structured fallthrough.  Remaining members retain their labels
@@ -20152,6 +20248,7 @@ static void emit_structured_loop(Iron_StrBuf *sb, IronLIR_Func *fn,
         if (bi != hi && bi != loop->body_bi && loop->members[bi])
             emit_structured_member_block(sb, fn, ctx, loops, loop, bi, emitted);
     }
+    arrsetlen(ctx->loop_counters, outer_counters);
     ctx->indent = saved_indent;
     /* --debug: the loop's exit (its `break` lands after this brace) runs
      * as part of what follows the loop, not the line emitted last. */
@@ -21122,6 +21219,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
 
     /* Reset per-function fusion chain tracking */
     emit_fusion_chains_free(ctx);
+    arrfree(ctx->loop_counters);
     hmfree(ctx->fusion_chain_member);
     ctx->fusion_chain_member = NULL;
     hmfree(ctx->fusion_dead);
@@ -23486,6 +23584,8 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
     if (target) target->emit_includes(&ctx);
     if (g_emit_line_directives)
         iron_strbuf_appendf(&ctx.includes, "#define IRON_DEBUG_TRAPS 1\n");
+    if (module->check_overflow)
+        iron_strbuf_appendf(&ctx.includes, "#define IRON_CHECK_OVERFLOW 1\n");
     if (g_emit_count_allocations)
         iron_strbuf_appendf(&ctx.includes, "#define IRON_ALLOC_COUNT_GENERATED 1\n");
     iron_strbuf_appendf(&ctx.includes,

@@ -381,6 +381,7 @@ add_library(iron_compiler STATIC
     src/lir/fusion_safety.c
     src/lir/layout_analysis.c
     src/lir/value_range.c
+    src/lir/overflow_ranges.c
     src/lir/print.c
     src/lir/verify.c
     src/lir/lir_optimize.c
@@ -5223,6 +5224,13 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_int_conversion PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "int_conversion OK")
+        # Integer overflow stops the program in a checked build: every type
+        # and operator at its ends, the flags, the manifest key (#3613).
+        add_test(NAME test_check_overflow
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/check_overflow.sh
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_check_overflow PROPERTIES
+            LABELS "integration" TIMEOUT 900 PASS_REGULAR_EXPRESSION "check_overflow OK")
         # A match that gives a value: subjects, arm forms, positions,
         # program order, ownership, and what is rejected (#2036).
         add_test(NAME test_match_value

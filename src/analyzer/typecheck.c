@@ -8566,7 +8566,13 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);
             intr_arg(ctx, mc, 0, recv_t);
             return intr_finish(mc, info->id, intr_tuple2(ctx, recv_t, intr_unsigned_of(recv_t)));
+        case IRON_INTR_WRAPPING_NEG:
+            if (!intr_argc(ctx, mc, 0, info)) return intr_error(mc);
+            return intr_finish(mc, info->id, recv_t);
         case IRON_INTR_MUL_HIGH:
+        case IRON_INTR_WRAPPING_ADD:
+        case IRON_INTR_WRAPPING_SUB:
+        case IRON_INTR_WRAPPING_MUL:
             if (!intr_argc(ctx, mc, 1, info)) return intr_error(mc);
             intr_arg(ctx, mc, 0, recv_t);
             return intr_finish(mc, info->id, recv_t);

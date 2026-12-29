@@ -818,6 +818,10 @@ typedef struct {
     /* The interfaces of the `[I, unordered]` loops written one implementor
      * after another (unordered_loop_by_position). */
     IronLIR_IfaceSet *unordered_loops;
+
+    /* The operands of a constant expression whose value fits its type are
+     * being lowered: their overflow is not checked (overflow_is_checked). */
+    bool exact_constant;
 } HIR_to_LIR_Ctx;
 
 static bool var_is_capture(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid);
@@ -6842,6 +6846,85 @@ static void lower_type_decls_from_ast(HIR_to_LIR_Ctx *ctx) {
 }
 
 /* ── HIR BinOp -> LIR InstrKind conversion ───────────────────────────────── */
+/* The value of an integer expression made of literals, computed in 64 bits:
+ * false when it is not one, or does not fit there. */
+static bool constant_int_value(const IronHIR_Expr *e, int64_t *out, int depth) {
+    if (!e || depth > 64) return false;
+    int64_t a, b;
+    switch ((int)e->kind) {
+        case IRON_HIR_EXPR_INT_LIT:
+            *out = e->int_lit.value;
+            /* (a UInt64 literal above the largest Int is a bit pattern) */
+            return *out >= 0 || !(e->type && (e->type->kind == IRON_TYPE_UINT64 ||
+                                              e->type->kind == IRON_TYPE_UINT));
+        case IRON_HIR_EXPR_UNOP:
+            return e->unop.op == IRON_HIR_UNOP_NEG &&
+                   constant_int_value(e->unop.operand, &a, depth + 1) &&
+                   !__builtin_sub_overflow((int64_t)0, a, out);
+        case IRON_HIR_EXPR_BINOP:
+            if (!constant_int_value(e->binop.right, &b, depth + 1) ||
+                !constant_int_value(e->binop.left, &a, depth + 1)) return false;
+            switch ((int)e->binop.op) {
+                case IRON_HIR_BINOP_ADD: return !__builtin_add_overflow(a, b, out);
+                case IRON_HIR_BINOP_SUB: return !__builtin_sub_overflow(a, b, out);
+                case IRON_HIR_BINOP_MUL: return !__builtin_mul_overflow(a, b, out);
+                default: return false;
+            }
+        default:
+            return false;
+    }
+}
+
+static bool int_type_holds(const Iron_Type *t, int64_t v) {
+    switch ((int)t->kind) {
+        case IRON_TYPE_INT8:   return v >= INT8_MIN && v <= INT8_MAX;
+        case IRON_TYPE_INT16:  return v >= INT16_MIN && v <= INT16_MAX;
+        case IRON_TYPE_INT32:  return v >= INT32_MIN && v <= INT32_MAX;
+        case IRON_TYPE_UINT8:  return v >= 0 && v <= UINT8_MAX;
+        case IRON_TYPE_UINT16: return v >= 0 && v <= UINT16_MAX;
+        case IRON_TYPE_UINT32: return v >= 0 && v <= UINT32_MAX;
+        case IRON_TYPE_UINT:
+        case IRON_TYPE_UINT64: return v >= 0;
+        default:               return true;
+    }
+}
+
+static bool g_check_overflow = false;
+void iron_hir_to_lir_set_check_overflow(bool on) { g_check_overflow = on; }
+
+/* Does the instruction made for this operator of the source stop the program
+ * when its result does not fit (--check-overflow, #3613)? Only integer `+`,
+ * `-`, `*`, negation, and `/`, whose one overflow is a division by -1. A
+ * constant expression whose value fits its type, such as `100 + 100 - 100`
+ * as an Int8 or `-128`, is that value (E0292 takes it so): its parts are not
+ * checked. Sets ctx->exact_constant for the operands; the caller puts it
+ * back. */
+static bool overflow_is_checked(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    if (!g_check_overflow || ctx->exact_constant || !e->type || !iron_type_is_integer(e->type))
+        return false;
+    if (e->kind == IRON_HIR_EXPR_UNOP) {
+        if (e->unop.op != IRON_HIR_UNOP_NEG) return false;
+    } else {
+        if (e->binop.counter) return false;
+        switch ((int)e->binop.op) {
+            case IRON_HIR_BINOP_ADD: case IRON_HIR_BINOP_SUB: case IRON_HIR_BINOP_MUL:
+                break;
+            case IRON_HIR_BINOP_DIV:
+                return e->type->kind != IRON_TYPE_UINT && e->type->kind != IRON_TYPE_UINT8 &&
+                       e->type->kind != IRON_TYPE_UINT16 && e->type->kind != IRON_TYPE_UINT32 &&
+                       e->type->kind != IRON_TYPE_UINT64;
+            default:
+                return false;
+        }
+    }
+    int64_t v;
+    if (constant_int_value(e, &v, 0) && int_type_holds(e->type, v)) {
+        ctx->exact_constant = true;
+        return false;
+    }
+    return true;
+}
+
 static IronLIR_InstrKind hir_binop_to_lir(IronHIR_BinOp op) {
     switch (op) {
     case IRON_HIR_BINOP_ADD:  return IRON_LIR_ADD;
@@ -7377,6 +7460,20 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
             r = intr_tuple(ctx, type, high, low, span);
             break;
         }
+        /* The plain operators, which --check-overflow leaves alone when
+         * they come from here (#3613). */
+        case IRON_INTR_WRAPPING_ADD:
+        case IRON_INTR_WRAPPING_SUB:
+        case IRON_INTR_WRAPPING_MUL:
+            r = iron_lir_binop(ctx->current_func, ctx->current_block,
+                               id == IRON_INTR_WRAPPING_ADD ? IRON_LIR_ADD
+                               : id == IRON_INTR_WRAPPING_SUB ? IRON_LIR_SUB : IRON_LIR_MUL,
+                               args[0], args[1], type, span)->id;
+            break;
+        case IRON_INTR_WRAPPING_NEG:
+            r = iron_lir_unop(ctx->current_func, ctx->current_block, IRON_LIR_NEG,
+                              args[0], type, span)->id;
+            break;
         case IRON_INTR_ADD_OVERFLOW:
         case IRON_INTR_SUB_OVERFLOW:
         case IRON_INTR_MUL_OVERFLOW:
@@ -8736,11 +8833,11 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
              * be behind the list after an element was replaced.) */
             kept = iron_hir_expr_index(hir, iter,
                                        at_e, et, span);
-            step = iron_hir_stmt_assign(
-                hir, at_e,
-                iron_hir_expr_binop(hir, IRON_HIR_BINOP_ADD, at_e,
-                                    iron_hir_expr_int_lit(hir, 1, int_t, span), int_t, span),
-                span);
+            IronHIR_Expr *next = iron_hir_expr_binop(hir, IRON_HIR_BINOP_ADD, at_e,
+                                                     iron_hir_expr_int_lit(hir, 1, int_t, span),
+                                                     int_t, span);
+            next->binop.counter = true;
+            step = iron_hir_stmt_assign(hir, at_e, next, span);
         }
         IronHIR_Expr **push_args = NULL;
         arrput(push_args, is_map ? call
@@ -8962,6 +9059,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         if (op == IRON_HIR_BINOP_AND) return lower_short_circuit_and(ctx, expr);
         if (op == IRON_HIR_BINOP_OR)  return lower_short_circuit_or(ctx, expr);
 
+        bool exact = ctx->exact_constant;
+        bool check = overflow_is_checked(ctx, expr);
         IronLIR_ValueId left  = lower_expr(ctx, expr->binop.left);
         /* A left operand read from a place is kept while the right one
          * runs (#1522). */
@@ -8972,6 +9071,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 left = note_operand(ctx, &left_temps, expr->binop.left, left, true, NULL, span);
         }
         IronLIR_ValueId right = lower_expr(ctx, expr->binop.right);
+        ctx->exact_constant = exact;
         if (!ctx->current_block) { arrfree(left_temps); return IRON_LIR_VALUE_INVALID; }
         if (type && type->kind == IRON_TYPE_SIMD) {
             arrfree(left_temps);
@@ -9009,8 +9109,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             return intr_call(ctx, helpers[op], NULL, args, 2, type, false, span);
         }
         IronLIR_InstrKind kind = hir_binop_to_lir(op);
-        IronLIR_ValueId res = iron_lir_binop(ctx->current_func, ctx->current_block,
-                                             kind, left, right, type, span)->id;
+        IronLIR_Instr *made = iron_lir_binop(ctx->current_func, ctx->current_block,
+                                             kind, left, right, type, span);
+        made->overflow_checked = check;
+        made->never_wraps = expr->binop.counter;
+        IronLIR_ValueId res = made->id;
         /* `w.upgrade() != null`: an rc operand that hands over a reference
          * (an upgrade, a call result) has no owner once compared; it was
          * never released, so the object leaked and its drop never ran. */
@@ -9039,7 +9142,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
     }
 
     case IRON_HIR_EXPR_UNOP: {
+        bool exact = ctx->exact_constant;
+        bool check = overflow_is_checked(ctx, expr);
         IronLIR_ValueId operand = lower_expr(ctx, expr->unop.operand);
+        ctx->exact_constant = exact;
         if (!ctx->current_block) return IRON_LIR_VALUE_INVALID;
         if (type && type->kind == IRON_TYPE_SIMD)
             return intr_call(ctx, expr->unop.op == IRON_HIR_UNOP_NEG ? "iron_simd_neg" : "iron_simd_not",
@@ -9051,8 +9157,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         case IRON_HIR_UNOP_BNOT: kind = IRON_LIR_BNOT; break;
         default:                 kind = IRON_LIR_POISON; break;
         }
-        return iron_lir_unop(ctx->current_func, ctx->current_block,
-                              kind, operand, type, span)->id;
+        IronLIR_Instr *made = iron_lir_unop(ctx->current_func, ctx->current_block,
+                                            kind, operand, type, span);
+        made->overflow_checked = check;
+        return made->id;
     }
 
     case IRON_HIR_EXPR_CALL: {
@@ -19502,6 +19610,7 @@ static IronLIR_Module *lower_module(IronHIR_Module *hir, Iron_Program *program,
 
     /* Create LIR module */
     IronLIR_Module *lir_module = iron_lir_module_create(lir_arena, hir->name);
+    lir_module->check_overflow = g_check_overflow;
 
     /* Set up context */
     HIR_to_LIR_Ctx ctx;

@@ -362,7 +362,8 @@ Another element of a list decides it (`[Maybe.Nothing, Maybe.Just(1)]` is a
 | `String` | an immutable sequence of Unicode characters, stored as UTF-8 (it may also hold arbitrary bytes, section 1.4) |
 | `Void` | the result type of a function that returns nothing; it has no values (section 2.1.1) |
 
-Arithmetic on the same integer type wraps on overflow (two's complement).
+Arithmetic on the same integer type wraps on overflow (two's complement)<!-- unreleased -->,
+or stops the program in a build that checks it (section 3.2.1)<!-- /unreleased -->.
 Integer division truncates toward zero and division by zero panics at run
 time. Mixing `Int` with `Float`, or two different integer widths, in one
 expression is an error (`E0222`, `E0202`); convert explicitly (section 2.9).
@@ -1714,6 +1715,81 @@ for `<<` and the sign (0 or -1) for `>>`; a shift by a negative count is a
 panic. Compound assignments `+= -= *= /= &= |= ^= <<= >>=` are
 statements (section 4.3).
 
+<!-- unreleased -->
+#### 3.2.1 Integer overflow
+
+An integer `+`, `-`, `*` or negation whose result does not fit its type
+wraps around in an ordinary build. In a build that checks overflow it stops
+the program, with the operation and its line:
+
+```text
+iron: integer overflow
+  site: src/orders.iron:41
+  operation: 9223372036854775807 + 1 does not fit in Int
+```
+
+| Build | Integer overflow |
+|---|---|
+| `iron build`, `run`, `test`, with or without `--release` | wraps |
+| `--debug` (without `--release`) | stops the program |
+| any of them with `--check-overflow`, or `check_overflow = "on"` in `iron.toml` (section 10.2) | stops the program |
+| any of them with `--no-check-overflow` | wraps |
+
+The check covers every integer type, signed and unsigned (`UInt8(3) - 4` is
+an overflow), the compound assignments `+= -= *=`, the smallest value of a
+signed type divided by -1 (its remainder is 0 in every build), and `sum()`
+of a list or an array of integers. A result nothing reads stops the program
+too. The stop is one like that of an index out of bounds: the program ends
+with the message on standard error, or as JSON with
+`IRON_PANIC_FORMAT=json`, and a task that overflows ends the program.
+
+Not checked, and the same in every build: shifts (above), conversions such
+as `Int8(n)` (section 2.9), SIMD vectors and floats. Arithmetic that the
+compiler or the runtime adds is not checked either. A constant expression
+that does not fit the type it is given to is an error in every build
+(`E0292`); one whose final value fits is accepted, whatever its parts are
+(`val k: Int8 = 100 + 100 - 100`). In a checked build an overflow during
+compile-time evaluation (section 8) is an error (`E0232`).
+
+Arithmetic that wraps on purpose, as in a hash or a checksum, says so and
+does the same in every build:
+
+| Method | Result |
+|---|---|
+| `a.wrapping_add(b)` | `a + b`, wrapped |
+| `a.wrapping_sub(b)` | `a - b`, wrapped |
+| `a.wrapping_mul(b)` | `a * b`, wrapped |
+| `a.wrapping_neg()` | `-a`, wrapped |
+
+They exist on every integer type, take an argument of the receiver's type
+and work in compile-time evaluation. `add_overflow` and its like (section
+9.2.1) return the wrapped result with a flag.
+
+```iron
+func fnv1a(text: String) -> UInt64 {
+    var h: UInt64 = 14695981039346656037
+    for b in text.bytes() {
+        h = (h ^ UInt64(b)).wrapping_mul(1099511628211)
+    }
+    return h
+}
+
+func main() {
+    val top: Int32 = 2147483647
+    println("{fnv1a("iron")} {top.wrapping_add(1)}")
+}
+```
+
+```output
+6773895175305003099 -2147483648
+```
+
+The compiler leaves out a check it can prove cannot fail, such as that of
+`Int(b) * 10 + 7` for a `UInt8`. What the rest cost depends on the program:
+arithmetic in the innermost loop can no longer be reordered or vectorized
+past a possible stop. The standard library is held to the same rule: it
+wraps only by name.
+<!-- /unreleased -->
 ### 3.3 String interpolation and concatenation
 
 Inside a string literal, `{e}` evaluates `e` and inserts its text. Any
@@ -12190,12 +12266,14 @@ construction, the built-ins `len`, `range`, `fill` and `read_file(path)`
 and calls to top-level functions whose bodies use only `val`, `var`,
 assignment, `if`, `while`, `for` and `return` over those values. The
 evaluation computes what the same call computes at run time: integer
-arithmetic wraps at the width of its type, unsigned values compare and
+arithmetic wraps at the width of its type<!-- unreleased --> (an overflow is an error,
+`E0232`, in a build with `--check-overflow`)<!-- /unreleased -->, unsigned values compare and
 divide as unsigned, a shift by the width or more gives 0 (or the sign for
 `>>` of a signed value), a float converted to an integer saturates, and
 `fill` makes independent copies. An object is
 built at compile time only when it has no `init` (positional
-construction). Method calls, field access, string concatenation,
+construction). Method calls<!-- unreleased --> (except `wrapping_add` and its like,
+section 3.2.1)<!-- /unreleased -->, field access, string concatenation,
 interpolation, reading a global, `break` and `continue`, lambdas, `match`,
 enum values, tuples (literals and destructuring), and `heap` or `shared`
 allocation are not available at compile time (`E0231`). The result is
@@ -12905,6 +12983,11 @@ They are available on all integer widths. Signed integers have
 `to_bits() -> U` and `T.from_bits(U)`. `Float` and `Float64` use `UInt64`,
 and `Float32` uses `UInt32`, with the same `to_bits` and `from_bits` names.
 These are bit casts, not numeric conversions.
+<!-- unreleased -->
+`wrapping_add(b)`, `wrapping_sub(b)`, `wrapping_mul(b)` and
+`wrapping_neg()` return the wrapped result alone, also in a build that
+stops on overflow (section 3.2.1).
+<!-- /unreleased -->
 
 ```iron
 func main() {
@@ -14963,7 +15046,7 @@ every operation and prints itself. Use an `Int` that counts a fixed unit
 (cents, ticks of 1/10000) in an inner loop where every value has the
 same unit and its range is known: an `Int` addition is a few instructions
 where a `Decimal` one is about sixty, but an `Int` wraps silently on
-overflow (section 3.2), a product of two scaled values has to be divided
+overflow<!-- unreleased --> unless the build checks it (section 3.2.1)<!-- /unreleased --><!-- released:  (section 3.2) -->, a product of two scaled values has to be divided
 back by hand, and the scale lives in the program's comments.
 `from_scaled` and `to_scaled` convert between the two at the boundary. A
 `Float` is for measurements and statistics, never for an amount of
@@ -15669,6 +15752,16 @@ borrow checker has proven cannot fail, in fully verified code and for the
 rules that are eligible (section 6.9.16); none is yet. `--elide-checks` and
 `--no-elide-checks` replace it for one invocation. Any other value stops
 the build (`E0373`).
+<!-- unreleased -->
+
+`check_overflow = "on"` in `[build]` makes integer overflow stop the
+program, in the package, its tests and its vendored code, in every build;
+`"off"` makes it wrap, with `--debug` too. Without the key a `--debug` build
+checks and any other wraps (section 3.2.1). `--check-overflow` and
+`--no-check-overflow` replace it for one invocation. Any other value stops
+the build (`E0373`).
+
+<!-- /unreleased -->
 `caps` bounds the capabilities of the package's functions (section 5.11):
 `"none"`, `"all"`, or capability names separated by spaces or commas. A
 hint on a function or object comes before it; tests and vendored code do
@@ -15911,7 +16004,7 @@ test` (whose builds keep every check), replace the package's
 build dropped and why the others stayed (section 6.9.16).<!-- unreleased --> `--format=json`,
 accepted by `iron check`, `build` and `test`, prints the diagnostics as
 JSON (section 10.7).<!-- /unreleased --> `--warnings-as-errors` and `--no-warnings-as-errors`, accepted by `iron build`, `run`, `check` and `test`, replace the package's
-`warnings_as_errors` (section 10.2). `iron check --update-contracts` writes the package's `iron.borrow`
+`warnings_as_errors` (section 10.2). <!-- unreleased -->`--check-overflow` and `--no-check-overflow`, accepted by `iron build`, `run` and `test`, say whether integer overflow stops the program (section 3.2.1); the last one given wins. <!-- /unreleased -->`iron check --update-contracts` writes the package's `iron.borrow`
 (section 6.9.17), and `iron check --update-ratchet` raises the ratchet in
 `iron.toml` (section 6.9.18). `--borrow-base=REV` gives `iron build`,
 `check` and `test` the git revision `borrow_check = "changed"` is measured
@@ -16063,7 +16156,8 @@ Iron compiles to C and hands the C to a compiler it ships. The generated
 C is C17 with the GNU extensions clang accepts under `-std=gnu17`
 (statement expressions and `__builtin_*` intrinsics, `__attribute__`
 annotations, `_Static_assert`), compiled with `-fwrapv` (integer overflow
-wraps), `-fno-strict-aliasing` and `-ffp-contract=off` (every float
+wraps<!-- unreleased -->; a build that checks it tests each operation with
+`__builtin_add_overflow` and its like<!-- /unreleased -->), `-fno-strict-aliasing` and `-ffp-contract=off` (every float
 operation is rounded on its own; `a * b + c` is never fused into one
 multiply-add, so a float result is the same on every target). It includes only the runtime header,
 which itself depends only on the freestanding C headers (`stdint.h`,
@@ -16376,7 +16470,7 @@ codes cited in this manual:
 | E0368 | invalid `//iron:align`, or over-aligned storage not supported yet |
 | E0369 | a view escapes its source or a returned view has no unique source parameter |
 | E0370 | a view source is not borrowable or is changed while the view is live |
-| E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, a `borrow_check` that is not `"off"`, `"on"`, `"strict"` or `"changed"`, or an `elide_checks` that is not `"off"` or `"on"` |
+| E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, a `borrow_check` that is not `"off"`, `"on"`, `"strict"` or `"changed"`, or an `elide_checks`<!-- unreleased --> or `check_overflow`<!-- /unreleased --> that is not `"off"` or `"on"` |
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a resource used after a consuming call; a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |

@@ -65,6 +65,9 @@ typedef struct {
     Iron_Arena    *arena;
     Iron_DiagList *diags;
     IronLIR_Module *module;
+    /* The counters of the loops being written that are never negative, as C
+     * (stb_ds, outermost first; only with --check-overflow). */
+    const char **loop_counters;
 
     /* Output sections -- emitted in order to produce final C source */
     Iron_StrBuf    includes;
@@ -929,6 +932,10 @@ static inline bool emit_split_impl_is_reduced(EmitCtx *ctx, const char *iface_ma
 static inline uint64_t emit_mono_key(int func_index, IronLIR_ValueId vid) {
     return ((uint64_t)(uint32_t)func_index << 32) | (uint64_t)vid;
 }
+
+/* The suffix of the iron_ck_* helpers for the integer type t, and the name of
+ * the type in *name; NULL for any other type. */
+const char *iron_int_check_suffix(const Iron_Type *t, const char **name);
 
 #endif /* IRON_EMIT_HELPERS_H */
 

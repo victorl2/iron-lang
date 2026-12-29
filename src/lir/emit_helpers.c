@@ -7084,3 +7084,19 @@ void emit_prescan_object_soa(EmitCtx *ctx) {
             }
     }
 }
+
+const char *iron_int_check_suffix(const Iron_Type *t, const char **name) {
+    switch (t ? (int)t->kind : -1) {
+        case IRON_TYPE_INT:    *name = "Int";    return "i64";
+        case IRON_TYPE_INT8:   *name = "Int8";   return "i8";
+        case IRON_TYPE_INT16:  *name = "Int16";  return "i16";
+        case IRON_TYPE_INT32:  *name = "Int32";  return "i32";
+        case IRON_TYPE_INT64:  *name = "Int64";  return "i64";
+        case IRON_TYPE_UINT:   *name = "UInt";   return "u64";
+        case IRON_TYPE_UINT8:  *name = "UInt8";  return "u8";
+        case IRON_TYPE_UINT16: *name = "UInt16"; return "u16";
+        case IRON_TYPE_UINT32: *name = "UInt32"; return "u32";
+        case IRON_TYPE_UINT64: *name = "UInt64"; return "u64";
+        default:               return NULL;
+    }
+}

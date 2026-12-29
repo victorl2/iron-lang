@@ -1798,6 +1798,26 @@ static int64_t fold_wrap_to_type(int64_t v, const Iron_Type *t) {
     }
 }
 
+/* Does `L op R` not fit in the integer type t? The operands are values of t,
+ * 64-bit unsigned ones as bit patterns. */
+static bool fold_overflows(IronLIR_InstrKind kind, int64_t L, int64_t R, const Iron_Type *t) {
+    int64_t s = 0;
+    if (kind == IRON_LIR_DIV) {
+        if (!t || R != -1) return false;   /* (set on signed types only) */
+        return L == INT64_MIN || fold_wrap_to_type(-L, t) != -L;
+    }
+    if (fold_type_is_unsigned64(t)) {
+        uint64_t u, a = (uint64_t)L, b = (uint64_t)R;
+        return kind == IRON_LIR_ADD ? __builtin_add_overflow(a, b, &u)
+             : kind == IRON_LIR_SUB ? __builtin_sub_overflow(a, b, &u)
+             : kind == IRON_LIR_MUL ? __builtin_mul_overflow(a, b, &u) : false;
+    }
+    bool over = kind == IRON_LIR_ADD ? __builtin_add_overflow(L, R, &s)
+              : kind == IRON_LIR_SUB ? __builtin_sub_overflow(L, R, &s)
+              : kind == IRON_LIR_MUL ? __builtin_mul_overflow(L, R, &s) : false;
+    return over || fold_wrap_to_type(s, t) != s;
+}
+
 /* Constant Folding: evaluate CONST_INT op CONST_INT at compile time.
  * Also folds integer comparisons to CONST_BOOL. */
 static bool run_constant_folding(IronLIR_Module *module) {
@@ -1832,6 +1852,10 @@ static bool run_constant_folding(IronLIR_Module *module) {
                          * width (manual 2.1): `m + m < 0` with m = 100 :
                          * Int8 folded 200 and compared it unwrapped. */
                         bool uns = fold_type_is_unsigned64(in->type);
+                        /* (A checked one that overflows stays, and stops
+                         * the program where it is reached.) */
+                        if (in->overflow_checked && fold_overflows(in->kind, L, R, in->type))
+                            continue;
                         switch ((int)(in->kind)) {
                             case IRON_LIR_ADD: result = (int64_t)((uint64_t)L + (uint64_t)R); break;
                             case IRON_LIR_SUB: result = (int64_t)((uint64_t)L - (uint64_t)R); break;
@@ -1906,8 +1930,9 @@ static bool run_constant_folding(IronLIR_Module *module) {
 }
 
 /* An instruction that can stop the program: a checked list index, an
- * integer division or modulo by a value not known to be nonzero, or a shift
- * by a count not known to be non-negative. It has no other effect, but an
+ * integer division or modulo by a value not known to be nonzero, a shift
+ * by a count not known to be non-negative, or arithmetic whose overflow is
+ * checked (#3613). It has no other effect, but an
  * unused `val v = xs[i]` must still panic when i is out of bounds (and
  * `val q = a / b` when b is 0, `val s = a << n` when n is negative), so DCE
  * keeps it and the emitter does not fold it into a use it never has. */
@@ -1915,6 +1940,9 @@ bool iron_lir_instr_may_trap(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (!in) return false;
     if (in->kind == IRON_LIR_GET_INDEX)
         return !in->index.bounds_elide && !in->index.bounds_unchecked;
+    if (in->kind == IRON_LIR_ADD || in->kind == IRON_LIR_SUB || in->kind == IRON_LIR_MUL ||
+        in->kind == IRON_LIR_NEG)
+        return in->overflow_checked;
     if (in->kind == IRON_LIR_SHL || in->kind == IRON_LIR_SHR) {
         IronLIR_ValueId n = in->binop.right;
         if (fn && n != IRON_LIR_VALUE_INVALID && n < (IronLIR_ValueId)arrlen(fn->value_table)) {
@@ -1928,7 +1956,8 @@ bool iron_lir_instr_may_trap(IronLIR_Func *fn, IronLIR_Instr *in) {
         IronLIR_ValueId d = in->binop.right;
         if (fn && d != IRON_LIR_VALUE_INVALID && d < (IronLIR_ValueId)arrlen(fn->value_table)) {
             IronLIR_Instr *di = fn->value_table[d];
-            if (di && di->kind == IRON_LIR_CONST_INT && di->const_int.value != 0) return false;
+            if (di && di->kind == IRON_LIR_CONST_INT && di->const_int.value != 0)
+                return in->overflow_checked && di->const_int.value == -1;
         }
         return true;
     }
@@ -3980,7 +4009,9 @@ static bool is_loop_invariant(IronLIR_Func *fn, IronLIR_LoopInfo *loop, IronLIR_
  * If so, sets *out_invariant to the invariant operand ID and returns true. */
 static bool detect_affine_mul(IronLIR_Func *fn, IronLIR_LoopInfo *loop,
                                IronLIR_Instr *instr, IronLIR_ValueId *out_invariant) {
-    if (instr->kind != IRON_LIR_MUL) return false;
+    /* A checked product stops in the round it overflows in: a sum carried
+     * from round to round would overflow one round early. */
+    if (instr->kind != IRON_LIR_MUL || instr->overflow_checked) return false;
     if (loop->indvar_alloca == IRON_LIR_VALUE_INVALID) return false;
 
     IronLIR_ValueId left  = instr->binop.left;
@@ -5468,9 +5499,11 @@ static bool gencheck_root_is_loop_invariant(IronLIR_Func *fn, IronLIR_LoopInfo *
  * header-resident GENCHECK is reached whenever the header is entered.
  * Deliberately conservative: DIV/MOD (divide-by-zero), CALL/AWAIT (may
  * diverge/panic), GET_INDEX (bounds check), GENCHECK (may trap), and all
- * side-effecting ops are excluded. */
-static bool t3_instr_is_nontrapping_pure(IronLIR_InstrKind kind) {
-    switch ((int)(kind)) {
+ * side-effecting ops are excluded, and so is arithmetic whose overflow is
+ * checked. */
+static bool t3_instr_is_nontrapping_pure(const IronLIR_Instr *in) {
+    if (in->overflow_checked) return false;
+    switch ((int)(in->kind)) {
     case IRON_LIR_CONST_INT: case IRON_LIR_CONST_FLOAT: case IRON_LIR_CONST_BOOL:
     case IRON_LIR_CONST_STRING: case IRON_LIR_CONST_NULL:
     case IRON_LIR_ADD: case IRON_LIR_SUB: case IRON_LIR_MUL:
@@ -5827,7 +5860,7 @@ bool run_pointer_check_elimination(IronLIR_Module *module,
             for (int ii = 0; ii < hdr_blk->instr_count; ii++) {
                 IronLIR_Instr *g = hdr_blk->instrs[ii];
                 if (g->kind != IRON_LIR_GENCHECK) {
-                    if (t3_instr_is_nontrapping_pure(g->kind)) continue;
+                    if (t3_instr_is_nontrapping_pure(g)) continue;
                     break; /* trapping/impure — later checks not provably reached */
                 }
                 if (!gencheck_root_is_loop_invariant(fn, L, g->gencheck.root_alloc))
@@ -6974,7 +7007,7 @@ static bool run_bounds_check_elimination(IronLIR_Module *module,
             for (int ii = 0; ii < hdr->instr_count; ii++) {
                 IronLIR_Instr *g = hdr->instrs[ii];
                 if (g->kind != IRON_LIR_GET_INDEX) {
-                    if (t3_instr_is_nontrapping_pure(g->kind)) continue;
+                    if (t3_instr_is_nontrapping_pure(g)) continue;
                     break;
                 }
                 if (g->index.bounds_elide) {
@@ -13929,6 +13962,7 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
 
     /* Phase 0: Structural passes (always run, not skippable) */
     iron_lir_prune_stack_scopes(module);
+    if (!skip_new_passes) iron_lir_conditions_as_branches(module);
     phi_eliminate(module);
     if (dump_passes) {
         char *ir_text = iron_lir_print(module, true);
@@ -13976,6 +14010,10 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
     }
 
     if (skip_new_passes) return false;
+
+    /* After inlining, which shows a function's arithmetic the values its
+     * arguments hold; before the passes that take variables apart. */
+    iron_lir_overflow_ranges(module);
 
     /* Fixpoint loop: copy-prop -> const-fold -> DCE.
      * Each pass is followed by a verification GATE (optimize_verify_or_die):

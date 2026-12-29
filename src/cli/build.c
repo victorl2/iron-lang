@@ -52,6 +52,7 @@
 #include "analyzer/capture.h"
 #include "hir/hir_lower.h"
 #include "hir/hir_to_lir.h"
+#include "comptime/comptime.h"
 #include "lir/lir_reach.h"
 #include "lir/emit_c.h"
 #include "lir/emit_web.h"
@@ -85,6 +86,13 @@ extern char **environ;
 
 /* --warnings-as-errors (#2078); see build.h. */
 static bool g_warnings_as_errors = false;
+
+static bool g_check_overflow_set = false, g_check_overflow = false;
+
+void iron_check_overflow_set(bool on) {
+    g_check_overflow_set = true;
+    g_check_overflow = on;
+}
 
 void iron_warnings_as_errors_set(bool on) { g_warnings_as_errors = on; }
 bool iron_warnings_as_errors(void) { return g_warnings_as_errors; }
@@ -3160,6 +3168,11 @@ static int build_program(const char *source_path, const char *output_path,
                                                    "compiled in another build"
                                                  : NULL;
     if (!elide_off) iron_borrow_cache_config_disable();
+
+    bool check_overflow = g_check_overflow_set ? g_check_overflow
+                                               : opts.debug_info && !opts.release;
+    iron_comptime_set_check_overflow(check_overflow);
+    iron_hir_to_lir_set_check_overflow(check_overflow);
 
     /* 5. Analyze */
     /* Derive source directory for comptime read_file() resolution */

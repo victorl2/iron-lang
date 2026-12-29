@@ -503,7 +503,12 @@ integer converts to a narrower integer type with `n.to_int32()` (and
 `to_int8`, `to_uint8`, ... for every integer type), a
 `Result[Int32, RangeError]` with `enum RangeError { TooSmall, TooLarge }`,
 or with `n.to_int32_or(default)`; plain `Int32(n)` is for a value known to
-fit and warns (`W0601`) otherwise. A `Float`
+fit and warns (`W0601`) otherwise. <!-- unreleased -->Integer `+`, `-`, `*` and negation wrap in
+an ordinary build and stop the program (`iron: integer overflow`, with the
+line) in a build that checks: `--check-overflow`, `check_overflow = "on"`
+under `[build]` in `iron.toml`, or `--debug`. Arithmetic that wraps on
+purpose, as in a hash, is written `a.wrapping_add(b)`, `wrapping_sub`,
+`wrapping_mul` or `wrapping_neg()`, which wrap in every build. <!-- /unreleased -->A `Float`
 prints as the shortest decimal that reads back (`100`, `0.1`, `-0`, `inf`,
 `-inf`, `NaN`) and `to_float()` reads every one of those back, so test
 `x.is_finite()` (or `x.is_nan()`) on a number read from text before a range

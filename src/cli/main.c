@@ -650,6 +650,11 @@ static int ironc_command(int argc, char **argv) {
             iron_warnings_as_errors_set(true);
         } else if (strcmp(argv[i], "--no-warnings-as-errors") == 0) {
             iron_warnings_as_errors_set(false);
+        } else if (strcmp(argv[i], "--check-overflow") == 0) {
+            /* The last of the two wins, as above. */
+            iron_check_overflow_set(true);
+        } else if (strcmp(argv[i], "--no-check-overflow") == 0) {
+            iron_check_overflow_set(false);
         } else if (strncmp(argv[i], "--result-cache-dir=", 19) == 0) {
             /* Written by `iron`: where the package keeps the results of whole
              * commands. iron_result_cache_begin has read it. */
