@@ -23318,8 +23318,8 @@ static void emit_pin_questions(EmitCtx *ctx) {
     static const char *const guard[] = {
         "iron_lent_guard(", "iron_lent_guard_object(", "iron_lent_guard_cell(", "iron_lent_guard_round(",
         "iron_lent_guard_round_held(", "iron_lent_guard_span(", "iron_lent_guard_span_held(",
-        "iron_lent_guard_to_round(", "iron_lent_copy_guard(", "iron_lent_copy_guard_object(",
-        "iron_lent_copy_guard_place(", "iron_lent_copy_guard_view(", NULL};
+        "iron_lent_guard_to_round(", "iron_lent_guard_to_element(", "iron_lent_copy_guard(",
+        "iron_lent_copy_guard_object(", "iron_lent_copy_guard_place(", "iron_lent_copy_guard_view(", NULL};
     /* What a call reads through a copy of the value that owns it
      * (IRON_LENT_WRITE_CHECK, #2876): recorded only by a walk with a key. */
     static const char *const range[] = {"iron_lent_walk_key = _", "iron_lent_walk_key = (", "iron_lent_range_pin(", NULL};
