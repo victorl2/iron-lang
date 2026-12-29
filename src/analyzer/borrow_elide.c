@@ -28,25 +28,25 @@ static const Iron_BorrowRuleEligibility k_rules[IRON_BORROW_RULE_COUNT] = {
     { "B1", "a loan does not outlive its origin", false,
       "open gaps (#1110): a closure read from a field, a parameter or a list; a shared object "
       "with more than one handle; a captured cell kept in aggregate storage; a pointer into a "
-      "shared object kept in a list; a drop value in a generic container" },
+      "shared object kept in a list; a drop value in a generic container", true },
     { "B2", "a consumed binding is dead", false,
       "open gaps (#1110): a task handle a callee ends on some paths only or at a computed "
       "index, or indexed by a general function; a lambda kept by a function value or by a "
-      "function without a body" },
+      "function without a body", true },
     { "B3", "no structural change while borrowed", false,
       "open gaps (#1110): an interface variable replaced during one of its methods; a list "
-      "reached through a mutable pointer field, an opaque constructor or a function value" },
+      "reached through a mutable pointer field, an opaque constructor or a function value", true },
     { "B4", "long-lived places hold only static loans", false,
       "open gaps: field-specific results of opaque constructors and callees; origins in a list "
-      "with mixed elements; a lambda that stores its own parameter in a global" },
+      "with mixed elements; a lambda that stores its own parameter in a global", true },
     { "B5", "raw memory stays in vouched functions", false,
-      "no open gap; waits for the reference model (#1130) and the run-time oracle (#1124)" },
+      "no open gap; waits for the reference model (#1130) and the run-time oracle (#1124)", false },
     { "B6", "initialization", false,
-      "no run-time check stands for it: E0314 is an error in every build" },
+      "no run-time check stands for it: E0314 is an error in every build", false },
     { "B7", "threads", false,
       "open gaps (#1110): a second holder of a shared handle in storage; a global written "
       "through a stored pointer; undeclared fields and interfaces crossing tasks. Until they "
-      "close, a function that can reach a task keeps every check" },
+      "close, a function that can reach a task keeps every check", true },
 };
 
 const Iron_BorrowRuleEligibility *iron_borrow_rule_eligibility(Iron_BorrowRule rule) {
@@ -165,4 +165,22 @@ void iron_borrow_elide_report_rules(FILE *out, bool json) {
         else
             fprintf(out, "  %s not eligible  %s: %s\n", e->id, e->title, e->blocked);
     }
+}
+
+void iron_borrow_rule_limits_json(FILE *out) {
+    if (!out) return;
+    fputc('[', out);
+    int n = 0;
+    for (int r = 0; r < IRON_BORROW_RULE_COUNT; r++) {
+        const Iron_BorrowRuleEligibility *e = &k_rules[r];
+        if (!e->has_gaps) continue;
+        fprintf(out, "%s\n    {\"rule\": ", n++ ? "," : "");
+        json_string(out, e->id);
+        fprintf(out, ", \"title\": ");
+        json_string(out, e->title);
+        fprintf(out, ", \"limit\": ");
+        json_string(out, e->blocked);
+        fputc('}', out);
+    }
+    fputs(n ? "\n  ]" : "]", out);
 }

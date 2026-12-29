@@ -1,0 +1,132 @@
+-- A value that owns memory, copied out of a place into a payload of optional
+-- type, is copied as itself and wrapped afterwards, as for a field of optional
+-- type. The copy was declared with the type of the value and given the
+-- optional, and the C did not compile (#2827).
+enum Res[T] {
+    Ok(T),
+    Err(String),
+}
+enum Slot {
+    Both(Item?, Bag?),
+    Empty,
+}
+object Cell {
+    var k: Int
+    init(k: Int) { self.k = k }
+}
+object Item {
+    val owner: shared Cell
+}
+object Bag {
+    var item: Item
+    var name: String
+    init(n: Int) {
+        self.item = Item(shared Cell(n))
+        self.name = "a bag with a name long enough for the heap, number {n}"
+    }
+}
+object Holder {
+    var item: Item
+    var bags: [Bag]
+    init(k: Int) {
+        self.item = Item(shared Cell(k))
+        self.bags = [Bag(k), Bag(k * 10)]
+    }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Square impl Shape {
+    var side: shared Cell
+    init(n: Int) { self.side = shared Cell(n) }
+    readonly func area() -> Int { return self.side.k * self.side.k }
+}
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+}
+
+func key(r: Res[Item?]) -> Int {
+    match r {
+        Res.Ok(v) -> {
+            if v != null { return v.owner.k }
+            return -1
+        }
+        Res.Err(e) -> { return -2 }
+    }
+}
+func label(r: Res[Bag?]) -> String {
+    match r {
+        Res.Ok(v) -> {
+            if v != null { return "{v.item.owner.k} {v.name}" }
+            return "none"
+        }
+        Res.Err(e) -> { return e }
+    }
+}
+func area(r: Res[Shape?]) -> Int {
+    match r {
+        Res.Ok(v) -> {
+            if v != null { return v.area() }
+            return -1
+        }
+        Res.Err(e) -> { return -2 }
+    }
+}
+func from_param(b: Bag) -> Res[Bag?] { return Res.Ok(b) }
+func again(r: Res[Item]) -> Res[Item?] {
+    match r {
+        Res.Ok(d) -> { return Res.Ok(d) }
+        Res.Err(e) -> { return Res.Err(e) }
+    }
+}
+func none() -> Res[Bag?] { return Res.Ok(null) }
+
+func main() {
+    val d = Item(shared Cell(1))
+    val r: Res[Item?] = Res.Ok(d)
+    println("local {key(r)} {d.owner.k}")
+
+    var b = Bag(3)
+    val c: Res[Bag?] = Res.Ok(b)
+    b.name = "another name"
+    println("copied {label(c)}, {b.name}")
+    println("parameter {label(from_param(b))}")
+
+    var h = Holder(5)
+    val f: Res[Item?] = Res.Ok(h.item)
+    val el: Res[Bag?] = Res.Ok(h.bags[1])
+    h.bags[1].name = "a new name"
+    println("field {key(f)}")
+    println("element {label(el)}, {h.bags[1].name}")
+
+    println("arm {key(again(Res.Ok(h.item)))}")
+    val hook = func(i: Item) -> Res[Item?] { return Res.Ok(i) }
+    println("lambda {key(hook(d))}")
+    println("null {label(none())}")
+    println("temporary {label(Res.Ok(Bag(8)))}")
+
+    val two = Slot.Both(d, b)
+    match two {
+        Slot.Both(x, y) -> {
+            if x != null and y != null { println("both {x.owner.k} {y.name}") }
+        }
+        Slot.Empty -> { println("empty") }
+    }
+
+    val text = "a text long enough for the heap, number {h.bags.len()}"
+    val t: Res[String?] = Res.Ok(text)
+    match t {
+        Res.Ok(v) -> { if v != null { println(v) } }
+        Res.Err(e) -> { println(e) }
+    }
+    val cell = shared Cell(9)
+    val s: Res[shared Cell?] = Res.Ok(cell)
+    match s {
+        Res.Ok(v) -> { if v != null { println("handle {v.k}") } }
+        Res.Err(e) -> { println(e) }
+    }
+    val square = Square(6)
+    println("interface {area(Res.Ok(square))} {area(Res.Ok(Dot(2)))} {square.area()}")
+}

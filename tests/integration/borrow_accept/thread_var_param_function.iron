@@ -1,0 +1,40 @@
+-- A `var` parameter declared `threadsafe func` assigns the caller's variable
+-- (#3401): what it can assign keeps the promise the place makes, so the
+-- function a task then calls does not race. A parameter of a plain function
+-- type takes no such place (compile_fail/var_param_function_place.iron).
+-- Run under the thread sanitizer by test_borrow_tsan.
+import atomic
+
+val total = shared AtomicInt.new(0)
+
+func replace(var f: threadsafe func() -> Int) {
+    f = func() -> Int { return total.add(1) * 0 + 7 }
+}
+
+object Hooks {
+    var on_tick: threadsafe func() -> Int
+    init() { self.on_tick = func() -> Int { return 1 } }
+}
+
+func both(f: threadsafe func() -> Int) -> Int {
+    val a = spawn("a") {
+        var s = 0
+        for i in range(2000) { s = f() }
+        return s
+    }
+    var t = 0
+    for i in range(2000) { t = f() }
+    return t + await a
+}
+
+//iron:borrow
+func main() {
+    var g: threadsafe func() -> Int = func() -> Int { return 1 }
+    println("{both(g)}")
+    replace(g)
+    println("{both(g)}")
+    var h = Hooks()
+    replace(h.on_tick)
+    println("{both(h.on_tick)}")
+    println("{total.get()}")
+}

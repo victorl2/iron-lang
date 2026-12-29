@@ -1,0 +1,80 @@
+-- section: 4-control-flow
+-- A type match on a `var` parameter, or on a `var` a closure captures, of an
+-- interface with one implementor (#2588): the arm needs no test, so nothing
+-- branches before it, and the pointer the arm reads through was used in the
+-- C before it was declared.
+
+interface Link {
+    readonly func id() -> Int
+}
+
+object Tcp impl Link {
+    var n: Int
+    var name: String
+    init(n: Int) {
+        self.n = n
+        self.name = "link number {n}"
+    }
+    readonly func id() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+
+func returns(var l: Link) -> Int {
+    match l {
+        Tcp(t) -> { return t.n }
+    }
+}
+
+func assigns(var l: Link) -> Int {
+    var r = 0
+    match l {
+        Tcp(t) -> { r = t.n }
+    }
+    return r
+}
+
+func replace(var l: Link) { l = Tcp(50) }
+
+func twice(var a: Link, var b: Link) -> Int {
+    var r = 0
+    match a {
+        Tcp(t) -> { r += t.n }
+    }
+    match b {
+        Tcp(t) -> { r += t.n * 10 }
+    }
+    for i in range(2) {
+        match a {
+            Tcp(t) -> { r += t.n * 100 }
+        }
+    }
+    return r
+}
+
+func run(f: func() -> Void) { f() }
+
+object Holder {
+    var link: Link
+    init() { self.link = Tcp(7) }
+}
+
+func main() {
+    var x: Link = Tcp(1)
+    println("{returns(x)} {assigns(x)}")
+    var xs: [Link] = [Tcp(2), Tcp(3)]
+    println("{returns(xs[0])} {assigns(xs[1])} {twice(xs[0], xs[1])}")
+    var h = Holder()
+    println("{returns(h.link)}")
+    replace(h.link)
+    println("{returns(h.link)}")
+
+    var c: Link = Tcp(4)
+    match c {
+        Tcp(t) -> { println("{t.n}") }
+    }
+    run(func() { println("{c.id()}") })
+    c = Tcp(5)
+    match c {
+        Tcp(t) -> { println(t.name) }
+    }
+}

@@ -1,0 +1,57 @@
+-- mandelbrot.iron -- an N x N bitmap (PBM P4) on standard output, as Blood's
+-- benches/clbg-kernels/mandelbrot/main.blood and its c/main.c.
+--
+-- usage: mandelbrot [n]
+import io
+
+val ITER = 50
+val LIMIT_SQ = 4.0
+
+func main(args: [String]) {
+    var n = 4000
+    if args.len() > 0 { n = args[0].to_int().expect("N is a number") }
+    val header = "P4\n{n} {n}\n"
+    val row_bytes = (n + 7) >> 3
+    var out = StringBuilder.with_capacity(header.len() + row_bytes * n)
+    out.push_str(header)
+
+    val inv_n = 2.0 / Float(n)
+    val tail_shift = 8 - (n & 7)
+
+    for y in range(n) {
+        val ci = Float(y) * inv_n - 1.0
+        var byte_acc = 0
+        var bit_num = 0
+        for x in range(n) {
+            val cr = Float(x) * inv_n - 1.5
+            var zr = 0.0
+            var zi = 0.0
+            var tr = 0.0
+            var ti = 0.0
+            var i = 0
+            while i < ITER and tr + ti <= LIMIT_SQ {
+                zi = 2.0 * zr * zi + ci
+                zr = tr - ti + cr
+                tr = zr * zr
+                ti = zi * zi
+                i += 1
+            }
+            byte_acc = byte_acc << 1
+            if tr + ti <= LIMIT_SQ {
+                byte_acc = byte_acc | 1
+            }
+            bit_num += 1
+            if bit_num == 8 {
+                out.push_byte(UInt8(byte_acc & 255))
+                byte_acc = 0
+                bit_num = 0
+            } elif x == n - 1 {
+                byte_acc = byte_acc << tail_shift
+                out.push_byte(UInt8(byte_acc & 255))
+                byte_acc = 0
+                bit_num = 0
+            }
+        }
+    }
+    IO.write_stdout(out.finish()).expect("the output can be written")
+}

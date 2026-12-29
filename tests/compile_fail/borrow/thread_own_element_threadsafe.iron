@@ -1,0 +1,13 @@
+-- #3284: a `threadsafe func` that has the loop may run on any thread.
+var G: [Int] = [0, 0, 0, 0]
+//iron:borrow
+func work() {
+    for i in range(4) parallel {
+        G[i] = i
+    }
+}
+func start(f: threadsafe func() -> Void) { f() }
+//iron:borrow
+func main() {
+    start(work)
+}

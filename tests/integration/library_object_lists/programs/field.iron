@@ -1,0 +1,6 @@
+func main() {
+    var t = Table(1)
+    println("{t.rows.len()}")
+    t.rows = rows(5)
+    println("assigned")
+}

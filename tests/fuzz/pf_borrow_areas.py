@@ -47,6 +47,12 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            or behind a handle to a call of its own while it runs a function
            it was given, and the function changes the place (#1534); drawn
            only when PF_BORROW_AREAS names it.
+  operandfn a function value read out of a global, a field or an element
+           and run, or given to a list stage or a call, whose function gives
+           that place another one while it runs (#3365): accepted, and what
+           the closure holds is alive to its end. The break is a String or a
+           list of a global lent beside such a function. Drawn only when
+           PF_BORROW_AREAS names it.
   chanlocal a channel declared in a task, a closure or a parallel loop body
            carries a pointer to a local of that body, and the local's block
            ends before the receive (#1639); drawn only when PF_BORROW_AREAS
@@ -55,6 +61,24 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            not, declared in the function or in bodies inside one another,
            behind a `shared` handle or not, carried as it is or in an
            object; drawn only when PF_BORROW_AREAS names it.
+
+  paths     a condition tested more than once: a pointer carried into a
+            holder, its storage ended and the holder read, each under the
+            condition, its negation, another one or none, in a function or
+            in the turns of a loop (#3339); drawn only when PF_BORROW_AREAS
+            names it.
+
+  freepaths  as `paths`, for an object that is released, used and released
+            again, each under a test of a condition (#3386); drawn only
+            when PF_BORROW_AREAS names it.
+
+  condforms  a program of `paths` or `freepaths` with each test written in
+            another way that asks the same (#3387); drawn only when
+            PF_BORROW_AREAS names it.
+
+  condvars  a program of `paths` or `freepaths` with each condition in a
+            `var`, which some of them change on the way (#3387); drawn only
+            when PF_BORROW_AREAS names it.
 
   wide      a function that changes many lists (40 to 119, around and past
            the 48 the checker once kept per function, #1724), by itself,
@@ -100,6 +124,13 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            to a function that never calls it; drawn only when
            PF_BORROW_AREAS names it.
 
+  elemconst two inner lists of one list with constant indices that differ
+           (#3283): one is read by a loop and the other cleared in its
+           body, for a local, a global, a field of `self` and a `var`
+           parameter. A break turns the outer list beside the change, in
+           the body, a function or a closure, or has the index the loop
+           reads; drawn only when PF_BORROW_AREAS names it.
+
   elempath  a list reached through an element of another list (#1764):
            a row of a list of lists, a list in a field of an element of a
            list or of an array of fixed size, the outer list a global, a
@@ -112,6 +143,11 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            exact: the twin list is changed, the outer list only grows, the
            statement comes after the loop; drawn only when
            PF_BORROW_AREAS names it.
+
+  handlerecv a method called through a `shared` handle in an element of a
+           list, which the function value it is given changes (#3285). A
+           break has a receiver or an argument that lies in the element;
+           drawn only when PF_BORROW_AREAS names it.
 
   hcopy     a local `val` that copies a global `var` handle, a second name
            of the global's object (#1769): a `for` loop over the list
@@ -391,6 +427,7 @@ tell (see `settle`):
 Areas of the issue that are not generated, and why, are listed in
 NOT_GENERATED at the end.
 """
+import re
 import random
 
 from pf_borrow import Body
@@ -3444,6 +3481,100 @@ def area_elempath(g):
             b.line(x)
     b.line('println("done")')
     g.safe = near is not None
+    g.must = False
+    return b
+
+
+def area_elemconst(g):
+    """Two elements of one list with constant indices, one read by a loop
+    and the other changed in its body (#3283).
+
+    `root` is what the list is reached from (`local`, `global`, `self`, a
+    `var` parameter), `deep` whether another list lies around it. The body
+    clears the inner list at another constant index, which stops at the pin
+    when it is the list the loop reads after all. A `mover` beside it,
+    before or after, turns the outer list, itself, in a function or in a
+    closure (a break: the second round changes the list of the loop at the
+    latest), or the index is the same one. The near misses are exact: no
+    mover, or one that names another list or moves nothing."""
+    g.family = 'elemconst'
+    root = g.pick('local', 'local', 'global', 'self', 'param')
+    deep = g.chance(0.3)
+    a = g.pick(0, 1)
+    # what a near miss may do beside the change depends on the root: only
+    # under a local does the body run other code
+    near = ['none', 'none', 'read']
+    if root == 'local':
+        near += ['twin', 'callee_read', 'callee_twin', 'closure_twin']
+    moves = ['reverse', 'if_reverse', 'swap', 'callee', 'same', 'same_name', 'var_index']
+    if root in ('local', 'global'):
+        moves.append('closure')
+    safe = g.chance(0.5)
+    mover = g.pick(*(near if safe else moves))
+    first = g.chance(0.5)
+    inner = '[[1, 2, 3], [4, 5, 6]]'
+    two = f'[{inner}, {inner}]' if deep else inner
+    typ = '[[[Int]]]' if deep else '[[Int]]'
+    out = {'global': 'cg', 'self': 'self.cs'}.get(root, 'cs')
+    lists = f'{out}[0]' if deep else out
+    g.tops.append('func crun(f: func() -> Void) {\n    f()\n}')
+    g.tops.append('func cturn(var xs: [[Int]]) {\n    xs.reverse()\n}')
+    g.tops.append('func ccount(xs: [Int]) -> Int {\n    return xs.len()\n}')
+    body, index = [], str(1 - a)
+    if mover == 'same':
+        index = str(a)
+    elif mover == 'same_name':
+        g.tops.append(f'val CAT = {a}')
+        index = 'CAT'
+    elif mover == 'var_index':
+        body += [f'var ci = {1 - a}', f'ci = {a}']
+        index = 'ci'
+    change = f'{lists}[{index}].clear()'
+    beside = {
+        'read': [f'cn += {lists}[{a}].len() + {lists}.len()'],
+        'twin': ['ct.reverse()'],
+        'callee_read': [f'cn += ccount({lists}[{a}])'],
+        'callee_twin': ['cturn(ct)'],
+        'closure_twin': ['crun(func() {', '    ct.reverse()', '})'],
+        'reverse': [f'{lists}.reverse()'],
+        'if_reverse': ['if cn >= 0 {', f'    {lists}.reverse()', '}'],
+        'swap': [f'val cm = {lists}[0].copy()', f'{lists}.insert(0, cm)', f'{lists}.insert(0, cm)'],
+        'callee': [f'cturn({lists})'],
+        'closure': ['crun(func() {', f'    {lists}.reverse()', '})'],
+    }.get(mover, [])
+    if mover == 'swap':
+        # one element more in front: index 1 is the list that was at 0
+        beside = [f'{lists}.insert(0, [7, 8])']
+        a = 0
+        change = f'{lists}[1].clear()'
+    body += beside + [change] if first else [change] + beside
+    code = ['var cn = 0', f'for x in {lists}[{a}] {{'] + ['    ' + x for x in body] + \
+           ['    cn += x', '}', 'println("{cn > 0}")']
+    b = Body()
+
+    def pad(n):
+        return ''.join(' ' * n + x + '\n' for x in code)
+
+    def lines(xs):
+        for x in xs:
+            b.line(x)
+
+    if root == 'local':
+        lines([f'var cs: {typ} = {two}', f'var ct: [[Int]] = {inner}'] + code +
+              ['println("{ct.len()}")'])
+    elif root == 'global':
+        g.tops.append(f'var cg: {typ} = {two}')
+        lines(code)
+    elif root == 'param':
+        g.tops.append(f'func cwalk(var cs: {typ}) {{\n{pad(4)}}}')
+        lines([f'var ca: {typ} = {two}', 'cwalk(ca)'])
+    else:
+        g.tops.append(f'object CBook {{\n    var cs: {typ}\n    init() {{\n        self.cs = {two}\n'
+                      f'    }}\n    func walk() {{\n{pad(8)}    }}\n}}')
+        lines(['var ck = CBook()', 'ck.walk()'])
+    b.line('println("done")')
+    g.tag(root, 'deep' if deep else 'flat', mover, 'before' if first else 'after')
+    g.safe = safe
     g.must = False
     return b
 
@@ -8305,6 +8436,97 @@ def area_elemview(g):
     return area_elemwrite(g, view=True)
 
 
+def area_handlerecv(g):
+    """A method called through a `shared` handle that lies in an element of a
+    list, which the function value it is given changes (#3285).
+
+    `root` is where the list is (`global`, `local`, `self`), `shape` where
+    the handle is in it (a field of the element, the element itself, an
+    element of an inner list). The near misses are exact: the method reads
+    its receiver, the handle is the receiver, and the list grows, is cleared,
+    loses its last element or has the handle replaced under it. A break makes
+    the same call with a receiver or an argument the element keeps: a method
+    that changes its receiver, a part of the object, a value in the element
+    as the receiver or as an argument, an object with a `nocopy` part. The
+    list is then cleared or loses the element, which stops the program (the
+    part has a `drop` block: without one it would be lent as a copy)."""
+    g.family = 'handlerecv'
+    safe = g.chance(0.5)
+    root = g.pick('global', 'global', 'local', 'self')
+    shape = g.pick('field', 'field', 'elem', 'inner')
+    if safe:
+        kind = g.pick('plain', 'plain', 'number', 'variable')
+        how = g.pick('grow', 'clear', 'pop', 'replace')
+    else:
+        kinds = ['poke', 'part', 'nocopy']
+        if shape == 'field':
+            kinds += ['value', 'arg', 'arg']
+        kind = g.pick(*kinds)
+        how = g.pick('clear', 'pop')
+    soa = shape == 'field' and root == 'global' and g.chance(0.4)
+    g.tops.append('nocopy object HCon {\n    var k: Int\n    init(k: Int) { self.k = k }\n'
+                  '    drop { println("con {self.k}") }\n}')
+    g.tops.append('object HPart {\n    var s: String\n    init(k: Int) { self.s = '
+                  '"part number {k}, long enough for the heap" }\n'
+                  '    drop { println("part") }\n'
+                  '    readonly func look(f: func() -> Void) -> Int {\n        f()\n'
+                  '        return self.s.len()\n    }\n}')
+    con = '    var c: HCon\n' if kind == 'nocopy' else ''
+    con_init = '        self.c = HCon(k)\n' if kind == 'nocopy' else ''
+    g.tops.append(f'object HRes {{\n    var p: HPart\n    var n: Int\n{con}    init(k: Int) {{\n'
+                  f'        self.p = HPart(k)\n        self.n = k\n{con_init}    }}\n'
+                  '    readonly func peek(f: func() -> Void) -> Int {\n        f()\n'
+                  '        return self.n + self.p.s.len()\n    }\n'
+                  '    readonly func num(k: Int, f: func() -> Void) -> Int {\n        f()\n'
+                  '        return self.p.s.len() + k\n    }\n'
+                  '    readonly func with(q: HPart, f: func() -> Void) -> Int {\n        f()\n'
+                  '        return self.p.s.len() + q.s.len()\n    }\n'
+                  '    func poke(f: func() -> Void) -> Int {\n        f()\n        self.n += 1\n'
+                  '        return self.n\n    }\n}')
+    g.tops.append('object HSlot {\n    var h: shared HRes\n    var a: HPart\n    init(k: Int) {\n'
+                  '        self.h = shared HRes(k)\n        self.a = HPart(k + 5)\n    }\n}')
+    typ = {'field': 'HSlot', 'elem': 'shared HRes', 'inner': '[shared HRes]'}[shape]
+
+    def elem(k):
+        return {'field': f'HSlot({k})', 'elem': f'shared HRes({k})',
+                'inner': f'[shared HRes({k})]'}[shape]
+
+    xs = {'global': 'hg', 'self': 'self.hs'}.get(root, 'hs')
+    at = {'field': f'{xs}[1].h', 'elem': f'{xs}[1]', 'inner': f'{xs}[1][0]'}[shape]
+    change = {'grow': f'for hk in range(20) {{ {xs}.push({elem("50 + hk")}) }}',
+              'clear': f'{xs}.clear()', 'pop': f'val gone = {xs}.pop()',
+              'replace': f'{at} = shared HRes(9)'}[how]
+    if root == 'global' and g.chance(0.5):
+        g.tops.append(f'func hchange() {{ {change} }}')
+        f = 'hchange'
+    else:
+        f = f'func() {{ {change} }}'
+    call = {'plain': f'{at}.peek({f})', 'number': f'{at}.num(3, {f})',
+            'variable': f'{at}.with(hq, {f})', 'poke': f'{at}.poke({f})',
+            'part': f'{at}.p.look({f})', 'nocopy': f'{at}.peek({f})',
+            'value': f'{xs}[1].a.look({f})', 'arg': f'{at}.with({xs}[1].a, {f})'}[kind]
+    code = (['val hq = HPart(3)'] if kind == 'variable' else []) + \
+        [f'val hn = {call}', f'println("{{hn}} {{{xs}.len()}}")']
+    full = f'[{elem(1)}, {elem(2)}]'
+    b = Body()
+    if root == 'self':
+        g.tops.append(f'object HDesk {{\n    var hs: [{typ}]\n    init() {{ self.hs = {full} }}\n'
+                      '    func run() {\n' + ''.join(f'        {x}\n' for x in code) + '    }\n}')
+        code = ['var hd = HDesk()', 'hd.run()']
+    elif root == 'global':
+        g.tops.append(f'var hg: [{typ}{", layout: soa" if soa else ""}] = []')
+        code = [f'hg.push({elem(1)})', f'hg.push({elem(2)})'] + code
+    else:
+        code = [f'var hs: [{typ}] = {full}'] + code
+    for x in code:
+        b.line(x)
+    b.line('println("done")')
+    g.tag(root, shape, 'soa' if soa else 'rows', kind, how)
+    g.safe = safe
+    g.must = False
+    return b
+
+
 def area_hcopy(g):
     """A local copy of a global handle (#1769).
 
@@ -10212,6 +10434,63 @@ OLEND_FREE = {
 }
 
 
+def area_operandfn(g):
+    """`g.safe`: a closure kept in a place any function can write replaces
+    itself while it runs; the call and the stage hold what they read.
+    `g.must`: the same function value beside a String or a list the callee
+    reads after it ran, which the closure frees."""
+    g.family = 'operand'
+    odecl(g, 'oname')
+    b = Body()
+    kind = 'func(String) -> Bool'
+    top(g, 'func o_yes(s: String) -> Bool {\n    return s.len() > 0\n}')
+    where = g.pick('global', 'global', 'field', 'shared', 'elem')
+    if where in ('field', 'shared'):
+        top(g, f'object OFn {{\n    var f: {kind}\n    init(f: {kind}) {{\n        self.f = f\n    }}\n}}')
+    top(g, {'global': f'var o_fn: {kind} = o_yes',
+            'field': 'var o_fh = OFn(o_yes)',
+            'shared': 'val o_fs = shared OFn(o_yes)',
+            'elem': f'var o_fl: [{kind}] = [o_yes]'}[where])
+    place = {'global': 'o_fn', 'field': 'o_fh.f', 'shared': 'o_fs.f', 'elem': 'o_fl[0]'}[where]
+    # a closure may not capture a list, so an element is replaced by name
+    change = f'{place} = o_yes'
+    if where == 'elem':
+        top(g, 'func o_reset() {\n    o_fl[0] = o_yes\n}')
+        change = 'o_reset()'
+    brk = g.chance(0.3)
+    lent = g.pick('string', 'list')
+    if brk:
+        top(g, 'var o_title = oname(1)' if lent == 'string' else 'var o_title = [oname(1), oname(2)]')
+        change = 'o_title = oname(7)' if lent == 'string' else 'o_title = [oname(7)]'
+    g.tag('fnvalue', where, *(['breaks', lent] if brk else []))
+    b.line(f'val held = oname({g.k()})')
+    b.line(f'{place} = func(s: String) -> Bool {{\n    {change}\n    println("{{held.upper()}}")\n'
+           '    return s.len() > 3\n}')
+    if brk:
+        t = 'String' if lent == 'string' else '[String]'
+        read = 'k.upper().len()' if lent == 'string' else 'k[0].upper().len() + k.len()'
+        top(g, f'func o_beside(k: {t}, f: {kind}) -> Int {{\n    if f("name") {{\n        return {read}\n'
+               '    }\n    return 0\n}')
+        b.line(f'println("{{o_beside(o_title, {place})}}")')
+        g.safe, g.must = False, True
+        return b
+    how = g.pick('call', 'filter', 'map', 'each', 'chain', 'given', 'given2')
+    g.tag(how)
+    b.line('val xs = [oname(1), oname(2), oname(3)]')
+    if how in ('given', 'given2'):
+        top(g, f'func o_run2(f: {kind}) -> Bool {{\n    val a = f(oname(5))\n    return f(oname(6)) and a\n}}')
+        top(g, f'func o_run3(f: {kind}) -> Bool {{\n    return o_run2(f) and f(oname(4))\n}}')
+    b.line({'call': f'println("{{{place}(oname(4))}} {{{place}(oname(5))}}")',
+            'filter': f'println("{{xs.filter({place}).len()}}")',
+            'map': f'println("{{xs.map({place}).len()}}")',
+            'each': f'xs.filter({place}).forEach(func(s: String) {{\n    println(s)\n}})',
+            'chain': f'println("{{xs.filter({place}).map({place}).len()}}")',
+            'given': f'println("{{o_run2({place})}}")',
+            'given2': f'println("{{o_run3({place})}}")'}[how])
+    g.safe, g.must = True, False
+    return b
+
+
 def area_operandlent(g):
     """`g.must`: the function the caller gives changes the place the callee
     lends while it runs it. Near misses (`g.safe`): the function changes
@@ -11971,7 +12250,7 @@ def paramcheck_modes(g, ironc, d, name, res):
     d = os.path.abspath(d)
     src = os.path.join(d, name + '.iron')
     modes = []
-    for m in ([], ['--borrow-check=on'], ['--borrow-check=strict']):
+    for m in (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict']):
         rc, _, err = pf_borrow.run_cmd([ironc, 'check'] + m + [src])
         modes.append([rc, re.findall(r'error\[(E\d{4})\]', err)])
     res['modes'] = modes
@@ -13318,11 +13597,14 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'matchheld': area_matchheld, 'matchmoved': area_matchmoved, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
        'typeptr': area_typeptr, 'typefor': area_typefor, 'typeearly': area_typeearly, 'carried': area_carried,
        'elemwrite': area_elemwrite, 'elemview': area_elemview, 'operandlent': area_operandlent,
+       'operandfn': area_operandfn,
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept, 'ifaceelem': area_ifaceelem}
 OWN['partsheld'] = area_partsheld
+OWN['elemconst'] = area_elemconst
 OWN['matchslice'] = area_matchslice
 OWN['boxheld'] = area_boxheld
 OWN['boxbehind'] = area_boxbehind
+OWN['handlerecv'] = area_handlerecv
 OWN['elemroute'] = area_elemroute
 OWN['elemunpinned'] = area_elemunpinned
 OWN['lentresult'] = area_lentresult
@@ -13516,6 +13798,298 @@ OWN['viewrepoint'] = area_viewrepoint
 OWN['viewglobal'] = area_viewglobal
 
 
+def area_paths(g):
+    """A condition that is tested more than once (#3339): a pointer is
+    carried into a holder, its storage ends and the holder is read, each
+    under a test of the same `val`, comparison or loop variable, of its
+    negation, of another one, or under none. A condition over a `var` that
+    is assigned on the way selects nothing. The reference model runs each
+    path by itself, so with one condition the verdict must be exact."""
+    g.family = 'life'
+    b = Body()
+    turns = g.chance(0.35)
+    two = g.chance(0.4)
+    names = ['go'] + (['other'] if two else [])
+    h = g.pick('q', 'hub_f', 'hub_m', 'box', 'box', 'list')
+    storage = g.pick('block', 'heap', 'arena')
+    g.tag('paths', storage, h, 'turns' if turns else 'once', 'two' if two else 'one')
+    outside = g.chance(0.5) if turns else True   # the conditions are the function's
+    changes = g.chance(0.15)        # a condition over a `var` that is assigned
+    changing = [None]
+    if changes:
+        g.tag('changes')
+
+    def conditions():
+        for n in names:
+            form = g.pick('call', 'compare', 'compare')
+            if form == 'call' or n == 'other':
+                b.line(f'{"var" if changes and n == "go" else "val"} {n} = cond({g.k()}{" + i" if turns and not outside else ""})')
+                tests[n] = n
+            elif turns and not outside:
+                changing.clear()
+                tests[n] = f'i {g.pick("==", "<")} {g.pick(1, 2)}'
+            else:
+                b.line(f'{"var" if changes else "val"} n = {g.k()}')
+                tests[n] = f'n < {g.k()}'
+        if changes and changing:
+            changing[0] = 'go = not go' if tests['go'] == 'go' else f'n = {g.k()}'
+
+    def test(name=None):
+        t = tests[name or g.pick(*names)]
+        kind = g.pick('is', 'not', 'not')
+        if two and g.chance(0.2):
+            t = f'{tests["go"]} and {tests["other"]}'
+        if kind == 'is':
+            return t
+        return f'not ({t})' if ' ' in t else f'not {t}'
+
+    def under(p, write):
+        if not g.chance(p):
+            write()
+            return
+        t = test()
+        b.open(f'if {t}')
+        write()
+        if g.chance(0.15):
+            b.close(' else {')
+            b.depth += 1
+            b.line('println("other way")')
+        b.close()
+
+    def read():
+        g.use(b, h, 'here')
+
+    tests = {}
+    if outside:
+        conditions()
+    g.holder_decl(b, h)
+    b.line(f'val live = Cell({g.rng.randrange(100, 199)})')
+    under(0.3 if outside else 0.0, lambda: g.store(b, h, 'live'))
+    if turns:
+        b.open(f'for i in range({g.pick(2, 3)})')
+        if not outside:
+            conditions()
+        if g.chance(0.5):
+            under(0.9, read)
+    if storage == 'block':
+        b.open('')
+        b.line(f'val c = Cell({g.rng.randrange(1, 99)})')
+    elif storage == 'heap':
+        b.line(f'val c = heap Cell({g.rng.randrange(1, 99)})')
+    else:
+        b.line('val a = Arena(4096)')
+        b.line(f'val c = heap(in: a) Cell({g.rng.randrange(1, 99)})')
+    under(0.85, lambda: g.store(b, h, 'c'))
+    if storage == 'block':
+        b.close()
+    elif storage == 'heap':
+        under(0.4, lambda: b.line('free c'))
+    else:
+        under(0.4, lambda: b.line('a.reset()'))
+    if changes and changing:
+        b.line(changing[0])
+    if g.chance(0.25):
+        under(0.8, lambda: g.store(b, h, 'live'))
+    for _ in range(g.pick(1, 1, 2)):
+        under(0.9, read)
+    if turns:
+        b.close()
+        if g.chance(0.3):
+            under(0.8 if outside else 0.0, read)
+    return b
+
+
+OWN['paths'] = area_paths
+
+
+def area_freepaths(g):
+    """An object that is released, used and given a new value, each under a
+    test of a condition, of its negation or under none (#3386): rule B2
+    follows the conditions of a path as B1 does (area_paths). The object is
+    made in the turn of the loop or before it, and so is the condition. The
+    release may be deferred. A condition over a `var` that is assigned on
+    the way selects nothing."""
+    g.family = 'life'
+    b = Body()
+    turns = g.chance(0.4)
+    two = g.chance(0.3)
+    changes = g.chance(0.15)
+    inside = turns and g.chance(0.6)      # the condition is declared by the turn
+    made_inside = turns and g.chance(0.85)
+    g.tag('freepaths', 'turns' if turns else 'once', 'two' if two else 'one')
+    tests = []
+    last = [None]     # the test the last release was under
+
+    def negated(t):
+        if t.startswith('not '):
+            return t[5:-1] if t[4] == '(' else t[4:]
+        return f'not ({t})' if ' ' in t else f'not {t}'
+
+    def conditions():
+        kind = 'var' if changes else 'val'
+        form = g.pick('call', 'compare', 'turn' if inside else 'compare')
+        if form == 'call':
+            b.line(f'{kind} go = cond({g.k()}{" + i" if inside else ""})')
+            tests.append('go')
+        elif form == 'turn':
+            tests.append(f'i {g.pick("==", "<")} {g.pick(1, 2)}')
+        else:
+            b.line(f'{kind} n = {g.k()}')
+            tests.append(f'n < {g.k()}')
+        if two:
+            b.line(f'val other = cond({g.k()})')
+            tests.append('other')
+
+    def test():
+        if last[0] and g.chance(0.8):
+            return negated(last[0])
+        t = g.rng.choice(tests)
+        if two and g.chance(0.25):
+            t = f'{tests[0]} {g.pick("and", "or")} other'
+        return t if g.chance(0.5) else negated(t)
+
+    def under(p, *lines):
+        if not g.chance(p):
+            for text in lines:
+                b.line(text)
+            return
+        t = test()
+        if 'free c' in lines:
+            last[0] = t
+        b.open(f'if {t}')
+        for text in lines:
+            b.line(text)
+        if g.chance(0.1):
+            b.close(' else {')
+            b.depth += 1
+            b.line(g.pick('println("other way")', 'println("{c.v}")', 'free c'))
+        b.close()
+
+    def make():
+        b.line(f'var c = heap Cell({g.rng.randrange(1, 99)})')
+
+    if not inside:
+        conditions()
+    if not made_inside:
+        make()
+    if turns:
+        b.open(f'for i in range({g.pick(2, 3)})')
+        if inside:
+            conditions()
+        if made_inside:
+            make()
+    for step in range(g.pick(2, 2, 2, 3, 4)):
+        what = 'free' if step == 0 else g.pick('free', 'use', 'use', 'both', 'both', 'renew')
+        if changes and step == 1 and tests[0][0] in 'gn':
+            b.line('go = not go' if tests[0] == 'go' else f'n = {g.k()}')
+        if what == 'both':
+            under(0.98, 'println("{c.v}")', 'free c')
+        elif what == 'renew':
+            under(0.97, 'free c', f'c = heap Cell({g.rng.randrange(1, 99)})')
+        else:
+            under(0.97, 'free c' if what == 'free' else 'println("{c.v}")')
+    if g.chance(0.25):
+        b.line('defer println("end")')
+        b.line(f'defer if {test()} {{ free c }}')
+    if turns:
+        b.close()
+    return b
+
+
+OWN['freepaths'] = area_freepaths
+
+
+def area_condvars(g):
+    """A program of `paths` or `freepaths` whose conditions are held by a
+    `var` (#3387) that is given another value in some of them: between two
+    tests, under a third one, by a closure or by a function it is lent to."""
+    b = g.pick(area_paths, area_freepaths, area_freepaths)(g)
+    g.tag('condvars')
+    names = [m.group(1) for m in (re.match(r'^ *va[lr] (go|other|n) = ', x) for x in b.lines) if m]
+    lines = [re.sub(r'^( *)val (go|other|n) = ', r'\1var \2 = ', x) for x in b.lines]
+    if not names:
+        b.lines = lines
+        return b
+    name = g.rng.choice(names)
+    first = next(i for i, x in enumerate(lines) if re.match(rf'^ *var {name} = ', x))
+    depth = len(lines[first]) - len(lines[first].lstrip())
+    spots = []       # where a statement can stand in the block that declares it
+    for i in range(first + 1, len(lines) + 1):
+        d = len(lines[i]) - len(lines[i].lstrip()) if i < len(lines) else 0
+        if i < len(lines) and d == depth and lines[i].strip()[0] != '}':
+            spots.append(i)
+        if d < depth or (d == depth and lines[i].strip() == '}' and depth > 4):
+            break
+    if spots and g.chance(0.5):
+        value = g.k() if name == 'n' else g.pick(f'not {name}', f'cond({g.k()})')
+        change = f'{name} = {value}'
+        how = g.pick('plain', 'plain', 'plain', 'under', 'lent', 'closure')
+        g.tag('changed', how)
+        if how == 'under':
+            change = f'if cond({g.k()}) {{ {change} }}'
+        elif how == 'lent':
+            kind = 'Int' if name == 'n' else 'Bool'
+            top = f'func alter(var x: {kind}) {{ x = {"3" if name == "n" else "not x"} }}'
+            if top not in g.tops:
+                g.tops.append(top)
+            change = f'alter({name})'
+        elif how == 'closure':
+            change = f'val alter = func() {{ {name} = {"3" if name == "n" else "not " + name} }}\nalter()'
+        at = g.rng.choice(spots)
+        lines[at:at] = [' ' * depth + x for x in change.split('\n')]
+    b.lines = lines
+    return b
+
+
+OWN['condvars'] = area_condvars
+
+
+OPPOSITE = {'==': '!=', '!=': '==', '<': '>=', '>=': '<', '>': '<=', '<=': '>'}
+MIRRORED = {'==': '==', '!=': '!=', '<': '>', '>': '<', '<=': '>=', '>=': '<='}
+
+
+def area_condforms(g):
+    """A program of `paths` or `freepaths` whose tests are each written in
+    another way that asks the same (#3387): `n >= 3` for `not (n < 3)`,
+    `3 > n` for `n < 3`, `not x or not y` for `not (x and y)`."""
+    b = g.pick(area_paths, area_freepaths)(g)
+    g.tag('condforms')
+
+    def atom(t, negated):
+        m = re.match(r'^(\w+) (==|<) (\w+)$', t)
+        if not m:
+            return f'not {t}' if negated else t
+        left, op, right = m.groups()
+        wrapped = negated and g.chance(0.3)
+        if negated and not wrapped:
+            op = OPPOSITE[op]
+        if g.chance(0.4):
+            left, op, right = right, MIRRORED[op], left
+        t = f'{left} {op} {right}'
+        return f'not ({t})' if wrapped else t
+
+    def form(t):
+        negated = t.startswith('not ')
+        if negated:
+            t = t[4:]
+            if t[0] == '(':
+                t = t[1:-1]
+        for word, dual in (('and', 'or'), ('or', 'and')):
+            sides = t.split(f' {word} ')
+            if len(sides) == 2:
+                if negated and g.chance(0.6):
+                    return f' {dual} '.join(atom(x, True) for x in sides)
+                t = f' {word} '.join(atom(x, False) for x in sides)
+                return f'not ({t})' if negated else t
+        return atom(t, negated)
+
+    b.lines = [re.sub(r'\bif (.*?) \{', lambda m: f'if {form(m.group(1))} {{', x) for x in b.lines]
+    return b
+
+
+OWN['condforms'] = area_condforms
+
+
 def choose(g):
     """The area of this program: a function of g, or None for one of
     pf_borrow's own families. PF_BORROW_AREAS=a,b restricts the choice."""
@@ -13589,7 +14163,8 @@ def settle(g, res):
             st = res['status'] = 'clean'
         elif g.safe and st == 'false_reject':
             res['status'] = 'over_reject'
-    if g.family in ('wide', 'blocks', 'clash', 'values', 'elempath', 'hcopy'):
+    if g.family in ('wide', 'blocks', 'clash', 'values', 'elempath', 'elemconst',
+                    'hcopy'):
         # the run-time checks see every break drawn and the near misses are
         # exact: a break that is not rejected and a near miss that is fail
         if g.safe and st == 'false_reject':
@@ -13597,6 +14172,17 @@ def settle(g, res):
         elif not g.safe and st in ('clean', 'reject_ran'):
             st = res['status'] = 'missed'
             res['detail'] = f'the program was built to abort and ran to its end ({",".join(g.tags)})'
+    if g.family == 'handlerecv':
+        # the same, and the stop of a value lent from the element is its
+        # guard (#2390), which is no pin of the list: it is the stop the
+        # break was built for, and the checker has to have rejected it
+        if g.safe and st == 'false_reject':
+            res['status'] = 'over_reject'
+        elif not g.safe and (res.get('all_verified') or st in ('clean', 'reject_ran')):
+            res['detail'] = f'a break was accepted, or ran to its end ({",".join(g.tags)}): {st}'
+            st = res['status'] = 'missed'
+        elif st == 'other_exit' and LENT_GUARD_STOP in str(res.get('detail', '')):
+            st = res['status'] = 'agree'
     if g.family == 'elemwrite':
         # the breaks and the near misses are exact (area_elemwrite)
         import os

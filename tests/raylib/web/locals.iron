@@ -1,0 +1,100 @@
+-- The locals of `main` that the frame loop goes on using, of every kind of
+-- storage, and what runs after the loop (#3161).
+import raylib
+
+object Ball {
+    var x: Int
+    val name: String
+
+    init(x: Int, name: String) {
+        self.x = x
+        self.name = name
+    }
+
+    drop {
+        println("drop {self.name} at {self.x}")
+    }
+}
+
+enum Screen {
+    Title,
+    Play(Int),
+    Over(String),
+}
+
+func label(n: Int) -> String {
+    return "label {n}"
+}
+
+func total(items: [Int]) -> Int {
+    var sum = 0
+    for item in items {
+        sum += item
+    }
+    return sum
+}
+
+func joined(words: [String]) -> String {
+    var all = ""
+    for word in words {
+        all = "{all}{word} "
+    }
+    return all
+}
+
+func main() {
+    val title = label(7)
+    Window.init(64, 48, title)
+    var frames = 0
+    var speed = 0.5
+    var words: [String] = []
+    var fixed: [Int; 4] = [1, 2, 3, 4]
+    var numbers: [Int] = []
+    var counts: Map[String, Int] = Map[String, Int]()
+    var ball = Ball(1, label(1))
+    var screen = Screen.Title
+    var maybe: Int? = null
+    var letter = "a"
+    val limit = title.len() + 1
+    val bump = func(n: Int) -> Int { return n + limit }
+
+    while not Window.should_close() {
+        frames += 1
+        speed = speed * 2.0
+        ball.x = bump(ball.x)
+        words.push("w{frames}")
+        numbers.push(frames)
+        fixed[frames % 4] += frames
+        counts.put("f{frames % 2}", frames)
+        val inner = Ball(frames, "inner {frames}")
+        match screen {
+            Screen.Title -> { screen = Screen.Play(frames) }
+            Screen.Play(n) -> {
+                if n + 2 == frames { screen = Screen.Over("over {n}") }
+            }
+            Screen.Over(why) -> { println("screen {why}") }
+        }
+        if frames == 2 {
+            println("continue at {inner.x}")
+            maybe = frames
+            letter = "{letter}b"
+            Draw.begin()
+            Draw.end()
+            continue
+        }
+        if frames > 6 {
+            println("break")
+            break
+        }
+        Draw.begin()
+        Draw.end()
+        println("frame {frames} words {words.len()} fixed {fixed[0]} {fixed[1]} ball {ball.x}")
+    }
+
+    println("after: {frames} {speed} {title} {joined(words)} {total(numbers)}")
+    println("fixed {fixed[0]} {fixed[1]} {fixed[2]} {fixed[3]} counts {counts.len()} ball {ball.x} {letter}")
+    if maybe != null {
+        println("maybe {maybe}")
+    }
+    Window.close()
+}

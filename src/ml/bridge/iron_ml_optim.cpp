@@ -165,6 +165,28 @@ IronMlOptimizer *require(IronMlOptimizer *o) {
     return o;
 }
 
+// LibTorch's Adagrad makes the state of a parameter (the sum, filled with
+// initial_accumulator_value) in its constructor only, and its step needs
+// one for every parameter: a group added later had none, and could not be
+// stepped (#2838). An Adagrad over the new parameters alone makes them,
+// and refuses the options its constructor refuses.
+std::shared_ptr<torch::optim::Optimizer> new_adagrad(const std::vector<at::Tensor> &ps,
+                                                     const torch::optim::OptimizerOptions &opts) {
+    // A state made in an inference mode region could not be stepped after
+    // the region.
+    c10::InferenceMode not_inference(false);
+    torch::NoGradGuard no_grad;
+    return std::make_shared<torch::optim::Adagrad>(ps, static_cast<const torch::optim::AdagradOptions &>(opts));
+}
+
+// LibTorch looks some states up in a way that leaves an empty one behind
+// when there is none, and its save reads through an empty one.
+void refuse_empty_state(torch::optim::Optimizer &optimizer) {
+    for (const auto &st : optimizer.state())
+        if (!st.second)
+            throw ArgumentError{"the optimizer holds an empty state for one of its parameters and cannot be saved"};
+}
+
 torch::optim::OptimizerParamGroup &group_of(IronMlOptimizer *o, int64_t g) {
     auto &groups = require(o)->optimizer->param_groups();
     if (g < 0 || g >= static_cast<int64_t>(groups.size()))
@@ -435,14 +457,21 @@ IronMlStatus iron_ml_optimizer_add_param_group(IronMlOptimizer *o, IronMlTensor 
                 }
             }
         }
+        std::unique_ptr<torch::optim::OptimizerOptions> opts;
         if (has_options) {
             check_buffer(nums, n_nums);
             check_buffer(ints, n_ints);
             Numbers num{nums, n_nums, ints, n_ints};
-            o->optimizer->add_param_group(torch::optim::OptimizerParamGroup(ps, options_of(o->kind, num)));
-        } else {
-            o->optimizer->add_param_group(torch::optim::OptimizerParamGroup(ps));
+            opts = options_of(o->kind, num);
         }
+        // Made before the group is added, so that a failure adds nothing.
+        std::shared_ptr<torch::optim::Optimizer> fresh;
+        if (o->kind == IRON_ML_OPTIM_ADAGRAD)
+            fresh = new_adagrad(ps, opts ? *opts : o->optimizer->defaults());
+        o->optimizer->add_param_group(opts ? torch::optim::OptimizerParamGroup(ps, std::move(opts))
+                                           : torch::optim::OptimizerParamGroup(ps));
+        if (fresh)
+            for (auto &st : fresh->state()) o->optimizer->state()[st.first] = std::move(st.second);
     });
 }
 
@@ -490,9 +519,12 @@ IronMlStatus iron_ml_optimizer_step_closure(IronMlOptimizer *o, IronMlLossClosur
             }
             at::Tensor t = h->tensor;
             iron_ml_tensor_release(h);
+            // Before the step, so that nothing is stepped.
+            if (!t.defined()) throw ArgumentError{"the closure returned an undefined tensor as the loss"};
             return t;
         });
-        return r.defined() ? r.item<double>() : std::nan("");
+        if (!r.defined()) throw ArgumentError{"the step returned no loss"};
+        return r.item<double>();
     });
     // The closure's own error is the caller's to report; the bridge's
     // message for the exception it threw is not.
@@ -510,6 +542,7 @@ IronMlStatus iron_ml_optimizer_save(IronMlOptimizer *o, IronMlOutputArchive *a, 
     return checked(message, [&] {
         require(o);
         if (!a) throw ArgumentError{"the archive is not an archive"};
+        refuse_empty_state(*o->optimizer);
         o->optimizer->save(a->archive);
         // LibTorch's archive does not say which optimizer wrote it, and
         // Adam's and AdamW's have the same keys. LibTorch's own load reads

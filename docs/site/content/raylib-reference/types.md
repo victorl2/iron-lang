@@ -538,7 +538,7 @@ Sound.play(bounce)
 <!-- released:
 ```released iron
 val bounce = Sound.load("tests/assets/bounce.wav")
-Sound.play(bounce)
+val _ = Sound.play(bounce)
 ```
 -->
 
@@ -559,7 +559,7 @@ Music.play(bgm)
 <!-- released:
 ```released iron
 val bgm = Music.load("tests/assets/loop.ogg")
-Music.play(bgm)
+val _ = Music.play(bgm)
 ```
 -->
 

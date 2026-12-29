@@ -1,0 +1,50 @@
+val PI = 3.141592653589793
+
+interface Shape {
+    readonly func area() -> Float
+    readonly func name() -> String
+}
+
+object Circle impl Shape {
+    val radius: Float
+    readonly func area() -> Float { return PI * self.radius * self.radius }
+    readonly func name() -> String { return "circle" }
+}
+
+object Rectangle impl Shape {
+    val width: Float
+    val height: Float
+    readonly func area() -> Float { return self.width * self.height }
+    readonly func name() -> String { return "rectangle" }
+}
+
+object Group impl Shape {
+    val label: String
+    val members: [Shape]
+
+    readonly func area() -> Float {
+        var total = 0.0
+        for s in self.members { total += s.area() }
+        return total
+    }
+
+    readonly func name() -> String { return self.label }
+}
+
+func row(name: String, area: Float) -> String {
+    return "{name} {area.to_fixed(2)}"
+}
+
+func main() {
+    var inner_members: [Shape] = []
+    inner_members.push(Rectangle(1.0, 1.0))
+
+    var members: [Shape] = []
+    members.push(Circle(1.0))
+    members.push(Rectangle(2.0, 3.0))
+    members.push(Group("inner", inner_members.take()))
+
+    val all = Group("all", members.take())
+    for s in all.members { println(row(s.name(), s.area())) }
+    println(row(all.name(), all.area()))
+}

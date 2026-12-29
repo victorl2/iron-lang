@@ -1,0 +1,18 @@
+-- B3 (#3081): an element is given to a call through a view, and the call
+-- reverses the list: the element that lies there is another one from then
+-- on. The view itself goes on, and is no error.
+object P {
+    var tag: String
+    init(tag: String) { self.tag = tag }
+}
+var ps: [P] = [P("first"), P("second")]
+func turn() { ps.reverse() }
+func show(p: *P, f: func() -> Void) {
+    f()
+    println(p.tag)
+}
+//iron:borrow
+func main() {
+    val v = ps.view()
+    show(v[0], turn)
+}

@@ -28,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 
-MODES = [[], ["--borrow-check=on"], ["--borrow-check=strict"]]
+MODES = [["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]]
 
 
 def run(cmd, timeout=300):
@@ -69,7 +69,7 @@ def main():
                 if rc != 0:
                     failures.append(f"{path} {' '.join(mode) or 'default'}: rejected\n{out}")
             binary = os.path.join(work, os.path.basename(path)[:-5] + ".bin")
-            rc, out = run([ironc, "build", path, "-o", binary])
+            rc, out = run([ironc, "build", "--borrow-check=off", path, "-o", binary])
             if rc != 0:
                 failures.append(f"{path}: does not build\n{out}")
                 continue

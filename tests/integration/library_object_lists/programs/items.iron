@@ -1,0 +1,4 @@
+func main() {
+    val b = items(1)
+    println("{b.len()}")
+}

@@ -1,0 +1,1 @@
+error[E0377]: cannot call `change`, which reorders `g[..]`, while a view of `g[..].xs` is in use

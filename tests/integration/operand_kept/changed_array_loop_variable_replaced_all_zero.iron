@@ -1,0 +1,43 @@
+-- The object the call was given was changed after its element was taken out,
+-- and every byte of it is zero. The variable it lies in always holds a value,
+-- so replacing it stops the program (#3233).
+nocopy object Conn {
+    var open: Bool
+    var name: Int
+    init(i: Int) {
+        self.open = true
+        self.name = i
+    }
+}
+object H {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+object R {
+    var xs: [H; 2]
+    init(i: Int) { self.xs = [H(i), H(i + 1)] }
+}
+var rs: [R] = [R(0), R(20)]
+func use(p: H, f: func() -> Void) -> Int {
+    println("before")
+    f()
+    println("after")
+    return p.c.name
+}
+func rotate() {
+    var r = rs.remove(0)
+    r.xs[0].c.open = false
+    rs.push(r.take())
+}
+func swap() {
+    var k = rs.remove(1)
+    k = R(99)
+    println("{k.xs[0].c.name}")
+}
+func main() {
+    for x in rs[0].xs {
+        rotate()
+        println("{use(x, func() { swap() })}")
+        break
+    }
+}

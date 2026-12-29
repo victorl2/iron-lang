@@ -1,0 +1,4 @@
+func main() {
+    val b = holds(1)
+    println("{b[0].ys.len()}")
+}

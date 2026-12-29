@@ -1,0 +1,6 @@
+func main() {
+    val a = rows(1)
+    var b = a.copy()
+    b[0].xs[0] = 70
+    println("{a[0].xs[0]} {b[0].xs[0]}")
+}

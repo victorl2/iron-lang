@@ -1,0 +1,11 @@
+-- #3284: nothing shows which function the turn calls.
+var G: [Int] = [0, 0, 0, 0]
+func reset() { G[0] = 0 }
+val STEPS: [func() -> Void] = [reset]
+//iron:borrow
+func main() {
+    for i in range(4) parallel {
+        G[i] = i
+        STEPS[0]()
+    }
+}

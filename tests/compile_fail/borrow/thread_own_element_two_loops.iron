@@ -1,0 +1,17 @@
+-- #3284: a task runs the loop while the first thread does.
+var G: [Int] = [0, 0, 0, 0]
+//iron:borrow
+func work() {
+    for i in range(4) parallel {
+        G[i] = i
+    }
+}
+//iron:borrow
+func main() {
+    val t = spawn("t") {
+        work()
+        return 0
+    }
+    work()
+    await t
+}

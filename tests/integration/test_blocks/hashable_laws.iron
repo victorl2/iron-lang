@@ -1,0 +1,190 @@
+// Testing.check_hashable (#3340): the laws of `Hashable` on sample keys.
+// hashable_laws_test.py says which test passes and what the others report.
+import testing
+
+// `equals` compares the id only.
+object Key impl Hashable {
+    val id: Int
+    val revision: Int
+    pure func hash() -> Int { return self.id }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Key { return self.id == other.id }
+        return false
+    }
+}
+
+// The same key with a hash that reads what `equals` does not compare.
+object BadKey impl Hashable {
+    val id: Int
+    val revision: Int
+    pure func hash() -> Int { return self.id * 31 + self.revision }
+    pure func equals(other: Hashable) -> Bool {
+        if other is BadKey { return self.id == other.id }
+        return false
+    }
+}
+
+// Every key has the same hash: allowed, only slow.
+object Colliding impl Hashable {
+    val id: Int
+    pure func hash() -> Int { return 7 }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Colliding { return self.id == other.id }
+        return false
+    }
+}
+
+// Not equal to itself when negative, as a NaN is not.
+object NeverSelf impl Hashable {
+    val x: Int
+    pure func hash() -> Int { return 0 }
+    pure func equals(other: Hashable) -> Bool {
+        if other is NeverSelf { return self.x >= 0 and self.x == other.x }
+        return false
+    }
+}
+
+object OneWay impl Hashable {
+    val x: Int
+    pure func hash() -> Int { return 0 }
+    pure func equals(other: Hashable) -> Bool {
+        if other is OneWay { return self.x <= other.x }
+        return false
+    }
+}
+
+// "Close enough" is not an equality: 0 is near 1, 1 near 2, 0 not near 2.
+object Near impl Hashable {
+    val x: Int
+    pure func hash() -> Int { return 0 }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Near {
+            val d = self.x - other.x
+            return d >= -1 and d <= 1
+        }
+        return false
+    }
+}
+
+object Name impl Hashable {
+    val text: String
+    pure func hash() -> Int { return self.text.len() }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Name { return self.text == other.text }
+        return false
+    }
+}
+
+// Takes a key of another type for its own.
+object Greedy impl Hashable {
+    val id: Int
+    pure func hash() -> Int { return self.id }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Greedy { return self.id == other.id }
+        if other is Key { return self.id == other.id }
+        return false
+    }
+}
+
+// A constrained body sees the same operations for the built-in keys
+// and a declared implementation (#3351).
+func same[K: Hashable](a: K, b: K) -> Bool {
+    return a.equals(b) and a.hash() == b.hash()
+}
+
+test "built-in keys" {
+    assert(same(1, 1))
+    assert(not same(true, false))
+    assert(same(Key(1, 0), Key(1, 1)))
+    val text = "hello world".upper()
+    assert(same(text, "HELLO WORLD"))
+    assert(not same(text, "hello world"))
+    var keys = Set[String]()
+    assert(keys.add(text))
+    assert(not keys.add("HELLO WORLD"))
+    var ids = Map[Bool, Int]()
+    ids.put(true, 1)
+    assert(not ids.has(false))
+    Testing.check_hashable([1, 2, 1])
+    Testing.check_hashable([true, false, true])
+    Testing.check_hashable([text, "hello world", "HELLO WORLD"])
+    assert(Int8(-1).hash() == Int64(-1).hash())
+    assert(true.hash() == UInt8(1).hash())
+    assert("hello world".upper().hash() == text.hash())
+    assert(same(Int8(-1), Int8(-1)))
+    assert(same(Int16(-1), Int16(-1)))
+    assert(same(Int32(-1), Int32(-1)))
+    assert(same(Int64(-1), Int64(-1)))
+    assert(same(UInt(1), UInt(1)))
+    assert(same(UInt8(1), UInt8(1)))
+    assert(same(UInt16(1), UInt16(1)))
+    assert(same(UInt32(1), UInt32(1)))
+    assert(same(UInt64(1), UInt64(1)))
+}
+
+test "key passes" {
+    Testing.check_hashable([Key(1, 0), Key(1, 1), Key(2, 0), Key(1, 2)])
+}
+
+test "a set finds an equivalent key" {
+    var seen = Set[Key]()
+    seen.add(Key(1, 0))
+    assert(seen.has(Key(1, 1)))
+    assert(not seen.add(Key(1, 2)))
+    assert(not seen.has(Key(2, 0)))
+}
+
+test "a set misses the key whose hash differs" {
+    var seen = Set[BadKey]()
+    seen.add(BadKey(1, 0))
+    assert(BadKey(1, 0).equals(BadKey(1, 1)))
+    assert(not seen.has(BadKey(1, 1)))
+}
+
+test "unequal keys may share a hash" {
+    Testing.check_hashable([Colliding(1), Colliding(2), Colliding(1)])
+    var seen = Set[Colliding]()
+    seen.add(Colliding(1))
+    seen.add(Colliding(2))
+    assert_eq(seen.len(), 2)
+    assert(seen.has(Colliding(2)))
+}
+
+test "keys of several types" {
+    val keys: [Hashable] = [Key(1, 0), Name("a"), Key(1, 1), Name("a"), Colliding(1)]
+    Testing.check_hashable(keys)
+    assert_eq(len(keys), 5)
+}
+
+test "generated keys" {
+    val g = Gen()
+    Testing.check_hashable(g.list(1, 8, func(g: Gen) -> Key {
+        return Key(g.int(0, 3), g.int(0, 100))
+    }))
+}
+
+test "fails: hash" {
+    Testing.check_hashable([BadKey(1, 0), BadKey(2, 0), BadKey(1, 1)])
+}
+
+test "fails: reflexivity" {
+    Testing.check_hashable([NeverSelf(1), NeverSelf(-1)])
+}
+
+test "fails: symmetry" {
+    Testing.check_hashable([OneWay(1), OneWay(1), OneWay(2)])
+}
+
+test "fails: transitivity" {
+    Testing.check_hashable([Near(0), Near(1), Near(2)])
+}
+
+test "fails: another type" {
+    val keys: [Hashable] = [Key(1, 0), Greedy(1)]
+    Testing.check_hashable(keys)
+}
+
+test "fails: no samples" {
+    val none: [Key] = []
+    Testing.check_hashable(none)
+}

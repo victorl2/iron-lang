@@ -1,0 +1,34 @@
+-- replace PATH FILE: IO.replace_file(PATH, the contents of FILE), and the
+-- outcome as one line (replace_file.py, #3269).
+import io
+
+func reason(e: IOError) -> String {
+    return match e {
+        IOError.NotFound(path) -> "NotFound {path}"
+        IOError.PermissionDenied(path) -> "PermissionDenied {path}"
+        IOError.IsDirectory(path) -> "IsDirectory {path}"
+        IOError.NotDirectory(path) -> "NotDirectory {path}"
+        IOError.InvalidPath(path) -> "InvalidPath {path}"
+        IOError.DiskFull(path, written) -> "DiskFull {path} {written}"
+        IOError.Other(path, code, _) -> "Other {path} {code}"
+        else -> "another reason"
+    }
+}
+
+func main(args: [String]) {
+    val content = IO.read_file(args[1]).expect("the new contents")
+    match IO.replace_file(args[0], content) {
+        Result.Ok(sync) -> {
+            match sync {
+                ReplaceSync.Complete -> println("complete")
+                ReplaceSync.ContentsOnly -> println("contents only")
+            }
+        }
+        Result.Err(failure) -> {
+            match failure {
+                ReplaceError.NotReplaced(e) -> println("not replaced: {reason(e)}")
+                ReplaceError.Uncertain(e) -> println("uncertain: {reason(e)}")
+            }
+        }
+    }
+}

@@ -1,0 +1,74 @@
+object Edge {
+    val origin: String
+    val target: String
+    val weight: Int
+}
+
+object Route {
+    val nodes: [String]
+    val length: Int
+}
+
+// Dijkstra's algorithm: the shortest route from `start` to `goal`, or
+// null when `goal` cannot be reached.
+func shortest(edges: [Edge], start: String, goal: String) -> Route? {
+    var dist = Map[String, Int]()
+    var prev = Map[String, String]()
+    var done = Set[String]()
+    dist.put(start, 0)
+    while true {
+        // The nearest node that is not settled yet.
+        var best = ""
+        var best_dist = -1
+        for (node, d) in dist {
+            if not done.has(node) and (best_dist < 0 or d < best_dist) {
+                best = node
+                best_dist = d
+            }
+        }
+        if best_dist < 0 { return null }
+        if best == goal { break }
+        val _ = done.add(best)
+        for e in edges {
+            if e.origin == best and not done.has(e.target) {
+                val candidate = best_dist + e.weight
+                var better = true
+                val known = dist.find(e.target)
+                if known != null { better = candidate < known }
+                if better {
+                    dist.put(e.target, candidate)
+                    prev.put(e.target, best)
+                }
+            }
+        }
+    }
+    var nodes: [String] = [goal]
+    var at = goal
+    while at != start {
+        at = prev.get(at)
+        nodes.insert(0, at)
+    }
+    return Route(nodes.take(), dist.get(goal))
+}
+
+func show(edges: [Edge], start: String, goal: String) {
+    val route = shortest(edges, start, goal)
+    if route != null {
+        println("{" ".join(route.nodes)} {route.length}")
+    } else {
+        println("no path")
+    }
+}
+
+func main() {
+    var edges: [Edge] = []
+    edges.push(Edge("a", "b", 7))
+    edges.push(Edge("a", "c", 3))
+    edges.push(Edge("c", "b", 1))
+    edges.push(Edge("b", "d", 2))
+    edges.push(Edge("c", "d", 8))
+    edges.push(Edge("d", "e", 3))
+    edges.push(Edge("f", "a", 1))
+    show(edges, "a", "e")
+    show(edges, "a", "f")
+}

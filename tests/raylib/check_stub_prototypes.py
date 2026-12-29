@@ -138,7 +138,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="iron-raylib-sig-") as work:
         with open(os.path.join(work, "probe.iron"), "w", encoding="utf-8") as f:
             f.write(probe_program(found))
-        run = subprocess.run([ironc, "build", "--emit-c", "probe.iron"], cwd=work,
+        run = subprocess.run([ironc, "build", "--borrow-check=off", "--emit-c", "probe.iron"], cwd=work,
                              capture_output=True, text=True,
                              encoding="utf-8", errors="replace")
         generated = os.path.join(work, ".iron-build", "probe.c")

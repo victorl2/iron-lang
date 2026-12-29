@@ -1,0 +1,71 @@
+  drop unread first item
+  drop unread second item
+end of the arm
+read before first item
+  drop before first item
+  drop before second item
+end of the arm
+  drop branch first item
+  drop branch second item
+end of the arm
+read branch first item
+end of the arm
+  drop branch first item
+  drop branch second item
+read left first item
+  drop left first item
+  drop left second item
+leaves
+end of the arm
+  drop return first item
+  drop return second item
+returns
+  drop return first item
+  drop return second item
+0 2
+  drop from first item
+  drop from second item
+end of the arm
+  drop new from first item
+  drop copied first item
+  drop copied second item
+copied copied first item 2
+  drop asked first item
+  drop asked second item
+asked true 2 2
+  drop asked first item
+  drop asked second item
+end of the arm
+read view first item 2
+  drop view first item
+  drop view second item
+end of the arm
+  drop left first item
+  drop left second item
+  drop right first item
+  drop right second item
+made
+  drop right first item
+  drop right second item
+read left first item
+  drop left first item
+  drop left second item
+end of the arm
+  drop used first item
+  drop used second item
+made
+used 2 2 1 1 used first item
+  drop used first item
+  drop used second item
+end of the arm
+log
+  drop used first item
+  drop used second item
+read other first item
+  drop other first item
+  drop other second item
+end of the arm
+task 15
+  drop task first item
+  drop task second item
+end of the arm

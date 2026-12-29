@@ -1,0 +1,6 @@
+func each(xs: [Row], f: func(Int) -> Void) {
+    for x in xs { f(x.xs[0]) }
+}
+func main() {
+    each(rows(1), func(n: Int) { println("{n}") })
+}

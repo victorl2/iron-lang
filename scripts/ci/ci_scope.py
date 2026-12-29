@@ -73,7 +73,7 @@ def suites_for_path(path):
         "scripts/test_branding.py", "scripts/check_site.py", "scripts/check_doc_examples.sh",
         "scripts/test_doc_examples.sh", "scripts/check_doc_links.py",
         "scripts/check_diagnostic_docs.py", "scripts/check_guide_cards.py",
-        "scripts/grammar_check.py",
+        "scripts/guide_eval.py", "scripts/split_manual.py", "scripts/grammar_check.py",
     }:
         # The documentation and site workflows already select their own inputs.
         return set()
@@ -92,7 +92,7 @@ def suites_for_path(path):
     if path.startswith(("src/analyzer/", "src/comptime/", "src/fmt/", "src/hir/",
                         "src/lir/", "src/diagnostics/", "src/project/", "src/util/")):
         return NATIVE
-    if path == "scripts/rt/build_windows_bundle.sh":
+    if path in {"scripts/rt/build_windows_bundle.sh", "scripts/rt/assign_imports.sh"}:
         # The Linux job builds the bundle too, for the Wine tests (#1797).
         return {"bundle_windows", "core"}
     if path in {"scripts/rt/winsdk.py", "scripts/toolchain/install_winsdk.sh",

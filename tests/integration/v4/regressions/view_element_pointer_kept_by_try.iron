@@ -19,5 +19,5 @@ func run(var ys: [Holder]) -> Result[Int, String] {
 }
 func main() {
     var ys: [Holder] = [Holder(1), Holder(2)]
-    val r = run(ys)
+    val _ = run(ys)
 }

@@ -1,0 +1,51 @@
+// A folder owns its children; the link back to its parent is weak, so
+// the cycle keeps nothing alive.
+object Folder {
+    val name: String
+    var parent: weak Folder
+    var children: [shared Folder]
+
+    init(name: String) {
+        self.name = name
+        self.parent = weak null
+        self.children = []
+    }
+}
+
+func attach(parent: shared Folder, child: shared Folder) {
+    child.parent = parent.weak()
+    parent.children.push(child)
+}
+
+// Walks up through the parents that still exist.
+func path_of(folder: shared Folder) -> String {
+    val parent = folder.parent.shared()
+    if parent == null { return "/" + folder.name }
+    return path_of(parent) + "/" + folder.name
+}
+
+func count_folders(folder: shared Folder) -> Int {
+    var n = 1
+    for child in folder.children { n += count_folders(child) }
+    return n
+}
+
+// Builds the tree, reports on it, and gives back only `bin`: every other
+// handle ends with this function.
+func build_and_keep_bin() -> shared Folder {
+    val root = shared Folder("root")
+    val usr = shared Folder("usr")
+    val bin = shared Folder("bin")
+    val lib = shared Folder("lib")
+    attach(root, usr)
+    attach(usr, bin)
+    attach(usr, lib)
+    println(path_of(lib))
+    println("{count_folders(root)}")
+    return bin
+}
+
+func main() {
+    val bin = build_and_keep_bin()
+    println(path_of(bin))
+}

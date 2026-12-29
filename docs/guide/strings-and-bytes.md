@@ -143,7 +143,13 @@ func main() {
 
 ## JSON
 
-`import json`: `Json.parse(text)` is a `Result[Json, JsonError]`; `doc.get_int("id")` and the like give `T?`; `Json.obj()`, `set` and `push` build a document. In Iron source, `{` in a string is written `\{`. See the [JSON guide](../json.md).
+`import json`: `Json.parse(text)` is a `Result[Json, JsonError]`.
+
+- A key: `doc.get_int("id")`, `get_float`, `get_string`, `get_bool` give `T?`; `doc.find("items")` gives a `Json?`. `get_float` takes a whole number too.
+- An array: `for x in doc.items()`, `doc.len()`, `doc.at(i)` (a `Json?`). An element as a value: `x.as_int()`, `as_float`, `as_string`, `as_bool`, each a `T?`.
+- `Json.obj()`, `set` and `push` build a document.
+
+In Iron source, `{` in a string is written `\{`. See the [JSON guide](../json.md).
 
 ```iron
 import json

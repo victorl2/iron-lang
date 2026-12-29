@@ -732,6 +732,7 @@ static void analyze_local_ranges(ValueRangeAnalysis *vra, IronLIR_Func *fn) {
 
     free(value_state);
     free(alloca_state);
+    hmput(vra->local_by_func, fn, arrlen(vra->local_functions));
     arrput(vra->local_functions, lf);
 }
 
@@ -1402,9 +1403,10 @@ const char *iron_vr_get_local_narrowed_type(ValueRangeAnalysis *vra,
      * reads as the binding's type (an Int stored as int8_t made the
      * evaluator wrap Int arithmetic to 8 bits). */
     if (iron_lir_emit_debug_build()) return NULL;
-    for (ptrdiff_t i = 0; i < arrlen(vra->local_functions); i++) {
-        struct IronVR_LocalFuncAnalysis *lf = &vra->local_functions[i];
-        if (lf->fn != fn || value_id >= lf->value_count) continue;
+    ptrdiff_t at = hmgeti(vra->local_by_func, fn);
+    if (at >= 0) {
+        struct IronVR_LocalFuncAnalysis *lf = &vra->local_functions[vra->local_by_func[at].value];
+        if (value_id >= lf->value_count) return NULL;
         IronLIR_Instr *in = ((ptrdiff_t)value_id < arrlen(fn->value_table))
                              ? fn->value_table[value_id] : NULL;
         if (!in) return NULL; /* synthetic parameter or eliminated value */
@@ -1432,5 +1434,6 @@ void iron_vr_free(ValueRangeAnalysis *vra) {
         free(vra->local_functions[i].address_observable);
     }
     arrfree(vra->local_functions);
+    hmfree(vra->local_by_func);
     vra->local_functions = NULL;
 }

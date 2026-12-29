@@ -17,15 +17,27 @@
 #include "util/strbuf.h"
 #include "util/arena.h"
 #include "analyzer/iface_collect.h"
+#include "lir/self_calls.h"
 #include "analyzer/types.h"
 #include "diagnostics/diagnostics.h"
 #include "lir/fusion_safety.h"
+#include "lir/func_summary.h"
+#include "lir/shared_change.h"
 
 /* ── Loop fusion chain types (Phase 49) ──────────────────────────────────── */
 
 /* The members of a function's first parameter (self) that it may write
  * (emit_c.c emit_self_writes). */
 
+/* An entry of a function besides the one of its name (emit_has_entries):
+ * the end of its name, whether the result is returned in its cell, and the
+ * parameters that are the address of a cell. */
+typedef struct {
+    IronLIR_Func *fn;
+    const char   *suffix;
+    bool          cell_result;
+    unsigned      cell_args;
+} EmitEntry;
 
 typedef struct {
     IronLIR_ValueId call_vid;      /* ValueId of the CALL instruction */
@@ -64,11 +76,17 @@ typedef struct {
     Iron_StrBuf    lifted_funcs;
     Iron_StrBuf    implementations;
     Iron_StrBuf    main_wrapper;
+    /* --debug: the variables that name a type for the debugger, written last,
+     * where every type is declared (see emit_debug_type_anchor). */
+    Iron_StrBuf    debug_anchors;
 
     /* General emission state */
     char        **emitted_optionals;             /* stb_ds string array */
     /* Interned literal cache (#202): literal text -> index of its static. */
     struct { char *key; int value; } *literal_cache;
+    /* The string constants of this function that an assert keeps to itself
+     * (emit_assert_text). */
+    struct { IronLIR_ValueId key; bool value; } *assert_texts;
     int           literal_cache_count;
     /* Boxed allocas of the function being emitted (#210): each got a
      * `#define _vN (*_vN_box)` that is undefined after the body. */
@@ -178,17 +196,14 @@ typedef struct {
      * by the mangled element name. */
     struct { char *key; bool value; } *emitted_mono_list_types;
     bool          emitted_filehandle;
-    /* Phase 24 DROP-05 (Plan 24-03): partial-init cleanup instrumentation.
-     * in_init_method: true when currently emitting an init method body; set
-     *   by emit_func_body when the function name ends with "_init".
-     * init_cleanup_counter: monotonic counter for unique _iron_cleanup_N
-     *   entry names per function; reset to 0 at each function entry. */
+    /* The function being emitted is an `init`, and the fields of its `self`
+     * that a panic in it drops (stb_ds array, collect_init_cleanup_fields). */
     bool in_init_method;
-    int  init_cleanup_counter;
+    const char **init_cleanup_fields;
 
     /* Phase 24 DROP-04 (Plan 24-03): drop-method panic trap.
-     * in_drop_method: true when currently emitting a user drop body (LIR
-     *   function whose name ends with "_drop"). The function prologue sets
+     * in_drop_method: true when currently emitting a user drop body
+     *   (IronLIR_Func.is_drop). The function prologue sets
      *   iron_in_destructor=true and the RETURN handler clears it, so that
      *   any iron_panic_* call inside the drop body re-routes to
      *   iron_panic_destructor_aborted. The LIR drop name is the original
@@ -219,6 +234,27 @@ typedef struct {
     /* per function: results already moved into the cell of the recursive
      * value they are a payload of (emit_box_early) */
     struct { IronLIR_ValueId key; bool value; } *boxed_early;
+    /* the name of the cell the result of the call written next goes to
+     * (emit_block_instr) */
+    const char *cell_result;
+    /* per function: payloads whose cell has a name (`__at_<id>`) */
+    struct { IronLIR_ValueId key; bool value; } *cell_named;
+    /* functions written as a body and entries (emit_has_entries), the
+     * entries the calls use, and the form emit_func_signature writes */
+    struct { char *key; bool value; } *entry_funcs;
+    bool entries_known;
+    EmitEntry *entries;
+    IronLIR_FuncSummaryEntry *cell_summaries;
+    const char *signature_suffix;
+    bool signature_cell_result;
+    unsigned signature_cell_args;
+    /* functions written with the texts they are given where the caller keeps
+     * them (emit_text_entry), what each function may change (shared_change.h),
+     * and per function the elements that are read where they lie */
+    struct { char *key; unsigned value; } *text_funcs;
+    bool texts_known;
+    IronLIR_SharedChangeEntry *text_changes;
+    struct { IronLIR_ValueId key; bool value; } *texts_in_place;
     /* per function: values that only name the element a `for` variable's
      * view is held at (emit_note_view_places); written where they are used */
     struct { IronLIR_ValueId key; bool value; } *view_place_only;
@@ -396,6 +432,9 @@ typedef struct {
      * a pointer it is given, #2848), made on first use. */
     void            *call_summaries;
     bool             call_summaries_made;
+    /* Which functions may become a loop (#3453), made on first use. */
+    IronSelfCallsEntry *self_calls;
+    bool             self_calls_made;
 } EmitCtx;
 
 /* ── Name mangling ───────────────────────────────────────────────────────── */
@@ -447,6 +486,9 @@ void emit_ensure_bvec_list(EmitCtx *ctx, const Iron_Type *bvec_ty);
  * as emitted_tuples).  Recurses for nested-bvec elements so inner typedefs land
  * first (Pitfall 3 mitigation).  No-op for non-bounded or non-array input. */
 void emit_ensure_bvec(EmitCtx *ctx, const Iron_Type *bvec_ty);
+
+/* The type of a field, an instantiated generic one too. */
+Iron_Type *emit_field_type(Iron_Field *f);
 
 /* Phase 24 DROP-01 (Plan 24-02): synthesize a static destructor function for an
  * object type. Emits `static void <TypeName>_drop(<TypeName> *self) { ... }`
@@ -533,6 +575,16 @@ void emit_copy_guard_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, co
  * bytes of a value of type `t`, for the note of where the elements of a loop
  * over an array are (iron_lent_track_span, #3104). Written on first use. */
 const char *emit_lent_objects_fn(EmitCtx *ctx, const Iron_Type *t);
+/* `<T>_lent_ends`, the walk over the objects declared `nocopy` that end with
+ * a value of type `t`: in its bytes, and in everything it owns (#3234).
+ * Written on first use; NULL when no such object can. The declaration goes
+ * to the prototypes; what is written before them declares it itself. */
+const char *emit_lent_ends_fn(EmitCtx *ctx, const Iron_Type *t);
+/* The statements of that walk for the value `lv`, handed to `_to`; nothing
+ * where no such object can end with it. */
+void emit_lent_ends_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, int depth);
+/* Can such an object end with a value of this implementor? */
+bool emit_impl_lent_ends(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* Is `t` (or what a pointer points at) an object a program or a library
  * declared `nocopy`: not a `Box`, a lock, a channel, a table or a file. */
 bool emit_type_declared_nocopy(const Iron_Type *t);
@@ -568,6 +620,8 @@ bool emit_ensure_iface_lent_cells(EmitCtx *ctx, const Iron_Type *it);
 bool emit_type_lent_ranges(const Iron_Type *t);
 void emit_lent_deep_object(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl *od, const char *lv);
 void emit_split_ensure_lent_ranges(EmitCtx *ctx, const Iron_Type *list_type);
+/* `<SplitList>_lent_ends`, emit_lent_ends_fn for such a list. */
+void emit_split_ensure_lent_ends(EmitCtx *ctx, const Iron_Type *list_type);
 void emit_lent_ranges_note(EmitCtx *ctx, const Iron_Type *t);
 bool emit_lent_type_listed(EmitCtx *ctx, const Iron_Type *t);
 void emit_lent_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool pin,
@@ -617,7 +671,12 @@ bool enum_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy);
  * loop over the list. */
 #define IRON_EMIT_COPY_PIN   "        iron_list_iter_pin(_from);\n"
 #define IRON_EMIT_COPY_UNPIN "        iron_list_iter_unpin(_from);\n"
-void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv);
+void emit_shared_cell_drop(EmitCtx *ctx, const char *name, const char *body, const Iron_Type *t, const char *lv);
+void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool last);
+/* Take one more count of the lock, channel or arena at `lv`, or give one
+ * back (`drop`). Emits nothing for any other type. */
+void emit_resource_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool drop);
+void emit_part_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv);
 void emit_elem_lifecycle_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *et,
                               const char *lv, bool drop);
 
@@ -646,7 +705,7 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem);
  *
  * Dedup via ctx->emitted_rc_drops (mirrors Phase 24 emitted_drops). */
 void emit_ensure_rc_drop(EmitCtx *ctx, const char *obj_c_name,
-                         struct Iron_ObjectDecl *od);
+                         const Iron_Type *t);
 
 /* Phase 26 POL-06 (Plan 26-03): returns true when object type od has a
  * drop need (user drop body OR any field with its own drop). Used by
@@ -676,9 +735,9 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type);
 void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type);
 
 /* Phase 33 STDLIB-08 (Plan 33-05): synthesize the per-T Channel glue.
- *   - Iron_Channel_<T>_send(Iron_Channel*, T)  heap-boxes the value, enqueues
- *   - Iron_Channel_<T>_recv(Iron_Channel*) -> T dequeues, unboxes, frees
- * Iron_Channel_<T>_new is the bare runtime Iron_channel_create(capacity).
+ *   - Iron_Channel_<T>_new(capacity)         -> Iron_Channel* of slots of T
+ *   - Iron_Channel_<T>_send(Iron_Channel*, T)  moves the value into the ring
+ *   - Iron_Channel_<T>_recv(Iron_Channel*) -> T moves the oldest one out
  * Idempotent via emitted_channels. */
 void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type);
 
@@ -749,6 +808,23 @@ void emit_indent(Iron_StrBuf *sb, int level);
 void emit_set_lent_parameters(const IronLIR_Func *fn, EmitCtx *ctx);
 void emit_val(Iron_StrBuf *sb, IronLIR_ValueId id);
 
+/* The enums without a tag (#3480): two variants, one without payload and one
+ * whose payload has a value of the enum itself, `enum Tree { Empty,
+ * Node(Tree, Tree) }`. That value is a pointer to its cell and never null in
+ * a live `Node`, so a null one says `Empty` and the struct holds the payload
+ * alone: a cell of a tree is two words, not three. `*full` is the variant
+ * with the payload, `*field` its first payload of the enum itself. Every
+ * read of a tag goes through emit_enum_tag, and every construction leaves
+ * `.tag` out; code that names the member of such a struct does not compile. */
+bool emit_enum_is_tagless(const Iron_Type *t, int *full, int *field);
+/* The tag of the enum or interface value `lv`, a C lvalue: `lv.tag`, or what
+ * a tagless enum has in its place. In the arena. */
+const char *emit_enum_tag(EmitCtx *ctx, const Iron_Type *t, const char *lv);
+/* What follows a value of enum `t`, written between parentheses after a `(`,
+ * to make its tag: `.tag`, or the test and the closing parenthesis. */
+const char *emit_enum_tag_open(const Iron_Type *t);
+const char *emit_enum_tag_close(EmitCtx *ctx, const Iron_Type *t);
+
 /* The C name of a value: `_v12`, or while a function body is emitted for
  * `ironc build --debug`, the Iron name of the binding it holds (so a
  * debugger shows `total`, not `_v12`). Valid until eight more calls. */
@@ -758,6 +834,9 @@ const char *emit_vname(IronLIR_ValueId id);
  * value id -> C identifier); NULL restores `_vN` everywhere. */
 typedef struct { IronLIR_ValueId key; const char *value; } EmitValueName;
 void emit_set_value_names(EmitValueName *names);
+/* Values that are a place reached through a pointer: the C of the place.
+ * Gives back the names that were set. */
+EmitValueName *emit_set_place_names(EmitValueName *names);
 
 /* ── Value helpers ───────────────────────────────────────────────────────── */
 
@@ -786,6 +865,8 @@ const char *emit_resolve_label(IronLIR_Func *fn, IronLIR_BlockId id, Iron_Arena 
 /* ── Cleanup ─────────────────────────────────────────────────────────────── */
 
 void emit_ctx_cleanup(EmitCtx *ctx);
+/* Free the fused chains of the function just written. */
+void emit_fusion_chains_free(EmitCtx *ctx);
 
 /* ── Function + instruction emission (shared with emit_web.c, Phase 6) ──
  *
@@ -798,14 +879,30 @@ void emit_ctx_cleanup(EmitCtx *ctx);
 void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
                          EmitCtx *ctx, bool with_newline);
 void emit_func_body(EmitCtx *ctx, IronLIR_Func *fn);
+/* The further entries of functions that calls use; after every body. */
+void emit_entries(EmitCtx *ctx);
 
 /* The file-scope definition of module global `g` (emit_c.c): a zero-
  * initialized static, or for constant data a `static const` with its
  * initializer. Shared by the native and web emitters. */
 void emit_module_global_decl(Iron_StrBuf *sb, EmitCtx *ctx, const IronLIR_Global *g);
-void emit_defined_func_prototypes(EmitCtx *ctx, const IronLIR_Func *replaced);
+void emit_defined_func_prototypes(EmitCtx *ctx);
 void emit_interface_dispatchers(EmitCtx *ctx);
+/* What a target other than the native one writes differently: headers that
+ * come before every other, and the C `main`. */
+typedef struct {
+    const char *name;
+    void (*emit_includes)(EmitCtx *ctx);
+    void (*emit_main)(EmitCtx *ctx);
+} EmitTarget;
+/* The C file of a module, on every target (NULL: the native one). */
+const char *emit_module(IronLIR_Module *module, Iron_Arena *arena, Iron_DiagList *diags,
+                        IronLIR_OptimizeInfo *opt_info, Iron_IfaceRegistry *iface_reg,
+                        bool warn_fusion_break, bool report_compression, const EmitTarget *target);
 void emit_program_main(EmitCtx *ctx);
+/* What the C `main` does before the Iron `main` runs, and after it is done. */
+void emit_program_enter(Iron_StrBuf *sb, const IronLIR_Module *module);
+void emit_program_exit(Iron_StrBuf *sb, const IronLIR_Module *module);
 void emit_library_init_prototypes(EmitCtx *ctx);
 void emit_library_init_calls(Iron_StrBuf *sb, const IronLIR_Module *module);
 void emit_library_exit_call(Iron_StrBuf *sb, const IronLIR_Module *module);
@@ -835,6 +932,21 @@ static inline uint64_t emit_mono_key(int func_index, IronLIR_ValueId vid) {
 #endif /* IRON_EMIT_HELPERS_H */
 
 bool emit_list_has_columns(EmitCtx *ctx, const Iron_Type *t);
+
+/* Looks for a pinned view of bytes that lie in the `count` rows at `base`
+ * themselves (IRON_VIEW_ROWS_CHECK, #3081); defined in emit_c.c. */
+bool emit_view_rows_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const char *base,
+                          const char *count, const Iron_Type *t, const char *lv, int how, int depth);
+/* May a view be pinned while code of this program, or of a program that uses
+ * this library, runs? Without one the checks of a view are not written. */
+bool emit_may_run_under_view_pin(const EmitCtx *ctx);
+/* The look at the bounded vectors in a place that was written, or in each
+ * of `count` rows at `base` (IRON_VIEW_LEFT_CHECK, #3167): false, and
+ * nothing written, when none can lie there. */
+bool emit_view_left_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const Iron_Type *t,
+                          const char *lv, int depth);
+bool emit_view_left_rows(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const Iron_Type *elem,
+                         const char *base, const char *count);
 const char *emit_object_in_columns(EmitCtx *ctx, const char *type_name);
 void emit_prescan_object_soa(EmitCtx *ctx);
 bool ir_is_runtime_provided_type(const char *name);

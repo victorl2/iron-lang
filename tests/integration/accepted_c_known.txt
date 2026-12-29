@@ -1,0 +1,21 @@
+// Accepted programs whose C does not compile (accepted_c.py), each with its
+// open issue: `<path> <mode> #<issue>`. Remove a line when its issue is fixed;
+// the run fails on a line whose program compiles.
+
+// `try` in a position only the build refuses
+tests/integration/try_position/assign_target_runs_code.iron default #2063
+tests/integration/try_position/assign_target_runs_code.iron debug #2063
+tests/integration/try_position/field_read_before_try.iron default #2063
+tests/integration/try_position/field_read_before_try.iron debug #2063
+tests/integration/try_position/global_read_before_try.iron default #2063
+tests/integration/try_position/global_read_before_try.iron debug #2063
+tests/integration/try_position/heap_before_try.iron default #2063
+tests/integration/try_position/heap_before_try.iron debug #2063
+tests/integration/try_position/slice_before_try.iron default #2063
+tests/integration/try_position/slice_before_try.iron debug #2063
+tests/integration/try_position/var_named_twice_before_try.iron default #2063
+tests/integration/try_position/var_named_twice_before_try.iron debug #2063
+
+// Two extern declarations of one C function
+tests/integration/extern_header/shapes.iron default #3428
+tests/integration/extern_header/shapes.iron debug #3428

@@ -1,0 +1,41 @@
+-- The object the call was given was changed after its element was taken
+-- out by value and stored in a variable. An assignment that replaces it
+-- under the call stops the program (#3233), also where the object owns
+-- memory, which is released only after the question.
+nocopy object Conn {
+    var open: Bool
+    var name: String
+    init(i: Int) {
+        self.open = true
+        self.name = "connection number {i} of the pool of the server"
+    }
+}
+object H {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+object R {
+    var xs: [H; 2]
+    init(i: Int) { self.xs = [H(i), H(i + 1)] }
+}
+var rs: [R] = [R(10), R(20)]
+var kept: R? = null
+func use(p: H, f: func() -> Void) -> String {
+    println("before")
+    f()
+    println("after")
+    return p.c.name
+}
+func keep(var r: R) { r.xs[0].c.open = false }
+func rotate() {
+    var r = rs.remove(0)
+    keep(r)
+    kept = r.take()
+}
+func swap() { kept = R(99) }
+func main() {
+    for x in rs[0].xs {
+        rotate()
+        println("{use(x, func() { swap() })}")
+    }
+}

@@ -41,6 +41,9 @@ typedef struct {
     /* Why it is not eligible: the open gaps, or what else it waits for.
      * NULL when it is eligible. */
     const char *blocked;
+    /* `blocked` names programs the rule is known to accept or to pass over
+     * wrongly, whatever becomes of the run-time checks. */
+    bool        has_gaps;
 } Iron_BorrowRuleEligibility;
 
 const Iron_BorrowRuleEligibility *iron_borrow_rule_eligibility(Iron_BorrowRule rule);
@@ -93,5 +96,9 @@ Iron_ElideForce iron_elide_force(void);
  * totals: one line per rule. `json` writes the value of the "elision" key
  * (an object, no trailing newline). */
 void iron_borrow_elide_report_rules(FILE *out, bool json);
+
+/* The value of the "rule_limits" key of the same report: the rules with
+ * known gaps, each with what they are. */
+void iron_borrow_rule_limits_json(FILE *out);
 
 #endif /* IRON_BORROW_ELIDE_H */

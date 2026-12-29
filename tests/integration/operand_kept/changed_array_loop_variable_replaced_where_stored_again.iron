@@ -1,0 +1,35 @@
+-- The object the call was given owns no memory, and its element was taken
+-- out by value and stored again. An assignment under the call that replaces
+-- it stops the program (#3233): it knows what it replaces, as a change in
+-- place does.
+nocopy object Conn {
+    var open: Bool
+    var name: Int
+    init(i: Int) {
+        self.open = true
+        self.name = i
+    }
+}
+object H {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+object R {
+    var xs: [H; 2]
+    init(i: Int) { self.xs = [H(i), H(i + 1)] }
+}
+var rs: [R] = [R(10), R(20)]
+func use(p: H, f: func() -> Void) -> Int {
+    println("before")
+    f()
+    println("after")
+    return p.c.name
+}
+func rotate() { rs.push(rs.remove(0)) }
+func swap() { rs[1].xs[0] = H(99) }
+func main() {
+    for x in rs[0].xs {
+        rotate()
+        println("{use(x, func() { swap() })} {rs[1].xs[0].c.name}")
+    }
+}

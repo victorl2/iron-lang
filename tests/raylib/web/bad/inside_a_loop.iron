@@ -1,0 +1,14 @@
+-- error: E0702
+-- error: inside another loop
+import raylib
+
+func main() {
+    Window.init(64, 48, "inside")
+    var level = 0
+    while level < 3 {
+        while not Window.should_close() {
+            if Window.is_hidden() { break }
+        }
+        level += 1
+    }
+}

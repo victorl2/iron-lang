@@ -1,0 +1,43 @@
+-- Lists, arrays, maps, channels and stages of an object without fields (#3031).
+object Zero {}
+nocopy object Tok {
+    readonly func id() -> Int { return 7 }
+}
+func count(zs: [Zero]) -> Int { return zs.len() }
+func main() {
+    val zs: [Zero] = [Zero(), Zero()]
+    println("{zs.len()}")
+    val one: [Zero] = [Zero()]
+    println("{one.len()} {count(zs)}")
+    var grown: [Zero] = []
+    for i in range(20) { grown.push(Zero()) }
+    println("{grown.len()}")
+    var n = 0
+    for z in grown { n += 1 }
+    println("{n}")
+    val p = grown.pop()
+    println("{grown.len()}")
+    grown.insert(0, Zero())
+    grown.reverse()
+    println("{grown.len()} {grown.copy().len()} {grown.view().len()}")
+    val fixed: [Zero; 2] = [Zero(), Zero()]
+    println("{fixed.len()}")
+    var bounded: [Zero; <=4] = []
+    bounded.push(Zero())
+    println("{bounded.len()}")
+    var m = Map[String, Zero]()
+    m.put("a", Zero())
+    m.put("b", Zero())
+    println("{m.len()} {m.has("a")}")
+    val ch = Channel[Zero](4)
+    ch.send(Zero())
+    val got = ch.recv()
+    println("got")
+    var toks: [Tok] = []
+    toks.push(Tok())
+    println("{toks[0].id()}")
+    val nested: [[Zero]] = [[Zero()], []]
+    println("{nested.len()} {nested[0].len()} {nested[1].len()}")
+    println("{zs.map(func(z: Zero) -> Int { return 3 }).len()}")
+    println("{zs.filter(func(z: Zero) -> Bool { return true }).len()}")
+}

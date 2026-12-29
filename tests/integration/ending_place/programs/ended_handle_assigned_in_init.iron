@@ -1,0 +1,27 @@
+func text(i: Int) -> String { return "name {i} long enough for the heap" }
+object Log { var n: Int
+    var s: String
+    init(n: Int) { self.n = n
+        self.s = text(n) }
+    func show(w: String) { println("{w} {self.n} [{self.s}]") } }
+object Last { var k: Int
+    init() { self.k = 1 }
+    drop { println("last {hold[0].n} {hold[0].s}") } }
+var hold: [shared Log] = [shared Log(1)]
+var last = Last()
+object W { var o: shared Log
+    init(o: shared Log) { self.o = o } }
+object Z { var k: Int
+    init() { self.k = 1
+        w = W(shared Log(4)) } }
+object D { var k: Int
+    init() { self.k = 1 }
+    drop { act()
+        act()
+        println("acted") } }
+var d = D()
+var w = W(hold[0])
+func act() {
+    val z = Z()
+    w.o.show("w") }
+func main() { println("end") }

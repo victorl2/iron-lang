@@ -1,0 +1,300 @@
+-- W0620 (#3274): a failure that no code can see. A task that returns a
+-- Result and has no handle, a handle that is never awaited, and a Result
+-- under a name that is never read. Each line that must warn ends in WARN;
+-- result_unread.py compares them with what the compiler reports.
+import http
+import io
+
+enum Fault { Refused(Int), Lost }
+
+func send(n: Int) -> Result[Int, Fault] {
+    if n < 0 { return Result.Err(Fault.Refused(n)) }
+    return Result.Ok(n)
+}
+func post() -> Result[Void, Fault] { return Result.Ok() }
+func pair(n: Int) -> (Result[Int, Fault], Int) { return (send(n), n) }
+func start(n: Int) -> Task[Result[Int, Fault]] {
+    val h = spawn("start") { return send(n) }
+    return h.take()
+}
+func plain(n: Int) -> Int { return n }
+
+-- Case 1: a task whose Result nobody can await.
+func tasks(n: Int) {
+    spawn("direct") { return send(n) }                               -- WARN
+    spawn("branches") {                                              -- WARN
+        if n > 1 { return send(1) }
+        return send(2)
+    }
+    spawn("value") {                                                 -- WARN
+        val r: Result[Int, Fault] = Result.Err(Fault.Lost)
+        return r
+    }
+    if n > 0 {
+        spawn("nested") { return post() }                            -- WARN
+    }
+    spawn("outer") {
+        spawn("inner") { return send(n) }                            -- WARN
+    }
+    start(n)                                                         -- WARN
+    val h = spawn("handle") { return send(n) }                       -- WARN
+    val kept = start(n)                                              -- WARN
+}
+
+-- Case 2: a Result under a name that is never read.
+func names(n: Int) {
+    val sent = send(n)                                               -- WARN
+    val typed: Result[Int, Fault] = send(n)                          -- WARN
+    val void_ok = post()                                             -- WARN
+    val file = IO.delete_file("/nonexistent-dir/x")                  -- WARN
+    var again = send(n)                                              -- WARN
+    again = send(n + 1)
+    var only_set: Result[Int, Fault] = Result.Ok(0)                  -- WARN
+    if n > 0 { only_set = send(n) }
+    val chosen = match n {                                           -- WARN
+        0 -> send(0)
+        else -> send(1)
+    }
+    val (first, second) = pair(n)                                    -- WARN
+    println("{second}")
+    for i in range(n) {
+        val inside = send(i)                                         -- WARN
+    }
+    val f = func() {
+        val in_lambda = send(n)                                      -- WARN
+    }
+    f()
+    val shadow = send(n)                                             -- WARN
+    if n > 0 {
+        val shadow = send(n + 1)
+        println("{shadow.is_ok()}")
+    }
+    var stored = send(n)                                             -- WARN
+    val g = func() { stored = send(n) }
+    g()
+    defer {
+        val late = send(n)                                           -- WARN
+    }
+}
+
+func generic_unread[T](x: T) {
+    val wrapped: Result[T, Fault] = Result.Ok(x)                     -- WARN
+}
+
+object Desk {
+    val id: Int
+    readonly func close() {
+        val closed = send(self.id)                                   -- WARN
+    }
+}
+
+-- Not one of these warns.
+object Keep { val last: Result[Int, Fault] }
+
+func take_result(r: Result[Int, Fault]) -> Bool { return r.is_ok() }
+func parameter(unread: Result[Int, Fault]) {}
+func set(var r: Result[Int, Fault]) { r = send(1) }
+
+func read_returned(n: Int) -> Result[Int, Fault] {
+    val r = send(n)
+    println("before")
+    return r
+}
+func read_tried(n: Int) -> Result[Int, Fault] {
+    val r = send(n)
+    val x = try r
+    return Result.Ok(x + 1)
+}
+func read_branch(n: Int) {
+    val r = send(n)
+    if n > 100 {
+        if r.is_err() { println("failed") }
+    }
+}
+func read_only_in_else(n: Int) {
+    val r = send(n)
+    if n > 0 { println("skip") } elif n < 0 { println("skip") } else { println("{r.is_ok()}") }
+}
+func read_match(n: Int) {
+    val r = send(n)
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(_) -> println("failed")
+    }
+    match n {
+        0 -> {}
+        else -> {
+            val s = send(n)
+            match n {
+                1 -> println("{s.is_ok()}")
+                else -> {}
+            }
+        }
+    }
+}
+func read_loop(n: Int) {
+    var r = send(n)
+    while r.is_ok() { r = send(-1) }
+    var last = send(n)
+    for i in range(n) {
+        if i > 0 { println("{last.is_ok()}") }
+        last = send(i)
+    }
+}
+func read_closure(n: Int) {
+    val r = send(n)
+    val f = func() -> Bool { return r.is_ok() }
+    println("{f()}")
+    val s = send(n)
+    val t = spawn("reads") { return s.is_ok() }
+    println("{await t}")
+    var u = send(n)
+    val later = func() { println("{u.is_ok()}") }
+    u = send(n + 1)
+    later()
+}
+func read_defer(n: Int) {
+    val r = send(n)
+    defer println("{r.is_ok()}")
+    val s = send(n)
+    defer {
+        if s.is_err() { println("failed") }
+    }
+}
+func read_text(n: Int) {
+    val r = send(n)
+    println("result {r.value_or(0)}")
+}
+func read_argument(n: Int) {
+    val r = send(n)
+    println("{take_result(r)}")
+    var s = send(n)
+    set(s)
+}
+func read_stored(n: Int) -> Keep {
+    val r = send(n)
+    var all: [Result[Int, Fault]] = []
+    val s = send(n)
+    all.push(s)
+    val t = send(n)
+    val (both, m) = (t, n)
+    val u = send(n)
+    val o: Result[Int, Fault]? = u
+    println("{all.len()} {both.is_ok()} {m} {o != null}")
+    return Keep(r)
+}
+func pointed(p: *Result[Int, Fault]) -> Int { return 1 }
+func read_pointer(n: Int) {
+    val r = send(n)
+    val p: *Result[Int, Fault] = r
+    println("{pointed(p)}")
+}
+func read_rebound(n: Int) {
+    val r = send(n)
+    val s = r
+    println("{s.is_ok()}")
+}
+func read_value_match(n: Int) {
+    val r = send(n)
+    val x = match r {
+        Result.Ok(v) -> v
+        Result.Err(_) -> 0
+    }
+    println("{x}")
+}
+func generic_read[T](x: T) -> Bool {
+    val r: Result[T, Fault] = Result.Ok(x)
+    val f = func() -> Bool { return r.is_ok() }
+    return r.is_ok() and f()
+}
+-- Read in the arm of one type only: the instance of the other type keeps no
+-- mention of the name.
+func one_arm[T](x: T) -> String {
+    val r = send(1)
+    comptime match T {
+        Int -> { return "{r.is_ok()}" }
+        else -> { return "other" }
+    }
+}
+
+func in_group(g: TaskGroup, n: Int) -> Task[Result[Int, Fault]] {
+    val t = spawn("in group", g) { return send(n) }
+    return t.take()
+}
+
+-- The answers of the tasks of a TaskGroup (#3348).
+func groups(n: Int) {
+    val g = TaskGroup()
+    spawn("no handle", g) { return send(n) }                          -- WARN
+    g.await_within(1000, in_group(g, n))                              -- WARN
+    g.all([in_group(g, n)])                                           -- WARN
+    g.race([in_group(g, n), in_group(g, n)])                          -- WARN
+    val limited = g.await_within(1000, in_group(g, n))                -- WARN
+    val every = g.all([in_group(g, n)])                               -- WARN
+    val first = g.race([in_group(g, n)])                              -- WARN
+    val _ = g.race([in_group(g, n)])
+    val used = g.race([in_group(g, n)])
+    println("{used[0].is_ok()} {g.await_within(1000, in_group(g, n)).is_ok()}")
+    val t = spawn("number", g) { return plain(n) }
+    val numbers = g.all([t.take()])
+}
+
+func awaited(n: Int) -> Result[Int, Fault] {
+    val a = spawn("a") { return send(n) }
+    println("{(await a).is_ok()}")
+    val b = spawn("b") { return send(n) }
+    if n > 0 { println("skip") }
+    val rb = await b
+    println("{rb.is_ok()}")
+    val c = start(n)
+    return await c
+}
+
+func on_purpose(n: Int) {
+    val _ = send(n)
+    val _ = spawn("dropped") { return send(n) }
+    val _ = start(n)
+    val (_, m) = pair(n)
+    println("{m}")
+    spawn("handles it") {
+        match send(n) {
+            Result.Ok(_) -> {}
+            Result.Err(_) -> println("failed")
+        }
+    }
+    spawn("no result") { return plain(n) }
+    val h = spawn("number") { return plain(n) }
+    val num = plain(n)
+    val opt: Result[Int, Fault]? = null
+    match send(n) {
+        Result.Ok(unread_value) -> {}
+        Result.Err(unread_cause) -> {}
+    }
+    for unread_item in [send(1), send(2)] { println("one") }
+}
+
+func main() {
+    tasks(1)
+    names(1)
+    groups(1)
+    generic_unread(1)
+    generic_unread("a")
+    Desk(1).close()
+    parameter(send(1))
+    println("{read_returned(1).is_ok()} {read_tried(1).is_ok()}")
+    read_branch(1)
+    read_only_in_else(1)
+    read_match(1)
+    read_loop(1)
+    read_closure(1)
+    read_defer(1)
+    read_text(1)
+    read_argument(1)
+    println("{read_stored(1).last.is_ok()}")
+    read_pointer(1)
+    read_rebound(1)
+    read_value_match(1)
+    println("{generic_read(1)} {generic_read("a")} {one_arm(1)} {one_arm("a")}")
+    println("{awaited(1).is_ok()}")
+    on_purpose(1)
+}

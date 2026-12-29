@@ -1,0 +1,24 @@
+// As cond_next_turn, with a test of the loop variable itself (#3339).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+//iron:borrow
+func main() {
+    val b = P(2)
+    var v = V(b)
+    for i in range(2) {
+        val a = P(1)
+        if not (i == 0) {
+            println("{v.p.hp}")
+        }
+        if i == 0 {
+            v = V(a)
+        }
+    }
+}

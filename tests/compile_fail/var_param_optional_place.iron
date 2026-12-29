@@ -1,0 +1,102 @@
+-- A place of type `T` given to a `var` parameter of type `T?` is E0217 (#2491):
+-- the function may assign null, which the place cannot hold. Every marked
+-- line is an error, and no other (keep_nocopy_positions.sh). It passed
+-- `ironc check` and failed in the C compiler.
+interface Grow {
+    func grow() -> Int
+}
+object G impl Grow {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func grow() -> Int {
+        self.n += 1
+        return self.n
+    }
+}
+interface Sink {
+    func put(var x: Int?)
+}
+object H impl Sink {
+    var n: Int
+    var o: Int?
+    init(var x: Int?) {
+        self.n = 1
+        self.o = 1
+        x = null
+    }
+    init with(var x: Int?) {
+        self.n = 2
+        self.o = null
+        x = null
+    }
+    func put(var x: Int?) { x = null }
+    static func wipe(var x: Int?) { x = null }
+}
+var count = 5
+func number(var x: Int?) { x = 70 }
+func text(var x: String?) { x = null }
+func grower(var g: Grow?) { g = null }
+func generic[T](var x: T?) { x = null }
+func pointer(var p: ?*G) { p = null }
+func handle(var p: shared G?) { p = null }
+func behind(var s: Sink) {
+    var n = 5
+    s.put(n) // E0217
+}
+func inner(var n: Int) {
+    number(n) // E0217
+}
+
+func refused() {
+    var n = 5
+    var xs = [1, 2]
+    var s = "a"
+    number(n) // E0217
+    number(xs[0]) // E0217
+    number(count) // E0217
+    text(s) // E0217
+    generic(n) // E0217
+    var h = H(n) // E0217
+    var k = H.with(n) // E0217
+    h.put(n) // E0217
+    H.wipe(n) // E0217
+    number(h.n) // E0217
+    var g = G(1)
+    grower(g) // E0217
+    var w: Grow = G(2)
+    grower(w) // E0217
+    var a = G(3)
+    var p: *G = a
+    pointer(p) // E0217
+    var r = shared G(4)
+    handle(r) // E0217
+    val run = func() {
+        number(n) // E0217
+    }
+    run()
+    inner(n)
+    behind(h)
+    println("{k.n}")
+}
+
+-- What is declared optional is accepted, under a null check too.
+func accepted() {
+    var n: Int? = 5
+    number(n)
+    if n != null { number(n) }
+    var xs: [Int?] = [1, null]
+    number(xs[0])
+    var h = H(n)
+    number(h.o)
+    if h.o != null { number(h.o) }
+    var g: Grow? = G(1)
+    grower(g)
+    if g != null { grower(g) }
+    generic(n)
+}
+func main() {
+    refused()
+    accepted()
+}

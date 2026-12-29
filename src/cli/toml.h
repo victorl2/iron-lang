@@ -56,6 +56,7 @@ typedef struct {
     char *ml_backend;
     char *target_cpu;   /* [build] settings forwarded to ironc */
     char *simd;
+    char *dev;          /* "on" or "off": --dev; any other value sets `error` */
 
     /* Legacy [dependencies] table. It is no longer supported (no package
      * manager); the parser only records what it saw so the iron CLI can
@@ -83,6 +84,17 @@ typedef struct {
      * Used by web builds to resolve [web].assets paths relative to iron.toml's
      * location rather than the shell's cwd (WEB-ASSET-04). */
     char *toml_dir;
+
+    /* [vendor.NAME]: what the program lets the library in vendor/NAME use
+     * (#3275). One table for each library, `line` where it starts; `caps` is
+     * a valid capability list unless `error` is set. The tables of a
+     * vendored package's own manifest have no effect in the program. */
+    struct IronVendorLimit {
+        char *name;
+        char *caps;
+        int   line;
+    } *vendor;
+    int vendor_count;
 
     /* The first error of the manifest ("line 3: ..."), or NULL: a malformed
      * value, a table or a key iron does not know ([web] warns about one and

@@ -30,7 +30,7 @@ python3 "${TESTS}/integration/run_iron_fixtures.py" "${IRONC}" "${TESTS}/integra
 
 for f in "${TESTS}"/integration/borrow_stdlib/*.iron; do
     out="$("${IRONC}" check "${f}" --report-borrow=json 2>/dev/null)" || fail "check failed: ${f}"
-    grep -q '"version": 1' <<< "${out}" || fail "no report for: ${f}"
+    grep -q '"version": 2' <<< "${out}" || fail "no report for: ${f}"
     bad="$(grep '"group": "stdlib"' <<< "${out}" | grep '"stamp": "unverified"')"
     [ -z "${bad}" ] || { echo "${bad}"; fail "unverified standard library functions (${f})"; }
 done
@@ -77,7 +77,7 @@ for name in channel_task_local_outlives_local channel_lambda_local_outlives_loca
     [ -f "${f}" ] || fail "missing fixture: ${f}"
     want=E0376
     [ "${name}" = channel_in_task_shared_holds_local ] && want=E0378
-    for mode in "" --borrow-check=on --borrow-check=strict; do
+    for mode in "--borrow-check=off" --borrow-check=on --borrow-check=strict; do
         out="$("${IRONC}" check ${mode} "${f}" 2>&1)" && { echo "${out}"; fail "accepted ${mode}: ${f}"; }
         grep -q "${want}" <<< "${out}" || { echo "${out}"; fail "not ${want} ${mode}: ${f}"; }
         grep -q 'E0379' <<< "${out}" && { echo "${out}"; fail "reported twice ${mode}: ${f}"; }

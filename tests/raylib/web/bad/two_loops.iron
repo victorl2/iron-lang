@@ -1,0 +1,14 @@
+-- error: E0700
+-- error: this is a second one
+import raylib
+
+func main() {
+    Window.init(64, 48, "two")
+    while not Window.should_close() {
+        if Window.is_hidden() { break }
+    }
+    while not Window.should_close() {
+        Draw.begin()
+        Draw.end()
+    }
+}

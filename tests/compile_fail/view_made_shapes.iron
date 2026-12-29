@@ -1,0 +1,77 @@
+-- A view that no literal and no declared type shows inside another value is
+-- E0369 too, with the checker off, on and strict (#2641): `heap` of a view
+-- has the type of the view, and a list of views a stage makes is typed only
+-- on the call. Both were accepted and the C did not compile. Each marked
+-- line gives exactly the marked error and no other.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+val xss: [[String]] = [[name(1)], [name(2)]]
+val fixed: [[String]; 2] = [[name(1)], [name(2)]]
+
+func whole(l: [String]) -> View[String] { return l.view() }
+
+func lent(v: View[String]) -> Int { return v.len() }
+
+-- A global that is not itself a view, and one that is: one error.
+var on_heap = heap xs.view() // E0369
+val counted: Int = xss.map(whole).len() // E0369
+
+func on_the_heap(s: String, given: View[Int]) {
+    val a = heap xs.view() // E0369
+    println("{a.len()}")
+    free a
+    val b = heap s.bytes() // E0369
+    println("{b.len()}")
+    free b
+    val c = heap given // E0369
+    println("{c.len()}")
+    free c
+    val d = heap whole(xs) // E0369
+    println("{d.len()}")
+    free d
+    var local = [1, 2, 3]
+    val e = heap local.view_mut() // E0369
+    println("{e.len()}")
+    free e
+    var arena = Arena(1024)
+    val f = heap(in: arena) xs.view() // E0369
+    println("{f.len()}")
+    println("{lent(heap xs.view())}") // E0369
+}
+
+func in_a_list() {
+    for v in xss.map(whole) { // E0369
+        println(v[0])
+    }
+    for v in fixed.map(whole) { // E0369
+        println(v[0])
+    }
+    for v in xss.map(func(l: [String]) -> View[String] { return l.view() }) { // E0369
+        println(v[0])
+    }
+    xss.map(whole).forEach(func(v: View[String]) { println(v[0]) }) // E0369
+    println("{xs.map(func(s: String) -> Bytes { return s.bytes() }).len()}") // E0369
+    val named = xss.map(whole) // E0369
+    println("{named.len()}")
+}
+
+func in_a_box() {
+    println("{Box(xs.view()).is_null()}") // E0369
+}
+
+-- What holds no view is accepted: a number read off a view, a copy.
+func correct() {
+    val copied = heap xs.copy()
+    free copied
+    println("{xss.map(func(l: [String]) -> Int { return l.view().len() }).len()}")
+    println("{lent(xs.view())} {lent(whole(xs))}")
+    println("{Box(xs.len()).is_null()}")
+}
+
+func main() {
+    on_the_heap("text", [1, 2].view())
+    in_a_list()
+    in_a_box()
+    correct()
+    println("{counted}")
+}

@@ -1,0 +1,13 @@
+-- A list in a global that is still ending, assigned after it ended (#3213).
+object D { var id: Int
+    init(i: Int) { self.id = i }
+    drop { println("drop {self.id}")
+        if self.id == 1 { o.c = [D(9)] } } }
+object O { var a: [D]
+    var b: D
+    var c: [D]
+    init() { self.a = [D(2)]
+        self.b = D(1)
+        self.c = [D(3)] } }
+var o = O()
+func main() { println("end") }

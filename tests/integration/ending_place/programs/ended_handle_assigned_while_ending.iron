@@ -1,0 +1,26 @@
+-- The block of a field assigns a handle of the global that is ending, one
+-- that has ended already. The value around it leaves it a second time: the
+-- new handle owns its share, and the next assignment ends what it names.
+object Log { var n: Int
+    init(n: Int) { self.n = n } }
+object P { var k: Int
+    init() { self.k = 1 }
+    drop { g.l = shared Log(5)
+        g.o = shared Log(7) } }
+object G { var p: P
+    var l: shared Log
+    var o: shared Log?
+    init(l: shared Log) { self.p = P()
+        self.l = l
+        self.o = null } }
+object D { var k: Int
+    init() { self.k = 1 }
+    drop { val l = g.l.weak()
+        g.l = shared Log(6)
+        println("l {g.l.n}, the one replaced has ended: {l.shared() == null}")
+        val o = g.o
+        if o != null { println("o {o.n}") }
+        g.o = null } }
+var d = D()
+var g = G(shared Log(1))
+func main() { println("end") }

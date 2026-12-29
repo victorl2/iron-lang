@@ -75,7 +75,9 @@ typedef struct {
     /* A capture cell's generation, 0 until a pointer to the captured var is
      * taken (iron_cell_ptr_gen); ended when the cell is freed. */
     _Atomic uint64_t gen;
-    uint64_t pad_;          /* keeps the value 16-byte aligned */
+    /* What ends with the env (iron_lent_ends_closure, #3234); NULL when no
+     * object declared `nocopy` can. (With it the value is 16-byte aligned.) */
+    IronLentEndsFn ends;
 } IronClosureEnvHdr;
 
 void *iron_closure_env_alloc(size_t env_size, void (*drop)(void *env)) {
@@ -85,6 +87,7 @@ void *iron_closure_env_alloc(size_t env_size, void (*drop)(void *env)) {
     h->drop = drop;
     h->holds = NULL;
     h->cycle_break = NULL;
+    h->ends = NULL;
     atomic_init(&h->gen, 0);
     return (void *)(h + 1);
 }
@@ -100,6 +103,17 @@ void iron_closure_env_set_holds(void *env, bool (*holds)(void *env, void *cell),
 uint64_t iron_cell_count(void *value) {
     if (!value) return 0;
     return atomic_load_explicit(&(((IronClosureEnvHdr *)value) - 1)->rc, memory_order_acquire);
+}
+
+void iron_closure_env_set_ends(void *env, IronLentEndsFn ends) {
+    if (env) (((IronClosureEnvHdr *)env) - 1)->ends = ends;
+}
+
+void iron_lent_ends_closure(IronLentEnds *to, const Iron_Closure *c) {
+    if (!c->env) return;
+    IronClosureEnvHdr *h = ((IronClosureEnvHdr *)c->env) - 1;
+    if (h->ends && iron_lent_ends_last(to, c->env, atomic_load_explicit(&h->rc, memory_order_acquire)))
+        iron_lent_ends_behind(to, c->env, 1, 0, h->ends);
 }
 
 void iron_closure_env_free(void *env) {

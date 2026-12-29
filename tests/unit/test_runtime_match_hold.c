@@ -37,7 +37,11 @@
  * of it); a guard is no hold; it stops answering when the value is parked and
  * ends with the hold; it ends on its own for a key with no hold; it
  * follows an element that is shifted, reversed, moved inside a list or
- * copied out to be released. */
+ * copied out to be released.
+ *
+ * The guards a thread keeps to itself (#3558): every thread that asks finds
+ * them, they end wherever they lie by then, any number of them, also those
+ * of a thread that is gone, and nothing is counted once they have ended. */
 #include "unity.h"
 #include "runtime/iron_runtime.h"
 
@@ -1278,7 +1282,7 @@ static int same_val(const void *a, const void *b, bool fixed) {
 }
 static void parts_val(const void *el, IronLentPart part, void *to) {
     (void)el;
-    part(to, 0, sizeof(Val), _Alignof(Val), same_val);
+    part(to, 0, sizeof(Val), _Alignof(Val), same_val, "Val");
 }
 static void lend(int *call, const Val *var, int *round) {
     iron_lent_copy_guard_object(call, var, sizeof *var);
@@ -1323,7 +1327,15 @@ static int same_owner(const void *a, const void *b, bool fixed) {
 static IronLentSame s_same;
 static void parts_any(const void *el, IronLentPart part, void *to) {
     (void)el;
-    part(to, 0, sizeof(Val), _Alignof(Val), s_same);
+    part(to, 0, sizeof(Val), _Alignof(Val), s_same, "Any");
+}
+
+/* The walks of a value of those two types that is about to be replaced. */
+static void ends_any(const void *v, IronLentEnds *to) {
+    iron_lent_ends_object(to, v, sizeof(Val), s_same, "Any");
+}
+static void ends_val(const void *v, IronLentEnds *to) {
+    iron_lent_ends_object(to, v, sizeof(Val), same_val, "Val");
 }
 static void changed_into_the_other(IronLentSame same, bool other_stops) {
     s_same = same;
@@ -1346,6 +1358,130 @@ static void changed_into_the_other(IronLentSame same, bool other_stops) {
 void test_track_tells_a_changed_object_from_its_neighbour(void) {
     changed_into_the_other(same_owner, false);
     changed_into_the_other(same_loose, true);
+}
+
+/* An assignment that replaces the object where it was stored knows its type,
+ * so it is found when it owns nothing and when it was changed (#3233). A
+ * variable that holds no object, only zeroes, is not taken for a changed
+ * one. */
+void test_track_finds_a_replaced_object_that_was_handed_out(void) {
+    s_same = same_loose;
+    Val buf[2] = { { 0, 1 }, { 0, 2 } }, var = buf[0];
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, buf, sizeof(Val), 2, NULL, parts_any);
+    iron_lent_track_next(&span, 0, &round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_out(&buf[0], sizeof(Val), true));
+    Val there = buf[0], other = { 0, 9 }, empty = { 0, 0 };
+    /* no call reads it yet */
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&there, ends_any, false));
+    lend(&call, &var, &round);
+    TEST_ASSERT_TRUE(iron_lent_gone_replaced(&there, ends_any, false));
+    TEST_ASSERT_TRUE(iron_lent_gone_replaced(&there, ends_any, true));
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&other, ends_any, false));
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&empty, ends_any, true));
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&buf[1], ends_any, false));   /* the loop finds it */
+    /* another type with the same bytes */
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&there, ends_val, false));
+    /* the question marks nothing: the others are still told from it */
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&other, ends_any, false));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&there, sizeof there));           /* changed before the call */
+    there.payload = 5;
+    lend(&call, &var, &round);
+    TEST_ASSERT_TRUE(iron_lent_gone_replaced(&there, ends_any, true));
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&empty, ends_any, true));
+    TEST_ASSERT_TRUE(iron_lent_gone_replaced(&other, ends_any, true));      /* nothing tells them apart */
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* A list, a handle and a chain of handles: what a replaced value owns ends
+ * with it, a counted block only with its last share (#3234). */
+typedef struct { Val *items; int64_t count; } Vals;
+typedef struct Link { Val v; struct Link *next; uint64_t shares; } Link;
+static void ends_vals(const void *v, IronLentEnds *to) {
+    const Vals *l = v;
+    iron_lent_ends_behind(to, l->items, l->count, sizeof(Val), ends_any);
+}
+static void ends_link(const void *v, IronLentEnds *to) {
+    const Link *l = v;
+    ends_any(&l->v, to);
+    if (l->next && iron_lent_ends_last(to, l->next, l->next->shares))
+        iron_lent_ends_behind(to, l->next, 1, 0, ends_link);
+}
+static void ends_handles(const void *v, IronLentEnds *to) {
+    Link *const *h = v;
+    for (int i = 0; i < 20; i++)
+        if (h[i] && iron_lent_ends_last(to, h[i], h[i]->shares))
+            iron_lent_ends_behind(to, h[i], 1, 0, ends_link);
+}
+void test_track_finds_an_object_behind_a_replaced_owner(void) {
+    s_same = same_loose;
+    Val buf[2] = { { 0, 1 }, { 0, 2 } }, var = buf[0];
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, buf, sizeof(Val), 2, NULL, parts_any);
+    iron_lent_track_next(&span, 0, &round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_out(&buf[0], sizeof(Val), true));
+    Val items[3] = { { 0, 8 }, { 0, 9 }, buf[0] };
+    Vals list = { items, 3 }, some = { items, 2 }, none = { NULL, 0 };
+    lend(&call, &var, &round);
+    TEST_ASSERT_TRUE(iron_lent_gone_replaced(&list, ends_vals, false));
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&some, ends_vals, false));
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&none, ends_vals, true));
+    /* a chain no stack would hold */
+    enum { LONG = 1000000 };
+    Link *chain = calloc(LONG, sizeof(Link));
+    TEST_ASSERT_NOT_NULL(chain);
+    for (int i = 0; i < LONG; i++) {
+        chain[i].v = items[0];
+        chain[i].shares = 1;
+        chain[i].next = i + 1 < LONG ? &chain[i + 1] : NULL;
+    }
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&chain[0], ends_link, false));
+    chain[LONG - 1].v = buf[0];
+    TEST_ASSERT_TRUE(iron_lent_gone_replaced(&chain[0], ends_link, false));
+    /* a handle that is shared outside keeps the object */
+    chain[LONG - 1].shares = 2;
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&chain[0], ends_link, false));
+    /* all the shares end with the value, among enough others for the table
+     * to grow */
+    Link *hs[20] = { 0 };
+    for (int i = 0; i < 18; i++) {
+        hs[i] = &chain[i];
+        chain[i].next = NULL;
+        chain[i].shares = 3;
+    }
+    hs[18] = &chain[LONG - 1];
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(hs, ends_handles, false));
+    hs[19] = &chain[LONG - 1];
+    TEST_ASSERT_TRUE(iron_lent_gone_replaced(hs, ends_handles, false));
+    free(chain);
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&list, ends_vals, false));
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* An owner that is replaced before the call has ended: a later object at
+ * the same address is not taken for it. */
+void test_track_ends_a_replaced_owner(void) {
+    s_same = same_owner;
+    Val buf[2] = { { 0, 1 }, { 0, 2 } }, var = buf[0];
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, buf, sizeof(Val), 2, NULL, parts_any);
+    iron_lent_track_next(&span, 0, &round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_out(&buf[0], sizeof(Val), true));
+    Val there = buf[0];
+    TEST_ASSERT_FALSE(iron_lent_gone_replaced(&there, ends_any, false));
+    lend(&call, &var, &round);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&there, sizeof there));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
 }
 
 /* An element handed out before its round keeps its place in the order of
@@ -1431,7 +1567,7 @@ static int same_half(const void *a, const void *b, bool fixed) {
 }
 static void parts_half(const void *el, IronLentPart part, void *to) {
     (void)el;
-    part(to, sizeof(Val) / 2, sizeof(Val) / 2, 1, same_half);
+    part(to, sizeof(Val) / 2, sizeof(Val) / 2, 1, same_half, "Member");
 }
 void test_track_of_a_member_handed_out_of_a_row(void) {
     Val *cols = malloc(2 * sizeof(Val)), var = { 4, 5 };
@@ -1463,6 +1599,87 @@ void test_track_of_a_member_handed_out_of_a_row(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
     free(cols);
+}
+
+/* A round of a loop over a view (#3105) notes its element where the view
+ * reads it. The block is not known: the note ends with the bytes, and they
+ * are not given back while a call reads a copy of what lies there. */
+void test_track_of_an_element_of_a_view(void) {
+    Val *buf = malloc(4 * sizeof(Val)), var = { 2, 2 };
+    memset(buf, 0, 4 * sizeof(Val));
+    int round = 0, call = 0;
+    iron_lent_track_at(&round, &buf[1], sizeof(Val), NULL);
+    IRON_MATCH_SHIFTED(&buf[1], &buf[0], 3 * sizeof(Val));          /* remove(0) */
+    iron_lent_guard_object(&call, &var, sizeof var);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_TRUE(lent_at(&buf[0]));
+    TEST_ASSERT_FALSE(lent_at(&buf[1]));
+    IRON_LENT_BYTES_GONE(&buf[1], 3 * sizeof(Val));                 /* beside it */
+    TEST_ASSERT_TRUE(lent_at(&buf[0]));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    IRON_LENT_BYTES_GONE(buf, 4 * sizeof(Val));                     /* clear() */
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    iron_lent_track_at(&round, &buf[2], sizeof(Val), NULL);
+    iron_lent_block_gone(buf);                                      /* freed */
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    iron_lent_track_at(&round, &buf[2], sizeof(Val), NULL);
+    IRON_LENT_OBJECT_GONE(buf, 4 * sizeof(Val));                    /* an object */
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+    free(buf);
+}
+
+/* A view of an array in the variable of a loop reads a copy: the element is
+ * where the element of that loop is by then, or what is left of it. */
+void test_track_of_a_view_of_a_loop_variable(void) {
+    typedef struct { int64_t pad; Val xs[2]; } Row;
+    Row rows[2] = { { 0, { { 1, 1 }, { 2, 2 } } }, { 0, { { 3, 3 }, { 4, 4 } } } }, o = rows[0];
+    Val x = o.xs[1];
+    int outer = 0, oround = 0, round = 0, call = 0;
+    iron_lent_track_span(&outer, rows, sizeof(Row), 2, NULL, NULL);
+    iron_lent_track_next(&outer, 0, &oround);
+    IRON_MATCH_REVERSED(rows, 2, sizeof(Row));
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&rows[1].pad, sizeof rows[1].pad));
+    iron_lent_track_var(&oround, &o);
+    iron_lent_track_at(&round, &o.xs[1], sizeof(Val), NULL);
+    iron_lent_guard_object(&call, &x, sizeof x);
+    iron_lent_guard_to_round(&call, &x, sizeof x, &round);
+    TEST_ASSERT_TRUE(lent_at(&rows[1].xs[1]));
+    TEST_ASSERT_FALSE(lent_at(&rows[1].xs[0]));
+    TEST_ASSERT_FALSE(lent_at(&o.xs[1]));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&oround);
+    IRON_LENT_UNGUARD(&outer);
+    /* and in the round of a loop over a list kept in columns */
+    iron_lent_track_row(&oround, rows[0].xs, sizeof o.xs, offsetof(Row, xs), sizeof(Row), rows, NULL);
+    iron_lent_track_var(&oround, &o);
+    iron_lent_track_at(&round, &o.xs[0], sizeof(Val), NULL);
+    iron_lent_guard_object(&call, &x, sizeof x);
+    iron_lent_guard_to_round(&call, &x, sizeof x, &round);
+    TEST_ASSERT_TRUE(lent_at(&rows[0].xs[0]));
+    TEST_ASSERT_FALSE(lent_at(&rows[0].xs[1]));
+    IRON_LENT_UNGUARD(&call);
+    /* an element of the view lent by its index, in the next round (what was
+     * asked above ended the note of the other element) */
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&oround);
+    iron_lent_track_row(&oround, rows[0].xs, sizeof o.xs, offsetof(Row, xs), sizeof(Row), rows, NULL);
+    iron_lent_track_var(&oround, &o);
+    iron_lent_guard_object(&call, &o.xs[1], sizeof(Val));
+    IRON_LENT_GUARD_OF_VIEW(&call, &o.xs[1], sizeof(Val));
+    TEST_ASSERT_TRUE(lent_at(&rows[0].xs[1]));
+    TEST_ASSERT_FALSE(lent_at(&o.xs[1]));
+    IRON_LENT_UNGUARD(&call);
+    iron_lent_guard_object(&call, &rows[1].xs[1], sizeof(Val));     /* of no variable */
+    IRON_LENT_GUARD_OF_VIEW(&call, &rows[1].xs[1], sizeof(Val));
+    TEST_ASSERT_TRUE(lent_at(&rows[1].xs[1]));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&oround);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
 }
 
 void test_span_guard_out_of_order_and_empty(void) {
@@ -1539,6 +1756,155 @@ void test_span_guard_lets_go_what_the_loop_holds(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
 }
 
+/* ── Guards on the shelf of a thread (#3558) ───────────────────────────── */
+typedef struct { const void *place; size_t size; bool hit; } Question;
+static void *ask(void *arg) {
+    Question *q = arg;
+    q->hit = iron_lent_guarded_in(q->place, q->size);
+    return NULL;
+}
+static bool asked_elsewhere(const void *place, size_t size) {
+    Question q = { place, size, false };
+    iron_thread_t t;
+    TEST_ASSERT_EQUAL_INT(0, iron_thread_create(&t, ask, &q));
+    iron_thread_join(t);
+    return q.hit;
+}
+static void nothing_counted(void) {
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_match_hold_count));
+}
+
+void test_another_thread_finds_a_guard(void) {
+    Val v = { 1, 2 }, w = { 3, 4 };
+    int key = 0, inner = 0;
+    iron_lent_guard_object(&key, &v, sizeof v);
+    TEST_ASSERT_NOT_EQUAL(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_NOT_EQUAL(0, atomic_load(&iron_match_hold_count));
+    TEST_ASSERT_TRUE(asked_elsewhere(&v, sizeof v));
+    TEST_ASSERT_TRUE(asked_elsewhere(&v.payload, sizeof v.payload));
+    TEST_ASSERT_FALSE(asked_elsewhere(&w, sizeof w));
+    /* One taken after the question, beside the one the question moved. */
+    iron_lent_guard_object(&inner, &w, sizeof w);
+    TEST_ASSERT_TRUE(asked_elsewhere(&w, sizeof w));
+    iron_lent_unguard(&inner);
+    TEST_ASSERT_FALSE(asked_elsewhere(&w, sizeof w));
+    TEST_ASSERT_TRUE(asked_elsewhere(&v, sizeof v));
+    iron_lent_unguard(&key);
+    TEST_ASSERT_FALSE(asked_elsewhere(&v, sizeof v));
+    nothing_counted();
+}
+
+void test_more_guards_than_a_shelf_has_room_for(void) {
+    enum { N = 200 };
+    static Val v[N];
+    static int key[N];
+    for (int i = 0; i < N; i++) iron_lent_guard_object(&key[i], &v[i], sizeof v[i]);
+    for (int i = 0; i < N; i += 7) TEST_ASSERT_TRUE(asked_elsewhere(&v[i], sizeof v[i]));
+    for (int i = 0; i < N; i++) {
+        iron_lent_unguard(&key[N - 1 - i]);
+        TEST_ASSERT_FALSE(iron_lent_guarded_in(&v[N - 1 - i], sizeof v[0]));
+        if (i + 1 < N) TEST_ASSERT_TRUE(iron_lent_guarded_in(&v[0], sizeof v[0]));
+    }
+    nothing_counted();
+}
+
+void test_one_key_ends_all_its_guards(void) {
+    Val a = { 1, 2 }, b = { 3, 4 }, c = { 5, 6 };
+    int key = 0, other = 0;
+    iron_lent_guard_object(&key, &a, sizeof a);
+    iron_lent_guard_object(&other, &c, sizeof c);
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&a, sizeof a));   /* `a` and `c` go to the table */
+    iron_lent_guard_object(&key, &b, sizeof b);             /* `b` lies on the shelf */
+    iron_lent_copy_guard(&key, &b, sizeof b);
+    iron_lent_unguard(&key);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&a, sizeof a));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&b, sizeof b));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&b, sizeof b));
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&c, sizeof c));
+    iron_lent_unguard(&other);
+    nothing_counted();
+}
+
+void test_guard_on_a_shelf_ends_with_the_hold_of_its_key(void) {
+    Val v = { 1, 2 };
+    int key = 0;
+    iron_match_hold(&v, &key);
+    iron_lent_guard_object(&key, &v, sizeof v);
+    TEST_ASSERT_NULL(iron_match_unhold(&key));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&v, sizeof v));
+    nothing_counted();
+}
+
+void test_guard_on_a_shelf_follows_a_move(void) {
+    Val xs[3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } };
+    int key = 0;
+    iron_lent_guard_object(&key, &xs[2], sizeof xs[2]);
+    IRON_MATCH_SHIFTED(&xs[1], &xs[0], 2 * sizeof xs[0]);
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&xs[1], sizeof xs[1]));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&xs[2], sizeof xs[2]));
+    iron_lent_unguard(&key);
+    nothing_counted();
+}
+
+static Val s_left_behind;
+static int s_left_key;
+static void *leave_a_guard(void *arg) {
+    (void)arg;
+    iron_lent_guard_object(&s_left_key, &s_left_behind, sizeof s_left_behind);
+    return NULL;
+}
+void test_guard_of_a_thread_that_ended_still_answers(void) {
+    /* (More threads one after another than there are shelves to begin with:
+     * a shelf goes to the next one.) */
+    for (int i = 0; i < 100; i++) {
+        iron_thread_t t;
+        TEST_ASSERT_EQUAL_INT(0, iron_thread_create(&t, leave_a_guard, NULL));
+        iron_thread_join(t);
+        TEST_ASSERT_TRUE(iron_lent_guarded_in(&s_left_behind, sizeof s_left_behind));
+        iron_lent_unguard(&s_left_key);
+        TEST_ASSERT_FALSE(iron_lent_guarded_in(&s_left_behind, sizeof s_left_behind));
+        nothing_counted();
+    }
+}
+
+/* Threads that take and end guards while others ask about them, about
+ * their own and about bytes nobody guards. A guard that is in force is
+ * found by its own thread and by the one it is handed to; one that ended
+ * is not. More threads at once than there are shelves to begin with. */
+enum { CROWD = 80, TURNS = 400 };
+static Val s_crowd[CROWD];
+static _Atomic int s_wrong;
+static void *crowd(void *arg) {
+    Val *v = arg, mine = { 0, 0 };
+    int outer = 0, inner = 0;
+    for (int i = 0; i < TURNS; i++) {
+        iron_lent_guard_object(&outer, v, sizeof *v);
+        iron_lent_guard_object(&inner, &mine, sizeof mine);
+        if (i % 16 == 0 && !iron_lent_guarded_in(v, sizeof *v)) atomic_fetch_add(&s_wrong, 1);
+        iron_lent_unguard(&inner);
+        if (i % 16 == 8 && iron_lent_guarded_in(&mine, sizeof mine)) atomic_fetch_add(&s_wrong, 1);
+        if (i % 100 == 50) {
+            Question q = { v, sizeof *v, false };
+            iron_thread_t t;
+            if (iron_thread_create(&t, ask, &q) == 0) {
+                iron_thread_join(t);
+                if (!q.hit) atomic_fetch_add(&s_wrong, 1);
+            }
+        }
+        iron_lent_unguard(&outer);
+        if (i % 16 == 4 && iron_lent_guarded_in(v, sizeof *v)) atomic_fetch_add(&s_wrong, 1);
+    }
+    return NULL;
+}
+void test_many_threads_guard_and_ask(void) {
+    iron_thread_t t[CROWD];
+    for (int i = 0; i < CROWD; i++) TEST_ASSERT_EQUAL_INT(0, iron_thread_create(&t[i], crowd, &s_crowd[i]));
+    for (int i = 0; i < CROWD; i++) iron_thread_join(t[i]);
+    TEST_ASSERT_EQUAL_INT(0, atomic_load(&s_wrong));
+    nothing_counted();
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unheld_place_is_released_at_once);
@@ -1593,10 +1959,22 @@ int main(void) {
     RUN_TEST(test_track_finds_an_object_that_was_handed_out);
     RUN_TEST(test_track_hands_what_left_to_its_round);
     RUN_TEST(test_track_tells_a_changed_object_from_its_neighbour);
+    RUN_TEST(test_track_finds_a_replaced_object_that_was_handed_out);
+    RUN_TEST(test_track_finds_an_object_behind_a_replaced_owner);
+    RUN_TEST(test_track_ends_a_replaced_owner);
     RUN_TEST(test_track_of_a_row_in_columns);
     RUN_TEST(test_track_of_a_member_handed_out_of_a_row);
+    RUN_TEST(test_track_of_an_element_of_a_view);
+    RUN_TEST(test_track_of_a_view_of_a_loop_variable);
     RUN_TEST(test_span_guard_out_of_order_and_empty);
     RUN_TEST(test_span_guard_lets_go_what_the_loop_holds);
     RUN_TEST(test_many_holds);
+    RUN_TEST(test_another_thread_finds_a_guard);
+    RUN_TEST(test_more_guards_than_a_shelf_has_room_for);
+    RUN_TEST(test_one_key_ends_all_its_guards);
+    RUN_TEST(test_guard_on_a_shelf_ends_with_the_hold_of_its_key);
+    RUN_TEST(test_guard_on_a_shelf_follows_a_move);
+    RUN_TEST(test_guard_of_a_thread_that_ended_still_answers);
+    RUN_TEST(test_many_threads_guard_and_ask);
     return UNITY_END();
 }
