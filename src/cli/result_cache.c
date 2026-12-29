@@ -459,7 +459,7 @@ static const char *const k_flags[] = {
     "--borrow-vouch-reasons=", "--borrow-ratchet=", "--borrow-contract=", "--borrow-contract-path=",
     "--borrow-contract-files", "--caps=", "--caps-path=", "--warnings-as-errors",
     "--no-warnings-as-errors", "--elide-checks", "--no-elide-checks", "--strict-v3",
-    "--no-strict-v3", NULL
+    "--no-strict-v3", "--dev", NULL
 };
 static const char *const k_build_flags[] = {
     "--release", "--offline", "--borrow-audit", "--no-optimize", "--simd=", NULL

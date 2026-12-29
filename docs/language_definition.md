@@ -15736,7 +15736,11 @@ the capabilities the library may use (sections 5.11 and 10.2).<!-- /unreleased -
 ### 10.4 Build flags
 
 `iron build` and `iron run` accept `-o path` / `--output path`,
-`--release` (optimized C compilation), `--no-optimize` (skip Iron's own
+`--release` (optimized C compilation), <!-- unreleased -->`--dev` (also accepted
+by `iron test`: compile the C without optimization, for quick rebuilds; the
+program has the same checks and does the same, slower, and `dev = "on"` in
+`[build]` of `iron.toml` makes it the default of builds without `--release`
+or `--debug`, which `--no-dev` undoes for one invocation),<!-- /unreleased --> `--no-optimize` (skip Iron's own
 IR optimizations), `--debug` (debug information on the `.iron` lines,
 without optimization or inlining, for gdb, lldb or the Visual Studio
 debugger), `--debug-build` (keep the generated C under

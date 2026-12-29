@@ -2200,6 +2200,18 @@ if(NOT WIN32)
         LABELS "integration"
         TIMEOUT 1200
     )
+    # --dev and `dev` in [build] of iron.toml (#3514).
+    add_test(
+        NAME test_dev_build
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/dev_build.py
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}/tests/integration
+    )
+    set_tests_properties(test_dev_build PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "dev_build OK"
+        PROCESSORS 2
+        TIMEOUT 1800
+    )
     # The level the C compiler is given: --release no lower than a default
     # build.
     add_test(
