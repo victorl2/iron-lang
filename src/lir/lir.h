@@ -413,6 +413,11 @@ struct IronLIR_Instr {
              * site in a non-debug build is UB, like C. Default false via
              * alloc_instr's memset. */
             bool            bounds_unchecked;
+            /* A Bool computed before the loop this access is in, or
+             * IRON_LIR_VALUE_INVALID: when it is true every index of the loop
+             * is in range and the check of a round is not asked (#3479,
+             * bce_ask_before_loop). Ignoring it is always correct. */
+            IronLIR_ValueId bounds_ok;
             /* GET_INDEX only: this is the element read of a `for` loop over
              * a list of interface values whose variable is kept for the
              * round (#2218, hir_to_lir.c): the C emitter copies an
@@ -1155,6 +1160,9 @@ struct IronLIR_Module {
      * for a module built by hand: every object is then taken to have both. */
     struct { char *key; uint8_t value; } *user_glue;
     bool               user_glue_known;
+    /* A `drop` block may run while the globals are released: the program
+     * has one, or this is a library, whose program may (#2831). */
+    bool               ends_run_code;
     /* The objects that are an implementor of an interface or lie in the
      * bytes of one, and the other objects the module declares, by
      * declaration (stb_ds maps), for shared_change.c (#2490). Found when
@@ -1423,7 +1431,7 @@ void iron_lir_rebuild_cfg_edges(IronLIR_Func *fn);
 /* Fixed operands followed by the instruction's variable-length operands.
  * Both the optimizer and verifier must see every use of a value. */
 typedef struct {
-    IronLIR_ValueId fixed[3];
+    IronLIR_ValueId fixed[4];
     int count, index;
     const IronLIR_ValueId *tail;
     int remaining;
