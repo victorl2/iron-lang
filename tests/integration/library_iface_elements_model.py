@@ -159,7 +159,7 @@ def main():
         with open(os.path.join(lib, "src", "lib.iron"), "w") as f:
             f.write(source + EXTRA)
         env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"])
-        r = subprocess.run([os.path.join(bindir, "iron"), "build"], cwd=lib, env=env,
+        r = subprocess.run([os.path.join(bindir, "iron"), "build", "--borrow-check=off"], cwd=lib, env=env,
                            capture_output=True, text=True, timeout=600)
         if r.returncode != 0:
             print(r.stdout + r.stderr)
@@ -183,7 +183,7 @@ def main():
                     f.write(inside + "\n" + text)
             flavor = [[], ["--release"], ["--no-optimize"]][seed % 3]
             source_args = ["--packed-source", name + ".iron", "-Lwares/target", "-lwares"] if linked else [name + ".iron"]
-            r = subprocess.run([ironc, "build"] + flavor + source_args + ["-o", name + ".bin"],
+            r = subprocess.run([ironc, "build", "--borrow-check=off"] + flavor + source_args + ["-o", name + ".bin"],
                                cwd=work, capture_output=True, text=True, timeout=600)
             if r.returncode != 0:
                 return "%s%s%s\nFAIL: %s does not build" % (text, r.stdout, r.stderr, name)

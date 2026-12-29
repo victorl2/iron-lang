@@ -21,8 +21,8 @@
 #       matrix is. The expected output of each is what the library's source
 #       and the program print when built as one program.
 #
-# Each program is accepted in the default mode, and built against the
-# library in the default mode, with --release, --debug and --no-optimize it
+# Each program is accepted without the checker, and built against the
+# library without the checker, with --release, --debug and --no-optimize it
 # prints its expected output and runs without a memory error or a leak.
 # With the compiler before the change 13 of the 16 that run to the end
 # fail: 11 read freed memory, one prints the numbers the round started with
@@ -41,6 +41,9 @@ fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "library_iface_elements_memcheck SKIPPED (no valgrind)"; exit 0; }
 IRON="$(dirname "${IRONC}")/iron"
 [ -x "${IRON}" ] || fail "no iron next to ${IRONC}"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 src="${TESTS}/integration/library_iface_elements"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -48,7 +51,7 @@ trap 'rm -rf "${work}"' EXIT
 for lib in wares walks; do
     mkdir -p "${work}/${lib}"
     cp -r "${src}/${lib}/iron.toml" "${src}/${lib}/src" "${work}/${lib}/"
-    (cd "${work}/${lib}" && PATH="$(dirname "${IRONC}"):${PATH}" "${IRON}" build > build.log 2>&1) ||
+    (cd "${work}/${lib}" && PATH="$(dirname "${UNCHECKED_IRONC}"):${PATH}" "${IRON}" build > build.log 2>&1) ||
         { cat "${work}/${lib}/build.log"; fail "the library does not build: ${lib}"; }
     [ -f "${work}/${lib}/target/${lib}.iron-stub" ] || fail "the library wrote no stub: ${lib}"
 done
@@ -69,7 +72,7 @@ for f in "${src}"/*.iron; do
         cat "${f}"
     } > "${work}/${name}_package.iron"
     out="$(cd "${work}" && "${IRONC}" check --packed-source "${name}_package.iron" 2>&1)" ||
-        { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+        { echo "${out}"; fail "rejected without the checker: ${f}"; }
     for flavor in "" "--release" "--debug" "--no-optimize"; do
         (cd "${work}" && "${IRONC}" build ${flavor} --packed-source "${name}_package.iron" \
             -L"${lib}/target" -l"${lib}" -o "${name}.bin" > "${name}.log" 2>&1) ||
