@@ -592,4 +592,42 @@ for edit in "q.recv().run()|" "q.send(kept)|" "${first}|val more = Channel[share
     "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "items (${edit}): a warm cache rejected the first program"; }
 done
 
+# `main` runs a function out of a list and does not name it. One function of that
+# type takes a job from a global channel, or only prints.
+hooks_with() {   # $1: the body of `go`
+    cat > src/main.iron <<IRON
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Job {
+    val m: Mutex[shared Cell]
+    init(c: shared Cell) { self.m = Mutex(c) }
+    readonly func run() { self.m.lock().get().v += 1 }
+}
+val jobs = Channel[shared Job](4)
+func rd(c: shared Cell) -> Int { return c.v }
+func go() { $1 }
+func hooks() -> [threadsafe func() -> Void] { return [go] }
+func fire(fs: [threadsafe func() -> Void]) {
+    for f in fs { f() }
+}
+func beside(fs: [threadsafe func() -> Void]) {
+    val c = shared Cell(0)
+    jobs.send(shared Job(c))
+    val t = spawn("t") { return rd(c) }
+    fire(fs)
+    println("{await t}")
+}
+func main() { beside(hooks()) }
+IRON
+}
+hooks_with 'println("go")'
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "hooks: the first program was rejected"; }
+hooks_with 'jobs.recv().run()'
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "hooks: uncached, accepted"
+grep -q 'E0379' plain.txt || { cat plain.txt; fail "hooks: uncached, no E0379"; }
+"${IRON}" check > warm.txt 2>&1 && fail "hooks: a warm cache accepted"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "hooks: warm and uncached differ"; }
+
 echo "borrow_cache_stale OK"
