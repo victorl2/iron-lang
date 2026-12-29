@@ -36,7 +36,10 @@ unverified; `strict` reports the first call out of strict code that breaks
 it (`E0381`). `E0381` is emitted directly, not through the door of I2: it
 is never cached and does not change the caller's stamp. Calls the compiler
 inserts are edges too. `to_string()` of an interpolation and a deferred
-call are nodes of the tree. `drop`, `copy`, and `hash` and `equals` of a
+call are nodes of the tree. For an interpolated `T?` the type checker writes
+the same call and marks it (`receiver_is_optional`): the receiver has the type
+`T`, as after a null check, so a rule reads the call of a plain value (#3686,
+`tests/integration/optional_text_matrix.py`). `drop`, `copy`, and `hash` and `equals` of a
 Map or Set key have no node: a unit gets one edge to each such block of
 every type one of its expressions has (`type_units`, through fields,
 elements, payloads and `shared` and `weak` handles, not through a pointer:

@@ -9466,6 +9466,14 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             IronLIR_ValueId ov = lower_expr(ctx, opt);
             TempOwned *opt_temps = NULL;
             note_owned_temp(ctx, &opt_temps, opt, ov, span);
+            /* `"{o.take()}"`: ov was read from `o`, which is empty now, and
+             * a receiver that is lent is addressed where it was read. The
+             * value is in the temporary that owns it. */
+            if (opt->kind == IRON_HIR_EXPR_METHOD_CALL && opt->method_call.method &&
+                strcmp(opt->method_call.method, "$take") == 0 &&
+                arrlen(opt_temps) > 0 && opt_temps[0].is_slot)
+                ov = iron_lir_load(ctx->current_func, ctx->current_block, opt_temps[0].value,
+                                   opt->type, span)->id;
             IronLIR_ValueId has = iron_lir_is_not_null(ctx->current_func, ctx->current_block,
                                                        ov, span)->id;
             IronLIR_Block *some_b  = new_block(ctx, make_label(ctx, "opt_text_some"));

@@ -3096,7 +3096,21 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         Iron_InterpString *is = (Iron_InterpString *)node;
         IronHIR_Expr **parts = NULL;
         for (int i = 0; i < is->part_count; i++) {
-            IronHIR_Expr *p = lower_expr_hir(ctx, is->parts[i]);
+            /* The checker wrote the to_string() call of an interpolated `T?`
+             * and typed its receiver `T` (#3686): the value is the `T?`,
+             * and the call is made below, where there is one. */
+            Iron_Node *part = is->parts[i];
+            Iron_ExprNode *opt = NULL;
+            Iron_Type *payload = NULL;
+            if (part && part->kind == IRON_NODE_METHOD_CALL &&
+                ((Iron_MethodCallExpr *)part)->receiver_is_optional) {
+                part = ((Iron_MethodCallExpr *)part)->object;
+                opt = (Iron_ExprNode *)part;
+                payload = opt->resolved_type;
+                opt->resolved_type = iron_type_make_nullable(mod->arena, payload);
+            }
+            IronHIR_Expr *p = lower_expr_hir(ctx, part);
+            if (opt) opt->resolved_type = payload;
             /* A checked pointer to a scalar interpolates as its pointee,
              * like an unchecked one, through a generation checked load. */
             if (p && p->type && p->type->kind == IRON_TYPE_PTR &&
