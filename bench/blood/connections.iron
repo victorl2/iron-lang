@@ -1,0 +1,1129 @@
+-- connections.iron -- the server and the client of Blood's
+-- benches/http-c10k: one task and one poller for every shard. HTTP, the
+-- WebSocket frames, SHA-1 and Base64 are written here, in Iron.
+--
+-- usage: connections <http-server|http-client|ws-server|ws-client|stop>
+--          --port P --shards S --target N --rounds R --timeout-ms T
+--          --mode <barrier|active> --ready-file FILE
+import atomic
+import io
+import net
+import os
+import time
+
+val OK_CLOSE = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+val OK_KEEP = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok"
+val GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+val DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+val LISTENER = -1
+val ACCEPTS = 1024
+val DIALS = 256
+val MOST_HEAD = 16384
+val MOST_FRAME = 65536
+val SAMPLES = 4096
+
+-- What a connection is at.
+val FREE = 0
+val READING = 1
+val HELD = 2
+val WRITING = 3
+val CLOSING = 4
+
+val TEXT = 1
+val BINARY = 2
+val CLOSE = 8
+val PING = 9
+val PONG = 10
+
+func mix(x: UInt64) -> UInt64 {
+    val z = x + 0x9e3779b97f4a7c15
+    val a = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+    val b = (a ^ (a >> 27)) * 0x94d049bb133111eb
+    return b ^ (b >> 31)
+}
+
+func tag(id: Int, value: Int) -> UInt64 {
+    return mix(UInt64(id) ^ mix(UInt64(value)))
+}
+
+func share(total: Int, shards: Int, s: Int) -> Int {
+    if s < total % shards { return total / shards + 1 }
+    return total / shards
+}
+
+-- ---- SHA-1 and Base64, for the WebSocket handshake ----
+
+func rotated(x: UInt32, by: Int) -> UInt32 {
+    return (x << by) | (x >> (32 - by))
+}
+
+-- `w` is room for eighty words.
+func sha1(text: String, var w: [UInt32]) -> String {
+    val n = text.byte_len()
+    val blocks = (n + 8) / 64 + 1
+    var h0 = UInt32(0x67452301)
+    var h1 = UInt32(0xefcdab89)
+    var h2 = UInt32(0x98badcfe)
+    var h3 = UInt32(0x10325476)
+    var h4 = UInt32(0xc3d2e1f0)
+    for block in range(blocks) {
+        for i in range(16) {
+            var word = UInt32(0)
+            for k in range(4) {
+                val at = block * 64 + i * 4 + k
+                var byte = text.byte_at_or(at, 0)
+                if at == n { byte = 128 }
+                word = (word << 8) | UInt32(byte & 255)
+            }
+            w[i] = word
+        }
+        if block == blocks - 1 { w[15] = UInt32((n * 8) & 0xffffffff) }
+        for i in range(64) {
+            w[i + 16] = rotated(w[i + 13] ^ w[i + 8] ^ w[i + 2] ^ w[i], 1)
+        }
+        var a = h0
+        var b = h1
+        var c = h2
+        var d = h3
+        var e = h4
+        for i in range(80) {
+            var f = b ^ c ^ d
+            var k = UInt32(0xca62c1d6)
+            if i < 20 {
+                f = (b & c) | ((b ^ 0xffffffff) & d)
+                k = 0x5a827999
+            } elif i < 40 {
+                k = 0x6ed9eba1
+            } elif i < 60 {
+                f = (b & c) | (b & d) | (c & d)
+                k = 0x8f1bbcdc
+            }
+            val next = rotated(a, 5) + f + e + k + w[i]
+            e = d
+            d = c
+            c = rotated(b, 30)
+            b = a
+            a = next
+        }
+        h0 = h0 + a
+        h1 = h1 + b
+        h2 = h2 + c
+        h3 = h3 + d
+        h4 = h4 + e
+    }
+    var out = StringBuilder.with_capacity(20)
+    for h in [h0, h1, h2, h3, h4] {
+        for k in range(4) { out.push_byte(UInt8((h >> (24 - k * 8)) & 255)) }
+    }
+    return out.finish()
+}
+
+func base64(bytes: String) -> String {
+    val n = bytes.byte_len()
+    var out = StringBuilder.with_capacity((n + 2) / 3 * 4)
+    var i = 0
+    while i < n {
+        val three = (bytes.byte_at(i) << 16) | (bytes.byte_at_or(i + 1, 0) << 8) | bytes.byte_at_or(i + 2, 0)
+        for k in range(4) {
+            if i + k > n {
+                out.push_byte(61)
+            } else {
+                out.push_byte(UInt8(DIGITS.byte_at((three >> (18 - k * 6)) & 63)))
+            }
+        }
+        i += 3
+    }
+    return out.finish()
+}
+
+func accept_key(key: String, var w: [UInt32]) -> String {
+    return base64(sha1(key + GUID, w))
+}
+
+func client_key(id: Int) -> String {
+    val low = mix(UInt64(id) + 0x1234)
+    val high = mix(low ^ 0x5678)
+    var out = StringBuilder.with_capacity(16)
+    for half in [low, high] {
+        for k in range(8) { out.push_byte(UInt8((half >> (k * 8)) & 255)) }
+    }
+    return base64(out.finish())
+}
+
+-- ---- HTTP ----
+
+-- Where the head of a message ends, -1 when it is not all there.
+func head_end(text: String, start: Int) -> Int {
+    var i = start + 3
+    val n = text.byte_len()
+    while i < n {
+        val byte = text.byte_at(i)
+        if byte == 10 {
+            if text.byte_at(i - 1) == 13 and text.byte_at(i - 2) == 10 and text.byte_at(i - 3) == 13 {
+                return i + 1
+            }
+            i += 2
+        } elif byte == 13 {
+            i += 1
+        } else {
+            i += 4
+        }
+    }
+    return -1
+}
+
+func same_at(text: String, at: Int, what: String) -> Bool {
+    for i in range(what.byte_len()) {
+        if text.byte_at_or(at + i, -1) != what.byte_at(i) { return false }
+    }
+    return true
+}
+
+func asks_to_stop(text: String, at: Int) -> Bool {
+    return same_at(text, at, "GET /__stop ")
+}
+
+func small(byte: Int) -> Int {
+    if byte >= 65 and byte <= 90 { return byte + 32 }
+    return byte
+}
+
+-- The value of a header, its name given in small letters; "" without one.
+func header(text: String, start: Int, end: Int, name: String) -> String {
+    val size = name.byte_len()
+    var line = start
+    while line < end {
+        var stop = line
+        while text.byte_at(stop) != 13 { stop += 1 }
+        if line + size < stop and text.byte_at(line + size) == 58 {
+            var same = true
+            for i in range(size) {
+                if small(text.byte_at(line + i)) != name.byte_at(i) {
+                    same = false
+                    break
+                }
+            }
+            if same {
+                var from = line + size + 1
+                while from < stop and (text.byte_at(from) == 32 or text.byte_at(from) == 9) { from += 1 }
+                while stop > from and (text.byte_at(stop - 1) == 32 or text.byte_at(stop - 1) == 9) { stop -= 1 }
+                return text.byte_slice(from, stop)
+            }
+        }
+        line = stop + 2
+    }
+    return ""
+}
+
+-- ---- WebSocket frames ----
+
+enum Seen {
+    Part,
+    Bad,
+    Frame(WsFrame),
+}
+
+object WsFrame {
+    val opcode: Int
+    val whole: Bool      -- not one of several frames of a message
+    val mask: Int        -- where its four bytes are, -1 without a mask
+    val body: Int
+    val end: Int
+}
+
+func frame_at(text: String, at: Int, masked: Bool) -> Seen {
+    val have = text.byte_len() - at
+    if have < 2 { return Seen.Part }
+    val first = text.byte_at(at)
+    val second = text.byte_at(at + 1)
+    if (first & 0x70) != 0 or ((second & 0x80) != 0) != masked { return Seen.Bad }
+    var size = second & 0x7f
+    var body = at + 2
+    if size == 126 {
+        if have < 4 { return Seen.Part }
+        size = (text.byte_at(at + 2) << 8) | text.byte_at(at + 3)
+        body = at + 4
+    } elif size == 127 {
+        if have < 10 { return Seen.Part }
+        size = 0
+        for i in range(8) {
+            size = (size << 8) | text.byte_at(at + 2 + i)
+            if size > MOST_FRAME { return Seen.Bad }
+        }
+        body = at + 10
+    }
+    val whole = (first & 0x80) != 0
+    val opcode = first & 15
+    if size > MOST_FRAME or (opcode >= 8 and (not whole or size > 125)) { return Seen.Bad }
+    var mask = -1
+    if masked {
+        mask = body
+        body += 4
+    }
+    if text.byte_len() < body + size { return Seen.Part }
+    return Seen.Frame(WsFrame(opcode, whole, mask, body, body + size))
+}
+
+func push_head(var out: StringBuilder, opcode: Int, size: Int, masked: Int) {
+    out.push_byte(UInt8(0x80 | opcode))
+    if size < 126 {
+        out.push_byte(UInt8(masked | size))
+    } elif size < 65536 {
+        out.push_byte(UInt8(masked | 126))
+        out.push_byte(UInt8(size >> 8))
+        out.push_byte(UInt8(size & 255))
+    } else {
+        out.push_byte(UInt8(masked | 127))
+        for i in range(8) { out.push_byte(UInt8((size >> (56 - i * 8)) & 255)) }
+    }
+}
+
+-- The answer of a server to a frame of a client: its bytes, not masked.
+func echo(text: String, f: WsFrame, opcode: Int) -> String {
+    val size = f.end - f.body
+    var out = StringBuilder.with_capacity(size + 10)
+    push_head(out, opcode, size, 0)
+    for i in range(size) {
+        out.push_byte(UInt8(text.byte_at(f.body + i) ^ text.byte_at(f.mask + (i & 3))))
+    }
+    return out.finish()
+}
+
+func client_frame(opcode: Int, body: String, id: Int, round: Int) -> String {
+    var mask = mix(UInt64(id) ^ mix(UInt64(round) + 1)) & 0xffffffff
+    if mask == 0 { mask = 0x04030201 }
+    val size = body.byte_len()
+    var out = StringBuilder.with_capacity(size + 14)
+    push_head(out, opcode, size, 0x80)
+    for i in range(4) { out.push_byte(UInt8((mask >> (i * 8)) & 255)) }
+    for i in range(size) {
+        out.push_byte(UInt8(body.byte_at(i) ^ Int((mask >> ((i & 3) * 8)) & 255)))
+    }
+    return out.finish()
+}
+
+-- ---- a connection ----
+
+object Conn {
+    var socket: TcpSocket
+    var id: Int
+    var phase: Int
+    var round: Int
+    var since: Int
+    var counted: Bool
+    var rx: String       -- come, and not yet a whole message
+    var tx: String       -- not yet sent
+
+    init(socket: TcpSocket, id: Int) {
+        self.socket = socket
+        self.id = id
+        self.phase = READING
+        self.round = 0
+        self.since = 0
+        self.counted = false
+        self.rx = ""
+        self.tx = ""
+    }
+
+    -- Sends what fits and keeps the rest. False when the connection failed.
+    func send(poller: NetPoller, data: String) -> Bool {
+        if self.tx != "" {
+            self.tx = self.tx + data
+            return true
+        }
+        match TcpSocket.write(self.socket, data, 0) {
+            Result.Ok(_) -> return true
+            Result.Err(e) -> {
+                match e {
+                    NetError.TimedOut(_, _, sent) -> {
+                        self.tx = data.byte_slice(sent, data.byte_len())
+                        return poller.change(self.socket, NetInterest.Both).is_ok()
+                    }
+                    else -> return false
+                }
+            }
+        }
+        return false
+    }
+
+    func flush(poller: NetPoller) -> Bool {
+        val rest = self.tx
+        self.tx = ""
+        if not self.send(poller, rest) { return false }
+        if self.tx != "" { return true }
+        return poller.change(self.socket, NetInterest.Read).is_ok()
+    }
+
+    -- What was kept and what has come since; null when the peer closed or
+    -- the connection failed.
+    func take() -> String? {
+        match TcpSocket.read(self.socket, 4096, 0) {
+            Result.Ok(data) -> {
+                if data == null { return null }
+                if self.rx == "" { return data }
+                val all = self.rx + data
+                self.rx = ""
+                return all
+            }
+            Result.Err(e) -> {
+                match e {
+                    NetError.TimedOut(_, _, _) -> {
+                        val kept = self.rx
+                        self.rx = ""
+                        return kept
+                    }
+                    else -> return null
+                }
+            }
+        }
+        return null
+    }
+
+    func keep(text: String, from: Int) {
+        if from < text.byte_len() { self.rx = text.byte_slice(from, text.byte_len()) }
+    }
+}
+
+-- ---- what the shards share ----
+
+object Shared {
+    val pollers: [NetPoller]
+    val open: AtomicInt
+    val peak: AtomicInt
+    val released: AtomicBool
+    val stopped: AtomicBool
+
+    readonly func wake() {
+        for p in self.pollers { p.wake() }
+    }
+
+    -- One more is open; at the target all go on.
+    readonly func enter(target: Int) {
+        val now = self.open.add(1)
+        var most = self.peak.get()
+        while now > most and not self.peak.compare_and_set(most, now) { most = self.peak.get() }
+        if now >= target and not self.released.swap(true) { self.wake() }
+    }
+
+    readonly func leave() {
+        self.open.add(-1)
+    }
+
+    readonly func stop() {
+        if not self.stopped.swap(true) { self.wake() }
+    }
+}
+
+func shared_of(shards: Int) -> shared Shared {
+    var pollers: [NetPoller] = []
+    for s in range(shards) { pollers.push(Net.poller().expect("a poller for shard {s}")) }
+    return shared Shared(pollers.take(), AtomicInt.new(0), AtomicInt.new(0), AtomicBool.new(false), AtomicBool.new(false))
+}
+
+object Done {
+    var completed: Int
+    var failed: Int
+    var frames: Int
+    var checksum: UInt64
+    var samples: [Int]
+
+    init() {
+        self.completed = 0
+        self.failed = 0
+        self.frames = 0
+        self.checksum = 0
+        self.samples = []
+    }
+
+    func took(since: Int, now: Int, every: Int) {
+        if self.frames % every == 0 and self.samples.len() < SAMPLES { self.samples.push((now - since) / 1000) }
+    }
+
+    func merge(other: Done) {
+        self.completed += other.completed
+        self.failed += other.failed
+        self.frames += other.frames
+        self.checksum += other.checksum
+        for s in other.samples { self.samples.push(s) }
+    }
+}
+
+object Options {
+    val port: Int
+    val shards: Int
+    val target: Int
+    val rounds: Int
+    val timeout: Int
+    val active: Bool
+    val ready_file: String
+}
+
+-- A wait that ended with nothing ready is no failure.
+func only_time(e: NetError) {
+    match e {
+        NetError.TimedOut(_, _, _) -> {}
+        else -> {
+            println("the poller failed: {e}")
+            OS.exit(4)
+        }
+    }
+}
+
+-- ---- the servers ----
+
+-- The connections of a shard, by their token.
+object Table {
+    var conns: [Conn]
+    var spare: [Int]
+
+    init() {
+        self.conns = []
+        self.spare = []
+    }
+
+    func put(c: Conn) -> Int {
+        if self.spare.len() == 0 {
+            self.conns.push(c)
+            return self.conns.len() - 1
+        }
+        val at = self.spare[self.spare.len() - 1]
+        self.spare.pop()
+        self.conns[at] = c
+        return at
+    }
+
+    func close(at: Int, all: shared Shared) {
+        TcpSocket.close(self.conns[at].socket)
+        if self.conns[at].counted { all.leave() }
+        self.conns[at].counted = false
+        self.conns[at].phase = FREE
+        self.conns[at].rx = ""
+        self.conns[at].tx = ""
+        self.spare.push(at)
+    }
+
+    func close_all() {
+        for i in range(self.conns.len()) {
+            if self.conns[i].phase != FREE { TcpSocket.close(self.conns[i].socket) }
+        }
+    }
+}
+
+-- Takes what waits at the listener. False when the server cannot go on.
+func accept_all(listener: TcpListener, poller: NetPoller, var table: Table) -> Bool {
+    for turn in range(ACCEPTS) {
+        match TcpListener.accept(listener, 0) {
+            Result.Ok(socket) -> {
+                val at = table.put(Conn(socket, 0))
+                if not poller.add(socket, at, NetInterest.Read).is_ok() { return false }
+            }
+            Result.Err(e) -> {
+                match e {
+                    NetError.TimedOut(_, _, _) -> return true
+                    NetError.Reset(_, _, _) -> {}
+                    else -> return false
+                }
+            }
+        }
+    }
+    return true
+}
+
+-- Sends the answer. False when the connection is over, well or not.
+func answer(var c: Conn, poller: NetPoller, o: Options, all: shared Shared, var done: Done) -> Bool {
+    var text = OK_CLOSE
+    if o.active { text = OK_KEEP }
+    c.phase = WRITING
+    if not c.send(poller, text) {
+        done.failed += 1
+        return false
+    }
+    if c.tx != "" { return true }
+    return answered(c, o, all, done)
+}
+
+func answered(var c: Conn, o: Options, all: shared Shared, var done: Done) -> Bool {
+    done.completed += 1
+    if not o.active { return false }
+    c.phase = READING
+    c.counted = false
+    all.leave()
+    return true
+}
+
+func http_shard(s: Int, listener: TcpListener, o: Options, all: shared Shared) -> Done {
+    val poller = all.pollers[s]
+    var done = Done()
+    var table = Table()
+    var held: [Int] = []
+    val end = Time.now_ms() + o.timeout
+    poller.add(listener, LISTENER, NetInterest.Read).expect("an open listener")
+    while not all.stopped.get() {
+        val left = end - Time.now_ms()
+        if left <= 0 { all.stop() }
+        match poller.wait(left) {
+            Result.Ok(ready) -> {
+                for r in ready {
+                    if r.token == LISTENER {
+                        if not accept_all(listener, poller, table) {
+                            done.failed += 1
+                            all.stop()
+                        }
+                        continue
+                    }
+                    val at = r.token
+                    if table.conns[at].phase == WRITING {
+                        if not table.conns[at].flush(poller) {
+                            done.failed += 1
+                            table.close(at, all)
+                        } elif table.conns[at].tx == "" and not answered(table.conns[at], o, all, done) {
+                            table.close(at, all)
+                        }
+                        continue
+                    }
+                    val text = table.conns[at].take()
+                    if text == null {
+                        table.close(at, all)
+                        continue
+                    }
+                    var from = 0
+                    while table.conns[at].phase == READING {
+                        val stop = head_end(text, from)
+                        if stop < 0 {
+                            if text.byte_len() - from > MOST_HEAD {
+                                done.failed += 1
+                                table.close(at, all)
+                            }
+                            break
+                        }
+                        if asks_to_stop(text, from) {
+                            TcpSocket.write(table.conns[at].socket, OK_CLOSE, 0).is_ok()
+                            table.close(at, all)
+                            all.stop()
+                            break
+                        }
+                        from = stop
+                        table.conns[at].counted = true
+                        all.enter(o.target)
+                        if not all.released.get() {
+                            table.conns[at].phase = HELD
+                            held.push(at)
+                        } elif not answer(table.conns[at], poller, o, all, done) {
+                            table.close(at, all)
+                        }
+                    }
+                    if table.conns[at].phase != FREE { table.conns[at].keep(text, from) }
+                }
+            }
+            Result.Err(e) -> only_time(e)
+        }
+        if held.len() > 0 and all.released.get() {
+            for at in held {
+                if table.conns[at].phase == HELD and not answer(table.conns[at], poller, o, all, done) {
+                    table.close(at, all)
+                }
+            }
+            held = []
+        }
+    }
+    table.close_all()
+    TcpListener.close(listener)
+    return done
+}
+
+-- Takes the frames of a client. False when the connection is over.
+func serve_frames(var c: Conn, poller: NetPoller, text: String, start: Int, var done: Done) -> Bool {
+    var from = start
+    while from < text.byte_len() {
+        match frame_at(text, from, true) {
+            Seen.Part -> break
+            Seen.Bad -> {
+                done.failed += 1
+                return false
+            }
+            Seen.Frame(f) -> {
+                from = f.end
+                if f.opcode == CLOSE {
+                    c.phase = CLOSING
+                    if c.send(poller, "\x88\x00") and c.tx != "" { return true }
+                    done.completed += 1
+                    return false
+                }
+                if f.opcode == TEXT or f.opcode == BINARY or f.opcode == PING {
+                    var opcode = f.opcode
+                    if opcode == PING { opcode = PONG }
+                    if not c.send(poller, echo(text, f, opcode)) {
+                        done.failed += 1
+                        return false
+                    }
+                    done.frames += 1
+                }
+            }
+        }
+    }
+    c.keep(text, from)
+    return true
+}
+
+func ws_shard(s: Int, listener: TcpListener, o: Options, all: shared Shared) -> Done {
+    val poller = all.pollers[s]
+    var done = Done()
+    var table = Table()
+    var words = fill(80, UInt32(0))
+    val end = Time.now_ms() + o.timeout
+    poller.add(listener, LISTENER, NetInterest.Read).expect("an open listener")
+    while not all.stopped.get() {
+        val left = end - Time.now_ms()
+        if left <= 0 { all.stop() }
+        match poller.wait(left) {
+            Result.Ok(ready) -> {
+                for r in ready {
+                    if r.token == LISTENER {
+                        if not accept_all(listener, poller, table) {
+                            done.failed += 1
+                            all.stop()
+                        }
+                        continue
+                    }
+                    val at = r.token
+                    if table.conns[at].tx != "" {
+                        val sent = table.conns[at].flush(poller)
+                        if table.conns[at].phase == CLOSING {
+                            if sent and table.conns[at].tx != "" { continue }
+                            done.completed += 1
+                            table.close(at, all)
+                            continue
+                        }
+                        if not sent {
+                            done.failed += 1
+                            table.close(at, all)
+                            continue
+                        }
+                    }
+                    val text = table.conns[at].take()
+                    if text == null {
+                        if table.conns[at].counted { done.completed += 1 }
+                        table.close(at, all)
+                        continue
+                    }
+                    var from = 0
+                    if not table.conns[at].counted {
+                        val stop = head_end(text, 0)
+                        if stop < 0 {
+                            if text.byte_len() > MOST_HEAD {
+                                done.failed += 1
+                                table.close(at, all)
+                            } else {
+                                table.conns[at].keep(text, 0)
+                            }
+                            continue
+                        }
+                        if asks_to_stop(text, 0) {
+                            TcpSocket.write(table.conns[at].socket, OK_CLOSE, 0).is_ok()
+                            table.close(at, all)
+                            all.stop()
+                            break
+                        }
+                        val key = header(text, 0, stop, "sec-websocket-key")
+                        if key == "" {
+                            done.failed += 1
+                            table.close(at, all)
+                            continue
+                        }
+                        from = stop
+                        table.conns[at].counted = true
+                        all.enter(o.target)
+                        val reply = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept_key(key, words) + "\r\n\r\n"
+                        if not table.conns[at].send(poller, reply) {
+                            done.failed += 1
+                            table.close(at, all)
+                            continue
+                        }
+                    }
+                    if not serve_frames(table.conns[at], poller, text, from, done) { table.close(at, all) }
+                }
+            }
+            Result.Err(e) -> only_time(e)
+        }
+    }
+    table.close_all()
+    TcpListener.close(listener)
+    return done
+}
+
+-- ---- the clients ----
+
+object Client {
+    val s: Int
+    val ws: Bool
+    val poller: NetPoller
+    val host: String
+    val request: String
+    val every: Int       -- one of how many is timed
+    var words: [UInt32]
+    var held: [Int]
+    var conns: [Conn]
+    var active: Int
+    var done: Done
+
+    init(s: Int, ws: Bool, o: Options, poller: NetPoller) {
+        self.s = s
+        self.ws = ws
+        self.poller = poller
+        var keep = "close"
+        if o.active { keep = "keep-alive" }
+        self.host = "127.0.0.{s + 1}"
+        self.request = "GET /b HTTP/1.1\r\nHost: 127.0.0.{s + 1}\r\nConnection: {keep}\r\n\r\n"
+        self.every = share(o.target, o.shards, s) * o.rounds / SAMPLES + 1
+        self.words = fill(80, UInt32(0))
+        self.held = []
+        self.conns = []
+        self.active = 0
+        self.done = Done()
+    }
+
+    func close(at: Int, all: shared Shared) {
+        TcpSocket.close(self.conns[at].socket)
+        if self.conns[at].counted { all.leave() }
+        self.conns[at].phase = FREE
+        self.conns[at].rx = ""
+        self.conns[at].tx = ""
+        self.active -= 1
+    }
+
+    func fail(at: Int, all: shared Shared) {
+        self.done.failed += 1
+        self.close(at, all)
+    }
+
+    -- Opens connection `id` and sends its first request.
+    func open(id: Int, o: Options, all: shared Shared) {
+        match Net.tcp_dial(self.host, o.port, o.timeout) {
+            Result.Ok(socket) -> {
+                val at = self.conns.len()
+                self.conns.push(Conn(socket, id))
+                self.active += 1
+                if not self.poller.add(socket, at, NetInterest.Read).is_ok() {
+                    self.fail(at, all)
+                    return
+                }
+                self.conns[at].since = Time.now_ns()
+                if self.ws {
+                    val hello = "GET /ws HTTP/1.1\r\nHost: " + self.host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + client_key(id) + "\r\nSec-WebSocket-Version: 13\r\n\r\n"
+                    if not self.conns[at].send(self.poller, hello) { self.fail(at, all) }
+                } else {
+                    self.conns[at].counted = true
+                    all.enter(o.target)
+                    if not self.conns[at].send(self.poller, self.request) { self.fail(at, all) }
+                }
+            }
+            Result.Err(_) -> self.done.failed += 1
+        }
+    }
+
+    func http(at: Int, text: String, o: Options, all: shared Shared, now: Int) {
+        val stop = head_end(text, 0)
+        if stop < 0 or text.byte_len() < stop + 2 {
+            if text.byte_len() > MOST_HEAD {
+                self.fail(at, all)
+            } else {
+                self.conns[at].keep(text, 0)
+            }
+            return
+        }
+        if not same_at(text, 0, "HTTP/1.1 200") or not same_at(text, stop, "ok") {
+            self.fail(at, all)
+            return
+        }
+        self.done.completed += 1
+        self.done.checksum += tag(self.conns[at].id, o.rounds - self.conns[at].round)
+        self.done.took(self.conns[at].since, now, self.every)
+        self.done.frames += 1
+        self.conns[at].round += 1
+        if self.conns[at].round == o.rounds {
+            self.close(at, all)
+            return
+        }
+        self.conns[at].since = now
+        self.conns[at].keep(text, stop + 2)
+        if not self.conns[at].send(self.poller, self.request) { self.fail(at, all) }
+    }
+
+    -- Sends the next message, or the close after the last one.
+    func next(at: Int, o: Options, all: shared Shared, now: Int) {
+        val id = self.conns[at].id
+        if self.conns[at].round == o.rounds {
+            self.conns[at].phase = CLOSING
+            if not self.conns[at].send(self.poller, client_frame(CLOSE, "\x03\xe8", id, o.rounds + 1)) {
+                self.fail(at, all)
+            } elif self.conns[at].tx == "" {
+                self.closed(at, all)
+            }
+            return
+        }
+        self.conns[at].round += 1
+        val round = self.conns[at].round
+        self.conns[at].since = now
+        if not self.conns[at].send(self.poller, client_frame(TEXT, "p-{id}-{round}", id, round)) { self.fail(at, all) }
+    }
+
+    func closed(at: Int, all: shared Shared) {
+        self.done.completed += 1
+        self.close(at, all)
+    }
+
+    func messages(at: Int, text: String, start: Int, o: Options, all: shared Shared, now: Int) {
+        var from = start
+        while from < text.byte_len() and self.conns[at].phase == READING {
+            match frame_at(text, from, false) {
+                Seen.Part -> break
+                Seen.Bad -> {
+                    self.fail(at, all)
+                    return
+                }
+                Seen.Frame(f) -> {
+                    from = f.end
+                    if f.opcode == PING or f.opcode == PONG { continue }
+                    val id = self.conns[at].id
+                    val round = self.conns[at].round
+                    val want = "p-{id}-{round}"
+                    if f.opcode != TEXT or not f.whole or f.end - f.body != want.byte_len() or not same_at(text, f.body, want) {
+                        self.fail(at, all)
+                        return
+                    }
+                    self.done.checksum += tag(id, round)
+                    self.done.took(self.conns[at].since, now, self.every)
+                    self.done.frames += 1
+                    self.next(at, o, all, now)
+                }
+            }
+        }
+        if self.conns[at].phase == READING { self.conns[at].keep(text, from) }
+    }
+
+    func ready(at: Int, o: Options, all: shared Shared, now: Int) {
+        if self.conns[at].tx != "" {
+            if not self.conns[at].flush(self.poller) {
+                self.fail(at, all)
+                return
+            }
+            if self.conns[at].phase == CLOSING {
+                if self.conns[at].tx == "" { self.closed(at, all) }
+                return
+            }
+        }
+        val text = self.conns[at].take()
+        if text == null {
+            self.fail(at, all)
+            return
+        }
+        if not self.ws {
+            self.http(at, text, o, all, now)
+            return
+        }
+        if self.conns[at].counted {
+            self.messages(at, text, 0, o, all, now)
+            return
+        }
+        val stop = head_end(text, 0)
+        if stop < 0 {
+            if text.byte_len() > MOST_HEAD {
+                self.fail(at, all)
+            } else {
+                self.conns[at].keep(text, 0)
+            }
+            return
+        }
+        val want = accept_key(client_key(self.conns[at].id), self.words)
+        if not same_at(text, 0, "HTTP/1.1 101") or header(text, 0, stop, "sec-websocket-accept") != want {
+            self.fail(at, all)
+            return
+        }
+        self.conns[at].counted = true
+        self.conns[at].keep(text, stop)
+        all.enter(o.target)
+        if all.released.get() {
+            self.next(at, o, all, now)
+        } else {
+            self.held.push(at)
+        }
+    }
+
+    func run(o: Options, all: shared Shared) {
+        val count = share(o.target, o.shards, self.s)
+        val end = Time.now_ms() + o.timeout
+        var started = 0
+        while started < count or self.active > 0 {
+            val left = end - Time.now_ms()
+            if left <= 0 { break }
+            for i in range(DIALS) {
+                if started == count { break }
+                self.open(self.s + started * o.shards, o, all)
+                started += 1
+            }
+            if self.held.len() > 0 and all.released.get() {
+                val now = Time.now_ns()
+                var held = self.held.take()
+                for at in held {
+                    if self.conns[at].phase == READING { self.next(at, o, all, now) }
+                }
+            }
+            var budget = left
+            if started < count or self.active == 0 { budget = 0 }
+            match self.poller.wait(budget) {
+                Result.Ok(ready) -> {
+                    val now = Time.now_ns()
+                    for r in ready { self.ready(r.token, o, all, now) }
+                }
+                Result.Err(e) -> only_time(e)
+            }
+        }
+        self.done.failed += self.active + count - started
+        for i in range(self.conns.len()) {
+            if self.conns[i].phase != FREE { TcpSocket.close(self.conns[i].socket) }
+        }
+    }
+}
+
+func client_shard(s: Int, ws: Bool, o: Options, all: shared Shared) -> Done {
+    var c = Client(s, ws, o, all.pollers[s])
+    c.run(o, all)
+    var done = Done()
+    done.merge(c.done)
+    return done
+}
+
+-- ---- the program ----
+
+func option(args: [String], name: String, default: String) -> String {
+    for i in range(args.len() - 1) {
+        if args[i] == name { return args[i + 1] }
+    }
+    return default
+}
+
+func pct(sorted: [Int], percent: Int) -> Int {
+    val n = sorted.len()
+    if n == 0 { return 0 }
+    return sorted[(n * percent + 99) / 100 - 1]
+}
+
+-- The most memory the process had, in KiB, and its processor time in ms.
+func usage() -> (Int, Int) {
+    var memory = 0
+    var cpu = 0
+    match IO.read_file("/proc/self/status") {
+        Result.Ok(text) -> {
+            for line in text.split("\n") {
+                if line.starts_with("VmHWM:") { memory = line.replace("VmHWM:", "").replace("kB", "").trim().to_int_or(0) }
+            }
+        }
+        Result.Err(_) -> {}
+    }
+    match IO.read_file("/proc/self/stat") {
+        Result.Ok(text) -> {
+            val fields = text.trim().split(" ")
+            if fields.len() > 14 { cpu = (fields[13].to_int_or(0) + fields[14].to_int_or(0)) * 10 }
+        }
+        Result.Err(_) -> {}
+    }
+    return (memory, cpu)
+}
+
+-- A listener on 127.0.0.1 and one for every other shard on the address of
+-- its own, all with one port.
+func listen(shards: Int) -> ([TcpListener], Int) {
+    var port = 9999 + OS.pid() % 10000
+    while port < 32000 {
+        port += 1
+        var all: [TcpListener] = []
+        for s in range(shards) {
+            match Net.tcp_listen("127.0.0.{s + 1}", port) {
+                Result.Ok(l) -> all.push(l)
+                Result.Err(_) -> break
+            }
+        }
+        if all.len() == shards { return (all.take(), port) }
+        for l in all { TcpListener.close(l) }
+    }
+    println("no free port")
+    OS.exit(4)
+    return ([], 0)
+}
+
+func server(ws: Bool, o: Options) {
+    val all = shared_of(o.shards)
+    val (listeners, port) = listen(o.shards)
+    var tasks: [Task[Done]] = []
+    for s in range(o.shards) {
+        val listener = listeners[s]
+        val t = spawn("shard") {
+            if ws { return ws_shard(s, listener, o, all) }
+            return http_shard(s, listener, o, all)
+        }
+        tasks.push(t.take())
+    }
+    val line = "READY port={port} shards={o.shards}"
+    println(line)
+    if o.ready_file != "" { IO.write_file(o.ready_file, line + "\n").expect("the ready file") }
+    var done = Done()
+    for s in range(o.shards) { done.merge(await tasks[s]) }
+    val met = all.released.get()
+    val (memory, cpu) = usage()
+    if ws {
+        println("\{\"suite\":\"ws\",\"role\":\"server\",\"impl\":\"iron\",\"target\":{o.target},\"shards\":{o.shards},\"peak_open\":{all.peak.get()},\"barrier_met\":{met},\"closed_conns\":{done.completed},\"frames_ok\":{done.frames},\"failed\":{done.failed},\"rss_kib\":{memory},\"cpu_ms\":{cpu}\}")
+    } else {
+        println("\{\"suite\":\"http\",\"role\":\"server\",\"impl\":\"iron\",\"target\":{o.target},\"shards\":{o.shards},\"peak_open\":{all.peak.get()},\"barrier_met\":{met},\"completed\":{done.completed},\"failed\":{done.failed},\"rss_kib\":{memory},\"cpu_ms\":{cpu}\}")
+    }
+    if done.failed > 0 or not met { OS.exit(1) }
+}
+
+func client(ws: Bool, o: Options) {
+    val all = shared_of(o.shards)
+    val start = Time.now_ns()
+    var tasks: [Task[Done]] = []
+    for s in range(o.shards) {
+        val t = spawn("shard") { return client_shard(s, ws, o, all) }
+        tasks.push(t.take())
+    }
+    var done = Done()
+    for s in range(o.shards) { done.merge(await tasks[s]) }
+    val wall = Time.now_ns() - start
+    var samples = done.samples.take()
+    samples.sort()
+    var suite = "http"
+    if ws { suite = "ws" }
+    val (memory, cpu) = usage()
+    println("\{\"suite\":\"{suite}\",\"role\":\"client\",\"impl\":\"iron\",\"target\":{o.target},\"rounds\":{o.rounds},\"shards\":{o.shards},\"peak_open\":{all.peak.get()},\"completed\":{done.completed},\"frames_ok\":{done.frames},\"failed\":{done.failed},\"wall_ms\":{wall / 1000000},\"p50_us\":{pct(samples, 50)},\"p99_us\":{pct(samples, 99)},\"checksum\":{done.checksum},\"rss_kib\":{memory},\"cpu_ms\":{cpu}\}")
+    if done.failed > 0 or done.frames != o.target * o.rounds { OS.exit(1) }
+}
+
+func main(args: [String]) {
+    var role = ""
+    if args.len() > 0 { role = args[0] }
+    val o = Options(
+        option(args, "--port", "18080").to_int_or(18080),
+        option(args, "--shards", "1").to_int_or(1),
+        option(args, "--target", "1000").to_int_or(1000),
+        option(args, "--rounds", "1").to_int_or(1),
+        option(args, "--timeout-ms", "60000").to_int_or(60000),
+        option(args, "--mode", "barrier") == "active",
+        option(args, "--ready-file", ""))
+    if role == "http-server" or role == "ws-server" {
+        server(role == "ws-server", o)
+    } elif role == "http-client" or role == "ws-client" {
+        client(role == "ws-client", o)
+    } elif role == "stop" {
+        match Net.tcp_dial("127.0.0.1", o.port, 5000) {
+            Result.Ok(s) -> {
+                TcpSocket.write(s, "GET /__stop HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", 5000).is_ok()
+                TcpSocket.read(s, 256, 5000).is_ok()
+                TcpSocket.close(s)
+            }
+            Result.Err(_) -> {}
+        }
+    } else {
+        println("usage: connections <http-server|http-client|ws-server|ws-client|stop> [--port P] ...")
+        OS.exit(2)
+    }
+}

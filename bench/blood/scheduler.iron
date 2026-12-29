@@ -1,0 +1,778 @@
+-- scheduler.iron -- the eleven workloads of Blood's benches/scheduler: tasks
+-- that compute run on a Pool of THREADS workers, tasks that sleep have a
+-- thread of their own (a bound spawn), and one task waits for all the sockets
+-- of r1 with a NetPoller.
+--
+-- usage: scheduler <s1..s6|r1..r4|steady> <threads|auto> [arg]
+import atomic
+import binary
+import io
+import net
+import os
+import time
+
+func mix(x: UInt64) -> UInt64 {
+    val a = x + 0x9e3779b97f4a7c15
+    val b = (a ^ (a >> 30)) * 0xbf58476d1ce4e5b9
+    val c = (b ^ (b >> 27)) * 0x94d049bb133111eb
+    return c ^ (c >> 31)
+}
+
+func spin(seed: UInt64, steps: Int) -> UInt64 {
+    var x = seed
+    for i in range(steps) {
+        x = mix(x ^ UInt64(i))
+    }
+    return x
+}
+
+func fold(acc: UInt64, v: UInt64) -> UInt64 {
+    return mix(acc ^ v)
+}
+
+-- Every value counts once, in whatever order it comes.
+object Tally {
+    var sum: UInt64
+    var bits: UInt64
+
+    init() {
+        self.sum = 0
+        self.bits = 0
+    }
+
+    func add(v: UInt64) {
+        val x = mix(v)
+        self.sum += x
+        self.bits = self.bits ^ x
+    }
+
+    func merge(other: Tally) {
+        self.sum += other.sum
+        self.bits = self.bits ^ other.bits
+    }
+
+    readonly func checksum() -> UInt64 {
+        return mix(self.sum ^ mix(self.bits))
+    }
+}
+
+-- Processor time of the process, from the ticks (10 ms) Linux counts.
+func cpu_ns() -> Int {
+    match IO.read_file("/proc/self/stat") {
+        Result.Ok(text) -> {
+            val fields = text.trim().split(" ")
+            if fields.len() < 15 { return 0 }
+            return (fields[13].to_int_or(0) + fields[14].to_int_or(0)) * 10000000
+        }
+        Result.Err(_) -> return 0
+    }
+    return 0
+}
+
+object Metrics {
+    var elapsed: Int
+    var cpu: Int
+    var idle_cpu: Int
+    var ops: Int
+    var p50: Int
+    var p99: Int
+    var p999: Int
+    var most: Int
+    var checksum: UInt64
+
+    init(ops: Int) {
+        self.elapsed = 0
+        self.cpu = 0
+        self.idle_cpu = 0
+        self.ops = ops
+        self.p50 = 0
+        self.p99 = 0
+        self.p999 = 0
+        self.most = 0
+        self.checksum = 0
+    }
+
+    func took(start: Mark) {
+        self.elapsed += Time.now_ns() - start.wall
+        self.cpu += cpu_ns() - start.cpu
+    }
+
+    func latencies(var samples: [Int]) {
+        samples.sort()
+        self.p50 = pct(samples, 500)
+        self.p99 = pct(samples, 990)
+        self.p999 = pct(samples, 999)
+        self.most = pct(samples, 1000)
+    }
+}
+
+object Mark {
+    val cpu: Int
+    val wall: Int
+}
+
+func mark() -> Mark {
+    val cpu = cpu_ns()
+    return Mark(cpu, Time.now_ns())
+}
+
+func pct(sorted: [Int], permille: Int) -> Int {
+    val n = sorted.len()
+    if n == 0 { return 0 }
+    val at = (n * permille + 999) / 1000 - 1
+    if at >= n { return sorted[n - 1] }
+    return sorted[at]
+}
+
+-- How long after `due` the caller woke.
+func sleep_until(due: Int) -> Int {
+    val now = Time.now_ns()
+    if now < due { Time.sleep_ns(due - now) }
+    val late = Time.now_ns() - due
+    if late > 0 { return late }
+    return 0
+}
+
+func numbers(arg: String, count: Int) -> [Int] {
+    var out: [Int] = []
+    for part in arg.split(":") {
+        out.push(part.to_int_or(-1))
+    }
+    if out.len() != count { usage() }
+    for n in out {
+        if n < 0 { usage() }
+    }
+    return out
+}
+
+func usage() {
+    println("usage: scheduler <s1..s6|r1..r4|steady> <threads|auto> [arg]")
+    OS.exit(2)
+}
+
+-- s1: tasks that compute and sleep.
+func s1(arg: String) -> Metrics {
+    val n = numbers(arg, 1)[0]
+    var m = Metrics(n * 8)
+    val start = mark()
+    var tasks: [Task[UInt64]] = []
+    for i in range(n) {
+        val t = spawn("sleeper") {
+            var x = UInt64(i + 1)
+            for turn in range(8) {
+                x = spin(x, 2048)
+                Time.sleep_ns(500000)
+            }
+            return x
+        }
+        tasks.push(t.take())
+    }
+    for i in range(n) {
+        m.checksum = fold(m.checksum, await tasks[i])
+    }
+    m.took(start)
+    return m
+}
+
+-- s2: a tree whose left branches are tasks.
+func tree(crew: Pool, d: Int, gap: Int, seed: UInt64) -> UInt64 {
+    var steps = 8
+    var salt: UInt64 = 1
+    if gap == 3 {
+        steps = 16
+        salt = 3
+    }
+    if d < gap { return spin(seed, steps) }
+    val left = spawn("left", crew) {
+        return tree(crew, d - 1, gap, mix(seed))
+    }
+    val right = tree(crew, d - gap, gap, mix(seed ^ salt))
+    val l = await left
+    return mix(l ^ mix(right ^ UInt64(d)))
+}
+
+func fan4(crew: Pool, d: Int, seed: UInt64) -> UInt64 {
+    if d == 0 { return spin(seed, 8) }
+    val a = spawn("a", crew) { return fan4(crew, d - 1, mix(seed)) }
+    val b = spawn("b", crew) { return fan4(crew, d - 1, mix(seed ^ 1)) }
+    val c = spawn("c", crew) { return fan4(crew, d - 1, mix(seed ^ 2)) }
+    val last = fan4(crew, d - 1, mix(seed ^ 3))
+    var acc = fold(UInt64(d), await a)
+    acc = fold(acc, await b)
+    acc = fold(acc, await c)
+    return fold(acc, last)
+}
+
+-- Every branch but one at each node is a task: leaves - 1 of them.
+func forks(depth: Int, gap: Int) -> Int {
+    if gap == 4 {
+        var leaves = 1
+        for d in range(depth) { leaves *= 4 }
+        return leaves - 1
+    }
+    var leaves = [1, 1, 1]
+    var d = gap
+    while d <= depth {
+        leaves[d % 3] = leaves[(d - 1) % 3] + leaves[(d - gap) % 3]
+        d += 1
+    }
+    return leaves[depth % 3] - 1
+}
+
+func s2(threads: Int, arg: String) -> Metrics {
+    val parts = arg.split(":")
+    if parts.len() != 2 { usage() }
+    val shape = parts[0]
+    val depth = numbers(parts[1], 1)[0]
+    var gap = 4
+    var seed: UInt64 = 3
+    if shape == "bal" {
+        gap = 2
+        seed = 1
+    } elif shape == "unbal" {
+        gap = 3
+        seed = 7
+    } elif shape != "fan4" {
+        usage()
+    }
+    val g = gap
+    val from = seed
+    val crew = Pool("sched", threads)
+    var m = Metrics(forks(depth, g))
+    val start = mark()
+    val root = spawn("root", crew) {
+        if g == 4 { return fan4(crew, depth, from) }
+        return tree(crew, depth, g, from)
+    }
+    m.checksum = await root
+    m.took(start)
+    return m
+}
+
+-- s3: many tasks and few locks.
+object Counter {
+    val n: Int
+    val acc: UInt64
+}
+
+object Shard {
+    val lock: Mutex[Counter]
+}
+
+func contend(shard: shared Shard, steps: Int) {
+    for turn in range(10000) {
+        val g = shard.lock.lock()
+        val c: Counter = g.get()
+        val n = c.n + 1
+        g.set(Counter(n, c.acc ^ spin(UInt64(n), steps)))
+    }
+}
+
+func s3(threads: Int, arg: String) -> Metrics {
+    val a = numbers(arg, 3)
+    val n = a[0]
+    val shards = a[1]
+    val steps = a[2]
+    if n == 0 or shards == 0 { usage() }
+    var locks: [shared Shard] = []
+    for i in range(shards) {
+        locks.push(shared Shard(Mutex(Counter(0, 0))))
+    }
+    val crew = Pool("sched", threads)
+    var m = Metrics(n * 10000)
+    val start = mark()
+    var tasks: [Task[Void]] = []
+    for i in range(n) {
+        val shard = locks[i % shards]
+        val t = spawn("contender", crew) { contend(shard, steps) }
+        tasks.push(t.take())
+    }
+    for i in range(n) { await tasks[i] }
+    m.took(start)
+    for s in locks {
+        val g = s.lock.lock()
+        val c: Counter = g.get()
+        m.checksum = fold(m.checksum, mix(c.acc ^ UInt64(c.n)))
+    }
+    return m
+}
+
+-- s4: channels. `null` ends a stream whose readers do not know its length.
+object Port {
+    val ch: Channel[UInt64?]
+}
+
+func pipe(threads: Int, depth: Int) -> Metrics {
+    val total = 20000
+    var ports: [shared Port] = []
+    for i in range(depth + 1) { ports.push(shared Port(Channel[UInt64?](64))) }
+    var m = Metrics(total)
+    val start = mark()
+    val first = ports[0]
+    val source = spawn("source") {
+        for i in range(total) { first.ch.send(UInt64(i + 1)) }
+        first.ch.send(null)
+    }
+    var stages: [Task[Void]] = []
+    for k in range(depth) {
+        val from = ports[k]
+        val to = ports[k + 1]
+        val t = spawn("stage") {
+            while true {
+                val v: UInt64? = from.ch.recv()
+                if v == null { break }
+                to.ch.send(mix(v ^ UInt64(k)))
+            }
+            to.ch.send(null)
+        }
+        stages.push(t.take())
+    }
+    val last = ports[depth]
+    var tally = Tally()
+    while true {
+        val v: UInt64? = last.ch.recv()
+        if v == null { break }
+        tally.add(v)
+    }
+    await source
+    for i in range(depth) { await stages[i] }
+    m.checksum = tally.checksum()
+    m.took(start)
+    return m
+}
+
+func drain(capacity: Int, readers: Int) -> Metrics {
+    val total = 40000
+    val ch = Channel[UInt64?](capacity)
+    var m = Metrics(total)
+    val start = mark()
+    var tasks: [Task[Tally]] = []
+    for i in range(readers) {
+        val t = spawn("reader") {
+            var tally = Tally()
+            while true {
+                val v: UInt64? = ch.recv()
+                if v == null { break }
+                tally.add(v)
+            }
+            return tally
+        }
+        tasks.push(t.take())
+    }
+    val sender = spawn("sender") {
+        for i in range(total) { ch.send(UInt64(i + 1)) }
+        for i in range(readers) { ch.send(null) }
+    }
+    await sender
+    var all = Tally()
+    for i in range(readers) { all.merge(await tasks[i]) }
+    m.checksum = all.checksum()
+    m.took(start)
+    return m
+}
+
+func s4(threads: Int, arg: String) -> Metrics {
+    val parts = arg.split(":")
+    if parts.len() != 2 { usage() }
+    val shape = parts[0]
+    val size = numbers(parts[1], 1)[0]
+    if size == 0 { usage() }
+    if shape == "pipe" { return pipe(threads, size) }
+    if shape == "spmc" { return drain(size, 4) }
+    var senders = 1
+    var readers = 1
+    if shape == "mpsc" or shape == "mpmc" { senders = 4 }
+    if shape == "mpmc" { readers = 4 }
+    val total = 40000
+    val share = total / senders
+    val quota = total / readers
+    val ch = Channel[UInt64](size)
+    var m = Metrics(total)
+    val start = mark()
+    var tallies: [Task[Tally]] = []
+    var sends: [Task[Void]] = []
+    for i in range(readers) {
+        val t = spawn("reader") {
+            var tally = Tally()
+            for k in range(quota) {
+                val v: UInt64 = ch.recv()
+                tally.add(v)
+            }
+            return tally
+        }
+        tallies.push(t.take())
+    }
+    for p in range(senders) {
+        val t = spawn("sender") {
+            for i in range(share) { ch.send(UInt64(p * 100000 + i + 1)) }
+        }
+        sends.push(t.take())
+    }
+    for p in range(senders) { await sends[p] }
+    var all = Tally()
+    for i in range(readers) { all.merge(await tallies[i]) }
+    m.checksum = all.checksum()
+    m.took(start)
+    return m
+}
+
+-- A pool that tasks hand on to tasks of their own.
+object Crew {
+    val workers: Pool
+}
+
+-- `n` tasks of `steps` steps, the first `heavy` of `heavy_steps`, joined in order.
+func batch(crew: shared Crew, acc: UInt64, base: Int, n: Int, steps: Int, heavy: Int, heavy_steps: Int) -> UInt64 {
+    var tasks: [Task[UInt64]] = []
+    for i in range(n) {
+        var work = steps
+        if i < heavy { work = heavy_steps }
+        val count = work
+        val t = spawn("leaf", crew.workers) { return spin(UInt64(base + i + 1), count) }
+        tasks.push(t.take())
+    }
+    var x = acc
+    for i in range(n) { x = fold(x, await tasks[i]) }
+    return x
+}
+
+-- s5: bursts with nothing to do between them.
+func s5(threads: Int, arg: String) -> Metrics {
+    val a = numbers(arg, 2)
+    val idle_ms = a[0]
+    val bursts = a[1]
+    if bursts == 0 { usage() }
+    val crew = shared Crew(Pool("sched", threads))
+    var times: [Int] = []
+    var m = Metrics(bursts * 10000)
+    for b in range(bursts) {
+        val before = m.elapsed
+        val start = mark()
+        m.checksum = batch(crew, m.checksum, b * 100000, 10000, 64, 0, 0)
+        m.took(start)
+        times.push(m.elapsed - before)
+        if b + 1 < bursts {
+            val cpu = cpu_ns()
+            Time.sleep(idle_ms)
+            m.idle_cpu += cpu_ns() - cpu
+        }
+    }
+    times.sort()
+    m.p50 = pct(times, 500)
+    m.most = pct(times, 1000)
+    return m
+}
+
+-- s6: tasks of very different lengths.
+func s6(threads: Int, arg: String) -> Metrics {
+    val crew = shared Crew(Pool("sched", threads))
+    var m = Metrics(4096)
+    val start = mark()
+    if arg == "sp" {
+        m.checksum = batch(crew, 0, 0, 4096, 4096, 0, 0)
+    } elif arg == "a2a" {
+        var parents: [Task[UInt64]] = []
+        for p in range(16) {
+            val t = spawn("parent", crew.workers) { return batch(crew, 0, p * 1000, 256, 4096, 0, 0) }
+            parents.push(t.take())
+        }
+        for p in range(16) { m.checksum = fold(m.checksum, await parents[p]) }
+    } else {
+        m.ops = 1024
+        if arg == "99" {
+            m.checksum = batch(crew, 0, 0, 1024, 2000, 10, 2000000)
+        } elif arg == "90" {
+            m.checksum = batch(crew, 0, 0, 1024, 2000, 102, 200000)
+        } else {
+            usage()
+        }
+    }
+    m.took(start)
+    return m
+}
+
+-- r1: one poller for every connection.
+func token(v: Int) -> String {
+    var out = StringBuilder.with_capacity(8)
+    for shift in range(8) { out.push_byte(UInt8((v >> (shift * 8)) & 255)) }
+    return out.finish()
+}
+
+func listen() -> (TcpListener, Int) {
+    var port = 21000 + OS.pid() % 20000
+    while port < 60000 {
+        match Net.tcp_listen("127.0.0.1", port) {
+            Result.Ok(l) -> return (l, port)
+            Result.Err(_) -> port += 1
+        }
+    }
+    println("r1: no free port")
+    OS.exit(4)
+    return (TcpListener(-1, 0), 0)
+}
+
+func r1(arg: String) -> Metrics {
+    val a = numbers(arg, 2)
+    val n = a[0]
+    val rounds = a[1]
+    if n == 0 or rounds == 0 { usage() }
+    val (listener, port) = listen()
+    var ends: [TcpSocket] = []
+    -- The served ends, and the part of a token each has got so far: TCP may
+    -- split one, and nothing waits for the rest of it.
+    var served: [TcpSocket] = []
+    var parts = fill(n, "")
+    val poller = Net.poller().expect("a poller")
+    for i in range(n) {
+        ends.push(Net.tcp_dial("127.0.0.1", port, 5000).expect("a loopback connection"))
+        val into = TcpListener.accept(listener, 5000).expect("a loopback connection")
+        poller.add(into, i, NetInterest.Read).expect("an open socket")
+        served.push(into)
+    }
+    TcpListener.close(listener)
+    var m = Metrics(n * rounds)
+    var tally = Tally()
+    val start = mark()
+    for r in range(rounds) {
+        for i in range(n) {
+            TcpSocket.write(ends[i], token(r * n + i + 1), 5000).expect("a write of eight bytes")
+        }
+        var left = n
+        while left > 0 {
+            for ready in poller.wait(5000).expect("a token on its way") {
+                val i = ready.token
+                val piece = TcpSocket.read(served[i], 8 - parts[i].byte_len(), 0).expect("bytes are there")
+                if piece == null {
+                    println("r1: closed")
+                    OS.exit(4)
+                } elif piece.byte_len() == 8 {
+                    tally.add(Binary.read_u64_le(piece, 0).expect("eight bytes"))
+                    left -= 1
+                } else {
+                    val whole = parts[i] + piece
+                    if whole.byte_len() == 8 {
+                        tally.add(Binary.read_u64_le(whole, 0).expect("eight bytes"))
+                        parts[i] = ""
+                        left -= 1
+                    } else {
+                        parts[i] = whole
+                    }
+                }
+            }
+        }
+    }
+    m.checksum = tally.checksum()
+    m.took(start)
+    for i in range(n) {
+        TcpSocket.close(served[i])
+        TcpSocket.close(ends[i])
+    }
+    return m
+}
+
+-- r2: waves of calls that wait. The tasks answer their value and their time.
+func r2(arg: String) -> Metrics {
+    val a = numbers(arg, 2)
+    val n = a[0]
+    val waves = a[1]
+    if n == 0 or waves == 0 { usage() }
+    var m = Metrics(n * waves)
+    var samples: [Int] = []
+    val start = mark()
+    for w in range(waves) {
+        var calls: [Task[(UInt64, Int)]] = []
+        for i in range(n) {
+            val t = spawn("call") {
+                val began = Time.now_ns()
+                val v = spin(UInt64(w * 10000 + i + 1), 2000)
+                if (w * 31 + i) % 100 == 0 { Time.sleep_ns(5000000) } else { Time.sleep_ns(500000) }
+                return (v, Time.now_ns() - began)
+            }
+            calls.push(t.take())
+        }
+        for i in range(n) {
+            val (v, took) = await calls[i]
+            m.checksum = fold(m.checksum, v)
+            samples.push(took)
+        }
+    }
+    m.took(start)
+    m.latencies(samples)
+    return m
+}
+
+-- r3: tasks that wake every millisecond beside tasks that only compute.
+object Probed {
+    val value: UInt64
+    val lags: [Int]
+}
+
+func probe(p: Int, epoch: Int, iters: Int) -> Probed {
+    var lags: [Int] = []
+    var x = UInt64(p + 1)
+    for k in range(iters) {
+        lags.push(sleep_until(epoch + (k + 1) * 1000000))
+        x = spin(x, 15000)
+    }
+    return Probed(x, lags.take())
+}
+
+func r3(arg: String) -> Metrics {
+    val a = numbers(arg, 4)
+    val hogs = a[0]
+    val hog_steps = a[1]
+    val probes = a[2]
+    val iters = a[3]
+    if probes == 0 or iters == 0 { usage() }
+    var m = Metrics(probes * iters)
+    var samples: [Int] = []
+    val start = mark()
+    val epoch = start.wall
+    var long: [Task[UInt64]] = []
+    for h in range(hogs) {
+        val t = spawn("hog") { return spin(UInt64(1000 + h), hog_steps) }
+        long.push(t.take())
+    }
+    var waking: [Task[Probed]] = []
+    for p in range(probes) {
+        val t = spawn("probe") { return probe(p, epoch, iters) }
+        waking.push(t.take())
+    }
+    for h in range(hogs) { m.checksum = fold(m.checksum, await long[h]) }
+    for p in range(probes) {
+        val got = await waking[p]
+        m.checksum = fold(m.checksum, got.value)
+        for lag in got.lags { samples.push(lag) }
+    }
+    m.took(start)
+    m.latencies(samples)
+    return m
+}
+
+-- r4: one task submits many short ones.
+func r4(threads: Int, arg: String) -> Metrics {
+    val n = numbers(arg, 1)[0]
+    if n == 0 { usage() }
+    val crew = Pool("sched", threads)
+    var m = Metrics(n)
+    var samples: [Int] = []
+    var tasks: [Task[UInt64]] = []
+    val start = mark()
+    for i in range(n) {
+        val before = Time.now_ns()
+        val t = spawn("tiny", crew) { return spin(UInt64(i + 1), 32) }
+        samples.push(Time.now_ns() - before)
+        tasks.push(t.take())
+    }
+    for i in range(n) { m.checksum = fold(m.checksum, await tasks[i]) }
+    m.took(start)
+    m.latencies(samples)
+    return m
+}
+
+-- steady: work until a deadline, with tasks that wake every millisecond.
+func steady(threads: Int, arg: String) -> Metrics {
+    val a = numbers(arg, 2)
+    val ms = a[0]
+    val workers = a[1]
+    if ms == 0 { usage() }
+    val ops = AtomicInt.new(0)
+    val sent = AtomicInt.new(0)
+    val lags = Channel[Int](ms * 4 + 4)
+    var m = Metrics(0)
+    val start = mark()
+    val from = start.wall
+    val deadline = from + ms * 1000000
+    var tasks: [Task[UInt64]] = []
+    for w in range(workers) {
+        val t = spawn("work") {
+            var x = UInt64(w + 1)
+            while Time.now_ns() < deadline {
+                x = spin(x, 50000)
+                ops.add(1)
+            }
+            return x
+        }
+        tasks.push(t.take())
+    }
+    for p in range(4) {
+        val t = spawn("probe") {
+            var x: UInt64 = 0
+            var due = from + 1000000
+            while due <= deadline and Time.now_ns() < deadline {
+                lags.send(sleep_until(due))
+                sent.add(1)
+                x = x ^ spin(UInt64(p + 1) ^ (x & 1), 5000)
+                due += 1000000
+            }
+            return x
+        }
+        tasks.push(t.take())
+    }
+    var samples: [Int] = []
+    var before = 0
+    for k in range(ms / 1000) {
+        val sec = k + 1
+        sleep_until(from + sec * 1000000000)
+        val now = ops.get()
+        var recent: [Int] = []
+        while samples.len() < sent.get() {
+            val lag: Int = lags.recv()
+            samples.push(lag)
+            recent.push(lag)
+        }
+        recent.sort()
+        println("WINDOW sec={sec} ops={now - before} width={threads} lag_p50_ns={pct(recent, 500)} lag_p99_ns={pct(recent, 990)}")
+        before = now
+    }
+    for i in range(workers + 4) { val _ = await tasks[i] }
+    m.took(start)
+    m.ops = ops.get()
+    while samples.len() < sent.get() {
+        val lag: Int = lags.recv()
+        samples.push(lag)
+    }
+    m.latencies(samples)
+    return m
+}
+
+func or_default(arg: String, fallback: String) -> String {
+    if arg == "" { return fallback }
+    return arg
+}
+
+func main(args: [String]) {
+    if args.len() < 2 or args.len() > 3 { usage() }
+    val name = args[0]
+    var threads = args[1].to_int_or(0)
+    if threads <= 0 { threads = OS.cpu_count() }
+    var arg = ""
+    if args.len() == 3 { arg = args[2] }
+    var m = Metrics(0)
+    if name == "s1" {
+        m = s1(or_default(arg, "128"))
+    } elif name == "s2" {
+        m = s2(threads, or_default(arg, "bal:24"))
+    } elif name == "s3" {
+        m = s3(threads, or_default(arg, "64:1:8"))
+    } elif name == "s4" {
+        m = s4(threads, or_default(arg, "mpmc:64"))
+    } elif name == "s5" {
+        m = s5(threads, or_default(arg, "200:3"))
+    } elif name == "s6" {
+        m = s6(threads, or_default(arg, "99"))
+    } elif name == "r1" {
+        m = r1(or_default(arg, "256:8"))
+    } elif name == "r2" {
+        m = r2(or_default(arg, "64:4"))
+    } elif name == "r3" {
+        m = r3(or_default(arg, "4:15000000:16:50"))
+    } elif name == "r4" {
+        m = r4(threads, or_default(arg, "50000"))
+    } elif name == "steady" {
+        m = steady(threads, or_default(arg, "4000:4"))
+    } else {
+        usage()
+    }
+    println("RESULT workload={name} runtime=iron threads={threads} width={threads} arg={arg} elapsed_ns={m.elapsed} cpu_ns={m.cpu} idle_cpu_ns={m.idle_cpu} ops={m.ops} p50_ns={m.p50} p99_ns={m.p99} p999_ns={m.p999} max_ns={m.most} checksum={m.checksum}")
+}
