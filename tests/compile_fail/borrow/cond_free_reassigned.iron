@@ -1,0 +1,24 @@
+// The condition is assigned between the release and the test of its
+// complement (#3386).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(start: Bool) {
+    var first = start
+    val a = heap P(1)
+    if first {
+        free a
+    }
+    first = false
+    if not first {
+        println("{a.hp}")
+        free a
+    }
+}
+func main() {
+    read(true)
+}

@@ -78,17 +78,64 @@ from another session of 11 runs at a load of 3.3, which is why it differs from
 the first table. The last step of the floats row appears only with #3287;
 #3330 does not change that row.
 
-What is left:
+What was left then:
 
 - The check of the whole document before the first read: 6 ms of gsoc-2018,
   7.6 of twitter, 5.1 of citm_catalog and 18.2 of canada (timed on its own),
-  and about a fifth of the instructions of the filter (counted on x86-64). Blood checks as it reads. Whether Iron should offer that too is
-  #3332.
+  and about a fifth of the instructions of the filter (counted on x86-64). Blood checks as it reads. Iron offers that too
+  since #3332: the next section.
 - gsoc-2018 is mostly the FNV-1a hash of the driver, one byte after another in
   both programs: 59 MB at 4 cycles a byte are about 236 M cycles, of Blood's
   251 M.
 - A String of its own for every key and every string that is read, and the
   steps of the reader: a call for each.
+
+## The other ways to read JSON
+
+Measured 2026-12-28 on the same Apple M5 (macOS 26.5) with a load of 1.5 to
+1.9, 21 runs of each program after 2 warm-ups, taken in turn, the same output
+from every program of a case. Iron at 4431102a with #3313, #3328, #3330, #3331
+and the work of #3332: a number is read once, a short String is copied
+without a call, `JsonReader.stream` checks the text while it is read, and
+`key_bytes()` and `string_bytes()` lend text instead of copying it. Median
+wall time in ms; Blood's column is its fastest program.
+
+| Case | Blood | parse | parse, lent | stream | stream, lent | doc | Blood / stream, lent | Faster |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| json filter | 14.14 (bjq) | 20.12 | 19.97 | 16.68 | 15.18 | 67.47 | 0.93 | Blood |
+| json filter, same program | 17.26 | 20.12 | 19.97 | 16.68 | 15.18 | 67.47 | 1.14 | Iron |
+| json stream gsoc-2018 | 55.19 | 70.22 | 66.37 | 65.85 | 61.99 | 90.53 | 0.89 | Blood |
+| json stream twitter | 29.73 | 43.19 | 37.01 | 40.93 | 34.34 | 97.13 | 0.87 | Blood |
+| json stream citm_catalog | 22.09 | 26.09 | 25.30 | 22.12 | 21.47 | 77.74 | 1.03 | tie |
+| json stream canada | 27.32 | 44.30 | 43.99 | 31.29 | 31.01 | 134.98 | 0.88 | Blood |
+
+What does the work in each column. The loop over the document, the hash and
+the comparison of keys are Iron in all of them, and no program here uses an
+unchecked construct. The labels are those of #3371: only an `iron-safe` row
+counts as idiomatic safe code, and none here is one.
+
+| Column | Check of the text | Steps, keys and strings | Numbers | Hot path |
+|---|---|---|---|---|
+| parse; parse, lent | Iron: `src/stdlib/kernels/json.iron`, `Json.validate_with` in `json.iron` | runtime C: `src/stdlib/iron_json_reader.h` | runtime C: the same file and `src/runtime/iron_decimal.h` | `runtime-c` |
+| stream; stream, lent | runtime C: `src/stdlib/iron_json_stream.h` | runtime C: the same file, and `iron_json_reader.h` for escapes | runtime C: `iron_json_stream.h` and `iron_decimal.h` | `runtime-c` |
+| doc | Iron: `Json.scan_document` in `src/stdlib/json.iron`, with its kernels | Iron, except the copy of a string (`copy_string` in `src/stdlib/iron_json.c`) | Iron, except the rare number that needs more than 19 digits (`iron_json.c`) | `runtime-c`, for the String copies |
+| floats canada, above | - | - | runtime C: `String.to_float`, `src/runtime/iron_string.c` and `iron_decimal.h` | `runtime-c` |
+
+The way with the most Iron in it, `doc`, builds a tape and a tree of the whole document, which is another
+job than reading it once, and takes 1.6 to 4.9 times as long. The check alone is no
+reason for that: `Json.validate`, all Iron, takes 0.26 ms for gsoc-2018, 0.06
+for twitter, 0.13 for citm_catalog, 0.58 for canada and 3.1 for the array of
+the filter, where a stream that is only finished, all C, takes 0.62, 0.26,
+0.61, 1.21 and 11.3 (median of 5 runs of 20 to 800 passes).
+
+Where the rest of the time goes, from samples of `stream, lent`:
+
+- gsoc-2018: about four fifths in the driver's walk, nearly all of it the
+  FNV-1a hash.
+- twitter: nearly half in the driver's walk, most of it the hash; the largest
+  part of the rest finds the end of strings.
+- canada: a third in the conversion of the numbers, the rest in the steps
+  from one number to the next, each of which is a call into the runtime.
 
 ## All figures
 

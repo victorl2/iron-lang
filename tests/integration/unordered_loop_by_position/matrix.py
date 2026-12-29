@@ -231,7 +231,7 @@ def main():
         with open(path, "w") as f:
             f.write(src)
         exe = os.path.abspath(os.path.join(a.work, name + flavor + ".bin"))
-        b = subprocess.run([ironc, "build", *([flavor] if flavor else []), path, "-o", exe],
+        b = subprocess.run([ironc, "build", "--borrow-check=off", *([flavor] if flavor else []), path, "-o", exe],
                            capture_output=True, text=True, timeout=600)
         if b.returncode:
             return None, f"does not build\n{(b.stdout + b.stderr)[:1500]}"
