@@ -59,6 +59,10 @@ __attribute__((noreturn))
 #endif
 void iron_panic_div_by_zero(const char *site_file, int site_line);
 void iron_panic_negative_shift(const char *site_file, int site_line, int64_t count);
+void iron_panic_int_overflow(const char *site_file, int site_line, char op, const char *type,
+                             uint64_t left, uint64_t right);
+const char *iron_int_overflow_text(char *buf, size_t size, char op, const char *type,
+                                   uint64_t left, uint64_t right);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
@@ -105,6 +109,10 @@ void iron_panic_trap_signal(const char *signal_name, long error_code, const char
 __attribute__((noreturn))
 #endif
 void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t capacity);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_channel_closed(const char *site_file, int site_line, bool send);
 /* Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))

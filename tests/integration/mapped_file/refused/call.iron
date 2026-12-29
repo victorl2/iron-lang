@@ -1,0 +1,18 @@
+import io
+
+object Holder {
+    var file: shared MappedFile
+    init(file: shared MappedFile) { self.file = file }
+}
+
+func swap(var holder: Holder) {
+    holder.file = MappedFile.open("mapped_o.txt").expect("maps")
+}
+
+func main() {
+    IO.write_file("mapped_o.txt", "some text").expect("written")
+    var holder = Holder(MappedFile.open("mapped_o.txt").expect("maps"))
+    val held = holder.file.bytes()
+    swap(holder)
+    println("{held[0]}")
+}

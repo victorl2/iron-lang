@@ -138,18 +138,30 @@ func __float_quick(text: Bytes) -> UInt64 {
     -- The last 16 bytes, without those that are not after the point.
     val bytes = (Simd[UInt8, 16].load(text, size - 16) ^ 48) & Simd[UInt8, 16].load(__FLOAT_KEEP, count)
     if (bytes > 9).any() { return __float_short(text) }
-    val pairs = (bytes.bitcast[Simd[UInt16, 8]]() * 2561) >> 8
+    val bits = __float_tenths(front_digits * __FLOAT_POW10[count] + __digits_join16(bytes), count)
+    if bits == 0 { return __float_short(text) }
+    return bits + (sign << 63)
+}
+
+-- __digits_join for sixteen digits.
+//iron:inline
+func __digits_join16(digits: Simd[UInt8, 16]) -> UInt64 {
+    val pairs = (digits.bitcast[Simd[UInt16, 8]]() * 2561) >> 8
     val fours = ((pairs.bitcast[Simd[UInt32, 4]]() * 6553601) >> 16).bitcast[Simd[UInt64, 2]]()
     val eights = (fours & 0xFFFFFFFF) * 10000 + (fours >> 32)
-    val digits = front_digits * __FLOAT_POW10[count] + eights[0] * 100000000 + eights[1]
-    -- __float_nearest, for a power of -1 to -16 and what is not a special
-    -- case there. Zero is one.
+    return eights[0] * 100000000 + eights[1]
+}
+
+-- __float_nearest for digits * 10^-count, 1 to 16, where it is not a special
+-- case there; 0 for the others. Zero is one.
+//iron:inline
+func __float_tenths(digits: UInt64, count: Int) -> UInt64 {
     val zeros = digits.leading_zeros()
     val (high, low) = (digits << zeros).mul_wide(__FLOAT_TENTHS[count])
-    if low <= 1 or (high & 511) == 511 { return __float_short(text) }
+    if low <= 1 or (high & 511) == 511 { return 0 }
     val upper = high >> 63
     val mantissa = ((high >> (upper + 9)) + 1) >> 1
-    return __FLOAT_TENTHS_EXPONENT[count] + ((upper - UInt64(zeros)) << 52) + mantissa + (sign << 63)
+    return __FLOAT_TENTHS_EXPONENT[count] + ((upper - UInt64(zeros)) << 52) + mantissa
 }
 
 -- The same for any text of an optional '-', at most 7 digits, a point and 1

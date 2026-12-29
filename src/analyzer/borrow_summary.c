@@ -158,13 +158,13 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     if (!s) return true;
     if (s->task_fact_count || s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
         s->read_global_count || s->written_global_count || s->changed_global_count ||
-        s->touches_guarded || s->main_thread || s->unfollowed_call || s->calls_field)
+        s->handed_global_count || s->touches_guarded || s->main_thread || s->unfollowed_call || s->calls_field)
         return false;
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         if (p->to_result || p->to_param || p->task.line || p->escapes || p->restructures || p->resets ||
             p->releases || p->consumes || p->stale || p->calls || p->writes || p->changes || p->lent ||
-            p->replaces)
+            p->shared_writes || p->hands || p->replaces)
             return false;
     }
     return true;
@@ -226,10 +226,15 @@ static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlo
          * program's global of the same name: it sorts after it. */
         if (c == 0) c = (int)!(*set)[at].decl - (int)!g.decl;
         if (c == 0) {
-            /* The set is the summary's own: mark a whole assignment. */
-            if (!g.assigned || (*set)[at].assigned) return false;
-            ((Iron_BorrowGlobal *)*set)[at].assigned = true;
-            return true;
+            /* The set is the summary's own: mark a whole assignment, and
+             * where else a handle goes. */
+            Iron_BorrowGlobal *have = &((Iron_BorrowGlobal *)*set)[at];
+            bool grew = (g.assigned && !have->assigned) || (g.hands & ~have->hands) ||
+                        (have->renamed && !g.renamed);
+            have->assigned |= g.assigned;
+            have->hands |= g.hands;
+            have->renamed &= g.renamed;
+            return grew;
         }
         if (c > 0) break;
         at++;
@@ -308,7 +313,7 @@ static bool add_one_global(Iron_BorrowSummary *s, const Iron_Node *global_decl, 
         ((Iron_BorrowGlobal *)set)[i].assigned = true;
         return true;
     }
-    Iron_BorrowGlobal g = { name, global_decl, NULL, assigned };
+    Iron_BorrowGlobal g = { .name = name, .decl = global_decl, .assigned = assigned };
     DeclShape shape;
     if (toucher && decl_shape(toucher, &shape) && shape.name) {
         char label[256];
@@ -324,7 +329,7 @@ bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_No
                                             Iron_Arena *arena) {
     name = name ? global_decl_names(global_decl, name, strlen(name)) : NULL;
     if (!s || !name || iron_borrow_global_is_guarded(global_decl, name)) return false;
-    Iron_BorrowGlobal g = { name, global_decl, NULL, false };
+    Iron_BorrowGlobal g = { .name = name, .decl = global_decl };
     DeclShape shape;
     if (toucher && decl_shape(toucher, &shape) && shape.name) {
         char label[256];
@@ -332,6 +337,26 @@ bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_No
         g.in = summary_string(arena, label, strlen(label));
     }
     return add_global(&s->changed_globals, &s->changed_global_count, g, arena);
+}
+
+bool iron_borrow_summary_add_renamed_write(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
+                                           const Iron_Node *writer, Iron_Arena *arena) {
+    if (!s || (g->decl && iron_borrow_global_is_guarded(g->decl, g->name))) return false;
+    Iron_BorrowGlobal far = *g;
+    far.hands = 0;
+    far.renamed = true;
+    DeclShape shape;
+    if (!far.in && writer && decl_shape(writer, &shape) && shape.name) {
+        char label[256];
+        decl_label(&shape, label, sizeof(label));
+        far.in = summary_string(arena, label, strlen(label));
+    }
+    return add_global(&s->changed_globals, &s->changed_global_count, far, arena);
+}
+
+bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
+                                     Iron_Arena *arena) {
+    return s && add_global(&s->handed_globals, &s->handed_global_count, *g, arena);
 }
 
 bool iron_borrow_summary_set_unfollowed(Iron_BorrowSummary *s, const Iron_Node *caller,
@@ -358,6 +383,14 @@ bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_Borrow
         changed |= add_global(&dst->changed_globals, &dst->changed_global_count,
                               src->changed_globals[i], arena);
     return changed;
+}
+
+bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field) {
+    if (!field) field = IRON_BORROW_ANY_FIELD;
+    if (p->hands_field && (strcmp(p->hands_field, field) == 0 || strcmp(p->hands_field, IRON_BORROW_ANY_FIELD) == 0))
+        return false;
+    p->hands_field = p->hands_field ? IRON_BORROW_ANY_FIELD : field;
+    return true;
 }
 
 static bool set_fact(bool *flag, Iron_Span *cause, Iron_Span from) {
@@ -396,6 +429,9 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->calls && !d->calls) { d->calls = true; changed = true; }
         if (p->writes && !d->writes) { d->writes = true; changed = true; }
         if (p->changes && !d->changes) { d->changes = true; changed = true; }
+        if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
+        if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
+        if (p->hands_field) changed |= iron_borrow_summary_hand_field(d, p->hands_field);
         /* consumes requires a definite callee. */
         if (p->lent && !d->lent) { d->lent = true; changed = true; }
         if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }
@@ -413,6 +449,8 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     for (int i = 0; i < src->shared_type_count; i++)
         changed |= add_shared_type(dst, src->shared_types[i], arena);
     changed |= iron_borrow_summary_join_globals(dst, src, arena);
+    for (int i = 0; i < src->handed_global_count; i++)
+        changed |= iron_borrow_summary_hand_global(dst, &src->handed_globals[i], arena);
     if (src->reads_globals && !dst->reads_globals) { dst->reads_globals = true; changed = true; }
     if (src->writes_globals && !dst->writes_globals) { dst->writes_globals = true; changed = true; }
     if (src->detaches && !dst->detaches) { dst->detaches = true; changed = true; }
@@ -509,6 +547,23 @@ static void text_globals(Text *t, const char *mode, const Iron_BorrowGlobal *set
     text_put(t, item, at);
 }
 
+/* The globals the function hands out: `o` for one whose handle is the
+ * result, `h` for one that is reached from the result or left under a
+ * parameter. */
+static void text_handed(Text *t, const Iron_BorrowSummary *s) {
+    if (s->handed_global_count <= 0) return;
+    Iron_BorrowGlobal *set = BORROW_ARRAY(t->arena, Iron_BorrowGlobal, (size_t)s->handed_global_count);
+    for (int out = 0; out < 2; out++) {
+        int n = 0;
+        for (int i = 0; i < s->handed_global_count; i++) {
+            uint64_t hands = s->handed_globals[i].hands;
+            if (out == 0 ? (hands & IRON_BORROW_HANDS_RESULT) : (hands & ~IRON_BORROW_HANDS_RESULT))
+                set[n++] = s->handed_globals[i];
+        }
+        text_globals(t, out == 0 ? "o" : "h", set, n);
+    }
+}
+
 /* `calls(f)`, or `calls(f: a b)` with the parameters the function may use
  * after `f` returned. */
 static void text_calls(Text *t, const Iron_BorrowSummary *s, const Iron_BorrowParamSummary *p) {
@@ -563,6 +618,17 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
         for (int j = 0; j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
             if ((p->short_args >> j) & 1u) text_add(t, "calls-local(%s %d)", p->name, j);
         if (p->writes) text_add(t, "writes(%s)", p->name);
+        if (p->changes) text_add(t, "changes(%s)", p->name);
+        if (p->shared_writes & IRON_BORROW_SHARED_OWN) text_add(t, "writes-shared(%s)", p->name);
+        if (p->shared_writes & IRON_BORROW_SHARED_WITHIN) text_add(t, "writes-within(%s)", p->name);
+        if (p->hands & IRON_BORROW_HANDS_RESULT) text_add(t, "hands(%s>result)", p->name);
+        if (p->hands & IRON_BORROW_HANDS_OUT_OF) text_add(t, "hands(%s.part>result)", p->name);
+        if (p->hands & IRON_BORROW_HANDS_IN_RESULT) text_add(t, "hands-part(%s>result)", p->name);
+        for (int j = 0; j < s->param_count; j++)
+            if ((p->hands >> (j < IRON_BORROW_HANDS_SLOTS ? j : IRON_BORROW_HANDS_SLOTS - 1)) & 1u)
+                text_add(t, j == 0 && s->has_self && p->hands_field && *p->hands_field != '*'
+                                ? "hands-part(%s>%s.%s)" : "hands-part(%s>%s)",
+                         p->name, s->params[j].name, p->hands_field);
         if (p->lent) text_add(t, "result>%s", p->name);
         for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
             if ((p->replaces >> j) & 1u)
@@ -582,6 +648,8 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
         text_add(t, "globals(%s%s)", s->reads_globals ? "r" : "", s->writes_globals ? "w" : "");
     text_globals(t, "r", s->read_globals, s->read_global_count);
     text_globals(t, "w", s->written_globals, s->written_global_count);
+    text_globals(t, "c", s->changed_globals, s->changed_global_count);
+    text_handed(t, s);
     if (s->touches_guarded) text_add(t, "globals(guarded)");
     if (s->detaches) text_add(t, "detaches");
     if (s->main_thread) text_add(t, "main-thread");
@@ -1376,8 +1444,8 @@ void iron_borrow_summaries_set_caller(Iron_BorrowSummaries *table, const Iron_No
 
 static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), releases(a), "
-    "stale(a), writes(a), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
-    "globals(r: g h), globals(w: g h), globals(guarded), detaches, main-thread, none";
+    "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), hands(a>result), hands(a.part>result), hands-part(a>b), hands-part(a>self.f), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
+    "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(guarded), detaches, main-thread, none";
 
 typedef struct {
     Iron_Arena         *arena;
@@ -1505,6 +1573,13 @@ static const Iron_Node *file_global(Iron_Program *program, const char *name, siz
     return NULL;
 }
 
+static void add_named_global(Iron_BorrowSummary *sum, char kind, Iron_BorrowGlobal g, Iron_Arena *arena) {
+    if (kind == 'r') add_global(&sum->read_globals, &sum->read_global_count, g, arena);
+    else if (kind == 'w') add_global(&sum->written_globals, &sum->written_global_count, g, arena);
+    else if (kind == 'c') add_global(&sum->changed_globals, &sum->changed_global_count, g, arena);
+    else add_global(&sum->handed_globals, &sum->handed_global_count, g, arena);
+}
+
 /* `globals(r: a b)`, `globals(w: a b)`: the globals by name. A library's
  * stub names the library's own, which the program does not declare: such a
  * name is kept as it is, with no declaration. A global the program itself
@@ -1519,7 +1594,8 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
     size_t mode_len = (size_t)(colon - arg);
     trim(&mode, &mode_len);
     bool write = is_word(mode, mode_len, "w");
-    if (!write && !is_word(mode, mode_len, "r")) {
+    char kind = mode_len == 1 && memchr("rwcoh", mode[0], 5) ? mode[0] : '\0';
+    if (!kind) {
         hint_error(h, "use globals(r: g h) or globals(w: g h)",
                    "invalid item `%.*s` in `//iron:summary`", shown, item);
         return;
@@ -1557,8 +1633,8 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         /* A global the library's stub declares (#1612): the stub does not
          * say whether the function assigns it as a whole, so it may. */
         bool library = decl && decl->span.filename && iron_borrow_is_library_stub(decl->span.filename);
-        Iron_BorrowGlobal g = { summary_string(h->arena, start, (size_t)(p - start)), decl,
-                                NULL, write && library };
+        Iron_BorrowGlobal g = { .name = summary_string(h->arena, start, (size_t)(p - start)), .decl = decl,
+                                .assigned = write && library };
         if (decl && iron_borrow_global_is_guarded(decl, g.name)) {
             if (!either) continue;
             g.decl = NULL;
@@ -1572,14 +1648,14 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
             decl_label(&h->shape, label, sizeof(label));
             g.in = summary_string(h->arena, label, strlen(label));
         }
+        if (kind == 'o') g.hands = IRON_BORROW_HANDS_RESULT;
+        else if (kind == 'h') g.hands = ~IRON_BORROW_HANDS_RESULT;
         Iron_BorrowSummary *sum = h->summary;
-        if (write) add_global(&sum->written_globals, &sum->written_global_count, g, h->arena);
-        else add_global(&sum->read_globals, &sum->read_global_count, g, h->arena);
+        add_named_global(sum, kind, g, h->arena);
         if (either) {
             g.decl = NULL;
             g.assigned = false;
-            if (write) add_global(&sum->written_globals, &sum->written_global_count, g, h->arena);
-            else add_global(&sum->read_globals, &sum->read_global_count, g, h->arena);
+            add_named_global(sum, kind, g, h->arena);
         }
     }
     if (names == 0)
@@ -1755,6 +1831,50 @@ static void read_item(Hint *h, const char *s, size_t len) {
         if (is_word(name, name_len, "writes")) {
             int slot = slot_of(h, arg, arg_len);
             if (slot >= 0) sum->params[slot].writes = true;
+            return;
+        }
+        if (is_word(name, name_len, "changes")) {
+            int slot = slot_of(h, arg, arg_len);
+            if (slot >= 0) sum->params[slot].changes = true;
+            return;
+        }
+        if (is_word(name, name_len, "writes-shared") || is_word(name, name_len, "writes-within")) {
+            int slot = slot_of(h, arg, arg_len);
+            if (slot >= 0)
+                sum->params[slot].shared_writes |= is_word(name, name_len, "writes-shared")
+                                                       ? IRON_BORROW_SHARED_OWN : IRON_BORROW_SHARED_WITHIN;
+            return;
+        }
+        if (is_word(name, name_len, "hands") || is_word(name, name_len, "hands-part")) {
+            bool part = is_word(name, name_len, "hands-part");
+            const char *mid = memchr(arg, '>', arg_len);
+            const char *from = arg, *to = mid ? mid + 1 : arg;
+            size_t from_len = mid ? (size_t)(mid - arg) : 0;
+            size_t to_len = mid ? arg_len - from_len - 1 : 0;
+            trim(&from, &from_len);
+            trim(&to, &to_len);
+            bool result = is_word(to, to_len, "result");
+            /* `hands(a.part>result)`: a handle found in `a`. */
+            bool out_of = !part && from_len > 5 && memcmp(from + from_len - 5, ".part", 5) == 0;
+            if (out_of) from_len -= 5;
+            /* `hands-part(a>self.f)`: under that field of the receiver. */
+            const char *field = NULL;
+            if (part && sum->has_self && to_len > 5 && memcmp(to, "self.", 5) == 0 && is_name(to + 5, to_len - 5)) {
+                field = summary_string(h->arena, to + 5, to_len - 5);
+                to_len = 4;
+            }
+            if (!from_len || !to_len || (result && !h->shape.has_result) || (!part && !result)) {
+                hint_error(h, ITEMS_HELP, "invalid item `%.*s` in `//iron:summary`", shown, s);
+                return;
+            }
+            int src = slot_of(h, from, from_len);
+            int dst = src >= 0 && !result ? slot_of(h, to, to_len) : 0;
+            if (src < 0 || dst < 0) return;
+            if (dst >= IRON_BORROW_HANDS_SLOTS) dst = IRON_BORROW_HANDS_SLOTS - 1;
+            sum->params[src].hands |= out_of ? IRON_BORROW_HANDS_OUT_OF
+                                    : !part ? IRON_BORROW_HANDS_RESULT
+                                    : result ? IRON_BORROW_HANDS_IN_RESULT : (uint64_t)1 << dst;
+            if (part && !result && sum->has_self && dst == 0) iron_borrow_summary_hand_field(&sum->params[src], field);
             return;
         }
         if (is_word(name, name_len, "globals")) {
