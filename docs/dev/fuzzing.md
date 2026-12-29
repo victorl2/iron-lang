@@ -16,7 +16,6 @@ targets.
 | `hir_to_lir` | `build/tests/fuzz/fuzz_hir_to_lir` | token blob | the above, HIR lowering, HIR to LIR |
 | `check` | `build/tests/fuzz/fuzz_check` | Iron source bytes | analysis as `ironc check` and the language server run it (stdlib prelude, broken buffers included), formatter idempotence |
 | `compress_zstd`, `compress_gzip`, `compress_lz4`, `compress_zlib` | `build/tests/fuzz/fuzz_compress_zstd` (and `_gzip`, `_lz4`, `_zlib`) | bytes | the decoders and encoders of the `compress` module: the input as an archive (whole, through a reader in pieces, by lines; the three must agree) and as data (compressed whole and through a writer, read back) |
-| `regex` | `build/tests/fuzz/fuzz_regex` | bytes | the engine in C the one of the `regex` module was written after: a pattern and a text; the matches are in order and on character boundaries, and the ways of asking for them agree |
 | `lsp_frame` | `build/tests/fuzz/lsp/fuzz_lsp_frame` | bytes | Content-Length framing |
 | `lsp_json` | `build/tests/fuzz/lsp/fuzz_lsp_json` | bytes | JSON parsing into the arena |
 | `lsp_dispatch` | `build/tests/fuzz/lsp/fuzz_lsp_dispatch` | bytes | method lookup and routing |
@@ -64,19 +63,16 @@ build/ironc build tests/integration/compress/lz4_buffers.iron -o lz4_buffers
 (`./zlib_buffers fuzz 1000000 7`). It compares with `Zlib.decompress`, so
 with zlib.
 
-The regex target is built the same way: `regex_fuzz` runs
-`build/tests/unit/test_regex_fuzz ITERATIONS SEED` over patterns and texts
-made from pieces of the syntax with a fixed seed. Every search is made by the
-automaton and by the simulation, which must agree; `regex_fuzz_small` does it
-with an automaton that has almost no memory.
-
 The engine of the `regex` module (`src/stdlib/regex_engine.iron`, #3396) is
-compared with the one in C it was written after, on patterns and texts made
-the same way: the errors and their places, the matches, the groups, the
-matches asked for one at a time, and those of the simulation alone. One
-pattern in four is built around a literal, for the search that reads back from
-it and the groups filled in one pass. `test_regex_engines` runs 20,000
-patterns. For more, or another seed:
+written in Iron, and `test_regex_engines` runs it over 20,000 patterns and
+texts made from pieces of the syntax with a fixed seed. One pattern in four is
+built around a literal, for the search that reads back from it and the groups
+filled in one pass. Every way of asking for the matches must agree with the
+simulation, which uses no automaton, also in a build that gives the automaton
+almost no memory. The answers are those of the engine in C this one was
+written after: their digest is in `regex_engines.sh`. `test_regex_ops` has the
+cases of Rust's regex and compares with Python's `re`. For more patterns, or
+another seed:
 
 ```sh
 tests/integration/regex/regex_engines.sh build/ironc 1000000 7
@@ -96,6 +92,32 @@ tests/integration/image/image_ops.py build/ironc --count=100000 --seed=7
 `tests/integration/image/jpeg_ops.py` does the same for JPEG
 (`test_jpeg_ops`, `test_jpeg_ops_sanitized`), with changes in the headers as
 often as in the bits.
+
+The sqlite module is fuzzed through a program that uses it.
+`test_sqlite_read` has SQLite write databases of random shapes, compares
+what the module reads with what SQLite answers, and then changes bytes in
+them: each damaged file has to give rows or an error, and one in which
+SQLite's own `integrity_check` finds nothing has to read as SQLite reads
+it. For a longer run, with a seed, the number of databases and the number
+of damaged files:
+
+```sh
+python3 tests/integration/sqlite/sqlite_read.py build/ironc /tmp/sqlite 7 500 50000
+```
+
+With `SQLITE_TOOL` set to another build of
+`tests/integration/sqlite/sqlite_dump.iron`, one with sanitizers for
+instance, that program is tested.
+
+`test_sqlite_select` compares the answers to `SELECT` statements in the same
+way, for a list of statements, for statements made at random and for ones
+with words taken out, doubled or changed. Its arguments are a seed and the
+number of statements; `SQLITE_TOOL` is a build of
+`tests/integration/sqlite/sqlite_query.iron`:
+
+```sh
+python3 tests/integration/sqlite/sqlite_select.py build/ironc /tmp/sqlite 7 100000
+```
 
 ## The fuzz workflow
 

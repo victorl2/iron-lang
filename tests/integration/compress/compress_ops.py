@@ -868,7 +868,7 @@ def zlib_buffers(ironc, work, env, extra_env, quick, paths):
         return
     rounds = "3000" if quick else "30000"
     for args, expected in (
-            (["edges"], "edges OK 1715"),
+            (["edges"], "edges OK 1960"),
             (["malformed"], "malformed OK"),
             (["fuzz", rounds, "1"], "fuzz OK " + rounds),
             (["files", *(paths[name] for name in sorted(paths))], "files OK")):
