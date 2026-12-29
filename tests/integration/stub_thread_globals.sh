@@ -59,6 +59,16 @@ pub object Meter {
     pub readonly func level() -> Int { return self.k + counter }
 }
 IRON
+# Inspect the archive before linking a consumer. The consumer's own
+# instrumentation would hide a library compiled without IRON_CFLAGS (#1735).
+case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64|Linux-aarch64|Darwin-x86_64|Darwin-arm64)
+        IRON_CFLAGS="-fsanitize=thread -g -O1" iron build > build.log 2>&1 ||
+            { cat build.log; fail "thread-sanitized library build"; }
+        nm -u target/libmeters.a > symbols || fail "reading the archive"
+        grep -Eq '__tsan_(read|write)' symbols || fail "no instrumented access in the archive"
+        ;;
+esac
 iron build > build.log 2>&1 || { cat build.log; fail "library build"; }
 STUB="${WORK}/lib/target/meters.iron-stub"
 [ -f "${STUB}" ] || fail "no stub written"
@@ -137,7 +147,7 @@ both() {
     if [ "${stub_want}" = ok ]; then ACCEPTED=$((ACCEPTED + 1)); else REJECTED=$((REJECTED + 1)); fi
     [ "${stub_want}" = "${source_want}" ] || [ "${source_want}" = none ] || OVER=$((OVER + 1))
     # A program the fix newly rejects races when the compiler before it
-    # builds it. A library archive is not built with IRON_CFLAGS, so the
+    # builds it. The old compiler ignored IRON_CFLAGS for archives, so the
     # sanitizer would not see the library's side: the program that is run
     # is the one with the library's source in it, unchecked.
     if [ "${stub_want}" != ok ] && [ -n "${OLD}" ]; then
