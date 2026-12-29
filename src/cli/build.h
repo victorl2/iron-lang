@@ -76,10 +76,20 @@ typedef struct {
      * audit (cli/borrow_audit.h). Also on for test builds and under
      * IRON_BORROW_AUDIT=1; never with --release. */
     bool            borrow_audit;
+    /* --build-manifest[=FILE], --check-build-manifest=FILE (build_manifest.h):
+     * write the record of what the program is built from, or compare it with
+     * one and build nothing. manifest_file is NULL for <output>.manifest.json. */
+    bool            manifest;
+    const char     *manifest_file;
+    const char     *manifest_check;
     /* `iron test --allocations`: the test binary counts its allocations
      * (runtime/iron_alloc_count.h). */
     bool            count_allocations;
 } IronBuildOpts;
+
+/* How the C compiler contracts float operations in every native build: not
+ * at all, so each one rounds (manual 10.6). In the build manifest too. */
+#define IRON_CC_FP_CONTRACT "off"
 
 /* Build a .iron source file to a native binary.
  * source_path: path to the .iron file
@@ -95,6 +105,7 @@ int iron_build(const char *source_path, const char *output_path,
  * and iron_check, so every build of the invocation follows it (also the
  * ones `ironc test` starts). */
 void iron_warnings_as_errors_set(bool on);
+bool iron_warnings_as_errors(void);
 
 /* How many warnings of `diags` stop the build: none unless the setting is
  * on; otherwise every warning outside the standard library, whose warnings

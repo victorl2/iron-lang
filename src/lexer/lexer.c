@@ -85,14 +85,20 @@ static const KeywordEntry kw_table[] = {
 
 #define KW_TABLE_SIZE ((int)(sizeof(kw_table) / sizeof(kw_table[0])))
 
-static int kw_compare(const void *key, const void *entry) {
-    return strcmp((const char *)key, ((const KeywordEntry *)entry)->name);
-}
-
+/* Asked for every word of a program: most differ from a keyword in the first
+ * letter, which is compared without a call. */
 static Iron_TokenKind keyword_lookup(const char *name) {
-    const KeywordEntry *e = bsearch(name, kw_table, (size_t)KW_TABLE_SIZE,
-                                    sizeof(KeywordEntry), kw_compare);
-    return e ? e->kind : IRON_TOK_IDENTIFIER;
+    int lo = 0, hi = KW_TABLE_SIZE;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        const char *kw = kw_table[mid].name;
+        int c = (unsigned char)name[0] - (unsigned char)kw[0];
+        if (c == 0) c = strcmp(name, kw);
+        if (c == 0) return kw_table[mid].kind;
+        if (c < 0) hi = mid;
+        else lo = mid + 1;
+    }
+    return IRON_TOK_IDENTIFIER;
 }
 
 /* ── Token kind names ────────────────────────────────────────────────────── */
@@ -1459,6 +1465,86 @@ static Iron_Token iron_lex_punctuation(Iron_Lexer *l) {
 }
 
 /* ── Main lex loop ───────────────────────────────────────────────────────── */
+
+/* What a byte can start, for iron_lex_imports: a word (1), a number (2), or
+ * something that is looked at (3: a line break, a quote, `-`, `/` and what is
+ * not ASCII). An operator (0) holds none of these inside. */
+enum { BYTE_OTHER = 0, BYTE_WORD = 1, BYTE_DIGIT = 2 };
+static const unsigned char k_byte[256] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 3,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0,
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1,
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+};
+static inline int byte_kind(char c) { return k_byte[(unsigned char)c]; }
+static inline bool word_start(char c) { return byte_kind(c) == BYTE_WORD; }
+static inline bool word_char(char c) { return (unsigned)(byte_kind(c) - 1) < 2u; }
+
+/* See lexer.h. The loop of iron_lex_all without its tokens: whatever can
+ * hold a quote, a comment or a word inside goes through the function that
+ * lexes it there. No operator does, so those are passed byte by byte. */
+const char **iron_lex_imports(Iron_Lexer *l) {
+    const char **names = NULL;
+    const char *src = l->src;
+    size_t len = l->src_len;
+    while (l->pos < len) {
+        size_t at = l->pos;
+        int kind = byte_kind(src[at]);
+        while (kind == BYTE_OTHER && ++at < len) kind = byte_kind(src[at]);
+        l->pos = at;
+        if (at >= len) break;
+        char c = src[at];
+        if (kind == BYTE_WORD) {
+            size_t end = at + 1;
+            while (end < len && word_char(src[end])) end++;
+            l->pos = end;
+            if (c != 'i' || end - at != 6 || memcmp(src + at, "import", 6) != 0) continue;
+            iron_skip_whitespace(l);
+            /* The next word is looked at again: it may be `import` itself. */
+            size_t next = l->pos, stop = next;
+            if (next >= len || !word_start(src[next])) continue;
+            while (stop < len && word_char(src[stop])) stop++;
+            const char *name = iron_arena_strdup(l->arena, src + next, stop - next);
+            if (name && strcmp(name, "_") != 0 && keyword_lookup(name) == IRON_TOK_IDENTIFIER)
+                arrput(names, name);
+        } else if (c == '\n') {
+            l->pos++;
+            l->line++;
+            l->phys_line++;
+        } else if (c == '"') {
+            (void)iron_lex_string(l);
+        } else if (kind == BYTE_DIGIT) {
+            size_t end = at + 1;
+            while (end < len && byte_kind(src[end]) == BYTE_DIGIT) end++;
+            if (end < len && (word_char(src[end]) || src[end] == '.')) (void)iron_lex_number(l);
+            else l->pos = end;
+        } else if ((c == '-' || c == '/') && at + 1 < len && src[at + 1] == c) {
+            /* A comment, a documentation comment or a directive: to the end
+             * of the line, which is the next token either way. */
+            (void)iron_lex_comment_marker(l, at + 2);
+            const char *nl = memchr(src + at, '\n', len - at);
+            l->pos = nl ? (size_t)(nl - src) : len;
+        } else if ((unsigned char)c >= 0x80) {
+            iron_skip_whitespace(l);   /* a byte-order mark */
+            if (l->pos == at) (void)iron_lex_punctuation(l);
+        } else {
+            l->pos++;
+        }
+    }
+    return names;
+}
 
 Iron_Token *iron_lex_all(Iron_Lexer *l) {
     Iron_Token *tokens = NULL; /* stb_ds array */

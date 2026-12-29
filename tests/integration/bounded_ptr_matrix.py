@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """A pointer to an element of a bounded vector that is kept and read after
-the element left the vector (#2848): every combination of where the vector
+the element left the vector (#2848) or its slot in it (#3160): every combination of where the vector
 is, how the pointer is made, what is done to the vector before the pointer
 is read and what the element owns.
 
 A bounded vector keeps its elements inline, in storage that outlives them.
 A pointer to an element, or to a place inside one, is good while that
-storage lives and the slot has held an element all along. The vector
+storage lives and the element has kept its slot. The vector
 starts with three elements and the pointer is made to the second. The
 program must stop with `stale pointer dereference` where the pointer is
-read if and only if the vector was left with fewer than two elements in
-between, and must print what this script computes otherwise: the pointer
+read if and only if, in between, the vector was left with fewer than two
+elements or the second element moved to another slot, and must print what this script computes otherwise: the pointer
 reads the value that is in the second slot when it reads.
 
   place   global    a global vector
@@ -47,10 +47,14 @@ reads the value that is in the second slot when it reads.
                     whose vector has one element                     stops
           outer     the outer vector is popped (place nested)        stops
           free      the object is freed (place heap)                 stops
+          removeit  remove(1): the third element takes the slot      stops
+          before    remove(0): the same                              stops
+          insert    insert(0, v): the first element takes the slot   stops
+          insertat  insert(1, v): the new element takes the slot     stops
+          revfour   push, then reverse(): the third takes the slot   stops
           pop1      pop() once                                       runs
-          removeit  remove(1): the third element takes the slot      runs
-          before    remove(0): the same                              runs
-          insert    insert(0, v): the first element takes the slot   runs
+          removeaft remove(2): an element after it                   runs
+          insertaft insert(2, v): the same                           runs
           reverse   reverse(): the second of three stays             runs
           long      the vector is assigned two elements              runs
           wholelong what the vector lies in is replaced by a value
@@ -64,9 +68,7 @@ reads the value that is in the second slot when it reads.
 
 For `inner` the pointer is to the first element of the vector `legs` of
 the second element, which has two: it also stops when the element it lies
-in is replaced by one whose `legs` is empty (`value`), and when an element
-with an empty `legs` moves into the slot (`removeit`, `before`, `insert`:
-the first and the third element have none).
+in is replaced by one whose `legs` is empty (`value`).
 
 Each program is checked (it must pass `check` in every mode, or be
 rejected by the borrow checker where it runs), built and run under
@@ -82,7 +84,9 @@ to stop that do not stop and fails if none is found.
 Three more programs keep the pointer in a function of an Iron library,
 built once and used through its stub: called directly and through a
 function of the program, with the element leaving and staying. One
-program, in two builds, holds the line a panic names inside an assignment
+program holds the elements that `sort` can move and arrays of fixed size, whose
+elements a `reverse()` and a `sort` move (ORDER_CELLS).
+One program, in two builds, holds the line a panic names inside an assignment
 that is followed by the look at the vector it replaced.
 """
 import argparse
@@ -98,14 +102,15 @@ MESSAGE = 'stale pointer dereference'
 INDEX_MESSAGE = 'index out of bounds'
 PLACES = ('global', 'field', 'local', 'heap', 'nested', 'narrowed')
 USES = ('bind', 'part', 'ret', 'method', 'varret', 'kept', 'inner')
-STOPS = ('pop2', 'clear', 'remove2', 'poppush', 'empty', 'short', 'whole', 'outer', 'free')
-RUNS = ('pop1', 'removeit', 'before', 'insert', 'reverse', 'long', 'wholelong', 'value', 'push',
+STOPS = ('pop2', 'clear', 'remove2', 'poppush', 'empty', 'short', 'whole', 'outer', 'free',
+         'removeit', 'before', 'insert', 'insertat', 'revfour')
+RUNS = ('pop1', 'removeaft', 'insertaft', 'reverse', 'long', 'wholelong', 'value', 'push',
         'other', 'none')
 CHANGES = STOPS + RUNS
 KINDS = ('plain', 'owning')
 TEXT = 'name number long enough for the heap: '
 # The number of the element in the second slot once the change is made.
-SLOT = {'pop1': 4, 'removeit': 5, 'before': 5, 'insert': 3, 'reverse': 4, 'long': 8, 'wholelong': 8,
+SLOT = {'pop1': 4, 'removeaft': 4, 'insertaft': 4, 'reverse': 4, 'long': 8, 'wholelong': 8,
         'value': 10, 'push': 4, 'other': 4, 'none': 4}
 # The elements whose vector `legs` has two elements; the others have none.
 WITH_LEGS = (4, 8)
@@ -180,6 +185,9 @@ def program(place, use, change, kind):
                 'empty': 'val fresh: [Part; <=4] = []',
                 'short': 'val fresh: [Part; <=4] = [Part(7)]',
                 'insert': 'val fresh = Part(9)',
+                'insertat': 'val fresh = Part(9)',
+                'insertaft': 'val fresh = Part(9)',
+                'revfour': 'val fresh = Part(6)',
                 'long': 'val fresh: [Part; <=4] = [Part(7), Part(8)]',
                 'value': 'val fresh = Part(10)',
                 'push': 'val fresh = Part(6)'}.get(change)
@@ -194,7 +202,11 @@ def program(place, use, change, kind):
                 'pop1': [f'{v}.pop()'],
                 'removeit': [f'{v}.remove(1)'],
                 'before': [f'{v}.remove(0)'],
+                'removeaft': [f'{v}.remove(2)'],
                 'insert': [f'{v}.insert(0, fresh.copy())'],
+                'insertat': [f'{v}.insert(1, fresh.copy())'],
+                'insertaft': [f'{v}.insert(2, fresh.copy())'],
+                'revfour': [f'{v}.push(fresh.copy())', f'{v}.reverse()'],
                 'reverse': [f'{v}.reverse()'],
                 'long': [f'{v} = fresh'],
                 'value': [f'{v}[1] = fresh.copy()'],
@@ -308,16 +320,16 @@ def run_one(args):
     with open(path, 'w') as fh:
         fh.write(src)
     exe = os.path.join(work, name + '.bin')
-    for mode in ((), ('--borrow-check=on',), ('--borrow-check=strict',)):
+    for mode in (('--borrow-check=off',), ('--borrow-check=on',), ('--borrow-check=strict',)):
         chk = subprocess.run([ironc, 'check', *mode, path], capture_output=True, text=True, timeout=120)
         if chk.returncode != 0:
             # where the checker runs it may see the pointer go stale
             text = chk.stdout + chk.stderr
-            if mode and 'error[E03' in text and 'error[E02' not in text and 'error[E00' not in text:
+            if '--borrow-check=off' not in mode and 'error[E03' in text and 'error[E02' not in text and 'error[E00' not in text:
                 continue
             return name, 'check', f'{" ".join(mode) or "default"}: {text[:600]}'
     flags = ['--release'] if release else []
-    bld = subprocess.run([ironc, 'build', path, *flags, '-o', exe], capture_output=True, text=True,
+    bld = subprocess.run([ironc, 'build', '--borrow-check=off', path, *flags, '-o', exe], capture_output=True, text=True,
                          timeout=300, cwd=work)
     if bld.returncode != 0:
         return name, 'build', (bld.stdout + bld.stderr)[:600]
@@ -400,7 +412,7 @@ def library_cells(ironc, work, only, valgrind):
     with open(os.path.join(lib, 'src', 'lib.iron'), 'w') as fh:
         fh.write(LIBRARY)
     env = dict(os.environ, PATH=os.path.dirname(ironc) + os.pathsep + os.environ.get('PATH', ''))
-    bld = subprocess.run([iron, 'build'], capture_output=True, text=True, timeout=300, cwd=lib, env=env)
+    bld = subprocess.run([iron, 'build', '--borrow-check=off'], capture_output=True, text=True, timeout=300, cwd=lib, env=env)
     stub = os.path.join(lib, 'target', 'keeper.iron-stub')
     if bld.returncode != 0 or not os.path.exists(stub):
         return [('library', 'build', (bld.stdout + bld.stderr)[:600])], 0, 0
@@ -417,7 +429,7 @@ def library_cells(ironc, work, only, valgrind):
             fh.write(f'-- @file: "{name}.iron" @line: 1\n')
             fh.write(LIBRARY_APP % (call, change))
         exe = os.path.join(lib, 'target', name + '.bin')
-        bld = subprocess.run([ironc, 'build', '--packed-source', packed, '-L.', '-lkeeper', '-o', exe],
+        bld = subprocess.run([ironc, 'build', '--borrow-check=off', '--packed-source', packed, '-L.', '-lkeeper', '-o', exe],
                              capture_output=True, text=True, timeout=300, cwd=os.path.join(lib, 'target'), env=env)
         if bld.returncode != 0:
             out.append((name, 'build', (bld.stdout + bld.stderr)[:600]))
@@ -434,6 +446,67 @@ def library_cells(ironc, work, only, valgrind):
             out.append((name, 'ok' if good else 'wrong run',
                         f'exit {run.returncode}: {run.stdout[-200:]!r}, wanted {want!r} {run.stderr[:400]!r}'))
     return out, stops, runs
+
+
+# A pointer to one element of a vector or an array that is reordered: the
+# type, the value, the index of the pointer, the change, what the read
+# prints (None: it stops).
+NUMBERS, WORDS, ROWS = '[3, 1, 2]', '["c", "a", "b"]', '[Row(3), Row(1), Row(2)]'
+ORDER_TYPES = {'numbers': ('Int', NUMBERS), 'words': ('String', WORDS), 'rows': ('Row', ROWS)}
+ORDER_CELLS = [
+    (f'order_{size}_{elem}_{change}_{at}', elem, bound, change, at)
+    for size, bound in (('bounded', '<=4'), ('fixed', '3'))
+    for elem in ORDER_TYPES
+    for change in ('sort', 'reverse', 'other', 'value')
+    for at in (0, 1, 2)
+    if (change != 'sort' or elem != 'rows') and (change != 'value' or at == 1)
+]
+
+
+def order_program():
+    """Every cell in one program: CELL in the environment says which."""
+    out = ['import os\nobject Row { var n: Int  init(n: Int) { self.n = n } }\n']
+    main_ = ['func main() {\n    val cell = OS.env_or("CELL", "")\n    println("before")\n']
+    for name, elem, bound, change, at in ORDER_CELLS:
+        t, made = ORDER_TYPES[elem]
+        act = {'sort': 'xs.sort()', 'reverse': 'xs.reverse()', 'other': 'ys.reverse()',
+               'value': 'xs[%d] = %s' % (at, {'numbers': '9', 'words': '"z"', 'rows': 'Row(9)'}[elem])}[change]
+        out.append(f'func {name}() {{\n    var xs: [{t}; {bound}] = {made}\n    var ys: [{t}; {bound}] = {made}\n'
+                   f'    val q: *{t} = xs[{at}]\n    {act}\n'
+                   f'    println("{{q{".n" if elem == "rows" else ""}}} {{ys.len()}}")\n}}\n')
+        main_.append(f'    if cell == "{name}" {{ {name}() }}\n')
+    return ''.join(out + main_) + '}\n'
+
+
+def order_cells(ironc, work, only, valgrind, flags):
+    cells = [c for c in ORDER_CELLS if only in c[0]]
+    if not cells:
+        return [], 0, 0
+    path = os.path.join(work, 'order.iron')
+    exe = os.path.join(work, 'order.bin')
+    with open(path, 'w') as fh:
+        fh.write(order_program())
+    bld = subprocess.run([ironc, 'build', path, *flags, '-o', exe], capture_output=True, text=True,
+                         timeout=300, cwd=work)
+    if bld.returncode != 0:
+        return [('order', 'build', (bld.stdout + bld.stderr)[:600])], 0, 0
+    out, stops = [], 0
+    for name, elem, bound, change, at in cells:
+        moved = change == 'sort' or (change == 'reverse' and at != 1)
+        stops += moved
+        run = subprocess.run((['valgrind', '-q', '--error-exitcode=77'] if valgrind else []) + [exe],
+                             capture_output=True, text=True, timeout=120, env=dict(os.environ, CELL=name))
+        memory = valgrind and any(line.startswith('==') for line in run.stderr.splitlines())
+        if moved:
+            good = run.returncode in (134, -6) and MESSAGE in run.stderr and run.stdout == 'before\n'
+        else:
+            first = {'numbers': '312', 'words': 'cab', 'rows': '312'}[elem][at]
+            if change == 'value':
+                first = {'numbers': '9', 'words': 'z', 'rows': '9'}[elem]
+            good = run.returncode == 0 and run.stdout == f'before\n{first} 3\n'
+        out.append((name, 'ok' if good and not memory else 'not stopped' if moved else 'wrong run',
+                    f'exit {run.returncode}: {run.stdout[-200:]!r} {run.stderr[:400]!r}'))
+    return out, stops, len(cells) - stops
 
 
 SITE = """object Row {
@@ -470,7 +543,7 @@ def site_cell(ironc, work, only):
         with open(path, 'w') as fh:
             fh.write(SITE)
         exe = os.path.join(d, name + '.bin')
-        bld = subprocess.run([ironc, 'build', path, *flags, '-o', exe], capture_output=True, text=True,
+        bld = subprocess.run([ironc, 'build', '--borrow-check=off', path, *flags, '-o', exe], capture_output=True, text=True,
                              timeout=300, cwd=d)
         if bld.returncode != 0:
             out.append((name, 'build', (bld.stdout + bld.stderr)[:600]))
@@ -516,8 +589,11 @@ def main():
     failed = []
     broken = 0
     lib_results, lib_stops, lib_runs = library_cells(os.path.abspath(a.ironc), work, a.only, valgrind)
-    stops += lib_stops
-    runs += lib_runs
+    order_results, order_stops, order_runs = order_cells(os.path.abspath(a.ironc), work, a.only, valgrind,
+                                                         ['--release'] if a.release else [])
+    lib_results += order_results
+    stops += lib_stops + order_stops
+    runs += lib_runs + order_runs
     lib_results += site_cell(os.path.abspath(a.ironc), work, a.only)
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs)) as pool:
         for name, status, detail in itertools.chain(lib_results, pool.map(run_one, jobs)):
