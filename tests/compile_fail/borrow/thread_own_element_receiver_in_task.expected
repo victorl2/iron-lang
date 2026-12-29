@@ -1,0 +1,1 @@
+error[E0380]: the parallel `for` writes the global `BOARD` without a lock

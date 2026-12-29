@@ -1,0 +1,7 @@
+-- The block of a later element assigns an element that has ended (#3213).
+object D { var id: Int
+    init(i: Int) { self.id = i }
+    drop { println("drop {self.id}")
+        if self.id == 1 { gs[0] = [D(9)] } } }
+var gs: [[D]; 3] = [[D(2)], [D(1)], [D(3)]]
+func main() { println("end") }
