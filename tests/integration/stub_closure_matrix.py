@@ -541,7 +541,7 @@ def other_stubs(tools, work):
     app = {u: program_of(*name.split('.'), u) for u in USES}
     silent = without_closures(lib.stub)
     problems = [] if silent != lib.stub else ['the stub states no closure']
-    old = silent.replace('-- iron-stub-borrow: 16\n', '-- iron-stub-borrow: 15\n')
+    old = silent.replace('-- iron-stub-borrow: 18\n', '-- iron-stub-borrow: 15\n')
     unnamed = silent.replace('\npub object Acc', '\nfunc __iron_changes_closure_svc_9() {\n}\n\npub object Acc', 1)
     path = os.path.join(lib.dir, 'p.iron')
 
