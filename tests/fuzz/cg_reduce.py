@@ -33,7 +33,7 @@ def key_of(ironc, text, flags, workdir):
             f.write(text)
         if flags:
             exe = os.path.join(d, 'r.bin')
-            b, to, log = pf_mutate.run_ironc(ironc, ['build'] + flags + [src, '-o', exe], d)
+            b, to, log = pf_mutate.run_ironc(ironc, ['build', '--borrow-check=off'] + flags + [src, '-o', exe], d)
             bad = pf_mutate.classify(b, to, log)
         else:
             bad = pf_mutate.check_mutant(ironc, d, 'r', text)

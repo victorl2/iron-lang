@@ -97,13 +97,16 @@ kept in a field). The runtime keeps one generation per (slot, generation
 of the storage the vector is in) in the table of the payload generations,
 with the address of the vector's length and the index
 (`iron_bvec_elem_gen`, iron_heap_track.c). It is live exactly while the
-storage is and the slot has held an element all along, the rule of the
-pin of a call (I7). It ends:
+storage is and the element has kept its slot, the rule of the pin of a
+call (I7). It ends:
 
-- where a slot is given up: `IRON_BVEC_ELEMS_LEFT` on the last slot in
-  `pop()` and `remove(i)` and on every slot in `clear()`, written by
-  `emit_bvec_method`. The generations of the elements of the vectors kept
-  in those slots end too.
+- where an element leaves its slot, out of the vector or for another slot
+  (#3160): `IRON_BVEC_ELEMS_LEFT` on the last slot in `pop()`, on the
+  slots from `i` on in `remove(i)` and `insert(i, v)`, on every slot in
+  `clear()` and in a `sort` of two elements or more, and
+  `IRON_BVEC_ELEMS_REVERSED` in `reverse()`, which leaves the middle one
+  of an odd number, written by `emit_bvec_method`. The generations of the
+  elements of the vectors kept in those slots end too.
 - where the vector is written and the vector now there is too short for
   the slot: `IRON_PLACE_WRITTEN(&target, sizeof target)` follows every
   `STORE`, `SET_FIELD`, `SET_INDEX` and `PTR_STORE` of a value whose bytes
@@ -111,18 +114,20 @@ pin of a call (I7). It ends:
   `iron_type_stores_emptied`: the vector itself, an object, a tuple, an
   optional or a fixed array that keeps one, an enum one of whose
   payloads does, an interface value, a type that is not known or not
-  looked into: a type parameter, a field of that type), and `remove`, `insert`,
-  `reverse()` and `sort` of a bounded vector whose elements keep one (the
-  inner vectors moved). It looks at the generations whose length lies in
+  looked into: a type parameter, a field of that type). It looks at the generations whose length lies in
   the bytes written and ends those whose length is below index + 1.
 - with its owner, as a payload generation does. The owner of an element
   of a vector kept in an element of another is the generation of that
   outer element, so the inner one ends with it.
 
-A write that leaves an element in the slot leaves the generation, and the
-pointer reads the element now there: the element assigned, a place in it
-written, `remove` and `insert` before it, `reverse()`, `sort`, a vector at
-least as long assigned. The check of a dereference is kept for such a
+A write that leaves the elements in their slots leaves the generation, and
+the pointer reads the value now there, as one to a variable does: the
+element assigned, a place in it written, a vector at least as long
+assigned. Until #3160 a `remove` or an `insert` before the element, a
+`reverse()` and a `sort` left it too, and the pointer read another element
+without a message. An element of an array of fixed size has a generation
+of the same kind (the layout is the same), which a `reverse()` and a `sort`
+end. The check of a dereference is kept for such a
 pointer (`gencheck_place_is_frame_local` says no for an element of a
 bounded vector; a `PTR_STORE` of a value that may hold a vector is a
 barrier between two checks; `IronLIR_FuncSummary.ends_payload` is set by
@@ -394,7 +399,8 @@ that proof does. The pointer layout does not change either way.
   `insert(j, v)` ask before they move anything whether an element from `j`
   on is pinned, and stop the program if one is (`IRON_BVEC_SHIFT_CHECK`,
   #3000), also when a task that was started under the pin makes the
-  change. The index of a pointer argument is checked
+  change. `reverse()` and `sort` ask whether an element they move is
+  pinned (`IRON_BVEC_REORDER_CHECK`, #3160). The index of a pointer argument is checked
   again when the call is made, and such a call is not inlined. A pointer
   made before the call and kept is not pinned: it has the generation of
   its element (I3, #2848).

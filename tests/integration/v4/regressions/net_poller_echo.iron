@@ -1,0 +1,188 @@
+-- One task serves many connections with a NetPoller (#3609): it accepts,
+-- reads what has come and writes what fits, and keeps the rest until there
+-- is room. Clients in other tasks send more than a socket holds before they
+-- read, close early, or are closed by a third task while they are watched.
+import net
+import time
+
+val WAIT = 120000
+val CLIENTS = 96
+val WORKERS = 4
+
+func listen() -> (TcpListener, Int) {
+    for offset in range(12000) {
+        match Net.tcp_listen("127.0.0.1", 20000 + offset) {
+            Result.Ok(l) -> return (l, 20000 + offset)
+            Result.Err(_) -> {}
+        }
+    }
+    println("no free port")
+    return (TcpListener(-1, 0), 0)
+}
+
+-- A connection of the server and what it could not send yet.
+object Session {
+    val socket: TcpSocket
+    var waiting: String
+    var open: Bool
+
+    init(socket: TcpSocket) {
+        self.socket = socket
+        self.waiting = ""
+        self.open = true
+    }
+}
+
+-- Writes what fits; false when the connection is gone.
+func flush(poller: NetPoller, var s: Session) -> Bool {
+    if s.waiting == "" { return true }
+    match TcpSocket.write(s.socket, s.waiting, 0) {
+        Result.Ok(_) -> {
+            s.waiting = ""
+            -- Whoever closed it, change says so and there is nothing to do.
+            match poller.change(s.socket, NetInterest.Read) {
+                Result.Ok(_) -> return true
+                Result.Err(_) -> return false
+            }
+        }
+        Result.Err(e) -> {
+            match e {
+                NetError.TimedOut(_, _, written) -> {
+                    s.waiting = s.waiting.byte_slice(written, s.waiting.byte_len())
+                    -- A client that does not read is not read from.
+                    match poller.change(s.socket, NetInterest.Write) {
+                        Result.Ok(_) -> return true
+                        Result.Err(_) -> return false
+                    }
+                }
+                else -> return false
+            }
+        }
+    }
+    return false
+}
+
+-- Serves until the poller is closed; how many connections it ended itself.
+func serve(poller: NetPoller, listener: TcpListener) -> Int {
+    var sessions: [Session] = []
+    var ended = 0
+    while true {
+        match poller.wait(WAIT) {
+            Result.Ok(ready) -> {
+                for r in ready {
+                    if r.token == 0 {
+                        match TcpListener.accept(listener, 0) {
+                            Result.Ok(s) -> {
+                                sessions.push(Session(s))
+                                poller.add(s, sessions.len(), NetInterest.Read).expect("an open socket")
+                            }
+                            Result.Err(_) -> {}
+                        }
+                    } else {
+                        val i = r.token - 1
+                        var alive = true
+                        if r.writable { alive = flush(poller, sessions[i]) }
+                        if alive and r.readable {
+                            match TcpSocket.read(sessions[i].socket, 65536, 0) {
+                                Result.Ok(data) -> {
+                                    if data == null {
+                                        alive = false
+                                    } else {
+                                        sessions[i].waiting = sessions[i].waiting + data
+                                        alive = flush(poller, sessions[i])
+                                    }
+                                }
+                                Result.Err(e) -> {
+                                    match e {
+                                        NetError.TimedOut(_, _, _) -> {}
+                                        else -> { alive = false }
+                                    }
+                                }
+                            }
+                        }
+                        if not alive and sessions[i].open {
+                            sessions[i].open = false
+                            TcpSocket.close(sessions[i].socket)
+                            ended += 1
+                        }
+                    }
+                }
+            }
+            Result.Err(e) -> {
+                match e {
+                    NetError.Closed -> return ended
+                    else -> println("wait: {e}")
+                }
+            }
+        }
+    }
+    return ended
+}
+
+-- Sends `size` bytes while nobody reads the answer, then reads it all back.
+-- True when every byte came back in order.
+func talk(port: Int, size: Int) -> Bool {
+    val s = Net.tcp_dial("127.0.0.1", port, WAIT).expect("a connection")
+    val block = "0123456789abcdef".repeat(size / 16)
+    val sender = spawn("sender") { return TcpSocket.write(s, block, WAIT) }
+    var got = StringBuilder.with_capacity(size)
+    while got.len() < size {
+        match TcpSocket.read(s, 1000000, WAIT) {
+            Result.Ok(data) -> {
+                if data == null {
+                    println("closed early")
+                    return false
+                }
+                got.push_str(data)
+            }
+            Result.Err(e) -> {
+                println("read: {e}")
+                return false
+            }
+        }
+    }
+    (await sender).expect("every byte is taken")
+    TcpSocket.close(s)
+    return got.finish() == block
+}
+
+func main() {
+    val (listener, port) = listen()
+    val poller = Net.poller().expect("a poller")
+    poller.add(listener, 0, NetInterest.Read).expect("an open listener")
+    val server = spawn("server") { return serve(poller, listener) }
+    var workers: [Task[Int]] = []
+    for w in range(WORKERS) {
+        val t = spawn("clients") {
+            var good = 0
+            for i in range(CLIENTS / WORKERS) {
+                if i % 5 == 4 {
+                    -- One that leaves without reading its answer.
+                    val s = Net.tcp_dial("127.0.0.1", port, WAIT).expect("a connection")
+                    TcpSocket.write(s, "bye", WAIT).expect("three bytes fit")
+                    TcpSocket.close(s)
+                    good += 1
+                } else {
+                    -- From a few bytes to more than the sockets hold.
+                    val size = size_of(i, w)
+                    if talk(port, size) { good += 1 }
+                }
+            }
+            return good
+        }
+        workers.push(t.take())
+    }
+    var good = 0
+    for i in range(WORKERS) { good += await workers[i] }
+    println("answered: {good} of {CLIENTS}")
+    -- The last closes are still on their way to the server.
+    while poller.count() > 1 { Time.sleep(1) }
+    poller.close()
+    println("ended by the server: {await server}")
+    TcpListener.close(listener)
+}
+
+func size_of(i: Int, w: Int) -> Int {
+    if i == 3 and w == 0 { return 16 * 1048576 }
+    return 16 * (1 + i * 997)
+}
