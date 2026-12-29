@@ -32,7 +32,7 @@ def first_program(ironc, outdir, area, seed, text, expected):
     src = os.path.join(d, f'{area}_{seed}.iron')
     with open(src, 'w', encoding='utf-8') as f:
         f.write(text)
-    r = subprocess.run([ironc, 'check', src], capture_output=True, text=True,
+    r = subprocess.run([ironc, 'check', '--borrow-check=off', src], capture_output=True, text=True,
                        encoding='utf-8', errors='replace')
     out = r.stdout + r.stderr
     codes = set(re.findall(r'error\[(E\d{4})\]', out))

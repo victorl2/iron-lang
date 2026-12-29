@@ -8,13 +8,13 @@
 #       the receiver, of a global or of an object behind a handle, a
 #       parameter taken by value, or a list of the function's own given to
 #       a `var` parameter; the arm calls a function, a method or a function
-#       value that assigns the element. A default build accepts each (with
+#       value that assigns the element. A build without the checker accepts each (with
 #       --borrow-check=on each is E0377, the loop over a view too since
 #       #2204). The variable is the bytes of the element, copied without a
 #       retain, so the element is held while the arm reads its binding: by
 #       the arm, at the address of the element, or, for a list of
 #       interface values, by the round of the loop, which keeps the value
-#       it started with until it ends (#2218). Built in the default mode,
+#       it started with until it ends (#2218). Built without the checker,
 #       with --release, --debug and --no-optimize, each prints its expected
 #       output and runs without a memory error or a leak. Before, all but
 #       plain_data.iron read freed memory.
@@ -42,6 +42,10 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+IRON="$(dirname "${IRONC}")/iron"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "type_match_view_for_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -50,7 +54,7 @@ trap 'rm -rf "${work}"' EXIT
 viewed=0
 for f in "${TESTS}"/integration/type_match_view_for/*.iron; do
     name="$(basename "${f}" .iron)"
-    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected without the checker: ${f}"; }
     for mode in "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode}): ${f}"; }
@@ -80,7 +84,7 @@ done
 [ "${viewed}" -ge 20 ] || fail "only ${viewed} fixtures found"
 
 quiet="${TESTS}/integration/type_match_view_for_quiet.iron"
-for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${quiet}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${quiet}"; }
 done
 (cd "${work}" && cp "${quiet}" quiet.iron && "${IRONC}" build --emit-c quiet.iron > quiet.log 2>&1) ||
@@ -100,8 +104,7 @@ for flavor in "" "--release" "--debug" "--no-optimize"; do
 done
 
 # A library replaces the element under the arm of the program.
-IRON="$(dirname "${IRONC}")/iron"
-[ -x "${IRON}" ] || fail "no iron next to ${IRONC}"
+[ -x "${UNCHECKED_IRON}" ] || fail "no iron next to ${UNCHECKED_IRONC}"
 mkdir -p "${work}/lib/src"
 cat > "${work}/lib/iron.toml" <<'TOML'
 [package]
@@ -140,7 +143,7 @@ pub func walk(var xs: [Order]) -> Int {
     return n
 }
 LIB
-(cd "${work}/lib" && PATH="$(dirname "${IRONC}"):${PATH}" "${IRON}" build > build.log 2>&1) ||
+(cd "${work}/lib" && PATH="$(dirname "${UNCHECKED_IRONC}"):${PATH}" "${IRON}" build > build.log 2>&1) ||
     { cat "${work}/lib/build.log"; fail "the library does not build"; }
 stub="${work}/lib/target/wares.iron-stub"
 [ -f "${stub}" ] || fail "the library wrote no stub"

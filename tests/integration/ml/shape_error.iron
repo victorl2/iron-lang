@@ -1,6 +1,7 @@
 // Shape mismatches and other LibTorch errors come back as typed MlError
 // values; the program keeps running.
 import ml
+import os
 
 func kind_name(k: MlErrorKind) -> String {
     match k {
@@ -35,6 +36,62 @@ func make(values: [Float], sizes: [Int]) -> Tensor? {
         MlResult.Err(e) -> println("{e.op} failed ({kind_name(e.kind)}): {e.message}")
     }
     return null
+}
+
+func ok(r: MlResult[Tensor]) -> Tensor {
+    match r {
+        MlResult.Ok(t) -> return t
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return ok(r)
+}
+
+// The tensor convolution_backward leaves undefined when it is not asked for
+// the weight's gradient.
+func undefined() -> Tensor {
+    val one = ok(Ml.ones([1, 1, 1, 1]))
+    match Ml.convolution_backward(one, one, one, null, [1, 1], [0, 0], [1, 1], false, [0, 0], 1, [true, false, false]) {
+        MlResult.Ok(ts) -> {
+            val (_, w, _) = ts
+            return w
+        }
+        MlResult.Err(e) -> println("unexpected error: {e.to_string()}")
+    }
+    return one
+}
+
+func step(label: String, opt: MlOptimizer, closure: func() -> MlResult[Tensor]) {
+    match opt.step_with(closure) {
+        MlResult.Ok(v) -> println("{label}: ok, the loss is a number: {v == v}")
+        MlResult.Err(e) -> println("{label}: {e.op} failed ({kind_name(e.kind)}): {first_line(e.message)}")
+    }
+}
+
+// The loss of step_with (#1926): an undefined one was Ok(NaN), as a loss
+// that is NaN is, and the parameters were stepped.
+func losses() {
+    val w = ok(ok(Ml.ones([2])).requires_grad_())
+    match MlOptimizer.sgd([w], MlSGDOptions.of(0.5)) {
+        MlResult.Ok(opt) -> {
+            step("an undefined loss", opt, func() -> MlResult[Tensor] {
+                val _ = ok(w.sum()).backward()
+                return MlResult.Ok(undefined())
+            })
+            match w.equal(ok(Ml.ones([2]))) {
+                MlResult.Ok(same) -> println("not stepped: {same}")
+                MlResult.Err(e) -> println(e.to_string())
+            }
+            val _ = opt.zero_grad()
+            step("a NaN loss", opt, func() -> MlResult[Tensor] {
+                return ok(w.sum()).mul_scalar(MlScalar.float(0.0 / 0.0))
+            })
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    println("the undefined tensor: defined {undefined().defined()}, a gradient {undefined().grad() != null}")
 }
 
 func main() {
@@ -93,5 +150,6 @@ func main() {
             }
         }
     }
+    losses()
     println("still running")
 }

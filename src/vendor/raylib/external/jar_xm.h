@@ -525,6 +525,12 @@ int jar_xm_create_context(jar_xm_context_t** ctxp, const char* moddata, uint32_t
     return jar_xm_create_context_safe(ctxp, moddata, SIZE_MAX, rate);
 }
 
+// Iron: more channels than any tracker writes are refused, and the length of a song is counted for this many ticks
+// at most: channels that repeat different parts of a pattern can keep one from ending (1 << 20 ticks at the usual
+// speed are almost six hours)
+#define jar_xm_MAX_CHANNELS 128
+#define jar_xm_MAX_TICKS (1 << 20)
+
 #define ALIGN(x, b) (((x) + ((b) - 1)) & ~((b) - 1))
 #define ALIGN_PTR(x, b) (void*)(((uintptr_t)(x) + ((b) - 1)) & ~((b) - 1))
 int jar_xm_create_context_safe(jar_xm_context_t** ctxp, const char* moddata, size_t moddata_length, uint32_t rate) {
@@ -543,6 +549,7 @@ int jar_xm_create_context_safe(jar_xm_context_t** ctxp, const char* moddata, siz
 #endif
 
     bytes_needed = jar_xm_get_memory_needed_for_context(moddata, moddata_length);
+    if(bytes_needed == 0) { return 1; }     // Iron: numbers no song has
     mempool = (char *)JARXM_MALLOC(bytes_needed);
     if(mempool == NULL && bytes_needed > 0) { /* JARXM_MALLOC() failed, trouble ahead */
         DEBUG("call to JARXM_MALLOC() failed, returned %p", (void*)mempool);
@@ -590,6 +597,7 @@ int jar_xm_create_context_safe(jar_xm_context_t** ctxp, const char* moddata, siz
 #if JAR_XM_DEFENSIVE
     if((ret = jar_xm_check_sanity_postload(ctx))) {   DEBUG("jar_xm_check_sanity_postload() returned %i, module is not safe to play", ret);
         jar_xm_free_context(ctx);
+        *ctxp = NULL;   // Iron: the caller frees what it gets
         return 1;
     }
 #endif
@@ -711,7 +719,7 @@ int jar_xm_check_sanity_preload(const char* module, size_t module_length) {
 
 int jar_xm_check_sanity_postload(jar_xm_context_t* ctx) {
     /* Check the POT */
-    for(uint8_t i = 0; i < ctx->module.length; ++i) {
+    for(uint16_t i = 0; i < ctx->module.length; ++i) {  // Iron: was uint8_t, and a length is up to 256
         if(ctx->module.pattern_table[i] >= ctx->module.num_patterns) {
             if(i+1 == ctx->module.length && ctx->module.length > 1) {
                 DEBUG("trimming invalid POT at pos %X", i);
@@ -723,11 +731,27 @@ int jar_xm_check_sanity_postload(jar_xm_context_t* ctx) {
         }
     }
 
+    // Iron: a song that ends starts again at a position it has
+    if(ctx->module.restart_position >= ctx->module.length) { ctx->module.restart_position = 0; }
+
     return 0;
 }
 
 #endif
 
+// Iron: `offset` moved on by `count` bytes, no further than the end of the file
+static size_t jar_xm_forward(size_t offset, size_t count, size_t moddata_length) {
+    if(offset >= moddata_length || count >= moddata_length - offset) { return moddata_length; }
+    return offset + count;
+}
+
+// Iron: the bytes of a sample that says it has `length` of them and starts at `offset`: what the file has of it
+static uint32_t jar_xm_sample_bytes(uint32_t length, size_t offset, size_t moddata_length) {
+    size_t left = (offset < moddata_length) ? moddata_length - offset : 0;
+    return (length > left) ? (uint32_t)left : length;
+}
+
+// Iron: 0 for a module that has numbers no module has, or patterns that are not in the file
 size_t jar_xm_get_memory_needed_for_context(const char* moddata, size_t moddata_length) {
     size_t memory_needed = 0;
     size_t offset = 60; /* 60 = Skip the first header */
@@ -745,14 +769,21 @@ size_t jar_xm_get_memory_needed_for_context(const char* moddata, size_t moddata_
     memory_needed  = ALIGN(memory_needed, 16);
     memory_needed += MAX_NUM_ROWS * READ_U16(offset + 4) * sizeof(uint8_t); /* Module length */
 
-    offset += READ_U32(offset); /* Header size */
+    // Iron: the tables and the counters of the player have room for these
+    if(READ_U16(offset + 4) == 0 || READ_U16(offset + 4) > PATTERN_ORDER_TABLE_LENGTH) { return 0; }
+    if(num_channels == 0 || num_channels > jar_xm_MAX_CHANNELS || num_patterns > 256 || num_instruments > 255) { return 0; }
+
+    offset = jar_xm_forward(offset, READ_U32(offset), moddata_length); /* Header size */
 
     /* Read pattern headers */
     for(uint16_t i = 0; i < num_patterns; ++i) {
         uint16_t num_rows;
         num_rows = READ_U16(offset + 5);
+        if(num_rows == 0 || num_rows > MAX_NUM_ROWS) { return 0; }  // Iron: also a pattern after the end of the file
         memory_needed += num_rows * num_channels * sizeof(jar_xm_pattern_slot_t);
-        offset += READ_U32(offset) + READ_U16(offset + 7); /* Pattern header length + packed pattern data size */
+        uint16_t packed_size = READ_U16(offset + 7);
+        offset = jar_xm_forward(offset, READ_U32(offset), moddata_length); /* Pattern header length + packed pattern data size */
+        offset = jar_xm_forward(offset, packed_size, moddata_length);
     }
     memory_needed  = ALIGN(memory_needed, 16);
 
@@ -760,32 +791,43 @@ size_t jar_xm_get_memory_needed_for_context(const char* moddata, size_t moddata_
     for(uint16_t i = 0; i < num_instruments; ++i) {
         uint16_t num_samples;
         uint32_t sample_header_size = 0;
-        uint32_t sample_size_aggregate = 0;
         num_samples = READ_U16(offset + 27);
+        if(num_samples > 256) { return 0; }     // Iron: a note names one with a byte
         memory_needed += num_samples * sizeof(jar_xm_sample_t);
         if(num_samples > 0) { sample_header_size = READ_U32(offset + 29); }
 
-        offset += READ_U32(offset);  /* Instrument header size */
+        offset = jar_xm_forward(offset, READ_U32(offset), moddata_length);  /* Instrument header size */
+        // Iron: the samples follow their headers
+        size_t data = offset;
+        for(uint16_t j = 0; j < num_samples; ++j) { data = jar_xm_forward(data, sample_header_size, moddata_length); }
         for(uint16_t j = 0; j < num_samples; ++j) {
             uint32_t sample_size;
             uint8_t flags;
-            sample_size = READ_U32(offset);
+            sample_size = jar_xm_sample_bytes(READ_U32(offset), data, moddata_length);
             flags = READ_U8(offset + 14);
-            sample_size_aggregate += sample_size;
+            data = jar_xm_forward(data, sample_size, moddata_length);
 
             if(flags & (1 << 4)) {  /* 16 bit sample */
                 memory_needed += sample_size * (sizeof(float) >> 1);
             } else {  /* 8 bit sample */
                 memory_needed += sample_size * sizeof(float);
             }
-            offset += sample_header_size;
+            offset = jar_xm_forward(offset, sample_header_size, moddata_length);
         }
-        offset += sample_size_aggregate;
+        offset = data;
+        memory_needed += 16;    // Iron: its samples are aligned
     }
+    memory_needed += 6 * 16;    // Iron: and so are the six other tables
 
     memory_needed += num_channels * sizeof(jar_xm_channel_context_t);
     memory_needed += sizeof(jar_xm_context_t);
     return memory_needed;
+}
+
+// Iron: a point that sustains or loops is one of those the envelope has
+static void jar_xm_check_envelope(jar_xm_envelope_t* env) {
+    if(env->sustain_point >= env->num_points) { env->sustain_enabled = false; }
+    if(env->loop_start_point >= env->num_points || env->loop_end_point >= env->num_points) { env->loop_enabled = false; }
 }
 
 char* jar_xm_load_module(jar_xm_context_t* ctx, const char* moddata, size_t moddata_length, char* mempool) {
@@ -816,11 +858,16 @@ char* jar_xm_load_module(jar_xm_context_t* ctx, const char* moddata, size_t modd
     mod->frequency_type = (flags & (1 << 0)) ? jar_xm_LINEAR_FREQUENCIES : jar_xm_AMIGA_FREQUENCIES;
     ctx->default_tempo = READ_U16(offset + 16);
     ctx->default_bpm = READ_U16(offset + 18);
+
+    // Iron: a tick has a length, and a row has ticks
+    if(ctx->default_tempo == 0) { ctx->default_tempo = 6; }
+    if(ctx->default_tempo > 255) { ctx->default_tempo = 255; }
+    if(ctx->default_bpm == 0) { ctx->default_bpm = 125; }
     ctx->tempo =ctx->default_tempo;
     ctx->bpm = ctx->default_bpm;
 
     READ_MEMCPY(mod->pattern_table, offset + 20, PATTERN_ORDER_TABLE_LENGTH);
-    offset += header_size;
+    offset = jar_xm_forward(offset, header_size, moddata_length);
 
     /* Read patterns */
     for(uint16_t i = 0; i < mod->num_patterns; ++i) {
@@ -829,13 +876,15 @@ char* jar_xm_load_module(jar_xm_context_t* ctx, const char* moddata, size_t modd
         pat->num_rows = READ_U16(offset + 5);
         pat->slots = (jar_xm_pattern_slot_t*)mempool;
         mempool += mod->num_channels * pat->num_rows * sizeof(jar_xm_pattern_slot_t);
-        offset += READ_U32(offset); /* Pattern header length */
+        offset = jar_xm_forward(offset, READ_U32(offset), moddata_length); /* Pattern header length */
 
         if(packed_patterndata_size == 0) {    /* No pattern data is present */
             memset(pat->slots, 0, sizeof(jar_xm_pattern_slot_t) * pat->num_rows * mod->num_channels);
         } else {
             /* This isn't your typical for loop */
-            for(uint16_t j = 0, k = 0; j < packed_patterndata_size; ++k) {
+            // Iron: j was uint16_t and started again after 65535, and k went on after the last slot
+            uint32_t slots = (uint32_t)pat->num_rows * mod->num_channels;
+            for(uint32_t j = 0, k = 0; j < packed_patterndata_size && k < slots; ++k) {
                 uint8_t note = READ_U8(offset + j);
                 jar_xm_pattern_slot_t* slot = pat->slots + k;
                 if(note & (1 << 7)) {
@@ -882,7 +931,7 @@ char* jar_xm_load_module(jar_xm_context_t* ctx, const char* moddata, size_t modd
             }
         }
 
-        offset += packed_patterndata_size;
+        offset = jar_xm_forward(offset, packed_patterndata_size, moddata_length);
     }
     mempool = (char *)ALIGN_PTR(mempool, 16);
 
@@ -901,6 +950,9 @@ char* jar_xm_load_module(jar_xm_context_t* ctx, const char* moddata, size_t modd
 
             instr->volume_envelope.num_points = READ_U8(offset + 225);
             instr->panning_envelope.num_points = READ_U8(offset + 226);
+            // Iron: there are places for 12 points
+            if(instr->volume_envelope.num_points > NUM_ENVELOPE_POINTS) { instr->volume_envelope.num_points = NUM_ENVELOPE_POINTS; }
+            if(instr->panning_envelope.num_points > NUM_ENVELOPE_POINTS) { instr->panning_envelope.num_points = NUM_ENVELOPE_POINTS; }
 
             for(uint8_t j = 0; j < instr->volume_envelope.num_points; ++j) {
                 instr->volume_envelope.points[j].frame = READ_U16(offset + 129 + 4 * j);
@@ -928,6 +980,8 @@ char* jar_xm_load_module(jar_xm_context_t* ctx, const char* moddata, size_t modd
             instr->panning_envelope.enabled = flags & (1 << 0);
             instr->panning_envelope.sustain_enabled = flags & (1 << 1);
             instr->panning_envelope.loop_enabled = flags & (1 << 2);
+            jar_xm_check_envelope(&instr->volume_envelope);     // Iron
+            jar_xm_check_envelope(&instr->panning_envelope);    // Iron
             instr->vibrato_type = (jar_xm_waveform_type_t)READ_U8(offset + 235);
             if(instr->vibrato_type == 2) {
                 instr->vibrato_type = (jar_xm_waveform_type_t)1;
@@ -938,6 +992,7 @@ char* jar_xm_load_module(jar_xm_context_t* ctx, const char* moddata, size_t modd
             instr->vibrato_depth = READ_U8(offset + 237);
             instr->vibrato_rate = READ_U8(offset + 238);
             instr->volume_fadeout = READ_U16(offset + 239);
+            mempool = (char *)ALIGN_PTR(mempool, 16);   // Iron
             instr->samples = (jar_xm_sample_t*)mempool;
             mempool += instr->num_samples * sizeof(jar_xm_sample_t);
         } else {
@@ -945,13 +1000,18 @@ char* jar_xm_load_module(jar_xm_context_t* ctx, const char* moddata, size_t modd
         }
 
         /* Instrument header size */
-        offset += READ_U32(offset);
+        offset = jar_xm_forward(offset, READ_U32(offset), moddata_length);
+
+        // Iron: the samples follow their headers
+        size_t data = offset;
+        for(int j = 0; j < instr->num_samples; ++j) { data = jar_xm_forward(data, sample_header_size, moddata_length); }
 
         for(int j = 0; j < instr->num_samples; ++j) {
             /* Read sample header */
             jar_xm_sample_t* sample = instr->samples + j;
 
-            sample->length = READ_U32(offset);
+            sample->length = jar_xm_sample_bytes(READ_U32(offset), data, moddata_length);
+            data = jar_xm_forward(data, sample->length, moddata_length);
             sample->loop_start = READ_U32(offset + 4);
             sample->loop_length = READ_U32(offset + 8);
             sample->loop_end = sample->loop_start + sample->loop_length;
@@ -979,7 +1039,7 @@ char* jar_xm_load_module(jar_xm_context_t* ctx, const char* moddata, size_t modd
             sample->data = (float *)mempool;
             if(sample->bits == 16) {
                 /* 16 bit sample */
-                mempool += sample->length * (sizeof(float) >> 1);
+                mempool += (sample->length >> 1) * sizeof(float);   // Iron: a float per two bytes, and nothing for an odd one
                 sample->loop_start >>= 1;
                 sample->loop_length >>= 1;
                 sample->loop_end >>= 1;
@@ -990,14 +1050,19 @@ char* jar_xm_load_module(jar_xm_context_t* ctx, const char* moddata, size_t modd
             }
             // Adjust loop points to reflect half of the reported length (stereo)
             if (sample->stereo && sample->loop_type != jar_xm_NO_LOOP) {
-                div_t lstart = div(READ_U32(offset + 4), 2);
-                sample->loop_start = lstart.quot;
-                div_t llength = div(READ_U32(offset + 8), 2);
-                sample->loop_length = llength.quot;
+                // Iron: halves of what was already counted in samples, not of the bytes in the file
+                sample->loop_start >>= 1;
+                sample->loop_length >>= 1;
                 sample->loop_end = sample->loop_start + sample->loop_length;
             };
+            // Iron: a loop is inside its sample, and has something to repeat
+            uint32_t frames = sample->stereo ? sample->length >> 1 : sample->length;
+            if(sample->loop_start > frames) { sample->loop_start = frames; }
+            if(sample->loop_length > frames - sample->loop_start) { sample->loop_length = frames - sample->loop_start; }
+            sample->loop_end = sample->loop_start + sample->loop_length;
+            if(sample->loop_length == 0) { sample->loop_type = jar_xm_NO_LOOP; }
 
-            offset += sample_header_size;
+            offset = jar_xm_forward(offset, sample_header_size, moddata_length);
         }
 
         // Read all samples and convert them to float values
@@ -1048,6 +1113,7 @@ char* jar_xm_load_module(jar_xm_context_t* ctx, const char* moddata, size_t modd
                 }
             }
         };
+        offset = data;  // Iron: where the memory was counted from, also after a sample of 16 bits with an odd byte
     };
     return mempool;
 };
@@ -1258,6 +1324,9 @@ static float jar_xm_linear_frequency(float period) {
 }
 
 static float jar_xm_amiga_period(float note) {
+    // Iron: a sample can move a note below the first one, and a note computed from a period can be anything
+    if(!(note >= 0.f)) { note = 0.f; }
+    if(note > 255.f) { note = 255.f; }
     unsigned int intnote = note;
     uint8_t a = intnote % 12;
     int8_t octave = note / 12.f - 2;
@@ -1293,6 +1362,9 @@ static float jar_xm_frequency(jar_xm_context_t* ctx, float period, float note_of
         return jar_xm_linear_frequency(period - 64.f * note_offset);
     case jar_xm_AMIGA_FREQUENCIES:
         if(note_offset == 0) { return jar_xm_amiga_frequency(period); };
+        // Iron: periods the loops below find an octave for
+        if(!(period >= 1.f)) { period = 1.f; }
+        if(period > 1e6f) { period = 1e6f; }
         int8_t octave;
         float  note;
         uint16_t p1, p2;
@@ -1480,7 +1552,7 @@ static void jar_xm_handle_note_and_instrument(jar_xm_context_t* ctx, jar_xm_chan
             break;
         case 5: /* E5y: Set finetune */
             if(NOTE_IS_VALID(ch->current->note) && ch->sample != NULL) {
-                ch->note = ch->current->note + ch->sample->relative_note + (float)(((s->effect_param & 0x0F) - 8) << 4) / 128.f - 1.f;
+                ch->note = ch->current->note + ch->sample->relative_note + (float)(((s->effect_param & 0x0F) - 8) * 16) / 128.f - 1.f;
                 ch->period = jar_xm_period(ctx, ch->note);
                 jar_xm_update_frequency(ctx, ch);
             }
@@ -1589,6 +1661,7 @@ static void jar_xm_handle_note_and_instrument(jar_xm_context_t* ctx, jar_xm_chan
 }
 
 static void jar_xm_trigger_note(jar_xm_context_t* ctx, jar_xm_channel_context_t* ch, unsigned int flags) {
+    if(ch->sample == NULL) { return; }  // Iron: a channel that has played nothing yet has nothing to repeat
     if (!(flags & jar_xm_TRIGGER_KEEP_SAMPLE_POSITION)) {
         ch->sample_position = 0.f;
         ch->ping = true;
@@ -1647,6 +1720,7 @@ static void jar_xm_row(jar_xm_context_t* ctx) {
         jar_xm_post_pattern_change(ctx);
     }
     jar_xm_pattern_t* cur = ctx->module.patterns + ctx->module.pattern_table[ctx->current_table_index];
+    if(ctx->current_row >= cur->num_rows) { ctx->current_row = 0; }     // Iron: a jump to a row this pattern does not have
     bool in_a_loop = false;
 
     /* Read notes information for all channels into temporary pattern slot */
@@ -1966,6 +2040,12 @@ static void jar_xm_tick(jar_xm_context_t* ctx) {
     ctx->remaining_samples_in_tick += (float)ctx->rate / ((float)ctx->bpm * 0.4f);
 };
 
+// Iron: a value of a sample (the right channel follows the left one), and silence where it has none
+static float jar_xm_sample_at(const jar_xm_sample_t* sample, uint32_t index, bool right) {
+    if(index >= sample->length) { return .0f; }
+    return sample->data[right ? index + sample->length : index];
+}
+
 static void jar_xm_next_of_sample(jar_xm_context_t* ctx, jar_xm_channel_context_t* ch, int previous) {
     jar_xm_module_t* mod = &(ctx->module);
 
@@ -1990,6 +2070,13 @@ static void jar_xm_next_of_sample(jar_xm_context_t* ctx, jar_xm_channel_context_
     if(ch->sample->length == 0) {
         return;
     };
+    if(!(ch->sample_position < ch->sample->length)) {   // Iron: past the end, or not a number
+        if(ch->sample->loop_type == jar_xm_NO_LOOP) {
+            ch->sample_position = -1;
+            return;
+        };
+        ch->sample_position = ch->sample->loop_start;
+    };
 
     float t = 0.f;
     uint32_t b = 0;
@@ -1999,9 +2086,9 @@ static void jar_xm_next_of_sample(jar_xm_context_t* ctx, jar_xm_channel_context_
     };
 
     float u_left, u_right;
-    u_left = ch->sample->data[(uint32_t)ch->sample_position];
+    u_left = jar_xm_sample_at(ch->sample, (uint32_t)ch->sample_position, false);
     if (ch->sample->stereo) {
-        u_right = ch->sample->data[(uint32_t)ch->sample_position + ch->sample->length];
+        u_right = jar_xm_sample_at(ch->sample, (uint32_t)ch->sample_position, true);
     } else {
         u_right = u_left;
     };
@@ -2009,9 +2096,9 @@ static void jar_xm_next_of_sample(jar_xm_context_t* ctx, jar_xm_channel_context_
     switch(ch->sample->loop_type) {
     case jar_xm_NO_LOOP:
         if(mod->linear_interpolation) {
-            v_left = (b < ch->sample->length) ? ch->sample->data[b] : .0f;
+            v_left = jar_xm_sample_at(ch->sample, b, false);
             if (ch->sample->stereo) {
-                v_right = (b < ch->sample->length) ? ch->sample->data[b + ch->sample->length] : .0f;
+                v_right = jar_xm_sample_at(ch->sample, b, true);
             } else {
                 v_right = v_left;
             };
@@ -2021,9 +2108,9 @@ static void jar_xm_next_of_sample(jar_xm_context_t* ctx, jar_xm_channel_context_
         break;
     case jar_xm_FORWARD_LOOP:
         if(mod->linear_interpolation) {
-            v_left = ch->sample->data[ (b == ch->sample->loop_end) ? ch->sample->loop_start : b ];
+            v_left = jar_xm_sample_at(ch->sample, (b == ch->sample->loop_end) ? ch->sample->loop_start : b, false);
             if (ch->sample->stereo) {
-                v_right = ch->sample->data[ (b == ch->sample->loop_end) ? ch->sample->loop_start + ch->sample->length : b + ch->sample->length];
+                v_right = jar_xm_sample_at(ch->sample, (b == ch->sample->loop_end) ? ch->sample->loop_start : b, true);
             } else {
                 v_right = v_left;
             };
@@ -2039,9 +2126,9 @@ static void jar_xm_next_of_sample(jar_xm_context_t* ctx, jar_xm_channel_context_
     case jar_xm_PING_PONG_LOOP:
         if(ch->ping) {
             if(mod->linear_interpolation) {
-                v_left = (b >= ch->sample->loop_end) ? ch->sample->data[(uint32_t)ch->sample_position] : ch->sample->data[b];
+                v_left = (b >= ch->sample->loop_end) ? jar_xm_sample_at(ch->sample, (uint32_t)ch->sample_position, false) : jar_xm_sample_at(ch->sample, b, false);
                 if (ch->sample->stereo) {
-                    v_right = (b >= ch->sample->loop_end) ? ch->sample->data[(uint32_t)ch->sample_position + ch->sample->length] : ch->sample->data[b + ch->sample->length];
+                    v_right = (b >= ch->sample->loop_end) ? jar_xm_sample_at(ch->sample, (uint32_t)ch->sample_position, true) : jar_xm_sample_at(ch->sample, b, true);
                 } else {
                     v_right = v_left;
                 };
@@ -2059,9 +2146,9 @@ static void jar_xm_next_of_sample(jar_xm_context_t* ctx, jar_xm_channel_context_
             if(mod->linear_interpolation) {
                 v_left = u_left;
                 v_right = u_right;
-                u_left = (b == 1 || b - 2 <= ch->sample->loop_start) ? ch->sample->data[(uint32_t)ch->sample_position] : ch->sample->data[b - 2];
+                u_left = (b == 1 || b - 2 <= ch->sample->loop_start) ? jar_xm_sample_at(ch->sample, (uint32_t)ch->sample_position, false) : jar_xm_sample_at(ch->sample, b - 2, false);
                 if (ch->sample->stereo) {
-                    u_right = (b == 1 || b - 2 <= ch->sample->loop_start) ? ch->sample->data[(uint32_t)ch->sample_position + ch->sample->length] : ch->sample->data[b + ch->sample->length - 2];
+                    u_right = (b == 1 || b - 2 <= ch->sample->loop_start) ? jar_xm_sample_at(ch->sample, (uint32_t)ch->sample_position, true) : jar_xm_sample_at(ch->sample, b - 2, true);
                 } else {
                     u_right = u_left;
                 };
@@ -2165,7 +2252,7 @@ uint64_t jar_xm_get_remaining_samples(jar_xm_context_t* ctx) {
     uint64_t total = 0;
     uint8_t currentLoopCount = jar_xm_get_loop_count(ctx);
     jar_xm_set_max_loop_count(ctx, 0);
-    while(jar_xm_get_loop_count(ctx) == currentLoopCount) {
+    for(uint32_t ticks = 0; jar_xm_get_loop_count(ctx) == currentLoopCount && ticks < jar_xm_MAX_TICKS; ticks++) {    // Iron: ticks
         total += ctx->remaining_samples_in_tick;
         ctx->remaining_samples_in_tick = 0;
         jar_xm_tick(ctx);
@@ -2244,10 +2331,13 @@ int jar_xm_create_context_from_file(jar_xm_context_t** ctx, uint32_t rate, const
         *ctx = NULL;
         return 1;
         break;
-    case 2:        FATAL("could not create context: malloc failed\n");
+    // Iron: these ended the program
+    case 2:        DEBUG("could not create context: malloc failed\n");
+        *ctx = NULL;
         return 2;
         break;
-    default:       FATAL("could not create context: unknown error\n");
+    default:       DEBUG("could not create context: unknown error\n");
+        *ctx = NULL;
         return 6;
         break;
     }
