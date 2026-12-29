@@ -250,6 +250,18 @@ if(NOT WIN32)
     )
     set_tests_properties(test_var_param_function_place PROPERTIES
         LABELS "integration;compile-fail")
+    # E0208 for the other elements of a list whose own element the turns of
+    # a parallel `for` write, when the list is the value of a map: every way
+    # to hold the list by every write and every use, in every mode, with
+    # what stays accepted (#2575).
+    add_test(
+        NAME test_parallel_turn_map_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/compile_fail/turn_map_matrix.py
+                ${CMAKE_BINARY_DIR}/ironc
+    )
+    set_tests_properties(test_parallel_turn_map_matrix PROPERTIES
+        LABELS "integration;compile-fail"
+        PASS_REGULAR_EXPRESSION "turn map matrix: .* 0 wrong" TIMEOUT 300)
     # Every other pair of types that differ (#3401), the same way.
     add_test(
         NAME test_var_param_other_places
