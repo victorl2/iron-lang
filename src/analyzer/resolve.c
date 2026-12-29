@@ -722,6 +722,39 @@ static bool is_written_out_builtin_type(ResolveCtx *ctx, Iron_Node *n) {
     return !sym || sym->sym_kind == IRON_SYM_ENUM_VARIANT;
 }
 
+/* In f[Bytes] and f[View[Int]] the parser cannot yet distinguish a
+ * type argument from an index. These types have no declaration. Bind the
+ * name as a type on this occurrence only, so check_expr rejects it if
+ * the brackets turn out to be indexing a value (#1641). Installing the
+ * symbol in the scope would hide declarations of the same name. */
+static void resolve_bracket_operand(ResolveCtx *ctx, Iron_Node *n) {
+    if (!n || iron_cancel_requested(ctx->cancel_flag)) return;
+    if (n->kind == IRON_NODE_IDENT) {
+        Iron_Ident *id = (Iron_Ident *)n;
+        const char *name = id->name;
+        if ((name[0] == 'V' && (!strcmp(name, "View") || !strcmp(name, "ViewMut") ||
+                                !strcmp(name, "Void"))) ||
+            (name[0] == 'B' && !strcmp(name, "Bytes")) ||
+            (name[0] == 'T' && !strcmp(name, "Task"))) {
+            Iron_Symbol *sym = iron_scope_lookup(ctx->current_scope, name);
+            if (!sym || sym->sym_kind == IRON_SYM_ENUM_VARIANT) {
+                id->resolved_sym = iron_symbol_create(ctx->arena, name, IRON_SYM_TYPE,
+                                                      NULL, id->span);
+                if (!id->resolved_sym) ctx->in_error_recovery = true;
+                return;
+            }
+        }
+    } else if (n->kind == IRON_NODE_ARRAY_LIT) {
+        /* A list or tuple type can contain another such name. */
+        Iron_ArrayLit *a = (Iron_ArrayLit *)n;
+        if (a->size) resolve_expr(ctx, a->size);
+        for (int i = 0; i < a->element_count; i++)
+            resolve_bracket_operand(ctx, a->elements[i]);
+        return;
+    }
+    resolve_expr(ctx, n);
+}
+
 static void resolve_expr(ResolveCtx *ctx, Iron_Node *node) {
     if (!node) return;
     /* HARD-05: cancel poll at expression walker entry. */
@@ -1470,8 +1503,8 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
              * object is left with no symbol, which is how the checker
              * tells the two apart. */
             if (!is_written_out_builtin_type(ctx, ie->object))
-                resolve_expr(ctx, ie->object);
-            resolve_expr(ctx, ie->index);
+                resolve_bracket_operand(ctx, ie->object);
+            resolve_bracket_operand(ctx, ie->index);
             break;
         }
 

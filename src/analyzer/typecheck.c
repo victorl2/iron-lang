@@ -11253,6 +11253,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
              * of a static call or a module constant. Everywhere else an
              * identifier needs a value. A local can shadow the type (#2253). */
             Iron_Symbol *value_sym = target_sym ? target_sym : id->resolved_sym;
+            /* A bare enum variant is never a value here. It cannot hide
+             * the type bound by resolve_bracket_operand (#1641). */
+            if (target_sym && target_sym->sym_kind == IRON_SYM_ENUM_VARIANT &&
+                is_type_symbol(id->resolved_sym))
+                value_sym = id->resolved_sym;
             if (node != ctx->call_callee && node != ctx->member_receiver &&
                 is_type_symbol(value_sym)) {
                 result = reject_type_as_value(ctx, id);
@@ -15199,19 +15204,20 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_INDEX: {
             Iron_IndexExpr *idx_e = (Iron_IndexExpr *)node;
-            /* `Simd[UInt8, 16]` where a value goes (#1506). Every use the
-             * checker takes as a type has been read before this point; the
-             * resolver gave the name no symbol, so this is the error. */
-            if (idx_e->object && idx_e->object->kind == IRON_NODE_IDENT &&
-                SIMD_NAME_START(((Iron_Ident *)idx_e->object)->name) &&
-                is_simd_type_base(idx_e->object)) {
+            /* A built-in type written where a value goes (#1506, #1641).
+             * Reject the whole type once, not its name and its argument
+             * as two separate values. */
+            Iron_Ident *base = idx_e->object && idx_e->object->kind == IRON_NODE_IDENT
+                ? (Iron_Ident *)idx_e->object : NULL;
+            Iron_Symbol *sym = base ? base->resolved_sym : NULL;
+            if ((base && SIMD_NAME_START(base->name) && is_simd_type_base(idx_e->object)) ||
+                (sym && sym->sym_kind == IRON_SYM_TYPE && !sym->decl_node && !sym->type)) {
                 Iron_Node *ann = type_ann_from_expr(ctx, node);
                 Iron_Type *t = ann ? resolve_type_annotation(ctx, ann) : NULL;
                 if (!t || t->kind != IRON_TYPE_ERROR) {
                     char msg[256];
                     snprintf(msg, sizeof(msg), "'%s' is a type, not a value",
-                             t && t->kind == IRON_TYPE_SIMD ? iron_type_to_string(t, ctx->arena)
-                                                            : ((Iron_Ident *)idx_e->object)->name);
+                             t ? iron_type_to_string(t, ctx->arena) : base->name);
                     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, idx_e->span, msg, NULL);
                 }
                 result = idx_e->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
