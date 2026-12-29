@@ -3344,7 +3344,7 @@ static void implementations_find(const Iron_BorrowSummaries *table, const Iron_N
  * stub is sure to declare: a type of the language, or a plain object, enum
  * or interface of the library's own source. */
 static bool type_in_stub(const Iron_Type *t, bool functions, int depth) {
-    if (!t || depth > 12) return false;
+    if (!t || depth > (functions ? 64 : 12)) return false;
     switch ((int)t->kind) {
         case IRON_TYPE_BOOL: case IRON_TYPE_STRING:
             return true;
@@ -3389,8 +3389,11 @@ static bool type_in_stub(const Iron_Type *t, bool functions, int depth) {
                 name = od->name; file = od->span.filename; generic = od->generic_param_count;
             } else if (t->kind == IRON_TYPE_ENUM) {
                 const Iron_EnumDecl *ed = t->enu.decl;
-                if (!ed || t->enu.type_arg_count > 0) return false;
-                name = ed->name; file = ed->span.filename; generic = ed->generic_param_count;
+                if (!ed || (t->enu.type_arg_count > 0 && !functions)) return false;
+                for (int i = 0; i < t->enu.type_arg_count; i++)
+                    if (!t->enu.type_args || !type_in_stub(t->enu.type_args[i], functions, depth + 1)) return false;
+                name = ed->name; file = ed->span.filename;
+                generic = t->enu.type_arg_count > 0 ? 0 : ed->generic_param_count;
             } else {
                 const Iron_InterfaceDecl *id = t->interface.decl;
                 if (!id) return false;
@@ -3409,8 +3412,10 @@ static bool type_in_stub(const Iron_Type *t, bool functions, int depth) {
              * stub declares its types as well, #1770): a type of another
              * library or of the standard library is one the consumer may
              * not have. */
-            if (iron_borrow_is_library_stub(file) || iron_stdlib_origin_classify(file) == 1)
+            if ((iron_borrow_is_library_stub(file) && !functions) || iron_stdlib_origin_classify(file) == 1)
                 return false;
+            /* (The late lines may name one of a library below: this stub
+             * declares what they name.) */
             const Iron_Program *program = iron_borrow_structural_program();
             for (int i = 0; program && i < program->decl_count; i++)
                 if (program->decls[i] == (const Iron_Node *)(t->kind == IRON_TYPE_OBJECT
@@ -3433,6 +3438,37 @@ const char *iron_borrow_operand_type_text(const Iron_Type *t, Iron_Arena *arena)
     if (written) text = written;
     return text && *text && !strpbrk(text, "{}\n") ? text : NULL;
 }
+
+/* Does a value of `t` share nothing with another one, whatever is done to it?
+ * False when that is not known. */
+static bool plain_type(const Iron_Type *t, int depth) {
+    if (!t || depth > 16) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_BOOL: case IRON_TYPE_STRING: return true;
+        case IRON_TYPE_NULLABLE: return plain_type(t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY: return plain_type(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (!plain_type(t->tuple.elem_types[i], depth + 1)) return false;
+            return true;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || t->object.elem || t->object.elem2 || od->is_threadsafe) return false;
+            for (int i = 0; i < od->field_count; i++)
+                if (!od->fields[i] || !plain_type(((const Iron_Field *)od->fields[i])->resolved_type, depth + 1)) return false;
+            return true;
+        }
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            for (int i = 0; ed && i < ed->variant_count; i++)
+                if (!ed->variants[i] || ((const Iron_EnumVariant *)ed->variants[i])->payload_count > 0) return false;
+            return ed != NULL;
+        }
+        default: return iron_type_is_numeric(t);
+    }
+}
+
+bool iron_borrow_operand_is_plain(const Iron_Type *t) { return plain_type(t, 0); }
 
 /* `{T}`; false when the type cannot be named in a stub. */
 static bool changes_type(Iron_StrBuf *sb, const Iron_Type *t, Iron_Arena *arena,

@@ -364,9 +364,6 @@ void iron_borrow_structural_stub_check(Iron_Arena *arena, Iron_DiagList *diags);
 /* The same for what the `drop` and `copy` blocks of the program change
  * away from the value they are run for, all of them together: NULL when
  * that is nothing. */
-/* The spelling of `t` in a stub, function types included, or NULL when a
- * consumer may not be able to resolve it. */
-const char *iron_borrow_operand_type_text(const struct Iron_Type *t, Iron_Arena *arena);
 const char *iron_borrow_operand_blocks_text(Iron_Arena *arena, const char ***types);
 
 bool iron_borrow_operand_writes_same(const Iron_OperandWrite *a, const Iron_OperandWrite *b);
@@ -430,5 +427,11 @@ const char *iron_payload_watch_text(const Iron_PayloadWatch *w, int place);
  * the body of a task) may give another value. */
 void iron_payload_watch_node(Iron_PayloadWatch *w, Iron_Node *n, Iron_PayloadLambdaFn followed,
                              Iron_PayloadEndFn hit, void *ctx);
+
+/* The spelling of `t` in a stub, function types included, or NULL when a
+ * consumer may not be able to resolve it. */
+const char *iron_borrow_operand_type_text(const struct Iron_Type *t, Iron_Arena *arena);
+/* Does a value of `t` share nothing with another one? False when not known. */
+bool iron_borrow_operand_is_plain(const struct Iron_Type *t);
 
 #endif

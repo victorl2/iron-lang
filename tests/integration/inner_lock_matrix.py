@@ -168,7 +168,7 @@ READS = 'val t = spawn("t") { return rd(c) }'
 REJECT, ACCEPT, OVER, GAPS = {}, {}, {}, {}
 EVERY, UNMARKED = {}, {}                # refused, and accepted, by a build with no marker
 
-MODES = {'every': ['default'], 'unmarked': ['default']}
+MODES = {'every': ['off', 'default'], 'unmarked': ['off']}
 
 
 def lines(*parts):

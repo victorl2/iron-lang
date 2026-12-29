@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "util/os.h"
+#include "hir/stdlib_origin.h" /* IRON_STUB_OWN */
 
 /* ── Span helpers ────────────────────────────────────────────────────────── */
 
@@ -45,6 +46,23 @@ Iron_DiagList iron_diaglist_create(void) {
 
 static const char *diag_strdup(Iron_Arena *arena, const char *s) {
     return s ? iron_arena_strdup(arena, s, strlen(s)) : NULL;
+}
+
+/* `s` with a private type of a library under its own name, not the one its
+ * stub declares it by (IRON_STUB_OWN). */
+static const char *diag_text(Iron_Arena *arena, const char *s) {
+    static const size_t own = sizeof(IRON_STUB_OWN) - 1;
+    if (!s || !strstr(s, IRON_STUB_OWN)) return s;
+    char *text = iron_arena_strdup(arena, s, strlen(s));
+    if (!text) return s;
+    for (char *at = text; (at = strstr(at, IRON_STUB_OWN)) != NULL;) {
+        char *end = NULL;
+        unsigned long n = strtoul(at + own, &end, 10);
+        if (end == at + own || n + 2 > strlen(end)) { at += own; continue; }
+        end += n + 2;
+        memmove(at, end, strlen(end) + 1);
+    }
+    return text;
 }
 
 void iron_diag_emit(Iron_DiagList *list,
@@ -87,6 +105,11 @@ void iron_diag_emit_path(Iron_DiagList *list,
                          const char    *suggestion,
                          const Iron_DiagStep *steps,
                          int            step_count) {
+    message = diag_text(arena, message);
+    label = diag_text(arena, label);
+    related_label = diag_text(arena, related_label);
+    note = diag_text(arena, note);
+    suggestion = diag_text(arena, suggestion);
     /* The same error at the same place once is enough: the resolver and the
      * checker both report some errors (an unknown enum variant was printed
      * twice). Only the last 1024 entries are compared, so a runaway error
@@ -118,7 +141,7 @@ void iron_diag_emit_path(Iron_DiagList *list,
         if (copy) {
             for (int i = 0; i < step_count; i++) {
                 copy[i] = steps[i];
-                copy[i].label = diag_strdup(arena, steps[i].label);
+                copy[i].label = diag_strdup(arena, diag_text(arena, steps[i].label));
             }
             d.steps = copy;
             d.step_count = step_count;

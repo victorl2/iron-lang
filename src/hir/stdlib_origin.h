@@ -45,8 +45,14 @@ bool iron_origin_is_library_stub(const char *filename);
  * captures as parameters (iron_borrow_stub_closure). */
 #define IRON_STUB_CLOSURE        IRON_STUB_CHANGES_PREFIX "closure_"
 /* And one for each global of the library that holds a function and is not
- * public, with the global's name and its type as the parameter. */
+ * public, numbered: its parameter is named `_` and the global's name, and has
+ * its type. A second parameter: the type could not be written. No parameter:
+ * the same of any global. */
 #define IRON_STUB_HELD           IRON_STUB_CHANGES_PREFIX "held_"
+/* The name in the stub of a private type that only those lines name: this,
+ * the length of the package's word, `_`, the word, `_` and the type's own
+ * name. An error names the type without it. */
+#define IRON_STUB_OWN            IRON_STUB_CHANGES_PREFIX "own_"
 /* `func_name` in the stub `filename` is one of them. */
 bool iron_origin_is_stub_changes_types(const char *filename, const char *func_name);
 

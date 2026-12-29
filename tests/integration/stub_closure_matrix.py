@@ -219,6 +219,177 @@ pub func fire() { for k in kept { k(1, 2) } }
 ''', 'ok'),
 }
 
+# A private type of the library that the program, or another library, has a type
+# of the same name as: NAME: (library, program, verdict against the stub). As one
+# source the two would clash, so there is only the stub.
+NAMES = {
+    'object': ('''object Node { val z: Int }
+pub func mk() -> func() -> Int {
+    val s = Node(2)
+    return func() -> Int { return s.z }
+}
+''', '''object Node { val x: Int }
+func main() {
+    val g = mk()
+    println("{g()} {Node(3).x}")
+}
+''', 'ok', '2 3'),
+    'shared_object': ('''object State {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("gone") }
+}
+pub func mk() -> (func() -> Int, func() -> Int) {
+    val s = shared State(2)
+    return (func() -> Int { s.n += 1 return s.n }, func() -> Int { return s.n })
+}
+''', '''object State { val x: Int }
+func main() {
+    val (g, h) = mk()
+    val t = spawn("t") {
+        for i in range(2000) { g() }
+        return 1
+    }
+    for i in range(2000) { h() }
+    println("{await t} {State(3).x}")
+}
+''', 'E0379 E0380', '1 3'),
+    'enum': ('''enum Kind { A(Int), B }
+pub func mk() -> func() -> Int {
+    val s = Kind.A(2)
+    return func() -> Int { match s {
+        Kind.A(n) -> { return n }
+        Kind.B -> { return 0 }
+    } }
+}
+''', '''enum Kind { X, Y }
+func main() {
+    val g = mk()
+    val k = Kind.X
+    println("{g()} {k == Kind.Y}")
+}
+''', 'ok', '2 false'),
+    # The body of `get` is not what the stub is asked for, nor is `helper`.
+    'generic_object': ('''object Pair[T] {
+    val a: T
+    init(a: T) { self.a = a }
+    readonly func get() -> T { return helper(self.a) }
+}
+func helper[T](x: T) -> T { return x }
+pub func mk(a: shared Acc) -> func() -> Int {
+    val s = Pair(a)
+    return func() -> Int {
+        val q = s.get()
+        q.v += 1
+        return q.v
+    }
+}
+''', '''object Pair { val x: Int }
+func helper() -> Int { return 4 }
+func main() {
+    val c = shared Acc(0)
+    val g = mk(c)
+    val t = spawn("t") { return see(c) }
+    for i in range(2000) { g() }
+    println("{await t} {Pair(3).x} {helper()}")
+}
+''', 'E0379', '1 3 4'),
+    'generic_enum': ('''enum Op[T] { Has(T), No }
+pub func mk(a: shared Acc) -> func() -> Void {
+    val e: Op[shared Acc] = Op.Has(a)
+    return func() { match e {
+        Op.Has(x) -> { x.v += 1 }
+        Op.No -> {}
+    } }
+}
+''', '''enum Op { P, Q }
+func main() {
+    val c = shared Acc(0)
+    val g = mk(c)
+    val t = spawn("t") { return see(c) }
+    for i in range(2000) { g() }
+    println("{await t} {Op.P == Op.Q}")
+}
+''', 'E0379', '1 false'),
+    # It reaches nothing of the program's, whatever else is captured there.
+    'generic_enum_alone': ('''pub enum Op[T] { Has(T), No }
+pub func mk(k: Int) -> func(Int) -> Void {
+    val e: Op[Int] = Op.Has(k)
+    return func(n: Int) { match e {
+        Op.Has(x) -> { println("{x + n}") }
+        Op.No -> {}
+    } }
+}
+''', '''func main() {
+    val c = shared Acc(0)
+    val keep = [c]
+    val g = mk(1)
+    val t = spawn("t") { return see(c) }
+    g(1)
+    println("{await t} {keep[0].v}")
+}
+''', 'ok', '1 0'),
+    'held_object': ('''object Hook {
+    val f: func() -> Int
+    init(f: func() -> Int) { self.f = f }
+}
+val kept = Hook(func() -> Int { return 5 })
+pub func fire() -> Int { return kept.f() }
+''', '''object Hook { val x: Int }
+func main() { println("{fire()} {Hook(3).x}") }
+''', 'ok', '5 3'),
+}
+
+SEE = '''func see(c: shared Acc) -> Int {
+    var s = 0
+    for i in range(2000) { s += c.v }
+    if s < 0 { return 0 }
+    return 1
+}
+'''
+
+# Two libraries: NAME: (one, other, program, the second is built on the first,
+# verdict). A program has the stub of the upper library alone, or of both when
+# neither knows the other.
+MAKE = 'pub func mk(a: shared Acc) -> func(Int) -> Void { return func(n: Int) { a.v += n } }\n'
+BESIDE = '''func main() {
+    val c = shared Acc(0)
+    %s
+    val t = spawn("t") { return see(c) }
+    for i in range(2000) { %s }
+    println("{await t}")
+}
+'''
+KEEP = '''object Hook {
+    var f: func() -> Void
+    init(f: func() -> Void) { self.f = f }
+}
+val kept = shared Hook(func() {})
+pub func keep(f: func() -> Void) { kept.f = f }
+pub func fire() { kept.f() }
+'''
+PLAIN = '''var kept: [func(Int) -> Void] = []
+pub func other(f: func(Int) -> Void) { kept.push(f) }
+pub func run_other() { for k in kept { k(1) } }
+'''
+TWO = {
+    'made_below': (LIBRARY + MAKE, 'pub func outer(a: shared Acc) -> func(Int) -> Void { return mk(a) }\n',
+                   BESIDE % ('val g = outer(c)', 'g(1)'), True, 'E0379'),
+    'called_below': (LIBRARY + MAKE, 'pub func two() -> Int { return 2 }\n', BESIDE % ('val g = mk(c)', 'g(1)'), True, 'E0379'),
+    'template_below': (LIBRARY + 'pub func hold[T](x: T, f: func(T) -> Void) -> func(Int) -> Void { return func(n: Int) { f(x) } }\n',
+                       'pub func outer(a: shared Acc) -> func(Int) -> Void { return hold(a, func(b: shared Acc) { b.v += 1 }) }\n',
+                       BESIDE % ('val g = outer(c)', 'g(1)'), True, 'E0379'),
+    'held_below': (LIBRARY + KEEP, 'pub func fire2() { fire() }\n', BESIDE % ('keep(func() { c.v += 1 })', 'fire2()'), True, 'E0379'),
+    'type_below': (LIBRARY, 'pub func mk(a: shared Acc) -> func(Int, Int) -> Void { return func(n: Int, m: Int) { a.v += n } }\n'
+                   'pub func pl(k: Int) -> func(Int) -> Void { return func(n: Int) { println("{n + k}") } }\n',
+                   BESIDE % ('val g = pl(1)', 'g(1)'), True, 'ok'),
+    'one_name_held': (LIBRARY + KEEP, PLAIN, BESIDE % ('keep(func() { c.v += 1 })\n    other(func(n: Int) {})', 'fire()'), False, 'E0379'),
+    'one_name_captured': (LIBRARY + 'object Q { val a: shared Acc }\npub func mk(a: shared Acc) -> func(Int) -> Void {\n'
+                          '    val q = Q(a)\n    return func(n: Int) { q.a.v += n }\n}\n',
+                          'object Q { val z: Int }\npub func two() -> func() -> Int {\n    val q = Q(4)\n    return func() -> Int { return q.z }\n}\n',
+                          BESIDE % ('val g = mk(c)\n    println("{two()()}")', 'g(1)'), False, 'E0379'),
+}
+
 
 def indent(text):
     return ''.join(f'    {l}\n' for l in text.split('\n') if l)
@@ -327,7 +498,7 @@ def other_stubs(tools, work):
     silent = without_closures(lib.stub)
     problems = [] if silent != lib.stub else ['the stub states no closure']
     old = silent.replace('-- iron-stub-borrow: 16\n', '-- iron-stub-borrow: 15\n')
-    unnamed = silent.replace('\npub object Acc', '\nfunc __iron_changes_closure_svc_0() {\n}\n\npub object Acc', 1)
+    unnamed = silent.replace('\npub object Acc', '\nfunc __iron_changes_closure_svc_9() {\n}\n\npub object Acc', 1)
     path = os.path.join(lib.dir, 'p.iron')
 
     def check(text, *flags):
@@ -351,6 +522,77 @@ def other_stubs(tools, work):
             problems.append(f'cache: {got}, not {want}')
     if not os.path.isdir(cache) or not os.listdir(cache):
         problems.append('cache: nothing was stored')
+    return problems
+
+
+def part(name, text):
+    return f'-- @file: "{name}" @line: 1 @lines: {text.count(chr(10))}\n{text}'
+
+
+def archive(tools, where, name, text, *flags):
+    """The stub of the library `text`, or None and what the compiler said. Each
+    directive line is kept once: a stub that repeats the declarations of the
+    library below has them twice (#1636)."""
+    with open(os.path.join(where, f'{name}.iron'), 'w') as f:
+        f.write(text)
+    r = run([os.path.join(tools, 'ironc'), 'build', '--emit-archive', '--pkg-name', name, *flags, f'{name}.iron',
+             '-o', f'lib{name}.a'], cwd=where)
+    if r.returncode:
+        return None, r.stdout
+    out, seen = [], set()
+    with open(os.path.join(where, f'{name}.iron-stub')) as f:
+        for l in f.read().split('\n'):
+            again = l.lstrip().startswith('//iron:') and l in seen
+            seen = seen | {l} if l.lstrip().startswith('//iron:') else set()
+            if not again:
+                out.append(l)
+    return '\n'.join(out), None
+
+
+def names_of_types(tools, work, name):
+    """The program is refused for its race or not at all, and builds and runs."""
+    text, app, want, shown = NAMES[name]
+    where = os.path.join(work, 'names-' + name)
+    os.makedirs(where)
+    shares = 'Acc' in app
+    stub, error = archive(tools, where, 'svc', (LIBRARY if shares else '') + text)
+    if error:
+        return [f'{name}: the library does not build\n{error}']
+    path, problems = os.path.join(where, 'p.iron'), []
+    with open(path, 'w') as f:
+        f.write(part('svc.iron-stub', stub) + '-- @file: "app.iron" @line: 1\n' + (SEE if shares else '') + app)
+    for mode in ('off', 'on', 'strict'):
+        got, said = verdict(tools, path, mode, True)
+        if got != ('ok' if mode == 'off' else want):
+            problems.append(f'{name} {mode}: {got}, not {want}\n{said}')
+        if '__iron_changes' in said:
+            problems.append(f'{name} {mode}: an error names the type as the stub does\n{said}')
+    r = run([os.path.join(tools, 'ironc'), 'build', '--borrow-check=off', '--packed-source', path, '-L' + where, '-lsvc',
+             '-o', os.path.join(where, 'p')])
+    ran = run([os.path.join(where, 'p')]).stdout if not r.returncode else r.stdout
+    if shown not in ran.split('\n'):
+        problems.append(f'{name}: {shown!r} expected of the program\n{ran}')
+    return problems
+
+
+def two_libraries(tools, work, name):
+    one, other, app, stacked, want = TWO[name]
+    where = os.path.join(work, 'two-' + name)
+    os.makedirs(where)
+    below, error = archive(tools, where, 'svc', one)
+    if not error:
+        above, error = (archive(tools, where, 'two', part('svc.iron-stub', below) + part('two.iron', other), '--packed-source')
+                        if stacked else archive(tools, where, 'two', other))
+    if error:
+        return [f'{name}: a library does not build\n{error}']
+    stubs = part('two.iron-stub', above) if stacked else part('svc.iron-stub', below) + part('two.iron-stub', above)
+    path, problems = os.path.join(where, 'p.iron'), []
+    with open(path, 'w') as f:
+        f.write(stubs + '-- @file: "app.iron" @line: 1\n' + SEE + app)
+    for mode in ('off', 'on', 'strict'):
+        got, said = verdict(tools, path, mode, True)
+        if got != ('ok' if mode == 'off' else want):
+            problems.append(f'{name} {mode}: {got}, not {want}\n{said}')
     return problems
 
 
@@ -385,6 +627,10 @@ def main():
         if not args:
             failed += other_stubs(tools, work)
         with ThreadPoolExecutor(jobs) as pool:
+            if not args:
+                for problems in list(pool.map(lambda n: names_of_types(tools, work, n), NAMES)) + \
+                        list(pool.map(lambda n: two_libraries(tools, work, n), TWO)):
+                    failed += problems
             libs = dict(zip(pairs, pool.map(lambda p: Library(tools, work, p), pairs)))
             broken = [f'{p}: the library does not build\n{l.error}' for p, l in libs.items() if l.error]
             if broken:
@@ -402,6 +648,8 @@ def main():
     failed += [f'{n}: accepted now, take it out of OVER' for n in sorted(OVER & set(names)) if n not in over]
     for p in failed:
         print('FAIL', p)
+    if not args:
+        print(f'{len(NAMES)} programs with a type of a library\'s name, {len(TWO)} with two libraries')
     print(f'{len(names)} programs, {len(pairs)} libraries, {len(over)} correct ones refused by both builds, '
           f'{len(failed)} failures')
     sys.exit(1 if failed else 0)
