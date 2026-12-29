@@ -2697,6 +2697,8 @@ typedef struct Pair {
     Val      of[PAIR_TURNS];
     int      inner;          /* the turn that comes in between; -1: none */
     int      cut, events;    /* where: before the first turn starts (0), or at its use of a lock number `cut` */
+    int      before;         /* turns that ran to their end before these */
+    int      between;        /* turns that run to their end while the inner one waits, for `cut` 0 */
     int      wait_at, writes;
     bool     in_inner, waits, met;
     Write    waiting, second;
@@ -2780,6 +2782,18 @@ static bool begin_run(Run *r) {
     return !r->left;
 }
 
+/* A third turn runs to its end while another one waits at its write. */
+static void run_between(Run *r, int turn) {
+    Lock *held = NULL;
+    for (ptrdiff_t i = 0; i < arrlen(r->others); i++) arrput(held, r->others[i]);
+    TurnState outer = turn_aside(r);
+    r->others = held;
+    turn_body(r, turn);
+    bool whole = !r->left;
+    turn_back(r, &outer);
+    if (!whole) (void)stop(r);
+}
+
 /* Runs the turn from here to its end, or to where it is left; is it the end? */
 static bool run_whole(Run *r, int turn, int inner, int cut) {
     Pair *p = r->pair;
@@ -2787,6 +2801,12 @@ static bool run_whole(Run *r, int turn, int inner, int cut) {
     p->cut = cut;
     TurnState none = turn_aside(r);
     if (inner >= 0 && cut == 0) run_inner(r);
+    int skip = p->before;
+    for (int t = 0, done = 0; !r->left && t < p->turns && done < p->between; t++) {
+        if (t == turn || t == inner || skip-- > 0) continue;
+        run_between(r, t);
+        done++;
+    }
     if (!r->left) turn_body(r, turn);
     bool whole = !r->left;
     turn_back(r, &none);
@@ -2829,10 +2849,11 @@ static bool look_at_turns(Run *r, World *w) {
     return false;
 }
 
-/* The turns `outer` and `inner`, after `before` others. False: no more. */
-static bool run_against(Run *r, World *w, int outer, int inner, int before) {
+/* The turns `outer` and `inner`, after `before` others, and with `between`
+ * of them in the middle. False: no more. */
+static bool run_against(Run *r, World *w, int outer, int inner, int before, int between) {
     Pair *p = r->pair;
-    for (int cut = 0; cut <= PAIR_CUTS; cut++) {
+    for (int cut = 0; cut <= (between ? 0 : PAIR_CUTS); cut++) {
         int events = 0;
         for (int at = 0; at < PAIR_WRITES; at++) {
             if (r->total >= STEPS_PAIRS || !begin_run(r)) return false;
@@ -2845,7 +2866,10 @@ static bool run_against(Run *r, World *w, int outer, int inner, int before) {
             if (done < before) return true;
             p->wait_at = at;
             p->events = p->writes = 0;
+            p->before = before;
+            p->between = between;
             (void)run_whole(r, outer, inner, cut);
+            p->between = 0;
             arrsetlen(p->log, 0);
             events = p->events;
             if (!p->waits) break;
@@ -2867,10 +2891,12 @@ static void run_pairs(Run *r, World *w) {
     Pair *p = r->pair;
     shfree(p->shared);
     if (!look_at_turns(r, w)) return;
-    for (int before = 0; before + 2 <= p->turns; before++)
-        for (int outer = 0; outer < p->turns; outer++)
-            for (int inner = 0; inner < p->turns; inner++)
-                if (outer != inner && !run_against(r, w, outer, inner, before)) return;
+    int turns = p->turns;
+    for (int others = 0; others + 2 <= turns; others++)
+        for (int between = 0; between <= others; between++)
+            for (int outer = 0; outer < turns; outer++)
+                for (int inner = 0; inner < turns; inner++)
+                    if (outer != inner && !run_against(r, w, outer, inner, others - between, between)) return;
 }
 
 /* Is it only whether the turn writes at all that is up to the answers? With
