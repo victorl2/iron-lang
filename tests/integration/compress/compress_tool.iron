@@ -44,6 +44,8 @@ func io_name(e: IOError) -> String {
         IOError.TooLarge(_, _) -> { return "TooLarge" }
         IOError.DiskFull(_, _) -> { return "DiskFull" }
         IOError.Closed(path) -> { return "Closed({IO.basename(path)})" }
+        IOError.Changed(path) -> { return "Changed({IO.basename(path)})" }
+        IOError.Unsupported(path) -> { return "Unsupported({IO.basename(path)})" }
         IOError.Other(_, _, _) -> { return "Other" }
     }
     return "?"
