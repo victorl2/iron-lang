@@ -198,11 +198,11 @@ static bool is_copy_block(const Iron_Node *b) {
     return b->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)b)->is_copy;
 }
 
-bool iron_borrow_runs_apart(const Iron_BlockRun *a, const Iron_BlockRun *b) {
+bool iron_borrow_runs_then(const Iron_BlockRun *a, const Iron_BlockRun *b) {
     const Iron_MethodCallExpr *x = (const Iron_MethodCallExpr *)a->run;
     const Iron_MethodCallExpr *y = (const Iron_MethodCallExpr *)b->run;
-    if (a->when != b->when || x->object != y->object || x->generic_args[1] != y->generic_args[1]) return false;
-    return !iron_borrow_operand_ends_both(type_of(x->object), x->generic_args[0], y->generic_args[0]);
+    if (a->when != b->when || x->object != y->object || x->generic_args[1] != y->generic_args[1]) return b > a;
+    return iron_borrow_operand_ends_then(type_of(x->object), x->generic_args[0], y->generic_args[0]);
 }
 
 /* Files the blocks of the kind asked for, run on `value`. */

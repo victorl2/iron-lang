@@ -33,9 +33,10 @@ const Iron_BlockRun *iron_borrow_runs_of(const Iron_Node *n);
 const Iron_Node *iron_borrow_run_block(const Iron_Node *call);
 /* The node a run is filed under. */
 const Iron_Node *iron_borrow_run_site(const Iron_Node *call);
-/* Are two runs filed under one node alternatives: blocks of which the one
- * value they are run on has only one (two closures, two implementors)? */
-bool iron_borrow_runs_apart(const Iron_BlockRun *a, const Iron_BlockRun *b);
+/* May `b` run after `a`, two runs of the list of one node? Of one value the
+ * blocks run in the order its parts end, and those of two closures or two
+ * implementors do not both run. */
+bool iron_borrow_runs_then(const Iron_BlockRun *a, const Iron_BlockRun *b);
 /* `the drop block of D, which runs when x ends`, with the names quoted. */
 const char *iron_borrow_run_text(const Iron_Node *call, char *buf, size_t size);
 /* The most a block does to an object its value reaches through a handle:

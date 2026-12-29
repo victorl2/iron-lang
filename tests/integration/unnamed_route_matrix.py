@@ -286,6 +286,7 @@ COPIES = {
     'returned': 'val q = pass(p)',
     'copy':     'val q = p.copy()',
     'slice':    'val l = [p]\nval q = l[0..1]',
+    'fill':     'val l = fill(3, p)\nprintln("{l.len()}")',
     'filter':   'val l = [p]\nval q = l.filter(yes)\nprintln("{q.len()}")',
     'reduce':   'val q = [1, 2].reduce(p, step)\nprintln("{q.n}")',
     'guard_set': 'val m = Mutex(D(shared Cell(5), 1))\nif true {\n    val k = m.lock()\n    k.set(p)\n}',
@@ -473,9 +474,141 @@ def handles():
     return bad, good
 
 
+# An object whose own method starts a task on what its own block writes: the
+# code around names neither the task nor the object.
+SERVICE = '''object Svc {
+    val c: shared Cell
+    init() { self.c = shared Cell(0) }
+    func start() {
+        val e = self.c
+        spawn("k") { println("{look(e)}") }
+    }
+    drop { %s }
+}
+func make() -> Svc { return Svc() }
+func begin(s: Svc) {
+    val e = s.c
+    spawn("k") { println("{look(e)}") }
+}
+//iron:borrow
+func serve() {
+    var s = Svc()
+    s.start()
+    println("on")
+}
+'''
+SERVED = {
+    'named':     'if true {\n    var s = Svc()\n    s.start()\n    println("on")\n}',
+    'temporary': 'Svc().start()',
+    'factory':   'if true {\n    var s = make()\n    s.start()\n    println("on")\n}',
+    'given':     'if true {\n    val s = Svc()\n    begin(s)\n    println("on")\n}',
+    'list':      'if true {\n    var l = [Svc()]\n    l[0].start()\n    println("on")\n}',
+    'optional':  'var s: Svc? = Svc()\nif s != null { s.start() }\ns = null',
+    'replaced':  'var s = Svc()\ns.start()\ns = Svc()',
+    'shared':    'if true {\n    val s = shared Svc()\n    s.start()\n    println("on")\n}',
+    'shared_temporary': '(shared Svc()).start()',
+    'callee':    'serve()',
+}
+
+# Two implementors, one of which starts a task on the object in its block and
+# one of which writes it, and an object that has both.
+PARTS = '''interface Part { readonly func id() -> Int }
+object Tail impl Part {
+    val c: shared Cell
+    init(c: shared Cell) { self.c = c }
+    readonly func id() -> Int { return 1 }
+    drop {
+        val e = self.c
+        spawn("t") { println("{look(e)}") }
+    }
+}
+object Mark impl Part {
+    val c: shared Cell
+    init(c: shared Cell) { self.c = c }
+    readonly func id() -> Int { return 2 }
+    drop { add(self.c) }
+}
+object %s impl Part {
+    val a: %s
+    val b: %s
+    init(c: shared Cell) {
+        self.a = %s(c)
+        self.b = %s(c)
+    }
+    readonly func id() -> Int { return 3 }
+}
+func pick(c: shared Cell, b: Bool) -> Part {
+    if b { return Tail(c) }
+    return Mark(c)
+}
+'''
+
+
+def services():
+    bad, good = {}, {}
+    for how, text in SERVED.items():
+        bad[f'service.{how}.writes'] = program(text, SERVICE % 'add(self.c)')
+        good[f'service.{how}.apart'] = program(text, SERVICE % 'println("over")')
+    # One value ends one object, or one closure: the blocks its type may
+    # stand for are alternatives. Two values, or two rounds, are not.
+    mk = 'val cell = shared Cell(0)\n'
+    def pair(first, last, name='Both'):
+        return PARTS % (name, first, last, first, last)
+    alone = pair('Tail', 'Mark').replace('object Both impl Part', 'object Both')
+    one = 'if true {\n    val p = %s\n    println("{p.id()}")\n}'
+    good['alternatives.interface.one'] = program(mk + one % 'pick(cell, true)', alone)
+    good['alternatives.interface.optional'] = program(
+        mk + 'if true {\n    val p: Part? = pick(cell, true)\n    println("{p != null}")\n}', alone)
+    # The fields of an object end from the last to the first.
+    part = 'func part(c: shared Cell) -> Part { return Both(c) }\n'
+    bad['alternatives.interface.both'] = program(mk + one % 'part(cell)', pair('Mark', 'Tail') + part)
+    good['alternatives.interface.both_before'] = program(mk + one % 'part(cell)', pair('Tail', 'Mark') + part)
+    bad['order.fields'] = program(mk + one % 'Both(cell)', pair('Mark', 'Tail'))
+    good['order.fields_before'] = program(mk + one % 'Both(cell)', pair('Tail', 'Mark'))
+    bad['order.elements'] = program(
+        mk + 'if true {\n    val l = [Both(cell), Both(cell)]\n    println("{l.len()}")\n}', alone)
+    bad['order.rounds'] = program(
+        mk + 'for i in range(3) {\n    val p = Both(cell)\n    println("{p.id()}")\n}', alone)
+    # The block of the object itself runs first, and what it leaves running
+    # has what its fields end, though no one else ever names it.
+    own = ('object Own {\n    val a: Mark\n    drop {\n        val e = self.a.c\n        %s\n    }\n}\n'
+           'func eat(m: Mark) {\n    val o = Own(m)\n    println("{o.a.id()}")\n}\n')
+    for how, text in {
+        'named':     'if true {\n    val p = Own(Mark(%s))\n    println("{p.a.id()}")\n}',
+        'temporary': 'println("{Own(Mark(%s)).a.id()}")',
+        'list':      'if true {\n    val l = [Own(Mark(%s))]\n    println("{l.len()}")\n}',
+        'optional':  'if true {\n    val o: Own? = Own(Mark(%s))\n    println("{o != null}")\n}',
+        'shared':    'if true {\n    val o = shared Own(Mark(%s))\n    println("{o.a.id()}")\n}',
+        'callee':    'eat(Mark(%s))',
+    }.items():
+        for whose, cell in (('new', 'shared Cell(0)'), ('given', 'cell')):
+            bad[f'order.own.{how}.{whose}'] = program(
+                mk + text % cell, alone + (own % 'spawn("o") { println("{look(e)}") }').replace('func eat', '//iron:borrow\nfunc eat'))
+            good[f'order.own.{how}.{whose}_ended'] = program(
+                mk + text % cell, alone + own % 'val t = spawn("o") { println("{look(e)}") }\n        await t')
+    bad['alternatives.interface.rounds'] = program(
+        mk + 'for i in range(4) {\n    val p = pick(cell, i % 2 == 0)\n    println("{p.id()}")\n}', alone)
+    bad['alternatives.interface.two'] = program(
+        mk + 'if true {\n    val q = pick(cell, false)\n    val p = pick(cell, true)\n    println("{p.id() + q.id()}")\n}', alone)
+    call = 'if true {\n    val f = %s\n    println("{f()}")\n}'
+    both = 'func hold(c: shared Cell) -> func() -> Int {\n    val a = Tail(c)\n    val b = Mark(c)\n    return func() -> Int { return a.id() + b.id() }\n}\n'
+    bad['alternatives.closure.both'] = program(mk + call % 'hold(cell)', alone + both)
+    # What no closure captured is ended by no function value.
+    good['alternatives.closure.none'] = program(
+        mk + 'val t = spawn("t") { println("{look(cell)}") return 0 }\n' + call % 'hold()' + '\nawait t',
+        alone + 'func hold() -> func() -> Int { return func() -> Int { return 4 } }\n')
+    # A function no name leads to, which has the object from another function.
+    asks = ('func get() -> shared Cell { return g }\nobject Hook { val f: func() -> Void }\nfunc load() { g.v = 4 }\n')
+    text = 'load()\nval h = Hook(func() {\n    val c = get()\n    %s\n})\n'
+    run = 'val f = h.f\nf()'
+    bad['function.unknown.getter_writes'] = program(text % 'c.v += 1' + READER % run, asks)
+    bad['function.unknown.getter_reads'] = program(text % 'println("{c.v}")' + WRITER % run, asks)
+    return bad, good
+
+
 def cells_of():
     bad, good = {}, {}
-    for part in (functions, blocks, handles):
+    for part in (functions, blocks, handles, services):
         b, g = part()
         bad.update(b)
         good.update(g)

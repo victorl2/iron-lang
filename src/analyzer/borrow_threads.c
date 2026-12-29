@@ -2139,6 +2139,8 @@ static bool keeps_visit(Iron_Visitor *v, Iron_Node *n) {
     return !k->bad;
 }
 
+static bool leaves_task(Ctx *c, const Iron_Type *t);
+
 static bool keeps_to_itself(Ctx *c, const Iron_Node *n, const Iron_Node *value) {
     if (!n) return false;
     KeepsToItself k = { c, value, false };
@@ -2156,7 +2158,8 @@ static void run_accesses(const Ctx *cc, const Iron_Node *run, CallAccess **out) 
     /* A temporary that is new at every depth, and that nothing it is given
      * to can have left with another thread. */
     if (value->kind != IRON_NODE_IDENT && fresh_in(c, value, 0, true) &&
-        keeps_to_itself(c, iron_borrow_run_site(run), value))
+        keeps_to_itself(c, iron_borrow_run_site(run), value) &&
+        !leaves_task(c, ((const Iron_ExprNode *)value)->resolved_type))
         return;
     if (!body || iron_borrow_decl_is_foreign(block)) {
         /* Of a library: any object the value reaches, but the one the value
@@ -2509,9 +2512,9 @@ static void window_owners(const Window *w, WindowState *s, const Iron_Node *n) {
     }
 }
 
-/* The blocks that run at `n` then, one after the other. Those that are
- * alternatives of the one the window starts at (another closure the value
- * may be) go before it: they meet a task of an earlier round, not its own. */
+/* The blocks that run at `n` then. When the window starts at one of them,
+ * those that cannot follow it (a part that ends sooner, another closure the
+ * value may be) go before it: they meet a task of an earlier round only. */
 static void window_runs(Iron_Flow *f, void *state, const Iron_Node *n, Iron_RunWhen when, const char *name) {
     const Window *w = iron_flow_ctx(f);
     if (w->measuring || w->sym) return;
@@ -2519,13 +2522,16 @@ static void window_runs(Iron_Flow *f, void *state, const Iron_Node *n, Iron_RunW
     const Iron_BlockRun *start = NULL;
     for (ptrdiff_t i = 0; !start && i < arrlen(runs); i++)
         if (runs[i].run == w->start) start = &runs[i];
-    for (int late = start ? 0 : 1; late < 2; late++)
+    enum { BEFORE, START, AFTER };
+    for (int part = start ? BEFORE : AFTER; part <= AFTER; part++)
         for (ptrdiff_t i = 0; i < arrlen(runs); i++) {
             if (runs[i].when != when) continue;
             if (when == IRON_RUN_SCOPE &&
                 (!name != !runs[i].name || (name && strcmp(name, runs[i].name) != 0)))
                 continue;
-            if (start && (&runs[i] != start && iron_borrow_runs_apart(&runs[i], start)) != !late) continue;
+            if (start && part != (&runs[i] == start                       ? START
+                                  : iron_borrow_runs_then(start, &runs[i]) ? AFTER : BEFORE))
+                continue;
             window_step(f, state, (Iron_Node *)runs[i].run);
         }
 }
@@ -3935,6 +3941,18 @@ static bool binding_sole(Ctx *c, const Iron_Symbol *sym) {
     return k.homed && !k.escapes;
 }
 
+/* Does the end or a copy of a value of the type leave a task running? What
+ * the value reaches is then that task's too, whatever else is done to it. */
+static bool leaves_task(Ctx *c, const Iron_Type *t) {
+    const Iron_Node **blocks = iron_borrow_runs_any(c->summaries) ? iron_borrow_operand_blocks_of(t) : NULL;
+    for (ptrdiff_t i = 0; i < arrlen(blocks); i++) {
+        if (!iron_borrow_operand_ends(t, blocks[i])) continue;
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, blocks[i]);
+        if (!s || s->task_fact_count || s->detaches) return true;
+    }
+    return false;
+}
+
 /* A local that holds a new value, built from nothing but new objects, and
  * every use of which keeps what it reaches where it is: the objects
  * reached through it (its fields, its elements, what a method called on it
@@ -3956,6 +3974,7 @@ static bool find_deep_root(Ctx *c, const Iron_Symbol *sym, const Iron_Node *star
         return false;
     }
     if (!init || !fresh_in(c, init, 0, true)) return false;
+    if (!tasks && leaves_task(c, sym->type ? sym->type : ((const Iron_ExprNode *)init)->resolved_type)) return false;
     Confine k = { .c = c, .decl = d, .start = start, .deep = true, .tasks = tasks };
     Iron_Visitor v = { &k, confine_visit, confine_post };
     iron_ast_walk((Iron_Node *)c->fn->decl, &v);

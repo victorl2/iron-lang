@@ -580,6 +580,41 @@ void test_a_function_used_as_a_value_is_in_the_key_of_who_calls_one(void) {
     unnamed(VALUE("println(\"on\")"), VALUE("g.v = 1"));
 }
 
+/* The blocks of one value run in the order its fields end, and a function
+ * value runs those of what one lambda of the program captured. */
+#define PARTS(FIELDS, KEEPER) \
+    "object Cell {\n    var v: Int\n    init(v: Int) { self.v = v }\n}\n" \
+    "object Tail {\n    val c: shared Cell\n    drop {\n        val e = self.c\n" \
+    "        spawn(\"t\") { println(\"{e.v}\") }\n    }\n}\n" \
+    "object Mark {\n    val c: shared Cell\n    drop { self.c.v += 1 }\n}\n" \
+    "object Both {\n" FIELDS "    init(c: shared Cell) {\n        self.a = Tail(c)\n        self.b = Mark(c)\n    }\n}\n" \
+    KEEPER \
+    "object Two { val x: Both }\nobject Three { val x: Two }\nobject Four { val x: Three }\n" \
+    "interface Any4 { readonly func id() -> Int }\n" \
+    "object Five impl Any4 {\n    val x: Four\n    init(c: shared Cell) { self.x = Four(Three(Two(Both(c)))) }\n" \
+    "    readonly func id() -> Int { return 5 }\n}\n" \
+    "func make(c: shared Cell) -> Any4 { return Five(c) }\n" \
+    "func user(c: shared Cell) {\n    val x = make(c)\n    println(\"on\")\n}\n" \
+    "func holder(h: Hook) {\n    val g = h.f\n    println(\"on\")\n}\n" \
+    "object Hook { val f: func() -> Void }\n"
+#define SOONER "    val a: Tail\n    val b: Mark\n"
+#define LATER  "    val b: Mark\n    val a: Tail\n"
+
+void test_the_order_the_fields_of_a_value_end_in_is_in_the_key(void) {
+    unnamed(PARTS(SOONER, ""), PARTS(LATER, ""));
+}
+
+#define KEEPS(CAPTURED) \
+    PARTS(SOONER, "func keep(c: shared Cell) -> func() -> Void {\n    val a = Tail(c)\n    val b = Mark(c)\n" \
+                  "    println(\"{a.c.v + b.c.v}\")\n    return func() { println(\"" CAPTURED "\") }\n}\n")
+
+void test_what_a_lambda_captured_is_in_the_key_of_who_ends_a_function(void) {
+    TEST_ASSERT_EQUAL_INT(0, find(run_and_compare(KEEPS("on")), "holder")->violations);
+    Iron_BorrowResult *r = run_and_compare(KEEPS("{a.c.v + b.c.v}"));
+    TEST_ASSERT_TRUE(find(r, "holder")->violations >= 1);
+    TEST_ASSERT_EQUAL_INT(0, find(run_and_compare(KEEPS("{a.c.v}")), "holder")->violations);
+}
+
 #define STORED_WRITE(FIELD) \
     "object Pair {\n    var n: Int\n    var m: Int\n}\n" \
     "var cell = Pair(0, 0)\n" \
@@ -819,6 +854,8 @@ int main(void) {
     RUN_TEST(test_global_written_elsewhere_reaches_the_task_that_reads_it);
     RUN_TEST(test_the_function_a_global_holds_is_in_the_callers_key);
     RUN_TEST(test_the_block_of_a_type_is_in_the_key_of_who_runs_it);
+    RUN_TEST(test_the_order_the_fields_of_a_value_end_in_is_in_the_key);
+    RUN_TEST(test_what_a_lambda_captured_is_in_the_key_of_who_ends_a_function);
     RUN_TEST(test_a_function_used_as_a_value_is_in_the_key_of_who_calls_one);
     RUN_TEST(test_stored_global_field_is_in_the_callers_key);
     RUN_TEST(test_what_a_callee_does_with_a_function_it_is_given_is_in_the_key);

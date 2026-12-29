@@ -4072,11 +4072,21 @@ order (a scope ends after its last statement) and the wording of a message
 no global and reads nothing through a handle is left out at the start
 (`code_matters`), which is nearly all of them, and keeps the cost where it was.
 
+The list of a node is of what may run, not of what does. A function value is
+one closure and an interface value one object: `iron_borrow_operand_ends`
+keeps to what some lambda of the program captured and to the implementors,
+and `iron_borrow_operand_ends_then` says whether one value may run one block
+and then another (its own block first, its fields from the last to the first,
+the parts of a container in any order). `window_runs` takes those that cannot
+follow the block the window starts at before it, so they still meet the task
+of an earlier round. A value whose end leaves a task running does not keep to
+itself what it reaches (`leaves_task`), even when nothing else names it.
+
 A library's stub states what its blocks do since format 15
 (`iron_borrow_block_touches`): the tasks they start, the globals they use, and
 `touches(r)` or `touches(w)` for the objects behind the handles of the value.
-`__iron_changes_blocks_<package>` has the join of those of private types and of what lambdas capture, for a
-value of an interface or a function type that may hold one. `__iron_changes_code_<global>`
+`__iron_changes_blocks_<package>` has the join
+of those of private types and of what lambdas capture, for a value of an interface or a function type that may hold one. `__iron_changes_code_<global>`
 has the tasks that the functions of a public global start. The object a value
 is itself a handle to is left out: it is ending, so nobody else holds it.
 
@@ -4085,7 +4095,9 @@ so such a handle was compared by name only. It now answers the interface.
 A call through it does what the implementations do, joined.
 
 Not followed: the result of one function parameter given to another,
-`f(k())` (#3699).
+`f(k())`, or used by the function itself, `f().v = 1` (#3699); an object a
+value in a lock reaches and the code outside names too, when the lock is
+behind a `shared` handle or its guard is a parameter (#3700).
 
 Refused though correct, each by a rule that was there: a function value that
 only reads what it is given when it comes from a parameter or a list (no

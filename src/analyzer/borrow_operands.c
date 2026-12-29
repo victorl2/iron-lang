@@ -672,7 +672,7 @@ bool iron_borrow_operand_ends(const Iron_Type *t, const Iron_Node *block) {
     return in_blocks(ends_of(t), block);
 }
 
-static bool ends_both(const Iron_Type *t, const Iron_Node *a, const Iron_Node *b, int depth);
+static bool ends_then(const Iron_Type *t, const Iron_Node *a, const Iron_Node *b, int depth);
 
 static const Iron_Type *type_of_field(const Iron_ObjectDecl *od, int i) {
     const Iron_Field *fd = (const Iron_Field *)od->fields[i];
@@ -680,40 +680,37 @@ static const Iron_Type *type_of_field(const Iron_ObjectDecl *od, int i) {
     return fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
 }
 
-/* An object with these fields: two blocks of different parts of it both
- * run, and two of one part do when that part runs both. */
-static bool object_ends_both(const Iron_ObjectDecl *od, const Iron_Node *a, const Iron_Node *b, int depth) {
+/* An object runs its own `drop` block, and then those of its fields from
+ * the last to the first. (Of copies no order is taken.) */
+static bool object_ends_then(const Iron_ObjectDecl *od, const Iron_Node *a, const Iron_Node *b, int depth) {
+    const bool copies = a->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)a)->is_copy;
     ptrdiff_t own = od->name ? shgeti(g_blocks, od->name) : -1;
-    int with_a = own >= 0 && in_blocks(g_blocks[own].value, a);
-    int with_b = own >= 0 && in_blocks(g_blocks[own].value, b);
-    if (with_a && with_b) return true;
-    const Iron_Type *part = NULL;
-    int shared = 0;
-    for (int i = 0; i < od->field_count; i++) {
+    bool before = own >= 0 && in_blocks(g_blocks[own].value, a);   /* `a` ran */
+    bool later = own >= 0 && in_blocks(g_blocks[own].value, b);    /* `b` ran */
+    if (copies && before && later) return true;
+    for (int i = od->field_count - 1; i >= 0; i--) {
         const Iron_Type *ft = type_of_field(od, i);
         const Iron_Node **held = ft ? ends_of(ft) : NULL;
         bool has_a = in_blocks(held, a), has_b = in_blocks(held, b);
-        with_a += has_a;
-        with_b += has_b;
-        if (has_a && has_b) {
-            shared++;
-            part = ft;
-        }
+        if (before && has_b) return true;
+        if (copies && later && has_a) return true;
+        if (has_a && has_b && ends_then(ft, a, b, depth + 1)) return true;
+        before = before || has_a;
+        later = later || has_b;
     }
-    if (!with_a || !with_b) return false;
-    if (with_a == 1 && with_b == 1 && shared == 1) return ends_both(part, a, b, depth + 1);
-    return true;
+    return false;
 }
 
-static bool ends_both(const Iron_Type *t, const Iron_Node *a, const Iron_Node *b, int depth) {
-    enum { DEPTH = 6 };   /* deeper is taken for both */
+static bool ends_then(const Iron_Type *t, const Iron_Node *a, const Iron_Node *b, int depth) {
+    enum { DEPTH = 6 };   /* deeper is taken for true */
     while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC))
         t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
     /* What a library hides may be of any of its types, in one value. */
     if (!t || depth > DEPTH || is_stub_blocks(a) || is_stub_blocks(b)) return true;
     if (t->kind == IRON_TYPE_OBJECT && t->object.decl && !t->object.elem && !t->object.elem2)
-        return object_ends_both(t->object.decl, a, b, depth);
+        return object_ends_then(t->object.decl, a, b, depth);
     if (t->kind == IRON_TYPE_FUNC) {
+        /* (In any order: the captures have none that is written down.) */
         (void)captured_blocks();
         for (ptrdiff_t i = 0; i < arrlen(g_lambdas); i++)
             if (g_lambdas[i].open || (in_blocks(g_lambdas[i].blocks, a) && in_blocks(g_lambdas[i].blocks, b)))
@@ -736,13 +733,13 @@ static bool ends_both(const Iron_Type *t, const Iron_Node *a, const Iron_Node *b
         bool one = false;
         for (int k = 0; od && !one && od->implements_names && k < od->implements_count; k++)
             one = od->implements_names[k] && strcmp(od->implements_names[k], t->interface.decl->name) == 0;
-        if (one && object_ends_both(od, a, b, depth)) return true;
+        if (one && object_ends_then(od, a, b, depth)) return true;
     }
     return false;
 }
 
-bool iron_borrow_operand_ends_both(const Iron_Type *t, const Iron_Node *a, const Iron_Node *b) {
-    return ends_both(t, a, b, 0);
+bool iron_borrow_operand_ends_then(const Iron_Type *t, const Iron_Node *a, const Iron_Node *b) {
+    return ends_then(t, a, b, 0);
 }
 
 static uint64_t ways_mix(uint64_t h, const void *data, size_t size) {
@@ -763,7 +760,7 @@ static uint64_t ways_list(uint64_t h, const Iron_Node *const *blocks) {
 
 uint64_t iron_borrow_operand_ways_hash(const Iron_Type *t) {
     read_blocks();
-    if (!g_blocks || !blocks_open(t)) return 0;
+    if (!g_blocks || !arrlen(blocks_of(t))) return 0;
     if (g_ways_read) return g_ways;
     g_ways_read = true;
     uint64_t h = 14695981039346656037ull;
