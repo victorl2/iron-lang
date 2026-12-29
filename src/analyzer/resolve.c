@@ -1718,6 +1718,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                     mc_slot->moves_binding         = false;
                     mc_slot->take_rejected         = false;
                     mc_slot->moves_place           = false;
+                    mc_slot->receiver_is_arg       = false;
                     mc_slot->generic_args         = NULL;
                     mc_slot->generic_arg_count    = 0;
                     mc_slot->is_generated         = is_generated;
