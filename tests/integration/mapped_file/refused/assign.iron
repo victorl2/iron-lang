@@ -1,0 +1,9 @@
+import io
+
+func main() {
+    IO.write_file("mapped_o.txt", "some text").expect("written")
+    var file = MappedFile.open("mapped_o.txt").expect("maps")
+    val held = file.bytes()
+    file = MappedFile.open("mapped_o.txt").expect("maps")
+    println("{held[0]}")
+}

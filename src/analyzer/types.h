@@ -468,6 +468,9 @@ bool iron_type_name_is_runtime_provided(const char *name);
  * any other element type. A list written `[T]` may be in columns too: the
  * two are one type, and the list value carries its layout. */
 bool iron_type_list_in_columns(const Iron_Type *t);
+/* Whether a list of `elem` can be kept in columns at all: an object that is
+ * no table, set or channel and none the runtime declares. */
+bool iron_type_has_columns(const Iron_Type *elem);
 /* An interface type is the nocopy part of a value when one of its declared
  * implementors is or holds a nocopy object (#1341): adding such an
  * implementor makes the interface's values move-only program-wide. The

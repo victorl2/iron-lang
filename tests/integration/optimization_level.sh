@@ -2,7 +2,7 @@
 # The C compiler optimizes a --release build no less than a default build,
 # and a --debug build not at all. The compiler is run with a toolchain whose
 # clang writes down its arguments; the last -O of a command is the one that
-# counts.
+# counts. Scalar code is packed into vectors of 128 bits at most (#3561).
 # Usage: optimization_level.sh IRONC_BIN
 set -uo pipefail
 IRONC="$1"
@@ -35,4 +35,7 @@ level() {
 [ "$(level)" = -O3 ] || fail "a default build is compiled at '$(level)'"
 [ "$(level --release)" = -O3 ] || fail "a release build is compiled at '$(level --release)'"
 [ "$(level --debug)" = -O0 ] || fail "a debug build is compiled at '$(level --debug)'"
+level --release --target-cpu="$(uname -m | sed 's/x86_64/x86-64-v3/;t;s/.*/native/')" > /dev/null
+grep 'iron_.*\.c' "${work}/commands" | tail -1 | grep -q -- '-mllvm -slp-max-reg-size=128' ||
+    fail "a release build does not limit the vectors made of scalar code"
 echo "optimization_level OK"
