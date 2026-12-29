@@ -247,6 +247,12 @@ generic function or object in the stub names it (`StubPrivate` and
 the archive's function, which a library build always keeps and emits with
 external linkage. `tests/integration/stub_private_funcs.sh` runs each shape
 against the same program built from the library's source.
+The copies `iface_defaults.c` makes of an interface's default methods are
+functions of the archive too, so the stub declares them in their object, as it
+does the methods a patch gives an implementor (`stub_emit_object`, #2886): the
+consumer's own pass finds the method there and makes no second copy. It makes
+them for the instances of a generic object, which are its own.
+`tests/integration/stub_iface_defaults.sh` runs them.
 
 The two builds also each emit the types that cross between them. For an
 interface that means its tag enum, its union and its split list

@@ -5,6 +5,6 @@ object D { var n: Int
         if self.n == 1 { keep = o } } }
 object Owner { var d: D
     init(i: Int) { self.d = D(i) } }
-var o = shared Owner(1)
 var keep: shared Owner? = null
+var o = shared Owner(1)
 func main() { println("end") }

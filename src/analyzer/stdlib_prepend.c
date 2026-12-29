@@ -586,6 +586,13 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
+    /* regex.iron (#3291): its engine is linked by cli/build.c. */
+    if (prelude_imports(&pre, "regex")) {
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/regex.iron",
+                                      line_markers);
+    }
+
     /* testing.iron (#3262): its runtime is linked by cli/build.c. */
     if (prelude_imports(&pre, "testing")) {
         stdlib_prepended_lines +=
