@@ -2690,7 +2690,7 @@ if(NOT WIN32)
     endif()
     # The order of the C types (#1668): what holds a field (an object, an
     # enum, an instance of a generic one, an implementor) by how the field
-    # reaches its element (inline, a list, a table, a lock) by what the
+    # reaches its element (inline, a list, a table, a lock, a Box) by what the
     # element is, the holder itself included. Every program that `check`
     # accepts builds and runs.
     if(NOT WIN32)
