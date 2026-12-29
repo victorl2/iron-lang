@@ -8965,12 +8965,15 @@ the program has ("Values that hide state" below).
   does what the functions it may hold do. For a global (`val F = body`, a
   `var`, a list or an object of functions) these are every function the
   program puts in it, anywhere; for a parameter, the functions given to it
-  at the call. A function value given a handle that the checker cannot name a
-  function for is taken to write the object. The `drop` block of a value is
+  at the call. Any other function value may be any function or lambda the
+  program uses as a value: it reaches the globals those reach, and is taken
+  to write an object it is given a handle to. The `drop` block of a value is
   code of the function in which the value ends: at the end of its scope, at
   the end of the statement for a value no name holds, where it is assigned
-  over or removed from a list or a map, and in the task for a value the task
-  captures. The `copy` block runs where the value is copied. So a block that
+  over, replaced through a guard (`g.set(v)`) or removed from a list or a
+  map, and in the task for a value the task
+  captures. The `copy` block runs where the value is copied, by a slice, a
+  `filter` or a `send` too. So a block that
   starts a task has started it there, and one that reads or writes a shared
   object or a global does so beside every task that may still run there:
   `await` the task before the value ends.
@@ -9731,6 +9734,7 @@ given, and the caller is checked against that:
 | `task-field(O.f)`, `task-interface(I)` | a value read from this field or of this interface type reaches a task |
 | <!-- unreleased -->`task-reads(T)`, `task-writes(T)`, `task-locked(T)` | a task the function leaves running reads, writes, or uses under a lock of the caller or a global one, an object `T` that the caller may hold too (6.9.8)<!-- /unreleased --> |
 | <!-- unreleased -->`result-reads(T)`, `result-writes(T)`, `result-locked(T)` | the same of the task whose handle is the result: an `await` of the result ends it<!-- /unreleased --> |
+| <!-- unreleased -->`touches(r)`, `touches(w)` | of a `drop` or a `copy` block of a library: it reads, or writes, an object its value reaches through a handle (6.9.8)<!-- /unreleased --> |
 | `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
 <!-- unreleased -->
 | `writes-shared(a)`, `writes-within(a)` | it may write the object the `shared` or `weak` handle `a` shares, or one that is reached from `a` through a handle in it. Given the handle of a global, it writes the global (6.9.8) |

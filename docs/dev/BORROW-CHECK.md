@@ -4054,7 +4054,11 @@ the callers. `runs_any` in a summary says that a function calls a value it was
 given or found and cannot name; the caller then answers for the functions it
 handed over. A lambda in the initializer of a global writes globals as a
 function does (`held_lambdas_visit`, `E0380`). In `borrow_lent.c` an object
-with no identity (ROOT_ANY) meets the object of a global that is written.
+with no identity (ROOT_ANY) meets the object of a global that is written. For
+a function value that nothing names, only when some function or lambda that
+the program uses as a value touches that global (`build_values`): a service
+that keeps callbacks beside a task that reads its configuration is otherwise
+refused for a `load()` that no callback calls.
 
 **A block.** `borrow_runs.c` lists, for a function, each place where a `drop`
 or a `copy` block runs: at a node, after it, when a scope is left, when a
@@ -4067,6 +4071,14 @@ order (a scope ends after its last statement) and the wording of a message
 (`iron_borrow_run_text`) ask what it is. A block that starts no task, touches
 no global and reads nothing through a handle is left out at the start
 (`code_matters`), which is nearly all of them, and keeps the cost where it was.
+
+A library's stub states what its blocks do since format 15
+(`iron_borrow_block_touches`): the tasks they start, the globals they use, and
+`touches(r)` or `touches(w)` for the objects behind the handles of the value.
+`__iron_changes_blocks_<package>` has the join of them all, for a value of an
+interface whose type the stub does not declare. `__iron_changes_code_<global>`
+has the tasks that the functions of a public global start. The object a value
+is itself a handle to is left out: it is ending, so nobody else holds it.
 
 **An interface handle.** `object_of_type` answered nothing for `shared Shape`,
 so such a handle was compared by name only. It now answers the interface.
