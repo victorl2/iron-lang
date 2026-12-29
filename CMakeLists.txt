@@ -344,6 +344,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_infer.c
     src/analyzer/borrow_callorder.c
     src/analyzer/borrow_handles.c
+    src/analyzer/borrow_turn_run.c
     src/analyzer/borrow_takes.c
     src/analyzer/borrow_builtins.c
     src/analyzer/borrow_receiver.c
@@ -4650,7 +4651,8 @@ if(UNIX)
 
     # The matrix of #3788: the turns of a parallel `for` run a function that
     # writes a global's object under another name. Every way to the object by
-    # fields alone is E0380 in every mode; an object or an element of the
+    # fields alone is E0380 in every mode, and so are two turns that come to
+    # one object with the numbers they have (#3818); an object or an element of the
     # turn's own, and a loop a lock could order, are accepted without the
     # checker; the races such a build still accepts are listed.
     add_test(NAME test_turn_shared_object_matrix
@@ -4679,6 +4681,15 @@ if(UNIX)
     set_tests_properties(turn_element_fuzz_given PROPERTIES
         LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
         PASS_REGULAR_EXPRESSION "turn_element_fuzz OK")
+
+    # What number each turn comes to (#3818): random calculations with
+    # numbers, copies, lists and handles say which element a turn writes.
+    add_test(NAME turn_value_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_value_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_value_fuzz 1 16 -j2)
+    set_tests_properties(turn_value_fuzz PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_value_fuzz OK")
 
     # A place is compared the same however deep it lies (#1738): each hold by
     # each route of a change at depths up to 24, with the verdict of the

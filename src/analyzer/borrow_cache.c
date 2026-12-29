@@ -1,5 +1,6 @@
 /* borrow_cache.c — keys, table and storage of the borrow checker's result
  * cache (#959). See borrow_cache.h for what a key covers and why. */
+#include "analyzer/borrow_turn_run.h"
 #include "analyzer/borrow_cache.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_summary.h"
@@ -1325,6 +1326,8 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
             k->hidden_reach_known = true;
         }
         k->h = mix(k->h, k->hidden_reach);
+        /* And what its loops do in the bodies of what they call (#3818). */
+        k->h = mix(k->h, iron_borrow_turn_run_hash(k->summaries, d));
     }
     k->local[u] = k->h;
 }

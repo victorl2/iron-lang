@@ -223,7 +223,8 @@ done
 # turns of a parallel `for`, and `bump` writes a global. The loop is an
 # error (E0380) unless a lock could order the turns, and whether one could
 # is read from outside `main` and `bump`: the type of a global that `bump`
-# names, and what a function two calls down does.
+# names, and what a function two calls down does. The call of an interface
+# ends what is known of a turn (#3818), so that the locks alone decide.
 printf '[package]\nname = "stale"\nversion = "0.1.0"\nborrow_check = "off"\n' > iron.toml
 turns_with() {   # $1: the type of Desk.gate  $2: its value  $3: the body of `side`
     cat > src/main.iron <<IRON
@@ -231,6 +232,17 @@ func eat(n: Int) {
 }
 
 extern func outside_lock()
+
+interface Eater {
+    readonly func eats()
+}
+object Mouth impl Eater {
+    val n: Int
+    readonly func eats() { eat(self.n) }
+}
+func feed(e: Eater) {
+    e.eats()
+}
 
 var hits = 0
 
@@ -252,6 +264,7 @@ func middle() {
 
 func bump() {
     eat(DESK.k)
+    feed(Mouth(1))
     middle()
     hits = hits + 1
 }
@@ -286,6 +299,51 @@ for start in field guarded foreign; do
         foreign) turns_with "Int" "0" "outside_lock()" ;;
     esac
     "${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "turns and globals (${start}): rejected after the edit was undone"; }
+done
+
+# ── Two turns that come to one object (#3818) ──────────────────────────────
+# Which element a turn writes is read from bodies two calls down, and from the
+# value of a global.
+choosing_with() {   # $1: what `chosen` gives  $2: the number of turns
+    cat > src/main.iron <<IRON
+object Page {
+    var n: Int
+    init() { self.n = 0 }
+}
+
+val PAGES: [shared Page] = [shared Page(), shared Page(), shared Page(), shared Page()]
+val TURNS = $2
+
+func chosen(k: Int) -> Int {
+    return $1
+}
+
+func touch(i: Int) {
+    val h = PAGES[chosen(i)]
+    h.n += 1
+}
+
+func main() {
+    for i in range(TURNS) parallel {
+        touch(i)
+    }
+    println("{PAGES[0].n}")
+}
+IRON
+}
+for start in callee count; do
+    choosing_with "k % 4" "4"
+    "${IRON}" check > first.txt 2>&1 || { cat first.txt; fail "two turns (${start}): the first program was rejected"; }
+    case "${start}" in
+        callee) choosing_with "k % 2" "4" ;;
+        count)  choosing_with "k % 4" "8" ;;
+    esac
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "two turns (${start}): uncached, accepted"
+    grep -q 'E0380' plain.txt || { cat plain.txt; fail "two turns (${start}): uncached, no E0380"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "two turns (${start}): a warm cache accepted the edit"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "two turns (${start}): warm and uncached differ"; }
+    choosing_with "k % 4" "4"
+    "${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "two turns (${start}): rejected after the edit was undone"; }
 done
 
 # ── A global list gets another name (#3284) ────────────────────────────────

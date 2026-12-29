@@ -3708,12 +3708,48 @@ that is not in view of the one rule that asks (`turn_callee`,
 `task_node_globals`). A global whose object is or holds a lock leaves the
 loop to the checked modes, as for a write by name.
 
-Accepted by a build without the checker though the turns race, since the
-way does not show it: two elements that several turns choose alike (`i % 2`),
-an element of a list that a callee filled by `push`, a handle that a callee
-stored through a `var` parameter, and a field of an object after another
-field of it was stored through a result (`same(h).other = x`). `turn_shared_object_matrix.py` lists
-the first two as `known`.
+**Two turns that come to one object (#3818).** The rules above ask whether
+the way to an object is the same for every turn. `pages[i % 2]` is not, yet
+turns 0 and 2 write one page; nor does a way show what a callee left in a
+list, in a `var` argument or behind a result. So where they find nothing,
+`borrow_turn_run.c` runs the first turns (at most 64), each on its own, over
+the typed tree: numbers, `Bool`s and the turn's own objects have their values,
+what a global holds is known by its place (`pages[0]`), anything else is
+unknown. Each write of a place of a global is noted, and two turns that note
+one place are `E0380` in every build, with both numbers in the message. This
+pass only adds findings, and what it does not follow it leaves:
+
+- A turn is followed until it does what is not modelled: takes a lock, starts
+  a task, calls code that is not in view or a method of an interface, meets a
+  `defer`, writes through an unknown value, or ends a value whose `drop` block
+  changes what others hold. What it wrote before stands: nothing later can
+  order that. A function that names a global with a lock and does not take it
+  is followed to its end, for loops that the rules above leave to the
+  checked modes too.
+- A condition on something unknown is assumed, the first three both ways, and
+  what is assumed stays consistent (`n == 1` settles `n < 5`). As for a global
+  written by its name, what one path writes counts as written. Two turns are
+  compared only when they assumed the same, and a write counts only when what
+  was assumed decides whether it happens and not which object it is: a search
+  down a chain of unknown length says nothing.
+- A copy has the numbers and handles of the moment it was made, with the
+  objects in it. One that a `copy` block changes is unknown.
+- A loop whose number of turns nothing says counts as having enough of them,
+  and the message says so. For at most four turns `i % 4` is `i`.
+- 4000 nodes for a turn and 60000 for a loop, then it stops. The findings are
+  hashed into the key of a function with tasks, since they depend on bodies
+  that its summary key does not have.
+
+Still accepted by a build without the checker though the turns race: an
+element that a condition on unknown data picks (`page.n == i % 2`), an index
+read from a global list, and what lies behind the points where a turn is left.
+`turn_shared_object_matrix.py` lists one as `known`.
+`turn_value_fuzz.py` holds the numbers against the program itself: random
+functions that calculate which element to write, run one turn after the other.
+A `nocopy` value is lent in place and any other is copied, for a parameter
+and for the receiver of a `readonly` or `pure` method, and the pass must do as
+the compiler does there.
+
 `turn_element_fuzz.py` writes random functions of this kind, runs them one
 turn after the other to see which element each turn writes, and fails when
 one whose turns keep apart is refused.

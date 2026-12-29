@@ -1,0 +1,29 @@
+/* borrow_turn_run.h: what the first turns of a parallel `for` surely do to
+ * the objects of globals (#3818). */
+#ifndef IRON_BORROW_TURN_RUN_H
+#define IRON_BORROW_TURN_RUN_H
+
+#include "analyzer/borrow_summary.h"
+#include "util/arena.h"
+
+/* Two turns that write one place of a global. */
+typedef struct {
+    const Iron_Node *global;    /* its declaration, and which of its names */
+    const char      *name;
+    const Iron_Node *call;      /* the call in the body of the loop that does it, in the later turn */
+    const Iron_Node *callee;    /* the function, or the lambda, that call runs */
+    const char      *place;     /* `pages[0].n` */
+    long long        first, second;   /* the turns: their numbers, or the values of the variable of the loop */
+    bool             counted;   /* the loop surely has both */
+} Iron_TurnClash;
+
+/* Follows the first turns of `loop`, one after the other and each on its
+ * own, for as long as it is known what they do. Appends the writes that two
+ * of them make of one place to `out` (stb_ds), one for each global. */
+void iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_ForStmt *loop,
+                          Iron_Arena *arena, Iron_TurnClash **out);
+
+/* The same as a number, for the key of the function that has the loops. */
+uint64_t iron_borrow_turn_run_hash(const Iron_BorrowSummaries *table, const Iron_Node *decl);
+
+#endif /* IRON_BORROW_TURN_RUN_H */

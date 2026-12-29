@@ -9108,7 +9108,12 @@ the program has ("Values that hide state" below).
   `(h, shared Page())` and the function writes `a`. An object read from an element
   that the turn may choose (`pages[i]`, or `if k == i { h.n += 1 }` in such a
   loop), and such an element of an object (`h.rows[i] = v`), may be the
-  turn's own, and is left to the checked modes. <!-- /unreleased -->And where a turn
+  turn's own, and is left to the checked modes, unless two turns are seen
+  to write one object with the numbers they have: `pages[i % 2]` is one
+  for turns 0 and 2, and so is the element of a list that a function
+  filled from a global. The message names the two turns. Where nothing
+  says how many turns there are, there may be enough of them.
+  <!-- /unreleased -->And where a turn
   writes its own element of a global list (`G[i] = ...`, 7.4), it may not
   run a function that reads that global: the element read may be the one
   another turn is writing. Both are `E0380` in every build, unless a lock
@@ -9118,7 +9123,8 @@ the program has ("Values that hide state" below).
   names a global that is or may hold a `Mutex`, an `RWLock`, a `Channel`
   or an atomic, or a function or interface value, which does not show
   what it holds<!-- unreleased --> (an interface of the program shows it when no type that
-  implements it holds a lock)<!-- /unreleased -->; the loop captures a value that may hold one, or goes
+  implements it holds a lock; and two turns that write one object before either takes a
+  lock are refused all the same)<!-- /unreleased -->; the loop captures a value that may hold one, or goes
   over a list of them; or a turn runs code that is not in view (a
   function value that nothing shows the function of, an `extern func`, a
   function of a library's stub). A lock a turn makes orders nothing
