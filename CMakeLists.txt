@@ -2624,6 +2624,19 @@ if(NOT WIN32)
             PASS_REGULAR_EXPRESSION "task_handle_end OK"
             SKIP_REGULAR_EXPRESSION "task_handle_end SKIP")
     endif()
+    # TaskGroup (#3348): requests to stop that race with the end of a task,
+    # as they are, under schedules and under the thread sanitizer; answers
+    # nobody reads under valgrind; panics, misuse and a wait that goes on.
+    if(NOT WIN32)
+        add_test(
+            NAME test_task_group
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/task_group.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_task_group PROPERTIES
+            LABELS "integration;tsan" TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "task_group OK")
+    endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
     # freed memory, or stop at a run-time pin, when built with
