@@ -288,6 +288,7 @@ add_library(iron_compiler STATIC
     src/util/io_record.c
     src/util/arena.c
     src/util/strbuf.c
+    src/util/name_index.c
     src/diagnostics/diagnostics.c
     src/lexer/lexer.c
     src/parser/ast.c
@@ -3866,6 +3867,13 @@ if(Python3_FOUND)
     set_tests_properties(test_blocks_generated PROPERTIES
         LABELS "integration;test-blocks" TIMEOUT 3600
         PASS_REGULAR_EXPRESSION "generated_test OK")
+    add_test(NAME test_blocks_allocations
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/test_blocks/allocations_test.py
+                     $<TARGET_FILE:ironc> $<TARGET_FILE:iron>)
+    set_tests_properties(test_blocks_allocations PROPERTIES
+        LABELS "integration;test-blocks" TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "allocations_test OK")
     # Testing.check_hashable: the laws of a key type on samples (#3340).
     add_test(NAME test_blocks_hashable_laws
              COMMAND ${Python3_EXECUTABLE}
@@ -4291,6 +4299,14 @@ if(UNIX)
         set_tests_properties(test_check_field_scaling PROPERTIES
             LABELS "integration" SKIP_RETURN_CODE 77 TIMEOUT 600
             PASS_REGULAR_EXPRESSION "check_field_scaling OK")
+        # The same for `ironc build` up to the C, by the functions of the
+        # program: they are found by name, not by a walk over all (#3489).
+        add_test(NAME test_build_scaling
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/build_scaling.py
+                    $<TARGET_FILE:ironc>)
+        set_tests_properties(test_build_scaling PROPERTIES
+            LABELS "integration" SKIP_RETURN_CODE 77 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "build_scaling OK")
     endif()
 
     # The loops a method runs while it calls a function it is given are
@@ -4458,6 +4474,18 @@ if(UNIX)
             LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
             PASS_REGULAR_EXPRESSION "view_reorder_library (OK|SKIPPED)")
     endif()
+
+    # The matrix of #3198: a write through a `var` view parameter that the
+    # function also gives another view, by how and when it does and by who
+    # writes. A break is E0377 in the three modes and reads freed memory
+    # without the rule; a near miss is accepted and runs clean.
+    add_test(NAME test_view_param_assigned_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/view_param_assigned_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_view_param_assigned_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "view_param_assigned_matrix OK")
 
     # The matrix of #2653: a part of a `for` variable behind a list of the
     # element (`x.items[0]`), matched on or given to a function while a
