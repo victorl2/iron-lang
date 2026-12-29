@@ -94,10 +94,7 @@ func main(args: [String]) {
             println("hook ran")
             match g.mul_scalar(MlScalar.int(2)) {
                 MlResult.Ok(d) -> {
-                    // Converted by hand: MlResult.Ok(d) does not build (#2827).
-                    val doubled: Tensor? = d
-                    val r: MlResult[Tensor?] = MlResult.Ok(doubled)
-                    return r
+                    return MlResult.Ok(d)
                 }
                 MlResult.Err(e) -> {
                     val err: MlResult[Tensor?] = MlResult.Err(e)
