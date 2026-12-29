@@ -524,6 +524,14 @@ func __csv_line_ends(data: Bytes, from: Int, to: Int) -> Int {
     var before: UInt64 = 0
     var base = from
     while base < to {
+        // Whole blocks without a CR, first.
+        while before == 0 and base + 64 <= to {
+            val plain = Simd[UInt8, 64].load(data, base)
+            if (plain == 13).any() { break }
+            lines += (plain == 10).bits().count_ones()
+            base += 64
+        }
+        if base >= to { break }
         val block = Simd[UInt8, 64].load_or(data, base, 0)
         var line_feed = (block == 10).bits()
         var carriage = (block == 13).bits()
@@ -1686,8 +1694,8 @@ func __csv_count(var r: CsvReader) -> Result[Int, CsvError] {
         var base = start
         while base < end and not stopped {
             // Blocks with nothing but fields and LF, when only those count.
-            while ragged and not pending and base < end {
-                val block = Simd[UInt8, 64].load_or(data, base, 0)
+            while ragged and not pending and base < end and base + 64 <= n {
+                val block = Simd[UInt8, 64].load(data, base)
                 if ((block == 13) | (block == quote)).any() { break }
                 val line_feed = (block == 10).bits()
                 if line_feed != 0 {
