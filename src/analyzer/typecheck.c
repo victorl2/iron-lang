@@ -5231,8 +5231,8 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
              (!strcmp(name, "Simd") || !strcmp(name, "Mask"))) {
         if (ann->generic_arg_count == 2) {
             Iron_Type *elem = resolve_type_annotation(ctx, ann->generic_args[0]);
-            /* A Void lane was reported where it is written (E0388). */
-            if (elem && elem->kind == IRON_TYPE_VOID)
+            /* An unknown lane or a Void lane was reported where written. */
+            if (elem && (elem->kind == IRON_TYPE_ERROR || elem->kind == IRON_TYPE_VOID))
                 return iron_type_make_primitive(IRON_TYPE_ERROR);
             const char *width = ((Iron_TypeAnnotation *)ann->generic_args[1])->name;
             char *end = NULL;
@@ -8550,6 +8550,7 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             }
             Iron_Type *v = mc->generic_arg_count == 1
                 ? resolve_type_annotation(ctx, mc->generic_args[0]) : NULL;
+            if (v && v->kind == IRON_TYPE_ERROR) return intr_error(mc);
             if (!v || v->kind != IRON_TYPE_SIMD || v->simd.mask ||
                 !iron_type_equals(v->simd.elem, elem)) {
                 emit_error(ctx, IRON_ERR_ARG_TYPE, mc->span,
@@ -18812,10 +18813,10 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             }
             ctx->for_iterable = saved_for_iterable;
             tc_push_scope(ctx, IRON_SCOPE_BLOCK);
-            /* Define loop variable with appropriate type.
-             * For array iteration (for x in arr) the loop var has elem type.
-             * For integer bound (for i in n) the loop var is Int. */
-            Iron_Type *loop_var_type = iron_type_make_primitive(IRON_TYPE_INT);
+            /* Only range gives the loop variable Int by default. When the
+             * iterable failed to type check (such as blocks[Nope]), keep
+             * that error on the variable throughout the body (#1742). */
+            Iron_Type *loop_var_type = iron_type_make_primitive(IRON_TYPE_ERROR);
             Iron_Type *loop_var2_type = NULL;
             /* `for (k, v) in shared` through an rc handle iterates the table. */
             Iron_Type *hash_t = (iter_t && iter_t->kind == IRON_TYPE_RC && iter_t->rc.inner)
@@ -18894,13 +18895,16 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 ((Iron_CallExpr *)fs->iterable)->callee->kind == IRON_NODE_IDENT &&
                 ((Iron_Ident *)((Iron_CallExpr *)fs->iterable)->callee)->name &&
                 strcmp(((Iron_Ident *)((Iron_CallExpr *)fs->iterable)->callee)->name, "range") == 0;
-            if (iter_t && iron_type_is_integer(iter_t) && !is_range_call) {
-                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,
-                           "a for loop does not iterate over an integer",
-                           "count with range: `for i in range(n)` goes from 0 to n - 1");
+            if (iter_t && iron_type_is_integer(iter_t)) {
+                if (is_range_call)
+                    loop_var_type = iron_type_make_primitive(IRON_TYPE_INT);
+                else
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,
+                               "a for loop does not iterate over an integer",
+                               "count with range: `for i in range(n)` goes from 0 to n - 1");
             } else if (iter_t && iter_t->kind != IRON_TYPE_ERROR && !hk && !block_iter &&
                 iter_t->kind != IRON_TYPE_ARRAY && iter_t->kind != IRON_TYPE_STRING &&
-                iter_t->kind != IRON_TYPE_VIEW && !iron_type_is_integer(iter_t)) {
+                iter_t->kind != IRON_TYPE_VIEW) {
                 char msg[256];
                 snprintf(msg, sizeof(msg), "cannot iterate over a value of type '%s'",
                          iron_type_to_string(iter_t, ctx->arena));
@@ -18908,7 +18912,6 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                            iter_t->kind == IRON_TYPE_NULLABLE
                                ? "check it for null first: `if xs != null { for x in xs { ... } }`"
                                : "a for loop iterates a list, a String, a Map or Set, or range(n)");
-                loop_var_type = iron_type_make_primitive(IRON_TYPE_ERROR);
             }
             /* `for x in [Mb.No]`: the loop variable would take an element
              * type nothing decided (#1208). */

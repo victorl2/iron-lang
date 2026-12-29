@@ -4241,9 +4241,61 @@ void test_v96_int_plus_int_unchanged_no_string_concat_bit(void) {
 
 /* ── main ─────────────────────────────────────────────────────────────────── */
 
+/* An error in the type of a loop's source must not make the loop
+ * variable an Int and turn every subscript into another error (#1742). */
+void test_blocks_unknown_type(void) {
+    parse_and_resolve(
+        "func main() {\n"
+        "    val bytes: [UInt8] = [1, 2, 3, 4]\n"
+        "    for block in bytes.view().blocks[Nope](0) {\n"
+        "        println(\"{block[0]}\")\n"
+        "    }\n"
+        "}\n");
+    TEST_ASSERT_TRUE(has_error_msg_substring("unknown type 'Nope'"));
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+}
+
+void test_blocks_unknown_lane(void) {
+    parse_and_resolve(
+        "func read(bytes: Bytes) {\n"
+        "    for block in bytes.blocks[Simd[Missing, 16]](0) {\n"
+        "        println(\"{block[0]} {block[1]}\")\n"
+        "    }\n"
+        "}\n");
+    TEST_ASSERT_TRUE(has_error_msg_substring("unknown type 'Missing'"));
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+}
+
+void test_blocks_wrong_lane(void) {
+    parse_and_resolve(
+        "func read(bytes: Bytes) {\n"
+        "    for block in bytes.blocks[Simd[Int8, 16]](0) {\n"
+        "        println(\"{block[0]}\")\n"
+        "    }\n"
+        "}\n");
+    TEST_ASSERT_TRUE(has_error(IRON_ERR_ARG_TYPE));
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+}
+
+void test_blocks_index_checked_when_type_is_known(void) {
+    parse_and_resolve(
+        "func read(bytes: Bytes) {\n"
+        "    for block in bytes.blocks[Simd[UInt8, 16]](0) {\n"
+        "        println(\"{block[0]}\")\n"
+        "    }\n"
+        "    for i in range(2) { println(\"{i[0]}\") }\n"
+        "}\n");
+    TEST_ASSERT_TRUE(has_error_msg_substring("cannot index a value of type 'Int'"));
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
+    RUN_TEST(test_blocks_unknown_type);
+    RUN_TEST(test_blocks_unknown_lane);
+    RUN_TEST(test_blocks_wrong_lane);
+    RUN_TEST(test_blocks_index_checked_when_type_is_known);
     RUN_TEST(test_type_names_in_value_positions);
     RUN_TEST(test_infer_int_literal);
     RUN_TEST(test_infer_float_literal);
