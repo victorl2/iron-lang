@@ -562,6 +562,23 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                            "move it directly above the `func` or `object` it is for");
             continue;
         }
+        bool must_end = vl == 8 && memcmp(v, "must_end", 8) == 0;
+        if (must_end || (vl == 5 && memcmp(v, "lends", 5) == 0)) {
+            bool own = iron_origin_may_declare_summary(sp.filename);
+            if (own && n->kind == IRON_NODE_METHOD_DECL && !dirs[i].trailing) {
+                ((Iron_MethodDecl *)n)->hints |= must_end ? IRON_HINT_MUST_END : IRON_HINT_LENDS;
+                continue;
+            }
+            if (p->quiet_hints) continue;
+            iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
+                           own ? "this directive must be directly above a method"
+                           : must_end ? "`//iron:must_end` outside the standard library: only the library "
+                                        "can ask for its values to be ended by a call"
+                                      : "`//iron:lends` outside the standard library: a method returns a "
+                                        "view of a view, String or list parameter",
+                           own ? "move it directly above the method" : "remove it");
+            continue;
+        }
         if (vl >= 7 && memcmp(v, "summary", 7) == 0 &&
             (vl == 7 || v[7] == ' ' || v[7] == '\t')) {
             /* A declared borrow-check summary. The text stays in the

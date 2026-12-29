@@ -14,7 +14,7 @@ typedef struct {
     Iron_BorrowMode mode;
 } BorrowPathRule;
 
-static _Thread_local Iron_BorrowMode g_default = IRON_BORROW_OFF;
+static _Thread_local Iron_BorrowMode g_default = IRON_BORROW_DEFAULT;
 static _Thread_local bool            g_waived;   /* `--no-borrow-check` was given */
 static _Thread_local BorrowPathRule  g_rules[IRON_BORROW_PATH_MAX];
 static _Thread_local int             g_rule_count;
@@ -40,7 +40,7 @@ static void changed_clear(void) {
 void iron_borrow_config_reset(void) {
     for (int i = 0; i < g_rule_count; i++) free(g_rules[i].prefix);
     g_rule_count = 0;
-    g_default = IRON_BORROW_OFF;
+    g_default = IRON_BORROW_DEFAULT;
     g_waived = false;
     changed_clear();
     g_changed_only = false;

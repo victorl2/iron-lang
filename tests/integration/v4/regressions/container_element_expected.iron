@@ -1,0 +1,57 @@
+-- The value a Box, a Mutex or an RWLock is constructed from is checked
+-- against the element type the construct is to hold, once: `Box.null()`,
+-- `Map()`, `Channel(4)`, a variant without its type arguments and a `null`
+-- in a tuple keep what that type gives them (#3369).
+enum Slot[T] {
+    Full(T),
+    Empty
+}
+
+nocopy object Res {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+
+object Holder {
+    var b: Box[Box[Int]]
+    init() { self.b = Box(Box.null()) }
+}
+
+func made() -> Box[Box[Int]] { return Box(Box.null()) }
+
+func empty_of[T](v: T) -> Box[Box[T]] { return Box(Box.null()) }
+
+func given(b: Box[Box[Int]]) -> Bool { return b.is_null() }
+
+var kept: Box[Box[Int]] = Box(Box.null())
+
+func locks() {
+    val m: Mutex[Box[Res]] = Mutex(Box.null())
+    val full: Mutex[Box[Res]] = Mutex(Box(Res(7)))
+    val rw: RWLock[Box[Int]] = RWLock(Box.null())
+    val table: Mutex[Map[String, Int]] = Mutex(Map())
+    val t = table.lock()
+    println("{t.get().len()}")
+}
+
+func main() {
+    val written: Box[Box[Int]] = Box(Box.null())
+    val explicit = Box[Box[Int]](Box.null())
+    val deep: Box[Box[Box[String]]] = Box(Box(Box.null()))
+    val opt: Box[Box[Int]?] = Box(Box.null())
+    val map: Box[Map[String, Int]] = Box(Map())
+    val slot: Box[Slot[Int]] = Box(Slot.Empty)
+    val pair: Box[(Box[Int], Int?)] = Box((Box.null(), null))
+    println("{written.is_null()} {explicit.is_null()} {deep.is_null()} {opt.is_null()}")
+    println("{map.is_null()} {slot.is_null()} {pair.is_null()}")
+    var again: Box[Box[Int]] = Box(Box(1))
+    again = Box(Box.null())
+    val h = Holder()
+    val r = made()
+    val g = empty_of[Int](3)
+    val xs: [Box[Box[Int]]] = [Box(Box.null())]
+    println("{again.is_null()} {r.is_null()} {g.is_null()} {xs.len()} {kept.is_null()}")
+    println("{given(Box(Box.null()))}")
+    locks()
+}

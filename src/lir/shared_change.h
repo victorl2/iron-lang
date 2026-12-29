@@ -192,6 +192,12 @@ bool iron_lir_lent_by_guarded_copy(IronLIR_Module *module, const Iron_Type *t);
  * was read from and owns nothing. */
 int iron_lir_hold_lent_params(IronLIR_Module *module);
 
+/* Whether a value of type `t` is made of numbers and nothing else: a number,
+ * an array of fixed size or an object of them, without a `drop` or `copy`
+ * block. A change of one frees nothing, moves nothing and runs no code of
+ * the program. Needs IronLIR_Module.user_glue. */
+bool iron_lir_only_numbers(IronLIR_Module *module, const Iron_Type *t);
+
 /* Whether a value of type `t` is or holds in its own bytes an interface
  * value: directly, in an optional, a tuple, an array of fixed size, a
  * payload or a field. `seen` is NULL at the outermost call. */

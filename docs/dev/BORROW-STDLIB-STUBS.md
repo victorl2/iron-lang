@@ -148,6 +148,7 @@ reasons found in the C and in the wrappers:
 
 1. **Every `free` stub is called from one place, a `drop` block.**
    `Crypto._hasher_free`, `JsonNative.w_free`, `HttpPollerNative.free`,
+   `NetPollerNative.free`,
    `MysqlNative.conn_free`, `stmt_free`, `res_free` and `pool_free` are each
    called by the `drop` of the object that owns the handle (`Hasher`,
    `JsonBuffer`, the poller's core, `MysqlConn`, `MysqlStmt`, `MysqlResult`,

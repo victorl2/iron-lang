@@ -158,7 +158,7 @@ def main():
             f.write('[package]\nname = "crates-2"\nversion = "0.1.0"\ntype = "lib"\n')
         with open(os.path.join(work, 'src', 'lib.iron'), 'w') as f:
             f.write(LIB + MANY)
-        p = run([os.path.join(build, 'iron'), 'build'], cwd=work, env=env)
+        p = run([os.path.join(build, 'iron'), 'build', '--borrow-check=off'], cwd=work, env=env)
         stub_path = os.path.join(work, 'target', 'crates-2.iron-stub')
         if p.returncode or not os.path.exists(stub_path):
             sys.exit(f'FAIL: the library does not build\n{p.stdout}')
@@ -175,13 +175,13 @@ def main():
             with open(whole, 'w') as f:
                 f.write(LIB + MANY + text)
             bad = []
-            for flags in ([], ['--borrow-check=on'], ['--borrow-check=strict']):
-                mode = flags[0] if flags else 'nothing set'
+            for flags in (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict']):
+                mode = flags[0]
                 got = verdict(run([ironc, 'check', *flags, '--packed-source', packed]))
                 src = verdict(run([ironc, 'check', *flags, whole]))
                 # A value lent to a call that changes it is E0377 with the
                 # checker, whatever is read (borrow_operands.c).
-                if flags and name.startswith('l_') and want == ACCEPT:
+                if flags != ['--borrow-check=off'] and name.startswith('l_') and want == ACCEPT:
                     if got != src:
                         bad.append(f'{name} [{mode}]: stub {got}, source {src}')
                     continue
