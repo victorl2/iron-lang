@@ -12,6 +12,7 @@
 #include "cli/c_units.h"
 #include "cli/cc_cache.h"
 #include "hir/stdlib_origin.h"
+#include "analyzer/stdlib_prepend.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -2548,8 +2549,8 @@ static int build_native(int (*step)(const char *, const char *, IronBuildOpts, c
 
 /* ── Main build function ─────────────────────────────────────────────────── */
 
-int iron_build(const char *source_path, const char *output_path,
-               IronBuildOpts opts) {
+static int build_program(const char *source_path, const char *output_path,
+                         IronBuildOpts opts) {
     if (opts.simd_mode && strcmp(opts.simd_mode, "dispatch") &&
         strcmp(opts.simd_mode, "off") && strcmp(opts.simd_mode, "baseline")) {
         fprintf(stderr, "error: invalid SIMD mode '%s' (choose dispatch, baseline, or off)\n", opts.simd_mode);
@@ -3293,6 +3294,10 @@ int iron_build(const char *source_path, const char *output_path,
     if (!ir_module || diags.error_count > 0) {
         iron_diag_report(&report);
         iron_diaglist_free(&diags);
+        iron_lir_module_destroy(ir_module);
+        arrfree(test_decls);
+        arrfree(test_names);
+        arrfree(test_funcs);
         iron_hir_module_destroy(hir_module);
         iron_arena_free(&ir_arena);
         iron_arena_free(&arena);
@@ -3975,4 +3980,13 @@ int iron_build(const char *source_path, const char *output_path,
         fprintf(stderr, "Built: %s\n", binary_name);
     free(derived_output);
     return 0;
+}
+
+int iron_build(const char *source_path, const char *output_path,
+               IronBuildOpts opts) {
+    int code = build_program(source_path, output_path, opts);
+    /* What the prelude registered for diagnostics is per thread and outlives
+     * the arenas: nothing reads it after a build, as after a check (#1642). */
+    iron_stdlib_prelude_release();
+    return code;
 }

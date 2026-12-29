@@ -8642,7 +8642,9 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
     IronHIR_Expr **call_args = NULL;
     if (is_reduce) arrput(call_args, out_e);
     arrput(call_args, el_e);
-    IronHIR_Expr *call = iron_hir_expr_call(hir, f_ident, call_args, (int)arrlen(call_args),
+    int call_count = (int)arrlen(call_args);
+    IRON_ARENA_ARR_ADOPT(hir->arena, call_args);
+    IronHIR_Expr *call = iron_hir_expr_call(hir, f_ident, call_args, call_count,
                                             fn_ret, span);
     IronHIR_Block *body = iron_hir_block_create(hir);
     if (is_each) {
@@ -8684,6 +8686,7 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
                                  : iron_hir_expr_method_call(hir, kept,
                                                              type_is_owned_list(et) ? "copy" : "$stage_kept",
                                                              NULL, 0, et, span));
+        IRON_ARENA_ARR_ADOPT(hir->arena, push_args);
         IronHIR_Stmt *push = iron_hir_stmt_expr(
             hir, iron_hir_expr_method_call(hir, out_e, "push", push_args, 1, void_t, span), span);
         if (is_filter) {
@@ -11370,6 +11373,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                                     lifted_name, cap_vals, cap_count,
                                                     type, span);
         mc->make_closure.capture_metadata = expr->closure.captures;
+        arrfree(cap_vals);   /* (the instruction has its own copy) */
         return mc->id;
     }
 
@@ -19138,7 +19142,7 @@ static void ssa_construct_func(IronLIR_Func *fn) {
                 if (!alloca_type) continue;
 
                 /* Create phi instruction — insert at front of y_blk */
-                IronLIR_Instr *phi_instr = ARENA_ALLOC(fn->arena, IronLIR_Instr);
+                IronLIR_Instr *phi_instr = iron_lir_instr_new(fn);
                 if (!phi_instr) iron_oom_abort("hir_to_lir.c:ssa_construct_func phi_instr");
                 memset(phi_instr, 0, sizeof(*phi_instr));
                 phi_instr->kind = IRON_LIR_PHI;
@@ -19574,6 +19578,8 @@ cleanup:
     hmfree(ctx.view_roots);
     hmfree(ctx.view_subjects);
     hmfree(ctx.view_subject_places);
+    hmfree(ctx.view_vars);
+    arrfree(ctx.try_hoists);
     hmfree(ctx.lambda_lent_params);
     hmfree(ctx.for_vars_kept);
     hmfree(ctx.view_keep_rounds);

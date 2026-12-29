@@ -865,6 +865,8 @@ const char *emit_resolve_label(IronLIR_Func *fn, IronLIR_BlockId id, Iron_Arena 
 /* ── Cleanup ─────────────────────────────────────────────────────────────── */
 
 void emit_ctx_cleanup(EmitCtx *ctx);
+/* Free the fused chains of the function just written. */
+void emit_fusion_chains_free(EmitCtx *ctx);
 
 /* ── Function + instruction emission (shared with emit_web.c, Phase 6) ──
  *

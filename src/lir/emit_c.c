@@ -6880,7 +6880,8 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
         /* `ps[i].field` of a list that may hold columns reads the field's
          * column; the element is not gathered for one field. (An element
          * already held in a temporary is read from the temporary.) */
-        if (ctx->soa_object_types && (hmgeti(ctx->inline_eligible, instr->field.object) >= 0 ||
+        if (ctx->soa_object_types &&
+            ((ctx->inline_eligible && hmgeti(ctx->inline_eligible, instr->field.object) >= 0) ||
             !emit_def_instr(fn, instr->field.object) ||
             emit_def_instr(fn, instr->field.object)->kind != IRON_LIR_GET_INDEX)) {
             Iron_StrBuf col = iron_strbuf_create(128);
@@ -10227,7 +10228,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, "%s;\n", emit_enum_tag_close(ctx, et));
             break;
         }
-        if (ctx->soa_object_types && (hmgeti(ctx->inline_eligible, instr->field.object) >= 0 ||
+        if (ctx->soa_object_types &&
+            ((ctx->inline_eligible && hmgeti(ctx->inline_eligible, instr->field.object) >= 0) ||
             !emit_def_instr(fn, instr->field.object) ||
             emit_def_instr(fn, instr->field.object)->kind != IRON_LIR_GET_INDEX)) {
             Iron_StrBuf col = iron_strbuf_create(128);
@@ -20988,13 +20990,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     ctx->split_collection_ids = NULL;
 
     /* Reset per-function fusion chain tracking */
-    if (ctx->fusion_chains) {
-        for (int fci = 0; fci < (int)arrlen(ctx->fusion_chains); fci++) {
-            arrfree(ctx->fusion_chains[fci].nodes);
-        }
-        arrfree(ctx->fusion_chains);
-        ctx->fusion_chains = NULL;
-    }
+    emit_fusion_chains_free(ctx);
     hmfree(ctx->fusion_chain_member);
     ctx->fusion_chain_member = NULL;
     hmfree(ctx->fusion_dead);
