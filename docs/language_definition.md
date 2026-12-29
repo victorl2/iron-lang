@@ -14990,9 +14990,9 @@ there.
 
 ---
 
+<!-- unreleased -->
 ### 9.19 `image` (import)
 
-<!-- unreleased -->
 `import image` gives `Bitmap`, a picture in memory, and `Png`, which reads
 and writes PNG files. JPEG and WebP are not there yet. All of it is written
 in Iron, and it works on whole buffers.
