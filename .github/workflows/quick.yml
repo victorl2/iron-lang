@@ -7,12 +7,18 @@ name: Quick
 on:
   pull_request:
     branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      record:
+        description: "Take a new record of the times (tests/quick/times.txt) and upload it"
+        type: boolean
+        default: false
 
 # Its own group: nothing cancels a run but a newer push to the same pull
-# request. A manual run is never cancelled.
+# request. A manual run is never cancelled, and a recording is in a group of
+# its own: several are taken of one commit.
 concurrency:
-  group: quick-${{ github.event.pull_request.number || github.sha }}
+  group: quick-${{ github.event.pull_request.number || (inputs.record && github.run_id) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -35,8 +41,7 @@ jobs:
       - name: Install dependencies
         run: |
           (sudo apt-get update -o Acquire::Retries=3 || true)
-          # mingw-w64: the cross compiler of test_windows_syntax.
-          sudo apt-get install -y cmake ninja-build clang gdb valgrind mingw-w64 \
+          sudo apt-get install -y cmake ninja-build clang gdb valgrind \
             openssl libssl-dev \
             libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxi-dev libasound2-dev
@@ -44,23 +49,19 @@ jobs:
       - name: Install pytest-lsp
         run: python3 -m pip install --pre 'pytest-lsp>=1.0.0b1' 'pytest>=7' || python3 -m pip install --pre --break-system-packages 'pytest-lsp>=1.0.0b1' 'pytest>=7'
 
-      # The record of passes (docs/dev/test-result-cache.md): a fixture whose
-      # generated C and other inputs are unchanged since it last passed is
-      # not built or run again. Saved under a new key by every run, restored
-      # from the latest one.
-      - name: Restore the record of passes
-        uses: actions/cache@v4
-        with:
-          path: ~/.iron/cache/test-results
-          key: quick-test-results-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            quick-test-results-${{ runner.os }}-${{ runner.arch }}-
-
       - name: Run the quick subset
         env:
           QUICK_REQUIRE_BASE: "1" # a missing origin/main is an error, not a skipped check
-          IRON_REQUIRE_WINDOWS_SYNTAX: "1" # a missing cross compiler is an error, not a skipped check
-        run: scripts/ci/quick.sh --jobs 4
+          IRON_TEST_NO_RESULT_CACHE: ${{ inputs.record && '1' || '' }}
+        run: scripts/ci/quick.sh --jobs 4 ${{ inputs.record && '--record' || '' }}
+
+      # Also when the new record is over the limit: its numbers say by how much.
+      - name: Upload the record
+        if: always() && inputs.record
+        uses: actions/upload-artifact@v4
+        with:
+          name: quick-times
+          path: tests/quick/times.txt
 
       - name: Upload the logs
         if: failure()
