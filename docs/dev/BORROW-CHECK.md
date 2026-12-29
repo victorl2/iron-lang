@@ -1398,7 +1398,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/stub_private_types.sh` | the private types a stub declares (#1430): which, without `pub`, deterministic, `E0320` and `E0201` in a consumer as with the library's source vendored, and the drop stamp above a private object read under strict |
 | `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 53 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type whose method a generic function of the library calls or that has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
 | `tests/integration/stub_clashes/` (`test_stub_clashes`, `test_stub_clashes_split`) | `//iron:clashes` (#1770): what a library function holds, calls and changes, with one verdict against the stub and against the library's source |
-| `tests/integration/unnamed_global_matrix.py` (`test_unnamed_global_matrix`) | an object that a call reaches through a global (#3856, #3855): 6 kinds of global, 16 ways to it, read and written beside a task, as a race and with an object of its own, from source and against a stub, with the checker off, `on` and `strict`; 19 ways a local object gets to a global unseen and the correct programs beside them |
+| `tests/integration/unnamed_global_matrix.py` (`test_unnamed_global_matrix`) | an object that a call reaches through a global (#3856, #3855): 6 kinds of global, 16 ways to it, read and written beside a task, as a race and with an object of its own, from source and against a stub, with the checker off, `on` and `strict`; 20 ways a local object gets to a global unseen, when it is put there, where it comes from, and the correct programs beside them |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -4404,13 +4404,24 @@ also looked for in the fields of the implementors of an interface.
 **Which local objects are left out.** The type alone would refuse every worker
 that has its own `Acc` beside a service that keeps one. An object that a local
 got new (`fresh`) used to be taken as nobody else's for good, which is wrong
-once `add(c)` has run. `iron_borrow_object_stays` asks it of the whole function:
-every use of the local, and of each `val b = c`, reads or changes the object,
-compares it, is captured by a lambda or a task that does no more, or gives it to
-a call that keeps nothing. A call keeps nothing when its loan says so, or when
-it is a function in view that starts no task and calls nothing unknown, and none
-of the globals it uses, its other arguments and its result has a type that could
-lead to such an object (`stays_after_call`: a function that counts or logs).
+once `add(c)` has run. `iron_borrow_object_stays` asks it of a local whose every
+value is made for it: `shared T(..)`, or a call of a function in view that
+returns one it made and gave to nobody (`made_new`). It reads each use of the
+local, of each `val b = c`, and of the name a callee in view has for it, a
+parameter or `self` (`call_stays`): what is allowed is to read or change the
+object, to compare it, and to give it on to one more such name. A field that
+holds a handle is not read: it may lead back to the object. A library function
+keeps nothing when its summary hands the handle to nobody and none of the
+globals it uses can lead to such an object (`library_keeps`).
+
+A use that lets the object out does not count when it is made after the task is
+over (`after_task`): `latest = next` after the `await`. It stands after the
+`spawn`, runs outside the window of the task and in no closure or `defer`, and every loop
+and closure around the `spawn` is also around the declaration, so no later turn
+starts a task with the same object.
+
+This reads bodies that no key of the table of results covers. It can, because
+`borrow_lent.c` runs over the whole program on every check.
 
 **In a stub** (borrow format 18): the line `__iron_changes_held_svc_0(_cur:
 shared Acc)` that a private global had when it holds a function is written for
@@ -4424,10 +4435,13 @@ to it, each as a race and with an object of the program's own that must pass,
 from source and against the stub, and the ways a local object gets to a global
 without `add(c)`.
 
-Refused though correct: an object that was put in a list or in another object
-of the function before the task started, even when that goes nowhere, and two
-libraries with a private global of one name, since a stub names a private global
-without its library: a call that uses the one is taken to use the other.
+Refused though correct (#3873): a new object behind a field of a new object, or put
+in a list or an object of the function before the task started; one that a library
+function returned; and two libraries with a private global of one name, since a
+stub names a private global without its library.
+
+Accepted though racy: a task whose callee writes the object through a field of
+what it is given (#3872), or reads it there (#3852).
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 

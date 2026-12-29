@@ -180,11 +180,14 @@ LEAKS = {
     'counts_by_interface': ('interface Rg { readonly func reg(a: shared Acc) }\nobject R impl Rg {\n    val k: Int\n'
                             '    readonly func reg(a: shared Acc) { cur = a }\n}\nval rr: Rg = R(1)\n'
                             'func count(c: shared Acc) { rr.reg(c) }\n', 'count(c)', True),
+    'reassigned': ('', 'var b = c\nb = shared Acc(2)\nb = c\nadd(b)', True),
     'nothing': ('', '', False),
     'only_named_again': ('', 'val b = c\nprintln("{b.v}")', False),
     'only_read_and_changed': ('', 'println("{see(c) >= 0}")\nprintln("{change(c)}")', False),
     'only_counted': ('var n = 0\nvar names: [String] = []\nfunc count(c: shared Acc, d: shared Acc, k: String) {\n'
                      '    n += c.v + d.v\n    names.push(k)\n}\n', 'count(c, shared Acc(2), "x")', False),
+    'only_mixed_in': ('var sum = shared Acc(0)\nfunc mix(c: shared Acc) { sum.v += c.v }\n', 'mix(c)', False),
+    'only_compared': ('', 'val o = shared Acc(4)\nprintln("{c == o}")', False),
     'only_in_a_lambda': ('', 'val k = func() { println("{c.v}") }\nk()', False),
     'other_added': ('', 'val o = shared Acc(4)\nadd(o)', False),
 }
@@ -237,6 +240,12 @@ pub func fire() { steps[0].go() }
 ''', BESIDE % ('add(c)', 'fire()'), True),
     'drop_block': (KEPT + 'object Last {\n    val k: Int\n    drop { cur.v += 1 }\n}\n'
                    'pub func end() -> Int {\n    val l = Last(1)\n    return l.k\n}\n', BESIDE % ('add(c)', 'end()'), True),
+    'library_that_counts': (KEPT + 'var n = 0\npub func count(a: shared Acc) { n += a.v }\n', BESIDE % ('count(c)', 'fire()'), False),
+    'library_links_and_puts': (ACC.replace('init(v: Int) { self.v = v }', 'init(v: Int) {\n        self.v = v\n        self.me = null\n    }\n'
+                                           '    pub func reg() {\n        val m = self.me\n        if m != null { cur = m }\n    }')
+                               .replace('var v: Int', 'var v: Int\n    var me: shared Acc?', 1) + 'var cur = shared Acc(1)\n'
+                               'pub func link(a: shared Acc) { a.me = a }\npub func fire() { cur.v += 1 }\n',
+                               BESIDE % ('link(c)\n    c.reg()', 'fire()'), True),
     'object_of_another_type': (KEPT, '''object Log {
     var n: Int
     init(n: Int) { self.n = n }
@@ -272,6 +281,98 @@ for _n, (_d, _b, _r) in LEAKS.items():
                               'func get_p() -> func() -> Int { return peek }\n' + SEE + 'func main() {\n' + indent(
             f'val c = shared Acc(0)\n{_b}\nval f = get_f()\nval p = get_p()\nval t = spawn("t") {{ return {_task} }}\n'
             f'for i in range(20000) {{ {_call} }}\nprintln("{{await t}} {{c.v >= 0}}")') + '}\n', _r)
+
+# An object that leads back to itself, when it is put in the global, and where it
+# comes from. name: (the program after KEPT, does it race)
+NODE = '''object Node {
+    var v: Int
+    var me: shared Node?
+    init(v: Int) {
+        self.v = v
+        self.me = null
+    }
+    func reg() {
+        val m = self.me
+        if m != null { home = m }
+    }
+}
+var home = shared Node(1)
+func go_home() { home.v += 1 }
+func link(a: shared Node) { a.me = a }
+func walk(c: shared Node) -> Int {
+    for i in range(20000) { c.v += 1 }
+    return 1
+}
+func main() {
+    val c = shared Node(0)
+%s    c.reg()
+    val t = spawn("t") { return walk(c) }
+    for i in range(20000) { go_home() }
+    println("{await t}")
+}
+'''
+TURNS = '''func main() {
+    for i in range(3) {
+        val c = MAKE
+        val t = spawn("t") { return change(c) }
+        BESIDE
+    }
+}
+'''
+TWICE = '''func main() {
+    val c = shared Acc(0)
+    for i in range(3) {
+        val t = spawn("t") { return change(c) }
+        println("{peek()}")
+        println("{await t}")
+        add(c)
+    }
+}
+'''
+LATE = 'println("{peek()}")\n        println("{await t}")\n        add(c)'
+WHOLE = {
+    'self_link': (NODE % '    link(c)\n', True),
+    'put_after_the_await': (TURNS.replace('MAKE', 'shared Acc(i)').replace('BESIDE', LATE), False),
+    'put_before_the_await': (TURNS.replace('MAKE', 'shared Acc(i)').replace(
+        'BESIDE', 'add(c)\n        println("{peek()}")\n        println("{await t}")'), True),
+    'put_after_and_started_again': (TWICE, True),
+    'put_after_in_a_lambda_run_twice': ('''func main() {
+    val c = shared Acc(0)
+    val k = func() {
+        val t = spawn("t") { return change(c) }
+        println("{peek()}")
+        println("{await t}")
+    }
+    k()
+    add(c)
+    k()
+}
+''', True),
+    'made_by_a_function': ('func make(n: Int) -> shared Acc {\n    val a = shared Acc(n)\n    a.v += 1\n    return a\n}\n'
+                           + TURNS.replace('MAKE', 'make(i)').replace('BESIDE', LATE), False),
+    'made_and_put': ('func make(n: Int) -> shared Acc {\n    val a = shared Acc(n)\n    add(a)\n    return a\n}\n'
+                     + TURNS.replace('MAKE', 'make(i)').replace('BESIDE', LATE), True),
+    'made_or_had': ('func make(n: Int) -> shared Acc {\n    if n > 0 { return cur }\n    return shared Acc(n)\n}\n'
+                    + TURNS.replace('MAKE', 'make(i)').replace('BESIDE', LATE), 'E0380'),
+    'var_new_each_time': ('''func main() {
+    var c = shared Acc(0)
+    if peek() > 5 { c = shared Acc(2) }
+    val t = spawn("t") { return change(c) }
+    println("{peek()}")
+    println("{await t}")
+}
+''', False),
+    'var_given_the_other': ('''func main() {
+    var c = shared Acc(0)
+    if peek() < 5 { c = cur }
+    val t = spawn("t") { return change(c) }
+    println("{peek()}")
+    println("{await t}")
+}
+''', 'E0380'),
+}
+for _n, (_t, _r) in WHOLE.items():
+    MORE[_n] = (None, KEPT + SEE + _t, _r)
 
 # Two libraries with a private global of one name: (one, other, program, race).
 # (With `tick()` in the loop the program is refused and need not be: a stub
@@ -315,7 +416,9 @@ def cell(tools, work, name, side, text, races):
                 (['--packed-source'] if side == 'stub' else []) + [path])
         codes = sorted(set(re.findall(r'^error\[(E\d+)\]', r.stdout, re.M)))
         want = ['E0379'] if races and mode != 'off' else []
-        if want and 'E0380' in codes:  # (Where a task also writes the global.)
+        if want and races == 'E0380':  # (The task is seen to write the global itself.)
+            want = ['E0380']
+        elif want and 'E0380' in codes:
             codes.remove('E0380')
         if codes != want or bool(r.returncode) != bool(want):
             problems.append(f'{name} {side} {mode}: {" ".join(codes) or r.returncode}, {" ".join(want) or "ok"} expected\n'
