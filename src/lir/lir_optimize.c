@@ -12231,6 +12231,28 @@ static void view_reads_in_call(ViewReads *r, IronLIR_Module *module, IronLIR_Sha
     }
 }
 
+/* Is view `v` one of bytes (`Bytes`, `ViewMut[UInt8]`)? */
+static bool view_reads_byte_view(const ViewReads *r, int v) {
+    IronLIR_ValueId id = r->views[v];
+    IronLIR_Instr *d = id < (IronLIR_ValueId)arrlen(r->fn->value_table) ? r->fn->value_table[id] : NULL;
+    const Iron_Type *t = r->slots[v] ? d->alloca.alloc_type : view_pin_value_type(r->fn, id);
+    return t && t->kind == IRON_TYPE_VIEW && t->view.elem &&
+           (t->view.elem->kind == IRON_TYPE_UINT8 || t->view.elem->kind == IRON_TYPE_INT8);
+}
+
+static bool view_reads_of_bytes(const ViewReads *r, const uint64_t *set) {
+    for (int v = 0; v < (int)arrlen(r->views); v++)
+        if (((set[v / 64] >> (v % 64)) & 1) && view_reads_byte_view(r, v)) return true;
+    return false;
+}
+
+/* Takes the views of bytes out of `set`: the instruction changes nothing
+ * they can read (iron_lir_instr_changes_bytes, #3508). */
+static void view_reads_leave_bytes(const ViewReads *r, uint64_t *set) {
+    for (int v = 0; v < (int)arrlen(r->views); v++)
+        if (view_reads_byte_view(r, v)) set[v / 64] &= ~(1ull << (v % 64));
+}
+
 static void view_pin_glue(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Block *blk, const char *name,
                           IronLIR_ValueId slot, IronLIR_ValueId view, Iron_Span span) {
     if (view != IRON_LIR_VALUE_INVALID) module->pins_views = true;
@@ -12247,6 +12269,7 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
     if (!module) return;
     ViewPinFuncs *funcs = NULL;
     IronLIR_SharedChangeEntry *shared = NULL;
+    IronLIR_SharedChangeEntry *bytes = NULL;    /* for the views of bytes */
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -12282,6 +12305,11 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
                 }
                 view_reads_step(&r, in, live, after);
                 if (after) view_reads_in_call(&r, module, shared, in, after);
+                if (after && view_reads_of_bytes(&r, after)) {
+                    if (!bytes) bytes = iron_lir_bytes_change_compute(module);
+                    if (!iron_lir_instr_changes_bytes(module, fn, in, bytes))
+                        view_reads_leave_bytes(&r, after);
+                }
                 if (after) hmput(over, in, after);
             }
             free(live);
@@ -12333,6 +12361,7 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
     }
     shfree(funcs);
     if (shared) iron_lir_shared_change_free(shared);
+    if (bytes) iron_lir_shared_change_free(bytes);
 }
 
 /* ── Views whose source a running task may change (#3004) ────────────────
