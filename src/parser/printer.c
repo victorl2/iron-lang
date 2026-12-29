@@ -1540,11 +1540,14 @@ static void stub_emit_generic_params(FILE *out, Iron_Node **gps, int count) {
     fprintf(out, "]");
 }
 
-/* Emit a top-level pub func: signature + empty body. */
+/* The borrow hints of the stub being written, or NULL (single-threaded:
+ * a stub is written by the build of its library). */
+static const Iron_StubBorrow *g_stub_borrow;
+
 /* Documentation and directives in a stub, so the package's users see them
  * on hover too. `indent` prefixes each comment line. */
-static void stub_emit_leading(FILE *out, const char *indent, const char *doc,
-                              const Iron_Directive *dirs, int count) {
+static void stub_emit_comments(FILE *out, const char *indent, const char *doc,
+                               const Iron_Directive *dirs, int count, bool inferred_caps) {
     if (doc) {
         const char *line = doc;
         for (;;) {
@@ -1556,19 +1559,30 @@ static void stub_emit_leading(FILE *out, const char *indent, const char *doc,
             line = nl + 1;
         }
     }
-    for (int i = 0; i < count; i++)
-        if (!dirs[i].trailing)
-            fprintf(out, "%s//%s:%s\n", indent, dirs[i].key, dirs[i].value);
+    for (int i = 0; i < count; i++) {
+        if (dirs[i].trailing) continue;
+        /* A source bound is checked in the library. Where the stub writer
+         * states the inferred capabilities, keeping that bound as well
+         * gives the reader two declarations (#1636). A template still
+         * needs its bound when the consumer checks its body. */
+        const char *value = dirs[i].value;
+        if (inferred_caps && g_stub_borrow && g_stub_borrow->emit &&
+            strcmp(dirs[i].key, "iron") == 0 && strncmp(value, "caps", 4) == 0 &&
+            (value[4] == '\0' || value[4] == ' ' || value[4] == '\t'))
+            continue;
+        fprintf(out, "%s//%s:%s\n", indent, dirs[i].key, value);
+    }
+}
+
+static void stub_emit_leading(FILE *out, const char *indent, const char *doc,
+                              const Iron_Directive *dirs, int count) {
+    stub_emit_comments(out, indent, doc, dirs, count, false);
 }
 
 static void stub_emit_trailing(FILE *out, const Iron_Directive *dirs, int count) {
     for (int i = 0; i < count; i++)
         if (dirs[i].trailing) fprintf(out, "  //%s:%s", dirs[i].key, dirs[i].value);
 }
-
-/* The borrow hints of the stub being written, or NULL (single-threaded:
- * a stub is written by the build of its library). */
-static const Iron_StubBorrow *g_stub_borrow;
 
 static void stub_emit_borrow(FILE *out, const char *indent, const Iron_Node *decl) {
     if (g_stub_borrow && g_stub_borrow->emit)
@@ -1579,7 +1593,7 @@ static void stub_emit_borrow(FILE *out, const char *indent, const Iron_Node *dec
  * empty body. A private one (one a generic body the stub prints names) is
  * written without `pub`. */
 static void stub_emit_func(FILE *out, Iron_FuncDecl *fd) {
-    stub_emit_leading(out, "", fd->doc_comment, fd->directives, fd->directive_count);
+    stub_emit_comments(out, "", fd->doc_comment, fd->directives, fd->directive_count, fd->caps_known);
     stub_emit_borrow(out, "", (const Iron_Node *)fd);
     fprintf(out, "%sfunc %s", fd->is_pub ? "pub " : "", fd->name ? fd->name : "?");
     stub_emit_generic_params(out, fd->generic_params, fd->generic_param_count);
@@ -1666,7 +1680,7 @@ static void stub_emit_method(FILE *out, Iron_MethodDecl *md) {
         fprintf(out, "    %s {\n    }\n", md->is_drop ? "drop" : "copy");
         return;
     }
-    stub_emit_leading(out, "    ", md->doc_comment, md->directives, md->directive_count);
+    stub_emit_comments(out, "    ", md->doc_comment, md->directives, md->directive_count, md->caps_known);
     stub_emit_borrow(out, "    ", (const Iron_Node *)md);
     fprintf(out, "    %s", md->is_pub ? "pub " : "");
     if (md->is_init) {
@@ -1798,7 +1812,7 @@ static void stub_emit_object_method(FILE *out, Iron_ObjectDecl *od, Iron_MethodD
  * A private object (one a public declaration names) is written without
  * `pub`. */
 static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog) {
-    stub_emit_leading(out, "", od->doc_comment, od->directives, od->directive_count);
+    stub_emit_comments(out, "", od->doc_comment, od->directives, od->directive_count, od->block_caps_known);
     stub_emit_borrow(out, "", (const Iron_Node *)od);
     fprintf(out, "%s%s%sobject %s", od->is_pub ? "pub " : "", od->is_threadsafe ? "threadsafe " : "",
             od->is_nocopy ? "nocopy " : "", od->name ? od->name : "?");
@@ -1828,13 +1842,9 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
         fprintf(out, "\n");
     }
 
-    /* Methods: walk prog->decls, collect any IRON_NODE_METHOD_DECL whose
-     * type_name == od->name && is_pub && !is_array_extension && !is_patch_member.
-     * Pitfall 4 lock: is_patch_member excludes methods sourced from
-     * `pub patch object T { ... }` even when a non-patch `pub object T`
-     * coexists in the same source, but for the methods of its interfaces.
-     * Sort alphabetically by method_name for
-     * diff stability. */
+    /* A patch contributes members to the library's own object, just
+     * like members in its body (#1637). Never add them to an imported
+     * object. Sort by method name for stable output. */
     Iron_MethodDecl **methods = NULL;
     size_t mc = 0, mcap = 0;
     for (int k = 0; k < prog->decl_count + prog->generic_template_count; k++) {
@@ -1853,18 +1863,11 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
             !stub_method_implements(od, prog, md->method_name) && !stub_method_taken(md))
             continue;
         if (md->is_array_extension) continue;
-        /* Pitfall 4: drop patch-sourced methods. A `drop` or `copy` block
-         * a patch gives the object is the object's block all the same. So
-         * is a method of an interface in its `impl` list, whether a patch
-         * writes it or it is the copy of the interface's default
-         * (iface_defaults.c): the archive defines it, and a consumer that
-         * did not see it declared made a copy of the default of its own, a
-         * second definition (#2886). The consumer does make the copies for
-         * the instances of a generic object. */
-        if (md->is_patch_member && !md->is_drop && !md->is_copy &&
-            (od->generic_param_count || !stub_method_implements(od, prog, md->method_name)))
+        if (md->is_patch_member && iron_stdlib_origin_is_stub_file(od->span.filename))
             continue;
-        if (!md->type_name || strcmp(md->type_name, od->name) != 0) continue;
+        /* A consumer copies defaults for the instances it makes. For
+         * ordinary objects the archive owns those copies (#2886). */
+        if (od->generic_param_count && md->is_iface_default) continue;
         if (mc == mcap) {
             mcap = mcap ? mcap * 2 : 4;
             methods = (Iron_MethodDecl **)realloc(methods, mcap * sizeof(*methods));
@@ -2365,7 +2368,7 @@ static Iron_ObjectDecl *stub_object_named(Iron_Program *prog, const char *name) 
 
 /* The private methods a generic body could call: those of the objects that
  * are not generic (a generic object is printed with all of its methods).
- * What a patch gives a type is not in a stub at all. */
+ * A template may call a private member supplied by a patch too. */
 static void stub_methods_collect(Iron_Program *prog) {
     size_t cap = 0;
     for (int k = 0; k < prog->decl_count + prog->generic_template_count; k++) {
@@ -2373,10 +2376,10 @@ static void stub_methods_collect(Iron_Program *prog) {
         if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
         Iron_MethodDecl *md = (Iron_MethodDecl *)d;
         if (md->is_pub || md->is_init || md->is_drop || md->is_copy || md->is_array_extension ||
-            md->is_patch_member || md->is_synth_accessor || !md->method_name || !md->type_name)
+            md->is_synth_accessor || !md->method_name || !md->type_name)
             continue;
         Iron_ObjectDecl *od = stub_object_named(prog, md->type_name);
-        if (!od || od->generic_param_count) continue;
+        if (!od || od->generic_param_count || iron_stdlib_origin_is_stub_file(od->span.filename)) continue;
         if (g_stub_method_count == cap) {
             cap = cap ? cap * 2 : 8;
             g_stub_methods = (StubMethod *)realloc(g_stub_methods, cap * sizeof(*g_stub_methods));
@@ -2499,10 +2502,8 @@ static int stub_print(Iron_Program *prog, FILE *out, const char ***globals) {
 static int stub_print_public(Iron_Program *prog, FILE *out) {
     if (g_stub_borrow && g_stub_borrow->begin)
         g_stub_borrow->begin(g_stub_borrow->ctx, out, g_stub_package);
-    /* 1. Bucket pub top-level decls by kind. is_patch objects are excluded
-     *    (Pitfall 4 lock); their grouped methods are implicitly excluded
-     *    because the per-object method walk only fires for collected pub
-     *    objects. */
+    /* 1. Bucket public declarations by kind. Collect the object itself
+     * once, never a separate declaration for a patch. */
     Iron_Node **pub_funcs   = NULL; size_t fc = 0, fcap = 0;
     Iron_Node **pub_objects = NULL; size_t oc = 0, ocap = 0;
     Iron_Node **pub_enums   = NULL; size_t ec = 0, ecap = 0;
@@ -2526,8 +2527,6 @@ static int stub_print_public(Iron_Program *prog, FILE *out) {
             }
             case IRON_NODE_OBJECT_DECL: {
                 Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
-                /* Pitfall 4: skip ANY object with is_patch == true even if
-                 * is_pub — patches are implementation details, not public API. */
                 if (od->is_pub && !od->is_patch) {
                     if (oc == ocap) {
                         ocap = ocap ? ocap * 2 : 8;
@@ -2608,7 +2607,8 @@ static int stub_print_public(Iron_Program *prog, FILE *out) {
      * never requested an instance. */
     for (int i = 0; i < prog->generic_template_count; i++) {
         Iron_Node *d = prog->generic_templates[i];
-        if (d->kind == IRON_NODE_OBJECT_DECL && ((Iron_ObjectDecl *)d)->is_pub) {
+        if (d->kind == IRON_NODE_OBJECT_DECL && ((Iron_ObjectDecl *)d)->is_pub &&
+            !((Iron_ObjectDecl *)d)->is_patch) {
             stub_emit_object(out, (Iron_ObjectDecl *)d, prog);
             emitted++;
             continue;

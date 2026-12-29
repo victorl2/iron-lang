@@ -296,6 +296,7 @@ add_library(iron_compiler STATIC
     src/analyzer/types.c
     src/analyzer/scope.c
     src/analyzer/resolve.c
+    src/analyzer/library.c
     src/analyzer/typecheck.c
     src/analyzer/typo_candidate.c
     src/analyzer/stdlib_prepend.c
@@ -312,6 +313,7 @@ add_library(iron_compiler STATIC
     src/analyzer/web_top_level_loader_check.c
     src/analyzer/init_check.c
     src/analyzer/take_check.c
+    src/analyzer/must_end.c
     src/analyzer/match_value.c
     src/analyzer/global_order.c
     src/analyzer/list_ownership.c
@@ -321,6 +323,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_raw.c
     src/analyzer/borrow_flow.c
     src/analyzer/borrow_empty.c
+    src/analyzer/borrow_conditions.c
     src/analyzer/borrow_consume.c
     src/analyzer/borrow_rc.c
     src/analyzer/borrow_places.c
@@ -392,6 +395,7 @@ add_library(iron_compiler STATIC
     src/fmt/layout.c
     src/fmt/migrate.c
     src/fmt/options.c
+    src/cli/toml.c        # the language server's facade reads `borrow_check`
     src/fmt/config_load.c
 )
 target_include_directories(iron_compiler PUBLIC src src/vendor)
@@ -707,6 +711,23 @@ function(iron_fixture_xfail out_var fixture_path)
     endforeach()
 endfunction()
 
+# The borrow-checker mode of a per-fixture row, by the rule of borrow_flag()
+# in tests/support/borrow_mode.sh: `--borrow-check=off` for a fixture that
+# test_borrow_corpora lists as one the checker refuses, nothing (the default,
+# which is on) for every other one.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/borrow_corpora/rejections.txt" _iron_refused)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/borrow_corpora/traps.txt" _iron_refused_traps)
+set(IRON_REFUSED_FIXTURES "\n${_iron_refused}\n${_iron_refused_traps}")
+function(iron_fixture_borrow out_var fixture_path)
+    file(RELATIVE_PATH _rel "${CMAKE_SOURCE_DIR}" "${fixture_path}")
+    string(FIND "${IRON_REFUSED_FIXTURES}" "\n${_rel} |" _at)
+    if(_at EQUAL -1)
+        set(${out_var} "" PARENT_SCOPE)
+    else()
+        set(${out_var} "--borrow-check=off" PARENT_SCOPE)
+    endif()
+endfunction()
+
 add_subdirectory(tests/unit)
 add_subdirectory(tests/lir)
 add_subdirectory(tests/hir)
@@ -763,6 +784,7 @@ add_subdirectory(bench/http)
 add_library(ironc_cli OBJECT
     src/cli/main.c
     src/cli/build.c
+    src/cli/build_manifest.c
     src/cli/borrow_audit.c
     src/cli/cc_cache.c
     src/cli/debug_locations.c
@@ -1747,10 +1769,10 @@ if(NOT WIN32)
     set -e; \
     F=\"${CMAKE_SOURCE_DIR}/src/stdlib/iron_time_web.c\"; \
     test -f \"$F\" || { echo 'FAIL: iron_time_web.c missing'; exit 1; }; \
-    for sym in Iron_time_now Iron_time_now_ms Iron_time_now_ns Iron_time_sleep Iron_time_since Iron_time_Timer Iron_timer_done Iron_timer_update Iron_timer_reset; do \
+    for sym in Iron_time_now Iron_time_now_ms Iron_time_now_ns Iron_time_sleep Iron_time_sleep_ns Iron_time_since Iron_time_Timer Iron_timer_done Iron_timer_update Iron_timer_reset; do \
       grep -q \"$sym\" \"$F\" || { echo \"FAIL: $sym missing from iron_time_web.c\"; exit 1; }; \
     done; \
-    echo 'OK: all 9 iron_time.h symbols present in iron_time_web.c'"
+    echo 'OK: all 10 iron_time.h symbols present in iron_time_web.c'"
     )
     set_tests_properties(test_iron_time_web_symbols PROPERTIES
         LABELS "unit;web-portability"
@@ -2106,6 +2128,18 @@ if(NOT WIN32)
         LABELS "integration"
         PASS_REGULAR_EXPRESSION "caps_smoke OK"
         TIMEOUT 600
+    )
+    # The record of what a program was built from (src/cli/build_manifest.h):
+    # it repeats, one change changes one entry, and it can be checked later.
+    add_test(
+        NAME test_build_manifest
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/build_manifest.sh
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_build_manifest PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "build_manifest OK"
+        TIMEOUT 3600
     )
     # [vendor.NAME] caps in iron.toml: the program's limit on a vendored
     # library, and the ways a library might get past it (#3275).
@@ -2539,6 +2573,13 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "bounded_moved_sweep (OK|SKIPPED)")
     endif()
+    # The String of an assertion's text is made where it fails (#3520).
+    if(NOT WIN32)
+        add_test(NAME test_assert_text
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/assert_text.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_assert_text PROPERTIES
+            LABELS "integration;codegen" TIMEOUT 300 PASS_REGULAR_EXPRESSION "assert_text OK")
+    endif()
     # min, max, clamp and abs of Ints are no calls (#3521).
     if(NOT WIN32)
         add_test(NAME test_int_builtins_inline
@@ -2655,6 +2696,12 @@ if(NOT WIN32)
         set_tests_properties(test_view_value_pins_library PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
             PASS_REGULAR_EXPRESSION "view_value_pins_library (OK|SKIPPED)")
+        # The operations of vectors run nothing, those given an array of
+        # numbers included: no view is pinned across them (#3637).
+        add_test(NAME test_view_simd_arrays
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/view_simd_arrays.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_view_simd_arrays PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 300 PASS_REGULAR_EXPRESSION "view_simd_arrays OK")
         # The built-in functions on numbers run nothing: no view is pinned
         # across them (#3409).
         add_test(NAME test_view_numeric_builtins
@@ -2948,6 +2995,14 @@ if(NOT WIN32)
             COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/iface_list_reverse/matrix.py $<TARGET_FILE:ironc> --jobs 4
         )
         set_tests_properties(test_iface_list_reverse PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800 PROCESSORS 4)
+        # The same for a reverse and a sort of every other list and of an
+        # array of fixed size (#3153).
+        add_test(
+            NAME test_list_reorder_lent
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/list_reorder_lent/matrix.py $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_list_reorder_lent PROPERTIES
             LABELS "integration;borrow" TIMEOUT 1800 PROCESSORS 4)
     endif()
     # A list of a library's objects that a library function returns
@@ -3302,6 +3357,16 @@ if(NOT WIN32)
         set_tests_properties(test_schedule_seed PROPERTIES
             LABELS "integration" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "schedule_seed OK")
+        # The jobs of a pool that several threads submit, in 100 interleavings
+        # (#3580).
+        add_test(
+            NAME test_pool_lanes_schedules
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/pool_lanes_schedules.sh
+                $<TARGET_FILE:test_runtime_pool_lanes> 1 100
+        )
+        set_tests_properties(test_pool_lanes_schedules PROPERTIES
+            LABELS "integration;ordering" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "pool_lanes_schedules OK")
     endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
@@ -3339,6 +3404,16 @@ if(NOT WIN32)
             LABELS "integration;borrow;tsan"
             PASS_REGULAR_EXPRESSION "foreign_callbacks OK"
             TIMEOUT 600
+        )
+        # Bytes that change while a program reads them through a view (#3610).
+        add_test(
+            NAME test_changing_bytes
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/changing_bytes.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_changing_bytes PROPERTIES
+            LABELS "integration;codegen"
+            PASS_REGULAR_EXPRESSION "changing_bytes OK"
+            TIMEOUT 900
         )
         # The happens-before litmus tests of manual 7.5.2 under the thread
         # sanitizer (#1162).
@@ -4510,6 +4585,17 @@ if(UNIX)
         LABELS "integration" TIMEOUT 1500 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "tuple_apart_matrix (OK|SKIPPED)")
 
+    # An init that panics drops the fields of self it has stored, each once,
+    # and nothing of its caller, of another object or of another thread
+    # (#2470).
+    add_test(NAME test_init_cleanup_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/init_cleanup_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_init_cleanup_matrix PROPERTIES
+        LABELS "integration" TIMEOUT 900 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "init_cleanup_matrix OK")
+
     # A value is owned however deep its type is nested (#3034, #2267): what
     # the innermost of 30 objects holds, by what each object holds the next
     # one in, by use. Each program does what it does with 3 objects, and
@@ -4546,6 +4632,17 @@ if(UNIX)
     set_tests_properties(test_view_change_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_change_matrix (OK|SKIPPED)")
+
+    # A place is compared the same however deep it lies (#1738): each hold by
+    # each route of a change at depths up to 24, with the verdict of the
+    # same program with a short path as the oracle. Only `check` runs.
+    add_test(NAME test_borrow_deep_places_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/borrow_deep_places_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_borrow_deep_places_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "borrow_deep_places_matrix OK")
 
     # The matrix of #2436: a writable view given to a function is a write
     # of an element whatever the function does. How the view is held by
@@ -4644,6 +4741,12 @@ if(UNIX)
             ${CMAKE_SOURCE_DIR}/tests/ci/test_fixture_tmp_paths.py
             ${CMAKE_SOURCE_DIR})
     set_tests_properties(test_fixture_tmp_paths PROPERTIES
+        LABELS "unit;ci" TIMEOUT 60)
+    # The source lists of the runtime bundles name files that exist (#3710).
+    add_test(NAME test_rt_bundle_sources
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/ci/test_rt_bundle_sources.py)
+    set_tests_properties(test_rt_bundle_sources PROPERTIES
         LABELS "unit;ci" TIMEOUT 60)
     add_test(NAME test_node_import_paths
         COMMAND ${Python3_EXECUTABLE}
@@ -5033,6 +5136,15 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_float_text_round_trip PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "float_text OK")
+        # A Float from its text: the bits of 200000 numbers against
+        # correctly rounded ones, the middle of two Floats among them, the
+        # form of a number, and the reason and position when there is none
+        # (#3395).
+        add_test(NAME test_float_read
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/float_read.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_float_read PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "float_read OK")
         # OS: an exit status outside 0..255 is a panic with the Iron line,
         # and shutdown_signal() is null before a signal, 15 after SIGTERM
         # and 2 after SIGINT (#1876).
@@ -5174,6 +5286,15 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_operands_lent PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=operandlent")
+    # A function value read out of a place that the function replaces while
+    # it runs (#3365): seeds of their own.
+    add_test(NAME prog_fuzz_borrow_operands_function
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_operands_function 1 100 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_operands_function_runtime)
+    set_tests_properties(prog_fuzz_borrow_operands_function PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=operandfn")
     # A pointer stored, its storage ended and the holder read, each under a
     # test of the same condition or of its negation (#3339): seeds of their
     # own, compared with the reference model, which runs each path by itself.
@@ -5184,6 +5305,31 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_paths PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=paths")
+    # The same for an object that is released, used and released again
+    # (#3386).
+    add_test(NAME prog_fuzz_borrow_freepaths
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_freepaths 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_freepaths_runtime)
+    set_tests_properties(prog_fuzz_borrow_freepaths PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=freepaths")
+    # Both, with a condition and its opposite written in other ways (#3387).
+    add_test(NAME prog_fuzz_borrow_condforms
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_condforms 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_condforms_runtime)
+    set_tests_properties(prog_fuzz_borrow_condforms PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=condforms")
+    # Both, with the conditions in a `var` that may change (#3387).
+    add_test(NAME prog_fuzz_borrow_condvars
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_condvars 1 200 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_condvars_runtime)
+    set_tests_properties(prog_fuzz_borrow_condvars PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=condvars")
     # A channel declared in a task, a closure or a parallel loop body that
     # carries a pointer to a local of a block ending before the receive
     # (#1639): seeds of their own as well.
@@ -6180,6 +6326,22 @@ if(Python3_EXECUTABLE)
                 PASS_REGULAR_EXPRESSION "ending_place_matrix (OK|SKIPPED)")
         endforeach()
     endif()
+    # A lock, a channel or an arena held directly by a value (#1871,
+    # #2990): every kind of holder (an optional, an array of fixed size, a
+    # bounded vector, a tuple, an enum payload, a map value) by what is
+    # done with it, under valgrind: each one is destroyed once, with what
+    # holds it. The four parts together are the whole matrix.
+    if(IRON_MATCHHELD_VALGRIND)
+        foreach(_part 0 1 2 3)
+            add_test(NAME test_lock_holders_matrix_${_part}
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lock_holders/matrix.py
+                    $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lock_holders_matrix_${_part}
+                    -j 1 --shard ${_part}/4)
+            set_tests_properties(test_lock_holders_matrix_${_part} PROPERTIES
+                LABELS "codegen;borrow" TIMEOUT 1800
+                PASS_REGULAR_EXPRESSION "lock_holders (OK|SKIPPED)")
+        endforeach()
+    endif()
     # A `drop` block that runs at the end of the program uses a `shared`
     # handle that ended before it (#2831): each run is compared with a
     # model of what it prints, under valgrind.
@@ -6518,21 +6680,21 @@ if(Python3_EXECUTABLE)
             PASS_REGULAR_EXPRESSION "for_round_nocopy_matrix (OK|SKIPPED)")
         # A call lent such a variable by value, or lent the element by a
         # stage, over an array of fixed size or a bounded vector: the
-        # object is recorded where the element lies by then (#3042). Every
-        # 37th of the 6914 programs, with those that lend the object itself
-        # out of the variable (#3106).
+        # object is recorded where the element lies by then (#3042), with
+        # those that lend the object itself out of the variable (#3106) and
+        # the same through a view (#3105). Every 97th of the 18707 programs.
         add_test(NAME test_for_round_lent_nocopy_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_nocopy_matrix.py
-                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 37 --valgrind)
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 97 --valgrind)
         set_tests_properties(test_for_round_lent_nocopy_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_lent_nocopy_matrix (OK|SKIPPED)")
         # The same where the element left its array by value and was stored
-        # again before the call (#3104): every 29th of the 288 programs,
+        # again before the call (#3104): every 31st of the 333 programs,
         # each run 18 times (what was done between and what is changed).
         add_test(NAME test_for_round_lent_stored_again_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_stored_again_matrix.py
-                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_stored_again_matrix -j 4 --stride 29 --valgrind)
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_stored_again_matrix -j 4 --stride 31 --valgrind)
         set_tests_properties(test_for_round_lent_stored_again_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_lent_stored_again_matrix (OK|SKIPPED)")
@@ -6767,6 +6929,12 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_element_unheld_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_element_unheld_matrix (OK|SKIPPED)")
+        # A function that only computes with numbers does not count the
+        # String it reads (#3532).
+        add_test(NAME test_text_read_by_numbers
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/text_read_by_numbers.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_text_read_by_numbers PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 300 PASS_REGULAR_EXPRESSION "text_read_by_numbers OK")
         # The pin of a view in a function with two parameters that are one
         # place only when the program runs (#3001): what the view is of and what
         # changes it, by how the two become one place, by whether they are.
@@ -6888,6 +7056,14 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_receiver_behind_handle_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "receiver_behind_handle_matrix (OK|SKIPPED)")
+        # The same guard where another thread asks for it (#3558), in every
+        # kind of build, under valgrind and the sanitizers.
+        add_test(NAME test_lent_guard_threads
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/lent_guard_threads.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests)
+        set_tests_properties(test_lent_guard_threads PROPERTIES
+            LABELS "codegen;borrow;tsan" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "lent_guard_threads OK")
         # The places a value lent by value is guarded in (#2390, #2580): a
         # part with a drop block, a nocopy object or a lock, by the place
         # the value lies in and the way the operand reaches it, by the
@@ -7029,6 +7205,14 @@ if(Python3_EXECUTABLE)
     set_tests_properties(stub_changes_fuzz_far PROPERTIES
         LABELS "borrow" TIMEOUT 900
         PASS_REGULAR_EXPRESSION "stub_changes_fuzz OK")
+    # Generated programs that use a view beside a task that has its list,
+    # against a model that knows the elements each view shows (#2440).
+    add_test(NAME lent_views_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/lent_views_fuzz.py
+            run $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_views_fuzz 1 600 -j2)
+    set_tests_properties(lent_views_fuzz PROPERTIES
+        LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lent_views_fuzz OK")
     # Tasks that reach a library's globals, checked against the stub and
     # against the source (#1721): every task gets the verdict of the
     # generator's model from both, and with `--same-name` the consumer
@@ -7289,6 +7473,13 @@ if(Python3_EXECUTABLE)
                     $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/stdlib_fuzz_${_sf_group} ${_sf_group})
             set_tests_properties(stdlib_fuzz_${_sf_group} PROPERTIES LABELS "stdlib" PROCESSORS 4 TIMEOUT 900)
         endforeach()
+        # A poller over many sockets (#3609): both backends, every checker
+        # mode, valgrind, the thread sanitizer, the limit on open files.
+        add_test(NAME test_net_poller
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/net_poller.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests ${CMAKE_BINARY_DIR}/net_poller)
+        set_tests_properties(test_net_poller PROPERTIES
+            LABELS "integration;networking" PROCESSORS 4 TIMEOUT 1800)
         add_test(NAME log_fuzz
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/log_fuzz.py
                 --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/log_fuzz)
@@ -7657,7 +7848,7 @@ if(NOT WIN32)
 
     add_test(
         NAME v4_4.3-unchecked-ptr_happy
-        COMMAND ${CMAKE_BINARY_DIR}/ironc build
+        COMMAND ${CMAKE_BINARY_DIR}/ironc build --borrow-check=off
                 ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.3-unchecked-ptr/happy.iron
         WORKING_DIRECTORY /tmp
     )
@@ -7671,7 +7862,7 @@ if(NOT WIN32)
 
     add_test(
         NAME v4_4.3-unchecked-ptr_boundary_box_unwrap
-        COMMAND ${CMAKE_BINARY_DIR}/ironc build
+        COMMAND ${CMAKE_BINARY_DIR}/ironc build --borrow-check=off
                 ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.3-unchecked-ptr/boundary_box_unwrap.iron
         WORKING_DIRECTORY /tmp
     )
@@ -7699,7 +7890,7 @@ if(NOT WIN32)
 
     add_test(
         NAME v4_4.3-unchecked-ptr_boundary_box_isnull
-        COMMAND ${CMAKE_BINARY_DIR}/ironc build
+        COMMAND ${CMAKE_BINARY_DIR}/ironc build --borrow-check=off
                 ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.3-unchecked-ptr/boundary_box_isnull.iron
         WORKING_DIRECTORY /tmp
     )
@@ -7713,7 +7904,7 @@ if(NOT WIN32)
 
     add_test(
         NAME v4_4.3-unchecked-ptr_panic_box_unwrap_null
-        COMMAND ${CMAKE_BINARY_DIR}/ironc build
+        COMMAND ${CMAKE_BINARY_DIR}/ironc build --borrow-check=off
                 ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.3-unchecked-ptr/panic_box_unwrap_null.iron
         WORKING_DIRECTORY /tmp
     )
@@ -7841,9 +8032,10 @@ if(NOT WIN32)
         closure_captures_rc
     )
     foreach(_fix IN LISTS _PHASE_26_POS_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.8-rc-policy/${_fix}.iron")
         add_test(
             NAME v4_4.8-rc-policy_${_fix}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.8-rc-policy/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.8-rc-policy/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.8-rc-policy/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.8-rc-policy/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         iron_fixture_xfail(_xf "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.8-rc-policy/${_fix}.iron")
@@ -7944,9 +8136,10 @@ if(NOT WIN32)
         boundary_block_freed_when_weak_zero
     )
     foreach(_fix IN LISTS _PHASE_27_POS_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.9-weak-rc-policy/${_fix}.iron")
         add_test(
             NAME v4_4.9-weak-rc-policy_${_fix}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.9-weak-rc-policy/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.9-weak-rc-policy/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.9-weak-rc-policy/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.9-weak-rc-policy/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         iron_fixture_xfail(_xf "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.9-weak-rc-policy/${_fix}.iron")
@@ -7997,7 +8190,7 @@ if(NOT WIN32)
 
     add_test(
         NAME v4_4.12-debug-leak_unreachable_free
-        COMMAND /bin/sh -c "${CMAKE_BINARY_DIR}/ironc check ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.12-debug-leak/unreachable_free.iron 2>&1 | grep -qF W0607"
+        COMMAND /bin/sh -c "${CMAKE_BINARY_DIR}/ironc check --borrow-check=off ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.12-debug-leak/unreachable_free.iron 2>&1 | grep -qF W0607"
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(v4_4.12-debug-leak_unreachable_free PROPERTIES
@@ -8259,7 +8452,7 @@ if(NOT WIN32)
     # asserts the expected panic substring appears in the binary's stderr.
     add_test(
         NAME v4_3.7-arena_panic_after_reset
-        COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/b\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/3.7-arena/panic_after_reset.iron && actual=\$(\"\$d/b\" 2>&1 || true) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/3.7-arena/panic_after_reset.expected) && echo \"\$actual\" | grep -qF \"\$expected\" && rm -rf \"\$d\""
+        COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build --borrow-check=off -o \"\$d/b\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/3.7-arena/panic_after_reset.iron && actual=\$(\"\$d/b\" 2>&1 || true) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/3.7-arena/panic_after_reset.expected) && echo \"\$actual\" | grep -qF \"\$expected\" && rm -rf \"\$d\""
         WORKING_DIRECTORY /tmp
     )
 
@@ -8309,9 +8502,10 @@ if(NOT WIN32)
         comptime_pair
     )
     foreach(_fix IN LISTS _PHASE_29_TRAP_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.10-rc-elision/${_fix}.iron")
         add_test(
             NAME v4_4.10-rc-elision_${_fix}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.10-rc-elision/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.10-rc-elision/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.10-rc-elision/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.10-rc-elision/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         iron_fixture_xfail(_xf "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.10-rc-elision/${_fix}.iron")
@@ -8350,6 +8544,7 @@ if(NOT WIN32)
         polymorphic_dispatch
     )
     foreach(_fix IN LISTS _PHASE_30_TRAP_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.iron")
         set(_fixsrc "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.iron")
         # An @expect-panic fixture must exit through the named panic after
         # printing exactly its .expected stdout.
@@ -8358,13 +8553,13 @@ if(NOT WIN32)
             string(REGEX REPLACE "^(--|//) @expect-panic:[ ]*" "" _panic_msg "${_panic_line}")
             add_test(
                 NAME v4_4.11-ptr-check-elision_${_fix}
-                COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${_fixsrc} && if \"\$d/${_fix}\" >\"\$d/out\" 2>\"\$d/err\"; then exit 1; fi && [ \"\$(cat \"\$d/out\")\" = \"\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.expected)\" ] && grep -qF \"${_panic_msg}\" \"\$d/err\" && rm -rf \"\$d\""
+                COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${_fixsrc} && if \"\$d/${_fix}\" >\"\$d/out\" 2>\"\$d/err\"; then exit 1; fi && [ \"\$(cat \"\$d/out\")\" = \"\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.expected)\" ] && grep -qF \"${_panic_msg}\" \"\$d/err\" && rm -rf \"\$d\""
                 WORKING_DIRECTORY /tmp
             )
         else()
             add_test(
                 NAME v4_4.11-ptr-check-elision_${_fix}
-                COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${_fixsrc} && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+                COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${_fixsrc} && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
                 WORKING_DIRECTORY /tmp
             )
         endif()
@@ -8394,9 +8589,10 @@ if(NOT WIN32)
         tight_loop
     )
     foreach(_fix IN LISTS _PHASE_30_BENCH_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.iron")
         add_test(
             NAME v4_4.11-ptr-check-elision_${_fix}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         set_tests_properties(v4_4.11-ptr-check-elision_${_fix} PROPERTIES
@@ -8510,7 +8706,7 @@ if(NOT WIN32)
     # NOT WILL_FAIL — it runs and must pass on a clang host.
     add_test(
         NAME v4_7.5-stdlib_box_roundtrip
-        COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/box_roundtrip\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/box_roundtrip.iron && actual=\$(\"\$d/box_roundtrip\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/box_roundtrip.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+        COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build --borrow-check=off -o \"\$d/box_roundtrip\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/box_roundtrip.iron && actual=\$(\"\$d/box_roundtrip\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/box_roundtrip.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
         WORKING_DIRECTORY /tmp
     )
     set_tests_properties(v4_7.5-stdlib_box_roundtrip PROPERTIES
@@ -8554,9 +8750,10 @@ if(NOT WIN32)
         set_basic              # STDLIB-04 (needs method surface + OQ-02)
     )
     foreach(_fix IN LISTS _PHASE_33_BUILDRUN_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.iron")
         add_test(
             NAME v4_7.5-stdlib_${_fix}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         # Both entries above are unimplemented surfaces (list copy-on-assign,
@@ -8592,9 +8789,10 @@ if(NOT WIN32)
         ptr_cast               # Round-trip through *unchecked Void
     )
     foreach(_fix IN LISTS _PHASE_33_NOCOPY_BUILDRUN_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.iron")
         add_test(
             NAME v4_7.5-stdlib_${_fix}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         set_tests_properties(v4_7.5-stdlib_${_fix} PROPERTIES
@@ -8698,11 +8896,12 @@ if(NOT WIN32)
         4.5-bounded-vector/checked_index_write
     )
     foreach(_fixrel IN LISTS _V4_AGGPARITY_RUN_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron")
         string(REPLACE "/" "_" _fixname "${_fixrel}")
         get_filename_component(_fixbase "${_fixrel}" NAME)
         add_test(
             NAME v4_${_fixname}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fixbase}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron && actual=\$(\"\$d/${_fixbase}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fixbase}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron && actual=\$(\"\$d/${_fixbase}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         iron_fixture_xfail(_xf "${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron")
@@ -8724,10 +8923,11 @@ if(NOT WIN32)
         4.5-bounded-vector/checked_index_write_oob
     )
     foreach(_fixrel IN LISTS _V4_AGGPARITY_PANIC_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron")
         string(REPLACE "/" "_" _fixname "${_fixrel}")
         add_test(
             NAME v4_${_fixname}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/b\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron && actual=\$(\"\$d/b\" 2>&1 || true) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.expected) && echo \"\$actual\" | grep -qF \"\$expected\" && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/b\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron && actual=\$(\"\$d/b\" 2>&1 || true) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.expected) && echo \"\$actual\" | grep -qF \"\$expected\" && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         iron_fixture_xfail(_xf "${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron")

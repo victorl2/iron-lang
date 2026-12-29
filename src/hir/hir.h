@@ -706,6 +706,8 @@ struct IronHIR_Func {
     /* True for an object's `init`: its fields start uninitialized, so field
      * writes there never release / drop a previous value. */
     bool               is_init;
+    /* True for an object's `drop` block. */
+    bool               is_drop;
     /* The closing brace of the body: the location of the implicit return
      * and of the scope-exit cleanup before it (--debug line mapping). */
     Iron_Span          end_span;

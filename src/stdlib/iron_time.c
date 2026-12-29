@@ -79,22 +79,28 @@ int64_t Iron_time_now_ns(void) {
  * (iron_os.c sends the signal on to it from any other thread), so the
  * loop of the main thread that sleeps and polls OS.shutdown_signal()
  * wakes at once. On Windows a console control handler interrupts nothing:
- * the sleep is iron_os_sleep_ms (iron_os.c), which for the main thread
+ * the sleep is iron_os_sleep_ns (iron_os.c), which for the main thread
  * waits on the event that handler sets (#2224). */
 #ifdef _WIN32
-void iron_os_sleep_ms(int64_t ms);
+void iron_os_sleep_ns(int64_t ns);
 #endif
-void Iron_time_sleep(int64_t ms) {
-    if (iron_sched_sleep_ms(ms)) return;
-    if (ms <= 0) return;
+void Iron_time_sleep_ns(int64_t ns) {
+    if (iron_sched_sleep_ns(ns)) return;
+    if (ns <= 0) return;
 #ifdef _WIN32
-    iron_os_sleep_ms(ms);
+    iron_os_sleep_ns(ns);
 #else
     struct timespec ts;
-    ts.tv_sec  = (time_t)(ms / 1000);
-    ts.tv_nsec = (long)((ms % 1000) * 1000000L);
+    ts.tv_sec  = (time_t)(ns / 1000000000);
+    ts.tv_nsec = (long)(ns % 1000000000);
     (void)nanosleep(&ts, NULL);
 #endif
+}
+
+/* A count of milliseconds past what nanoseconds hold is 292 years. */
+void Iron_time_sleep(int64_t ms) {
+    if (ms < 0) ms = 0;
+    Iron_time_sleep_ns(ms > INT64_MAX / 1000000 ? INT64_MAX : ms * 1000000);
 }
 
 /* ── Elapsed time ────────────────────────────────────────────────────────── */

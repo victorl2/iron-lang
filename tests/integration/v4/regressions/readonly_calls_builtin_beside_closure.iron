@@ -1,0 +1,34 @@
+-- A `readonly` method that calls a built-in function does no I/O because the
+-- program has a closure of as many parameters that holds a value whose `drop`
+-- prints. `range` was taken for a function value that may be that closure
+-- (E0278).
+object Conn {
+    val id: Int
+    val name: String
+    init(id: Int) {
+        self.id = id
+        self.name = "connection {id}, a name long enough for the heap"
+    }
+    drop { println("drop {self.name}") }
+}
+
+object Numbers {
+    var xs: [Int]
+    init() { self.xs = [3, 4, 5] }
+    readonly func total() -> Int { return sum_of(self.xs) }
+}
+
+func sum_of(xs: [Int]) -> Int {
+    var sum = 0
+    for i in range(len(xs)) { sum += xs[i] }
+    return sum
+}
+
+func ask(f: func(Int) -> Int) -> Int { return f(70) }
+
+func main() {
+    val c = Conn(1)
+    -- The closure ends its own copy of `c`.
+    println("{ask(func(k: Int) -> Int { return c.id + k })}")
+    println("{Numbers().total()}")
+}

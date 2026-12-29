@@ -187,7 +187,7 @@ def main():
         src = tmp / "randomized.iron"
         exe = tmp / "randomized"
         src.write_text(source, encoding="utf-8")
-        subprocess.run([args.ironc, "build", str(src), "--release", "-o", str(exe)],
+        subprocess.run([args.ironc, "build", "--borrow-check=off", str(src), "--release", "-o", str(exe)],
                        check=True)
         command = [str(exe)]
         if args.valgrind:

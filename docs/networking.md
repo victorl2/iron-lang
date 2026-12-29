@@ -1009,6 +1009,137 @@ zero is a packet whose `data` is empty; no datagram within the budget is
 to 9216 bytes by default, `net.inet.udp.maxdgram`). Binding a port that
 another socket has bound is `NetError.AddressInUse`.
 
+<!-- unreleased -->
+## Waiting for many sockets
+
+A read, a write or an accept waits for one socket. A program that uses only
+those needs a task, and so a thread, for every connection it waits on. A
+`NetPoller` watches any number of sockets, and `wait` gives those that are
+ready, so one task can serve thousands of connections:
+
+```iron
+import net
+
+-- Serves until the poller is closed: every client gets back what it sends.
+func serve(poller: NetPoller, listener: TcpListener) {
+    var clients: Map[Int, TcpSocket] = {}
+    var next_token = 1
+    while true {
+        match poller.wait(60000) {
+            Result.Ok(ready) -> {
+                for r in ready {
+                    if r.token == 0 {
+                        match TcpListener.accept(listener, 0) {
+                            Result.Ok(client) -> {
+                                if poller.add(client, next_token, NetInterest.Read).is_ok() {
+                                    clients.put(next_token, client)
+                                    next_token += 1
+                                }
+                            }
+                            Result.Err(_) -> {}
+                        }
+                    } else {
+                        val client = clients.get(r.token)
+                        if not answer(client) {
+                            TcpSocket.close(client)    -- the poller forgets it too
+                            clients.remove(r.token)
+                        }
+                    }
+                }
+            }
+            Result.Err(e) -> {
+                match e {
+                    NetError.TimedOut(_, _, _) -> {}    -- a quiet minute
+                    else -> return
+                }
+            }
+        }
+    }
+}
+
+-- False when the connection is to be closed. A real server keeps what a
+-- write could not send; see below.
+func answer(client: TcpSocket) -> Bool {
+    match TcpSocket.read(client, 4096, 0) {
+        Result.Ok(data) -> {
+            if data == null { return false }
+            return TcpSocket.write(client, data, 0).is_ok()
+        }
+        Result.Err(_) -> return false
+    }
+    return false
+}
+
+func main() {
+    val listener = Net.tcp_listen("127.0.0.1", 9000).expect("port 9000 is free")
+    val poller = Net.poller().expect("a poller")
+    poller.add(listener, 0, NetInterest.Read).expect("the listener is open")
+    serve(poller, listener)
+}
+```
+
+- `poller.add(socket, token, interest)` watches a `TcpSocket`, a
+  `TcpListener` or a `UdpSocket` for `NetInterest.Read`, `Write`, `Both` or
+  `Neither`. The token is an `Int` of the program's choice that `wait` gives
+  back; the poller does not look at it. A listener is ready to read when a
+  connection waits to be accepted.
+- `poller.change(socket, interest)` watches it for something else and keeps
+  its token. `poller.remove(socket)` stops watching it.
+- `poller.wait(timeout)` gives a list of `NetReady`, each with `token`,
+  `readable` and `writable`: at most 1024, and the next wait gives the
+  others. When nothing is ready within the budget the error is
+  `NetError.TimedOut`.
+- `poller.wake()` ends one wait early, with an empty list. It is for a loop
+  that also takes work from other tasks: leave the work, then wake. One that
+  comes while no task waits is kept for the next wait.
+- `poller.close()` makes every wait fail with `NetError.Closed`;
+  `poller.count()` is how many sockets are watched.
+
+**A socket is given for as long as it is ready.** What one read leaves is
+reported again by the next wait, so nothing is lost by reading a part. For
+the same reason a socket that is watched for `Write` is given by almost
+every wait: most sockets have room most of the time. Watch for `Write` only
+while there is something left to send.
+
+**After a wait, use a timeout of 0.** `read`, `write`, `accept` and
+`recvfrom` then try once and do not wait. A write that does not fit is
+`NetError.TimedOut` with the number of bytes that were taken: keep the rest,
+watch for `Write`, and go on when the socket is given again. A server that
+stops reading from a client while it has an answer left for it (watching for
+`Write` alone) does not fill its memory for a client that never reads.
+
+**A peer that closed, or a connection that failed,** makes the socket ready
+for whatever it is watched for, and the read or the write that follows says
+which it was. A socket watched for `Neither` reports nothing at all.
+
+**The poller owns no socket.** Closing a socket through any copy of its
+value removes it from the poller, and closing the poller, or the end of its
+last handle, leaves the sockets open. A socket is in one poller at a time:
+adding it again is `NetError.InvalidArgument("socket")`, and adding one that
+is closed is `NetError.Closed`.
+
+**Every method may be called from any task,** also while another one waits,
+and takes effect in that wait. After `remove` or a close no wait that starts
+later gives the socket; one that is just returning in another task still may.
+Several tasks can wait on one poller, but they can be given the same socket;
+to use several processors, give each task a poller of its own.
+
+The number of open files is limited by the system (`ulimit -n`), and every
+connection is one. Past the limit `accept` and `tcp_dial` give
+`NetError.Other` with the system's error number. The connection still waits
+then, so the listener stays ready: set it to `NetInterest.Neither` until a
+connection has been closed.
+
+The poller uses epoll on Linux and kqueue on macOS and the BSDs, whose cost
+depends on how many sockets are ready. On Windows it uses `WSAPoll`, whose
+cost depends on how many are watched.
+
+A `WebSocket`, an `HttpConnection` and a TLS connection cannot be added: they
+keep bytes they have already read, so a quiet socket would not mean that
+there is nothing to read. For HTTP use
+[`Http.poller`](#many-keep-alive-clients-httppoller).
+<!-- /unreleased -->
+
 ## DNS and addresses
 
 ```iron
@@ -1248,6 +1379,7 @@ in one task stops a receive in another.
 | `HttpConnection.upgrade_websocket(connection, request, max_message_bytes, timeout)` | Validate an upgrade and take over the connection. |
 | `WebSocket.send_text`, `WebSocket.send_bytes`, `WebSocket.receive`, `WebSocket.close` | Frames and the closing handshake. |
 | `Net.tcp_dial`, `TcpSocket.read`, `TcpSocket.write`, `TcpSocket.close` | TCP. |
+| <!-- unreleased -->`Net.poller()`, `poller.add(socket, token, interest)`, `poller.change`, `poller.remove`, `poller.wait(timeout)`, `poller.wake()` | Wait for many sockets at once.<!-- /unreleased --> |
 | `Net.udp_bind`, `Net.udp_sendto_v4`, `UdpSocket.recvfrom`, `UdpSocket.close` | UDP. |
 | `Net.lookup_host`, `IPv4Addr.parse`, `IPv6Addr.parse` | DNS and addresses. |
 | `IO.read_file_max`, `IO.write_file`, `IO.append_file`, `IO.file_info`, `IO.copy_file`, `IO.move_file` | Bounded binary file operations; each returns a `Result` with an `IOError`. |

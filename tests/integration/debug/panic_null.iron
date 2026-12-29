@@ -1,7 +1,7 @@
 object Sample {
     val value: Int
 }
-
+//iron:noborrow: shows the stop of a null Box
 func main() {
     val before = 7
     val b: Box[Sample] = Box.null()
