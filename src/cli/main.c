@@ -12,6 +12,7 @@
 /* On Windows util/os.h brings windows.h and process.h (_beginthreadex). */
 
 #include "cli/build.h"
+#include "analyzer/check_reuse.h"
 #include "cli/build_manifest.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_config.h"
@@ -650,6 +651,11 @@ static int ironc_command(int argc, char **argv) {
             iron_warnings_as_errors_set(true);
         } else if (strcmp(argv[i], "--no-warnings-as-errors") == 0) {
             iron_warnings_as_errors_set(false);
+        } else if (strcmp(argv[i], "--check-overflow") == 0) {
+            /* The last of the two wins, as above. */
+            iron_check_overflow_set(true);
+        } else if (strcmp(argv[i], "--no-check-overflow") == 0) {
+            iron_check_overflow_set(false);
         } else if (strncmp(argv[i], "--result-cache-dir=", 19) == 0) {
             /* Written by `iron`: where the package keeps the results of whole
              * commands. iron_result_cache_begin has read it. */
@@ -963,6 +969,7 @@ static int ironc_command(int argc, char **argv) {
             fprintf(stderr, "%s check: missing source file\n", IRON_BINARY_NAME);
             return 1;
         }
+        iron_check_reuse_command(argc, argv);
         IronCheckOpts check_opts = { .report_borrow = report_borrow,
                                      .borrow_entry = borrow_entry, .json = format_json,
                                      .why_summary = why_summary_arg,

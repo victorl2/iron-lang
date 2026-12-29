@@ -71,7 +71,13 @@
  * (`passes(N:S)param(M)`, #2991). In a stub of an older format a function
  * with a parameter that is a function of functions gives it any.
  *
- * Format 13 names the archive in a clash on a global of another library,
+ * Format 13 adds the summary items for handles (#3664): `changes(a)`,
+ * `writes-shared(a)`, `writes-within(a)`, `hands(a>result)`,
+ * `hands-part(a>b)` and `globals(o: g)`, `globals(h: g)`. In a stub of an
+ * older format a function says nothing of the objects behind the handles
+ * it is given: a call of it is accepted, as it was.
+ *
+ * Format 14 names the archive in a clash on a global of another library,
  * `extern(NAME)in(PACKAGE)`, even when the global is private (#3767). */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
@@ -85,7 +91,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 13
+#define IRON_STUB_BORROW_VERSION 14
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot

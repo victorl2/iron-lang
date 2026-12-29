@@ -496,7 +496,14 @@ static Iron_Node *global_decl_init(Iron_Node *decl) {
 static bool g_lower_archive = false;
 static char g_archive_word[256];
 
-void iron_hir_lower_set_archive(const char *package) {
+/* The private globals a generic body in the stub needs. Keep these
+ * per binding: a destructuring can export just one of its names. */
+static struct { char *key; int value; } *g_stub_globals;
+
+void iron_hir_lower_set_archive(const char *package, const char **private_globals) {
+    shfree(g_stub_globals);
+    for (ptrdiff_t i = 0; i < arrlen(private_globals); i++)
+        shput(g_stub_globals, (char *)private_globals[i], 1);
     g_lower_archive = package != NULL;
     iron_origin_package_word(package, g_archive_word, sizeof(g_archive_word));
 }
@@ -515,7 +522,9 @@ static bool global_decl_always_active(Iron_Node *decl) {
     if (global_decl_init(decl)) return true;
     bool is_pub = decl->kind == IRON_NODE_VAR_DECL ? ((Iron_VarDecl *)decl)->is_pub
                                                    : ((Iron_ValDecl *)decl)->is_pub;
-    return g_lower_archive && is_pub;
+    /* A bare var has no initializer and the library may never use it. */
+    return g_lower_archive && (is_pub || (g_stub_globals && decl->kind == IRON_NODE_VAR_DECL &&
+        shgeti(g_stub_globals, ((Iron_VarDecl *)decl)->name) >= 0));
 }
 
 /* Remove module-global names from a capture list (compacts in place; returns
@@ -940,8 +949,9 @@ static void plan_user_func_names(IronHIR_LowerCtx *ctx) {
             continue;
         const char *word = NULL;
         if (packages && iron_origin_is_library_stub(fd->span.filename)) {
-            /* A generic body instantiated here belongs to this build. */
-            if (fd->body && fd->body->kind == IRON_NODE_BLOCK &&
+            /* A generic body instantiated here belongs to this build,
+             * even when it has no statements. */
+            if (!fd->is_generic_instance && fd->body && fd->body->kind == IRON_NODE_BLOCK &&
                 ((Iron_Block *)fd->body)->stmt_count == 0)
                 word = shget(packages, fd->span.filename);
         } else if (g_lower_archive && iron_stdlib_origin_classify(fd->span.filename) != 1) {
@@ -2289,6 +2299,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_Expr *one     = iron_hir_expr_int_lit(mod, 1, int_ty, s0);
             IronHIR_Expr *inc     = iron_hir_expr_binop(mod, IRON_HIR_BINOP_ADD,
                                                          i_ref2, one, int_ty, s0);
+            inc->binop.counter = true;
             IronHIR_Expr *i_tgt   = iron_hir_expr_ident(mod, loop_var,
                                                           fs->var_name, int_ty, s0);
             IronHIR_Stmt *inc_stmt = iron_hir_stmt_assign(mod, i_tgt, inc, s0);
@@ -3109,7 +3120,21 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         Iron_InterpString *is = (Iron_InterpString *)node;
         IronHIR_Expr **parts = NULL;
         for (int i = 0; i < is->part_count; i++) {
-            IronHIR_Expr *p = lower_expr_hir(ctx, is->parts[i]);
+            /* The checker wrote the to_string() call of an interpolated `T?`
+             * and typed its receiver `T` (#3686): the value is the `T?`,
+             * and the call is made below, where there is one. */
+            Iron_Node *part = is->parts[i];
+            Iron_ExprNode *opt = NULL;
+            Iron_Type *payload = NULL;
+            if (part && part->kind == IRON_NODE_METHOD_CALL &&
+                ((Iron_MethodCallExpr *)part)->receiver_is_optional) {
+                part = ((Iron_MethodCallExpr *)part)->object;
+                opt = (Iron_ExprNode *)part;
+                payload = opt->resolved_type;
+                opt->resolved_type = iron_type_make_nullable(mod->arena, payload);
+            }
+            IronHIR_Expr *p = lower_expr_hir(ctx, part);
+            if (opt) opt->resolved_type = payload;
             /* A checked pointer to a scalar interpolates as its pointee,
              * like an unchecked one, through a generation checked load. */
             if (p && p->type && p->type->kind == IRON_TYPE_PTR &&
@@ -4228,7 +4253,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                 f->end_span.line = fd->body->span.end_line;
             }
             bool bodiless =
-                fd->body && fd->body->kind == IRON_NODE_BLOCK &&
+                !fd->is_generic_instance && fd->body && fd->body->kind == IRON_NODE_BLOCK &&
                 ((Iron_Block *)fd->body)->stmt_count == 0 &&
                 iron_stdlib_origin_is_stub_file(fd->span.filename);
             /* A function of a library stub is an Iron function defined in
@@ -4354,7 +4379,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                  * user method is an ordinary method with a self param.
                  * Treating it as a stub dropped self and left the symbol
                  * undefined at link time. */
-                if (blk->stmt_count == 0 &&
+                if (!md->is_generic_instance && blk->stmt_count == 0 &&
                     iron_stdlib_origin_is_stub_file(md->span.filename))
                     is_stub = true;
             }
@@ -5311,6 +5336,8 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
         globals[gi].is_pub     = decl->kind == IRON_NODE_VAR_DECL
                                      ? ((Iron_VarDecl *)decl)->is_pub
                                      : vd->is_pub;
+        if (g_stub_globals && shgeti(g_stub_globals, nm) >= 0)
+            globals[gi].is_pub = true;
         {
             ptrdiff_t ci = shgeti(const_inits, nm);
             globals[gi].const_init = ci >= 0 ? const_inits[ci].value : NULL;

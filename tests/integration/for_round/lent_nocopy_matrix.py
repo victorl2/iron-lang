@@ -37,7 +37,12 @@ otherwise.
           changes it itself; `fieldvec`, in an array in a field; `eachfield`,
           in the function of a `forEach`), and the element itself (`bare`,
           `barerecv`, `barecallee`, and `eachbare`, where the function of
-          the `forEach` hands on what it was lent)
+          the `forEach` hands on what it was lent).
+          The object in an array in a field, read through a view of that
+          array (#3688): lent out of the view (`viewfield`; `viewrecv`, the
+          receiver; `viewcallee`; `viewnumber`; `viewpart`, a part of an
+          element of the view), and the view itself given to the callee
+          (`viewgiven`, `viewgivencallee`)
   cont    a growable list, one kept in columns (`rows`),
           an array of fixed size, a bounded vector, a list in rows whose
           type another list keeps in columns (`beside`, #3107)
@@ -256,10 +261,28 @@ KINDS['bare'] = ('''nocopy object H {
 ''', 'H', 'H', 'x', 'p.text()', '{at}.shut()', '{at}.text()', None)
 for name in ('barerecv', 'barecallee', 'eachbare'):
     KINDS[name] = KINDS['bare']
+for name in ('viewfield', 'viewrecv', 'viewcallee', 'viewnumber'):
+    KINDS[name] = KINDS['fieldvec'][:3] + ('x.cs.view()[1]',) + KINDS['fieldvec'][4:]
+KINDS['viewpart'] = ('''object W {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+object H {
+    var n: Int
+    var ws: [W; 2]
+    init(i: Int) {
+        self.n = i
+        self.ws = [W(i + 40), W(i)]
+    }
+}
+''', 'H', 'Conn', 'x.ws.view()[1].c', 'p.text()', '{at}.ws[1].c.shut()', '{at}.ws[1].c.text()', '{at}.ws[1].c = Conn(77)')
+KINDS['viewgiven'] = KINDS['fieldvec'][:2] + ('View[Conn]', 'x.cs.view()', 'p[1].text()') + KINDS['fieldvec'][5:]
+KINDS['viewgivencallee'] = KINDS['viewgiven']
 OPTIONAL = ('optel', 'optpart')
 STAGES = ('each', 'eachpart', 'eachnumber', 'eachfield', 'eachbare')
 OWN_TYPE = ('field', 'fieldnumber', 'fieldrecv', 'fieldcallee', 'fieldvec', 'eachfield', 'bare', 'barerecv',
-            'barecallee', 'eachbare')
+            'barecallee', 'eachbare', 'viewfield', 'viewrecv', 'viewcallee', 'viewnumber', 'viewpart',
+            'viewgiven', 'viewgivencallee')
 CONTS = ('list', 'rows', 'array', 'bvec', 'beside')
 
 
@@ -269,7 +292,7 @@ def outlives(kind, cont, through='name', where='round'):
     before the call recorded it (#3106). A loop over a view that is held
     or was given guards no more of a list than of an array, and neither does
     the function that captured the variable (#3107)."""
-    return (kind in ('fieldrecv', 'barerecv', 'fieldnumber') or
+    return (kind in ('fieldrecv', 'barerecv', 'fieldnumber', 'viewrecv', 'viewnumber', 'viewgiven', 'viewgivencallee') or
             (kind in ('fieldcallee', 'barecallee') and
              (cont in ('array', 'bvec') or through in ('held', 'given') or where in ('lambda', 'nested', 'task'))))
 
@@ -298,7 +321,7 @@ def program(kind, cont, loc, before, target, through='name', where='round'):
     there = {'shared': 'g.inner.xs', 'elem': 'gs[0].xs', 'column': 'gs[0].xs', 'inlist': 'gs[0].xs',
              'inarray': 'g.boxes[0].xs'}.get(loc, 'g.xs')
     here = {'self': 'self.xs', 'param': 'xs', 'inlist': 'o.xs', 'inarray': 'o.xs'}.get(loc, there)
-    conn = NUMBER if kind in ('number', 'eachnumber', 'fieldnumber') else CONN + ('    drop { drops = drops + 1 }\n' if kind == 'drop' else '') + '}\n'
+    conn = NUMBER if kind in ('number', 'eachnumber', 'fieldnumber', 'viewnumber') else CONN + ('    drop { drops = drops + 1 }\n' if kind == 'drop' else '') + '}\n'
 
     def at_id(name, params, ret, body, other):
         """A function that finds the element with the number `id`."""
@@ -416,6 +439,13 @@ def expected(kind, cont, loc, before, target, through='name', where='round'):
         return 'view'           # the array a view is of does not move where a task is started (#3004)
     if kind == 'drop' and before in ('replace', 'object'):
         return 'guarded'        # the round keeps an object with a `drop` block (#2398)
+    if through == 'given' and loc in ('inlist', 'inarray') and cont in ('array', 'bvec'):
+        # The function is given a view of the array in the variable of the
+        # loop around it, a copy: changing any element where it is, or their
+        # order, stops while the function runs (#3688). One that is replaced
+        # leaves the old one in the variable.
+        if before in ('reverse', 'insert', 'remove') or target == 'other':
+            return 'stop'
     if kind == 'drop' and before == 'remove' and loc in ('inlist', 'inarray'):
         return 'removed'        # and here it does not let it leave the vector
     if kind == 'eachbare' and cont == 'list' and target == 'own':

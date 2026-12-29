@@ -580,6 +580,14 @@ bool iron_row_find_slow(const void *place, IronRowRef *out) {
     return found;
 }
 
+IronRowsOnly *iron_rows_only = NULL;
+
+bool iron_columns_kept_slow(const char *type) {
+    for (const IronRowsOnly *r = iron_rows_only; r; r = r->next)
+        if (iron_cstr_cmp(r->type, type) == 0) return false;
+    return true;
+}
+
 uint64_t iron_list_pin(const void *buf) {
     if (buf) addr_pin(buf, 0);
     return iron_gen_new(false);
@@ -1115,7 +1123,9 @@ static struct {
     bool copy;
     /* With `copy`: the bytes of the whole value the operation reads a copy
      * of (iron_lent_copy_guard_place, #2420). Such an entry answers only
-     * for the order of the elements of an array inside it. */
+     * for the order of the elements of an array inside it, or, with
+     * `whole_size`, the size of an element, for the order of the array the
+     * elements of a view lie in (iron_lent_copy_guard_view, #3688). */
     bool place;
     /* The slot of the round's keep, which the keys of the holds of that
      * round lie in (iron_lent_guard_round_held), else 0 and 0. */
@@ -2376,6 +2386,28 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
     pin_unlock();
 }
 
+bool iron_lent_in_round(const void *place, size_t size) {
+    uintptr_t lo = (uintptr_t)place;
+    bool in = false;
+    if (size == 0) return false;            /* (a view of nothing) */
+    pin_lock();
+    for (size_t g = 0; g < s_nguards && !in; g++) {
+        /* (The variable of a loop over a list of interface values follows
+         * what a method changes in the element, iron_round_hold: what is
+         * read there where it lies is not as it was.) */
+        if (!s_guards[g].track || !s_guards[g].var || s_guards[g].slot_size) continue;
+        uintptr_t at = s_guards[g].var + s_guards[g].off;
+        in = at < lo + size && lo < at + s_guards[g].size;
+    }
+    for (size_t i = 0; i < s_ngone && !in; i++) {
+        if (s_gone[i].lent || !s_gone[i].var) continue;
+        uintptr_t at = s_gone[i].var + s_gone[i].off;
+        in = at < lo + size && lo < at + s_gone[i].size;
+    }
+    pin_unlock();
+    return in;
+}
+
 /* The same for whatever `key` guards and records in the captured variable
  * of a loop, which is known by its address (#3107). */
 void iron_lent_guard_to_element(const void *key) {
@@ -2431,6 +2463,21 @@ void iron_lent_copy_guard_place(const void *key, const void *addr, size_t size) 
     guard_add_kind(key, addr, size, false, true, true, false, NULL, 0);
 }
 
+void iron_lent_copy_guard_view(const void *key, const void *addr, size_t element, size_t count) {
+    if (!addr || element == 0 || count == 0) return;
+    __typeof__(*s_guards) e;
+    memset(&e, 0, sizeof e);
+    e.key = key;
+    e.at = (uintptr_t)addr;
+    e.size = element * count;
+    e.count = 1;
+    e.copy = e.place = true;
+    e.whole_size = element;
+    pin_lock();
+    guard_put(&e);
+    pin_unlock();
+}
+
 /* The records of `key` are of an object declared `nocopy` that a call is
  * lent as the copy a loop has of it (#3106): the loop keeps what the copy
  * owns, so replacing the object where it is recorded stops nothing, and
@@ -2447,7 +2494,7 @@ void iron_lent_copy_ends_replaced(const void *key) {
  * value an operation reads a copy of (iron_lent_copy_guard_place, in
  * force)? An array that only holds such a value in one of its elements
  * does not: the element moves as a whole and its records follow it. */
-bool iron_lent_copy_rearranged(const void *place, size_t size) {
+bool iron_lent_copy_rearranged(const void *place, size_t size, size_t element) {
     if (!place || size == 0) return false;
     uintptr_t lo = (uintptr_t)place;
     bool hit = false;
@@ -2455,7 +2502,11 @@ bool iron_lent_copy_rearranged(const void *place, size_t size) {
     for (size_t g = 0; g < s_nguards && !hit; g++) {
         if (!s_guards[g].copy || !s_guards[g].place) continue;
         uintptr_t at = s_guards[g].at;
-        if (lo < at || lo - at >= s_guards[g].size || size > s_guards[g].size - (lo - at)) continue;
+        if (s_guards[g].whole_size) {       /* (iron_lent_copy_guard_view) */
+            if (s_guards[g].whole_size != element || at - lo >= size) continue;
+        } else if (lo < at || lo - at >= s_guards[g].size || size > s_guards[g].size - (lo - at)) {
+            continue;
+        }
         hit = guard_armed(g);
     }
     pin_unlock();

@@ -285,6 +285,10 @@ typedef struct {
     /* Set by the type checker when some `x.take()` moves a local binding
      * (Iron_MethodCallExpr.moves_binding): the flow check of take_check.c has work to do. */
     bool          has_binding_take;
+    /* The text of each top-level declaration, those of generic instances
+     * after the others (parser/decl_text.h). NULL unless the parser was
+     * asked (Iron_Parser.want_text). */
+    struct Iron_DeclText *texts, *last_text;
     /* What runs before main, including the libraries this one uses. */
     uint8_t       initializer_caps;
     bool          initializer_caps_known;
@@ -387,6 +391,7 @@ typedef struct Iron_ObjectDecl {
      * (the patch holds it). */
     Iron_Span    *implements_spans;
     int           own_implements_count;
+    bool is_generic_instance; /* Materialized from a template, not a source declaration. */
 } Iron_ObjectDecl;
 
 typedef struct Iron_InterfaceDecl {
@@ -475,6 +480,11 @@ typedef struct {
      * which tokens are the declaration's. The borrow checker's result cache
      * keys on it (analyzer/borrow_cache.h). */
     uint64_t           token_hash;
+    /* What its text says, and which of the declarations of that text it is
+     * (parser/decl_text.h). NULL unless the parser was asked. */
+    struct Iron_DeclText *text;
+    int                text_part;
+    uint8_t            reuse;     /* for analyzer/check_reuse.c */
     /* A standard library function the program cannot reach: its body was
      * set aside for this analysis and `body` is an empty block
      * (analyzer/stdlib_reach.h). Its facts must never be read. */
@@ -490,6 +500,7 @@ typedef struct {
      * are. NULL when the body held no value match. Not a child: no walk or
      * clone descends into it. */
     Iron_Node         *source_body;
+    bool is_generic_instance; /* Materialized from a template, not a source declaration. */
 } Iron_FuncDecl;
 
 typedef struct {
@@ -582,6 +593,9 @@ typedef struct {
      * params[] holds only the declared parameters, there is no `self`. */
     bool               is_static;
     uint64_t           token_hash;   /* as Iron_FuncDecl.token_hash */
+    struct Iron_DeclText *text;      /* as Iron_FuncDecl.text */
+    int                text_part;
+    uint8_t            reuse;
     bool               body_elided;  /* as Iron_FuncDecl.body_elided */
     uint8_t            caps;         /* as Iron_FuncDecl.caps */
     bool               caps_known;
@@ -592,6 +606,7 @@ typedef struct {
      * are. NULL when the body held no value match. Not a child: no walk or
      * clone descends into it. */
     Iron_Node         *source_body;
+    bool is_generic_instance; /* Materialized from a template, not a source declaration. */
 } Iron_MethodDecl;
 
 /* What follows the type's name in the name of the function a `copy` block is
@@ -1169,6 +1184,12 @@ typedef struct {
     bool               is_memberwise : 1;
     bool               is_builtin_len : 1;  /* list or hash container length, without user code */
     bool               is_task_take : 1;  /* consumes a Task[T] ticket */
+    /* The `to_string()` call typecheck.c writes for an interpolated `T?` of
+     * an object (#451, #3686). The receiver is typed `T`, as a null check
+     * would leave it, so every rule reads the call of a plain value; its
+     * value is the `T?`. hir_lower.c gives "null" when there is none, and
+     * the call runs only when there is one. */
+    bool               receiver_is_optional : 1;
     /* `x.copy()` on a type that is copied implicitly (#1846): the value
      * itself, copied by whatever receives it as naming `x` would be. */
     bool               is_value_copy : 1;

@@ -638,6 +638,7 @@ static bool is_borrow_flag(const char *arg) {
            strncmp(arg, "--extern-header=", 16) == 0 ||
            strcmp(arg, "--no-borrow-cache") == 0 || strcmp(arg, "--update-contracts") == 0 ||
            strcmp(arg, "--elide-checks") == 0 || strcmp(arg, "--no-elide-checks") == 0 ||
+           strcmp(arg, "--check-overflow") == 0 || strcmp(arg, "--no-check-overflow") == 0 ||
            strcmp(arg, "--warnings-as-errors") == 0 || strcmp(arg, "--no-warnings-as-errors") == 0 ||
            strcmp(arg, "--update-ratchet") == 0;
 }
@@ -872,6 +873,12 @@ static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
      * flag on the command line comes later and wins. */
     if (proj->warnings_as_errors && strcmp(proj->warnings_as_errors, "on") == 0)
         path_list_add(args, "--warnings-as-errors");
+    /* check_overflow (#3613) replaces what the build mode says, for the
+     * package, its tests and its vendored code; a flag on the command line
+     * comes later and wins. */
+    if (proj->check_overflow && !check)
+        path_list_add(args, strcmp(proj->check_overflow, "on") == 0 ? "--check-overflow"
+                                                                    : "--no-check-overflow");
     /* The capability bound of the package's own code (manual 5.11). Tests
      * and vendored code do not take it; a vendored package with a `caps`
      * of its own follows that. */
@@ -1594,7 +1601,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--debug-build", "--emit-c", "--test", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
-        "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--report-elided",
+        "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--check-overflow", "--no-check-overflow", "--report-elided",
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache", "--borrow-base=",
         "--borrow-base", "--no-c-cache", "--offline", "--ml-backend=", "--ml-backend",
         "--borrow-audit", "--format", "--format=", "--build-manifest", "--build-manifest=", "--build-manifest-value=",
@@ -1604,7 +1611,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
-        "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--report-elided",
+        "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--check-overflow", "--no-check-overflow", "--report-elided",
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache", "--no-c-cache",
         "--offline", "--ml-backend=", "--ml-backend", "--borrow-audit", NULL };
     static const char *const allowed_debug[] = { "--verbose", "--gdb", "--lldb", NULL };
@@ -2167,7 +2174,8 @@ static bool defines_main(const char *path) {
 static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache", "--no-c-cache",
-        "--dev", "--no-dev", "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--borrow-base=", "--offline", "--ml-backend=", "--ml-backend",
+        "--dev", "--no-dev", "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--check-overflow", "--no-check-overflow", 
+        "--borrow-base=", "--offline", "--ml-backend=", "--ml-backend",
         "--fuzz", "--fuzz=", "--replay", "--replay=", "--format", "--format=", "--allocations", "--allocations=", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();

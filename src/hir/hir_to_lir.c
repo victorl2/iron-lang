@@ -417,6 +417,9 @@ typedef struct IronLIR_DropEntry_s {
 /* The end of the keeps of the views a round made of parts of its variable
  * (#2505, view_keep_note); round_id is the number of the round, plus one. */
 #define DROP_ENTRY_VIEW_UNKEEP (-10)
+/* The end of the arena a `heap(in: EXPR)` of this scope holds (#3168);
+ * alloca_id is its slot, NULL while the expression has not run. */
+#define DROP_ENTRY_ARENA_HELD (-11)
 /* The round_glue of the same pin when a `for` variable is kept for the
  * round: `$hold_unpin` with call.pin_grows. */
 #define ROUND_GLUE_UNPIN_GROWS "$hold_unpin+grows"
@@ -818,6 +821,10 @@ typedef struct {
     /* The interfaces of the `[I, unordered]` loops written one implementor
      * after another (unordered_loop_by_position). */
     IronLIR_IfaceSet *unordered_loops;
+
+    /* The operands of a constant expression whose value fits its type are
+     * being lowered: their overflow is not checked (overflow_is_checked). */
+    bool exact_constant;
 } HIR_to_LIR_Ctx;
 
 static bool var_is_capture(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid);
@@ -3286,6 +3293,44 @@ static bool operand_is_loop_copy(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     return e != ctx->stage_operand;
 }
 
+/* Whether `e` is an element of a view, or a part of one in its bytes. */
+static bool place_in_view_element(const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 256; guard++) {
+        const IronHIR_Expr *base = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
+                                   : e->kind == IRON_HIR_EXPR_INDEX ? e->index.array
+                                   : e->kind == IRON_HIR_EXPR_CAST ? e->cast.value : NULL;
+        const Iron_Type *bt = base ? base->type : NULL;
+        if (!bt) return false;
+        if (e->kind == IRON_HIR_EXPR_INDEX) {
+            if (bt->kind == IRON_TYPE_VIEW) return bt->view.elem != NULL;
+            if (bt->kind != IRON_TYPE_ARRAY || (bt->array.size < 0 && !bt->array.is_bounded)) return false;
+        } else if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            if (bt->kind != IRON_TYPE_OBJECT && bt->kind != IRON_TYPE_TUPLE) return false;
+        } else if (bt->kind != IRON_TYPE_NULLABLE || !iron_type_equals(bt->nullable.inner, e->type)) {
+            return false;
+        }
+        e = base;
+    }
+    return false;
+}
+
+/* Whether operand `e` is, or holds, an object declared `nocopy` in an
+ * element of a view (#3688). An operation that is lent it where it lies is
+ * lent the loop's copy where the view is of an array in the variable of a
+ * loop. The view does not say what it is of; the address of the element
+ * does, when the code runs. */
+static bool operand_may_be_loop_copy(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    return !ctx->no_guarded_copy && e && e->type && e != ctx->stage_operand && place_in_view_element(e) &&
+           type_holds_declared_nocopy(e->type, 0);
+}
+
+/* The same for a view that is given to a function: what the callee reads
+ * through it is the loop's copy of the elements. */
+static bool operand_is_nocopy_view(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    return !ctx->no_lent_guard && e && e->type && e->type->kind == IRON_TYPE_VIEW &&
+           type_holds_declared_nocopy(e->type->view.elem, 0);
+}
+
 static bool operand_converts(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *ae, const Iron_Type *pt);
 
 static struct ViewRound *view_keep_round_of(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e);
@@ -3533,7 +3578,12 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
                                   bool unknown_code, const bool *by_addr, bool callee_runs,
                                   const char *callee) {
     int hold = operand_needs_hold_in(ctx, ops, n, i, unknown_code, by_addr, callee_runs, callee, false);
-    if (hold != HOLD_NO || i < 0 || i >= n || !operand_is_loop_copy(ctx, ops[i])) return hold;
+    if (hold != HOLD_NO || i < 0 || i >= n) return hold;
+    /* A view keeps nothing: what is recorded for it is what the code the
+     * operation runs may change (prune_iter_pins takes it out where that
+     * writes nothing). */
+    if (operand_is_nocopy_view(ctx, ops[i])) return unknown_code || callee_runs ? HOLD_RECORD : HOLD_NO;
+    if (!operand_is_loop_copy(ctx, ops[i]) && !operand_may_be_loop_copy(ctx, ops[i])) return hold;
     hold = operand_needs_hold_in(ctx, ops, n, i, unknown_code, by_addr, callee_runs, callee, true);
     ctx->hold_callee = NULL;
     return hold != HOLD_NO ? HOLD_RECORD : HOLD_NO;
@@ -3679,7 +3729,9 @@ static bool note_lent_guard(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr
      * which is lent where it lies elsewhere: a change of it in the element
      * is recorded, as it is for an object that holds one (#3106). */
     guard->call.of_loop_copy = operand_is_loop_copy(ctx, given);
-    guard->call.records_only = guard->call.of_loop_copy && ctx->guard_records_only;
+    guard->call.of_view = !guard->call.of_loop_copy && !ctx->operand_converted &&
+                          operand_may_be_loop_copy(ctx, given);
+    guard->call.records_only = (guard->call.of_loop_copy || guard->call.of_view) && ctx->guard_records_only;
     if (ctx->operand_converted) {
         guard->call.converted = true;
         ctx->converted_guards++;
@@ -3687,6 +3739,23 @@ static bool note_lent_guard(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr
     TempOwned to = { key, NULL, false, false, false, false, NULL, false, false, true };
     arrput(*temps, to);
     return true;
+}
+
+/* The record of the objects declared `nocopy` in the elements of the view
+ * `view`, which an operation is given (#3688): `$lent_guard(view, key)`. */
+static void note_lent_view(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronLIR_ValueId view, Iron_Span span) {
+    if (view == IRON_LIR_VALUE_INVALID || !ctx->current_block || block_is_terminated(ctx->current_block))
+        return;
+    IronLIR_ValueId args[2] = {
+        view, emit_alloca_in_entry(ctx, iron_type_make_primitive(IRON_TYPE_BOOL), "__guard", span)
+    };
+    IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block, "$lent_guard", NULL, span);
+    IronLIR_Instr *guard = ref ? iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, args, 2,
+                                               NULL, span) : NULL;
+    if (!guard) return;
+    guard->call.of_view = guard->call.records_only = true;
+    TempOwned to = { args[1], NULL, false, false, false, false, NULL, false, false, true };
+    arrput(*temps, to);
 }
 
 /* Note operand `ae`, lowered to `av`, for release after the operation:
@@ -4190,6 +4259,10 @@ static IronLIR_ValueId lent_optional_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId 
 static IronLIR_ValueId note_operand_for(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr *ae,
                                         IronLIR_ValueId av, int hold, IronLIR_ValueId *slot,
                                         const Iron_Type *pt, bool source, Iron_Span span) {
+    if (hold == HOLD_RECORD && operand_is_nocopy_view(ctx, ae)) {
+        note_lent_view(ctx, temps, av, span);
+        hold = HOLD_NO;
+    }
     IronHIR_Expr *place = hold != HOLD_NO && ae ? operand_keep_place(ctx, ae) : NULL;
     /* An array whose elements are or hold an object declared `nocopy`,
      * given to a function that hands out a view of it (#3111): the callee
@@ -5806,6 +5879,16 @@ static void end_unless_moved(HIR_to_LIR_Ctx *ctx, IronLIR_Block *join_b, Iron_Sp
 
 static IronLIR_Instr *emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId list,
                                     Iron_Span span);
+/* Give back what the slot of a `heap(in: EXPR)` holds: an arena, or a
+ * `shared` handle to one. */
+static void release_held_arena(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId slot, Iron_Type *t, Iron_Span span) {
+    if (type_is_rc_like(t))
+        emit_rc_release_for_type(ctx, t, iron_lir_load(ctx->current_func, ctx->current_block, slot,
+                                                       t, span)->id, span);
+    else
+        emit_drop_glue_call(ctx, slot, span);
+}
+
 static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_Span span) {
     /* Phase 28 ARENA-04 (Plan 28-04): arena-pop scope marker. Emit
      * IRON_LIR_ARENA_POP so the `in arena {}` block pops the TLS
@@ -5827,6 +5910,16 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
     if (entry->scope_leave == DROP_ENTRY_MAP_UNPIN) {
         if (ctx->current_block && !block_is_terminated(ctx->current_block))
             intr_call(ctx, "iron_list_iter_unpin", NULL, &entry->alloca_id, 1, NULL, false, span);
+        return;
+    }
+    if (entry->scope_leave == DROP_ENTRY_ARENA_HELD) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        release_held_arena(ctx, entry->alloca_id, entry->object_type, span);
+        /* (the scope may be entered again, and leave before the expression
+         * has run) */
+        IronLIR_Instr *none = iron_lir_const_null(ctx->current_func, ctx->current_block,
+                                                  entry->object_type, span);
+        iron_lir_store(ctx->current_func, ctx->current_block, entry->alloca_id, none->id, span);
         return;
     }
     /* The end of an arm's hold on the subject of its match (#1994);
@@ -6842,6 +6935,85 @@ static void lower_type_decls_from_ast(HIR_to_LIR_Ctx *ctx) {
 }
 
 /* ── HIR BinOp -> LIR InstrKind conversion ───────────────────────────────── */
+/* The value of an integer expression made of literals, computed in 64 bits:
+ * false when it is not one, or does not fit there. */
+static bool constant_int_value(const IronHIR_Expr *e, int64_t *out, int depth) {
+    if (!e || depth > 64) return false;
+    int64_t a, b;
+    switch ((int)e->kind) {
+        case IRON_HIR_EXPR_INT_LIT:
+            *out = e->int_lit.value;
+            /* (a UInt64 literal above the largest Int is a bit pattern) */
+            return *out >= 0 || !(e->type && (e->type->kind == IRON_TYPE_UINT64 ||
+                                              e->type->kind == IRON_TYPE_UINT));
+        case IRON_HIR_EXPR_UNOP:
+            return e->unop.op == IRON_HIR_UNOP_NEG &&
+                   constant_int_value(e->unop.operand, &a, depth + 1) &&
+                   !__builtin_sub_overflow((int64_t)0, a, out);
+        case IRON_HIR_EXPR_BINOP:
+            if (!constant_int_value(e->binop.right, &b, depth + 1) ||
+                !constant_int_value(e->binop.left, &a, depth + 1)) return false;
+            switch ((int)e->binop.op) {
+                case IRON_HIR_BINOP_ADD: return !__builtin_add_overflow(a, b, out);
+                case IRON_HIR_BINOP_SUB: return !__builtin_sub_overflow(a, b, out);
+                case IRON_HIR_BINOP_MUL: return !__builtin_mul_overflow(a, b, out);
+                default: return false;
+            }
+        default:
+            return false;
+    }
+}
+
+static bool int_type_holds(const Iron_Type *t, int64_t v) {
+    switch ((int)t->kind) {
+        case IRON_TYPE_INT8:   return v >= INT8_MIN && v <= INT8_MAX;
+        case IRON_TYPE_INT16:  return v >= INT16_MIN && v <= INT16_MAX;
+        case IRON_TYPE_INT32:  return v >= INT32_MIN && v <= INT32_MAX;
+        case IRON_TYPE_UINT8:  return v >= 0 && v <= UINT8_MAX;
+        case IRON_TYPE_UINT16: return v >= 0 && v <= UINT16_MAX;
+        case IRON_TYPE_UINT32: return v >= 0 && v <= UINT32_MAX;
+        case IRON_TYPE_UINT:
+        case IRON_TYPE_UINT64: return v >= 0;
+        default:               return true;
+    }
+}
+
+static bool g_check_overflow = false;
+void iron_hir_to_lir_set_check_overflow(bool on) { g_check_overflow = on; }
+
+/* Does the instruction made for this operator of the source stop the program
+ * when its result does not fit (--check-overflow, #3613)? Only integer `+`,
+ * `-`, `*`, negation, and `/`, whose one overflow is a division by -1. A
+ * constant expression whose value fits its type, such as `100 + 100 - 100`
+ * as an Int8 or `-128`, is that value (E0292 takes it so): its parts are not
+ * checked. Sets ctx->exact_constant for the operands; the caller puts it
+ * back. */
+static bool overflow_is_checked(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    if (!g_check_overflow || ctx->exact_constant || !e->type || !iron_type_is_integer(e->type))
+        return false;
+    if (e->kind == IRON_HIR_EXPR_UNOP) {
+        if (e->unop.op != IRON_HIR_UNOP_NEG) return false;
+    } else {
+        if (e->binop.counter) return false;
+        switch ((int)e->binop.op) {
+            case IRON_HIR_BINOP_ADD: case IRON_HIR_BINOP_SUB: case IRON_HIR_BINOP_MUL:
+                break;
+            case IRON_HIR_BINOP_DIV:
+                return e->type->kind != IRON_TYPE_UINT && e->type->kind != IRON_TYPE_UINT8 &&
+                       e->type->kind != IRON_TYPE_UINT16 && e->type->kind != IRON_TYPE_UINT32 &&
+                       e->type->kind != IRON_TYPE_UINT64;
+            default:
+                return false;
+        }
+    }
+    int64_t v;
+    if (constant_int_value(e, &v, 0) && int_type_holds(e->type, v)) {
+        ctx->exact_constant = true;
+        return false;
+    }
+    return true;
+}
+
 static IronLIR_InstrKind hir_binop_to_lir(IronHIR_BinOp op) {
     switch (op) {
     case IRON_HIR_BINOP_ADD:  return IRON_LIR_ADD;
@@ -7377,6 +7549,20 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
             r = intr_tuple(ctx, type, high, low, span);
             break;
         }
+        /* The plain operators, which --check-overflow leaves alone when
+         * they come from here (#3613). */
+        case IRON_INTR_WRAPPING_ADD:
+        case IRON_INTR_WRAPPING_SUB:
+        case IRON_INTR_WRAPPING_MUL:
+            r = iron_lir_binop(ctx->current_func, ctx->current_block,
+                               id == IRON_INTR_WRAPPING_ADD ? IRON_LIR_ADD
+                               : id == IRON_INTR_WRAPPING_SUB ? IRON_LIR_SUB : IRON_LIR_MUL,
+                               args[0], args[1], type, span)->id;
+            break;
+        case IRON_INTR_WRAPPING_NEG:
+            r = iron_lir_unop(ctx->current_func, ctx->current_block, IRON_LIR_NEG,
+                              args[0], type, span)->id;
+            break;
         case IRON_INTR_ADD_OVERFLOW:
         case IRON_INTR_SUB_OVERFLOW:
         case IRON_INTR_MUL_OVERFLOW:
@@ -8736,11 +8922,11 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
              * be behind the list after an element was replaced.) */
             kept = iron_hir_expr_index(hir, iter,
                                        at_e, et, span);
-            step = iron_hir_stmt_assign(
-                hir, at_e,
-                iron_hir_expr_binop(hir, IRON_HIR_BINOP_ADD, at_e,
-                                    iron_hir_expr_int_lit(hir, 1, int_t, span), int_t, span),
-                span);
+            IronHIR_Expr *next = iron_hir_expr_binop(hir, IRON_HIR_BINOP_ADD, at_e,
+                                                     iron_hir_expr_int_lit(hir, 1, int_t, span),
+                                                     int_t, span);
+            next->binop.counter = true;
+            step = iron_hir_stmt_assign(hir, at_e, next, span);
         }
         IronHIR_Expr **push_args = NULL;
         arrput(push_args, is_map ? call
@@ -8782,6 +8968,46 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
     }
     arrfree(temps);
     return result;
+}
+
+/* The arena of `heap(in: arena) value`, evaluated before the value (#3169).
+ *
+ * An arena is a counted handle. One that a call made or handed back has no
+ * other owner, and one read from a place that evaluating `value` may give
+ * another arena loses its owner there: either is given to a slot of the
+ * scope the expression is in, so that what was allocated in it is good
+ * until that scope ends, as it is in an arena bound to a name (#3168). */
+static IronLIR_ValueId lower_alloc_arena(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *arena,
+                                         IronHIR_Expr *value, Iron_Span span) {
+    IronLIR_ValueId v = lower_expr(ctx, arena);
+    if (v == IRON_LIR_VALUE_INVALID || !ctx->current_block || !arena->type ||
+        block_is_terminated(ctx->current_block))
+        return v;
+    bool handle = arena->type->kind == IRON_TYPE_RC;
+    if (!handle && arena->type->kind != IRON_TYPE_OBJECT) return v;
+    if (handle ? !rc_expr_transfers_ownership(arena) : iron_hir_expr_is_place(arena)) {
+        IronHIR_Expr *ops[2] = { arena, value };
+        if (operand_needs_hold(ctx, ops, 2, 0, false, NULL, false) == HOLD_NO) return v;
+        if (handle) emit_rc_retain_for_type(ctx, arena->type, v, span);
+        else v = copy_for_new_owner(ctx, arena, v, arena->type, span);
+    }
+    if (ctx->defer_depth <= 0 || ctx->defer_depth > (int)arrlen(ctx->drop_stacks)) return v;
+    /* What a global holds is good until the program ends. */
+    if (ctx->current_func->name && strcmp(ctx->current_func->name, "__iron_module_init") == 0) return v;
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, arena->type, "__alloc_arena", span);
+    IronLIR_Instr *none = iron_lir_const_null(ctx->current_func, ctx->entry_block, arena->type, span);
+    insert_in_entry_before_terminator(ctx, none);
+    insert_in_entry_before_terminator(ctx, iron_lir_store(ctx->current_func, ctx->entry_block, slot,
+                                                          none->id, span));
+    /* (A loop's condition runs again without leaving the scope.) */
+    release_held_arena(ctx, slot, arena->type, span);
+    iron_lir_store(ctx->current_func, ctx->current_block, slot, v, span);
+    IronLIR_DropEntry held = {0};
+    held.alloca_id = slot;
+    held.object_type = arena->type;
+    held.scope_leave = DROP_ENTRY_ARENA_HELD;
+    arrput(ctx->drop_stacks[ctx->defer_depth - 1], held);
+    return v;
 }
 
 static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
@@ -8962,6 +9188,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         if (op == IRON_HIR_BINOP_AND) return lower_short_circuit_and(ctx, expr);
         if (op == IRON_HIR_BINOP_OR)  return lower_short_circuit_or(ctx, expr);
 
+        bool exact = ctx->exact_constant;
+        bool check = overflow_is_checked(ctx, expr);
         IronLIR_ValueId left  = lower_expr(ctx, expr->binop.left);
         /* A left operand read from a place is kept while the right one
          * runs (#1522). */
@@ -8972,6 +9200,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 left = note_operand(ctx, &left_temps, expr->binop.left, left, true, NULL, span);
         }
         IronLIR_ValueId right = lower_expr(ctx, expr->binop.right);
+        ctx->exact_constant = exact;
         if (!ctx->current_block) { arrfree(left_temps); return IRON_LIR_VALUE_INVALID; }
         if (type && type->kind == IRON_TYPE_SIMD) {
             arrfree(left_temps);
@@ -9009,8 +9238,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             return intr_call(ctx, helpers[op], NULL, args, 2, type, false, span);
         }
         IronLIR_InstrKind kind = hir_binop_to_lir(op);
-        IronLIR_ValueId res = iron_lir_binop(ctx->current_func, ctx->current_block,
-                                             kind, left, right, type, span)->id;
+        IronLIR_Instr *made = iron_lir_binop(ctx->current_func, ctx->current_block,
+                                             kind, left, right, type, span);
+        made->overflow_checked = check;
+        made->never_wraps = expr->binop.counter;
+        IronLIR_ValueId res = made->id;
         /* `w.upgrade() != null`: an rc operand that hands over a reference
          * (an upgrade, a call result) has no owner once compared; it was
          * never released, so the object leaked and its drop never ran. */
@@ -9039,7 +9271,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
     }
 
     case IRON_HIR_EXPR_UNOP: {
+        bool exact = ctx->exact_constant;
+        bool check = overflow_is_checked(ctx, expr);
         IronLIR_ValueId operand = lower_expr(ctx, expr->unop.operand);
+        ctx->exact_constant = exact;
         if (!ctx->current_block) return IRON_LIR_VALUE_INVALID;
         if (type && type->kind == IRON_TYPE_SIMD)
             return intr_call(ctx, expr->unop.op == IRON_HIR_UNOP_NEG ? "iron_simd_neg" : "iron_simd_not",
@@ -9051,8 +9286,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         case IRON_HIR_UNOP_BNOT: kind = IRON_LIR_BNOT; break;
         default:                 kind = IRON_LIR_POISON; break;
         }
-        return iron_lir_unop(ctx->current_func, ctx->current_block,
-                              kind, operand, type, span)->id;
+        IronLIR_Instr *made = iron_lir_unop(ctx->current_func, ctx->current_block,
+                                            kind, operand, type, span);
+        made->overflow_checked = check;
+        return made->id;
     }
 
     case IRON_HIR_EXPR_CALL: {
@@ -9519,6 +9756,14 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             IronLIR_ValueId ov = lower_expr(ctx, opt);
             TempOwned *opt_temps = NULL;
             note_owned_temp(ctx, &opt_temps, opt, ov, span);
+            /* `"{o.take()}"`: ov was read from `o`, which is empty now, and
+             * a receiver that is lent is addressed where it was read. The
+             * value is in the temporary that owns it. */
+            if (opt->kind == IRON_HIR_EXPR_METHOD_CALL && opt->method_call.method &&
+                strcmp(opt->method_call.method, "$take") == 0 &&
+                arrlen(opt_temps) > 0 && opt_temps[0].is_slot)
+                ov = iron_lir_load(ctx->current_func, ctx->current_block, opt_temps[0].value,
+                                   opt->type, span)->id;
             IronLIR_ValueId has = iron_lir_is_not_null(ctx->current_func, ctx->current_block,
                                                        ov, span)->id;
             IronLIR_Block *some_b  = new_block(ctx, make_label(ctx, "opt_text_some"));
@@ -11053,7 +11298,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
              * `nocopy`, as a parameter that is lent the variable does. */
             if (pointer_receiver_callee &&
                 (!callee_is_mut_receiver || (callee_tf && callee_tf->is_lent_receiver_method)) &&
-                operand_is_loop_copy(ctx, expr->method_call.object) &&
+                (operand_is_loop_copy(ctx, expr->method_call.object) ||
+                 operand_may_be_loop_copy(ctx, expr->method_call.object)) &&
                 !iron_lir_lent_by_guarded_copy(ctx->lir_module, expr->method_call.object->type) &&
                 self_val != IRON_LIR_VALUE_INVALID && ctx->current_block &&
                 !block_is_terminated(ctx->current_block)) {
@@ -11514,15 +11760,17 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
      * and frees it in bulk at reset / arena-drop). */
     case IRON_HIR_EXPR_ARENA_ALLOC: {
         IronHIR_Expr *value = expr->arena_alloc.inner;
+        IronLIR_ValueId arena_val = IRON_LIR_VALUE_INVALID;
+        if (expr->arena_alloc.arena) {
+            arena_val = lower_alloc_arena(ctx, expr->arena_alloc.arena, value, span);
+            if (!ctx->current_block || block_is_terminated(ctx->current_block))
+                return IRON_LIR_VALUE_INVALID;
+        }
         IronLIR_ValueId inner = lower_expr(ctx, value);
         /* (a copy of a value read from a place, as for `heap`, #2934) */
         if (value && value->type)
             inner = copy_for_new_owner(ctx, value, inner, value->type, span);
         inner = coerce_to_interface(ctx, coerce_to_optional(ctx, inner, type, span), type, span);
-        IronLIR_ValueId arena_val = IRON_LIR_VALUE_INVALID;
-        if (expr->arena_alloc.arena) {
-            arena_val = lower_expr(ctx, expr->arena_alloc.arena);
-        }
         return iron_lir_arena_alloc(ctx->current_func, ctx->current_block,
                                      inner, arena_val,
                                      expr->arena_alloc.allow_drop_skip,
@@ -11955,8 +12203,8 @@ static IronHIR_Expr **try_operands(IronHIR_Expr *e, bool *ordered) {
     case IRON_HIR_EXPR_RC: arrput(out, e->rc.inner); break;
     case IRON_HIR_EXPR_ARENA_ALLOC:
         *ordered = false;
-        arrput(out, e->arena_alloc.inner);
         arrput(out, e->arena_alloc.arena);
+        arrput(out, e->arena_alloc.inner);
         break;
     case IRON_HIR_EXPR_WEAK_RC_DOWNGRADE: arrput(out, e->weak_rc_downgrade.strong_rc_val); break;
     case IRON_HIR_EXPR_WEAK_RC_UPGRADE: arrput(out, e->weak_rc_upgrade.weak_rc_val); break;
@@ -17971,6 +18219,13 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         }
         if (!ctx->current_block || block_is_terminated(ctx->current_block)) break;
         iron_lir_arena_push(ctx->current_func, ctx->current_block, arena_val, span);
+        /* The block has a count of its own (iron_arena_rt_push), so an
+         * arena without a name ends with it (#3168). */
+        if (stmt->in_arena.arena) {
+            TempOwned *made = NULL;
+            note_owned_temp(ctx, &made, stmt->in_arena.arena, arena_val, span);
+            release_owned_temps(ctx, &made, span);
+        }
 
         push_defer_scope(ctx);
         int arena_base_depth = ctx->defer_depth;
@@ -19502,6 +19757,7 @@ static IronLIR_Module *lower_module(IronHIR_Module *hir, Iron_Program *program,
 
     /* Create LIR module */
     IronLIR_Module *lir_module = iron_lir_module_create(lir_arena, hir->name);
+    lir_module->check_overflow = g_check_overflow;
 
     /* Set up context */
     HIR_to_LIR_Ctx ctx;
@@ -19617,7 +19873,7 @@ static IronLIR_Module *lower_module(IronHIR_Module *hir, Iron_Program *program,
     /* The keeps of handles that no operation on a view needs (#2982). */
     iron_lir_prune_view_handles(lir_module);
     iron_lir_settle_round_ends(lir_module);
-    iron_lir_hold_lent_params(lir_module);
+    iron_lir_hold_lent_params(lir_module, ctx.program);
     /* The holds of `for` rounds that no round needs (#2218). */
     iron_lir_prune_round_holds(lir_module);
     /* The view keeps of rounds that need none (#2505). */

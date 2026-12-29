@@ -1,4 +1,5 @@
 #include "analyzer/borrow.h"
+#include "analyzer/check_reuse.h"
 #include "analyzer/borrow_lent.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/stdlib_reach.h"
@@ -51,7 +52,8 @@ static bool is_stub_file(const char *filename) {
 
 /* No Iron body to analyze: an `extern func`, a runtime stub of the standard
  * library, a declaration read from a library's `.iron-stub`. The test for a
- * runtime stub is the one lowering uses (hir_lower.c). */
+ * runtime stub is the one lowering uses (hir_lower.c): a generic instance made
+ * from a stub has its body here, even an empty one (#1694). */
 bool iron_borrow_decl_is_foreign(const Iron_Node *d) {
     /* A body set aside (stdlib_reach.h) is still an Iron body: calls
      * resolve to it as they would to the whole function. */
@@ -59,12 +61,12 @@ bool iron_borrow_decl_is_foreign(const Iron_Node *d) {
     if (d->kind == IRON_NODE_FUNC_DECL) {
         const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
         if (fd->is_extern || !fd->body) return true;
-        return empty_block(fd->body) && is_stub_file(fd->span.filename);
+        return !fd->is_generic_instance && empty_block(fd->body) && is_stub_file(fd->span.filename);
     }
     if (d->kind == IRON_NODE_METHOD_DECL) {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
         if (!md->body) return true;
-        return empty_block(md->body) && is_stub_file(md->span.filename);
+        return !md->is_generic_instance && empty_block(md->body) && is_stub_file(md->span.filename);
     }
     return false;
 }
@@ -287,6 +289,12 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
     Iron_BorrowFunc *fn = &result->funcs[u];
     /* No body: a library function keeps the stamp its stub recorded. */
     if (fn->stamp == IRON_BORROW_STAMP_FOREIGN || fn->library) return;
+    /* Known to have nothing to report (check_reuse.h). */
+    if (iron_check_reuse_held(fn->decl)) {
+        result->loaded++;
+        fn->loaded = true;
+        return;
+    }
     /* A summary that may lack facts proves nothing about the function it
      * belongs to, nor about a function that calls it. */
     const Iron_BorrowSummary *own = iron_borrow_summary_of(result->summaries, fn->decl);
@@ -327,6 +335,7 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
     run_rules(fn, program, result->summaries, arena, diags, cancel_flag);
     iron_borrow_summaries_set_caller(result->summaries, NULL);
     result->analyzed++;
+    if (fn->incomplete || fn->log->count > 0 || fn->log->failed) iron_check_reuse_told(fn->decl);
     if (fn->incomplete) {
         if (!fn->enforcement.vouched) fn->stamp = IRON_BORROW_STAMP_UNVERIFIED;
         return;
@@ -411,7 +420,10 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
             (fn->decl->kind == IRON_NODE_FUNC_DECL || fn->decl->kind == IRON_NODE_METHOD_DECL))
             bodies++;
     }
-    Iron_BorrowCache *cache = iron_borrow_cache_open(in_memory, bodies);
+    /* (In a check that keeps which functions have nothing to report, that
+     * table takes the place of this one, whose keys cost what the rules do.) */
+    Iron_BorrowCache *cache = iron_check_reuse_active() ? NULL
+                                                        : iron_borrow_cache_open(in_memory, bodies);
     clock_t keys_started = trace ? clock() : 0;
     Iron_BorrowKeys *keys = cache ? iron_borrow_keys_build(program, result->funcs,
                                                            result->count, result->summaries,

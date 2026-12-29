@@ -201,6 +201,10 @@
 #       interface values (also in a round under a method of the element),
 #       and of a loop in the lambda over an array in the variable; the object
 #       itself (_object) and the receiver of a method (_receiver).
+#       changed_nocopy_*view*, changed_view_of_loop_variable_given* (#3688):
+#       the object lent out of a view of an array in the variable of a
+#       loop, and such a view given to the call.
+#       kept_lent_view_of_loop_variable: what goes on running there.
 #       changed_columns_element (`xs[0]`), changed_columns_loop_variable and
 #       changed_rows_loop_variable_beside_columns: the call in the loop
 #       itself, for a list kept in columns and for one in rows of a type
@@ -241,6 +245,11 @@
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).
+#       A handle every caller holds is not counted (#3526, quiet_held_*).
+#   operand_kept/kept_lent_by_holder.iron   the calls where some caller
+#       does not hold what it lends (#3526): a field, a variable given by
+#       address beside itself, a global, an element, an object replaced
+#       whole, a function used as a value, a method of an interface.
 #   operand_kept/kept_carried_for_variable.iron   the operand is the
 #       variable of a `for` loop, or a part of it, and the callee replaces
 #       the element it copied (#2136): the keep is taken on the element.
@@ -725,13 +734,21 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 72 ] && [ "${costly}" -ge 78 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 76 ] && [ "${costly}" -ge 80 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 # An operation on an atomic number is over with its one access (#3497).
 for fn in atomicint_get atomicint_add atomicint_compare_and_set atomicbool_get atomicbool_set; do
     b="$(body "${fn}")"
     [ -n "${b}" ] || fail "no C function for ${fn}"
     if grep -qE 'iron_rc_retain|_copied\(&' <<< "${b}"; then echo "${b}"; fail "${fn} counts the handle of its cell"; fi
 done
+# The guard of a lock in a `val` field of an object that stays counts neither
+# the lock nor the handle it gives out, any other counts both (#3526).
+b="$(body locker_quiet_lock)"
+{ grep -q '_lent_lock(' <<< "${b}" && grep -q '_lent_get(' <<< "${b}" && grep -q '_lent_unlock(' <<< "${b}"; } ||
+    { echo "${b}"; fail "quiet_lock counts a lock or a handle that stays"; }
+b="$(body locker_kept_lock)"
+[ -n "${b}" ] || fail "no C function for kept_lock"
+if grep -q '_lent_' <<< "${b}"; then echo "${b}"; fail "kept_lock does not count what can be replaced"; fi
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.
