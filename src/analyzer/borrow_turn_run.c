@@ -2175,16 +2175,23 @@ static Val run_builtin(Run *r, const Iron_MethodCallExpr *mc, Val recv, bool cha
         return unknown(0);
     }
     if (r->objs[obj].looped > 0) return stop(r);
+    /* `take()` moves what it holds to another one, and leaves it empty. */
+    bool take = is_method(mc, "take", 0) && !o.shared && !o.given && !o.lost;
+    if (take) {
+        moved = copied(r, (Val){ .kind = V_OBJ, .obj = obj }, true);
+        r->objs[moved.obj].base = o.base;
+    }
     arrsetlen(r->objs[obj].slots, 0);
     r->objs[obj].lost = true;
     r->objs[obj].whole = false;
     seen_by_calls(r, obj, NULL);
-    if (strcmp(m, "clear") == 0 && !o.shared) {
+    if (take || (strcmp(m, "clear") == 0 && !o.shared)) {
         r->objs[obj].whole = is_table(type);
         r->objs[obj].lost = false;
         r->objs[obj].base = -1;
         if (list) r->objs[obj].len = 0;
     }
+    if (take) return ends ? stop(r) : moved;
     return ends ? stop(r) : unknown(0);
 }
 

@@ -245,6 +245,8 @@ MORE_STATEMENTS = [
     'val Z = kind(S, S)\nif Z is Small { V = Z.n } elif Z is Large { L = Z.n }', 'V = size_of(kind(S, S))',
     'var Z = kind(S, S)\nmatch Z {\n    Small(Zb) -> {\n        L = Zb.n\n        Z = kind(1, S)\n    }\n    Large -> { L = S }\n    else -> { Z = kind(0, S) }\n}\nV = Z.size()',
     'val Z = [kind(0, S), kind(S, S), kind(1, S)]\nfor Zb in Z {\n    if not (Zb is Tiny) { V = V * 2 + Zb.size() }\n}\nif Z[1] is Tiny { L = S }',
+    'var Z = [S, S]\nval Zb = Z.take()\nZ.push(S)\nL = Zb[S & 1] + Z[0] + Z.len()', 'var Z = xs.copy()\nval Zb = Z.take()\nxs[0] = S\nV = Zb[D] + Z.len()',
+    'var Z: Map[Int, Num] = Map()\nZ.put(1, o)\no.n = S\nval Zb = Z.take()\nZ.put(2, p)\nL = Zb.get(1).n + Z.len()\nif Z.has(1) { V = S }',
     'V = number(both(S, S, a))', 'L = number(odd(S))', 'val Z = both(S, S, b)\nif Z.is_ok() { L = S }',
 ]
 LOCALS = '''    var a = 0|i
