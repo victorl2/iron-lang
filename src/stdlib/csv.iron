@@ -1567,10 +1567,10 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
                 val next = base + shift + 1 + Int((two_bytes >> shift) & 1)
                 count += 1
                 if (ends & bit) == 0 {
-                    sink.field(decoded.view().slice(start + strip, to - strip))
+                    sink.field(out.slice(start + strip, to - strip))
                 } else {
                     if count == usual or shape.record(count, from == base + shift) {
-                        sink.field(decoded.view().slice(start + strip, to - strip))
+                        sink.field(out.slice(start + strip, to - strip))
                         sink.end_record(count)
                         usual = shape.usual()
                     } elif shape.uneven {
