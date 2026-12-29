@@ -61,4 +61,17 @@ int iron_print_pub_stubs_borrow(Iron_Program *prog, FILE *out,
                                 const char *pkg_name, const char *pkg_version,
                                 const Iron_StubBorrow *borrow);
 
+/* Prepare the text before lowering so the archive knows which private
+ * bindings to export for the generic bodies in it. Zero-initialize the
+ * result and arrfree its private_globals after lowering. */
+typedef struct {
+    const char  *text;
+    size_t       len;
+    int          public_count;
+    const char **private_globals;
+} Iron_LibraryStub;
+
+bool iron_prepare_library_stub(Iron_Program *prog, Iron_Arena *arena, Iron_LibraryStub *stub,
+                               const char *package, const char *version, const Iron_StubBorrow *borrow);
+
 #endif /* IRON_PRINTER_H */
