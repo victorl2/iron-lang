@@ -1,0 +1,28 @@
+-- What the compiler proves of the arithmetic of a checked build: no check
+-- is written in a proved_ function, and kept() has one.
+func proved_bytes(data: [UInt8]) -> Int {
+    var most = 0
+    for b in data {
+        val x = Int(b) * 1000 + 7
+        if x > most { most = x }
+    }
+    return most
+}
+
+func proved_masks(n: Int) -> Int {
+    val low = n & 1023
+    return low * low + (n % 60) * 2 - low / 3
+}
+
+func kept(n: Int) -> Int {
+    var total = 0
+    for i in range(n) {
+        total += i * n
+    }
+    return total
+}
+
+func main() {
+    val data: [UInt8] = [1, 255, 9]
+    println("{proved_bytes(data)} {proved_masks(-1)} {kept(10)}")
+}

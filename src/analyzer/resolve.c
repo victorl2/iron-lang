@@ -1713,6 +1713,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                     mc_slot->intrinsic             = 0;
                     mc_slot->is_generated          = false;
                     mc_slot->is_memberwise         = false;
+                    mc_slot->receiver_is_optional  = false;
                     mc_slot->is_value_copy         = false;
                     mc_slot->moves_binding         = false;
                     mc_slot->take_rejected         = false;

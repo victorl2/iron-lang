@@ -93,6 +93,7 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
  * programs that call it see only its declaration in the stub. */
 void iron_lir_set_archive_abi(bool on);
 bool iron_lir_archive_abi(void);
+bool iron_lir_object_crosses_library(const Iron_ObjectDecl *decl);
 bool iron_lir_iface_crosses_library(const Iron_InterfaceDecl *decl);
 
 /* The interfaces an element of whose lists some code of the module assigns,
@@ -227,6 +228,16 @@ void iron_lir_prune_view_handles(IronLIR_Module *module);
 
 /* Look up the array parameter mode. Non-static so emit_c.c can call it.
  * Note: stb_ds shgeti modifies the map header internally, so info cannot be const. */
+/* Take off the overflow checks that cannot fail and note which compared
+ * values are never negative (overflow_ranges.c); nothing in a build
+ * without --check-overflow. */
+void iron_lir_overflow_ranges(IronLIR_Module *module);
+
+/* `if a or b`: a branch for each side in place of one on the merged truth
+ * value, so that what each side says is known after it. Before the phis are
+ * taken out; nothing in a build without --check-overflow. */
+void iron_lir_conditions_as_branches(IronLIR_Module *module);
+
 /* Whether `value` is an operand of `instr`. */
 bool iron_lir_instr_uses_value(const IronLIR_Instr *instr, IronLIR_ValueId value);
 

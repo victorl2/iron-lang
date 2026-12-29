@@ -901,6 +901,67 @@ func kept_param_next_round(h: shared Shelf, n: Int) -> Int {
     }
     return 1
 }
+-- #3526: a handle that every caller holds for the call is not counted again:
+-- a variable of the caller, a parameter the caller holds, a temporary, and a
+-- `val` field of the receiver, when nothing replaces such an object whole.
+func quiet_held_by_local(h: shared Shelf) -> Int {
+    g = name(1)
+    return h.count
+}
+func quiet_held_by_caller_of_caller(h: shared Shelf) -> Int {
+    g = name(1)
+    return quiet_held_by_local(h) + h.count
+}
+func quiet_held_field(h: shared Shelf) -> Int {
+    g = name(1)
+    return h.count
+}
+nocopy object Cabinet {
+    val shelf: shared Shelf
+    init(shelf: shared Shelf) { self.shelf = shelf }
+    readonly func quiet_receiver() -> Int { return quiet_held_field(self.shelf) }
+}
+-- One caller that lends what a place holds is enough to count it, and so is
+-- an object of the kind that is replaced where it lies.
+func kept_not_held(h: shared Shelf) -> Int {
+    g = name(1)
+    return h.count
+}
+nocopy object Cupboard {
+    val shelf: shared Shelf
+    init(shelf: shared Shelf) { self.shelf = shelf }
+    readonly func lend() -> Int { return kept_replaced_whole(self.shelf) }
+}
+var g_cupboard = Cupboard(shared Shelf())
+func kept_replaced_whole(h: shared Shelf) -> Int {
+    g_cupboard = Cupboard(shared Shelf())
+    return h.count
+}
+-- The guard of a lock that stays takes no count of it, and a handle read under
+-- the lock and let go under it none either.
+nocopy object Locker {
+    val shelf: Mutex[shared Shelf]
+    var spare: Mutex[shared Shelf]
+    init() {
+        self.shelf = Mutex(shared Shelf())
+        self.spare = Mutex(shared Shelf())
+    }
+    readonly func quiet_lock() -> Int {
+        val held = self.shelf.lock()
+        return held.get().next()
+    }
+    func kept_lock() -> Int {
+        val held = self.spare.lock()
+        val before = held.get()
+        held.set(shared Shelf())
+        return before.count
+    }
+}
+func param_places(s: shared Shelves) -> Int {
+    return kept_param_read_after(s.other) + kept_param_number_after(s.other) +
+           kept_param_number_handed_back(s.other) + kept_param_given_on(s.other) +
+           kept_param_next_round(s.other, 2) + kept_not_held(s.other)
+}
 -- A call through a `val` field of a value the function holds a copy of: the
 -- copy counts the handle. A field that may be written is counted again.
 object Shelves {
@@ -910,6 +971,73 @@ object Shelves {
         self.fixed = fixed
         self.other = other
     }
+}
+-- #3508: a view of bytes beside a parameter that may be the same place is
+-- pinned over what may free or move the bytes of a String or a list of
+-- them, and not over a change of other numbers.
+object Log {
+    var marks: [Int]
+    var seen: Float
+    init() {
+        self.marks = []
+        self.seen = 0.0
+    }
+    func note(n: Int) {
+        self.marks.push(n)
+        if self.marks.len() > 9 { self.marks = [n] }
+        self.seen += 1.0
+    }
+}
+object Page {
+    var title: String
+    init(i: Int) { self.title = name(i) }
+}
+func quiet_view_numbers(text: Bytes, var out: [Int]) -> Int {
+    out.push(1)
+    out = [2]
+    return Int(text[0])
+}
+func quiet_view_object(text: Bytes, var log: Log) -> Int {
+    log.note(3)
+    log = Log()
+    return Int(text[0])
+}
+func quiet_view_atomic(text: Bytes, hits: AtomicInt, var out: [Int]) -> Int {
+    out.push(hits.add(1))
+    return Int(text[0])
+}
+func quiet_view_lock(text: Bytes, m: Mutex[shared Log], var out: [Int]) -> Int {
+    val g = m.lock()
+    out.push(g.get().marks.len())
+    return Int(text[0])
+}
+func kept_view_byte_list(text: Bytes, var out: [UInt8]) -> Int {
+    out.push(1)
+    return Int(text[0])
+}
+func kept_view_text(text: Bytes, var page: Page) -> Int {
+    page.title = name(4)
+    return Int(text[0])
+}
+func kept_view_optional_text(text: Bytes, var note: String?) -> Int {
+    note = null
+    return Int(text[0])
+}
+func kept_view_object_with_text(text: Bytes, var pages: [Page]) -> Int {
+    pages.clear()
+    return Int(text[0])
+}
+func kept_view_handle(text: Bytes, var page: shared Page) -> Int {
+    page = shared Page(5)
+    return Int(text[0])
+}
+func kept_view_function_value(text: Bytes, f: func() -> Void) -> Int {
+    f()
+    return Int(text[0])
+}
+func kept_view_implementor(text: Bytes, var k: Kept) -> Int {
+    k = Unlined(4)
+    return Int(text[0])
 }
 func quiet_pin_val_field(s: Shelves) -> Int { return s.fixed.rename() }
 func kept_pin_var_field(s: Shelves) -> Int { return s.other.rename() }
@@ -1041,5 +1169,26 @@ func main() {
     val shelves = Shelves(h, shared Shelf())
     val pf = quiet_pin_val_field(shelves) + kept_pin_var_field(shelves) + kept_pin_behind_handle(shared shelves.copy())
     println("{ph} {pf} {hits.get()} {open.get()}")
+    val cabinet = Cabinet(h)
+    val hb = quiet_held_by_local(h) + quiet_held_by_local(shared Shelf()) + quiet_held_by_caller_of_caller(h) +
+            cabinet.quiet_receiver() + kept_not_held(h) + g_cupboard.lend() + param_places(shared Shelves(h, h))
+    println("{hb}")
+    var locker = Locker()
+    println("{locker.quiet_lock() + locker.kept_lock()}")
+    val words = name(7)
+    var log = Log()
+    var pages = [Page(1)]
+    var page = Page(2)
+    var held = shared Page(3)
+    var note: String? = name(8)
+    var bytes: [UInt8] = []
+    val locked = Mutex(shared Log())
+    val vw = quiet_view_numbers(words.bytes(), marks) + quiet_view_object(words.bytes(), log) +
+            quiet_view_atomic(words.bytes(), hits, marks) + quiet_view_lock(words.bytes(), locked, marks) +
+            kept_view_byte_list(words.bytes(), bytes) + kept_view_text(words.bytes(), page) +
+            kept_view_optional_text(words.bytes(), note) + kept_view_object_with_text(words.bytes(), pages) +
+            kept_view_handle(words.bytes(), held) + kept_view_function_value(words.bytes(), func() { }) +
+            kept_view_implementor(words.bytes(), spare_kept)
+    println("{vw}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }

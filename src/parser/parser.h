@@ -46,6 +46,8 @@ typedef struct {
      * allows the generated-code forms. An interface default copied into an
      * implementor is marked the same way by iron_ast_clone. */
     bool                generated;
+    /* Note the text of every top-level declaration (parser/decl_text.h). */
+    bool                want_text;
 } Iron_Parser;
 
 /* ── API ─────────────────────────────────────────────────────────────────── */
