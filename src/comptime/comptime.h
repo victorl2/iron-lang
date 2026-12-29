@@ -95,6 +95,9 @@ Iron_ComptimeVal *iron_comptime_eval_expr(Iron_ComptimeCtx *ctx, Iron_Node *node
  * source are relative to (ironc --package-root); read_file resolves a
  * relative path against the directory of the calling file. */
 void iron_comptime_set_package_root(const char *dir);
+/* A build with --check-overflow (#3613): integer overflow in a compile-time
+ * evaluation is an error. Off by default. */
+void iron_comptime_set_check_overflow(bool on);
 const char *iron_comptime_package_root(void);   /* NULL outside a package */
 
 /* Called with the path and the bytes of every file `comptime read_file`
