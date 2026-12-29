@@ -677,7 +677,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | `http` | | HTTP/HTTPS clients and servers; `Http.poller` for keep-alive servers |
 | `websocket` | | WS/WSS clients and server upgrades |
 | `url` | | URL parsing and encoding |
-| <!-- unreleased -->`testing` | `Gen`, `Testing` | generated input for `test` blocks: `int(min, max)`, `bool()`, `float(min, max)`, `string(min_len, max_len)`, `bytes(min_len, max_len)`, `pick(items)`, `list(min_len, max_len, item)` (see Tests); `Testing.check_hashable(samples)` fails a test when a short list of sample keys breaks a law of `Hashable` (`equals` reflexive, symmetric, transitive; equal keys have equal hashes)<!-- /unreleased --> |
+| <!-- unreleased -->`testing` | `Gen`, `Testing` | generated input for `test` blocks: `int(min, max)`, `bool()`, `float(min, max)`, `string(min_len, max_len)`, `bytes(min_len, max_len)`, `pick(items)`, `list(min_len, max_len, item)`; `Region.begin(name)`, `Region.end(name)` mark what `iron test --allocations` counts (see Tests); `Testing.check_hashable(samples)` fails a test when a short list of sample keys breaks a law of `Hashable` (`equals` reflexive, symmetric, transitive; equal keys have equal hashes)<!-- /unreleased --> |
 | `decimal` | `Decimal` | exact decimal numbers for money: `Decimal.parse(text)` (a `Result` with a `ParseError`), `from_int`, `from_scaled(units, scale)`; `add`, `sub`, `mul` exact, `mul_to(b, scale, mode)`, `div(b, scale, mode)`, `round`, `rescale` with a `RoundingMode` (`HalfEven`, `HalfUp`, `TowardZero`, `Floor`, `Ceiling`); a result that does not fit is `Err(DecimalError.Overflow)`; a zero divisor is `Err(DecimalError.DivisionByZero)`, never a panic; `compare`, `equals` (`1.0` equals `1.00`), usable as a `Map` key; no operators: `a.add(b)` |
 | <!-- unreleased -->`compress` | `Zstd`, `Gzip`, `Lz4` | compression in the formats of the reference tools, the same members on each: `Zstd.compress(data, level)` and `Zstd.decompress(data)` on whole buffers (binary data is a `String`); `Zstd.open(path)` gives a `shared CompressReader` that decodes a file piece by piece (`read(max_bytes)`, `""` at the end; `read_line()`, `null` after the last line), `Zstd.create(path, level)` a `shared CompressWriter` (`write(data)`, then `finish()`, without which the archive is incomplete); `reader(file)` and `writer(file, level)` work on an open `FileHandle`. Every failure is a `Result` with a `CompressError` (`Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(text)`, `TooLarge(limit)`, `OutOfMemory`, `Io(IOError)`); `Compress.describe(e)` gives its text. Levels: zstd 1 to 22, gzip 1 to 9, lz4 1 to 12. The format is always named by the program: nothing is detected from a file's name or content. Not available for the web target<!-- /unreleased --> |
 | <!-- unreleased -->`binary` | `Binary` | the numbers of a binary record: `Binary.read_u32_le(bytes, offset)` gives a `Result` with a `BinaryError` (`Truncated(offset, required, remaining)`, `NegativeOffset(offset, required)`), never a padded number; `Binary.write_u32_le(out, value)` appends the exact bits to a `StringBuilder`; the same for `i16`, `u16`, `i32`, `u32`, `i64` (`Int`), `u64`, `f32`, `f64` (`Float`), each with `_le` and `_be`. `bytes` is lent a `String`, a `[UInt8]` or a slice<!-- /unreleased --> |
@@ -899,6 +899,32 @@ test) or `--fuzz 30s` (`s`, `m`, `h`) goes on with new ones. A failure is made
 smaller and printed with its values and a token; `iron test --replay <token>`
 runs exactly that case. Draw every value in the test itself, not in a task,
 and not outside a `test` block: both panic.
+
+To see what a piece of code allocates, mark it and run `iron test
+--allocations`. The first pass is a warm-up (`--allocations=N` for N):
+
+<!-- doctest-test -->
+```iron
+import testing
+
+test "adding up allocates nothing" {
+    val xs = fill(100, 1)
+    var total = 0
+    for i in range(5) {
+        Region.begin("add")
+        for x in xs {
+            total += x
+        }
+        Region.end("add")
+    }
+    assert_eq(total, 500)
+}
+```
+
+The report has the heap requests of each region by source line (copies the
+compiler makes too), and arenas, the runtime, foreign calls and other threads
+apart. It never fails the test. A region that ran only as warm-up is `not
+measured`.
 <!-- /unreleased -->
 
 ## Known gaps (current alpha)

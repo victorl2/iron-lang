@@ -919,7 +919,7 @@ The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `C
 
 Fallible operations: 0. Follow the rule: 0. Do not: 0.
 
-The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails. `Testing.check_hashable` (#3340) is an assertion: it fails the test it is called in.
+The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails. `Testing.check_hashable` (#3340) is an assertion: it fails the test it is called in. `Region.begin` and `Region.end` (#3270) panic when regions cross, under `iron test --allocations`; otherwise they do nothing.
 
 ### Binary (`src/stdlib/binary.iron`)
 
