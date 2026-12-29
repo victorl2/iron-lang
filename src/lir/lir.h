@@ -334,7 +334,7 @@ struct IronLIR_Instr {
              * reach (never addressed, not shared with a closure, not a
              * global): no call pins an optional in it, so a store to it
              * needs no look at the pins (#2336, set by
-             * iron_lir_prune_stack_scopes). */
+             * iron_lir_prune_stack_scopes or the inliner). */
             bool        opt_private;
             /* No instruction of the function as it is emitted takes an
              * address in the slot or shares it: no pointer is made into

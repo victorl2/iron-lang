@@ -54,7 +54,43 @@ func quiet_local_object(n: Int) -> Int {
     if b.pos != null { b.pos.tag("local") }
     return n
 }
+-- #3405: inlining gives each call a private result slot. Pin checks
+-- are live in this program but neither return writes a pinned place.
+enum UnitError { OffGrid(Int) }
+
+func half_to_ticks(h: Int) -> Result[Int, UnitError] {
+    if h % 2 != 0 { return Result.Err(UnitError.OffGrid(h)) }
+    return Result.Ok(h / 2)
+}
+
+func total_of(xs: [Int]) -> Int {
+    var total = 0
+    for x in xs {
+        match half_to_ticks(x) {
+            Result.Ok(t) -> { total = total + t }
+            Result.Err(_) -> { total = total - 1 }
+        }
+    }
+    return total
+}
+
+func even_only(n: Int) -> Int? {
+    if n % 2 != 0 { return null }
+    return n
+}
+
+func total_even(xs: [Int]) -> Int {
+    var total = 0
+    for x in xs {
+        val n = even_only(x)
+        if n != null { total += n }
+    }
+    return total
+}
+
 func main() {
+    val xs = [2, 3, 4, 6]
+    println("{total_of(xs)} {total_even(xs)}")
     rack.pinned_handle_place()
     var b = Book()
     b.quiet_numbers(2)
