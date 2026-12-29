@@ -3644,7 +3644,11 @@ handle that lies in the value it is given (`v.size()`, whose body is
 `test_shared_reads_matrix` has every reading method of the table in
 `borrow_builtins.c` by the ways to have the handle, with the write by the
 name of the global and under another, and the neighbours that must be
-accepted.
+accepted. `lent_names_fuzz.py --tables` writes the programs of the next
+section with each value in a shared map: of seeds 1 to 6000, 193 races were
+accepted before and none are, and 759 programs without a race are newly
+refused, because two maps of one type are told apart only where both are
+declared new.
 
 ### The object of a global under another name (#3664, #1731)
 
