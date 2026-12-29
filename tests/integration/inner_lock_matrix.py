@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""An object under a lock that is also named outside it (#3700).
+
+What a lock holds may be named outside the lock too, and the lock orders only
+its own users (manual 6.9.8). The thread rule has to see the access under the
+lock however the lock is reached: it is behind a `shared` handle to an object
+that threads may share as it is (`shared Bx`), or the function is given a
+guard. Each way of reaching it is written
+
+  reject   beside a task that uses the object by a name outside the lock, or
+           under another lock. ThreadSanitizer reports each of them (--tsan);
+  accept   with the same lock on both sides, however many names it has, or
+           with nothing to race on;
+  over     correct, and refused by what the rule says: the lock is not named
+           the same way on both sides;
+  gap      a race that is still accepted, with the issue that holds it.
+
+    inner_lock_matrix.py IRONC [--jobs N] [--keep DIR] [--list] [--tsan] [-k TEXT]
+"""
+import argparse
+import concurrent.futures
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+CELL = '''object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+func rd(c: shared Cell) -> Int {
+    var a = 0
+    for i in range(100000) { a += c.v }
+    println("r {a >= 0}")
+    return a
+}
+object D {
+    val c: shared Cell
+    val n: Int
+}
+'''
+BX = '''object Bx {
+    val m: Mutex[D]
+    init(v: D) { self.m = Mutex(v) }
+    readonly func put() { for i in range(3000) { self.m.lock().get().c.v += 1 } }
+    readonly func get() -> Int {
+        val g = self.m.lock()
+        return g.get().c.v
+    }
+    readonly func both() {
+        val t = spawn("t") { self.put() return 1 }
+        for i in range(3000) { self.m.lock().get().c.v += 1 }
+        self.put()
+        await t
+    }
+}
+'''
+B = CELL + BX
+DROPS = '    drop { for i in range(3000) { self.c.v += 1 } }\n'
+PUT = 'func put(g: MutexGuard[D]) { for i in range(3000) { g.get().c.v += 1 } }\n'
+APP = 'object App { val b: shared Bx }\n'
+KEEP = 'object App {\n    val b: shared Bx\n    init(b: shared Bx) { self.b = b }\n}\n'
+PAIR = 'object App {\n    val b: shared Bx\n    val e: shared Bx\n}\n'
+PICK = 'func pick(a: shared Bx, b: shared Bx) -> shared Bx { return b }\n'
+CHANNEL = 'val ch = Channel[shared Bx](1)\n'
+TAKE = 'val x = ch.recv()\n        x.put()'
+SERVICE = '''object Srv {
+    val b: shared Bx
+    readonly func start() -> Task[Int] {
+        val t = spawn("t") { self.b.put() return 1 }
+        return t.take()
+    }
+    readonly func leave() { spawn("t") { self.b.put() } }
+    readonly func stat() -> Int {
+        self.b.put()
+        return 1
+    }
+}
+'''
+FIN = '''object Fin {
+    val m: shared Mutex[D]
+    drop { for i in range(3000) { self.m.lock().get().c.v += 1 } }
+}
+'''
+HOOK = 'object Hook { val f: threadsafe func() -> Void }\n'
+
+MADE = 'val b = shared Bx(D(c, 1))'          # `c` is named outside the lock
+OWN = 'val b = shared Bx(D(shared Cell(0), 1))'
+TWO = 'val b1 = shared Bx(D(c, 1))\nval b2 = shared Bx(D(c, 1))'
+LOCK = 'val m = shared Mutex(D(c, 1))'
+LOCKS = LOCK + '\nval k = shared Mutex(D(c, 1))'
+READS = 'val t = spawn("t") { return rd(c) }'
+
+REJECT, ACCEPT, OVER, GAPS = {}, {}, {}, {}
+
+
+def lines(*parts):
+    return ''.join('    ' + l + '\n' for p in parts for l in p.split('\n'))
+
+
+def program(head, *parts):
+    return head + 'func main() {\n' + lines('val c = shared Cell(0)', *parts) + '}\n'
+
+
+def beside(task, main, end=True):
+    """`task` in a task, `main` beside it."""
+    return f'val t = spawn("t") {{\n        {task}\n        println("done")\n        return 1\n    }}\n{main}' + (
+        '\nprintln("{await t}")' if end else '')
+
+
+def reader(name, setup, main, decls='', base=B):
+    """A task reads the object by its name; `main` reaches it under the lock."""
+    REJECT['reader.' + name] = program(base + decls, setup, READS, main, 'println("{await t}")')
+
+
+def writer(name, setup, task, decls='', base=B):
+    """The other way round: the task reaches it under the lock."""
+    REJECT['writer.' + name] = program(base + decls, setup, beside(task, 'println("{rd(c)}")'))
+
+
+def apart(name, setup, task, main, decls='', base=B, into=None):
+    """Two locks around one object."""
+    (REJECT if into is None else into)['apart.' + name] = program(base + decls, setup, beside(task, main))
+
+
+def same(name, setup, task, main, decls='', base=B, into=None):
+    """One lock, and no name outside it."""
+    (ACCEPT if into is None else into)['same.' + name] = program(base + decls, setup, beside(task, main))
+
+
+def ways():
+    """Where the value with the lock in it is found."""
+    reader('handle', MADE, 'b.put()')
+    reader('argument', MADE, 'go(b)', 'func go(b: shared Bx) { b.put() }\n')
+    reader('field', 'val a = App(shared Bx(D(c, 1)))', 'a.b.put()', APP)
+    reader('field_handle', 'val a = shared App(shared Bx(D(c, 1)))', 'go(a)', APP + 'func go(a: shared App) { a.b.put() }\n')
+    reader('field_kept', MADE + '\nval a = App(b)', 'a.b.put()', KEEP)
+    reader('new_value', MADE, 'go(App(b))', APP + 'func go(a: App) { a.b.put() }\n')
+    reader('list', 'val bs = [shared Bx(D(c, 1))]', 'bs[0].put()')
+    reader('map', 'var bs = Map[Int, shared Bx]()\nbs.put(1, shared Bx(D(c, 1)))',
+           'val z = bs.get(1)\nif z != null { z.put() }')
+    reader('optional', 'val b: shared Bx? = shared Bx(D(c, 1))', 'if b != null { b.put() }')
+    reader('weak', MADE + '\nval w = b.weak()', 'val u = w.shared()\nif u != null { u.put() }')
+    reader('payload', 'val e = E.Some(shared Bx(D(c, 1)))', 'go(e)',
+           'enum E { Some(shared Bx), None }\nfunc go(e: E) { match e { E.Some(b) -> { b.put() } E.None -> {} } }\n')
+    reader('generic', 'val w = Wr[shared Bx](shared Bx(D(c, 1)))', 'w.x.put()', 'object Wr[T] { val x: T }\n')
+    reader('global_mutex', 'gm.lock().set(shared Bx(D(c, 1)))', 'go()',
+           'val gm: Mutex[shared Bx?] = Mutex(null)\nfunc go() {\n    val x = gm.lock().get()\n    if x != null { x.put() }\n}\n')
+    reader('global_var', 'gb = shared Bx(D(c, 1))', 'go()',
+           'var gb: shared Bx? = null\nfunc go() {\n    val x = gb\n    if x != null { x.put() }\n}\n')
+    reader('global_val', 'gb.m.lock().set(D(c, 2))', 'go()',
+           'val gb = shared Bx(D(shared Cell(0), 1))\nfunc go() { gb.put() }\n')
+    reader('closure', MADE + '\nval f = func() { b.put() }', 'f()')
+    reader('closure_given', MADE, 'run(func() { b.put() })', 'func run(f: func() -> Void) { f() }\n')
+    REJECT['reader.defer'] = program(B, MADE + '\ndefer b.put()', 'spawn("t") { println("{rd(c)}") }')
+    for kind in ('RWLock', 'shared Mutex'):
+        text = BX.replace('Mutex(', kind + '(').replace('Mutex[', kind + '[')
+        if kind == 'RWLock':
+            text = text.replace('.lock()', '.write()')
+        reader(kind.replace(' ', '_').lower(), MADE, 'b.put()', base=CELL + text)
+    writer('handle', MADE, 'b.put()')
+    writer('sent', MADE, TAKE, CHANNEL)
+    REJECT['writer.sent'] = program(B + CHANNEL, MADE, beside(TAKE, 'ch.send(b)\nprintln("{rd(c)}")'))
+    for name, start in (('started', 'go(b)'), ('service', 'val s = shared Srv(b)\ns.leave()')):
+        REJECT['writer.' + name] = program(
+            B + SERVICE + 'func go(b: shared Bx) { spawn("w") { b.put() return 0 } }\n', MADE, start, 'println("{rd(c)}")')
+
+
+def guards():
+    base = CELL + PUT
+    reader('guard.temporary', LOCK, 'put(m.lock())', base=base)
+    reader('guard.named', LOCK, 'if true {\n    val g = m.lock()\n    put(g)\n}', base=base)
+    reader('guard.forwarded', LOCK, 'more(m.lock())', 'func more(g: MutexGuard[D]) { put(g) }\n', base)
+    reader('guard.write', 'val m = RWLock(D(c, 1))', 'put(m.write())', base=base.replace('MutexGuard', 'RWWriteGuard'))
+    reader('guard.method', LOCK + '\nval o = Op(1)', 'o.up(m.lock())',
+           'object Op {\n    val n: Int\n    readonly func up(g: MutexGuard[D]) { for i in range(3000) { g.get().c.v += self.n } }\n}\n', base)
+    writer('guard', LOCK, 'put(m.lock())', base=base)
+    apart('guard.temporary', LOCKS, 'put(m.lock())', 'put(k.lock())', base=base)
+    apart('guard.named', LOCKS, 'put(m.lock())', 'if true {\n    val g = k.lock()\n    put(g)\n}', base=base)
+    REJECT['guard.parameter'] = (base + 'func f(g: MutexGuard[D], c: shared Cell) {\n' + lines(READS, 'put(g)', 'println("{await t}")') +
+                                 '}\n' + program('', LOCK, 'f(m.lock(), c)'))
+    # What the lock held ends under the guard, and its `drop` block writes.
+    ends = CELL.replace('    val n: Int\n}', '    val n: Int\n' + DROPS + '}')
+    reader('ends.guard', LOCK, 'put(m.lock())', 'func put(g: MutexGuard[D]) { g.set(D(shared Cell(1), 1)) }\n', ends)
+    reader('ends.generic_guard', LOCK, 'put(m.lock(), D(shared Cell(1), 1))', 'func put[X](g: MutexGuard[X], v: X) { g.set(v) }\n', ends)
+    box = 'object Bx {\n    val m: Mutex[D]\n    init(v: D) { self.m = Mutex(v) }\n    func put(v: D) {\n        val g = self.m.lock()\n        g.set(v)\n    }\n}\n'
+    reader('ends.handle', MADE, 'b.put(D(shared Cell(1), 1))', box, ends)
+    reader('ends.generic', 'val b = shared Bx[D](D(c, 1))', 'b.put(D(shared Cell(1), 1))',
+           box.replace('object Bx', 'object Bx[T]').replace('[D]', '[T]').replace('v: D', 'v: T'), ends)
+    reader('ends.in_place', MADE, 'b.m.lock().set(D(shared Cell(1), 1))', BX, ends)
+
+    own = 'val m = shared Mutex(D(shared Cell(0), 1))'
+    same('guard', own, 'put(m.lock())', 'put(m.lock())\nm.lock().get().c.v += 1', base=base)
+    same('guard.lent', own, 'm.lock().get().c.v += 1',
+         'if true {\n    val g = m.lock()\n    put(g)\n    g.get().c.v += 1\n    val x = g.get()\n    x.c.v += 1\n}', base=base)
+    same('guard.read', 'val l = shared RWLock(D(shared Cell(0), 1))', 'println("{see(l.read())}")', 'println("{see(l.read())}")\nput(l.write())',
+         'func see(g: RWReadGuard[D]) -> Int { return g.get().c.v }\n', base.replace('MutexGuard', 'RWWriteGuard'))
+    ACCEPT['guard.new_object'] = (base + 'func f(g: MutexGuard[D]) {\n' + lines('val c = shared Cell(3)', READS, 'put(g)', 'println("{await t}")') +
+                                  '}\n' + program('', own, 'f(m.lock())'))
+
+
+def locks():
+    """Which lock it is."""
+    apart('two', TWO, 'b1.put()', 'b2.put()')
+    apart('var', TWO + '\nvar b = b1\nb = b2', 'b1.put()', 'b.put()')
+    apart('var_copied', TWO + '\nvar b = b1\nval d = b\nb = b2', 'd.put()', 'b.put()')
+    apart('var_in_lambda', TWO + '\nvar b = b1\nval turn = func() { b = b2 }\nturn()', 'b1.put()', 'b.put()')
+    apart('var_by_callee', TWO + '\nvar b = b1\nturn(b, b2)', 'b1.put()', 'b.put()', 'func turn(var x: shared Bx, y: shared Bx) { x = y }\n')
+    apart('var_field', TWO + '\nval a = shared App(b1)\na.b = b2', 'b1.put()', 'a.b.put()', KEEP.replace('val b', 'var b'))
+    apart('fields', TWO + '\nval a = App(b1)\nval e = App(b2)', 'a.b.put()', 'e.b.put()', APP)
+    apart('fields_of_one', TWO + '\nval a = App(b1, b2)', 'a.b.put()', 'a.e.put()', PAIR)
+    apart('field_by_init', TWO + '\nval a = App(b1, b2)', 'a.b.put()', 'b1.put()',
+          'object App {\n    val b: shared Bx\n    init(x: shared Bx, y: shared Bx) { self.b = y }\n}\n')
+    apart('tuple', TWO + '\nval (x, y) = (b1, b2)', 'x.put()', 'y.put()')
+    apart('result', TWO, 'b1.put()', 'pick(b1, b2).put()', PICK)
+    apart('result_named', TWO + '\nval z = pick(b1, b2)', 'b1.put()', 'z.put()', PICK)
+    apart('past_the_lock', MADE + '\nval a = App(b, D(c, 1))', 'b.put()', 'go(a)',
+          'object App {\n    val b: shared Bx\n    val d: D\n}\nfunc go(a: App) { for i in range(3000) { a.d.c.v += 1 } }\n')
+    REJECT['apart.parameters'] = (B + 'func f(a: shared Bx, b: shared Bx) {\n' + lines(beside('a.put()', 'b.put()')) + '}\n' +
+                                  program('', TWO, 'f(b1, b2)'))
+    apart('two_in_one', 'val b = shared Bx(D(c, 1), D(c, 2))', 'b.one()', 'b.two()', base=CELL + '''object Bx {
+    val m: Mutex[D]
+    val k: Mutex[D]
+    init(v: D, w: D) {
+        self.m = Mutex(v)
+        self.k = Mutex(w)
+    }
+    readonly func one() { for i in range(3000) { self.m.lock().get().c.v += 1 } }
+    readonly func two() { for i in range(3000) { self.k.lock().get().c.v += 1 } }
+}
+''')
+    apart('chain', 'val a = shared Nd(D(c, 1), null)\nval b = shared Nd(D(c, 1), a)', 'for i in range(3000) { b.last() }',
+          'for i in range(3000) { b.one() }', base=CELL + '''object Nd {
+    val m: Mutex[D]
+    val next: shared Nd?
+    init(v: D, n: shared Nd?) {
+        self.m = Mutex(v)
+        self.next = n
+    }
+    readonly func one() { self.m.lock().get().c.v += 1 }
+    readonly func last() {
+        val n = self.next
+        if n != null { n.one() } else { self.one() }
+    }
+}
+''')
+    apart('held_in_a_lock', TWO + '\nval m = shared Mutex(b1)', 'go(m)', 'b2.put()',
+          'func go(m: shared Mutex[shared Bx]) {\n    val x = m.lock().get()\n    x.put()\n}\n')
+    # The lock a `drop` block takes is a field of the value that ends.
+    apart('drop', LOCKS, 'val f = Fin(m)', 'if true { val f = Fin(k) }', base=CELL + FIN)
+    same('drop', LOCK, 'val f = Fin(m)', 'if true { val f = Fin(m) }', base=CELL + FIN)
+    for name, row in {'services': 'val s = shared Srv(b1)\nval r = shared Srv(b2)\ns.leave()\nr.leave()',
+                      'turns': 'for i in range(8) parallel { if i % 2 == 0 { b1.put() } else { b2.put() } }',
+                      'loop': 'val bs = [b1, b2]\nfor i in range(2) {\n    val b = bs[i]\n    b.put()\n    spawn("t") { b.put() }\n    b.put()\n}'}.items():
+        REJECT['apart.' + name] = program(B + SERVICE, TWO, row)
+
+    same('handle', OWN, 'b.put()', 'b.put()\nprintln("{b.get()}")')
+    same('named_before', MADE, 'b.put()', 'b.put()')
+    same('copy', OWN + '\nval d = b', 'd.put()', 'b.put()')
+    same('copy_in_task', OWN, 'val d = b\n        d.put()', 'b.put()')
+    same('var', OWN + '\nvar d = b', 'd.put()', 'b.put()')
+    same('weak', OWN + '\nval w = b.weak()', 'val u = w.shared()\n        if u != null { u.put() }', 'b.put()')
+    same('optional', OWN + '\nval o: shared Bx? = b', 'b.put()', 'if o != null { o.put() }')
+    same('closure', OWN + '\nval f = func() { b.put() }', 'f()', 'f()\nb.put()')
+    same('argument', OWN, 'go(b)', 'go(b)\nb.put()', 'func go(b: shared Bx) { b.put() }\n')
+    same('field', OWN + '\nval a = shared App(b)', 'a.b.put()', 'b.put()\ngo(a)\na.b.m.lock().get().c.v += 1',
+         APP + 'func go(a: shared App) { a.b.put() }\n')
+    same('field_named', OWN + '\nval a = App(b)\nval z = a.b', 'z.put()', 'a.b.put()\nb.put()', APP)
+    same('field_kept', OWN + '\nval a = App(b)\nval z = a.b', 'z.put()', 'a.b.put()', KEEP)
+    same('global', 'gb.put()', 'gb.put()', 'gb.put()\ngo()', 'val gb = shared Bx(D(shared Cell(0), 1))\nfunc go() { gb.put() }\n')
+    same('two_of_their_own', OWN + '\n' + OWN.replace('val b', 'val d'), 'b.put()', 'd.put()')
+    text = BX.replace('Mutex', 'RWLock').replace('val g = self.m.lock()', 'val g = self.m.read()').replace('.lock()', '.write()')
+    same('read_lock', OWN, 'for i in range(3000) { println("{b.get()}") }', 'b.put()\nprintln("{b.get()}")', base=CELL + text)
+    ACCEPT['same.self'] = program(B, OWN, 'b.both()')
+    ACCEPT['same.workers'] = program(B, OWN, 'for i in range(4) { spawn("w") { b.put() } }\nb.put()')
+    ACCEPT['same.turns'] = program(B, OWN, 'for i in range(8) parallel { b.put() }')
+    ACCEPT['same.started'] = program(B + 'func go(b: shared Bx) { spawn("w") { b.put() return 0 } }\n', OWN, 'go(b)\nb.put()')
+    ACCEPT['same.service'] = program(B + SERVICE, 'val s = shared Srv(shared Bx(D(shared Cell(0), 1)))\nval t = s.start()\n'
+                                     'println("{s.stat()}")\nprintln("{await t}")')
+    ACCEPT['same.service_left'] = program(B + SERVICE, OWN, 'val s = shared Srv(b)\ns.leave()\nprintln("{s.stat()}")\ns.b.put()')
+    ACCEPT['same.service_two'] = program(B + SERVICE, *(f'val {s} = shared Srv(shared Bx(D(shared Cell(0), 1)))\n{s}.leave()' for s in 'sr'))
+
+
+def neighbours():
+    ACCEPT['ended'] = program(B, MADE, READS, 'println("{await t}")\nb.put()')
+    ACCEPT['new_object'] = program(B, OWN, READS, 'b.put()\nprintln("{await t}")')
+    count = 'object Ct {\n    val m: Mutex[%s]\n    init() { self.m = Mutex(%s) }\n    readonly func up() {\n        val g = self.m.lock()\n        %s\n    }\n}\n'
+    ACCEPT['numbers'] = program(CELL + count % ('Int', '0', 'g.set(g.get() + 1)'), 'val b = shared Ct()', READS, 'b.up()\nprintln("{await t}")')
+    ACCEPT['other_type'] = program(CELL + 'object Ot {\n    var v: Int\n    init() { self.v = 0 }\n}\n' + count % ('shared Ot', 'shared Ot()', 'g.get().v += 1'),
+                                   'val b = shared Ct()', READS, 'b.up()\nprintln("{await t}")')
+    # A write under a lock of its own, through what a read guard hands out.
+    ACCEPT['read_guard'] = program(B + APP + 'func go(a: App) { a.b.put() }\n', 'val l = RWLock(App(shared Bx(D(shared Cell(0), 1))))\ngo(l.read().get())')
+    REJECT['read_guard'] = program(B + 'object App {\n    val b: shared Bx\n    val c: shared Cell\n}\nfunc go(a: App) { a.b.put() }\nfunc see(a: App) { println("{rd(a.c)}") }\n',
+                                   'val l = shared RWLock(App(shared Bx(D(c, 1)), c))', beside('go(l.read().get())', 'see(l.read().get())'))
+    # A tree is walked once.
+    tree = ('enum Tree { Leaf(Int), Fork(Tree, Tree) }\nenum Twig[T] { Tip(T), Split(Twig[T], Twig[T]) }\n'
+            'func size(t: Tree, u: Twig[Int]) -> Int { return 1 }\n')
+    ACCEPT['tree'] = program(CELL + tree, READS, 'println("{size(Tree.Fork(Tree.Leaf(1), Tree.Leaf(2)), Twig.Tip(1))}")\nprintln("{await t}")')
+
+    # The manual asks for a lock that is named the same way at both accesses.
+    both = 'val b1 = shared Bx(D(shared Cell(0), 1))\nval b2 = shared Bx(D(shared Cell(0), 1))\nval bs = [b1, b2]'
+    same('list_elements', both + '\nval x = bs[0]\nval y = bs[1]', 'x.put()', 'y.put()', into=OVER)
+    OVER['same.list_loop'] = program(B, both, 'for b in bs { spawn("t") { b.put() } }')
+    same('field_by_init', OWN + '\nval a = App(b)', 'a.b.put()', 'b.put()', KEEP, into=OVER)
+    OVER['same.sent'] = program(B + CHANNEL, OWN, beside(TAKE, 'ch.send(b)\nb.put()'))
+
+    hidden = BX.replace('object Bx {', 'object Bx impl Sv {')
+    GAPS['interface'] = (3702, program(CELL + 'threadsafe interface Sv {\n    readonly func put()\n}\n' + hidden,
+                                       'val x: Sv = Bx(D(c, 1))\nval b = shared x.take()', READS, 'b.put()\nprintln("{await t}")'))
+    GAPS['function'] = (3702, program(B + HOOK, MADE + '\nval h = Hook(func() { b.put() })', READS, 'h.f()\nprintln("{await t}")'))
+    GAPS['loop_val'] = (3703, program(CELL, 'val ms = [shared Mutex(c), shared Mutex(c)]\nfor i in range(2) {\n    val m = ms[i]\n'
+                                      '    for k in range(3000) { m.lock().get().v += 1 }\n    spawn("t") {\n        var s = 0\n'
+                                      '        for k in range(30000) { s += m.lock().get().v }\n        println("{s >= 0}")\n    }\n}'))
+
+
+def cells():
+    for part in (ways, guards, locks, neighbours):
+        part()
+    out = [('reject', n, p) for n, p in REJECT.items()] + [('accept', n, p) for n, p in ACCEPT.items()]
+    out += [('over', n, p) for n, p in OVER.items()] + [('gap', n, p) for n, (_, p) in GAPS.items()]
+    return out
+
+
+def run(cmd, env=None, cwd=None):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd=cwd, env=dict(os.environ, **(env or {})))
+    return r.returncode, r.stdout + r.stderr
+
+
+def verdict(ironc, want, path, mode):
+    rc, text = run([ironc, 'check', f'--borrow-check={mode}', path])
+    codes = sorted(set(re.findall(r'^error\[(E\d+)\]', text, re.M)))
+    ok = rc == 0 if want in ('accept', 'gap') else rc != 0 and codes == ['E0379']
+    return ok, ','.join(codes) or ('accepted' if rc == 0 else f'exit {rc}')
+
+
+def sanitized(ironc, want, path):
+    """Three runs of an unchecked build under ThreadSanitizer."""
+    exe = path[:-5] + '.bin'
+    rc, text = run([ironc, 'build', path, '-o', exe], {'IRON_CFLAGS': '-fsanitize=thread -g -O1'}, os.path.dirname(path))
+    if rc != 0:
+        # (The turns of a parallel `for` are checked by every build.)
+        return want == 'reject' and 'E0379' in text, 'not built'
+    races = sum('data race' in run([exe])[1] for _ in range(3))
+    os.remove(exe)
+    return (races > 0) == (want in ('reject', 'gap')), f'{races} of 3 runs race'
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('ironc')
+    ap.add_argument('--jobs', type=int, default=4)
+    ap.add_argument('--keep')
+    ap.add_argument('--list', action='store_true')
+    ap.add_argument('--tsan', action='store_true')
+    ap.add_argument('-k', default='')
+    a = ap.parse_args()
+    ironc = os.path.abspath(a.ironc)
+    jobs = []
+    with tempfile.TemporaryDirectory(prefix='inner_lock_') as tmp:
+        work = os.path.abspath(a.keep) if a.keep else tmp
+        for i, (want, name, text) in enumerate(c for c in cells() if a.k in f'{c[0]}.{c[1]}'):
+            os.makedirs(os.path.join(work, str(i)), exist_ok=True)
+            path = os.path.join(work, str(i), f'{want}.{name}.iron')
+            with open(path, 'w') as f:
+                f.write(text)
+            jobs += [(want, name, path, m) for m in (['tsan'] if a.tsan else ['on', 'strict'])]
+
+        def one(j):
+            want, _, path, mode = j
+            return sanitized(ironc, want, path) if mode == 'tsan' else verdict(ironc, want, path, mode)
+        with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
+            answers = list(pool.map(one, jobs))
+    wrong = 0
+    for (want, name, _, mode), (ok, what) in zip(jobs, answers):
+        wrong += not ok
+        if a.list or not ok:
+            fixed = f' (#{GAPS[name][0]} is fixed?)' if want == 'gap' and not ok else ''
+            print(f'{"ok  " if ok else "FAIL"} {want} {name} [{mode}]: {what}{fixed}')
+    print(f'inner_lock_matrix{"" if wrong else " OK"}: {len(jobs) - wrong} of {len(jobs)} answers as expected')
+    return 1 if wrong else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

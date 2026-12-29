@@ -1816,7 +1816,57 @@ def _as_receivers(src):
     return head + text + RECEIVERS
 
 
+def boxed():
+    return os.environ.get('THREAD_FUZZ_BOXED') == '1'
+
+
+# A lock behind a handle (#3700): `LockBox` for a lock of a cell, `DeepBox`
+# for one of an object that holds a cell.
+BOXED = '''object LockBox {
+    val m: Mutex[shared Cell]
+    init(c: shared Cell) { self.m = Mutex(c) }
+    readonly func poke() {
+        val g = self.m.lock()
+        val q: shared Cell = g.get()
+        q.v = q.v + 1
+    }
+}
+object DeepBox {
+    val m: Mutex[Holder]
+    init(h: Holder) { self.m = Mutex(h) }
+}
+func guarded(g: MutexGuard[shared Cell]) {
+    val q: shared Cell = g.get()
+    q.v = q.v + 1
+}
+'''
+
+
+def _as_boxed(src):
+    """The program with each lock of a cell the field of an object behind a
+    `shared` handle, line for line: `m.lock()` is `m.m.lock()`, and the
+    function that is given the lock is given the handle and calls its
+    method, or is given a guard of it. Who holds which lock is what it was."""
+    names = {}
+    for name, arg in re.findall(r'\bval (\w+) = (?:shared )?Mutex\((shared Cell\(\w+\)|cell\w*|Holder\(.+\))\)$', src, re.M):
+        names[name] = 'DeepBox' if arg.startswith('Holder(') else 'LockBox'
+    for name, box in names.items():
+        src = re.sub(rf'\bval {name} = (?:shared )?Mutex\(', f'val {name} = shared {box}(', src)
+        src = re.sub(rf'\b{name}\.lock\(\)', f'{name}.m.lock()', src)
+        if sum(map(ord, name)) % 3 == 0:
+            src = re.sub(rf'\blocked\({name}\)', f'guarded({name}.m.lock())', src)
+    if not names:
+        return src
+    src = re.sub(r'\(m: (?:shared )?Mutex\[shared Cell\]\)', '(m: shared LockBox)', src)
+    src = src.replace('func locked(m: shared LockBox) {\n    val g = m.lock()\n    val q: shared Cell = g.get()\n'
+                      '    q.v = q.v + 1\n', 'func locked(m: shared LockBox) {\n    m.poke()\n\n\n')
+    return re.sub(r'(func slip\(m: shared LockBox\) \{\n.*)\bm\.lock\(\)', r'\1m.m.lock()', src) + BOXED
+
+
 def render(prog):
+    if boxed():
+        src, lines = _render(prog)
+        return _as_boxed(src), lines
     if receivers():
         src, lines = _render(prog.like(split=False))
         return _as_receivers(src), lines
