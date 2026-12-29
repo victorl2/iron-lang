@@ -13,6 +13,19 @@ adam group: true
 adagrad group: true
 rmsprop group: true
 sgd options on adam are an error: true
+-- a group added to each optimizer
+SGD: steps as one group of all: true
+SGD: goes on from its file: true
+Adam: steps as one group of all: true
+Adam: goes on from its file: true
+AdamW: steps as one group of all: true
+AdamW: goes on from its file: true
+Adagrad: steps as one group of all: true
+Adagrad: goes on from its file: true
+RMSprop: steps as one group of all: true
+RMSprop: goes on from its file: true
+an Adagrad group with its own options: true
+a negative first sum is an error: true
 -- anomaly mode
 off at the start: true
 a NaN gradient passes: true

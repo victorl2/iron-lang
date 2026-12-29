@@ -82,6 +82,9 @@ typedef struct {
     bool            manifest;
     const char     *manifest_file;
     const char     *manifest_check;
+    /* `iron test --allocations`: the test binary counts its allocations
+     * (runtime/iron_alloc_count.h). */
+    bool            count_allocations;
 } IronBuildOpts;
 
 /* How the C compiler contracts float operations in every native build: not

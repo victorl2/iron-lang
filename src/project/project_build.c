@@ -2135,12 +2135,12 @@ static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
         "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--borrow-base=", "--offline", "--ml-backend=", "--ml-backend",
-        "--fuzz", "--fuzz=", "--replay", "--replay=", "--format", "--format=", NULL };
+        "--fuzz", "--fuzz=", "--replay", "--replay=", "--format", "--format=", "--allocations", "--allocations=", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();
     /* `iron test [filter]`, or `iron test -- <filter>` for a filter that
      * starts with '-'. */
-    const char *filter = NULL, *fuzz = NULL, *replay = NULL;
+    const char *filter = NULL, *fuzz = NULL, *replay = NULL, *allocations = NULL;
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--") == 0) {
             if (i + 1 < argc && !filter) filter = argv[i + 1];
@@ -2155,6 +2155,7 @@ static int cmd_test(int argc, char **argv) {
         if (strcmp(argv[i], "--replay") == 0) { replay = argv[++i]; continue; }
         if (strncmp(argv[i], "--fuzz=", 7) == 0) fuzz = argv[i] + 7;
         if (strncmp(argv[i], "--replay=", 9) == 0) replay = argv[i] + 9;
+        if (strcmp(argv[i], "--allocations") == 0 || strncmp(argv[i], "--allocations=", 14) == 0) allocations = argv[i];
         if ((argv[i][0] != '-' || argv[i][1] == '\0') && !filter) filter = argv[i];
     }
 
@@ -2256,7 +2257,7 @@ static int cmd_test(int argc, char **argv) {
         } else {
             /* Both test runners get the package policy, including every
              * vendor override. Only the combined input has file markers. */
-            char **args = calloc((size_t)borrow_args.count + 13, sizeof(*args));
+            char **args = calloc((size_t)borrow_args.count + 14, sizeof(*args));
             if (!args) {
                 iron_print_error(colors, "out of memory preparing test arguments");
                 ret = 1;
@@ -2272,10 +2273,12 @@ static int cmd_test(int argc, char **argv) {
                 args[n++] = "--packed-source";
                 if (fuzz) { args[n++] = "--fuzz"; args[n++] = (char *)fuzz; }
                 if (replay) { args[n++] = "--replay"; args[n++] = (char *)replay; }
+                if (allocations) args[n++] = (char *)allocations;
                 if (filter) { args[n++] = "--"; args[n++] = (char *)filter; }
                 ret = spawn_and_wait(ironc, args);
-                /* A program with its own main takes no generated input. */
-                if (has_standalone && !replay) {
+                /* A program with its own main takes no generated input and
+                 * marks no region. */
+                if (has_standalone && !replay && !allocations) {
                     args[2] = dir;
                     args[common] = NULL;
                     int standalone = spawn_and_wait(ironc, args);
