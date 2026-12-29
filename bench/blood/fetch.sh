@@ -9,7 +9,8 @@
 #             gen_corpus.py writes
 #   src/      the Blood sources (v0.0.25) and its benchmark repository, at
 #             the commits below
-#   deps/     libdeflate 1.27, liblz4 1.10.0, fast_float 9.0.1, simdjson 5.4.1 and yyjson 0.13.0,
+#   deps/     libdeflate 1.27, liblz4 1.10.0, fast_float 9.0.1, simdjson 5.4.1,
+#             yyjson 0.13.0, zlib 1.3, libpng 1.6.43, libjpeg-turbo 2.1.5.1 and libwebp 1.3.2,
 #             the references of Blood's benchmarks, and the release programs
 #             of ripgrep 16.0.0 and jq 1.8.2
 #
@@ -47,6 +48,11 @@ get https://sun.aei.polsl.pl/~sdeor/corpus/silesia.zip "$dir/data/silesia.zip"
 [ -f "$dir/data/array15m.json" ] || python3 "$here/gen_corpus.py" "$dir/data"
 get https://github.com/ebiggers/libdeflate/archive/refs/tags/v1.27.tar.gz "$dir/deps/libdeflate-1.27.tar.gz"
 get https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz "$dir/deps/lz4-1.10.0.tar.gz"
+# (zlib and the picture libraries are those of Blood's image benchmark)
+get https://github.com/madler/zlib/releases/download/v1.3/zlib-1.3.tar.xz "$dir/deps/zlib-1.3.tar.xz"
+get https://downloads.sourceforge.net/project/libpng/libpng16/1.6.43/libpng-1.6.43.tar.xz "$dir/deps/libpng-1.6.43.tar.xz"
+get https://downloads.sourceforge.net/project/libjpeg-turbo/2.1.5.1/libjpeg-turbo-2.1.5.1.tar.gz "$dir/deps/libjpeg-turbo-2.1.5.1.tar.gz"
+get https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.3.2.tar.gz "$dir/deps/libwebp-1.3.2.tar.gz"
 mkdir -p "$dir/deps/fast_float"
 get https://github.com/fastfloat/fast_float/releases/download/v9.0.1/fast_float.h "$dir/deps/fast_float/fast_float.h"
 mkdir -p "$dir/deps/simdjson"
@@ -78,6 +84,9 @@ printf '%s  %s\n' $rg_sum "deps/tools/$rg.tar.gz" $jq_sum "deps/tools/$jq" > "$d
     { echo "fetch.sh: checksum mismatch (see $dir/deps/SHA256SUMS)" >&2; exit 1; }
 [ -d "$dir/deps/libdeflate-1.27" ] || tar -xzf "$dir/deps/libdeflate-1.27.tar.gz" -C "$dir/deps"
 [ -d "$dir/deps/lz4-1.10.0" ] || tar -xzf "$dir/deps/lz4-1.10.0.tar.gz" -C "$dir/deps"
+for l in zlib-1.3.tar.xz libpng-1.6.43.tar.xz libjpeg-turbo-2.1.5.1.tar.gz libwebp-1.3.2.tar.gz; do
+    [ -d "$dir/deps/${l%.tar.*}" ] || tar -xf "$dir/deps/$l" -C "$dir/deps"
+done
 [ -x "$dir/deps/tools/rg" ] || tar -xzf "$dir/deps/tools/$rg.tar.gz" -C "$dir/deps/tools" --strip-components 1 "$rg/rg"
 [ -x "$dir/deps/tools/jq" ] || { cp "$dir/deps/tools/$jq" "$dir/deps/tools/jq"; chmod +x "$dir/deps/tools/jq"; }
 echo "$dir"

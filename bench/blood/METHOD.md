@@ -63,6 +63,7 @@ These rows are `iron-safe` today:
 | `floats-canada` | `String.to_float` (`float_text.iron`) |
 | `csv` | the reader (`csv.iron`); the file is mapped |
 | `lz4`, `zlib` | the codecs and the checksums (`compress.iron`) |
+| `image` | the filters and the CRC of PNG (`image_png.iron`, `image.iron`) |
 
 The receipts of a version before one of these was in Iron say `runtime-c` for
 it, which was true then. The others are `runtime-c`:
@@ -170,9 +171,6 @@ its place, with the same order, warm-up and parity.
 - **The references are compiled by clang 23**, the one that compiles Iron's
   programs. ripgrep and jq are the binaries of their releases, whose target
   processor their authors chose; the receipt has no `cpu_target` for them.
-- **Iron on Linux is built for `x86-64-v2`**, everything else for `x86-64-v3`:
-  Iron does not build for v3 there (#1991). This is to its disadvantage;
-  `cpu_target` of each program says what it was built for.
 - **No A/A control runs yet**, and only the wall time has an interval.
 - **Programs that are not the same thing** on both sides are listed in
   [README.md](README.md) and as `caveats` in the receipts.

@@ -78,6 +78,17 @@ another seed:
 tests/integration/regex/regex_engines.sh build/ironc 1000000 7
 ```
 
+The image module is written in Iron as well. Its fuzzer is the last part of
+`tests/integration/image/image_ops.py`: small PNG files of every kind,
+changed at random, with their checksums put right again. A reader in Python
+that shares nothing with the library says what each has to give.
+`test_image_ops` runs it with a fixed seed, and `test_image_ops_sanitized`
+with AddressSanitizer and UBSan. For a longer run by hand:
+
+```sh
+tests/integration/image/image_ops.py build/ironc --count=100000 --seed=7
+```
+
 The sqlite module is fuzzed through a program that uses it.
 `test_sqlite_read` has SQLite write databases of random shapes, compares
 what the module reads with what SQLite answers, and then changes bytes in
@@ -93,6 +104,16 @@ python3 tests/integration/sqlite/sqlite_read.py build/ironc /tmp/sqlite 7 500 50
 With `SQLITE_TOOL` set to another build of
 `tests/integration/sqlite/sqlite_dump.iron`, one with sanitizers for
 instance, that program is tested.
+
+`test_sqlite_select` compares the answers to `SELECT` statements in the same
+way, for a list of statements, for statements made at random and for ones
+with words taken out, doubled or changed. Its arguments are a seed and the
+number of statements; `SQLITE_TOOL` is a build of
+`tests/integration/sqlite/sqlite_query.iron`:
+
+```sh
+python3 tests/integration/sqlite/sqlite_select.py build/ironc /tmp/sqlite 7 100000
+```
 
 ## The fuzz workflow
 

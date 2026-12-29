@@ -2903,17 +2903,39 @@ static int build_program(const char *source_path, const char *output_path,
      * with the vendored zstd, lz4 and zlib (#2694). The libraries build
      * with Emscripten, but the module has never been run there, so it is
      * not offered for the web target yet. */
-    s_imports_compress = iron_detect_import(source, source_path, "compress", &detect_arena);
+    bool imports_image = iron_detect_import(source, source_path, "image", &detect_arena);
+    s_imports_compress = imports_image || iron_detect_import(source, source_path, "compress", &detect_arena);
     if (s_imports_compress) {
+        if (imports_image && opts.target == IRON_TARGET_WEB) {
+            fprintf(stderr, "error: the image module is not available for the web target\n");
+            iron_arena_free(&detect_arena);
+            free(source);
+            free(base_dir);
+            return 1;
+        }
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/compress.iron",
                                 line_markers);
     }
 
-    /* sqlite.iron is pure Iron (#3381), with no C module. */
+    /* `import image` prepends its files, which are pure Iron (#3374), over
+     * the deflate of compress.iron. */
+    if (imports_image) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image_png.iron",
+                                line_markers);
+    }
+
+    /* sqlite.iron and sqlite_sql.iron are pure Iron (#3381), with no C module. */
     if (iron_detect_import(source, source_path, "sqlite", &detect_arena)) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/sqlite.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/sqlite_sql.iron",
                                 line_markers);
     }
 
