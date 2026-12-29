@@ -1721,6 +1721,8 @@ patch object Font {
 -- includes line spacing. Unlike Text.measure, accepts Float32 sizes
 -- and per-glyph `spacing`.
     readonly func measure_ex(text: String, fontSize: Float32, spacing: Float32) -> Vector2 {}
+-- measure_codepoints: the same for what draw_codepoints draws.
+    readonly func measure_codepoints(codepoints: [Int32], fontSize: Float32, spacing: Float32) -> Vector2 {}
 -- ── Plan 67-02 Task 2: Font.* glyph lookup (TEXT-11)
 --
 -- get_glyph_index: 0-based atlas slot for `codepoint`; returns the `?`
@@ -1983,6 +1985,9 @@ patch object Window {
     readonly func is_state(flag: ConfigFlags) -> Bool {}
     //iron:summary main-thread
     readonly func set_icon(image: Image) {}
+-- The same icon in several sizes: the system takes the one that fits each place.
+    //iron:summary main-thread
+    readonly func set_icons(images: [Image]) {}
     //iron:summary main-thread
     readonly func set_title(title: String) {}
     //iron:summary main-thread
@@ -2199,6 +2204,10 @@ patch object Keyboard {
     readonly func get_pressed() -> KeyboardKey {}
     //iron:summary main-thread
     readonly func get_char_pressed() -> Int32 {}
+-- What the key types on the keyboard layout in use: "q" for KeyboardKey.A on
+-- an AZERTY keyboard. Empty for a key that types nothing (Enter, F1).
+    //iron:summary main-thread
+    readonly func get_name(key: KeyboardKey) -> String {}
     //iron:summary main-thread
     readonly func set_exit_key(key: KeyboardKey) {}
 }
@@ -2512,6 +2521,10 @@ patch object Draw {
     readonly func line_v(start: Vector2, end: Vector2, color: Color) {}
     //iron:summary main-thread
     readonly func line_ex(start: Vector2, end: Vector2, thick: Float32, color: Color) {}
+-- Dashes and the spaces between them in pixels. The line is solid when it is
+-- shorter than one of each, or for a dash of 0 or less.
+    //iron:summary main-thread
+    readonly func line_dashed(start: Vector2, end: Vector2, dashSize: Int32, spaceSize: Int32, color: Color) {}
     //iron:summary main-thread
     readonly func line_bezier(start: Vector2, end: Vector2, thick: Float32, color: Color) {}
     //iron:summary main-thread
@@ -2532,6 +2545,10 @@ patch object Draw {
     readonly func ellipse(cx: Int32, cy: Int32, rh: Float32, rv: Float32, color: Color) {}
     //iron:summary main-thread
     readonly func ellipse_lines(cx: Int32, cy: Int32, rh: Float32, rv: Float32, color: Color) {}
+    //iron:summary main-thread
+    readonly func ellipse_v(center: Vector2, rh: Float32, rv: Float32, color: Color) {}
+    //iron:summary main-thread
+    readonly func ellipse_lines_v(center: Vector2, rh: Float32, rv: Float32, color: Color) {}
     //iron:summary main-thread
     readonly func ring(center: Vector2, inner: Float32, outer: Float32, start: Float32, end: Float32, segments: Int32, color: Color) {}
     //iron:summary main-thread
@@ -3565,10 +3582,10 @@ patch object Shader {
 --   compress / decompress / decode_base64: raylib RL_MALLOC → shim memcpy + MemFree.
 --   encode_base64: raylib RL_MALLOC char* → Iron_String (iron_string_from_cstr + MemFree).
 --   compute_crc32: scalar return, no allocation.
---   compute_md5 / compute_sha1: fresh byte list containing raylib's native-endian digest words.
+--   compute_md5 / compute_sha1: fresh byte list with the digest, in the order its standard gives the bytes.
 -- Hash sizes:
 --   md5  -> [UInt8] count=16 (RFC 1321; "abc" = 900150983cd24fb0d6963f7d28e17f72).
---   sha1 -> [UInt8] count=20 (on little-endian machines "abc" starts with 36 3e 99 a9).
+--   sha1 -> [UInt8] count=20 (FIPS 180-1; "abc" = a9993e364706816aba3e25717850c26c9cd0d89d).
 --   crc32 -> UInt32 (ISO 3309; "123456789" = 0xcbf43926).
 
 -- FILE-06: Random (4 entries under the new Random.* namespace declared line 964)
