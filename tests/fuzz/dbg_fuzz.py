@@ -209,7 +209,7 @@ def parse_output(stdout):
 
 
 def build(ironc, src, binary):
-    r = subprocess.run([ironc, "build", "--borrow-check=off", src, "--debug", "-o", binary], capture_output=True,
+    r = subprocess.run([ironc, "build", "--borrow-check=off", src, "--debug", "--no-check-overflow", "-o", binary], capture_output=True,
                        text=True, timeout=300)
     if r.returncode != 0:
         raise Fail("build failed:\n" + (r.stdout + r.stderr)[-3000:])
