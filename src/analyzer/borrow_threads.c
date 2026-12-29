@@ -2052,7 +2052,7 @@ static bool fn_leaves(const Iron_Program *program, const Iron_BorrowSummaries *s
         g_fn_values_read = true;
         FnScan blocks = { .program = program, .summaries = summaries };
         sh_new_strdup(blocks.names);
-        for (int i = 0; i < total && !g_fn_unknown; i++) {
+        for (int i = 0; i < total; i++) {   /* (all of them: function_takes_global) */
             Iron_Node *d = program->decls[i];
             if (!d) continue;
             if (d->span.filename && iron_borrow_is_library_stub(d->span.filename)) g_fn_unknown = true;
@@ -2066,7 +2066,7 @@ static bool fn_leaves(const Iron_Program *program, const Iron_BorrowSummaries *s
             bool runs = md && (md->is_drop || md->is_copy);
             for (size_t u = 0; md && md->method_name && u < sizeof(unwritten) / sizeof(unwritten[0]); u++)
                 runs |= strcmp(md->method_name, unwritten[u]) == 0;
-            if (runs) fn_scan_decl(&blocks, d);
+            if (runs && !g_fn_unknown) fn_scan_decl(&blocks, d);
             g_fn_unknown |= blocks.may || arrlen(blocks.types) > 0;
         }
         hmfree(blocks.seen);
@@ -2192,6 +2192,7 @@ static uint64_t hidden_sig(const Iron_Type *t, int depth) {
 }
 
 static uint64_t global_items_hash(const Iron_Program *program, uint64_t h);
+static bool type_takes_global(Iron_Program *program, const Iron_BorrowSummaries *summaries, const Iron_Type *t);
 
 uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program, const Iron_BorrowSummaries *summaries) {
     hidden_build(program);
@@ -2220,6 +2221,7 @@ uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program, const Iron_BorrowS
     for (ptrdiff_t i = 0; i < arrlen(g_fn_values); i++) {
         const Iron_Type *t = ((const Iron_ExprNode *)g_fn_values[i])->resolved_type;
         if (!fn_leaves(program, summaries, t)) h = hidden_mix(h, hidden_sig(t, 0));
+        if (type_takes_global(program, summaries, t)) h = hidden_mix(h, hidden_sig(t, 1) + 13);
     }
     hidden_free();
     return h;
@@ -5786,10 +5788,14 @@ typedef struct {
     bool              item;   /* what a channel handed over, or is to: it may be sent on */
     bool              gives;  /* it may be returned; then `given` says whether it is */
     bool              given;
+    const Iron_Node  *asked;  /* the call that hands over the item asked about */
+    bool              lists;  /* one of the names is a list that others joined */
+    const Iron_Node **sent;   /* stb_ds: the channels it is sent on; for who asks to free */
 } OwnLock;
 
 /* The local `d` is one more name of what `o` follows, or a list of such
- * values: declared with something new. */
+ * values: declared with something new. (Everything in the list a call makes
+ * is new too, and two of its elements may share it.) */
 static bool own_lock_joins(OwnLock *o, const Iron_Node *d) {
     for (ptrdiff_t i = 0; d && i < arrlen(o->names); i++)
         if (o->names[i] == d) return true;
@@ -5802,7 +5808,11 @@ static bool own_lock_joins(OwnLock *o, const Iron_Node *d) {
         const Iron_Type *t = vd->init ? ((const Iron_ExprNode *)vd->init)->resolved_type : NULL;
         init = vd->is_global || !t || t->kind != IRON_TYPE_ARRAY ? NULL : vd->init;
     }
-    if (!init || !fresh_in(o->k.c, init, 0, true)) return false;
+    if (!init) return false;
+    const Iron_Type *it = ((const Iron_ExprNode *)init)->resolved_type;
+    bool list = it && it->kind == IRON_TYPE_ARRAY;
+    if ((list && init->kind != IRON_NODE_ARRAY_LIT) || !fresh_in(o->k.c, init, 0, true)) return false;
+    o->lists |= list;
     arrput(o->names, d);
     return true;
 }
@@ -5817,6 +5827,8 @@ static bool is_push(const Iron_MethodCallExpr *mc) {
 }
 
 static bool own_lock_sent_by(OwnLock *o, const Iron_Node *call, const Iron_Node *child);
+static bool own_list_given(OwnLock *o, const Iron_Node *call, const Iron_Node *child);
+static bool takes_item(const Iron_Node *n);
 
 static bool own_lock_method(Ctx *c, const Iron_MethodCallExpr *mc) {
     static const char *const OUT[] = { "lock", "read", "write", "get" };
@@ -5855,7 +5867,8 @@ static bool own_lock_use(OwnLock *o) {
             /* A list of such values: what is put in it is one more. */
             if (is_list(child) && !d)
                 return deep_table_call_ok(k, p, child) ||
-                       (is_push(mc) && own_lock_joins(o, iron_flow_ident_binding(mc->args[0]).decl));
+                       (is_push(mc) && ((o->asked && (mc->args[0] == o->asked || takes_item(mc->args[0]))) ||
+                                        own_lock_joins(o, iron_flow_ident_binding(mc->args[0]).decl)));
             if (mc->method && strcmp(mc->method, "set") == 0 && mc->arg_count == 1 && is_guard(t))
                 return deep_value_ok(k, mc->args[0]);
             return d && d->kind == IRON_NODE_METHOD_DECL && !((const Iron_MethodDecl *)d)->is_init &&
@@ -5863,7 +5876,11 @@ static bool own_lock_use(OwnLock *o) {
         }
         if (o->item && mc && is_named_object(((const Iron_ExprNode *)mc->object)->resolved_type, "Channel") &&
             mc->method && iron_channel_sends(mc->method) && mc->arg_count == 1 && mc->args[0] == child)
-            return child == whole && !channel_stays_local(k->c, mc->object);
+        {
+            if (child != whole || channel_stays_local(k->c, mc->object)) return false;
+            arrput(o->sent, mc->object);
+            return true;
+        }
         if (o->item && p->kind == IRON_NODE_BLOCK) return true;
         /* It goes to the caller, which is asked in its turn (ITEMS_GIVEN). */
         if (o->gives && p->kind == IRON_NODE_RETURN && child == whole) {
@@ -5881,7 +5898,12 @@ static bool own_lock_use(OwnLock *o) {
             return true;
         }
         if (o->item && child == whole && own_lock_sent_by(o, p, child)) return true;
-        if (p->kind == IRON_NODE_CALL) return deep_argument_ok(k, p, child);
+        if (p->kind == IRON_NODE_CALL) {
+            /* (It may put one object under the locks of two elements.) */
+            const Iron_Type *t = ((const Iron_ExprNode *)child)->resolved_type;
+            if (o->lists && t && t->kind == IRON_TYPE_ARRAY && !own_list_given(o, p, child)) return false;
+            return deep_argument_ok(k, p, child);
+        }
         if (p->kind == IRON_NODE_ASSIGN)
             return ((const Iron_AssignStmt *)p)->target == child && child != whole &&
                    deep_value_ok(k, ((const Iron_AssignStmt *)p)->value);
@@ -5935,6 +5957,31 @@ static bool own_lock_names(OwnLock *o) {
     return !o->k.escapes;
 }
 
+/* A list of values, each behind its own lock, given to a function: its body is
+ * asked the same of the parameter. */
+static bool own_list_given(OwnLock *o, const Iron_Node *call, const Iron_Node *child) {
+    static _Thread_local int open;
+    const Ctx *c = o->k.c;
+    CallArgs ca = call_args(c->summaries, call);
+    if (!ca.decl || open > 4 || iron_borrow_decl_is_foreign(ca.decl)) return false;
+    for (int i = 0; i < ca.count; i++) {
+        if (ca.args[i] != child || !ca.params[i] || ((const Iron_Param *)ca.params[i])->is_var) continue;
+        Iron_BorrowFunc fn;
+        memset(&fn, 0, sizeof(fn));
+        fn.decl = (Iron_Node *)ca.decl;
+        Ctx in = { .fn = &fn, .program = c->program, .summaries = c->summaries, .arena = c->arena, .own_locks = true };
+        OwnLock q = { .k = { .c = &in, .decl = ca.params[i], .deep = true, .tasks = true }, .lists = true };
+        arrput(q.names, ca.params[i]);
+        open++;
+        bool kept = own_lock_names(&q);
+        open--;
+        arrfree(q.sent);
+        ctx_release(&in);
+        return kept;
+    }
+    return false;
+}
+
 static bool own_under_lock(Ctx *c, const Iron_Symbol *sym, const char *name) {
     const Iron_Node *d = sym->decl_node;
     const Iron_ValDecl *vd = d && d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
@@ -5946,6 +5993,7 @@ static bool own_under_lock(Ctx *c, const Iron_Symbol *sym, const char *name) {
     arrput(o.names, d);
     o.k.escapes = !fresh_in(c, vd->init, 0, true);
     bool own = own_lock_names(&o);
+    arrfree(o.sent);
     c->own_name = outer;
     c->own_locks = false;
     return own;
@@ -6104,10 +6152,32 @@ static uint8_t block_items(const Ctx *c, const Iron_Node *block) {
     return iron_borrow_summary_param(s, slot)->items;
 }
 
+/* Does one lock at most lead from an item of the type to each object? One that
+ * two threads hold is used under two locks otherwise. */
+static bool one_lock_each(const Iron_Node *x) {
+    const Iron_Type *t = ((const Iron_ExprNode *)x)->resolved_type;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    Reached *all = NULL;
+    reached_of(t, LOCKS_ALL, &all);
+    bool one = true;
+    for (ptrdiff_t i = 0; one && i < arrlen(all); i++) one = locks_to(t, all[i].type) < 2;
+    arrfree(all);
+    return one;
+}
+
+/* The channel that `x`, an item or the `val` it was taken into, comes from. */
+static const Iron_Node *taken_from(const Iron_Node *x) {
+    const Iron_Node *d = x && x->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(x).decl : NULL;
+    const Iron_ValDecl *vd = d && d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+    if (vd) x = vd->is_global || vd->binding_count ? NULL : vd->init;
+    return x && takes_item(x) ? ((const Iron_MethodCallExpr *)x)->object : NULL;
+}
+
 /* A value given to the channel `ch` whose items are to be new: made there, or
  * held by a local (or an element of a local list) that keeps what it reaches
- * behind the value's own lock, or taken from that channel and put back. */
-static bool sent_as_new(Ctx *c, const Iron_Node *ch, const Iron_Node *x, int depth) {
+ * behind the value's own lock, or taken from that channel and put back. A
+ * value with a name may be sent twice: `sent` gets the channels it goes to. */
+static bool sent_as_new(Ctx *c, const Iron_Node *ch, const Iron_Node *x, const Iron_Node ***sent) {
     if (!x) return false;
     if (type_inert(((const Iron_ExprNode *)x)->resolved_type)) return true;
     const Iron_Node *d = x->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(x).decl : NULL;
@@ -6118,23 +6188,40 @@ static bool sent_as_new(Ctx *c, const Iron_Node *ch, const Iron_Node *x, int dep
         d = iron_flow_ident_binding(over).decl;
         if (!d) return false;
     }
+    bool back = same_channel(taken_from(x), ch);
+    if ((d || back) && !one_lock_each(x)) return false;
+    if (!d && back) return true;
     bool locks = c->own_locks;
     c->own_locks = true;
     if (!d) {
-        bool made = fresh_in(c, x, depth + 1, true);
+        bool made = fresh_in(c, x, 1, true);
         c->own_locks = locks;
         return made;
     }
     OwnLock o = { .k = { .c = c, .decl = d, .deep = true, .tasks = true }, .item = true };
-    const Iron_ValDecl *vd = d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
-    if (vd && !vd->is_global && !vd->binding_count && vd->init && takes_item(vd->init) &&
-        same_channel(((const Iron_MethodCallExpr *)vd->init)->object, ch))
-        arrput(o.names, d);
-    else
-        o.k.escapes = !own_lock_joins(&o, d);
+    if (back) arrput(o.names, d);
+    else o.k.escapes = !own_lock_joins(&o, d);
     bool own = own_lock_names(&o);
     c->own_locks = locks;
+    for (ptrdiff_t i = 0; i < arrlen(o.sent); i++) arrput(*sent, o.sent[i]);
+    arrfree(o.sent);
     return own;
+}
+
+/* What the code does with the item that the call at the top of `parents` hands
+ * over: 0 when it is used in place or by a name that keeps it (own_lock_use),
+ * GIVEN when it is returned too, else LOOSE. */
+static uint8_t item_kept(Ctx *c, const Iron_Node *const *parents, const Iron_Node ***sent) {
+    OwnLock o = { .k = { .c = c, .deep = true, .tasks = true }, .item = true, .gives = true };
+    o.asked = arrlen(parents) ? arrlast(parents) : NULL;
+    for (ptrdiff_t i = 0; i < arrlen(parents); i++) arrput(o.k.parents, parents[i]);
+    o.k.escapes = !own_lock_use(&o);
+    arrfree(o.k.parents);
+    o.k.parents = NULL;
+    bool kept = own_lock_names(&o);
+    for (ptrdiff_t i = 0; i < arrlen(o.sent); i++) arrput(*sent, o.sent[i]);
+    arrfree(o.sent);
+    return !kept ? IRON_BORROW_ITEMS_LOOSE : o.given ? IRON_BORROW_ITEMS_GIVEN : 0;
 }
 
 /* The argument (or the receiver) of `call` that slot `slot` is. */
@@ -6156,11 +6243,15 @@ static bool own_lock_sent_by(OwnLock *o, const Iron_Node *call, const Iron_Node 
     if (!s || s->incomplete || iron_borrow_decl_is_foreign(d)) return false;
     for (int slot = 0; slot < s->param_count && slot < 64; slot++) {
         if (arg_of_slot(c, call, slot) != child) continue;
+        bool any = false;
         for (int i = 0; i < s->param_count; i++) {
             if (!(s->params[i].items_from >> slot & 1)) continue;
             const Iron_Node *ch = arg_of_slot(c, call, i);
-            return ch && !(s->params[i].items & IRON_BORROW_ITEMS_LOOSE) && !channel_stays_local(o->k.c, ch);
+            if (!ch || (s->params[i].items & IRON_BORROW_ITEMS_LOOSE) || channel_stays_local(o->k.c, ch)) return false;
+            arrput(o->sent, ch);
+            any = true;
         }
+        return any;
     }
     return false;
 }
@@ -6201,37 +6292,54 @@ static Given *given_to(const Ctx *c, const Iron_Node *call) {
     return out;
 }
 
-/* Does the local `decl`, a channel made in the function, hand out new values
- * only? Every use of it sends one, takes one, or gives it to a function whose
- * summary says that it does no more. */
+/* Does a local channel made in the function hand out new values only, each kept
+ * behind its lock by whoever takes it? Every use of it sends one, takes one, or
+ * gives it to a function whose summary says that it does no more. A value that
+ * goes to two channels is as good as the worse of them, so those are asked
+ * about together. */
 typedef struct {
     Ctx              *c;
-    const Iron_Node  *decl;
+    const Iron_Node **group;   /* stb_ds: declarations of channels */
+    const Iron_Node  *decl;    /* the one this walk looks for */
     const Iron_Node **ok;      /* stb_ds: uses that were looked at */
-    int               depth;
+    const Iron_Node **parents; /* stb_ds */
+    const Iron_Node **sent;    /* stb_ds: channels the same values go to */
     bool              bad;
 } OfNew;
 
 static bool of_new_visit(Iron_Visitor *v, Iron_Node *n) {
     OfNew *k = v->ctx;
     if (k->bad) return false;
+    arrput(k->parents, (const Iron_Node *)n);
     if (n->kind == IRON_NODE_METHOD_CALL && names_decl(((const Iron_MethodCallExpr *)n)->object, k->decl)) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
-        bool recv = mc->method && iron_channel_receives(mc->method);
-        if (!mc->method || !(recv || iron_channel_sends(mc->method)) ||
-            (!recv && !(mc->arg_count == 1 && sent_as_new(k->c, mc->object, mc->args[0], k->depth))))
-            k->bad = true;
+        if (mc->method && iron_channel_receives(mc->method)) k->bad = item_kept(k->c, k->parents, &k->sent) != 0;
+        else k->bad = !mc->method || !iron_channel_sends(mc->method) || mc->arg_count != 1 ||
+                      !sent_as_new(k->c, mc->object, mc->args[0], &k->sent);
         arrput(k->ok, mc->object);
         return !k->bad;
     }
     if (n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CALL) {
+        const Iron_Node *d = iron_borrow_call_target(k->c->summaries, n);
+        const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(k->c->summaries, d) : NULL;
         Given *given = given_to(k->c, n);
         for (ptrdiff_t i = 0; !k->bad && i < arrlen(given); i++) {
             if (!names_decl(given[i].v, k->decl)) continue;
             uint64_t from = 0;
-            if (items_of_slot(k->c, n, given[i].slot, &from) & IRON_BORROW_ITEMS_LOOSE) k->bad = true;
-            for (int j = 0; !k->bad && from >> j && j < 64; j++)
-                if ((from >> j & 1) && !sent_as_new(k->c, given[i].v, arg_of_slot(k->c, n, j), k->depth)) k->bad = true;
+            uint8_t items = items_of_slot(k->c, n, given[i].slot, &from);
+            if ((items & IRON_BORROW_ITEMS_LOOSE) ||
+                ((items & IRON_BORROW_ITEMS_GIVEN) && item_kept(k->c, k->parents, &k->sent)))
+                k->bad = true;
+            for (int j = 0; !k->bad && j < 64 && from >> j; j++) {
+                if (!(from >> j & 1)) continue;
+                const Iron_Node *x = arg_of_slot(k->c, n, j);
+                /* What it took from another channel; or a value. */
+                if (x && item_type(((const Iron_ExprNode *)x)->resolved_type)) arrput(k->sent, x);
+                else if (!sent_as_new(k->c, given[i].v, x, &k->sent)) k->bad = true;
+            }
+            /* And what it took from this one, and sent on another. */
+            for (int j = 0; s && given[i].slot >= 0 && given[i].slot < 64 && j < s->param_count; j++)
+                if (s->params[j].items_from >> given[i].slot & 1) arrput(k->sent, arg_of_slot(k->c, n, j));
             arrput(k->ok, given[i].v);
         }
         arrfree(given);
@@ -6244,12 +6352,31 @@ static bool of_new_visit(Iron_Visitor *v, Iron_Node *n) {
     return !k->bad;
 }
 
+static void of_new_post(Iron_Visitor *v, Iron_Node *n) {
+    OfNew *k = v->ctx;
+    if (arrlen(k->parents) && arrlast(k->parents) == n) (void)arrpop(k->parents);
+}
+
 static bool channel_of_new(Ctx *c, const Iron_Node *id) {
     const Iron_Node *d = channel_decl(id);
     if (!d || !c->fn || !c->fn->decl) return false;
-    OfNew k = { .c = c, .decl = d };
-    Iron_Visitor v = { &k, of_new_visit, NULL };
-    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    OfNew k = { .c = c };
+    arrput(k.group, d);
+    for (ptrdiff_t at = 0; !k.bad && at < arrlen(k.group); at++) {
+        k.decl = k.group[at];
+        Iron_Visitor v = { &k, of_new_visit, of_new_post };
+        iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+        arrfree(k.parents);
+        for (ptrdiff_t i = 0; !k.bad && i < arrlen(k.sent); i++) {
+            const Iron_Node *to = channel_decl(lent_place(k.sent[i]));
+            bool had = false;
+            for (ptrdiff_t j = 0; to && !had && j < arrlen(k.group); j++) had = k.group[j] == to;
+            if (!to) k.bad = true;
+            else if (!had) arrput(k.group, to);
+        }
+        arrfree(k.sent);
+    }
+    arrfree(k.group);
     arrfree(k.ok);
     return !k.bad;
 }
@@ -6330,14 +6457,15 @@ static uint64_t global_items_hash(const Iron_Program *program, uint64_t h) {
 
 /* May running the function value `f` (iron_borrow_function_value) take an item
  * from a global channel? What it takes from a channel it captured is what its
- * value leads to (HiddenRow.items). */
+ * value leads to (HiddenRow.items). Where nothing shows the function, it is one
+ * that the program names as a value of that type `t`, or a lambda. */
 typedef struct {
-    const Ctx *c;
-    int        depth;
-    bool       found;
+    const Ctx       *c;
+    const Iron_Node *owner;
+    int              depth;
+    bool             found;
 } TakesGlobal;
 
-static bool function_takes_global(const Ctx *c, const Iron_Node *f, int depth);
 static bool call_takes_global(const Ctx *c, const Iron_Node *call, const Iron_Node *owner, int depth);
 
 static bool takes_global_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -6349,22 +6477,66 @@ static bool takes_global_visit(Iron_Visitor *v, Iron_Node *n) {
                   (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global)))
             k->found = true;
     }
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        /* (`gq.send(x)` takes nothing.) */
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        if (mc->object && mc->object->kind == IRON_NODE_IDENT && mc->method && iron_channel_sends(mc->method) &&
+            item_type(((const Iron_ExprNode *)mc->object)->resolved_type)) {
+            for (int i = 0; i < mc->arg_count; i++)
+                if (mc->args[i]) iron_ast_walk(mc->args[i], v);
+            return false;
+        }
+    }
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT)
-        k->found |= call_takes_global(k->c, n, NULL, k->depth + 1);
+        k->found |= call_takes_global(k->c, n, k->owner, k->depth + 1);
+    /* The blocks of what it makes, copies or ends. */
+    if (!k->found && iron_borrow_operand_any_blocks()) {
+        const Iron_Node **blocks = NULL;
+        iron_borrow_blocks_at(n, NULL, &blocks);
+        for (ptrdiff_t i = 0; !k->found && i < arrlen(blocks); i++) {
+            const Iron_BorrowSummary *s = iron_borrow_summary_of(k->c->summaries, blocks[i]);
+            k->found = s && s->takes_items;
+        }
+        arrfree(blocks);
+    }
     return !k->found;
 }
 
-static bool function_takes_global(const Ctx *c, const Iron_Node *f, int depth) {
-    if (!f || depth > 8) return true;
-    if (f->kind == IRON_NODE_FUNC_DECL) {
+/* The types being asked about, or already answered with no, in one question. */
+static _Thread_local const Iron_Type **g_taking;   /* stb_ds */
+static _Thread_local int g_taking_depth;
+static _Thread_local bool g_taking_asked;
+
+static bool function_takes_global(const Ctx *c, const Iron_Node *f, const Iron_Type *t, const Iron_Node *owner,
+                                  int depth) {
+    if (depth > 32) return true;
+    if (f && f->kind == IRON_NODE_FUNC_DECL) {
         const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, f);
         return !s || s->incomplete || s->takes_items;
     }
-    if (f->kind != IRON_NODE_LAMBDA) return true;
-    TakesGlobal k = { c, depth, false };
-    Iron_Visitor v = { &k, takes_global_visit, NULL };
-    if (((const Iron_LambdaExpr *)f)->body) iron_ast_walk(((const Iron_LambdaExpr *)f)->body, &v);
-    return k.found;
+    if (f && f->kind == IRON_NODE_LAMBDA) {
+        TakesGlobal k = { c, owner, depth, false };
+        Iron_Visitor v = { &k, takes_global_visit, NULL };
+        if (((const Iron_LambdaExpr *)f)->body) iron_ast_walk(((const Iron_LambdaExpr *)f)->body, &v);
+        return k.found;
+    }
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t || t->kind != IRON_TYPE_FUNC) return true;
+    for (ptrdiff_t i = 0; i < arrlen(g_taking); i++)
+        if (g_taking[i] == t || iron_type_same_value(g_taking[i], t)) return false;
+    g_taking_asked = true;
+    arrput(g_taking, t);
+    g_taking_depth++;
+    (void)fn_leaves(c->program, c->summaries, NULL);   /* (reads the values) */
+    bool takes = false;
+    for (ptrdiff_t i = 0; !takes && i < arrlen(g_fn_values); i++) {
+        const Iron_Node *g = g_fn_values[i];
+        if (!may_be_called_as(((const Iron_ExprNode *)g)->resolved_type, t)) continue;
+        takes = function_takes_global(c, g->kind == IRON_NODE_LAMBDA ? g : ((const Iron_Ident *)g)->resolved_sym->decl_node,
+                                      NULL, NULL, depth + 1);
+    }
+    if (!--g_taking_depth) arrfree(g_taking);
+    return takes;
 }
 
 static bool param_of(const Iron_Node *owner, const Iron_Node *p) {
@@ -6377,6 +6549,18 @@ static bool param_of(const Iron_Node *owner, const Iron_Node *p) {
     return false;
 }
 
+static const Iron_Type *called_field_type(const Iron_MethodCallExpr *mc) {
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC))
+        t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    for (int i = 0; od && mc->method && i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f && f->name && strcmp(f->name, mc->method) == 0) return f->resolved_type;
+    }
+    return NULL;
+}
+
 /* Does the call take from a channel nothing at it shows: a global one? Its
  * callee does, or a function value it runs or is given. What a parameter of
  * `owner` is, its callers say. */
@@ -6385,9 +6569,13 @@ static bool call_takes_global(const Ctx *c, const Iron_Node *call, const Iron_No
     const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
     if (s && s->takes_items) return true;
     const Iron_Node *held = NULL;
-    if (iron_borrow_value_call(c->summaries, call, &held) && !(held && param_of(owner, held)) &&
-        function_takes_global(c, held, depth))
-        return true;
+    if (iron_borrow_value_call(c->summaries, call, &held) && !(held && param_of(owner, held))) {
+        /* (`h.f()`: the field says the type.) */
+        const Iron_Type *t = call->kind == IRON_NODE_CALL
+                                 ? ((const Iron_ExprNode *)((const Iron_CallExpr *)call)->callee)->resolved_type
+                                 : called_field_type((const Iron_MethodCallExpr *)call);
+        if (function_takes_global(c, held, t, owner, depth)) return true;
+    }
     Iron_Node **args = NULL;
     int argc = 0;
     if (call->kind == IRON_NODE_CALL) {
@@ -6413,9 +6601,14 @@ static bool call_takes_global(const Ctx *c, const Iron_Node *call, const Iron_No
         while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
         if (!t || t->kind != IRON_TYPE_FUNC) continue;
         const Iron_Node *f = iron_borrow_function_value(args[i]);
-        if (!(f && param_of(owner, f)) && function_takes_global(c, f, depth)) return true;
+        if (!(f && param_of(owner, f)) && function_takes_global(c, f, t, owner, depth)) return true;
     }
     return false;
+}
+
+static bool type_takes_global(Iron_Program *program, const Iron_BorrowSummaries *summaries, const Iron_Type *t) {
+    Ctx c = { .program = program, .summaries = summaries };
+    return function_takes_global(&c, NULL, t, NULL, 0);
 }
 
 static void global_item_accesses(const Ctx *c, const Iron_Node *call, CallAccess **out) {
@@ -6503,29 +6696,55 @@ static void items_note(Items *k, const Iron_Node *v, uint8_t items, uint64_t fro
     if ((items & IRON_BORROW_ITEMS_TAKEN) && !k->own->takes_items) k->own->takes_items = k->changed = true;
 }
 
+/* The slot of a parameter that is a channel, named as it is; -1 for none. */
+static int channel_slot(Items *k, const Iron_Node *ch) {
+    ch = lent_place(ch);
+    const Iron_Node *d = ch && ch->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(ch).decl : NULL;
+    if (!d || d->kind != IRON_NODE_PARAM || ((const Iron_Param *)d)->is_var ||
+        !item_type(((const Iron_ExprNode *)ch)->resolved_type))
+        return -1;
+    int slot = items_origin(k, ch, 0);
+    return slot < 64 ? slot : -1;
+}
+
+/* A value that goes to `v` goes to these too. The caller sees that of channels
+ * it gives, when it gives the value or the channel it was taken from. */
+static bool sent_in_view(Items *k, const Iron_Node *v, const Iron_Node **sent, bool shown) {
+    for (ptrdiff_t i = 0; i < arrlen(sent); i++)
+        if (!same_channel(lent_place(sent[i]), lent_place(v)) && !(shown && channel_slot(k, sent[i]) >= 0)) return false;
+    return true;
+}
+
 /* `x` is sent on what `v` leads to. */
 static void items_sent(Items *k, const Iron_Node *v, const Iron_Node *x) {
-    if (sent_as_new(&k->c, v, x, 0)) return;
+    const Iron_Node **sent = NULL;
+    bool fresh = sent_as_new(&k->c, v, x, &sent) && sent_in_view(k, v, sent, false);
+    arrfree(sent);
+    if (fresh) return;
     const Iron_Node *d = x && x->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(x).decl : NULL;
-    int slot = d && d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var ? items_origin(k, x, 0) : -1;
-    if (slot >= 0 && slot < 64) {
+    const Iron_Node *from = taken_from(x);
+    int slot = from ? channel_slot(k, from)
+               : d && d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var && !leads_to_items(x)
+                   ? items_origin(k, x, 0) : -1;
+    if (slot >= 0 && slot < 64 && one_lock_each(x)) {
         /* The caller says whether it is new; here it is kept behind its lock. */
         OwnLock o = { .k = { .c = &k->c, .decl = d, .deep = true, .tasks = true }, .item = true };
-        arrput(o.names, d);
-        if (own_lock_names(&o)) { items_note(k, v, 0, UINT64_C(1) << slot); return; }
+        if (d) arrput(o.names, d);
+        bool kept = own_lock_names(&o);
+        kept = kept && sent_in_view(k, from ? from : v, o.sent, true);
+        arrfree(o.sent);
+        if (kept) { items_note(k, v, 0, UINT64_C(1) << slot); return; }
     }
     items_note(k, v, IRON_BORROW_ITEMS_LOOSE, 0);
 }
 
-/* Is the item that the call at the top of `parents` hands over used in place, or
- * by a name that keeps it (own_lock_use)? Or returned: GIVEN. */
-static uint8_t item_kept_here(Items *k) {
-    OwnLock o = { .k = { .c = &k->c, .deep = true, .tasks = true }, .item = true, .gives = true };
-    for (ptrdiff_t i = 0; i < arrlen(k->parents); i++) arrput(o.k.parents, k->parents[i]);
-    o.k.escapes = !own_lock_use(&o);
-    arrfree(o.k.parents);
-    o.k.parents = NULL;
-    return !own_lock_names(&o) ? IRON_BORROW_ITEMS_LOOSE : o.given ? IRON_BORROW_ITEMS_GIVEN : 0;
+/* The same of an item of `v` that the call at the top of `parents` hands over. */
+static uint8_t item_kept_here(Items *k, const Iron_Node *v, bool direct) {
+    const Iron_Node **sent = NULL;
+    uint8_t items = item_kept(&k->c, k->parents, &sent);
+    if (!sent_in_view(k, v, sent, direct && channel_slot(k, v) >= 0)) items = IRON_BORROW_ITEMS_LOOSE;
+    arrfree(sent);
+    return items;
 }
 
 static bool items_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -6541,8 +6760,8 @@ static bool items_visit(Iron_Visitor *v, Iron_Node *n) {
         if (leads_to_items(value)) items_note(k, value, block_items(&k->c, block), 0);
     }
     if (takes_item(n)) {
-        items_note(k, ((const Iron_MethodCallExpr *)n)->object,
-                   IRON_BORROW_ITEMS_TAKEN | item_kept_here(k), 0);
+        const Iron_Node *ch = ((const Iron_MethodCallExpr *)n)->object;
+        items_note(k, ch, (uint8_t)(IRON_BORROW_ITEMS_TAKEN | item_kept_here(k, ch, true)), 0);
         return true;
     }
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT) {
@@ -6568,10 +6787,19 @@ static bool items_visit(Iron_Visitor *v, Iron_Node *n) {
             uint64_t from = 0;
             uint8_t items = makes ? IRON_BORROW_ITEMS_LOOSE : items_of_slot(&k->c, n, given[i].slot, &from);
             if (items & IRON_BORROW_ITEMS_GIVEN)
-                items = (uint8_t)((items & ~IRON_BORROW_ITEMS_GIVEN) | item_kept_here(k));
+                items = (uint8_t)((items & ~IRON_BORROW_ITEMS_GIVEN) | item_kept_here(k, given[i].v, false));
             items_note(k, given[i].v, items, 0);
             for (int j = 0; j < 64 && from >> j; j++)
-                if (from >> j & 1) items_sent(k, given[i].v, arg_of_slot(&k->c, n, j));
+            {
+                if (!(from >> j & 1)) continue;
+                const Iron_Node *x = arg_of_slot(&k->c, n, j);
+                if (!x || !item_type(((const Iron_ExprNode *)x)->resolved_type)) { items_sent(k, given[i].v, x); continue; }
+                /* It sends there what it takes from the channel `x`. */
+                int slot = channel_slot(k, x);
+                bool shown = slot >= 0 && channel_slot(k, given[i].v) >= 0;
+                items_note(k, given[i].v, shown ? 0 : IRON_BORROW_ITEMS_LOOSE, shown ? UINT64_C(1) << slot : 0);
+                if (!shown) items_note(k, x, IRON_BORROW_ITEMS_LOOSE, 0);
+            }
         }
         arrfree(given);
         return true;
@@ -6605,6 +6833,8 @@ static void items_post(Iron_Visitor *v, Iron_Node *n) {
     if (arrlen(k->parents) && arrlast(k->parents) == n) (void)arrpop(k->parents);
 }
 
+void iron_borrow_items_forget(void) { fn_leaves_free(); }
+
 bool iron_borrow_items_infer(const Iron_Node *decl, Iron_Program *program, const Iron_BorrowSummaries *table,
                              Iron_BorrowSummary *own, Iron_Arena *arena) {
     if (!own || !decl) return false;
@@ -6613,7 +6843,9 @@ bool iron_borrow_items_infer(const Iron_Node *decl, Iron_Program *program, const
     fn.decl = (Iron_Node *)decl;
     Items k = { .c = { .fn = &fn, .program = program, .summaries = table, .arena = arena }, .own = own };
     Iron_Visitor v = { &k, items_visit, items_post };
+    g_taking_asked = false;
     iron_ast_walk((Iron_Node *)decl, &v);
+    own->asks_items |= g_taking_asked;
     arrfree(k.parents);
     ctx_release(&k.c);
     return k.changed;

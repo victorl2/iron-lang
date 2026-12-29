@@ -488,6 +488,9 @@ def items():
     row('drop_global', made, 'mkd()', glob + dg % 'gq.recv().put()')
     row('drop_global_further', made, 'mkd()', take + dg % 'go()')
     row('drop_global_in_view', made, 'if true {\n    val w = Dg(1)\n    println("{w.n}")\n}', glob + dg % 'gq.recv().put()')
+    row('drop_runs_a_value', made, 'mkd()', take + 'object Dg {\n    val f: threadsafe func() -> Void\n    readonly func n() -> Int { return 1 }\n    drop { self.f() }\n}\nfunc mkd() {\n    val w = Dg(go)\n    println("{w.n()}")\n}\n')
+    row('drop_runs_a_value_in_view', made, 'if true {\n    val w = Dg(go)\n    println("{w.n()}")\n}', take + 'object Dg {\n    val f: threadsafe func() -> Void\n    readonly func n() -> Int { return 1 }\n    drop { self.f() }\n}\n')
+    row('drop_in_a_value', made + '\nval h = Hold(func() { mkd() })', 'h.f()', take + dg % 'go()' + 'object Hold { val f: threadsafe func() -> Void }\n')
     # The callee leaves the task that takes it.
     REJECT['items.left_running'] = program(B + 'func go(q: Channel[shared Bx]) { spawn("w") {\n    ' + use + '\n} }\n', sent, 'go(q)', 'println("{rd(c)}")')
     # Two locks, each taken from the channel by a function.
@@ -526,6 +529,15 @@ def items():
     fine('pool_list', jobs, 'val js = [shared Job(), shared Job()]', pool, 'for j in js { q.send(j) }\nfor j in js { println("{j.get() >= 0}") }', decls=work)
     fine('pool_list_filled', jobs, 'var js: [shared Job] = []', pool,
          'for i in range(2) {\n    val j = shared Job()\n    js.push(j)\n    q.send(j)\n}\nfor j in js { println("{j.get() >= 0}") }', decls=work)
+    fine('pool_list_given', jobs, 'val js = [shared Job(), shared Job()]', pool, 'for j in js { q.send(j) }\nprintln("{total(js) >= 0}")',
+         decls=work + 'func total(js: [shared Job]) -> Int {\n    var s = 0\n    for j in js { s += j.get() }\n    return s\n}\n')
+    fine('pipeline_kept', jobs + '\nval p = Channel[shared Job](4)', 'for i in range(2) { spawn("w") { work(q, p) } }', new,
+         'var xs: [shared Job] = []\nfor i in range(2) { xs.push(p.recv()) }\nfor x in xs { println("{x.get() >= 0}") }',
+         decls='func work(q: Channel[shared Job], p: Channel[shared Job]) {\n    val x = q.recv()\n    x.put()\n    p.send(x)\n}\n')
+    # Beside a pool over a global channel, a function value that has nothing to do with it.
+    hand = 'val gj = shared Channel[shared Job](4)\nfunc work() { gj.recv().put() }\nfunc hi() { println("hi") }\nobject Hold { val f: threadsafe func() -> Void }\nfunc on(f: func() -> Void) { f() }\n'
+    for name, call in (('field', 'val h = Hold(hi)\nh.f()'), ('list', 'for f in [hi, hi] { f() }'), ('sends', 'on(func() { gj.send(shared Job()) })')):
+        fine('value_beside_' + name, 'spawn("w") { work() }\ngj.send(shared Job())', call, decls=hand)
     # The same, but for one step: then two locks lead to one object.
     jx = 'object Job {\n    val m: Mutex[D]\n    init(v: D) { self.m = Mutex(v) }\n' + BX.split('init(v: D) { self.m = Mutex(v) }\n')[1]
 
@@ -539,6 +551,28 @@ def items():
     loose('submit', jobs, pool, f'for i in range(2) {{\n    val j = {mine}\n    sub(q, j)\n}}', decls=work + give)
     loose('submit_other', jobs, pool, 'val u = shared Job(D(shared Cell(0), 1))\nfor i in range(2) { sub(q, u) }',
           decls=work + 'func sub(q: Channel[shared Job], j: shared Job) { q.send(shared Job(D(j.m.lock().get().c, 1))) }\n')
+    # A function links two of a list, or makes two that are linked.
+    two = 'val js = [shared Job(D(shared Cell(0), 1)), shared Job(D(shared Cell(0), 1))]'
+    link = 'func link(js: [shared Job]) {\n    val z = shared Cell(0)\n    for j in js { j.m.lock().set(D(z, 1)) }\n}\n'
+    loose('list_linked', jobs, two, 'link(js)', pool, 'for j in js { q.send(j) }', decls=work + link)
+    loose('list_linked_by_index', jobs, two, 'link(js)', pool, 'for j in js { q.send(j) }',
+          decls=work + 'func link(js: [shared Job]) {\n    val z = shared Cell(0)\n    js[0].m.lock().set(D(z, 1))\n    js[1].m.lock().set(D(z, 1))\n}\n')
+    loose('list_made', jobs, 'val js = mk()', pool, 'for j in js { q.send(j) }',
+          decls=work + 'func mk() -> [shared Job] {\n    val z = shared Cell(0)\n    return [shared Job(D(z, 1)), shared Job(D(z, 1))]\n}\n')
+    # Two jobs are sent twice; who makes the channel links them, taken from it or from another.
+    twice = 'val a = shared Job(D(shared Cell(0), 1))\nval b = shared Job(D(shared Cell(0), 1))'
+    set_ = 'func put_in(j: shared Job, c: shared Cell) { j.m.lock().set(D(c, 1)) }\n'
+    all_ = 'q.send(a)\nq.send(b)\n'
+    loose('owner_takes', jobs, twice, all_ + all_ + 'for i in range(2) { put_in(q.recv(), c) }', pool, decls=work + set_)
+    loose('owner_takes_next', jobs, twice, all_ + all_ + 'for i in range(2) {\n    val x = next(q)\n    put_in(x, c)\n}', pool, decls=nxt + work + set_)
+    loose('two_channels', jobs, 'val p = Channel[shared Job](4)', twice, all_ + all_.replace('q.', 'p.') + 'for i in range(2) { put_in(p.recv(), c) }', pool, decls=work + set_)
+    loose('two_channels_given', jobs, 'val p = Channel[shared Job](4)', twice, 'both(q, p, a)\nboth(q, p, b)\nfor i in range(2) { put_in(p.recv(), c) }', pool,
+          decls=work + set_ + 'func both(q: Channel[shared Job], p: Channel[shared Job], j: shared Job) {\n    q.send(j)\n    p.send(j)\n}\n')
+    # One job has two locks around one object.
+    pair = 'object Two {\n    val m: Mutex[D]\n    val k: Mutex[D]\n    init() {\n        val z = shared Cell(0)\n        self.m = Mutex(D(z, 1))\n        self.k = Mutex(D(z, 1))\n    }\n' \
+        + ''.join('    readonly func %s() { for i in range(10000) { self.%s.lock().get().c.v += 1 } }\n' % x for x in (('one', 'm'), ('two', 'k'))) + '}\n'
+    loose('two_locks_in_one', 'val q = Channel[shared Two](4)', 'spawn("a") { wa(q) }\nspawn("b") { wb(q) }', 'val p = shared Two()\nq.send(p)\nq.send(p)',
+          decls=pair + ''.join('func w%s(q: Channel[shared Two]) {\n    val x = q.recv()\n    x.%s()\n}\n' % x for x in (('a', 'one'), ('b', 'two'))))
     loose('list', jobs, f'val js = [{mine}, {mine}]', pool, 'for j in js { q.send(j) }', decls=work)
     loose('list_filled', jobs, 'var js: [shared Job] = []', pool,
           f'for i in range(2) {{\n    val j = {mine}\n    js.push(j)\n    q.send(j)\n}}', decls=work)

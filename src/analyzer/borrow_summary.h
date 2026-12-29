@@ -247,6 +247,9 @@ typedef struct Iron_BorrowSummary {
      * parameter shows: a global one, or one it was handed some other way.
      * Inferred only; the thread rule reads it (#3707). */
     bool                     takes_items;
+    /* The inference asked whether a function that nothing names takes one, and
+     * asks again when one more does. For its loop only, no fact of the function. */
+    bool                     asks_items;
     /* It runs, itself or through what it calls, a function value that
      * nothing in it shows the function of, whatever the value's type
      * (iron_borrow_call_runs_unknown). Inferred only; B7's rule for a lock

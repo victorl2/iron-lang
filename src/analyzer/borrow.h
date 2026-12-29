@@ -300,6 +300,8 @@ bool iron_borrow_items_matter(const Iron_Program *program);
 bool iron_borrow_items_infer(const Iron_Node *decl, Iron_Program *program,
                              const struct Iron_BorrowSummaries *table,
                              struct Iron_BorrowSummary *own, Iron_Arena *arena);
+/* Frees what the inference keeps of the program, once it is done. */
+void iron_borrow_items_forget(void);
 void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
                               const struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               Iron_DiagList *diags, const _Atomic bool *cancel_flag);
