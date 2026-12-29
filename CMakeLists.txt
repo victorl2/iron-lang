@@ -296,6 +296,7 @@ add_library(iron_compiler STATIC
     src/analyzer/types.c
     src/analyzer/scope.c
     src/analyzer/resolve.c
+    src/analyzer/library.c
     src/analyzer/typecheck.c
     src/analyzer/typo_candidate.c
     src/analyzer/stdlib_prepend.c
@@ -2623,6 +2624,19 @@ if(NOT WIN32)
             PASS_REGULAR_EXPRESSION "task_handle_end OK"
             SKIP_REGULAR_EXPRESSION "task_handle_end SKIP")
     endif()
+    # TaskGroup (#3348): requests to stop that race with the end of a task,
+    # as they are, under schedules and under the thread sanitizer; answers
+    # nobody reads under valgrind; panics, misuse and a wait that goes on.
+    if(NOT WIN32)
+        add_test(
+            NAME test_task_group
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/task_group.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_task_group PROPERTIES
+            LABELS "integration;tsan" TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "task_group OK")
+    endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
     # freed memory, or stop at a run-time pin, when built with
@@ -3356,6 +3370,16 @@ if(NOT WIN32)
         set_tests_properties(test_schedule_seed PROPERTIES
             LABELS "integration" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "schedule_seed OK")
+        # The jobs of a pool that several threads submit, in 100 interleavings
+        # (#3580).
+        add_test(
+            NAME test_pool_lanes_schedules
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/pool_lanes_schedules.sh
+                $<TARGET_FILE:test_runtime_pool_lanes> 1 100
+        )
+        set_tests_properties(test_pool_lanes_schedules PROPERTIES
+            LABELS "integration;ordering" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "pool_lanes_schedules OK")
     endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
@@ -5303,6 +5327,22 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_freepaths PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=freepaths")
+    # Both, with a condition and its opposite written in other ways (#3387).
+    add_test(NAME prog_fuzz_borrow_condforms
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_condforms 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_condforms_runtime)
+    set_tests_properties(prog_fuzz_borrow_condforms PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=condforms")
+    # Both, with the conditions in a `var` that may change (#3387).
+    add_test(NAME prog_fuzz_borrow_condvars
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_condvars 1 200 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_condvars_runtime)
+    set_tests_properties(prog_fuzz_borrow_condvars PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=condvars")
     # A channel declared in a task, a closure or a parallel loop body that
     # carries a pointer to a local of a block ending before the receive
     # (#1639): seeds of their own as well.

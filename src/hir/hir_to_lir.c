@@ -23,6 +23,7 @@
 #include "lir/c_names.h"
 #include "diagnostics/diagnostics.h"
 #include "analyzer/types.h"
+#include "analyzer/channel_methods.h"
 #include "analyzer/intrinsics.h"
 #include "analyzer/list_ownership.h"
 #include "vendor/stb_ds.h"
@@ -1410,14 +1411,33 @@ static Iron_Type *copy_type_before_wrap(IronHIR_Expr *src, Iron_Type *slot_t) {
     return st;
 }
 
-/* Lower the field values of an object construction. The object owns its
- * fields: an rc field takes its own reference unless the argument hands one
- * over, and an object copied out of a place is fixed up for its new owner.
- * Returns an stb_ds array the caller frees. */
 static IronLIR_ValueId coerce_to_optional(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v,
                                           Iron_Type *target, Iron_Span span);
 static IronLIR_ValueId coerce_to_interface(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v,
                                            Iron_Type *target, Iron_Span span);
+
+/* Fields, payloads and array elements own their values. A retain for a
+ * nullable handle tests the optional, so wrap a plain handle first (#3221).
+ * A value copied from a place needs the opposite order: fix up the copy
+ * as its own type before wrapping it (#1121, #2827). */
+static IronLIR_ValueId own_constructed_part(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *src,
+                                             IronLIR_ValueId v, Iron_Type *slot,
+                                             Iron_Span span) {
+    if (!slot) return v;
+    if (type_is_rc_like(slot)) {
+        v = coerce_to_optional(ctx, v, slot, span);
+        if (!rc_expr_transfers_ownership(src))
+            emit_rc_retain_for_type(ctx, slot, v, span);
+        return v;
+    }
+    v = copy_for_new_owner(ctx, src, v, copy_type_before_wrap(src, slot), span);
+    return coerce_to_optional(ctx, v, slot, span);
+}
+
+/* Lower the field values of an object construction. The object owns its
+ * fields: an rc field takes its own reference unless the argument hands one
+ * over, and an object copied out of a place is fixed up for its new owner.
+ * Returns an stb_ds array the caller frees. */
 static IronLIR_ValueId *lower_construct_fields(HIR_to_LIR_Ctx *ctx,
                                                Iron_Type *obj_type,
                                                IronHIR_Expr **vals, int count,
@@ -1436,17 +1456,7 @@ static IronLIR_ValueId *lower_construct_fields(HIR_to_LIR_Ctx *ctx,
         if (!ft && obj_type && obj_type->kind == IRON_TYPE_TUPLE &&
             i < obj_type->tuple.elem_count)
             ft = obj_type->tuple.elem_types[i];
-        /* A `T?` field takes a T argument wrapped (#189): the bare value
-         * would only fill the optional's first member. A copied object is
-         * fixed up as itself before it is wrapped (#1121). */
-        if (ft && type_is_rc_like(ft)) {
-            fv = coerce_to_optional(ctx, fv, ft, span);
-            if (!rc_expr_transfers_ownership(fe))
-                emit_rc_retain_for_type(ctx, ft, fv, span);
-        } else if (ft) {
-            fv = copy_for_new_owner(ctx, fe, fv, copy_type_before_wrap(fe, ft), span);
-            fv = coerce_to_optional(ctx, fv, ft, span);
-        }
+        fv = own_constructed_part(ctx, fe, fv, ft, span);
         arrput(field_vals, fv);
     }
     return field_vals;
@@ -9895,8 +9905,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = strcmp(m, "get") == 0 ? "Iron_MutexGuard_%s_get" : "Iron_MutexGuard_%s_set";
                 res_elem = elem;
             } else if (strcmp(rn, "Channel") == 0 &&
-                       (strcmp(m, "send") == 0 || strcmp(m, "recv") == 0) && elem) {
-                fname = strcmp(m, "send") == 0 ? "Iron_Channel_%s_send" : "Iron_Channel_%s_recv";
+                       (iron_channel_sends(m) || iron_channel_receives(m)) && elem) {
+                fname = strcmp(m, "send") == 0 ? "Iron_Channel_%s_send"
+                      : strcmp(m, "recv") == 0 ? "Iron_Channel_%s_recv"
+                      : strcmp(m, "send_or_stop") == 0 ? "Iron_Channel_%s_send_or_stop"
+                                                       : "Iron_Channel_%s_recv_or_stop";
                 res_elem = elem;
             } else if (strcmp(rn, "FileHandle") == 0 && strcmp(m, "close") == 0) {
                 fname = "Iron_FileHandle_close";
@@ -9959,7 +9972,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                      * the lock or the channel from then on, likewise. */
                     bool lends = is_hash && hash_method_lends_arg(m, i);
                     bool takes = (is_hash && !lends) ||
-                                 (res_elem && (strcmp(m, "set") == 0 || strcmp(m, "send") == 0));
+                                 (res_elem && (strcmp(m, "set") == 0 || iron_channel_sends(m)));
                     if (lends) {
                         av = note_operand(ctx, &htemps, ae, av,
                                           operand_needs_hold(ctx, expr->method_call.args,
@@ -11503,15 +11516,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         for (int i = 0; i < expr->array_lit.element_count; i++) {
             IronHIR_Expr *ee = expr->array_lit.elements[i];
             IronLIR_ValueId ev = lower_expr(ctx, ee);
-            /* The list owns its elements (see push). */
-            if (lit_et && type_is_rc_like(lit_et)) {
-                if (!rc_expr_transfers_ownership(ee))
-                    emit_rc_retain_for_type(ctx, lit_et, ev, span);
-            } else if (lit_et) {
-                ev = copy_for_new_owner(ctx, ee, ev,
-                                        copy_type_before_wrap(ee, lit_et), span);
-            }
-            ev = coerce_to_optional(ctx, ev, lit_et, span);
+            ev = own_constructed_part(ctx, ee, ev, lit_et, span);
             arrput(elements, ev);
         }
         IronLIR_Instr *instr = iron_lir_array_lit(ctx->current_func, ctx->current_block,
@@ -11655,14 +11660,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
              * has_value false and failed to compile on null (#598). As for a
              * field, a value copied out of a place is fixed up as itself
              * before it is wrapped (#2827). */
-            if (pt && type_is_rc_like(pt)) {
-                av = coerce_to_optional(ctx, av, pt, span);
-                if (!rc_expr_transfers_ownership(ae))
-                    emit_rc_retain_for_type(ctx, pt, av, span);
-            } else if (pt) {
-                av = copy_for_new_owner(ctx, ae, av, copy_type_before_wrap(ae, pt), span);
-                av = coerce_to_optional(ctx, av, pt, span);
-            }
+            av = own_constructed_part(ctx, ae, av, pt, span);
             arrput(field_vals, av);
         }
 
