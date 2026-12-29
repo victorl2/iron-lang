@@ -1717,7 +1717,11 @@ true false true
 
 `+ - * / %` apply to two operands of the same numeric type. `+` also
 concatenates two strings. `== !=` compare numbers, booleans, strings (by
-content), enum values and `null`. Two enum values are equal when they are
+content), enum values and `null`.<!-- unreleased --> Two pointers or two
+handles of the same type are equal when they refer to the same storage.
+Two nullable pointers or handles are also equal when both are `null`.
+A nullable pointer or handle compares equal to its non-nullable form
+when both refer to the same storage.<!-- /unreleased --> Two enum values are equal when they are
 the same variant with equal payloads; an enum with an object or list in a
 payload compares only against a unit variant (`shape == Shape.Empty`).
 Objects and lists have no `==`: compare their fields or elements.
