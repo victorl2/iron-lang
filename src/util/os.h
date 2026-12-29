@@ -193,7 +193,7 @@
        * first is refused as POSIX does and the second sleeps in steps.
        * Nothing ends this sleep early (no EINTR): a console control
        * handler runs in a thread of its own. Time.sleep does not come
-       * here: it is iron_os_sleep_ms (runtime/iron_os.c), which a trapped
+       * here: it is iron_os_sleep_ns (runtime/iron_os.c), which a trapped
        * console event ends for the main thread (#2224). */
       if (req->tv_sec < 0 || req->tv_nsec < 0 || req->tv_nsec > 999999999L) {
           errno = EINVAL;

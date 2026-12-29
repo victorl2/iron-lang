@@ -14,7 +14,7 @@
 #       twice or that a pointer names, a task the callee waits for): the
 #       program
 #       stops after printing "before", without a memory error, in the
-#       default build, the release build and with --borrow-check=strict
+#       unchecked build, the release build and with --borrow-check=strict
 #       (where the checker may reject the call with E0377 instead).
 #       Built by the compiler before the fix these read the bytes of no
 #       value (a wrong number, a null handle, a null function value).
@@ -33,6 +33,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "optional_pin_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -45,6 +48,11 @@ stopped=0
 rejected=0
 for f in "${dir}"/stopped_*.iron; do
     name="$(basename "${f}" .iron)"
+    want="${MESSAGE}"
+    # The list the object is an element of asks first whether a call has one
+    # of its elements where it is (#3153).
+    [ "${name}" = "stopped_element_reversed" ] &&
+        want='list changed while a pointer to one of its elements is in use'
     for flag in "" "--release" "--borrow-check=strict"; do
         if ! (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1); then
             # Where the borrow checker runs it may see the change and
@@ -59,7 +67,7 @@ for f in "${dir}"/stopped_*.iron; do
         fi
         valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
         rc=$?
-        { [ "${rc}" -eq 134 ] && grep -q "${MESSAGE}" "${work}/${name}.vg" &&
+        { [ "${rc}" -eq 134 ] && grep -q "${want}" "${work}/${name}.vg" &&
           ! grep -qE '^==[0-9]+== ' "${work}/${name}.vg"; } ||
             { cat "${work}/${name}.vg"; fail "not stopped by the pin of the place (${flag:-default}, exit ${rc}): ${f}"; }
         [ "$(tail -n 1 "${work}/${name}.out")" = "before" ] ||
@@ -114,6 +122,55 @@ grep -qF "${none}" "${work}/.iron-build/cost.c" && fail "cost.iron pins places a
 (cd "${work}" && cp "${dir}/nothing_pinned.iron" . && "${IRONC}" build nothing_pinned.iron --emit-c > none.log 2>&1) ||
     { cat "${work}/none.log"; fail "does not build: nothing_pinned.iron"; }
 grep -qF "${none}" "${work}/.iron-build/nothing_pinned.c" || fail "nothing_pinned.iron has pins, or asks for them"
+# The same for the bytes a lent value was read from (#3517): the questions
+# are gone where nothing records any, and only there.
+guards='#define IRON_LENT_GUARDS() 0'
+writes='#define IRON_LENT_WRITE_CHECK(addr) ((void)sizeof(addr))'
+for text in "${guards}" "${writes}"; do
+    grep -qF "${text}" "${work}/.iron-build/nothing_pinned.c" || fail "nothing_pinned.iron guards nothing and asks: ${text}"
+done
+(cd "${work}" && cp "${dir}/something_guarded.iron" . && "${IRONC}" build something_guarded.iron --emit-c > some.log 2>&1) ||
+    { cat "${work}/some.log"; fail "does not build: something_guarded.iron"; }
+for text in "${guards}" "${writes}"; do
+    if grep -qF "${text}" "${work}/.iron-build/something_guarded.c"; then
+        fail "something_guarded.iron records lent bytes and does not ask: ${text}"
+    fi
+done
+# And for the generations a call hands to `var` parameters.
+grep -qF '#define IRON_TAKE_VAR_GENS() ((const uint64_t *)NULL)' "${work}/.iron-build/nothing_pinned.c" ||
+    fail "nothing_pinned.iron hands no generations and takes them"
+# And for the pointers into a payload, an element of a bounded vector or the
+# value of an optional, which a write may end: the question takes the address
+# of what is written.
+written='#define IRON_PLACE_WRITTEN(p, size) ((void)sizeof(p), (void)sizeof(size))'
+grep -qF "${written}" "${work}/.iron-build/nothing_pinned.c" ||
+    fail "nothing_pinned.iron points into no value and asks at every write"
+for file in "${dir}/element_pointed.iron" "${dir}/optional_pointed.iron" "${dir}/../iface_payload_pointer/runs_global.iron"; do
+    name="$(basename "${file}" .iron)"
+    (cd "${work}" && cp "${file}" . && "${IRONC}" build "${name}.iron" --emit-c > into.log 2>&1) ||
+        { cat "${work}/into.log"; fail "does not build: ${name}.iron"; }
+    if grep -qF "${written}" "${work}/.iron-build/${name}.c"; then
+        fail "${name}.iron has a pointer into a value and a write does not ask"
+    fi
+done
+# The compiler decides that by the names of the functions that record (the
+# lists of emit_pin_questions). Each function the runtime declares is one of
+# them, or one that only reads or moves what is recorded.
+runtime="${dir}/../../../src/runtime/iron_runtime.h"
+emitter="${dir}/../../../src/lir/emit_c.c"
+for name in $(grep -oE '^(IRON_[A-Z_]+ |static inline )*void +(iron_lent_(copy_)?guard[a-z_]*|iron_lent_range_pin|iron_opt_pin|iron_bvec_pin)\(' "${runtime}" | grep -oE '[a-z_]+\($' | sort -u); do
+    case "${name}" in
+        iron_lent_guard_cells_next\(|iron_lent_guard_span_next\(|iron_lent_guard_moved_slow\(|iron_lent_guarded_panic\() continue ;;
+    esac
+    grep -qF "\"${name}\"" "${emitter}" || fail "emit_pin_questions does not know ${name})"
+    known=$((${known:-0} + 1))
+done
+for name in $(grep -oE '^uint64_t +iron_(payload_gen[a-z_]*|bvec_elem_gen|opt_value_gen)\(' "${runtime}" | grep -oE '[a-z_]+\($' | sort -u); do
+    grep -qF "\"${name}\"" "${emitter}" || fail "emit_pin_questions does not know ${name})"
+    pointed=$((${pointed:-0} + 1))
+done
+[ "${pointed:-0}" -eq 4 ] || fail "found ${pointed:-0} functions that record a pointer into a value, not 4"
+[ "${known:-0}" -ge 14 ] || fail "found only ${known:-0} functions that record"
 native="$(grep -B14 '^ *\(.* = \)\{0,1\}Iron_jsonnative_prepare_members(' "${work}/.iron-build/nothing_pinned.c")" ||
     fail "nothing_pinned.iron does not call the native"
 grep -q 'var_gens = _vgen' <<< "${native}" && { echo "${native}"; fail "a native is handed generations"; }

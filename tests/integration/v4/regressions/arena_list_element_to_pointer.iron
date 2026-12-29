@@ -1,0 +1,75 @@
+-- @leaks-by-design: an arena gives its memory back and runs no drops (W0605)
+-- An element of a list in an object in an arena is lent to a pointer
+-- parameter where it lies (#2798), as one behind a `heap` handle is
+-- (heap_list_element_to_pointer).
+interface Shape {
+    readonly func area() -> Int
+}
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+}
+object Rect impl Shape {
+    var n: Int
+    var name: String
+    init(n: Int) {
+        self.n = n
+        self.name = "a rectangle with a name long enough for the heap"
+    }
+    readonly func area() -> Int { return self.n * self.n }
+}
+object Holder {
+    var n: Int
+    var note: String
+    init(n: Int) {
+        self.n = n
+        self.note = "a note long enough for the heap, number {n}"
+    }
+}
+object Pixel {
+    var r: Int
+    var g: Int
+    init(r: Int, g: Int) {
+        self.r = r
+        self.g = g
+    }
+}
+object Shelf {
+    var items: [Holder]
+    var shapes: [Shape]
+    var grid: [[Holder]]
+    var nums: [Int]
+    var texts: [String]
+    var pixels: [Pixel, layout: soa]
+    init() {
+        self.items = [Holder(1), Holder(2)]
+        self.shapes = [Dot(3), Rect(4)]
+        self.grid = [[Holder(9)], [Holder(10), Holder(11)]]
+        self.nums = [16, 17]
+        self.texts = ["a text long enough for the heap, 18", "a text long enough for the heap, 19"]
+        self.pixels = [Pixel(1, 2), Pixel(3, 4)]
+    }
+}
+
+func holder(p: *Holder) -> String { return "{p.n} {p.note.upper()}" }
+func holder_or(p: ?*Holder) -> String {
+    if p != null { return "{p.n} {p.note}" }
+    return "none"
+}
+func shape(p: *Shape) -> Int { return p.area() }
+func number(p: *Int) -> String { return "{p}" }
+func text(p: *String) -> String { return "{p}" }
+func pixel(p: *Pixel) -> Int { return p.r * 10 + p.g }
+
+func main() {
+    val scratch = Arena(65536)
+    in scratch {
+        val a = heap Shelf()
+        println(holder(a.items[0]))
+        println(holder_or(a.items[1]))
+        println("shape {shape(a.shapes[1])}")
+        println(holder(a.grid[1][0]))
+        println("{number(a.nums[0])}, {text(a.texts[0])}, pixel {pixel(a.pixels[0])}")
+    }
+}

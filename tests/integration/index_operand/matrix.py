@@ -6,7 +6,7 @@ An expression that works inside a list reads or locates the list, then runs
 its other operands: the bounds of a slice, the index of a subscript, of
 `get`, of `get_unchecked`, of an element assignment, of `set` and of
 `set_unchecked`. A bound or an index that replaces the element the list
-lies in frees the list. A default build kept nothing meanwhile for the
+lies in frees the list. A build without the checker kept nothing meanwhile for the
 slice, for `get_unchecked` and for the three stores: it read and wrote the
 buffer that was freed.
 
@@ -37,7 +37,7 @@ This writes one program for every combination of
 
 and holds each to this:
 
-  - built in the default mode it makes no memory error and leaks nothing:
+  - built without the checker it makes no memory error and leaks nothing:
     it runs to its end, or is stopped by the pin of the list or by a bounds
     check;
   - a store runs to its end and lands in the list the index left: the
@@ -278,12 +278,12 @@ def one(ironc, work, prog):
         f.write(src)
     r = {'name': name, 'op': op, 'harmless': harmless, 'stored': stored, 'memory': None, 'out': ''}
     for mode, flag in (('default', None), ('on', '--borrow-check=on'), ('strict', '--borrow-check=strict')):
-        rc, o = run([ironc, 'check', path] + ([flag] if flag else []), 120)
+        rc, o = run([ironc, 'check', '--borrow-check=off', path] + ([flag] if flag else []), 120)
         r[mode] = (rc, codes(o))
     if r['default'][0] != 0:
         return r
     exe = os.path.join(work, name + '.bin')
-    rc, o = run([ironc, 'build', path, '-o', exe])
+    rc, o = run([ironc, 'build', '--borrow-check=off', path, '-o', exe])
     if rc != 0:
         r['memory'] = 'does not build: ' + (o.strip().splitlines() or [''])[0][:120]
         return r
@@ -349,14 +349,14 @@ def main():
         problem = None
         if r['default'][0] != 0:
             count['rejected'] += 1
-            problem = 'rejected in the default mode %s' % ','.join(r['default'][1])
+            problem = 'rejected without the checker %s' % ','.join(r['default'][1])
         elif r['memory'] == 'invalid':
             count['invalid'] += 1
             invalid.append(r['name'])
-            problem = 'a default build reads or writes freed memory'
+            problem = 'a build without the checker reads or writes freed memory'
         elif r['memory'] not in ('clean', 'stopped'):
             count['other'] += 1
-            problem = 'a default build: %s' % r['memory']
+            problem = 'a build without the checker: %s' % r['memory']
         else:
             count[r['memory']] += 1
             first = r['out'].splitlines()[0] if r['out'] else ''
