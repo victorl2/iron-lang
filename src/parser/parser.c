@@ -7790,7 +7790,11 @@ Iron_Node *iron_parse(Iron_Parser *p) {
         if (arrlen(extra_decls) > 0) arrsetlen(extra_decls, 0);
         iron_skip_newlines(p);
         if (p->want_text) {
-            /* The comments between two declarations are part of both. */
+            /* The comments between two declarations are part of both. (Those
+             * after a declaration may be read with it already: a directive
+             * there is about the next one.) */
+            while (text_end > decl_start && p->tokens[text_end - 1].kind == IRON_TOK_NEWLINE)
+                text_end--;
             Iron_DeclText *t = iron_decl_text_note(p->arena, p->tokens + text_from,
                                                    p->pos - text_from, p->filename,
                                                    p->generic_instance, decls + noted,
