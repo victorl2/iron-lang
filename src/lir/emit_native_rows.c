@@ -329,7 +329,9 @@ static void ensure_same(EmitCtx *ctx, const Iron_Type *t) {
         arrfree(names);
         arrfree(types);
     } else {
-        iron_strbuf_appendf(&body, "    if (a->tag != b->tag) return false;\n    switch (a->tag) {\n");
+        const char *tag = emit_enum_tag(ctx, t, "(*a)");
+        iron_strbuf_appendf(&body, "    if (%s != %s) return false;\n    switch (%s) {\n", tag,
+                            emit_enum_tag(ctx, t, "(*b)"), tag);
         for (int j = 0; j < t->enu.decl->variant_count; j++) {
             const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[j];
             const char *vc = emit_c_user_identifier(ev->name, ctx->arena);
@@ -553,7 +555,7 @@ static void ensure_walk(EmitCtx *ctx, const Iron_Type *t, Walk w) {
             iron_strbuf_free(&place);
         }
     } else if (t->kind == IRON_TYPE_ENUM) {
-        iron_strbuf_appendf(&body, "    switch (v->tag) {\n");
+        iron_strbuf_appendf(&body, "    switch (%s) {\n", emit_enum_tag(ctx, t, "(*v)"));
         for (int j = 0; j < t->enu.decl->variant_count; j++) {
             const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[j];
             const char *vc = emit_c_user_identifier(ev->name, ctx->arena);

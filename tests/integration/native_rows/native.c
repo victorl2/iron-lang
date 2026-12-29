@@ -22,6 +22,18 @@ typedef struct Node Node;
 LIST(Node, Nodes);
 struct Node { int64_t id; Iron_String name; Nodes kids; struct { int64_t value; bool has_value; } mark; };
 
+/* `Fork` alone: a null first part says `Bare`. */
+typedef struct { int64_t id; struct { void *left, *right; int64_t n; } tree; } Branch;
+LIST(Branch, Branches);
+int64_t rowBranches(Branches bs) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < bs.count; i++) {
+        s = s * 100 + bs.items[i].id;
+        if (bs.items[i].tree.left) s += bs.items[i].tree.n++;
+    }
+    return s;
+}
+
 int64_t rowSum(Ps ps) {
     int64_t s = 0;
     for (int64_t i = 0; i < ps.count; i++)

@@ -59,6 +59,16 @@ enum Slot {
     None,
     Some([P], Int),
 }
+-- (An enum like this one is kept without a tag, #3480.)
+enum Tree {
+    Bare,
+    Fork(Tree, Tree, Int),
+}
+object Branch {
+    val id: Int
+    val tree: Tree
+}
+extern func rowBranches(bs: [Branch]) -> Int
 extern func rowSum(ps: [P]) -> Int
 extern func rowNamed(name: String, ps: [P], twice: Bool, add: Float32) -> Int
 extern func rowBump(ps: [P])
@@ -82,6 +92,15 @@ func columns() -> [P] {
 func show(ps: [P]) {
     for p in ps { print("{p.x},{p.y},{p.z} ") }
     println("{ps.len()}")
+}
+func forks(bs: [Branch]) {
+    for b in bs {
+        match b.tree {
+            Tree.Fork(left, right, n) -> { print("{b.id}:{n} ") }
+            Tree.Bare -> { print("{b.id}:bare ") }
+        }
+    }
+    println("{bs.len()}")
 }
 func apply(f: func([P]) -> Int, ps: [P]) -> Int { return f(ps) }
 func leaf(id: Int) -> Node { return Node(id, "a leaf with a long enough name {id}", [], id) }
@@ -123,6 +142,11 @@ func main() {
     val kids: [Node, layout: soa] = [leaf(1), leaf(2)]
     val tree: [Node, layout: soa] = [Node(3, "a node with a long enough name", kids.copy(), null), leaf(4)]
     println("tree {rowTree(tree)} {tree[0].kids[1].name}")
+
+    val bs: [Branch, layout: soa] = [Branch(1, Tree.Fork(Tree.Bare, Tree.Bare, 5)), Branch(2, Tree.Bare),
+        Branch(3, Tree.Fork(Tree.Fork(Tree.Bare, Tree.Bare, 6), Tree.Bare, 7))]
+    println("branches {rowBranches(bs)}")
+    forks(bs)
 
     var got = rowMake(3)
     show(got)
