@@ -13,6 +13,7 @@
  * Facts are only ever added and there are finitely many, so it ends. */
 
 #include "analyzer/borrow.h"
+#include "analyzer/caps.h"
 #include "analyzer/borrow_handles.h"
 #include "analyzer/generics.h"
 #include "analyzer/borrow_loans.h"
@@ -153,6 +154,36 @@ static bool join_sigs(Infer *x, int node, Iron_Arena *arena, int **queue) {
             enqueue(x, queue, x->nodes[at].callers[k]);
     }
     return joined;
+}
+
+/* A function of the standard library with no Iron body does the same when it
+ * is given the same, unless it says that it reads a clock, a file or the
+ * like: its own `//iron:caps` line, or those of the blocks of its type. */
+static void steady_natives(const Iron_Program *program, Iron_BorrowSummaries *table) {
+    struct { char *key; bool value; } *types = NULL;
+    const uint8_t fine = IRON_CAP_PANIC;
+    int total = program->decl_count + program->prelude_decl_count;
+    uint8_t caps;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        const char *name = d && d->kind == IRON_NODE_OBJECT_DECL ? ((const Iron_ObjectDecl *)d)->name : NULL;
+        if (!name || !iron_origin_may_declare_summary(d->span.filename) || !iron_caps_stated(d, &caps)) continue;
+        ptrdiff_t at = shgeti(types, name);
+        shput(types, name, !(caps & ~fine) && (at < 0 || types[at].value));
+    }
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || (d->kind != IRON_NODE_FUNC_DECL && d->kind != IRON_NODE_METHOD_DECL) ||
+            !iron_borrow_decl_is_foreign(d) || !iron_origin_may_declare_summary(d->span.filename) ||
+            iron_origin_is_library_stub(d->span.filename))
+            continue;
+        const char *type = d->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)d)->type_name : NULL;
+        ptrdiff_t at = type ? shgeti(types, type) : -1;
+        bool steady = iron_caps_stated(d, &caps) ? !(caps & ~fine) : at >= 0 && types[at].value;
+        Iron_BorrowSummary *s = steady ? iron_borrow_summary_mut(table, d) : NULL;
+        if (s) s->steady = true;
+    }
+    shfree(types);
 }
 
 void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *table,
@@ -303,6 +334,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
      * the worklist. Each revisit follows growth in a finite set of facts. */
     for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
     bool handles = iron_borrow_handles_matter(program);
+    if (handles) steady_natives(program, table);
     while (arrlen(queue) > 0) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
         int at = arrpop(queue);

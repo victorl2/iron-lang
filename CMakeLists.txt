@@ -4660,6 +4660,15 @@ if(UNIX)
         LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
         PASS_REGULAR_EXPRESSION "turn_element_fuzz OK")
 
+    # The same where a call stands between the turn and the element: an index
+    # it is given, a part of what it made, a number it changed (#3806).
+    add_test(NAME turn_element_fuzz_given
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_element_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_element_fuzz_given 1 24 -j2 --given)
+    set_tests_properties(turn_element_fuzz_given PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_element_fuzz OK")
+
     # A place is compared the same however deep it lies (#1738): each hold by
     # each route of a change at depths up to 24, with the verdict of the
     # same program with a short path as the oracle. Only `check` runs.

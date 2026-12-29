@@ -1656,6 +1656,14 @@ TURN_ROUTES = {
     'each_given': ['for c in {n}_all {{', '    {n}_poke(c)', '}}'],
     'counted': ['for k in range(2) {{', '    val c = {n}_all[k]', '    c.v = c.v + 1', '}}'],
     'swept': ['{n}_sweep({n}_all)'],
+    # an argument that every turn gives alike, a part of what a call made, a
+    # condition on what a call changes (#3806)
+    'index_given': ['val c = {n}_at({n}_all, 1)', 'c.v = c.v + 1'],
+    'index_given_poke': ['{n}_poke_at(1)'],
+    'part_of_call': ['val (c, d) = {n}_both({n})', 'c.v = c.v + 1'],
+    'part_of_call_far': ['val (d, c) = {n}_both(shared Cell(0))', '{n}_poke(c)'],
+    'object_of_call': ['val b = {n}_boxed({n})', 'b.c.v = b.c.v + 1'],
+    'each_changed': ['for c in {n}_all {{', '    if c.v < 1000000 {{ {n}_poke(c) }}', '}}'],
 }
 
 
@@ -1671,7 +1679,11 @@ def _turn_route_lines(prog):
                 f'func {n}_sweep(cells: [shared Cell]) {{', '    for c in cells {',
                 '        c.v = c.v + 1', '    }', '}',
                 f'func {n}_poke(c: shared Cell) {{', '    c.v = c.v + 1', '}',
-                f'func {n}_cell() -> shared Cell {{', f'    return {n}', '}']
+                f'func {n}_cell() -> shared Cell {{', f'    return {n}', '}',
+                f'func {n}_at(cells: [shared Cell], k: Int) -> shared Cell {{', '    return cells[k]', '}',
+                f'func {n}_poke_at(k: Int) {{', f'    {n}_poke({n}_all[k])', '}',
+                f'func {n}_both(c: shared Cell) -> (shared Cell, shared Cell) {{', f'    return (c, {n})', '}',
+                f'func {n}_boxed(c: shared Cell) -> TBox {{', '    return TBox(c)', '}']
     return out
 
 
