@@ -22746,6 +22746,22 @@ static void emit_pin_questions(EmitCtx *ctx) {
     if (!emit_code_has(ctx, gens))
         iron_strbuf_appendf(&ctx->includes, "#undef IRON_TAKE_VAR_GENS\n"
                                             "#define IRON_TAKE_VAR_GENS() ((const uint64_t *)NULL) /* no call here hands any */\n");
+    /* A pointer into the payload of an interface value, an element of a
+     * bounded vector or the value of an optional (iron_payload_gen_count,
+     * #2105, #2848, #2995), which a write to the place may end. The question
+     * takes the address of what is written: asked for nothing, it keeps an
+     * array of numbers out of registers. */
+    static const char *const into[] = {"iron_payload_gen(", "iron_payload_gen_at(", "iron_bvec_elem_gen(",
+                                       "iron_opt_value_gen(", NULL};
+    if (!emit_code_has(ctx, into))
+        iron_strbuf_appendf(&ctx->includes, "#undef IRON_PLACE_WRITTEN\n"
+                                            "#define IRON_PLACE_WRITTEN(p, size) ((void)sizeof(p), (void)sizeof(size)) /* nothing here points into a value */\n"
+                                            "#undef IRON_BVEC_ELEMS_LEFT\n"
+                                            "#define IRON_BVEC_ELEMS_LEFT(p, size) ((void)sizeof(p), (void)sizeof(size))\n"
+                                            "#undef IRON_PAYLOAD_REPLACED\n"
+                                            "#define IRON_PAYLOAD_REPLACED(p) ((void)sizeof(p))\n"
+                                            "#undef IRON_PAYLOAD_ROW_REPLACED\n"
+                                            "#define IRON_PAYLOAD_ROW_REPLACED(p) ((void)sizeof(p))\n");
 }
 
 /* The package whose archive is being written; NULL for a program. */
