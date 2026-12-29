@@ -634,6 +634,16 @@ def services():
                                ('C' + t, 'N' + m, True), ('C' + m, 'N' + t, False)):
         n = f'order.temporaries.{first[:2]}_{last[:2]}'
         (bad if races else good)[n] = program(mk + f'println("{{two({first}, {last})}}")', alone + nc % (first[:2], last[:2]))
+    # One made from another, which is made before it.
+    nest = ('nocopy object In { val x: %s }\nnocopy object Out { val x: %s val n: Int }\n'
+            'func num(a: In) -> Int { return a.x.id() }\nfunc out(a: Out) -> Int { return a.x.id() + a.n }\n')
+    # `=` computes the value before the index of its target, `+=` after it.
+    for inner, outer, races in (('Mark', 'Tail', True), ('Tail', 'Mark', False)):
+        (bad if races else good)[f'order.nested.{inner}_{outer}'] = program(
+            mk + f'println("{{out(Out({outer}(cell), num(In({inner}(cell)))))}}")', alone + nest % (inner, outer))
+        text = mk + f'var l = [1, 2, 3, 4]\nl[{inner}(cell).id()] %s {outer}(cell).id()\nprintln("{{l[1]}}")'
+        (bad if races else good)[f'order.assigned.{inner}_{outer}'] = program(text % '=', alone)
+        (good if races else bad)[f'order.compound.{inner}_{outer}'] = program(text % '+=', alone)
     call = 'if true {\n    val f = %s\n    println("{f()}")\n}'
     both = 'func hold(c: shared Cell) -> func() -> Int {\n    val a = Tail(c)\n    val b = Mark(c)\n    return func() -> Int { return a.id() + b.id() }\n}\n'
     bad['alternatives.closure.both'] = program(mk + call % 'hold(cell)', alone + both)

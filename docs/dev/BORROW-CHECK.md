@@ -4081,7 +4081,9 @@ the parts of a container in any order). `window_runs` takes those that cannot
 follow the block the window starts at before it, so they still meet the task
 of an earlier round. The temporaries of one full expression end in the order
 they were made, and the `nocopy` ones after the others and from the last to
-the first (`iron_borrow_runs_then`). A task that ends a value whose block
+the first (`iron_borrow_runs_then`). The flow computes the value of a plain
+assignment before the index and the receiver of its target, as the program
+does (section 4.3 of the manual), and those of `+=` first. A task that ends a value whose block
 leaves another running is not over when it is awaited (`leaves_visit`). A
 value whose end leaves a task running does not keep to
 itself what it reaches (`leaves_task`), even when nothing else names it.

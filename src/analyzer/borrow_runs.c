@@ -603,7 +603,6 @@ static bool symbols_visit(Iron_Visitor *v, Iron_Node *n) {
 
 static bool runs_visit(Iron_Visitor *v, Iron_Node *n) {
     Reader *r = v->ctx;
-    if (is_expression(n)) temporary_runs(r, n);
     copy_runs(r, n);
     ended_runs(r, n);
     capture_runs(r, n);
@@ -615,6 +614,8 @@ static bool runs_visit(Iron_Visitor *v, Iron_Node *n) {
 static void runs_post(Iron_Visitor *v, Iron_Node *n) {
     Reader *r = v->ctx;
     if (arrlen(r->parents) && arrlast(r->parents) == n) (void)arrpop(r->parents);
+    /* (In the order they are made: what a value is made from comes first.) */
+    if (is_expression(n)) temporary_runs(r, n);
 }
 
 void iron_borrow_runs_read(const Iron_BorrowSummaries *table, const Iron_Node *decl) {
