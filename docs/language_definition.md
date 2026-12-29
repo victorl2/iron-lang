@@ -12357,7 +12357,10 @@ literals, list literals and indexing, object
 construction, the built-ins `len`, `range`, `fill` and `read_file(path)`
 (which reads a file relative to the source file and yields its contents),
 and calls to top-level functions whose bodies use only `val`, `var`,
-assignment, `if`, `while`, `for` and `return` over those values. The
+assignment, `if`, <!-- unreleased -->`match` over an integer or an enum, <!-- /unreleased -->`while`, `for` and `return` over those values.<!-- unreleased -->
+A function can construct an enum, pass it to another function and match
+it as a statement or for a value. Only the selected arm runs. An enum
+cannot be kept in the final constant (`E0231`).<!-- /unreleased --> The
 evaluation computes what the same call computes at run time: integer
 arithmetic wraps at the width of its type<!-- unreleased --> (an overflow is an error,
 `E0232`, in a build with `--check-overflow`)<!-- /unreleased -->, unsigned values compare and
@@ -12367,8 +12370,8 @@ divide as unsigned, a shift by the width or more gives 0 (or the sign for
 built at compile time only when it has no `init` (positional
 construction). Method calls<!-- unreleased --> (except `wrapping_add` and its like,
 section 3.2.1)<!-- /unreleased -->, field access, string concatenation,
-interpolation, reading a global, `break` and `continue`, lambdas, `match`,
-enum values, tuples (literals and destructuring), and `heap` or `shared`
+interpolation, reading a global, `break` and `continue`, lambdas, <!-- released: `match`,
+enum values, --> tuples (literals and destructuring), and `heap` or `shared`
 allocation are not available at compile time (`E0231`). The result is
 kept as a constant only when it is a number, a boolean, a string, or a list
 or object built from such values: a result that is or holds an optional (a call to a
