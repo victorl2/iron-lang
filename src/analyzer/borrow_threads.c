@@ -6917,7 +6917,7 @@ static void items_post(Iron_Visitor *v, Iron_Node *n) {
     if (arrlen(k->parents) && arrlast(k->parents) == n) (void)arrpop(k->parents);
 }
 
-void iron_borrow_items_forget(void) { fn_leaves_free(); }
+void iron_borrow_threads_forget(void) { hidden_free(); }
 
 bool iron_borrow_items_infer(const Iron_Node *decl, Iron_Program *program, const Iron_BorrowSummaries *table,
                              Iron_BorrowSummary *own, Iron_Arena *arena) {

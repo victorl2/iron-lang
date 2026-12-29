@@ -347,9 +347,8 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
     }
 }
 
-Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *arena,
-                                            Iron_DiagList *diags,
-                                            const _Atomic bool *cancel_flag, bool in_memory) {
+static Iron_BorrowResult *check_program(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags,
+                                        const _Atomic bool *cancel_flag, bool in_memory) {
     Iron_BorrowResult *result = BORROW_ARRAY(arena, Iron_BorrowResult, 1);
     if (!program || cancel_requested(cancel_flag)) return result;
     const char *trace = getenv("IRON_BORROW_TRACE");
@@ -484,6 +483,18 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
                 iron_stdlib_elided_count(), iron_stdlib_elide_fallbacks());
 #undef BORROW_MS
     }
+    return result;
+}
+
+/* What the thread rule keeps of a program points into it, and any rule may
+ * ask for it: it goes with the program, whichever rule asked last. The
+ * language server checks the next one on the same thread. */
+Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *arena,
+                                            Iron_DiagList *diags,
+                                            const _Atomic bool *cancel_flag, bool in_memory) {
+    iron_borrow_threads_forget();
+    Iron_BorrowResult *result = check_program(program, arena, diags, cancel_flag, in_memory);
+    iron_borrow_threads_forget();
     return result;
 }
 

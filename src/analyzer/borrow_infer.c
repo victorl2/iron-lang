@@ -345,7 +345,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
             enqueue(&x, &queue, x.nodes[at].callers[k]);
     }
 
-    iron_borrow_items_forget();
+    iron_borrow_threads_forget();
 
     /* A function whose turn never came (a cancelled run) has a
      * summary that may lack facts, and so has every function that reads
