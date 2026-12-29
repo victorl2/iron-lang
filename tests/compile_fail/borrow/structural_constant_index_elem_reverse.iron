@@ -1,0 +1,14 @@
+-- B3 (#3283): two constant indices that differ are two elements only while
+-- nothing moves the elements. An element is replaced, and the list turned before the next round.
+object Side {
+    var px: [String]
+    init(a: String) { self.px = [a + "1", a + "2"] }
+}
+//iron:borrow
+func main() {
+    var b: [Side] = [Side("a"), Side("b")]
+    for p in b[0].px {
+        b[1].px[1] = p + "z"
+        b.reverse()
+    }
+}

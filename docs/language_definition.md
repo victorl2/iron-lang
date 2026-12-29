@@ -6632,6 +6632,42 @@ global (itself, through a function it calls or a function value it runs),
 none of them awaits a task, and no lambda, task or `defer` mentions the
 copy. Otherwise the copy is a name of its own (6.9.12).
 
+<!-- unreleased -->
+Two elements of one list are told apart by constant indices. A loop over
+`books[0]` whose body changes `books[1]` is accepted:
+
+```iron
+func main() {
+    var books: [[Int]] = [[1, 2], [3, 4]]
+    for x in books[0] {
+        books[1].push(x)
+    }
+    println("{books[1].len()}")   -- 4
+}
+```
+
+An index is constant when it is a whole number, or a `val` bound to one.
+The two are elements that stay apart only while nothing moves the elements
+of `books`, so the loop must show that:
+
+- the change is a statement of the body of the loop itself, not of a
+  function or a closure it runs;
+- the body names `books` only to go on to an element of it (`books[i]`, also
+  as an argument) or for `books.len()`. A `books.reverse()`, an
+  `insert`, a call `f(books)` anywhere in the body, also after the change,
+  makes it `E0377` again;
+- `books` is a local that no closure, task, `defer`, pointer or view of
+  the function refers to. A list under `self`, in a `var` parameter or in a
+  global may have another name, so there the body must also run no other
+  code: it calls nothing but `len`, `get` and the changes of lists above
+  (and `print` and `println`), and writes only to locals and to places under
+  the same binding.
+
+A change with an index that is not constant, or with the index the loop
+reads, stays `E0377`. The same holds for lists further down
+(`b.sides[0].px` and `b.sides[1].px`).
+<!-- /unreleased -->
+
 **An element is not replaced under the loop that reads it.** The variable
 of a `for` loop is the element as it sits in the list (section 4.6), so
 while the loop runs nothing gives back memory the element holds where it
@@ -6660,7 +6696,10 @@ vector `xs`, these are `E0377`:
   and is accepted.
 
 The index is not compared: the loop variable is some element, and an index
-names another element after any change of the order. What lies behind a
+names another element after any change of the order.<!-- unreleased --> (An element of
+*another* list is told apart by constant indices as above, for a local list
+and a body that runs no other code: `b.sides[1].px[0] = v` in a loop over
+`b.sides[0].px`.)<!-- /unreleased --> What lies behind a
 list stored in the element is not in the loop variable, which reads the
 buffer that list has now: `xs[i].items[k] = v` is accepted, and so is
 `rows[i][k] = v` in a loop over `rows` (not in a loop over `rows[i]` or
@@ -7575,7 +7614,9 @@ over it, or a call holds a pointer to one of its elements, the list around
 it is not replaced and loses no element, and the element is not assigned;
 the list around it may grow, which moves its elements and ends none. One
 element is not told from another: a change of `rows[1]` under a loop over
-`rows[0]` is reported too.
+`rows[0]` is reported too<!-- unreleased -->, unless both indices are
+constant and nothing in the loop can move the elements of `rows` (section
+6.9.7)<!-- /unreleased -->.
 
 <!-- doctest-expect-error: E0377 -->
 ```iron

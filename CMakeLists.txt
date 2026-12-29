@@ -5435,6 +5435,16 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_elempath PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=elempath")
+    # Two inner lists of one list with constant indices, one read by a loop
+    # and the other changed in its body (#3283). Seeds of their own. A break
+    # that is accepted and a near miss that is rejected both fail.
+    add_test(NAME prog_fuzz_borrow_elemconst
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_elemconst 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_elemconst_runtime)
+    set_tests_properties(prog_fuzz_borrow_elemconst PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=elemconst")
     # A local `val` that copies a global `var` handle is a second name of
     # the global's object until the global is assigned (#1769): a loop over
     # the list behind one name, changed through the other. Seeds of their
