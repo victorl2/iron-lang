@@ -156,7 +156,7 @@ class Files(unittest.TestCase):
         tests = self.write_tests(["a", "b"])
         self.write_junit("-first.xml", [("a", 1.5, "run"), ("b", 2.25, "run")])
         times = self.dir / "times.txt"
-        done = self.run_tool("record", tests, self.dir / "r", 2500, 8, times)
+        done = self.run_tool("record", tests, self.dir / "r", 2500, 4, times)
         self.assertEqual(done.returncode, 0, done.stderr)
         read = quick_tools.read_record(times)
         self.assertEqual(read["tests"], {"a": 1.5, "b": 2.25})
@@ -168,10 +168,10 @@ class Files(unittest.TestCase):
         times = self.dir / "times.txt"
         self.write_junit("-first.xml", [("a", 1.0, "fail")])
         self.assertNotEqual(
-            self.run_tool("record", tests, self.dir / "r", 1000, 8, times).returncode, 0)
+            self.run_tool("record", tests, self.dir / "r", 1000, 4, times).returncode, 0)
         self.write_junit("-first.xml", [("a", 1.0, "run")])
         self.assertNotEqual(
-            self.run_tool("record", tests, self.dir / "r", 1000, 4, times).returncode, 0)
+            self.run_tool("record", tests, self.dir / "r", 1000, 8, times).returncode, 0)
         self.assertFalse(times.exists())
 
     def test_a_run_that_needed_a_second_pass_is_not_recorded(self):
@@ -180,7 +180,7 @@ class Files(unittest.TestCase):
         self.write_junit("-first.xml", [("a", 1.0, "fail")])
         self.write_junit("-retry.xml", [("a", 1.0, "run")])
         self.assertNotEqual(
-            self.run_tool("record", tests, self.dir / "r", 2000, 8, times).returncode, 0)
+            self.run_tool("record", tests, self.dir / "r", 2000, 4, times).returncode, 0)
         self.assertFalse(times.exists())
 
     def test_two_tests_of_one_name_fail_when_either_does(self):
@@ -242,7 +242,7 @@ class Files(unittest.TestCase):
         times = self.dir / "times.txt"
         self.write_junit("-first.xml", [
             ("a", 1.0, "run"), ("b", 0.0, "notrun", "SKIP_RETURN_CODE=77")])
-        done = self.run_tool("record", tests, self.dir / "r", 1000, 8, times)
+        done = self.run_tool("record", tests, self.dir / "r", 1000, 4, times)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("skipped", done.stderr)
         self.assertFalse(times.exists())
