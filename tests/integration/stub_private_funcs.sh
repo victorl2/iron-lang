@@ -76,6 +76,13 @@ pub object Acc {
     func last() -> Int { return 6 }
     func pmeth[U](u: U) -> Int { return self.last() }
     pub func open[T](x: T) -> Int { return self.secret(10) + self.pmeth(x) }
+
+    -- The program instantiates the generic body. The archive supplies
+    -- the method that takes self by value (#1716).
+    pub readonly func read(k: Int) -> Int { return self.n + k }
+    pure func twice_n() -> Int { return self.n * 2 }
+    pub func via_read[T](x: T) -> Int { return self.read(10) }
+    pub func via_pure[T](x: T) -> Int { return self.twice_n() }
 }
 
 pub func peek[T](var a: Acc, x: T) -> Int { return a.secret(3) + Acc.make_leaf().n }
@@ -153,6 +160,7 @@ func main() {
     var b = Crate[Int](1)
     println("{viafn(3)} {values(1)} {text(1)} {named(1)} {upper(1)}")
     println("{a.open(1)} {peek(a, 1)} {chain(1)} {b.get()}")
+    println("{a.via_read(1)} {a.via_pure(true)}")
 }
 IRON
 for app in issue shapes; do
@@ -185,7 +193,8 @@ done
 vendor issue.iron
 [ "$(./issue_src)" = "4" ] || fail "issue: expected 4"
 [ "$(./shapes_src)" = "49 8 6 1 65
-17 13 2 14" ] || fail "shapes: unexpected output $(./shapes_src)"
+17 13 2 14
+11 2" ] || fail "shapes: unexpected output $(./shapes_src)"
 
 # Strict mode reads the stamps of the private functions: everything `issue`
 # reaches is verified. (`shapes` calls an extern function, which strict

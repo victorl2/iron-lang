@@ -51,6 +51,12 @@ enum HttpError {
     -- "pool" for the wait for a free connection of an HttpClient, "accept"),
     -- the status, the timeout in milliseconds.
     TimedOut(String, Int, Int),
+    -- The task was asked to stop (TaskGroup, manual 7.6), before the call
+    -- or while it waited: the phase (as in TimedOut), and the status. In
+    -- "pool", "connect" and "tls" nothing of the request was sent. In
+    -- "send" and "receive" the server may have received it and may have
+    -- acted on it.
+    Cancelled(String, Int),
     -- The peer closed before the message was complete: status, and the
     -- bytes of the message received (0: it closed without sending any,
     -- as a client does with a connection it no longer uses).
@@ -174,6 +180,7 @@ patch object Http {
         if kind == 7 { return HttpError.Send(Http._error_errno(), Http._error_message(), Http._error_count()) }
         if kind == 8 { return HttpError.Receive(Http._error_status(), Http._error_errno(), Http._error_message()) }
         if kind == 9 { return HttpError.TimedOut(Http._error_phase(), Http._error_status(), Http._error_timeout()) }
+        if kind == 18 { return HttpError.Cancelled(Http._error_phase(), Http._error_status()) }
         if kind == 10 { return HttpError.Truncated(Http._error_status(), Http._error_count()) }
         if kind == 11 { return HttpError.Malformed(Http._error_status(), Http._error_word()) }
         if kind == 12 { return HttpError.UnsupportedTransfer(Http._error_status()) }
