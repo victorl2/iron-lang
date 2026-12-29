@@ -4748,6 +4748,7 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (k.s->detaches) own_flag(c, &c->own->detaches);
         if (k.s->touches_guarded) own_flag(c, &c->own->touches_guarded);
         if (k.s->handle_lock) own_flag(c, &c->own->handle_lock);
+        if (k.s->takes_held) own_flag(c, &c->own->takes_held);
         if (k.s->runs_unknown) own_flag(c, &c->own->runs_unknown);
         if (k.s->runs_any) own_flag(c, &c->own->runs_any);
         /* Not through `AtomicInt` and `AtomicBool`: what orders two
@@ -5560,6 +5561,7 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl, bool fields) {
     if (s->detaches) own_flag(c, &c->own->detaches);
     if (s->touches_guarded) own_flag(c, &c->own->touches_guarded);
     if (s->handle_lock) own_flag(c, &c->own->handle_lock);
+    if (s->takes_held) own_flag(c, &c->own->takes_held);
     if (s->runs_unknown) own_flag(c, &c->own->runs_unknown);
     if (s->runs_any) own_flag(c, &c->own->runs_any);
     if (s->calls_foreign || iron_borrow_callee_foreign(s, decl)) own_flag(c, &c->own->calls_foreign);
@@ -5601,6 +5603,7 @@ static void block_effects(Loans *c, const Iron_Node *n) {
 static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     Loans *c = (Loans *)v->ctx;
     if (c->blocks) block_effects(c, n);
+    if (c->infer && c->own && iron_borrow_takes_held(n)) own_flag(c, &c->own->takes_held);
     if (n->kind == IRON_NODE_FOR && !c->infer && ((const Iron_ForStmt *)n)->iterable)
         hmput(c->for_iterable, (const Iron_Node *)((const Iron_ForStmt *)n)->iterable, (const Iron_Node *)n);
     if (!c->infer && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL))

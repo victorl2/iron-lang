@@ -885,7 +885,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->writes_globals ? 8u : 0u) | (s->detaches ? 16u : 0u) |
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
                    (s->handle_lock ? 4096u : 0u) | (s->runs_unknown ? 8192u : 0u) |
-                   (s->calls_foreign ? 16384u : 0u) | (s->runs_any ? 65536u : 0u) | (s->all_in_view ? 32768u : 0u) |
+                   (s->calls_foreign ? 16384u : 0u) | (s->runs_any ? 65536u : 0u) | (s->takes_held ? 131072u : 0u) | (s->all_in_view ? 32768u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
                    (s->returns_pointer_arg ? 2048u : 0u));
@@ -1238,6 +1238,12 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
             const Iron_Type *rt = mc->object && is_typed_expr(mc->object->kind)
                                       ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+            /* What a read guard hands out may hold an interface value, and
+             * whether a method of it can write is for its implementors to
+             * say (guard_use_writes). */
+            if (rt && rt->kind == IRON_TYPE_OBJECT && rt->object.decl && rt->object.decl->name &&
+                strcmp(rt->object.decl->name, "RWReadGuard") == 0)
+                k->cur_has_task = true;
             name_method(k, rt, mc->method);
             /* What the rules read at this call: for an interface receiver
              * the signature in the interface, whose summary joins those

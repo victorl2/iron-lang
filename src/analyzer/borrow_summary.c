@@ -461,6 +461,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     if (src->block_touches > dst->block_touches) { dst->block_touches = src->block_touches; changed = true; }
     if (src->touches_guarded && !dst->touches_guarded) { dst->touches_guarded = true; changed = true; }
     if (src->handle_lock && !dst->handle_lock) { dst->handle_lock = true; changed = true; }
+    if (src->takes_held && !dst->takes_held) dst->takes_held = changed = true;
     if (src->runs_unknown && !dst->runs_unknown) { dst->runs_unknown = true; changed = true; }
     if (src->calls_foreign && !dst->calls_foreign) { dst->calls_foreign = true; changed = true; }
     if (src->main_thread && !dst->main_thread) { dst->main_thread = src->main_thread; changed = true; }
@@ -996,7 +997,7 @@ bool iron_borrow_type_holds_function(const Iron_Type *t) {
 }
 
 /* A global of a library has no initializer in the stub: the function named
- * after it carries the line of its code (borrow_stub.h, format 15). */
+ * after it carries the line of its code (borrow_stub.h, format 16). */
 static void stub_global_code(Iron_BorrowSummaries *table, const Iron_Program *program,
                              const Iron_Node *d, const char *name) {
     static const size_t len = sizeof(IRON_STUB_GLOBAL_CODE) - 1;

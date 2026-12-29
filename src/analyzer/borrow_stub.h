@@ -82,7 +82,13 @@
  * `result-locked(T)` (#2555). In a stub of an older
  * format nothing is said: the call is accepted, as it was.
  *
- * Format 15 adds a `//iron:summary` above a `drop` or a `copy` block and
+ * Format 15 adds `//iron:stamp` above every global that holds a function,
+ * itself or inside its value (#3420): the stamp of its initializer, with
+ * ` full` when every function the global may hold is verified and reaches
+ * only such functions. In a stub of an older format nothing says so, and the
+ * global counts as holding one that is not verified.
+ *
+ * Format 16 adds a `//iron:summary` above a `drop` or a `copy` block and
  * above `__iron_changes_blocks_<package>`, there for the blocks a consumer
  * does not see (of a private type, of what a lambda captures): the tasks it starts, the globals
  * it uses and, as `touches(r)` or `touches(w)`, whether it reads or writes
@@ -92,7 +98,7 @@
  * In a stub of an older format a block may write what its value reaches,
  * and starts nothing.
  *
- * Format 16 adds what the library's closures capture (#3712), which no
+ * Format 18 adds what the library's closures capture (#3712), which no
  * declaration of the stub shows: for each lambda with captures the function
  *
  *     func __iron_changes_closure_<package>_<n>(_0: func(Int) -> Void, _1: shared Acc) {
@@ -126,11 +132,11 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 16
+#define IRON_STUB_BORROW_VERSION 18
 /* The first format that states what a `drop` or `copy` block touches. */
-#define IRON_STUB_BLOCKS_FORMAT 15
+#define IRON_STUB_BLOCKS_FORMAT 16
 /* The first format that states what the library's closures capture. */
-#define IRON_STUB_CLOSURES_FORMAT 16
+#define IRON_STUB_CLOSURES_FORMAT 18
 
 /* What a declaration of a stub says of the library's closures: nothing, what
  * one of them captures (`d` is the function above), or that a function value
@@ -161,6 +167,9 @@ void iron_borrow_stub_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagL
  * declaration of a readable stub or states none (or an invalid one): it is
  * then foreign, as a stub declaration always was. */
 bool iron_borrow_stub_stamp(const Iron_Node *decl, Iron_BorrowStamp *stamp, bool *full);
+
+/* Whether a stub that states stamps at all declares `decl`. */
+bool iron_borrow_stub_states(const Iron_Node *decl);
 
 /* A block the compiler runs for a value of a library type. */
 typedef struct {

@@ -3207,6 +3207,18 @@ def verdict(prog, lines=None):
         return (d is not None and d['named'] == 1 and d['at'] == at
                 and (d['how'] == 'new' or (d['how'] == 'alias' and moved(d['of'], at))))
 
+    def one_lock_each():
+        """Is every cell that a lock of the program holds in that lock alone
+        and named nowhere else (#3700)? Then two accesses that are each made
+        under the lock of their object are ordered, whichever lock it is."""
+        for s in _walk(prog.body):
+            if s[0] == 'decl' and s[1] in ('mutexof', 'mutexh') and not moved(s[3], decls[s[2]]['at']):
+                return False
+            if s[0] == 'gstore':
+                return False
+        return True
+    alone = one_lock_each()
+
     def same(a, b, named=True):
         # The same binding on both sides: the checker does not ask what
         # either does with it.
@@ -3216,6 +3228,8 @@ def verdict(prog, lines=None):
             return False
         if a.lock is not None and b.lock is not None and a.lock[0] == b.lock[0] \
                 and 'w' in (a.lock[1], b.lock[1]):
+            return False
+        if alone and a.lock is not None and b.lock is not None:
             return False
         if a.kind == 'var':
             return a.key == b.key
