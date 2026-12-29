@@ -137,6 +137,10 @@ val icon = Image.load("icon.png")
 Window.set_icon(icon)
 ```
 
+<!-- unreleased -->
+`Window.set_icons(images: [Image])` (`SetWindowIcons`) gives the same icon in several sizes, 16 to 256 pixels wide, and the system takes the one that fits the title bar, the task bar or the window switcher. Images of another format, or that did not load, are left out; with none left the window has its default icon.
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1963) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
 ### `Window.set_title(title: String)` {#window-set-title}

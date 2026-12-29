@@ -297,12 +297,7 @@ ArrayParamMode iron_lir_get_array_param_mode(IronLIR_OptimizeInfo *info,
 
 /* Find an IronLIR_Func in the module by IR name. */
 static IronLIR_Func *find_ir_func(IronLIR_Module *module, const char *ir_name) {
-    if (!ir_name) return NULL;
-    for (int i = 0; i < module->func_count; i++) {
-        if (strcmp(module->funcs[i]->name, ir_name) == 0)
-            return module->funcs[i];
-    }
-    return NULL;
+    return iron_lir_module_find_func(module, ir_name);
 }
 
 /* A library archive is called by programs built later, from the signatures
@@ -4849,11 +4844,7 @@ static IronLIR_Instr *gencheck_new(IronLIR_Func *fn, IronLIR_Instr *at,
 }
 
 static IronLIR_Func *gencheck_find_func(IronLIR_Module *module, const char *name) {
-    if (!name) return NULL;
-    for (int i = 0; i < module->func_count; i++)
-        if (module->funcs[i]->name && strcmp(module->funcs[i]->name, name) == 0)
-            return module->funcs[i];
-    return NULL;
+    return iron_lir_module_find_func(module, name);
 }
 
 void lower_genchecks(IronLIR_Module *module) {
@@ -13446,6 +13437,7 @@ static void drop_plain_dispatch_calls(IronLIR_Module *module) {
     }
     arrsetlen(module->funcs, kept);
     module->func_count = kept;
+    iron_lir_module_funcs_removed(module);
 }
 
 bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
