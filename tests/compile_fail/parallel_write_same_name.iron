@@ -1,0 +1,153 @@
+// A binding belongs to a turn of a parallel `for` when the body declares
+// it, not when the body declares another binding of its name (E0208,
+// manual 7.4, #2306). Each marked line writes the outer binding, in a body
+// (or a closure) that declares the same name somewhere else.
+object Q {
+    var y: Int
+    init() { self.y = 0 }
+    func bump() { self.y = self.y + 1 }
+}
+func refill(var xs: [Int]) { xs[0] = 7 }
+func drain(var xs: [Int]) -> Int {
+    xs.clear()
+    return 0
+}
+func pair() -> (Int, Int) { return (1, 2) }
+
+func main() {
+    var out: [Int] = [1, 2, 3, 4]
+    var n = 0
+    var q = Q()
+
+    // Before the declaration, by each way of writing.
+    for i in range(4) parallel {
+        out[0] = 3 // E0208
+        n += 1 // E0208
+        q.bump() // E0208
+        Q.bump(q) // E0208
+        out.push(i) // E0208
+        refill(out) // E0208
+        out[i] = i
+        val v = out.view_mut() // E0208
+        var out: [Int] = [1, 2]
+        var n = 0
+        var q = Q()
+        out[1] = 2
+        n += 1
+        q.bump()
+        Q.bump(q)
+        out.push(i)
+        refill(out)
+        val w = out.view_mut()
+    }
+
+    // The value of the declaration is read before the name is declared.
+    for i in range(4) parallel {
+        var out: [Int] = [drain(out)] // E0208
+        out[0] = i
+    }
+
+    // Under a condition, in a loop, in a match arm, in a `defer`.
+    for i in range(4) parallel {
+        if i > 1 {
+            n = i // E0208
+            var n = 0
+            n = i
+        } else {
+            n = 2 // E0208
+        }
+        for k in range(2) {
+            n = k // E0208
+            var n = 0
+            n = k
+        }
+        match i {
+            0 -> {
+                n = 1 // E0208
+                var n = 0
+                n = 1
+            }
+            else -> { n = 2 } // E0208
+        }
+        defer n = 5 // E0208
+        val (n, m) = pair()
+        println("{n} {m}")
+    }
+
+    // After the block that declares it.
+    for i in range(4) parallel {
+        {
+            var n = 0
+            n = i
+        }
+        n = i // E0208
+    }
+
+    // The variable of an inner loop.
+    for i in range(4) parallel {
+        n = 1 // E0208
+        for n in range(3) { println("{n}") }
+        n = 2 // E0208
+    }
+
+    // The bindings of a turn are outer to a parallel loop inside it.
+    for i in range(4) parallel {
+        var n = 0
+        n = i
+        for j in range(4) parallel {
+            n = j // E0208
+            var n = 0
+            n = j
+        }
+    }
+    println("{n} {q.y} {out.len()}")
+}
+
+// The directive keeps out E0379, with which the checked modes report each of
+// these calls a second time.
+//iron:noborrow
+func closures() {
+    var n = 0
+    var q = Q()
+    // A closure keeps the binding it was written with.
+    val set_n = func() { n = 1 }
+    val late = func() {
+        n = 1
+        var n = 0
+        n = 2
+    }
+    val inner = func() {
+        if q.y >= 0 {
+            var n = 0
+            n = 2
+        }
+        n = 1
+    }
+    val own = func(k: Int) {
+        var n = 0
+        n = k
+        if k > 0 {
+            var m = 0
+            m = k
+        }
+    }
+    for i in range(4) parallel {
+        var n = 0
+        set_n() // E0208
+        late() // E0208
+        inner() // E0208
+        own(i)
+        n = i
+    }
+    for i in range(4) parallel {
+        var t = 0
+        val both = func() {
+            t = 1
+            n = 1
+        }
+        val turn = func() { t = 1 }
+        turn()
+        both() // E0208
+    }
+    println("{n} {q.y}")
+}
