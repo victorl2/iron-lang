@@ -1671,8 +1671,13 @@ static bool values_visit(Iron_Visitor *v, Iron_Node *n) {
             value_globals(x->c, &g, 1, true);
         }
     }
-    if (x->lambdas && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT))
-        value_summary(x->c, iron_borrow_call_target(x->c->summaries, n));
+    if (x->lambdas && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT)) {
+        const Iron_Node *target = iron_borrow_call_target(x->c->summaries, n);
+        value_summary(x->c, target);
+        /* `get().v = 1`, where `get` hands out the handle of a global. */
+        const Iron_BorrowSummary *s = target ? iron_borrow_summary_of(x->c->summaries, target) : NULL;
+        for (int i = 0; s && i < s->handed_global_count; i++) value_globals(x->c, &s->handed_globals[i], 1, true);
+    }
     const Iron_BlockRun *runs = x->lambdas && x->c->blocks ? iron_borrow_runs_of(n) : NULL;
     for (ptrdiff_t i = 0; i < arrlen(runs); i++) value_summary(x->c, iron_borrow_run_block(runs[i].run));
     return true;

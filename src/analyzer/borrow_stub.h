@@ -83,7 +83,8 @@
  * format nothing is said: the call is accepted, as it was.
  *
  * Format 15 adds a `//iron:summary` above a `drop` or a `copy` block and
- * above `__iron_changes_blocks_<package>`: the tasks it starts, the globals
+ * above `__iron_changes_blocks_<package>`, there for the blocks a consumer
+ * does not see (of a private type, of what a lambda captures): the tasks it starts, the globals
  * it uses and, as `touches(r)` or `touches(w)`, whether it reads or writes
  * an object its value reaches through a handle (#3684). A block without the
  * line does none of that. It adds the function `__iron_changes_code_<name>`

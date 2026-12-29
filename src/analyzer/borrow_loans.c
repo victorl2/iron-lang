@@ -5525,7 +5525,9 @@ bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node 
             return false;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k.s, slot);
         return !p->escapes && !p->to_param && !p->to_result &&
-               (k.s->declared || rc_call_keeps_sole(k, call, id));
+               /* (A library says that it leaves the handle somewhere, and that
+                * it runs a function it does not name, which may.) */
+               (k.s->declared ? !p->hands && !k.s->unfollowed_call : rc_call_keeps_sole(k, call, id));
     }
     return false;
 }

@@ -123,7 +123,8 @@ static bool matters_visit(Iron_Visitor *v, Iron_Node *n) {
 /* A block of a library whose stub says what it touches (format 15). */
 static bool block_is_stated(const Iron_Node *decl) {
     const char *file = decl->span.filename;
-    if (!file || !iron_borrow_is_library_stub(file) || iron_borrow_stub_unreadable(file) ||
+    if (!file || !iron_borrow_decl_is_foreign(decl) || !iron_borrow_is_library_stub(file) ||
+        iron_borrow_stub_unreadable(file) ||
         iron_stub_borrow_version(file) < IRON_STUB_BLOCKS_FORMAT)
         return false;
     if (decl->kind == IRON_NODE_METHOD_DECL)
@@ -197,11 +198,22 @@ static bool is_copy_block(const Iron_Node *b) {
     return b->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)b)->is_copy;
 }
 
+bool iron_borrow_runs_apart(const Iron_BlockRun *a, const Iron_BlockRun *b) {
+    const Iron_MethodCallExpr *x = (const Iron_MethodCallExpr *)a->run;
+    const Iron_MethodCallExpr *y = (const Iron_MethodCallExpr *)b->run;
+    if (a->when != b->when || x->object != y->object || x->generic_args[1] != y->generic_args[1]) return false;
+    return !iron_borrow_operand_ends_both(type_of(x->object), x->generic_args[0], y->generic_args[0]);
+}
+
 /* Files the blocks of the kind asked for, run on `value`. */
 static void file_runs(Reader *r, const Iron_Node *site, Iron_RunWhen when, const char *name,
                       const Iron_Node *value, const Iron_Node *const *blocks, bool copies, Iron_Span at) {
+    const Iron_Type *t = type_of(value);
     for (ptrdiff_t i = 0; i < arrlen(blocks); i++) {
         if (is_copy_block(blocks[i]) != copies || !code_matters(r->table, blocks[i], 0)) continue;
+        /* (A list may be of any block of the program, for a function and an
+         * interface value: those a lambda captured, those of implementors.) */
+        if (t && !iron_borrow_operand_ends(t, blocks[i])) continue;
         ptrdiff_t row = hmgeti(g_runs, site);
         Iron_BlockRun *list = row >= 0 ? g_runs[row].value : NULL;
         bool had = false;
@@ -337,7 +349,11 @@ static bool taken_over(const Reader *r, const Iron_Node *p, const Iron_Node *e) 
             const Iron_Node *callee = ((const Iron_CallExpr *)p)->callee;
             const Iron_Symbol *sym = callee && callee->kind == IRON_NODE_IDENT
                                          ? ((const Iron_Ident *)callee)->resolved_sym : NULL;
-            return e != callee && sym && sym->sym_kind == IRON_SYM_TYPE && !iron_borrow_call_target(r->table, p);
+            if (e == callee || !sym || iron_borrow_call_target(r->table, p)) return false;
+            /* (`fill(n, v)` makes a list of copies of `v`.) */
+            const Iron_CallExpr *ce = (const Iron_CallExpr *)p;
+            return sym->sym_kind == IRON_SYM_TYPE ||
+                   (ce->arg_count == 2 && ce->args[1] == e && sym->name && strcmp(sym->name, "fill") == 0);
         }
         case IRON_NODE_METHOD_CALL: {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)p;

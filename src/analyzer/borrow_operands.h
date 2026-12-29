@@ -196,6 +196,17 @@ void iron_borrow_operand_stub_edges(const Iron_BorrowSummaries *table, const Iro
  * function, a type parameter). stb_ds, kept until the next program; NULL
  * when there is none. A pointer runs no block of its pointee. */
 const Iron_Node **iron_borrow_operand_blocks_of(const struct Iron_Type *t);
+/* The same question about one value. A function value ends what a lambda of
+ * the program captured (or what a library says its own hold), not any block;
+ * and one closure or one object runs its own blocks, so two blocks the type
+ * stands for need not both run. `ends`: may the end of a value of type `t`
+ * run `block`? `ends_both`: may the end of one value run both? True when it
+ * cannot be told. */
+bool iron_borrow_operand_ends(const struct Iron_Type *t, const Iron_Node *block);
+bool iron_borrow_operand_ends_both(const struct Iron_Type *t, const Iron_Node *a, const Iron_Node *b);
+/* What those two answers rest on, for a unit's key: 0 for a type that names
+ * all it holds. */
+uint64_t iron_borrow_operand_ways_hash(const struct Iron_Type *t);
 /* The expressions that only look into a value, which runs no block
  * (stb_ds map, the caller's). iron_borrow_blocks_note() is given every
  * node of a body, parents first, and marks them. */

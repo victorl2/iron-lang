@@ -71,6 +71,13 @@ pub object Twin {
     pub init(c: shared Cell) { self.c = c }
     copy { self.c.v += 1 }
 }
+-- A block that writes a global, of a type no consumer uses.
+pub val LAST = shared Cell(0)
+pub object Note {
+    pub val n: Int
+    pub init(n: Int) { self.n = n }
+    drop { LAST.v = self.n }
+}
 pub object Quiet {
     pub val c: shared Cell
     pub init(c: shared Cell) { self.c = c }
@@ -79,6 +86,27 @@ pub object Quiet {
 pub func pass(c: shared Cell) {
     val m = Mark(c)
     println("pass")
+}
+pub object Tag[T] {
+    pub val c: shared Cell
+    pub val x: T
+    pub init(c: shared Cell, x: T) {
+        self.c = c
+        self.x = x
+    }
+    drop {
+        val c = self.c
+        spawn("tag") { println("{c.v}") }
+    }
+}
+pub object Sum[T] {
+    pub val c: shared Cell
+    pub val x: T
+    pub init(c: shared Cell, x: T) {
+        self.c = c
+        self.x = x
+    }
+    drop { self.c.v += 1 }
 }
 -- An interface, and functions held by globals.
 pub interface Tally {
@@ -90,6 +118,27 @@ pub object Num impl Tally {
     pub init() { self.n = 0 }
     pub func up() { self.n += 1 }
     pub readonly func now() -> Int { return self.n }
+}
+-- An implementor no consumer sees, with a block.
+object Hidden impl Tally {
+    val c: shared Cell
+    init(c: shared Cell) { self.c = c }
+    func up() { println("up") }
+    readonly func now() -> Int { return 1 }
+    drop {
+        val c = self.c
+        spawn("hidden") { println("{c.v}") }
+    }
+}
+pub func hidden(c: shared Cell) -> Tally { return Hidden(c) }
+-- A function an object keeps, called by a method.
+pub object Hook {
+    val f: func(shared Cell) -> Void
+    pub init(f: func(shared Cell) -> Void) { self.f = f }
+    pub readonly func call(c: shared Cell) {
+        val f = self.f
+        f(c)
+    }
 }
 pub func tally() -> shared Tally {
     val x: Tally = Num()
@@ -113,16 +162,25 @@ done
 cd "${WORK}"
 
 COUNT=0
-# $1: name, $2: ok or E0379; the body of the marked `main` on stdin.
+# $1: name, $2: ok or E0379, $3: what stands before `main`; the body of the marked `main` on stdin.
+# The library without the declarations WITHOUT names, its lines kept. A task
+# that captures an interface value may run any block of the program (E0380).
+without() {
+    awk -v names="${WITHOUT:-}" 'BEGIN { n = split(names, a, " ") }
+        !gone { for (i = 1; i <= n; i++)
+                    if ($0 ~ "^(pub )?(object|func) " a[i] "[ (]") gone = 1 }
+        { print gone ? "" : $0 }
+        gone && /}$/ && !/^ / { gone = 0 }' "$1"
+}
 both() {
-    { printf '//iron:borrow\nfunc main() {\n    val cell = shared Cell(0)\n    var f = Feed(cell)\n'; cat; printf '}\n'; } > "$1.iron"
+    { printf '%s' "${3:-}"; printf '//iron:borrow\nfunc main() {\n    val cell = shared Cell(0)\n    var f = Feed(cell)\n'; cat; printf '}\n'; } > "$1.iron"
     {
         printf '%s\n' "-- @file: \"feeds.iron-stub\" @line: 1 @lines: $(wc -l < "${STUB}" | tr -d ' ')"
-        cat "${STUB}"
+        without "${STUB}"
         printf '%s\n' '-- @file: "app.iron" @line: 1'
         cat "$1.iron"
     } > "$1-stub.iron"
-    cat lib/src/lib.iron "$1.iron" > "$1-source.iron"
+    { without lib/src/lib.iron; cat "$1.iron"; } > "$1-source.iron"
     local side mode out rc
     for side in stub source; do
         for mode in "" --borrow-check=on --borrow-check=strict; do
@@ -181,7 +239,14 @@ both callee_drops E0379 <<< '    val c = cell
     val t = spawn("t") { println("{c.v}") return 0 }
     pass(cell)
     await t'
-both tally_up E0379 <<< '    val h = tally()
+both generic_starts E0379 <<< '    if true { val x = Tag(cell, 1) println("{x.x}") }
+    cell.bump()'
+both generic_writes E0379 <<< '    val c = cell
+    val x = Sum(c, 1)
+    val t = spawn("t") { println("{c.v}") return 0 }
+    if true { val y = x println("{y.x}") }
+    await t'
+WITHOUT=Note both tally_up E0379 <<< '    val h = tally()
     val d = h
     val t = spawn("t") { println("{d.now()}") return 0 }
     h.up()
@@ -189,6 +254,12 @@ both tally_up E0379 <<< '    val h = tally()
 both global_starts E0379 <<< '    BEGIN(cell)
     cell.bump()'
 both global_in_callee E0379 <<< '    run(cell)
+    cell.bump()'
+both hidden_implementor E0379 <<< '    if true { val x = hidden(cell) println("{x.now()}") }
+    cell.bump()'
+both hook_starts E0379 'func go(c: shared Cell) { spawn("go") { println("{c.v}") } }
+' <<< '    val q = Hook(go)
+    q.call(cell)
     cell.bump()'
 both drop_joined ok <<< '    val c = cell
     val t = spawn("t") { println("{c.v}") return 0 }
@@ -199,9 +270,10 @@ both drop_quiet ok <<< '    val c = cell
     val t = spawn("t") { c.bump() return 0 }
     if true { val y = x println("in") }
     await t'
-both tally_reads ok <<< '    val h = tally()
-    val d = h
-    val t = spawn("t") { println("{d.now()}") return 0 }
-    println("{h.now()}")
-    await t'
+both block_elsewhere ok 'func total(c: shared Cell) -> Int {
+    var a = 0
+    for i in range(3) { a += c.v }
+    return a
+}
+' <<< '    println("{total(cell)}")'
 echo "stub_task_objects OK: ${COUNT} checks"

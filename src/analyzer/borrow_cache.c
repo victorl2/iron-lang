@@ -1135,6 +1135,9 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
             iron_borrow_operand_blocks_of(((const Iron_ExprNode *)node)->resolved_type);
         for (int i = 0; i < (int)arrlen(blocks); i++)
             if (blocks[i] != k->funcs[k->cur].decl) k->h = mix(k->h, callee_sig(k, blocks[i]));
+        /* (And which of them one value runs, #3673.) */
+        if (arrlen(blocks) > 0)
+            k->h = mix(k->h, iron_borrow_operand_ways_hash(((const Iron_ExprNode *)node)->resolved_type));
     }
     /* Those of the value an assignment or the end of a block ends: for an
      * interface value the blocks of its implementors, which another object

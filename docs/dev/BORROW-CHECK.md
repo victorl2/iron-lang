@@ -4075,8 +4075,8 @@ no global and reads nothing through a handle is left out at the start
 A library's stub states what its blocks do since format 15
 (`iron_borrow_block_touches`): the tasks they start, the globals they use, and
 `touches(r)` or `touches(w)` for the objects behind the handles of the value.
-`__iron_changes_blocks_<package>` has the join of them all, for a value of an
-interface whose type the stub does not declare. `__iron_changes_code_<global>`
+`__iron_changes_blocks_<package>` has the join of those of private types and of what lambdas capture, for a
+value of an interface or a function type that may hold one. `__iron_changes_code_<global>`
 has the tasks that the functions of a public global start. The object a value
 is itself a handle to is left out: it is ending, so nobody else holds it.
 
