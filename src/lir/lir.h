@@ -454,10 +454,11 @@ struct IronLIR_Instr {
              * (iron_list_grow_pin). False on every other call; a pass that
              * drops it leaves the pin of a list, which stops more. */
             bool            pin_grows;
-            /* A `$hold_pin` or `$hold_unpin` of a list of interface values
-             * one of whose elements is an operand given by its position
-             * (hold_address_place): a reverse stops under it
-             * (iron_list_row_pin, #2884). False on every other call. */
+            /* A `$hold_pin` or `$hold_unpin` of a list one of whose
+             * elements, or a part of one, is an operand given where it is
+             * (hold_address_place): a reverse and a sort stop under it
+             * (iron_list_row_pin, #2884, #3153), and its second operand is
+             * the index of the element. False on every other call. */
             bool            pin_row;
             /* A `$loop_unpin_at` or `$loop_unpin_rest` of a loop that also
              * holds the places of the parts of its elements (#2136,
@@ -962,6 +963,8 @@ struct IronLIR_Func {
     bool               is_runtime_stub;
     /* An `init`: parameter 1 is the object being made (#2007). */
     bool               is_init;
+    /* A `drop` block: parameter 1 is the object that ends. */
+    bool               is_drop;
     /* Per parameter, how the function holds what it was lent when its body
      * may change the place the argument was read from (#2007,
      * iron_lir_hold_lent_params): IRON_LIR_PARAM_HOLD_*. NULL: none. */

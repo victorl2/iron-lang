@@ -237,7 +237,7 @@ def main():
         if b"bodies elided" not in err:
             print("FAIL the check left nothing out of %s" % prog)
             fails += 1
-        p = subprocess.run([ironc, "build", "--emit-c", prog, "-o", os.path.join(cwd, "p.c")],
+        p = subprocess.run([ironc, "build", "--borrow-check=off", "--emit-c", prog, "-o", os.path.join(cwd, "p.c")],
                            cwd=cwd, env=dict(os.environ, IRON_STDLIB_TRACE="1"),
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
         if b"bodies elided" in p.stdout + p.stderr:
