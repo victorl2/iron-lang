@@ -58,17 +58,17 @@ These rows are `iron-safe` today:
 
 | Workload | Where the time goes |
 |---|---|
-| `log-regex`, `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
+| `log-regex` | the search of the `regex` module (`regex_search.iron`), and the ends of a line in the program |
+| `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
 | `floats-canada` | `String.to_float` (`float_text.iron`) |
-| `lz4` | the codec and the checksum of its frames (`compress.iron`) |
+| `lz4`, `zlib` | the codecs and the checksums (`compress.iron`) |
 
 The receipts of a version before one of these was in Iron say `runtime-c` for
 it, which was true then. The others are `runtime-c`:
 
 | Workload | Where the time goes |
 |---|---|
-| `json-filter`, `stream-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
-| `decompress`, `compress-*` | zlib (`iron_compress_*.c`) |
+| `json-filter`, `stream-*`, `typed-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
 | `sched-*` | starting, waking and awaiting tasks, channels and locks (`iron_threads.c`); the tasks themselves are Iron |
 
 The rows that are `runtime-c` say how fast a program of a user is. They are not evidence of what
