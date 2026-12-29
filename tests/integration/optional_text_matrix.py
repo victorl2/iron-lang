@@ -242,7 +242,7 @@ def run(cmd, timeout=300):
 
 
 def codes(ironc, path, mode):
-    cmd = [ironc, 'check'] + ([] if mode == 'off' else ['--borrow-check=' + mode]) + [path]
+    cmd = [ironc, 'check', '--borrow-check=' + mode, path]
     rc, out = run(cmd)
     found = ' '.join(sorted(set(re.findall(r'error\[(E\d+)\]', out))))
     if rc not in (0, 1) or (rc == 1) != bool(found):
