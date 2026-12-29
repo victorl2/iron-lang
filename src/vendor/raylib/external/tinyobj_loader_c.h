@@ -128,8 +128,6 @@ extern void tinyobj_materials_free(tinyobj_material_t *materials,
 #define TINYOBJ_FREE free
 #endif
 
-#define TINYOBJ_MAX_FACES_PER_F_LINE (16)
-
 #define IS_SPACE(x) (((x) == ' ') || ((x) == '\t'))
 #define IS_DIGIT(x) ((unsigned int)((x) - '0') < (unsigned int)(10))
 #define IS_NEW_LINE(x) (((x) == '\r') || ((x) == '\n') || ((x) == '\0'))
@@ -157,6 +155,8 @@ static int until_space(const char *token) {
 
 static unsigned int length_until_newline(const char *token, unsigned int n) {
   unsigned int len = 0;
+
+  if (n == 0) return 0; /* Iron: nothing after the word */
 
   /* Assume token[n-1] = '\0' */
   for (len = 0; len < n - 1; len++) {
@@ -194,6 +194,8 @@ static int my_atoi(const char *c) {
     c++;
   }
   while (((*c) >= '0') && ((*c) <= '9')) { /* isdigit(*c) */
+    /* Iron: more than an int holds is an index no file has */
+    if (value > (0x7fffffff - 9) / 10) value = 0x7fffffff / 10 - 1;
     value *= 10;
     value += (int)(*c - '0');
     c++;
@@ -390,8 +392,10 @@ static int tryParseDouble(const char *s, const char *s_end, double *result) {
     read = 0;
     end_not_reached = (curr != s_end);
     while (end_not_reached && IS_DIGIT(*curr)) {
-      exponent *= 10;
-      exponent += (int)(*curr - 0x30);
+      if (exponent < 1000) { /* Iron: more is infinite, or 0, as well */
+        exponent *= 10;
+        exponent += (int)(*curr - 0x30);
+      }
       curr++;
       read++;
       end_not_reached = (curr != s_end);
@@ -508,6 +512,9 @@ char *dynamic_fgets(char **buf, unsigned int *size, FILE *file) {
   }
 
   do {
+    /* Iron: a line that is not full ends the file, or has a 0 in it */
+    if (strlen(*buf) + 1 < *size) break;
+
     old_size = *size;
     *size *= 2;
     *buf = (char*)TINYOBJ_REALLOC(*buf, *size);
@@ -609,7 +616,8 @@ static int hash_table_insert_value(unsigned long hash, long value, hash_table_t*
   {
     if (i >= hash_table->capacity)
       return HASH_TABLE_ERROR;
-    index = (start_index + (i * i)) % hash_table->capacity; 
+    /* Iron: one after another, was i * i, which does not reach every free entry */
+    index = (start_index + i) % hash_table->capacity;
   }
 
   entry = hash_table->entries + index;
@@ -722,6 +730,23 @@ static tinyobj_material_t *tinyobj_material_add(tinyobj_material_t *prev,
   return dst;
 }
 
+/* Iron: the names of a material, which a second line of the same kind replaces */
+static void free_material_names(tinyobj_material_t *material) {
+  TINYOBJ_FREE(material->name);
+  TINYOBJ_FREE(material->ambient_texname);
+  TINYOBJ_FREE(material->diffuse_texname);
+  TINYOBJ_FREE(material->specular_texname);
+  TINYOBJ_FREE(material->specular_highlight_texname);
+  TINYOBJ_FREE(material->bump_texname);
+  TINYOBJ_FREE(material->displacement_texname);
+  TINYOBJ_FREE(material->alpha_texname);
+}
+
+static void replace_name(char **name, char *new_name) {
+  TINYOBJ_FREE(*name);
+  *name = new_name;
+}
+
 static int tinyobj_parse_and_index_mtl_file(tinyobj_material_t **materials_out,
                                             unsigned int *num_materials_out,
                                             const char *filename,
@@ -779,6 +804,7 @@ static int tinyobj_parse_and_index_mtl_file(tinyobj_material_t **materials_out,
         num_materials++;
       } else {
         has_previous_material = 1;
+        free_material_names(&material); /* Iron: of lines before the first newmtl */
       }
 
       /* initial temporary material */
@@ -789,9 +815,10 @@ static int tinyobj_parse_and_index_mtl_file(tinyobj_material_t **materials_out,
 #ifdef _MSC_VER
       sscanf_s(token, "%s", namebuf, (unsigned)_countof(namebuf));
 #else
-      sscanf(token, "%s", namebuf);
+      /* Iron: a name longer than the buffer, or none */
+      if (sscanf(token, "%4095s", namebuf) != 1) namebuf[0] = '\0';
 #endif
-      material.name = my_strdup(namebuf, (unsigned int) (line_end - token));
+      material.name = my_strdup(namebuf, (unsigned int) strlen(namebuf));
 
       /* Add material to material table */
       if (material_table)
@@ -892,56 +919,56 @@ static int tinyobj_parse_and_index_mtl_file(tinyobj_material_t **materials_out,
     /* ambient texture */
     if ((0 == strncmp(token, "map_Ka", 6)) && IS_SPACE(token[6])) {
       token += 7;
-      material.ambient_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.ambient_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* diffuse texture */
     if ((0 == strncmp(token, "map_Kd", 6)) && IS_SPACE(token[6])) {
       token += 7;
-      material.diffuse_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.diffuse_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* specular texture */
     if ((0 == strncmp(token, "map_Ks", 6)) && IS_SPACE(token[6])) {
       token += 7;
-      material.specular_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.specular_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* specular highlight texture */
     if ((0 == strncmp(token, "map_Ns", 6)) && IS_SPACE(token[6])) {
       token += 7;
-      material.specular_highlight_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.specular_highlight_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* bump texture */
     if ((0 == strncmp(token, "map_bump", 8)) && IS_SPACE(token[8])) {
       token += 9;
-      material.bump_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.bump_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* alpha texture */
     if ((0 == strncmp(token, "map_d", 5)) && IS_SPACE(token[5])) {
       token += 6;
-      material.alpha_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.alpha_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* bump texture */
     if ((0 == strncmp(token, "bump", 4)) && IS_SPACE(token[4])) {
       token += 5;
-      material.bump_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.bump_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* displacement texture */
     if ((0 == strncmp(token, "disp", 4)) && IS_SPACE(token[4])) {
       token += 5;
-      material.displacement_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.displacement_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
@@ -954,6 +981,8 @@ static int tinyobj_parse_and_index_mtl_file(tinyobj_material_t **materials_out,
     /* Flush last material element */
     materials = tinyobj_material_add(materials, num_materials, &material);
     num_materials++;
+  } else {
+    free_material_names(&material);
   }
 
   (*num_materials_out) = num_materials;
@@ -991,11 +1020,13 @@ typedef struct {
   float nx, ny, nz;
   float tx, ty;
 
-  /* @todo { Use dynamic array } */
-  tinyobj_vertex_index_t f[TINYOBJ_MAX_FACES_PER_F_LINE];
-  unsigned int num_f;
+  /* Iron: a face of any size; its corners are in the Corners of the file.
+   * They were arrays here, of 16, in the command of every line (#3553). */
+  unsigned int first_corner;
+  unsigned int num_corners;
 
-  int f_num_verts[TINYOBJ_MAX_FACES_PER_F_LINE];
+  /* what the face adds to the model, cut into triangles or whole */
+  unsigned int num_f;
   unsigned int num_f_num_verts;
 
   const char *group_name;
@@ -1016,11 +1047,31 @@ typedef struct {
   CommandType type;
 } Command;
 
-static int parseLine(Command *command, const char *p, unsigned int p_len,
-                     int triangulate) {
-  char linebuf[4096];
+/* Iron: the corners of every face of the file, one after another */
+typedef struct {
+  tinyobj_vertex_index_t *items;
+  unsigned int count;
+  unsigned int room;
+} Corners;
+
+static int add_corner(Corners *corners, tinyobj_vertex_index_t corner) {
+  if (corners->count == corners->room) {
+    unsigned int room = corners->room ? 2 * corners->room : 64;
+    tinyobj_vertex_index_t *items = (tinyobj_vertex_index_t *)TINYOBJ_REALLOC(
+        corners->items, sizeof(tinyobj_vertex_index_t) * room);
+    if (!items) return 0;
+    corners->items = items;
+    corners->room = room;
+  }
+  corners->items[corners->count++] = corner;
+  return 1;
+}
+
+/* Iron: linebuf has room for the longest line of the file, it was 4096
+ * bytes. Gives -1 when there is no memory. */
+static int parseLine(Command *command, Corners *corners, char *linebuf,
+                     const char *p, unsigned int p_len, int triangulate) {
   const char *token;
-  assert(p_len < 4095);
 
   memcpy(linebuf, p, p_len);
   linebuf[p_len] = '\0';
@@ -1078,54 +1129,29 @@ static int parseLine(Command *command, const char *p, unsigned int p_len,
 
   /* face */
   if (token[0] == 'f' && IS_SPACE((token[1]))) {
-    unsigned int num_f = 0;
+    unsigned int num_corners = 0;
 
-    tinyobj_vertex_index_t f[TINYOBJ_MAX_FACES_PER_F_LINE];
     token += 2;
     skip_space(&token);
 
+    command->first_corner = corners->count;
     while (!IS_NEW_LINE(token[0])) {
       tinyobj_vertex_index_t vi = parseRawTriple(&token);
       skip_space_and_cr(&token);
 
-      f[num_f] = vi;
-      num_f++;
+      if (!add_corner(corners, vi)) return -1;
+      num_corners++;
     }
 
     command->type = COMMAND_F;
+    command->num_corners = num_corners;
 
     if (triangulate) {
-      unsigned int k;
-      unsigned int n = 0;
-
-      tinyobj_vertex_index_t i0 = f[0];
-      tinyobj_vertex_index_t i1;
-      tinyobj_vertex_index_t i2 = f[1];
-
-      assert(3 * num_f < TINYOBJ_MAX_FACES_PER_F_LINE);
-
-      for (k = 2; k < num_f; k++) {
-        i1 = i2;
-        i2 = f[k];
-        command->f[3 * n + 0] = i0;
-        command->f[3 * n + 1] = i1;
-        command->f[3 * n + 2] = i2;
-
-        command->f_num_verts[n] = 3;
-        n++;
-      }
-      command->num_f = 3 * n;
-      command->num_f_num_verts = n;
-
+      /* Iron: a point or a line has no triangle */
+      command->num_f_num_verts = num_corners < 3 ? 0 : num_corners - 2;
+      command->num_f = 3 * command->num_f_num_verts;
     } else {
-      unsigned int k = 0;
-      assert(num_f < TINYOBJ_MAX_FACES_PER_F_LINE);
-      for (k = 0; k < num_f; k++) {
-        command->f[k] = f[k];
-      }
-
-      command->num_f = num_f;
-      command->f_num_verts[0] = (int)num_f;
+      command->num_f = num_corners;
       command->num_f_num_verts = 1;
     }
 
@@ -1213,6 +1239,9 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
                       unsigned int flags) {
   LineInfo *line_infos = NULL;
   Command *commands = NULL;
+  Corners corners = { NULL, 0, 0 };
+  char *linebuf = NULL;
+  unsigned int longest_line = 0;
   unsigned int num_lines = 0;
 
   unsigned int num_v = 0;
@@ -1271,7 +1300,7 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
         line_infos[line_no].len = i - prev_pos;
          
 // ---- QUICK BUG FIX : https://github.com/raysan5/raylib/issues/3473
-        if ( i > 0 && buf[i-1] == '\r' ) line_infos[line_no].len--;
+        if ( line_infos[line_no].len > 0 && buf[i-1] == '\r' ) line_infos[line_no].len--;
 // --------
 
         prev_pos = i + 1;
@@ -1289,11 +1318,22 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
   create_hash_table(HASH_TABLE_DEFAULT_SIZE, &material_table);
 
   /* 2. parse each line */
+  int refused = 0;
   {
     unsigned int i = 0;
     for (i = 0; i < num_lines; i++) {
-      int ret = parseLine(&commands[i], &buf[line_infos[i].pos],
+      if (line_infos[i].len > longest_line) longest_line = line_infos[i].len;
+    }
+    linebuf = (char *)TINYOBJ_MALLOC((size_t)longest_line + 1);
+
+    for (i = 0; i < num_lines; i++) {
+      int ret = parseLine(&commands[i], &corners, linebuf, &buf[line_infos[i].pos],
                           line_infos[i].len, flags & TINYOBJ_FLAG_TRIANGULATE);
+      if (ret < 0) {
+        fprintf(stderr, "TINYOBJ: no memory for the face of line %u\n", i + 1);
+        refused = 1;
+        break;
+      }
       if (ret) {
         if (commands[i].type == COMMAND_V) {
           num_v++;
@@ -1316,6 +1356,14 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
   /* line_infos are not used anymore. Release memory. */
   if (line_infos) {
     TINYOBJ_FREE(line_infos);
+  }
+  TINYOBJ_FREE(linebuf);
+
+  if (refused) {
+    TINYOBJ_FREE(corners.items);
+    TINYOBJ_FREE(commands);
+    destroy_hash_table(&material_table);
+    return TINYOBJ_ERROR_INVALID_PARAMETER;
   }
 
   /* Load material(if exits) */
@@ -1408,9 +1456,12 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
         attrib->texcoords[2 * t_count + 1] = commands[i].ty;
         t_count++;
       } else if (commands[i].type == COMMAND_F) {
+        const tinyobj_vertex_index_t *f = corners.items ? &corners.items[commands[i].first_corner] : NULL;
+        int triangulate = (flags & TINYOBJ_FLAG_TRIANGULATE) != 0;
         unsigned int k = 0;
         for (k = 0; k < commands[i].num_f; k++) {
-          tinyobj_vertex_index_t vi = commands[i].f[k];
+          /* Iron: triangle t of a face is its corners 0, t + 1 and t + 2 */
+          tinyobj_vertex_index_t vi = f[!triangulate ? k : k % 3 == 0 ? 0 : k / 3 + k % 3];
           int v_idx = fixIndex(vi.v_idx, v_count);
           int vn_idx = fixIndex(vi.vn_idx, n_count);
           int vt_idx = fixIndex(vi.vt_idx, t_count);
@@ -1421,7 +1472,7 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
 
         for (k = 0; k < commands[i].num_f_num_verts; k++) {
           attrib->material_ids[face_count + k] = material_id;
-          attrib->face_num_verts[face_count + k] = commands[i].f_num_verts[k];
+          attrib->face_num_verts[face_count + k] = triangulate ? 3 : (int)commands[i].num_f;
         }
 
         f_count += commands[i].num_f;
@@ -1502,7 +1553,8 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
         }
       }
       if (commands[i].type == COMMAND_F) {
-        face_count++;
+        /* Iron: the faces of the model, which are triangles; was one a line */
+        face_count += commands[i].num_f_num_verts;
       }
     }
 
@@ -1526,6 +1578,7 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
   if (commands) {
     TINYOBJ_FREE(commands);
   }
+  TINYOBJ_FREE(corners.items);
 
   destroy_hash_table(&material_table);
   

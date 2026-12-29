@@ -1,0 +1,17 @@
+-- B7: a view that a function hands back is a view of what it was given
+-- (#2440).
+func front(v: ViewMut[Int]) -> ViewMut[Int] { return v.slice(0, 1) }
+
+//iron:borrow
+func main() {
+    var xs: [Int] = [1, 2, 3]
+    val v = front(xs.view_mut())
+    val reader = spawn("reader") {
+        var s = 0
+        for i in range(1000) { s += xs[0] }
+        return s
+    }
+    for i in range(1000) { v[0] = i }
+    val s = await reader
+    println("{s >= 0}")
+}

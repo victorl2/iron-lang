@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Borrow-check enforcement switches (#955): the flags, the manifest key, the
-# hints and the rules iron writes for vendored packages. No rule exists yet,
-# so an accepted program compiles the same with any setting.
+# hints, the default and the rules iron writes for vendored packages.
 # Usage: borrow_switches_smoke.sh IRON_BIN
 set -uo pipefail
 IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
@@ -210,6 +209,65 @@ expect_fail 'E0374' "${IRON}" test
 expect_ok "${IRON}" test --no-borrow-check
 manifest 'borrow_check = "off"'
 expect_fail 'E0374' "${IRON}" test --borrow-check=strict
+cd "${WORK}"
+
+# ── The default is on, not strict (#3252) ─────────────────────────────────
+# Precedence: the flag, then the manifest, then the default.
+cat > freed.iron <<'IRON'
+object Buffer {
+    val id: Int
+}
+
+func main() {
+    val buf = heap Buffer(99)
+    free buf
+    println("{buf.id}")
+}
+IRON
+for verb in check build run test; do
+    expect_fail 'E0375' "${IRONC}" "${verb}" freed.iron
+done
+expect_fail 'E0375' "${IRON}" check freed.iron
+expect_fail 'E0375' "${IRON}" run freed.iron
+expect_ok "${IRONC}" check freed.iron --borrow-check=off
+expect_ok "${IRONC}" build freed.iron --borrow-check=off -o freed
+# The build without the checker stops, with a message.
+if out="$(./freed 2>&1)"; then fail "a freed object was read without a stop"; fi
+grep -q 'stale pointer\|freed' <<< "${out}" || { echo "${out}"; fail "no message for a read of a freed object"; }
+
+mkdir -p deflt/src deflt/tests deflt/vendor/lib
+cd deflt
+cp ../freed.iron src/main.iron
+printf '[package]\nname = "deflt"\nversion = "0.1.0"\n' > iron.toml
+for verb in check build run test; do
+    expect_fail 'E0375' "${IRON}" "${verb}"
+done
+expect_ok "${IRON}" check --borrow-check=off
+expect_ok "${IRON}" build --borrow-check=off
+expect_ok "${IRON}" build --no-borrow-check
+printf 'borrow_check = "off"\n' >> iron.toml
+expect_ok "${IRON}" check
+expect_ok "${IRON}" build
+expect_fail 'E0375' "${IRON}" check --borrow-check=on
+# A default is not strict: main calls vendored code that is not verified,
+# and vendored code does not take the default.
+printf '[package]\nname = "deflt"\nversion = "0.1.0"\n' > iron.toml
+printf 'func main() {\n    println("{lib_read()}")\n}\n' > src/main.iron
+cat > vendor/lib/lib.iron <<'IRON'
+object LibBuffer {
+    val id: Int
+}
+
+pub func lib_read() -> Int {
+    val buf = heap LibBuffer(7)
+    val id = buf.id
+    free buf
+    if id == 0 { return buf.id }
+    return id
+}
+IRON
+expect_ok "${IRON}" check
+expect_fail 'E0381' "${IRON}" check --borrow-check=strict
 cd "${WORK}"
 
 echo "borrow_switches_smoke OK"

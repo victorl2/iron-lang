@@ -94,6 +94,10 @@ class Session:
         for name, body in (files or {}).items():
             with open(os.path.join(d, name), "w") as f:
                 f.write(body)
+        # What is asked is the names, not the raw memory behind them (E0374).
+        if files is None:
+            with open(os.path.join(d, "iron.toml"), "w") as f:
+                f.write('[package]\nname = "vis"\nversion = "0.1.0"\nborrow_check = "off"\n')
         with open(os.path.join(self.root, rel), "w") as f:
             f.write(text)
         return rel

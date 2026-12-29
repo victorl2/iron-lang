@@ -1,0 +1,26 @@
+// The condition is a call, which can answer differently the next time (#3386).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+var turns = 0
+func odd() -> Bool {
+    turns = turns + 1
+    return turns % 2 == 1
+}
+//iron:borrow
+func read() {
+    val a = heap P(1)
+    if odd() {
+        free a
+    }
+    if not odd() {
+        println("{a.hp}")
+        free a
+    }
+}
+func main() {
+    read()
+}

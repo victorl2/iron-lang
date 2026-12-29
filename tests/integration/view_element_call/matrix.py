@@ -26,12 +26,12 @@ and holds each to this:
     list named (the row `list`) is rejected through a view, except for the
     cells of GAPS, which name their issue;
   - a program that `strict` accepts through a view and that is no gap
-    makes no memory error and is not stopped in a default build. (Where
+    makes no memory error and is not stopped in a build without the checker. (Where
     the list by its name is accepted and stopped by its pin, a change made
     through an interface under a pointer to an element, the view is
     rejected: a view pins nothing);
-  - a near miss is accepted in the default mode, with `on` and with
-    `strict`, and its default build runs clean under valgrind.
+  - a near miss is accepted without the checker, with `on` and with
+    `strict`, and its unchecked build runs clean under valgrind.
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
             [--expect-unheld]
@@ -225,14 +225,14 @@ def one(ironc, work, prog):
     rc, out = run([ironc, 'check', '--borrow-check=strict', path])
     res['strict'] = (rc, codes(out))
     if near:
-        res['default'] = run([ironc, 'check', path])[0]
+        res['default'] = run([ironc, 'check', '--borrow-check=off', path])[0]
         res['on'] = run([ironc, 'check', '--borrow-check=on', path])[0]
     res['memory'] = None
     # Built and run when it is accepted, and always for the compiler from
     # before (what an unheld cell does).
     if rc == 0 or '--expect-unheld' in sys.argv:
         exe = os.path.join(work, name + '.bin')
-        brc, bout = run([ironc, 'build', path, '-o', exe], 600)
+        brc, bout = run([ironc, 'build', '--borrow-check=off', path, '-o', exe], 600)
         if brc != 0:
             res['memory'] = 'no build'
         else:

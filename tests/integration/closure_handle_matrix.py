@@ -7,7 +7,7 @@ The capture rule (manual 6.7) lets a binding that is itself a `Mutex`, a
 `Channel`, an `RWLock` or an `Arena` into any closure because the closure
 holds a reference of its own. The env took none: a closure called after
 the block of the binding had ended used a destroyed lock (freed memory in
-a default build of an accepted program). A captured `var` of these types
+a build without the checker of an accepted program). A captured `var` of these types
 lives in a counted cell and was never destroyed (a leak).
 
   kind     mutex_int   Mutex[Int]
@@ -31,7 +31,7 @@ lives in a counted cell and was never destroyed (a leak).
            nested      the closure is made by a closure that captures the handle
            called      the closure is called while the binding is alive (no escape)
 
-Each program must pass `check` in the default mode and with
+Each program must pass `check` without the checker and with
 --borrow-check=strict, build, print the numbers this script computes, and
 run under valgrind with no memory error and no leak.
 
@@ -237,12 +237,12 @@ def one(ironc, work, name, src, expected, valgrind):
     path = os.path.join(work, name + '.iron')
     with open(path, 'w') as f:
         f.write(src)
-    for mode in ([], ['--borrow-check=strict']):
+    for mode in (['--borrow-check=off'], ['--borrow-check=strict']):
         rc, so, se = run([ironc, 'check', path] + mode)
         if rc != 0:
             return 'check %s: %s' % (' '.join(mode) or 'default', (so + se).strip()[:400])
     exe = os.path.join(work, name + '.bin')
-    rc, so, se = run([ironc, 'build', path, '-o', exe], timeout=300)
+    rc, so, se = run([ironc, 'build', '--borrow-check=off', path, '-o', exe], timeout=300)
     if rc != 0:
         return 'build: ' + (so + se).strip()[:400]
     cmd = [exe]

@@ -64,5 +64,6 @@ def module_of(stem):
     # time_zones.iron (the zone table) with time, sqlite_sql.iron with sqlite.
     module = ("ml" if stem.startswith("ml") else "http" if stem == "tls"
               else "time" if stem == "time_zones"
-              else "sqlite" if stem == "sqlite_sql" else stem)
+              else "sqlite" if stem == "sqlite_sql"
+              else "regex" if stem.startswith("regex_") else stem)
     return module if module in MODULES else None
