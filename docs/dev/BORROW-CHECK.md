@@ -4213,6 +4213,21 @@ can order two threads there:
   any use of a lock in the body orders them, and so does a call of code not
   in view that is given a function.
 
+- *Whose.* A lock that the turn made orders nobody. A name of the body leads
+  to the locks of all it is bound to, given, or has put into it, under any
+  of its names (`val k = h` then `k.put(bank)`), and so do the names a
+  `match`, a loop or a lambda binds. One that leads to a lock from outside
+  the body counts as shared.
+- *Recursion.* A function that calls itself, also through others or through
+  an interface, may wait for a lock as a loop does: its locks count as made
+  by hand.
+
+What the rule leaves to the checked modes: which of two locks is held, a
+guard in the header of a `for`, a lambda bound outside the loop that takes a
+lock of its own, a loop over a count that is a parameter after a lock was let
+go, and all that comes after the first use of a channel, an atomic or foreign
+code.
+
 A function value is no lock. One could be, made by hand (`enter: func() ->
 Void` over a channel), and such a program is refused: the message says to
 keep the global in a `Mutex`.
@@ -4222,8 +4237,8 @@ function touches, from its body and the `open` of its callees, in two bits:
 no lock can order two threads there, and every run comes there. Two more
 bits say the same for a call whose arguments lead to no lock that another
 thread can reach, so that `enter(flag)` is a lock when `flag` is captured and
-none when the turn made it. The summary facts `locks` and `by_hand` are
-settled for the whole program first (`lock_facts` in `borrow_infer.c`):
+none when the turn made it. The summary facts `locks`, `shared_lock` (one
+that is not the caller's to give, as a global) and `by_hand` are settled for the whole program first (`lock_facts` in `borrow_infer.c`):
 they take places away, and `open` only grows once they stand. All of it is
 inferred only for a program that has a parallel `for`, and is in
 `summary_sig`.
