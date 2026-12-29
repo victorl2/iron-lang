@@ -38,6 +38,7 @@ typedef struct {
     int        *marks;     /* length of `pending` at each open block */
     int        *bases;     /* saved `base` of each enclosing function */
     int         base;      /* first entry that belongs to the function being walked */
+    struct { Iron_Node *key; bool value; } *top_level;  /* the program's declarations, once asked for */
     bool into_field;   /* the value being checked is stored in an object's field */
 } ListOwnCtx;
 
@@ -577,9 +578,10 @@ static void require_fresh_list(ListOwnCtx *c, Iron_Node *value, const Iron_Type 
 
 /* A top-level declaration (module global) is not an owned local. */
 static bool is_top_level_decl(ListOwnCtx *c, Iron_Node *decl) {
-    for (int i = 0; i < c->program->decl_count; i++)
-        if (c->program->decls[i] == decl) return true;
-    return false;
+    if (!c->top_level)
+        for (int i = 0; i < c->program->decl_count; i++)
+            hmput(c->top_level, c->program->decls[i], true);
+    return hmgeti(c->top_level, decl) >= 0;
 }
 
 /* Has the type checker reported E0286 at `value`? It does for a nocopy
@@ -1401,7 +1403,7 @@ void iron_list_ownership_check(Iron_Program *program, Iron_Arena *arena,
                                const _Atomic bool *cancel_flag) {
     if (!program || !diags) return;
     ListOwnCtx c = { program, arena, diags, iron_method_index_new(program->decls, program->decl_count), NULL,
-                     NULL, NULL, NULL, NULL, 0, false };
+                     NULL, NULL, NULL, NULL, 0, NULL, false };
     Iron_Visitor v = { &c, visit_tracking_deferred, deferred_return_leave };
     for (int i = 0; i < program->decl_count; i++) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
@@ -1414,6 +1416,7 @@ void iron_list_ownership_check(Iron_Program *program, Iron_Arena *arena,
     arrfree(c.pending);
     arrfree(c.marks);
     arrfree(c.bases);
+    hmfree(c.top_level);
     iron_method_index_free(c.methods);
 }
 
