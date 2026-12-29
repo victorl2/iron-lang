@@ -125,6 +125,28 @@ object OnlyInDeadCode {
     val items: [Int]
 }
 
+// Each interface signature alone keeps a different instance alive (#3127).
+object Gb[T] { val v: T }
+object Empty[T] {}
+enum E3 { V1(Gb[Int]), N }
+enum Listed { Item(Gb[Bool]) }
+enum Returned { Item(Empty[Int]) }
+enum Leaf { Item(Gb[String]) }
+enum Nested { Item(Leaf) }
+interface Reader {
+    readonly func cnt(x: E3) -> Int
+    readonly func count_list(xs: [Listed]) -> Int
+    readonly func next_item() -> Returned
+}
+
+interface Visitor {
+    readonly func visit(x: Nested) -> Int
+}
+
+object NeverBuilt impl Visitor {
+    readonly func visit(x: Nested) -> Int { return 2 }
+}
+
 object Inner {
     val n: Int
 }
