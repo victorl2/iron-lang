@@ -42,6 +42,8 @@ object Cell {
 val CELL = shared Cell(0)
 val GATE = Mutex(0)
 val OTHER = Mutex(0)
+val ONE = Mutex(1)
+var taken = 0
 val ROOM = RWLock(0)
 val FLAG = AtomicBool.new(false)
 val COUNT = AtomicInt.new(0)
@@ -114,6 +116,23 @@ func add_in(b: shared Bank) {
 }
 
 func three() -> Int { return 3 }
+func one(n: Int) -> Int { return n }
+func first() -> Bool {
+    val g = GATE.lock()
+    if g.get() == 0 {
+        g.set(1)
+        return true
+    }
+    return false
+}
+func first_by_global() -> Bool {
+    val g = GATE.lock()
+    if taken == 0 {
+        taken = 1
+        return true
+    }
+    return false
+}
 func bump() { hits += 1 }
 func deep() { bump() }
 func two(a: Int, b: Int) {}
@@ -194,7 +213,24 @@ RACES = {
     "inner loop left early": ("", "log_it()\nfor k in range(3) {\n    if k == i { break }\n}\nW"),
     "own atomic": ("", "val c = AtomicInt.new(0)\nval d = c.add(1)\nW"),
     "view": ("val xs = [1, 2, 3]\nval v = xs.view()", "val a = v[0]\nW"),
+    # A lock is held at the write, and not one that keeps the other turns out (#3829).
+    "two locks": ("", "if i % 2 == 0 {\n    val g = GATE.lock()\n    W\n} else {\n    val g = OTHER.lock()\n    W\n}"),
+    "one lock, then another": ("", "if true {\n    val g = GATE.lock()\n    W\n}\nval g = OTHER.lock()\nW"),
+    "two locks of the caller": ("val own = Mutex(0)\nval own2 = Mutex(0)",
+                                "if i % 2 == 0 {\n    val g = own.lock()\n    W\n} else {\n    val g = own2.lock()\n    W\n}"),
+    "a lock and a write guard": ("", "if i % 2 == 0 {\n    val g = GATE.lock()\n    W\n} else {\n    val g = ROOM.write()\n    W\n}"),
+    "two locks under one that is let go": ("", "log_it()\nif i % 2 == 0 {\n    val g = GATE.lock()\n    W\n} else {\n    val g = ROOM.write()\n    W\n}"),
+    "two locks, a read guard of one": ("", "if i % 2 == 0 {\n    val g = ROOM.read()\n    W\n} else {\n    val g = GATE.lock()\n    W\n}"),
+    "lock in a header": ("", "for k in range(ONE.lock().get()) { W }"),
+    "lock in a condition": ("", "if ONE.lock().get() == 1 { W }"),
+    "asked under a guard that ends": ("", "var n = 0\nif true {\n    val g = ONE.lock()\n    n = g.get()\n}\nif n == 1 { W }"),
+    "rounds given, after a lock": ("", "if true { val g = GATE.lock() }\nfor k in range(one(1)) { W }"),
 }
+# The same under a method of an interface value, which is not followed: such a
+# build then knows no lock of the turn by its name.
+INTERFACE_LEFT = ("two locks", "one lock, then another", "two locks of the caller", "a lock and a write guard", "two locks under one that is let go",
+                  "two locks, a read guard of one", "lock in a header", "lock in a condition",
+                  "asked under a guard that ends", "rounds given, after a lock")
 
 ORDERED = {
     "lock held": ("", "val g = GATE.lock()\nW"),
@@ -219,6 +255,10 @@ open_gate()"""),
     "flag in a lock, by recursion": ("", "wait_a()\nW\nopen_gate()"),
     "lock by a second name": ("val bank = shared Bank()", "val b = bank\nval g = b.m.lock()\nW"),
     "channel": ("val ch: Channel[Int] = Channel[Int](1)", "ch.send(1)\nW\nval t = ch.recv()"),
+    "two locks and one around": ("", "val h = ROOM.write()\nif i % 2 == 0 {\n    val g = GATE.lock()\n    W\n} else {\n    val g = OTHER.lock()\n    W\n}"),
+    "one lock in two branches": ("", "if i % 2 == 0 {\n    val g = GATE.lock()\n    W\n} else {\n    val a = OTHER.lock()\n    val g = GATE.lock()\n    W\n}"),
+    "lock of a handle with two names": ("val bank = shared Bank()", "val b = bank\nif i % 2 == 0 {\n    val g = b.m.lock()\n    W\n} else {\n    val g = bank.m.lock()\n    W\n}"),
+    "lock in a header and in the body": ("", "for k in range(ONE.lock().get()) {\n    val g = ONE.lock()\n    W\n}"),
 }
 
 # Whole bodies that do not fit the table: (before the loop, body, count or None).
@@ -234,6 +274,15 @@ RACING_BODIES = {
     "write, then its own lock": ("", "late()"),
     "every turn, then a channel": ("val ch: Channel[Int] = Channel[Int](100000)", "send_late(ch)"),
     "function with a function value": ("val fs = [three]", "asks(fs)"),
+    # #3829
+    "function that takes one of two locks": ("", "if i % 2 == 0 { under_gate() } else { under_other() }"),
+    "lock that is given": ("val own = Mutex(0)", "if i % 2 == 0 { under_given(own) } else { under_given(GATE) }"),
+    "own lock and one of all": ("", "if i % 2 == 0 {\n    val own = Mutex(0)\n    under_given(own)\n} else { under_gate() }"),
+    "own lock in a lambda": ("val f = func() {\n    val m = Mutex(0)\n    val g = m.lock()\n    bump()\n}", "f()"),
+    "two locks in a lambda": ("val f = func(i: Int) {\n    if i % 2 == 0 { under_gate() } else { under_other() }\n}", "f(i)"),
+    "rounds that are a parameter, after a lock": ("", "if true { val g = GATE.lock() }\nsome(1)"),
+    "locks of a list": ("val locks = [Mutex(0), Mutex(0)]", "val g = locks[i % 2].lock()\nbump()"),
+    "object of a global": ("", "if i % 2 == 0 {\n    val g = GATE.lock()\n    poke()\n} else {\n    val g = OTHER.lock()\n    poke()\n}"),
 }
 ORDERED_BODIES = {
     "given to a lock": ("", "with_lock(bump)"),
@@ -253,6 +302,10 @@ ORDERED_BODIES = {
     "takes that of a loop's element": ("val banks = [shared Bank()]", "for b in banks { b.add() }"),
     "takes that of what it was given": ("val bank = shared Bank()", "add_in(bank)"),
     "lambda before the lock": ("", "val f = func() { bump() }\nval g = GATE.lock()\nf()"),
+    # #3829
+    "function that takes the lock it is given": ("val own = Mutex(0)", "if i % 2 == 0 { under_given(own) } else {\n    val g = own.lock()\n    bump()\n}"),
+    "one lock of a list": ("val locks = [Mutex(0), Mutex(0)]", "val g = locks[i % 1].lock()\nbump()"),
+    "lambda that takes a lock of all": ("val f = func() {\n    val g = GATE.lock()\n    bump()\n}", "f()"),
 }
 BODY_FUNCS = """
 func poke() { CELL.n += 1 }
@@ -269,6 +322,19 @@ func asks(fs: [func() -> Int]) {
     hits += 1
 }
 func under(g: MutexGuard[Int]) { bump() }
+func under_gate() {
+    val g = GATE.lock()
+    bump()
+}
+func under_other() {
+    val g = OTHER.lock()
+    bump()
+}
+func under_given(m: Mutex[Int]) {
+    val g = m.lock()
+    bump()
+}
+func some(n: Int) { for k in range(n) { bump() } }
 func careful() {
     val g = GATE.lock()
     hits += 1
@@ -283,10 +349,7 @@ HANDED_ON = ("val ch: Channel[Int] = Channel[Int](100)", """if i == 0 {
     val t = ch.recv()
 }""" % TURNS)
 
-KNOWN = {
-    # A way that is a method of an interface value from outside the loop
-    # stands for itself; nothing of the table is left to the checker.
-}
+KNOWN = {"%s / interface / %s" % (x, y) for x in INTERFACE_LEFT for y in ("body", "function")}
 
 
 def indent(text, n):
@@ -311,7 +374,7 @@ def program(before, body, inside, rounds, params=""):
 
 
 # The type of each name declared before a loop, for the function form.
-TYPES = {"fs": "[func() -> Int]", "calm": "Quiet", "own": "Mutex[Int]", "ch": "Channel[Int]",
+TYPES = {"fs": "[func() -> Int]", "calm": "Quiet", "own": "Mutex[Int]", "own2": "Mutex[Int]", "ch": "Channel[Int]",
          "v": "View[Int]", "f": "AtomicBool", "made": "Maker", "horn": "Loud", "again": "func() -> Void"}
 
 
@@ -343,6 +406,10 @@ def cells():
                         TURNS * ROUNDS if kind == "ordered" else None))
     out.append(("rounds drawn under a lock", "ordered",
                 program("", "for x in drain() { bump() }", False, 1), 3))
+    # One turn writes, chosen under a lock; the write itself is in another.
+    for f in ("first", "first_by_global"):
+        out.append(("written by the turn that is %s" % f, "ordered",
+                    program("", "if %s() {\n    val g = OTHER.lock()\n    bump()\n}" % f, False, 1), 1))
     out.append(("handed on by a channel", "ordered", program(*HANDED_ON, False, 1), 1))
     return out
 

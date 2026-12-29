@@ -9137,7 +9137,12 @@ the program has ("Values that hide state" below).
   `Mutex`. A method called through an interface of the program does what its
   implementations do. A function that takes the lock
   itself, one that is given to a function that takes it, a `defer` and a
-  `drop` block are left to the checked modes when the turn uses any lock.<!-- /unreleased --><!-- released: A function that is not borrow-checked does not
+  `drop` block are left to the checked modes when the turn uses any lock.
+  Unless two turns are seen, with the numbers and the locks they have, to
+  write the global at once: turn 0 under a guard of `a` and turn 1 under one
+  of `b`, both under locks of their own, or both behind
+  `for k in range(m.lock().get())`, whose guard has ended when the body runs.
+  The message names the turns, and the locks when they hold different ones.<!-- /unreleased --><!-- released: A function that is not borrow-checked does not
   say which lock is held where, so the loop is left to the checked modes
   when there is any way to a lock: the body, or a function a turn runs,
   names a global that is or may hold a `Mutex`, an `RWLock`, a `Channel`

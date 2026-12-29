@@ -4666,7 +4666,8 @@ if(UNIX)
 
     # The matrix of #3811: a function the turns run writes a global beside a
     # lock or code not in view. Where no turn can hold a lock it is E0380 in
-    # every mode; where one orders the turns the program is accepted
+    # every mode, and so it is where two turns hold two locks (#3829); where
+    # one orders the turns the program is accepted
     # without the checker, and run.
     add_test(NAME test_turn_lock_place_matrix
         COMMAND ${Python3_EXECUTABLE}
@@ -4694,6 +4695,17 @@ if(UNIX)
     set_tests_properties(turn_element_fuzz_given PROPERTIES
         LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
         PASS_REGULAR_EXPRESSION "turn_element_fuzz OK")
+
+    # Random bodies whose turns take locks, ask what one holds and change it
+    # (#3829): a model that steps three turns through every order says which
+    # globals two of them write at once, and no other may be refused by the
+    # rule that follows two turns.
+    add_test(NAME turn_lock_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_lock_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_lock_fuzz 1 60 -j2)
+    set_tests_properties(turn_lock_fuzz PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_lock_fuzz OK")
 
     # A place is compared the same however deep it lies (#1738): each hold by
     # each route of a change at depths up to 24, with the verdict of the

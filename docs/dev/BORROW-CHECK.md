@@ -3719,11 +3719,12 @@ unknown. Each write of a place of a global is noted, and two turns that note
 one place are `E0380` in every build, with both numbers in the message. This
 pass only adds findings, and what it does not follow it leaves:
 
-- A turn is followed until it does what is not modelled: takes a lock, starts
+- A turn is followed until it does what is not modelled: uses a channel or an
+  atomic, starts
   a task, calls code that is not in view or a method of an interface, meets a
   `defer`, writes through an unknown value, or ends a value whose `drop` block
   changes what others hold. What it wrote before stands: nothing later can
-  order that. A function that names a global with a lock and does not take it
+  order that, and the locks it held then are kept with it (below). A function that names a global with a lock and does not take it
   is followed to its end, for loops that the rules above leave to the
   checked modes too.
 - A condition on something unknown is assumed, the first three both ways, and
@@ -3739,6 +3740,39 @@ pass only adds findings, and what it does not follow it leaves:
 - 4000 nodes for a turn and 60000 for a loop, then it stops. The findings are
   hashed into the key of a function with tasks, since they depend on bodies
   that its summary key does not have.
+
+**With the locks they hold (#3829).** `borrow_turn_locks.c` says where *a*
+lock may be held, not which one. So a turn is followed through its guards,
+which last as section 7.3 of the manual says (to the end of the block, or of
+the expression; the header of an `if`, a `while`, a `match` or a `for` ends
+before the body), and each write keeps the locks held at it. Two writes of one
+place clash when both turns can be there at once (`can_meet`):
+
+- They hold no lock in common. Two read guards of one `RWLock` are nothing in
+  common, a read and a write guard are.
+- Not each of them took, under what it holds, a lock that the other holds. With
+  `A` held around a use of `B` in one turn and `B` around a use of `A` in the
+  other, whoever is first keeps the other out.
+
+For guards, which nest, that is exact when what the turns do is not up to the
+order they run in. Three things see to it:
+
+- *Which lock it is.* A lock is never copied, so two that lie by value in
+  globals, or in locals whose initializer is in view, at two places are two
+  locks (`REACH_SURE`). Any two behind `shared` handles may be one, and a
+  parameter of the function that has the loop or an element with an unknown
+  index may be any. A lock the turn made is no other turn's, unless
+  that one came to its lock through a handle.
+- *What a lock guards is not known.* When a turn takes a lock, it forgets what
+  globals hold that a turn may change (`may_change`: by the summaries of what
+  the loop calls) and what lies behind handles. So `if owner == 0 { owner = 1; .. }`
+  under a lock ends the turn's way.
+- *What a lock holds* is one value for every turn when all of them only read
+  it (`M.lock().get()`, or a `val` guard with nothing but `get()`), else it is
+  not known.
+
+`turn_lock_fuzz.py` holds this against a model that steps three turns through
+every order.
 
 Still accepted by a build without the checker though the turns race: an
 element that a condition on unknown data picks (`page.n == i % 2`), an index

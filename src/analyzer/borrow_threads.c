@@ -6159,6 +6159,7 @@ static void turn_clashes(Ctx *c, Iron_Node *loop) {
         iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, x->call->span,
                                      iron_arena_strdup(c->arena, msg, strlen(msg)), "called here", none, NULL,
                                      x->first_lock || x->second_lock ? "take one lock at every write of it, or keep it in a `Mutex` or an atomic"
+                                     : strcmp(x->place, x->name) == 0 ? "keep it in a `Mutex` or an atomic, or send the value on a `Channel`"
                                      : x->counted ? "give each turn an object of its own, or keep it in a `Mutex` or an atomic"
                                                 : "give each turn an object of its own (`i` itself chooses one, `i % 4` does not), "
                                                   "or keep it in a `Mutex` or an atomic");
