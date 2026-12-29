@@ -4609,7 +4609,8 @@ static void check_expr_operands_keep_narrowing(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
             Iron_Node **ops = NULL;
-            arrput(ops, mc->object);
+            /* `T.m(x, a)`: `x` is the receiver, used where it lives (#3635). */
+            if (!mc->receiver_is_arg) arrput(ops, mc->object);
             for (int i = 0; i < mc->arg_count; i++) arrput(ops, mc->args[i]);
             check_operands_keep_narrowing(ctx, ops, (int)arrlen(ops), true);
             arrfree(ops);
@@ -7819,6 +7820,7 @@ static void report_init_on_value(TypeCtx *ctx, Iron_MethodCallExpr *mc,
  * (the stdlib module convention, `Math.sqrt(x)`). The check mirrors that. */
 static bool check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                    Iron_MethodDecl *md, bool via_type) {
+    mc->receiver_is_arg = false;
     if (md->is_array_extension) return false;
     /* An init makes an object: it writes every field without releasing
      * what the field held and is not counted as a change of the object.
@@ -7863,6 +7865,7 @@ static bool check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             ctx, ((Iron_Param *)md->params[0])->type_ann);
         Iron_Type *a0 = ((Iron_ExprNode *)mc->args[0])->resolved_type;
         args_include_receiver = self_t && a0 && iron_type_equals(self_t, a0);
+        mc->receiver_is_arg = args_include_receiver && !md->is_init;
         /* `T.init(x, ...)` with one argument more than the init takes and
          * an `x` of type T is the same call spelled on the type. */
         if (args_include_receiver && md->is_init) {

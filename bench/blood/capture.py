@@ -34,6 +34,7 @@ import time
 import gates
 import stats
 import suites
+import threads
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.abspath(os.environ.get("BLOOD_BENCH_DIR", os.path.expanduser("~/.cache/iron-blood-bench")))
@@ -126,14 +127,15 @@ def describe(program, build):
     path = os.path.join(WORK, program["binary"])
     prebuilt = program["flags"] == "prebuilt"
     library = program["name"].split(",")[0].split()[0]
-    if program["role"] == "iron":
+    by_iron = program["flags"].startswith("ironc ")
+    if by_iron:
         version, compiler = versions["iron"], versions["iron"]
     elif program["language"] == "Blood":
         version, compiler = versions["blood"], versions["blood"]
     else:
         built_by = versions["rust" if program["language"] == "Rust" else "c"]
         version, compiler = versions[library], None if prebuilt else built_by
-    cpu = build["iron_cpu"] if program["role"] == "iron" else build["cpu"]
+    cpu = build["iron_cpu"] if by_iron else build["cpu"]
     return {**program, "version": version, "compiler": compiler,
             "flags": program["flags"].format(cpu=cpu, march=build["march"]),
             "cpu_target": None if prebuilt else cpu, "stripped_bytes": stripped_size(path), "sha256": digest(path)}
@@ -194,6 +196,36 @@ def run_with_bbench(commands, warmup, runs, pin, load_limit):
         columns = {f: [value(s, f) for s in ordered] for f in FIELDS}
         samples[row["name"]] = {f: None if None in c else c for f, c in columns.items()}
     return samples
+
+
+def measure_threads(work, programs, options):
+    """A workload of a suite with threads: the table's figures, no receipt."""
+    commands = {p: argv for p, argv in work["commands"].items() if p in programs}
+    load, agreed = os.getloadavg()[0], None
+    samples = {p: {f: [] for f in threads.FIELDS} for p in commands}
+    for r, order in rounds(list(commands), options.warmup, options.runs):
+        for p in order:
+            try:
+                fields, sample = threads.run(commands[p], ENVIRONMENT, WORK)
+            except (OSError, RuntimeError, ValueError) as e:
+                fail(f"{work['id']}, {p}: {e}")
+            agreed = agreed or threads.same_work(fields)
+            if threads.same_work(fields) != agreed:
+                fail(f"{work['id']}: {p} did other work: {threads.same_work(fields)}, not {agreed}")
+            if r >= 0:
+                for f in threads.FIELDS:
+                    samples[p][f].append(sample[f])
+    results = {p: {"hot_path": suites.hot_path(programs[p], work["id"]), "samples": s, **stats.summary(s)} for p, s in samples.items()}
+    for r in results.values():
+        r["tier"] = "unchecked" if r["hot_path"]["written_in"] in ("C", suites.RUNTIME_C) else "idiomatic-safe"
+    print(f"\n{work['title']} (load {load:.2f} before, {os.getloadavg()[0]:.2f} after)\n")
+    print("| Program | Median ms | 95 % interval | M instructions | M cycles | p99 us | Written in | Iron is |\n|---|---:|---:|---:|---:|---:|---|---:|")
+    ratios = {c["against"]: f"{c['ratio']:.2f}x, {c['verdict']}" for c in stats.comparisons({p: programs[p]["role"] for p in results}, results)
+              if programs[c["of"]]["role"] == "iron"}
+    for p, r in results.items():
+        low, high = r["wall_ns_ci95"]
+        print(f"| {programs[p]['name']} | {r['wall_ns_median'] / 1e6:.2f} | {low / 1e6:.2f} to {high / 1e6:.2f} | {r['instructions_median'] / 1e6:.1f} "
+              f"| {r['cycles_median'] / 1e6:.1f} | {r['p99_ns_median'] / 1e3:.1f} | {r['hot_path']['written_in']} | {ratios.get(p, '')} |", flush=True)
 
 
 def measure(work, programs, options):
@@ -287,10 +319,19 @@ def main():
             suite = suites.SUITES[name]
             built = {p: d for p, d in suite["programs"].items() if os.path.exists(os.path.join(WORK, d["binary"]))}
             missing = sorted(set(suite["programs"]) - set(built))
-            if options.out and missing:
+            if options.out and missing and not suite.get("threads"):
                 fail(f"{name}: not built: {', '.join(missing)}")
             chosen = [w for w in suite["workloads"] if options.only in f"{name} {w['id']} {w['title']}"]
             if not chosen:
+                continue
+            if suite.get("threads"):
+                if MAC or options.out:
+                    if options.suite:
+                        fail(f"{name}: this suite is measured on Linux, and has no receipt yet (METHOD.md)")
+                    continue
+                print(f"\n## {suite['title']}")
+                for work in chosen:
+                    measure_threads(work, built, options)
                 continue
             print(f"\n## {suite['title']}")
             done = []

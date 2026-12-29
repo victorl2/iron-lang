@@ -27,7 +27,7 @@ func main() {
     val PADDLE_Y: Int = SCREEN_H - 40
     val PADDLE_SPEED: Int = 8
 
-    Window.init(Int32(SCREEN_W), Int32(SCREEN_H), "Iron raylib smoke — bouncing ball")
+    Window.init(Int32(SCREEN_W), Int32(SCREEN_H), "Iron raylib smoke — bouncing ball").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
     -- Locals the frame loop goes on using.

@@ -40,7 +40,7 @@ apply to; the rest were checked by signature.
 | `websocket` | 19 | 19 | 0 | #969, 2026-12-06 | as `http` |
 | `crypto` | 26 | 12 | 0 | #969, 2026-12-06 | results are new values. A hasher is an `Int` handle |
 | `mysql` | 51 | 25 | 0 | #969, 2026-12-06; #1885, 2026-12-17 | connections, statements, results and pools are `Int` handles; parameters are read during the call. The failure records (`MysqlFailure`) and the `(value, status)` pairs of the readers are new values |
-| `raylib` | 709 | 698 | 330 | #969, 2026-12-06; threads 2026-12-07 | the three calls that keep an audio callback, and the 265 that must run on the main thread: see "raylib and threads", where every binding is classified from the C. 74 stubs consume a resource: see "Handles" |
+| `raylib` | 690 | 679 | 328 | #969, 2026-12-06; threads 2026-12-07 | the three calls that keep an audio callback, and the 265 that must run on the main thread: see "raylib and threads", where every binding is classified from the C. 72 stubs consume a resource: see "Handles" |
 
 1,082 foreign functions in all; 354 declare a summary. The count of foreign
 functions is reported (`--report-borrow`), never driven down.
@@ -105,7 +105,6 @@ check (or the memory error) the declaration stands for.
 | `JsonNative.take_object` | `json_take_object` |
 | raylib `Audio.attach_mixed_processor`, `AudioStream.set_callback`, `AudioStream.attach_processor` `escapes(cb), task(cb)` | `raylib_audio_mixed_processor`, `raylib_stream_callback`, `raylib_stream_processor` |
 | raylib `consumes(self)` on resource cleanup and ownership transfers | `raylib_after_unload` |
-| raylib `Files.unload_list`, `Files.unload_dropped` `consumes(list)` | `raylib_paths_after_unload` |
 | raylib `main-thread` (265 stubs; one fixture per kind: drawing, input, a GPU upload, and a function that calls one) | `raylib_task_draws`, `raylib_task_polls_input`, `raylib_task_loads_texture`, `raylib_task_calls_painter` |
 
 Built without enforcement, each of these but the three of raylib (which
@@ -187,8 +186,7 @@ one branch consumed the resource.
 All 13 resource types declare `consumes(self)` on `unload()`.
 `Sound.unload_alias` ends an alias, and `Font.unload_data` and
 `ModelAnimation.unload_all` end the resources in their lists.
-`Files.unload_list` and `Files.unload_dropped` end a `FilePathList`. Iron
-still owns the list buffers. Image and wave transforms that return the
+Iron still owns the list buffers. Image and wave transforms that return the
 updated handle transfer the receiver to the result, as do texture
 mipmap generation, mesh upload and tangent generation, the music
 looping setter, and the model's mesh-material setter.
@@ -241,13 +239,12 @@ variant that takes it and is free to call from a task
 `Window.get_time` and `Window.wait_time` only read the clock, which GLFW
 documents as callable from any thread, and are not declared.
 
-**Safe from worker threads.** Each of these 26 bindings uses per-call
+**Safe from worker threads.** Each of these 18 bindings uses per-call
 storage for its text, path, digest or generated C source:
 
 `Text.format_i`, `format_f`, `format_s`,
-`subtext`, `replace`, `insert`, `join`, `split`, `to_upper`, `to_lower`,
-`to_pascal`, `to_snake`, `to_camel`, `codepoint_to_utf8`, `load_utf8`;
-`Files.stem`, `directory`, `parent_directory`, `working_directory`,
+`insert`, `to_pascal`, `to_snake`, `to_camel`, `codepoint_to_utf8`,
+`load_utf8`; `Files.stem`, `working_directory`,
 `application_directory`, `compute_md5`, `compute_sha1`,
 `export_data_as_code`; `Image.export_as_code`, `Wave.export_as_code`,
 `Mesh.export_as_code`.

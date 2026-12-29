@@ -92,10 +92,11 @@ PRIMARY_MODULES = {
     "mysql": "MySQL and MariaDB client: TLS, prepared statements, typed results, connection pool",
     "testing": "Gen: generated input for test blocks, run by iron test over seeds, with --fuzz and --replay; Testing.check_hashable: the laws of a key type on samples",
     "decimal": "Decimal: exact decimal numbers for money, with explicit rounding and reported overflow",
-    "compress": "Zstd, Gzip and Lz4: whole buffers, and readers and writers that stream a file",
+    "compress": "Zstd, Gzip, Zlib and Lz4: whole buffers, and readers and writers that stream a file",
     "csv": "CsvReader and CsvWriter: CSV files of any size, fields lent without a copy",
     "binary": "Binary: checked reads and exact writes of the numbers in a binary record",
     "regex": "Regex: regular expressions in linear time over text or bytes, matches as byte offsets, captures, replace, split",
+    "sqlite": "Database: SQLite 3 files read by an engine written in Iron, tables and indexes row by row (experimental)",
 }
 # Built-in types and runtime surfaces that need no import.
 CORE_MODULES = {
