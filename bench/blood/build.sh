@@ -8,6 +8,8 @@
 #           out when there is none, and then no receipt can be written
 #   CC CXX  for the C and C++ references (default: the clang of Iron's
 #           toolchain, which is the one that compiles the Iron programs)
+#   GO CARGO  for the Go and Rust programs of the scheduler suite (default: go
+#           and cargo on PATH); each is left out when there is none
 #   CPU     the processor every compiler is told to build for (default:
 #           x86-64-v3 on x86-64, apple-m1 on a Mac: the defaults of Blood)
 #   IRON_CPU  the same for Iron alone (default: CPU, but x86-64-v2 on x86-64,
@@ -40,7 +42,7 @@ fi
 
 # json_stream, floats and the others are what a program would be: a release
 # build, for the processor the others are built for.
-for p in log_search json_filter json_filter_modes json_stream json_stream_modes json_typed floats gzip_files lz4_files; do
+for p in log_search json_filter json_filter_modes json_stream json_stream_modes json_typed floats gzip_files lz4_files scheduler; do
     "$IRONC" build --release --target-cpu="$IRON_CPU" "$here/$p.iron" -o "$bin/iron_$p"
 done
 
@@ -72,6 +74,7 @@ if command -v "$BLOOD" >/dev/null; then
     workspace lz4 pkg/lz4 bench
     mkdir -p "$ws/lz4/pkg" "$ws/lz4/bench"
     cp -R "$src/pkg/lz4" "$ws/lz4/pkg/lz4" && cp "$tests"/lz4/blood/*.blood "$ws/lz4/bench/"
+    rm -rf "$ws/sched" && mkdir -p "$ws/sched" && cp "$tests"/scheduler/blood/*.blood "$ws/sched/"
     workspace tools pkg/regex pkg/walk pkg/verify pkg/binfmt pkg/tar apps/bgrep apps/bjq apps/bdev apps/bbench
     mkdir -p "$ws/tools/pkg" "$ws/tools/apps"
     for p in regex walk verify binfmt tar; do cp -R "$src/pkg/$p" "$ws/tools/pkg/$p"; done
@@ -85,6 +88,7 @@ if command -v "$BLOOD" >/dev/null; then
     blood_build float float_bench.main float_blood_thin --lto=thin
     blood_build zlib zdriver.main zlib-blood
     blood_build lz4 lz4bench.main lz4-blood
+    blood_build sched bench.sched.main sched-blood
     blood_build tools bgrep.main bgrep
     blood_build tools bjq.main bjq
     blood_build tools bbench.main bbench
@@ -103,6 +107,18 @@ $CXX -O3 -std=c++17 $march $extra -flto=thin -fuse-ld=lld -DSIMDJSON_EXCEPTIONS=
 "$CC" -O3 $march $extra -flto=thin -fuse-ld=lld -I"$deps/yyjson" \
     "$tests/json/c/yyjson_bench.c" "$deps/yyjson/yyjson.c" -o "$bin/yyjson_bench"
 cp "$deps/tools/rg" "$deps/tools/jq" "$bin/"
+# The scheduler programs, with the flags of Blood's run.sh of the suite.
+if [ "$(uname -s)" = Linux ]; then
+    GO=${GO:-go} CARGO=${CARGO:-cargo} sched=$tests/scheduler
+    "$CC" -std=c11 -D_GNU_SOURCE -O3 $march -pthread "$sched"/c/common.c "$sched"/c/main.c "$sched"/c/workloads_[rs].c -o "$bin/sched-c"
+    if command -v "$GO" >/dev/null; then
+        (cd "$sched/go" && GOAMD64=${CPU#x86-64-} "$GO" build -trimpath -buildvcs=false -o "$bin/sched-go" .)
+    fi
+    if command -v "$CARGO" >/dev/null; then
+        (cd "$sched/rust" && CARGO_TARGET_DIR="$ws/sched-rust" RUSTFLAGS="-C target-cpu=$CPU -C linker=$CC" "$CARGO" build --release --locked)
+        cp "$ws/sched-rust/release/scheduler-bench" "$bin/sched-rust"
+    fi
+fi
 
 # The archives, and the proof that every compressor's output is the input again:
 # libdeflate reads Blood's archives, Python's zlib reads Iron's.
