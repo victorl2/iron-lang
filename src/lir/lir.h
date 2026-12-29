@@ -984,6 +984,8 @@ struct IronLIR_Func {
     IronLIR_BlockId   next_block_id;   /* starts at 1 */
 
     IronLIR_Instr    **value_table;     /* stb_ds array indexed by value id */
+    IronLIR_Instr    **all_instrs;      /* stb_ds array: every instruction made for the function, also
+                                           those no block has any more (iron_lir_instr_new) */
 
     Iron_Arena        *arena;           /* pointer to owning arena */
 
@@ -1203,6 +1205,12 @@ IronLIR_Module *iron_lir_module_create(Iron_Arena *ir_arena, const char *name);
 void           iron_lir_module_destroy(IronLIR_Module *mod);
 /* Free a function's own stb_ds arrays (its memory is the module arena's). */
 void           iron_lir_func_destroy(IronLIR_Func *fn);
+
+/* A zeroed instruction in no block. The function frees the arrays it holds
+ * by its kind when the function is destroyed: an array belongs to one
+ * instruction, and a pass that makes an instruction another kind frees the
+ * arrays of the old one first. */
+IronLIR_Instr *iron_lir_instr_new(IronLIR_Func *fn);
 
 IronLIR_Func   *iron_lir_func_create(IronLIR_Module *mod, const char *name,
                                     IronLIR_Param *params, int param_count,

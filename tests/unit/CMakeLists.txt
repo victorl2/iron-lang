@@ -34,6 +34,11 @@ add_test(NAME test_parser_errors COMMAND test_parser_errors)
 set_tests_properties(test_parser_errors PROPERTIES LABELS "unit")
 
 # Phase 16 Wave 0: v4 keyword tokenization (RED until Plan 16-02 lands lexer additions).
+add_executable(test_lex_imports test_lex_imports.c)
+target_link_libraries(test_lex_imports iron_compiler unity)
+add_test(NAME test_lex_imports COMMAND test_lex_imports)
+set_tests_properties(test_lex_imports PROPERTIES LABELS "unit")
+
 add_executable(test_lexer_v4_keywords test_lexer_v4_keywords.c)
 target_link_libraries(test_lexer_v4_keywords iron_compiler unity)
 add_test(NAME test_lexer_v4_keywords COMMAND test_lexer_v4_keywords)
@@ -305,6 +310,10 @@ add_executable(test_runtime_threads test_runtime_threads.c)
 target_link_libraries(test_runtime_threads iron_runtime unity)
 add_test(NAME test_runtime_threads COMMAND test_runtime_threads)
 set_tests_properties(test_runtime_threads PROPERTIES LABELS "unit;ordering")
+add_executable(test_runtime_pool_lanes test_runtime_pool_lanes.c)
+target_link_libraries(test_runtime_pool_lanes iron_runtime unity)
+add_test(NAME test_runtime_pool_lanes COMMAND test_runtime_pool_lanes)
+set_tests_properties(test_runtime_pool_lanes PROPERTIES LABELS "unit;ordering" TIMEOUT 600)
 
 add_executable(test_runtime_deadline test_runtime_deadline.c)
 target_link_libraries(test_runtime_deadline iron_runtime unity)
@@ -627,6 +636,7 @@ endif()
 add_executable(test_toml_web
     test_toml_web.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     # Phase 5 Plan 05-01 fix: toml.c calls iron_fmt_options_default()
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
@@ -641,6 +651,7 @@ set_tests_properties(test_toml_web PROPERTIES LABELS "unit")
 add_executable(test_toml_legacy_deps
     test_toml_legacy_deps.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
 target_include_directories(test_toml_legacy_deps PRIVATE
@@ -678,6 +689,7 @@ set_tests_properties(test_quote_arg PROPERTIES LABELS "unit")
 add_executable(test_toml_iron_field
     test_toml_iron_field.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
 target_include_directories(test_toml_iron_field PRIVATE
@@ -691,6 +703,7 @@ set_tests_properties(test_toml_iron_field PROPERTIES LABELS "unit")
 add_executable(test_toml_borrow_check
     test_toml_borrow_check.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
 target_include_directories(test_toml_borrow_check PRIVATE
@@ -815,6 +828,15 @@ target_link_libraries(test_help_registry unity)
 add_test(NAME test_help_registry COMMAND test_help_registry)
 set_tests_properties(test_help_registry PROPERTIES LABELS "unit")
 
+# The generated C cut into units (#3513).
+add_executable(test_c_units
+    test_c_units.c
+    ${CMAKE_SOURCE_DIR}/src/cli/c_units.c
+)
+target_link_libraries(test_c_units iron_compiler unity)
+add_test(NAME test_c_units COMMAND test_c_units)
+set_tests_properties(test_c_units PROPERTIES LABELS "unit")
+
 # ── Phase 5 plan-03: web_main_loop_split pass test (WEB-EMIT-01..04) ─────────
 add_executable(test_web_main_loop_split test_web_main_loop_split.c)
 target_link_libraries(test_web_main_loop_split iron_compiler unity)
@@ -875,6 +897,7 @@ set_tests_properties(test_shell_subst PROPERTIES LABELS "unit;phase13")
 add_executable(test_asset_path
     test_asset_path.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     # Phase 5 Plan 05-01 fix: toml.c calls iron_fmt_options_default()
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
@@ -1319,6 +1342,7 @@ add_executable(test_fmt_options_parse
     test_fmt_options_parse.c
     # Phase 5 Plan 05-01 fix: pull cli/toml.c directly (not in iron_compiler lib)
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
 )
 target_link_libraries(test_fmt_options_parse iron_compiler iron_runtime unity)
 add_test(NAME test_fmt_options_parse COMMAND test_fmt_options_parse)
@@ -2186,9 +2210,11 @@ if(NOT IRON_ENABLE_FUZZING)
     add_executable(test_regex_fuzz_small ${CMAKE_SOURCE_DIR}/tests/fuzz/regex/fuzz_regex.c
         ${CMAKE_SOURCE_DIR}/src/stdlib/iron_regex.c)
     target_include_directories(test_regex_fuzz_small PRIVATE ${CMAKE_SOURCE_DIR}/src/vendor)
-    target_compile_definitions(test_regex_fuzz_small PRIVATE IRON_FUZZ_STANDALONE RX_DFA_BYTES=6000)
+    target_compile_definitions(test_regex_fuzz_small PRIVATE IRON_FUZZ_STANDALONE RX_DFA_BYTES=6000 RX_SAMPLE=24)
     target_link_libraries(test_regex_fuzz_small iron_runtime)
     add_test(NAME regex_fuzz_small COMMAND test_regex_fuzz_small 200000 2)
+    # And with the search for literals of a processor without AVX2.
+    set_tests_properties(regex_fuzz_small PROPERTIES ENVIRONMENT "IRON_CPU=baseline")
     set_tests_properties(regex_fuzz regex_fuzz_small PROPERTIES
         LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "regex fuzz OK")
 endif()

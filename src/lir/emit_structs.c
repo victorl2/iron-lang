@@ -738,7 +738,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     /* (One that left its array by value is known by its bytes, which are
      * gathered for the question, #3104.) */
     if (od->is_nocopy)
-        SOA("  if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed)) {\n"
+        SOA("  if (IRON_LENT_GUARDS()) {\n"
             "    $ v = @_read(self, i);\n"
             "    if (iron_lent_gone_changes((const void *)&v, sizeof v)) return true;\n  }\n");
     EACH iron_strbuf_appendf(sb,
@@ -837,7 +837,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     if (drop)
         SOA("static inline void @_drop_ref($ *p) { IronRowRef r; "
             "if (!iron_row_find(p, &r)) { $_drop(p); return; } "
-            "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+            "if (IRON_LENT_GUARDS() && "
             "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
             "$ old = @_read(*(const @ *)r.list, r.index); "
             "@_moved(*(const @ *)r.list, r.index, &old); "
@@ -846,7 +846,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
              * for `to`, #2805) */
             "static inline void @_replaced_ref($ *p, $ *to, const void *slot) { IronRowRef r; "
             "if (!iron_row_find(p, &r)) { IRON_REPLACED(p, to, slot); return; } "
-            "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+            "if (IRON_LENT_GUARDS() && "
             "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
             "*to = @_read(*(const @ *)r.list, r.index); "
             "@_moved(*(const @ *)r.list, r.index, to); "
@@ -2597,7 +2597,7 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
             /* (one that left its array by value was asked for by the
              * assignment, `$lent_changed_ends`, #3234) */
             if (cols)
-                iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                         "Iron_List_%s_lent_replaced(%s_ref_%s(p))) iron_lent_changed_panic(); ",
                                     cols, iface_mangled, member);
             else
@@ -3139,7 +3139,9 @@ void emit_type_decls(EmitCtx *ctx) {
             } else if (ir_type_decl_is_adt(it->td)) {
                 emit_enum_decl(ctx, it->td);
             } else {
-                emit_object_struct_body(ctx, it->td, ctx->next_type_tag++);
+                /* (a type of the runtime has no body here, and takes no tag) */
+                if (!ir_is_runtime_provided_type(it->td->name))
+                    emit_object_struct_body(ctx, it->td, ctx->next_type_tag++);
             }
         }
         if (structs > 0) iron_strbuf_appendf(&ctx->struct_bodies, "\n");

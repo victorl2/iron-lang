@@ -13,6 +13,7 @@
  * same visitor reports both. */
 
 #include "analyzer/list_ownership.h"
+#include "analyzer/channel_methods.h"
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/method_index.h"
 #include "analyzer/generics.h"
@@ -1380,8 +1381,8 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                 const char *on = rt->object.decl->name;
                 if (((strcmp(on, "MutexGuard") == 0 || strcmp(on, "RWWriteGuard") == 0) &&
                      strcmp(mc->method, "set") == 0) ||
-                    (strcmp(on, "Channel") == 0 && strcmp(mc->method, "send") == 0))
-                    require_fresh(c, mc->args[mc->arg_count - 1], strcmp(mc->method, "send") == 0 ? "sending it on a channel" : "storing it in a lock");
+                    (strcmp(on, "Channel") == 0 && iron_channel_sends(mc->method)))
+                    require_fresh(c, mc->args[mc->arg_count - 1], iron_channel_sends(mc->method) ? "sending it on a channel" : "storing it in a lock");
             }
             break;
         }
