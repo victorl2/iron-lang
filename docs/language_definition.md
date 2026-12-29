@@ -9474,12 +9474,13 @@ the program has ("Values that hide state" below).
   program shows it by what it puts in its locks (`Mutex(x)`, `RWLock(x)`,
   `g.set(x)`): each value from which an object of that type is reached is new and has no
   other name. It is made there (`Mutex(shared Cache())`, or by a function that
-  makes all it returns), or is a local `val` that is named nowhere else, or one
-  used only while the guard it is put in with is held. A parameter that an `init` puts in
+  makes all it returns), or is a local `val` that is named nowhere else, only
+  before it is put there, or only while the guard it is put in with is held. A parameter that an `init` puts in
   a lock is asked about where the `init` is called. One value of the type put in a
   lock in any other way, anywhere in the program, and each lock needs its name again.
-  A function that only puts another value in a lock (`g.set([])`) and takes no
-  handle out of one uses none of the objects in it.<!-- /unreleased --> A write through
+  A function that only puts another value in a lock (`g.set([])`), takes no
+  handle out of one and does not go on using what it put there uses none of the
+  objects in it.<!-- /unreleased --> A write through
   what a read guard hands out is not ordered against the other readers.
   Between the tasks of one spawn in a loop the name must also stand for
   one lock on every turn: a lock declared in the loop, in a closure

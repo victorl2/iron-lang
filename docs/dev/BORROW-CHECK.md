@@ -4270,8 +4270,9 @@ error of every build.
 **An object in one lock.** `RegexEngine` keeps eight caches, each behind a lock of
 its own, and a search takes one of them: no name says which. None is needed when
 no object of the type is in two locks. `lock_stores` reads every value the program
-puts in a lock: each must be new at every depth with no other name (`fresh_in`, or
-`named_while_held` for `val made = ..`, `g.set(made)`, `made.f()` under `g`). A
+puts in a lock: each must be new at every depth with no other name (`fresh_in`),
+or be a local named only before it is put there (`named_before`: `val made = ..`,
+`made.v = 1`, `Mutex(made)`) or only while the guard is held (`named_while_held`). A
 parameter that an `init` puts in a lock is followed to the calls of the `init`
 (`only_param`). A value that is anything else marks every type it leads to
 (`Ctx.mixed`). Two accesses that are both `alone`, each made with the lock that holds
@@ -4283,15 +4284,24 @@ The answer is one for the program, so `iron_borrow_hidden_reach_hash` has it.
 **A callee that only replaces.** `takes_held` in a summary says that the function,
 or what it calls, takes a value with a handle in it out of a guard, a channel or a
 task. One that does not (`keep[i].lock().set([])`) uses none of the objects its
-locks hold (`replaced_only`), unless a `drop` or `copy` block of what they hold touches
-an object behind a handle (`blocks_quiet`).
+locks hold (`replaced_only`), unless what it runs puts an object there and uses it by
+another name too (`callee_mixes`), or a `drop` or `copy` block of what they hold
+touches an object behind a handle (`blocks_quiet`).
 
 **A capture that keeps its objects.** An access through a capture nobody else can
 reach the objects of was left out, since the capture's own window finds the
 starter's use of it. That window reports nothing for a value that threads may
 share as it is, and `init(x) { self.a = Mutex(x) self.b = Mutex(x) }` was
 accepted. The access is kept, and compared with uses of the same capture only
-(`HolderUse.through`).
+(`HolderUse.through`), when the code that makes the value, or is given it, may put one
+object in two locks (`construction_mixes`). That code is followed from the places
+`stores_mixed` marked (`Ctx.mixed_at`), so a lock made elsewhere in the program
+changes nothing for the value.
+
+**A read guard and an interface.** `l.read().get().up()` on a lock that holds a
+`shared Sh` was not taken for a write: what a handle to an interface value shares is
+known only while the hidden-reach table is on. `guard_use_writes` turns it on for that
+question alone.
 
 Refused though correct, when an object of the type may be in two locks: one lock whose
 handle comes from a list, a channel or a field that an `init` of the program sets, or is
