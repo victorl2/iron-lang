@@ -436,7 +436,7 @@ A window can be opened again after it was closed.
 <!-- unreleased -->
 ## Files that are not what they say
 
-A font, a picture or a sound that is short, damaged or something else
+A font, a picture, a sound or a 3D model that is short, damaged or something else
 altogether loads as a missing file does: the value is not valid
 (`is_valid()`), and `Font.load_data` gives no glyphs. That holds for a file
 and for a list given to a `load_from_memory`, and nothing outside the bytes
@@ -449,9 +449,16 @@ of the file is read, whatever its header says.
   formats raylib reads: 16, 24 and 32 bits a pixel, DXT1, DXT3 and DXT5.
 - A wave has the frames that could be decoded, when a file that was cut
   promises more. A music plays silence where nothing can be decoded.
+  A music of more than 768000 frames a second is not loaded.
+- A module (`.mod`, `.xm`) whose song names a pattern the file does not have,
+  or patterns without rows, is not loaded. A sample that was cut plays as far
+  as it goes, and a loop that leaves its sample ends with it.
 
-The decoders for `.ogg`, `.xm` and `.mod` music and for 3D models are not checked in
-this way: load those from files you trust.
+- A model (`.obj`, `.gltf`, `.glb`, `.iqm`, `.vox`, `.m3d`) with a corner, a triangle,
+  a joint or an array the file does not have is not loaded, and an animation
+  file like that gives no animations. An `.obj` whose normal or texture corner
+  is missing loads without it. A face may have any number of corners: it is cut
+  into triangles from its first corner.
 <!-- /unreleased -->
 
 ## Numbers outside a range

@@ -472,7 +472,7 @@ static const char *const k_flags[] = {
     "--borrow-vouch-reasons=", "--borrow-ratchet=", "--borrow-contract=", "--borrow-contract-path=",
     "--borrow-contract-files", "--caps=", "--caps-path=", "--warnings-as-errors",
     "--no-warnings-as-errors", "--elide-checks", "--no-elide-checks", "--strict-v3",
-    "--no-strict-v3", NULL
+    "--no-strict-v3", "--dev", NULL
 };
 static const char *const k_build_flags[] = {
     "--release", "--offline", "--borrow-audit", "--no-optimize", "--simd=", NULL
@@ -1158,6 +1158,9 @@ static void record_shadows(char **words, char **headers) {
 
 static char **s_headers;
 static void keep_header(const char *path) {
+    /* The units of one program read the same headers. */
+    for (ptrdiff_t i = 0; i < arrlen(s_headers); i++)
+        if (strcmp(s_headers[i], path) == 0) return;
     record_dep(path);
     arrput(s_headers, strdup(path));
 }

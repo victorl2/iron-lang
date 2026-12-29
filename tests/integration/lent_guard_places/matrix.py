@@ -35,7 +35,7 @@ It writes one program for every combination that makes sense of
            handle the receiver was read from (`handle`: the object lives
            on for the call)
 
-and requires of a default build of every program `ironc check` accepts
+and requires of a build without the checker of every program `ironc check` accepts
 
   - no invalid read or write under valgrind;
   - the operation never reads a part after its `drop` block ran, and no
@@ -438,11 +438,11 @@ def drops(out):
 def outcome(ironc, d, stem, src, valgrind, n):
     with open(os.path.join(d, stem + '.iron'), 'w') as f:
         f.write(src)
-    rc, o, e = run([ironc, 'check', stem + '.iron'], d)
+    rc, o, e = run([ironc, 'check', '--borrow-check=off', stem + '.iron'], d)
     if rc != 0:
         found = sorted(set(re.findall(r'error\[(E\d+)\]', o + e)))
         return 'rejected: %s' % (','.join(found) or 'rc=%d' % rc)
-    rc, o, e = run([ironc, 'build'] + BUILD_FLAGS + [stem + '.iron', '-o', stem], d)
+    rc, o, e = run([ironc, 'build', '--borrow-check=off'] + BUILD_FLAGS + [stem + '.iron', '-o', stem], d)
     if rc != 0:
         return 'no-build: ' + (o + e).strip()[-300:]
     rc, o, e = run([valgrind, '-q', '--error-exitcode=9', './' + stem], d)
@@ -480,12 +480,12 @@ def released(args):
     os.makedirs(d, exist_ok=True)
     shutil.copy(path, os.path.join(d, 'p.iron'))
     problems = []
-    rc, o, e = run([ironc, 'check', 'p.iron'], d)
+    rc, o, e = run([ironc, 'check', '--borrow-check=off', 'p.iron'], d)
     if rc != 0:
         return name, ['is rejected: ' + (o + e).strip()[:200]], [], 'rejected'
     for flags in ([], ['--release']):
         how = ' '.join(flags) or 'default'
-        rc, o, e = run([ironc, 'build'] + flags + ['p.iron', '-o', 'p'], d)
+        rc, o, e = run([ironc, 'build', '--borrow-check=off'] + flags + ['p.iron', '-o', 'p'], d)
         if rc != 0:
             problems.append('does not build (%s): %s' % (how, (o + e).strip()[-200:]))
             continue

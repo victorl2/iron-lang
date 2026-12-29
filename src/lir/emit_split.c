@@ -737,8 +737,9 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
      * being read and no other. */
     iron_strbuf_appendf(sb,
         "static inline void Iron_SplitList_%s_reverse(Iron_SplitList_%s *_sl) {\n"
-        /* (Of fewer than two elements no position changes hands.) */
-        "    if (_sl->_order_count > 1) IRON_LIST_ROW_CHECK(_sl->_tracked);\n"
+        /* (Of fewer than two elements no position changes hands, and the
+         * middle one of an odd number keeps its own.) */
+        "    IRON_LIST_ROW_CHECK(_sl->_tracked, _sl->_order_count, true);\n"
         "    IRON_MATCH_REVERSED(_sl->_order, (size_t)_sl->_order_count, sizeof(*_sl->_order));\n"
         "    for (int64_t _a = 0, _b = _sl->_order_count - 1; _a < _b; _a++, _b--) {\n"
         "        unsigned char _t[sizeof(*_sl->_order)];\n"

@@ -87,7 +87,7 @@ Multi-pass analysis that annotates the AST in place:
 
 4. **Concurrency checking** (`concurrency.c`): Validates that `parallel for` bodies don't mutate outer non-mutex variables. Checks spawn/await patterns. `guard_rules.c` then checks where a lock guard is held (`E0386`) and that a lock is not taken while a guard of it is held (`E0387`).
 
-5. **Borrow checking** (`borrow.c`, `borrow_config.c`): Stamps every function, method, test block and global initializer as verified, vouched, unverified or foreign. It runs on every build; the enforcement setting (`//iron:borrow`, `//iron:noborrow`, `borrow_check` in `iron.toml`, `--borrow-check`) only decides whether a rule violation is reported as an error. The rules that follow values through a function run on a shared dataflow engine over the typed AST (`borrow_flow.c`: forward analysis with joins and loop fixed points, liveness, places). `borrow_loans.c` holds the loan model (which bindings borrow from which storage, and where that storage ends) and rule B1 on it. A call is read through the callee's summary (`borrow_summary.c`: declared with `//iron:summary`, which only the standard library and library stubs may write, or inferred): `borrow_infer.c` runs the same loan analysis over every function with a body, with the parameters as origins, as a whole-program fixed point over the call graph (callees first, callers again when a summary grows, an interface signature as the join of its implementors). `borrow_callorder.c` adds, for a parameter that holds a function, whether the body may call it and what it may use afterwards. The design is in `docs/plans/2026-12-05-borrow-checker-design.md`.
+5. **Borrow checking** (`borrow.c`, `borrow_config.c`): Stamps every function, method, test block and global initializer as verified, vouched, unverified or foreign. It runs on every build; the enforcement setting (`//iron:borrow`, `//iron:noborrow`, `borrow_check` in `iron.toml`, `--borrow-check`, and otherwise `on`: `IRON_BORROW_DEFAULT`) only decides whether a rule violation is reported as an error. The rules that follow values through a function run on a shared dataflow engine over the typed AST (`borrow_flow.c`: forward analysis with joins and loop fixed points, liveness, places). `borrow_loans.c` holds the loan model (which bindings borrow from which storage, and where that storage ends) and rule B1 on it. A call is read through the callee's summary (`borrow_summary.c`: declared with `//iron:summary`, which only the standard library and library stubs may write, or inferred): `borrow_infer.c` runs the same loan analysis over every function with a body, with the parameters as origins, as a whole-program fixed point over the call graph (callees first, callers again when a summary grows, an interface signature as the join of its implementors). `borrow_callorder.c` adds, for a parameter that holds a function, whether the body may call it and what it may use afterwards. The design is in `docs/plans/2026-12-05-borrow-checker-design.md`.
 
    B3 (`borrow_structural.c`), B4 (long-lived places, in `borrow_loans.c`) and the thread rules B7 (`borrow_threads.c`) are further rules on the same pass. B7 looks at each `spawn` body and parallel `for`: what the task captures and what is sent on a channel must be sendable by type (`E0379`), and a global may not be written by a task, or read when some function writes it, either in the task's body or through a call, which is read from the set of globals in the callee's summary (`E0380`). After the rules, `borrow_reach.c` computes which verified functions are fully verified (nothing they can reach through calls is unverified) and reports `E0381` for strict code; `borrow_stub.c` writes each public function's stamp and inferred summary into a library's `.iron-stub` and reads them back in a consumer. `borrow_contract.c` reads and writes a package's `iron.borrow`, the committed contract of each public function in the same syntax: a call from outside the function's package (or file, with `contracts = "files"`) reads the contract instead of the inferred summary (`iron_borrow_summaries_set_caller` tells the summary table where the body being read is), and a body that goes beyond its contract is `E0390` at the function. What a verified stamp guarantees, and which part keeps it, is in `docs/dev/BORROW-CHECK.md`. In the editor the same pass feeds the diagnostics (the second location of a violation as related information), the stamp and summary shown in a function's hover, and the quick fix for `E0374`.
 
@@ -253,6 +253,14 @@ does the methods a patch gives an implementor (`stub_emit_object`, #2886): the
 consumer's own pass finds the method there and makes no second copy. It makes
 them for the instances of a generic object, which are its own.
 `tests/integration/stub_iface_defaults.sh` runs them.
+
+A free function of an archive has the same name in both builds
+(`plan_user_func_names`, `hir_lower.c`). Its HIR name starts with `@lib`,
+which no source name can do, and its C name with `Iron__iron_lib`.
+A private function also carries the package word from the stub's
+initialization and its length. The methods in either build cannot change
+these names, and two libraries can each define a private helper of the
+same name. An `extern func` keeps its C name.
 
 The two builds also each emit the types that cross between them. For an
 interface that means its tag enum, its union and its split list
@@ -445,6 +453,21 @@ compilation. A `--debug` build compiles the program in the link command
 objects are cached. Without the cache (`--no-c-cache`, `IRON_NO_C_CACHE=1`,
 an unwritable cache directory, or a failed compilation) the single clang
 command compiles every source as before.
+
+A default build (also with `--dev`) of a program with 2,000 functions or
+more cuts the generated C into units first (`src/cli/c_units.c`), each an
+entry of the object cache: they compile in parallel, and an edit inside one
+function compiles one of them. A source file with 1,000 functions is a unit
+of its own and the others are grouped by a hash of their path. The cut reads
+the finished C text as top-level items. A unit has its own functions and
+what they reach: prototypes, types, static helpers and literals are
+repeated, while module globals are defined in unit 0 and declared hidden
+elsewhere. What the cut cannot read, or units that do not compile or link,
+make the program one file as before. `--release`, `--debug` and
+`--debug-build` builds are always one file. `IRON_C_UNITS=force` cuts every
+default build by function and makes a cut that fails an error, which is how
+the corpus tests it (`tests/integration/c_units`); `IRON_C_UNITS=off` cuts
+none.
 
 Above it, `src/cli/result_cache.c` keeps the result of a whole `check`,
 `build` or `test` of a package. Its key and the argument for why a kept

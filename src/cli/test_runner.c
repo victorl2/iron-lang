@@ -134,7 +134,7 @@ bool iron_file_defines_main(const char *path) {
 
 /* ── iron_test ───────────────────────────────────────────────────────────── */
 
-int iron_test(const char *dir_path) {
+int iron_test(const char *dir_path, bool dev) {
     init_color();
 
     if (!dir_path) dir_path = ".";
@@ -224,6 +224,7 @@ int iron_test(const char *dir_path) {
             .run_args     = NULL,
             .run_arg_count = 0,
             .quiet        = true,
+            .dev          = dev,
             .borrow_audit = true
         };
         int build_ret = iron_build(file_path, tmp_binary, opts);
@@ -816,6 +817,10 @@ static void print_indented(char *text, const char *indent, int max_lines) {
         }
         char *nl = strchr(line, '\n');
         if (nl) *nl = '\0';
+        /* A program on Windows ends its lines with CR LF, and printf adds a
+         * CR of its own there. */
+        size_t len = strlen(line);
+        if (nl && len > 0 && line[len - 1] == '\r') line[len - 1] = '\0';
         printf("%s%s\n", indent, line);
         if (!nl) break;
         line = nl + 1;
@@ -1280,6 +1285,7 @@ int iron_test_file(const char *source, const IronTestOpts *o) {
     opts.test_mode = true;
     opts.strict_v3 = true;
     opts.quiet = true;
+    opts.dev = o->dev;
     char timed[1100] = "";
     if (o->allocations) {
         snprintf(timed, sizeof(timed), "%s_timed%s", t.r.base, exe_ext);
