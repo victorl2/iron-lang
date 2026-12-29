@@ -47,7 +47,7 @@ get https://github.com/ebiggers/libdeflate/archive/refs/tags/v1.27.tar.gz "$dir/
 get https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz "$dir/deps/lz4-1.10.0.tar.gz"
 # (zlib and the picture libraries are those of Blood's image benchmark)
 get https://github.com/madler/zlib/releases/download/v1.3/zlib-1.3.tar.xz "$dir/deps/zlib-1.3.tar.xz"
-get https://downloads.sourceforge.net/project/libpng/libpng16/older-releases/1.6.43/libpng-1.6.43.tar.xz "$dir/deps/libpng-1.6.43.tar.xz"
+get https://downloads.sourceforge.net/project/libpng/libpng16/1.6.43/libpng-1.6.43.tar.xz "$dir/deps/libpng-1.6.43.tar.xz"
 get https://downloads.sourceforge.net/project/libjpeg-turbo/2.1.5.1/libjpeg-turbo-2.1.5.1.tar.gz "$dir/deps/libjpeg-turbo-2.1.5.1.tar.gz"
 get https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.3.2.tar.gz "$dir/deps/libwebp-1.3.2.tar.gz"
 mkdir -p "$dir/deps/fast_float"
