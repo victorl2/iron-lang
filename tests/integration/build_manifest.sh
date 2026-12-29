@@ -134,7 +134,7 @@ change read_files.src/data/table.txt changed "echo c,d >> src/data/table.txt"
 built flags.profile : --release
 change flags.profile changed : --release
 change configuration.vendor/csv/iron.toml removed "rm vendor/csv/iron.toml"
-change flags.borrow_check changed : --borrow-check=on
+change flags.borrow_check changed : --borrow-check=strict
 change flags.optimize changed : --no-optimize
 change flags.debug_build changed : --debug-build
 change flags.warnings_as_errors changed : --warnings-as-errors
