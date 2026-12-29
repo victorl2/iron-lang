@@ -28,6 +28,7 @@ _TO_FLOAT = (IRON_SAFE, ["src/stdlib/float_text.iron"])
 HOT_PATHS = {
     "log-regex": _REGEX, "log-count": _SEARCH, "json-filter": _JSON_C, "floats-canada": _TO_FLOAT,
     "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON_C, "stream-gsoc-2018": _JSON_C,
+    "typed-twitter": _JSON_C, "typed-citm_catalog": _JSON_C, "typed-canada": _JSON_C,
     "decompress": _GZIP_C, "compress-1": _GZIP_C, "compress-6": _GZIP_C, "compress-9": _GZIP_C,
     "lz4-block-decompress": _LZ4, "lz4-block-compress": _LZ4, "lz4-frame-decompress": _LZ4, "lz4-frame-compress": _LZ4,
     **{f"1brc-{row}": (IRON_SAFE, ["bench/blood/one_billion_rows.iron"]) for row in ("10m-1", "10m-8", "1b-8")},
@@ -122,6 +123,8 @@ def rows_workload(row, title, data, count, caveats=()):
 SINGLE_PURPOSE = "Iron's program does this one job; the reference is a general tool that reads its pattern or filter when it starts"
 FIXED_PATTERN = "Iron's program compiles the pattern when it starts, as the reference does, but the pattern is a constant and there are no options"
 JSON_DOCUMENTS = (("twitter", 80), ("citm_catalog", 30), ("canada", 20), ("gsoc-2018", 20))
+# What the programs call the documents that they read into objects.
+TYPED = {"twitter": "twitter", "citm_catalog": "citm", "canada": "canada"}
 
 SUITES = {
     "cli-suite": {
@@ -184,6 +187,23 @@ SUITES = {
                 "blood": ["bin/blood-json-thin", "pull", f"data/{name}.json", str(iters)],
                 "iron": ["bin/iron_json_stream", f"data/{name}.json", str(iters)],
             }, iters) for name, iters in JSON_DOCUMENTS
+        ],
+    },
+    "json-typed": {
+        "title": "Reading JSON into objects",
+        "programs": {
+            "yyjson": c_library("yyjson, fields taken from its tree", "yyjson_bench", "-O3 -flto=thin {march}"),
+            "blood": blood("Blood", "blood-json-thin", "--release --lto=thin"),
+            "iron": iron("iron_json_typed"),
+        },
+        "workloads": [
+            workload(f"typed-{name}", f"{name}.json", [f"data/{name}.json"], {
+                "yyjson": ["bin/yyjson_bench", f"typed-{TYPED[name]}", f"data/{name}.json", str(iters)],
+                "blood": ["bin/blood-json-thin", f"typed-{TYPED[name]}", f"data/{name}.json", str(iters)],
+                "iron": ["bin/iron_json_typed", TYPED[name], f"data/{name}.json", str(iters)],
+            }, iters, ["The reference parses a tree and takes the fields from it, with the strings left where they are; "
+                       "Iron and Blood make the objects and copy the strings"])
+            for name, iters in JSON_DOCUMENTS if name in TYPED
         ],
     },
     "zlib": {
