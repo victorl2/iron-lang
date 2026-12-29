@@ -400,9 +400,9 @@ func main() {
 RACE = """
 var total = 0
 
-//iron:noborrow: a race on purpose, for the thread sanitizer to find
 func bump() { total = total + 1 }
 
+//iron:noborrow: a race on purpose, for the thread sanitizer to find
 func main() {
     val t = spawn("t") {
         for i in range(500) { bump() }
