@@ -1,4 +1,5 @@
 #include "iron_time.h"
+#include "runtime/iron_runtime.h"
 #include <emscripten/emscripten.h>
 #include <emscripten/html5.h>
 #include <stdlib.h>
@@ -81,7 +82,8 @@ static void web_sleep_ms(double ms) {
      * locked project decision). */
     if (ms <= 0) return;
     double deadline = emscripten_get_now() + ms;
-    while (emscripten_get_now() < deadline) {
+    /* (ends early in a task of a TaskGroup that was asked to stop) */
+    while (emscripten_get_now() < deadline && !iron_task_cancelled()) {
         /* busy wait — no yield available without Asyncify */
     }
 }

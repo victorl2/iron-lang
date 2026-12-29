@@ -32,6 +32,11 @@ IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # code uses the list type.
 LIST_DECL = re.compile(r"^IRON_LIST_\w+\((\w+),")
 TYPE_HELPER = re.compile(r"^(?:static )?(?:inline )?[\w ]+?\*? ?(Iron_(?:Optional|List)_\w+_(?:copied|drop|free|clone))\(")
+# A question about calls that are still running, defined away in a program
+# whose code sets none up (emit_pin_questions in emit_c.c). Fewer operators
+# can leave a program with nothing to ask where the whole file has something;
+# test_optional_pin_memcheck holds the definitions to that.
+NO_QUESTION = re.compile(r"^\s*#define (IRON_\w+)\(.*/\* (?:nothing|no call) here .*\*/\s*$")
 # A type's tag is its place among the program's types: the C names it by
 # the macro, whose value moves with the types before it.
 TAG = re.compile(r"^(#define IRON_TAG_\w+) \d+$", re.M)
@@ -53,18 +58,19 @@ def canon_literals(text):
     return LIT_USE.sub(lambda m: "_iron_lit_" + names.get(m.group(1), m.group(1)), text)
 
 
-TASK = re.compile(r"\b__(spawn|lambda)_(\d+)(?![0-9])")
-TASK_DEF = re.compile(r"\b__(spawn|lambda)_(\d+)\([^;{]*\) \{\n")
+TASK = re.compile(r"\b__(spawn|lambda|pfor)_(\d+)(?![0-9])")
+TASK_DEF = re.compile(r"\b__(spawn|lambda|pfor)_(\d+)\([^;{]*\) \{\n")
 SITE = re.compile(r'#define IRON_SITE ("(?:[^"\\]|\\.)*", \d+)')
 
 
 def canon_tasks(text):
-    """A spawned block's or lambda's function (`__spawn_86`) is numbered
-    among all of the program's, the library's included. Name each by the
-    source line its body starts at instead (the first IRON_SITE of its
-    definition), so that a library lambda the whole file keeps and the
-    pruned one does not leaves the others' names alone; one without a
-    site is numbered by first use in the file."""
+    """The function of a spawned block (`__spawn_86`), of a lambda or of the
+    body of a `parallel for` is numbered among all of the program's, the
+    library's included. Name each by the source line its body starts at
+    instead (the first IRON_SITE of its definition), so that a library
+    lambda the whole file keeps and the pruned one does not leaves the
+    others' names alone; one without a site is numbered by first use in
+    the file."""
     ids = {}
     seen = {}
     for m in TASK_DEF.finditer(text):
@@ -130,13 +136,21 @@ def main():
     # calls it) says nothing more the second time.
     ws, ps = set(whole), set(pruned)
     bad = 0
+    unasked = {m.group(1) for m in map(NO_QUESTION.match, ps) if m}
     for c in sorted(ps - ws):
+        undefined = re.match(r"^\s*#undef (\w+)\s*$", c)
+        if NO_QUESTION.match(c) or (undefined and undefined.group(1) in unasked):
+            continue
         bad += 1
         print("only in the pruned C:\n" + c[:1500])
     known = set()
     for c in ps:
         known.update(IDENT.findall(c))
     for c in sorted(ws - ps):
+        if c.strip() in ("#else", "#endif"):
+            # Between the two forms of a declaration (a vector type, a clone):
+            # what the arms declare is compared by itself.
+            continue
         h = TYPE_HELPER.match(c.strip())
         if h and h.group(1).rsplit("_", 1)[0] in known:
             continue
