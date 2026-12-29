@@ -10,8 +10,7 @@
 #           toolchain, which is the one that compiles the Iron programs)
 #   CPU     the processor every compiler is told to build for (default:
 #           x86-64-v3 on x86-64, apple-m1 on a Mac: the defaults of Blood)
-#   IRON_CPU  the same for Iron alone (default: CPU, but x86-64-v2 on x86-64,
-#           where Iron does not build for x86-64-v3: #1991)
+#   IRON_CPU  the same for Iron alone (default: CPU)
 #
 # usage: bench/blood/build.sh
 set -eu
@@ -24,10 +23,11 @@ mkdir -p "$dir/bin" "$dir/archives" "$dir/lz4"
 bin=$(cd "$dir/bin" && pwd)
 
 case $(uname -sm) in
-    "Darwin arm64") CPU=${CPU:-apple-m1} march=-mcpu=$CPU lib_arch=arm extra="" IRON_CPU=${IRON_CPU:-$CPU} ;;
-    "Linux x86_64") CPU=${CPU:-x86-64-v3} march=-march=$CPU lib_arch=x86 extra=-mpclmul IRON_CPU=${IRON_CPU:-x86-64-v2} ;;
+    "Darwin arm64") CPU=${CPU:-apple-m1} march=-mcpu=$CPU lib_arch=arm extra="" ;;
+    "Linux x86_64") CPU=${CPU:-x86-64-v3} march=-march=$CPU lib_arch=x86 extra=-mpclmul ;;
     *) echo "build.sh: only macOS on arm64 and Linux on x86-64" >&2; exit 1 ;;
 esac
+IRON_CPU=${IRON_CPU:-$CPU}
 toolchain=$(ls -d "$HOME"/.iron/toolchain/*/bin 2>/dev/null | sort -V | tail -1 || true)
 [ -n "$toolchain" ] || [ -n "${CC:-}" ] || { echo "build.sh: no Iron toolchain (scripts/toolchain/install.sh); set CC and CXX" >&2; exit 1; }
 CC=${CC:-$toolchain/clang}
