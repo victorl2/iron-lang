@@ -31,6 +31,10 @@ cat > src/lib.iron <<'IRON'
 extern func toupper(c: Int32) -> Int32
 -- Declared `pub`, named by nothing the stub prints.
 pub extern func tolower(c: Int32) -> Int32
+-- Named by a generic body and directly by the consumer.
+pub extern func isdigit(c: Int32) -> Int32
+extern func islower(c: Int32) -> Int32
+pub func digit[T](x: T) -> Bool { return isdigit(Int32(49)) != Int32(0) }
 
 func helper(n: Int) -> Int { return n * 2 }
 -- Named only by `mid` and `pgen`, whose bodies differ in where they are.
@@ -130,7 +134,8 @@ iron build > build.log 2>&1 || { cat build.log; fail "library build"; }
 once() {
     [ "$(grep -cxF -- "$1" "${STUB}")" = "1" ] || { cat "${STUB}"; fail "stub does not have the line \`$1\` once"; }
 }
-for decl in 'func helper(n: Int) -> Int {' 'func deep(n: Int) -> Int {' 'func mid(n: Int) -> Int {' \
+for decl in 'pub extern func tolower(c: Int32) -> Int32' 'pub extern func isdigit(c: Int32) -> Int32' \
+            'func helper(n: Int) -> Int {' 'func deep(n: Int) -> Int {' 'func mid(n: Int) -> Int {' \
             'func tiny(n: Int) -> Int {' 'func cb(n: Int) -> Int {' 'func leafy(l: Leaf) -> Int {' \
             'func pgen[U](u: U) -> Int {' 'func via_method[U](var a: Acc, u: U) -> Int {' \
             'func count(n: Int) -> Int {' 'extern func toupper(c: Int32) -> Int32' 'object Leaf {' \
@@ -148,7 +153,7 @@ for name in table tally bare stride tag record width; do
 done
 grep -qE ' [A-Z] _?Iron_g_(unused_part|untouched|shadow|local_number)$' <<< "${syms}" && fail "exported an unused private binding"
 grep -qE '^(pub )?(val|var) (unused_part|untouched|shadow|local_number):' "${STUB}" && fail "unrelated private global"
-grep -qE 'unseen|hidden|tolower' "${STUB}" && { cat "${STUB}"; fail "a function nothing names is in the stub"; }
+grep -qE 'unseen|hidden|islower' "${STUB}" && { cat "${STUB}"; fail "a function nothing names is in the stub"; }
 grep -qE '^ *pub (static )?func (helper|deep|mid|tiny|cb|leafy|pgen|via_method|count|secret|make_leaf|last|pmeth|inner)\b' "${STUB}" &&
     { cat "${STUB}"; fail "a private function is declared pub"; }
 # A private function carries its stamp as a public one does.
@@ -197,6 +202,14 @@ func main() {
     println("{a.via_read(1)} {a.via_pure(true)}")
 }
 IRON
+cat > foreign.iron <<'IRON'
+//iron:noborrow
+func main() {
+    val lower = tolower(Int32(66))
+    val no = isdigit(lower) == Int32(0)
+    println("{lower} {no} {digit(0)}")
+}
+IRON
 cat > globals.iron <<'IRON'
 func main() {
     var c = Crate[Int](0)
@@ -208,7 +221,17 @@ func main() {
     println("{current_total()}")
 }
 IRON
-for app in issue shapes globals; do
+# Calling the declaration directly also keeps the ordinary extern rule.
+cat > direct.iron <<'IRON'
+func main() { println("{tolower(Int32(66))}") }
+IRON
+for how in pack vendor; do
+    "${how}" direct.iron
+    out="$(check --borrow-check=off)" || { echo "${out}"; fail "direct (${how}): rejected"; }
+    out="$(check --borrow-check=on)" && fail "direct (${how}): accepted with checking on"
+    [ "$(codes <<< "${out}")" = "      1 error[E0374]" ] || { echo "${out}"; fail "direct (${how}): wrong error"; }
+done
+for app in issue shapes globals foreign; do
     vendor "${app}.iron"
     # The library's source is part of the program here, and one of its
     # functions calls an extern function, which checked code may not.
@@ -229,7 +252,7 @@ done
 # defines every one the stub declares.
 (cd lib && rm -rf target && iron build --release > build.log 2>&1) || { cat lib/build.log; fail "release library build"; }
 cmp -s lib/target/gen.iron-stub first.stub || fail "the stub of a release build differs"
-for app in issue shapes globals; do
+for app in issue shapes globals foreign; do
     pack "${app}.iron"
     "${IRONC}" build --release --packed-source package.iron -Llib/target -lgen -o "${app}_rel" > build.log 2>&1 ||
         { cat build.log; fail "${app}: linking the consumer to the release library"; }
@@ -237,6 +260,7 @@ for app in issue shapes globals; do
 done
 vendor issue.iron
 [ "$(./issue_src)" = "6" ] || fail "issue: expected 6"
+[ "$(./foreign_src)" = "98 true true" ] || fail "foreign: unexpected output $(./foreign_src)"
 [ "$(./globals_src)" = "untouched 9 6
 abc 8
 12

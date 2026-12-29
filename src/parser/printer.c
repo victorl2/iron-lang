@@ -1590,6 +1590,20 @@ static void stub_emit_borrow(FILE *out, const char *indent, const Iron_Node *dec
         g_stub_borrow->emit(g_stub_borrow->ctx, decl, indent, out);
 }
 
+/* A public C declaration and a private one used by a generic body
+ * have the same form in a stub. Neither has a body in the archive. */
+static void stub_emit_extern(FILE *out, Iron_FuncDecl *fd) {
+    stub_emit_leading(out, "", fd->doc_comment, fd->directives, fd->directive_count);
+    fprintf(out, "%sextern func %s", fd->is_pub ? "pub " : "", fd->name);
+    stub_emit_params(out, fd->params, fd->param_count);
+    if (fd->return_type) {
+        fprintf(out, " -> ");
+        stub_emit_type_ann(out, fd->return_type);
+    }
+    stub_emit_trailing(out, fd->directives, fd->directive_count);
+    fputs("\n\n", out);
+}
+
 /* A function of the library, defined in its archive: the signature and an
  * empty body. A private one (one a generic body the stub prints names) is
  * written without `pub`. */
@@ -2010,11 +2024,9 @@ static void stub_private_add(StubPrivates *ps, size_t *cap, Iron_Node *d) {
                          !((Iron_ObjectDecl *)d)->is_patch;
             break;
         case IRON_NODE_FUNC_DECL: {
-            /* An `extern func` is never among the public declarations,
-             * `pub` or not: it is declared once something names it. */
             Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
             rank = 3;
-            is_private = (!fd->is_pub || fd->is_extern) && !fd->is_test;
+            is_private = !fd->is_pub && !fd->is_test;
             break;
         }
         case IRON_NODE_VAL_DECL: {
@@ -2245,16 +2257,7 @@ static void stub_emit_private(FILE *out, StubPrivate *p, Iron_Program *prog) {
         default: {
             Iron_FuncDecl *fd = (Iron_FuncDecl *)p->decl;
             if (fd->is_extern) {
-                /* A C function, as the library declares it. */
-                stub_emit_leading(out, "", fd->doc_comment, fd->directives, fd->directive_count);
-                fprintf(out, "%sextern func %s", fd->is_pub ? "pub " : "", fd->name);
-                stub_emit_params(out, fd->params, fd->param_count);
-                if (fd->return_type) {
-                    fprintf(out, " -> ");
-                    stub_emit_type_ann(out, fd->return_type);
-                }
-                stub_emit_trailing(out, fd->directives, fd->directive_count);
-                fputs("\n\n", out);
+                stub_emit_extern(out, fd);
             } else if (fd->generic_param_count) {
                 stub_emit_borrow(out, "", p->decl);
                 stub_scan_global_uses(p->decl);
@@ -2527,7 +2530,7 @@ static int stub_print_public(Iron_Program *prog, FILE *out) {
             case IRON_NODE_FUNC_DECL: {
                 Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
                 if (fd->is_generic_instance) break;
-                if (fd->is_pub && !fd->is_extern) {
+                if (fd->is_pub) {
                     if (fc == fcap) {
                         fcap = fcap ? fcap * 2 : 8;
                         pub_funcs = (Iron_Node **)realloc(pub_funcs, fcap * sizeof(*pub_funcs));
@@ -2641,7 +2644,9 @@ static int stub_print_public(Iron_Program *prog, FILE *out) {
 
     /* 5. Emit free funcs (no enclosing object). */
     for (size_t i = 0; i < fc; i++) {
-        stub_emit_func(out, (Iron_FuncDecl *)pub_funcs[i]);
+        Iron_FuncDecl *fd = (Iron_FuncDecl *)pub_funcs[i];
+        if (fd->is_extern) stub_emit_extern(out, fd);
+        else stub_emit_func(out, fd);
         emitted++;
     }
 
