@@ -76,6 +76,9 @@ typedef struct {
      * audit (cli/borrow_audit.h). Also on for test builds and under
      * IRON_BORROW_AUDIT=1; never with --release. */
     bool            borrow_audit;
+    /* `iron test --allocations`: the test binary counts its allocations
+     * (runtime/iron_alloc_count.h). */
+    bool            count_allocations;
 } IronBuildOpts;
 
 /* Build a .iron source file to a native binary.
