@@ -292,7 +292,7 @@ def run_one(ironc, workdir, name, text, expect, valgrind):
     with open(src, "w") as f:
         f.write(text)
     try:
-        b = subprocess.run([ironc, "build", src, "-o", exe], capture_output=True, text=True, timeout=600)
+        b = subprocess.run([ironc, "build", "--borrow-check=off", src, "-o", exe], capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
         return name, "timeout", "the build timed out"
     if b.returncode != 0:

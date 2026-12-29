@@ -1,8 +1,7 @@
 -- Shared application state, handed to every request task as a shared App.
+import atomic
 import http
 import mysql
-
-val STATE_LOCK = Mutex(0)
 
 -- A failed HTTP operation as one line for the log: which failure it was
 -- and what it knows.
@@ -32,45 +31,51 @@ pub func http_failure[T](r: Result[T, HttpError]) -> String {
     }
 }
 
--- Lifecycle state guarded by STATE_LOCK: whether the schema is ready and
--- how many serving threads are still running (shutdown waits for them).
+-- Lifecycle state: whether the schema is ready and how many serving
+-- threads are still running (shutdown waits for them).
 pub object ServiceState {
-    var db_ready: Bool
-    var workers: Int
+    val db_ready: AtomicBool
+    val workers: AtomicInt
 
     pub init() {
-        self.db_ready = false
-        self.workers = 0
+        self.db_ready = AtomicBool.new(false)
+        self.workers = AtomicInt.new(0)
     }
 
     pub readonly func is_db_ready() -> Bool {
-        val g = STATE_LOCK.lock()
-        return self.db_ready
+        return self.db_ready.get()
     }
 
     pub func set_db_ready(v: Bool) {
-        val g = STATE_LOCK.lock()
-        self.db_ready = v
+        self.db_ready.set(v)
     }
 
     pub func worker_started() {
-        val g = STATE_LOCK.lock()
-        self.workers += 1
+        self.workers.add(1)
     }
 
     pub func worker_stopped() {
-        val g = STATE_LOCK.lock()
-        self.workers -= 1
+        self.workers.add(-1)
     }
 
     pub readonly func running_workers() -> Int {
-        val g = STATE_LOCK.lock()
-        return self.workers
+        return self.workers.get()
     }
 }
 
+-- What the serving threads need of the configuration. `Config` is written
+-- while it is loaded; this is not written at all, so threads share it.
+pub object Settings {
+    pub val rates_base: String
+    pub val rates_ttl_ms: Int
+    pub val max_header_bytes: Int
+    pub val max_body_bytes: Int
+    pub val request_timeout_ms: Int
+    pub val log_requests: Bool
+}
+
 pub object App {
-    pub val cfg: Config
+    pub val cfg: Settings
     pub val db: shared MysqlPool
     pub val rates: shared RateService
     pub val metrics_set: shared MetricsSet

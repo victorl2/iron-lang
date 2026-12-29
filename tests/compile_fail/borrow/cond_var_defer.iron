@@ -1,0 +1,23 @@
+// A `defer` changes the `var` before the one written above it runs
+// (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(start: Bool) {
+    var first = start
+    val a = heap P(1)
+    defer if not first {
+        println("{a.hp}")
+    }
+    defer first = false
+    if first {
+        free a
+    }
+}
+func main() {
+    read(true)
+}

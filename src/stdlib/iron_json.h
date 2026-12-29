@@ -65,7 +65,17 @@ typedef struct Iron_JsonReader {
     int64_t next;        /* what the next token is, as a tape opcode */
     int64_t number;      /* the next token when it is an Int, */
     int64_t end;         /* and where its text ends */
+    Iron_String decoded;       /* what the last lent read decoded */
 } Iron_JsonReader;
+
+/* Must match `object JsonStream` in src/stdlib/json.iron field for field. */
+typedef struct Iron_JsonStream {
+    Iron_JsonReader r;         /* `known` is the depth, `number` and `end` of every token */
+    Iron_List_uint64_t outer;  /* the open containers beyond the 64 of `containers` */
+    int64_t max_depth;
+    int64_t max_bytes;
+    int64_t state;             /* 0 reading, 1 an error was found, 2 finished */
+} Iron_JsonStream;
 
 /* `String?`, `Int?`, `Float?` and `Bool?` as the compiler lays them out. */
 typedef struct { Iron_String value; bool has_value; } Iron_JsonMaybeText;
@@ -102,6 +112,30 @@ int64_t Iron_jsonnative_reader_int_or(Iron_JsonReader *r, int64_t fallback);
 double Iron_jsonnative_reader_float_or(Iron_JsonReader *r, double fallback);
 bool Iron_jsonnative_reader_bool_or(Iron_JsonReader *r, bool fallback);
 void Iron_jsonnative_reader_skip(Iron_JsonReader *r);
+Iron_View_uint8_t Iron_jsonnative_reader_key_bytes(Iron_JsonReader *r);
+Iron_View_uint8_t Iron_jsonnative_reader_string_bytes(Iron_JsonReader *r);
+
+/* The same steps of a JsonStream (iron_json_stream.h), which check what they
+ * pass. */
+void Iron_jsonnative_stream_start(Iron_JsonStream *s);
+bool Iron_jsonnative_stream_begin_object(Iron_JsonStream *s);
+bool Iron_jsonnative_stream_begin_array(Iron_JsonStream *s);
+bool Iron_jsonnative_stream_next_item(Iron_JsonStream *s);
+Iron_JsonMaybeText Iron_jsonnative_stream_next_key(Iron_JsonStream *s);
+Iron_JsonMaybeText Iron_jsonnative_stream_string(Iron_JsonStream *s);
+Iron_JsonMaybeInt Iron_jsonnative_stream_int(Iron_JsonStream *s);
+Iron_JsonMaybeFloat Iron_jsonnative_stream_float(Iron_JsonStream *s);
+Iron_JsonMaybeBool Iron_jsonnative_stream_bool(Iron_JsonStream *s);
+Iron_String Iron_jsonnative_stream_string_or(Iron_JsonStream *s, Iron_String fallback);
+int64_t Iron_jsonnative_stream_int_or(Iron_JsonStream *s, int64_t fallback);
+double Iron_jsonnative_stream_float_or(Iron_JsonStream *s, double fallback);
+bool Iron_jsonnative_stream_bool_or(Iron_JsonStream *s, bool fallback);
+void Iron_jsonnative_stream_skip(Iron_JsonStream *s);
+Iron_View_uint8_t Iron_jsonnative_stream_key_bytes(Iron_JsonStream *s);
+Iron_View_uint8_t Iron_jsonnative_stream_string_bytes(Iron_JsonStream *s);
+int64_t Iron_jsonnative_stream_value_end(Iron_JsonStream *s);
+bool Iron_jsonnative_stream_finish(Iron_JsonStream *s);
+void Iron_jsonnative_stream_end(int64_t state);
 
 int64_t Iron_jsonnative_escape_scalar(Iron_View_uint8_t data, int64_t slash, int64_t limit, int64_t *next);
 int64_t Iron_jsonnative_hex_quad(Iron_View_uint8_t data, int64_t at);

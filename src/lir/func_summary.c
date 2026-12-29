@@ -159,9 +159,9 @@ static bool call_hands_pointer(IronLIR_Module *module, IronLIR_Func *fn, IronLIR
             name = fn->value_table[fptr]->func_ref.func_name;
     }
     bool runtime = name && (strncmp(name, "Iron_", 5) == 0 || name[0] == '$');
-    for (int i = 0; name && !runtime && i < module->func_count; i++) {
-        IronLIR_Func *f = module->funcs[i];
-        if (f->name && strcmp(f->name, name) == 0) { runtime = (f->is_extern || f->block_count == 0) && !f->is_library_decl; break; }
+    if (name && !runtime) {
+        const IronLIR_Func *f = iron_lir_module_find_func(module, name);
+        runtime = f && (f->is_extern || f->block_count == 0) && !f->is_library_decl;
     }
     if (runtime && call->call.arg_count > 0) {
         bool known = false;

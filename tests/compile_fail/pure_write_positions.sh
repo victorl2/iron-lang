@@ -3,7 +3,7 @@
 # a function that writes a global; manual 5.3, #1987). Every
 # pure_write_*.iron fixture must be rejected with exactly the errors its
 # marks name, one for each code written after `//` on the line, and no
-# other error, in the default mode and under --borrow-check=on and strict.
+# other error, without the checker and under --borrow-check=on and strict.
 # The unmarked lines read the same parameters and globals and change local
 # copies, so a rule that also rejected a read fails here. Order is not
 # compared.
@@ -40,7 +40,7 @@ for f in pure_write_*.iron; do
     # Nothing compared is no comparison (#2243: a pipeline that fails gives
     # an empty text on both sides).
     [ -n "$want" ] || { echo "FAIL $f: no marked line was read"; fail=1; }
-    for mode in "" --borrow-check=on --borrow-check=strict; do
+    for mode in "--borrow-check=off" --borrow-check=on --borrow-check=strict; do
         got=$(errors_of "$mode" "$f")
         if [ "$got" != "$want" ]; then
             echo "FAIL $f ${mode:-default}: got [$got], want [$want]"

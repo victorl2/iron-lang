@@ -4,7 +4,7 @@
 An operand read from an element of a list is in use for the whole call. A
 writable view of the list is a second way to that element: given to the
 callee beside the operand, captured by a lambda that is given beside it, or
-written through by a later operand of the same call. A default build keeps
+written through by a later operand of the same call. A build without the checker keeps
 the operand as it keeps one read from a global (a String, a handle and an
 interface value are held, a list, a map and what a value owns are pinned),
 and the checker rejects the call where it runs (E0377).
@@ -32,7 +32,7 @@ This writes one program for every combination of
 
 and holds each to this:
 
-  - built in the default mode it makes no memory error: it runs to its end
+  - built without the checker it makes no memory error: it runs to its end
     or is stopped by the pin of what the value owns;
   - one that runs to its end prints what the operand held when it was
     read, not what the write put there;
@@ -46,7 +46,7 @@ and holds each to this:
             [--expect-unkept] [--dump FILE]
 
 --dump FILE writes one line for each program: its name, the verdict of the
-three modes, what the default build does and whether it printed the value
+three modes, what the unchecked build does and whether it printed the value
 the operand held (to compare two compilers).
 
 --stride N takes every Nth program (the test suite runs a part; the whole
@@ -200,11 +200,11 @@ WAYS = {
 CHANGES = ('element', 'part')
 
 # Cells that are accepted by the checker where the write comes before the
-# read, or that read freed memory in a default build, with the issue that
+# read, or that read freed memory in a build without the checker, with the issue that
 # holds them. A key is the parts of the name a cell must have.
 GAPS = {
     # The checker does not place what a lambda called by the name of its
-    # `val` writes through its parameter. A default build keeps the value.
+    # `val` writes through its parameter. A build without the checker keeps the value.
     # (Under a `for` loop over the list the rule of the loops rejects it.
     # With a view of a global the write is placed since #2734: the view
     # parameter of the lambda is read as the view the call gives it.)
@@ -271,14 +271,14 @@ def one(ironc, work, prog):
         f.write(text)
     res = {'name': name, 'before': before, 'harmless': harmless}
     for mode in ('default', 'on', 'strict'):
-        cmd = [ironc, 'check'] + ([] if mode == 'default' else ['--borrow-check=' + mode]) + [path]
+        cmd = [ironc, 'check', '--borrow-check=off'] + ([] if mode == 'default' else ['--borrow-check=' + mode]) + [path]
         rc, out, err = run(cmd)
         res[mode] = (rc, codes(out + err))
     res['memory'], res['kept'] = None, None
     if res['default'][0] != 0:
         return res
     exe = os.path.join(work, name + '.bin')
-    brc, _, berr = run([ironc, 'build', path, '-o', exe], 600)
+    brc, _, berr = run([ironc, 'build', '--borrow-check=off', path, '-o', exe], 600)
     if brc != 0:
         res['memory'] = 'no build'
         return res
@@ -344,14 +344,14 @@ def main():
             # Rejected on every build: nothing to run. Never a shape that
             # frees nothing.
             if r['harmless']:
-                problem = 'rejected in the default mode %s' % ','.join(r['default'][1])
+                problem = 'rejected without the checker %s' % ','.join(r['default'][1])
         elif r['memory'] == 'invalid':
             count['invalid'] += 1
             invalid.append(r['name'])
-            problem = 'a default build reads freed memory'
+            problem = 'a build without the checker reads freed memory'
         elif r['memory'] not in ('clean', 'stopped'):
             count['other'] += 1
-            problem = 'a default build: %s' % r['memory']
+            problem = 'a build without the checker: %s' % r['memory']
         else:
             count[r['memory']] += 1
             if r['memory'] == 'clean' and not r['kept']:

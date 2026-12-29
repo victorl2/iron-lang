@@ -69,6 +69,10 @@ Pops one Unicode codepoint from the character-queue (respects keyboard layout, s
 val c = Keyboard.get_char_pressed()
 ```
 
+<!-- unreleased -->
+`Keyboard.get_name(key: KeyboardKey) -> String` (`GetKeyName`) is what a key types on the keyboard layout in use: `"q"` for `KeyboardKey.A` on an AZERTY keyboard. Show it when you tell a player which key to press. It is empty for a key that types nothing, such as Enter, on the web, and with no window open.
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2179) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Keyboard.set_exit_key(key: KeyboardKey)` {#keyboard-set-exit-key}

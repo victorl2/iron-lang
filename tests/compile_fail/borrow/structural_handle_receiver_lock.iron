@@ -1,0 +1,20 @@
+-- B3 (#3285): the receiver found in an element is let go only when it is a
+-- `shared` handle the call keeps. The object holds a lock: as for a `nocopy` part.
+object Res {
+    val m: Mutex[Int]
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        val g = self.m.lock()
+        return g.get()
+    }
+}
+object Slot {
+    var h: shared Res
+    init(n: Int) { self.h = shared Res(Mutex(n)) }
+}
+var slots: [Slot] = [Slot(10), Slot(20)]
+func wipe() { slots.clear() }
+//iron:borrow
+func main() {
+    println("{slots[1].h.peek(wipe)}")
+}

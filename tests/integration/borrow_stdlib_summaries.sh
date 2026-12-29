@@ -17,7 +17,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 # docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
 # tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
 DECLARED_ALL=25
-DECLARED_RAYLIB=351
+DECLARED_RAYLIB=356
 
 report() {
     local f="$1" out

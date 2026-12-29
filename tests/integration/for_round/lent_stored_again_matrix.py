@@ -148,6 +148,9 @@ MOVES = {
     'taken': ('list', FIXED, 'gs[0].xs', 'hold = gs.remove(0)\n    val t = hold.take()\n    if t != null { hs.push(t.take()) }'),
     'optelem': ('opt', '[H?; 2]', 'os', 'val t = os[0].take()\n    if t != null { ws.push(t.take()) }'),
     'optlist': ('opt', '[H?]', 'ol', 'val t = ol[0].take()\n    if t != null { ws.push(t.take()) }'),
+    'optview': ('opt', '[H?]', 'ol.view()', 'val t = ol[0].take()\n    if t != null { ws.push(t.take()) }'),
+    'nestedview': ('shelf', FIXED, 'o.xs.view()', 'ss.push(ss.remove(0))'),
+    'nestedearly': ('shelf', FIXED, 'o.xs.view()', 'ss.push(ss.remove(0))'),
     'element': ('list', SOME, 'gs[0].xs', 'gs[1].xs.push(gs[0].xs.remove(0))'),
     'self': ('list', SOME, 'gs[0].xs', 'gs[0].xs.push(gs[0].xs.remove(0))'),
     'elementlist': ('list', SOME, 'gs[0].xs', 'ws.push(gs[0].xs.remove(0))'),
@@ -200,7 +203,7 @@ func {name}_in({var}o: Holder?, id: Int){ret} {{
     helpers += find('truth', ' -> String', f'return {truth}', '    return "gone"\n')
     helpers += find('put', '', '{at} = H(70)\n return', '')
     inner = f'''if x.n == 1 {{
-                moves()
+                {'' if move == 'nestedearly' else 'moves()'}
                 if between == "changed" {{ chg(1) }}
                 if between == "assigned" {{ mend(1) }}
                 val was = truth(1)
@@ -213,7 +216,8 @@ func {name}_in({var}o: Holder?, id: Int){ret} {{
     head, tail = (f'{loop}.forEach(func(x: {"H?" if shape == "opt" else "H"})', '})') if kind == 'each' else (f'for x in {loop}', '}')
     body = f'        {head} {{\n            {inner}\n        {tail}\n'
     if shape == 'shelf':
-        body = f'        for o in ss[0].boxes {{\n{body}        }}\n'
+        early = '            if o.pad == 0 { moves() }\n' if move == 'nestedearly' else ''
+        body = f'        for o in ss[0].boxes {{\n{early}{body}        }}\n'
     return f'''{conn}{decl}object Holder {{
     var pad: Int
     var xs: {'[H; 2]' if shape == 'opt' else aty}
@@ -236,7 +240,7 @@ var one: H = H(40)
 var hold: Holder? = null
 var sh: shared Holder2 = shared Holder2(50)
 var ss: [Shelf] = [Shelf({0 if shape == 'shelf' else 200}), Shelf(210)]
-{'var ol: [H?] = [H(1), H(2)]' + chr(10) if move == 'optlist' else ''}var os: [H?; 2] = [H({1 if move == 'optelem' else 301}), H({2 if move == 'optelem' else 302})]
+{'var ol: [H?] = [H(1), H(2)]' + chr(10) if move in ('optlist', 'optview') else ''}var os: [H?; 2] = [H({1 if move == 'optelem' else 301}), H({2 if move == 'optelem' else 302})]
 object Holder2 {{
     var h: Holder
     init(b: Int) {{ self.h = Holder(b) }}
@@ -287,6 +291,10 @@ def expected(kind, move, between, target):
     if target == 'far' and between != 'none' and kind in NO_VAL:
         # Nothing tells the changed object from one of another array.
         return ('ok', 'stop')
+    if target in ('other', 'spare') and between != 'none' and kind in NO_VAL and move in ('nestedview', 'nestedearly'):
+        # A round of a loop over a view knows its own element alone, not that
+        # the other one is where it was (#3105).
+        return ('ok', 'stop')
     if target in ('other', 'spare') and between != 'none' and kind in WEAK + ('inner',):
         # (`inner`: the object in it that is changed is a number)
         # It may have the value the other one left with.
@@ -302,12 +310,12 @@ def run_one(ironc, work, kind, move, valgrind):
     src, exe = os.path.join(work, name + '.iron'), os.path.join(work, name + '.bin')
     with open(src, 'w') as f:
         f.write(program(kind, move))
-    b = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=600)
+    b = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], capture_output=True, text=True, timeout=600)
     if b.returncode != 0:
         return [(name, 'fail', 'does not build: ' + (b.stderr + b.stdout)[:600])]
     out = []
     for between, target in itertools.product(BETWEENS, TARGETS):
-        if move in ('optelem', 'optlist') and target in ('other', 'spare'):
+        if move in ('optelem', 'optlist', 'optview') and target in ('other', 'spare'):
             continue            # (it is not looked up in there)
         want = expected(kind, move, between, target)
         cell = f'{name}_{between}_{target}'

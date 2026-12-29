@@ -1,0 +1,2 @@
+error[E0379]: task `t` writes the `var` `G` while the code that started it may use it
+error[E0380]: task `t` writes the global `G` without a lock

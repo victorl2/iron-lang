@@ -1,0 +1,22 @@
+-- #3284: a task reads the list through `self`, which is the global.
+object Board {
+    var cells: [Int]
+    init() { self.cells = [0, 0, 0, 0] }
+    readonly func peek() -> Int { return self.cells[0] }
+    //iron:borrow
+    func run() {
+        val p: *Board = self
+        val t = spawn("t") {
+            println("{p.peek()}")
+            return 0
+        }
+        for i in range(4) parallel {
+            BOARD.cells[i] = i
+        }
+        await t
+    }
+}
+var BOARD: Board = Board()
+func main() {
+    BOARD.run()
+}

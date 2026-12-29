@@ -5,6 +5,7 @@
 #include "analyzer/types.h"
 #include "parser/ast.h"
 #include "util/arena.h"
+#include "util/name_index.h"
 #include "vendor/stb_ds.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -705,6 +706,8 @@ struct IronHIR_Func {
     /* True for an object's `init`: its fields start uninitialized, so field
      * writes there never release / drop a previous value. */
     bool               is_init;
+    /* True for an object's `drop` block. */
+    bool               is_drop;
     /* The closing brace of the body: the location of the implicit return
      * and of the scope-exit cleanup before it (--debug line mapping). */
     Iron_Span          end_span;
@@ -747,6 +750,7 @@ struct IronHIR_Module {
     const char      *name;
     IronHIR_Func   **funcs;       /* stb_ds array */
     int              func_count;
+    Iron_NameIndex  *func_index;  /* iron_hir_module_find_func */
 
     /* Named variable table: index == var_id (entry 0 is sentinel) */
     IronHIR_VarInfo *name_table;  /* stb_ds array */
@@ -775,10 +779,10 @@ struct IronHIR_Module {
 
 /* Module */
 IronHIR_Module *iron_hir_module_create(const char *name);
-/* Whether the modules lowered from now on are library archives: every
+/* Package of the archive being lowered, NULL for a program. Every
  * `pub` global of the package is then defined, read or not, since the
  * programs that use the stub link it by name (#1612). */
-void            iron_hir_lower_set_archive(bool on);
+void            iron_hir_lower_set_archive(const char *package);
 void            iron_hir_module_destroy(IronHIR_Module *mod);
 
 /* Variable allocation */
@@ -823,6 +827,14 @@ IronHIR_Func   *iron_hir_func_create(IronHIR_Module *mod, const char *name,
                                       IronHIR_Param *params, int param_count,
                                       Iron_Type *return_type);
 void            iron_hir_module_add_func(IronHIR_Module *mod, IronHIR_Func *func);
+
+/* The first function of the name in the order of `funcs`, or NULL. */
+IronHIR_Func *iron_hir_module_find_func(const IronHIR_Module *mod, const char *name);
+/* All of them, for a caller that wants another than the first:
+ *     for (int i = iron_hir_module_first_func(mod, name); i >= 0;
+ *          i = iron_hir_module_next_func(mod, i)) ... mod->funcs[i] ... */
+int iron_hir_module_first_func(const IronHIR_Module *mod, const char *name);
+int iron_hir_module_next_func(const IronHIR_Module *mod, int i);
 
 /* Block */
 IronHIR_Block  *iron_hir_block_create(IronHIR_Module *mod);

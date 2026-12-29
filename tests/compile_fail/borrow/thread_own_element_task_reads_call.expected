@@ -1,0 +1,1 @@
+error[E0380]: task `t` calls `show`, which reads the global `G`, which is written without a lock

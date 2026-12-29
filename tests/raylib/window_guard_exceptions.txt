@@ -14,6 +14,7 @@ Gamepad.set_mappings GLFW ignores it when it is not initialised
 Gestures.get_hold_duration reads the clock, which is 0 without a window
 Image.draw_text_ex draws from the glyph images of the font given, on the CPU
 Image.text_ex draws from the glyph images of the font given, on the CPU
+Keyboard.get_name a query: without a window raylib answers 0 or an empty string
 Material.set_texture unloads the texture it replaces, as an unload does
 Material.unload unloading is allowed after Window.close(): the GPU objects went with the window and the rest is freed
 Mesh.unload unloading is allowed after Window.close(): the GPU objects went with the window and the rest is freed

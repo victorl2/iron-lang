@@ -16,6 +16,8 @@ typedef struct {
     const char *filter;   /* only the tests whose name contains it; NULL: all */
     const char *fuzz;     /* --fuzz: a count or a time, NULL without it */
     const char *replay;   /* --replay: a token, NULL without it */
+    bool        allocations;  /* --allocations */
+    const char *warmup;       /* its value: passes of a region that do not count */
     const char *replay_command;   /* what the report puts before `--replay` */
 } IronTestOpts;
 
@@ -23,7 +25,11 @@ typedef struct {
  * selected test in its own process, several at a time, and reports per
  * test. A test that draws generated input (`import testing`) runs on a
  * fixed set of seeds, and with `fuzz` on new ones after them. Returns 0
- * when all pass. */
+ * when all pass.
+ *
+ * With `allocations` each test runs alone, once in a build that counts and
+ * once in an ordinary one for the times, and the reports of its regions
+ * follow its verdict (runtime/iron_alloc_count.h). */
 int iron_test_file(const char *source, const IronTestOpts *opts);
 
 /* `5000` is a count, `30s`, `10m` and `2h` are times; one of the two is set

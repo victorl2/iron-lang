@@ -23,6 +23,9 @@
  *     WSAGetLastError() translation. SIGPIPE does not apply on Windows.
  */
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE     /* accept4 */
+#endif
 #include "runtime/iron_sched.h"
 #include "iron_net.h"
 #include "runtime/iron_spin.h"
@@ -216,8 +219,6 @@ static Iron_NetError iron_net_err_resolve(int eai, int code) {
     return iron_net_err_code(code);
 }
 
-/* "1.2.3.4:80" or "[::1%zone]:80" for a socket address, "" for another
- * family. */
 static void iron_net_format_sockaddr(const struct sockaddr *sa, char *out, size_t cap) {
     char text[INET6_ADDRSTRLEN];
     out[0] = '\0';
@@ -238,16 +239,21 @@ static void iron_net_format_sockaddr(const struct sockaddr *sa, char *out, size_
     }
 }
 
+/* The address of one end of a socket; family 0: not known. */
+typedef union {
+    struct sockaddr     any;
+    struct sockaddr_in  v4;
+    struct sockaddr_in6 v6;
+} IronNetAddress;
+
 /* The address a descriptor is connected to (`peer`) or bound to. */
-static void iron_net_format_fd(int64_t fd, bool peer, char *out, size_t cap) {
-    struct sockaddr_storage ss;
-    socklen_t len = sizeof(ss);
-    out[0] = '\0';
+static void iron_net_address_of_fd(int64_t fd, bool peer, IronNetAddress *out) {
+    socklen_t len = sizeof(*out);
+    memset(out, 0, sizeof(*out));
     if (fd < 0) return;
-    memset(&ss, 0, sizeof(ss));
-    int rc = peer ? getpeername((iron_sock_t)fd, (struct sockaddr *)&ss, &len)
-                  : getsockname((iron_sock_t)fd, (struct sockaddr *)&ss, &len);
-    if (rc == 0) iron_net_format_sockaddr((const struct sockaddr *)&ss, out, cap);
+    int rc = peer ? getpeername((iron_sock_t)fd, &out->any, &len)
+                  : getsockname((iron_sock_t)fd, &out->any, &len);
+    if (rc != 0) memset(out, 0, sizeof(*out));
 }
 
 static Iron_NetError iron_net_err_none(void) {
@@ -343,93 +349,311 @@ static int iron_net_poll(int64_t fd, short events, int timeout_ms) {
 #define IRON_NET_WAIT_CLOSED (-2)
 #define IRON_NET_WAIT_SLICE_MS 100
 
+typedef struct IronNetPoller IronNetPoller;
+
 typedef struct IronNetOwned {
+    /* Everything here is under it. Operations on two sockets take two
+     * locks, so tasks with sockets of their own never wait for each other
+     * (#3634). With a poller's lock or the table's it is taken first. */
+    iron_spin_t lock;
     int64_t    fd;
     int64_t    stamp;     /* 0: the slot is free */
-    int64_t    users;     /* operations in progress (under the lock) */
+    int64_t    users;     /* operations in progress */
     atomic_int closing;   /* close was called; the descriptor closes when users is 0 */
-    int64_t    next_free; /* slot index, -1: none */
+    int64_t    next_free; /* slot index, -1: none (under the table's lock) */
     /* The peer of a connection, the bound address of a listener or a UDP
-     * socket, as text: what an error of an operation on it names. */
-    char       endpoint[IRON_NET_ENDPOINT_CAP];
+     * socket: what an error of an operation on it names. */
+    IronNetAddress address;
+    /* The poller that watches the socket, NULL: none (see "Waiting for many
+     * sockets"). The links and, for a poll in progress, `interest` are also
+     * under the poller's lock. */
+    IronNetPoller       *poller;
+    struct IronNetOwned *prev_watched, *next_watched;
+    int64_t              token;     /* the program's */
+    int                  interest;  /* IRON_NET_WATCH_* the program asked for */
+    int                  armed;     /* what the system was asked to report */
+    int64_t              round;     /* the last wait that found it ready, */
+    int64_t              found_at;  /* and its place in what that one gives */
 } IronNetOwned;
 
-static iron_spin_t    g_net_lock = IRON_SPIN_INIT;
-static IronNetOwned **g_net_slots;
-static int64_t        g_net_slot_count;
-static int64_t        g_net_slot_cap;
-static int64_t        g_net_free = -1;
-static int64_t        g_net_generation;
+/* The table: pages of entries that are never moved or freed, so an entry is
+ * found without a lock. The lock is for taking a slot and giving it back. */
+#define IRON_NET_PAGE_BITS  6
+#define IRON_NET_PAGE_SLOTS ((int64_t)1 << IRON_NET_PAGE_BITS)
+#define IRON_NET_PAGES      ((int64_t)1 << (IRON_NET_SLOT_BITS - IRON_NET_PAGE_BITS))
 
-static void net_lock(void) {
-    iron_spin_lock(&g_net_lock);
+static iron_spin_t             g_net_table_lock = IRON_SPIN_INIT;
+static _Atomic(IronNetOwned *) g_net_pages[IRON_NET_PAGES];
+static int64_t                 g_net_slot_count;
+static int64_t                 g_net_free = -1;
+static int64_t                 g_net_generation;
+
+/* The entry of a slot, NULL when the table has no such slot yet. */
+static IronNetOwned *net_slot(int64_t slot) {
+    if (slot < 0 || slot >= IRON_NET_SLOT_MASK) return NULL;
+    IronNetOwned *page = atomic_load_explicit(&g_net_pages[slot >> IRON_NET_PAGE_BITS],
+                                              memory_order_acquire);
+    return page ? &page[slot & (IRON_NET_PAGE_SLOTS - 1)] : NULL;
 }
-static void net_unlock(void) {
-    iron_spin_unlock(&g_net_lock);
+
+static void net_unlock(IronNetOwned *e) {
+    iron_spin_unlock(&e->lock);
+}
+
+/* The next stamp of a slot. Call with the table's lock held. */
+static int64_t net_next_stamp(int64_t slot) {
+    g_net_generation++;
+    return (g_net_generation << IRON_NET_SLOT_BITS) | (slot + 1);
 }
 
 /* Registers a descriptor this module just opened: its stamp, or 0 when
  * there is no memory for the entry (the caller closes the descriptor).
- * `peer`: the socket is a connection, its endpoint is the other side. */
-static int64_t iron_net_own(int64_t fd, bool peer) {
+ * `address`: the other side of a connection, the bound address of any
+ * other socket. */
+static int64_t iron_net_own(int64_t fd, const IronNetAddress *address) {
     if (fd < 0) return 0;
     int64_t stamp = 0;
-    char endpoint[IRON_NET_ENDPOINT_CAP];
-    iron_net_format_fd(fd, peer, endpoint, sizeof(endpoint));
-    net_lock();
+    iron_spin_lock(&g_net_table_lock);
     int64_t slot = g_net_free;
     if (slot >= 0) {
-        g_net_free = g_net_slots[slot]->next_free;
+        g_net_free = net_slot(slot)->next_free;
     } else if (g_net_slot_count < IRON_NET_SLOT_MASK) {
-        if (g_net_slot_count == g_net_slot_cap) {
-            int64_t cap = g_net_slot_cap ? g_net_slot_cap * 2 : 64;
-            IronNetOwned **grown = (IronNetOwned **)realloc(
-                g_net_slots, (size_t)cap * sizeof(*grown));
-            if (grown) {
-                g_net_slots = grown;
-                g_net_slot_cap = cap;
+        if (!net_slot(g_net_slot_count)) {
+            IronNetOwned *page = (IronNetOwned *)calloc((size_t)IRON_NET_PAGE_SLOTS, sizeof(*page));
+            if (page) {
+                atomic_store_explicit(&g_net_pages[g_net_slot_count >> IRON_NET_PAGE_BITS], page,
+                                      memory_order_release);
             }
         }
-        if (g_net_slot_count < g_net_slot_cap) {
-            IronNetOwned *fresh = (IronNetOwned *)calloc(1, sizeof(*fresh));
-            if (fresh) {
-                slot = g_net_slot_count++;
-                g_net_slots[slot] = fresh;
-            }
-        }
+        if (net_slot(g_net_slot_count)) slot = g_net_slot_count++;
     }
-    if (slot >= 0) {
-        IronNetOwned *e = g_net_slots[slot];
-        g_net_generation++;
-        stamp = (g_net_generation << IRON_NET_SLOT_BITS) | (slot + 1);
-        e->fd = fd;
-        e->stamp = stamp;
-        e->users = 0;
-        e->next_free = -1;
-        memcpy(e->endpoint, endpoint, sizeof(e->endpoint));
-        atomic_store_explicit(&e->closing, 0, memory_order_release);
-    }
-    net_unlock();
+    if (slot >= 0) stamp = net_next_stamp(slot);
+    iron_spin_unlock(&g_net_table_lock);
+    if (stamp == 0) return 0;
+    IronNetOwned *e = net_slot(slot);
+    iron_spin_lock(&e->lock);
+    e->fd = fd;
+    e->stamp = stamp;
+    e->users = 0;
+    e->address = *address;
+    atomic_store_explicit(&e->closing, 0, memory_order_release);
+    net_unlock(e);
     return stamp;
 }
 
-/* The entry `stamp` names while the value still owns `fd`, else NULL.
- * Call with the lock held. */
-static IronNetOwned *net_find_locked(int64_t fd, int64_t stamp) {
-    int64_t slot = (stamp & IRON_NET_SLOT_MASK) - 1;
-    if (stamp <= 0 || slot < 0 || slot >= g_net_slot_count) return NULL;
-    IronNetOwned *e = g_net_slots[slot];
-    if (e->stamp != stamp || e->fd != fd) return NULL;
-    return e;
+/* The same for a socket whose address the caller does not have. */
+static int64_t iron_net_own_fd(int64_t fd, bool peer) {
+    IronNetAddress address;
+    iron_net_address_of_fd(fd, peer, &address);
+    return iron_net_own(fd, &address);
 }
 
-/* Ends the registration. Call with the lock held and no user left; the
+/* The entry `stamp` names, locked, while the value still owns `fd`, else
+ * NULL. */
+static IronNetOwned *net_lock_value(int64_t fd, int64_t stamp) {
+    if (stamp <= 0) return NULL;
+    IronNetOwned *e = net_slot((stamp & IRON_NET_SLOT_MASK) - 1);
+    if (!e) return NULL;
+    iron_spin_lock(&e->lock);
+    if (e->stamp == stamp && e->fd == fd) return e;
+    net_unlock(e);
+    return NULL;
+}
+
+/* The same for an operation that a close ends: NULL once it was called. */
+static IronNetOwned *net_lock_open(int64_t fd, int64_t stamp) {
+    IronNetOwned *e = net_lock_value(fd, stamp);
+    if (!e || !atomic_load_explicit(&e->closing, memory_order_acquire)) return e;
+    net_unlock(e);
+    return NULL;
+}
+
+/* ── Waiting for many sockets: NetPoller of net.iron (#3609) ────────────
+ *
+ * A poller watches sockets of this module: epoll on Linux, kqueue on macOS
+ * and the BSDs, poll (WSAPoll) elsewhere. It owns none of them. What it
+ * watches a socket for lives in the socket's registration above, and the
+ * system is asked to report the stamp of that registration, so:
+ *
+ *   - a close, through any copy of the value, ends the watch while the
+ *     descriptor is still open. An epoll set keeps reporting a socket whose
+ *     descriptor another process inherited, and could not be told to stop
+ *     once the number is gone;
+ *   - an event read just before the close names a stamp that no longer
+ *     holds and is dropped. It cannot reach a socket that got the number
+ *     since.
+ *
+ * The system is told of a change under the lock of the socket, and a poller
+ * has a lock for its list and its wake-up. The wait itself runs without a
+ * lock, and what it found is looked up socket by socket.
+ *
+ * The wake descriptor is watched like a socket, level-triggered. `wake`
+ * writes one byte that the wait it ends reads back; `close` leaves its byte
+ * there, so it ends every wait. */
+
+#if defined(IRON_NET_POLLER_USE_POLL)
+  /* The backend of the systems with neither, for its tests on the others. */
+  #define IRON_NET_POLLER_POLL 1
+#elif defined(__linux__)
+  #define IRON_NET_POLLER_EPOLL 1
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+  #define IRON_NET_POLLER_KQUEUE 1
+#else
+  #define IRON_NET_POLLER_POLL 1
+#endif
+
+#ifdef IRON_NET_POLLER_EPOLL
+  #include <sys/epoll.h>
+  #include <sys/eventfd.h>
+#endif
+#ifdef IRON_NET_POLLER_KQUEUE
+  #include <sys/event.h>
+  #include <sys/time.h>
+#endif
+
+#define IRON_NET_WATCH_READ  1
+#define IRON_NET_WATCH_WRITE 2
+/* One wait gives at most this many sockets; the next gives the others. */
+#define IRON_NET_POLLER_BATCH 1024
+/* poll looks at the set it was called with: a wait calls it again at least
+ * this often, for a change that another waiting task was told of. */
+#define IRON_NET_POLLER_SLICE_MS 100
+
+struct IronNetPoller {
+    iron_spin_t   lock;         /* for all but the descriptors, which stay */
+#ifndef IRON_NET_POLLER_POLL
+    int           set;          /* the epoll or kqueue descriptor */
+#endif
+    int64_t       wake_read, wake_write;    /* the same one for an eventfd */
+    bool          signalled;    /* a byte is waiting in wake_read */
+    bool          woken;        /* wake was called and no wait took it yet */
+    bool          closed;
+    int64_t       waiters;
+    int64_t       count;
+    int64_t       round;        /* waits that looked at events so far */
+    IronNetOwned *first;        /* the watched sockets */
+};
+
+/* Makes the wake descriptor readable. Call with the poller's lock held. */
+static void net_poller_signal_locked(IronNetPoller *p) {
+    if (p->signalled) return;
+#if defined(IRON_NET_POLLER_EPOLL)
+    uint64_t one = 1;
+    p->signalled = write((int)p->wake_write, &one, sizeof(one)) == (ssize_t)sizeof(one);
+#elif defined(IRON_NET_POLLER_KQUEUE)
+    p->signalled = write((int)p->wake_write, "w", 1) == 1;
+#else
+    p->signalled = send((iron_sock_t)p->wake_write, "w", 1, 0) == 1;
+#endif
+}
+
+static void net_poller_unsignal_locked(IronNetPoller *p) {
+    if (!p->signalled) return;
+#if defined(IRON_NET_POLLER_EPOLL)
+    uint64_t count;
+    if (read((int)p->wake_read, &count, sizeof(count)) > 0) p->signalled = false;
+#elif defined(IRON_NET_POLLER_KQUEUE)
+    char byte;
+    if (read((int)p->wake_read, &byte, 1) == 1) p->signalled = false;
+#else
+    char byte;
+    if (recv((iron_sock_t)p->wake_read, &byte, 1, 0) == 1) p->signalled = false;
+#endif
+}
+
+/* Has the system report `want` for the socket of `e` instead of what it
+ * reports now. 0, or the system's error number. Call with the lock of `e`
+ * held; poll is told by net_poller_changed_locked. */
+static int net_poller_arm_locked(IronNetPoller *p, IronNetOwned *e, int want) {
+    if (want == e->armed) return 0;
+#if defined(IRON_NET_POLLER_EPOLL)
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = ((want & IRON_NET_WATCH_READ) ? (uint32_t)EPOLLIN : 0u) |
+                ((want & IRON_NET_WATCH_WRITE) ? (uint32_t)EPOLLOUT : 0u);
+    ev.data.u64 = (uint64_t)e->stamp;
+    /* With nothing asked for, epoll would still report a peer that is
+     * gone, over and over. Such a socket is taken out of the set. */
+    int op = want == 0 ? EPOLL_CTL_DEL : e->armed == 0 ? EPOLL_CTL_ADD : EPOLL_CTL_MOD;
+    if (epoll_ctl(p->set, op, (int)e->fd, &ev) != 0 && op != EPOLL_CTL_DEL) return errno;
+#elif defined(IRON_NET_POLLER_KQUEUE)
+    int before = e->armed;
+    static const struct { int watch; short filter; } filters[2] = {
+        { IRON_NET_WATCH_READ, EVFILT_READ }, { IRON_NET_WATCH_WRITE, EVFILT_WRITE } };
+    /* What is added first: a refusal leaves what was watched before. */
+    for (int adding = 1; adding >= 0; adding--) {
+        for (int i = 0; i < 2; i++) {
+            int bit = filters[i].watch;
+            if ((want & bit) == (e->armed & bit) || ((want & bit) != 0) != adding) continue;
+            struct kevent ev;
+            EV_SET(&ev, (uintptr_t)e->fd, filters[i].filter, adding ? EV_ADD : EV_DELETE,
+                   0, 0, (void *)(intptr_t)e->stamp);
+            if (kevent(p->set, &ev, 1, NULL, 0, NULL) != 0 && adding) {
+                int refused = errno;
+                (void)net_poller_arm_locked(p, e, before);   /* only takes away */
+                return refused;
+            }
+            e->armed = adding ? e->armed | bit : e->armed & ~bit;
+        }
+    }
+#else
+    (void)p;
+#endif
+    e->armed = want;
+    return 0;
+}
+
+/* The set or what it asks for has changed: a poll in progress looks at the
+ * old one. Call with the poller's lock held. */
+static void net_poller_changed_locked(IronNetPoller *p) {
+#ifdef IRON_NET_POLLER_POLL
+    if (p->waiters > 0) net_poller_signal_locked(p);
+#else
+    (void)p;
+#endif
+}
+
+/* Ends the watch of a socket, if there is one. Call with its lock held,
+ * while the descriptor is open. */
+static void net_unwatch_locked(IronNetOwned *e) {
+    IronNetPoller *p = e->poller;
+    if (!p) return;
+    (void)net_poller_arm_locked(p, e, 0);
+    iron_spin_lock(&p->lock);
+    if (e->prev_watched) e->prev_watched->next_watched = e->next_watched;
+    else p->first = e->next_watched;
+    if (e->next_watched) e->next_watched->prev_watched = e->prev_watched;
+    e->poller = NULL;
+    e->prev_watched = e->next_watched = NULL;
+    p->count--;
+    net_poller_changed_locked(p);
+    iron_spin_unlock(&p->lock);
+}
+
+/* Ends every watch of a poller that takes no new ones. */
+static void net_poller_let_go(IronNetPoller *p) {
+    for (;;) {
+        iron_spin_lock(&p->lock);
+        IronNetOwned *e = p->first;
+        iron_spin_unlock(&p->lock);
+        if (!e) return;
+        /* The socket's lock comes first, so it may have been closed or
+         * removed since; its entry is still there. */
+        iron_spin_lock(&e->lock);
+        if (e->poller == p) net_unwatch_locked(e);
+        net_unlock(e);
+    }
+}
+
+/* Ends the registration. Call with its lock held and no user left; the
  * caller closes the descriptor after unlocking. */
 static void net_release_locked(IronNetOwned *e) {
     int64_t slot = (e->stamp & IRON_NET_SLOT_MASK) - 1;
     e->stamp = 0;
+    iron_spin_lock(&g_net_table_lock);
     e->next_free = g_net_free;
     g_net_free = slot;
+    iron_spin_unlock(&g_net_table_lock);
 }
 
 /* Starts an operation on a socket value. Returns 0 when the operation may
@@ -441,28 +665,24 @@ static int iron_net_pin(int64_t fd, int64_t stamp, IronNetOwned **own) {
     *own = NULL;
     if (fd < 0) return IRON_ERR_NET_BAD_FD;
     if (stamp == 0) return 0;
-    int code = IRON_ERR_NET_CLOSED;
-    net_lock();
-    IronNetOwned *e = net_find_locked(fd, stamp);
-    if (e && !atomic_load_explicit(&e->closing, memory_order_acquire)) {
-        e->users++;
-        *own = e;
-        code = 0;
-    }
-    net_unlock();
-    return code;
+    IronNetOwned *e = net_lock_open(fd, stamp);
+    if (!e) return IRON_ERR_NET_CLOSED;
+    e->users++;
+    *own = e;
+    net_unlock(e);
+    return 0;
 }
 
 static void iron_net_unpin(IronNetOwned *own) {
     if (!own) return;
     int64_t to_close = -1;
-    net_lock();
+    iron_spin_lock(&own->lock);
     own->users--;
     if (own->users == 0 && atomic_load_explicit(&own->closing, memory_order_acquire)) {
         to_close = own->fd;
         net_release_locked(own);
     }
-    net_unlock();
+    net_unlock(own);
     if (to_close >= 0) IRON_NET_CLOSE(to_close);
 }
 
@@ -470,15 +690,32 @@ static void iron_net_unpin(IronNetOwned *own) {
  * one its registration keeps, or, for a value that owns nothing, what the
  * system says of the descriptor. */
 static void iron_net_last_endpoint_of(int64_t fd, int64_t stamp, bool peer) {
+    /* A loop over a poller ends each round of accepts with a TimedOut that
+     * names its listener, so the last text is kept. A stamp is never given
+     * twice and its address never changes. */
+    static _Thread_local struct {
+        int64_t stamp;
+        char    text[IRON_NET_ENDPOINT_CAP];
+    } known;
     if (fd < 0) return;
+    IronNetAddress address;
     if (stamp == 0) {
-        iron_net_format_fd(fd, peer, net_last.endpoint, sizeof(net_last.endpoint));
-        return;
+        iron_net_address_of_fd(fd, peer, &address);
+    } else {
+        IronNetOwned *e = net_lock_value(fd, stamp);
+        if (!e) return;
+        address = e->address;
+        net_unlock(e);
+        if (known.stamp == stamp) {
+            memcpy(net_last.endpoint, known.text, sizeof(known.text));
+            return;
+        }
     }
-    net_lock();
-    IronNetOwned *e = net_find_locked(fd, stamp);
-    if (e) memcpy(net_last.endpoint, e->endpoint, sizeof(net_last.endpoint));
-    net_unlock();
+    iron_net_format_sockaddr(&address.any, net_last.endpoint, sizeof(net_last.endpoint));
+    if (stamp != 0) {
+        memcpy(known.text, net_last.endpoint, sizeof(known.text));
+        known.stamp = stamp;
+    }
 }
 
 static bool iron_net_closing(const IronNetOwned *own) {
@@ -504,12 +741,9 @@ static void iron_net_close_value(int64_t fd, int64_t stamp, bool wake) {
         return;
     }
     bool close_now = false;
-    net_lock();
-    IronNetOwned *e = net_find_locked(fd, stamp);
-    if (!e || atomic_load_explicit(&e->closing, memory_order_acquire)) {
-        net_unlock();
-        return;
-    }
+    IronNetOwned *e = net_lock_open(fd, stamp);
+    if (!e) return;
+    net_unwatch_locked(e);
     atomic_store_explicit(&e->closing, 1, memory_order_release);
     /* Under the lock the descriptor is still this registration's: an
      * unpin closes it only after it saw `closing` under the same lock. */
@@ -524,7 +758,7 @@ static void iron_net_close_value(int64_t fd, int64_t stamp, bool wake) {
         net_release_locked(e);
         close_now = true;
     }
-    net_unlock();
+    net_unlock(e);
     if (close_now) IRON_NET_CLOSE(fd);
 }
 
@@ -684,7 +918,7 @@ Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t 
 Iron_Result_TcpListener_Error Iron_Net_tcp_listen_result(Iron_String host, int64_t port) {
     Iron_Result_TcpListener_Error out = iron_net_tcp_listen_raw(host, port);
     if (out.v0.fd < 0) return out;
-    out.v0.stamp = iron_net_own(out.v0.fd, false);
+    out.v0.stamp = iron_net_own_fd(out.v0.fd, false);
     if (out.v0.stamp == 0) {
         IRON_NET_CLOSE(out.v0.fd);
         out.v0.fd = -1;
@@ -744,21 +978,29 @@ Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port
     int  fail_sys        = 0;
     bool fail_timeout    = false;
 
+    const struct addrinfo *tried = res;
+
     for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
-        iron_net_format_sockaddr(ai->ai_addr, net_last.endpoint, sizeof(net_last.endpoint));
+        tried = ai;
         fail_sys = 0;
         fail_timeout = false;
+#ifdef __linux__
+        iron_sock_t s = socket(ai->ai_family, ai->ai_socktype | SOCK_NONBLOCK, ai->ai_protocol);
+#else
         iron_sock_t s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+#endif
         if (s == IRON_INVALID_SOCK) {
             fail_sys = IRON_NET_LAST_ERR();
             last_translated = iron_net_translate_sys(fail_sys);
             continue;
         }
+#ifndef __linux__
         if (iron_net_set_nonblocking((int64_t)s) != 0) {
             fail_sys = IRON_NET_LAST_ERR();
             IRON_NET_CLOSE((int64_t)s);
             continue;
         }
+#endif
 
         int rc = connect(s, ai->ai_addr, (socklen_t)ai->ai_addrlen);
         if (rc == 0) {
@@ -821,6 +1063,7 @@ Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port
         return out;
     }
 
+    iron_net_format_sockaddr(tried->ai_addr, net_last.endpoint, sizeof(net_last.endpoint));
     freeaddrinfo(res);
 
     if (any_timeout && last_translated == 0) {
@@ -839,9 +1082,10 @@ Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port
 }
 
 /* A connection this module opened becomes a TcpSocket that owns it. */
-static Iron_Result_TcpSocket_Error iron_net_own_socket(Iron_Result_TcpSocket_Error out) {
+static Iron_Result_TcpSocket_Error iron_net_own_socket(Iron_Result_TcpSocket_Error out,
+                                                       const IronNetAddress *peer) {
     if (out.v0.fd < 0) return out;
-    out.v0.stamp = iron_net_own(out.v0.fd, true);
+    out.v0.stamp = peer ? iron_net_own(out.v0.fd, peer) : iron_net_own_fd(out.v0.fd, true);
     if (out.v0.stamp == 0) {
         IRON_NET_CLOSE(out.v0.fd);
         out.v0.fd = -1;
@@ -851,14 +1095,15 @@ static Iron_Result_TcpSocket_Error iron_net_own_socket(Iron_Result_TcpSocket_Err
 }
 
 Iron_Result_TcpSocket_Error Iron_Net_tcp_dial_result(Iron_String host, int64_t port, int64_t timeout) {
-    return iron_net_own_socket(iron_net_tcp_dial_raw(host, port, timeout));
+    return iron_net_own_socket(iron_net_tcp_dial_raw(host, port, timeout), NULL);
 }
 
 /* ── accept with deadline ────────────────────────────────────────────── */
 
 static Iron_Result_TcpSocket_Error iron_net_accept_engine(int64_t lfd,
                                                           const IronNetOwned *own,
-                                                          int64_t timeout) {
+                                                          int64_t timeout,
+                                                          IronNetAddress *peer) {
     Iron_Result_TcpSocket_Error out;
     out.v0.fd = -1;
     out.v0.stamp = 0;
@@ -867,11 +1112,17 @@ static Iron_Result_TcpSocket_Error iron_net_accept_engine(int64_t lfd,
     Iron_Deadline dl = Iron_deadline_from_timeout_ms(timeout);
 
     for (;;) {
-        struct sockaddr_storage ss;
-        socklen_t sslen = sizeof(ss);
-        iron_sock_t cfd = accept((iron_sock_t)lfd, (struct sockaddr*)&ss, &sslen);
+        memset(peer, 0, sizeof(*peer));
+        socklen_t peer_len = sizeof(*peer);
+#ifdef __linux__
+        iron_sock_t cfd = accept4((iron_sock_t)lfd, &peer->any, &peer_len, SOCK_NONBLOCK);
+#else
+        iron_sock_t cfd = accept((iron_sock_t)lfd, &peer->any, &peer_len);
+#endif
         if (cfd != IRON_INVALID_SOCK) {
+#ifndef __linux__
             iron_net_set_nonblocking((int64_t)cfd);
+#endif
             out.v0.fd = (int64_t)cfd;
             out.v1    = iron_net_err_none();
             return out;
@@ -921,11 +1172,12 @@ Iron_Result_TcpSocket_Error Iron_TcpListener_accept_result(Iron_TcpListener l, i
         out.v1 = iron_net_err_code(refused);
         return out;
     }
-    Iron_Result_TcpSocket_Error out = iron_net_accept_engine(l.fd, own, timeout);
+    IronNetAddress peer;
+    Iron_Result_TcpSocket_Error out = iron_net_accept_engine(l.fd, own, timeout, &peer);
     iron_net_unpin(own);
     /* A listener that owns nothing accepts for a module that manages the
      * descriptors itself: the connection is not registered either. */
-    return l.stamp != 0 ? iron_net_own_socket(out) : out;
+    return l.stamp != 0 ? iron_net_own_socket(out, &peer) : out;
 }
 
 /* ── Raw recv/send work engines ──────────────────────────────────────── */
@@ -967,7 +1219,10 @@ static Iron_Result_Int_Error iron_net_recv_engine(int64_t fd,
     out.v0 = 0;
     out.v1 = iron_net_err_none();
 
-    Iron_Deadline dl = Iron_deadline_from_timeout_ms(timeout);
+    /* Most calls find the socket ready and need no clock: the budget starts
+     * with the first try that would have to wait. */
+    Iron_Deadline dl;
+    bool timed = false;
 
     for (;;) {
 #ifdef _WIN32
@@ -997,6 +1252,10 @@ static Iron_Result_Int_Error iron_net_recv_engine(int64_t fd,
             ) {
             out.v1 = iron_net_err_of(e);
             return out;
+        }
+        if (!timed) {
+            dl = Iron_deadline_from_timeout_ms(timeout);
+            timed = true;
         }
         int rem = Iron_deadline_remaining_ms(dl);
         if (rem <= 0) {
@@ -1053,7 +1312,8 @@ static Iron_Result_Int_Error iron_net_send_engine(int64_t fd,
     out.v0 = 0;
     out.v1 = iron_net_err_none();
 
-    Iron_Deadline dl = Iron_deadline_from_timeout_ms(timeout);
+    Iron_Deadline dl;       /* started by the first try, as in a read */
+    bool timed = false;
 
     for (;;) {
 #ifdef _WIN32
@@ -1094,6 +1354,10 @@ static Iron_Result_Int_Error iron_net_send_engine(int64_t fd,
             out.v1 = iron_net_err_of(e);
             return out;
         }
+        if (!timed) {
+            dl = Iron_deadline_from_timeout_ms(timeout);
+            timed = true;
+        }
         int rem = Iron_deadline_remaining_ms(dl);
         if (rem <= 0) {
             out.v1 = iron_net_err_timeout();
@@ -1122,7 +1386,7 @@ static Iron_Result_Int_Error iron_net_send_engine(int64_t fd,
 static Iron_Result_String_NetError iron_net_read_string(Iron_TcpSocket s, int64_t max_bytes,
                                                         int64_t timeout, bool *ended) {
     Iron_Result_String_NetError out;
-    out.v0 = iron_string_from_literal("", 0);
+    out.v0 = iron_string_from_cstr("", 0);
     out.v1 = iron_net_err_none();
     *ended = false;
     if (max_bytes < 0 || (uint64_t)max_bytes > (uint64_t)(SIZE_MAX - 1)) {
@@ -1134,7 +1398,8 @@ static Iron_Result_String_NetError iron_net_read_string(Iron_TcpSocket s, int64_
     /* A read returns what one recv gives, never more than 1 MiB: the
      * buffer is not sized from a large max_bytes (#602). */
     int64_t cap = max_bytes < (int64_t)(1 << 20) ? max_bytes : (int64_t)(1 << 20);
-    uint8_t *buffer = (uint8_t *)malloc((size_t)cap);
+    uint8_t small[4096];
+    uint8_t *buffer = cap <= (int64_t)sizeof(small) ? small : (uint8_t *)malloc((size_t)cap);
     if (!buffer) {
         out.v1 = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
         return out;
@@ -1146,7 +1411,7 @@ static Iron_Result_String_NetError iron_net_read_string(Iron_TcpSocket s, int64_
     }
     if (received.v1.code == 0 && received.v0 == 0) *ended = true;
     out.v1 = received.v1;
-    free(buffer);
+    if (buffer != small) free(buffer);
     return out;
 }
 
@@ -1165,10 +1430,20 @@ Iron_Result_Int_Error Iron_TcpSocket_write_string_result(Iron_TcpSocket s, Iron_
                                                           int64_t timeout) {
     const uint8_t *base = (const uint8_t *)iron_string_cstr(&buf);
     int64_t        len  = (int64_t)iron_string_byte_len(&buf);
-    Iron_Deadline  dl   = Iron_deadline_from_timeout_ms(timeout);
     Iron_Result_Int_Error out;
     out.v0 = 0;
     out.v1 = iron_net_err_none();
+    if (len > 0 && timeout > 0) {
+        /* What fits at once, which is mostly all of it, needs no clock. */
+        Iron_Result_Int_Error all = Iron_net_tcp_send_bytes(s, base, len, 0);
+        if (all.v1.code != 0 && all.v1.code != IRON_ERR_NET_TIMEOUT) {
+            out.v1 = all.v1;
+            return out;
+        }
+        out.v0 = all.v0;
+        if (out.v0 == len) return out;
+    }
+    Iron_Deadline  dl   = Iron_deadline_from_timeout_ms(timeout);
     while (out.v0 < len) {
         int64_t budget = timeout <= 0 ? 0 : (int64_t)Iron_deadline_remaining_ms(dl);
         if (timeout > 0 && budget <= 0) {
@@ -1232,12 +1507,9 @@ static void iron_net_linger_and_close(int64_t fd) {
 
 void iron_net_close_lingering(int64_t fd, int64_t stamp, bool only_if_input) {
     if (fd < 0 || stamp == 0) return;
-    net_lock();
-    IronNetOwned *e = net_find_locked(fd, stamp);
-    if (!e || atomic_load_explicit(&e->closing, memory_order_acquire)) {
-        net_unlock();
-        return;
-    }
+    IronNetOwned *e = net_lock_open(fd, stamp);
+    if (!e) return;
+    net_unwatch_locked(e);
     atomic_store_explicit(&e->closing, 1, memory_order_release);
     if (e->users > 0) {
         /* Another task is reading or writing: wake it; the descriptor is
@@ -1247,14 +1519,14 @@ void iron_net_close_lingering(int64_t fd, int64_t stamp, bool only_if_input) {
 #else
         shutdown((int)fd, SHUT_RDWR);
 #endif
-        net_unlock();
+        net_unlock(e);
         return;
     }
     /* The registration ends here, so no value names the descriptor any
      * more; it stays open, and so its number stays taken, until the close
      * below. */
     net_release_locked(e);
-    net_unlock();
+    net_unlock(e);
     if (only_if_input) {
 #ifdef _WIN32
         u_long avail = 0;
@@ -1274,7 +1546,7 @@ void iron_net_close_lingering(int64_t fd, int64_t stamp, bool only_if_input) {
 /* ── For http and websocket (iron_net.h) ─────────────────────────────── */
 
 int64_t iron_net_adopt(int64_t fd, bool peer) {
-    return iron_net_own(fd, peer);
+    return iron_net_own_fd(fd, peer);
 }
 
 int iron_net_hold(int64_t fd, int64_t stamp, void **hold) {
@@ -1299,26 +1571,27 @@ bool iron_net_hold_closing(const void *hold) {
 int64_t iron_net_restamp(int64_t fd, int64_t stamp) {
     int64_t fresh = 0;
     if (fd < 0 || stamp == 0) return 0;
-    net_lock();
-    IronNetOwned *e = net_find_locked(fd, stamp);
-    if (e && !atomic_load_explicit(&e->closing, memory_order_acquire)) {
+    IronNetOwned *e = net_lock_open(fd, stamp);
+    if (e) {
         /* The entry stays where it is, so an operation in progress keeps
          * its pin; only the name changes. */
-        g_net_generation++;
-        fresh = (g_net_generation << IRON_NET_SLOT_BITS) | (stamp & IRON_NET_SLOT_MASK);
+        net_unwatch_locked(e);
+        iron_spin_lock(&g_net_table_lock);
+        fresh = net_next_stamp((stamp & IRON_NET_SLOT_MASK) - 1);
+        iron_spin_unlock(&g_net_table_lock);
         e->stamp = fresh;
+        net_unlock(e);
     }
-    net_unlock();
     return fresh;
 }
 
 bool iron_net_hold_names(const void *hold, int64_t stamp) {
-    const IronNetOwned *own = (const IronNetOwned *)hold;
+    IronNetOwned *own = (IronNetOwned *)hold;
     if (!own) return false;
-    net_lock();
+    iron_spin_lock(&own->lock);
     bool names = own->stamp == stamp &&
-        !atomic_load_explicit(&((IronNetOwned *)own)->closing, memory_order_acquire);
-    net_unlock();
+        !atomic_load_explicit(&own->closing, memory_order_acquire);
+    net_unlock(own);
     return names;
 }
 
@@ -1569,7 +1842,7 @@ Iron_Result_UdpSocket_NetError Iron_Net_udp_bind_result(Iron_String host, int64_
         return out;
     }
 
-    out.v0.stamp = iron_net_own((int64_t)bound_fd, false);
+    out.v0.stamp = iron_net_own_fd((int64_t)bound_fd, false);
     if (out.v0.stamp == 0) {
         IRON_NET_CLOSE((int64_t)bound_fd);
         out.v1 = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
@@ -1994,7 +2267,7 @@ Iron_UdpPacket Iron_UdpSocket_recvfrom_packet_result(Iron_UdpSocket s, int64_t m
  * Pitfall 2 (stuck getaddrinfo) + Pitfall 6 (freeaddrinfo double-free on
  * timeout race). The caller submits a DNS job on Iron_io_pool, blocks on
  * Iron_poolwait_wait_ms, and on timeout marks the wait abandoned +
- * Iron_pool_mark_one_leaked(Iron_io_pool). The stuck worker eventually
+ * Iron_pool_mark_leaked for the ticket of its job. The stuck worker eventually
  * returns from getaddrinfo, runs Iron_poolwait_worker_finish which
  * detects the abandoned flag and destroys the addrinfo result without
  * touching caller memory.
@@ -2114,9 +2387,9 @@ void iron_net_test_before_dns_deadline(void (*hook)(Iron_PoolWait *)) {
  * that finished between the caller's last wait and this call handed the
  * job to the caller and frees nothing: the job is freed here, and no
  * worker is counted as leaked, because none is stuck (#1852). */
-static void dns_give_up(DnsJob *job) {
+static void dns_give_up(DnsJob *job, uint64_t ticket) {
     if (Iron_poolwait_set_abandoned(job->wait)) {
-        Iron_pool_mark_one_leaked(Iron_io_pool);
+        Iron_pool_mark_leaked(Iron_io_pool, ticket);
         return;
     }
     if (job->result) freeaddrinfo(job->result);
@@ -2243,7 +2516,7 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
      * Iron_pool_submit stores item.wait=NULL, so pool_worker_elastic's
      * `if (item.wait)` branch is skipped and no second finish happens.
      */
-    Iron_pool_submit(Iron_io_pool, dns_worker_fn, job);
+    uint64_t ticket = Iron_pool_submit(Iron_io_pool, dns_worker_fn, job);
 
     Iron_Deadline dl = Iron_deadline_from_timeout_ms(timeout_ms);
     void (*before_deadline)(Iron_PoolWait *) = atomic_load(&g_test_before_dns_deadline);
@@ -2262,7 +2535,7 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
              * before this is not stuck and frees nothing: dns_give_up
              * frees its job here. The lookup is a timeout all the same,
              * its time was up. */
-            dns_give_up(job);
+            dns_give_up(job, ticket);
             out.v1 = iron_net_err_timeout();
             return out;
         }
@@ -2274,7 +2547,7 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
             continue;
         } else {
             /* Error path — treat as abandon so the worker cleans up. */
-            dns_give_up(job);
+            dns_give_up(job, ticket);
             out.v1 = iron_net_err_code(IRON_ERR_NET_UNKNOWN);
             return out;
         }
@@ -2455,6 +2728,426 @@ Iron_List_Iron_Address Iron_net__lookup_host(Iron_String name, int64_t timeout) 
     Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, timeout);
     net_last.code = r.v1.code;
     return r.v0;
+}
+
+/* ── The descriptors of a poller ── */
+
+#if !defined(_WIN32) && !defined(IRON_NET_POLLER_EPOLL)
+static bool net_poller_private_fd(int fd) {
+    int flags = fcntl(fd, F_GETFL, 0);
+    return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 &&
+           fcntl(fd, F_SETFD, FD_CLOEXEC) == 0;
+}
+#endif
+
+#ifdef IRON_NET_POLLER_POLL
+/* WSAPoll takes sockets only, so the wake descriptor is a pair of datagram
+ * sockets on the loopback address, each connected to the other. */
+static bool net_poller_wake_socket(int64_t *out) {
+    iron_sock_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == IRON_INVALID_SOCK) return false;
+    *out = (int64_t)s;
+#ifdef _WIN32
+    return iron_net_set_nonblocking(*out) == 0 &&
+           SetHandleInformation((HANDLE)(uintptr_t)s, HANDLE_FLAG_INHERIT, 0);
+#else
+    return net_poller_private_fd(s);
+#endif
+}
+
+static bool net_poller_wake_pair(IronNetPoller *p) {
+    struct sockaddr_in addr;
+    socklen_t len = sizeof(addr);
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (!net_poller_wake_socket(&p->wake_read) || !net_poller_wake_socket(&p->wake_write))
+        return false;
+    iron_sock_t in = (iron_sock_t)p->wake_read, out = (iron_sock_t)p->wake_write;
+    return bind(in, (struct sockaddr *)&addr, sizeof(addr)) == 0 &&
+           getsockname(in, (struct sockaddr *)&addr, &len) == 0 &&
+           connect(out, (struct sockaddr *)&addr, len) == 0 &&
+           getsockname(out, (struct sockaddr *)&addr, &len) == 0 &&
+           connect(in, (struct sockaddr *)&addr, len) == 0;
+}
+#endif
+
+/* Opens what the wait needs. False with the system's error set. */
+static bool net_poller_open_fds(IronNetPoller *p) {
+#if defined(IRON_NET_POLLER_EPOLL)
+    p->set = epoll_create1(EPOLL_CLOEXEC);
+    if (p->set < 0) return false;
+    p->wake_read = p->wake_write = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (p->wake_read < 0) return false;
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLIN;        /* data 0: no registration has that stamp */
+    return epoll_ctl(p->set, EPOLL_CTL_ADD, (int)p->wake_read, &ev) == 0;
+#elif defined(IRON_NET_POLLER_KQUEUE)
+    p->set = kqueue();
+    if (p->set < 0 || fcntl(p->set, F_SETFD, FD_CLOEXEC) != 0) return false;
+    int ends[2];
+    if (pipe(ends) != 0) return false;
+    p->wake_read = ends[0];
+    p->wake_write = ends[1];
+    if (!net_poller_private_fd(ends[0]) || !net_poller_private_fd(ends[1])) return false;
+    struct kevent ev;
+    EV_SET(&ev, (uintptr_t)ends[0], EVFILT_READ, EV_ADD, 0, 0, NULL);
+    return kevent(p->set, &ev, 1, NULL, 0, NULL) == 0;
+#else
+    return net_poller_wake_pair(p);
+#endif
+}
+
+static void net_poller_free(IronNetPoller *p) {
+    if (p->wake_read >= 0) IRON_NET_CLOSE(p->wake_read);
+    if (p->wake_write >= 0 && p->wake_write != p->wake_read) IRON_NET_CLOSE(p->wake_write);
+#ifndef IRON_NET_POLLER_POLL
+    if (p->set >= 0) close(p->set);
+#endif
+    free(p);
+}
+
+/* ── The operations of net.iron ── */
+
+/* `Net.poller`: the handle, or 0 with the cause recorded. */
+int64_t Iron_netpollernative_open(void) {
+    net_last_begin();
+    IronNetPoller *p = (IronNetPoller *)calloc(1, sizeof(*p));
+    if (!p) {
+        net_last.code = IRON_ERR_NET_NO_MEMORY;
+        return 0;
+    }
+#ifndef IRON_NET_POLLER_POLL
+    p->set = -1;
+#endif
+    p->wake_read = p->wake_write = -1;
+    if (!net_poller_open_fds(p)) {
+        net_last.code = iron_net_err_from_last().code;
+        net_poller_free(p);
+        return 0;
+    }
+    return (int64_t)(intptr_t)p;
+}
+
+/* The end of the last handle: no task is in a call on the poller. */
+void Iron_netpollernative_free(int64_t h) {
+    IronNetPoller *p = (IronNetPoller *)(intptr_t)h;
+    if (!p) return;
+    net_poller_let_go(p);
+    net_poller_free(p);
+}
+
+/* `NetPoller.close`: the sockets stay open and are watched no more. */
+void Iron_netpollernative_close(int64_t h) {
+    IronNetPoller *p = (IronNetPoller *)(intptr_t)h;
+    iron_spin_lock(&p->lock);
+    p->closed = true;
+    iron_spin_unlock(&p->lock);
+    net_poller_let_go(p);
+    iron_spin_lock(&p->lock);
+    net_poller_signal_locked(p);
+    iron_spin_unlock(&p->lock);
+}
+
+void Iron_netpollernative_wake(int64_t h) {
+    IronNetPoller *p = (IronNetPoller *)(intptr_t)h;
+    iron_spin_lock(&p->lock);
+    p->woken = true;
+    net_poller_signal_locked(p);
+    iron_spin_unlock(&p->lock);
+}
+
+int64_t Iron_netpollernative_count(int64_t h) {
+    IronNetPoller *p = (IronNetPoller *)(intptr_t)h;
+    iron_spin_lock(&p->lock);
+    int64_t count = p->count;
+    iron_spin_unlock(&p->lock);
+    return count;
+}
+
+/* The registration a value names, locked, for a change of its watch; on a
+ * failure NULL with *code set. A value that owns nothing (stamp 0) cannot be
+ * watched: nothing tells when its descriptor is closed. */
+static IronNetOwned *net_poller_lock_target(IronNetPoller *p, int64_t fd, int64_t stamp,
+                                            int64_t *code) {
+    *code = 0;
+    if (fd >= 0 && stamp == 0) {
+        *code = iron_net_err_argument("socket").code;
+        return NULL;
+    }
+    iron_spin_lock(&p->lock);
+    bool closed = p->closed;
+    iron_spin_unlock(&p->lock);
+    IronNetOwned *e = fd < 0 || closed ? NULL : net_lock_open(fd, stamp);
+    if (!e) *code = IRON_ERR_NET_CLOSED;
+    return e;
+}
+
+/* `NetPoller.add`: 0, or the code with the cause recorded. */
+int64_t Iron_netpollernative_add(int64_t h, int64_t fd, int64_t stamp, int64_t token,
+                                 int64_t interest) {
+    IronNetPoller *p = (IronNetPoller *)(intptr_t)h;
+    int64_t code;
+    net_last_begin();
+    IronNetOwned *e = net_poller_lock_target(p, fd, stamp, &code);
+    if (e && e->poller) {
+        code = iron_net_err_argument("socket").code;
+    } else if (e) {
+        e->armed = 0;
+        int refused = net_poller_arm_locked(p, e, (int)interest);
+        if (refused != 0) {
+            code = iron_net_err_of(refused).code;
+        } else {
+            e->poller = p;
+            e->token = token;
+            e->round = 0;
+            e->prev_watched = NULL;
+            iron_spin_lock(&p->lock);
+            bool closed = p->closed;
+            e->interest = (int)interest;
+            e->next_watched = p->first;
+            if (p->first) p->first->prev_watched = e;
+            p->first = e;
+            p->count++;
+            net_poller_changed_locked(p);
+            iron_spin_unlock(&p->lock);
+            if (closed) {       /* since the look above */
+                net_unwatch_locked(e);
+                code = IRON_ERR_NET_CLOSED;
+            }
+        }
+    }
+    if (e) net_unlock(e);
+    if (code != 0) net_last_end_socket(code, fd, stamp, true);
+    return code;
+}
+
+/* `NetPoller.change`: 0, or the code with the cause recorded; the socket
+ * is watched as before then. */
+int64_t Iron_netpollernative_change(int64_t h, int64_t fd, int64_t stamp, int64_t interest) {
+    IronNetPoller *p = (IronNetPoller *)(intptr_t)h;
+    int64_t code;
+    net_last_begin();
+    IronNetOwned *e = net_poller_lock_target(p, fd, stamp, &code);
+    if (e && e->poller != p) {
+        code = iron_net_err_argument("socket").code;
+    } else if (e) {
+        int refused = net_poller_arm_locked(p, e, (int)interest);
+        if (refused != 0) {
+            code = iron_net_err_of(refused).code;
+        } else {
+            iron_spin_lock(&p->lock);
+            e->interest = (int)interest;
+            net_poller_changed_locked(p);
+            iron_spin_unlock(&p->lock);
+        }
+    }
+    if (e) net_unlock(e);
+    if (code != 0) net_last_end_socket(code, fd, stamp, true);
+    return code;
+}
+
+/* `NetPoller.remove`: nothing for a socket this poller does not watch. */
+void Iron_netpollernative_remove(int64_t h, int64_t fd, int64_t stamp) {
+    IronNetPoller *p = (IronNetPoller *)(intptr_t)h;
+    IronNetOwned *e = net_lock_value(fd, stamp);
+    if (!e) return;
+    if (e->poller == p) net_unwatch_locked(e);
+    net_unlock(e);
+}
+
+/* What one wait found: for each socket its token and what it is ready for
+ * (IRON_NET_WATCH_*). */
+typedef struct {
+    int64_t n;
+    int64_t round;
+    int64_t pairs[2 * IRON_NET_POLLER_BATCH];
+} IronNetReady;
+
+/* The system says the socket registered under `stamp` is ready for `what`. */
+static void net_poller_found(IronNetPoller *p, IronNetReady *ready, int64_t stamp, int what) {
+    if (stamp <= 0) return;
+    IronNetOwned *e = net_slot((stamp & IRON_NET_SLOT_MASK) - 1);
+    if (!e) return;
+    iron_spin_lock(&e->lock);
+    /* Not when it was closed, removed or changed since the system looked. */
+    if (e->stamp == stamp && e->poller == p && (what &= e->interest) != 0) {
+        if (e->round == ready->round) {
+            /* kqueue reports reading and writing apart. */
+            ready->pairs[e->found_at + 1] |= what;
+        } else if (ready->n < IRON_NET_POLLER_BATCH) {
+            e->round = ready->round;
+            e->found_at = 2 * ready->n;
+            ready->pairs[2 * ready->n] = e->token;
+            ready->pairs[2 * ready->n + 1] = what;
+            ready->n++;
+        }
+    }
+    net_unlock(e);
+}
+
+#ifdef IRON_NET_POLLER_POLL
+#ifdef _WIN32
+typedef WSAPOLLFD iron_pollfd_t;
+#else
+typedef struct pollfd iron_pollfd_t;
+#endif
+
+/* The watched sockets as poll wants them, after the wake socket, and the
+ * stamp of each. Called and returns with the poller's lock held; false when
+ * there is no memory. */
+static bool net_poller_snapshot_locked(IronNetPoller *p, iron_pollfd_t **fds, int64_t **stamps,
+                                       int64_t *cap, int64_t *n) {
+    while (p->count + 1 > *cap) {
+        int64_t want = p->count + p->count / 2 + 16;
+        iron_spin_unlock(&p->lock);
+        iron_pollfd_t *more_fds = (iron_pollfd_t *)realloc(*fds, (size_t)want * sizeof(**fds));
+        if (more_fds) *fds = more_fds;
+        int64_t *more_stamps = (int64_t *)realloc(*stamps, (size_t)want * sizeof(**stamps));
+        if (more_stamps) *stamps = more_stamps;
+        iron_spin_lock(&p->lock);
+        if (!more_fds || !more_stamps) return false;
+        *cap = want;
+    }
+    memset(&(*fds)[0], 0, sizeof(**fds));
+    (*fds)[0].fd = (iron_sock_t)p->wake_read;
+    (*fds)[0].events = POLLIN;
+    (*stamps)[0] = 0;
+    *n = 1;
+    for (IronNetOwned *e = p->first; e; e = e->next_watched) {
+        if (e->interest == 0) continue;
+        iron_pollfd_t *f = &(*fds)[*n];
+        memset(f, 0, sizeof(*f));
+        f->fd = (iron_sock_t)e->fd;
+        f->events = (short)(((e->interest & IRON_NET_WATCH_READ) ? POLLIN : 0) |
+                            ((e->interest & IRON_NET_WATCH_WRITE) ? POLLOUT : 0));
+        (*stamps)[(*n)++] = e->stamp;
+    }
+    return true;
+}
+#endif
+
+/* `NetPoller.wait`: token and readiness of each socket that is ready, one
+ * after the other; empty after `wake`, and empty with the cause recorded
+ * on a failure. */
+Iron_List_int64_t Iron_netpollernative_wait(int64_t h, int64_t timeout) {
+    IronNetPoller *p = (IronNetPoller *)(intptr_t)h;
+    Iron_List_int64_t out;
+    memset(&out, 0, sizeof(out));
+    net_last_begin();
+    IronNetReady ready;
+    ready.n = 0;
+    int64_t code = 0;
+    if (timeout != 0) iron_sched_refuse("a socket");
+    Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
+    int rem = timeout > 0 ? Iron_deadline_remaining_ms(deadline) : 0;
+#if defined(IRON_NET_POLLER_EPOLL)
+    struct epoll_event found[IRON_NET_POLLER_BATCH];
+#elif defined(IRON_NET_POLLER_KQUEUE)
+    struct kevent found[IRON_NET_POLLER_BATCH];
+#else
+    iron_pollfd_t *found = NULL;
+    int64_t *stamps = NULL, cap = 0, looked_at = 0;
+#endif
+    for (;;) {
+#if defined(IRON_NET_POLLER_EPOLL)
+        int n = epoll_wait(p->set, found, IRON_NET_POLLER_BATCH, rem);
+#elif defined(IRON_NET_POLLER_KQUEUE)
+        struct timespec ts = { rem / 1000, (long)(rem % 1000) * 1000000L };
+        int n = kevent(p->set, NULL, 0, found, IRON_NET_POLLER_BATCH, &ts);
+#else
+        iron_spin_lock(&p->lock);
+        if (p->closed || !net_poller_snapshot_locked(p, &found, &stamps, &cap, &looked_at)) {
+            code = p->closed ? IRON_ERR_NET_CLOSED : IRON_ERR_NET_NO_MEMORY;
+            iron_spin_unlock(&p->lock);
+            break;
+        }
+        p->waiters++;
+        iron_spin_unlock(&p->lock);
+        int slice = rem > IRON_NET_POLLER_SLICE_MS ? IRON_NET_POLLER_SLICE_MS : rem;
+#ifdef _WIN32
+        int n = WSAPoll(found, (ULONG)looked_at, slice);
+#else
+        int n = poll(found, (nfds_t)looked_at, slice);
+#endif
+#endif
+        int refused = n < 0 ? IRON_NET_LAST_ERR() : 0;
+        iron_spin_lock(&p->lock);
+#ifdef IRON_NET_POLLER_POLL
+        p->waiters--;
+#endif
+        bool woken = false;
+        if (p->closed) {
+            code = IRON_ERR_NET_CLOSED;
+        } else if (n > 0) {
+            ready.round = ++p->round;
+            woken = p->woken;
+            p->woken = false;
+            net_poller_unsignal_locked(p);
+        }
+        iron_spin_unlock(&p->lock);
+        /* What is found takes the lock of each socket, not the poller's. */
+        if (code == 0 && n > 0) {
+#if defined(IRON_NET_POLLER_EPOLL)
+            for (int i = 0; i < n; i++) {
+                uint32_t events = found[i].events;
+                /* An error or a peer that is gone: the read or the write
+                 * that follows says which. */
+                bool gone = (events & (EPOLLERR | EPOLLHUP)) != 0;
+                net_poller_found(p, &ready, (int64_t)found[i].data.u64,
+                    (gone || (events & EPOLLIN) ? IRON_NET_WATCH_READ : 0) |
+                    (gone || (events & EPOLLOUT) ? IRON_NET_WATCH_WRITE : 0));
+            }
+#elif defined(IRON_NET_POLLER_KQUEUE)
+            for (int i = 0; i < n; i++) {
+                net_poller_found(p, &ready, (int64_t)(intptr_t)found[i].udata,
+                    found[i].filter == EVFILT_WRITE ? IRON_NET_WATCH_WRITE : IRON_NET_WATCH_READ);
+            }
+#else
+            /* With more sockets than one wait can give, each wait starts at
+             * another place, or those at the front would be the only ones
+             * ever given. */
+            int64_t from = looked_at <= IRON_NET_POLLER_BATCH
+                ? 0 : ready.round * IRON_NET_POLLER_BATCH % looked_at;
+            for (int64_t k = 0; k < looked_at; k++) {
+                int64_t i = from + k < looked_at ? from + k : from + k - looked_at;
+                int events = found[i].revents;
+                if (events == 0) continue;
+                bool gone = (events & (POLLERR | POLLHUP)) != 0;
+                net_poller_found(p, &ready, stamps[i],
+                    (gone || (events & POLLIN) ? IRON_NET_WATCH_READ : 0) |
+                    (gone || (events & POLLOUT) ? IRON_NET_WATCH_WRITE : 0));
+            }
+#endif
+        }
+        if (code != 0 || woken || ready.n > 0) break;
+        if (refused != 0 && refused != IRON_NET_EINTR) {
+            code = iron_net_err_of(refused).code;
+            break;
+        }
+        rem = timeout > 0 ? Iron_deadline_remaining_ms(deadline) : 0;
+        if (rem <= 0) {
+            code = IRON_ERR_NET_TIMEOUT;
+            break;
+        }
+    }
+#ifdef IRON_NET_POLLER_POLL
+    free(found);
+    free(stamps);
+#endif
+    if (code == 0 && ready.n > 0) {
+        size_t bytes = (size_t)(2 * ready.n) * sizeof(int64_t);
+        out.items = (int64_t *)malloc(bytes);
+        if (!out.items) {
+            code = IRON_ERR_NET_NO_MEMORY;
+        } else {
+            memcpy(out.items, ready.pairs, bytes);
+            out.count = out.capacity = 2 * ready.n;
+        }
+    }
+    net_last.code = code;
+    return out;
 }
 
 /* Which NetError variant the last failure is; the numbers are those

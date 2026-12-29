@@ -1,0 +1,49 @@
+-- #3198: a function that assigns its `var` view parameter and writes through it, where
+-- no view that the write ends is read after it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    var subs: [Kid]
+    init(i: Int, s: [Kid]) {
+        self.label = name(i)
+        self.subs = s.copy()
+    }
+}
+var g: [Kid] = [Kid(1, [Kid(2, [])])]
+var o: [Kid] = [Kid(5, [])]
+func other_field(var m: ViewMut[Kid]) {
+    val b = g[0].label.bytes()
+    m = m[0].subs.view_mut()
+    m[0].label = name(77)
+    println("{b.len()}")
+}
+func other_list(var m: ViewMut[Kid]) {
+    val b = o[0].label.bytes()
+    m[0].label = name(78)
+    m = m.slice(0, 1)
+    println("{b.len()}")
+}
+func read_first(var m: ViewMut[Kid]) {
+    val b = g[0].label.bytes()
+    println("{b.len()}")
+    m[0].label = name(79)
+    m = m.slice(0, 1)
+}
+func no_more_there(var m: ViewMut[Kid], n: ViewMut[Kid]) {
+    val b = g[0].label.bytes()
+    m = n
+    m[0].label = name(80)
+    println("{b.len()}")
+}
+//iron:borrow
+func main() {
+    var a = g.view_mut()
+    other_field(a)
+    a = g.view_mut()
+    other_list(a)
+    a = g.view_mut()
+    read_first(a)
+    a = g.view_mut()
+    no_more_there(a, o.view_mut())
+    println("{g[0].label} {g[0].subs[0].label} {o[0].label}")
+}
