@@ -4353,11 +4353,14 @@ function that only sends, and every pool of workers. So the summary says which i
   longer be one after the call: something else was sent, an item was kept, the channel
   went somewhere; `GIVEN`, what it returns may be an item (`func next(q) -> shared Job`):
   the caller's use of the result is looked at as that of its own `recv`;
-- `items_from`: the parameters it sends there. The caller knows whether they are new;
+- `items_from`: the parameters it sends there. The caller knows whether they are new. The
+  bit of a parameter that is a channel says that what it took from that one goes here;
 - `takes_items`, of the function: it takes from a channel that no parameter shows. The
   caller compares the items of every global channel. A function value counts as what it
-  is where the code shows it, and as one that takes where nothing does (a field, an
-  element, a global, a result), as for a global lock (`call_takes_global`).
+  is where the code shows it; elsewhere (a field, an element, a global, a result) as each
+  function value of its type in the program (`function_takes_global`). No edge of the call
+  graph leads to those, so whoever asked is asked again when one more function takes
+  (`asks_items`).
 
 An `init` has no `self` that its caller could look at: what it takes through `self` counts
 for each of its parameters and as `takes_items`. A `drop` or `copy` block counts where it runs,
@@ -4368,7 +4371,19 @@ accesses under a lock with no name, unless the channel is `channel_of_new`: made
 function, every value sent on it new (`sent_as_new`: made in the `send`, or held by a
 local that keeps what it reaches behind its lock, alone, in a local list or given to a
 function that sends it, or an item put back on the channel it came from), and given only to functions that are
-not `LOOSE`. Such an item has one taker, or users that all go through its own lock.
+not `LOOSE`, and what this function takes itself it keeps the same way. Such an item has one taker, or users that all go through its own lock.
+Users that share an item need more than the lock:
+
+- a value with a name may be sent twice, so one lock at most leads from it to each object
+  (`one_lock_each`);
+- it may go to two channels, and is only as private as the worse of them: channels that
+  carry one value are asked about together (`OfNew.group`);
+- a function given a list could put one object under the locks of two elements: its body is
+  asked too (`own_list_given`), and so is that of a function that made the list
+  (`list_of_new`);
+- a callee that forwards it under another name than it had leaves no trace of the link in
+  `items_from`, so the channel it came from is `LOOSE` (`sent_in_view`).
+
 That is the rule `recv_of_new` has for a `recv` in the body, with functions followed. A
 callee that is not in view, or a function value that nothing names, is both. A lambda in
 view is read; for one that is hidden the table keeps what its items reach
