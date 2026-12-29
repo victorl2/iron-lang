@@ -7986,6 +7986,11 @@ static void emit_lent_value_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ct
     iron_strbuf_appendf(sb, ");\n");
 }
 
+static bool emit_cell_is_argument(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId value);
+static unsigned emit_cell_args(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call);
+static const char *emit_note_entry(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call,
+                                   bool cell_result, unsigned cell_args);
+
 /* The type of the place `instr` writes, when it is the type of the value it
  * writes there; NULL when that is not known. */
 static const Iron_Type *emit_written_place_type(IronLIR_Func *fn, IronLIR_Instr *instr) {
@@ -10194,13 +10199,28 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * owners → lower_genchecks inserts no GENCHECK for them (only when the
          * object producer is an ADDR_OF), matching the prior inline condition. */
 
-        emit_indent(sb, ind);
-        if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
-        emit_val(sb, instr->id);
-
         /* Check if this field access is on a boxed recursive ADT slot:
          * field path format is "data.VariantName._N" — if slot N is boxed, wrap with *() */
         bool needs_deref = emit_field_is_boxed_payload(fn, instr);
+        /* The cell of a payload a call is given is named, for the entry of
+         * the callee that takes the cell (emit_cell_args). */
+        if (needs_deref && !obj_is_fat_ptr && !is_hoisted && emit_cell_is_argument(ctx, fn, instr->id)) {
+            const char *tc = emit_type_to_c(instr->type, ctx);
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "%s const *__at_%u = ", tc, (unsigned)instr->id);
+            emit_expr_to_buf(sb, instr->field.object, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(sb, "%s%s;\n", obj_is_ptr ? "->" : ".", field_c);
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "%s ", tc);
+            emit_val(sb, instr->id);
+            iron_strbuf_appendf(sb, " = *__at_%u;\n", (unsigned)instr->id);
+            hmput(ctx->cell_named, instr->id, true);
+            break;
+        }
+
+        emit_indent(sb, ind);
+        if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
+        emit_val(sb, instr->id);
 
         if (obj_is_fat_ptr) {
             /* Phase 21 Pitfall 1: fat-ptr (HEAP_ALLOC or ADDR_OF) needs .addr cast.
@@ -11041,6 +11061,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         /* The cell the result is wanted in (emit_block_instr). */
         const char *cell_result = ctx->cell_result;
         ctx->cell_result = NULL;
+        /* Arguments given as the address of the cell they were read from. */
+        unsigned cell_args = emit_cell_args(ctx, fn, instr);
+        const char *entry = emit_note_entry(ctx, fn, instr, cell_result != NULL, cell_args);
         /* Phase 49: Fusion chain dispatch — skip interior nodes, emit fused loop at terminal */
         if (ctx->fusion_chain_member) {
             ptrdiff_t fc_idx = hmgeti(ctx->fusion_chain_member, instr->id);
@@ -15079,7 +15102,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "%s(", fd->extern_c_name);
             } else {
                 iron_strbuf_appendf(sb, "%s%s(", emit_mangle_func_name(fd->name, ctx->arena),
-                                    cell_result ? "__cell" : "");
+                                    entry);
             }
         } else {
             /* Indirect call: check if func_ptr is a FUNC_REF — if so, emit
@@ -15103,7 +15126,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         lt = lt->kind == IRON_TYPE_PTR ? lt->ptr.pointee : lt->rc.inner;
                     if (emit_list_has_columns(ctx, lt)) c_name = "iron_t_list_rows_view";
                 }
-                iron_strbuf_appendf(sb, "%s%s(", c_name, cell_result ? "__cell" : "");
+                iron_strbuf_appendf(sb, "%s%s(", c_name, entry);
                 emitted_direct = true;
                 /* An intrinsic helper macro that builds a value of the
                  * call's type (a view, list, optional, StringBuilder)
@@ -15301,6 +15324,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             first_arg = false;
             if (i < 2) dbg_list.arg_at[i] = sb->len;
             IronLIR_ValueId arg_id = instr->call.args[i];
+            if (i < 32 && (cell_args >> i) & 1) {
+                iron_strbuf_appendf(sb, "__at_%u", (unsigned)arg_id);
+                continue;
+            }
 
             /* Pointer-receiver self: emit &arg for the first argument.
              * If the arg is the enclosing function's first parameter and
@@ -18895,11 +18922,14 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
     const char *ret_c = fn->return_type
                         ? emit_type_to_c(fn->return_type, ctx)
                         : "void";
-    iron_strbuf_appendf(sb, "%s %s%s%s(", ret_c, ctx->signature_form == EMIT_SIG_CELL ? "*" : "", c_name,
-                        ctx->signature_form == EMIT_SIG_CELL ? "__cell"
-                        : ctx->signature_form == EMIT_SIG_BODY ? "__body" : "");
+    iron_strbuf_appendf(sb, "%s %s%s%s(", ret_c, ctx->signature_cell_result ? "*" : "", c_name,
+                        ctx->signature_suffix ? ctx->signature_suffix : "");
     for (int i = 0; i < fn->param_count; i++) {
         if (i > 0) iron_strbuf_appendf(sb, ", ");
+        if (i < 32 && (ctx->signature_cell_args >> i) & 1) {
+            iron_strbuf_appendf(sb, "%s const *%s", emit_type_to_c(fn->params[i].type, ctx), emit_vname(i + 1));
+            continue;
+        }
         /* HIR pipeline param ID convention:
          * All param synthetic IDs are allocated contiguously first (IDs 1..N),
          * then allocas follow (IDs N+1..2N).  So param i has synthetic id = i+1.
@@ -19326,66 +19356,156 @@ static IronLIR_Instr *emit_boxed_in_block(IronLIR_Func *fn, IronLIR_Block *block
     return NULL;
 }
 
-/* Is a result of `fn` boxed right after a call? Such a function is written
- * as a body and two entries (emit_split_entries): the one of its name, and
- * `<name>__cell`, which returns the result in its cell, so that a value of
- * several words does not go through the caller's frame. The body is
- * compiled into both. Not in a debugging build, where a function is one
- * function, nor where a hint of the program is about its one copy. */
-static bool emit_has_cell_entry(EmitCtx *ctx, IronLIR_Func *fn) {
+static bool emit_type_has_cells(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_ENUM && t->enu.payload_is_boxed;
+}
+
+/* A parameter that is a recursive enum, passed by value. */
+static bool emit_param_may_be_cell(IronLIR_Func *callee, int i) {
+    return i < 32 && i < callee->param_count && emit_type_has_cells(callee->params[i].type) &&
+           !(callee->param_is_var && callee->param_is_var[i]) &&
+           !(callee->param_is_lent && callee->param_is_lent[i]) &&
+           !(callee->is_mut_receiver_method && i == 0);
+}
+
+/* Is `fn` called with a payload that is in a cell, or its result made into
+ * one? A recursive value is several words; read from its cell into the
+ * caller's frame, copied for the call and copied again into the next cell,
+ * it costs more than the call. Such a function is written as a body
+ * (`<name>__body`, compiled into each entry) and entries: the one of its
+ * name, and those the calls ask for (emit_note_entry), where the result is
+ * returned in its cell and an argument is the address of its cell. The body
+ * takes and returns values in every one: an entry reads the cells it is
+ * given before anything else runs.
+ *
+ * Not in a debugging build, where a function is one function, nor where a
+ * hint of the program is about its one copy. */
+static bool emit_has_entries(EmitCtx *ctx, IronLIR_Func *fn) {
     if (!fn || !fn->name || fn->is_extern || fn->is_library_decl || fn->block_count == 0 ||
         g_emit_line_directives || fn->multiversion || fn->target_features || fn->param_lends_source ||
         fn->dispatch_of || is_lifted_func(fn->name) || emit_func_use_sret(fn) ||
-        (fn->hints & (IRON_HINT_INLINE | IRON_HINT_NOINLINE | IRON_HINT_COLD)) ||
-        !fn->return_type || fn->return_type->kind != IRON_TYPE_ENUM ||
-        !fn->return_type->enu.payload_is_boxed)
+        (fn->hints & (IRON_HINT_INLINE | IRON_HINT_NOINLINE | IRON_HINT_COLD)))
         return false;
-    if (!ctx->cell_entries_known) {
-        ctx->cell_entries_known = true;
+    if (!ctx->entries_known) {
+        ctx->entries_known = true;
         for (int fi = 0; fi < ctx->module->func_count; fi++) {
             IronLIR_Func *caller = ctx->module->funcs[fi];
             for (int bi = 0; caller && bi < caller->block_count; bi++) {
                 IronLIR_Block *block = caller->blocks[bi];
                 for (int ii = 0; ii < block->instr_count; ii++) {
+                    IronLIR_Instr *in = block->instrs[ii];
+                    if (in->kind != IRON_LIR_CALL) continue;
                     int slot;
-                    if (!emit_boxed_in_block(caller, block, ii, &slot)) continue;
-                    const char *name = emit_direct_callee_name(caller, block->instrs[ii]);
-                    if (name) shput(ctx->cell_entries, name, true);
+                    bool wanted = emit_boxed_in_block(caller, block, ii, &slot) != NULL;
+                    for (int k = 0; !wanted && k < in->call.arg_count; k++) {
+                        IronLIR_Instr *d = emit_def_instr(caller, in->call.args[k]);
+                        wanted = d && d->kind == IRON_LIR_GET_FIELD && emit_type_has_cells(d->type) &&
+                                 emit_field_is_boxed_payload(caller, d);
+                    }
+                    const char *name = wanted ? emit_direct_callee_name(caller, in) : NULL;
+                    if (name) shput(ctx->entry_funcs, name, true);
                 }
             }
         }
     }
-    return shgeti(ctx->cell_entries, fn->name) >= 0;
+    return shgeti(ctx->entry_funcs, fn->name) >= 0;
 }
 
-/* The two entries of a function whose body was written as `<name>__body`. */
-static void emit_split_entries(EmitCtx *ctx, IronLIR_Func *fn) {
-    Iron_StrBuf *out = &ctx->implementations;
-    const char *name = emit_mangle_func_name(fn->name, ctx->arena);
-    for (int cell = 0; cell < 2; cell++) {
-        ctx->signature_form = cell ? EMIT_SIG_CELL : EMIT_SIG_PLAIN;
-        if (cell) {
-            iron_strbuf_appendf(&ctx->prototypes, "__attribute__((unused)) static ");
-            emit_func_signature(&ctx->prototypes, fn, ctx, true);
-            iron_strbuf_appendf(out, "static ");
+static IronLIR_Func *emit_entry_callee(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call) {
+    const char *name = emit_direct_callee_name(fn, call);
+    IronLIR_Func *callee = name ? emit_find_lir_func_by_name(ctx, name) : NULL;
+    return callee && callee->param_count == call->call.arg_count && emit_has_entries(ctx, callee) ? callee : NULL;
+}
+
+/* Is `value`, a payload read from its cell, an argument of a call that can
+ * take the cell? */
+static bool emit_cell_is_argument(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId value) {
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            for (int i = 0; in->kind == IRON_LIR_CALL && i < in->call.arg_count; i++) {
+                if (in->call.args[i] != value) continue;
+                IronLIR_Func *callee = emit_entry_callee(ctx, fn, in);
+                if (callee && emit_param_may_be_cell(callee, i)) return true;
+            }
         }
-        emit_func_signature(out, fn, ctx, false);
-        ctx->signature_form = EMIT_SIG_PLAIN;
-        iron_strbuf_appendf(out, " {\n    return ");
-        if (cell) iron_strbuf_appendf(out, "%s_cell(", emit_type_to_c(fn->return_type, ctx));
-        iron_strbuf_appendf(out, "%s__body(", name);
-        for (int i = 0; i < fn->param_count; i++) {
-            const char *arg = emit_vname(i + 1);
-            iron_strbuf_appendf(out, "%s%s", i ? ", " : "", arg);
-            if ((fn->param_is_var && fn->param_is_var[i]) || (fn->param_is_lent && fn->param_is_lent[i]) ||
-                !fn->params[i].type || fn->params[i].type->kind != IRON_TYPE_ARRAY)
-                continue;
-            ArrayParamMode mode = emit_get_array_param_mode(ctx, fn->name, i);
-            if (mode == ARRAY_PARAM_CONST_PTR || mode == ARRAY_PARAM_MUT_PTR)
-                iron_strbuf_appendf(out, ", %s_len", arg);
-        }
-        iron_strbuf_appendf(out, "%s);\n}\n", cell ? ")" : "");
+    return false;
+}
+
+/* The arguments of `call` that were read from a cell nothing can have
+ * released since (iron_lir_may_free_between): the callee may read the cell
+ * itself. A cell is never written once it is made. */
+static unsigned emit_cell_args(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call) {
+    if (hmlen(ctx->cell_named) == 0 || call->call.self_by_addr) return 0;
+    IronLIR_Func *callee = emit_entry_callee(ctx, fn, call);
+    unsigned mask = 0;
+    for (int i = 0; callee && i < call->call.arg_count; i++) {
+        if (!emit_param_may_be_cell(callee, i) || hmgeti(ctx->cell_named, call->call.args[i]) < 0 ||
+            (call->call.args_by_addr && call->call.args_by_addr[i]) ||
+            !iron_type_equals(emit_get_value_type(fn, call->call.args[i]), callee->params[i].type))
+            continue;
+        if (!ctx->cell_summaries) ctx->cell_summaries = iron_lir_compute_func_summaries(ctx->module);
+        if (!iron_lir_may_free_between(fn, emit_def_instr(fn, call->call.args[i]), call, ctx->cell_summaries))
+            mask |= 1u << i;
     }
+    return mask;
+}
+
+/* The end of the name of the entry a call uses, which is written once the
+ * bodies are (emit_entries). */
+static const char *emit_note_entry(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call,
+                                   bool cell_result, unsigned cell_args) {
+    if (!cell_result && !cell_args) return "";
+    char suffix[40];
+    if (cell_args) snprintf(suffix, sizeof(suffix), "%s_at%x", cell_result ? "__cell" : "_", cell_args);
+    else snprintf(suffix, sizeof(suffix), "__cell");
+    const char *kept = iron_arena_strdup(ctx->arena, suffix, strlen(suffix));
+    IronLIR_Func *callee = emit_find_lir_func_by_name(ctx, emit_direct_callee_name(fn, call));
+    for (ptrdiff_t i = 0; i < arrlen(ctx->entries); i++)
+        if (ctx->entries[i].fn == callee && strcmp(ctx->entries[i].suffix, kept) == 0) return kept;
+    EmitEntry e = { callee, kept, cell_result, cell_args };
+    arrput(ctx->entries, e);
+    return kept;
+}
+
+static void emit_entry(EmitCtx *ctx, const EmitEntry *e) {
+    Iron_StrBuf *out = &ctx->implementations;
+    IronLIR_Func *fn = e->fn;
+    ctx->signature_suffix = e->suffix;
+    ctx->signature_cell_result = e->cell_result;
+    ctx->signature_cell_args = e->cell_args;
+    if (*e->suffix) {
+        iron_strbuf_appendf(&ctx->prototypes, "static ");
+        emit_func_signature(&ctx->prototypes, fn, ctx, true);
+        iron_strbuf_appendf(out, "static ");
+    }
+    emit_func_signature(out, fn, ctx, false);
+    ctx->signature_suffix = NULL;
+    ctx->signature_cell_result = false;
+    ctx->signature_cell_args = 0;
+    iron_strbuf_appendf(out, " {\n    %s", fn->return_type && fn->return_type->kind != IRON_TYPE_VOID ? "return " : "");
+    if (e->cell_result) iron_strbuf_appendf(out, "%s_cell(", emit_type_to_c(fn->return_type, ctx));
+    iron_strbuf_appendf(out, "%s__body(", emit_mangle_func_name(fn->name, ctx->arena));
+    for (int i = 0; i < fn->param_count; i++) {
+        const char *arg = emit_vname(i + 1);
+        iron_strbuf_appendf(out, "%s%s%s", i ? ", " : "", i < 32 && (e->cell_args >> i) & 1 ? "*" : "", arg);
+        if ((fn->param_is_var && fn->param_is_var[i]) || (fn->param_is_lent && fn->param_is_lent[i]) ||
+            !fn->params[i].type || fn->params[i].type->kind != IRON_TYPE_ARRAY)
+            continue;
+        ArrayParamMode mode = emit_get_array_param_mode(ctx, fn->name, i);
+        if (mode == ARRAY_PARAM_CONST_PTR || mode == ARRAY_PARAM_MUT_PTR)
+            iron_strbuf_appendf(out, ", %s_len", arg);
+    }
+    iron_strbuf_appendf(out, "%s);\n}\n", e->cell_result ? ")" : "");
+}
+
+/* The entries the calls of the program ask for (emit_note_entry). */
+void emit_entries(EmitCtx *ctx) {
+    for (ptrdiff_t i = 0; i < arrlen(ctx->entries); i++) emit_entry(ctx, &ctx->entries[i]);
+    arrfree(ctx->entries);
+    shfree(ctx->entry_funcs);
+    if (ctx->cell_summaries) iron_lir_func_summaries_free(ctx->cell_summaries);
+    ctx->cell_summaries = NULL;
 }
 
 /* One instruction of a block, and the cell of its result where the result
@@ -19411,7 +19531,7 @@ static void emit_block_instr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
     snprintf(cell, sizeof(cell), "__box_%u_%d", (unsigned)parent->id, slot);
     const char *callee = emit_direct_callee_name(fn, in);
     bool hoisted = ctx->phi_hoisted && hmgeti(ctx->phi_hoisted, in->id) >= 0;
-    if (!hoisted && callee && emit_has_cell_entry(ctx, emit_find_lir_func_by_name(ctx, callee))) {
+    if (!hoisted && callee && emit_has_entries(ctx, emit_find_lir_func_by_name(ctx, callee))) {
         ctx->cell_result = cell;
         emit_instr(sb, in, fn, ctx);
         ctx->cell_result = NULL;
@@ -20177,7 +20297,7 @@ static void emit_func_body_named(EmitCtx *ctx, IronLIR_Func *fn) {
             iron_strbuf_free(&body);
         } else {
             emit_func_body_into(ctx, fn, &ctx->implementations);
-            if (emit_has_cell_entry(ctx, fn)) emit_split_entries(ctx, fn);
+            if (emit_has_entries(ctx, fn)) emit_entry(ctx, &(EmitEntry){ fn, "", false, 0 });
         }
         if (fn->target_features)
             iron_strbuf_appendf(&ctx->implementations, "\n#undef IRON_SIMD_LOCAL_FEATURES\n#define IRON_SIMD_LOCAL_FEATURES 0u\n");
@@ -20796,6 +20916,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         ctx->inline_eligible = NULL;
         hmfree(ctx->boxed_early);
         ctx->boxed_early = NULL;
+        hmfree(ctx->cell_named);
+        ctx->cell_named = NULL;
         hmfree(ctx->value_block);
         ctx->value_block = NULL;
 
@@ -21271,12 +21393,12 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         iron_strbuf_appendf(sb, "#else\n");
     }
     if (fn->multiversion) iron_strbuf_appendf(sb, "IRON_SIMD_CLONE ");
-    if (emit_has_cell_entry(ctx, fn)) {
+    if (emit_has_entries(ctx, fn)) {
         iron_strbuf_appendf(sb, "static inline __attribute__((always_inline)) ");
-        ctx->signature_form = EMIT_SIG_BODY;
+        ctx->signature_suffix = "__body";
     }
     emit_func_signature(sb, fn, ctx, false);
-    ctx->signature_form = EMIT_SIG_PLAIN;
+    ctx->signature_suffix = NULL;
     iron_strbuf_appendf(sb, " {\n");
     if (windows_homes) iron_strbuf_appendf(sb, "#endif\n");
     if (g_emit_count_allocations) iron_strbuf_appendf(sb, "    IRON_ALLOC_FUNCTION;\n");
@@ -23330,6 +23452,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
         }
         emit_func_body(&ctx, fn);
     }
+    emit_entries(&ctx);
     emit_unbuilt_closure_envs(&ctx, module);
 
     /* ── Test build: a main that lists and runs the `test` functions ──── */

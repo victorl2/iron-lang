@@ -402,6 +402,13 @@ typedef uint32_t stbir_uint32;
 typedef uint64_t stbir_uint64;
 #endif
 
+// Iron: 4 or 8 bytes at an address that need not be aligned for them: an access through an int pointer
+// is undefined there. The value is read whole before it is written, as the two may overlap. It compiles
+// to the same one load and one store.
+#include <string.h>
+#define STBIR__COPY4( dest, src ) { stbir_uint32 stbir__c4; memcpy( &stbir__c4, (src), 4 ); memcpy( (dest), &stbir__c4, 4 ); }
+#define STBIR__COPY8( dest, src ) { stbir_uint64 stbir__c8; memcpy( &stbir__c8, (src), 8 ); memcpy( (dest), &stbir__c8, 8 ); }
+
 #ifndef STBIRDEF
 #ifdef STB_IMAGE_RESIZE_STATIC
 #define STBIRDEF static
@@ -2708,7 +2715,7 @@ static void stbir_overlapping_memcpy( void * dest, void const * src, size_t byte
   do
   {
     STBIR_SIMD_NO_UNROLL(sd);
-    *(int*)( sd + ofs_to_dest ) = *(int*) sd;
+    STBIR__COPY4( sd + ofs_to_dest, sd );
     sd += 4;
   } while ( sd < s_end );
 }
@@ -2864,10 +2871,10 @@ static void stbir_overlapping_memcpy( void * dest, void const * src, size_t byte
       {
         int a,b;
         STBIR_NO_UNROLL(sd);
-        a = ((int*)sd)[0];
-        b = ((int*)sd)[1];
-        ((int*)( sd + ofs_to_dest ))[0] = a;
-        ((int*)( sd + ofs_to_dest ))[1] = b;
+        STBIR__COPY4( &a, sd );
+        STBIR__COPY4( &b, sd + 4 );
+        STBIR__COPY4( sd + ofs_to_dest, &a );
+        STBIR__COPY4( sd + ofs_to_dest + 4, &b );
         sd += 8;
       } while ( sd < s_end8 );
     }
@@ -2880,7 +2887,7 @@ static void stbir_overlapping_memcpy( void * dest, void const * src, size_t byte
   do
   {
     STBIR_NO_UNROLL(sd);
-    *(int*)( sd + ofs_to_dest ) = *(int*) sd;
+    STBIR__COPY4( sd + ofs_to_dest, sd );
     sd += 4;
   } while ( sd < s_end );
 }
@@ -3695,12 +3702,12 @@ static void stbir__cleanup_gathered_coefficients( stbir_edge edge, stbir__filter
 
 static int stbir__pack_coefficients( int num_contributors, stbir__contributors* contributors, float * coefficents, int coefficient_width, int widest, int row0, int row1 ) 
 {
-  #define STBIR_MOVE_1( dest, src ) { STBIR_NO_UNROLL(dest); ((stbir_uint32*)(dest))[0] = ((stbir_uint32*)(src))[0]; }
-  #define STBIR_MOVE_2( dest, src ) { STBIR_NO_UNROLL(dest); ((stbir_uint64*)(dest))[0] = ((stbir_uint64*)(src))[0]; }
+  #define STBIR_MOVE_1( dest, src ) { STBIR_NO_UNROLL(dest); STBIR__COPY4( dest, src ); }
+  #define STBIR_MOVE_2( dest, src ) { STBIR_NO_UNROLL(dest); STBIR__COPY8( dest, src ); }
   #ifdef STBIR_SIMD
   #define STBIR_MOVE_4( dest, src ) { stbir__simdf t; STBIR_NO_UNROLL(dest); stbir__simdf_load( t, src ); stbir__simdf_store( dest, t ); }
   #else
-  #define STBIR_MOVE_4( dest, src ) { STBIR_NO_UNROLL(dest); ((stbir_uint64*)(dest))[0] = ((stbir_uint64*)(src))[0]; ((stbir_uint64*)(dest))[1] = ((stbir_uint64*)(src))[1]; }
+  #define STBIR_MOVE_4( dest, src ) { STBIR_NO_UNROLL(dest); STBIR__COPY8( dest, src ); STBIR__COPY8( (dest)+2, (src)+2 ); }
   #endif
 
   int row_end = row1 + 1;
@@ -8444,7 +8451,7 @@ static void STBIR__CODER_NAME( stbir__encode_uint8_linear_scaled )( void * outpu
     stbir__simdf_madd( e0, STBIR__CONSTF(STBIR_simd_point5), STBIR__CONSTF(STBIR_max_uint8_as_float), e0 );
     stbir__encode_simdf4_unflip( e0 );
     stbir__simdf_pack_to_8bytes( i0, e0, e0 );  // only use first 4
-    *(int*)(output-4) = stbir__simdi_to_int( i0 );
+    { int four = stbir__simdi_to_int( i0 ); STBIR__COPY4( output-4, &four ); }
     output += 4;
     encode += 4;
   }
@@ -8656,7 +8663,7 @@ static void STBIR__CODER_NAME( stbir__encode_uint8_linear )( void * outputp, int
     stbir__simdf_add( e0, STBIR__CONSTF(STBIR_simd_point5), e0 );
     stbir__encode_simdf4_unflip( e0 );
     stbir__simdf_pack_to_8bytes( i0, e0, e0 );  // only use first 4
-    *(int*)(output-4) = stbir__simdi_to_int( i0 );
+    { int four = stbir__simdi_to_int( i0 ); STBIR__COPY4( output-4, &four ); }
     output += 4;
     encode += 4;
   }

@@ -64,7 +64,7 @@ given another value).
 Every cell is one program, written twice: the change under the list the
 view came from (`break`) and under another list of the same type (`near`).
 A break is E0377 with --borrow-check=on and strict and, for the functions
-that carry //iron:borrow, in the default mode; a near miss is accepted in
+that carry //iron:borrow, without the checker; a near miss is accepted in
 the three modes, but where a function value of an origin the code does not
 show is called (`stored`, and every call after `fnparam`): it may change
 every place it can reach (#2376), so the near miss is E0377 too.
@@ -469,7 +469,7 @@ def observe(ironc, work, cell, runs):
     with open(path, "w") as f:
         f.write(program(*cell))
     verdicts = []
-    for mode in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
+    for mode in (["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]):
         rc, out = run([ironc, "check", path] + mode, work)
         if rc == 124:
             return f"{name}: timeout"
@@ -511,13 +511,13 @@ def near_misses(ironc, tests, work, name="view_part_near_misses"):
         return [f"missing fixture: {path}"]
     with open(path[:-len(".iron")] + ".expected") as f:
         expected_out = f.read()
-    for mode in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
+    for mode in (["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]):
         rc, out = run([ironc, "check", path] + mode, work)
         if rc != 0:
             return [f"near misses rejected ({' '.join(mode) or 'default'}):\n{out[:2000]}"]
     for flavor in ([], ["--release"]):
         what = " ".join(flavor) or "default"
-        rc, out = run([ironc, "build"] + flavor + [path, "-o", "near.bin"], work)
+        rc, out = run([ironc, "build", "--borrow-check=off"] + flavor + [path, "-o", "near.bin"], work)
         if rc != 0:
             return [f"near misses do not build ({what}):\n{out[:2000]}"]
         p = subprocess.run(["valgrind", "-q", "--error-exitcode=77", "--leak-check=full",

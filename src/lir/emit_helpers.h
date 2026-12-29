@@ -21,12 +21,22 @@
 #include "analyzer/types.h"
 #include "diagnostics/diagnostics.h"
 #include "lir/fusion_safety.h"
+#include "lir/func_summary.h"
 
 /* ── Loop fusion chain types (Phase 49) ──────────────────────────────────── */
 
 /* The members of a function's first parameter (self) that it may write
  * (emit_c.c emit_self_writes). */
 
+/* An entry of a function besides the one of its name (emit_has_entries):
+ * the end of its name, whether the result is returned in its cell, and the
+ * parameters that are the address of a cell. */
+typedef struct {
+    IronLIR_Func *fn;
+    const char   *suffix;
+    bool          cell_result;
+    unsigned      cell_args;
+} EmitEntry;
 
 typedef struct {
     IronLIR_ValueId call_vid;      /* ValueId of the CALL instruction */
@@ -224,12 +234,19 @@ typedef struct {
      * value they are a payload of (emit_box_early) */
     struct { IronLIR_ValueId key; bool value; } *boxed_early;
     /* the name of the cell the result of the call written next goes to
-     * (emit_block_instr), and the functions with an entry that returns its
-     * result in a cell (emit_has_cell_entry) */
+     * (emit_block_instr) */
     const char *cell_result;
-    struct { char *key; bool value; } *cell_entries;
-    bool cell_entries_known;
-    enum { EMIT_SIG_PLAIN, EMIT_SIG_BODY, EMIT_SIG_CELL } signature_form;
+    /* per function: payloads whose cell has a name (`__at_<id>`) */
+    struct { IronLIR_ValueId key; bool value; } *cell_named;
+    /* functions written as a body and entries (emit_has_entries), the
+     * entries the calls use, and the form emit_func_signature writes */
+    struct { char *key; bool value; } *entry_funcs;
+    bool entries_known;
+    EmitEntry *entries;
+    IronLIR_FuncSummaryEntry *cell_summaries;
+    const char *signature_suffix;
+    bool signature_cell_result;
+    unsigned signature_cell_args;
     /* per function: values that only name the element a `for` variable's
      * view is held at (emit_note_view_places); written where they are used */
     struct { IronLIR_ValueId key; bool value; } *view_place_only;
@@ -704,9 +721,9 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type);
 void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type);
 
 /* Phase 33 STDLIB-08 (Plan 33-05): synthesize the per-T Channel glue.
- *   - Iron_Channel_<T>_send(Iron_Channel*, T)  heap-boxes the value, enqueues
- *   - Iron_Channel_<T>_recv(Iron_Channel*) -> T dequeues, unboxes, frees
- * Iron_Channel_<T>_new is the bare runtime Iron_channel_create(capacity).
+ *   - Iron_Channel_<T>_new(capacity)         -> Iron_Channel* of slots of T
+ *   - Iron_Channel_<T>_send(Iron_Channel*, T)  moves the value into the ring
+ *   - Iron_Channel_<T>_recv(Iron_Channel*) -> T moves the oldest one out
  * Idempotent via emitted_channels. */
 void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type);
 
@@ -826,6 +843,8 @@ void emit_ctx_cleanup(EmitCtx *ctx);
 void emit_func_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
                          EmitCtx *ctx, bool with_newline);
 void emit_func_body(EmitCtx *ctx, IronLIR_Func *fn);
+/* The further entries of functions that calls use; after every body. */
+void emit_entries(EmitCtx *ctx);
 
 /* The file-scope definition of module global `g` (emit_c.c): a zero-
  * initialized static, or for constant data a `static const` with its

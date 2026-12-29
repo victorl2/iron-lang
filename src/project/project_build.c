@@ -1774,6 +1774,15 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         free(proj_dir); free(toml_path); iron_toml_free(proj);
         return 1;
     }
+#ifdef _WIN32
+    /* ironc has no archive path on Windows (invoke_clang_compile_only): it
+     * would link the library as a program, which has no main. */
+    if (is_lib) {
+        iron_print_error(colors, "library packages cannot be built on Windows yet");
+        free(proj_dir); free(toml_path); iron_toml_free(proj);
+        return 1;
+    }
+#endif
     if (cross) {
         char target_sub[4096];
         snprintf(target_sub, sizeof(target_sub), "%s/target/%s", proj_dir, target);

@@ -28,6 +28,19 @@ iron = ">= 4.1.0"       # optional minimum compiler version
 ```
 
 <!-- unreleased -->
+### The borrow checker is on by default
+
+`iron` and `ironc` refuse a program that uses a pointer after its storage is
+gone, changes a list while it is iterated or lent, or shares unlocked data
+between threads (`E0374` to `E0380`). Fix the program: copy what you need
+out first, end the loop before the change, keep shared state inside a
+`Mutex`. A function that calls an `extern func` or uses raw memory is
+marked `//iron:noborrow: <reason>`. `--borrow-check=off`, or
+`borrow_check = "off"` under `[package]`, builds without the checker; the
+run-time checks stay.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 ### Diagnostics as JSON
 
 `--format=json` on `iron check`, `iron build` and `iron test` (and on
@@ -669,7 +682,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 |---|---|---|
 | `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, <!-- unreleased -->`replace_file(path, content)` (a durable, atomic replacement for checkpoints: `Ok(ReplaceSync.Complete)`, `Ok(ReplaceSync.ContentsOnly)` where a directory cannot be synced, `Err(ReplaceError.NotReplaced(e))` with the old file intact, `Err(ReplaceError.Uncertain(e))` after the replacement), <!-- /unreleased -->`file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
 | `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics<!-- /unreleased --> |
-| `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, timers |
+| `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, <!-- unreleased -->`sleep_ns`, <!-- /unreleased -->timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |
 | `os` | `OS` | environment (`env`, `env_or`), `trap_shutdown_signals` / `shutdown_signal` (an `Int?`: `null` until a signal arrives), `exit` (a status of 0 to 255, anything else panics), `pid`, `cpu_count` |
 | `log` | `Log` | `info`, `warn`, `error`, `debug`, `set_level` |

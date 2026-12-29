@@ -2838,6 +2838,10 @@ int  iron_thread_create(iron_thread_t *t, void *(*fn)(void *), void *arg);
 /* Names the calling thread (a spawned task's `spawn("name")`), as the
  * debugger's threads view and crash reports show it. */
 void iron_thread_set_name(const char *name);
+/* The name this thread was given last ("" when none), at most as long as
+ * the debuggers show. */
+typedef struct { char text[64]; } iron_thread_name_t;
+void iron_thread_get_name(iron_thread_name_t *out);
 /* The OS id of the calling thread, as debuggers show it (Linux tid,
  * macOS thread id, Windows thread id). */
 uint64_t iron_thread_os_id(void);
@@ -3472,22 +3476,21 @@ uint64_t Iron_pool_submit_wait(Iron_Pool *pool,
 /* ── Iron_Handle (future for spawn/await) ────────────────────────────────────
  * Created by spawn; awaited with Iron_handle_wait(). A program holds it
  * through a ticket (iron_task_ticket_create), whose end waits for a task
- * nobody awaited (#3296). `abandoned`: the task has no handle any more
- * (iron_handle_detach) and releases itself when it finishes. A panic in
- * the task ends the program.
+ * nobody awaited (#3296). A panic in the task ends the program.
  */
 typedef struct Iron_Handle {
     iron_thread_t   thread;
-    bool            pooled;
-    bool            abandoned;
+    Iron_Pool      *pool;       /* it is a job of, or NULL: it has its own thread */
+    _Atomic uint32_t state;     /* how far it is: TASK_* in iron_threads.c */
     bool            boxed_result;
     void          (*drop_result)(void *slot);
-    bool            done;
     void           *result;
     void           *lent;       /* what the starter told, then what the task tells (iron_lent_tell) */
     bool            lent_stop;  /* iron_lent_awaited_take of the starter */
-    iron_mutex_t    lock;
-    iron_cond_t     cond;
+    /* What it runs: one of the two. */
+    void          (*fn)(void *);
+    void          (*result_fn)(void *, struct Iron_Handle *);
+    void           *arg;
 } Iron_Handle;
 
 uint8_t *IronWorkerPoolOpen(const char *name, int64_t workers);
@@ -3522,29 +3525,30 @@ Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *), const char *name);
  */
 typedef struct Iron_Channel Iron_Channel;
 
-/* Channel API */
-Iron_Channel *Iron_channel_create(int capacity);
-/* `Channel[T](capacity)`: a capacity below 1 or above INT_MAX is a panic
- * with the Iron line of the call (#1878). */
-Iron_Channel *(Iron_channel_create_i64)(int64_t capacity, const char *site_file,
-                                        int site_line);
-#define Iron_channel_create_i64(...) (Iron_channel_create_i64)(__VA_ARGS__, IRON_SITE)
+/* Channel API. `Channel[T](capacity)` holds items of `item_size` bytes: put
+ * moves the item in, take moves the oldest one out. A capacity below 1 or
+ * above INT_MAX is a panic with the Iron line of the call (#1878). */
+Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
+                                       const char *site_file, int site_line);
+#define Iron_channel_create_of(...) (Iron_channel_create_of)(__VA_ARGS__, IRON_SITE)
+void          Iron_channel_put(Iron_Channel *ch, const void *item);
+void          Iron_channel_take(Iron_Channel *ch, void *out);
 void          Iron_channel_retain(Iron_Channel *ch);
-void          Iron_channel_send(Iron_Channel *ch, void *item);
-void         *Iron_channel_recv(Iron_Channel *ch);
-bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
+/* The items nobody received are given to `elem_drop`, in their slots; the
+ * per-T glue (emit_helpers.c) passes the destructor of the element type
+ * when it has one. */
+void          Iron_channel_destroy_with(Iron_Channel *ch,
+                                        void (*elem_drop)(void *));
 void          Iron_channel_destroy(Iron_Channel *ch);
 /* The shares of a channel, and the items in its queue, for the question
  * whether an object ends with it (iron_lent_ends_behind). */
 uint64_t      Iron_channel_shares(Iron_Channel *ch);
 void          Iron_channel_lent_ends(Iron_Channel *ch, IronLentEnds *to, IronLentEndsFn ends);
-/* Phase 37 rc-balance (M5): element-drop-aware destroy. Runs `elem_drop` on
- * each still-queued box payload before freeing the box (NULL = free only —
- * the historical behavior Iron_channel_destroy preserves). The per-T glue
- * (emit_helpers.c) passes the element type's destructor trampoline when T
- * has a drop/close obligation. */
-void          Iron_channel_destroy_with(Iron_Channel *ch,
-                                        void (*elem_drop)(void *));
+/* A channel of pointers, for C callers. */
+Iron_Channel *Iron_channel_create(int capacity);
+void          Iron_channel_send(Iron_Channel *ch, void *item);
+void         *Iron_channel_recv(Iron_Channel *ch);
+bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
 
 /* ── Iron_Mutex (value-wrapping mutex) ───────────────────────────────────────
  * Wraps a value so that all access must go through lock/unlock.

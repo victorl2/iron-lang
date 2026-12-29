@@ -98,7 +98,7 @@ def fmt(ironc, text, work, env):
 def check(ironc, text, work, env):
     path = os.path.join(work, 'chk.iron')
     write(path, text)
-    rc, _, err = run([ironc, 'check', path], env=env)
+    rc, _, err = run([ironc, 'check', '--borrow-check=off', path], env=env)
     diags = []
     for line in err.splitlines():
         m = DIAG_HEAD.match(line)
@@ -378,7 +378,7 @@ def build_and_run(ironc, text, work, env, tag):
     src = os.path.join(work, f'run_{tag}.iron')
     write(src, text)
     exe = os.path.join(work, f'run_{tag}')
-    rc, _, err = run([ironc, 'build', src, '-o', exe], timeout=300, env=env)
+    rc, _, err = run([ironc, 'build', '--borrow-check=off', src, '-o', exe], timeout=300, env=env)
     if rc != 0:
         return None
     # the program's own outcome, panics and hangs included: compared, not judged

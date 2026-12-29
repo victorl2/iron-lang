@@ -10,13 +10,13 @@ strings, optionals, results, closures, tasks with channels and a mutex.
   reject/<area>/<name>.iron   a program with an ordinary mistake; its first
                               line is `// expect: E0NNN` and the checker must
                               report that code with --borrow-check=on and strict;
-                              `// expect: E0NNN every build` adds the default
-                              mode (an error conventional code gets with no
-                              marker, as the turns of a parallel `for`)
+                              `// expect: E0NNN every build` adds
+                              --borrow-check=off (an error of a build
+                              without the checker, as the turns of a parallel `for`)
 
-Every correct program is checked in three modes (the default,
---borrow-check=on, --borrow-check=strict), built, run and its output
-compared; with --valgrind the binary also runs under valgrind. A failure
+Every correct program is checked in three modes (--borrow-check=off,
+--borrow-check=on, --borrow-check=strict), built with the checker off, run
+and its output compared; with --valgrind the binary also runs under valgrind. A failure
 is one of:
 
   rejected:<mode>:<code>   a correct program the checker rejects
@@ -42,7 +42,7 @@ import subprocess
 import sys
 import tempfile
 
-MODES = [("default", []), ("on", ["--borrow-check=on"]), ("strict", ["--borrow-check=strict"])]
+MODES = [("off", ["--borrow-check=off"]), ("on", ["--borrow-check=on"]), ("strict", ["--borrow-check=strict"])]
 CODE_RE = re.compile(r"error\[(E\d+)\]")
 TIMEOUT = 120
 
@@ -80,10 +80,10 @@ def check_program(ironc, path, work, valgrind):
         if rc != 0:
             failures.append("rejected:%s:%s" % (mode, first_code(out + err)))
             detail.append(err.strip() or out.strip())
-    if any(f.startswith("rejected:default") for f in failures):
+    if any(f.startswith("rejected:off") for f in failures):
         return failures, detail
     binary = os.path.join(work, "prog")
-    rc, out, err = run([ironc, "build", path, "-o", binary], cwd=work, timeout=600)
+    rc, out, err = run([ironc, "build", "--borrow-check=off", path, "-o", binary], cwd=work, timeout=600)
     if rc != 0:
         failures.append("c-failure")
         detail.append((err.strip() or out.strip())[-2000:])
@@ -119,9 +119,9 @@ def check_package(iron, path, work, valgrind):
         if rc != 0:
             failures.append("rejected:%s:%s" % (mode, first_code(out + err)))
             detail.append(err.strip() or out.strip())
-    if any(f.startswith("rejected:default") for f in failures):
+    if any(f.startswith("rejected:off") for f in failures):
         return failures, detail
-    rc, out, err = run([iron, "build"], cwd=pkg, timeout=600)
+    rc, out, err = run([iron, "build", "--borrow-check=off"], cwd=pkg, timeout=600)
     if rc != 0:
         failures.append("c-failure")
         detail.append((err.strip() or out.strip())[-2000:])
