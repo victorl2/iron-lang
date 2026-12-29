@@ -11,14 +11,14 @@ run it. Each program is checked twice in every mode of the borrow checker:
   - as it is, where it has to be rejected in each of them (E0208, or E0379
     where the thread rule finds it);
   - with a closure that only reads in place of the one that writes, where
-    the default mode has to accept it.
+    it has to be accepted with the checker off.
 
 The second half holds the rule to closures that race with nothing: state
 the turn or the closure made itself, a loop whose turns run one at a time, a
 closure no turn runs.
 
-KNOWN names the cells a default build still accepts, with the issue that
-holds them.
+KNOWN names the cells still accepted with the checker off, with the issue
+that holds them.
 """
 import concurrent.futures
 import os
@@ -155,6 +155,8 @@ ROUTES = {
     'each_in_closure': 'val g = func(k: Int) { each(f) }\n    g(1)',
 }
 
+OFF = ['--borrow-check=off']
+
 # (write, place, route) -> issue; `*` is any.
 KNOWN = {('*', '*', r): 3798 for r in
          ('field_second_name', 'object_given', 'field_list', 'enum', 'elements_twice', 'higher_order')}
@@ -279,23 +281,23 @@ def main():
             name = '_'.join(c)
             racy, reads = (write_file(name + s, t) for s, t in zip(('', '_reads'), program(*c)))
             issue = known(c)
-            for mode in ([], ['--borrow-check=on'], ['--borrow-check=strict']):
+            for mode in (OFF, ['--borrow-check=on'], ['--borrow-check=strict']):
                 got, _ = codes(ironc, racy, mode)
                 race = [g for g in got if g in ('E0208', 'E0379', 'E0380')]
-                # Another code in the default mode is an error of the
+                # Another code with the checker off is an error of the
                 # generator's; the checked modes have more to say.
-                held = race and (mode or race == got)
-                if mode or not issue:
+                held = race and (mode != OFF or race == got)
+                if mode != OFF or not issue:
                     if not held:
                         return '%s %s: got %s, want E0208 or E0379' % (name, mode, got)
                 elif got:
                     return '%s: rejected now (%s): take it out of KNOWN (#%s)' % (name, got, issue)
-            got, rc = codes(ironc, reads, [])
+            got, rc = codes(ironc, reads, OFF)
             return '%s with a closure that reads: got %s' % (name, got) if got or rc else None
 
         def accepted(item):
             name, body = item
-            got, rc = codes(ironc, write_file('ok_' + name, PRELUDE + 'func main() {\n    ' + body + '\n}\n'), [])
+            got, rc = codes(ironc, write_file('ok_' + name, PRELUDE + 'func main() {\n    ' + body + '\n}\n'), OFF)
             return 'accepted/%s: got %s' % (name, got) if got or rc else None
 
         with concurrent.futures.ThreadPoolExecutor(jobs) as pool:

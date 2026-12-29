@@ -4,7 +4,7 @@
 # changes an outer binding called anywhere in an expression or a
 # condition. Every parallel_write_*.iron fixture must be rejected with
 # exactly the errors its marks name, one for each code written after `//`
-# on the line, and no other error, in the default mode and under
+# on the line, and no other error, without the checker and under
 # --borrow-check=on and strict. The unmarked lines do the same to locals
 # of the iteration and to its own element, and read the outer bindings,
 # so a rule that also rejected those fails here. Order is not compared.
@@ -13,7 +13,7 @@
 # from the loop it has no error, so every marked line is rejected only
 # because the loop is parallel.
 #
-# parallel_closure_writes.iron is held to the same in the default mode
+# parallel_closure_writes.iron is held to the same with the checker off
 # alone: the checked modes also have the thread rule's errors for a closure
 # that crosses threads (#3790).
 # Usage: parallel_write_positions.sh IRONC
@@ -40,8 +40,8 @@ for f in parallel_write_*.iron parallel_closure_writes.iron; do
     # Nothing compared is no comparison (#2243: a pipeline that fails gives
     # an empty text on both sides).
     [ -n "$want" ] || { echo "FAIL $f: no marked line was read"; fail=1; }
-    modes=("" --borrow-check=on --borrow-check=strict)
-    [ "$f" = parallel_closure_writes.iron ] && modes=("")
+    modes=(--borrow-check=off --borrow-check=on --borrow-check=strict)
+    [ "$f" = parallel_closure_writes.iron ] && modes=(--borrow-check=off)
     for mode in "${modes[@]}"; do
         got=$(errors_of "$mode" "$f")
         if [ "$got" != "$want" ]; then
@@ -54,7 +54,7 @@ for f in parallel_write_*.iron parallel_closure_writes.iron; do
         echo "FAIL $f: no parallel loop found"
         fail=1
     fi
-    got=$(errors_of "" "$tmp/$f")
+    got=$(errors_of "${modes[0]}" "$tmp/$f")
     if [ -n "$got" ]; then
         echo "FAIL $f without parallel: got [$got], want no error"
         fail=1

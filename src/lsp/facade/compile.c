@@ -24,8 +24,10 @@
 #include "lsp/transport/types.h"
 #include "lsp/transport/json.h"
 #include "analyzer/analyzer.h"
+#include "analyzer/borrow_config.h"
 #include "analyzer/stdlib_prepend.h"
 #include "analyzer/stdlib_reach.h"
+#include "cli/toml.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
 #include "vendor/yyjson/yyjson.h"
@@ -390,6 +392,73 @@ static char *facade_source(struct IronLsp_Document *doc, const char *doc_file, i
     return source;
 }
 
+/* The mode `borrow_check` gives in the iron.toml of `root`: *mode is left
+ * alone when the manifest has no such key, or a value a build refuses.
+ * `"changed"` needs `git diff`, which the editor does not run: the lines
+ * it would check are not known here, so nothing is enforced. */
+static void manifest_borrow_mode(const char *root, Iron_BorrowMode *mode) {
+    char manifest[4200];
+    snprintf(manifest, sizeof(manifest), "%s/iron.toml", root);
+    IronProject *project = iron_toml_parse(manifest);
+    if (!project) return;
+    if (project->borrow_check && strcmp(project->borrow_check, "changed") == 0)
+        *mode = IRON_BORROW_OFF;
+    else
+        iron_borrow_mode_parse(project->borrow_check, mode);
+    iron_toml_free(project);
+}
+
+/* Cut `path` to the nearest directory above it that holds an iron.toml. */
+static bool cut_to_package(char *path) {
+    for (;;) {
+        char *slash = strrchr(path, '/');
+        if (!slash || slash == path) return false;
+        *slash = '\0';
+        char manifest[4200];
+        snprintf(manifest, sizeof(manifest), "%s/iron.toml", path);
+        if (path_is_file(manifest)) return true;
+    }
+}
+
+/* The borrow checker's settings for an analysis of `doc_file`, those of an
+ * `iron check` with no flag (add_borrow_args in project_build.c): the
+ * package's `borrow_check`, or the default; vendored code is off unless its
+ * own manifest says otherwise. Only the document's diagnostics are kept, so
+ * a vendored package's own setting is read for the document alone. Set
+ * before every analysis: the settings are per thread, and a worker thread
+ * analyzes documents of several packages. Returns the document's mode. */
+static Iron_BorrowMode facade_borrow_config(const char *doc_file) {
+    iron_borrow_config_reset();
+    char path[4096], root[4096];
+    if (!doc_fs_path(doc_file, path, sizeof(path))) return iron_borrow_config_default();
+    char resolved[PATH_MAX];
+    if (realpath(path, resolved) != NULL && strlen(resolved) < sizeof(path)) {
+        memcpy(path, resolved, strlen(resolved) + 1);
+        for (char *c = path; *c; c++) if (*c == '\\') *c = '/';
+    }
+    memcpy(root, path, strlen(path) + 1);
+    if (!cut_to_package(root)) return iron_borrow_config_default();
+
+    /* A package under the vendor/ of another one is vendored code. */
+    char outer[4096];
+    memcpy(outer, root, strlen(root) + 1);
+    bool vendored = cut_to_package(outer) &&
+                    strncmp(root + strlen(outer), "/vendor/", 8) == 0;
+    Iron_BorrowMode mode = vendored ? IRON_BORROW_OFF : iron_borrow_config_default();
+    manifest_borrow_mode(root, &mode);
+    iron_borrow_config_set_default(mode);
+
+    char vendor[4200];
+    snprintf(vendor, sizeof(vendor), "%s/vendor/", root);
+    iron_borrow_config_add_path(vendor, IRON_BORROW_OFF);
+    /* The document carries the name the editor gave it, not its path. */
+    if (strncmp(path, vendor, strlen(vendor)) == 0) {
+        mode = IRON_BORROW_OFF;
+        iron_borrow_config_add_path(doc_file, mode);
+    }
+    return mode;
+}
+
 /* Analyze `source` (from facade_source; NULL or without a prelude: the
  * document's own text) as `doc`. */
 static Iron_Program *facade_analyze_source(struct IronLsp_Document      *doc,
@@ -404,6 +473,7 @@ static Iron_Program *facade_analyze_source(struct IronLsp_Document      *doc,
     bool with_prelude = source && prepended > 0;
     const char *text = with_prelude ? source : (doc->text ? doc->text : "");
     size_t      text_len = with_prelude ? strlen(source) : doc->text_len;
+    facade_borrow_config(doc_file);
     Iron_AnalyzeResult r = iron_analyze_buffer(
         text, text_len, doc_file, IRON_ANALYSIS_MODE_LSP, arena, diags, cancel,
         with_prelude ? prepended + 1 : 0);
@@ -455,15 +525,16 @@ static Iron_Program *facade_analyze(struct IronLsp_Document      *doc,
  * document's URI and the whole source analyzed, its package's other files
  * and the stdlib prelude included, as read for this request. A request
  * whose text is the same byte for byte reuses it: the analysis reads
- * nothing else (the editor keeps no borrow results on disk, reads no
- * iron.toml settings and runs no comptime file reads), so it is the
- * analysis this text would get again. Any other text replaces it. */
+ * nothing else but the package's `borrow_check`, which is kept beside it
+ * (the editor keeps no borrow results on disk and runs no comptime file
+ * reads), so it is the analysis this text would get again. Any other text replaces it. */
 static pthread_mutex_t g_kept_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     bool                      valid;
     char                     *uri;
     char                     *text;     /* the analyzed source, or the document's text */
     size_t                    len;
+    Iron_BorrowMode           mode;
     Iron_Arena                arena;
     Iron_DiagList             diags;
     Iron_Program             *program;
@@ -490,8 +561,9 @@ bool ilsp_facade_analysis_acquire(struct IronLsp_Document *doc, IronLsp_Analysis
     bool with_prelude = source && prepended > 0;
     const char *text = with_prelude ? source : (doc->text ? doc->text : "");
     size_t len = with_prelude ? strlen(source) : doc->text_len;
+    Iron_BorrowMode mode = facade_borrow_config(doc_file);
     pthread_mutex_lock(&g_kept_lock);
-    bool hit = g_kept.valid && g_kept.uri && strcmp(g_kept.uri, doc_file) == 0 &&
+    bool hit = g_kept.valid && g_kept.mode == mode && g_kept.uri && strcmp(g_kept.uri, doc_file) == 0 &&
                g_kept.len == len && memcmp(g_kept.text, text, len) == 0;
     if (!hit) {
         kept_clear();
@@ -518,6 +590,7 @@ bool ilsp_facade_analysis_acquire(struct IronLsp_Document *doc, IronLsp_Analysis
         g_kept.uri = uri;
         g_kept.text = copy;
         g_kept.len = len;
+        g_kept.mode = mode;
         g_kept.valid = true;
     }
     free(source);

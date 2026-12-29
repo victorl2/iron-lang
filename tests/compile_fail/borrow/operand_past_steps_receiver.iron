@@ -1,0 +1,96 @@
+-- #1738: a receiver given by address more than 16 steps down: past the steps that
+-- are kept nothing says the place is stable.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object E {
+    var nm: String
+    init(nm: String) { self.nm = nm }
+    func bump(n: Int) -> Int {
+        self.nm = self.nm + "x"
+        return self.nm.len() + n
+    }
+}
+object N0 {
+    var es: [E]
+    init(k: Int) { self.es = [E(name(k))] }
+}
+object N1 {
+    var a: N0
+    init(k: Int) { self.a = N0(k) }
+}
+object N2 {
+    var a: N1
+    init(k: Int) { self.a = N1(k) }
+}
+object N3 {
+    var a: N2
+    init(k: Int) { self.a = N2(k) }
+}
+object N4 {
+    var a: N3
+    init(k: Int) { self.a = N3(k) }
+}
+object N5 {
+    var a: N4
+    init(k: Int) { self.a = N4(k) }
+}
+object N6 {
+    var a: N5
+    init(k: Int) { self.a = N5(k) }
+}
+object N7 {
+    var a: N6
+    init(k: Int) { self.a = N6(k) }
+}
+object N8 {
+    var a: N7
+    init(k: Int) { self.a = N7(k) }
+}
+object N9 {
+    var a: N8
+    init(k: Int) { self.a = N8(k) }
+}
+object N10 {
+    var a: N9
+    init(k: Int) { self.a = N9(k) }
+}
+object N11 {
+    var a: N10
+    init(k: Int) { self.a = N10(k) }
+}
+object N12 {
+    var a: N11
+    init(k: Int) { self.a = N11(k) }
+}
+object N13 {
+    var a: N12
+    init(k: Int) { self.a = N12(k) }
+}
+object N14 {
+    var a: N13
+    init(k: Int) { self.a = N13(k) }
+}
+object N15 {
+    var a: N14
+    init(k: Int) { self.a = N14(k) }
+}
+object N16 {
+    var a: N15
+    init(k: Int) { self.a = N15(k) }
+}
+object N17 {
+    var a: N16
+    init(k: Int) { self.a = N16(k) }
+}
+object N18 {
+    var a: N17
+    init(k: Int) { self.a = N17(k) }
+}
+var g = N18(1)
+func regrow() -> Int {
+    g.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.es = [E(name(2)), E(name(3))]
+    return 1
+}
+//iron:borrow
+func main() {
+    println("{g.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.es[0].bump(regrow())}")
+}

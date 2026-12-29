@@ -1,0 +1,12 @@
+// The marker of a method that lends its receiver's bytes is the library's
+// own (#3332): a program that writes it is told so.
+object Buffer {
+    val text: String
+
+    //iron:lends
+    func whole() -> Bytes { return self.text.bytes() }
+}
+
+func main() {
+    println("{Buffer("a").text}")
+}

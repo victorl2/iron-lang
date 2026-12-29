@@ -1,0 +1,26 @@
+-- The list a view was made of is cleared while a call is lent the variable
+-- of a loop over the view (#3105): it stops as under a call that is lent
+-- the element by its name. The object owns nothing, so no release of a part
+-- of it says that it is gone.
+nocopy object Conn {
+    var port: Int
+    init(i: Int) { self.port = i }
+}
+object Host {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+var hosts: [Host] = [Host(1), Host(2)]
+func use(h: Host, f: func() -> Void) -> Int {
+    println("before")
+    f()
+    println("after")
+    return h.c.port
+}
+func main() {
+    val view = hosts.view()
+    for h in view {
+        println("port {use(h, func() { hosts.clear() })}")
+        break
+    }
+}

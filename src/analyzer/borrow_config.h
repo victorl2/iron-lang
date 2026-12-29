@@ -23,7 +23,10 @@ typedef enum {
     IRON_BORROW_STRICT = 2
 } Iron_BorrowMode;
 
-/* Back to the default: off, no path rules. */
+/* The mode of a compile that is told nothing (#3252). */
+#define IRON_BORROW_DEFAULT IRON_BORROW_ON
+
+/* Back to the default: IRON_BORROW_DEFAULT, no path rules. */
 void iron_borrow_config_reset(void);
 
 void iron_borrow_config_set_default(Iron_BorrowMode mode);
@@ -33,7 +36,7 @@ Iron_BorrowMode iron_borrow_config_default(void);
  * with no borrow-check error at all. The few violations that are errors
  * on every build (Iron_BorrowViolation.always) are then not reported
  * either, in code whose mode is off. A package default of off, from the
- * manifest or from nothing, does not waive them. The tools that build a
+ * manifest or from `--borrow-check=off`, does not waive them. The tools that build a
  * rejected program to show what it does at run time pass the flag
  * (borrow_witness.c, the memcheck tests). */
 void iron_borrow_config_set_waived(bool waived);
