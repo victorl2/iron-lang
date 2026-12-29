@@ -1,0 +1,137 @@
+-- The reading cells of Blood's `bsqlite` suite (benches/bsqlite/bench_cell.c)
+-- on `import sqlite` (#3381): the same statements the same number of times,
+-- the values folded into the same digest.
+--
+--   sqlite_cells FIXTURES CELL
+import io
+import sqlite
+
+val BASIS: UInt = 14695981039346656037
+
+func mix(h: UInt, v: Int) -> UInt {
+    return (h ^ v.to_bits()) * 1099511628211
+}
+
+func fmix(start: UInt) -> UInt {
+    var k = start
+    k = k ^ (k >> 33)
+    k = k * 18397679294719823053
+    k = k ^ (k >> 33)
+    k = k * 14181476777654086739
+    return k ^ (k >> 33)
+}
+
+func finish(h: UInt, rows: Int) -> UInt {
+    return fmix(mix(mix(h, rows), 1146048069))
+}
+
+-- `count` keys of 1 to `most`, scattered.
+func scattered(count: Int, most: UInt, seed: UInt) -> [Int] {
+    var s = seed
+    var keys: [Int] = []
+    for i in range(count) {
+        s = s ^ (s << 13)
+        s = s ^ (s >> 7)
+        s = s ^ (s << 17)
+        keys.push(Int(s % most) + 1)
+    }
+    return keys.take()
+}
+
+func lookups(db: shared Database) -> Result[UInt, DbError] {
+    var find = try db.prepare("SELECT val FROM items WHERE id = ?1")
+    val keys = scattered(200000, 10000, 101)
+    var h = BASIS
+    var rows = 0
+    for key in keys {
+        find.bind(1, DbValue.Int(key))
+        while try find.step() {
+            h = mix(h, try find.int_or(0, 0))
+            rows += 1
+        }
+        find.reset()
+    }
+    return Result.Ok(finish(h, rows))
+}
+
+func repeated(db: shared Database, sql: String, times: Int, unordered: Bool) -> Result[UInt, DbError] {
+    var s = try db.prepare(sql)
+    val columns = s.column_count()
+    var first: UInt = 0
+    for time in range(times) {
+        var h = BASIS
+        if unordered { h = 0 }
+        var rows = 0
+        while try s.step() {
+            var row = mix(BASIS, columns)
+            for c in range(columns) { row = mix(row, try s.int_or(c, 0)) }
+            if unordered { h = h + fmix(row) } else { h = (h ^ row) * 1099511628211 }
+            rows += 1
+        }
+        s.reset()
+        val digest = finish(h, rows)
+        if time == 0 { first = digest }
+        assert(first == digest, "two runs differ")
+    }
+    return Result.Ok(first)
+}
+
+func by_index(db: shared Database) -> Result[UInt, DbError] {
+    var find = try db.prepare("SELECT id, val FROM items_idx WHERE kind = ?1")
+    var h = BASIS
+    for i in range(2000) {
+        find.bind(1, DbValue.Int((i * 37) % 1000))
+        var sum: UInt = 0
+        var rows = 0
+        while try find.step() {
+            sum = sum + fmix(mix(mix(BASIS, try find.int_or(0, 0)), try find.int_or(1, 0)))
+            rows += 1
+        }
+        h = mix((h ^ sum) * 1099511628211, rows)
+        find.reset()
+    }
+    return Result.Ok(finish(h, 2000))
+}
+
+func hex(n: UInt) -> String {
+    val digits = "0123456789abcdef"
+    var out = ""
+    for i in range(16) {
+        val d = Int((n >> UInt(60 - 4 * i)) & 15)
+        out = out + digits.byte_slice(d, d + 1)
+    }
+    return out
+}
+
+func one(folder: String, cell: String) -> Result[UInt, DbError] {
+    if cell == "noop" { return Result.Ok(BASIS) }
+    if cell == "img_pk_scatter_1" {
+        val image = IO.read_file("{folder}/fix_10k.db").expect("the image")
+        val db = try Database.from_bytes(image.bytes())
+        return lookups(db)
+    }
+    if cell == "indexed_eq_100" {
+        val db = try Database.open("{folder}/fix_100k_idx.db")
+        db.set_cache_size(67108864)
+        return by_index(db)
+    }
+    val db = try Database.open("{folder}/fix_100k_del.db")
+    db.set_cache_size(67108864)
+    if cell == "del_ro_count" { return repeated(db, "SELECT COUNT(*) FROM items", 5000, false) }
+    if cell == "del_ro_sum" { return repeated(db, "SELECT SUM(val) FROM items", 40, false) }
+    if cell == "del_ro_filt_agg" { return repeated(db, "SELECT COUNT(*), SUM(val) FROM items WHERE kind=3 AND score>50", 40, false) }
+    if cell == "del_ro_group_by" { return repeated(db, "SELECT kind, COUNT(*), SUM(val) FROM items GROUP BY kind", 10, true) }
+    if cell == "top10" { return repeated(db, "SELECT id, val FROM items WHERE kind=3 ORDER BY score DESC LIMIT 10", 30, false) }
+    if cell == "order_by_10k" { return repeated(db, "SELECT id, val FROM items WHERE id <= 10000 ORDER BY score", 30, false) }
+    if cell == "in_subq_100k" { return repeated(db, "SELECT COUNT(*) FROM items WHERE kind IN (SELECT k FROM keys)", 20, false) }
+    if cell == "join_10k_1k" { return repeated(db, "SELECT COUNT(*), SUM(a.val) FROM a JOIN b ON a.kind = b.k", 50, false) }
+    assert(false, "unknown cell: {cell}")
+    return Result.Ok(BASIS)
+}
+
+func main(args: [String]) {
+    match one(args[0], args[1]) {
+        Result.Ok(digest) -> println("workload={args[1]} digest={hex(digest)}")
+        Result.Err(e) -> assert(false, Database.describe(e))
+    }
+}
