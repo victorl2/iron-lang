@@ -108,10 +108,10 @@ Each table lists the operations of one module that can fail or report absence: t
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
 | Testing | 0 | 0 | 0 | 0 | nothing to convert (#3262) |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
-| Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
-| Image | 13 | 13 | 0 | 0 | follows the rule from its first version (#3374) |
 | Compress | 43 | 43 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
+| Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
+| Image | 13 | 13 | 0 | 0 | follows the rule from its first version (#3374) |
 | Total (TLS not added) | 4061 | 465 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
