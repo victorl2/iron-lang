@@ -1173,6 +1173,70 @@ for _array, _named in (("[Outer; 2]", "array"), ("[Outer; <=4]", "bounded_vector
         GAP_PROGRAMS["named_in_%s_loop%s" % (_named, "_part" if _part else "")] = (
             3098, named_in_array_loop(_array, _part))
 
+GAP_PROGRAMS["interface_in_array_loop"] = (3098, """interface Shape {
+    readonly func total() -> Int
+    func put()
+}
+object Dot impl Shape {
+    var r: Int
+    var xs: [Int]
+    init(r: Int) {
+        self.r = r
+        self.xs = [r]
+    }
+    readonly func total() -> Int { return self.xs[0] * 10 + self.r }
+    func put() {
+        self.r = 100
+        self.xs[0] = 70
+    }
+}
+var arr: [Shape; 2] = [Dot(3), Dot(4)]
+func write() { arr[0].put() }
+func read(v: Shape) -> Int {
+    write()
+    return v.total()
+}
+func main() {
+    println("direct 33")
+    for s in arr {
+        val got = read(s)
+        println("callee {got}")
+        break
+    }
+    println("end")
+}
+""")
+# The callee writes the cell itself, in a program where it takes a lock as
+# well: the value is not copied, which would take the write with it (#3098).
+GAP_PROGRAMS["cell_written_by_callee_with_a_lock"] = (3098, """object Account {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object Desk {
+    var r: Int
+    var b: Box[Account]
+    init() {
+        self.r = 3
+        self.b = Box[Account](Account(3))
+    }
+}
+val m = Mutex[Int](0)
+var d = Desk()
+func read(v: Desk) -> Int {
+    m.lock().set(1)
+    v.b.unwrap().n += 67
+    return v.b.unwrap().n * 10 + v.r
+}
+func main() {
+    val t = spawn("other") { m.lock().set(2) }
+    await t
+    println("direct 33")
+    val got = read(d)
+    println("callee {got}")
+    println("end")
+}
+""")
+
 
 def gap_program(name):
     if name in GAP_PROGRAMS:
@@ -1534,7 +1598,8 @@ CLOSED = ["plain_object", "handed_out_before", "readonly_receiver", "object_para
           "map_box_cell", "map_box_cell_in_element", "map_below_20_objects",
           "map_value_of_20_objects", "map_in_array_loop_variable",
           "named_in_array_loop", "named_in_array_loop_part", "named_in_bounded_vector_loop",
-          "named_in_bounded_vector_loop_part"]
+          "named_in_bounded_vector_loop_part", "interface_in_array_loop",
+          "cell_written_by_callee_with_a_lock"]
 
 
 # ── A task started under the call (#3029) ───────────────────────────────────

@@ -1178,15 +1178,41 @@ static bool native_cancels(const char *name) {
            strcmp(name, "iron_task_watch_all") == 0 || strcmp(name, "iron_task_watch_race") == 0;
 }
 
+static bool release_orders(IronLIR_Module *module, const Iron_Type *t, const IronLIR_OrderTable *table);
+
+static bool native_ends_element(const char *name, IronLIR_Instr *in, IronLIR_Func *fn, IronLIR_Module *module,
+                                const IronLIR_OrderTable *table) {
+    static const char *const holders[] = { "Iron_Box_", "Iron_Mutex_", "Iron_RWLock_", "Iron_MutexGuard_",
+                                           "Iron_RWReadGuard_", "Iron_RWWriteGuard_", "Iron_Channel_", NULL };
+    static const char *const keep[] = { "_new", "_new_ranked", "_null_val", "_is_null", "_unwrap", "_lock",
+                                        "_read", "_write", "_unlock", "_rdunlock", "_wrunlock", "_send",
+                                        "_send_or_stop", NULL };
+    bool holds = false;
+    for (int i = 0; holders[i] && !holds; i++) holds = name_starts(name, holders[i]);
+    for (int i = 0; keep[i] && holds; i++) holds = !has_suffix(name, keep[i]);
+    if (!holds) return false;
+    const Iron_Type *t = in->call.arg_count > 0 ? value_type(fn, in->call.args[0]) : NULL;
+    while (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_NULLABLE))
+        t = t->kind == IRON_TYPE_PTR ? t->ptr.pointee : t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+    const Iron_Type *e = t && t->kind == IRON_TYPE_OBJECT ? t->object.elem : NULL;
+    if (!e) return table->values;
+    return release_orders(module, e, table) ||
+           (table->values && has_suffix(name, "_get") && type_glue_runs_code(module, e, true));
+}
+
 static OrderKind native_order(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                               const char *name, IronLIR_Func *cf, const IronLIR_OrderTable *table) {
     if (func_is_foreign(cf)) return ORDER_UNSEEN;
-    if (name_starts(name, "Iron_MutexGuard_"))
-        return has_suffix(name, "_lock") ? ORDER_UNSEEN : ORDER_NONE;
-    if (name_starts(name, "Iron_RWReadGuard_"))
-        return has_suffix(name, "_read") ? ORDER_UNSEEN : ORDER_NONE;
-    if (name_starts(name, "Iron_RWWriteGuard_"))
-        return has_suffix(name, "_write") ? ORDER_UNSEEN : ORDER_NONE;
+    if ((name_starts(name, "Iron_MutexGuard_") && has_suffix(name, "_lock")) ||
+        (name_starts(name, "Iron_RWReadGuard_") && has_suffix(name, "_read")) ||
+        (name_starts(name, "Iron_RWWriteGuard_") && has_suffix(name, "_write")))
+        return ORDER_UNSEEN;
+    /* The end of a `Box`, of a lock and of a channel releases what it
+     * holds, `set` of a guard what it replaces, and `get` copies it. */
+    if (native_ends_element(name, in, fn, module, table)) return ORDER_UNSEEN;
+    if (name_starts(name, "Iron_MutexGuard_") || name_starts(name, "Iron_RWReadGuard_") ||
+        name_starts(name, "Iron_RWWriteGuard_"))
+        return ORDER_NONE;
     if (name_starts(name, "atomicnative_"))
         return has_suffix(name, "_load") || has_suffix(name, "_add") || has_suffix(name, "_swap") ||
                has_suffix(name, "_cas") ? ORDER_UNSEEN : ORDER_NONE;
@@ -1263,6 +1289,14 @@ static bool instr_orders(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr
         return false;
     case IRON_LIR_SLICE:
         return table->values && type_glue_runs_code(module, in->type, true);
+    case IRON_LIR_SET_INDEX: {
+        /* An element of a list of interface values: the set releases the
+         * one it replaces (Iron_SplitList_<I>_set). */
+        const Iron_Type *at = value_type(fn, in->index.array);
+        if (at && at->kind == IRON_TYPE_PTR) at = at->ptr.pointee;
+        return at && at->kind == IRON_TYPE_ARRAY && at->array.elem &&
+               at->array.elem->kind == IRON_TYPE_INTERFACE && release_orders(module, at->array.elem, table);
+    }
     case IRON_LIR_CALL: {
         const char *name = order_callee(module, fn, in);
         if (!name) return true;
@@ -1370,8 +1404,251 @@ static void program_orders_unseen(IronLIR_Module *module, IronLIR_OrderTable *ta
     table->pools = library || pools;
 }
 
+/* ── What a callee writes inside a value it was lent (#3098) ───────────────
+ * A parameter that is given by value is read-only, and one way is left to
+ * write what it owns: a pointer, from `unwrap()` of a `Box` or `Ptr.of` of an
+ * element, and a list handed to a foreign function. The write is made to the
+ * block the caller's value owns, and the pointer may be kept after the call.
+ * A copy would take the write with it, and leave the pointer on freed memory.
+ * So the elements and the cells of such a type are noted for the module, and
+ * a value that owns one is not copied. */
+
+/* The block the pointer or the list `v` leads into: the type of its elements
+ * or of its cell, when `v` was reached from a parameter of `fn` that is given
+ * by value. NULL otherwise: from a global, a handle, a `var` parameter, a
+ * value the function made. */
+static const Iron_Type *lent_block_of(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_ValueId v,
+                                      const Iron_Type *block, IronLIR_ValueId **seen) {
+    for (;;) {
+        for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+            if ((*seen)[i] == v) return NULL;
+        arrput(*seen, v);
+        if (v >= 1 && v <= (IronLIR_ValueId)fn->param_count) {
+            const char *pn = fn->params[v - 1].name;
+            if (fn->param_is_var && fn->param_is_var[v - 1]) return NULL;
+            if (pn && strcmp(pn, "self") == 0 && !fn->is_readonly) return NULL;
+            return block;
+        }
+        IronLIR_Instr *d = value_def(fn, v);
+        if (!d) return NULL;
+        const Iron_Type *from = NULL;
+        switch ((int)d->kind) {
+        case IRON_LIR_LOAD: v = d->load.ptr; break;
+        case IRON_LIR_CAST: v = d->cast.value; break;
+        case IRON_LIR_GET_FIELD:
+            v = d->field.object;
+            break;
+        case IRON_LIR_GET_INDEX:
+            v = d->index.array;
+            from = value_type(fn, v);
+            if (from && from->kind == IRON_TYPE_PTR) from = from->ptr.pointee;
+            if (!block && from && from->kind == IRON_TYPE_ARRAY && from->array.size < 0 && !from->array.is_bounded)
+                block = from->array.elem;
+            if (!block && from && from->kind == IRON_TYPE_VIEW) block = from->view.elem;
+            break;
+        case IRON_LIR_SLICE: v = d->slice.array; break;
+        case IRON_LIR_CALL: {
+            /* A native or a function of the standard library that lends out of
+             * its receiver (`unwrap`, `get`, `view`). */
+            const char *name = order_callee(module, fn, d);
+            IronLIR_Func *cf = name ? find_func(module, name) : NULL;
+            if (!name || d->call.arg_count < 1 || func_is_foreign(cf) ||
+                (cf && !cf->from_stdlib && !cf->is_runtime_stub && cf->block_count > 0))
+                return NULL;
+            v = d->call.args[0];
+            from = value_type(fn, v);
+            if (from && from->kind == IRON_TYPE_PTR) from = from->ptr.pointee;
+            if (!block && from && from->kind == IRON_TYPE_OBJECT)
+                block = from->object.elem2 ? from->object.elem2 : from->object.elem;
+            break;
+        }
+        case IRON_LIR_ALLOCA:
+            if (d->alloca.global_name) return NULL;
+            for (int bi = 0; bi < fn->block_count; bi++)
+                for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                    IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                    if (in->kind != IRON_LIR_STORE || in->store.ptr != v) continue;
+                    const Iron_Type *t = lent_block_of(module, fn, in->store.value, block, seen);
+                    if (t) return t;
+                }
+            return NULL;
+        default:
+            return NULL;
+        }
+        /* (what a handle leads to is not the parameter's) */
+        const Iron_Type *vt = value_type(fn, v);
+        if (vt && vt->kind == IRON_TYPE_NULLABLE) vt = vt->nullable.inner;
+        if (vt && (vt->kind == IRON_TYPE_RC || vt->kind == IRON_TYPE_WEAK_RC)) return NULL;
+    }
+}
+
+static bool own_binding(IronLIR_Func *fn, IronLIR_ValueId v) {
+    IronLIR_Instr *d = value_def(fn, v);
+    return d && d->kind == IRON_LIR_ALLOCA && !d->alloca.global_name && !d->alloca.is_boxed &&
+           d->alloca.reference_param == 0;
+}
+
+/* Whether the pointer `v`, or a place read through it, is written, or is given
+ * to something that may write there or keep it. */
+static bool pointer_written(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_ValueId v, IronLIR_ValueId **seen) {
+    for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+        if ((*seen)[i] == v) return false;
+    arrput(*seen, v);
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            if (!iron_lir_instr_uses_value(in, v)) continue;
+            switch ((int)in->kind) {
+            case IRON_LIR_GET_FIELD:
+            case IRON_LIR_GET_INDEX:
+            case IRON_LIR_LOAD:
+            case IRON_LIR_CAST:
+                if (in->kind == IRON_LIR_GET_INDEX && in->index.array != v) continue;
+                if (type_is_plain_value(in->type) || (in->type && in->type->kind == IRON_TYPE_STRING)) continue;
+                if (pointer_written(module, fn, in->id, seen)) return true;
+                continue;
+            case IRON_LIR_STORE:
+                /* A binding of the pointer: what is read back is the pointer. */
+                if (in->store.value == v && own_binding(fn, in->store.ptr)) {
+                    if (pointer_written(module, fn, in->store.ptr, seen)) return true;
+                    continue;
+                }
+                if (in->store.ptr == v && value_def(fn, v) && value_def(fn, v)->kind == IRON_LIR_ALLOCA) continue;
+                return true;
+            case IRON_LIR_IS_NULL:
+            case IRON_LIR_IS_NOT_NULL:
+            case IRON_LIR_EQ:
+            case IRON_LIR_NEQ:
+            case IRON_LIR_INTERP_STRING:
+            case IRON_LIR_RC_RETAIN:
+                continue;
+            case IRON_LIR_CALL: {
+                const char *name = order_callee(module, fn, in);
+                if (!name) return true;
+                if (name[0] == '$') continue;
+                IronLIR_Func *cf = find_func(module, name);
+                if (has_suffix(name, "_unwrap") && name_starts(name, "Iron_Box_")) {
+                    if (pointer_written(module, fn, in->id, seen)) return true;
+                    continue;
+                }
+                if (!cf || func_is_foreign(cf)) return true;
+                for (int i = 0; i < in->call.arg_count; i++) {
+                    if (in->call.args[i] != v) continue;
+                    if (i >= cf->param_count) return true;
+                    const char *pn = cf->params[i].name;
+                    const Iron_Type *pt = cf->params[i].type;
+                    if (!pt || pt->kind == IRON_TYPE_PTR || pt->kind == IRON_TYPE_VIEW ||
+                        (cf->param_is_var && cf->param_is_var[i]) ||
+                        (pn && strcmp(pn, "self") == 0 && !cf->is_readonly))
+                        return true;
+                }
+                continue;
+            }
+            default:
+                return true;
+            }
+        }
+    return false;
+}
+
+/* The types of the elements and cells a function of the module writes, or
+ * hands on by a pointer, inside a value it was lent. */
+static const Iron_Type **lent_blocks_written(IronLIR_Module *module) {
+    const Iron_Type **out = NULL;
+    IronLIR_ValueId *seen = NULL, *used = NULL;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (!fn) continue;
+        for (int bi = 0; !fn->is_extern && bi < fn->block_count; bi++)
+            for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+                IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+                const char *name = in->kind == IRON_LIR_CALL ? order_callee(module, fn, in) : NULL;
+                if (!name) continue;
+                bool box = name_starts(name, "Iron_Box_") && has_suffix(name, "_unwrap");
+                bool address = strcmp(name, "iron_ptr_of") == 0;
+                bool foreign = func_is_foreign(find_func(module, name));
+                if (!box && !address && !foreign) continue;
+                for (int i = 0; i < in->call.arg_count; i++) {
+                    const Iron_Type *block = NULL;
+                    if (foreign) {
+                        const Iron_Type *at = value_type(fn, in->call.args[i]);
+                        if (!at || at->kind != IRON_TYPE_ARRAY || at->array.size >= 0 || at->array.is_bounded) continue;
+                        block = at->array.elem;
+                    } else if (box) {
+                        const Iron_Type *bt = value_type(fn, in->call.args[i]);
+                        if (bt && bt->kind == IRON_TYPE_PTR) bt = bt->ptr.pointee;
+                        block = bt && bt->kind == IRON_TYPE_OBJECT ? bt->object.elem : NULL;
+                    }
+                    arrsetlen(seen, 0);
+                    arrsetlen(used, 0);
+                    block = lent_block_of(module, fn, in->call.args[i], block, &seen);
+                    if (block && (foreign || pointer_written(module, fn, in->id, &used))) arrput(out, block);
+                }
+            }
+    }
+    arrfree(seen);
+    arrfree(used);
+    return out;
+}
+
+/* Whether a value of type `t` owns, at any depth, a block of elements or a
+ * cell of one of `blocks`. An interface value may. */
+static bool owns_block_of(const Iron_Type *t, const Iron_Type **blocks, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, owns_block_of(t, blocks, &start));
+    if (!t) return true;
+    const Iron_Type *elems[2] = { NULL, NULL };
+    if (t->kind == IRON_TYPE_ARRAY) {
+        if (t->array.size >= 0 || t->array.is_bounded) return owns_block_of(t->array.elem, blocks, seen);
+        elems[0] = t->array.elem;
+    } else if (t->kind == IRON_TYPE_OBJECT) {
+        elems[0] = t->object.elem;
+        elems[1] = t->object.elem2;
+    }
+    for (int e = 0; e < 2; e++) {
+        for (ptrdiff_t i = 0; elems[e] && i < arrlen(blocks); i++)
+            if (iron_type_equals(elems[e], blocks[i])) return true;
+        if (elems[e] && owns_block_of(elems[e], blocks, seen)) return true;
+    }
+    if (elems[0]) return false;
+    switch ((int)t->kind) {
+    case IRON_TYPE_INTERFACE:
+        return true;
+    case IRON_TYPE_NULLABLE:
+        return owns_block_of(t->nullable.inner, blocks, seen);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!t->tuple.elem_types || owns_block_of(t->tuple.elem_types[i], blocks, seen)) return true;
+        return false;
+    case IRON_TYPE_ENUM:
+        if (!iron_type_enter(seen, t)) return false;
+        for (int v = 0; t->enu.decl && t->enu.variant_payload_types && v < t->enu.decl->variant_count; v++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+            for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
+                if (owns_block_of(t->enu.variant_payload_types[v][k], blocks, seen)) return true;
+        }
+        return false;
+    case IRON_TYPE_OBJECT:
+        if (!iron_type_enter(seen, t)) return false;
+        for (int i = 0; t->object.decl && i < t->object.decl->field_count; i++)
+            if (owns_block_of(field_type(t->object.decl->fields[i]), blocks, seen)) return true;
+        return false;
+    default:
+        return false;
+    }
+}
+
+bool iron_lir_lent_written_inside(const Iron_Type *t, const IronLIR_OrderTable *table) {
+    return arrlen(table->written) > 0 && owns_block_of(t, table->written, NULL);
+}
+
+void iron_lir_order_free(IronLIR_OrderTable *table) {
+    iron_lir_shared_change_free(table->map);
+    arrfree(table->written);
+    table->map = NULL;
+}
+
 IronLIR_OrderTable iron_lir_order_compute(IronLIR_Module *module) {
-    IronLIR_OrderTable table = { NULL, false, false, false, false, false };
+    IronLIR_OrderTable table = { NULL, NULL, false, false, false, false, false };
     if (module) program_orders_unseen(module, &table);
     if (!table.any) return table;
     for (int fi = 0; fi < module->func_count; fi++) {
@@ -1396,6 +1673,7 @@ IronLIR_OrderTable iron_lir_order_compute(IronLIR_Module *module) {
             if (e->value && name_is_code_of_values(fn->name)) table.values = true;
         }
     }
+    table.written = lent_blocks_written(module);
     return table;
 }
 

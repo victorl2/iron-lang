@@ -3585,7 +3585,7 @@ static int operand_needs_hold_in(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n,
      * there; it does not keep the callee from reading a number written
      * there.) */
     if (!by_copy && !beside_view && !reached && !in_round && !match_subject_needs_hold(ctx, e, NULL) &&
-        !(kind == HOLD_LENT && operand_of_pinned_copy(ctx, e)))
+        !(kind != HOLD_NONE && operand_of_pinned_copy(ctx, e)))
         return HOLD_NO;
     if (kind == HOLD_PLACE || kind == HOLD_LENT || guarded) return HOLD_YES;
     /* An object converted to an interface at the call (#2572): the callee

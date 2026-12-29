@@ -958,3 +958,285 @@ nested 33
 nested 44
 now 770 770 770 770
 """)
+PROGRAMS["order_releases"] = ("""// A release runs the `drop` block of what a `Box`, a lock or a list of
+// interface values held, `set` of a guard that of what it replaces, and `get`
+// a `copy` block: one that waits for a flag orders the write of another task as
+// the callee itself would (#3098).
+import atomic
+object Wide {
+    var r: Int
+    var xs: [Int]
+    init(r: Int) {
+        self.r = r
+        self.xs = [r]
+    }
+    readonly func total() -> Int { return self.xs[0] * 10 + self.r }
+}
+val ready = AtomicInt.new(0)
+val done = AtomicInt.new(0)
+var w = Wide(3)
+func wait() {
+    ready.set(1)
+    while done.get() == 0 {}
+}
+func write() {
+    w.r = 70
+    w.xs[0] = 70
+}
+func start() {
+    w = Wide(3)
+    ready.set(0)
+    done.set(0)
+    spawn("writer") {
+        while ready.get() == 0 {}
+        write()
+        done.set(1)
+    }
+}
+object Last {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { if self.n > 0 { wait() } }
+}
+object Copied {
+    var n: Int
+    init(n: Int) { self.n = n }
+    copy { if self.n > 0 { wait() } }
+}
+interface Shape { readonly func n() -> Int }
+object Dot impl Shape {
+    var l: Last
+    init(n: Int) { self.l = Last(n) }
+    readonly func n() -> Int { return self.l.n }
+}
+object Own {
+    var b: Box[Last]
+    init() { self.b = Box[Last](Last(1)) }
+}
+var own = Own()
+var shapes: [Shape] = [Dot(1)]
+val last = Mutex[Last](Last(1))
+val copied = Mutex[Copied](Copied(1))
+func box_ends() { val b = Box[Last](Last(1)) }
+func mutex_ends() { val k = Mutex[Last](Last(1)) }
+func rwlock_ends() { val k = RWLock[Last](Last(1)) }
+func box_end(v: Wide) -> Int {
+    box_ends()
+    return v.total()
+}
+func mutex_end(v: Wide) -> Int {
+    mutex_ends()
+    return v.total()
+}
+func rwlock_end(v: Wide) -> Int {
+    rwlock_ends()
+    return v.total()
+}
+func box_replaced(v: Wide) -> Int {
+    own.b = Box[Last](Last(0))
+    return v.total()
+}
+func element_replaced(v: Wide) -> Int {
+    shapes[0] = Dot(0)
+    return v.total()
+}
+func guard_set(v: Wide, g: MutexGuard[Last]) -> Int {
+    g.set(Last(0))
+    return v.total()
+}
+func guard_get(v: Wide, g: MutexGuard[Copied]) -> Int {
+    val c = g.get()
+    return v.total() + c.n * 0
+}
+func main() {
+    start()
+    println("box {box_end(w)}")
+    start()
+    println("mutex {mutex_end(w)}")
+    start()
+    println("rwlock {rwlock_end(w)}")
+    start()
+    println("field {box_replaced(w)}")
+    start()
+    println("element {element_replaced(w)}")
+    val g = last.lock()
+    start()
+    println("set {guard_set(w, g)}")
+    val h = copied.lock()
+    start()
+    println("get {guard_get(w, h)}")
+    println("now {w.total()}")
+}
+""", """box 33
+mutex 33
+rwlock 33
+field 33
+element 33
+set 33
+get 33
+now 770
+""")
+PROGRAMS["order_loop_variables"] = ("""// The variable of a loop over an array whose elements are interface values, or
+// arrays themselves, and a value of a map that holds an interface value beside
+// a `Box` or a lock: each is given to a call as a copy (#3098).
+interface Shape {
+    readonly func total() -> Int
+    func put()
+}
+object Dot impl Shape {
+    var r: Int
+    var xs: [Int]
+    init(r: Int) {
+        self.r = r
+        self.xs = [r]
+    }
+    readonly func total() -> Int { return self.xs[0] * 10 + self.r }
+    func put() {
+        self.r = 70
+        self.xs[0] = 70
+    }
+}
+object Boxed {
+    var s: Shape
+    var b: Box[Dot]
+    init(n: Int) {
+        self.s = Dot(n)
+        self.b = Box[Dot](Dot(n))
+    }
+}
+object Locked {
+    var s: Shape
+    var k: Mutex[Int]
+    init(n: Int) {
+        self.s = Dot(n)
+        self.k = Mutex[Int](n)
+    }
+}
+val m = Mutex[Int](0)
+var arr: [Shape; 2] = [Dot(3), Dot(4)]
+var vec: [Shape; <=3] = [Dot(3), Dot(4)]
+var rows: [[Dot; 2]; 1] = [[Dot(3), Dot(4)]]
+var boxed = Map[Int, Boxed]()
+var locked = Map[Int, Locked]()
+func write() {
+    arr[0].put()
+    vec[0].put()
+    rows[0][0].put()
+    boxed.get(1).b.unwrap().put()
+    locked.put(1, Locked(70))
+}
+func reset() {
+    arr[0] = Dot(3)
+    vec[0] = Dot(3)
+    rows[0] = [Dot(3), Dot(4)]
+    boxed.put(1, Boxed(3))
+    locked.put(1, Locked(3))
+}
+func sync() {
+    m.lock().set(0)
+    spawn("writer") {
+        write()
+        m.lock().set(1)
+    }
+    while m.lock().get() == 0 {}
+}
+func shape(v: Shape) -> Int {
+    sync()
+    return v.total()
+}
+func row(v: [Dot; 2]) -> Int {
+    sync()
+    return v[0].total() + v[1].total() * 1000
+}
+func box(v: Boxed) -> Int {
+    sync()
+    return v.b.unwrap().total() + v.s.total() * 1000
+}
+func lock(v: Locked) -> Int {
+    sync()
+    return v.k.lock().get() + v.s.total() * 1000
+}
+func main() {
+    reset()
+    for s in arr { println("array {shape(s)}") }
+    reset()
+    for s in vec { println("vector {shape(s)}") }
+    reset()
+    for r in rows { println("row {row(r)}") }
+    reset()
+    println("box {box(boxed.get(1))}")
+    reset()
+    println("lock {lock(locked.get(1))}")
+}
+""", """array 33
+array 44
+vector 33
+vector 44
+row 44033
+box 33033
+lock 33003
+""")
+PROGRAMS["order_written_inside"] = ("""// A callee that writes inside what it was lent, through the pointer `unwrap()`
+// or `Ptr.of` gives, or keeps such a pointer, writes and keeps what the caller
+// has: the value is lent and not copied, lock or no lock (#3098).
+object Account {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func seen() -> Int { return self.n }
+}
+object Desk {
+    var bs: [Box[Account]]
+    init() { self.bs = [Box[Account](Account(3))] }
+}
+object Entry {
+    var p: *unchecked Account
+    init(p: *unchecked Account) { self.p = p }
+}
+object Plain {
+    var a: Int
+    init(a: Int) { self.a = a }
+}
+object Row {
+    var cells: [Plain]
+    init() { self.cells = [Plain(3)] }
+}
+val m = Mutex[Int](0)
+var b = Box[Account](Account(3))
+var d = Desk()
+var r = Row()
+var index: [Entry] = []
+func deposit(v: Box[Account]) {
+    m.lock().set(1)
+    v.unwrap().n += 1
+}
+func enter(v: Desk) {
+    m.lock().set(1)
+    index.push(Entry(v.bs[0].unwrap()))
+}
+func shared_entry(v: Desk) -> shared Entry {
+    m.lock().set(1)
+    return shared Entry(v.bs[0].unwrap())
+}
+func cell(v: Row) -> *unchecked Plain {
+    m.lock().set(1)
+    return Ptr.of(v.cells[0])
+}
+func main() {
+    val t = spawn("other") { m.lock().set(2) }
+    await t
+    deposit(b)
+    println("box {b.unwrap().n}")
+    enter(d)
+    index[0].p.n = 5
+    println("kept {d.bs[0].unwrap().n}")
+    val e = shared_entry(d)
+    e.p.n = 6
+    println("handle {d.bs[0].unwrap().n} {index[0].p.seen()}")
+    cell(r).a += 1
+    println("address {r.cells[0].a}")
+}
+""", """box 4
+kept 5
+handle 6 6
+address 4
+""")

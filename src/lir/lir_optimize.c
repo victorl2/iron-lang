@@ -9266,6 +9266,10 @@ static bool lent_result_points(const Iron_Type *t, Iron_TypeSeen *seen) {
         return true;
     case IRON_TYPE_NULLABLE:
         return lent_result_points(t->nullable.inner, seen);
+    case IRON_TYPE_RC:
+        return lent_result_points(t->rc.inner, seen);
+    case IRON_TYPE_WEAK_RC:
+        return lent_result_points(t->weak_rc.inner, seen);
     case IRON_TYPE_ARRAY:
         return lent_result_points(t->array.elem, seen);
     case IRON_TYPE_TUPLE:
@@ -9466,7 +9470,7 @@ static void lent_map_pin_ends(IronLIR_Func *fn, IronLIR_ValueId value, IronLIR_V
 }
 
 static void copy_lent_where_ordered(IronLIR_Module *module) {
-    IronLIR_OrderTable table = { NULL, false, false, false, false, false };
+    IronLIR_OrderTable table = { NULL, NULL, false, false, false, false, false };
     bool computed = false;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
@@ -9486,7 +9490,7 @@ static void copy_lent_where_ordered(IronLIR_Module *module) {
                     table = iron_lir_order_compute(module);
                     computed = true;
                 }
-                if (!table.any) { hmfree(dead); return; }
+                if (!table.any) { hmfree(dead); iron_lir_order_free(&table); return; }
                 bool yields = iron_lir_hold_yields(fn, keep);
                 IronLIR_ValueId slot = lent ? keep->call.args[0]
                                      : hold && keep->call.arg_count >= 2 ? keep->call.args[1]
@@ -9502,6 +9506,7 @@ static void copy_lent_where_ordered(IronLIR_Module *module) {
                  * task makes it.) */
                 if (hold && !iron_lir_type_holds_iface(t, 0)) continue;
                 if (hold && t->kind == IRON_TYPE_ENUM) continue;
+                if (iron_lir_lent_written_inside(t, &table)) continue;
                 if (lent) {
                     /* What the slot was given is what the operation reads. */
                     value = IRON_LIR_VALUE_INVALID;
@@ -9521,6 +9526,15 @@ static void copy_lent_where_ordered(IronLIR_Module *module) {
                 bool copies = r.ok && r.order;
                 for (ptrdiff_t u = 0; copies && u < arrlen(r.uses); u++)
                     if (lent_use_points(fn, r.uses[u])) copies = false;
+                /* (An operand that is given by its address, a value that lies
+                 * in a table with an interface value and a `Box`, reads what
+                 * the slot was given although the keep yields the slot.) */
+                LentRegion given = { NULL, NULL, false, true };
+                if (lent && yields && copies) {
+                    given = lent_region(module, fn, blk, ii, end_name, end_key, value, &table);
+                    for (ptrdiff_t u = 0; copies && u < arrlen(given.uses); u++)
+                        if (lent_use_points(fn, given.uses[u])) copies = false;
+                }
                 if (hold && !yields) {
                     /* The hold of an element of a list of interface values:
                      * the operation loads the key. A hold that yields
@@ -9539,6 +9553,7 @@ static void copy_lent_where_ordered(IronLIR_Module *module) {
                 }
                 if (copies) {
                     if (lent && !yields) lent_yield_slot(fn, keep, value, t, r.uses);
+                    if (arrlen(given.uses) > 0) lent_yield_slot(fn, keep, value, t, given.uses);
                     keep->call.lent_copies = true;
                     for (ptrdiff_t e = 0; e < arrlen(r.ends); e++) r.ends[e]->call.lent_copies = true;
                     /* The guard of the place, whose reason was what the
@@ -9594,6 +9609,7 @@ static void copy_lent_where_ordered(IronLIR_Module *module) {
                         arrfree(gone);
                     }
                 }
+                lent_region_free(&given);
                 lent_region_free(&r);
             }
         }
@@ -9611,7 +9627,7 @@ static void copy_lent_where_ordered(IronLIR_Module *module) {
         }
         hmfree(dead);
     }
-    iron_lir_shared_change_free(table.map);
+    iron_lir_order_free(&table);
 }
 
 static void prune_iter_pins(IronLIR_Module *module) {

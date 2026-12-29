@@ -233,6 +233,7 @@ bool iron_lir_only_numbers(IronLIR_Module *module, const Iron_Type *t);
  * library, and a program that uses one, is taken to have them all. */
 typedef struct {
     IronLIR_SharedChangeEntry *map;
+    const Iron_Type **written;  /* what iron_lir_lent_written_inside looks for */
     bool any;      /* the program has a task, and a lock, an atomic or a foreign function */
     bool waits;    /* it has a lock or an atomic: a wait may be let on by one */
     bool values;   /* a `drop` or `copy` block, `hash`, `equals` or `to_string` may order */
@@ -240,6 +241,12 @@ typedef struct {
     bool cancels;  /* it asks a task to stop and one looks: a wait that ends early counts */
 } IronLIR_OrderTable;
 IronLIR_OrderTable iron_lir_order_compute(IronLIR_Module *module);
+void iron_lir_order_free(IronLIR_OrderTable *table);
+/* Whether a function of the module writes inside a value like one of type `t`
+ * that it was lent by value, through a pointer (`v.b.unwrap().n += 1`), or
+ * hands such a pointer on: the write is the caller's to see, so the value is
+ * lent and not copied. */
+bool iron_lir_lent_written_inside(const Iron_Type *t, const IronLIR_OrderTable *table);
 /* Whether a value of type `t` is or holds in its own bytes (not in the
  * block of a list, a map or a `Box`) an object with a `drop` block or one
  * declared `nocopy`, or a file: what such an object owns only its own code
