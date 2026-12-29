@@ -475,7 +475,11 @@ static const char *const k_flags[] = {
     "--no-strict-v3", "--dev", NULL
 };
 static const char *const k_build_flags[] = {
-    "--release", "--offline", "--borrow-audit", "--no-optimize", "--simd=", NULL
+    "--release", "--offline", "--borrow-audit", "--no-optimize", "--simd=", "--check-overflow",
+    "--no-check-overflow", NULL
+};
+static const char *const k_test_flags[] = {
+    "--offline", "--check-overflow", "--no-check-overflow", NULL
 };
 
 static bool is_set(const char *name) {
@@ -543,7 +547,7 @@ static bool command(int argc, char **argv, IlspSha256Ctx *c) {
             if (strcmp(a, "--target-cpu") == 0 && strcmp(v, "native") == 0) return false;
             a = v;
         } else if (in_list(a, k_flags) ||
-                   (S.cmd == CMD_TEST && strcmp(a, "--offline") == 0) ||
+                   (S.cmd == CMD_TEST && in_list(a, k_test_flags)) ||
                    (S.cmd == CMD_BUILD &&
                     (in_list(a, k_build_flags) ||
                      ((a[1] == 'l' || a[1] == 'L') && a[2] != '\0')))) {
