@@ -145,6 +145,102 @@ func groups(device: MlDevice) {
     println("sgd options on adam are an error: {adam.add_param_group_sgd(c.parameters(), MlSGDOptions.of(0.5)) != null}")
 }
 
+func optimizer(kind: String, params: [Tensor]) -> MlOptimizer {
+    if kind == "SGD" {
+        return must(MlOptimizer.sgd(params, MlSGDOptions(0.1, 0.9, 0.0, 0.0, false)))
+    }
+    if kind == "Adam" {
+        return must(MlOptimizer.adam(params, MlAdamOptions.defaults()))
+    }
+    if kind == "AdamW" {
+        return must(MlOptimizer.adamw(params, MlAdamOptions.adamw_defaults()))
+    }
+    if kind == "Adagrad" {
+        return must(MlOptimizer.adagrad(params, MlAdagradOptions.defaults()))
+    }
+    return must(MlOptimizer.rmsprop(params, MlRMSpropOptions.defaults()))
+}
+
+// Three steps of opt, whose gradients differ from step to step.
+func three_steps(opt: MlOptimizer, a: MlLinear, b: MlLinear) {
+    for i in range(3) {
+        expect_ok(opt.zero_grad())
+        val l = loss_of(a, b)
+        expect_ok(must(l.mul_tensor(l)).backward())
+        expect_ok(opt.step())
+    }
+}
+
+// Two layers with the same bits at every call.
+func two_layers(device: MlDevice) -> (MlLinear, MlLinear) {
+    Ml.manual_seed(21)
+    val a = layer(device)
+    val b = layer(device)
+    return (a, b)
+}
+
+func same_layer(x: MlLinear, y: MlLinear) -> Bool {
+    return must(x.parameters()[0].equal(y.parameters()[0])) and must(x.parameters()[1].equal(y.parameters()[1]))
+}
+
+// A group added to an optimizer of each kind steps as the parameters given
+// to the constructor do, and the optimizer is saved and goes on (#2838: an
+// Adagrad with an added group could not step, and its save ended the
+// process).
+func added_groups(device: MlDevice, dir: String) {
+    println("-- a group added to each optimizer")
+    val path = IO.join_path(dir, "iron_param_groups_optimizer.pt")
+    for kind in ["SGD", "Adam", "AdamW", "Adagrad", "RMSprop"] {
+        val (a, b) = two_layers(device)
+        val opt = optimizer(kind, a.parameters())
+        expect_ok(opt.add_param_group(b.parameters()))
+        // Saved before its first step too.
+        expect_ok(opt.save_to(path))
+        val (c, d) = two_layers(device)
+        var all = c.parameters()
+        for p in d.parameters() {
+            all.push(p)
+        }
+        val whole = optimizer(kind, all)
+        three_steps(opt, a, b)
+        three_steps(whole, c, d)
+        val (_, start) = two_layers(device)
+        val moved = not same_layer(b, start)
+        println("{kind}: steps as one group of all: {moved and same_layer(a, c) and same_layer(b, d)}")
+        // A new optimizer over the same two groups goes on from the file.
+        expect_ok(opt.save_to(path))
+        val again = optimizer(kind, a.parameters())
+        expect_ok(again.add_param_group(b.parameters()))
+        expect_ok(again.load_from(path))
+        three_steps(again, a, b)
+        three_steps(whole, c, d)
+        println("{kind}: goes on from its file: {same_layer(a, c) and same_layer(b, d)}")
+    }
+    val _ = IO.delete_file(path)
+
+    // The group's own options, the first value of the sum among them.
+    var o = MlAdagradOptions.defaults()
+    o.lr = 0.5
+    o.initial_accumulator_value = 0.25
+    val (a, b) = two_layers(device)
+    val opt = must(MlOptimizer.adagrad(a.parameters(), MlAdagradOptions.defaults()))
+    expect_ok(opt.add_param_group_adagrad(b.parameters(), o))
+    val (c, d) = two_layers(device)
+    val first = must(MlOptimizer.adagrad(c.parameters(), MlAdagradOptions.defaults()))
+    val second = must(MlOptimizer.adagrad(d.parameters(), o))
+    expect_ok(loss_of(a, b).backward())
+    expect_ok(opt.step())
+    expect_ok(loss_of(c, d).backward())
+    expect_ok(first.step())
+    expect_ok(second.step())
+    println("an Adagrad group with its own options: {same_layer(a, c) and same_layer(b, d)}")
+    // Options the constructor refuses add no group.
+    val e = layer(device)
+    o.initial_accumulator_value = -1.0
+    println("a negative first sum is an error: {opt.add_param_group_adagrad(e.parameters(), o) != null and opt.group_count() == 2}")
+    expect_ok(opt.step())
+}
+
 // sqrt at 0 has an infinite derivative; times a gradient of 0 that is NaN.
 func nan_backward(device: MlDevice) -> MlError? {
     val x = must(Ml.zeros_with([1], MlTensorOptions.of(MlDtype.Float64, device)))
@@ -216,6 +312,7 @@ func main(args: [String]) {
         device = MlDevice.cuda(0)
     }
     groups(device)
+    added_groups(device, args[1])
     anomaly(device)
     sampler(args[1])
     println("live tensors at exit: {Ml.live_tensors()}")

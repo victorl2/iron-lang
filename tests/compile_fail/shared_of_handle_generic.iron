@@ -1,0 +1,14 @@
+-- The type argument of a generic function may be a handle (#2684).
+object Book {
+    var n: Int
+    init() { self.n = 1 }
+}
+
+func keep[T](v: T) -> Int {
+    val s = shared v
+    return 1
+}
+
+func main() {
+    println("{keep(shared Book())}")
+}

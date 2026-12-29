@@ -5,6 +5,7 @@
  * UndefinedBehaviorSanitizer. */
 #include "stdlib/iron_raylib.h"
 #include "raylib/raylib.h"
+#include "raylib/rgestures.h"
 #undef NDEBUG
 #include <assert.h>
 #include <limits.h>
@@ -696,7 +697,7 @@ static void audio(const char *wav_path) {
         Iron_sound_update(no_sound, ten, 10);
         Iron_music_seek(no_music, 1.0f);
         Iron_audiostream_update(no_stream, ten, 10);
-        Iron_audiostream_attach_processor(no_stream, &no_stream, callback);
+        Iron_audiostream_attach_processor(no_stream, callback);
         Iron_audiostream_detach_processor(no_stream);
         if (pass == 0) Iron_audio_init();
     }
@@ -1419,12 +1420,25 @@ static void images(const char *scratch_dir) {
     Iron_image_unload(image);
 }
 
+/* The gestures of a list are looked for, and no other (#1997). */
+static void gestures(void) {
+    uint32_t drag_and_tap[] = {GESTURE_DRAG, GESTURE_TAP}, drag_and_hold[] = {GESTURE_DRAG, GESTURE_HOLD};
+    GestureEvent touch = {.touchAction = TOUCH_ACTION_DOWN, .pointCount = 1, .position = {{0.5f, 0.5f}}};
+    ProcessGestureEvent(touch);
+    Iron_gestures_set_enabled((Iron_List_Iron_Gesture){.items = (void *)drag_and_tap, .count = 2, .capacity = 2});
+    assert(Iron_gestures_is_detected(GESTURE_TAP));
+    Iron_gestures_set_enabled((Iron_List_Iron_Gesture){.items = (void *)drag_and_hold, .count = 2, .capacity = 2});
+    assert(!Iron_gestures_is_detected(GESTURE_TAP));
+    Iron_gestures_set_enabled((Iron_List_Iron_Gesture){0});
+    assert(!Iron_gestures_is_detected(GESTURE_TAP));
+}
+
 static void materials(void) {
-    struct Iron_Material none = {0}, receiver = {0};
+    struct Iron_Material none = {0};
     struct Iron_Texture no_texture = {0};
     /* A material without maps comes back as it was. */
     for (int32_t map = -1; map < 14; map++) {
-        struct Iron_Material out = Iron_material_set_texture(receiver, &none, map, &no_texture);
+        struct Iron_Material out = Iron_material_set_texture(none, map, &no_texture);
         assert(memcmp(&out, &none, sizeof(out)) == 0);
     }
     /* A material with raylib's table of maps, made by hand:
@@ -1437,12 +1451,12 @@ static void materials(void) {
     /* raylib's table of maps has 12 entries. */
     int32_t outside[] = {-1, 12, 13, 4096, INT32_MAX, INT32_MIN};
     for (size_t i = 0; i < sizeof(outside)/sizeof(outside[0]); i++) {
-        struct Iron_Material out = Iron_material_set_texture(receiver, &material, outside[i], &texture);
+        struct Iron_Material out = Iron_material_set_texture(material, outside[i], &texture);
         assert(memcmp(&out, &material, sizeof(out)) == 0);
         for (int map = 0; map < 12; map++) assert(maps[map].texture.width != 7);
     }
     for (int32_t map = 0; map < 12; map++) {
-        struct Iron_Material out = Iron_material_set_texture(receiver, &material, map, &texture);
+        struct Iron_Material out = Iron_material_set_texture(material, map, &texture);
         assert(out._maps == material._maps);
         assert(maps[map].texture.width == 7 && maps[map].texture.height == 9);
     }
@@ -1800,7 +1814,7 @@ static void freed_sounds(const char *wav_path) {
     assert(Iron_audiostream_is_valid(stream));
     Iron_audiostream_unload(stream);
     STOPS(Iron_audiostream_play(stream), "AudioStream.play uses an AudioStream");
-    STOPS(Iron_audiostream_attach_processor(no_stream, &stream, (Iron_Closure){.fn = no_callback}),
+    STOPS(Iron_audiostream_attach_processor(stream, (Iron_Closure){.fn = no_callback}),
           "AudioStream.attach_processor uses an AudioStream");
     STOPS(Iron_audiostream_unload(stream), "AudioStream.unload uses an AudioStream");
     Iron_audio_close();
@@ -2108,6 +2122,9 @@ static void freed_in_window(void) {
     Iron_image_unload(plain);
     remove("raylib_shims_zeros.ttf");
     STOPS(Iron_font_measure_ex(font, text, 10, 1), "Font.measure_ex uses a Font");
+    int32_t capital = 'A';
+    Iron_List_int32_t capitals = {.items = &capital, .count = 1};
+    STOPS(Iron_font_measure_codepoints(font, capitals, 10, 1), "Font.measure_codepoints uses a Font");
     STOPS(Iron_font_draw_ex(font, text, (struct Iron_Vector2){0, 0}, 10, 1, white), "Font.draw_ex uses a Font");
     STOPS(Iron_font_get_glyph_info(font, 'a'), "Font.get_glyph_info uses a Font");
     STOPS(Iron_image_text_ex(no_image, &font, text, 10, 1, white), "Image.text_ex uses a Font");
@@ -2142,24 +2159,24 @@ static void freed_in_window(void) {
     STOPS(Iron_model_unload(early), "Model.unload uses a Model");
 
     /* A material and the textures it was given. */
-    material = Iron_material_set_texture(no_material, &material, 0, &next);
-    material = Iron_material_set_texture(no_material, &material, 1, &next);
+    material = Iron_material_set_texture(material, 0, &next);
+    material = Iron_material_set_texture(material, 1, &next);
     Iron_texture_draw(next, 0, 0, white);
     struct Iron_Texture second = Iron_image_to_texture(img);
-    struct Iron_Material changed = Iron_material_set_texture(no_material, &material, 0, &second);
+    struct Iron_Material changed = Iron_material_set_texture(material, 0, &second);
     assert(changed._held == material._held);
     assert(Iron_texture_is_valid(next));      /* map 1 has it still */
     struct Iron_Texture third = Iron_image_to_texture(img);
-    material = Iron_material_set_texture(no_material, &material, 1, &third);
+    material = Iron_material_set_texture(material, 1, &third);
     assert(!Iron_texture_is_valid(next));     /* the last map gave it up */
     struct Iron_Mesh plane = Iron_mesh_plane(no_mesh, 1, 1, 1, 1);
     Iron_mesh_draw(plane, &material, unit);
     struct Iron_Material shares = Iron_material_default(no_material);
-    shares = Iron_material_set_texture(no_material, &shares, 0, &third);
+    shares = Iron_material_set_texture(shares, 0, &third);
     Iron_material_unload(material);
     assert(!Iron_texture_is_valid(second) && !Iron_texture_is_valid(third));
     STOPS(Iron_mesh_draw(plane, &material, unit), "Mesh.draw uses a Material");
-    STOPS(Iron_material_set_texture(no_material, &material, 0, &third), "Material.set_texture uses a Material");
+    STOPS(Iron_material_set_texture(material, 0, &third), "Material.set_texture uses a Material");
     STOPS(Iron_material_unload(material), "Material.unload uses a Material");
     STOPS(Iron_mesh_draw(plane, &shares, unit), "Mesh.draw uses a Texture");
     /* The name of `third` is another's by now, and stays with it. */
@@ -2170,7 +2187,7 @@ static void freed_in_window(void) {
     Iron_image_unload(pixels);
     /* A map the material does not have: the texture is released. */
     struct Iron_Material last = Iron_material_default(no_material);
-    last = Iron_material_set_texture(no_material, &last, 12, &reuses);
+    last = Iron_material_set_texture(last, 12, &reuses);
     assert(!Iron_texture_is_valid(reuses));
     Iron_material_unload(last);
 
@@ -2239,6 +2256,7 @@ int main(int argc, char **argv) {
     GROUP("path_lists", path_lists(argv[2]));
     GROUP("materials", materials());
     GROUP("gamepads", gamepads());
+    GROUP("gestures", gestures());
     GROUP("touches", touches());
     GROUP("codepoints", codepoints());
     GROUP("sizes_with_lists", sizes_with_lists());

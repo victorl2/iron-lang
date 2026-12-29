@@ -1,0 +1,13 @@
+before a window: ''
+names 'a' '' ''
+2: ####..####..####..####..
+4: ########################
+6: ########################
+8: ########################
+12: ########################
+filled 255, outline 0 with an edge true
+measured alike true
+nothing 0
+no font 0
+closing
+closed: ''

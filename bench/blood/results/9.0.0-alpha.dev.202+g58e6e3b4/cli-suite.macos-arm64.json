@@ -1,0 +1,681 @@
+{
+ "schema": "iron-bench.receipt.v1",
+ "suite": "cli-suite",
+ "title": "Command-line tools",
+ "iron_version": "9.0.0-alpha.dev.202+g58e6e3b4",
+ "captured_at": "2026-12-28T04:20:42Z",
+ "measurement_tier": "exploratory",
+ "gates": [
+  {
+   "name": "parity",
+   "required": "every program prints the same bytes",
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "order",
+   "required": "ABBA",
+   "observed": "ABBA",
+   "ok": true
+  },
+  {
+   "name": "runs",
+   "required": ">= 10",
+   "observed": 10,
+   "ok": true
+  },
+  {
+   "name": "lock",
+   "required": "one session at a time",
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "instructions and cycles counted",
+   "required": true,
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "load before each workload",
+   "required": "<= 0.5",
+   "observed": 4.59,
+   "ok": false
+  },
+  {
+   "name": "processors busy with other work",
+   "required": "<= 0.5",
+   "observed": 0.9,
+   "ok": false
+  },
+  {
+   "name": "mains power",
+   "required": true,
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "cycles on performance cores",
+   "required": ">= 0.95",
+   "observed": 0.9994,
+   "ok": true
+  }
+ ],
+ "machine": {
+  "cpu": "Apple M5",
+  "architecture": "arm64",
+  "system": "macOS",
+  "system_version": "26.5.1",
+  "processors": 10,
+  "memory_bytes": 34359738368
+ },
+ "session": {
+  "runner": "sampler_macos",
+  "order": "ABBA",
+  "runs": 10,
+  "warmup": 3,
+  "locked": true,
+  "pinned_cpu": null,
+  "mains_power": true,
+  "counters": "user and kernel mode"
+ },
+ "programs": {
+  "ripgrep": {
+   "name": "ripgrep",
+   "role": "reference",
+   "language": "Rust",
+   "binary": "bin/rg",
+   "flags": "prebuilt",
+   "allocator": "system",
+   "version": "16.0.0",
+   "compiler": null,
+   "cpu_target": null,
+   "stripped_bytes": 3833576,
+   "sha256": "de3a7aa933fb5f2ddfcbf6043b4276fe59d0df08bc91d9003e64050e834e4b24"
+  },
+  "jq": {
+   "name": "jq",
+   "role": "reference",
+   "language": "C",
+   "binary": "bin/jq",
+   "flags": "prebuilt",
+   "allocator": "system",
+   "version": "1.8.2",
+   "compiler": null,
+   "cpu_target": null,
+   "stripped_bytes": 841512,
+   "sha256": "2d75340ba57a4b4b4c8708a21c2dc8e958a48aaa8bba13b27f77f6e4c0eca07e"
+  },
+  "bgrep": {
+   "name": "bgrep",
+   "role": "blood",
+   "language": "Blood",
+   "binary": "bin/bgrep",
+   "flags": "blood build --release",
+   "allocator": "Blood's default",
+   "version": "0.0.25 (store vintage #e480e909)",
+   "compiler": "0.0.25 (store vintage #e480e909)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 3563320,
+   "sha256": "f287dac4cf58d422dce416e2b069e2bf2829bb3f27cd27cfcf49cc4012d88731"
+  },
+  "bjq": {
+   "name": "bjq",
+   "role": "blood",
+   "language": "Blood",
+   "binary": "bin/bjq",
+   "flags": "blood build --release",
+   "allocator": "Blood's default",
+   "version": "0.0.25 (store vintage #e480e909)",
+   "compiler": "0.0.25 (store vintage #e480e909)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 3411240,
+   "sha256": "52905f2fa0ff4615ab6013c4e6cda00ef8486c91fea1736ca6df842c0a59249f"
+  },
+  "iron-search": {
+   "name": "Iron",
+   "role": "iron",
+   "language": "Iron",
+   "binary": "bin/iron_log_search",
+   "flags": "ironc build --release --target-cpu=apple-m1",
+   "allocator": "system",
+   "version": "9.0.0-alpha.dev.202+g58e6e3b4 (58e6e3b4 2026-12-28)",
+   "compiler": "9.0.0-alpha.dev.202+g58e6e3b4 (58e6e3b4 2026-12-28)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 426488,
+   "sha256": "8e1ca66b6f3370c7e30cdaf42ede2db913ee6a172b36203786ffe95c87f93972"
+  },
+  "iron-filter": {
+   "name": "Iron",
+   "role": "iron",
+   "language": "Iron",
+   "binary": "bin/iron_json_filter",
+   "flags": "ironc build --release --target-cpu=apple-m1",
+   "allocator": "system",
+   "version": "9.0.0-alpha.dev.202+g58e6e3b4 (58e6e3b4 2026-12-28)",
+   "compiler": "9.0.0-alpha.dev.202+g58e6e3b4 (58e6e3b4 2026-12-28)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 610408,
+   "sha256": "2b30c0ce09bd515bbb7ff1bfd702ab2f79322534ef01d051d4c31b2ecd7ee69e"
+  },
+  "blood-same-program": {
+   "name": "Blood, same program",
+   "role": "control",
+   "language": "Blood",
+   "binary": "bin/blood_controls",
+   "flags": "blood build --release",
+   "allocator": "Blood's default",
+   "version": "0.0.25 (store vintage #e480e909)",
+   "compiler": "0.0.25 (store vintage #e480e909)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 317560,
+   "sha256": "36989ed2c0377c81a383b5444f48646da063be866b707280993232998f9515b6"
+  }
+ },
+ "workloads": [
+  {
+   "id": "log-regex",
+   "title": "Regular expression in a 50 MB log",
+   "repeat": 1,
+   "inputs": [
+    {
+     "name": "log50m.txt",
+     "bytes": 50347177,
+     "sha256": "5cd8bb327d8124c941add4ff761722957628528ea7ac02b142b62b2ff62663a4"
+    }
+   ],
+   "caveats": [
+    "Iron's program does this one job; the reference is a general tool that reads its pattern or filter when it starts"
+   ],
+   "load_before": 4.59,
+   "other_cpu": 0.9,
+   "parity": {
+    "ok": true,
+    "sha256": "ddf22ccd0ed11ebbf06c36470c816a7ebd2d9a10dd953b90d7ec583e90e2e0d5",
+    "stdout_bytes": 2835982
+   },
+   "results": {
+    "ripgrep": {
+     "command": "bin/rg --no-config -j1 'svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}' data/log50m.txt",
+     "hot_path": {
+      "written_in": "Rust",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [29827834, 30469500, 29547917, 29427541, 30129125, 29823625, 30049625, 30118458, 29407125, 28638750],
+      "user_ns": [26031000, 26744000, 25671000, 25670000, 26384000, 25870000, 26378000, 26435000, 25780000, 24735000],
+      "sys_ns": [3284000, 3273000, 3423000, 3290000, 3300000, 3493000, 3224000, 3239000, 3146000, 3420000],
+      "peak_rss_bytes": [4997120, 5029888, 4997120, 5029888, 4964352, 4980736, 5029888, 5029888, 4964352, 4947968],
+      "instructions": [327176984, 327032665, 326974864, 326902640, 326675510, 326867181, 326690351, 326814457, 326788400, 326799593],
+      "cycles": [122045481, 124644793, 120888872, 120819260, 123698271, 121916619, 123296609, 123572610, 119232735, 116551483],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 29825729.5,
+     "user_ns_median": 25950500.0,
+     "sys_ns_median": 3287000.0,
+     "peak_rss_bytes_median": 4997120.0,
+     "instructions_median": 326840819.0,
+     "cycles_median": 121981050.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [29427541.0, 30118458.0]
+    },
+    "bgrep": {
+     "command": "bin/bgrep --no-config -j1 'svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}' data/log50m.txt",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [12414208, 12435333, 12123791, 12654583, 12317541, 12240458, 12162875, 12359084, 12251833, 12339708],
+      "user_ns": [8726000, 8625000, 8597000, 8880000, 8666000, 8620000, 8641000, 8629000, 8606000, 8699000],
+      "sys_ns": [3011000, 3041000, 2956000, 3152000, 2955000, 3007000, 2907000, 3114000, 2970000, 3033000],
+      "peak_rss_bytes": [5603328, 5603328, 5603328, 5603328, 5603328, 5603328, 5603328, 5603328, 5603328, 5603328],
+      "instructions": [185634508, 185769485, 185813511, 185829933, 185665878, 185761362, 185648135, 185757027, 185836760, 185552122],
+      "cycles": [49741777, 49890759, 49239531, 50558779, 49478264, 49513362, 49326460, 50137455, 49264281, 49838800],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 12328624.5,
+     "user_ns_median": 8635000.0,
+     "sys_ns_median": 3009000.0,
+     "peak_rss_bytes_median": 5603328.0,
+     "instructions_median": 185759194.5,
+     "cycles_median": 49627569.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [12207354.0, 12414208.0]
+    },
+    "iron-search": {
+     "command": "bin/iron_log_search slow data/log50m.txt",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/runtime/iron_string.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [32910250, 33064583, 33058416, 33272875, 33110500, 32938000, 33040667, 33127833, 32980833, 32996084],
+      "user_ns": [29405000, 29436000, 29403000, 29576000, 29575000, 29475000, 29595000, 29583000, 29347000, 29354000],
+      "sys_ns": [3067000, 3176000, 3241000, 3298000, 3137000, 3066000, 3074000, 3110000, 3164000, 3219000],
+      "peak_rss_bytes": [2260992, 2260992, 2260992, 2277376, 2260992, 2260992, 2260992, 2260992, 2260992, 2260992],
+      "instructions": [661974297, 661994515, 662000201, 661934118, 661898362, 661879010, 661901179, 661903304, 661908134, 662020073],
+      "cycles": [138238461, 138580613, 138816754, 139495959, 138921659, 138239663, 138965440, 138860616, 138265079, 137889386],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 33049541.5,
+     "user_ns_median": 29455500.0,
+     "sys_ns_median": 3150500.0,
+     "peak_rss_bytes_median": 2260992.0,
+     "instructions_median": 661921126.0,
+     "cycles_median": 138698683.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [32980833.0, 33110500.0]
+    },
+    "blood-same-program": {
+     "command": "bin/blood_controls slow data/log50m.txt",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [22178166, 21496541, 21552125, 21228167, 21089209, 21398292, 21379667, 21632209, 21409750, 21309333],
+      "user_ns": [18792000, 18142000, 17994000, 17793000, 17682000, 17816000, 18106000, 18059000, 17832000, 17862000],
+      "sys_ns": [2938000, 2928000, 3087000, 3042000, 2976000, 3213000, 2849000, 3202000, 3111000, 3023000],
+      "peak_rss_bytes": [2015232, 2015232, 2015232, 2015232, 2015232, 2015232, 2015232, 2015232, 2015232, 2015232],
+      "instructions": [362411530, 362400161, 362529214, 362403155, 362440433, 362407733, 362393603, 362535204, 362417982, 362512554],
+      "cycles": [91188595, 88550322, 88683974, 87797285, 86094577, 88058650, 88141029, 88288814, 87774648, 87582346],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 0.9994, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 21404021.0,
+     "user_ns_median": 17928000.0,
+     "sys_ns_median": 3032500.0,
+     "peak_rss_bytes_median": 2015232.0,
+     "instructions_median": 362414756.0,
+     "cycles_median": 88099839.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [21303917.0, 21552125.0]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron-search",
+     "against": "ripgrep",
+     "ratio": 0.9025,
+     "ci95": [0.8891, 0.9096],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.4938
+    },
+    {
+     "of": "iron-search",
+     "against": "bgrep",
+     "ratio": 0.373,
+     "ci95": [0.3699, 0.3761],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.2806
+    },
+    {
+     "of": "iron-search",
+     "against": "blood-same-program",
+     "ratio": 0.6476,
+     "ci95": [0.6425, 0.6519],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.5475
+    },
+    {
+     "of": "bgrep",
+     "against": "ripgrep",
+     "ratio": 2.4192,
+     "ci95": [2.3641, 2.446],
+     "verdict": "faster",
+     "same_tier": false,
+     "instructions_ratio": 1.7595
+    }
+   ]
+  },
+  {
+   "id": "log-count",
+   "title": "Lines with a word in a 50 MB log",
+   "repeat": 1,
+   "inputs": [
+    {
+     "name": "log50m.txt",
+     "bytes": 50347177,
+     "sha256": "5cd8bb327d8124c941add4ff761722957628528ea7ac02b142b62b2ff62663a4"
+    }
+   ],
+   "caveats": [
+    "Iron's program does this one job; the reference is a general tool that reads its pattern or filter when it starts"
+   ],
+   "load_before": 4.22,
+   "other_cpu": 0.55,
+   "parity": {
+    "ok": true,
+    "sha256": "75e9d29c5f54e490469438751a9abbeb32706f88b77956283e9d4620f6dcbd85",
+    "stdout_bytes": 6
+   },
+   "results": {
+    "ripgrep": {
+     "command": "bin/rg --no-config -j1 -c ERROR data/log50m.txt",
+     "hot_path": {
+      "written_in": "Rust",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [6406833, 6210375, 6499125, 6247750, 6362209, 6126042, 6397917, 6211334, 6346875, 6212917],
+      "user_ns": [3157000, 3135000, 3188000, 3135000, 3155000, 3129000, 3172000, 3158000, 3190000, 3138000],
+      "sys_ns": [2800000, 2627000, 2875000, 2680000, 2825000, 2615000, 2807000, 2663000, 2782000, 2679000],
+      "peak_rss_bytes": [4472832, 4489216, 4456448, 4472832, 4489216, 4456448, 4472832, 4489216, 4472832, 4472832],
+      "instructions": [102950404, 102885279, 102955170, 102987341, 102888726, 103043797, 102979239, 102976760, 102888438, 102990995],
+      "cycles": [25900235, 25224147, 26251402, 25225736, 25931319, 24966071, 26043793, 25307115, 25805166, 25302960],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 6297312.5,
+     "user_ns_median": 3156000.0,
+     "sys_ns_median": 2731000.0,
+     "peak_rss_bytes_median": 4472832.0,
+     "instructions_median": 102965965.0,
+     "cycles_median": 25556140.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [6211334.0, 6397917.0]
+    },
+    "bgrep": {
+     "command": "bin/bgrep --no-config -j1 -c ERROR data/log50m.txt",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [5561375, 5578667, 5629333, 5786750, 5688583, 5544250, 5753375, 5562458, 5925917, 5608458],
+      "user_ns": [2779000, 2758000, 2753000, 2828000, 2755000, 2766000, 2763000, 2785000, 2793000, 2778000],
+      "sys_ns": [2388000, 2414000, 2466000, 2601000, 2518000, 2392000, 2557000, 2383000, 2712000, 2434000],
+      "peak_rss_bytes": [3948544, 3948544, 3948544, 3948544, 3948544, 3948544, 3948544, 3948544, 3948544, 3948544],
+      "instructions": [64829905, 64940887, 64956267, 64843237, 64950906, 64828183, 64931354, 64845066, 64928613, 64867250],
+      "cycles": [22553475, 22561136, 22786931, 23328879, 22877908, 22409474, 23255674, 22548246, 23890064, 22555481],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 5618895.5,
+     "user_ns_median": 2772000.0,
+     "sys_ns_median": 2450000.0,
+     "peak_rss_bytes_median": 3948544.0,
+     "instructions_median": 64897931.5,
+     "cycles_median": 22674033.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [5562458.0, 5753375.0]
+    },
+    "iron-search": {
+     "command": "bin/iron_log_search count ERROR data/log50m.txt",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/runtime/iron_string.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [16598167, 16587458, 16668500, 16649625, 16630542, 16680708, 16592917, 16824250, 16549625, 16704334],
+      "user_ns": [13846000, 13781000, 13863000, 13818000, 13875000, 13812000, 13826000, 13913000, 13817000, 13778000],
+      "sys_ns": [2369000, 2406000, 2408000, 2442000, 2362000, 2497000, 2389000, 2496000, 2338000, 2499000],
+      "peak_rss_bytes": [2097152, 2097152, 2097152, 2097152, 2097152, 2097152, 2097152, 2097152, 2097152, 2097152],
+      "instructions": [418458798, 418552682, 418487298, 418545455, 418463448, 418485771, 418452868, 418480295, 418438098, 418456960],
+      "cycles": [70405711, 70459611, 70413058, 70490153, 70525515, 70787012, 70307005, 70708578, 70082646, 70763504],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 16640083.5,
+     "user_ns_median": 13822000.0,
+     "sys_ns_median": 2407000.0,
+     "peak_rss_bytes_median": 2097152.0,
+     "instructions_median": 418471871.5,
+     "cycles_median": 70474882.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [16592917.0, 16686417.0]
+    },
+    "blood-same-program": {
+     "command": "bin/blood_controls count ERROR data/log50m.txt",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [5458334, 5602250, 5331833, 5507916, 5314417, 5539792, 5295792, 5501125, 5383125, 5655916],
+      "user_ns": [2619000, 2617000, 2567000, 2595000, 2619000, 2617000, 2593000, 2604000, 2624000, 2667000],
+      "sys_ns": [2442000, 2612000, 2366000, 2508000, 2316000, 2593000, 2344000, 2525000, 2401000, 2595000],
+      "peak_rss_bytes": [2015232, 2015232, 2015232, 2015232, 2015232, 2015232, 2015232, 2015232, 2015232, 2015232],
+      "instructions": [55506814, 55489947, 55600353, 55492427, 55500559, 55584559, 55496796, 55492373, 55509949, 55603630],
+      "cycles": [22061657, 22695424, 21862152, 22376191, 21321129, 22587968, 21625094, 22422054, 21738816, 22535946],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 5479729.5,
+     "user_ns_median": 2617000.0,
+     "sys_ns_median": 2475000.0,
+     "peak_rss_bytes_median": 2015232.0,
+     "instructions_median": 55503686.5,
+     "cycles_median": 22218924.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [5331833.0, 5555083.0]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron-search",
+     "against": "ripgrep",
+     "ratio": 0.3784,
+     "ci95": [0.3719, 0.3856],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.2461
+    },
+    {
+     "of": "iron-search",
+     "against": "bgrep",
+     "ratio": 0.3377,
+     "ci95": [0.3341, 0.3467],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.1551
+    },
+    {
+     "of": "iron-search",
+     "against": "blood-same-program",
+     "ratio": 0.3293,
+     "ci95": [0.3199, 0.3343],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.1326
+    },
+    {
+     "of": "bgrep",
+     "against": "ripgrep",
+     "ratio": 1.1207,
+     "ci95": [1.0965, 1.1343],
+     "verdict": "faster",
+     "same_tier": false,
+     "instructions_ratio": 1.5866
+    }
+   ]
+  },
+  {
+   "id": "json-filter",
+   "title": "Filter over 15 MB of JSON",
+   "repeat": 1,
+   "inputs": [
+    {
+     "name": "array15m.json",
+     "bytes": 15098059,
+     "sha256": "5953804a64bacc258fb5e09f4c6d46663cb25acbdb90eca970b05aaf0f0a4edc"
+    }
+   ],
+   "caveats": [
+    "Iron's program does this one job; the reference is a general tool that reads its pattern or filter when it starts"
+   ],
+   "load_before": 4.22,
+   "other_cpu": 0.6,
+   "parity": {
+    "ok": true,
+    "sha256": "745647943717b4cb9ef3e64cd2505667fc128c9a070896a1d51ca63c21d8b625",
+    "stdout_bytes": 58069
+   },
+   "results": {
+    "jq": {
+     "command": "bin/jq -r '.[] | select(.status >= 500) | .id' data/array15m.json",
+     "hot_path": {
+      "written_in": "C",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [178425917, 177560625, 176256834, 174246084, 178200250, 175862958, 172808375, 168593250, 177782417, 183064708],
+      "user_ns": [161373000, 160609000, 159299000, 156259000, 159302000, 158474000, 155671000, 151653000, 160237000, 165388000],
+      "sys_ns": [15121000, 15236000, 15186000, 16128000, 16902000, 15656000, 15356000, 15177000, 15631000, 15886000],
+      "peak_rss_bytes": [168558592, 168574976, 168558592, 168558592, 168574976, 168574976, 168558592, 168558592, 168558592, 168558592],
+      "instructions": [4335591032, 4326559998, 4335208076, 4327494796, 4348164654, 4339886488, 4326961299, 4325281262, 4332725713, 4343225065],
+      "cycles": [763234884, 760252282, 753929098, 745484056, 761494327, 752766548, 739908460, 721207240, 755218412, 781660533],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 176908729.5,
+     "user_ns_median": 159300500.0,
+     "sys_ns_median": 15493500.0,
+     "peak_rss_bytes_median": 168558592.0,
+     "instructions_median": 4333966894.5,
+     "cycles_median": 754573755.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [174246084.0, 178200250.0]
+    },
+    "bjq": {
+     "command": "bin/bjq -r '.[] | select(.status >= 500) | .id' data/array15m.json",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [14510333, 14735667, 14608875, 14652458, 14554167, 14712958, 14661333, 14511042, 14611292, 14727083],
+      "user_ns": [12094000, 12154000, 12197000, 12110000, 12131000, 12178000, 12148000, 12149000, 12147000, 12147000],
+      "sys_ns": [1870000, 2050000, 1894000, 1949000, 1825000, 1929000, 1972000, 1849000, 1895000, 1939000],
+      "peak_rss_bytes": [18251776, 18251776, 18251776, 18251776, 18251776, 18251776, 18251776, 18251776, 18235392, 18251776],
+      "instructions": [225699277, 225777973, 225659149, 225751116, 225743783, 225759336, 225600088, 225148111, 225810211, 225170197],
+      "cycles": [60665470, 62136238, 61024637, 60855920, 60763337, 61062752, 61467667, 60783405, 60417392, 60994770],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 14631875.0,
+     "user_ns_median": 12147500.0,
+     "sys_ns_median": 1912000.0,
+     "peak_rss_bytes_median": 18251776.0,
+     "instructions_median": 225721530.0,
+     "cycles_median": 60925345.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [14554167.0, 14712958.0]
+    },
+    "iron-filter": {
+     "command": "bin/iron_json_filter data/array15m.json",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/stdlib/iron_json.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [64559667, 63000125, 64134125, 63192042, 63243792, 63988375, 63367917, 64477875, 64608917, 64273875],
+      "user_ns": [58679000, 57134000, 57977000, 57097000, 57251000, 57536000, 57147000, 58493000, 58263000, 58287000],
+      "sys_ns": [4826000, 4746000, 4896000, 4925000, 4975000, 5309000, 5042000, 4936000, 5143000, 4911000],
+      "peak_rss_bytes": [80084992, 80101376, 80117760, 80084992, 80068608, 80101376, 80117760, 80084992, 80084992, 80084992],
+      "instructions": [1605299941, 1604633954, 1605615217, 1605379755, 1604856133, 1606593697, 1605275781, 1604575694, 1606898417, 1604810339],
+      "cycles": [274879198, 267270427, 271569472, 268132742, 269370297, 271554508, 269013921, 274604401, 273434090, 273159319],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 64061250.0,
+     "user_ns_median": 57756500.0,
+     "sys_ns_median": 4930500.0,
+     "peak_rss_bytes_median": 80084992.0,
+     "instructions_median": 1605287861.0,
+     "cycles_median": 271561990.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [63243792.0, 64477875.0]
+    },
+    "blood-same-program": {
+     "command": "bin/blood_controls filter data/array15m.json",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [17437750, 17832333, 17542541, 17707875, 17450417, 17644791, 17804209, 17551875, 17547375, 17716834],
+      "user_ns": [15269000, 15334000, 15228000, 15352000, 15276000, 15246000, 15272000, 15226000, 15330000, 15384000],
+      "sys_ns": [1707000, 1886000, 1809000, 1829000, 1629000, 1844000, 2026000, 1851000, 1699000, 1737000],
+      "peak_rss_bytes": [16973824, 16973824, 16973824, 16973824, 16973824, 16973824, 16973824, 16973824, 16973824, 16973824],
+      "instructions": [280586447, 280733539, 280392280, 280924144, 280539583, 279840600, 280331096, 280478926, 280460253, 279853150],
+      "cycles": [73761644, 74248490, 74092303, 74491429, 73294079, 74227644, 74952738, 74062908, 73784431, 74331702],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 17598333.0,
+     "user_ns_median": 15274000.0,
+     "sys_ns_median": 1819000.0,
+     "peak_rss_bytes_median": 16973824.0,
+     "instructions_median": 280469589.5,
+     "cycles_median": 74159973.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [17542541.0, 17756042.0]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron-filter",
+     "against": "jq",
+     "ratio": 2.7616,
+     "ci95": [2.7377, 2.8177],
+     "verdict": "faster",
+     "same_tier": true,
+     "instructions_ratio": 2.6998
+    },
+    {
+     "of": "iron-filter",
+     "against": "bjq",
+     "ratio": 0.2284,
+     "ci95": [0.2261, 0.2314],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.1406
+    },
+    {
+     "of": "iron-filter",
+     "against": "blood-same-program",
+     "ratio": 0.2747,
+     "ci95": [0.2722, 0.2802],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.1747
+    },
+    {
+     "of": "bjq",
+     "against": "jq",
+     "ratio": 12.0906,
+     "ci95": [11.8698, 12.2439],
+     "verdict": "faster",
+     "same_tier": false,
+     "instructions_ratio": 19.2005
+    }
+   ]
+  }
+ ]
+}

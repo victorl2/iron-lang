@@ -116,11 +116,17 @@ Window.maximize()
 
 Category: [State toggles](#state-toggles) · raylib: `SetWindowState / ClearWindowState / IsWindowState`
 
-Set or clear one or more `ConfigFlags` bits at runtime.
+<!-- unreleased -->Set or clear a list of `ConfigFlags` at runtime; the others stay as they are. `is_state` asks for one flag.<!-- /unreleased --><!-- released: Set or clear one or more `ConfigFlags` bits at runtime. -->
 
 ```iron
 Window.set_state(ConfigFlags.WINDOW_RESIZABLE)
 ```
+
+<!-- unreleased -->
+```iron
+Window.set_state([ConfigFlags.WINDOW_RESIZABLE, ConfigFlags.WINDOW_TOPMOST])
+```
+<!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1957) · [ConfigFlags reference](/raylib/reference/enums.html#configflags)
 
@@ -136,6 +142,10 @@ Set the window title bar icon. Image format must be `UNCOMPRESSED_R8G8B8A8`.
 val icon = Image.load("icon.png")
 Window.set_icon(icon)
 ```
+
+<!-- unreleased -->
+`Window.set_icons(images: [Image])` (`SetWindowIcons`) gives the same icon in several sizes, 16 to 256 pixels wide, and the system takes the one that fits the title bar, the task bar or the window switcher. Images of another format, or that did not load, are left out; with none left the window has its default icon.
+<!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1963) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
@@ -313,12 +323,19 @@ Window.hide_cursor()
 
 Category: [Config](#events) · raylib: `SetConfigFlags / SetTraceLogLevel`
 
-Window hints to apply on next `Window.init()`. Trace log threshold (default `INFO`).
+Window hints to apply on next `Window.init()`.<!-- unreleased --> Calls add up.<!-- /unreleased --> Trace log threshold (default `INFO`).
 
 ```iron
 Window.set_config_flags(ConfigFlags.MSAA_4X_HINT)
 Window.set_trace_log_level(TraceLogLevel.WARNING)
 ```
+
+<!-- unreleased -->
+```iron
+Window.set_config_flags([ConfigFlags.MSAA_4X_HINT, ConfigFlags.WINDOW_HIGHDPI])
+Window.set_trace_log_level(TraceLogLevel.WARNING)
+```
+<!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2021) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 

@@ -1,4 +1,5 @@
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_lent.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/stdlib_reach.h"
 #include "analyzer/borrow_alloc.h"
@@ -434,6 +435,9 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     clock_t close_started = trace ? clock() : 0;
     iron_borrow_keys_free(keys);
     iron_borrow_cache_close(cache);
+    /* What a task is lent and the code beside it uses under another name:
+     * read off the whole program on every check, never from the table. */
+    iron_borrow_lent_check(program, result, arena, diags, cancel_flag);
     /* The rules are done: the effect table and the method index they
      * shared go with them, not with the next check on this thread. */
     iron_borrow_structural_end();

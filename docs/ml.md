@@ -49,12 +49,12 @@ downloads it, and later builds use it.
 
 <!-- unreleased -->
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 24); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 26); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi24 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi26 (prebuilt bridge)
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -235,7 +235,7 @@ command to run:
 
 <!-- unreleased -->
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 24, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi24; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 26, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi26; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
@@ -280,9 +280,30 @@ namespace.
 
 Everything LibTorch can reject returns `MlResult[T]`, which is `Ok(T)` or
 `Err(MlError)`. An operation with no value (`backward`, `Ml.synchronize`)
-returns `MlError?`, null on success. Nothing in the module panics on a
+returns `MlError?`, null on success. <!-- unreleased -->The C++ exception is
+caught in the bridge and arrives as a value; none crosses into Iron.
+<!-- /unreleased --><!-- released: Nothing in the module panics on a
 LibTorch error: the C++ exception is caught in the bridge and arrives as a
-value.
+value. -->
+
+<!-- unreleased -->
+These calls have no error in their type, and stop the program with a panic
+that carries the message when they fail:
+
+- `MlModule.new(name)`: the name is empty, or the backend is out of memory.
+- `MlSequential.new()`, `MlOutputArchive.new()`, `Tensor.grad()` and the
+  lists of a module
+  (`parameters()`, `named_parameters()`, `buffers()`, `named_buffers()`,
+  `named_modules()` and their variants): the backend is out of memory.
+  A null `Tensor.grad()` means that there is no gradient.
+- The four mode guards (see [Autograd](#autograd)): the guard could not be
+  made.
+- A [host view](#moving-data-in-and-out) read outside its elements.
+
+The ones that make something panic too when the installed bridge is of
+another ABI. A panic in a function the program gives to `ml` (a hook, a
+loss closure, a dataset) stops the program, as any panic does.
+<!-- /unreleased -->
 
 `MlError` has `kind: MlErrorKind`, `op` (for example `"Tensor.matmul"`) and
 `message` (LibTorch's message without its C++ backtrace). The kinds follow
@@ -427,6 +448,11 @@ tensor a factory makes; each field null takes LibTorch's default.
 `MlGenerator.new(device, seed)` makes a random number generator of its own
 (a copy of the device's default generator, reseeded), for the operators
 that take one; `Ml.manual_seed(seed)` seeds the default generators.
+<!-- unreleased -->
+It returns `MlError?`: an error means that a generator was not seeded (a
+CUDA device that cannot be used), so what follows does not repeat from the
+seed.
+<!-- /unreleased -->
 
 ### Moving data in and out
 
@@ -1149,6 +1175,11 @@ return an `InvalidArgument` error for a tensor that is already in a group
 of the optimizer, as PyTorch's `add_param_group` does; LibTorch's C++
 optimizers would step it once for each group.
 <!-- unreleased -->
+A parameter added to an Adagrad starts with the state its constructor
+would give it, filled with the group's own `initial_accumulator_value`
+when the group has options; LibTorch's C++ `add_param_group` makes none,
+and its Adagrad cannot step afterwards.
+
 A tensor is in an optimizer once. Every constructor (`sgd`, `adam`,
 `adamw`, `adagrad`, `rmsprop`, `lbfgs`) and every `add_param_group`
 returns an `InvalidArgument` error for a list that holds one tensor twice,
@@ -1206,6 +1237,11 @@ program, as a panic anywhere does (section 7.5 of the language
 definition); no C++ exception crosses the closure, since every ml call
 it makes reports failures as values. The result is the loss of the first
 evaluation.
+<!-- unreleased -->
+A NaN there is a loss that was NaN. A closure that returns an undefined
+tensor (one an operator leaves out, see `Tensor.defined()`) gives an
+`InvalidArgument` error, and nothing is stepped.
+<!-- /unreleased -->
 
 <!-- unreleased -->
 ### Mixed precision
@@ -1765,7 +1801,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->24<!-- /unreleased --><!-- released: 11 -->) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->26<!-- /unreleased --><!-- released: 11 -->) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
@@ -1846,7 +1882,9 @@ the package's `libtorch/lib` is on `LD_LIBRARY_PATH`.
   limit (an error each time, with no partial file and the earlier file
   intact) and loads a model file with one changed byte (refused);
   `param_groups.iron` steps two parameter groups at their own rates,
-  changes one rate, refuses a parameter in two groups, turns anomaly mode
+  changes one rate, refuses a parameter in two groups,<!-- unreleased -->
+  compares a group added to each kind of optimizer with one group of all
+  the parameters and goes on from its file,<!-- /unreleased --> turns anomaly mode
   on and off, and continues a sampler loaded from an archive;<!-- unreleased -->
   `checkpoint_match.iron` loads files that differ from the module or the
   optimizer in every way of its matrix (a key missing or not in the

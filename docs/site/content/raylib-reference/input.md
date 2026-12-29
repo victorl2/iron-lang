@@ -69,6 +69,10 @@ Pops one Unicode codepoint from the character-queue (respects keyboard layout, s
 val c = Keyboard.get_char_pressed()
 ```
 
+<!-- unreleased -->
+`Keyboard.get_name(key: KeyboardKey) -> String` (`GetKeyName`) is what a key types on the keyboard layout in use: `"q"` for `KeyboardKey.A` on an AZERTY keyboard. Show it when you tell a player which key to press. It is empty for a key that types nothing, such as Enter, on the web, and with no window open.
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2179) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Keyboard.set_exit_key(key: KeyboardKey)` {#keyboard-set-exit-key}
@@ -261,11 +265,17 @@ val p = Touch.get_position(Int32(0))
 
 Category: [Gestures](#gestures) · raylib: `SetGesturesEnabled`
 
-The `Gesture` to detect. One per call: Iron enum values do not combine with `|`.
+<!-- unreleased -->The gestures to detect, in place of those enabled before. All are enabled until the first call; an empty list enables none.<!-- /unreleased --><!-- released: The `Gesture` to detect. One per call: Iron enum values do not combine with `|`. -->
 
 ```iron
 Gestures.set_enabled(Gesture.TAP)
 ```
+
+<!-- unreleased -->
+```iron
+Gestures.set_enabled([Gesture.TAP, Gesture.DRAG])
+```
+<!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2322) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 

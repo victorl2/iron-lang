@@ -1,0 +1,55 @@
+-- B3 (#3285): the receiver found in an element is let go only when it is a
+-- `shared` handle the call keeps. The loop over the list holds it, whatever the receiver is.
+object Part {
+    var v: Int
+    var s: String
+    init(v: Int) {
+        self.v = v
+        self.s = "a text of the part {v}, long enough for the heap"
+    }
+    drop { println("part {self.v}") }
+    readonly func look(f: func() -> Void) -> Int {
+        f()
+        return self.v
+    }
+}
+object Res {
+    var p: Part
+    var xs: [Int]
+    init(n: Int) {
+        self.p = Part(n)
+        self.xs = [n, n + 1]
+    }
+    drop { println("drop {self.p.v}") }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.p.v + self.xs[1]
+    }
+    readonly func with(q: Part, f: func() -> Void) -> Int {
+        f()
+        return self.p.v + q.v
+    }
+    func poke(f: func() -> Void) -> Int {
+        f()
+        self.p.v += 1
+        return self.p.v
+    }
+}
+object Slot {
+    var h: shared Res
+    var a: Part
+    init(n: Int) {
+        self.h = shared Res(n)
+        self.a = Part(n + 50)
+    }
+}
+var slots: [Slot] = [Slot(10), Slot(20)]
+func wipe() { slots.clear() }
+//iron:borrow
+func main() {
+    var n = 0
+    for s in slots {
+        n += s.h.peek(wipe)
+    }
+    println("{n}")
+}

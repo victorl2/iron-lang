@@ -1,0 +1,2 @@
+error[E0377]: cannot replace an element of list `ROWS` while a `for` loop over it is running
+error[E0380]: the parallel `for` writes the global `ROWS` without a lock

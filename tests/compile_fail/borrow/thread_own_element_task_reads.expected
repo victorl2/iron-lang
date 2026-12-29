@@ -1,0 +1,2 @@
+error[E0379]: `G` is written while task `t`, which reads it, may be running
+error[E0380]: task `t` reads the global `G`, which is written without a lock

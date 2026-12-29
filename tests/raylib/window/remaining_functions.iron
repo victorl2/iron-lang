@@ -1,0 +1,71 @@
+-- The functions of raylib 6.0 that were bound last (#1940): the name of a
+-- key, dashed lines, ellipses around a vector, the size of a list of
+-- codepoints and an icon in several sizes.
+
+import raylib
+
+func at(x: Int, y: Int) -> Vector2 {
+    return Vector2(Float32(x), Float32(y))
+}
+
+func row(image: Image, y: Int32) -> String {
+    var out = ""
+    for x in range(24) {
+        if image.get_color(Int32(x), y).r > UInt8(0) { out = out + "#" } else { out = out + "." }
+    }
+    return out
+}
+
+func main() -> Int32 {
+    println("before a window: '{Keyboard.get_name(KeyboardKey.A)}'")
+    Window.set_trace_log_level(TraceLogLevel.ERROR)
+    Window.init(Int32(320), Int32(240), "remaining_functions")
+    println("names '{Keyboard.get_name(KeyboardKey.A)}' '{Keyboard.get_name(KeyboardKey.ENTER)}' '{Keyboard.get_name(KeyboardKey.NULL)}'")
+
+    val target = RenderTexture.load(Int32(24), Int32(48))
+    Draw.begin_texture_mode(target)
+    Draw.clear(BLACK)
+    Draw.line_dashed(at(0, 2), at(24, 2), Int32(4), Int32(2), WHITE)
+    -- Solid: no dash, a line shorter than one, spaces that would go back,
+    -- and lines whose dashes nobody could count. What a line that long
+    -- leaves on the picture is the driver's business; the call returns.
+    Draw.line_dashed(at(0, 4), at(24, 4), Int32(0), Int32(2), WHITE)
+    Draw.line_dashed(at(0, 6), at(24, 6), Int32(20), Int32(20), WHITE)
+    Draw.line_dashed(at(0, 8), at(24, 8), Int32(4), Int32(-4), WHITE)
+    Draw.line_dashed(at(0, 10), at(2000000000, 10), Int32(1), Int32(1), WHITE)
+    Draw.line_dashed(at(0, 12), at(24, 12), Int32(2147483647), Int32(2147483647), WHITE)
+    Draw.ellipse_v(at(12, 24), Float32(10.0), Float32(5.0), WHITE)
+    Draw.ellipse_lines_v(at(12, 40), Float32(10.0), Float32(5.0), WHITE)
+    Draw.end_texture_mode()
+    val drawn = Image.from_texture(target.texture)
+    val image = drawn.flip_vertical()
+    for y in [2, 4, 6, 8, 12] {
+        println("{y}: {row(image, Int32(y))}")
+    }
+    println("filled {image.get_color(Int32(12), Int32(24)).r}, outline {image.get_color(Int32(12), Int32(40)).r} with an edge {row(image, Int32(40)).contains("#")}")
+    image.unload()
+    target.unload()
+
+    val font = Font.default()
+    val text = "Dashes\nand"
+    val whole = font.measure_ex(text, Float32(20.0), Float32(2.0))
+    val listed = font.measure_codepoints(Text.load_codepoints(text), Float32(20.0), Float32(2.0))
+    val none: [Int32] = []
+    println("measured alike {whole.x == listed.x and whole.y == listed.y and listed.x > Float32(0.0)}")
+    println("nothing {font.measure_codepoints(none, Float32(20.0), Float32(2.0)).x}")
+    val missing = Font.load("no/such/font.ttf")
+    println("no font {missing.measure_codepoints(Text.load_codepoints(text), Float32(20.0), Float32(2.0)).x}")
+
+    val icons = [Image.color(Int32(16), Int32(16), RED), Image.load("no/such/icon.png"),
+                 Image.color(Int32(32), Int32(32), RED)]
+    Window.set_icons(icons)
+    val no_icons: [Image] = []
+    Window.set_icons(no_icons)
+    for icon in icons {
+        icon.unload()
+    }
+    println("closing")
+    Window.close()
+    println("closed: '{Keyboard.get_name(KeyboardKey.A)}'")
+    return Int32(0)
+}

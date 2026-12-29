@@ -1,0 +1,31 @@
+-- Files.compute_sha1, compute_md5 and compute_crc32 against the vectors of
+-- their standards. compute_sha1 gave each word of the digest with its four
+-- bytes reversed (#1995).
+
+import raylib
+
+func hex(digest: [UInt8]) -> String {
+    val digits = "0123456789abcdef"
+    var out = ""
+    for b in digest {
+        val v = Int(b)
+        out = out + digits.byte_slice(v / 16, v / 16 + 1) + digits.byte_slice(v % 16, v % 16 + 1)
+    }
+    return out
+}
+
+func show(text: String) {
+    var data: [UInt8] = []
+    for i in range(text.byte_len()) { data.push(UInt8(text.byte_at(i))) }
+    println("'{text}'")
+    println("  sha1 {hex(Files.compute_sha1(data))}")
+    println("  md5 {hex(Files.compute_md5(data))}")
+    println("  crc32 {Files.compute_crc32(data)}")
+}
+
+func main() {
+    show("")
+    show("abc")
+    show("123456789")
+    show("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")
+}

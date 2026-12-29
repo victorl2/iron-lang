@@ -23,7 +23,7 @@ subject: a change through a shared handle waits for the arm.
     USES      `arm`: a match on the part; `call`: the part given by value to a
               function that makes the change and then matches on it
 
-Every program is accepted by a default `ironc check`. Under valgrind none
+Every program is accepted by `ironc check --borrow-check=off`. Under valgrind none
 reads or writes freed memory and none leaks, and each ends as its twin does:
 with the same output, or stopped with the same message. One difference is
 allowed: a loop over an array or a bounded vector pins the lists its elements
@@ -155,7 +155,7 @@ def run(ironc, work, cell, loop):
         f.write(program(*cell[:3], loop, cell[3]))
     try:
         for command in (["check"], ["build", "-o", "p"]):
-            r = subprocess.run([ironc, command[0], "p.iron"] + command[1:], cwd=where,
+            r = subprocess.run([ironc, command[0], "--borrow-check=off", "p.iron"] + command[1:], cwd=where,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
             if r.returncode != 0:
                 return f"{command[0]} fails:\n" + r.stdout.decode("utf-8", "replace"), "", ""

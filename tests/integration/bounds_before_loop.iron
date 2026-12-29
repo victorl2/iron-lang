@@ -1,0 +1,74 @@
+-- Loops whose limit is not the length of the list they index (#3479): the
+-- compiler asks once before the loop whether every index is in range.
+func copy_to(xs: [Int], var ys: [Int], n: Int) {
+    var i = 0
+    while i < n {
+        ys[i] = xs[i]
+        i += 1
+    }
+}
+
+func shift(var xs: [Int], n: Int) {
+    var i = 0
+    while i < n {
+        val j = i + 1
+        xs[i] = xs[j]
+        i = j
+    }
+}
+
+func sum_from(xs: [Int], start: Int, n: Int) -> Int {
+    var total = 0
+    var i = start
+    while i < n {
+        total += xs[i]
+        i += 1
+    }
+    return total
+}
+
+func pairs(v: View[Int], n: Int) -> Int {
+    var total = 0
+    var i = 0
+    while i + 2 <= n {
+        total += v[i] * v[i + 1]
+        i += 2
+    }
+    return total
+}
+
+func scale(var v: ViewMut[Float], w: View[Float], n: Int) {
+    for i in range(n) { v[i] = v[i] * w[i] }
+}
+
+func show(xs: [Int]) -> String {
+    var s = ""
+    for x in xs { s = "{s} {x}" }
+    return s
+}
+
+func main() {
+    var a: [Int] = []
+    var b: [Int] = []
+    for k in range(20) {
+        a.push(k * k)
+        b.push(-1)
+    }
+    copy_to(a, b, 20)
+    println("copy{show(b)}")
+    copy_to(a, b, 0)
+    copy_to(a, b, -5)
+    shift(b, 19)
+    println("shift{show(b)}")
+    println("sum {sum_from(a, 3, 20)} {sum_from(a, 20, 20)} {sum_from(a, -4, -4)}")
+    println("pairs {pairs(a.view(), 20)} {pairs(a.view(), 7)} {pairs(a.view(), 1)}")
+    var f: [Float] = []
+    var g: [Float] = []
+    for k in range(9) {
+        f.push(1.5)
+        g.push(2.0)
+    }
+    var fs = f.view_mut()
+    scale(fs, g.view(), 9)
+    println("scale {f[0]} {f[8]}")
+}

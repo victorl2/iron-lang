@@ -1,0 +1,1 @@
+error[E0377]: cannot give `wipe` here: `Res.peek` calls it so that it adds to or removes from `slots` while a view of it is in use
