@@ -1,0 +1,15 @@
+-- `shared` of a value that is a handle already is E0297, as the type
+-- `shared shared Book` is (#2684): a method called on the result did not
+-- compile.
+object Book {
+    var n: Int
+    init() { self.n = 1 }
+    func bump() { self.n = self.n + 1 }
+}
+
+func main() {
+    val b = shared Book()
+    val a = shared b
+    a.bump()
+    println("{b.n}")
+}

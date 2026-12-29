@@ -272,14 +272,14 @@ def run_one(args):
     path = os.path.join(work, nm + '.iron')
     with open(path, 'w') as fh:
         fh.write(src)
-    for mode in ((), ('--borrow-check=on',), ('--borrow-check=strict',)):
+    for mode in (('--borrow-check=off',), ('--borrow-check=on',), ('--borrow-check=strict',)):
         chk = subprocess.run([ironc, 'check', *mode, path], capture_output=True, text=True, timeout=300)
         if chk.returncode != 0:
             return nm, 'check', None, f'{" ".join(mode) or "default"}: {(chk.stdout + chk.stderr)[:800]}'
     outs = []
     for flags in ((), ('--release',)):
         exe = os.path.join(work, nm + ('.rel' if flags else '') + '.bin')
-        bld = subprocess.run([ironc, 'build', path, *flags, '-o', exe], capture_output=True, text=True,
+        bld = subprocess.run([ironc, 'build', '--borrow-check=off', path, *flags, '-o', exe], capture_output=True, text=True,
                              timeout=600, cwd=work)
         if bld.returncode != 0:
             return nm, 'build', None, f'{" ".join(flags) or "default"}: {(bld.stdout + bld.stderr)[:800]}'

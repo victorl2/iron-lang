@@ -5,14 +5,14 @@
 
 The vendored raylib (`src/vendor/raylib/raylib.h`) declares 600 public functions.
 A function counts as bound when a shim of `src/stdlib/iron_raylib.c` calls it;
-the binding (`src/stdlib/raylib.iron`) declares 693 methods, which also cover
+the binding (`src/stdlib/raylib.iron`) declares 699 methods, which also cover
 raymath and helpers that have no single raylib function behind them.
 
 | | functions |
 |---|---|
-| bound | 540 |
-| not bound, on purpose | 30 |
-| not bound | 30 |
+| bound | 553 |
+| not bound, on purpose | 47 |
+| not bound | 0 |
 
 raygui is not vendored and not bound: there is no immediate-mode widget
 library in the binding. `examples/trading_ui` builds its table, buttons and
@@ -25,68 +25,18 @@ text field from `Draw`, `Mouse` and `Keyboard`.
 
 | module | declared | bound | on purpose | not bound |
 |---|---|---|---|---|
-| core | 208 | 168 | 25 | 15 |
+| core | 208 | 175 | 33 | 0 |
 | rgestures | 8 | 8 | 0 | 0 |
 | rcamera | 2 | 2 | 0 | 0 |
-| shapes | 69 | 63 | 0 | 6 |
+| shapes | 69 | 66 | 3 | 0 |
 | textures | 115 | 113 | 2 | 0 |
-| text | 59 | 48 | 2 | 9 |
+| text | 59 | 51 | 8 | 0 |
 | models | 73 | 72 | 1 | 0 |
 | audio | 66 | 66 | 0 | 0 |
 
 ## Not bound
 
-
-### core: Window-related functions
-
-- `void SetWindowIcons(Image *images, int count);`
-
-### core: File system management functions
-
-- `int FileRename(const char *fileName, const char *fileRename);`
-- `int FileRemove(const char *fileName);`
-- `int FileCopy(const char *srcPath, const char *dstPath);`
-- `int FileMove(const char *srcPath, const char *dstPath);`
-- `int FileTextReplace(const char *fileName, const char *search, const char *replacement);`
-- `int FileTextFindIndex(const char *fileName, const char *search);`
-- `const char *GetFileNameWithoutExt(const char *filePath);`
-- `const char *GetDirectoryPath(const char *filePath);`
-- `const char *GetPrevDirectoryPath(const char *dirPath);`
-- `const char *GetWorkingDirectory(void);`
-- `const char *GetApplicationDirectory(void);`
-- `unsigned int GetDirectoryFileCount(const char *dirPath);`
-- `unsigned int GetDirectoryFileCountEx(const char *basePath, const char *filter, bool scanSubdirs);`
-
-### core: Input-related functions: keyboard
-
-- `const char *GetKeyName(int key);`
-
-### shapes: Basic Shapes Drawing Functions
-
-- `void SetShapesTexture(Texture2D texture, Rectangle source);`
-- `Texture2D GetShapesTexture(void);`
-- `Rectangle GetShapesTextureRectangle(void);`
-
-### shapes: Basic shapes drawing functions
-
-- `void DrawLineDashed(Vector2 startPos, Vector2 endPos, int dashSize, int spaceSize, Color color);`
-- `void DrawEllipseV(Vector2 center, float radiusH, float radiusV, Color color);`
-- `void DrawEllipseLinesV(Vector2 center, float radiusH, float radiusV, Color color);`
-
-### text: Text font info functions
-
-- `Vector2 MeasureTextCodepoints(Font font, const int *codepoints, int length, float fontSize, float spacing);`
-
-### text: Text strings management functions (no UTF-8 strings, only byte chars)
-
-- `char **LoadTextLines(const char *text, int *count);`
-- `void UnloadTextLines(char **text, int lineCount);`
-- `const char *TextRemoveSpaces(const char *text);`
-- `char *GetTextBetween(const char *text, const char *begin, const char *end);`
-- `char *TextReplaceAlloc(const char *text, const char *search, const char *replacement);`
-- `char *TextReplaceBetween(const char *text, const char *begin, const char *end, const char *replacement);`
-- `char *TextReplaceBetweenAlloc(const char *text, const char *begin, const char *end, const char *replacement);`
-- `char *TextInsertAlloc(const char *text, const char *insert, int position);`
+None: every function that is not bound has its reason below.
 
 ## Not bound, on purpose
 
@@ -101,3 +51,9 @@ text field from `Draw`, `Mouse` and `Keyboard`.
 - `BeginVrStereoMode`, `EndVrStereoMode`, `LoadVrStereoConfig`, `UnloadVrStereoConfig`: VR stereo rendering.
 - `LoadAutomationEventList`, `UnloadAutomationEventList`, `ExportAutomationEventList`, `SetAutomationEventList`, `SetAutomationEventBaseFrame`, `StartAutomationEventRecording`, `StopAutomationEventRecording`, `PlayAutomationEvent`: raylib's input recording and replay.
 - `SwapScreenBuffer`, `PollInputEvents`: custom frame control: `Draw.end()` does both.
+- `FileRename`, `FileRemove`, `FileCopy`, `FileMove`: the standard library has them, with an error that says what failed: `IO.move_file`, `delete_file` and `copy_file`.
+- `FileTextReplace`, `FileTextFindIndex`: a whole file read for one text operation: `IO.read_file`, then `replace` or `index_of`, and `IO.write_file`.
+- `GetDirectoryFileCount`, `GetDirectoryFileCountEx`: reads the directory as `Files.list` and `list_ex` do: take the `count()` of the list.
+- `LoadTextLines`, `UnloadTextLines`: lines in raylib's own memory: use `text.split`, or `IO.read_lines` for a file.
+- `TextRemoveSpaces`, `GetTextBetween`, `TextReplaceBetween`, `TextReplaceBetweenAlloc`: one or two calls on an Iron string, which has no fixed buffer to fit: `replace`, `index_of` and `substring`.
+- `SetShapesTexture`, `GetShapesTexture`, `GetShapesTextureRectangle`: raylib would go on drawing every shape with a texture after the program unloaded it, and give it back as if it were a second one to unload.

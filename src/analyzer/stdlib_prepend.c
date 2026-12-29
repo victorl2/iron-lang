@@ -370,6 +370,27 @@ static int prelude_add_ml_ops(Prelude *pre, const char *base_dir, const char *so
     return added;
 }
 
+typedef size_t (*PreludePruneFn)(char *text, size_t len, const char *const *roots,
+                                 const size_t *root_lens, int nroots);
+
+/* Let `prune` remove what no other text of the program asks for from part
+ * `part`: the roots are the source and every other part. */
+static void prelude_prune(Prelude *pre, ptrdiff_t part, const char *source, PreludePruneFn prune) {
+    const char **roots = NULL;
+    size_t *root_lens = NULL;
+    arrput(roots, source);
+    arrput(root_lens, strlen(source));
+    for (ptrdiff_t i = 0; i < arrlen(pre->parts); i++) {
+        if (i == part) continue;
+        arrput(roots, pre->parts[i]);
+        arrput(root_lens, pre->lens[i]);
+    }
+    pre->lens[part] = prune(pre->parts[part], pre->lens[part], roots, root_lens, (int)arrlen(roots));
+    pre->parts[part][pre->lens[part]] = '\0';
+    arrfree(roots);
+    arrfree(root_lens);
+}
+
 /* The parts above the source, the last added first. */
 static void prelude_join(Prelude *pre, char **source_io) {
     size_t total = strlen(*source_io);
@@ -585,6 +606,13 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
+    /* regex.iron (#3291): its engine is linked by cli/build.c. */
+    if (prelude_imports(&pre, "regex")) {
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/regex.iron",
+                                      line_markers);
+    }
+
     /* testing.iron (#3262): its runtime is linked by cli/build.c. */
     if (prelude_imports(&pre, "testing")) {
         stdlib_prepended_lines +=
@@ -596,6 +624,14 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
     stdlib_prepended_lines +=
         prelude_add(&pre, base_dir, "stdlib/string.iron",
                                   line_markers);
+
+    /* String.to_float and to_float_or, in Iron (#3395). Mirror of build.c. */
+    ptrdiff_t parts_before_float = arrlen(pre.parts);
+    stdlib_prepended_lines +=
+        prelude_add(&pre, base_dir, "stdlib/float_text.iron",
+                                  line_markers);
+    ptrdiff_t float_part = arrlen(pre.parts) - 1;
+    bool float_part_added = arrlen(pre.parts) > parts_before_float;
 
     /* Result[T, E] and the functions behind its methods are part of the
      * prelude (#1868): String.to_int and every other operation that can
@@ -702,22 +738,9 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
         prelude_add(&pre, base_dir, "stdlib/ptr.iron",
                                   line_markers);
 
-    if (int_part_added) {
-        const char **roots = NULL;
-        size_t *root_lens = NULL;
-        arrput(roots, *source_io);
-        arrput(root_lens, strlen(*source_io));
-        for (ptrdiff_t i = 0; i < arrlen(pre.parts); i++) {
-            if (i == int_part) continue;
-            arrput(roots, pre.parts[i]);
-            arrput(root_lens, pre.lens[i]);
-        }
-        pre.lens[int_part] = iron_int_convert_prune(pre.parts[int_part], pre.lens[int_part],
-                                                    roots, root_lens, (int)arrlen(roots));
-        pre.parts[int_part][pre.lens[int_part]] = '\0';
-        arrfree(roots);
-        arrfree(root_lens);
-    }
+    if (int_part_added) prelude_prune(&pre, int_part, *source_io, iron_int_convert_prune);
+    /* So is the code of float_text.iron, when no text is read as a Float. */
+    if (float_part_added) prelude_prune(&pre, float_part, *source_io, iron_float_text_prune);
     prelude_join(&pre, source_io);
     iron_arena_free(&detect_arena);
     return stdlib_prepended_lines;

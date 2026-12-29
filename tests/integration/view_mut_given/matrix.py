@@ -53,7 +53,7 @@ at all.
           int          the element is an Int: nothing is released
 
 A cell is rejected (E0377 and nothing else, with --borrow-check=on, with
-strict, and in the default mode when the function that loops carries
+strict, and without the checker when the function that loops carries
 //iron:borrow) when the code may assign an element that owns memory: every
 `replace`, `part`, `method` and `varparam` of `holder` and `string`, and
 every function value
@@ -315,7 +315,7 @@ def one(args, cell, root):
     verdicts = []
     for mode, path in (('--borrow-check=on', plain), ('--borrow-check=strict', plain),
                        (None, marked)):
-        rc, _, err = run([args.ironc, 'check'] + ([mode] if mode else []) + [path])
+        rc, _, err = run([args.ironc, 'check', '--borrow-check=off'] + ([mode] if mode else []) + [path])
         got = codes(err)
         if rc == 0 and not got:
             verdicts.append('accept')
@@ -333,10 +333,10 @@ def one(args, cell, root):
         return name, 'reject', ''
     if args.no_valgrind and not args.measure:
         return name, 'accept', ''
-    # Accepted: it runs clean. Measured: built as a default build, which
+    # Accepted: it runs clean. Measured: built as a build without the checker, which
     # reads no hint in this file.
     exe = os.path.join(d, 'prog')
-    rc, _, err = run([args.ironc, 'build', plain, '-o', exe], cwd=d)
+    rc, _, err = run([args.ironc, 'build', '--borrow-check=off', plain, '-o', exe], cwd=d)
     if rc != 0:
         return name, 'fail', f'build: exit {rc}\n{err[-1500:]}'
     rc, out, err = valgrind(exe, d)

@@ -143,7 +143,7 @@ def trap_kind(path):
 
 def run(ironc, path, flags):
     try:
-        proc = subprocess.run([ironc, "check", path] + flags, stdout=subprocess.PIPE,
+        proc = subprocess.run([ironc, "check", "--borrow-check=off", path] + flags, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True, errors="replace",
                               timeout=CHECK_SECONDS)
         return proc.returncode, proc.stdout
@@ -174,7 +174,7 @@ def examine(ironc, root, rel):
 def report_of(ironc, path, flags):
     """What a check shows, without the report's `cache` member."""
     try:
-        proc = subprocess.run([ironc, "check", path, "--borrow-check=on", "--report-borrow=json"]
+        proc = subprocess.run([ironc, "check", "--borrow-check=off", path, "--borrow-check=on", "--report-borrow=json"]
                               + flags, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                               errors="replace", timeout=CHECK_SECONDS,
                               # Small programs keep no table by default; this compares it.

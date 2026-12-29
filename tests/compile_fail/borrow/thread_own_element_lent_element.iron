@@ -1,0 +1,20 @@
+-- #3284: a task reads an element as the `var` parameter it was lent for.
+var G: [Int] = [0, 0, 0, 0]
+//iron:borrow
+func work() {
+    for i in range(4) parallel {
+        G[i] = i
+    }
+}
+//iron:borrow
+func read(var x: Int) {
+    val t = spawn("reader") {
+        println("{x}")
+        return 0
+    }
+    work()
+    await t
+}
+func main() {
+    read(G[0])
+}
