@@ -193,9 +193,11 @@ __attribute__((noreturn))
 void iron_panic_arena_stale_save(const char *arena_name);
 
 /* Phase 24 DROP-05 (Plan 24-03): partial-init cleanup machinery.
- * HIR-lower instrumentation registers each self.field assignment in an init
- * body via iron_init_cleanup_register so that a panic mid-init unwinds
- * already-initialized fields in reverse-assignment (LIFO) order.
+ * An init body registers each field of self it stores, once, via
+ * iron_init_cleanup_register, so that a panic mid-init drops the fields it
+ * has stored in reverse order. The entry is in the frame of the init, zero
+ * until it is registered, and the init sets iron_init_cleanup_top back to
+ * what it was on entry before it returns.
  * TLS definitions live in iron_panic.c; extern declarations also in
  * iron_runtime.h for generated user binaries. */
 #ifndef IRON_INIT_CLEANUP_ENTRY_DEFINED
