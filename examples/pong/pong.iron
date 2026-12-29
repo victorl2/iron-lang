@@ -30,7 +30,7 @@ func load_bounce() -> Sound? {
 
 -- Fire and forget: a bounce that cannot be heard does not stop the game.
 func play(sound: Sound?) {
-    if sound != null { val _r = sound.play() }
+    if sound != null { val _ = sound.play() }
 }
 
 func main() {
