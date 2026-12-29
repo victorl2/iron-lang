@@ -68,6 +68,13 @@ An import of `ml` is refused: libtorch keeps state for each OS thread.
   a futex or inside the kernel does after 10 ms, for at most as many as
   processors, and for any number after 100 ms. At most 1,024
   (`IRON_CARRIERS_MAX`); they end after five idle seconds.
+- **Calls that block.** Generated code tells of each call into a C library
+  where in the program it is (`IronBlockSite`). When the monitor finds a
+  carrier asleep in such a call while tasks wait, it writes that down for the
+  place; from then on the place gives the ready tasks of its carrier to
+  another one at once instead of after the monitor's next look, and a carrier
+  is started when all are taken. A place whose calls turn out short loses the
+  mark again. `IRON_TASKS_STATS=1` counts the calls handed over.
 - **Stacks.** 8 MB of address space, of which the touched pages are memory,
   and a guard below. A stock Linux allows about 32,000 at a time
   (`vm.max_map_count`). A task that uses its stack up stops the program with
