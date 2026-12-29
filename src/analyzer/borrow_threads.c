@@ -6132,7 +6132,7 @@ static void turn_read(Ctx *c, Iron_Node *loop, TurnPass *tp) {
  * loop that is left to the checked modes as well. */
 static void turn_clashes(Ctx *c, Iron_Node *loop) {
     Iron_TurnClash *found = NULL;
-    iron_borrow_turn_run(c->summaries, (const Iron_ForStmt *)loop, c->arena, &found);
+    iron_borrow_turn_run(c->summaries, c->program, (const Iron_ForStmt *)loop, c->arena, &found);
     char who[160], name[200], act[240], msg[900];
     task_name(loop, who, sizeof(who));
     for (ptrdiff_t i = 0; i < arrlen(found); i++) {

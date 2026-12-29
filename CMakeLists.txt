@@ -344,6 +344,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_infer.c
     src/analyzer/borrow_callorder.c
     src/analyzer/borrow_handles.c
+    src/analyzer/borrow_turn_facts.c
     src/analyzer/borrow_turn_locks.c
     src/analyzer/borrow_turn_run.c
     src/analyzer/borrow_takes.c

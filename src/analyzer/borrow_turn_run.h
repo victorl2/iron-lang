@@ -23,10 +23,10 @@ typedef struct {
 /* Follows the first turns of `loop`, one after the other and each on its
  * own, for as long as it is known what they do. Appends the writes that two
  * of them make of one place to `out` (stb_ds), one for each global. */
-void iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_ForStmt *loop,
+void iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_ForStmt *loop,
                           Iron_Arena *arena, Iron_TurnClash **out);
 
 /* The same as a number, for the key of the function that has the loops. */
-uint64_t iron_borrow_turn_run_hash(const Iron_BorrowSummaries *table, const Iron_Node *decl);
+uint64_t iron_borrow_turn_run_hash(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_Node *decl);
 
 #endif /* IRON_BORROW_TURN_RUN_H */

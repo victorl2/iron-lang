@@ -1333,7 +1333,7 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
         }
         k->h = mix(k->h, k->hidden_reach);
         /* And what its loops do in the bodies of what they call (#3818). */
-        k->h = mix(k->h, iron_borrow_turn_run_hash(k->summaries, d));
+        k->h = mix(k->h, iron_borrow_turn_run_hash(k->summaries, k->program, d));
     }
     k->local[u] = k->h;
 }
