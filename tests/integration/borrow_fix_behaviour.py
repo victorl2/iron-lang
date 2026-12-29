@@ -50,7 +50,6 @@ FREED_READ = {
 OTHER_VALUE = {
     "view_reordered_by_drop.iron": "#3081",
     "view_reordered_lent.iron": "#3081",
-    "view_reordered_lent_later.iron": "#3081",
 }
 VALGRIND = shutil.which("valgrind")
 

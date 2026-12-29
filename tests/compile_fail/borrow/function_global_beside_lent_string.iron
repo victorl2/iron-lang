@@ -1,0 +1,14 @@
+-- #3365: `run` is a function value read from a global, which the call
+-- keeps; the String beside it is not kept from what that function does.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var title = name(1)
+func retitle() { title = name(2) }
+var run: func() -> Void = retitle
+func after(s: String, f: func() -> Void) -> Int {
+    f()
+    return s.upper().len()
+}
+//iron:borrow
+func main() {
+    println("{after(title, run)}")
+}

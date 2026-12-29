@@ -36,10 +36,10 @@ This writes one program for every combination that makes sense of
           is lent is (`part`), by a function value the round runs before
           the call (inside the callee for `late`)
 
-builds each in the default mode and with every optimization pass left out
-(IRON_LIR_SKIP=all), and runs the default build under valgrind. A program
+builds each without the checker and with every optimization pass left out
+(IRON_LIR_SKIP=all), and runs the unchecked build under valgrind. A program
 
-  - is accepted by `check` in the default mode;
+  - is accepted by `check` without the checker;
   - never makes a memory error and loses no memory;
   - prints the same in both builds;
   - prints, for every round, what the element held when the round started,
@@ -441,7 +441,7 @@ def run_one(ironc, work, case, expect_element):
     src = os.path.join(work, tag + '.iron')
     with open(src, 'w') as f:
         f.write(program(*case))
-    p = subprocess.run([ironc, 'check', src], capture_output=True, text=True, timeout=300)
+    p = subprocess.run([ironc, 'check', '--borrow-check=off', src], capture_output=True, text=True, timeout=300)
     if p.returncode != 0:
         return tag, 'fail', f'rejected:\n{p.stdout[-600:]}{p.stderr[-600:]}'
     exe = os.path.join(work, tag + '.bin')
@@ -450,7 +450,7 @@ def run_one(ironc, work, case, expect_element):
         env = dict(os.environ)
         if skip:
             env['IRON_LIR_SKIP'] = skip
-        p = subprocess.run([ironc, 'build', src, '-o', out], capture_output=True, text=True,
+        p = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', out], capture_output=True, text=True,
                            timeout=600, cwd=work, env=env)
         if p.returncode != 0:
             return tag, 'fail', (f'does not build ({"no passes" if skip else "default"}):\n'
@@ -476,7 +476,7 @@ def run_one(ironc, work, case, expect_element):
         return tag, 'fail', 'memory error:\n' + p.stderr[:900]
     bad = None
     if (p.returncode != 0) != (q.returncode != 0) or p.stdout != q.stdout:
-        bad = (f'the default build printed {p.stdout.splitlines()} (exit {p.returncode}), '
+        bad = (f'the unchecked build printed {p.stdout.splitlines()} (exit {p.returncode}), '
                f'the build without passes {q.stdout.splitlines()} (exit {q.returncode})')
     elif want is None or want == GUARD:
         if not (p.returncode in (134, -6) and (want or PIN) in p.stderr):

@@ -814,6 +814,10 @@ static void print_indented(char *text, const char *indent, int max_lines) {
         }
         char *nl = strchr(line, '\n');
         if (nl) *nl = '\0';
+        /* A program on Windows ends its lines with CR LF, and printf adds a
+         * CR of its own there. */
+        size_t len = strlen(line);
+        if (nl && len > 0 && line[len - 1] == '\r') line[len - 1] = '\0';
         printf("%s%s\n", indent, line);
         if (!nl) break;
         line = nl + 1;

@@ -5,7 +5,7 @@ A function takes a view of a part of one parameter, changes that part
 through another and reads the view. Alone it is right. A call that gives
 one place for both is not, and `run(c, c)` is E0328 on every build; the
 same with a place that is no plain name (`run(cs[0], cs[0])`) was E0377
-with the checker alone, and a default build read freed memory.
+with the checker alone, and an unchecked build read freed memory.
 
 This writes one program for every
 
@@ -18,13 +18,13 @@ and requires
   - one place twice: E0377 (E0328 for a plain name) in the three modes,
     and built with --no-borrow-check an invalid read under valgrind, or
     the stop at the pin of the view before one;
-  - a near miss: accepted by a plain check, and a default build runs to
+  - a near miss: accepted by an unchecked check, and that build runs to
     its end under valgrind with no memory error.
 
   matrix.py IRONC WORKDIR [-j N] [--stride N] [--only SUBSTRING] [--expect-open]
 
 --expect-open is for a compiler from before the rule: a program a plain
-check accepts is counted, and must fail in a default build.
+check accepts is counted, and must fail in an unchecked build.
 """
 import argparse
 import os
@@ -176,12 +176,12 @@ def one(job):
     with open(os.path.join(d, 'p.iron'), 'w') as f:
         f.write(program(body, call))
     modes = []
-    for m in ([], ['--borrow-check=on'], ['--borrow-check=strict']):
+    for m in (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict']):
         rc, o, e = run([a.ironc, 'check'] + m + ['p.iron'], d)
         codes = sorted(set(re.findall(r'error\[(E\d+)\]', o + e)))
         modes.append('accepted' if rc == 0 else ','.join(codes) or 'rc=%d' % rc)
     right = call in NEAR or call in NEAR_ONCE
-    flags = [] if modes[0] == 'accepted' else ['--no-borrow-check']
+    flags = ['--borrow-check=off'] if modes[0] == 'accepted' else ['--no-borrow-check']
     rc, o, e = run([a.ironc, 'build'] + flags + ['p.iron', '-o', 'p'], d)
     if rc != 0:
         end = 'no-build'
@@ -199,8 +199,8 @@ def one(job):
             problems.append('a near miss ends %s' % end)
     else:
         want = ('E0328', 'E0328,E0377') if call == 'name' else ('E0377',)
-        for m, label in zip(modes, ('default', 'on', 'strict')):
-            if label == 'default' and m == 'accepted':
+        for m, label in zip(modes, ('off', 'on', 'strict')):
+            if label == 'off' and m == 'accepted':
                 opened = True
             elif m not in want:
                 problems.append('%s: %s, expected %s' % (label, m, want[0]))
@@ -208,7 +208,7 @@ def one(job):
         if call != 'name' and end not in ('invalid', 'pinned'):
             problems.append('built without the rule it ends %s, expected an invalid read or a stop' % end)
         if opened and not a.expect_open:
-            problems.append('accepted by a plain check')
+            problems.append('accepted without the checker')
     shutil.rmtree(d)
     return '%s-%s' % (body, call), problems, opened, modes, end
 

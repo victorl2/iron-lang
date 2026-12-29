@@ -246,7 +246,7 @@ def outcome(ironc, out, cell, depth):
     with open(os.path.join(d, 'p.iron'), 'w') as f:
         f.write(program(leaf, by, group, depth))
     try:
-        b = subprocess.run([ironc, 'build', 'p.iron', '-o', 'p'], cwd=d,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', 'p.iron', '-o', 'p'], cwd=d,
                            capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         return 'the compiler timed out', ['the compiler timed out']
