@@ -235,6 +235,47 @@ void test_module_destroy_no_crash(void) {
     TEST_PASS();
 }
 
+/* A function is found by its name, in the order of the list when two have
+ * one name, after more are added and after some are taken out. */
+void test_find_func_by_name(void) {
+    Iron_Arena ir_arena = iron_arena_create(4096);
+    iron_types_init(&ir_arena);
+    IronLIR_Module *mod = iron_lir_module_create(&ir_arena, "test_module");
+
+    TEST_ASSERT_NULL(iron_lir_module_find_func(mod, "a"));
+    IronLIR_Func *a1 = iron_lir_func_create(mod, "a", NULL, 0, NULL);
+    IronLIR_Func *unnamed = iron_lir_func_create(mod, NULL, NULL, 0, NULL);
+    IronLIR_Func *b = iron_lir_func_create(mod, "b", NULL, 0, NULL);
+    TEST_ASSERT_EQUAL_PTR(a1, iron_lir_module_find_func(mod, "a"));
+    TEST_ASSERT_NULL(iron_lir_module_find_func(mod, NULL));
+    TEST_ASSERT_NULL(iron_lir_module_find_func(mod, "c"));
+
+    IronLIR_Func *a2 = iron_lir_func_create(mod, "a", NULL, 0, NULL);
+    IronLIR_Func *c = iron_lir_func_create(mod, "c", NULL, 0, NULL);
+    TEST_ASSERT_EQUAL_PTR(c, iron_lir_module_find_func(mod, "c"));
+    int i = iron_lir_module_first_func(mod, "a");
+    TEST_ASSERT_EQUAL_INT(0, i);
+    i = iron_lir_module_next_func(mod, i);
+    TEST_ASSERT_EQUAL_INT(3, i);
+    TEST_ASSERT_EQUAL_INT(-1, iron_lir_module_next_func(mod, i));
+
+    /* Take out the first `a` and the function without a name. */
+    iron_lir_func_destroy(a1);
+    iron_lir_func_destroy(unnamed);
+    mod->funcs[0] = b;
+    mod->funcs[1] = a2;
+    mod->funcs[2] = c;
+    arrsetlen(mod->funcs, 3);
+    mod->func_count = 3;
+    iron_lir_module_funcs_removed(mod);
+    TEST_ASSERT_EQUAL_PTR(a2, iron_lir_module_find_func(mod, "a"));
+    TEST_ASSERT_EQUAL_PTR(b, iron_lir_module_find_func(mod, "b"));
+    TEST_ASSERT_EQUAL_INT(-1, iron_lir_module_next_func(mod, iron_lir_module_first_func(mod, "a")));
+
+    iron_lir_module_destroy(mod);
+    iron_arena_free(&ir_arena);
+}
+
 /* ── Main ─────────────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -251,6 +292,7 @@ int main(void) {
     RUN_TEST(test_block_braun_fields_default_false);
     RUN_TEST(test_terminator_detection);
     RUN_TEST(test_module_destroy_no_crash);
+    RUN_TEST(test_find_func_by_name);
 
     return UNITY_END();
 }
