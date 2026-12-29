@@ -889,34 +889,36 @@ func __jpeg_units(shape: View[Int], orders: View[UInt32], steps: View[UInt32], c
             block[0] = __jpeg_number(before[which] * Int(order[0] >> 16))
             var k = 1
             while k < 64 {
-                if valid < 32 {
-                    word |= __jpeg_next_word(stream, length, pos) >> (UInt64(valid) & 63)
-                    pos += (63 - valid) >> 3
-                    valid |= 56
+                word |= __jpeg_next_word(stream, length, pos) >> (UInt64(valid) & 63)
+                pos += (63 - valid) >> 3
+                valid |= 56
+                -- Two steps, of up to 26 bits each.
+                for turn_ in range(2) {
+                    var both = table[Int(word >> __JPEG_LOOK_SHIFT)]
+                    if Hint.unlikely(both == __JPEG_ALONE) {
+                        step = __jpeg_long_step(rules, ac, __JPEG_LONG, word)
+                        if step == 0 { return (pos, word, valid, false) }
+                        both = __jpeg_couple(step, 0)
+                    }
+                    -- The second goes first: when there is none, its place is
+                    -- that of the first.
+                    val middle = k + Int((both >> 48) & 255)
+                    k = middle + Int(both >> 56)
+                    val to_b = order[(k - 1) & 255]
+                    val to_a = order[(middle - 1) & 255]
+                    block[Int(to_b & 255)] = __jpeg_number(Int((both >> 32) & 65535) * Int(to_b >> 16))
+                    block[Int(to_a & 255)] = __jpeg_number(Int((both >> 16) & 65535) * Int(to_a >> 16))
+                    if Hint.unlikely(middle == 64) {
+                        -- The block is full: what follows belongs to the next.
+                        word <<= (both >> 8) & 31
+                        valid -= Int((both >> 8) & 31)
+                        k = 64
+                        break
+                    }
+                    word <<= both & 63
+                    valid -= Int(both & 63)
+                    if k >= 64 { break }
                 }
-                var both = table[Int(word >> __JPEG_LOOK_SHIFT)]
-                if Hint.unlikely(both == __JPEG_ALONE) {
-                    step = __jpeg_long_step(rules, ac, __JPEG_LONG, word)
-                    if step == 0 { return (pos, word, valid, false) }
-                    both = __jpeg_couple(step, 0)
-                }
-                -- The second goes first: when there is none, its place is
-                -- that of the first.
-                val middle = k + Int((both >> 48) & 255)
-                k = middle + Int(both >> 56)
-                val to_b = order[(k - 1) & 255]
-                val to_a = order[(middle - 1) & 255]
-                block[Int(to_b & 255)] = __jpeg_number(Int((both >> 32) & 65535) * Int(to_b >> 16))
-                block[Int(to_a & 255)] = __jpeg_number(Int((both >> 16) & 65535) * Int(to_a >> 16))
-                if Hint.unlikely(middle == 64) {
-                    -- The block is full: what follows belongs to the next.
-                    word <<= (both >> 8) & 31
-                    valid -= Int((both >> 8) & 31)
-                    k = 64
-                    break
-                }
-                word <<= both & 63
-                valid -= Int(both & 63)
             }
             var end = 64
             if k > 64 {
