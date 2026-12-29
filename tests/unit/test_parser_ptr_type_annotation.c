@@ -81,6 +81,24 @@ void test_ptr_nullable_pointer(void) {
     TEST_ASSERT_TRUE(ann->is_nullable);
 }
 
+/* The two question marks in [?*Point]? belong to different nodes (#1565). */
+void test_ptr_nullable_array_element(void) {
+    const char *forms[] = { "func f(p: [?*Point]) {}\n",
+                            "func f(p: [*Point]?) {}\n",
+                            "func f(p: [?*Point]?) {}\n" };
+    for (int i = 0; i < 3; i++) {
+        Iron_TypeAnnotation *list = first_param_type_ann(parse_src(forms[i]));
+        TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+        TEST_ASSERT_NOT_NULL(list);
+        TEST_ASSERT_TRUE(list->is_array);
+        TEST_ASSERT_EQUAL_INT(i != 0, list->is_nullable);
+        Iron_TypeAnnotation *ptr = (Iron_TypeAnnotation *)list->array_elem_ann;
+        TEST_ASSERT_NOT_NULL(ptr);
+        TEST_ASSERT_TRUE(ptr->is_pointer);
+        TEST_ASSERT_EQUAL_INT(i != 1, ptr->is_nullable);
+    }
+}
+
 /* `func f(p: **Point) {}` — multi-level pointer SYNTAX is legal at parse
  * time; multi-level auto-deref is rejected later (Plan 20-02). */
 void test_ptr_double_pointer(void) {
@@ -140,6 +158,7 @@ int main(void) {
     RUN_TEST(test_mutable_pointer_spelling_rejected);
     RUN_TEST(test_ptr_simple_pointer);
     RUN_TEST(test_ptr_nullable_pointer);
+    RUN_TEST(test_ptr_nullable_array_element);
     RUN_TEST(test_ptr_double_pointer);
     RUN_TEST(test_ptr_trailing_nullable_non_pointer);
     RUN_TEST(test_ptr_trailing_nullable_local);

@@ -1,6 +1,4 @@
-write 100000000000000000000.0
-write 0.0025
-write 300.0
+write a decimal exponent such as 1e-9 or 2.5E+10
 take the tuple apart with `val (a, b) = t`
 write `for i in range(n)`, which counts from 0 to n - 1
 write `for i in range(end - start)` and add start

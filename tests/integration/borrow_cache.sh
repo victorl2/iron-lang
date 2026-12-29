@@ -7,6 +7,7 @@ set -uo pipefail
 # Small programs keep no table by default; these tests are about the table.
 export IRON_BORROW_CACHE_MIN_FUNCS=0
 IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+STRICT="$(cd "$(dirname "$0")" && pwd)/borrow_strict"
 export PATH="$(dirname "${IRON}"):${PATH}"
 WORK="$(mktemp -d -t iron-borrow-cache-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
@@ -160,5 +161,29 @@ out="$("${IRON}" build --no-borrow-cache 2>&1)" && fail "iron build passed with 
 grep -q 'E0375' <<< "${out}" || { echo "${out}"; fail "iron build --no-borrow-cache"; }
 out="$("${IRON}" build 2>&1)" && fail "iron build passed with a use after free"
 grep -q 'E0375' <<< "${out}" || { echo "${out}"; fail "iron build"; }
+
+# What strict reports of a call it cannot show to be right is kept too: a
+# part of an interface value the call may replace (#3447). `iron check` may keep
+# a table of its own in place of this one (#3515), so that is off for the two
+# runs; a plain check has the same verdict.
+for name in replaced_method replaced_known_write replaced_deep_lent accept_interface_part; do
+    rm -rf "${WORK}/${name}"
+    mkdir -p "${WORK}/${name}/src"
+    cd "${WORK}/${name}"
+    printf '[package]\nname = "kept"\nversion = "0.1.0"\nborrow_check = "strict"\n' > iron.toml
+    cp "${STRICT}/${name}.iron" src/main.iron
+    cold="$(IRON_CHECK_REUSE=off iron check 2>&1; echo "status $?")"
+    [ -f "${TABLE}" ] || fail "${name}: no table"
+    warm="$(IRON_CHECK_REUSE=off iron check 2>&1; echo "status $?")"
+    [ "${cold}" = "${warm}" ] || { echo "${cold}"; echo "${warm}"; fail "${name}: another verdict from the table"; }
+    for turn in first second; do
+        plain="$(iron check 2>&1; echo "status $?")"
+        [ "${cold}" = "${plain}" ] || { echo "${cold}"; echo "${plain}"; fail "${name}: another verdict, ${turn} plain check"; }
+    done
+    case "${name}" in
+        replaced_*) grep -q 'error\[E0381\]' <<< "${warm}" || { echo "${warm}"; fail "${name}: accepted"; } ;;
+        *) grep -q '^status 0$' <<< "${warm}" || { echo "${warm}"; fail "${name}: rejected"; } ;;
+    esac
+done
 
 echo "borrow_cache OK (${total} functions, ${rest} analyzed warm)"
