@@ -71,6 +71,12 @@ Iron_Pool *Iron_io_pool     = NULL;
 
 /* ── Iron_Pool internals ─────────────────────────────────────────────────── */
 
+typedef struct IronTaskToken IronTaskToken;
+
+/* The task this thread runs, or runs a turn of a parallel for of, when it
+ * was started in a TaskGroup (#3348); NULL otherwise. */
+static _Thread_local IronTaskToken *current_token;
+
 typedef struct {
     void          (*fn)(void *arg);
     void           *arg;
@@ -78,6 +84,7 @@ typedef struct {
     Iron_PoolGroup *group; /* optional — Iron_pool_submit_group binds this */
     void           *lent;  /* a task without a handle: what its starter told (iron_lent_tell) */
     uint64_t        ticket; /* which submit it is: Iron_pool_mark_leaked names it */
+    IronTaskToken  *token; /* a turn of a parallel for: the task the loop is in (#3348) */
 } Iron_WorkItem;
 
 /* What a worker of an elastic pool is running, on that worker's stack and
@@ -381,7 +388,9 @@ static void pool_lent_add(Iron_Pool *pool, void *told) {
  * they were given and what they have to tell. */
 static void pool_item_run(Iron_Pool *pool, Iron_WorkItem *item) {
     if (item->fn == run_pool_handle || item->group) {
+        current_token = item->token;
         item->fn(item->arg);
+        current_token = NULL;
         return;
     }
     IronLentTask was = iron_lent_task_begin(item->lent, false);
@@ -744,7 +753,7 @@ void Iron_pool_submit_group(Iron_Pool *pool, void (*fn)(void *), void *arg,
         group->pending++;
         IRON_MUTEX_UNLOCK(pool->lock);
     }
-    pool_submit_item(pool, (Iron_WorkItem){.fn = fn, .arg = arg, .group = group});
+    pool_submit_item(pool, (Iron_WorkItem){.fn = fn, .arg = arg, .group = group, .token = current_token});
 }
 
 /* Takes an item of `group` out of `q`. */
@@ -1211,6 +1220,249 @@ void Iron_poolwait_worker_finish(Iron_PoolWait *w,
     IRON_MUTEX_UNLOCK(w->lock);
 }
 
+/* ── TaskGroup: tasks that can be asked to stop (#3348) ──────────────────────
+ *
+ * A task started in a group has a token. Asking the task to stop sets the
+ * token's flag, asks the groups the task opened in turn, and wakes the waits
+ * of the task that can end early. The task ends when it returns: nothing
+ * here stops it.
+ *
+ * One lock guards the groups, their lists and the order in which tasks
+ * finish. The lock of a channel may be taken while it is held (to wake the
+ * task that waits there), never the other way round. */
+typedef struct CancelWaiter {
+    iron_mutex_t        *lock;
+    iron_cond_t         *cond;
+    struct CancelWaiter *next;
+} CancelWaiter;
+
+struct IronTaskToken {
+    _Atomic bool    cancelled;
+    IronTaskGroup *group;           /* it was started in */
+    IronTaskToken  *prev, *next;     /* the running tasks of the group */
+    IronTaskGroup *opened;          /* the groups it opened that are open */
+    CancelWaiter   *waiters;         /* its waits that end early */
+    uint64_t        order;           /* its place among the finished, 0: it runs */
+    bool            failed;          /* it finished with a Result.Err */
+};
+
+struct IronTaskGroup {
+    iron_cond_t     changed;         /* a task finished or is over */
+    IronTaskToken  *tasks;           /* the ones that can be asked to stop */
+    int64_t         running;         /* started and not over */
+    uint64_t        finished;
+    bool            cancelled;
+    IronTaskToken  *opener;          /* the task that opened it, while it runs */
+    IronTaskGroup *prev, *next;     /* the groups of the opener */
+    int64_t         refs;            /* the object's and each running task's */
+    void           *lent;            /* as in a pool: what its tasks tell who ends it */
+};
+
+static iron_mutex_t s_group_lock;
+_Thread_local IronTaskGroup *iron_task_group_next;
+
+static bool token_cancelled(IronTaskToken *t) {
+    return atomic_load(&t->cancelled);
+}
+
+static void group_cancel_locked(IronTaskGroup *g);
+
+/* A task that was asked already has nothing left to be told: what it opened
+ * since started as asked. */
+static void token_cancel_locked(IronTaskToken *t) {
+    if (t->order != 0 || token_cancelled(t)) return;
+    atomic_store(&t->cancelled, true);
+    /* A waiter looks at the flag with its lock held before it waits. */
+    for (CancelWaiter *w = t->waiters; w; w = w->next) {
+        IRON_MUTEX_LOCK(*w->lock);
+        IRON_COND_BROADCAST(*w->cond);
+        IRON_MUTEX_UNLOCK(*w->lock);
+    }
+    for (IronTaskGroup *g = t->opened; g; g = g->next) group_cancel_locked(g);
+}
+
+static void group_cancel_locked(IronTaskGroup *g) {
+    g->cancelled = true;
+    for (IronTaskToken *t = g->tasks; t; t = t->next) token_cancel_locked(t);
+}
+
+/* `w` stays registered until waiter_remove, called with w->lock free. */
+static void waiter_add(IronTaskToken *t, CancelWaiter *w, iron_mutex_t *lock, iron_cond_t *cond) {
+    w->lock = lock;
+    w->cond = cond;
+    IRON_MUTEX_LOCK(s_group_lock);
+    w->next = t->waiters;
+    t->waiters = w;
+    IRON_MUTEX_UNLOCK(s_group_lock);
+}
+
+static void waiter_remove(IronTaskToken *t, CancelWaiter *w) {
+    IRON_MUTEX_LOCK(s_group_lock);
+    CancelWaiter **p = &t->waiters;
+    while (*p != w) p = &(*p)->next;
+    *p = w->next;
+    IRON_MUTEX_UNLOCK(s_group_lock);
+}
+
+uint8_t *IronTaskGroupOpen(void) {
+    IronTaskGroup *g = (IronTaskGroup *)calloc(1, sizeof(*g));
+    if (!g) iron_oom_abort("task group");
+    IRON_COND_INIT(g->changed);
+    g->refs = 1;
+    IronTaskToken *t = current_token;
+    if (t) {
+        IRON_MUTEX_LOCK(s_group_lock);
+        g->opener = t;
+        g->cancelled = token_cancelled(t);
+        g->next = t->opened;
+        if (g->next) g->next->prev = g;
+        t->opened = g;
+        IRON_MUTEX_UNLOCK(s_group_lock);
+    }
+    return (uint8_t *)g;
+}
+
+static void group_unref_locked(IronTaskGroup *g, IronTaskGroup **dead) {
+    if (--g->refs == 0) *dead = g;
+}
+
+static void group_free(IronTaskGroup *g) {
+    if (!g) return;
+    IRON_COND_DESTROY(g->changed);
+    iron_lent_told_free(g->lent);
+    free(g);
+}
+
+static void group_leave_opener_locked(IronTaskGroup *g) {
+    if (!g->opener) return;
+    if (g->prev) g->prev->next = g->next;
+    else g->opener->opened = g->next;
+    if (g->next) g->next->prev = g->prev;
+    g->prev = g->next = NULL;
+    g->opener = NULL;
+}
+
+/* The tasks of `g` that this thread is inside of: itself, the task that
+ * opened its group, and so on. They cannot be waited for from here. */
+static int64_t group_tasks_around_locked(const IronTaskGroup *g) {
+    int64_t n = 0;
+    for (const IronTaskToken *t = current_token; t; t = t->group->opener)
+        if (t->group == g) n++;
+    return n;
+}
+
+void IronTaskGroupClose(uint8_t *group) {
+    IronTaskGroup *g = (IronTaskGroup *)group;
+    if (!g) return;
+    IronTaskGroup *dead = NULL;
+    IRON_MUTEX_LOCK(s_group_lock);
+    while (g->running > group_tasks_around_locked(g)) {
+        iron_sched_why("the tasks of a TaskGroup", NULL);
+        IRON_COND_WAIT(g->changed, s_group_lock);
+    }
+    void *lent = g->lent;
+    g->lent = NULL;
+    group_leave_opener_locked(g);
+    group_unref_locked(g, &dead);
+    IRON_MUTEX_UNLOCK(s_group_lock);
+    group_free(dead);
+    bool stop = iron_lent_learn(lent);
+    iron_lent_told_free(lent);
+    if (stop) iron_lent_learned_stop(IRON_LENT_BY_TASK);
+}
+
+void IronTaskGroupCancel(uint8_t *group) {
+    if (!group) return;
+    IRON_MUTEX_LOCK(s_group_lock);
+    group_cancel_locked((IronTaskGroup *)group);
+    IRON_MUTEX_UNLOCK(s_group_lock);
+}
+
+static IronTaskToken *token_start(IronTaskGroup *g) {
+    IronTaskToken *t = (IronTaskToken *)calloc(1, sizeof(*t));
+    if (!t) iron_oom_abort("task token");
+    t->group = g;
+    IRON_MUTEX_LOCK(s_group_lock);
+    atomic_init(&t->cancelled, g->cancelled);
+    t->next = g->tasks;
+    if (t->next) t->next->prev = t;
+    g->tasks = t;
+    g->running++;
+    g->refs++;
+    IRON_MUTEX_UNLOCK(s_group_lock);
+    return t;
+}
+
+/* The body has returned, before anybody can see the task as done. A group
+ * the task opened and gave away goes on, and nobody asks it to stop now. */
+static void token_finished(IronTaskToken *t, bool failed) {
+    IronTaskGroup *g = t->group;
+    IRON_MUTEX_LOCK(s_group_lock);
+    while (t->opened) group_leave_opener_locked(t->opened);
+    if (t->prev) t->prev->next = t->next;
+    else g->tasks = t->next;
+    if (t->next) t->next->prev = t->prev;
+    t->prev = t->next = NULL;
+    t->failed = failed;
+    t->order = ++g->finished;
+    IRON_COND_BROADCAST(g->changed);
+    IRON_MUTEX_UNLOCK(s_group_lock);
+}
+
+/* Last: the task touches nothing of the program any more. `told` is what it
+ * tells whoever ends the group, given up. */
+static void group_task_over(IronTaskGroup *g, void *told) {
+    IronTaskGroup *dead = NULL;
+    IRON_MUTEX_LOCK(s_group_lock);
+    if (told) iron_lent_told_add(&g->lent, told);
+    g->running--;
+    IRON_COND_BROADCAST(g->changed);
+    group_unref_locked(g, &dead);
+    IRON_MUTEX_UNLOCK(s_group_lock);
+    group_free(dead);
+}
+
+bool iron_task_cancelled(void) {
+    /* (a task may ask in a loop and do nothing else) */
+    iron_sched_point();
+    return current_token && token_cancelled(current_token);
+}
+
+bool IronTaskCancelled(void) { return iron_task_cancelled(); }
+
+#define IRON_CANCEL_SLICE_MS 10
+
+int iron_task_wait_slice(int ms) {
+    return current_token && ms > IRON_CANCEL_SLICE_MS ? IRON_CANCEL_SLICE_MS : ms;
+}
+
+bool iron_task_in_group(void) { return current_token != NULL; }
+
+void iron_task_sleep_ms(int64_t ms) {
+    IronTaskToken *t = current_token;
+    iron_mutex_t lock;
+    iron_cond_t cond;
+    IRON_MUTEX_INIT(lock);
+    IRON_COND_INIT(cond);
+    CancelWaiter w;
+    waiter_add(t, &w, &lock, &cond);
+    uint64_t start = Iron_monotonic_now_ms();
+    int64_t left = ms;
+    IRON_MUTEX_LOCK(lock);
+    while (left > 0 && !token_cancelled(t)) {
+        iron_sched_why("the end of a sleep", NULL);
+        int rc = iron_cond_timedwait_ms(&cond, &lock, left > INT_MAX ? INT_MAX : (int)left);
+        if (rc == IRON_TIMEDWAIT_EXPIRED && left <= INT_MAX) break;
+        /* (one more: both times are cut to whole milliseconds) */
+        uint64_t gone = Iron_monotonic_now_ms() - start;
+        left = gone >= (uint64_t)ms ? (gone > (uint64_t)ms ? 0 : 1) : ms - (int64_t)gone + 1;
+    }
+    IRON_MUTEX_UNLOCK(lock);
+    waiter_remove(t, &w);
+    IRON_COND_DESTROY(cond);
+    IRON_MUTEX_DESTROY(lock);
+}
+
 /* ── Iron_Handle (spawn / await) ─────────────────────────────────────────── */
 
 /* Iron_Handle.state. The task and the holder of its handle meet in this one
@@ -1245,6 +1497,9 @@ static struct TaskSleep {
 } s_task_sleep[TASK_SLEEP_SLOTS];
 
 static struct TaskSleep *task_sleep_slot(const Iron_Handle *h) {
+    /* Which waiters share a slot would depend on the address, and a seed
+     * would not repeat its run: under a schedule all share one. */
+    if (iron_sched_on) return &s_task_sleep[0];
     uint64_t x = (uint64_t)(uintptr_t)h * 0x9e3779b97f4a7c15u;
     return &s_task_sleep[x >> 58];
 }
@@ -1309,8 +1564,14 @@ static void *handle_thread_fn(void *arg) {
     IronLentTask lent_was = iron_lent_task_begin(h->lent, h->lent_stop);
     RunningTask self = {h, running_task};
     running_task = &self;
+    IronTaskToken *token = (IronTaskToken *)h->token;
+    IronTaskGroup *group = token ? token->group : NULL;
+    IronTaskToken *outer_token = current_token;
+    current_token = token;
     if (h->result_fn) h->result_fn(h->arg, h);
     else h->fn(h->arg);
+    if (token) token_finished(token, h->failed);
+    current_token = outer_token;
     running_task = self.outer;
     h->lent = iron_lent_task_end(lent_was, h->lent);
     if (own_pool) pool_lent_add(pool, iron_lent_told_again(h->lent));
@@ -1326,12 +1587,15 @@ static void *handle_thread_fn(void *arg) {
         void *lent = iron_lent_told_again(h->lent);
         destroy_unread_task(h);
         lent = iron_lent_task_end(lent_was, lent);
-        if (own_pool) pool_lent_add(pool, lent);
-        else iron_lent_told_free(lent);
+        if (own_pool) pool_lent_add(pool, group ? iron_lent_told_again(lent) : lent);
+        else if (!group) iron_lent_told_free(lent);
         task_end(own_pool);
+        if (group) group_task_over(group, lent);
         return NULL;
     }
     task_end(own_pool);
+    /* (once it is done, the holder may release the handle) */
+    void *told = group ? iron_lent_told_again(h->lent) : NULL;
     struct TaskSleep *slot = task_sleep_slot(h);
     if (task_state_add(h, TASK_DONE) & TASK_WAITED) {
         /* (the holder may have released the handle by now) */
@@ -1339,6 +1603,7 @@ static void *handle_thread_fn(void *arg) {
         IRON_COND_BROADCAST(slot->cond);
         IRON_MUTEX_UNLOCK(slot->lock);
     }
+    if (group) group_task_over(group, told);
     return NULL;
 }
 
@@ -1378,8 +1643,11 @@ static Iron_Handle *handle_start(Iron_Pool *pool, void (*fn)(void *),
                                  void (*result_fn)(void *, Iron_Handle *),
                                  void *arg, bool pass_handle, const char *name) {
     iron_elem_pins_share();
+    IronTaskGroup *group = iron_task_group_next;
+    iron_task_group_next = NULL;
     Iron_Handle *h = calloc(1, sizeof(*h));
     if (!h) iron_oom_abort("iron_handle_start handle");
+    if (group) h->token = token_start(group);
     h->pool = pool;
     h->fn = fn;
     h->result_fn = result_fn;
@@ -1436,6 +1704,8 @@ void Iron_handle_wait(Iron_Handle *handle) {
 void Iron_handle_destroy(Iron_Handle *handle) {
     if (!handle) return;
     iron_lent_told_free(handle->lent);
+    free(handle->token);
+    handle->token = NULL;
     if ((task_state(handle) & TASK_BY_WAITER) &&
         !(task_state_add(handle, TASK_FREED) & TASK_UNQUEUED)) return;
     free(handle);
@@ -1515,6 +1785,130 @@ Iron_IronTaskTicket *iron_task_ticket_move(Iron_IronTaskTicket *ticket) {
 
 void *iron_task_await(Iron_IronTaskTicket *ticket) {
     return iron_future_await(claim_ticket(ticket));
+}
+
+/* ── await_within, all and race of a TaskGroup (#3348) ──────────────────────
+ *
+ * The tasks are taken over from their handles while this thread waits for
+ * them, so that no other one can await and free them meanwhile. They go back
+ * finished, and the library reads each answer with an `await`. */
+typedef struct {
+    IronTaskGroup       *group;
+    char                  call[16];  /* the method, for a message */
+    int64_t               count, capacity;
+    Iron_Handle         **handles;
+    Iron_IronTaskTicket **tickets;
+} TaskWatch;
+
+uint8_t *IronTaskWatchOpen(uint8_t *group, int64_t count, const char *call) {
+    TaskWatch *w = (TaskWatch *)calloc(1, sizeof(*w));
+    if (!w) iron_oom_abort("task watch");
+    w->group = (IronTaskGroup *)group;
+    snprintf(w->call, sizeof(w->call), "%s", call);
+    w->capacity = count;
+    if (count > 0) {
+        w->handles = (Iron_Handle **)calloc((size_t)count, sizeof(*w->handles));
+        w->tickets = (Iron_IronTaskTicket **)calloc((size_t)count, sizeof(*w->tickets));
+        if (!w->handles || !w->tickets) iron_oom_abort("task watch");
+    }
+    return (uint8_t *)w;
+}
+
+void IronTaskWatchAdd(uint8_t *watch, Iron_IronTaskTicket *ticket) {
+    TaskWatch *w = (TaskWatch *)watch;
+    Iron_Handle *h = claim_ticket(ticket);
+    const IronTaskToken *t = (const IronTaskToken *)h->token;
+    if (!t || t->group != w->group || w->count == w->capacity) {
+        fflush(stdout);
+        fprintf(stderr, "iron: panic: TaskGroup.%s was given a task that was not started in "
+                        "that group\n", w->call);
+        fflush(stderr);
+        abort();
+    }
+    w->tickets[w->count] = ticket;
+    w->handles[w->count++] = h;
+}
+
+static IronTaskToken *watch_token(const TaskWatch *w, int64_t i) {
+    return (IronTaskToken *)w->handles[i]->token;
+}
+
+/* Every task that still runs, s_group_lock held. */
+static void watch_cancel_locked(TaskWatch *w) {
+    for (int64_t i = 0; i < w->count; i++) token_cancel_locked(watch_token(w, i));
+}
+
+static bool watch_running_locked(const TaskWatch *w) {
+    for (int64_t i = 0; i < w->count; i++)
+        if (watch_token(w, i)->order == 0) return true;
+    return false;
+}
+
+static void watch_wait_locked(TaskWatch *w) {
+    iron_sched_why("tasks of a TaskGroup in", w->call);
+    IRON_COND_WAIT(w->group->changed, s_group_lock);
+}
+
+/* Unlocks, gives the tasks back to their handles and ends the watch. */
+static void watch_end_locked(TaskWatch *w) {
+    IRON_MUTEX_UNLOCK(s_group_lock);
+    for (int64_t i = 0; i < w->count; i++)
+        atomic_store(&w->tickets[i]->handle, w->handles[i]);
+    free(w->handles);
+    free(w->tickets);
+    free(w);
+}
+
+void IronTaskWatchWithin(uint8_t *watch, int64_t ms) {
+    TaskWatch *w = (TaskWatch *)watch;
+    uint64_t start = Iron_monotonic_now_ms();
+    IRON_MUTEX_LOCK(s_group_lock);
+    while (watch_running_locked(w)) {
+        uint64_t gone = Iron_monotonic_now_ms() - start;
+        int64_t left = ms <= 0 || gone >= (uint64_t)ms ? 0 : ms - (int64_t)gone;
+        if (left == 0) break;
+        iron_sched_why("tasks of a TaskGroup in", w->call);
+        iron_cond_timedwait_ms(&w->group->changed, &s_group_lock,
+                               left > INT_MAX ? INT_MAX : (int)left);
+    }
+    watch_cancel_locked(w);
+    while (watch_running_locked(w)) watch_wait_locked(w);
+    watch_end_locked(w);
+}
+
+/* A Result.Err asks the others to stop. */
+void IronTaskWatchAll(uint8_t *watch) {
+    TaskWatch *w = (TaskWatch *)watch;
+    IRON_MUTEX_LOCK(s_group_lock);
+    bool asked = false;
+    while (watch_running_locked(w)) {
+        for (int64_t i = 0; !asked && i < w->count; i++)
+            if (watch_token(w, i)->order != 0 && watch_token(w, i)->failed) {
+                watch_cancel_locked(w);
+                asked = true;
+            }
+        watch_wait_locked(w);
+    }
+    watch_end_locked(w);
+}
+
+/* The index of the task that finished first; -1 without tasks. */
+int64_t IronTaskWatchRace(uint8_t *watch) {
+    TaskWatch *w = (TaskWatch *)watch;
+    int64_t first = -1;
+    IRON_MUTEX_LOCK(s_group_lock);
+    while (w->count > 0) {
+        for (int64_t i = 0; i < w->count; i++) {
+            uint64_t order = watch_token(w, i)->order;
+            if (order != 0 && (first < 0 || order < watch_token(w, first)->order)) first = i;
+        }
+        if (first >= 0) break;
+        watch_wait_locked(w);
+    }
+    watch_cancel_locked(w);
+    while (watch_running_locked(w)) watch_wait_locked(w);
+    watch_end_locked(w);
+    return first;
 }
 
 Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *), const char *name) {
@@ -1690,6 +2084,19 @@ static bool channel_pop(Iron_Channel *ch, void *out) {
     return stop;
 }
 
+/* `item`, moved in as the newest. The lock is held and there is room.
+ * Answers as channel_lent does. */
+static bool channel_push(Iron_Channel *ch, const void *item) {
+    channel_party(ch, &ch->sender);
+    bool stop = CHANNEL_LENT(ch, ch->lent_tail, true);
+    if (++ch->lent_tail == ch->capacity) ch->lent_tail = 0;
+    if (ch->count == ch->slots) channel_grow(ch);
+    memcpy(channel_slot(ch, ch->count), item, ch->item_size);
+    ch->count++;
+    if (ch->receivers > 0) IRON_COND_SIGNAL(ch->not_empty);
+    return stop;
+}
+
 void Iron_channel_put(Iron_Channel *ch, const void *item) {
     if (!ch) channel_gone("send");
     IRON_MUTEX_LOCK(ch->lock);
@@ -1699,13 +2106,7 @@ void Iron_channel_put(Iron_Channel *ch, const void *item) {
         IRON_COND_WAIT(ch->not_full, ch->lock);
         ch->senders--;
     }
-    channel_party(ch, &ch->sender);
-    bool stop = CHANNEL_LENT(ch, ch->lent_tail, true);
-    if (++ch->lent_tail == ch->capacity) ch->lent_tail = 0;
-    if (ch->count == ch->slots) channel_grow(ch);
-    memcpy(channel_slot(ch, ch->count), item, ch->item_size);
-    ch->count++;
-    if (ch->receivers > 0) IRON_COND_SIGNAL(ch->not_empty);
+    bool stop = channel_push(ch, item);
     IRON_MUTEX_UNLOCK(ch->lock);
     if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
 }
@@ -1733,6 +2134,74 @@ void *Iron_channel_recv(Iron_Channel *ch) {
     void *item;
     Iron_channel_take(ch, &item);
     return item;
+}
+
+/* The waits of a task that may be asked to stop (#3348). Registering takes
+ * the lock of the groups, which is never taken with a channel's held: it is
+ * done the first time the task has to wait, and the channel looked at again. */
+bool Iron_channel_recv_or_stop(Iron_Channel *ch, void *out) {
+    IronTaskToken *t = current_token;
+    if (!t) {
+        Iron_channel_take(ch, out);
+        return true;
+    }
+    if (!ch) channel_gone("recv_or_stop");
+    CancelWaiter w;
+    bool waits = false, asked, stop = false;
+    IRON_MUTEX_LOCK(ch->lock);
+    while (!(asked = token_cancelled(t)) && ch->count == 0) {
+        if (!waits) {
+            IRON_MUTEX_UNLOCK(ch->lock);
+            waiter_add(t, &w, &ch->lock, &ch->not_empty);
+            waits = true;
+            IRON_MUTEX_LOCK(ch->lock);
+            continue;
+        }
+        iron_sched_why("an item in an empty channel (recv_or_stop)", NULL);
+        ch->receivers++;
+        IRON_COND_WAIT(ch->not_empty, ch->lock);
+        ch->receivers--;
+    }
+    if (!asked) stop = channel_pop(ch, out);
+    /* The signal of an item may have woken this task: pass it on to another
+     * one that waits. */
+    else if (ch->count > 0 && ch->receivers > 0) IRON_COND_SIGNAL(ch->not_empty);
+    IRON_MUTEX_UNLOCK(ch->lock);
+    if (waits) waiter_remove(t, &w);
+    if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
+    return !asked;
+}
+
+bool Iron_channel_send_or_stop(Iron_Channel *ch, const void *item) {
+    IronTaskToken *t = current_token;
+    if (!t) {
+        Iron_channel_put(ch, item);
+        return true;
+    }
+    if (!ch) channel_gone("send_or_stop");
+    CancelWaiter w;
+    bool waits = false;
+    IRON_MUTEX_LOCK(ch->lock);
+    while (ch->count == ch->capacity && !token_cancelled(t)) {
+        if (!waits) {
+            IRON_MUTEX_UNLOCK(ch->lock);
+            waiter_add(t, &w, &ch->lock, &ch->not_full);
+            waits = true;
+            IRON_MUTEX_LOCK(ch->lock);
+            continue;
+        }
+        iron_sched_why("room in a full channel (send_or_stop)", NULL);
+        ch->senders++;
+        IRON_COND_WAIT(ch->not_full, ch->lock);
+        ch->senders--;
+    }
+    /* Room and a request to stop: nothing has to wait, so it is sent. */
+    bool sent = ch->count < ch->capacity;
+    bool stop = sent && channel_push(ch, item);
+    IRON_MUTEX_UNLOCK(ch->lock);
+    if (waits) waiter_remove(t, &w);
+    if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
+    return sent;
 }
 
 bool Iron_channel_try_recv(Iron_Channel *ch, void **out) {
@@ -2000,6 +2469,7 @@ void iron_threads_init(void) {
         }
         IRON_MUTEX_INIT(s_exit_lock);
         IRON_COND_INIT(s_exit_cond);
+        IRON_MUTEX_INIT(s_group_lock);
         exit_lock_ready = true;
     }
     Iron_global_pool = Iron_pool_create("global", thread_count);
