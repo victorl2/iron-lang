@@ -541,12 +541,273 @@ A x2
 B x5
 ```
 
+<!-- unreleased -->
+### Reading keys and strings without a copy
+
+`next_key()` and `string()` give a `String` of their own. Where the text is
+only compared or parsed on the spot, two reads lend it instead:
+
+| Method | Effect |
+|---|---|
+| `key_bytes()` | the next key as `Bytes`; the reader goes on to its value |
+| `string_bytes()` | the next value, a string, as `Bytes`; the reader goes on past it |
+
+The bytes are the text of the document where it is, or, for a string with
+an escape, a decoded copy that the reader keeps until its next step. Either
+way they are a view of the reader (section 2.3.1 of the manual): any later
+step ends them, reading them after it is `E0370`, and they cannot be stored
+or returned. Copy what has to live longer with `to_string()`.
+
+A view cannot be `null`, so both are for a place where the token is known
+to be there: ask `next_item()`, which also says whether an object has
+another member, before `key_bytes()`, and `peek()` before `string_bytes()`.
+Where there is no key or no string they stop the program.
+
+```iron
+import json
+
+func main() {
+    var r = JsonReader.parse("""\{"id": 7, "name": "caf\\u00e9", "price": 9.5}""").expect("the text is JSON")
+    var id = 0
+    var name = ""
+    if r.begin_object() {
+        while r.next_item() {
+            val key = r.key_bytes()
+            if key.equals("id".bytes()) {
+                id = r.int_or(0)
+            } elif key.equals("name".bytes()) and r.peek() == JsonKind.String {
+                name = r.string_bytes().to_string()
+            } else {
+                r.skip()
+            }
+        }
+    }
+    println("{id} {name}")
+}
+```
+
+```output
+7 café
+```
+
+### Reading before the whole text is checked: JsonReader.stream
+
+`JsonReader.parse` checks the whole document before it gives the first
+value. That is the default, and the one to use unless you have measured
+that it is too slow: a program never sees a value of a broken document.
+
+`JsonReader.stream(text)` (or `JsonReader.stream_with_limits(text, limits)`)
+is the other mode. It gives a `JsonStream`, which has the methods of a
+`JsonReader` and checks each token when it comes to it. The text is gone
+through once instead of twice, and an error is found where it is, not
+before the start. What it costs is the guarantee:
+
+- **A program may have acted on the first half of a document whose second
+  half is broken.** An order that was cut off in transit gives its first
+  lines as if it were whole. Collect what you read and use it only after
+  `finish()` said the text was good, or be sure that acting on a part does
+  no harm.
+- After an error every read gives the end of its container, or `null`, or
+  the fallback, as at the end of a short document. Only `finish()` tells
+  the two apart.
+
+`finish() -> Result[Void, JsonError]` checks what was not read and ends the
+reader. It takes the same texts as `JsonReader.parse` and gives the same
+error, at the same position, for the others.
+
+```iron
+import json
+
+func total(text: String) -> Result[Int, JsonError] {
+    var r = JsonReader.stream(text)
+    var sum = 0
+    if r.begin_array() {
+        while r.next_item() { sum += r.int_or(0) }
+    }
+    try r.finish()
+    return Result.Ok(sum)
+}
+
+func main() {
+    for text in ["[1, 2, 3]", "[1, 2, 3"] {
+        match total(text) {
+            Result.Ok(sum) -> println("{sum}")
+            Result.Err(e) -> println(Json.describe(e))
+        }
+    }
+}
+```
+
+```output
+6
+expected ',' or ']', found end of input at line 1, column 9
+```
+
+An error that nobody asks for would look like a short document, so the
+compiler does not let `finish()` be forgotten, in every build and whatever
+`--borrow-check` says:
+
+- a reader in a local has to be finished, or handed on with `return
+  r.take()`, on every way out of its block: the end, `return`, `break`,
+  `continue` and `try` (`E0315`). Nor can it be dropped where it is made,
+  given a new value before it is finished, or put in a `heap` value;
+- the result of `finish()` has to be used: matched, tested, passed on by
+  `try` or `return`, or `expect`ed (`E0316`). `val _ =` is not a use;
+- the reader is not used after `finish()`, and `finish()` is called by the
+  function that owns the reader, not by one it was lent to, nor in a
+  closure or a task that captured it (`E0317`).
+
+A reader in a field, an optional, a list, a payload, a global or behind
+`shared` is not followed. If it ends unfinished, the program stops there:
+`JsonStream: a reader ended without finish(), so an error in its text would
+have gone unnoticed`. Nothing is said when the program is already stopping,
+by a panic or `OS.exit`, nor for a value that never ends (a cycle of
+`shared` handles).
+<!-- /unreleased -->
+
 ## Your own types
 
+<!-- unreleased -->
+### Reading into objects
+
+A type that is read from JSON says so with `impl JsonDecodable`, and writes
+nothing else:
+
+```iron
+import json
+
+object Leg impl JsonDecodable {
+    val price: Float
+    val size: Int
+}
+
+object Order impl JsonDecodable {
+    val id: Int
+    val placed_at: String       //json:placedAt
+    val note: String?
+    val legs: [Leg]
+    val rates: Map[String, Float]
+    val margin: Float?          //json:skip
+}
+
+func main() {
+    val text = """\{"id": 7, "placedAt": "10:02", "venue": \{"x": 1},
+        "legs": [\{"price": 9.5, "size": 2}, \{"price": 10, "size": 1}],
+        "rates": \{"usd": 5.25}}"""
+    match Json.decode[Order](text) {
+        Result.Ok(order) -> {
+            println("{order.id} {order.placed_at} {order.legs.len()} {order.legs[1].price} {order.rates.get("usd")}")
+        }
+        Result.Err(e) -> println(Json.describe_decode(e))
+    }
+    match Json.decode[Order]("\{\"id\": \"7\", \"legs\": [\{\"price\": 1, \"size\": 2.5}]}") {
+        Result.Ok(order) -> println("{order.id}")
+        Result.Err(e) -> println(Json.describe_decode(e))
+    }
+    match Json.decode[Order]("\{\"id\": 7,, }") {
+        Result.Ok(order) -> println("{order.id}")
+        Result.Err(e) -> println(Json.describe_decode(e))
+    }
+}
+```
+
+```output
+7 10:02 2 10 5.25
+$.id: expected an integer, found string
+$.legs[0].size: expected an integer, found float
+$.placedAt: missing
+$.rates: missing
+expected a string key, found ',' at line 1, column 10
+```
+
+The compiler writes the reader of the type: the objects are filled while the
+text is read, by a `JsonStream`, and no tree is built.
+
+- **Names.** The key of a field is its name. `//json:NAME` on the field, at
+  the end of its line or on its own line above it, gives another one, to the
+  end of the line; `//json:skip` leaves the field out: its key is an unknown
+  key, and the field keeps the value of `init`, or is `null`. A directive that
+  the library does not know (`//json:-`, `//json:omitempty`, any `//json:` on
+  the object itself) is a compile error. A key is compared with its escapes
+  read, and the last one counts when a key is there twice.
+- **Unknown keys** are passed over, whatever they hold.
+- **Types.** `Int`, `Float`, `String`, `Bool`, the sized integers (the value
+  has to fit) and `Float32`, `Json` for a part of any shape, types that
+  implement `JsonDecodable`, and `[T]`, `[T?]`, `Map[String, T]`,
+  `Map[String, T?]` and `T?` of them. A field of another type is a compile
+  error. An `Int` is accepted where a `Float` is asked; `3.0` is not an
+  `Int`.
+- **Optional fields.** A `T?` is `null` when its key is absent and when it
+  holds `null`. Any other field has to be there.
+- **Defaults.** When the type has an `init` without parameters, it makes the
+  object and the text replaces what it mentions, so no field is missing.
+  Without one, the fields are filled directly.
+- **Private fields** are read like public ones. `//json:skip` hides one.
+
+The error is a `JsonDecodeError`. `Text(JsonError)` says that the text is not
+JSON, with the error that `Json.parse` gives, whatever else was wrong before
+it. `Fields([JsonFieldError])` is for a text that is JSON and does not fit the
+type. It has every field that is wrong and not only the first (up to 1000 of
+them): `path` is written as `$.legs[0].size`, with a key that is not a name as
+`$["US total"]`, and `problem` is a `JsonFieldProblem`: `Missing`,
+`Expected(what, found)`, `OutOfRange(type, value)` or `Invalid(message)`.
+`Json.describe_decode(e)` is the error as text, one line for each field.
+
+`Json.decode[T]` takes any of the types above, `Json.decode[[Order]](text)`
+for one. `Json.decode_with[T](text, limits)` takes the `JsonLimits` of
+`Json.parse_with`.
+
+A type with a form of its own writes `read_json`, which replaces the one that
+the compiler writes. `Json.read[T](r)` reads the next value, and
+`Json.invalid(message)` makes the error; the path is added by the caller. This
+is also how an enum is read, by an object that holds it:
+
+```iron
+import json
+
+enum Side { Buy, Sell }
+
+object SideText {
+    val side: Side
+}
+
+patch object SideText impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[SideText, JsonDecodeError] {
+        val s = try Json.read[String](r)
+        if s == "buy" { return Result.Ok(SideText(Side.Buy)) }
+        if s == "sell" { return Result.Ok(SideText(Side.Sell)) }
+        return Result.Err(Json.invalid("expected buy or sell, found " + s))
+    }
+}
+
+object Trade impl JsonDecodable {
+    val side: SideText
+    val size: Int
+}
+
+func main() {
+    match Json.decode[[Trade]]("[\{\"side\":\"buy\",\"size\":1},\{\"side\":\"hold\",\"size\":2}]") {
+        Result.Ok(trades) -> println("{trades.len()}")
+        Result.Err(e) -> println(Json.describe_decode(e))
+    }
+}
+```
+
+```output
+$[1].side: expected buy or sell, found hold
+```
+
+A `read_json` that returns before its value ends is allowed: the rest of the
+value is passed over.
+
+### Writing, and reading from a tree
+<!-- /unreleased -->
+<!-- released:
 Iron has no reflection and `comptime` cannot inspect types, so there is no
 automatic mapping between JSON and objects
 ([#455](https://github.com/victorl2/iron-lang/issues/455)). What the module
 offers instead:
+-->
 
 - `interface JsonEncodable { readonly func write_json(w: JsonWriter) }`.
   Implement it once; `Json.encode(v)` and `Json.encode_list(xs)` (generic
@@ -555,8 +816,14 @@ offers instead:
 - `Json.decode_list(v, f) -> [T]?` decodes every element of an array with a
   function `func(Json) -> T` (null when `v` is not an array).
 - The earlier form `json_encode_list(xs)` remains.
+<!-- unreleased -->
+- To read a type by hand without a tree, use `JsonReader` as above; to write
+  one, `JsonWriter`.
+<!-- /unreleased -->
+<!-- released:
 - For speed, decode with `JsonReader` as above and encode with
   `JsonWriter`: neither builds a tree.
+-->
 
 ```iron
 object Point impl JsonEncodable {
@@ -604,9 +871,15 @@ exponents), every escape and UTF-8 byte sequence class, structure, nesting
 and size limits, against an independent model of the behaviour described
 here. `tests/json/fuzz` compares it with Python's `json` and yyjson (and
 simdjson when available) on random and mutated documents.<!-- unreleased -->
-`tests/json/targets` gives the same documents to the module built with
-`--simd=off`, with SIMD and for WebAssembly, and requires the same values,
-errors, positions and written text of each.<!-- /unreleased --> Where the RFC
+`tests/json/decode_fuzz.iron` compares `Json.decode` with what the tree of
+the same text says, for documents that fit their type, nearly fit it, or are
+broken.
+Both also read every document with `JsonReader.stream`, which has to give
+the values that `Json.parse` gives or the same error; the first compares
+the position of the error too, and the second runs both readers, with and
+without lent text. `tests/json/targets` gives the same documents to the
+module built with `--simd=off`, with SIMD and for WebAssembly, and requires
+the same values, errors, positions and written text of each.<!-- /unreleased --> Where the RFC
 leaves a choice (JSONTestSuite's `i_` cases), the module:
 
 | Input | Result |

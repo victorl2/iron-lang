@@ -1,0 +1,66 @@
+-- The UTF-8 check of the readers' steps, a vector one where the machine has a
+-- table lookup, against the check of the validator: every pair of bytes from
+-- 0x70 on with every kind of third and fourth byte behind it, at places where
+-- a sequence crosses a block of 16.
+import encoding
+import json
+
+val KINDS: [UInt8] = [0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xE1]
+
+-- A document as hexadecimal text: a String made of any bytes is decoded
+-- from one.
+object Text {
+    var hex: [UInt8]
+
+    init(size: Int) {
+        self.hex = fill(2 * size, UInt8(54))
+        for i in range(size) { self.put(i, 97) }
+        self.put(0, 34)
+        self.put(size - 1, 34)
+    }
+
+    func put(at: Int, byte: UInt8) {
+        val digits = "0123456789abcdef".bytes()
+        self.hex[2 * at] = digits[Int(byte >> 4)]
+        self.hex[2 * at + 1] = digits[Int(byte & 15)]
+    }
+
+    readonly func document() -> String {
+        return Hex.decode(self.hex.view().to_string()).expect("hexadecimal digits")
+    }
+}
+
+-- Whether the stream reads the document to its end.
+func streamed(doc: String) -> Bool {
+    var r = JsonReader.stream(doc)
+    return r.finish().is_ok()
+}
+
+func main() {
+    var checked = 0
+    var valid = 0
+    for place in [1, 13, 14, 15, 16] {
+        for tail in [0, 20] {
+            var text = Text(place + 4 + tail + 1)
+            for first in range(0x90) {
+                text.put(place, UInt8((first + 0x70) & 255))
+                for second in range(0x90) {
+                    text.put(place + 1, UInt8((second + 0x70) & 255))
+                    for i in range(KINDS.len() * KINDS.len()) {
+                        text.put(place + 2, KINDS[i / KINDS.len()])
+                        text.put(place + 3, KINDS[i % KINDS.len()])
+                        val doc = text.document()
+                        val good = Json.validate(doc)
+                        if streamed(doc) != good {
+                            println("FAIL {Hex.encode(doc)}: the validator says {good}")
+                            return
+                        }
+                        checked += 1
+                        if good { valid += 1 }
+                    }
+                }
+            }
+        }
+    }
+    println("utf-8: {checked} texts agree, {valid} of them valid")
+}
