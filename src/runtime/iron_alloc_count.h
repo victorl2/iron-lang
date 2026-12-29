@@ -40,7 +40,13 @@ typedef enum {
 } IronAllocKind;
 
 typedef struct { const char *file; int line; } IronAllocPlace;
+#ifdef IRON_TASKS_VIRTUAL
+/* Whose regions are open, and where a task is, belong to the task. */
+#include "runtime/iron_task_locals.h"
+#define iron_alloc_place (*(IronAllocPlace *)(void *)iron_tl()->alloc_count.bytes)
+#else
 extern _Thread_local IronAllocPlace iron_alloc_place;
+#endif
 
 static inline void iron_alloc_place_restore(const IronAllocPlace *saved) { iron_alloc_place = *saved; }
 

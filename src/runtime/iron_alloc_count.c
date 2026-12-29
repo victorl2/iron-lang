@@ -33,7 +33,9 @@
 #define IRON_ALLOC_SEES_FOREIGN 1
 #endif
 
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local IronAllocPlace iron_alloc_place;
+#endif
 
 /* Nothing here allocates: the tables have a fixed size, and what does not
  * fit is counted as such. */
@@ -68,10 +70,24 @@ static uint64_t    s_warmup = 1;
 static const char *s_report;              /* the file the runner reads */
 static _Atomic int s_counting;            /* regions past their warm-up */
 
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct {
+    IronAllocPlace place;                 /* first: iron_alloc_place */
+    int  depth, nopen, open[MAX_OPEN];
+    bool counts[MAX_OPEN];
+} TaskCounts;
+_Static_assert(sizeof(TaskCounts) <= sizeof(IronTlAllocCount), "IronTlAllocCount is too small");
+#define TASK_COUNTS ((TaskCounts *)(void *)iron_tl()->alloc_count.bytes)
+#define t_depth  (TASK_COUNTS->depth)
+#define t_open   (TASK_COUNTS->open)
+#define t_counts (TASK_COUNTS->counts)
+#define t_nopen  (TASK_COUNTS->nopen)
+#else
 static _Thread_local int  t_depth;
 static _Thread_local int  t_open[MAX_OPEN];
 static _Thread_local bool t_counts[MAX_OPEN];
 static _Thread_local int  t_nopen;
+#endif
 
 static void add(Sum *s, size_t bytes, bool grows) {
     s->count++;
@@ -143,6 +159,9 @@ static IronAllocKind kind_of(const char *path, const char *op) {
     for (const char *c = path; *c; c++)
         if (*c == '/' || *c == '\\') file = c + 1;
     if (strcmp(file, "iron_arena_rt.c") == 0) return IRON_ALLOC_ARENA;
+#ifdef IRON_TASKS_VIRTUAL
+    if (strcmp(file, "iron_tasks_impl.h") == 0) return IRON_ALLOC_RUNTIME;
+#endif
     if (strcmp(file, "iron_heap_track.c") == 0)
         return starts(op, "iron_list_") ? IRON_ALLOC_HEAP : IRON_ALLOC_RUNTIME;   /* a list that grows */
     if (strcmp(file, "iron_threads.c") == 0)

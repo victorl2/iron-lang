@@ -4,7 +4,8 @@
 Each program runs with an OS thread for every task and with virtual threads,
 and must do the same. On few carriers, so that tasks do change them: guards,
 the random numbers of a task and the handles it waits for go with it; what
-blocks in C or computes for long does not hold up the others; more tasks
+blocks in C or computes for long does not hold up the others; what a task
+allocates counts for the regions it has open itself; more tasks
 than there can be threads wait at the same time; a C function that calls back
 finds its own OS thread again; a stack that is used up says so. Then the same
 programs under schedules chosen by a seed, where the same seed must do the
@@ -15,6 +16,7 @@ Usage: virtual_tasks.py IRONC TESTS_DIR [SEEDS]
 import os
 import pathlib
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -372,6 +374,60 @@ func main() {
 """
 
 
+# Regions of `iron test --allocations` that are open while their tasks wait.
+COUNTED = """
+import testing
+
+func echo(ask: Channel[Int], answer: Channel[Int], rounds: Int) -> Int {
+    for i in range(rounds) { answer.send(ask.recv()) }
+    return 0
+}
+
+func passes(name: String, each: Int, ask: Channel[Int], answer: Channel[Int]) -> Int {
+    var n = 0
+    for i in range(4) {
+        Region.begin(name)
+        for k in range(each) {
+            val one = fill(8, k)
+            ask.send(one.len())
+            n += answer.recv()
+        }
+        Region.end(name)
+    }
+    return n
+}
+
+test "regions of tasks" {
+    val a = Channel[Int](1)
+    val b = Channel[Int](1)
+    val c = Channel[Int](1)
+    val d = Channel[Int](1)
+    val e = Channel[Int](1)
+    val f = Channel[Int](1)
+    val one = spawn("one") { return passes("two each", 2, a, b) }
+    val two = spawn("two") { return passes("five each", 5, c, d) }
+    val three = spawn("three") { return passes("nine each", 9, e, f) }
+    val x = spawn("x") { return echo(a, b, 8) }
+    val y = spawn("y") { return echo(c, d, 20) }
+    val z = spawn("z") { return echo(e, f, 36) }
+    assert((await one) == 64)
+    assert((await two) == 160)
+    assert((await three) == 288)
+    val ends = (await x) + (await y) + (await z)
+    assert(ends == 0)
+}
+"""
+
+
+def counted():
+    pathlib.Path("counted.iron").write_text(COUNTED)
+    for mode, carriers in (("threads", "1"), ("virtual", "1"), ("virtual", "3")):
+        code, out, err = run([ironc, "test", "--allocations", "counted.iron"], IRON_TASKS=mode, IRON_CARRIERS=carriers)
+        found = re.findall(r'region "(\w+) each".*\n *heap +(\d+) allocations', out + err)
+        check(f"allocations in open regions, {mode}, {carriers} carriers",
+              code == 0 and sorted(found) == [("five", "15"), ("nine", "27"), ("two", "6")], out + err)
+
+
 def in_both_modes():
     adapter = tests / "integration/virtual_tasks/pinned.c"
     tool = subprocess.run([ironc, "toolchain", "path"], capture_output=True, text=True).stdout.strip() + "/bin"
@@ -478,6 +534,7 @@ if platform.system() != "Linux" or platform.machine() != "x86_64":
 with tempfile.TemporaryDirectory(prefix="iron-virtual-tasks-") as work:
     os.chdir(work)
     in_both_modes()
+    counted()
     over_and_over()
     reads("as it is", "")
     switch()
