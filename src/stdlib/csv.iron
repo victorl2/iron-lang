@@ -631,13 +631,13 @@ nocopy object CsvReader {
     // A record of this scan may need _special().
     var special: Bool
     // The records of the scan before this one are usual when they have
-    // `count` fields: nothing to decode, no blank line, no other number of
+    // `width` fields: nothing to decode, no blank line, no other number of
     // fields than the first record's.
     var usual: Int
     // The record: its fields are first .. first + count, and `done` is the
     // first one after it.
     var first: Int
-    var count: Int
+    var width: Int
     var done: Int
     // Where the record starts, when its first field does not say so: some
     // fields were decoded or trimmed. Otherwise -1.
@@ -680,7 +680,7 @@ nocopy object CsvReader {
         self.special = false
         self.usual = 0
         self.first = 0
-        self.count = 0
+        self.width = 0
         self.done = 0
         self.moved = -1
         self.single = CsvRecord()
@@ -743,7 +743,7 @@ patch object CsvReader {
         if self.row < self.usual {
             val first = self.done
             val done = Int(self.rows[self.row])
-            if done - first == self.count {
+            if done - first == self.width {
                 self.row += 1
                 self.first = first
                 self.done = done
@@ -761,20 +761,20 @@ patch object CsvReader {
                 val done = Int(self.rows[self.row])
                 self.row += 1
                 self.first = first
-                self.count = done - first
+                self.width = done - first
                 self.done = done
                 if self.special {
                     if not self._special() { return self._failure() }
                 }
-                if self.count == 1 and self._blank() { continue }
+                if self.width == 1 and self._blank() { continue }
             } else {
                 val got = self._advance()
                 if got == 0 { continue }
                 if got == 2 { return Result.Ok(false) }
                 if got == 3 { return self._failure() }
             }
-            if self.count != self.expected {
-                if self.expected < 0 { self.expected = self.count }
+            if self.width != self.expected {
+                if self.expected < 0 { self.expected = self.width }
                 elif not self.options.ragged {
                     self.usual = 0
                     return self._ragged()
@@ -783,7 +783,7 @@ patch object CsvReader {
             // The records after this one, as far as next() can tell that
             // they are usual by the number of their fields.
             self.usual = self.s.rows
-            if self.special or self.count == 1 { self.usual = 0 }
+            if self.special or self.width == 1 { self.usual = 0 }
             return Result.Ok(true)
         }
         return Result.Ok(false)
@@ -791,7 +791,7 @@ patch object CsvReader {
 
     //iron:noinline
     readonly func _ragged() -> Result[Bool, CsvError] {
-        return Result.Err(CsvError.FieldCount(self.expected, self.count, self.place(-1)))
+        return Result.Err(CsvError.FieldCount(self.expected, self.width, self.place(-1)))
     }
 
     //iron:noinline
@@ -805,7 +805,7 @@ patch object CsvReader {
     //iron:noinline
     func _fail(e: CsvError) {
         self.failed = e
-        self.count = 0
+        self.width = 0
         self.row = 0
         self.usual = 0
         self.s.rows = 0
@@ -829,7 +829,7 @@ patch object CsvReader {
         self.moved = -1
         val start = self._start()
         var behind = self.filled
-        for k in range(self.count) {
+        for k in range(self.width) {
             if k == self.options.max_fields {
                 self._fail(CsvError.TooLarge("max_fields", self.options.max_fields, self._place(start)))
                 return false
@@ -874,7 +874,7 @@ patch object CsvReader {
     //iron:noinline
     func _advance() -> Int {
         if self.failed != null { return 3 }
-        self.count = 0
+        self.width = 0
         self.first = 0
         self.done = 0
         self.moved = -1
@@ -921,10 +921,10 @@ patch object CsvReader {
                     self.s.after = at
                     self.s.stopped = self.bytes.escape < 256
                     self.scanned = false
-                    self.count = self.single.count
+                    self.width = self.single.count
                     self.moved = self.single.start
-                    if self.count == 1 and self._blank() {
-                        self.count = 0
+                    if self.width == 1 and self._blank() {
+                        self.width = 0
                         return 0
                     }
                     return 1
@@ -1057,7 +1057,7 @@ patch object CsvReader {
     // Where the record starts, a quote included; after the last one and before
     // the first, where the next would.
     readonly func _start() -> Int {
-        if self.count == 0 { return self.s.after }
+        if self.width == 0 { return self.s.after }
         if self.moved >= 0 { return self.moved }
         return self._opened(Int(self.spans[2 * self.first]))
     }
@@ -1139,7 +1139,7 @@ patch object CsvReader {
     /// The number of fields of the record; 0 before the first `next()` and
     /// after the last.
     //iron:inline
-    readonly func len() -> Int { return self.count }
+    readonly func len() -> Int { return self.width }
 
     /// Field `i` of the record, from 0, lent until the next `next()`: without
     /// its quotes, and with `""` as `"`. An index that the record does not
@@ -1147,7 +1147,7 @@ patch object CsvReader {
     //iron:lends
     //iron:inline
     readonly func field(i: Int) -> Bytes {
-        if i < 0 or i >= self.count { self._no_field(i) }
+        if i < 0 or i >= self.width { self._no_field(i) }
         val at = 2 * (self.first + i)
         return self.piece.view().slice(Int(self.spans[at]), Int(self.spans[at + 1]))
     }
@@ -1157,14 +1157,14 @@ patch object CsvReader {
     //iron:noinline
     //iron:cold
     readonly func _no_field(i: Int) {
-        while true { assert(false, "CsvReader: field({i}) of a record with {self.count} fields") }
+        while true { assert(false, "CsvReader: field({i}) of a record with {self.width} fields") }
     }
 }
 
 patch object CsvReader {
     /// Whether field `i` is empty, or the record has no field `i`.
     readonly func is_empty(i: Int) -> Bool {
-        return i >= self.count or self.field(i).len() == 0
+        return i >= self.width or self.field(i).len() == 0
     }
 
     /// Field `i` as text: a copy, checked to be UTF-8.
@@ -1234,7 +1234,7 @@ patch object CsvReader {
     /// The whole record, copied: every field as text.
     readonly func record() -> Result[[String], CsvError] {
         var out: [String] = []
-        for i in range(self.count) { out.push(try self.text(i)) }
+        for i in range(self.width) { out.push(try self.text(i)) }
         return Result.Ok(out.take())
     }
 
@@ -1250,7 +1250,7 @@ patch object CsvReader {
     /// record does not have, where the record starts.
     //iron:noinline
     readonly func place(i: Int) -> CsvPosition {
-        if i < 0 or i >= self.count { return self._place(self._start()) }
+        if i < 0 or i >= self.width { return self._place(self._start()) }
         if self.moved < 0 { return self._place(self._opened(Int(self.spans[2 * (self.first + i)]))) }
         // Some fields are not where they were: walk to it.
         var at = self.moved
@@ -1843,7 +1843,7 @@ patch object CsvReader {
 
     // No record is read, and the lists have none.
     func _no_record() {
-        self.count = 0
+        self.width = 0
         self.first = 0
         self.done = 0
         self.moved = -1
@@ -1906,7 +1906,7 @@ patch object CsvReader {
             self.spans[0] = __csv_place(at)
             self.spans[1] = __csv_place(at)
             self.first = 0
-            self.count = 1
+            self.width = 1
             return true
         }
         val got = self._one_record()

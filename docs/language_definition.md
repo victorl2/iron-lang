@@ -14929,7 +14929,7 @@ object Widths impl CsvSink {
         self.empty = 0
     }
     func field(value: Bytes) {
-        self.longest = Math.max(self.longest, value.len())
+        if value.len() > self.longest { self.longest = value.len() }
         if value.len() == 0 { self.empty += 1 }
     }
     func end_record(fields: Int) {}

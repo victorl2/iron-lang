@@ -109,11 +109,9 @@ cp "$deps/tools/rg" "$deps/tools/jq" "$bin/"
 rm -rf "$ws/csv-rust" && mkdir -p "$ws" && cp -R "$tests/csv" "$ws/csv-rust"
 sed -i.orig -e 's/ line={} med_ns={} min_ns={} max_ns={} passes={}"/"/' -e 's/, r\.hash, r\.line, med_ns.*$/, r.hash/' "$ws/csv-rust/common/src/lib.rs"
 (cd "$ws/csv-rust" && export RUSTFLAGS="-C target-cpu=$CPU" &&
-    cargo build -q --locked --release --bin rust_csv_core --bin rust_csv_cli &&
-    { [ "$lib_arch" != x86 ] || cargo build -q --locked --profile maxopt --bin rust_same_algo_avx2; })
+    cargo build -q --locked --release --bin rust_csv_core --bin rust_csv_cli)
 cp "$ws/csv-rust/target/release/rust_csv_core" "$bin/csv_rust_core"
 cp "$ws/csv-rust/target/release/rust_csv_cli" "$bin/csv_rust_cli"
-[ "$lib_arch" != x86 ] || cp "$ws/csv-rust/target/maxopt/rust_same_algo_avx2" "$bin/csv_rust_avx2"
 
 # The archives, and the proof that every compressor's output is the input again:
 # libdeflate reads Blood's archives, Python's zlib reads Iron's.
@@ -146,5 +144,5 @@ json.dump({"iron_version": e["IRON_VERSION"].split()[0], "cpu": e["CPU"], "iron_
            "versions": {"iron": e["IRON_VERSION"], "blood": e["BLOOD_VERSION"].removeprefix("blood "), "c": f"clang {c}",
                         "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "fast_float": "9.0.1", "simdjson": "5.4.1",
                         "ripgrep": "16.0.0", "jq": "1.8.2", "csv": "1.4.0", "csv-core": "0.1.13",
-                        "rust": e["RUST_VERSION"], "rust-avx2": "of Blood's benchmark repository"}}, open(sys.argv[1], "w"), indent=1)
+                        "rust": e["RUST_VERSION"]}}, open(sys.argv[1], "w"), indent=1)
 PY

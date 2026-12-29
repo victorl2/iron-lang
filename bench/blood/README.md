@@ -15,8 +15,8 @@ bench/blood/run.sh --only log- --runs 31                             # some case
 `run.sh` downloads the inputs and the sources of Blood's benchmarks into
 `$BLOOD_BENCH_DIR` (default `~/.cache/iron-blood-bench`), checks them against
 `SHA256SUMS`, builds every program, and measures. It runs on macOS arm64 and
-Linux x86-64 and needs Iron's toolchain, Python 3, git, curl and unzip. It is
-run by hand and is not a test.
+Linux x86-64 and needs Iron's toolchain, Python 3, git, curl, unzip and cargo
+(for the csv suite). It is run by hand and is not a test.
 
 The Blood compiler is not downloaded. The figures are of version 0.0.25; its
 installer takes `--version 0.0.25 --root DIR`. The archive for macOS arm64 has the
@@ -35,8 +35,9 @@ for Linux x86-64
 | json stream | `benches/json`, mode `pull`: reads every value of a document and hashes every string, 20 to 80 passes | `json_stream.iron`, `JsonReader` |
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
 | inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `gzip_files.iron`, `Gzip` |
+| csv | `benches/csv`: five files of 48 MiB read 10 times, every field hashed (`fold_all`, without lines in its errors), and `bcsv count`, against csv-core 0.1.13 and the csv crate 1.4.0 | `csv_fold.iron`, `CsvReader.fold`; `csv_count.iron`, `CsvReader.count` |
 
-Blood's programs are built from its sources, unchanged, with the flags of its
+Blood's programs are built from its sources, unchanged but for csv, with the flags of its
 own runs. Iron's are built with `ironc build --release` and written the plain
 way, with the standard library where it has the piece.
 
@@ -59,6 +60,16 @@ way, with the standard library where it has the piece.
 - **Floats.** `to_float` works on a String, so Iron's program splits the file
   into Strings once and parses those in every pass. Blood's keeps one buffer
   and views of it. The time of both includes reading the file once.
+- **csv.** The time is of the whole process: the file read or mapped once,
+  then 10 passes. Blood's receipts time the passes alone. Its driver and the
+  Rust ones print their own times, which `build.sh` takes out so that the
+  outputs can be compared, and Blood's asks for the clock by a name that
+  0.0.25 has not. Iron maps the file, the others read it. `fnv` and `sum`
+  touch every byte in the program's own loop, which is most of their time.
+  Iron's errors have the line and the column, Blood's `--lazy` ones the
+  offset. In the rows of `count`, `bcsv` and the csv crate's program are
+  general tools, Iron's program does one job, and all three count the
+  records and take the columns from the header.
 - **json stream** is mostly the hash of the strings on gsoc-2018, for every
   program, so the ratio there says little about JSON.
 

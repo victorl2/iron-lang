@@ -10,8 +10,6 @@ A program has one entry, whatever it is run on:
 
 Paths are relative to the work directory. A workload names its reference first.
 """
-import platform
-
 IRON_SAFE, IRON_UNCHECKED, RUNTIME_C = "iron-safe", "iron-unchecked", "runtime-c"
 
 # What the measured work of an Iron program is written in, from the source of
@@ -91,7 +89,6 @@ def zlib_workload(name, title, iters, level, mode):
     }, iters, ["Iron reads and writes the gzip container (CRC-32), the others zlib (Adler-32); the deflate data is the same format"])
 
 
-X86 = platform.machine() == "x86_64"
 CSV_TITLES = {"parse": "Every field of {}, its ends hashed", "fnv": "Every byte of {} hashed", "sum": "Every byte of {} added"}
 CSV_FILES = ("plain_ascii", "mixed_quotes", "heavy_escapes", "wide_50col", "unicode_utf8")
 
@@ -104,10 +101,8 @@ def csv_workload(mode, name):
             "bcsv": ["bin/bcsv", "count", file],
             "iron-count": ["bin/iron_csv_count", file],
         }, caveats=["Iron's program does this one job; the others are general tools"])
-    avx2 = {"rust-avx2": ["bin/csv_rust_avx2", file, mode, "0", "10"]} if X86 else {}
     return workload(f"csv-{mode}-{name}", CSV_TITLES[mode].format(name + ".csv"), [file], {
         "rust-csv-core": ["bin/csv_rust_core", file, mode, "0", "10"],
-        **avx2,
         "blood-fold": ["bin/csv_blood_fold", file, mode, "0", "10", "--lazy"],
         "iron-fold": ["bin/iron_csv_fold", file, mode, "10"],
     }, 10, ["The time includes reading the file once"])
@@ -183,8 +178,6 @@ SUITES = {
         "title": "Reading CSV",
         "programs": {
             "rust-csv-core": program("csv-core", "reference", "Rust", "csv_rust_core", "cargo build --release (thin LTO, {cpu})"),
-            **({"rust-avx2": program("rust-avx2, unchecked", "reference", "Rust", "csv_rust_avx2",
-                                     "cargo build --profile maxopt (fat LTO, {cpu})", "mimalloc")} if X86 else {}),
             "blood-fold": blood("Blood fold_all", "csv_blood_fold", "--release --lto=thin"),
             "iron-fold": iron("iron_csv_fold"),
             "rust-csv-cli": program("csv crate", "reference", "Rust", "csv_rust_cli", "cargo build --release (thin LTO, {cpu})"),

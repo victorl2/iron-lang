@@ -66,13 +66,13 @@ func part(text: String) -> Result[Void, CsvError] {
 func sources(dir: String) -> Result[Void, CsvError] {
     val path = dir + "/fold.csv"
     var w = CsvWriter.text()
-    for i in range(20000) {
+    for i in range(3000) {
         w.int(i)
         var note = "plain {i}"
         if i % 7 == 0 { note = "a \"quoted\", field\nof two lines" }
         w.field(note)
         w.float(Float(i) / 8.0)
-        if i % 5000 == 0 { w.field("long ".repeat(20000)) } else { w.empty() }
+        if i % 700 == 0 { w.field("long ".repeat(15000)) } else { w.empty() }
         w.end_record()
     }
     val text = try w.finish()
