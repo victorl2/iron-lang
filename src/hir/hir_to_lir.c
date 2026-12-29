@@ -9562,6 +9562,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             const char *on = type->object.decl->name;
             const char *fname = NULL;
             const Iron_Type *res_elem = NULL;   /* see emit_resolve_resource_calls */
+            const Iron_Type *glue_elem = NULL;  /* the same, for a call that is given no value of it */
             /* Mutex.new(v) -> Iron_Mutex_<T>_new ; Channel.new(cap) ->
              * Iron_Channel_<T>_new ; FileHandle.open(path) ->
              * Iron_FileHandle_adopt. */
@@ -9576,11 +9577,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = expr->method_call.arg_count > 1 ? "Iron_Mutex_%s_new_ranked" : "Iron_Mutex_%s_new";
                 res_elem = type->object.elem;
             } else if (strcmp(ns, "Channel") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
-                       strcmp(on, "Channel") == 0) {
-                /* Channel.new(capacity) is element-agnostic: it constructs an
-                 * opaque Iron_Channel* via the runtime create. The per-T glue
-                 * is only needed for send/recv, so no elem is required here. */
-                fname = "Iron_channel_create_i64";
+                       strcmp(on, "Channel") == 0 && type->object.elem) {
+                /* The ring holds the items themselves, so the runtime is
+                 * told their size (#3542). The argument is the capacity,
+                 * not a value of the element type. */
+                fname = "Iron_Channel_%s_new";
+                glue_elem = type->object.elem;
             } else if (strcmp(ns, "RWLock") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
                        strcmp(on, "RWLock") == 0 && type->object.elem) {
                 fname = expr->method_call.arg_count > 1 ? "Iron_RWLock_%s_new_ranked" : "Iron_RWLock_%s_new";
@@ -9628,7 +9630,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 int cargc = (int)arrlen(cargs);
                 IronLIR_Instr *cref = iron_lir_func_ref(ctx->current_func,
                     ctx->current_block, fname, NULL, span);
-                cref->func_ref.res_elem = res_elem;
+                cref->func_ref.res_elem = res_elem ? res_elem : glue_elem;
                 IronLIR_Instr *ccall = iron_lir_call(ctx->current_func,
                     ctx->current_block, NULL, cref->id, cargs, cargc, type, span);
                 release_owned_temps(ctx, &ftemps, span);

@@ -184,6 +184,93 @@ void test_channel_try_recv_has_item(void) {
     Iron_channel_destroy(ch);
 }
 
+/* Items of 24 bytes cross in order while the ring wraps and grows: a ring
+ * starts at 64 KiB, which is 2730 of them (#3542). */
+typedef struct { int64_t n, twice, thrice; } Wide;
+
+static void wide_put(Iron_Channel *ch, int64_t n) {
+    Wide w = { n, 2 * n, 3 * n };
+    Iron_channel_put(ch, &w);
+}
+
+static void wide_expect(Iron_Channel *ch, int64_t n) {
+    Wide w = {0};
+    Iron_channel_take(ch, &w);
+    if (w.n != n || w.twice != 2 * n || w.thrice != 3 * n) {
+        TEST_ASSERT_EQUAL_INT64(n, w.n);
+        TEST_FAIL_MESSAGE("an item came out changed");
+    }
+}
+
+void test_channel_ring_grows_in_order(void) {
+    enum { CAPACITY = 100000 };
+    Iron_Channel *ch = Iron_channel_create_of(CAPACITY, sizeof(Wide));
+    int64_t in = 0, out = 0;
+    /* the oldest item is not at the start of the ring when it grows */
+    for (int i = 0; i < 2000; i++) wide_put(ch, in++);
+    for (int i = 0; i < 1999; i++) wide_expect(ch, out++);
+    while (in - out < CAPACITY) wide_put(ch, in++);
+    /* full: one out, one in, once around */
+    for (int i = 0; i < CAPACITY + 10; i++) {
+        wide_expect(ch, out++);
+        wide_put(ch, in++);
+    }
+    while (out < in) wide_expect(ch, out++);
+    void *none;
+    TEST_ASSERT_FALSE(Iron_channel_try_recv(ch, &none));
+    Iron_channel_destroy(ch);
+}
+
+static int64_t g_dropped;
+static void wide_drop(void *item) { g_dropped += ((Wide *)item)->n; }
+
+void test_channel_drops_what_nobody_received(void) {
+    Iron_Channel *ch = Iron_channel_create_of(4, sizeof(Wide));
+    for (int64_t n = 1; n <= 4; n++) wide_put(ch, n);
+    wide_expect(ch, 1);
+    wide_expect(ch, 2);
+    wide_put(ch, 10);       /* in the first slot again */
+    g_dropped = 0;
+    Iron_channel_destroy_with(ch, wide_drop);
+    TEST_ASSERT_EQUAL_INT64(3 + 4 + 10, g_dropped);
+}
+
+/* Senders and receivers that all have to sleep: a wake-up that is skipped
+ * because nobody seemed to wait would leave the test hanging. */
+enum { CROWD = 4, CROWD_ITEMS = 5000 };
+static Iron_Channel *g_crowd;
+static _Atomic int64_t g_crowd_sum;
+
+static void crowd_sender(void *arg) {
+    (void)arg;
+    for (int64_t n = 1; n <= CROWD_ITEMS; n++) wide_put(g_crowd, n);
+}
+static void crowd_receiver(void *arg) {
+    (void)arg;
+    for (int i = 0; i < CROWD_ITEMS; i++) {
+        Wide w;
+        Iron_channel_take(g_crowd, &w);
+        atomic_fetch_add(&g_crowd_sum, w.thrice - w.twice);
+    }
+}
+
+void test_channel_many_senders_and_receivers(void) {
+    g_crowd = Iron_channel_create_of(2, sizeof(Wide));
+    atomic_store(&g_crowd_sum, 0);
+    Iron_Handle *h[2 * CROWD];
+    for (int i = 0; i < CROWD; i++) {
+        h[2 * i]     = Iron_handle_create(crowd_sender, NULL, NULL);
+        h[2 * i + 1] = Iron_handle_create(crowd_receiver, NULL, NULL);
+    }
+    for (int i = 0; i < 2 * CROWD; i++) {
+        Iron_handle_wait(h[i]);
+        Iron_handle_destroy(h[i]);
+    }
+    Iron_channel_destroy(g_crowd);
+    TEST_ASSERT_EQUAL_INT64((int64_t)CROWD * CROWD_ITEMS * (CROWD_ITEMS + 1) / 2,
+                            atomic_load(&g_crowd_sum));
+}
+
 /* ── Iron_Mutex tests ────────────────────────────────────────────────────── */
 
 void test_mutex_lock_unlock(void) {
@@ -331,6 +418,9 @@ int main(void) {
     RUN_TEST(test_channel_blocking);
     RUN_TEST(test_channel_try_recv_empty);
     RUN_TEST(test_channel_try_recv_has_item);
+    RUN_TEST(test_channel_ring_grows_in_order);
+    RUN_TEST(test_channel_drops_what_nobody_received);
+    RUN_TEST(test_channel_many_senders_and_receivers);
 
     /* Iron_Mutex */
     RUN_TEST(test_mutex_lock_unlock);

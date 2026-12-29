@@ -3477,29 +3477,30 @@ Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *), const char *name);
  */
 typedef struct Iron_Channel Iron_Channel;
 
-/* Channel API */
-Iron_Channel *Iron_channel_create(int capacity);
-/* `Channel[T](capacity)`: a capacity below 1 or above INT_MAX is a panic
- * with the Iron line of the call (#1878). */
-Iron_Channel *(Iron_channel_create_i64)(int64_t capacity, const char *site_file,
-                                        int site_line);
-#define Iron_channel_create_i64(...) (Iron_channel_create_i64)(__VA_ARGS__, IRON_SITE)
+/* Channel API. `Channel[T](capacity)` holds items of `item_size` bytes: put
+ * moves the item in, take moves the oldest one out. A capacity below 1 or
+ * above INT_MAX is a panic with the Iron line of the call (#1878). */
+Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
+                                       const char *site_file, int site_line);
+#define Iron_channel_create_of(...) (Iron_channel_create_of)(__VA_ARGS__, IRON_SITE)
+void          Iron_channel_put(Iron_Channel *ch, const void *item);
+void          Iron_channel_take(Iron_Channel *ch, void *out);
 void          Iron_channel_retain(Iron_Channel *ch);
-void          Iron_channel_send(Iron_Channel *ch, void *item);
-void         *Iron_channel_recv(Iron_Channel *ch);
-bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
+/* The items nobody received are given to `elem_drop`, in their slots; the
+ * per-T glue (emit_helpers.c) passes the destructor of the element type
+ * when it has one. */
+void          Iron_channel_destroy_with(Iron_Channel *ch,
+                                        void (*elem_drop)(void *));
 void          Iron_channel_destroy(Iron_Channel *ch);
 /* The shares of a channel, and the items in its queue, for the question
  * whether an object ends with it (iron_lent_ends_behind). */
 uint64_t      Iron_channel_shares(Iron_Channel *ch);
 void          Iron_channel_lent_ends(Iron_Channel *ch, IronLentEnds *to, IronLentEndsFn ends);
-/* Phase 37 rc-balance (M5): element-drop-aware destroy. Runs `elem_drop` on
- * each still-queued box payload before freeing the box (NULL = free only —
- * the historical behavior Iron_channel_destroy preserves). The per-T glue
- * (emit_helpers.c) passes the element type's destructor trampoline when T
- * has a drop/close obligation. */
-void          Iron_channel_destroy_with(Iron_Channel *ch,
-                                        void (*elem_drop)(void *));
+/* A channel of pointers, for C callers. */
+Iron_Channel *Iron_channel_create(int capacity);
+void          Iron_channel_send(Iron_Channel *ch, void *item);
+void         *Iron_channel_recv(Iron_Channel *ch);
+bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
 
 /* ── Iron_Mutex (value-wrapping mutex) ───────────────────────────────────────
  * Wraps a value so that all access must go through lock/unlock.
