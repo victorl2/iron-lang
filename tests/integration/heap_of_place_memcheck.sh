@@ -22,6 +22,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "heap_of_place_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -30,7 +33,7 @@ trap 'rm -rf "${work}"' EXIT
 count=0
 for f in "${TESTS}"/integration/heap_of_place/*.iron; do
     name="$(basename "${f}" .iron)"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" ||
             { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
     done

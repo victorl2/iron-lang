@@ -59,7 +59,10 @@
  * program built for it must not get a bridge that aborts there. 25 makes
  * the state of the parameters of a group added to an Adagrad and refuses
  * to save an empty state (#2838): a program built for it must not get a
- * bridge that ends the process in that save. */
+ * bridge that ends the process in that save. 26 gives
+ * iron_ml_manual_seed a status, takes a failure a callback reported
+ * whatever the callback returned, and refuses an undefined loss before
+ * the step (#1926). */
 
 #include <stdint.h>
 
@@ -67,7 +70,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 25
+#define IRON_ML_ABI_VERSION 26
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -210,7 +213,7 @@ IRON_ML_API IronMlStatus iron_ml_cuda_empty_cache(char **message);
 IRON_ML_API IronMlStatus iron_ml_synchronize(int32_t device_type, int64_t device_index,
                                              char **message);
 /* Seed every generator LibTorch uses (upstream torch::manual_seed). */
-IRON_ML_API void         iron_ml_manual_seed(uint64_t seed);
+IRON_ML_API IronMlStatus iron_ml_manual_seed(uint64_t seed, char **message);
 
 /* ── Handles ─────────────────────────────────────────────────────────── */
 

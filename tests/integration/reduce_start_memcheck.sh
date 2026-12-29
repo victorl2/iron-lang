@@ -12,13 +12,16 @@
 #       from a part, an element, a parameter or given to an optional, and
 #       an object given to an accumulator of an interface type (#2378).
 #       Every mode accepts each.
-#       Built in the default mode, with --release, --debug and
+#       Built without the checker, with --release, --debug and
 #       --no-optimize, each prints its expected output (no MISMATCH line)
 #       and runs without a memory error or a leak.
 # Usage: reduce_start_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 TESTS="$(cd "$2" && pwd)"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "reduce_start_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -27,7 +30,7 @@ trap 'rm -rf "${work}"' EXIT
 count=0
 for f in "${TESTS}"/integration/reduce_start/*.iron; do
     name="$(basename "${f}" .iron)"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" ||
             { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
     done

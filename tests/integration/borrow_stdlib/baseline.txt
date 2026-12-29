@@ -14,6 +14,7 @@ module decimal.iron verified=32 vouched=0 foreign=0
 module encoding.iron verified=0 vouched=0 foreign=9
 module filehandle.iron verified=2 vouched=0 foreign=8
 module float.iron verified=0 vouched=0 foreign=1
+module float_text.iron verified=26 vouched=0 foreign=0
 module hint.iron verified=0 vouched=0 foreign=2
 module http.iron verified=12 vouched=0 foreign=54
 module int.iron verified=0 vouched=0 foreign=2

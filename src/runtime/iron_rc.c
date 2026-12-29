@@ -1024,6 +1024,8 @@ void iron_rc_release(void *user_ptr) {
             IRON_ATOMIC_U64_STORE_RELEASE(rch->refcount, 0);
         }
         IRON_LENT_HOME_GONE(user_ptr);
+        IRON_LENT_OBJECT_GONE(user_ptr, ((IronAllocHdr *)((char *)user_ptr - sizeof(IronAllocHdr)))->size &
+                                                ~IRON_ALLOC_PADDED);
 
         /* The object is gone: a checked pointer into it (`&r.field`) is
          * stale from here on, even while weak handles keep the block (#540). */

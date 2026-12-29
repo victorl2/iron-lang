@@ -202,7 +202,7 @@ def run_one(ironc, outdir, seed, count, tname):
     exe = os.path.join(outdir, f'fuzz_{TNAME}_{seed}.bin')
     with open(src, 'w') as f:
         f.write('\n'.join(lines) + '\n')
-    b = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True)
+    b = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], capture_output=True, text=True)
     if b.returncode != 0:
         print(f'seed {seed}: COMPILE FAIL\n{b.stdout}{b.stderr}'[:3000])
         return 2
