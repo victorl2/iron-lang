@@ -4,7 +4,7 @@
 # (#2899, tracked under #2892). The array keeps its elements in itself, so
 # a read of it made before the index ran was a copy of its elements, and
 # the element the index replaced and freed was then taken out of that copy:
-# a default build read freed memory. The array is now read after the index
+# a build without the checker read freed memory. The array is now read after the index
 # or the bounds, where the element then lies.
 #
 #   fixed_array_index_after_call/*.iron   a global, a local changed by a
@@ -29,6 +29,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "fixed_array_index_after_call_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
