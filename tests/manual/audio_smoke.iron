@@ -32,17 +32,17 @@ import raylib
 func main() -> Int32 {
     -- Prerequisite: Window.init (raylib audio backend piggybacks on GLFW
     -- on macOS; safe to init audio after window).
-    Window.init(Int32(800), Int32(600), "Phase 68 audio_smoke")
+    Window.init(Int32(800), Int32(600), "Phase 68 audio_smoke").expect("Window.init")
 
 -- ── AUDIO-01: Audio device lifecycle ─────────────────────────
-    Audio.init()
+    Audio.init().expect("Audio.init")
     val ready = Audio.is_ready()
     Audio.set_master_volume(Float32(0.8))
     val master = Audio.get_master_volume()
     print("AUDIO-01: Audio.init / is_ready / master_volume exercised")
 
 -- ── AUDIO-02: Wave load/unload + memory variant ──────────────
-    val w = Wave.load("tests/assets/bounce.wav")
+    val w = Wave.load("tests/assets/bounce.wav").expect("Wave.load")
     val w_valid = Wave.is_valid(w)
     print("AUDIO-02: Wave.load + Wave.is_valid exercised")
 
@@ -54,20 +54,20 @@ func main() -> Int32 {
     print("AUDIO-03: Wave.copy / crop / format / load_samples exercised")
 
 -- ── AUDIO-04: Wave export (to /tmp to avoid polluting repo) ──
-    val exp_ok = Wave.export(w, "/tmp/iron_phase68_export.wav")
-    val exp_code = Wave.export_as_code(w, "/tmp/iron_phase68_export.h")
+    val exp_ok = Wave.export(w, "/tmp/iron_phase68_export.wav").is_ok()
+    val exp_code = Wave.export_as_code(w, "/tmp/iron_phase68_export.h").is_ok()
     print("AUDIO-04: Wave.export / export_as_code exercised")
 
 -- ── AUDIO-05: Sound load + from_wave + alias ─────────────────
-    val s = Sound.load("tests/assets/bounce.wav")
-    val s_from_wave = Sound.from_wave(w)
-    val s_to_sound = Wave.to_sound(w)
-    val s_alias = Sound.alias(s)
+    val s = Sound.load("tests/assets/bounce.wav").expect("Sound.load")
+    val s_from_wave = Sound.from_wave(w).expect("Sound.from_wave")
+    val s_to_sound = Wave.to_sound(w).expect("Wave.to_sound")
+    val s_alias = Sound.alias(s).expect("Sound.alias")
     val s_valid = Sound.is_valid(s)
     print("AUDIO-05: Sound.load / from_wave / alias / is_valid exercised")
 
 -- ── AUDIO-06: Sound management (play / stop / pause / resume) ─
-    -- Phase 81: Sound.play returns Result[Void, AudioError]; discard both arms.
+    -- Phase 81: Sound.play returns Result[Void, RaylibError]; discard both arms.
     if ready {
         match Sound.play(s) {
             Result.Ok(_) -> {}
@@ -92,13 +92,13 @@ func main() -> Int32 {
     print("AUDIO-08: Sound.update (ABI-FLOAT32 INPUT) exercised")
 
 -- ── AUDIO-09: Music load/unload ──────────────────────────────
-    val m = Music.load("tests/assets/loop.ogg")
+    val m = Music.load("tests/assets/loop.ogg").expect("Music.load")
     val m_valid = Music.is_valid(m)
     val m_loop = Music.set_looping(m, true)
     print("AUDIO-09: Music.load / is_valid / set_looping exercised")
 
 -- ── AUDIO-10: Music management ───────────────────────────────
-    -- Phase 81: Music.play returns Result[Void, AudioError]; discard both arms.
+    -- Phase 81: Music.play returns Result[Void, RaylibError]; discard both arms.
     if ready {
         match Music.play(m_loop) {
             Result.Ok(_) -> {}
@@ -122,7 +122,7 @@ func main() -> Int32 {
     print("AUDIO-11: Music.seek / set_volume / pitch / pan / get_time_* exercised")
 
 -- ── AUDIO-12: AudioStream (14 of 19 bound; 5 callbacks deferred) ─
-    val astream = AudioStream.load(UInt32(22050), UInt32(16), UInt32(1))
+    val astream = AudioStream.load(UInt32(22050), UInt32(16), UInt32(1)).expect("AudioStream.load")
     val astream_valid = AudioStream.is_valid(astream)
     if ready { AudioStream.play(astream) }
     val astream_playing = AudioStream.is_playing(astream)
@@ -144,13 +144,10 @@ func main() -> Int32 {
 
 -- ── ABI-UINT8: [UInt8] input path ────────────────────────────
     -- Small inlined byte buffer to exercise the ABI without a full
-    -- decoder round-trip. raylib will TraceLog-warn and return an
-    -- invalid Wave/Music for the placeholder bytes -- expected.
+    -- decoder round-trip. The placeholder bytes are an error.
     val bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(0)]
-    val w_mem = Wave.load_from_memory(".wav", bytes, Int32(4))
-    val m_mem = Music.load_from_memory(".ogg", bytes, Int32(4))
-    val w_mem_valid = Wave.is_valid(w_mem)
-    val m_mem_valid = Music.is_valid(m_mem)
+    val w_mem_valid = Wave.load_from_memory(".wav", bytes).is_ok()
+    val m_mem_valid = Music.load_from_memory(".ogg", bytes).is_ok()
     print("ABI-UINT8: Wave/Music.load_from_memory exercised")
 
 -- ── ABI-CALLBACK: Iron closure → trampoline (DEFERRED) ───────
@@ -188,8 +185,6 @@ func main() -> Int32 {
     Sound.unload(s_to_sound)
     Music.unload(m_loop)
     AudioStream.unload(astream)
-    Wave.unload(w_mem)
-    Music.unload(m_mem)
 
     Audio.close()
     Window.close()

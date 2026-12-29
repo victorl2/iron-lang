@@ -481,14 +481,6 @@ set_source_files_properties(
     src/stdlib/iron_compress_inffast.c
     PROPERTIES COMPILE_FLAGS "${_iron_vendor_quiet}")
 
-# ── iron_regex static library ──────────────────────────────────────────────
-# The engine in C of the regex module (#3291), which `ironc build` compiles into
-# a program that imports regex. Built here as well so that every platform
-# and every sanitizer build compiles it, and for tests/fuzz/regex.
-add_library(iron_regex STATIC src/stdlib/iron_regex.c)
-target_include_directories(iron_regex PUBLIC src PRIVATE src/vendor)
-target_link_libraries(iron_regex iron_runtime Threads::Threads)
-
 # ── Fuzz targets (opt-in) ──────────────────────────────────────────────────
 # Gated behind -DIRON_ENABLE_FUZZING=ON to keep normal developer builds
 # hermetic. Not part of ctest — fuzz binaries are invoked directly from
@@ -4414,7 +4406,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # The vendored sources and shim normally compile with the Iron driver flags.
     target_compile_options(raylib_headless PRIVATE -w -ffunction-sections -fdata-sections)
     target_link_options(raylib_headless INTERFACE -Wl,--gc-sections)
-    target_link_libraries(raylib_headless PUBLIC iron_runtime m ${CMAKE_DL_LIBS})
+    target_link_libraries(raylib_headless PUBLIC iron_stdlib iron_runtime m ${CMAKE_DL_LIBS})
     add_executable(test_raylib_audio_threads tests/unit/test_raylib_audio_threads.c)
     target_link_libraries(test_raylib_audio_threads PRIVATE raylib_headless)
     add_test(NAME test_stdlib_raylib_audio_threads COMMAND test_raylib_audio_threads
@@ -4647,6 +4639,18 @@ if(UNIX)
     set_tests_properties(test_unseen_code_places PROPERTIES
         LABELS "integration" PROCESSORS 4 TIMEOUT 600
         PASS_REGULAR_EXPRESSION "unseen_code_places OK")
+
+    # A method named through its type, `T.m(x, a)`, gets the verdict of
+    # `x.m(a)` in the three modes (#3635, #3639).
+    if(NOT WIN32)
+        add_test(
+            NAME test_named_call_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/named_call_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2)
+        set_tests_properties(test_named_call_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "named_call_matrix OK")
+    endif()
 
     # The checker against existing code: the fixtures written to show a
     # memory error must be rejected as traps.txt says, and every program
@@ -5274,7 +5278,8 @@ if(Python3_EXECUTABLE)
             set_tests_properties(test_jpeg_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "jpeg_ops OK")
         endif()
-        # The engine written in Iron beside the one in C (#3396).
+        # The automaton of the regex engine beside its simulation, on
+        # patterns made at random (#3396).
         add_test(NAME test_regex_engines
             COMMAND ${CMAKE_COMMAND} -E env bash ${CMAKE_SOURCE_DIR}/tests/integration/regex/regex_engines.sh
                 $<TARGET_FILE:ironc> 20000 1)
@@ -5295,6 +5300,34 @@ if(Python3_EXECUTABLE)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_ops.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_filehandle_ops PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "filehandle_ops OK")
+        # Reads at an offset into a buffer, and locks between handles and
+        # between programs (#3713).
+        add_test(NAME test_filehandle_locks
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_locks/run.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_filehandle_locks PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "filehandle locks OK")
+        # Databases SQLite wrote, read by the sqlite module and compared row
+        # for row; damaged files, and files other programs write (#3381).
+        # docs/dev/fuzzing.md has the longer runs.
+        add_test(NAME test_sqlite_read
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_read.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_read)
+        set_tests_properties(test_sqlite_read PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "sqlite read OK")
+        # SELECT statements, the same rows as SQLite gives for them: a list of
+        # them, some made at random and some with words changed (#3381).
+        add_test(NAME test_sqlite_select
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_select.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_select)
+        set_tests_properties(test_sqlite_select PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "sqlite select OK")
+        # Rows read into objects by the names of their fields (#3381).
+        add_test(NAME test_sqlite_rows
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_rows.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_rows)
+        set_tests_properties(test_sqlite_rows PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "sqlite rows OK")
         # MappedFile (#3610): every mode of the checker, sanitizers, valgrind,
         # a file that is cut while it is mapped, the handler of SIGBUS beside
         # those of C code, and the views that would outlive the mapping.
@@ -5449,6 +5482,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_binary PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "binary OK")
+        # The csv module: every operation and every error, from a String, a
+        # file and a mapped file, and the mistakes the compiler refuses
+        # (#3377).
+        add_test(NAME test_csv
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/csv.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_csv PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "csv OK")
         # A program prints the same for every --target-cpu (#1991), the end
         # of a view read with load_or and short comparisons included (#3477).
         add_test(NAME test_simd_target_cpu
@@ -5519,6 +5560,16 @@ if(Python3_EXECUTABLE)
             --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_runtime)
     set_tests_properties(prog_fuzz_borrow PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600)
+    # The programs of `life`, `iter` and `consume` with the methods of their
+    # `Hub` named through the type (#3635): the reference model and the run
+    # must agree with the checker as they do for the first form.
+    add_test(NAME prog_fuzz_borrow_named
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_named 1 200 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_named_runtime)
+    set_tests_properties(prog_fuzz_borrow_named PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_NAMED=1")
     # Mutations whose required outcome is known (#3342, pf_mutpair.py): a
     # `free` before the last use, an inverted guard, `<=` for `<`. Every
     # mutant must be refused, stop with its message or fail its test, in the
@@ -7736,6 +7787,13 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/json_fuzz.py
             --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/json_fuzz)
     set_tests_properties(json_fuzz PROPERTIES
+        LABELS "stdlib" PROCESSORS 2 TIMEOUT 900)
+    # The csv module against a reference reader and Python's csv on random
+    # and irregular files (tests/fuzz/csv_fuzz.py). Fixed seeds.
+    add_test(NAME csv_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/csv_fuzz.py
+            --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/csv_fuzz)
+    set_tests_properties(csv_fuzz PROPERTIES
         LABELS "stdlib" PROCESSORS 2 TIMEOUT 900)
     # Comments never change a program: random comments in every spelling
     # over runnable fixtures, then fmt --migrate-comments and fmt

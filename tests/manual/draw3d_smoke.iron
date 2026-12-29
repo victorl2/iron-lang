@@ -19,7 +19,7 @@
 import raylib
 
 func main() -> Int32 {
-    Window.init(Int32(800), Int32(600), "Phase 69 draw3d_smoke")
+    Window.init(Int32(800), Int32(600), "Phase 69 draw3d_smoke").expect("Window.init")
 
     -- Camera3D setup — shared across all four DRAW3D-NN sections.
     -- Pitfall 9: 5 fields — position, target, up, fovy, projection.

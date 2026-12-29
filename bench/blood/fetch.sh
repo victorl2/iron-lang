@@ -10,7 +10,7 @@
 #   src/      the Blood sources (v0.0.25) and its benchmark repository, at
 #             the commits below
 #   deps/     libdeflate 1.27, liblz4 1.10.0, fast_float 9.0.1, simdjson 5.4.1,
-#             zlib 1.3, libpng 1.6.43, libjpeg-turbo 2.1.5.1 and libwebp 1.3.2,
+#             yyjson 0.13.0, zlib 1.3, libpng 1.6.43, libjpeg-turbo 2.1.5.1 and libwebp 1.3.2,
 #             the references of Blood's benchmarks, and the release programs
 #             of ripgrep 16.0.0 and jq 1.8.2
 #
@@ -56,6 +56,8 @@ mkdir -p "$dir/deps/simdjson"
 for f in simdjson.h simdjson.cpp; do
     get "https://raw.githubusercontent.com/simdjson/simdjson/v5.4.1/singleheader/$f" "$dir/deps/simdjson/$f"
 done
+mkdir -p "$dir/deps/yyjson"
+for f in yyjson.h yyjson.c; do get "https://raw.githubusercontent.com/ibireme/yyjson/0.13.0/src/$f" "$dir/deps/yyjson/$f"; done
 # The two prebuilt tools differ from system to system, so their sums are here.
 mkdir -p "$dir/deps/tools"
 RG=https://github.com/BurntSushi/ripgrep/releases/download/16.0.0 JQ=https://github.com/jqlang/jq/releases/download/jq-1.8.2
