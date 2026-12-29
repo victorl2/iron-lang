@@ -58,7 +58,8 @@ These rows are `iron-safe` today:
 
 | Workload | Where the time goes |
 |---|---|
-| `log-regex`, `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
+| `log-regex` | the search of the `regex` module (`regex_search.iron`), and the ends of a line in the program |
+| `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
 | `floats-canada` | `String.to_float` (`float_text.iron`) |
 | `lz4`, `zlib` | the codecs and the checksums (`compress.iron`) |
 
