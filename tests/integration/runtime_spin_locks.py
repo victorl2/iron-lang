@@ -28,11 +28,6 @@ RESET = re.compile(r"\s*\{?\s*\w+\s*=\s*(?:0|false)\s*;")
 EMPTY = re.compile(r"\s*(?:;|\{\s*\})")
 
 
-# A lock of an open pull request that was written before iron_spin.h was on
-# main (#3230). It is to use iron_spin_t too; take the name out here then.
-PENDING = re.compile(r"\bs_ending_lock\b")
-
-
 def closing(text, i):
     """The offset after the parenthesis that closes the one before `i`."""
     depth = 1
@@ -45,7 +40,6 @@ def closing(text, i):
 def found(text):
     """The lines with a flag, a loop that takes a lock by exchange, or an
     empty loop that reads an atomic."""
-    text = "\n".join("" if PENDING.search(line) else line for line in text.split("\n"))
     text = COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text)
     at = {m.start() for m in FLAG.finditer(text)}
     for m in WHILE.finditer(text):
