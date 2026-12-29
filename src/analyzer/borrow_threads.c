@@ -2062,6 +2062,7 @@ typedef struct {
 static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out);
 static void run_accesses(const Ctx *c, const Iron_Node *run, CallAccess **out);
 static const Iron_Node *reach_lock(Ctx *c, const Iron_Node *v, bool *read_guard);
+static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep);
 
 static void block_touch(BlockScan *b, const Iron_Node *y, const CallAccess *a) {
     CallAccess t = *a;
@@ -2115,9 +2116,21 @@ static void run_accesses(const Ctx *cc, const Iron_Node *run, CallAccess **out) 
     const Iron_Node *block = iron_borrow_run_block(run);
     const Iron_Node *value = ((const Iron_MethodCallExpr *)run)->object;
     const Iron_Node *body = block->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)block)->body : NULL;
+    /* A temporary that is new at every depth: no other thread has any of it. */
+    if (value->kind != IRON_NODE_IDENT && fresh_in(c, value, 0, true)) return;
     if (!body || iron_borrow_decl_is_foreign(block)) {
-        /* Of a library: any object the value reaches. */
-        value_accesses(value, out);
+        /* Of a library: any object the value reaches, but the one the value
+         * is a handle to: it ends here, so no other thread holds it. */
+        uint8_t touches = iron_borrow_block_touches(c->summaries, block);
+        if (!touches) return;
+        CallAccess *reached = NULL;
+        value_accesses(value, &reached);
+        for (ptrdiff_t i = 0; i < arrlen(reached); i++) {
+            if (reached[i].x) continue;
+            reached[i].reads = touches == IRON_BORROW_BLOCK_READS;
+            arrput(*out, reached[i]);
+        }
+        arrfree(reached);
         return;
     }
     for (ptrdiff_t i = 0; i < arrlen(c->blocks_open); i++)
@@ -4317,7 +4330,10 @@ static Window run_window(Window w, Iron_Node *root) {
         }
     }
     w.root = root;
-    if (!w.measuring && !w.sym && runs_of(c, root) == NULL && c->runs) {
+    /* (A window of a body inside this one has its own.) */
+    w.owners = NULL;
+    (void)runs_of(c, root);   /* asks whether there are any */
+    if (!w.measuring && !w.sym && c->runs) {
         Owners o = { c, NULL };
         Iron_Visitor ov = { &o, owners_visit, NULL };
         iron_ast_walk(root, &ov);

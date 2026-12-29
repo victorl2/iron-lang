@@ -216,6 +216,10 @@ typedef struct Iron_BorrowSummary {
     bool                     reads_globals;
     bool                     writes_globals;
     bool                     detaches;        /* starts a task it does not await */
+    /* Of a `drop` or `copy` block of a library, or of all of them, read
+     * from its stub (`touches(r)`, `touches(w)`): the most it does to an
+     * object its value reaches through a handle (#3684). */
+    uint8_t                  block_touches;
     /* It touches, itself or through what it calls, a global that
      * synchronizes its users and so is in neither list above: in the hint
      * syntax `globals(guarded)`. Only B1's "one local alone holds the
@@ -295,6 +299,10 @@ typedef struct Iron_BorrowSummary {
 
 /* The summaries of one program. */
 typedef struct Iron_BorrowSummaries Iron_BorrowSummaries;
+
+/* Iron_BorrowSummary.block_touches */
+#define IRON_BORROW_BLOCK_READS  1u
+#define IRON_BORROW_BLOCK_WRITES 2u
 
 /* E0382 on a `//iron:summary` outside the standard library and library
  * stubs (#1132): the reason, and what to do instead. */

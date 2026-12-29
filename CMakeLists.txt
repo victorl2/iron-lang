@@ -4524,6 +4524,19 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "handle_route_matrix OK")
 
+    # Three routes no name follows (#3673): a function value held by a global
+    # or given as a parameter, a `drop` or `copy` block (#3684), and a handle
+    # to an interface value (#3685), each with code that starts a task, that
+    # reads and that writes. The race is E0379 or E0380 in a marked function,
+    # with `on` and `strict`; the neighbours are accepted, but for the correct
+    # programs the script lists with the rule that refuses them.
+    add_test(NAME test_unnamed_route_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/unnamed_route_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_unnamed_route_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "unnamed_route_matrix OK")
+
     # The same change made by a `drop` block that runs as the task ends
     # (#3182): the task came out of a call, so no expression names it, and the
     # view is pinned while it is read (#3004). What the task holds, what the

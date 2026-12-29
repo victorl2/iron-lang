@@ -880,6 +880,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
                    (s->returns_pointer_arg ? 2048u : 0u));
     /* The label is in the text of the report. */
+    h = mix(h, s->block_touches);
     h = mix_str(h, s->calls_field);
     h = mix(h, (uint64_t)s->take_count);
     h = mix(h, s->takes_only);

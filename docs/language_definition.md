@@ -8961,6 +8961,22 @@ the program has ("Values that hide state" below).
   twice does. And a task that reaches its object under a lock the function
   was given, or under a global one, is ordered with every access under
   that lock.
+  **What runs without its name being written.** A call of a function value
+  does what the functions it may hold do. For a global (`val F = body`, a
+  `var`, a list or an object of functions) these are every function the
+  program puts in it, anywhere; for a parameter, the functions given to it
+  at the call. A function value given a handle that the checker cannot name a
+  function for is taken to write the object. The `drop` block of a value is
+  code of the function in which the value ends: at the end of its scope, at
+  the end of the statement for a value no name holds, where it is assigned
+  over or removed from a list or a map, and in the task for a value the task
+  captures. The `copy` block runs where the value is copied. So a block that
+  starts a task has started it there, and one that reads or writes a shared
+  object or a global does so beside every task that may still run there:
+  `await` the task before the value ends.
+  **A handle to an interface value** (`shared Shape`) is a handle like any
+  other: two of them may be the same object unless both hold a new one. A
+  handle to an implementor is never the same object as one to the interface.
   <!-- /unreleased -->
   **The turns of a parallel `for`.** The iterations of a parallel `for`
   run the same body at the same time, so each is code around the others,

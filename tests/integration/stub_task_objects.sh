@@ -52,6 +52,52 @@ pub object Feed {
         return await t
     }
 }
+-- Values whose blocks run where the caller's value ends or is copied (#3684).
+pub object Tail {
+    pub val c: shared Cell
+    pub init(c: shared Cell) { self.c = c }
+    drop {
+        val c = self.c
+        spawn("tail") { println("{c.v}") }
+    }
+}
+pub object Mark {
+    pub val c: shared Cell
+    pub init(c: shared Cell) { self.c = c }
+    drop { self.c.v += 1 }
+}
+pub object Twin {
+    pub val c: shared Cell
+    pub init(c: shared Cell) { self.c = c }
+    copy { self.c.v += 1 }
+}
+pub object Quiet {
+    pub val c: shared Cell
+    pub init(c: shared Cell) { self.c = c }
+    drop { println("quiet") }
+}
+pub func pass(c: shared Cell) {
+    val m = Mark(c)
+    println("pass")
+}
+-- An interface, and functions held by globals.
+pub interface Tally {
+    func up()
+    readonly func now() -> Int
+}
+pub object Num impl Tally {
+    var n: Int
+    pub init() { self.n = 0 }
+    pub func up() { self.n += 1 }
+    pub readonly func now() -> Int { return self.n }
+}
+pub func tally() -> shared Tally {
+    val x: Tally = Num()
+    return shared x.copy()
+}
+func begin(c: shared Cell) { spawn("begin") { println("{c.v}") } }
+pub val BEGIN: func(shared Cell) -> Void = begin
+pub func run(c: shared Cell) { BEGIN(c) }
 pub func watcher() -> func(shared Cell) -> Void {
     return func(c: shared Cell) {
         spawn("watcher") { return c.v }
@@ -118,4 +164,44 @@ both other_object ok <<< '    val mine = shared Cell(3)
     f.fill()
     mine.bump()
     println("{mine.v}")'
+# What runs without its name being written.
+both drop_starts E0379 <<< '    if true { val x = Tail(cell) println("in") }
+    cell.bump()'
+both drop_writes E0379 <<< '    val c = cell
+    val x = Mark(c)
+    val t = spawn("t") { println("{c.v}") return 0 }
+    if true { val y = x println("in") }
+    await t'
+both copy_writes E0379 <<< '    val c = cell
+    val x = Twin(c)
+    val t = spawn("t") { println("{c.v}") return 0 }
+    val y = x
+    await t'
+both callee_drops E0379 <<< '    val c = cell
+    val t = spawn("t") { println("{c.v}") return 0 }
+    pass(cell)
+    await t'
+both tally_up E0379 <<< '    val h = tally()
+    val d = h
+    val t = spawn("t") { println("{d.now()}") return 0 }
+    h.up()
+    await t'
+both global_starts E0379 <<< '    BEGIN(cell)
+    cell.bump()'
+both global_in_callee E0379 <<< '    run(cell)
+    cell.bump()'
+both drop_joined ok <<< '    val c = cell
+    val t = spawn("t") { println("{c.v}") return 0 }
+    await t
+    if true { val y = Mark(c) println("in") }'
+both drop_quiet ok <<< '    val c = cell
+    val x = Quiet(c)
+    val t = spawn("t") { c.bump() return 0 }
+    if true { val y = x println("in") }
+    await t'
+both tally_reads ok <<< '    val h = tally()
+    val d = h
+    val t = spawn("t") { println("{d.now()}") return 0 }
+    println("{h.now()}")
+    await t'
 echo "stub_task_objects OK: ${COUNT} checks"

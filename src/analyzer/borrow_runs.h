@@ -35,6 +35,11 @@ const Iron_Node *iron_borrow_run_block(const Iron_Node *call);
 const Iron_Node *iron_borrow_run_site(const Iron_Node *call);
 /* `the drop block of D, which runs when x ends`, with the names quoted. */
 const char *iron_borrow_run_text(const Iron_Node *call, char *buf, size_t size);
+/* The most a block does to an object its value reaches through a handle:
+ * 0, or IRON_BORROW_BLOCK_READS or IRON_BORROW_BLOCK_WRITES. For a block of
+ * this program, or of a library whose stub says so. */
+uint8_t iron_borrow_block_touches(const Iron_BorrowSummaries *table, const Iron_Node *block);
+
 /* Is any block of the program read by the rules above: one whose body may
  * start a task or touch what another thread can reach? */
 bool iron_borrow_runs_any(const Iron_BorrowSummaries *table);

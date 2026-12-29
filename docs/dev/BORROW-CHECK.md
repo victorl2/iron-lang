@@ -4030,14 +4030,58 @@ whose lock has no name for the caller. A function that starts a task,
 given to another function together with the handle, is refused as the
 same lambda is. The facts do not tell the fields of an object apart.
 
-Not followed, each with its issue: what a `drop` or a `copy` block starts
-or writes (#3684), a `shared` handle to an interface value under a second
-name (#3685), the `to_string` of an optional value in an interpolated
-string (#3686), and a function held by a global (#3673).
+Not followed: the `to_string` of an optional value in an interpolated
+string (#3686). A function held by a global, a `drop` or a `copy` block and a
+handle to an interface value are followed since #3673 (below).
 
 `tests/integration/handle_route_matrix.py` holds the routes by the ways of
 starting, each with neighbours that must pass, and
 `tests/integration/stub_task_objects.sh` the verdicts through a stub.
+
+### What runs without its name being written (#3673, #3684, #3685)
+
+The rule compares what the text of a function uses. Three things reach an
+object with nothing in the text to say so, and each was an accepted race.
+
+**A function value.** `F(cell)` with `val F = go`, or `f(cell)` in a function
+given `f`. A global whose type holds a function has a *code*
+(`iron_borrow_global_code`): a function declaration nobody wrote whose
+summary is the join of every function the program puts in the global, from
+its initializer and from each assignment. A call through the global has the
+code as its callee, so the summaries, the worklist and the cache treat it as
+any other call, and a change of one of the functions changes the summary of
+the callers. `runs_any` in a summary says that a function calls a value it was
+given or found and cannot name; the caller then answers for the functions it
+handed over. A lambda in the initializer of a global writes globals as a
+function does (`held_lambdas_visit`, `E0380`). In `borrow_lent.c` an object
+with no identity (ROOT_ANY) meets the object of a global that is written.
+
+**A block.** `borrow_runs.c` lists, for a function, each place where a `drop`
+or a `copy` block runs: at a node, after it, when a scope is left, when a
+binding is left by an early way out, and in a task that holds the value. It
+takes the places from `borrow_operands.c`, which already knew them for the
+view rules. Each run is a method call made up for it, `x.drop()`, whose
+pointer stays the same for as long as the tables live. The readers of the
+thread rule see a call of the block and need no case of their own; only the
+order (a scope ends after its last statement) and the wording of a message
+(`iron_borrow_run_text`) ask what it is. A block that starts no task, touches
+no global and reads nothing through a handle is left out at the start
+(`code_matters`), which is nearly all of them, and keeps the cost where it was.
+
+**An interface handle.** `object_of_type` answered nothing for `shared Shape`,
+so such a handle was compared by name only. It now answers the interface.
+A call through it does what the implementations do, joined.
+
+Refused though correct, each by a rule that was there: a function value that
+only reads what it is given when it comes from a parameter or a list (no
+function can be named, so it writes); a function that starts a task, given to
+another function (the task counts as started where the function is named); a
+value with a handle in it given to a function or read through an interface,
+beside a task, whatever its block does.
+
+`tests/integration/unnamed_route_matrix.py` holds the three routes by what the
+code does (starts a task, reads, writes), with the neighbours that must pass
+and, in `OVER`, the correct programs above by name.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 

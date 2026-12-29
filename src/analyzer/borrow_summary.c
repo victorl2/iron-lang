@@ -160,7 +160,7 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
     if (!s) return true;
     if (s->task_fact_count || s->shared_type_count || s->reads_globals || s->writes_globals || s->detaches ||
         s->read_global_count || s->written_global_count || s->changed_global_count ||
-        s->handed_global_count || s->touches_guarded || s->main_thread || s->unfollowed_call || s->calls_field)
+        s->handed_global_count || s->touches_guarded || s->block_touches || s->main_thread || s->unfollowed_call || s->calls_field)
         return false;
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
@@ -456,6 +456,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     if (src->reads_globals && !dst->reads_globals) { dst->reads_globals = true; changed = true; }
     if (src->writes_globals && !dst->writes_globals) { dst->writes_globals = true; changed = true; }
     if (src->detaches && !dst->detaches) { dst->detaches = true; changed = true; }
+    if (src->block_touches > dst->block_touches) { dst->block_touches = src->block_touches; changed = true; }
     if (src->touches_guarded && !dst->touches_guarded) { dst->touches_guarded = true; changed = true; }
     if (src->handle_lock && !dst->handle_lock) { dst->handle_lock = true; changed = true; }
     if (src->runs_unknown && !dst->runs_unknown) { dst->runs_unknown = true; changed = true; }
@@ -657,6 +658,7 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
     text_handed(t, s);
     if (s->touches_guarded) text_add(t, "globals(guarded)");
     if (s->detaches) text_add(t, "detaches");
+    if (s->block_touches) text_add(t, "touches(%s)", s->block_touches == IRON_BORROW_BLOCK_WRITES ? "w" : "r");
     if (s->main_thread) text_add(t, "main-thread");
     if (s->unfollowed_call) text_add(t, "calls-unfollowed");
 }
@@ -987,13 +989,37 @@ bool iron_borrow_type_holds_function(const Iron_Type *t) {
     return holds;
 }
 
-static void add_global_code(Iron_BorrowSummaries *table, const Iron_Node *d, Iron_Arena *arena) {
+/* A global of a library has no initializer in the stub: the function named
+ * after it carries the line of its code (borrow_stub.h, format 15). */
+static void stub_global_code(Iron_BorrowSummaries *table, const Iron_Program *program,
+                             const Iron_Node *d, const char *name) {
+    static const size_t len = sizeof(IRON_STUB_GLOBAL_CODE) - 1;
+    const char *file = d->span.filename;
+    if (!name || !file || !iron_borrow_is_library_stub(file)) return;
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *f = program->decls[i];
+        const char *fname = f && f->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)f)->name : NULL;
+        if (!fname || strncmp(fname, IRON_STUB_GLOBAL_CODE, len) != 0 || strcmp(fname + len, name) != 0 ||
+            !f->span.filename || strcmp(f->span.filename, file) != 0)
+            continue;
+        hmput(table->codes, d, f);
+        arrput(table->code_list, f);
+        return;
+    }
+}
+
+static void add_global_code(Iron_BorrowSummaries *table, const Iron_Program *program,
+                            const Iron_Node *d, Iron_Arena *arena) {
     if (!d || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL)) return;
     bool is_val = d->kind == IRON_NODE_VAL_DECL;
     const Iron_ValDecl *vd = is_val ? (const Iron_ValDecl *)d : NULL;
     const Iron_VarDecl *rd = is_val ? NULL : (const Iron_VarDecl *)d;
     Iron_Node *init = is_val ? vd->init : rd->init;
-    if (!init) return;
+    if (!init) {
+        stub_global_code(table, program, d, is_val ? vd->name : rd->name);
+        return;
+    }
     bool holds = false;
     for (int i = 0; !holds && i < (is_val && vd->binding_count ? vd->binding_count : 1); i++)
         holds = iron_borrow_type_holds_function(iron_borrow_type_of_global(
@@ -1628,7 +1654,7 @@ void iron_borrow_summaries_set_caller(Iron_BorrowSummaries *table, const Iron_No
 static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), releases(a), "
     "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), hands(a>result), hands(a.part>result), hands-part(a>b), hands-part(a>self.f), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
-    "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(guarded), detaches, main-thread, task-reads(T), task-writes(T), task-locked(T), "
+    "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(guarded), detaches, touches(r), touches(w), main-thread, task-reads(T), task-writes(T), task-locked(T), "
     "result-reads(T), result-writes(T), result-locked(T), none";
 
 typedef struct {
@@ -1891,6 +1917,10 @@ static void read_item(Hint *h, const char *s, size_t len) {
     Iron_BorrowSummary *sum = h->summary;
     if (is_word(s, len, "detaches")) {
         sum->detaches = true;
+        return;
+    }
+    if (is_word(s, len, "touches(r)") || is_word(s, len, "touches(w)")) {
+        sum->block_touches = s[8] == 'w' ? IRON_BORROW_BLOCK_WRITES : IRON_BORROW_BLOCK_READS;
         return;
     }
     if (is_word(s, len, "main-thread")) {
@@ -2415,6 +2445,6 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
         }
     }
     qsort(table->methods, (size_t)table->method_count, sizeof(MethodEntry), cmp_methods);
-    for (int i = 0; i < total; i++) add_global_code(table, program->decls[i], arena);
+    for (int i = 0; i < total; i++) add_global_code(table, program, program->decls[i], arena);
     return table;
 }

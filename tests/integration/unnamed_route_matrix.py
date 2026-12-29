@@ -8,7 +8,7 @@ it. Three routes to an object are not in the text of the code that runs:
             one, or given to a function that calls its parameter
   block     the `drop` or `copy` block of a type (#3684)
   handle    a `shared` handle to an interface value, under a second name
-            whose type is the interface or an implementor (#3685)
+            (#3685)
 
 Each route is written with code that starts a task, that reads and that
 writes. A race must be E0379 or E0380 in a function marked `//iron:borrow` and
@@ -125,10 +125,11 @@ OVER = {
     'function.starter.param_global.other',
     'function.starter.field.before', 'function.starter.field.both_read',
     'function.starter.list.before', 'function.starter.list.both_read',
+    'handle.behind.both_read',
     'block.copy.push.starts_read', 'block.copy.closure.starts_read', 'block.copy.closure.starts_other',
-} | {f'block.copy.{how}.{cell}' for how in ('argument', 'field', 'push', 'closure', 'returned')
+} | {f'block.copy.{how}.{cell}' for how in ('argument', 'field', 'push', 'closure', 'returned', 'reduce')
      for cell in ('both_read', 'apart')
-} | {f'block.drop.{how}.{cell}' for how in ('argument', 'nested', 'map', 'map_put', 'field_set', 'interface', 'closure')
+} | {f'block.drop.{how}.{cell}' for how in ('argument', 'nested', 'map', 'map_put', 'field_set', 'interface', 'closure', 'reduce')
      for cell in ('both_read', 'apart')}
 
 
@@ -152,6 +153,16 @@ def functions():
         bad[f'function.held.{how}.starts'] = program(call + '\nadd(g)', ext)
         good[f'function.held.{how}.starts_other'] = program('val b = shared Pot(0)\n' + call + '\npour(b)', ext)
         good[f'function.held.{how}.starts_read'] = program(call + '\nprintln("{look(g)}")', ext)
+    # A function value nothing names reaches what the functions used as
+    # values reach, and no more: `load` is none.
+    hook = 'object Hook { val f: func(Int) -> Int }\nfunc load() { g.v = 4 }\nfunc dbl(x: Int) -> Int { return x * 2 }\n'
+    asks = 'load()\nval h = Hook(%s)\n' + READER % 'val f = h.f\nprintln("{f(2)}")'
+    good['function.unknown.apart'] = program(asks % 'dbl', hook)
+    good['function.unknown.lambda_apart'] = program(asks % 'func(x: Int) -> Int { return x + 1 }', hook)
+    bad['function.unknown.writes'] = program(asks % 'hit', hook + 'func hit(x: Int) -> Int {\n    g.v += x\n    return x\n}\n')
+    bad['function.unknown.lambda_writes'] = program(asks % 'func(x: Int) -> Int {\n    g.v += x\n    return x\n}', hook)
+    bad['function.unknown.reads'] = program('load()\nval h = Hook(hit)\n' + WRITER % 'val f = h.f\nprintln("{f(2)}")',
+                                            hook + 'func hit(x: Int) -> Int { return g.v + x }\n')
     wr, rd = 'func poke(c: shared Cell) { c.v += 1 }\n', 'func poke(c: shared Cell) { println("{c.v}") }\n'
     for how, pair in GIVEN.items():
         ext, call = put(pair, 'g')
@@ -202,6 +213,9 @@ DROPS = {
     'method':     'var r = R(1)\nr.make(%s)',
     'early':      'early(%s, true)',
     'defer':      'if true {\n    val x = D(%s, 1)\n    defer println("bye")\n    println("in {x.n}")\n}',
+    'guard_set':  'val m = Mutex(D(%s, 1))\nif true {\n    val k = m.lock()\n    k.set(D(shared Cell(5), 1))\n}',
+    'rw_set':     'val m = RWLock(D(%s, 1))\nif true {\n    val k = m.write()\n    k.set(D(shared Cell(5), 1))\n}',
+    'reduce':     'val x = [1, 2].reduce(D(%s, 1), step)\nprintln("{x.n}")',
     'match':      'match Slot.Has(D(%s, 1)) {\n    Slot.Has(d) -> { println("has {d.n}") }\n    Slot.Empty -> { println("none") }\n}',
 }
 
@@ -222,6 +236,7 @@ object Outer {
 }
 enum Slot { Has(D), Empty }
 func see(d: D) { println("see {d.n}") }
+func step(d: D, k: Int) -> D { return D(shared Cell(k), k) }
 func make(c: shared Cell) {
     val x = D(c, 1)
     println("make {x.n}")
@@ -261,8 +276,14 @@ COPIES = {
     'task':     'val t2 = spawn("t2") { return p.n }\nprintln("{await t2}")',
     'returned': 'val q = pass(p)',
     'copy':     'val q = p.copy()',
+    'slice':    'val l = [p]\nval q = l[0..1]',
+    'filter':   'val l = [p]\nval q = l.filter(yes)\nprintln("{q.len()}")',
+    'reduce':   'val q = [1, 2].reduce(p, step)\nprintln("{q.n}")',
+    'guard_set': 'val m = Mutex(D(shared Cell(5), 1))\nif true {\n    val k = m.lock()\n    k.set(p)\n}',
+    'mutex':    'val m = Mutex(p)',
+    'send':     'val h = Channel[D](1)\nh.send(p)',
 }
-COPY_HELP = 'func keep(d: D) -> Int {\n    val k = d\n    return k.n\n}\nfunc pass(d: D) -> D { return d }\n'
+COPY_HELP = 'func keep(d: D) -> Int {\n    val k = d\n    return k.n\n}\nfunc pass(d: D) -> D { return d }\nfunc yes(d: D) -> Bool { return true }\n'
 
 
 # Where a task runs the block of `p`, or of a value it makes.
@@ -327,6 +348,22 @@ def blocks():
             if how not in ('made', 'temporary', 'callee'):
                 good[f'{n}.{kind}_both_read'] = program(mk + text + '\nprintln("{look(cell)}")\nawait t', types('println("{self.c.v}")'))
                 good[f'{n}.{kind}_apart'] = program(mk + text + '\nadd(cell)\nawait t', types('println("over")'))
+    # The value a task captured ends beside a task that task started.
+    inner = ('val cell = shared Cell(0)\nval p = D(cell, 1)\nval o = spawn("o") {\n'
+             '    val t = spawn("t") { println("{look(cell)}") return 0 }\n    %s\n    return await t\n}\nawait o')
+    ends = 'if true { val q = p println("{q.n}") }'
+    bad['block.inner.writes'] = program(inner % ends, BLOCK_TYPES % ('drop', 'self.c.v += 1'))
+    good['block.inner.apart'] = program(inner % ends, BLOCK_TYPES % ('drop', 'println("over")'))
+    good['block.inner.none'] = program(inner % 'println("on")', BLOCK_TYPES % ('drop', 'println("over")'))
+    # Two tasks, one of which ends a value with an object of its own.
+    two = ('val cell = shared Cell(0)\nval p = D(%s, 1)\nval t = spawn("t") { println("{look(cell)}") return 0 }\n'
+           'val u = spawn("u") { println("{p.n}") return 0 }\nawait u\nawait t')
+    bad['block.two_tasks.writes'] = program(two % 'cell', BLOCK_TYPES % ('drop', 'self.c.v += 1'))
+    good['block.two_tasks.other_object'] = program(two % 'shared Cell(4)', BLOCK_TYPES % ('drop', 'self.c.v += 1'))
+    # A value a turn of a parallel `for` makes for one expression.
+    turn = 'var out = [0, 0, 0, 0]\nfor i in range(4) parallel { out[i] = fresh(i).n }\nprintln("{out[2]}")'
+    good['block.turn.temporary'] = program(turn, BLOCK_TYPES % ('drop', 'self.c.v += 1')
+                                           + 'func fresh(i: Int) -> D { return D(shared Cell(i), i) }\n')
     # The object of a global, in the block and by a name in the task.
     for how, code in (('field', 'self.c.v += 1'), ('global', 'g.v += 1')):
         text = 'val a = g\nval p = D(%s, 1)\nval t = spawn("t") { println("{look(a)}") return 0 }\nif true { val q = p println("{q.n}") }\nawait t'
@@ -336,13 +373,100 @@ def blocks():
     return bad, good
 
 
+# A `shared` handle to an interface value: `h` is the handle and `Num` a type
+# that implements the interface. LOW is another, which keeps its state in a
+# Cell: with it in the program any method of the interface may write a Cell.
+SHAPES = '''interface Tally {
+    func up()
+    readonly func now() -> Int
+}
+object Num impl Tally {
+    var n: Int
+    init() { self.n = 0 }
+    func up() { for k in range(20000) { self.n += 1 } }
+    readonly func now() -> Int { return self.n }
+}
+interface Other { func go() }
+object Far impl Other {
+    var n: Int
+    init() { self.n = 0 }
+    func go() { self.n += 1 }
+}
+object Keep { val h: shared Tally }
+func fresh() -> shared Tally {
+    var x: Tally = Num()
+    return shared x.copy()
+}
+func same(h: shared Tally) -> shared Tally { return h }
+func bump(h: shared Tally) { h.up() }
+func show(h: shared Tally) { println("{h.now()}") }
+'''
+LOW = '''object Low impl Tally {
+    val c: shared Cell
+    init(c: shared Cell) { self.c = c }
+    func up() { add(self.c) }
+    readonly func now() -> Int { return look(self.c) }
+}
+'''
+# How the task comes to `d`, a second name of `h`.
+SECOND = {
+    'name':    'val d = h',
+    'field':   'val k = Keep(h)\nval d = k.h',
+    'list':    'val l = [h]\nval d = l[0]',
+    'call':    'val d = same(h)',
+    'twice':   'val d0 = h\nval d = d0',
+    'tuple':   'val (d, n) = (h, 1)',
+    'var':     'var d1 = fresh()\nd1 = h\nval d = d1',
+}
+# The access beside the task: one that writes, one that reads.
+NEAR = {
+    'name':   ('h.up()', 'println("{h.now()}")'),
+    'callee': ('bump(h)', 'show(h)'),
+    'field':  ('Keep(h).h.up()', 'println("{Keep(h).h.now()}")'),
+    'list':   ('val s = [h]\ns[0].up()', 'val s = [h]\nprintln("{s[0].now()}")'),
+    'task':   ('val t2 = spawn("u") { h.up() return 0 }\nawait t2',
+               'val t2 = spawn("u") { println("{h.now()}") return 0 }\nawait t2'),
+}
+
+
+def handles():
+    bad, good = {}, {}
+    mk = 'val h = fresh()\n'
+    rd = 'val t = spawn("t") { println("{d.now()}") return 0 }\n'
+    wr = 'val t = spawn("t") { d.up() return 0 }\n'
+    for how, second in SECOND.items():
+        for near, (up, now) in NEAR.items():
+            n = f'handle.{how}.{near}'
+            bad[f'{n}.writes'] = program(mk + second + '\n' + rd + up + '\nawait t', SHAPES)
+            bad[f'{n}.reads'] = program(mk + second + '\n' + wr + now + '\nawait t', SHAPES)
+            good[f'{n}.both_read'] = program(mk + second + '\n' + rd + now + '\nawait t', SHAPES)
+            good[f'{n}.joined'] = program(mk + second + '\n' + rd + 'await t\n' + up, SHAPES)
+        n = f'handle.{how}'
+        good[f'{n}.other_type'] = program(mk + 'val c = shared Pot(0)\n' + second + '\n' + wr + 'pour(c)\nawait t', SHAPES)
+        good[f'{n}.other_interface'] = program(mk + 'var x: Other = Far()\nval o = shared x.copy()\n' + second + '\n' + wr
+                                               + 'o.go()\nawait t', SHAPES)
+    # A handle to a Num is never a handle to a Tally: two objects.
+    good['handle.implementor'] = program(mk + 'val d = h\nval k = shared Num()\n' + wr + 'k.up()\nawait t', SHAPES)
+    # The object an implementor keeps; a function that starts the task.
+    low = 'val c = shared Cell(0)\nvar y: Tally = Low(c)\nval h = shared y.copy()\nval d = h\n'
+    bad['handle.behind.writes'] = program(low + rd + 'add(c)\nawait t', SHAPES + LOW)
+    bad['handle.behind.reads'] = program(low + wr + 'println("{look(c)}")\nawait t', SHAPES + LOW)
+    good['handle.behind.both_read'] = program(low + rd + 'println("{look(c)}")\nawait t', SHAPES + LOW)
+    work = 'func work(k: Keep) {\n    val d = k.h\n    spawn("w") { println("{d.now()}") return 0 }\n}\n'
+    bad['handle.starter.writes'] = program(mk + 'work(Keep(h))\nh.up()', SHAPES + work)
+    good['handle.starter.both_read'] = program(mk + 'work(Keep(h))\nprintln("{h.now()}")', SHAPES + work)
+    good['handle.new_object'] = program(mk + 'var x: Tally = Num()\nval d = shared x.copy()\n' + rd + 'h.up()\nawait t', SHAPES)
+    return bad, good
+
+
 def cells_of():
     bad, good = {}, {}
-    for part in (functions, blocks):
+    for part in (functions, blocks, handles):
         b, g = part()
         bad.update(b)
         good.update(g)
     return bad, good
+
 
 def check(ironc, path, mode):
     cmd = [ironc, 'check', path] + ([f'--borrow-check={mode}'] if mode else [])

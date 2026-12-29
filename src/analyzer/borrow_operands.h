@@ -285,6 +285,7 @@ void iron_borrow_kept_operands(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *
 bool iron_borrow_operand_any_blocks(void);
 /* Is `is_one` true of some `drop` or `copy` block of the program (those a
  * library's stub declares included)? */
+bool iron_borrow_operand_is_stub_blocks(const Iron_Node *d);   /* `__iron_changes_blocks_<package>` */
 bool iron_borrow_operand_some_block(bool (*is_one)(const Iron_Node *block, void *ctx), void *ctx);
 /* Forget what was read of a program (its `drop` and `copy` blocks). */
 void iron_borrow_operand_forget(void);

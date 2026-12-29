@@ -345,6 +345,8 @@ static bool is_stub_blocks(const Iron_Node *d) {
            d->span.filename && iron_borrow_is_library_stub(d->span.filename);
 }
 
+bool iron_borrow_operand_is_stub_blocks(const Iron_Node *d) { return is_stub_blocks(d); }
+
 static void read_blocks(void) {
     const Iron_Program *program = iron_borrow_structural_program();
     if (g_blocks_read || !program) return;

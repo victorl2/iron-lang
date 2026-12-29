@@ -4,6 +4,7 @@
 #include "analyzer/types.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_operands.h"
+#include "analyzer/borrow_runs.h"
 #include "analyzer/caps.h"
 #include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
@@ -438,6 +439,22 @@ static void clashes_write(const char *text, const char *indent, FILE *out) {
     }
 }
 
+/* What a block does that the thread rule asks (format 15): nothing of what
+ * it does to the value it is run on, which is the value's holder's affair. */
+static void block_facts(const StubWriter *w, const Iron_Node *block, Iron_BorrowSummary *into,
+                        Iron_Arena *arena) {
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(w->result->summaries, block);
+    uint8_t touches = iron_borrow_block_touches(w->result->summaries, block);
+    if (!touches) return;
+    if (s) (void)iron_borrow_summary_join(into, s, arena);
+    if (touches > into->block_touches) into->block_touches = touches;
+}
+
+static void facts_write(const Iron_BorrowSummary *s, const char *indent, FILE *out, Iron_Arena *arena) {
+    if (!iron_borrow_summary_is_default(s))
+        fprintf(out, "%s//iron:summary %s\n", indent, iron_borrow_summary_text(s, arena));
+}
+
 /* `//iron:changes`: what the function changes, for the operand rule of a
  * consumer (borrow_operands.c). A generic template is not among the
  * declarations that were checked, and a consumer reads the body the stub
@@ -485,6 +502,9 @@ static void writer_emit(void *ctx, const Iron_Node *decl, const char *indent, FI
     if (decl->kind == IRON_NODE_METHOD_DECL &&
         (((const Iron_MethodDecl *)decl)->is_drop || ((const Iron_MethodDecl *)decl)->is_copy)) {
         /* The stamp and capabilities of a block stand above its object. */
+        Iron_BorrowSummary facts = { 0 };
+        block_facts(w, decl, &facts, &w->arena);
+        facts_write(&facts, indent, out, &w->arena);
         changes_write(w, decl, indent, out);
         return;
     }
@@ -506,11 +526,40 @@ static void package_word(FILE *out, const char *package) {
 static void writer_begin(void *ctx, FILE *out, const char *package) {
     StubWriter *w = (StubWriter *)ctx;
     if (!w || !out) return;
+    const Iron_Program *program = iron_borrow_structural_program();
     const char *text = iron_borrow_operand_blocks_text(&w->arena, &w->types);
-    if (!text) return;
-    fprintf(out, "//iron:changes %s\nfunc %s", text, IRON_STUB_CHANGES_BLOCKS);
-    package_word(out, package);
-    fprintf(out, "() {\n}\n\n");
+    Iron_BorrowSummary facts = { 0 };
+    for (int i = 0; w->result && program && i < program->decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        const Iron_MethodDecl *md = d && d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
+        if (md && (md->is_drop || md->is_copy) && md->body && !iron_borrow_decl_is_foreign(d))
+            block_facts(w, d, &facts, &w->arena);
+    }
+    if (text || !iron_borrow_summary_is_default(&facts)) {
+        facts_write(&facts, "", out, &w->arena);
+        if (text) fprintf(out, "//iron:changes %s\n", text);
+        fprintf(out, "func %s", IRON_STUB_CHANGES_BLOCKS);
+        package_word(out, package);
+        fprintf(out, "() {\n}\n\n");
+    }
+    /* The tasks that the functions of a public global start. */
+    for (int i = 0; w->result && program && i < program->decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        const Iron_ValDecl *vd = d && d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+        const Iron_VarDecl *rd = d && d->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)d : NULL;
+        const char *name = vd && vd->is_pub ? vd->name : rd && rd->is_pub ? rd->name : NULL;
+        const Iron_Node *code = name ? iron_borrow_code_of_global(w->result->summaries, d) : NULL;
+        if (!code || iron_borrow_is_library_stub(d->span.filename)) continue;
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(w->result->summaries, code);
+        if (!s || !s->task_fact_count) continue;
+        Iron_BorrowSummary tasks = { 0 };
+        for (int k = 0; k < s->task_fact_count; k++)
+            (void)iron_borrow_add_task_fact(&tasks, s->task_facts[k].kind, s->task_facts[k].name,
+                                            s->task_facts[k].at, &w->arena);
+        tasks.detaches = s->detaches;
+        facts_write(&tasks, "", out, &w->arena);
+        fprintf(out, "func %s%s() {\n}\n\n", IRON_STUB_GLOBAL_CODE, name);
+    }
 }
 
 /* The types the lists of the stub name, as the parameters of a function

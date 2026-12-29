@@ -120,6 +120,17 @@ static bool matters_visit(Iron_Visitor *v, Iron_Node *n) {
 /* May the code start a task, or touch an object another thread holds a
  * handle to or a global? By what it says, so that the answer is the same
  * before and after the summaries are inferred. */
+/* A block of a library whose stub says what it touches (format 15). */
+static bool block_is_stated(const Iron_Node *decl) {
+    const char *file = decl->span.filename;
+    if (!file || !iron_borrow_is_library_stub(file) || iron_borrow_stub_unreadable(file) ||
+        iron_stub_borrow_version(file) < IRON_STUB_BLOCKS_FORMAT)
+        return false;
+    if (decl->kind == IRON_NODE_METHOD_DECL)
+        return ((const Iron_MethodDecl *)decl)->is_drop || ((const Iron_MethodDecl *)decl)->is_copy;
+    return iron_borrow_operand_is_stub_blocks(decl);
+}
+
 static bool code_matters(const Iron_BorrowSummaries *table, const Iron_Node *decl, int depth) {
     if (depth > 32) return true;
     ptrdiff_t at = hmgeti(g_matters, decl);
@@ -133,7 +144,9 @@ static bool code_matters(const Iron_BorrowSummaries *table, const Iron_Node *dec
         found = s && (s->task_fact_count || s->read_global_count || s->written_global_count ||
                       s->changed_global_count || s->reads_globals || s->writes_globals || s->runs_unknown ||
                       s->runs_any || s->touches_guarded || s->handle_lock ||
-                      (decl->span.filename && iron_borrow_is_library_stub(decl->span.filename)));
+                      s->block_touches ||
+                      (decl->span.filename && iron_borrow_is_library_stub(decl->span.filename) &&
+                       !block_is_stated(decl)));
         for (int i = 0; s && i < s->param_count; i++) found = found || s->params[i].shared_writes;
     } else {
         /* (A function that calls itself adds nothing by that.) */
@@ -145,6 +158,17 @@ static bool code_matters(const Iron_BorrowSummaries *table, const Iron_Node *dec
     }
     hmput(g_matters, decl, found ? 1 : 2);
     return found;
+}
+
+uint8_t iron_borrow_block_touches(const Iron_BorrowSummaries *table, const Iron_Node *block) {
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(table, block);
+    if (s && block_is_stated(block)) return s->block_touches;
+    if (!code_matters(table, block, 0)) return 0;
+    if (!s || s->incomplete || s->runs_unknown || s->runs_any || iron_borrow_decl_is_foreign(block))
+        return IRON_BORROW_BLOCK_WRITES;
+    for (int i = 0; i < s->param_count; i++)
+        if (s->params[i].shared_writes) return IRON_BORROW_BLOCK_WRITES;
+    return IRON_BORROW_BLOCK_READS;
 }
 
 typedef struct { const Iron_BorrowSummaries *table; } AnyRun;
@@ -271,6 +295,30 @@ static bool is_container(const Iron_Type *t) {
     return name && (strcmp(name, "Map") == 0 || strcmp(name, "Set") == 0);
 }
 
+/* Is the method built in, or native code of the standard library
+ * (`filter`)? */
+static bool not_iron(const Reader *r, const Iron_Node *call) {
+    const Iron_Node *target = iron_borrow_call_target(r->table, call);
+    return !target || (iron_borrow_decl_is_foreign(target) &&
+                       iron_stdlib_origin_classify(target->span.filename) == 1);
+}
+
+/* Does the native method of the standard library keep what it is given: a
+ * value set through a guard, one sent on a channel? */
+static bool native_keeps(const Reader *r, const Iron_Node *call, const Iron_Node *e) {
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    const Iron_Node *target = iron_borrow_call_target(r->table, call);
+    if (!target || !iron_borrow_decl_is_foreign(target)) return false;
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(r->table, target);
+    int self = s ? iron_borrow_summary_self_slot(s) : -1;
+    for (int i = 0; self >= 0 && i < mc->arg_count; i++) {
+        int slot = self + 1 + i;
+        if (mc->args[i] == e && slot < s->param_count)
+            return s->params[slot].escapes || ((s->params[slot].to_param >> self) & 1u);
+    }
+    return false;
+}
+
 /* Is the value of the operand `e` of `p` taken over by what `p` makes or
  * stores: a field, an element, a payload, a message, a result? It ends with
  * that, and naming a place there copies it. A call that is written in Iron
@@ -294,7 +342,7 @@ static bool taken_over(const Reader *r, const Iron_Node *p, const Iron_Node *e) 
         case IRON_NODE_METHOD_CALL: {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)p;
             if (mc->object == e) return mc->moves_binding || mc->is_value_copy;
-            return !iron_borrow_call_target(r->table, p);
+            return !iron_borrow_call_target(r->table, p) || native_keeps(r, p, e);
         }
         default: return false;
     }
@@ -396,10 +444,15 @@ static void copy_runs(Reader *r, const Iron_Node *n) {
         copies = taken_over(r, p, n) && !moves_out(p, n) && !(mc && mc->moves_binding);
     } else if (n->kind == IRON_NODE_METHOD_CALL) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
-        /* A copy the collection hands out, and `x.copy()`. */
+        /* A copy the collection hands out, and `x.copy()`. What `map` and
+         * `reduce` hand out the function they are given made. */
         copies = mc->is_builtin_copy ||
-                 (mc->object && is_container(type_of(mc->object)) && !iron_borrow_call_target(r->table, n) &&
-                  mc->method && !ends_no_element(mc->method));
+                 (mc->object && is_container(type_of(mc->object)) && not_iron(r, n) && mc->method &&
+                  !ends_no_element(mc->method) && strcmp(mc->method, "map") != 0 &&
+                  strcmp(mc->method, "reduce") != 0);
+    } else if (n->kind == IRON_NODE_SLICE) {
+        const Iron_Type *t = type_of(n);   /* (a slice of a view is a view) */
+        copies = t && t->kind == IRON_TYPE_ARRAY;
     } else if (n->kind == IRON_NODE_FOR) {
         const Iron_Node *over = ((const Iron_ForStmt *)n)->iterable;
         const Iron_Type *t = type_of(over);
@@ -429,6 +482,23 @@ static void ended_runs(Reader *r, const Iron_Node *n) {
             !ends_no_element(mc->method)) {
             value = mc->object;
             iron_borrow_blocks_of_kept(value, &blocks);
+        } else if (mc->object && mc->method && mc->arg_count == 1 && strcmp(mc->method, "set") == 0 &&
+                   native_keeps(r, n, mc->args[0])) {
+            /* The value a guard held is replaced. */
+            const Iron_Type *t = type_of(mc->object);
+            if (t && t->kind == IRON_TYPE_OBJECT && t->object.elem) {
+                const Iron_Node **held = iron_borrow_operand_blocks_of(t->object.elem);
+                file_runs(r, n, IRON_RUN_AT, NULL, mc->object, held, false, n->span);
+            }
+        } else if (mc->object && mc->method && mc->arg_count == 2 && strcmp(mc->method, "reduce") == 0 &&
+                   is_container(type_of(mc->object)) && not_iron(r, n) && type_of(n)) {
+            /* Each round replaces what the one before made, the first the
+             * value the call is given. */
+            const Iron_Node **held = iron_borrow_operand_blocks_of(type_of(n));
+            if (iron_borrow_copy_block_in(type_of(n)))
+                file_runs(r, n, IRON_RUN_AT, NULL, mc->args[0], held, true, n->span);
+            file_runs(r, n, IRON_RUN_AT, NULL, mc->args[0], held, false, n->span);
+            file_runs(r, n, IRON_RUN_AT, NULL, n, held, false, n->span);
         }
     }
     if (value) file_runs(r, n, IRON_RUN_AT, NULL, value, blocks, false, n->span);
