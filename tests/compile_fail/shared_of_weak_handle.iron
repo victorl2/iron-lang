@@ -1,0 +1,11 @@
+-- A weak handle is a handle too (#2684).
+object Book {
+    var n: Int
+    init() { self.n = 1 }
+}
+
+func main() {
+    val b = shared Book()
+    val w = b.weak()
+    val a = shared w
+}

@@ -13,7 +13,7 @@ IRONC="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 SRC_ROOT="$(cd "$2" && pwd)"
 SRC="$SRC_ROOT/tests/integration/debug/values.iron"
 LINE=$(grep -n 'println(' "$SRC" | head -1 | cut -d: -f1)
-VARS="maybe nothing color rect empty ok err shared_ root child letters add"
+VARS="maybe nothing color rect empty tree leaf ok err shared_ root child letters add"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -30,7 +30,7 @@ expect() {
 }
 
 common=('maybe = 7' 'nothing = null' 'rect = Rect(2, 3)' 'empty = Empty'
-        'ok = Ok(5)' 'err = Err("negative")'
+        'tree = Node(1, ' 'leaf = Leaf' 'ok = Ok(5)' 'err = Err("negative")'
         'shared Point {x = 3, y = 4} (strong=2, weak=0)'
         'shared Node {name = "root", parent = null} (strong=1, weak=1)'
         'func __lambda_0 at values.iron:'

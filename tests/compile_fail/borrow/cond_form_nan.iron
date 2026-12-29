@@ -1,0 +1,29 @@
+// `x >= y` is not the opposite of `x < y` between floats: with a NaN
+// `not (x < y)` holds and `x >= y` does not (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+//iron:borrow
+func read(x: Float, y: Float) {
+    val a = heap P(1)
+    val b = heap P(2)
+    var v = V(b)
+    if not (x >= y) {
+        v = V(a)
+    }
+    free a
+    if not (x < y) {
+        println("{v.p.hp}")
+    }
+    free b
+}
+func main() {
+    val zero = 0.0
+    read(zero / zero, 1.0)
+}

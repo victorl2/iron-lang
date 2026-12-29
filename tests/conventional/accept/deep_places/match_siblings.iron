@@ -1,0 +1,39 @@
+-- #1738: the arm of a `match` reads its payload nine steps down, and changes
+-- what lies beside it under the same object.
+enum State {
+    Loaded([Int]),
+    Empty
+}
+object Cell {
+    var state: State
+    var total: Int
+    var log: [String]
+    init() {
+        self.state = State.Loaded([1, 2, 3])
+        self.total = 0
+        self.log = []
+    }
+}
+object Row { var cells: [Cell]
+    init() { self.cells = [Cell(), Cell()] } }
+object Grid { var rows: [Row]
+    init() { self.rows = [Row()] } }
+object Room { var grid: Grid
+    init() { self.grid = Grid() } }
+object Floor { var rooms: [Room]
+    init() { self.rooms = [Room()] } }
+object House { var floor: Floor
+    init() { self.floor = Floor() } }
+func add(var c: [String], text: String) { c.push(text) }
+func main() {
+    var h = House()
+    match h.floor.rooms[0].grid.rows[0].cells[1].state {
+        State.Loaded(xs) -> {
+            for x in xs { h.floor.rooms[0].grid.rows[0].cells[1].total += x }
+            add(h.floor.rooms[0].grid.rows[0].cells[1].log, "read {xs.len()}")
+            println("{xs[2]}")
+        }
+        State.Empty -> println("none")
+    }
+    println("{h.floor.rooms[0].grid.rows[0].cells[1].total} {h.floor.rooms[0].grid.rows[0].cells[1].log[0]}")
+}

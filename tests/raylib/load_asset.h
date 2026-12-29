@@ -128,7 +128,11 @@ static bool load_asset(const char *ext, const uint8_t *data, size_t size, const 
         some = Iron_wave_is_valid(wave);
         if (some) read_bytes(wave._data, (size_t)wave.frameCount * wave.channels * (wave.sampleSize / 8));
         Iron_wave_unload(wave);
+        /* These cannot be moved forward: a second of them, in three parts. */
+        bool tracker = is_one_of(ext, ".mod .xm");
+        if (tracker) SetAudioStreamBufferSizeDefault(16000);
         some |= use_music(Iron_music_load_from_memory((struct Iron_Music){0}, type, list, length));
+        if (tracker) SetAudioStreamBufferSizeDefault(0);
     }
     iron_string_release(&type);
     free(own);
