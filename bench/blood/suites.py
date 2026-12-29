@@ -22,9 +22,10 @@ _JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
 _GZIP_C = (RUNTIME_C, ["src/stdlib/iron_compress_zlib.c", "src/stdlib/iron_compress_inffast.c"])
 _LZ4 = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _THREADS_C = (RUNTIME_C, ["src/runtime/iron_threads.c", "src/runtime/iron_os.c"])   # tasks, pools, channels, locks
-_TEXT_C = (RUNTIME_C, ["src/runtime/iron_string.c"])   # the check and count of the characters of what was read
+_SEARCH = (IRON_SAFE, ["bench/blood/log_search.iron"])
+_TO_FLOAT = (IRON_SAFE, ["src/stdlib/float_text.iron"])
 HOT_PATHS = {
-    "log-regex": _TEXT_C, "log-count": _TEXT_C, "json-filter": _JSON_C, "floats-canada": _TEXT_C,
+    "log-regex": _SEARCH, "log-count": _SEARCH, "json-filter": _JSON_C, "floats-canada": _TO_FLOAT,
     "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON_C, "stream-gsoc-2018": _JSON_C,
     "decompress": _GZIP_C, "compress-1": _GZIP_C, "compress-6": _GZIP_C, "compress-9": _GZIP_C,
     "lz4-block-decompress": _LZ4, "lz4-block-compress": _LZ4, "lz4-frame-decompress": _LZ4, "lz4-frame-compress": _LZ4,

@@ -56,9 +56,12 @@ typedef struct {
                                  * leaves early: an increment may be skipped */
     Iron_DiagList *diags;
 
-    /* Names of variables local to the current parallel-for body.
-     * An assignment to a name NOT in this set is an outer mutation. */
-    const char   **local_names;   /* stb_ds dynamic array */
+    /* The declarations of the bindings local to the current parallel-for
+     * body (a `val`, a `var`, the `for` of a loop variable). A write whose
+     * root resolves to anything else is an outer mutation. A name does not
+     * tell: an outer binding keeps its own until the body declares another
+     * of that name, and a closure keeps it for good (#2306). */
+    const Iron_Node **local_decls;   /* stb_ds dynamic array */
 
     /* Are we currently inside a parallel-for body? */
     bool           in_parallel;
@@ -85,7 +88,7 @@ typedef struct {
     Iron_Node   **own_writes;
     Iron_Program *program;
 
-    /* local_names below this index belong to the code around the innermost
+    /* local_decls below this index belong to the code around the innermost
      * parallel for (for a nested one, to the enclosing iteration): they are
      * outer variables to its body. */
     int           local_floor;
@@ -110,6 +113,13 @@ typedef struct {
     struct TurnFactsOf *turn_facts;   /* stb_ds hash map: declaration -> its facts */
     int           turn_fact_count;
     struct { Iron_Node *key; char value; } *turn_reported;  /* calls reported */
+
+    /* Closures the turns run (#3790): what the local bindings of the
+     * functions looked at are given after their declaration, and the
+     * parameters whose closures the turns of a loop run. */
+    struct ClosureValuesOf *closure_values;   /* stb_ds hash map: declaration -> values */
+    struct { const Iron_Node *key; char value; } *closure_scanned;   /* functions in it */
+    struct TurnParam *turn_params;            /* stb_ds */
 } ConcurrencyCtx;
 
 /* ── Helpers ─────────────────────────────────────────────────────────────── */
@@ -142,13 +152,17 @@ static const char *expr_ident_name(Iron_Node *node) {
     return id ? id->name : NULL;
 }
 
-static bool name_is_local(ConcurrencyCtx *ctx, const char *name) {
-    int n = arrlen(ctx->local_names);
-    for (int i = ctx->local_floor; i < n; i++) {
-        if (ctx->local_names[i] && strcmp(ctx->local_names[i], name) == 0)
-            return true;
-    }
+static bool decl_in_range(const Iron_Node **decls, int first, const Iron_Ident *id) {
+    const Iron_Node *d = id && id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+    if (!d) return false;
+    for (int i = first; i < arrlen(decls); i++)
+        if (decls[i] == d) return true;
     return false;
+}
+
+/* Whether what the identifier names is declared in the body being walked. */
+static bool is_local(ConcurrencyCtx *ctx, const Iron_Ident *id) {
+    return decl_in_range(ctx->local_decls, ctx->local_floor, id);
 }
 
 static bool name_in_range(const char **names, int first, const char *name) {
@@ -173,31 +187,21 @@ static void emit_warn(ConcurrencyCtx *ctx, int code, Iron_Span span,
                    msg_copy, NULL);
 }
 
-/* ── Collect locally-defined names in a block ─────────────────────────────── */
+/* ── Collect the bindings a block declares ────────────────────────────────── */
 
-/* Collect all val/var declaration names from a list of statements.
- * These are the names local to the parallel-for body. */
-static void collect_local_names(ConcurrencyCtx *ctx,
+/* The val/var declarations of a list of statements. The walk of a body adds
+ * each one as it comes to it; this is for a task started in the body, which
+ * is walked after that. */
+static void collect_local_decls(ConcurrencyCtx *ctx,
                                  Iron_Node **stmts, int count) {
     for (int i = 0; i < count; i++) {
         Iron_Node *s = stmts[i];
         if (!s) continue;
-        if (s->kind == IRON_NODE_VAL_DECL) {
-            Iron_ValDecl *vd = (Iron_ValDecl *)s;
-            /* Tuple destructure (`val (a, b) = ...`) has name == NULL and
-             * carries its bindings in binding_names[] (NULL entry = `_`);
-             * pushing NULL would crash the strcmp in name_is_local. */
-            if (vd->name) arrpush(ctx->local_names, vd->name);
-            for (int bi = 0; bi < vd->binding_count; bi++) {
-                if (vd->binding_names && vd->binding_names[bi])
-                    arrpush(ctx->local_names, vd->binding_names[bi]);
-            }
-        } else if (s->kind == IRON_NODE_VAR_DECL) {
-            if (((Iron_VarDecl *)s)->name)
-                arrpush(ctx->local_names, ((Iron_VarDecl *)s)->name);
+        if (s->kind == IRON_NODE_VAL_DECL || s->kind == IRON_NODE_VAR_DECL) {
+            arrpush(ctx->local_decls, s);
         } else if (s->kind == IRON_NODE_BLOCK) {
             Iron_Block *blk = (Iron_Block *)s;
-            collect_local_names(ctx, blk->stmts, blk->stmt_count);
+            collect_local_decls(ctx, blk->stmts, blk->stmt_count);
         }
     }
 }
@@ -221,9 +225,9 @@ static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *as = (Iron_AssignStmt *)node;
             /* Write: extract root name from assignment target */
-            const char *tgt_name = expr_ident_name(as->target);
-            if (tgt_name && !name_is_local(ctx, tgt_name)) {
-                arrpush(ctx->spawn_writes, tgt_name);
+            const Iron_Ident *tgt = expr_root_ident(as->target);
+            if (tgt && tgt->name && !is_local(ctx, tgt)) {
+                arrpush(ctx->spawn_writes, tgt->name);
             }
             /* The RHS may read outer variables -- recurse */
             collect_spawn_refs(ctx, as->value);
@@ -231,28 +235,22 @@ static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)node;
-            /* Register as local, then check init for reads. Tuple
-             * destructure (`val (a, b) = ...`) has name == NULL and
-             * carries its bindings in binding_names[] (NULL entry = `_`). */
-            if (vd->name) arrpush(ctx->local_names, vd->name);
-            for (int bi = 0; bi < vd->binding_count; bi++) {
-                if (vd->binding_names && vd->binding_names[bi])
-                    arrpush(ctx->local_names, vd->binding_names[bi]);
-            }
+            /* Register as local, then check init for reads. */
+            arrpush(ctx->local_decls, node);
             collect_spawn_refs(ctx, vd->init);
             break;
         }
         case IRON_NODE_VAR_DECL: {
             Iron_VarDecl *vd = (Iron_VarDecl *)node;
             /* Register as local, then check init for reads */
-            if (vd->name) arrpush(ctx->local_names, vd->name);
+            arrpush(ctx->local_decls, node);
             collect_spawn_refs(ctx, vd->init);
             break;
         }
         case IRON_NODE_IDENT: {
             /* An identifier in expression context: potential outer read */
             const char *name = ((Iron_Ident *)node)->name;
-            if (name && !name_is_local(ctx, name)) {
+            if (name && !is_local(ctx, (Iron_Ident *)node)) {
                 arrpush(ctx->spawn_reads, name);
                 Iron_Symbol *sym = ((Iron_Ident *)node)->resolved_sym;
                 if (sym && sym->is_mutable &&
@@ -290,7 +288,7 @@ static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
              * let `for x in shared_list` borrow a mutable outer list while
              * the parent resized that list concurrently. */
             collect_spawn_refs(ctx, fs->iterable);
-            if (fs->var_name) arrpush(ctx->local_names, fs->var_name);
+            arrpush(ctx->local_decls, node);
             collect_spawn_refs(ctx, fs->body);
             break;
         }
@@ -308,13 +306,13 @@ static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
-            const char *root = expr_ident_name(mc->object);
+            const Iron_Ident *root = expr_root_ident(mc->object);
             bool on_type = mc->object && mc->object->kind == IRON_NODE_IDENT &&
                            ((Iron_Ident *)mc->object)->resolved_sym &&
                            ((Iron_Ident *)mc->object)->resolved_sym->sym_kind == IRON_SYM_TYPE;
-            if (root && !on_type && !name_is_local(ctx, root) &&
+            if (root && root->name && !on_type && !is_local(ctx, root) &&
                 method_call_mutates(ctx, mc, false))
-                arrpush(ctx->spawn_writes, root);
+                arrpush(ctx->spawn_writes, root->name);
             collect_spawn_refs(ctx, mc->object);
             for (int i = 0; i < mc->arg_count; i++) {
                 collect_spawn_refs(ctx, mc->args[i]);
@@ -366,9 +364,16 @@ static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
 
 /* An element of a list in place: `xs[k]`, and `xs.get(k)` or
  * `xs.get_unchecked(k)` where the list lends the element (a value with an
- * interface value or a `nocopy` part in it, iron_ast_get_lends). What a
- * map lends is no such step: no rule here tells two keys apart. */
+ * interface value or a `nocopy` part in it, iron_ast_get_lends). */
 static bool is_lent_item(const Iron_Node *n) { return iron_ast_lent_item_index(n) != NULL; }
+
+/* `m.get(k)` of a map that lends its values: the value in place, as a
+ * step to what lies in it. It is never a turn's own element, whatever the
+ * key: `m.get(i)` is looked up in the table of every turn. A list in the
+ * map has own elements like any other, `m.get(k)[i]` (#2575). */
+static bool is_map_value(const Iron_Node *n) {
+    return iron_ast_get_lends(n) && !is_lent_item(n) && ((const Iron_MethodCallExpr *)n)->arg_count == 1;
+}
 
 static bool is_item(const Iron_Node *n) {
     return n && (n->kind == IRON_NODE_INDEX || is_lent_item(n));
@@ -379,9 +384,9 @@ static Iron_Node *item_index(const Iron_Node *n) {
                                       : ((const Iron_MethodCallExpr *)n)->args[0];
 }
 
-/* A step of a place: a field or an element in place. */
+/* A step of a place: a field, an element or a value of a map in place. */
 static bool is_place_step(const Iron_Node *n) {
-    return n && (n->kind == IRON_NODE_FIELD_ACCESS || is_item(n));
+    return n && (n->kind == IRON_NODE_FIELD_ACCESS || is_item(n) || is_map_value(n));
 }
 
 static Iron_Node *place_step_object(const Iron_Node *n) {
@@ -477,77 +482,532 @@ static bool method_call_mutates(ConcurrencyCtx *ctx, Iron_MethodCallExpr *mc, bo
     return md && !md->is_readonly && !md->is_pure;
 }
 
-/* Names declared in a lambda (params + local val/var) are its own. */
-static bool lambda_declares(Iron_LambdaExpr *le, Iron_Node *n, const char *name);
+/* ── Closures the turns run (#3790) ────────────────────────────────────────
+ *
+ * A closure made outside the turn is one closure for every turn: what it
+ * captured by reference is one variable, and a turn that calls it writes
+ * what the closure writes. So a turn may not call such a closure, or give
+ * it to a call, when it changes a binding it did not declare.
+ *
+ * Which closures a value may be is followed through the names it has: a
+ * `val`, a `var` and all it is assigned, the elements of a list or a map,
+ * what a function returns. A parameter is what the callers give it, and is
+ * looked at in each call of the function (turn_params, check_turn_facts).
+ * A function value in a field is not followed (#2437).
+ *
+ * What the closure changes is what the body of the loop may not change
+ * either: an assignment, a method that changes its receiver, a place given
+ * to a `var` parameter, in the closure, in one inside it, and in one it
+ * runs in its turn. Two writes are the thread rule's, which knows the locks
+ * (borrow_threads.c): one to a global, and one through a `shared` or `weak`
+ * handle. The assignment written in the lambda a name is declared with
+ * keeps the older rule, which takes both. */
 
-static bool block_declares(Iron_Node *n, const char *name) {
-    if (!n || n->kind != IRON_NODE_BLOCK) return false;
-    Iron_Block *b = (Iron_Block *)n;
-    for (int i = 0; i < b->stmt_count; i++) {
-        Iron_Node *st = b->stmts[i];
-        if (!st) continue;
-        if (st->kind == IRON_NODE_VAL_DECL && ((Iron_ValDecl *)st)->name &&
-            strcmp(((Iron_ValDecl *)st)->name, name) == 0) return true;
-        if (st->kind == IRON_NODE_VAR_DECL && ((Iron_VarDecl *)st)->name &&
-            strcmp(((Iron_VarDecl *)st)->name, name) == 0) return true;
+typedef struct ClosureValuesOf { const Iron_Node *key; Iron_Node **value; } ClosureValuesOf;
+
+typedef struct TurnParam {
+    Iron_Node  *decl;      /* the function */
+    int         index;     /* of the parameter */
+    Iron_Span   span;      /* where a turn runs it */
+    const char *origin;    /* the function whose loop it is */
+} TurnParam;
+
+/* One question: does this value change something, when a turn runs it? */
+typedef struct {
+    ConcurrencyCtx   *ctx;
+    const Iron_Node **seen;      /* stb_ds: closures and bindings looked at */
+    const Iron_Ident *write;     /* the captured binding that is changed */
+    bool              assigned;  /* by an assignment */
+    const TurnParam  *through;   /* the fact being placed at a call, or NULL */
+    Iron_Span         at;        /* where the turn runs it */
+} ClosureQuery;
+
+/* A body being read: what is declared in it is its own. */
+typedef struct {
+    ConcurrencyCtx   *ctx;
+    ClosureQuery     *q;         /* NULL: only the closures it runs, each asked
+                                  * about and reported by itself */
+    const Iron_Node **own;       /* stb_ds */
+    bool              direct;    /* the lambda the called name is declared with */
+    bool              older;     /* the older rule alone: the turn declares the
+                                  * name, and the lambda is read where it stands
+                                  * for the rest, or the turns run one at a time */
+    int               depth;     /* lambdas and tasks around the node */
+} ClosureScan;
+
+static void closure_value(ClosureQuery *q, const ClosureScan *in, Iron_Node *e, bool outside);
+static const char *turn_decl_name(ConcurrencyCtx *ctx, const Iron_Node *decl);
+static void check_closures_of_call(ConcurrencyCtx *ctx, const ClosureScan *in, Iron_Node *call);
+
+static const Iron_Type *closure_strip(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t;
+}
+
+static const Iron_Type *closure_type_of(const Iron_Node *e) {
+    return e ? closure_strip(((const Iron_ExprNode *)e)->resolved_type) : NULL;
+}
+
+static bool is_function_typed(const Iron_Node *e) {
+    const Iron_Type *t = closure_type_of(e);
+    return t && t->kind == IRON_TYPE_FUNC;
+}
+
+static bool type_is_collection(const Iron_Type *t) {
+    return t && (t->kind == IRON_TYPE_ARRAY ||
+                 (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+                  strcmp(t->object.decl->name, "Map") == 0));
+}
+
+/* A value that is a closure, or a list or a map that may hold some. */
+static bool may_hold_closure(const Iron_Node *e) {
+    const Iron_Type *t = closure_type_of(e);
+    for (int i = 0; t && t->kind == IRON_TYPE_ARRAY && i < 64; i++) t = closure_strip(t->array.elem);
+    return t && (t->kind == IRON_TYPE_FUNC || type_is_collection(t));
+}
+
+static bool decl_is_global(const Iron_Node *d) {
+    return d && ((d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global) ||
+                 (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global));
+}
+
+/* Does the place lie behind a `shared` or a `weak` handle? */
+static bool place_behind_handle(const Iron_Node *n) {
+    for (; is_place_step(n); n = place_step_object(n)) {
+        const Iron_Type *t = closure_type_of(place_step_object(n));
+        if (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC)) return true;
     }
     return false;
 }
 
-static bool lambda_declares(Iron_LambdaExpr *le, Iron_Node *n, const char *name) {
-    (void)n;
-    for (int i = 0; i < le->param_count; i++) {
-        Iron_Param *p = (Iron_Param *)le->params[i];
-        if (p && p->name && strcmp(p->name, name) == 0) return true;
-    }
-    return block_declares(le->body, name);
+/* The receiver of `Tally.bump(count)` when `bump` may change it: a method
+ * named through its type is called on its first argument (#1830). */
+static Iron_Node *changed_through_type(ConcurrencyCtx *ctx, const Iron_MethodCallExpr *mc) {
+    const Iron_Node *o = mc->object;
+    if (!o || o->kind != IRON_NODE_IDENT || !((const Iron_Ident *)o)->name || !mc->method ||
+        mc->arg_count < 1 || !ctx->program)
+        return NULL;
+    if (!ctx->methods)
+        ctx->methods = iron_method_index_new(ctx->program->decls, ctx->program->decl_count);
+    const Iron_MethodDecl *md =
+        iron_method_index_find(ctx->methods, ((const Iron_Ident *)o)->name, mc->method, NULL);
+    return md && !md->is_static && !md->is_readonly && !md->is_pure ? mc->args[0] : NULL;
 }
 
-/* The first captured variable a lambda assigns, or NULL. */
-static const char *lambda_writes_capture(Iron_LambdaExpr *le, Iron_Node *n) {
-    if (!n) return NULL;
-    switch ((int)n->kind) {
-        case IRON_NODE_ASSIGN: {
-            const char *root = expr_ident_name(((Iron_AssignStmt *)n)->target);
-            if (root && !lambda_declares(le, NULL, root)) return root;
-            return NULL;
-        }
-        case IRON_NODE_BLOCK: {
-            Iron_Block *b = (Iron_Block *)n;
-            for (int i = 0; i < b->stmt_count; i++) {
-                const char *w = lambda_writes_capture(le, b->stmts[i]);
-                if (w) return w;
-            }
-            return NULL;
-        }
-        case IRON_NODE_IF: {
-            Iron_IfStmt *is_ = (Iron_IfStmt *)n;
-            const char *w = lambda_writes_capture(le, is_->body);
-            for (int i = 0; !w && i < is_->elif_count; i++)
-                w = lambda_writes_capture(le, is_->elif_bodies[i]);
-            if (!w) w = lambda_writes_capture(le, is_->else_body);
-            return w;
-        }
-        case IRON_NODE_WHILE: return lambda_writes_capture(le, ((Iron_WhileStmt *)n)->body);
-        case IRON_NODE_FOR:   return lambda_writes_capture(le, ((Iron_ForStmt *)n)->body);
-        default: return NULL;
+static bool named_through_type(const Iron_MethodCallExpr *mc) {
+    const Iron_Node *o = mc->object;
+    return o && o->kind == IRON_NODE_IDENT && ((const Iron_Ident *)o)->resolved_sym &&
+           ((const Iron_Ident *)o)->resolved_sym->sym_kind == IRON_SYM_TYPE;
+}
+
+static bool is_var_argument(const Iron_Node *n) {
+    return n->kind == IRON_NODE_IDENT          ? ((const Iron_Ident *)n)->is_var_arg
+           : n->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)n)->is_var_arg
+           : n->kind == IRON_NODE_INDEX        ? ((const Iron_IndexExpr *)n)->is_var_arg
+                                               : false;
+}
+
+/* The place the node changes, or NULL. */
+static Iron_Node *closure_changes(ConcurrencyCtx *ctx, Iron_Node *n) {
+    if (n->kind == IRON_NODE_ASSIGN) return ((Iron_AssignStmt *)n)->target;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+        if (named_through_type(mc)) return changed_through_type(ctx, mc);
+        const Iron_Type *t = closure_type_of(mc->object);
+        if (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC)) return NULL;
+        return method_call_mutates(ctx, mc, true) ? mc->object : NULL;
     }
+    return is_var_argument(n) ? n : NULL;
+}
+
+/* ── What a binding is given after its declaration ── */
+
+typedef struct { ConcurrencyCtx *ctx; } ClosureValues;
+
+static void closure_value_add(ConcurrencyCtx *ctx, const Iron_Ident *root, Iron_Node *value) {
+    const Iron_Node *d = root && root->resolved_sym ? root->resolved_sym->decl_node : NULL;
+    if (!d || !value || !may_hold_closure(value)) return;
+    ptrdiff_t at = hmgeti(ctx->closure_values, d);
+    Iron_Node **list = at >= 0 ? ctx->closure_values[at].value : NULL;
+    arrpush(list, value);
+    hmput(ctx->closure_values, d, list);
+}
+
+static bool closure_values_visit(Iron_Visitor *v, Iron_Node *n) {
+    ConcurrencyCtx *ctx = ((ClosureValues *)v->ctx)->ctx;
+    if (n->kind == IRON_NODE_ASSIGN) {
+        Iron_AssignStmt *as = (Iron_AssignStmt *)n;
+        closure_value_add(ctx, expr_root_ident(as->target), as->value);
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        /* `fs.push(f)`, `m.put(k, f)` */
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+        if (type_is_collection(closure_type_of(mc->object)))
+            for (int i = 0; i < mc->arg_count; i++)
+                closure_value_add(ctx, expr_root_ident(mc->object), mc->args[i]);
+    }
+    return true;
+}
+
+static Iron_Node *function_body(const Iron_Node *fn) {
+    return !fn                                ? NULL
+           : fn->kind == IRON_NODE_FUNC_DECL   ? ((const Iron_FuncDecl *)fn)->body
+           : fn->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)fn)->body
+           : fn->kind == IRON_NODE_LAMBDA      ? ((const Iron_LambdaExpr *)fn)->body
+                                               : NULL;
+}
+
+/* Read the function once for what its bindings are given. */
+static void closure_values_of(ConcurrencyCtx *ctx, const Iron_Node *fn) {
+    if (!function_body(fn) || hmgeti(ctx->closure_scanned, fn) >= 0) return;
+    hmput(ctx->closure_scanned, fn, 1);
+    ClosureValues cv = { ctx };
+    Iron_Visitor v = { .ctx = &cv, .visit_node = closure_values_visit, .post_visit = NULL };
+    iron_ast_walk(function_body(fn), &v);
+}
+
+static void closures_free(ConcurrencyCtx *ctx) {
+    for (ptrdiff_t i = 0; i < hmlen(ctx->closure_values); i++) arrfree(ctx->closure_values[i].value);
+    hmfree(ctx->closure_values);
+    hmfree(ctx->closure_scanned);
+    arrfree(ctx->turn_params);
+}
+
+/* ── The closures a value may be ── */
+
+static bool closure_seen(ClosureQuery *q, const Iron_Node *n) {
+    for (ptrdiff_t i = 0; i < arrlen(q->seen); i++)
+        if (q->seen[i] == n) return true;
+    arrpush(q->seen, n);
+    return false;
+}
+
+/* The function or the lambda, of the function being walked, whose parameter
+ * this is. */
+typedef struct {
+    const Iron_Node *param;
+    Iron_Node       *fn;
+    int              index;
+} ParamOwner;
+
+static bool param_owner_visit(Iron_Visitor *v, Iron_Node *n) {
+    ParamOwner *po = (ParamOwner *)v->ctx;
+    if (po->fn) return false;
+    Iron_Node **params = n->kind == IRON_NODE_FUNC_DECL     ? ((Iron_FuncDecl *)n)->params
+                         : n->kind == IRON_NODE_METHOD_DECL ? ((Iron_MethodDecl *)n)->params
+                         : n->kind == IRON_NODE_LAMBDA      ? ((Iron_LambdaExpr *)n)->params
+                                                            : NULL;
+    int count = n->kind == IRON_NODE_FUNC_DECL     ? ((Iron_FuncDecl *)n)->param_count
+                : n->kind == IRON_NODE_METHOD_DECL ? ((Iron_MethodDecl *)n)->param_count
+                : n->kind == IRON_NODE_LAMBDA      ? ((Iron_LambdaExpr *)n)->param_count
+                                                   : 0;
+    for (int i = 0; i < count; i++)
+        if (params[i] == po->param) {
+            po->fn = n;
+            /* (the receiver is no argument of a call) */
+            po->index = i - (n->kind == IRON_NODE_METHOD_DECL
+                                 ? iron_method_recv_count((Iron_MethodDecl *)n) : 0);
+        }
+    return !po->fn;
+}
+
+/* The turns run what the caller gives the parameter. */
+static void closure_param(ClosureQuery *q, const Iron_Node *param) {
+    ConcurrencyCtx *ctx = q->ctx;
+    if (!ctx->cur_decl) return;
+    ParamOwner po = { .param = param };
+    Iron_Visitor v = { .ctx = &po, .visit_node = param_owner_visit, .post_visit = NULL };
+    iron_ast_walk(ctx->cur_decl, &v);
+    if (!po.fn || po.index < 0) return;
+    for (ptrdiff_t k = 0; k < arrlen(ctx->turn_params); k++)
+        if (ctx->turn_params[k].decl == po.fn && ctx->turn_params[k].index == po.index) return;
+    TurnParam tp = { po.fn, po.index, q->through ? q->through->span : q->at,
+                     q->through                             ? q->through->origin
+                     : po.fn->kind == IRON_NODE_LAMBDA ? "a closure"
+                                                      : turn_decl_name(ctx, po.fn) };
+    arrpush(ctx->turn_params, tp);
+}
+
+typedef struct { ClosureQuery *q; } ClosureReturns;
+
+static bool closure_returns_visit(Iron_Visitor *v, Iron_Node *n) {
+    ClosureQuery *q = ((ClosureReturns *)v->ctx)->q;
+    if (q->write || n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) return false;
+    if (n->kind == IRON_NODE_RETURN) closure_value(q, NULL, ((Iron_ReturnStmt *)n)->value, true);
+    return true;
+}
+
+/* What a call made outside the turn returns: one closure, with the locals
+ * of that one call in it, or one of those the call is given. */
+static void closure_returned(ClosureQuery *q, const Iron_Node *fn) {
+    if (!function_body(fn) || closure_seen(q, fn)) return;
+    closure_values_of(q->ctx, fn);
+    ClosureReturns r = { q };
+    Iron_Visitor v = { .ctx = &r, .visit_node = closure_returns_visit, .post_visit = NULL };
+    iron_ast_walk(function_body(fn), &v);
+}
+
+static void check_closure_run(ConcurrencyCtx *ctx, const ClosureScan *in, Iron_Node *call,
+                              Iron_Node *e, bool given);
+static bool closure_scan_visit(Iron_Visitor *v, Iron_Node *n);
+static void closure_scan_post(Iron_Visitor *v, Iron_Node *n);
+
+static void closure_body(ClosureQuery *q, Iron_LambdaExpr *le, bool direct, bool older) {
+    if (!le->body || closure_seen(q, (Iron_Node *)le)) return;
+    ClosureScan s = { .ctx = q->ctx, .q = q, .direct = direct, .older = older };
+    for (int i = 0; i < le->param_count; i++)
+        if (le->params[i]) arrpush(s.own, le->params[i]);
+    Iron_Visitor v = { .ctx = &s, .visit_node = closure_scan_visit, .post_visit = closure_scan_post };
+    iron_ast_walk(le->body, &v);
+    arrfree(s.own);
+}
+
+/* Is the binding one of the code that is read: of the closure (`in`), or
+ * of the turn? What it was declared with is read there, where it stands. */
+static bool closure_binding_inside(const ClosureQuery *q, const ClosureScan *in, const Iron_Ident *id) {
+    if (in && decl_in_range(in->own, 0, id)) return true;
+    return (!in || !in->q) && is_local(q->ctx, id);
+}
+
+/* Every closure `e` may be. `outside`: `e` is computed once, outside the
+ * code that is read (`in`, or the turn), so that a closure written in it
+ * is one for every turn. A closure written inside is read where it is
+ * written, and a call made inside gives one of its own. */
+static void closure_value(ClosureQuery *q, const ClosureScan *in, Iron_Node *e, bool outside) {
+    ConcurrencyCtx *ctx = q->ctx;
+    if (!e || q->write) return;
+    switch ((int)e->kind) {
+        case IRON_NODE_LAMBDA:
+            if (outside) closure_body(q, (Iron_LambdaExpr *)e, false, false);
+            return;
+        case IRON_NODE_IDENT: {
+            const Iron_Ident *id = (const Iron_Ident *)e;
+            Iron_Node *d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+            if (!d) return;
+            /* Any function may give a global another closure. */
+            if (decl_is_global(d))
+                for (int i = 0; d->kind == IRON_NODE_VAR_DECL && ctx->program && i < ctx->program->decl_count; i++)
+                    closure_values_of(ctx, ctx->program->decls[i]);
+            bool inside = !outside && closure_binding_inside(q, in, id);
+            if (d->kind == IRON_NODE_PARAM) {
+                if (!inside) closure_param(q, d);
+                return;
+            }
+            if (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL &&
+                d->kind != IRON_NODE_FOR)
+                return;
+            if (closure_seen(q, d)) return;
+            closure_values_of(ctx, ctx->cur_decl);
+            Iron_Node *init = d->kind == IRON_NODE_VAL_DECL   ? ((Iron_ValDecl *)d)->init
+                              : d->kind == IRON_NODE_VAR_DECL ? ((Iron_VarDecl *)d)->init
+                                                              : ((Iron_ForStmt *)d)->iterable;
+            closure_value(q, in, init, !inside);
+            for (ptrdiff_t i = 0; !q->write; i++) {
+                /* (the table may grow while the values are followed) */
+                ptrdiff_t at = hmgeti(ctx->closure_values, d);
+                if (at < 0 || i >= arrlen(ctx->closure_values[at].value)) break;
+                closure_value(q, in, ctx->closure_values[at].value[i], !inside);
+            }
+            return;
+        }
+        case IRON_NODE_ARRAY_LIT:
+            for (int i = 0; i < ((Iron_ArrayLit *)e)->element_count; i++)
+                closure_value(q, in, ((Iron_ArrayLit *)e)->elements[i], outside);
+            return;
+        case IRON_NODE_INDEX:
+            /* The turn's own element is a closure no other turn runs,
+             * unless the list holds it twice. */
+            if (outside || !is_own_element(ctx, e))
+                closure_value(q, in, ((Iron_IndexExpr *)e)->object, outside);
+            return;
+        case IRON_NODE_SLICE:
+            closure_value(q, in, ((Iron_SliceExpr *)e)->object, outside);
+            return;
+        case IRON_NODE_BINARY:
+            closure_value(q, in, ((Iron_BinaryExpr *)e)->left, outside);
+            closure_value(q, in, ((Iron_BinaryExpr *)e)->right, outside);
+            return;
+        case IRON_NODE_CALL: {
+            Iron_CallExpr *ce = (Iron_CallExpr *)e;
+            if (!outside || !may_hold_closure(e)) return;
+            for (int i = 0; i < ce->arg_count; i++)
+                if (may_hold_closure(ce->args[i])) closure_value(q, in, ce->args[i], true);
+            if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT) return;
+            const Iron_Symbol *sym = ((Iron_Ident *)ce->callee)->resolved_sym;
+            const Iron_Node *fn = sym ? sym->decl_node : NULL;
+            if (fn && fn->kind == IRON_NODE_VAL_DECL) fn = ((const Iron_ValDecl *)fn)->init;
+            closure_returned(q, fn);
+            return;
+        }
+        case IRON_NODE_METHOD_CALL: {
+            Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)e;
+            const Iron_Type *t = closure_type_of(mc->object);
+            if (type_is_collection(t)) {
+                /* What a list or a map gives out: an element, a copy. */
+                if (outside || !is_own_element(ctx, e)) closure_value(q, in, mc->object, outside);
+                return;
+            }
+            if (!outside || !may_hold_closure(e)) return;
+            for (int i = 0; i < mc->arg_count; i++)
+                if (may_hold_closure(mc->args[i])) closure_value(q, in, mc->args[i], true);
+            const char *tn = named_through_type(mc) ? ((Iron_Ident *)mc->object)->name : NULL;
+            if (t && t->kind == IRON_TYPE_RC) t = closure_strip(t->rc.inner);
+            if (!tn && t && t->kind == IRON_TYPE_OBJECT && t->object.decl) tn = t->object.decl->name;
+            if (!tn || !mc->method || !ctx->program) return;
+            if (!ctx->methods)
+                ctx->methods = iron_method_index_new(ctx->program->decls, ctx->program->decl_count);
+            closure_returned(q, (const Iron_Node *)iron_method_index_find(ctx->methods, tn,
+                                                                          mc->method, NULL));
+            return;
+        }
+        default:
+            return;
+    }
+}
+
+static bool closure_scan_visit(Iron_Visitor *v, Iron_Node *n) {
+    ClosureScan *s = (ClosureScan *)v->ctx;
+    if (s->q && s->q->write) return false;
+    switch ((int)n->kind) {
+        case IRON_NODE_COMPTIME:
+            return false;
+        case IRON_NODE_LAMBDA:
+        case IRON_NODE_SPAWN:
+            s->depth++;
+            break;
+        case IRON_NODE_PARAM:
+        case IRON_NODE_VAL_DECL:
+        case IRON_NODE_VAR_DECL:
+        case IRON_NODE_FOR:
+            arrpush(s->own, n);
+            break;
+        case IRON_NODE_CALL:
+        case IRON_NODE_METHOD_CALL:
+            if (!s->older) check_closures_of_call(s->ctx, s, n);
+            break;
+        case IRON_NODE_RETURN: {
+            /* A closure that hands one out: what called it runs that. */
+            Iron_Node *value = ((Iron_ReturnStmt *)n)->value;
+            if (!s->older && value && may_hold_closure(value))
+                check_closure_run(s->ctx, s, n, value, true);
+            break;
+        }
+        default:
+            break;
+    }
+    if (!s->q || s->q->write) return true;
+    const Iron_Node *place = closure_changes(s->ctx, n);
+    const Iron_Ident *root = expr_root_ident((Iron_Node *)place);
+    if (!root || !root->name || !root->resolved_sym || decl_in_range(s->own, 0, root)) return true;
+    bool older = s->direct && s->depth == 0 && n->kind == IRON_NODE_ASSIGN;
+    if (s->older && (!older || is_local(s->ctx, root))) return true;
+    if (!older && (decl_is_global(root->resolved_sym->decl_node) || place_behind_handle(place)))
+        return true;
+    s->q->write = root;
+    s->q->assigned = n->kind == IRON_NODE_ASSIGN;
+    return false;
+}
+
+static void closure_scan_post(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) ((ClosureScan *)v->ctx)->depth--;
+}
+
+/* The closure `e` that `call` runs: called, or given to it. */
+static void check_closure_run(ConcurrencyCtx *ctx, const ClosureScan *in, Iron_Node *call,
+                              Iron_Node *e, bool given) {
+    if (in && in->q) {
+        closure_value(in->q, in, e, false);
+        return;
+    }
+    ClosureQuery q = { .ctx = ctx, .at = call->span };
+    const Iron_Ident *id = e->kind == IRON_NODE_IDENT ? (const Iron_Ident *)e : NULL;
+    Iron_Node *d = id && id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+    Iron_Node *init = !d || given                       ? NULL
+                      : d->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)d)->init
+                      : d->kind == IRON_NODE_VAR_DECL ? ((Iron_VarDecl *)d)->init
+                                                      : NULL;
+    if (init && init->kind == IRON_NODE_LAMBDA && !(in && decl_in_range(in->own, 0, id)))
+        closure_body(&q, (Iron_LambdaExpr *)init, true, ctx->turns_locked || is_local(ctx, id));
+    /* Turns that run one at a time run the closure one at a time. */
+    if (!q.write && !ctx->turns_locked) closure_value(&q, in, e, false);
+    if (q.write) {
+        const Iron_Ident *root = expr_root_ident(e);
+        const char *name = root && root->name ? root->name : NULL;
+        char msg[320];
+        snprintf(msg, sizeof(msg),
+                 "closure %s%s%s%s captured variable '%s'; %s in a parallel for body races (E0208)",
+                 name ? "'" : "", name ? name : "", name ? "' " : "",
+                 q.assigned ? "assigns" : "changes", q.write->name,
+                 given ? "giving it to a call" : "calling it");
+        emit_err(ctx, IRON_ERR_PARALLEL_MUTATION, call->span, msg);
+    }
+    arrfree(q.seen);
+}
+
+static void check_closures_of_call(ConcurrencyCtx *ctx, const ClosureScan *in, Iron_Node *call) {
+    Iron_Node **args = NULL;
+    int argc = 0;
+    if (call->kind == IRON_NODE_CALL) {
+        Iron_CallExpr *ce = (Iron_CallExpr *)call;
+        if (is_function_typed(ce->callee)) check_closure_run(ctx, in, call, ce->callee, false);
+        args = ce->args;
+        argc = ce->arg_count;
+    } else {
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)call;
+        /* A list of closures keeps what it is given, and a map: it is run
+         * where it is taken out. `xs.map(f)` runs it. */
+        const Iron_Type *t = closure_type_of(mc->object);
+        if (type_is_collection(t) && (t->kind != IRON_TYPE_ARRAY || may_hold_closure(mc->object))) return;
+        args = mc->args;
+        argc = mc->arg_count;
+    }
+    for (int i = 0; i < argc; i++)
+        if (args[i] && may_hold_closure(args[i])) check_closure_run(ctx, in, call, args[i], true);
+}
+
+/* The closures that a lambda or a task of the turn runs. */
+static void check_closures_run_in(ConcurrencyCtx *ctx, Iron_Node *n) {
+    ClosureScan s = { .ctx = ctx };
+    Iron_Visitor v = { .ctx = &s, .visit_node = closure_scan_visit, .post_visit = closure_scan_post };
+    iron_ast_walk(n, &v);
+    arrfree(s.own);
+}
+
+/* `each(add)`, where the turns of a loop in `each` run what they are given. */
+static void check_closure_given(ConcurrencyCtx *ctx, Iron_Node *call, Iron_Node *arg, const TurnParam *tp) {
+    if (!arg) return;
+    ClosureQuery q = { .ctx = ctx, .through = tp, .at = tp->span };
+    closure_value(&q, NULL, arg, true);
+    if (q.write) {
+        char msg[400];
+        snprintf(msg, sizeof(msg),
+                 "this closure %s captured variable '%s', and every turn of the parallel for of '%s' "
+                 "runs it: the turns race (E0208)",
+                 q.assigned ? "assigns" : "changes", q.write->name, tp->origin);
+        iron_diag_emit_labeled(ctx->diags, ctx->arena, IRON_DIAG_ERROR, IRON_ERR_PARALLEL_MUTATION,
+                               call->span, iron_arena_strdup(ctx->arena, msg, strlen(msg)),
+                               "given to the turns here", tp->span, "run by every turn here", NULL,
+                               "keep what the closure changes in a `Mutex`, or give each turn a value of its own");
+    }
+    arrfree(q.seen);
 }
 
 /* Scan an expression in a parallel-for body for writes that race: a
  * mutating method call on an outer binding (other than this iteration's
  * own element), an outer binding or a part of one given to a `var`
- * parameter (the callee may write it, whatever it is), or a call to a
- * local closure that assigns a captured variable (the closure's write is
- * a write to the outer variable). Every expression inside the one given
- * is looked at, wherever it stands: an operand, an argument, an element
- * of a list or tuple literal, a condition. A lambda and a nested task
- * are not entered: what their bodies do has its own rules. */
+ * parameter (the callee may write it, whatever it is), or a closure made
+ * outside the turn that changes a captured variable and is called or given
+ * to a call (its write is a write to the outer variable). Every expression
+ * inside the one given is looked at, wherever it stands: an operand, an
+ * argument, an element of a list or tuple literal, a condition. A lambda
+ * and a nested task are entered for the closures they run alone: what
+ * their bodies write has its own rules. */
 static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
     ConcurrencyCtx *ctx = (ConcurrencyCtx *)v->ctx;
     switch ((int)n->kind) {
         case IRON_NODE_LAMBDA:
         case IRON_NODE_SPAWN:
+            check_closures_run_in(ctx, n);
+            return false;
         case IRON_NODE_COMPTIME:   /* runs in the compiler */
             return false;
         case IRON_NODE_FOR:
@@ -555,7 +1015,9 @@ static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
             break;
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
-            const char *root = expr_ident_name(mc->object);
+            check_closures_of_call(ctx, NULL, n);
+            const Iron_Ident *rid = expr_root_ident(mc->object);
+            const char *root = rid ? rid->name : NULL;
             /* `Json.int(i)`, `Crypto.sha256(s)`: a static function called
              * through its type's name, not a method of an outer binding. */
             bool on_type = mc->object && mc->object->kind == IRON_NODE_IDENT &&
@@ -567,7 +1029,8 @@ static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
                 if (ctx->turns_locked) break;
                 Iron_Node *recv = mc->arg_count > 0 ? mc->args[0] : NULL;
                 const char *tn = ((Iron_Ident *)mc->object)->name;
-                const char *rr = recv ? expr_ident_name(recv) : NULL;
+                const Iron_Ident *rrid = expr_root_ident(recv);
+                const char *rr = rrid ? rrid->name : NULL;
                 Iron_MethodDecl *md = NULL;
                 if (rr && tn && mc->method && ctx->program) {
                     if (!ctx->methods)
@@ -576,7 +1039,7 @@ static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
                     md = iron_method_index_find(ctx->methods, tn, mc->method, NULL);
                 }
                 if (md && !md->is_static && !md->is_readonly && !md->is_pure &&
-                    !name_is_local(ctx, rr) && !writes_own_element(ctx, recv)) {
+                    !is_local(ctx, rrid) && !writes_own_element(ctx, recv)) {
                     char msg[256];
                     snprintf(msg, sizeof(msg),
                              "cannot call mutating method '%s' on outer variable '%s' "
@@ -586,7 +1049,7 @@ static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
                 }
                 break;
             }
-            if (root && !name_is_local(ctx, root) && method_call_mutates(ctx, mc, true) &&
+            if (root && !is_local(ctx, rid) && method_call_mutates(ctx, mc, true) &&
                 !writes_own_element(ctx, mc->object)) {
                 char msg[256];
                 bool list = mc->object && ((Iron_ExprNode *)mc->object)->resolved_type &&
@@ -608,25 +1071,7 @@ static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
             break;
         }
         case IRON_NODE_CALL: {
-            Iron_CallExpr *ce = (Iron_CallExpr *)n;
-            if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT) break;
-            Iron_Ident *id = (Iron_Ident *)ce->callee;
-            Iron_Node *d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
-            Iron_Node *init = NULL;
-            if (d && d->kind == IRON_NODE_VAL_DECL) init = ((Iron_ValDecl *)d)->init;
-            else if (d && d->kind == IRON_NODE_VAR_DECL) init = ((Iron_VarDecl *)d)->init;
-            if (init && init->kind == IRON_NODE_LAMBDA) {
-                Iron_LambdaExpr *le = (Iron_LambdaExpr *)init;
-                const char *w = lambda_writes_capture(le, le->body);
-                if (w && !name_is_local(ctx, w)) {
-                    char msg[256];
-                    snprintf(msg, sizeof(msg),
-                             "closure '%s' assigns captured variable '%s'; calling it "
-                             "in a parallel for body races (E0208)",
-                             id->name ? id->name : "?", w);
-                    emit_err(ctx, IRON_ERR_PARALLEL_MUTATION, ce->span, msg);
-                }
-            }
+            check_closures_of_call(ctx, NULL, n);
             break;
         }
         case IRON_NODE_IDENT:
@@ -635,10 +1080,11 @@ static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
             bool var_arg = n->kind == IRON_NODE_IDENT ? ((Iron_Ident *)n)->is_var_arg
                          : n->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)n)->is_var_arg
                                                              : ((Iron_IndexExpr *)n)->is_var_arg;
-            const char *root = var_arg ? expr_ident_name(n) : NULL;
+            const Iron_Ident *rid = var_arg ? expr_root_ident(n) : NULL;
+            const char *root = rid ? rid->name : NULL;
             /* As for an assignment: `f(outer[i])` with i the parallel loop
              * variable hands over this iteration's own element. */
-            if (root && !name_is_local(ctx, root) && !writes_own_element(ctx, n)) {
+            if (root && !is_local(ctx, rid) && !writes_own_element(ctx, n)) {
                 char msg[256];
                 snprintf(msg, sizeof(msg),
                          "cannot pass outer variable '%s' to a 'var' parameter in parallel "
@@ -672,7 +1118,8 @@ static void check_stmt_for_mutation(ConcurrencyCtx *ctx, Iron_Node *node) {
             /* Extract root variable name from the assignment target.
              * Handles bare identifiers, field access chains (obj.field),
              * and index expressions (arr[i]). */
-            const char *name = expr_ident_name(as->target);
+            const Iron_Ident *root = expr_root_ident(as->target);
+            const char *name = root ? root->name : NULL;
             /* What the target itself runs is part of the body: the call
              * that gives the place (`xs.view_mut()[0] = v`, whose root is
              * the view, not `xs`) and a call in an index (#2323). */
@@ -680,10 +1127,10 @@ static void check_stmt_for_mutation(ConcurrencyCtx *ctx, Iron_Node *node) {
             check_expr_for_mutation(ctx, as->value);
             if (!name) break;  /* not rooted at a binding */
 
-            /* If the target root is NOT in our local set, it's an outer variable.
+            /* A target root the body does not declare is an outer variable.
              * `outer[i] = v` with i the parallel loop variable writes this
              * iteration's own element and is allowed. */
-            if (!name_is_local(ctx, name) && !writes_own_element(ctx, as->target)) {
+            if (!is_local(ctx, root) && !writes_own_element(ctx, as->target)) {
                 char msg[256];
                 snprintf(msg, sizeof(msg),
                          "cannot mutate outer variable '%s' in parallel for body; "
@@ -698,9 +1145,9 @@ static void check_stmt_for_mutation(ConcurrencyCtx *ctx, Iron_Node *node) {
              * loop body inside the parallel body declares them too); they
              * go out of scope at its end. */
             Iron_Block *blk = (Iron_Block *)node;
-            int saved = (int)arrlen(ctx->local_names);
+            int saved = (int)arrlen(ctx->local_decls);
             check_body_stmts(ctx, blk->stmts, blk->stmt_count);
-            arrsetlen(ctx->local_names, saved);
+            arrsetlen(ctx->local_decls, saved);
             break;
         }
         case IRON_NODE_MATCH: {
@@ -745,26 +1192,21 @@ static void check_stmt_for_mutation(ConcurrencyCtx *ctx, Iron_Node *node) {
              * bindings of this iteration too (walk_nested_in_parallel_body). */
             if (fs->is_parallel) break;
             /* Record the nested loop variable as local */
-            int saved = (int)arrlen(ctx->local_names);
-            if (fs->var_name) arrpush(ctx->local_names, fs->var_name);
-            if (fs->var_name2) arrpush(ctx->local_names, fs->var_name2);
+            int saved = (int)arrlen(ctx->local_decls);
+            arrpush(ctx->local_decls, node);
             if (fs->body) check_stmt_for_mutation(ctx, fs->body);
-            arrsetlen(ctx->local_names, saved);
+            arrsetlen(ctx->local_decls, saved);
             break;
         }
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)node;
             check_expr_for_mutation(ctx, vd->init);
-            if (vd->name) arrpush(ctx->local_names, vd->name);
-            for (int bi = 0; bi < vd->binding_count; bi++)
-                if (vd->binding_names && vd->binding_names[bi])
-                    arrpush(ctx->local_names, vd->binding_names[bi]);
+            arrpush(ctx->local_decls, node);
             break;
         }
         case IRON_NODE_VAR_DECL:
             check_expr_for_mutation(ctx, ((Iron_VarDecl *)node)->init);
-            if (((Iron_VarDecl *)node)->name)
-                arrpush(ctx->local_names, ((Iron_VarDecl *)node)->name);
+            arrpush(ctx->local_decls, node);
             break;
         case IRON_NODE_RETURN:
             check_expr_for_mutation(ctx, ((Iron_ReturnStmt *)node)->value);
@@ -793,11 +1235,15 @@ static void check_body_stmts(ConcurrencyCtx *ctx, Iron_Node **stmts, int count) 
  * A place is its root binding and the steps from it, a field or an index
  * each. The write is `L[i]`, with `i` at step `d`. Another place of the
  * same root is apart from every other turn's write when
- *   (a) its step `d` is `[i]` too: the two turns differ there;
- *   (b) it and the write differ at one step, by two field names or by two
- *       integer literals: two parts of the value;
- *   (c) it has at most `d` steps and is the receiver of `len()`: no write
- *       of an element changes the length of the list or of one around it.
+ *   (a) its step `d` is `[i]` too, or a step of both is the value of the
+ *       key `i` of a map: the two turns differ there;
+ *   (b) it and the write differ at one step, by two field names, by two
+ *       integer literals or by two literal keys of a map: two parts of the
+ *       value;
+ *   (c) it has at most `d` steps and is the receiver of `len()`, or of a
+ *       call that reads the table of a map and none of its values
+ *       (is_table_read): no write of an element changes the length of the
+ *       list or of one around it, or the keys of a map around it.
  * Anything else may be an element another turn is writing. A value is a
  * tree, so two places that differ at a step do not overlap; an object
  * reached through two `shared` handles is not, and that is the thread
@@ -805,7 +1251,7 @@ static void check_body_stmts(ConcurrencyCtx *ctx, Iron_Node **stmts, int count) 
 
 typedef struct {
     Iron_Node  *root;   /* the identifier */
-    Iron_Node **step;   /* IRON_NODE_FIELD_ACCESS or IRON_NODE_INDEX, root first; of the arena */
+    Iron_Node **step;   /* place steps (is_place_step), root first; of the arena */
     int         n;
     bool        ok;     /* rooted at an identifier */
 } TurnPlace;
@@ -867,6 +1313,21 @@ static bool step_is_turn(const Iron_Node *step, const Iron_ForStmt *loop) {
     return is_item(step) && is_var_of_loop(item_index(step), loop);
 }
 
+/* `m.get(i)`: the value of a key that is the turn's own. The value is not
+ * one the turn may write (is_map_value), but what another turn writes
+ * below its own `m.get(i)` is in the value of another key. */
+static bool step_is_turn_key(const Iron_Node *step, const Iron_ForStmt *loop) {
+    return is_map_value(step) && is_var_of_loop(item_index(step), loop);
+}
+
+/* `-1`, a key a map may have: `*n` becomes the literal without its sign. */
+static bool is_negated(const Iron_Node **n) {
+    if (!*n || (*n)->kind != IRON_NODE_UNARY || (int)((const Iron_UnaryExpr *)*n)->op != (int)IRON_TOK_MINUS)
+        return false;
+    *n = ((const Iron_UnaryExpr *)*n)->operand;
+    return true;
+}
+
 /* Two steps that name two parts of one value. */
 static bool steps_apart(const Iron_Node *a, const Iron_Node *b) {
     if (a->kind == IRON_NODE_FIELD_ACCESS || b->kind == IRON_NODE_FIELD_ACCESS) {
@@ -875,8 +1336,15 @@ static bool steps_apart(const Iron_Node *a, const Iron_Node *b) {
         return x && y && strcmp(x, y) != 0;
     }
     /* (the element of a loop is apart from nothing) */
-    if (!is_item(a) || !is_item(b)) return false;
+    bool map = is_map_value(a) && is_map_value(b);
+    if (!map && (!is_item(a) || !is_item(b))) return false;
     const Iron_Node *i = item_index(a), *j = item_index(b);
+    /* Two keys of a map, each a text with nothing put into it. */
+    if (map && i && j && i->kind == IRON_NODE_STRING_LIT && j->kind == IRON_NODE_STRING_LIT) {
+        const char *x = ((const Iron_StringLit *)i)->value, *y = ((const Iron_StringLit *)j)->value;
+        return x && y && strcmp(x, y) != 0;
+    }
+    bool below_i = map && is_negated(&i), below_j = map && is_negated(&j);
     if (!i || !j || i->kind != IRON_NODE_INT_LIT || j->kind != IRON_NODE_INT_LIT) return false;
     const char *x = ((const Iron_IntLit *)i)->value, *y = ((const Iron_IntLit *)j)->value;
     if (!x || !y || !*x || !*y) return false;
@@ -885,7 +1353,8 @@ static bool steps_apart(const Iron_Node *a, const Iron_Node *b) {
     char *ex = NULL, *ey = NULL;
     errno = 0;
     unsigned long long vx = strtoull(x, &ex, 10), vy = strtoull(y, &ey, 10);
-    return !errno && ex && ey && !*ex && !*ey && vx != vy;
+    if (errno || !ex || !ey || *ex || *ey) return false;
+    return vx != vy || (below_i != below_j && vx != 0);
 }
 
 typedef struct {
@@ -926,6 +1395,35 @@ static const Iron_ForStmt *element_loop_of(const Iron_Node *root) {
             return NULL;
     }
     return fs;
+}
+
+/* `m.len()`, `m.has(k)`, `m.keys()`: the keys of a map are read and none
+ * of its values. */
+static bool is_table_read(const Iron_MethodCallExpr *mc) {
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    return mc->method && t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+           strcmp(t->object.decl->name, "Map") == 0 && t->object.elem2 &&
+           (strcmp(mc->method, "len") == 0 || strcmp(mc->method, "has") == 0 ||
+            strcmp(mc->method, "keys") == 0);
+}
+
+/* The map whose key the variable of the loop `fs` named `root` is: `k` of
+ * `for (k, v) in m` and of `for k in m.keys()`. A key is no part of a
+ * value: to use one is to have read the table. NULL for any other loop,
+ * and for a map that is not a place. */
+static Iron_Node *key_loop_map(const Iron_ForStmt *fs, const Iron_Node *root) {
+    Iron_Node *over = fs->iterable;
+    const char *name = ((const Iron_Ident *)root)->name;
+    if (fs->var_name2) {
+        if (!fs->var_name || !name || strcmp(fs->var_name, name) != 0) return NULL;
+    } else {
+        if (!over || over->kind != IRON_NODE_METHOD_CALL) return NULL;
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)over;
+        if (!is_table_read(mc) || strcmp(mc->method, "keys") != 0) return NULL;
+        over = mc->object;
+    }
+    return turn_place_root(over, NULL) ? over : NULL;
 }
 
 /* Does the expression name the binding `root`, itself or as the element
@@ -986,8 +1484,16 @@ static bool turn_place_expand(TurnElements *t, Iron_Node *use, Iron_Node ***step
 static void turn_use(TurnElements *t, Iron_Node *use, bool is_len) {
     Iron_Node *own_root = turn_place_root(use, NULL);
     if (!own_root) return;
-    Iron_Node **steps = NULL, *root = NULL, *opaque = NULL;
-    if (!turn_place_expand(t, use, &steps, &root, &opaque)) {
+    Iron_Node **steps = NULL, *root = NULL, *opaque = NULL, *place = use;
+    const Iron_ForStmt *around = element_loop_of(own_root);
+    if (around && around != t->loop && !span_within(around->span, t->loop->body->span)) {
+        Iron_Node *map = key_loop_map(around, own_root);
+        if (map) {
+            place = map;
+            is_len = true;
+        }
+    }
+    if (!turn_place_expand(t, place, &steps, &root, &opaque)) {
         arrfree(steps);
         return;
     }
@@ -1039,7 +1545,9 @@ static void turn_use(TurnElements *t, Iron_Node *use, bool is_len) {
             if (is_len && p.n <= tw->d) continue;
             bool apart = false;
             for (int k = 0; !apart && k < p.n && k < tw->place.n; k++)
-                apart = steps_apart(p.step[k], tw->place.step[k]);
+                apart = steps_apart(p.step[k], tw->place.step[k]) ||
+                        (step_is_turn_key(p.step[k], t->loop) &&
+                         step_is_turn_key(tw->place.step[k], t->loop));
             if (apart) continue;
         }
         /* A write that is not of the turn's own element is reported as
@@ -1103,11 +1611,18 @@ static bool turn_elements_visit(Iron_Visitor *v, Iron_Node *n) {
     switch ((int)n->kind) {
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
-            /* An element the list lends, as the subscript below. */
-            if (is_lent_item(n)) {
+            /* What a list or a map lends in place, as the subscript below. */
+            if (is_lent_item(n) || is_map_value(n)) {
                 if (!is_turn_place(n)) return true;
                 turn_use(t, n, false);
                 turn_walk_indexes(v, n);
+                return false;
+            }
+            if (is_table_read(mc) && is_turn_place(mc->object)) {
+                turn_use(t, mc->object, true);
+                turn_walk_indexes(v, mc->object);
+                for (int i = 0; i < mc->arg_count; i++)
+                    if (mc->args[i]) iron_ast_walk(mc->args[i], v);
                 return false;
             }
             const Iron_Type *rt = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
@@ -1238,6 +1753,7 @@ typedef struct {
     bool               view;    /* an index into a view: `heap` is what the view is of, once known */
     unsigned long long val;
     const char        *field;
+    const char        *key;     /* TF_INDEX: the literal text that is the key of a map, or NULL */
 } TurnStep;
 
 enum { TR_NONE, TR_SELF, TR_PARAM, TR_GLOBAL, TR_LOCAL };
@@ -1427,8 +1943,10 @@ static void turn_step_push(TurnStep **out, const Iron_Node *step, const Iron_For
         st.view = ot && ot->kind == IRON_TYPE_VIEW;
         st.turn = loop && step_is_turn(step, loop);
         if (mc->arg_count == 1 && mc->args[0] && mc->args[0]->kind == IRON_NODE_INT_LIT && ot &&
-            ot->kind == IRON_TYPE_ARRAY)
+            (ot->kind == IRON_TYPE_ARRAY || is_map_value(step)))
             turn_step_literal(&st, mc->args[0]);
+        if (is_map_value(step) && mc->args[0] && mc->args[0]->kind == IRON_NODE_STRING_LIT)
+            st.key = ((const Iron_StringLit *)mc->args[0])->value;
     }
     arrpush(*out, st);
 }
@@ -1509,6 +2027,7 @@ static bool turn_step_same(const TurnStep *a, const TurnStep *b) {
         a->view != b->view)
         return false;
     if (a->lit && a->val != b->val) return false;
+    if (!a->key != !b->key || (a->key && strcmp(a->key, b->key) != 0)) return false;
     if (a->kind == TF_FIELD) return strcmp(a->field, b->field) == 0;
     return true;
 }
@@ -1549,6 +2068,7 @@ static const char *turn_ref_text(ConcurrencyCtx *ctx, const TurnRef *r, const ch
         const TurnStep *st = &r->step[k];
         if (st->kind == TF_FIELD) iron_strbuf_appendf(&sb, ".%s", st->field);
         else if (st->kind == TF_INDEX && st->turn) iron_strbuf_appendf(&sb, "[%s]", var ? var : "i");
+        else if (st->kind == TF_INDEX && st->key) iron_strbuf_appendf(&sb, "[\"%s\"]", st->key);
         else if (st->kind == TF_INDEX && st->lit) iron_strbuf_appendf(&sb, "[%llu]", st->val);
         else if (st->kind == TF_INDEX || st->kind == TF_ELEM) iron_strbuf_appendf(&sb, "[..]");
     }
@@ -1808,7 +2328,9 @@ static bool turn_ref_at_call(ConcurrencyCtx *ctx, const TurnRef *p, Iron_Node *r
 static bool turn_steps_apart(const TurnStep *a, const TurnStep *b) {
     if (a->kind != b->kind) return false;
     if (a->kind == TF_FIELD) return strcmp(a->field, b->field) != 0;
-    return a->kind == TF_INDEX && a->lit && b->lit && a->val != b->val;
+    if (a->kind != TF_INDEX) return false;
+    if (a->key && b->key) return strcmp(a->key, b->key) != 0;
+    return a->lit && b->lit && a->val != b->val;
 }
 
 /* May the use `u` reach an element another turn writes as `w`? Both have
@@ -1970,6 +2492,11 @@ static bool turn_calls_visit(Iron_Visitor *v, Iron_Node *n) {
                 if (inits[i]) turn_edge(tc, n, (Iron_Node *)inits[i], NULL, ce->args, ce->arg_count);
         } else if (sym->decl_node && sym->decl_node->kind == IRON_NODE_FUNC_DECL) {
             turn_edge(tc, n, sym->decl_node, NULL, ce->args, ce->arg_count);
+        } else if (sym->decl_node && sym->decl_node->kind == IRON_NODE_VAL_DECL &&
+                   ((Iron_ValDecl *)sym->decl_node)->init &&
+                   ((Iron_ValDecl *)sym->decl_node)->init->kind == IRON_NODE_LAMBDA) {
+            /* (for the parameters whose closures the turns run) */
+            turn_edge(tc, n, ((Iron_ValDecl *)sym->decl_node)->init, NULL, ce->args, ce->arg_count);
         }
     } else if (n->kind == IRON_NODE_CONSTRUCT) {
         Iron_ConstructExpr *ce = (Iron_ConstructExpr *)n;
@@ -2019,7 +2546,7 @@ static bool turn_calls_visit(Iron_Visitor *v, Iron_Node *n) {
 /* Place the turn facts at every call of the program, until no function
  * gains one. Run when some parallel `for` gave a fact. */
 static void check_turn_facts(ConcurrencyCtx *ctx) {
-    if (ctx->turn_fact_count == 0 || !ctx->program) return;
+    if ((ctx->turn_fact_count == 0 && !arrlen(ctx->turn_params)) || !ctx->program) return;
     if (!ctx->methods)
         ctx->methods = iron_method_index_new(ctx->program->decls, ctx->program->decl_count);
     TurnCalls tc = { ctx, NULL, NULL };
@@ -2066,6 +2593,17 @@ static void check_turn_facts(ConcurrencyCtx *ctx) {
                 arrpush(work, e->caller);
                 hmput(queued, e->caller, 1);
             }
+        }
+    }
+    /* A parameter whose closure the turns run: what each call gives it.
+     * A call that gives the caller's own parameter adds that one. */
+    for (ptrdiff_t k = 0; k < arrlen(ctx->turn_params) && !iron_cancel_requested(ctx->cancel_flag); k++) {
+        TurnParam tp = ctx->turn_params[k];
+        ptrdiff_t at = hmgeti(tc.by_callee, tp.decl);
+        for (ptrdiff_t i = 0; at >= 0 && i < arrlen(tc.by_callee[at].value); i++) {
+            const TurnEdge *e = &tc.edges[tc.by_callee[at].value[i]];
+            ctx->cur_decl = e->caller;
+            if (tp.index < e->argc) check_closure_given(ctx, e->call, e->args[tp.index], &tp);
         }
     }
     ctx->cur_decl = NULL;
@@ -2203,17 +2741,15 @@ static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node) {
                 bool prev_in_parallel = ctx->in_parallel;
                 ctx->in_parallel = true;
 
-                /* Save local names count so we can restore after this for-stmt */
-                int saved_count = arrlen(ctx->local_names);
+                /* Save the count of local bindings so we can restore after this for-stmt */
+                int saved_count = arrlen(ctx->local_decls);
                 /* What is local so far (an enclosing parallel body's
                  * bindings) is outer to this body. */
                 int prev_floor = ctx->local_floor;
                 ctx->local_floor = saved_count;
 
                 /* The loop variable itself is local */
-                if (fs->var_name) {
-                    arrpush(ctx->local_names, fs->var_name);
-                }
+                arrpush(ctx->local_decls, node);
                 const char *prev_loop_var = ctx->par_loop_var;
                 ctx->par_loop_var = fs->var_name;
                 const Iron_Node *prev_loop = ctx->par_loop;
@@ -2222,10 +2758,10 @@ static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node) {
                 bool prev_locked = ctx->turns_locked;
                 ctx->turns_locked = iron_parallel_for_one_turn_at_a_time(node);
 
-                /* Collect all val/var decls inside the body as local */
+                /* The val/var declarations of the body are local */
                 if (fs->body->kind == IRON_NODE_BLOCK) {
                     Iron_Block *body = (Iron_Block *)fs->body;
-                    collect_local_names(ctx, body->stmts, body->stmt_count);
+                    collect_local_decls(ctx, body->stmts, body->stmt_count);
                 }
 
                 /* Check assignments in the body */
@@ -2243,8 +2779,8 @@ static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node) {
                 check_turn_elements(ctx, fs, first_own);
                 if (!prev_in_parallel) arrsetlen(ctx->own_writes, first_own);
 
-                /* Restore local names to pre-parallel-for state */
-                arrsetlen(ctx->local_names, saved_count);
+                /* Restore the local bindings to pre-parallel-for state */
+                arrsetlen(ctx->local_decls, saved_count);
                 ctx->local_floor = prev_floor;
                 ctx->in_parallel = prev_in_parallel;
                 ctx->par_loop_var = prev_loop_var;
@@ -2294,17 +2830,17 @@ static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node) {
 
             /* Save state */
             bool prev_in_spawn = ctx->in_spawn;
-            int saved_local_count  = arrlen(ctx->local_names);
+            int saved_local_count  = arrlen(ctx->local_decls);
             int saved_write_count  = arrlen(ctx->spawn_writes);
             int saved_read_count   = arrlen(ctx->spawn_reads);
             int saved_mutable_read_count = arrlen(ctx->spawn_mutable_reads);
 
             ctx->in_spawn = true;
 
-            /* Collect local names from spawn body block first */
+            /* What the block of the task declares is local to it */
             if (ss->body->kind == IRON_NODE_BLOCK) {
                 Iron_Block *body = (Iron_Block *)ss->body;
-                collect_local_names(ctx, body->stmts, body->stmt_count);
+                collect_local_decls(ctx, body->stmts, body->stmt_count);
             }
 
             /* Walk spawn body to collect outer refs */
@@ -2340,7 +2876,7 @@ static void walk_stmt(ConcurrencyCtx *ctx, Iron_Node *node) {
             }
 
             /* Restore state */
-            arrsetlen(ctx->local_names,  saved_local_count);
+            arrsetlen(ctx->local_decls,  saved_local_count);
             arrsetlen(ctx->spawn_writes, saved_write_count);
             arrsetlen(ctx->spawn_reads,  saved_read_count);
             arrsetlen(ctx->spawn_mutable_reads, saved_mutable_read_count);
@@ -3390,7 +3926,8 @@ bool iron_parallel_for_writes_outer(Iron_Program *program, Iron_Node *loop,
         reported = scratch.items[i].code == IRON_ERR_PARALLEL_MUTATION;
     if (methods) *methods = ctx.methods;
     else if (ctx.methods) iron_method_index_free(ctx.methods);
-    arrfree(ctx.local_names);
+    closures_free(&ctx);
+    arrfree(ctx.local_decls);
     arrfree(ctx.own_writes);
     arrfree(ctx.spawn_writes);
     arrfree(ctx.spawn_reads);
@@ -3411,7 +3948,7 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
     memset(&ctx, 0, sizeof(ctx));
     ctx.arena        = arena;
     ctx.diags        = diags;
-    ctx.local_names  = NULL;
+    ctx.local_decls  = NULL;
     ctx.in_parallel  = false;
     ctx.in_spawn     = false;
     ctx.spawn_writes = NULL;
@@ -3462,8 +3999,9 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
 
     if (!iron_cancel_requested(cancel_flag)) check_turn_facts(&ctx);
     turn_facts_free(&ctx);
+    closures_free(&ctx);
 
-    arrfree(ctx.local_names);
+    arrfree(ctx.local_decls);
     arrfree(ctx.own_writes);
     arrfree(ctx.spawn_writes);
     arrfree(ctx.spawn_reads);

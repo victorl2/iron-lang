@@ -227,7 +227,7 @@ def run_program(args, root, kind, binding, ways):
     with open(path, 'w') as f:
         f.write(program(kind, binding, ways))
     ironc = os.path.abspath(args.ironc)
-    for cmd in ([ironc, 'check', path], [ironc, 'build', path, '-o', 'p']):
+    for cmd in ([ironc, 'check', '--borrow-check=off', path], [ironc, 'build', '--borrow-check=off', path, '-o', 'p']):
         r = call(cmd, where)
         if r.returncode != 0:
             return [f'{cmd[1]} fails:\n' + '\n'.join(

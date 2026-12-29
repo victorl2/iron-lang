@@ -27,13 +27,13 @@ This writes one program for every combination of
 and holds each to this:
 
   - a program that is rejected with the list named (the view `name`), in
-    the default mode or with `--borrow-check=strict`, is rejected in that
+    the unchecked mode or with `--borrow-check=strict`, is rejected in that
     mode however the view is made, except for the cells of GAPS, which
     name their issue;
   - a program that `strict` accepts and that is no gap makes no memory
-    error and is not stopped in a default build;
-  - a near miss is accepted in the default mode, with `on` and with
-    `strict`, and its default build runs clean under valgrind.
+    error and is not stopped in a build without the checker;
+  - a near miss is accepted without the checker, with `on` and with
+    `strict`, and its unchecked build runs clean under valgrind.
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
             [--expect-unheld]
@@ -255,7 +255,7 @@ def one(ironc, work, prog):
     res = {'name': name, 'near': near}
     rc, out = run([ironc, 'check', '--borrow-check=strict', path])
     res['strict'] = (rc, codes(out))
-    drc, dout = run([ironc, 'check', path])
+    drc, dout = run([ironc, 'check', '--borrow-check=off', path])
     res['default'] = (drc, codes(dout))
     if near:
         res['on'] = run([ironc, 'check', '--borrow-check=on', path])[0]
@@ -264,7 +264,7 @@ def one(ironc, work, prog):
     # before (what an unheld cell does).
     if rc == 0 or ('--expect-unheld' in sys.argv and drc == 0):
         exe = os.path.join(work, name + '.bin')
-        brc, bout = run([ironc, 'build', path, '-o', exe], 600)
+        brc, bout = run([ironc, 'build', '--borrow-check=off', path, '-o', exe], 600)
         if brc != 0:
             res['memory'] = 'no build'
         else:
@@ -333,7 +333,7 @@ def main():
             if ref['strict'][0] != 0 and accepted:
                 missed = 'accepted with strict, rejected %s by name' % ','.join(ref['strict'][1])
             elif ref['default'][0] != 0 and r['default'][0] == 0 and view not in IN_CALLEE:
-                missed = 'accepted in the default mode, rejected %s by name' % ','.join(
+                missed = 'accepted without the checker, rejected %s by name' % ','.join(
                     ref['default'][1])
         if missed:
             if gap:

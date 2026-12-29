@@ -10,6 +10,8 @@
  *   - in text mode they start and end on character boundaries and hold
  *     only valid UTF-8;
  *   - every group lies inside its match;
+ *   - the simulation alone finds the same match as the engine the search
+ *     picks;
  *   - the search that wants only the span and the one that wants only the
  *     answer agree with the one that finds the groups.
  *
@@ -88,7 +90,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
     int nslots = 2 * (iron_regex_groups(re) + 1);
     int64_t *slots = malloc((size_t)nslots * sizeof *slots), two[2];
-    CHECK(slots != NULL);
+    int64_t *slow = calloc((size_t)nslots, sizeof *slow), *fast = calloc((size_t)nslots, sizeof *fast);
+    CHECK(slots != NULL && slow != NULL && fast != NULL);
     int64_t from = len ? data[1] % (len + 1) : 0;
     bool more = iron_regex_search(re, text, len, from, slots, nslots);
     CHECK(iron_regex_search(re, text, len, from, NULL, 0) == more);
@@ -96,6 +99,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     for (int round = 0; round < 40; round++) {
         if (start < 0) CHECK(iron_regex_search(re, text, len, from, two, 2) == more);
         else CHECK(iron_regex_search_after(re, text, len, start, stop, two, 2) == more);
+        if (start < 0) {
+            CHECK(iron_regex_search_by(re, IRON_REGEX_SIMULATION, text, len, from, two, 2) == more);
+        } else {
+            CHECK(iron_regex_search_by(re, IRON_REGEX_SIMULATION, text, len, stop, slow, nslots) ==
+                  iron_regex_search(re, text, len, stop, fast, nslots));
+            CHECK(slow[0] == fast[0] && memcmp(slow, fast, (size_t)nslots * sizeof *slow) == 0);
+        }
         if (!more) break;
         CHECK(two[0] == slots[0] && two[1] == slots[1]);
         CHECK(slots[0] >= stop && slots[1] >= slots[0] && slots[1] <= len);
@@ -116,6 +126,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         more = iron_regex_search_after(re, text, len, start, stop, slots, nslots);
     }
     free(slots);
+    free(slow);
+    free(fast);
     free(text);
     iron_regex_free(re);
     return 0;
@@ -137,6 +149,8 @@ static const char *const k_pieces[] = {
     "]", "^", "$", "\\b", "\\B", "\\A", "\\z", "\\d", "\\w", "\\s", "\\D", "\\W", "\\S", "\\pL", "\\p{Lu}", "\\P{N}",
     "(?i)", "(?m)", "(?s)", "(?x)", "(?i:", "(?m:", "(?<n>", "\\x41", "\\xe9", "\\x{20AC}", "\\", "{", "}", "-", "#",
     "[[:alpha:]]", "\\1", "(?=", "svc-", "ms=[89]", "\\.",
+    /* Loops over what can match nothing: the order of their threads. */
+    "(?:^|a)+", "(?:a|$)*", "(?:\\b|a|b)+", "(?:\\B|a)*?", "(?:|a)+", "(?m:^|a|\n)+", "(?:a*|b)*", "(?:a?$|b)+",
 };
 static const char *const k_text[] = {
     "a", "b", "ab", "aab", "x", "0", " ", "\n", "_", "\xC3\xA9", "\xE2\x82\xAC", "\xC3", "\xA9", "\xFF", "\xF0\x9F\x98\x80",
@@ -155,7 +169,7 @@ int main(int argc, char **argv) {
     g_state = (argc > 2 ? strtoull(argv[2], NULL, 10) : 1) * 0x9E3779B97F4A7C15u | 1;
     long compiled = 0;
     for (long i = 0; i < count; i++) {
-        uint8_t in[2048];
+        uint8_t in[8192];
         size_t n = 0;
         in[n++] = (uint8_t)pick(4);
         in[n++] = pick(3) ? 0 : (uint8_t)pick(256);
@@ -166,8 +180,14 @@ int main(int argc, char **argv) {
         if (re) compiled++;
         iron_regex_free(re);
         in[n++] = 0xFF;
-        for (uint32_t k = pick(40); k; k--)
+        /* Now and then with long stretches that match little, which the
+         * search for a literal passes over. */
+        bool sparse = !pick(4);
+        for (uint32_t k = pick(40); k; k--) {
             n = put(in, n, sizeof in, k_text[pick((uint32_t)(sizeof k_text / sizeof *k_text))]);
+            if (!sparse) continue;
+            for (uint32_t fill = pick(300); fill && n < sizeof in; fill--) in[n++] = '~';
+        }
         LLVMFuzzerTestOneInput(in, n);
     }
     printf("regex fuzz OK: %ld patterns, %ld compiled\n", count, compiled);

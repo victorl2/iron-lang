@@ -1,0 +1,24 @@
+// A release and a use under the same condition: the use is on the path
+// that released (#3386).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(first: Bool) {
+    val a = heap P(1)
+    if first {
+        free a
+    }
+    if first {
+        println("{a.hp}")
+    }
+    if not first {
+        free a
+    }
+}
+func main() {
+    read(true)
+}

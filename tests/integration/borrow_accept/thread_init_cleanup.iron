@@ -1,0 +1,47 @@
+-- An `init` keeps what a panic in it would drop in its own frame: the turns
+-- of a parallel for and the tasks that run one init share nothing (#2470).
+object Row {
+    var m: Map[Int, Int]
+    init(n: Int) {
+        self.m = Map()
+        self.m.put(1, n)
+    }
+}
+
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { self.n = 0 }
+}
+
+object Holder {
+    var r: Res
+    init(i: Int) { self.r = Res(i) }
+    init twice(i: Int) { self.r = Res(i * 2) }
+}
+
+func total(rounds: Int) -> Int {
+    var sum = 0
+    for i in range(rounds) {
+        val h = Holder(i)
+        val k = Holder.twice(i)
+        sum += h.r.n + k.r.n
+    }
+    return sum
+}
+
+func main() {
+    var out = [0, 0, 0, 0, 0, 0, 0, 0]
+    for i in range(8) parallel {
+        var k = 0
+        while k < 500 {
+            val r = Row(k)
+            out[i] = r.m.len()
+            k = k + 1
+        }
+    }
+    val t = spawn("holders") { return total(500) }
+    val mine = total(500)
+    val theirs = await t
+    println("{out[0]} {mine == theirs}")
+}

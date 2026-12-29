@@ -22,6 +22,9 @@ LIBS="$(cd "$2" && pwd)"
 FILTER="${3:-}"
 CC="${CC:-cc}"
 
+# shellcheck source=tests/support/borrow_mode.sh
+. "${ROOT}/tests/support/borrow_mode.sh"
+
 WORK="$(mktemp -d -t iron-raylib-web-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 export IRON_RAYLIB_EXIT_AFTER_FRAMES=5
@@ -34,7 +37,7 @@ fail() {  # fail NAME WHAT [LOG]
 }
 
 web_build() {  # web_build SOURCE_NAME C_FILE
-    PATH="${HERE}/web/standin:${PATH}" IRON_WEB_C="$2" "${IRONC}" build --target=web ${IRON_WEB_FLAGS:-} "$1"
+    PATH="${HERE}/web/standin:${PATH}" IRON_WEB_C="$2" "${IRONC}" build --target=web ${BORROW_FLAG} ${IRON_WEB_FLAGS:-} "$1"
 }
 
 run_c() {  # run_c C_FILE OUTPUT -> compiled for this machine and run
@@ -49,9 +52,10 @@ run_c() {  # run_c C_FILE OUTPUT -> compiled for this machine and run
 for src in "${HERE}"/web/*.iron; do
     name="$(basename "${src}" .iron)"
     case "${name}" in *"${FILTER}"*) ;; *) continue ;; esac
+    BORROW_FLAG="$(borrow_flag "${src}")"
     dir="${WORK}/${name}"; mkdir -p "${dir}"; cp "${src}" "${dir}/"
     cd "${dir}" || exit 1
-    if ! "${IRONC}" build --emit-c "${name}.iron" >build.log 2>&1; then
+    if ! "${IRONC}" build --emit-c ${BORROW_FLAG} "${name}.iron" >build.log 2>&1; then
         fail "${name}" "does not build" build.log; continue
     fi
     if ! web_build "${name}.iron" "${dir}/web.c" >web.log 2>&1 || [ ! -s web.c ]; then
@@ -71,6 +75,7 @@ for src in "${HERE}"/web/*.iron; do
     PASS=$((PASS + 1))
 done
 
+BORROW_FLAG=""
 for src in "${HERE}"/web/bad/*.iron; do
     name="$(basename "${src}" .iron)"
     case "${name}" in *"${FILTER}"*) ;; *) continue ;; esac
