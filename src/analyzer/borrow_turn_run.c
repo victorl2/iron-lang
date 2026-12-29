@@ -152,7 +152,7 @@ typedef struct {
     bool             given;     /* the turn's own, and put where others find it */
     bool             by_hand;   /* an atomic or a channel */
     bool             whole;     /* a map or a set: its slots are all that it holds */
-    bool             in_call;   /* a call has it: not known there any more once another object is put in its place */
+    bool             in_call;   /* a call has it, or a view is of it: not known there any more once another object is put in its place */
     bool             either;    /* a call has `base` itself or a copy: what changes there is not known here */
     int              maker;     /* in Run.made: the declaration whose initializer made it */
     int              base;      /* what it is a copy of, where it has no slot; -1 */
@@ -1613,17 +1613,23 @@ static Val read_place(Run *r, Place p, const Iron_Type *type) {
     return p.local ? r->bindings[p.at].v : slot_get(r, p.at, p.name, type);
 }
 
+/* Another value is put where the object lies, and in it what it held by
+ * value. Who was lent it, or has a view of it, may read either. */
+static void replaced(Run *r, int obj, int depth) {
+    for (ptrdiff_t i = 0; depth < 8 && i < arrlen(r->objs[obj].slots); i++)
+        if (r->objs[obj].slots[i].v.kind == V_OBJ) replaced(r, r->objs[obj].slots[i].v.obj, depth + 1);
+    if (r->objs[obj].in_call) {
+        arrsetlen(r->objs[obj].slots, 0);
+        r->objs[obj].lost = true;
+    }
+    seen_by_calls(r, obj, NULL);
+}
+
 static void write_place(Run *r, Place p, Val v, const Iron_Type *type) {
     if (r->left) return;
     const Slot *slot = p.local ? NULL : slot_in(r, p.at, p.name);
     Val old = p.local ? r->bindings[p.at].v : slot ? slot->v : unknown(0);
-    if (old.kind == V_OBJ && !(v.kind == V_OBJ && v.obj == old.obj)) {
-        if (r->objs[old.obj].in_call) {
-            arrsetlen(r->objs[old.obj].slots, 0);
-            r->objs[old.obj].lost = true;
-        }
-        seen_by_calls(r, old.obj, NULL);
-    }
+    if (old.kind == V_OBJ && !(v.kind == V_OBJ && v.obj == old.obj)) replaced(r, old.obj, 0);
     if (p.local) {
         r->bindings[p.at].v = v;
     } else {
@@ -1716,6 +1722,12 @@ static Val passed(Run *r, Val v, bool lent) {
     return v;
 }
 
+/* A view of all of the list. */
+static Val viewed(Run *r, int obj) {
+    r->objs[obj].in_call = true;
+    return (Val){ .kind = V_REF, .obj = obj };
+}
+
 /* The body of `fn` with what it is given: a function, a method (`recv` is
  * the receiver) or a lambda. The arguments are in the tree, or `made`. */
 static Val run_with(Run *r, const Iron_Node *call, Val f, const Val *recv, Iron_Node *const *args, const Val *made, int argc) {
@@ -1754,7 +1766,7 @@ static Val run_with(Run *r, const Iron_Node *call, Val f, const Val *recv, Iron_
             b.v = eval(r, args[i]);
             const Iron_Type *t = bare(p->resolved_type);
             if (t && t->kind == IRON_TYPE_VIEW) {   /* a list that is given to it is lent as it is */
-                if (b.v.kind == V_OBJ) b.v = (Val){ .kind = V_REF, .obj = b.v.obj };
+                if (b.v.kind == V_OBJ) b.v = viewed(r, b.v.obj);
             } else if ((!t || t->kind != IRON_TYPE_PTR) && !is_new(args[i])) b.v = passed(r, b.v, t && t->kind == IRON_TYPE_INTERFACE);
         }
         arrput(bound, b);
@@ -2056,8 +2068,8 @@ static bool in_table(Run *r, const Iron_MethodCallExpr *mc, int obj, const Val *
         return false;
     } else if (is_method(mc, "has", 1)) {
         *v = truth_of(s != NULL);
-    } else if (map && is_method(mc, "get", 1) && !s) {
-        (void)stop(r);   /* it stops the program */
+    } else if (map && !s && (is_method(mc, "get", 1) || is_method(mc, "find", 1))) {
+        *v = strcmp(mc->method, "find") == 0 ? (Val){ .kind = V_NULL } : stop(r);   /* (it stops the program) */
     } else if (map && is_method(mc, "get_or", 2)) {
         *v = runs_blocks(r, type) ? stop(r) : s ? copied(r, s->v, true) : args[1];
     } else if (is_method(mc, "remove", 1) || (!map && is_method(mc, "add", 1))) {
@@ -2148,6 +2160,8 @@ static Val run_builtin(Run *r, const Iron_MethodCallExpr *mc, Val recv, bool cha
         if (!name || (args[0].kind != V_INT && !args[0].literal && !o.shared)) return stop(r);
         if (!map) wrote(r, obj, name);
         if (r->left) return unknown(0);
+        const Slot *was = slot_in(r, obj, name);
+        if (was && was->v.kind == V_OBJ && !(args[1].kind == V_OBJ && args[1].obj == was->v.obj)) replaced(r, was->v.obj, 0);
         slot_put(r, obj, name, args[1]);
         return ends ? stop(r) : unknown(0);
     }
@@ -2316,7 +2330,7 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     /* A view of all of a list is the list, for as long as it is used. */
     if ((mc->intrinsic == IRON_INTR_LIST_VIEW || mc->intrinsic == IRON_INTR_LIST_VIEW_MUT) && argc == 0 &&
         (recv.kind == V_REF || recv.kind == V_OBJ) && r->objs[recv.obj].list && !r->objs[recv.obj].lost)
-        return (Val){ .kind = V_REF, .obj = recv.obj };
+        return viewed(r, recv.obj);
     if (mc->intrinsic && is_view(type_of(object))) return view_method(r, mc, recv);
     if (mc->intrinsic || mc->is_builtin_to_string) {
         if (!is_scalar(type_of(object))) return stop(r);
