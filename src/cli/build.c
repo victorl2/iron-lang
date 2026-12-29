@@ -247,6 +247,16 @@ static void iron_run_tempfile_cleanup(void) {
 
 /* ── Helper: derive output binary name from source path ──────────────────── */
 
+static Iron_FuncDecl *program_main(Iron_Program *prog) {
+    for (int i = 0; i < prog->decl_count; i++) {
+        Iron_Node *d = prog->decls[i];
+        if (!d || d->kind != IRON_NODE_FUNC_DECL) continue;
+        Iron_FuncDecl *f = (Iron_FuncDecl *)d;
+        if (!f->is_test && f->name && !strcmp(f->name, "main")) return f;
+    }
+    return NULL;
+}
+
 /* The name of the library an archive path holds: its file name without
  * the `lib` in front and the `.a` behind. A library with no package name
  * is called this in its stub. */
@@ -2882,6 +2892,17 @@ int iron_build(const char *source_path, const char *output_path,
     }
     arrfree(tokens);
 
+    /* An archive needs its initializer, not a second program entry
+     * point (#1757). Check the written declaration before analysis drops
+     * unused generic templates. An extern declares no body here. */
+    if (ast && opts.emit_archive) {
+        Iron_FuncDecl *entry = program_main((Iron_Program *)ast);
+        if (entry && !entry->is_extern)
+            iron_diag_emit(&diags, &arena, IRON_DIAG_ERROR, IRON_ERR_TYPE_MISMATCH,
+                           entry->span, "a library cannot define `func main`",
+                           "move `main` to a program that uses the library, or rename the function");
+    }
+
     /* HARD-03 WR-01: do NOT short-circuit on parse errors.
      * Previously the CLI build path bailed here, diverging from `iron check`
      * which routes through iron_analyze_buffer (which does NOT short-circuit).
@@ -2942,29 +2963,17 @@ int iron_build(const char *source_path, const char *output_path,
         return 1;
     }
 
-    /* A program starts at `main` (manual 5.1). Without one the C has no
-     * entry point and the link failed with "Undefined symbols: _main". A
-     * library archive and a test build bring their own. */
-    if (!opts.emit_archive && !opts.test_mode && !opts.emit_c) {
-        Iron_Program *prog = (Iron_Program *)ast;
-        bool has_main = false;
-        for (int i = 0; i < prog->decl_count && !has_main; i++) {
-            Iron_Node *d = prog->decls[i];
-            has_main = d && d->kind == IRON_NODE_FUNC_DECL &&
-                       ((Iron_FuncDecl *)d)->name &&
-                       strcmp(((Iron_FuncDecl *)d)->name, "main") == 0 &&
-                       !((Iron_FuncDecl *)d)->is_test;
-        }
-        if (!has_main) {
-            fprintf(stderr, "error: %s has no `func main()`: a program starts at main\n"
-                            "  = help: add `func main() { ... }`, or build a library package\n",
-                    source_path ? source_path : "the program");
-            iron_diaglist_free(&diags);
-            iron_arena_free(&arena);
-            free(source);
-            free(base_dir);
-            return 1;
-        }
+    /* A program starts at main (manual 5.1). A test build supplies its own. */
+    if (!opts.emit_archive && !opts.test_mode && !opts.emit_c &&
+        !program_main((Iron_Program *)ast)) {
+        fprintf(stderr, "error: %s has no `func main()`: a program starts at main\n"
+                        "  = help: add `func main() { ... }`, or build a library package\n",
+                source_path ? source_path : "the program");
+        iron_diaglist_free(&diags);
+        iron_arena_free(&arena);
+        free(source);
+        free(base_dir);
+        return 1;
     }
 
     /* 5b. `test "name" { ... }` functions were checked with the rest; a test
