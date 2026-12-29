@@ -395,8 +395,8 @@ static void add_guard(Iron_LockPlaces *p, const Iron_Node *lock) {
 }
 
 /* Is what this loop goes over the same for every turn, and not empty as
- * far as a turn decides? A number written there; in the body of the loop
- * itself, a local from outside it too. */
+ * far as a turn decides? A number written there, a `val` global; in the body
+ * of the loop itself, a local from outside it too. */
 typedef struct { const Iron_LockPlaces *p; bool same; } Same;
 
 static bool same_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -421,6 +421,11 @@ static bool same_visit(Iron_Visitor *v, Iron_Node *n) {
             bool global = d && ((d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global) ||
                                 (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global));
             if (!d && sym && !sym->decl_node) break;   /* `range` */
+            /* (A `val` list cannot grow or shrink.) */
+            const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
+            if (global && d->kind == IRON_NODE_VAL_DECL && t &&
+                (t->kind == IRON_TYPE_ARRAY || t->kind == IRON_TYPE_INT))
+                break;
             x->same &= x->p->loop && d && !global && d->kind != IRON_NODE_FOR &&
                        iron_flow_binding_index(x->p->inside, b) < 0;
             break;
@@ -454,8 +459,9 @@ typedef struct { int loops; bool leaves; } Leaves;
 
 static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
     Leaves *x = v->ctx;
+    /* What a task or a lambda returns from is itself. */
+    if (n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_LAMBDA) return false;
     if (n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_WHILE) x->loops++;
-    /* (A lambda is read too: what it returns from may only be itself.) */
     x->leaves |= n->kind == IRON_NODE_RETURN || (n->kind == IRON_NODE_BREAK && x->loops == 0);
     return true;
 }
@@ -631,6 +637,9 @@ static void post(Iron_Visitor *v, Iron_Node *n) {
     if (f.choice) p->some--;
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_DEFER) p->later--;
     /* A `break` leaves its own loop, and a `return` the task it is in. */
+    /* What a `return` gives is worked out before it leaves. */
+    if (n->kind == IRON_NODE_RETURN && f.left < arrlen(p->exits) && !outer_loop(p))
+        p->exits[f.left].from = end + 1;
     for (ptrdiff_t i = f.left; i < arrlen(p->exits); i++)
         if (p->exits[i].to == INT_MAX &&
             (n->kind == IRON_NODE_SPAWN || (f.loop && !p->exits[i].leaves)))

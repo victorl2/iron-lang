@@ -4544,10 +4544,10 @@ follows must find the lambdas unread.
 **Not exact.** `set(i)` with `func set(i: Int) { G[i] = i }` races with
 nothing and is rejected, and so is `G[i] = n()` where `n` reads only
 `G.len()`: a summary lists a global as written or read and no more. Both
-are rejected by the checked modes as well. In the other direction a loop
-that a lock could order is accepted by a default build whether or not
-the lock is held around the write (`thread_fuzz.py --default --turns`
-counts these as `gap`): mark the function `//iron:borrow`.
+are rejected by the checked modes as well. In the other direction a write
+that a lock could order where it stands is accepted by a build without the
+checker whether or not the lock is held around it (`thread_fuzz.py --default
+--turns` counts these as `gap`): the checked modes refuse it.
 
 **The model.** `thread_fuzz.py --turns` (with `--parallel`) declares a
 `var` that holds an `Int`, a `shared Cell`, a list and a lock as globals
@@ -4556,8 +4556,8 @@ a function value, a function given by name, a `drop` block, by name,
 under the lock (taken by the function or by the turn), and as the turn's
 own element beside functions that read or write the list; a task of a
 turn may make the use. `thread_model.py` runs the program (`turn_view`)
-and states the rule of a default build (`turn_default_verdict`,
-`turn_ordered`). With `--default` a rejection (`E0380`) of a program
+and states the rule of a build without the checker (`turn_default_verdict`,
+`turn_ordered_at`: the places of #3811). With `--default` a rejection (`E0380`) of a program
 whose turns do not race and that the rule accepts is `NARROW`, a failure
 like `MISSED`.
 
