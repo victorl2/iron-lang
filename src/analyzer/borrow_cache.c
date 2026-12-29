@@ -1,6 +1,7 @@
 /* borrow_cache.c — keys, table and storage of the borrow checker's result
  * cache (#959). See borrow_cache.h for what a key covers and why. */
 #include "analyzer/borrow_cache.h"
+#include "analyzer/channel_methods.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_operands.h"
@@ -22,6 +23,7 @@
 #ifndef _WIN32
 #include <unistd.h>
 #endif
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 /* ── Hashing ─────────────────────────────────────────────────────────────── */
 
@@ -220,7 +222,10 @@ static void table_parse(Table *t, const unsigned char *data, size_t n) {
 static void table_load(Table *t, const char *dir) {
     char path[4096];
     if (snprintf(path, sizeof(path), "%s/%s", dir, TABLE_FILE) >= (int)sizeof(path)) return;
-    FILE *f = fopen(path, "rb");
+    /* The table has keys of its own: what it holds is what the analysis
+     * would find again, so a result kept for the whole command does not
+     * depend on it (util/io_record.h). */
+    FILE *f = (fopen)(path, "rb");
     if (!f) return;
     unsigned char *data = NULL;
     long size = -1;
@@ -381,6 +386,10 @@ void iron_borrow_cache_config_set_dir(const char *dir) {
 }
 
 void iron_borrow_cache_config_disable(void) { g_disabled = true; }
+
+const char *iron_borrow_cache_config_dir(void) { return g_disabled ? NULL : g_dir; }
+
+void iron_borrow_cache_make_dir(const char *dir) { make_dirs(dir); }
 
 /* ── The language server's table ─────────────────────────────────────────── */
 
@@ -1212,7 +1221,7 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
         case IRON_NODE_METHOD_CALL: {
             /* The thread rule also runs on a function that only sends. */
             if (((const Iron_MethodCallExpr *)node)->method &&
-                strcmp(((const Iron_MethodCallExpr *)node)->method, "send") == 0)
+                iron_channel_sends(((const Iron_MethodCallExpr *)node)->method))
                 k->cur_has_task = true;
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
             const Iron_Type *rt = mc->object && is_typed_expr(mc->object->kind)

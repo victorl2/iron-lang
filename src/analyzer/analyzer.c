@@ -1,4 +1,5 @@
 #include "analyzer/analyzer.h"
+#include "analyzer/check_reuse.h"
 #include <string.h>
 #include "analyzer/resolve.h"
 #include "analyzer/typecheck.h"
@@ -170,6 +171,11 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
  * iron_analysis_thread_release(). */
 static _Thread_local const void *g_analysis_token;
 
+static _Thread_local bool g_diagnostics_only;
+
+void iron_analysis_set_diagnostics_only(bool on) { g_diagnostics_only = on; }
+bool iron_analysis_diagnostics_only(void) { return g_diagnostics_only; }
+
 static void analysis_state_release(void *token) {
     if (g_analysis_token != token) return;
     g_analysis_token = NULL;
@@ -288,11 +294,17 @@ static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
         program->thread_site_count = 0;
         iron_typecheck(program, result.global_scope, arena, diags, cancel_flag);
 
-        if (round >= 16) break;   /* runaway recursive instantiation */
+        if (round >= 16) {   /* runaway recursive instantiation */
+            program->texts = NULL;
+            break;
+        }
         int before = diags->count;
         if (iron_generics_materialize(program, arena, diags) == 0) break;
         /* A clone that fails to parse keeps its errors; otherwise redo. */
-        if (diags->count != before) break;
+        if (diags->count != before) {
+            program->texts = NULL;
+            break;
+        }
         iron_diaglist_truncate(diags, diag_mark);
     }
     iron_match_value_flush(&match_diags, diags, arena);
@@ -343,10 +355,11 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
                                               Iron_AnalyzeResult result) {
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
+    if (g_diagnostics_only) iron_check_reuse_begin(program, diags);
     iron_generics_check_values(program, arena, diags);
 
     /* Mark functions that take the address of local storage after type checking. */
-    mark_takes_local_addr_pass(program);
+    if (!g_diagnostics_only) mark_takes_local_addr_pass(program);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
@@ -406,8 +419,7 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
      * and checked capabilities (`//iron:caps`), on the borrow pass's call
      * resolution. */
     result.caps = iron_effects_check(program, result.global_scope,
-                                     result.borrow ? result.borrow->summaries : NULL,
-                                     arena, diags, cancel_flag);
+                                     result.borrow, arena, diags, cancel_flag, &result.may);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
@@ -421,6 +433,7 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
 
     /* Lock guards: where one may be held, and a lock taken twice. */
     iron_guard_rules_check(program, arena, diags);
+    iron_check_reuse_end(diags);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
@@ -435,12 +448,13 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
      * No-op on native. HARD-03: no short-circuit. */
     iron_web_top_level_loader_check(program, arena, diags, target, cancel_flag);
 
-    /* Step 5b: Interface implementor collection — build IfaceRegistry */
-    result.iface_registry = iron_iface_collect(program, arena);
+    if (!g_diagnostics_only) {
+        /* Step 5b: Interface implementor collection — build IfaceRegistry */
+        result.iface_registry = iron_iface_collect(program, arena);
 
-    /* Step 5c: Dead implementor elimination */
-    iron_iface_eliminate_dead(&result.iface_registry, program);
-
+        /* Step 5c: Dead implementor elimination */
+        iron_iface_eliminate_dead(&result.iface_registry, program);
+    }
 
     /* Step 6: Comptime evaluation — replace IRON_NODE_COMPTIME nodes with literals.
      * PRESERVED: comptime on a broken AST is unsafe (const-eval on unresolved
@@ -578,8 +592,12 @@ static Iron_AnalyzeResult analyze_buffer_once(const char         *source,
     parser.v3_strict_mode = (mode != IRON_ANALYSIS_MODE_CLI_LENIENT);
     parser.user_source_start_line = user_source_start_line;
     iron_parser_set_cancel_flag(&parser, cancel_flag); /* HARD-05 */
+    parser.want_text = g_diagnostics_only && iron_check_reuse_wanted();
     Iron_Node *ast = iron_parse(&parser);
     arrfree(tokens);
+    /* What the text of a program that did not parse says is not known. */
+    if (diags->error_count > 0 && ast->kind == IRON_NODE_PROGRAM)
+        ((Iron_Program *)ast)->texts = NULL;
     /* Phase 3 NAV-15: expose the parsed AST in the result even when we
      * bail out to cancellation between passes — NAV consumers can still
      * render partial trees. */

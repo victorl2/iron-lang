@@ -92,6 +92,7 @@ Multi-pass analysis that annotates the AST in place:
    B3 (`borrow_structural.c`), B4 (long-lived places, in `borrow_loans.c`) and the thread rules B7 (`borrow_threads.c`) are further rules on the same pass. B7 looks at each `spawn` body and parallel `for`: what the task captures and what is sent on a channel must be sendable by type (`E0379`), and a global may not be written by a task, or read when some function writes it, either in the task's body or through a call, which is read from the set of globals in the callee's summary (`E0380`). After the rules, `borrow_reach.c` computes which verified functions are fully verified (nothing they can reach through calls is unverified) and reports `E0381` for strict code; `borrow_stub.c` writes each public function's stamp and inferred summary into a library's `.iron-stub` and reads them back in a consumer. `borrow_contract.c` reads and writes a package's `iron.borrow`, the committed contract of each public function in the same syntax: a call from outside the function's package (or file, with `contracts = "files"`) reads the contract instead of the inferred summary (`iron_borrow_summaries_set_caller` tells the summary table where the body being read is), and a body that goes beyond its contract is `E0390` at the function. What a verified stamp guarantees, and which part keeps it, is in `docs/dev/BORROW-CHECK.md`. In the editor the same pass feeds the diagnostics (the second location of a violation as related information), the stamp and summary shown in a function's hover, and the quick fix for `E0374`.
 
    Results are cached per function (`borrow_cache.c`). A function's key covers its tokens (a hash the parser records on the declaration, comments and layout left out), the resolved types and type facts it reads, the signature and the declared or inferred summary of every function it names, the stamp of every function it calls and, for a function that starts a task, every write of a global in the program; functions are taken callees first, mutually recursive ones as a group, so an edit that leaves a function's stamp and summary unchanged re-analyzes nothing else. What is stored is the list of violations, replayed under the current enforcement. A package keeps one table file under `target/.iron-cache/borrow/` (written to a temporary file and renamed), a single file given to `ironc` keeps nothing, a program of fewer than `IRON_BORROW_CACHE_MIN_FUNCS` (64) functions keeps none either (making the keys and reading and writing the file cost more than its rules do; the tests of the cache set the environment variable of that name to 0), and the language server keeps the table in memory. A rule that changes must bump `IRON_BORROW_RULES_VERSION`.
+   `ironc check` in a package uses another table in its place (`check_reuse.c`, `check-v1.bin` in the same directory): a set of keys, each saying that the passes after type checking that look at one function at a time (`iron_check_reuse_skip` in their loops) had nothing to report about a function with that key. The key is made from the text alone, before anything is resolved, from what the parser noted of each top-level declaration (`parser/decl_text.h`): a word stands for every declaration of that name, and the declarations it leads to are followed, bodies included. The header lists what else is in the key. A pass that starts to read something which the text of a function does not lead to must add it there; `tests/integration/check_reuse_edits.py` compares checks with and without the table after random edits, `check_reuse_parts.py` takes each part of the key away (`ironc_reuse_mutant`) and fails when no edit notices, so a new part comes with a pair of programs in `check_reuse_probes.py`, and `IRON_CHECK_REUSE=verify` looks at every function and fails if one that would have been left out has something to say.
 
 6. **Effects and capabilities** (`effects.c`, `caps.c`): One fixed point over the call graph that the borrow check resolves (`iron_borrow_call_target`, so method, interface and implicit block calls are the same edges). Each function gets a bitmask: the capabilities of section 5.11 of the manual (`io`, `net`, `spawn`, `time`, `random`, `ffi`, `panic`) plus an internal global-write bit. Leaves are the standard library's runtime functions (their `//iron:caps`), builtins, `spawn`/parallel `for`, `extern func` (every capability) and library stub functions (their `//iron:caps`, every capability for a stub of format 4 or earlier); a worklist pushes each change to the callers and remembers, per capability, the edge that first brought it in, which is how `E0384` names the chain of calls. The same masks decide the `pure` and `readonly` checks (`E0242`, `E0278`). The bound of a function is its own hint, its object's, or the package's `caps` (`--caps`, `--caps-path`, written by `iron` from `iron.toml`). The pass is flow-insensitive and costs one visit of each function body plus the propagation, so it runs on every build and is not cached; `IRON_CAPS_AUDIT=1` makes it report each standard library runtime function that declares no capabilities.
 
@@ -253,6 +254,14 @@ consumer's own pass finds the method there and makes no second copy. It makes
 them for the instances of a generic object, which are its own.
 `tests/integration/stub_iface_defaults.sh` runs them.
 
+A free function of an archive has the same name in both builds
+(`plan_user_func_names`, `hir_lower.c`). Its HIR name starts with `@lib`,
+which no source name can do, and its C name with `Iron__iron_lib`.
+A private function also carries the package word from the stub's
+initialization and its length. The methods in either build cannot change
+these names, and two libraries can each define a private helper of the
+same name. An `extern func` keeps its C name.
+
 The two builds also each emit the types that cross between them. For an
 interface that means its tag enum, its union and its split list
 (`Iron_SplitList_<Iface>`), all of which a whole-program build shapes from
@@ -343,6 +352,8 @@ phi_eliminate  ->  array_param_modes  ->  array_repr_optimize
 8. **Strength reduction**: Detects affine `a*i + b` patterns in loop bodies (where `i` is an induction variable and `a`, `b` are loop-invariant). Replaces multiply with an induction variable that increments by `a` each iteration. Uses dominator tree and natural loop analysis infrastructure (nested loop tree with parent references).
 
 **Verified check elision (`elide_checks.c`, #1133):** before the analyses below, a release build with `elide_checks` on removes the generation checks and loop, receiver and interface pins of functions the borrow checker found fully verified (`Iron_BorrowFunc.elidable`, matched through `IronLIR_Func.source_decl`), for checks whose rules are all eligible in `src/analyzer/borrow_elide.c`. No rule is, so the pass removes nothing in a real build; `ironc_elide_measure` with `IRON_ELIDE_FORCE` exercises it for the differential oracle and the benchmarks. See `docs/dev/BORROW-CHECK.md`, "Dropping run-time checks".
+
+**Integer overflow checks (`overflow_ranges.c`, #3613):** in a build with `--check-overflow` the lowering marks the integer operators written in the source (`overflow_checked`; compiler-added arithmetic and `wrapping_add` and its like are not marked), and the emitter writes them as the `iron_ck_*` helpers of `iron_runtime.h`. A marked instruction can stop the program, so no pass drops it, moves it or merges it with one of another round. After inlining, `iron_lir_overflow_ranges` computes the values each integer can hold, takes the mark off an operator whose result always fits, and notes the loop counters that are never negative, which the emitter states to the C compiler so that it can prove more. `iron_lir_conditions_as_branches` keeps each side of `a or b` a branch of its own for the same reason. In any other build nothing is marked and both passes do nothing.
 
 **Post-optimization analysis (for C emission):**
 9. **Use-count analysis**: Counts references to each ValueId. Used by expression inlining.
@@ -444,6 +455,29 @@ compilation. A `--debug` build compiles the program in the link command
 objects are cached. Without the cache (`--no-c-cache`, `IRON_NO_C_CACHE=1`,
 an unwritable cache directory, or a failed compilation) the single clang
 command compiles every source as before.
+
+A default build (also with `--dev`) of a program with 2,000 functions or
+more cuts the generated C into units first (`src/cli/c_units.c`), each an
+entry of the object cache: they compile in parallel, and an edit inside one
+function compiles one of them. A source file with 1,000 functions is a unit
+of its own and the others are grouped by a hash of their path. The cut reads
+the finished C text as top-level items. A unit has its own functions and
+what they reach: prototypes, types, static helpers and literals are
+repeated, while module globals are defined in unit 0 and declared hidden
+elsewhere. What the cut cannot read, or units that do not compile or link,
+make the program one file as before. `--release`, `--debug` and
+`--debug-build` builds are always one file. `IRON_C_UNITS=force` cuts every
+default build by function and makes a cut that fails an error, which is how
+the corpus tests it (`tests/integration/c_units`); `IRON_C_UNITS=off` cuts
+none.
+
+Above it, `src/cli/result_cache.c` keeps the result of a whole `check`,
+`build` or `test` of a package. Its key and the argument for why a kept
+result cannot be stale are in `src/cli/result_cache.h`. It rests on
+`src/util/io_record.h`: a source of the compiler that reads a file, asks the
+file system or starts a program includes that header last, so the call is
+recorded (`test_command_cache_sources` fails otherwise), and a new flag of
+`ironc` is not cached until it is added to the list in `result_cache.c`.
 
 ---
 

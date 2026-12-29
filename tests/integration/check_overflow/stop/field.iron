@@ -1,0 +1,16 @@
+-- stops: 7 255 + 1 does not fit in UInt8
+object Dial {
+    var at: UInt8
+    init(at: UInt8) { self.at = at }
+
+    func turn() {
+        self.at += 1
+    }
+}
+
+func main() {
+    var d = Dial(254)
+    d.turn()
+    d.turn()
+    println("not reached {d.at}")
+}

@@ -1,0 +1,25 @@
+-- The handler of SIGBUS beside one that C code has (handler.c).
+import io
+
+extern func handlerInstall()
+extern func faultElsewhere()
+extern func faultSent()
+
+func read_all(file: shared MappedFile) -> Int {
+    var sum = 0
+    for b in file.bytes() { sum += Int(b) }
+    return sum
+}
+
+//iron:noborrow: It calls C.
+func main(args: [String]) {
+    val path = "mapped_h.txt"
+    IO.write_file(path, "0123456789".repeat(4000)).expect("written")
+    if args[0] == "before" { handlerInstall() }
+    val file = MappedFile.open(path).expect("maps")
+    if args[0] == "after" { handlerInstall() }
+    if args[1] == "elsewhere" { faultElsewhere() }
+    if args[1] == "sent" { faultSent() }
+    IO.write_file(path, "short").expect("written")
+    println("not reached {read_all(file)}")
+}

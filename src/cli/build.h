@@ -52,6 +52,10 @@ typedef struct {
     IronBuildTarget target;   /* --target=native|web|<os>-<arch>. Default IRON_TARGET_NATIVE. */
     const struct IronCrossTarget *cross_target; /* when target == IRON_TARGET_CROSS */
     bool            release;  /* --release flag. Native: clang -O3. Web: Phase 7 consumes for -Oz -flto -sASSERTIONS=0. */
+    /* --dev: the C is compiled at -O0 and everything else is as in a
+     * default build, so the program does the same and compiles faster. The
+     * web target and libraries are compiled so without it. */
+    bool            dev;
     bool            strict_v3; /* --strict-v3: Phase 88 BREAK gate (enables E0260..E0264 rejections) */
     bool            emit_archive;  /* Phase 94 LIB-01: produce target/lib<name>.a, not exe.
                                     * Pipeline: clang -c -o <obj>.o <c_file>, then llvm-ar (or ar
@@ -71,6 +75,9 @@ typedef struct {
      * lists them (`--iron-list`) and runs one (`--iron-test <n>`) instead
      * of the program's main. Other builds drop them after checking. */
     bool            test_mode;
+    const char     *program_c;     /* the generated C, set by iron_build for
+                                    * the compile step, which may cut it into
+                                    * units (c_units.h) */
     bool            quiet;         /* no "Built: <path>" line (iron test) */
     /* --borrow-audit: the program carries the stamp table of the borrow
      * audit (cli/borrow_audit.h). Also on for test builds and under
@@ -106,6 +113,12 @@ int iron_build(const char *source_path, const char *output_path,
  * ones `ironc test` starts). */
 void iron_warnings_as_errors_set(bool on);
 bool iron_warnings_as_errors(void);
+
+/* `--check-overflow` / `--no-check-overflow` (#3613): integer overflow stops
+ * the program, or wraps. Set by main when one was given, and then follows
+ * every build of the invocation, as above. Without either, a debug build
+ * (`--debug`, not `--release`) checks and any other wraps. */
+void iron_check_overflow_set(bool on);
 
 /* How many warnings of `diags` stop the build: none unless the setting is
  * on; otherwise every warning outside the standard library, whose warnings

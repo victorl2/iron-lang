@@ -285,6 +285,13 @@ typedef struct {
     /* Set by the type checker when some `x.take()` moves a local binding
      * (Iron_MethodCallExpr.moves_binding): the flow check of take_check.c has work to do. */
     bool          has_binding_take;
+    /* The text of each top-level declaration, those of generic instances
+     * after the others (parser/decl_text.h). NULL unless the parser was
+     * asked (Iron_Parser.want_text). */
+    struct Iron_DeclText *texts, *last_text;
+    /* What runs before main, including the libraries this one uses. */
+    uint8_t       initializer_caps;
+    bool          initializer_caps_known;
 } Iron_Program;
 
 /* ── Phase 3 NAV-15: sealed-AST contract debug enforcement ───────────────────
@@ -472,6 +479,11 @@ typedef struct {
      * which tokens are the declaration's. The borrow checker's result cache
      * keys on it (analyzer/borrow_cache.h). */
     uint64_t           token_hash;
+    /* What its text says, and which of the declarations of that text it is
+     * (parser/decl_text.h). NULL unless the parser was asked. */
+    struct Iron_DeclText *text;
+    int                text_part;
+    uint8_t            reuse;     /* for analyzer/check_reuse.c */
     /* A standard library function the program cannot reach: its body was
      * set aside for this analysis and `body` is an empty block
      * (analyzer/stdlib_reach.h). Its facts must never be read. */
@@ -579,6 +591,9 @@ typedef struct {
      * params[] holds only the declared parameters, there is no `self`. */
     bool               is_static;
     uint64_t           token_hash;   /* as Iron_FuncDecl.token_hash */
+    struct Iron_DeclText *text;      /* as Iron_FuncDecl.text */
+    int                text_part;
+    uint8_t            reuse;
     bool               body_elided;  /* as Iron_FuncDecl.body_elided */
     uint8_t            caps;         /* as Iron_FuncDecl.caps */
     bool               caps_known;
@@ -840,6 +855,18 @@ typedef struct {
     bool               match_arm_leaves_loop;
 } Iron_VarDecl;
 
+/* What the type checker proved about the operand that can make an operation
+ * stop the program: a divisor that is not zero, a shift count that is not
+ * negative, an index inside an array of fixed size. A node checked more
+ * than once is SAFE only when every check proved it. Read by
+ * `--report-panics` (analyzer/may.h); the code generated does not depend
+ * on it. */
+typedef enum {
+    IRON_OPERAND_UNCHECKED = 0,  /* no such operand, or never looked at */
+    IRON_OPERAND_SAFE,
+    IRON_OPERAND_MAY_STOP,
+} Iron_OperandProof;
+
 typedef struct {
     Iron_Span     span;
     Iron_NodeKind kind;  /* IRON_NODE_ASSIGN */
@@ -850,6 +877,7 @@ typedef struct {
      * receives it (Iron_VarDecl.match_result): an initialization, not a
      * reassignment. */
     bool          match_arm_value;
+    unsigned char operand_proof;  /* `x /= n`, `x <<= n`: see Iron_OperandProof */
 } Iron_AssignStmt;
 
 typedef struct {
@@ -1061,6 +1089,10 @@ typedef struct {
      * is never copied implicitly, and the value of its Ok moves out of it
      * (#2245). The call is lowered as that move, not as a call. */
     bool                result_moves;
+    /* Set by the type checker on `self` where a field of it is named
+     * (`self.x`) or a method is called on it (`self.m()`): not a use of the
+     * object as a whole (E0249 in an `init`, #3241). */
+    bool                names_part;
 } Iron_Ident;
 
 typedef struct {
@@ -1078,6 +1110,7 @@ typedef struct {
      * assignment mirrors the Phase 93 is_pub explicit-assignment audit
      * convention so future maintainers can grep all init sites at once. */
     bool               is_string_concat;
+    unsigned char      operand_proof;  /* see Iron_OperandProof */
 } Iron_BinaryExpr;
 
 typedef struct {
@@ -1235,6 +1268,7 @@ typedef struct {
     Iron_Node        **type_args;
     int                type_arg_count;
     bool               is_var_arg; /* given to a `var` parameter (see Iron_Ident) */
+    unsigned char      operand_proof;  /* see Iron_OperandProof */
 } Iron_IndexExpr;
 
 typedef struct {

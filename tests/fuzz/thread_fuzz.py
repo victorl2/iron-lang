@@ -110,7 +110,9 @@ plain, with `--closures`, with `--parallel`, with `--turns` and in a
 default build.
 With `--elements` as well, the lists whose elements the turns of a
 parallel `for` use hold such objects, and each element is reached through
-`get`: the turn's own is `xs.get(q)`.
+`get`: the turn's own is `xs.get(q)`. With `--mapped` too (#2575) each of
+those lists is the value of a map, `xs.get(0).get(q)`; the trees and the
+documented verdicts are the ones without it.
 
 With `--receivers` (#2453) every cell is a map behind a `shared` handle,
 written by `put` and read by `get_or`, and the globals that are cells are
@@ -2549,6 +2551,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
            if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') +
           (', own elements of a global list'
            if os.environ.get('THREAD_FUZZ_OWNED') == '1' else '') +
+          (', lists that a map holds' if tm.mapped() else '') +
           (', cells made by a function' if tm.made() else '') +
           (', tasks started by a lambda' if tm.started() else '') +
           (', cells that are maps' if tm.receivers() else '') +
@@ -2694,11 +2697,15 @@ SUITE = [
     (('OWNED',), {}, 400, 'plain'),
     (('OWNED', 'TURNS'), {'parallel': True}, 300, 'plain'),
     (('OWNED', 'WRAPPED'), {'parallel': True}, 200, 'plain'),
+    # #2575: a turn's own element of a list that is the value of a map.
+    (('LENT', 'ELEMENTS', 'MAPPED'), {'parallel': True}, 300, 'plain'),
+    (('LENT', 'ELEMENTS', 'MAPPED', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
 ]
 # A part of `suite` holds at most this many seeds: about 30 s on an
 # unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
 # whose limit is 900 s (#2452).
 PART_SEEDS = 2000
+SUITE_ENV += ('MAPPED',)
 
 
 def group_name(group):
@@ -2800,6 +2807,8 @@ def main(argv):
         os.environ['THREAD_FUZZ_RECEIVERS'] = '1'
     if '--lent' in argv:
         os.environ['THREAD_FUZZ_LENT'] = '1'
+    if '--mapped' in argv:
+        os.environ['THREAD_FUZZ_MAPPED'] = '1'
     if '--promised' in argv:
         os.environ['THREAD_FUZZ_PROMISED'] = '1'
     if '--elements' in argv:
