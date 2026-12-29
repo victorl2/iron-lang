@@ -4106,6 +4106,15 @@ if(Python3_FOUND)
     set_tests_properties(test_stdlib_elide_parity PROPERTIES
         LABELS "integration" PASS_REGULAR_EXPRESSION "stdlib_elide_parity OK"
         FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+    # A check without the passes only code generation and the reports read
+    # prints what one with all of them does (#3515).
+    add_test(NAME test_check_passes_parity
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/check_passes_parity.py
+                     $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4)
+    set_tests_properties(test_check_passes_parity PROPERTIES
+        LABELS "integration" PASS_REGULAR_EXPRESSION "check_passes_parity OK"
+        FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
 endif()
 # The kernel32 functions the Windows bundle ships for C adapters (#1796):
 # the probe imports exactly the listed names and runs under Wine.
