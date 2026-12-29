@@ -154,7 +154,7 @@ def check(ironc, work, name, want, text, runs):
     path = os.path.join(work, name + '.iron')
     with open(path, 'w') as f:
         f.write(text)
-    for mode in ([], ['--borrow-check=on'], ['--borrow-check=strict']):
+    for mode in (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict']):
         rc, out = run([ironc, 'check', path] + mode)
         codes = set(re.findall(r'error\[(E\d+)\]', out))
         if codes != ({'E0377'} if want == 'reject' else set()) or (rc != 0) != (want == 'reject'):
@@ -165,7 +165,7 @@ def check(ironc, work, name, want, text, runs):
     flag = [] if want == 'accept' else ['--no-borrow-check']
     with open(path, 'w') as f:
         f.write(text.replace('//iron:borrow\n', ''))
-    rc, out = run([ironc, 'build'] + flag + [path, '-o', binary], cwd=work)
+    rc, out = run([ironc, 'build', '--borrow-check=off'] + flag + [path, '-o', binary], cwd=work)
     if rc != 0:
         return f'{name}: does not build\n{out}'
     rc, out = run(['valgrind', '-q', '--error-exitcode=77', binary], cwd=work)

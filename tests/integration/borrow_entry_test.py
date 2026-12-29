@@ -9,6 +9,7 @@ each conclusion comes from; and that the counts of the package, which were
 there before, do not change with it. Prints "borrow_entry_test OK".
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -238,7 +239,11 @@ pub func unused() -> Int { return 1 }
 """)
 rc, out, err = run(IRON, "build", cwd=work / "lib")
 stubs = sorted((work / "lib/target").rglob("*.iron-stub"))
-check("the library builds", rc == 0 and len(stubs) == 1, out + err)
+if os.name == "nt":
+    check("a library is refused on Windows",
+          rc != 0 and "library packages cannot be built on Windows yet" in out + err, out + err)
+else:
+    check("the library builds", rc == 0 and len(stubs) == 1, out + err)
 rc, out, err = run(IRONC, "check", "--borrow-check=on", "--report-borrow=json", "src/lib.iron",
                    cwd=work / "lib")
 check("a library has no entry point of its own", json.loads(out)["entry"] is None, err)

@@ -274,7 +274,7 @@ def run_one(job):
     with open(os.path.join(d, 'x.iron'), 'w') as f:
         f.write(src)
     env = dict(os.environ, IRON_OFFLINE='1')
-    b = subprocess.run([ironc, 'build', 'x.iron', *flags, '-o', 'x.bin'], cwd=d, env=env,
+    b = subprocess.run([ironc, 'build', '--borrow-check=off', 'x.iron', *flags, '-o', 'x.bin'], cwd=d, env=env,
                        capture_output=True, text=True, timeout=300)
     if b.returncode != 0:
         return name, 'does not build', (b.stdout + b.stderr)[:400]
@@ -302,7 +302,7 @@ def check_is_quiet(ironc, work):
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, 'x.iron'), 'w') as f:
             f.write(program('optional', 'read', change, 'plain', 'function')[0])
-        b = subprocess.run([ironc, 'build', 'x.iron', '--emit-c'], cwd=d, env=dict(os.environ, IRON_OFFLINE='1'),
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', 'x.iron', '--emit-c'], cwd=d, env=dict(os.environ, IRON_OFFLINE='1'),
                            capture_output=True, text=True, timeout=300)
         path = os.path.join(d, '.iron-build', 'x.c')
         if b.returncode != 0 or not os.path.exists(path):

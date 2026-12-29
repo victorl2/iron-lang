@@ -169,19 +169,28 @@ void iron_init_cleanup_register(IronInitCleanupEntry *entry,
                                  void *field_ptr);
 ```
 
-Called from generated init-body C immediately after each field assignment
-(`IRON_LIR_SET_FIELD` in an init-method LIR body). Pushes `entry` onto the
-TLS `iron_init_cleanup_top` linked list:
+Called from generated init-body C immediately after each store of a field of
+`self` whose type has a destructor (`IRON_LIR_SET_FIELD` on parameter 1 of a
+function with `is_init`, `init_cleanup_field` in `emit_c.c`). A field of any
+other object is not registered.
+
+An init has one entry per such field in its own frame, zero on entry, and
+keeps the head of the list as it found it:
 
 ```c
-entry->drop_fn = drop_fn;
-entry->field_ptr = field_ptr;
-entry->prev = iron_init_cleanup_top;
-iron_init_cleanup_top = entry;
+IronInitCleanupEntry _iron_cleanup[2] = {{0}};
+IronInitCleanupEntry *_iron_cleanup_saved = iron_init_cleanup_top;
+...
+iron_init_cleanup_register(&_iron_cleanup[0], (void (*)(void *))Iron_Res_drop, &(_v1->r));
+...
+iron_init_cleanup_top = _iron_cleanup_saved;
+return;
 ```
 
-The `IronInitCleanupEntry` structs are stack-allocated in the generated
-init function; no heap allocation is required.
+So two threads, or two runs of one init on one thread, never share an entry,
+and an init that another init calls leaves the entries of its caller on the
+list. Registering an entry that is linked already does nothing: a field that
+is stored twice, or in a loop, is dropped once.
 
 ### Run-and-clear function
 
@@ -190,29 +199,18 @@ void iron_init_cleanup_run_and_clear(void);
 ```
 
 Called from `iron_panic.c`'s panic path when a panic fires while
-`iron_init_cleanup_top != NULL` (indicating a panic-mid-init context). Walks
-the TLS linked list in LIFO order, calling `entry->drop_fn(entry->field_ptr)`
-for each registered field, then unconditionally resets
-`iron_init_cleanup_top = NULL` (Pitfall 5: always reset to avoid stale
-entries leaking across test harness runs).
+`iron_init_cleanup_top != NULL` (an init is running on this thread). Takes
+each entry off the list, the last one first, and then calls
+`entry->drop_fn(entry->field_ptr)`: a drop block that panics itself is not run
+again.
 
-### Limitation in v3.0-alpha.1
+### What is covered
 
-Iron's compiler always inlines `init` method calls as compound literals
-(`Multi(true)` → `(Iron_Multi){.first = true}`), making the `multi_init`
-C function dead code. The `iron_init_cleanup_register` machinery is
-correctly emitted in the LIR body of `*_init` functions but is not
-exercised end-to-end by the current corpus. Full panic-mid-init coverage
-requires either:
-
-- A compiler change to emit init calls as real function calls (not compound
-  literals) for objects with complex init bodies, OR
-- A Phase 32 `defer` integration that instruments the partial-init path
-  explicitly.
-
-This limitation is documented here. The `iron_init_cleanup_register` and
-`iron_init_cleanup_run_and_clear` functions are compiled and linked into
-every generated binary, ready for Phase 32 consumption.
+`init` is emitted as a function and the cleanup runs in it, for a named init
+too; `tests/integration/init_cleanup_matrix.py` holds the cases. Only a field
+whose type is an object with a destructor is registered. A field that is an
+optional, a list, a tuple, an enum, an array or an interface value is not: the
+program stops without the `drop` blocks of what such a field holds.
 
 ---
 

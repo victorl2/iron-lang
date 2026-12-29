@@ -1,0 +1,52 @@
+-- B3, every build (#1738): the subject of a `match` lies nine steps down, and
+-- the arm replaces what it is in before it reads the payload.
+enum Bag {
+    Items([Int]),
+    Empty
+}
+object A { 
+    var b: Bag
+    init() { self.b = Bag.Items([1, 2, 3]) }
+}
+object B {
+    var c: A
+    init() { self.c = A() }
+}
+object C {
+    var c: B
+    init() { self.c = B() }
+}
+object D {
+    var c: C
+    init() { self.c = C() }
+}
+object E {
+    var c: D
+    init() { self.c = D() }
+}
+object F {
+    var c: E
+    init() { self.c = E() }
+}
+object G {
+    var c: F
+    init() { self.c = F() }
+}
+object H {
+    var c: G
+    init() { self.c = G() }
+}
+object I {
+    var c: H
+    init() { self.c = H() }
+}
+func main() {
+    var w = I()
+    match w.c.c.c.c.c.c.c.c.b {
+        Bag.Items(xs) -> {
+            w = I()
+            println("{xs[0]}")
+        }
+        Bag.Empty -> println("none")
+    }
+}

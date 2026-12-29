@@ -239,7 +239,7 @@ def run_cell(ironc, work, cell):
     exe = os.path.join(work, name + '.out')
     with open(src, 'w') as f:
         f.write(program(*cell))
-    b = subprocess.run([ironc, 'build', src, '-o', exe], cwd=work, capture_output=True, text=True, timeout=300)
+    b = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], cwd=work, capture_output=True, text=True, timeout=300)
     if b.returncode != 0:
         return name + ': does not build: ' + (b.stderr + b.stdout)[:400]
     r = subprocess.run(['valgrind', '-q', '--error-exitcode=77', exe], cwd=work, capture_output=True, text=True,

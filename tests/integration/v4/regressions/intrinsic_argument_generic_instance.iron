@@ -1,0 +1,62 @@
+-- An argument of a method of a view, a number or a StringBuilder, or of a
+-- function of a type (`Hint.likely`), reads a list of a generic object: it
+-- is typed again once the instance exists (#2722).
+object Gb[T] {
+    val v: T
+}
+
+object Row {
+    var xs: [Gb[Int]]
+    init() { self.xs = [Gb[Int](1), Gb[Int](2), Gb[Int](3)] }
+    func rest() -> Int { return self.xs.view().slice(1, self.xs.len()).len() }
+}
+
+func size(xs: [Gb[Bool]]) -> Int {
+    val v = xs.view().slice(0, xs.len())
+    return v.len()
+}
+
+func nested(xs: [[Gb[Bool]]]) -> Int {
+    return xs.view().slice(0, xs.len()).len()
+}
+
+func in_map(xs: [Map[String, [Gb[Bool]]]]) -> Int {
+    return xs.view().slice(0, xs.len()).len()
+}
+
+func looped(xs: [Gb[Int]]) -> Int {
+    var total = 0
+    for g in xs.view().slice(0, xs.len()) { total += g.v }
+    return total
+}
+
+func element(xs: [Gb[Int]], ns: [Int]) -> Int {
+    return ns.view().slice(xs[0].v, xs.len()).len()
+}
+
+func bits(xs: [Gb[Int]]) -> Int { return 1.rotate_left(xs.len()) }
+
+func hinted(xs: [Gb[Int]]) -> Bool { return Hint.likely(xs.len() == 3) }
+
+func text(xs: [Gb[Int]]) -> String {
+    var sb = StringBuilder.with_capacity(xs.len())
+    sb.push_int(xs.len())
+    sb.push_int(xs[1].v)
+    return sb.finish()
+}
+
+func same[T](xs: [Gb[T]]) -> Int { return xs.view().slice(0, xs.len()).len() }
+
+func main() {
+    var xs: [Gb[Bool]] = []
+    xs.push(Gb[Bool](true))
+    println("{size(xs)}")
+    val rows: [[Gb[Bool]]] = [[Gb[Bool](true)], []]
+    println("{nested(rows)}")
+    var m: Map[String, [Gb[Bool]]] = Map()
+    m.put("a", [Gb[Bool](false)])
+    println("{in_map([m.copy()])}")
+    val ns = [Gb[Int](1), Gb[Int](2), Gb[Int](3)]
+    println("{looped(ns)} {element(ns, [7, 8, 9])} {bits(ns)} {hinted(ns)} {text(ns)}")
+    println("{Row().rest()} {same[Int](ns)} {same[Bool](xs)}")
+}
