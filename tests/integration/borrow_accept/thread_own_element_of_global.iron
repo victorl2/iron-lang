@@ -1,0 +1,95 @@
+-- #3284: a turn of a parallel `for` over a range writes its own element of
+-- a global list, `G[i]` with `i` the variable of the loop. No other turn
+-- writes it, and nothing here lets a turn or a task reach the list in
+-- another way while the loop runs: each loop is judged as one over a local
+-- list is. What the program does with the lists before and after a loop,
+-- by name, through a function or by a task that uses neither, is no part of
+-- it.
+object Board {
+    var cells: [Int]
+    var weights: [Int]
+    init() {
+        self.cells = [0, 0, 0, 0]
+        self.weights = [1, 2, 3, 4]
+    }
+}
+
+object Part {
+    val k: Int
+    drop { eat(self.k) }
+}
+
+var SQUARES: [Int] = [0, 0, 0, 0]
+var COUNTS: [Int] = [1, 1, 1, 1]
+var ROWS: [[Int]] = [[], [], [], []]
+var NAMES: [String] = ["", "", "", ""]
+var BOARD: Board = Board()
+var SCALE = 3
+
+func eat(n: Int) {
+    if n < 0 { println("{n}") }
+}
+
+func square(x: Int) -> Int { return x * x }
+
+func scaled(x: Int) -> Int { return x * SCALE }
+
+func raise(var x: Int, by: Int) { x += by }
+
+func total(xs: [Int]) -> Int {
+    var n = 0
+    for x in xs { n += x }
+    return n
+}
+
+func refill(from: Int) {
+    for i in range(4) parallel {
+        SQUARES[i] = from + i
+    }
+}
+
+func main() {
+    for i in range(4) parallel {
+        SQUARES[i] = i * i
+    }
+    println("{SQUARES[3]} {total(SQUARES)}")
+    -- the element read back, the length, the operators, a `var` parameter
+    for i in range(4) parallel {
+        COUNTS[i] = COUNTS[i] + COUNTS.len()
+        COUNTS[i] += i
+        raise(COUNTS[i], 1)
+    }
+    for c in COUNTS { println("{c}") }
+    -- a function that uses no global of the loop, and one that reads
+    -- another; a value whose `drop` block runs in the turn
+    for i in range(4) parallel {
+        val part = Part(i)
+        SQUARES[i] = square(part.k) + scaled(i)
+    }
+    println("{total(SQUARES)}")
+    -- an element that is a list
+    for i in range(4) parallel {
+        ROWS[i].push(i)
+        ROWS[i].push(i + 1)
+    }
+    for row in ROWS { println("{total(row)}") }
+    for i in range(4) parallel {
+        ROWS[i] = [i, i, i]
+        NAMES[i] = "turn {i}"
+    }
+    println("{total(ROWS[3])} {NAMES[2]}")
+    -- a list in an object, beside another list of the same object
+    for i in range(4) parallel {
+        BOARD.cells[i] = BOARD.weights[i] * 10
+    }
+    println("{total(BOARD.cells)}")
+    -- the loop in a function, beside a task that uses none of these,
+    val other = spawn("other") {
+        eat(square(4))
+        return 0
+    }
+    refill(10)
+    await other
+    SQUARES.push(100)
+    println("{total(SQUARES)} {SQUARES.contains(13)}")
+}

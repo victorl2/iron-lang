@@ -1,0 +1,26 @@
+-- B7: the task reads a list parameter while the function writes the global
+-- it was given (#3494). The call that makes the two one is the error.
+object Book {
+    var bids: [Int]
+    var last: Int
+    init() {
+        self.bids = [0, 0]
+        self.last = 0
+    }
+}
+
+var feed: Book = Book()
+
+//iron:borrow
+func publish(bids: [Int]) {
+    val reader = spawn("reader") {
+        println("{bids[0]}")
+    }
+    feed.bids[0] = 7
+    await reader
+}
+
+//iron:borrow
+func main() {
+    publish(feed.bids)
+}
