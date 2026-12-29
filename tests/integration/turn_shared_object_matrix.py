@@ -383,7 +383,6 @@ LOCKED = {
     'own_lock_helper': 'raise_desk(desk)',
     'lock_of_another': 'val d = desk; val g = d.gate.lock(); poke(page)',
     'lock_of_another_returned': 'val g = the_desk().gate.lock(); val h = page; h.n += 1',
-    'beside_a_lock_holder': 'val d = desk; d.n += 1; TOTAL += 1',
     'lock_given': 'enter(GATE)',
     'kept_in_lock': 'val g = kept.lock(); val h = g.get(); h.n += 1',
     'atomic': 'while not stop.compare_and_set(false, true) {}; val h = page; h.n += 1; stop.set(false)',
@@ -393,6 +392,8 @@ KNOWN = {
     'fixed_element': 'val h = pages[0]; h.n += 1',
     'list_of_one': 'val xs = [page]; val h = xs[0]; h.n += 1',
     'every_element': 'for h in pages { h.n += 1 }',
+    # the function names a global that holds a lock, which it does not take
+    'beside_a_lock_holder': 'val d = desk; d.n += 1; TOTAL += 1',
     # how far it is differs, or not
     'last_of_chain': 'var h = linked; while h.next != null { val k = h.next; if k != null { h = k } }; h.n += 1',
     # a part of a new value that a call made
@@ -416,7 +417,7 @@ def program(stmts, locks, bound):
 def cells():
     for kind, table in (('race', RACES), ('own', OWN), ('locked', LOCKED), ('known', KNOWN)):
         for name, stmts in table.items():
-            yield kind, name, program(stmts, kind == 'locked', False)
+            yield kind, name, program(stmts, kind == 'locked' or 'desk' in stmts, False)
     for kind, table, names in (('race', RACES, LAMBDA),):
         for name in names:
             yield kind, 'lambda_' + name, program(table[name], False, True)
@@ -449,8 +450,9 @@ def one(tool, work, cell, sanitize):
         quiet = exe + '.quiet'
         with open(quiet, 'w', encoding='utf-8') as f:
             f.write('race:iron_init_cleanup\n')
-        code, out = run([exe], env=dict(os.environ, TSAN_OPTIONS=f'exitcode=0 suppressions={quiet}'))
-        return [f'{kind} {name}: ' + ('a race' if 'ThreadSanitizer: data race' in out else 'no report')]
+        env = dict(os.environ, TSAN_OPTIONS=f'exitcode=0 suppressions={quiet}')
+        seen = any('ThreadSanitizer: data race' in run([exe], env=env)[1] for _ in range(8))
+        return [f'{kind} {name}: ' + ('a race' if seen else 'no report')]
     bad = []
     for mode in ('off', 'on', 'strict') if kind == 'race' else ('off',):
         code, errors, out = check(tool, path, mode)
