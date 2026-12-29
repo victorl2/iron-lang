@@ -2292,7 +2292,24 @@ static int stub_write(Iron_Program *prog, FILE *out, const char *pkg_name,
     fprintf(out, "\n");
     g_stub_borrow = borrow;
     g_stub_package = pkg_name;
-    int emitted = stub_print(prog, out, globals);
+    /* Analysis and lowering need the imported stubs. The output stub
+     * describes this archive only. Filter both lists before collecting
+     * public declarations, their private dependencies and methods, so
+     * naming a type from another stub cannot pull it back in (#3074). */
+    Iron_Program own = { .kind = IRON_NODE_PROGRAM };
+    for (int i = 0; prog && i < prog->decl_count; i++) {
+        Iron_Node *d = prog->decls[i];
+        if (d && !iron_origin_is_library_stub(d->span.filename)) arrput(own.decls, d);
+    }
+    for (int i = 0; prog && i < prog->generic_template_count; i++) {
+        Iron_Node *d = prog->generic_templates[i];
+        if (d && !iron_origin_is_library_stub(d->span.filename)) arrput(own.generic_templates, d);
+    }
+    own.decl_count = (int)arrlen(own.decls);
+    own.generic_template_count = (int)arrlen(own.generic_templates);
+    int emitted = stub_print(&own, out, globals);
+    arrfree(own.generic_templates);
+    arrfree(own.decls);
     g_stub_borrow = NULL;
     g_stub_package = NULL;
     /* The initialization of the library, which a program that uses the
