@@ -1514,6 +1514,41 @@ bool iron_type_holds_interface(const Iron_Type *t) {
     return holds_interface(t, NULL, false);
 }
 
+static bool inline_handle(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, inline_handle(t, &start));
+    if (!t) return false;
+    /* (the implementors of an interface are not looked at) */
+    if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_INTERFACE) return true;
+    if (t->kind == IRON_TYPE_NULLABLE) return inline_handle(t->nullable.inner, seen);
+    if (t->kind == IRON_TYPE_ARRAY)
+        return (t->array.size >= 0 || t->array.is_bounded) && inline_handle(t->array.elem, seen);
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (inline_handle(t->tuple.elem_types[i], seen)) return true;
+        return false;
+    }
+    if (t->kind == IRON_TYPE_ENUM) {
+        if (!t->enu.decl || !t->enu.variant_payload_types || !iron_type_enter(seen, t)) return false;
+        for (int j = 0; j < t->enu.decl->variant_count; j++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[j];
+            for (int k = 0; t->enu.variant_payload_types[j] && k < ev->payload_count; k++)
+                if (inline_handle(t->enu.variant_payload_types[j][k], seen)) return true;
+        }
+        return false;
+    }
+    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl || !iron_type_enter(seen, t)) return false;
+    for (int i = 0; i < t->object.decl->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)t->object.decl->fields[i];
+        if (f && inline_handle(f->resolved_type ? f->resolved_type : f->field_type_cached, seen))
+            return true;
+    }
+    return false;
+}
+
+bool iron_type_has_inline_handle(const Iron_Type *t) {
+    return inline_handle(t, NULL);
+}
+
 bool iron_type_held_interface(const Iron_Type *t) {
     return holds_interface(t, NULL, true);
 }

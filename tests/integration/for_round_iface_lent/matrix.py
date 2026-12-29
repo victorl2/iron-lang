@@ -9,7 +9,7 @@ round pins nothing for that. A value that owns only lists is pinned by the
 call it is lent to; one with a part that is never copied (a
 `StringBuilder`, a `nocopy` object) is lent where it lies and had no keep:
 the callee took a view of its parameter, something it called made the
-builder or the list grow, and a default build read freed memory. The call
+builder or the list grow, and a build without the checker read freed memory. The call
 now keeps what the value owns, from when it is made to when it returns.
 A part that is an interface value had no keep either; it is kept from
 where it is written (`kid`, kid_program).
@@ -258,7 +258,7 @@ def sh(cmd, cwd=None, timeout=300):
 
 
 def checked(ironc, path):
-    r = sh([ironc, 'check', path])
+    r = sh([ironc, 'check', '--borrow-check=off', path])
     codes = set(re.findall(r'error\[(E\d+)\]', r.stdout + r.stderr))
     if r.returncode != 0 and codes != {'E0377'}:
         return f'rejected, not by E0377 alone: {sorted(codes)}'
@@ -335,7 +335,7 @@ def run_fixture(ironc, work, path, flavor):
     if problem is None and kind == 'quiet' and not flavor:
         copy = os.path.join(work, stem + '.iron')
         shutil.copy(path, copy)
-        r = sh([ironc, 'build', '--emit-c', copy], cwd=work)
+        r = sh([ironc, 'build', '--borrow-check=off', '--emit-c', copy], cwd=work)
         c = os.path.join(work, '.iron-build', stem + '.c')
         if r.returncode != 0 or not os.path.exists(c):
             return name, 'no C written'

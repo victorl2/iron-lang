@@ -669,6 +669,10 @@ static void worknote( note * nptr, channel * cptr, char t, jar_mod_context_t * m
             x*16+y are from 0 to 127.
             */
 
+            // Iron: a jump back is how a song starts again, and jar_mod_max_samples() waits for that
+            if( (effect & 0xFF) <= mod->tablepos || (effect & 0xFF) >= mod->song.length )
+                mod->loopcount++;
+
             mod->tablepos = (effect & 0xFF);
             if(mod->tablepos >= mod->song.length)
             {
@@ -699,11 +703,14 @@ static void worknote( note * nptr, channel * cptr, char t, jar_mod_context_t * m
             */
 
             mod->patternpos = ( ((effect>>4)&0xF)*10 + (effect&0xF) ) * mod->number_of_channels;
+            if( mod->patternpos >= 64*mod->number_of_channels )
+                mod->patternpos = 0; // Iron: a pattern has 64 divisions
             mod->jump_loop_effect = 1;
             mod->tablepos++;
             if(mod->tablepos >= mod->song.length)
             {
                 mod->tablepos = 0;
+                mod->loopcount++; // Iron: the song starts again
             }
 
         break;
@@ -1120,6 +1127,7 @@ static bool jar_mod_load( jar_mod_context_t * modctx, void * mod_data, int mod_d
     unsigned short t;
     sample *sptr;
     unsigned char * modmemory,* endmodmemory;
+    long patternsize;
 
     modmemory = (unsigned char *)mod_data;
     endmodmemory = modmemory + mod_data_size;
@@ -1130,6 +1138,9 @@ static bool jar_mod_load( jar_mod_context_t * modctx, void * mod_data, int mod_d
     {
         if( modctx )
         {
+            if( mod_data_size < 1084 )
+                return 0; // Iron: shorter than the header
+
             memcopy(&(modctx->song), modmemory, 1084);
 
             i = 0;
@@ -1162,17 +1173,26 @@ static bool jar_mod_load( jar_mod_context_t * modctx, void * mod_data, int mod_d
             if( modmemory >= endmodmemory )
                 return 0; // End passed ? - Probably a bad file !
 
+            if( modctx->song.length > 128 )
+                return 0; // Iron: more positions than the table has
+
+            patternsize = 256*modctx->number_of_channels;
+
             // Patterns loading
             for (i = max = 0; i < 128; i++)
             {
+                if( modctx->song.patterntable[i] >= 128 )
+                    return 0; // Iron: there is no such pattern
+
                 while (max <= modctx->song.patterntable[i])
                 {
-                    modctx->patterndata[max] = (note*)modmemory;
-                    modmemory += (256*modctx->number_of_channels);
-                    max++;
-
-                    if( modmemory >= endmodmemory )
+                    // Iron: compared before the pointer moves
+                    if( endmodmemory - modmemory <= patternsize )
                         return 0; // End passed ? - Probably a bad file !
+
+                    modctx->patterndata[max] = (note*)modmemory;
+                    modmemory += patternsize;
+                    max++;
                 }
             }
 
@@ -1194,14 +1214,19 @@ static bool jar_mod_load( jar_mod_context_t * modctx, void * mod_data, int mod_d
 
                 if (sptr->length == 0) continue;
 
+                // Iron: compared before the pointer moves
+                if( endmodmemory - modmemory < sptr->length )
+                    return 0; // End passed ? - Probably a bad file !
+
                 modctx->sampledata[i] = (char*)modmemory;
                 modmemory += sptr->length;
 
+                // Iron: a loop that starts after the sample is none
+                if (sptr->reppnt > sptr->length)
+                    sptr->reppnt = sptr->replen = 0;
+
                 if (sptr->replen + sptr->reppnt > sptr->length)
                     sptr->replen = sptr->length - sptr->reppnt;
-
-                if( modmemory > endmodmemory )
-                    return 0; // End passed ? - Probably a bad file !
             }
 
             // States init
@@ -1366,7 +1391,8 @@ void jar_mod_fillbuffer( jar_mod_context_t * modctx, short * outbuffer, unsigned
                         {
                             if( (cptr->samppos>>10) >= (unsigned long)(cptr->replen+cptr->reppnt) )
                             {
-                                cptr->samppos = ((unsigned long)(cptr->reppnt)<<10) + (cptr->samppos % ((unsigned long)(cptr->replen+cptr->reppnt)<<10));
+                                // Iron: what is past the end, counted from the start of the loop, however far it is
+                                cptr->samppos = ((unsigned long)(cptr->reppnt)<<10) + ((cptr->samppos - ((unsigned long)(cptr->replen+cptr->reppnt)<<10)) % ((unsigned long)(cptr->replen)<<10));
                             }
                         }
 
@@ -1542,7 +1568,12 @@ mulong jar_mod_load_file(jar_mod_context_t * modctx, const char* filename)
             fclose(f);
 
             if(!jar_mod_load(modctx, (void *)modctx->modfile, fsize)) fsize = 0;
-        } else fsize = 0;
+        }
+        else
+        {
+            fclose(f); // Iron
+            fsize = 0;
+        }
     }
     return fsize;
 }
@@ -1561,9 +1592,24 @@ mulong jar_mod_max_samples(jar_mod_context_t * ctx)
     mint buff[2];
     mulong len;
     mulong lastcount = ctx->loopcount;
+    mulong skipped;
+    mulong divisions = 0;
     
-    while(ctx->loopcount <= lastcount)
+    // Iron: only the first sample of a division can change where the song is, so the others are counted and not
+    // mixed. A song can also turn round inside a pattern for ever: it is given the time to play every division of
+    // 128 patterns 16 times (the most a pattern loop repeats)
+    while(ctx->loopcount <= lastcount && divisions < 128*64*16)
+    {
+        if( ctx->patternticks <= ctx->patternticksaim )
+        {
+            skipped = ctx->patternticksaim + 1 - ctx->patternticks;
+            ctx->patternticks += skipped;
+            ctx->samplenb += skipped;
+        }
+
         jar_mod_fillbuffer(ctx, buff, 1, 0);
+        divisions++;
+    }
     
     len = ctx->samplenb;
     jar_mod_seek_start(ctx);

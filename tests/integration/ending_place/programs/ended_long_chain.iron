@@ -1,0 +1,34 @@
+-- Long chains of shared objects, one released inside the other: a local
+-- one while the program runs, and two in globals at its end, where the
+-- objects keep their memory. Neither may need more stack than before.
+var ended = 0
+object Plain { var id: Int
+    var text: String
+    var next: shared Plain?
+    init(id: Int, next: shared Plain?) { self.id = id
+        self.text = "plain {id}"
+        self.next = next } }
+object Coded { var next: shared Coded?
+    init(next: shared Coded?) { self.next = next }
+    drop { ended = ended + 1 } }
+object Last { var k: Int
+    init() { self.k = 1 }
+    drop { println("ended {ended}")
+        println("[{first()}]") } }
+func first() -> String {
+    val p = plain
+    if p != null { return p.text }
+    return "null" }
+var last = Last()
+var plain: shared Plain? = null
+var coded: shared Coded? = null
+func chain(count: Int) -> shared Plain? {
+    var head: shared Plain? = null
+    for i in range(count) { head = shared Plain(i, head) }
+    return head }
+func work() { val local = chain(60000)
+    if local != null { println("local {local.id}") } }
+func main() { work()
+    plain = chain(60000)
+    for i in range(50000) { coded = shared Coded(coded) }
+    println("end") }

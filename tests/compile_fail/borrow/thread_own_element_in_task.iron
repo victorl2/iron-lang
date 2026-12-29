@@ -1,0 +1,11 @@
+-- #3284: the loop is in a task: nothing says what runs beside it.
+var G: [Int] = [0, 0, 0, 0]
+//iron:borrow
+func main() {
+    val t = spawn("t") {
+        for i in range(4) parallel { G[i] = i }
+        return 0
+    }
+    G[0] = 7
+    await t
+}

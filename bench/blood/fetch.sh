@@ -9,8 +9,9 @@
 #             gen_corpus.py writes
 #   src/      the Blood sources (v0.0.25) and its benchmark repository, at
 #             the commits below
-#   deps/     libdeflate 1.27 and fast_float 9.0.1, the references of
-#             Blood's benchmarks
+#   deps/     libdeflate 1.27, fast_float 9.0.1 and simdjson 5.4.1, the
+#             references of Blood's benchmarks, and the release programs
+#             of ripgrep 16.0.0 and jq 1.8.2
 #
 # The Blood compiler is not installed by this script; see README.md.
 #
@@ -44,9 +45,30 @@ get https://sun.aei.polsl.pl/~sdeor/corpus/silesia.zip "$dir/data/silesia.zip"
 get https://github.com/ebiggers/libdeflate/archive/refs/tags/v1.27.tar.gz "$dir/deps/libdeflate-1.27.tar.gz"
 mkdir -p "$dir/deps/fast_float"
 get https://github.com/fastfloat/fast_float/releases/download/v9.0.1/fast_float.h "$dir/deps/fast_float/fast_float.h"
-(cd "$dir" && if command -v sha256sum >/dev/null; then sha256sum -c --quiet "$here/SHA256SUMS"; else shasum -a 256 -c --quiet "$here/SHA256SUMS"; fi) ||
-    { echo "fetch.sh: checksum mismatch (see $here/SHA256SUMS)" >&2; exit 1; }
+mkdir -p "$dir/deps/simdjson"
+for f in simdjson.h simdjson.cpp; do
+    get "https://raw.githubusercontent.com/simdjson/simdjson/v5.4.1/singleheader/$f" "$dir/deps/simdjson/$f"
+done
+# The two prebuilt tools differ from system to system, so their sums are here.
+mkdir -p "$dir/deps/tools"
+RG=https://github.com/BurntSushi/ripgrep/releases/download/16.0.0 JQ=https://github.com/jqlang/jq/releases/download/jq-1.8.2
+case $(uname -sm) in
+    "Darwin arm64")
+        rg=ripgrep-16.0.0-aarch64-apple-darwin rg_sum=5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1
+        jq=jq-macos-arm64 jq_sum=2d75340ba57a4b4b4c8708a21c2dc8e958a48aaa8bba13b27f77f6e4c0eca07e ;;
+    "Linux x86_64")
+        rg=ripgrep-16.0.0-x86_64-unknown-linux-musl rg_sum=54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0
+        jq=jq-linux-amd64 jq_sum=b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f ;;
+    *) echo "fetch.sh: only macOS on arm64 and Linux on x86-64" >&2; exit 1 ;;
+esac
+get "$RG/$rg.tar.gz" "$dir/deps/tools/$rg.tar.gz"
+get "$JQ/$jq" "$dir/deps/tools/$jq"
+printf '%s  %s\n' $rg_sum "deps/tools/$rg.tar.gz" $jq_sum "deps/tools/$jq" > "$dir/deps/tools/SHA256SUMS"
+(cd "$dir" && cat "$here/SHA256SUMS" deps/tools/SHA256SUMS > deps/SHA256SUMS && if command -v sha256sum >/dev/null; then sha256sum -c --quiet deps/SHA256SUMS; else shasum -a 256 -c --quiet deps/SHA256SUMS; fi) ||
+    { echo "fetch.sh: checksum mismatch (see $dir/deps/SHA256SUMS)" >&2; exit 1; }
 [ -d "$dir/deps/libdeflate-1.27" ] || tar -xzf "$dir/deps/libdeflate-1.27.tar.gz" -C "$dir/deps"
+[ -x "$dir/deps/tools/rg" ] || tar -xzf "$dir/deps/tools/$rg.tar.gz" -C "$dir/deps/tools" --strip-components 1 "$rg/rg"
+[ -x "$dir/deps/tools/jq" ] || { cp "$dir/deps/tools/$jq" "$dir/deps/tools/jq"; chmod +x "$dir/deps/tools/jq"; }
 checkout blood 427981f4d5a53da52eaa1f70b75170bd23c2de46 "$dir/src/blood"
 checkout blood-benchmarks 0e90979cd3e180ba52350dc0aea21c9154237f90 "$dir/src/blood-benchmarks"
 echo "$dir"

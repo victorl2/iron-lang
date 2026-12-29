@@ -1,0 +1,21 @@
+-- B7: the task reads the book through a checked pointer while its owner
+-- writes it by name (#3494).
+object Book {
+    var bids: [Int]
+    var last: Int
+    init() {
+        self.bids = [0, 0]
+        self.last = 0
+    }
+}
+
+//iron:borrow
+func main() {
+    var book = Book()
+    val p: *Book = book
+    val reader = spawn("reader") {
+        println("{p.last}")
+    }
+    book.last = 7
+    await reader
+}

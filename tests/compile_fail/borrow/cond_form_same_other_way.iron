@@ -1,0 +1,27 @@
+// The same condition written the other way round (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+//iron:borrow
+func read(x: Int, y: Int) {
+    val a = heap P(1)
+    val b = heap P(2)
+    var v = V(b)
+    if x < y {
+        v = V(a)
+    }
+    free a
+    if not (x >= y) {
+        println("{v.p.hp}")
+    }
+    free b
+}
+func main() {
+    read(1, 2)
+}

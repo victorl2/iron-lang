@@ -1,0 +1,2 @@
+error[E0379]: a turn of the parallel `for` writes a `shared Cell` it reaches through a binding of its own, and the checker cannot tell it from the `Cell` another turn uses at the same time
+error[E0380]: the parallel `for` reads the global `CELLS`, which is written without a lock

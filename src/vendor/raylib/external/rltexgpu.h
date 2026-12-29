@@ -208,11 +208,34 @@ void get_gl_texture_formats(int format, unsigned int *gl_internal_format, unsign
 // Module Functions Definition
 //----------------------------------------------------------------------------------
 #if defined(RLTEXGPU_SUPPORT_DDS)
+// Iron: the bytes of an image with its mipmaps, as raylib counts them when it reads the pixels, or 0 when the header
+// asks for a size or a number of mipmaps no image has, or for more than the `left` bytes that follow it in the file.
+// block_bytes is 0 for a format without blocks
+static int dds_data_size(unsigned int width, unsigned int height, unsigned int mips, int pixel_bytes, int block_bytes, unsigned int left)
+{
+    unsigned long long size = 0;
+
+    if ((width < 1) || (height < 1) || (width > 0x1000000) || (height > 0x1000000)) return 0;
+
+    for (unsigned int i = 0; i < mips; i++)
+    {
+        if (block_bytes > 0) size += (unsigned long long)((width + 3)/4)*((height + 3)/4)*block_bytes;
+        else size += (unsigned long long)width*height*pixel_bytes;
+
+        if ((size > left) || (size > 0x7fffffff)) return 0;
+        if ((width == 1) && (height == 1) && (i + 1 < mips)) return 0;  // No level after the one of one pixel
+
+        if (width > 1) width /= 2;
+        if (height > 1) height /= 2;
+    }
+
+    return (int)size;
+}
+
 // Loading DDS from memory image data (compressed or uncompressed)
 void *rl_load_dds_from_memory(const unsigned char *file_data, unsigned int file_size, int *width, int *height, int *format, int *mips)
 {
     void *image_data = RLTEXGPU_NULL;  // Image data pointer
-    int image_pixel_size = 0;           // Image pixel size
 
     unsigned char *file_data_ptr = (unsigned char *)file_data;
 
@@ -259,7 +282,7 @@ void *rl_load_dds_from_memory(const unsigned char *file_data, unsigned int file_
         unsigned int reserved2;
     } dds_header;
 
-    if (file_data_ptr != RLTEXGPU_NULL)
+    if ((file_data_ptr != RLTEXGPU_NULL) && (file_size >= 4 + sizeof(dds_header)))      // Iron: the header is all there
     {
         // Verify the type of file
         unsigned char *dds_header_id = file_data_ptr;
@@ -271,17 +294,18 @@ void *rl_load_dds_from_memory(const unsigned char *file_data, unsigned int file_
         }
         else
         {
-            dds_header *header = (dds_header *)file_data_ptr;
+            dds_header header_data;                     // Iron: a copy, the file can start at any address
+            RLTEXGPU_MEMCPY(&header_data, file_data_ptr, sizeof(dds_header));
+            dds_header *header = &header_data;
 
             file_data_ptr += sizeof(dds_header);        // Skip header
+            unsigned int left = file_size - 4 - sizeof(dds_header);
 
             *width = header->width;
             *height = header->height;
 
             if (*width % 4 != 0) RLTEXGPU_LOG("DDS file width must be multiple of 4. Image will not display correctly");
             if (*height % 4 != 0) RLTEXGPU_LOG("DDS file height must be multiple of 4. Image will not display correctly");
-
-            image_pixel_size = header->width*header->height;
 
             if (header->mipmap_count == 0) *mips = 1;   // Parameter not used
             else *mips = header->mipmap_count;
@@ -290,8 +314,8 @@ void *rl_load_dds_from_memory(const unsigned char *file_data, unsigned int file_
             {
                 if (header->ddspf.flags == 0x40)        // No alpha channel
                 {
-                    int data_size = image_pixel_size*sizeof(unsigned short);
-                    if (header->mipmap_count > 1) data_size = data_size + data_size/3;
+                    int data_size = dds_data_size(header->width, header->height, *mips, 2, 0, left);
+                    if (data_size == 0) return RLTEXGPU_NULL;     // Iron: more than the file holds
                     image_data = RLTEXGPU_MALLOC(data_size);
 
                     RLTEXGPU_MEMCPY(image_data, file_data_ptr, data_size);
@@ -302,8 +326,8 @@ void *rl_load_dds_from_memory(const unsigned char *file_data, unsigned int file_
                 {
                     if (header->ddspf.a_bit_mask == 0x8000)     // 1bit alpha
                     {
-                        int data_size = image_pixel_size*sizeof(unsigned short);
-                        if (header->mipmap_count > 1) data_size = data_size + data_size/3;
+                        int data_size = dds_data_size(header->width, header->height, *mips, 2, 0, left);
+                        if (data_size == 0) return RLTEXGPU_NULL;     // Iron: more than the file holds
                         image_data = RLTEXGPU_MALLOC(data_size);
 
                         RLTEXGPU_MEMCPY(image_data, file_data_ptr, data_size);
@@ -322,8 +346,8 @@ void *rl_load_dds_from_memory(const unsigned char *file_data, unsigned int file_
                     }
                     else if (header->ddspf.a_bit_mask == 0xf000)   // 4bit alpha
                     {
-                        int data_size = image_pixel_size*sizeof(unsigned short);
-                        if (header->mipmap_count > 1) data_size = data_size + data_size/3;
+                        int data_size = dds_data_size(header->width, header->height, *mips, 2, 0, left);
+                        if (data_size == 0) return RLTEXGPU_NULL;     // Iron: more than the file holds
                         image_data = RLTEXGPU_MALLOC(data_size);
 
                         RLTEXGPU_MEMCPY(image_data, file_data_ptr, data_size);
@@ -344,8 +368,8 @@ void *rl_load_dds_from_memory(const unsigned char *file_data, unsigned int file_
             }
             else if ((header->ddspf.flags == 0x40) && (header->ddspf.rgb_bit_count == 24)) // DDS_RGB, no compressed
             {
-                int data_size = image_pixel_size*3*sizeof(unsigned char);
-                if (header->mipmap_count > 1) data_size = data_size + data_size/3;
+                int data_size = dds_data_size(header->width, header->height, *mips, 3, 0, left);
+                if (data_size == 0) return RLTEXGPU_NULL;     // Iron: more than the file holds
                 image_data = RLTEXGPU_MALLOC(data_size);
 
                 RLTEXGPU_MEMCPY(image_data, file_data_ptr, data_size);
@@ -354,8 +378,8 @@ void *rl_load_dds_from_memory(const unsigned char *file_data, unsigned int file_
             }
             else if ((header->ddspf.flags == 0x41) && (header->ddspf.rgb_bit_count == 32)) // DDS_RGBA, no compressed
             {
-                int data_size = image_pixel_size*4*sizeof(unsigned char);
-                if (header->mipmap_count > 1) data_size = data_size + data_size/3;
+                int data_size = dds_data_size(header->width, header->height, *mips, 4, 0, left);
+                if (data_size == 0) return RLTEXGPU_NULL;     // Iron: more than the file holds
                 image_data = RLTEXGPU_MALLOC(data_size);
 
                 RLTEXGPU_MEMCPY(image_data, file_data_ptr, data_size);
@@ -376,11 +400,15 @@ void *rl_load_dds_from_memory(const unsigned char *file_data, unsigned int file_
             }
             else if (((header->ddspf.flags == 0x04) || (header->ddspf.flags == 0x05)) && (header->ddspf.fourcc > 0)) // Compressed
             {
-                int data_size = 0;
+                // Iron: a code of another format has no blocks known here, and the size of the data is that of the blocks
+                int block_bytes = 0;
+                if (header->ddspf.fourcc == FOURCC_DXT1) block_bytes = 8;
+                else if ((header->ddspf.fourcc == FOURCC_DXT3) || (header->ddspf.fourcc == FOURCC_DXT5)) block_bytes = 16;
+                if (block_bytes == 0) return RLTEXGPU_NULL;
 
                 // Calculate data size, including all mipmaps
-                if (header->mipmap_count > 1) data_size = header->pitch_or_linear_size + header->pitch_or_linear_size/3;
-                else data_size = header->pitch_or_linear_size;
+                int data_size = dds_data_size(header->width, header->height, *mips, 0, block_bytes, left);
+                if (data_size == 0) return RLTEXGPU_NULL;
 
                 image_data = RLTEXGPU_MALLOC(data_size*sizeof(unsigned char));
 

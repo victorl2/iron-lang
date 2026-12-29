@@ -5015,55 +5015,6 @@ bool Iron_font_export_as_code(struct Iron_Font font, Iron_String file_name) {
  * See iron_raylib.h Phase 67 section comment for full defer rationale.
  */
 
-/* Whether GenImageFontAtlas can be given these glyphs and numbers. It
- * computes the atlas size, the place of every glyph and, for the default
- * packing, a height it doubles when a row does not fit, all in int and
- * with no check; a count that is not positive makes it read 95 glyphs;
- * a packing method other than 0 and 1 leaves the rectangles it returns
- * unwritten. The same arithmetic is done here in 64 bits, and the atlas is
- * made only when every step of it stays inside int (#1944). */
-static bool iron_rl_atlas_fits(const GlyphInfo *glyphs, int64_t count, int32_t font_size,
-                               int32_t padding, int32_t pack_method) {
-    if (!glyphs || count <= 0 || count > INT32_MAX) return false;
-    if (font_size <= 0 || padding < 0 || (pack_method != 0 && pack_method != 1)) return false;
-    int64_t total_width = 0;
-    for (int64_t i = 0; i < count; i++) {
-        const Image *im = &glyphs[i].image;
-        if (im->width < 0 || im->height < 0) return false;
-        if (im->width > 0 && im->height > 0 && !im->data) return false;
-        total_width += (int64_t)im->width + 2 * (int64_t)padding;
-        if (total_width > INT32_MAX) return false;
-    }
-    int64_t padded = (int64_t)font_size + 2 * (int64_t)padding;
-    if (total_width == 0 || total_width * padded > INT32_MAX) return false;
-    /* The side raylib chooses: the power of two that holds 1.2 times the
-     * area of the glyphs. Above 32768 its square leaves int. */
-    float total_area = (int)(total_width * padded) * 1.2f;
-    float side = powf(2, ceilf(logf(sqrtf(total_area)) / logf(2)));
-    if (!(side >= 1.0f && side <= 32768.0f)) return false;
-    int64_t width = (int64_t)side;
-    int64_t height = total_area < (float)((width * width) / 2) ? width / 2 : width;
-    /* The finished atlas has two bytes a pixel, counted in int. */
-    if (width * height * 2 > INT32_MAX) return false;
-    if (pack_method == 1) return true;  /* no growth; every write is clipped */
-    int64_t x = padding, y = padding;
-    for (int64_t i = 0; i < count; i++) {
-        int64_t w = glyphs[i].image.width, h = glyphs[i].image.height;
-        if (x >= width - w - 2 * (int64_t)padding) {
-            x = padding;
-            y += padded;
-            if (y > height - font_size - padding) {
-                height *= 2;
-                if (width * height * 2 > INT32_MAX) return false;
-            }
-        }
-        if (y + h > INT32_MAX) return false;
-        x += w + 2 * (int64_t)padding;
-        if (x > INT32_MAX) return false;
-    }
-    return true;
-}
-
 Iron_Tuple_Image__Rectangle_
 Iron_font_gen_image_atlas(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs, int32_t font_size,
                            int32_t padding, int32_t pack_method) {
@@ -5071,7 +5022,7 @@ Iron_font_gen_image_atlas(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs
     Rectangle *recs_out = NULL;
     Image rl = { 0 };
     /* What cannot be packed gives the empty image and no rectangles, as
-     * raylib gives for no glyphs at all. */
+     * raylib gives for no glyphs at all (FontAtlasFits in rtext.c, #1944). */
     int64_t count = glyphs.items && glyphs.count > 0 ? glyphs.count : 0;
     GlyphInfo *infos = count ? calloc((size_t)count, sizeof(*infos)) : NULL;
     if (count && !infos) iron_oom_abort("Font.gen_image_atlas");
@@ -5079,7 +5030,7 @@ Iron_font_gen_image_atlas(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs
         begin_use(glyphs.items[i].image._held, "Image", "Font.gen_image_atlas");
         infos[i] = rl_glyphinfo(&glyphs.items[i]);
     }
-    if (iron_rl_atlas_fits(infos, count, font_size, padding, pack_method)) {
+    if (count > 0 && count <= INT32_MAX) {
         rl = GenImageFontAtlas(infos, &recs_out, (int)count, (int)font_size,
                                (int)padding, (int)pack_method);
     }
@@ -5568,15 +5519,14 @@ Iron_String Iron_text_insert(Iron_String text, Iron_String insert_text, int32_t 
     size_t len = strlen(s), n = strlen(insert);
     if (position < 0 || (size_t)position > len || len >= text_capacity - 1 ||
         n >= text_capacity - 1 - len) return iron_string_from_cstr("", 0);
-    /* In raylib 6 the suffix starts at the destination index in the source,
-     * skipping n source bytes. Stop at the source NUL even if n crosses it. */
-    size_t end = (size_t)position + n;
-    size_t suffix = end < len ? len - end : 0;
+    /* Not raylib 6's TextInsert: it goes on in the source at position + n,
+     * so the text that follows the insertion point loses n bytes (#1996). */
+    size_t at = (size_t)position;
     char buf[text_capacity];
-    memcpy(buf, s, position);
-    memcpy(buf + position, insert, n);
-    if (suffix) memcpy(buf + end, s + end, suffix);
-    return iron_string_from_cstr(buf, end + suffix);
+    memcpy(buf, s, at);
+    memcpy(buf + at, insert, n);
+    memcpy(buf + at + n, s + at, len - at);
+    return iron_string_from_cstr(buf, len + n);
 }
 
 Iron_String Iron_text_join(Iron_List_Iron_String parts, Iron_String delimiter) {
@@ -5644,12 +5594,12 @@ static Iron_String text_case(Iron_String text, TextCase style) {
         case TEXT_CAMEL:
             if (!n) c = style == TEXT_PASCAL ? ascii_upper(c) : ascii_lower(c);
             else if (c == '_') {
-                /* An unsupported byte after '_' leaves a NUL in raylib's
-                 * buffer. Pascal also accepts digits here, camel does not. */
-                c = *s++;
-                if (c >= 'a' && c <= 'z') c = ascii_upper(c);
-                else if (!(style == TEXT_PASCAL && c >= '0' && c <= '9'))
-                    return iron_string_from_cstr(buf, n);
+                /* What follows the '_' starts a word, whatever it is. raylib
+                 * writes a NUL unless it is a small letter (or, for Pascal,
+                 * a digit), and the rest of the text is lost (#1996). */
+                while (*s == '_') s++;
+                if (!*s) continue;
+                c = ascii_upper(*s++);
             }
             break;
         }
@@ -8186,15 +8136,20 @@ uint32_t Iron_files_compute_crc32(Iron_List_uint8_t data) {
     return (uint32_t)ComputeCRC32((unsigned char *)data.items, (int)data.count);
 }
 
-/* The Iron byte lists expose raylib's native-endian digest words. In
- * particular SHA-1 on little-endian targets reverses each four-byte group
- * of the usual hexadecimal digest. Write directly into the returned list. */
+/* The bytes of a digest in the order its standard gives them. The words of
+ * MD5 start with their lowest byte and those of SHA-1 with their highest,
+ * so a copy of the words is not the digest (#1995). */
 static Iron_List_uint8_t file_digest(Iron_List_uint8_t data, bool sha1) {
-    size_t size = (sha1 ? 5 : 4) * sizeof(unsigned int);
-    unsigned int *words = malloc(size);
-    if (!words) return (Iron_List_uint8_t){0};
+    int size = sha1 ? 20 : 16;
+    uint8_t *bytes = malloc((size_t)size);
+    if (!bytes) return (Iron_List_uint8_t){0};
+    unsigned int words[5];
     raylib_digest_words(data.items, (size_t)data.count, words, sha1);
-    return (Iron_List_uint8_t){.items = (uint8_t *)words, .count = size, .capacity = size};
+    for (int i = 0; i < size; i++) {
+        int shift = 8 * (sha1 ? 3 - i % 4 : i % 4);
+        bytes[i] = (uint8_t)(words[i / 4] >> shift);
+    }
+    return (Iron_List_uint8_t){.items = bytes, .count = size, .capacity = size};
 }
 
 Iron_List_uint8_t Iron_files_compute_md5(Iron_List_uint8_t data) {

@@ -5,7 +5,7 @@
 # changes; do not edit by hand. docs/dev/quick-tests.md has the rule.
 jobs 8
 wall_seconds 125.8
-test_seconds 792.8
+test_seconds 792.9
 test build_no_main 0.06
 test cg_bvec_pop_discard 0.22
 test cg_c_warning_free 0.31
@@ -403,6 +403,7 @@ test test_rename_prepare 0.10
 test test_resolver 0.06
 test test_rss_cap_trips_exit_42 5.12
 test test_rss_current_bytes 0.03
+test test_rt_bundle_sources 0.03
 test test_run_tests_expect_panic_directives 0.51
 test test_run_tests_worker_failure_summary 0.49
 test test_runtime_collections 0.02

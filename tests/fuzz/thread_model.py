@@ -695,6 +695,15 @@ func tally_look(t: Tally) -> Int {
 #                                         method that puts an entry in its
 #                                         map (#2435)
 #   ('tg', 'bsize', global, 'r')          a function reads the map's length
+#   ('tg', 'fill', global, 'w')           a list global: a function has the
+#                                         loop whose turns write their own
+#                                         elements (#3284)
+#   ('tg', 'beside', global, 'w')         a function is lent the list, starts
+#                                         a task that reads it as its
+#                                         parameter, and has that loop
+#   ('tg', 'sum', global, 'r')            a function is lent the list and
+#                                         reads all of it
+#   ('tg', 'at', global, 'r')             by name: `eat(tx1[0])`
 
 WRITE_ONLY = {'hmethod', 'touch', 'locked', 'slip', 'detach'}
 
@@ -1446,6 +1455,16 @@ def turn_view(prog, lines):
                 how, name, rw = s[1], s[2], s[3]
                 if how in ('locked', 'lockhere'):
                     res.append(same(('acc', 'guard', lock_of[name], rw), s))
+                elif how in ('fill', 'beside'):
+                    loop = same(('pfor', [same(('elem', name, 'own'), s)]), s)
+                    if how == 'fill':
+                        res.append(loop)
+                    else:
+                        task = f'?lent{len(out_lines)}'
+                        res += [same(('spawn', task, [same(('elem', name, 'const'), s)]), s), loop,
+                                same(('await', task), s)]
+                elif how in ('sum', 'at'):
+                    res.append(same(('elem', name, 'iter' if how == 'sum' else 'const'), s))
                 elif how in ('own', 'ownfn', 'first', 'len', 'put', 'sort'):
                     res.append(same(('elem', name, {'ownfn': 'own', 'first': 'const'}.get(how, how)),
                                     s))
@@ -1487,16 +1506,36 @@ def turn_strip(prog):
     return prog.like(go(prog.body), turn_globals=[], turn_lock={})
 
 
+def _turn_owned(prog, loop):
+    """The `tg` lists of which the turns of LOOP, a loop outside every
+    task, use only what is theirs (#3284): a turn writes its own element,
+    and neither the body nor a function it runs uses the list otherwise.
+    Not where one lock lets the turns run one at a time, which leaves
+    nothing to compare."""
+    if any(s[0] == 'turnlock' for s in _walk(loop[1])):
+        return set()
+    own = {s[2] for s in loop[1] if s[0] == 'tg' and s[1] == 'own'}
+    return own - {s[2] for s in _walk(loop[1]) if s[0] == 'tg' and s[1] != 'own'}
+
+
 def _turn_checked_verdict(prog, lines):
     """Why a marked program is rejected for a `tg` global (`E0380`), or
     None: a task may not write one, and may not read one that some function
     writes, whatever lock is held (a global is guarded only when it is
-    itself a lock)."""
+    itself a lock). A turn may write its own element of a list that no
+    other code of the turns uses and that the program gives no other name
+    (`_turn_owned`, #3284)."""
     written = {s[2] for s in _walk(prog.body) if s[0] == 'tg' and s[3] == 'w'}
+    named_twice = {s[2] for s in _walk(prog.body) if s[0] == 'tg' and s[1] == 'beside'}
 
-    def judge(stmts, in_task):
+    def judge(stmts, in_task, owned=frozenset()):
         for s in stmts:
             r = None
+            if s[0] == 'tg' and (s[2] in named_twice and s[1] in ('fill', 'beside')):
+                return (f'a loop writes the global {s[2]}, which a task may reach under another '
+                        f'name: line {lines.get(id(s), 0)}')
+            if s[0] == 'tg' and s[1] == 'own' and s[2] in owned - named_twice:
+                continue
             if s[0] == 'tg' and in_task:
                 line = lines.get(id(s), 0)
                 if s[3] == 'w':
@@ -1506,7 +1545,7 @@ def _turn_checked_verdict(prog, lines):
             elif s[0] in ('spawn', 'spawnr'):
                 r = judge(s[2], True)
             elif s[0] == 'pfor':
-                r = judge(s[1], True)
+                r = judge(s[1], True, frozenset() if in_task else _turn_owned(prog, s))
             elif s[0] in ('loop', 'if0'):
                 r = judge(s[1], in_task)
             if r:
@@ -1647,6 +1686,14 @@ def _turn_lines(prog):
             out += [f'func {n}_first() -> Int {{', f'    return {n}[0]', '}']
         elif how == 'len':
             out += [f'func {n}_len() -> Int {{', f'    return {n}.len()', '}']
+        elif how in ('fill', 'beside'):
+            loop = ['    for q in range(2) parallel {', f'        {n}[q] = {n}[q] + 1', '    }', '}']
+            out += [f'func {n}_fill() {{'] + loop if how == 'fill' else \
+                [f'func {n}_beside(x: [Int]) {{', '    val lent = spawn("lent") {',
+                 '        eat(x[0])', '    }'] + loop[:-1] + ['    await lent', '}']
+        elif how == 'sum':
+            out += [f'func {n}_sum(x: [Int]) -> Int {{', '    var total = 0', '    for v in x {',
+                    '        total += v', '    }', '    return total', '}']
         elif how == 'put':
             out += [f'func {n}_put() {{', f'    {n}[0] = {n}[0] + 1', '}']
         elif how == 'sort':
@@ -1687,6 +1734,8 @@ def _turn_acc_lines(prog, how, n, rw, uid):
     if how == 'cfn':
         return [f'{n}_set()'] if w else [f'eat({n}_get())']
     return {'own': [f'{n}[q] = {n}[q] + 1'], 'ownfn': [f'{n}_set(q)'],
+            'fill': [f'{n}_fill()'], 'beside': [f'{n}_beside({n})'],
+            'sum': [f'eat({n}_sum({n}))'], 'at': [f'eat({n}[0])'],
             'first': [f'eat({n}_first())'], 'len': [f'eat({n}_len())'], 'put': [f'{n}_put()'],
             'sort': [f'{n}_sort()'], 'bput': [f'{n}_put()'], 'bsize': [f'eat({n}_size())']}[how]
 
@@ -2519,7 +2568,7 @@ def races(prog, lines=None, turns=False):
     names the two ways the place was reached, the task-side one last when
     one side is the first thread. With TURNS, only the races between two
     turns of one parallel `for` (the tasks a turn starts are in the turn):
-    what a build with no marker and no `--borrow-check` rejects (#2216)."""
+    what a build with no marker and `--borrow-check=off` rejects (#2216)."""
     seen, out = set(), []
     prog, lines = model_view(prog, lines)
     run = Run(prog, lines)
