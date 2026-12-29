@@ -306,9 +306,12 @@ static int iron_net_poll(int64_t fd, short events, int timeout_ms) {
         for (int left = timeout_ms; left > 0; left = Iron_deadline_remaining_ms(dl)) {
             int how = iron_task_wait_fd((int)fd, events, left, NULL, NULL);
             if (how == IRON_FD_SYSTEM) break;
+            if (how == IRON_FD_READY) return 1;
             timeout_ms = 0;
             struct pollfd now = { .fd = (int)fd, .events = events };
-            if (how != IRON_FD_LOOK || poll(&now, 1, 0) != 0) break;
+            int rc = poll(&now, 1, 0);
+            if (rc > 0) return rc;
+            if (how != IRON_FD_LOOK || rc != 0) break;
         }
     }
 #endif

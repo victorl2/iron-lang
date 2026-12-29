@@ -202,13 +202,14 @@ static void fds_close(void) {
 #endif
 static _Atomic int s_fd_direct;
 
-static bool fd_direct(int fd, short events, int64_t timeout_ms) {
+/* IRON_FD_SYSTEM: not now, or not ready yet. */
+static int fd_direct(int fd, short events, int64_t timeout_ms) {
     Carrier *c = carrier_here();
     if (atomic_load(&s_nidle) == 0 || atomic_load(&c->ready.count) || atomic_load(&s_new.count) ||
-        atomic_load(&s_woken.count)) return false;
+        atomic_load(&s_woken.count)) return IRON_FD_SYSTEM;
     if (atomic_fetch_add(&s_fd_direct, 1) >= s_carriers_base / 2) {
         atomic_fetch_sub(&s_fd_direct, 1);
-        return false;
+        return IRON_FD_SYSTEM;
     }
     static IronBlockSite site;
     struct pollfd p = { .fd = fd, .events = events };
@@ -222,7 +223,7 @@ static bool fd_direct(int fd, short events, int64_t timeout_ms) {
     atomic_store_explicit(&c->in_call, 0, memory_order_relaxed);
     VT_QUIET_END();
     atomic_fetch_sub(&s_fd_direct, 1);
-    return n != 0;
+    return n > 0 ? IRON_FD_READY : n < 0 ? IRON_FD_LOOK : IRON_FD_SYSTEM;
 }
 
 int iron_task_fd_wait(int fd, short events, int64_t timeout_ms, bool (*over)(const void *),
@@ -233,7 +234,8 @@ int iron_task_fd_wait(int fd, short events, int64_t timeout_ms, bool (*over)(con
     if (!e) return IRON_FD_SYSTEM;
     uint64_t now = vt_now(), until = now + (uint64_t)timeout_ms * 1000000u;
     if (over && over(what)) return IRON_FD_OVER;
-    if (fd_direct(fd, events, timeout_ms)) return IRON_FD_LOOK;
+    int direct = fd_direct(fd, events, timeout_ms);
+    if (direct != IRON_FD_SYSTEM) return direct;
     int k = events == POLLIN ? 0 : 1;
     uint32_t seen = atomic_load(&e->seq[k]);
     atomic_fetch_add(&s_fd_waits, 1);
@@ -279,7 +281,7 @@ int iron_task_epoll_wait(int set, struct epoll_event *events, int max, int timeo
         int how = iron_task_fd_wait(set, POLLIN, left, NULL, NULL);
         if (how == IRON_FD_SYSTEM) return epoll_wait(set, events, max, timeout_ms < 0 ? -1 : (int)left);
         n = epoll_wait(set, events, max, 0);
-        if (n != 0 || how != IRON_FD_LOOK) return n;
+        if (n != 0 || (how != IRON_FD_LOOK && how != IRON_FD_READY)) return n;
         if (timeout_ms < 0) continue;
         int64_t gone = (int64_t)((vt_now() - start) / 1000000);
         if (gone >= timeout_ms) return 0;
