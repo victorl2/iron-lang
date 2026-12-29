@@ -1005,8 +1005,9 @@ if(IRON_BUILD_GRAMMARS)
         LABELS "phase-m5-invariant;phase-m1-invariant")
 
     add_test(NAME test_grammar_keyword_drift_tree_sitter
-        COMMAND ${CMAKE_COMMAND} -E compare_files
-                "${_gr_ts_committed}" "${_gr_ts_gen}")
+        COMMAND ${CMAKE_COMMAND} "-DGENERATED=${_gr_ts_gen}"
+                -P "${CMAKE_SOURCE_DIR}/tests/grammars/tree_sitter/drift.cmake"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties(test_grammar_keyword_drift_tree_sitter PROPERTIES
         LABELS "phase-m5-invariant;phase-m1-invariant")
 
@@ -1331,7 +1332,7 @@ add_test(NAME diag_help_quality
         -DSOURCE=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/help_quality.iron
         -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/help_quality.expected_help
         -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
-# Exponent literals and tuple positions: a help line, and no cascade.
+# Incomplete exponents and tuple positions: a help line, and no cascade.
 add_test(NAME diag_literal_help
     COMMAND ${CMAKE_COMMAND}
         -DIRONC=$<TARGET_FILE:ironc>
