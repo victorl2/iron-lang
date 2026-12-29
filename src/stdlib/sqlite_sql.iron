@@ -2072,7 +2072,7 @@ patch object SqliteMachine {
 
     -- Takes over what the parser read, behind what is there already; gives
     -- how far the numbers of its nodes and queries were moved.
-    func load(var p: SqliteParser) -> Int {
+    func load(p: SqliteParser) -> Int {
         val base = self.nodes.len()
         val first_query = self.queries.len()
         for i in range(p.nodes.len()) {
