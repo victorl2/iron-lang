@@ -4737,6 +4737,7 @@ static void lower_method_body_hir(IronHIR_LowerCtx *ctx, Iron_MethodDecl *md) {
      * already guaranteed every field was written on every exit path before
      * this point, so reading `self` here is safe. */
     if (md->is_init) fn->is_init = true;
+    if (md->is_drop) fn->is_drop = true;
     if (md->is_init && fn->param_count > 0 &&
         fn->params[0].name && strcmp(fn->params[0].name, "self") == 0) {
         /* On the closing `}` (a debugger steps there after the last

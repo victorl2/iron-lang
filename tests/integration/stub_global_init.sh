@@ -35,6 +35,37 @@ lib_build() {   # $1: package name; $2: flag
         { cat "$1/build.log"; fail "${mode}: building the library $1"; }
     [ -f "$1/target/$1.iron-stub" ] || fail "${mode}: no stub written for $1"
 }
+# A library supplies its initialization, never the entry point (#1757).
+# Check both ways of building an archive before linking a consumer.
+lib_source entry <<'IRON'
+var c: Int = 5
+pub func get() -> Int { return c }
+func main() { println("lib main") }
+IRON
+if (cd entry && iron build > build.log 2>&1); then fail "library with main built"; fi
+grep -qF 'a library cannot define `func main`' entry/build.log ||
+    { cat entry/build.log; fail "no diagnostic for library main"; }
+[ ! -e entry/target/libentry.a ] && [ ! -e entry/target/entry.iron-stub ] ||
+    fail "wrote a library with main"
+
+for decl in 'func main() {}' 'pub func main(args: [String]) {}' 'func main[T](x: T) {}'; do
+    echo "${decl}" > direct.iron
+    if "${IRONC}" build --emit-archive --pkg-name entry direct.iron -o libentry.a > build.log 2>&1; then
+        fail "built archive with ${decl}"
+    fi
+    grep -qF 'a library cannot define `func main`' build.log &&
+        grep -qF 'direct.iron:1:' build.log || { cat build.log; fail "no location for ${decl}"; }
+    [ ! -e libentry.a ] || fail "wrote archive for ${decl}"
+done
+# Neither an object member nor a test is an entry point.
+lib_source names <<'IRON'
+pub object Names { pub static func main() -> Int { return 4 } }
+test "main" { assert(Names.main() == 4) }
+IRON
+lib_build names ""
+grep -qF 'func __iron_library_init_names()' names/target/names.iron-stub ||
+    fail "method main suppressed library initialization"
+
 # One stub as a file of a packed source.
 stub_part() {   # $1: stub path
     printf '%s\n' "-- @file: \"$(basename "$1")\" @line: 1 @lines: $(wc -l < "$1" | tr -d ' ')"

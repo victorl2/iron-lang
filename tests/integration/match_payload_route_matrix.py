@@ -40,15 +40,16 @@ form of two of the reads: the subject is changed, after the last read
 (`after`: the change comes before the match; `lambda`: the callee runs the
 lambda that reads first).
 
-  break   an error (E0377, or E0370 of the view rule) in the default mode,
+  break   an error (E0377, or E0370 of the view rule) without the checker,
           with --borrow-check=on and with strict. In an arm on an element of
-          a list the default mode leaves the program to the pin of the
+          a list the unchecked mode leaves the program to the pin of the
           list, which stops it: E0377 with the checker.
   near, ahead   accepted in the three modes.
 
-A part of the cells is built (--no-borrow-check for a break) and run under
+A part of the cells is built without the checker (a break also without the
+errors of every build: --no-borrow-check) and run under
 valgrind: a near miss runs clean; of the breaks that were accepted by a
-default build before the rule (FREED), each reads freed memory, or stops
+unchecked build before the rule (FREED), each reads freed memory, or stops
 where a view held over a call of a function value is pinned (#2963) before it
 does: the error stands for a real failure. No near miss may stop (#3139).
 
@@ -66,7 +67,7 @@ SUBJECTS = ["local", "global", "element", "iface", "looped"]
 CARRIES = ["name", "view", "slice", "part", "kept", "keptslice", "keptpart", "given", "carried", "again"]
 READS = ["after", "lent", "loop", "lambda", "operand"]
 IN_ARM = {"name", "view", "slice", "part"}
-MODES = [[], ["--borrow-check=on"], ["--borrow-check=strict"]]
+MODES = [["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]]
 
 HEAD = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 enum Msg { Items([String]), Empty }
@@ -209,7 +210,7 @@ def program(cell):
 
 
 def pinned(cell):
-    """In the arm, the list the subject lies in is replaced: the pin stops a default build,
+    """In the arm, the list the subject lies in is replaced: the pin stops a build without the checker,
     whether or not the payload is read afterwards."""
     s, c, r, form = cell
     return s == "element" and c in IN_ARM and (form == "break" or (form, r) == ("ahead", "lambda"))
@@ -225,7 +226,7 @@ def expected(cell):
 
 
 def freed(cell):
-    """A default build of main before #3019 accepted it and read freed memory."""
+    """A build without the checker of main before #3019 accepted it and read freed memory."""
     s, c, r, form = cell
     return form == "break" and (c, r) in FREED.get(s, ())
 
@@ -281,7 +282,7 @@ def observe(ironc, work, cell, full, valgrind):
     if not valgrind or not is_run(cell, full):
         return None
     exe = os.path.join(work, label + ".bin")
-    rc, out = run([ironc, "build", path, "-o", exe] + (["--no-borrow-check"] if cell[3] == "break" else []), cwd=work)
+    rc, out = run([ironc, "build", path, "-o", exe] + ["--no-borrow-check" if cell[3] == "break" else "--borrow-check=off"], cwd=work)
     if rc != 0:
         return "%s: does not build\n%s" % (label, out[:900])
     rc, out = run(["valgrind", "-q", "--error-exitcode=99", exe], cwd=work)
@@ -327,7 +328,7 @@ def main():
     breaks = [c for c in todo if c[3] == "break"]
     ran = sum(1 for c in todo if valgrind and is_run(c, full))
     print("match_payload_route_matrix OK (%d programs: %d breaks rejected, %d of them stopped by the pin in a "
-          "default build, %d near misses accepted; %d run under valgrind)"
+          "unchecked build, %d near misses accepted; %d run under valgrind)"
           % (len(todo), len(breaks), sum(map(pinned, breaks)), len(todo) - len(breaks), ran))
     return 0
 

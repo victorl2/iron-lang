@@ -11,6 +11,9 @@ IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 BIN="$(dirname "${IRON}")"
 IRONC="${BIN}/ironc"
 export PATH="${BIN}:${PATH}"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 WORK="$(mktemp -d -t iron-borrow-stub-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }

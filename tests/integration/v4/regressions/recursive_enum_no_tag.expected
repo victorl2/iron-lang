@@ -1,0 +1,33 @@
+Node 7 Empty
+Empty 0 7 true false true true
+true 2
+Link 120
+End 0
+2 0
+3 true
+Node
+Empty 0
+Node 7
+Node 1
+Empty 0
+Empty 0
+3 Empty
+Node Empty
+Node true
+1722
+70792 1722 false true
+node 0 1
+node 2 3
+chain 56
+chain 0
+node 0 1
+node 2 3
+chain 56
+chain 27
+Empty Empty 56 27
+On
+end of probe 3
+end of probe 2
+end of probe 1
+Off
+end of probe 1

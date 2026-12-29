@@ -10,7 +10,7 @@ parameter was not pinned, and nothing else the ordinary path does for a call
 happened either (the pins of a place given to a `var` parameter, the receiver
 by its address, a handle read for a parameter that takes the object, a value
 converted to the interface of its parameter, a list literal kept on the
-stack). A default build of an accepted program read freed memory.
+stack). A build without the checker of an accepted program read freed memory.
 
 The form of the result is the only thing that may differ between such a call
 and any other. So this writes, for every combination of
@@ -38,7 +38,7 @@ bounded vector (`bvec`) and an object of three numbers (`obj`), and requires
 
   * the same verdict of `check`, `--borrow-check=on` and
     `--borrow-check=strict` for the three;
-  * the same outcome of a default build run under valgrind: the same
+  * the same outcome of a build without the checker run under valgrind: the same
     output, the same stop or none, and no invalid read;
   * of a program whose callee changes the list under an element pointer, a
     stop (the reference alone would let a gap that all three share pass).
@@ -57,7 +57,7 @@ result from the stub alone.
             [--flavor FLAG] [--expect-open] [--verdicts]
 
 --stride N takes every Nth group of three. --flavor gives every build a
-flag (--release, --debug, --no-optimize); the suite runs the default build. --expect-open is for a compiler
+flag (--release, --debug, --no-optimize); the suite runs the unchecked build. --expect-open is for a compiler
 from before #2790: differences are counted and are no failure. --verdicts
 prints the outcome of every program.
 """
@@ -336,7 +336,7 @@ def library_cell(ironc, work, have_valgrind):
     with open(os.path.join(lib, "src", "lib.iron"), "w") as f:
         f.write(LIBRARY)
     env = dict(os.environ, PATH=os.path.dirname(ironc) + os.pathsep + os.environ.get("PATH", ""))
-    p = subprocess.run([iron, "build"], cwd=lib, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    p = subprocess.run([iron, "build", "--borrow-check=off"], cwd=lib, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        text=True, errors="replace", env=env, timeout=600)
     stub = os.path.join(lib, "target", "trio.iron-stub")
     if p.returncode != 0 or not os.path.exists(stub):
@@ -347,7 +347,7 @@ def library_cell(ironc, work, have_valgrind):
     with open(os.path.join(top, "user_package.iron"), "w") as f:
         f.write(f'-- @file: "trio.iron-stub" @line: 1 @lines: {len(text.splitlines())}\n{text}'
                 f'-- @file: "user.iron" @line: 1\n{LIBRARY_USER}')
-    rc, out = run([ironc, "build", *FLAVOR, "--packed-source", "user_package.iron", "-Ltrio/target", "-ltrio",
+    rc, out = run([ironc, "build", "--borrow-check=off", *FLAVOR, "--packed-source", "user_package.iron", "-Ltrio/target", "-ltrio",
                    "-o", "user.bin"], top)
     if rc != 0:
         return "the program does not build against the library: " + out.strip()[-300:]
@@ -378,13 +378,13 @@ def outcome(ironc, work, name, src, have_valgrind):
     with open(path, "w") as f:
         f.write(src)
     verdicts = []
-    for mode in ((), ("--borrow-check=on",), ("--borrow-check=strict",)):
+    for mode in (("--borrow-check=off",), ("--borrow-check=on",), ("--borrow-check=strict",)):
         rc, out = run([ironc, "check", *mode, path], work)
         verdicts.append("ok" if rc == 0 else ",".join(sorted(set(CODE.findall(out)))) or f"rc{rc}")
     if verdicts[0] != "ok":
         return tuple(verdicts), "not built"
     exe = os.path.join(work, name + ".bin")
-    rc, out = run([ironc, "build", *FLAVOR, path, "-o", exe], work)
+    rc, out = run([ironc, "build", "--borrow-check=off", *FLAVOR, path, "-o", exe], work)
     if rc != 0 or not os.path.exists(exe):
         return tuple(verdicts), "BUILD FAILED: " + out.strip()[-300:]
     cmd = ["valgrind", "-q", "--error-exitcode=99", exe] if have_valgrind else [exe]

@@ -226,9 +226,9 @@ function, and through a parameter the list is lent for, which a task of
 the function may read under that name. `suite` runs it plain, with
 `--turns --parallel` and with `--wrapped --parallel`.
 
-With `--default` the program is built as conventional code is: `main` has
-no `//iron:borrow` and the check is `ironc check` with no `--borrow-check`
-(#2216). Such a build compares the turns of a parallel `for` and reports
+With `--default` the program is checked as a build without the checker
+does: `main` has no `//iron:borrow` and the check is `ironc check
+--borrow-check=off` (#2216). Such a build compares the turns of a parallel `for` and reports
 `E0208`; the other thread checks are those of the checked modes. So only
 a race between two turns of one loop counts (a task a turn starts is in
 the turn): accepted with one is `MISSED`, except where only a check of
@@ -2329,7 +2329,7 @@ CASES = {
 
 def DEFAULT_BUILD():
     """`--default`: the program has no `//iron:borrow` and is checked with
-    no `--borrow-check`, as conventional code is built."""
+    `--borrow-check=off`: what a build without the checker rejects."""
     return os.environ.get('THREAD_FUZZ_DEFAULT') == '1'
 
 
@@ -2337,7 +2337,7 @@ def check(ironc, path):
     """'accept', 'reject', 'other' or 'ELIDE', and the first error line.
     'ELIDE': the check with the standard library bodies the program cannot
     reach left out (the default, #1288) says other than the whole one."""
-    mode = [] if DEFAULT_BUILD() else ['--borrow-check']
+    mode = ['--borrow-check=off' if DEFAULT_BUILD() else '--borrow-check=on']
     p = subprocess.run([ironc, 'check'] + mode + [path], capture_output=True,
                        text=True, timeout=120)
     whole = subprocess.run([ironc, 'check'] + mode + [path], capture_output=True,
@@ -2543,7 +2543,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
            if os.environ.get('THREAD_FUZZ_OWNED') == '1' else '') +
           (', cells made by a function' if tm.made() else '') +
           (', tasks started by a lambda' if tm.started() else '') +
-          (', no marker and no --borrow-check' if DEFAULT_BUILD() else '') +
+          (', no marker and --borrow-check=off' if DEFAULT_BUILD() else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
 
@@ -2594,9 +2594,9 @@ def cases(ironc, outdir, handles=False):
 # THREAD_FUZZ_* variables the group sets (every other one is unset while it
 # runs), the writing passed to `run`, the last seed (the first is 1) and what
 # fails the group. `plain`: a MISSED, ELIDE or loose program, or more than 20
-# `other`; `split`: those and a SPLIT; `unmarked` (no marker and no
-# `--borrow-check`, #2216): those of `plain` but loose, which the default
-# build is allowed. A new group goes at the end of this list; when
+# `other`; `split`: those and a SPLIT; `unmarked` (no marker and
+# `--borrow-check=off`, #2216): those of `plain` but loose, which a build
+# without the checker is allowed. A new group goes at the end of this list; when
 # `thread_fuzz.py parts` then reports more parts, the count in
 # CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
 SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
@@ -2638,7 +2638,7 @@ SUITE = [
     (('VIEWS',), {}, 300, 'plain'),
     (('VIEWS',), {'parallel': True}, 300, 'plain'),
     (('VIEWS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
-    # #2216: the same programs with no marker and no `--borrow-check`.
+    # #2216: the same programs with no marker and `--borrow-check=off`.
     (('DEFAULT',), {'parallel': True}, 300, 'unmarked'),
     (('DEFAULT',), {'handles': True, 'parallel': True}, 300, 'unmarked'),
     # #2214: new objects made by a function.
