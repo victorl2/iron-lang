@@ -9175,6 +9175,10 @@ if(NOT IRON_COMPILER_OPT_FLAGS STREQUAL "")
     endforeach()
 endif()
 
+# A new test goes into a file of its own next to its sources,
+# tests/.../NAME.test.cmake, and not into this file.
+include(cmake/TestFiles.cmake)
+
 # The quick subset (#1730). Keep these two lines last: the label is added
 # to tests registered above, and a later set_tests_properties(... LABELS ...)
 # would replace it.

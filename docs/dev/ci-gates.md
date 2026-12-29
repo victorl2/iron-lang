@@ -335,7 +335,7 @@ runs in the suite and checks only what does not depend on the machine
 (`test_borrow_why_lsp`, `test_borrow_cost`, `test_check_cost`,
 `test_borrow_scale`, `reflection_hash_matches_manual`). A new test that
 measures a time goes here, through `iron_perf_manual_test()` in
-`CMakeLists.txt`, and nowhere else.
+its `.test.cmake` file (`cmake/TestFiles.cmake`), and nowhere else.
 
 The latency and memory-growth measurements of the language server
 (`tests/lsp/slos`, `tests/lsp/soak`) and the Benchmark and build-time
