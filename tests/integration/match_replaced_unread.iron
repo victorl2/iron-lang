@@ -1,0 +1,168 @@
+-- An arm that replaces its own subject and does not read the payload after
+-- that takes no hold (#3429): the old value ends where it is replaced, with
+-- its `drop` block, in every build.
+object Item {
+    val name: String
+    init(name: String) { self.name = name }
+    drop { println("  drop {self.name}") }
+}
+
+enum Bag {
+    Empty,
+    Items([Item]),
+}
+
+object Holder {
+    var bag: Bag
+    init(bag: Bag) { self.bag = bag }
+    readonly func full() -> Bool {
+        match self.bag {
+            Bag.Items(xs) -> return xs.len() > 0
+            else -> return false
+        }
+    }
+}
+
+func items(tag: String) -> Bag {
+    return Bag.Items([Item("{tag} first item"), Item("{tag} second item")])
+}
+
+func count(b: Bag) -> Int {
+    match b {
+        Bag.Items(xs) -> return xs.len()
+        else -> return 0
+    }
+}
+
+func unread() {
+    var b = items("unread")
+    match b {
+        Bag.Items(xs) -> {
+            b = Bag.Empty
+            println("end of the arm")
+        }
+        else -> println("other")
+    }
+}
+
+func read_before() {
+    var b = items("before")
+    match b {
+        Bag.Items(xs) -> {
+            println("read {xs[0].name}")
+            b = Bag.Empty
+            println("end of the arm")
+        }
+        else -> println("other")
+    }
+}
+
+func other_branch(replace: Bool) {
+    var b = items("branch")
+    match b {
+        Bag.Items(xs) -> {
+            if replace {
+                b = Bag.Empty
+            } else {
+                println("read {xs[0].name}")
+            }
+            println("end of the arm")
+        }
+        else -> println("other")
+    }
+}
+
+func left_after(times: Int) {
+    var b = items("left")
+    match b {
+        Bag.Items(xs) -> {
+            for i in range(times) {
+                if i == 1 {
+                    b = Bag.Empty
+                    println("leaves")
+                    break
+                }
+                println("read {xs[i].name}")
+            }
+            println("end of the arm")
+        }
+        else -> println("other")
+    }
+}
+
+func returns_after(now: Bool) -> Int {
+    var b = items("return")
+    match b {
+        Bag.Items(xs) -> {
+            if now {
+                b = Bag.Empty
+                println("returns")
+                return 0
+            }
+            return xs.len()
+        }
+        else -> return 9
+    }
+}
+
+func from_the_payload() {
+    var b = items("from")
+    match b {
+        Bag.Items(xs) -> {
+            b = Bag.Items([Item("new {xs[0].name}")])
+            println("end of the arm")
+        }
+        else -> println("other")
+    }
+}
+
+func copied_first() {
+    var b = items("copied")
+    match b {
+        Bag.Items(xs) -> {
+            val name = xs[0].name
+            val n = xs.len()
+            b = Bag.Empty
+            println("copied {name} {n}")
+        }
+        else -> println("other")
+    }
+}
+
+func asked_first() {
+    var h = Holder(items("asked"))
+    match h.bag {
+        Bag.Items(xs) -> {
+            println("asked {h.full()} {count(h.bag)} {xs.len()}")
+            h.bag = Bag.Empty
+            println("end of the arm")
+        }
+        else -> println("other")
+    }
+}
+
+func through_view() {
+    var bs = [items("view"), Bag.Empty]
+    val m = bs.view_mut()
+    match bs[0] {
+        Bag.Items(xs) -> {
+            println("read {xs[0].name} {m.len()}")
+            m[0] = Bag.Empty
+            println("end of the arm")
+        }
+        else -> println("other")
+    }
+}
+
+func main() {
+    unread()
+    read_before()
+    other_branch(true)
+    other_branch(false)
+    left_after(3)
+    println("{returns_after(true)} {returns_after(false)}")
+    from_the_payload()
+    copied_first()
+    asked_first()
+    through_view()
+}

@@ -34,6 +34,9 @@
 #       output and runs without a memory error or a leak (#3429).
 #   match_held_private.iron                 subjects nothing else can reach:
 #       the generated code takes no hold.
+#   match_replaced_unread.iron              arms that replace their subject
+#       and do not read the payload after it: no hold, and the old value
+#       ends, with its `drop` block, where it is replaced (#3429).
 #   match_held_quiet.iron                   subjects other code could
 #       reach, in arms that can release nothing: exactly one hold is left,
 #       in the arm that calls a function value.
@@ -184,6 +187,20 @@ for flags in "" "--release"; do
         { cat "${work}/quiet.err"; fail "memory error: ${quiet} ${flags}"; }
     diff -q "${work}/quiet.out" "${quiet%.iron}.expected" > /dev/null ||
         fail "wrong output: ${quiet} ${flags}"
+done
+unread="${TESTS}/integration/match_replaced_unread.iron"
+for flags in "" "--no-borrow-check" "--no-borrow-check --release"; do
+    (cd "${work}" && cp "${unread}" unread.iron && "${IRONC}" build ${flags} --emit-c unread.iron > unread.log 2>&1) ||
+        { cat "${work}/unread.log"; fail "does not build: ${unread} ${flags}"; }
+    grep -q 'iron_match_hold(' "${work}/.iron-build/unread.c" &&
+        fail "the generated code holds a subject whose payload is not read after it was replaced: ${unread} ${flags}"
+    (cd "${work}" && "${IRONC}" build ${flags} unread.iron -o unread.bin > unread.log 2>&1) ||
+        { cat "${work}/unread.log"; fail "does not build: ${unread} ${flags}"; }
+    valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
+        "${work}/unread.bin" > "${work}/unread.out" 2> "${work}/unread.vg" ||
+        { cat "${work}/unread.vg"; fail "memory error: ${unread} ${flags}"; }
+    diff "${work}/unread.out" "${unread%.iron}.expected" ||
+        fail "the replaced value does not end where it is replaced: ${unread} ${flags}"
 done
 echo "${unchecked} programs the checker refuses run clean without it in five modes"
 
