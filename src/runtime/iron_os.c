@@ -1640,21 +1640,43 @@ void iron_rwlock_wrunlock(iron_rwlock_t *l) {
 }
 void iron_rwlock_destroy(iron_rwlock_t *l)  { pthread_rwlock_destroy(RWLOCK(l)); }
 
-/* Bounded wait on CLOCK_REALTIME (may jump during an NTP slew; accepted). */
+/* A wait with a limit. `Time.sleep` in a task of a TaskGroup and its time
+ * limits rest on it, so it does not follow the wall clock where the system
+ * has a wait on another one (glibc 2.30, macOS): a clock set back an hour
+ * would have made it an hour longer. */
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 30))
+#define IRON_COND_CLOCKWAIT 1
+#define TIMEDWAIT_CLOCK CLOCK_MONOTONIC
+/* (declared only with _GNU_SOURCE) */
+int pthread_cond_clockwait(pthread_cond_t *cond, pthread_mutex_t *mutex, clockid_t clock,
+                           const struct timespec *until);
+#elif !defined(__APPLE__)
+#define TIMEDWAIT_CLOCK CLOCK_REALTIME
+#endif
 int iron_cond_timedwait_ms(iron_cond_t *cv, iron_mutex_t *lock, int timeout_ms) {
     if (timeout_ms < 0) timeout_ms = 0;
     bool expired;
     if (sched_cond_wait(COND(cv), MUTEX(lock), timeout_ms, &expired))
         return expired ? IRON_TIMEDWAIT_EXPIRED : IRON_TIMEDWAIT_OK;
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+#if defined(__APPLE__)
+    ts.tv_sec  = timeout_ms / 1000;
+    ts.tv_nsec = (long)(timeout_ms % 1000) * 1000000L;
+    int rc = pthread_cond_timedwait_relative_np(COND(cv), MUTEX(lock), &ts);
+#else
+    clock_gettime(TIMEDWAIT_CLOCK, &ts);
     ts.tv_sec  += timeout_ms / 1000;
     ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
     if (ts.tv_nsec >= 1000000000L) {
         ts.tv_sec  += 1;
         ts.tv_nsec -= 1000000000L;
     }
+#ifdef IRON_COND_CLOCKWAIT
+    int rc = pthread_cond_clockwait(COND(cv), MUTEX(lock), TIMEDWAIT_CLOCK, &ts);
+#else
     int rc = pthread_cond_timedwait(COND(cv), MUTEX(lock), &ts);
+#endif
+#endif
     if (rc == 0)          return IRON_TIMEDWAIT_OK;
     if (rc == ETIMEDOUT)  return IRON_TIMEDWAIT_EXPIRED;
     return IRON_TIMEDWAIT_ERROR;

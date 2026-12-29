@@ -4,14 +4,20 @@
 
 /* ── Internal helper ──────────────────────────────────────────────────────── */
 
+IronLIR_Instr *iron_lir_instr_new(IronLIR_Func *fn) {
+    IronLIR_Instr *instr = ARENA_ALLOC(fn->arena, IronLIR_Instr);
+    if (!instr) iron_oom_abort("lir.c:iron_lir_instr_new");
+    memset(instr, 0, sizeof(*instr));
+    arrput(fn->all_instrs, instr);
+    return instr;
+}
+
 /* Allocate and initialize a new instruction, append to block, register in
  * value_table if it produces a value. */
 static IronLIR_Instr *alloc_instr(IronLIR_Func *fn, IronLIR_Block *block,
                                   IronLIR_InstrKind kind, Iron_Type *type,
                                   Iron_Span span, bool produces_value) {
-    IronLIR_Instr *instr = ARENA_ALLOC(fn->arena, IronLIR_Instr);
-    if (!instr) iron_oom_abort("lir.c:alloc_instr");
-    memset(instr, 0, sizeof(*instr));
+    IronLIR_Instr *instr = iron_lir_instr_new(fn);
     instr->kind = kind;
     instr->type = type;
     instr->span = span;
@@ -54,50 +60,53 @@ IronLIR_Module *iron_lir_module_create(Iron_Arena *ir_arena, const char *name) {
 void iron_lir_func_destroy(IronLIR_Func *fn) {
     if (!fn) return;
 
-    /* Walk blocks */
+    /* The stb_ds arrays of every instruction the function ever had: one
+     * that a pass took out of its block keeps its operands until here
+     * (#1642). */
+    for (ptrdiff_t ii = 0; ii < arrlen(fn->all_instrs); ii++) {
+        IronLIR_Instr *instr = fn->all_instrs[ii];
+        switch ((int)(instr->kind)) {
+            case IRON_LIR_CALL:
+                arrfree(instr->call.args);
+                break;
+            case IRON_LIR_SWITCH:
+                arrfree(instr->sw.case_values);
+                arrfree(instr->sw.case_blocks);
+                break;
+            case IRON_LIR_CONSTRUCT:
+                arrfree(instr->construct.field_vals);
+                break;
+            case IRON_LIR_ARRAY_LIT:
+                arrfree(instr->array_lit.elements);
+                break;
+            case IRON_LIR_INTERP_STRING:
+                arrfree(instr->interp_string.parts);
+                break;
+            case IRON_LIR_MAKE_CLOSURE:
+                arrfree(instr->make_closure.captures);
+                break;
+            case IRON_LIR_PARALLEL_FOR:
+                arrfree(instr->parallel_for.captures);
+                break;
+            case IRON_LIR_SPAWN:
+                arrfree(instr->spawn.captures);
+                break;
+            case IRON_LIR_PHI:
+                arrfree(instr->phi.values);
+                arrfree(instr->phi.pred_blocks);
+                break;
+            /* -Wswitch-enum opt-out: per-instruction free walker
+             * only needs to release stb_ds arrays; scalar / pointer
+             * fields on other IronLIR opcodes live in the arena. */
+            default:
+                break;
+        }
+    }
+    arrfree(fn->all_instrs);
+
     for (int bi = 0; bi < fn->block_count; bi++) {
         IronLIR_Block *blk = fn->blocks[bi];
         if (!blk) continue;
-
-        /* Free per-instruction stb_ds arrays */
-        for (int ii = 0; ii < blk->instr_count; ii++) {
-            IronLIR_Instr *instr = blk->instrs[ii];
-            if (!instr) continue;
-            switch ((int)(instr->kind)) {
-                case IRON_LIR_CALL:
-                    arrfree(instr->call.args);
-                    break;
-                case IRON_LIR_SWITCH:
-                    arrfree(instr->sw.case_values);
-                    arrfree(instr->sw.case_blocks);
-                    break;
-                case IRON_LIR_CONSTRUCT:
-                    arrfree(instr->construct.field_vals);
-                    break;
-                case IRON_LIR_ARRAY_LIT:
-                    arrfree(instr->array_lit.elements);
-                    break;
-                case IRON_LIR_INTERP_STRING:
-                    arrfree(instr->interp_string.parts);
-                    break;
-                case IRON_LIR_MAKE_CLOSURE:
-                    arrfree(instr->make_closure.captures);
-                    break;
-                case IRON_LIR_PARALLEL_FOR:
-                    arrfree(instr->parallel_for.captures);
-                    break;
-                case IRON_LIR_PHI:
-                    arrfree(instr->phi.values);
-                    arrfree(instr->phi.pred_blocks);
-                    break;
-                /* -Wswitch-enum opt-out: per-instruction free walker
-                 * only needs to release stb_ds arrays; scalar / pointer
-                 * fields on other IronLIR opcodes live in the arena. */
-                default:
-                    break;
-            }
-        }
-
         arrfree(blk->instrs);
         arrfree(blk->preds);
         arrfree(blk->succs);
@@ -108,6 +117,8 @@ void iron_lir_func_destroy(IronLIR_Func *fn) {
     arrfree(fn->blocks);
     arrfree(fn->value_table);
     hmfree(fn->value_names);
+    hmfree(fn->val_scopes);
+    hmfree(fn->flat_scopes);
 }
 
 void iron_lir_module_destroy(IronLIR_Module *mod) {
