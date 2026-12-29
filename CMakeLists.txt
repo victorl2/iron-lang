@@ -6496,6 +6496,18 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "glue_walk_matrix (OK|SKIPPED)")
     endif()
+    # An arena lives as long as a handle to it (#3168): every place an
+    # arena lies in by what gives the place another one, each with every way
+    # of reading the arena before the change and using it after, under
+    # valgrind.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_arena_handles_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/arena_handles/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/arena_handles_matrix)
+        set_tests_properties(test_arena_handles_matrix PROPERTIES
+            LABELS "codegen;borrow;memcheck" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "arena_handles OK")
+    endif()
     # A `drop` block that names the place of the value that is ending
     # (#2805): every kind of value by the place it is in, an assignment or
     # the end of the program, and what the block does there, under valgrind.

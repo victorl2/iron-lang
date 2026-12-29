@@ -1295,7 +1295,12 @@ static void emit_arena_handle_to_buf(Iron_StrBuf *sb, IronLIR_ValueId arena_val,
         emit_expr_to_buf(sb, arena_val, fn, ctx, ctx->current_block_id, 0);
         iron_strbuf_appendf(sb, ").addr)");
     } else {
+        /* (`shared Arena(n)` is the cell the handle lies in) */
+        const Iron_Type *t = emit_get_value_type(fn, arena_val);
+        bool cell = t && t->kind == IRON_TYPE_RC;
+        if (cell) iron_strbuf_appendf(sb, "*(");
         emit_expr_to_buf(sb, arena_val, fn, ctx, ctx->current_block_id, 0);
+        if (cell) iron_strbuf_appendf(sb, ")");
     }
 }
 
@@ -16443,7 +16448,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             else if (strcmp(od->name, "Channel") == 0) res_kind = "Channel";
             else if (strcmp(od->name, "RWLock") == 0) res_kind = "RWLock";
         }
-        if (res_kind) {
+        if (od && od->name && strcmp(od->name, "Arena") == 0) {
+            /* `shared a` holds a count of the arena (#3168). */
+            drop_fn_arg = emit_handle_drop_fn(ctx, instr->type->rc.inner);
+        } else if (res_kind) {
             const Iron_Type *re = instr->type->rc.inner->object.elem;
             if (res_kind[0] == 'M') emit_ensure_mutex(ctx, re);
             else if (res_kind[0] == 'C') emit_ensure_channel(ctx, re);

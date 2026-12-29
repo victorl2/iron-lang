@@ -417,6 +417,9 @@ typedef struct IronLIR_DropEntry_s {
 /* The end of the keeps of the views a round made of parts of its variable
  * (#2505, view_keep_note); round_id is the number of the round, plus one. */
 #define DROP_ENTRY_VIEW_UNKEEP (-10)
+/* The end of the arena a `heap(in: EXPR)` of this scope holds (#3168);
+ * alloca_id is its slot, NULL while the expression has not run. */
+#define DROP_ENTRY_ARENA_HELD (-11)
 /* The round_glue of the same pin when a `for` variable is kept for the
  * round: `$hold_unpin` with call.pin_grows. */
 #define ROUND_GLUE_UNPIN_GROWS "$hold_unpin+grows"
@@ -5810,6 +5813,16 @@ static void end_unless_moved(HIR_to_LIR_Ctx *ctx, IronLIR_Block *join_b, Iron_Sp
 
 static IronLIR_Instr *emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId list,
                                     Iron_Span span);
+/* Give back what the slot of a `heap(in: EXPR)` holds: an arena, or a
+ * `shared` handle to one. */
+static void release_held_arena(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId slot, Iron_Type *t, Iron_Span span) {
+    if (type_is_rc_like(t))
+        emit_rc_release_for_type(ctx, t, iron_lir_load(ctx->current_func, ctx->current_block, slot,
+                                                       t, span)->id, span);
+    else
+        emit_drop_glue_call(ctx, slot, span);
+}
+
 static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_Span span) {
     /* Phase 28 ARENA-04 (Plan 28-04): arena-pop scope marker. Emit
      * IRON_LIR_ARENA_POP so the `in arena {}` block pops the TLS
@@ -5831,6 +5844,16 @@ static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_
     if (entry->scope_leave == DROP_ENTRY_MAP_UNPIN) {
         if (ctx->current_block && !block_is_terminated(ctx->current_block))
             intr_call(ctx, "iron_list_iter_unpin", NULL, &entry->alloca_id, 1, NULL, false, span);
+        return;
+    }
+    if (entry->scope_leave == DROP_ENTRY_ARENA_HELD) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        release_held_arena(ctx, entry->alloca_id, entry->object_type, span);
+        /* (the scope may be entered again, and leave before the expression
+         * has run) */
+        IronLIR_Instr *none = iron_lir_const_null(ctx->current_func, ctx->current_block,
+                                                  entry->object_type, span);
+        iron_lir_store(ctx->current_func, ctx->current_block, entry->alloca_id, none->id, span);
         return;
     }
     /* The end of an arm's hold on the subject of its match (#1994);
@@ -8881,6 +8904,46 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
     return result;
 }
 
+/* The arena of `heap(in: arena) value`, evaluated before the value (#3169).
+ *
+ * An arena is a counted handle. One that a call made or handed back has no
+ * other owner, and one read from a place that evaluating `value` may give
+ * another arena loses its owner there: either is given to a slot of the
+ * scope the expression is in, so that what was allocated in it is good
+ * until that scope ends, as it is in an arena bound to a name (#3168). */
+static IronLIR_ValueId lower_alloc_arena(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *arena,
+                                         IronHIR_Expr *value, Iron_Span span) {
+    IronLIR_ValueId v = lower_expr(ctx, arena);
+    if (v == IRON_LIR_VALUE_INVALID || !ctx->current_block || !arena->type ||
+        block_is_terminated(ctx->current_block))
+        return v;
+    bool handle = arena->type->kind == IRON_TYPE_RC;
+    if (!handle && arena->type->kind != IRON_TYPE_OBJECT) return v;
+    if (handle ? !rc_expr_transfers_ownership(arena) : iron_hir_expr_is_place(arena)) {
+        IronHIR_Expr *ops[2] = { arena, value };
+        if (operand_needs_hold(ctx, ops, 2, 0, false, NULL, false) == HOLD_NO) return v;
+        if (handle) emit_rc_retain_for_type(ctx, arena->type, v, span);
+        else v = copy_for_new_owner(ctx, arena, v, arena->type, span);
+    }
+    if (ctx->defer_depth <= 0 || ctx->defer_depth > (int)arrlen(ctx->drop_stacks)) return v;
+    /* What a global holds is good until the program ends. */
+    if (ctx->current_func->name && strcmp(ctx->current_func->name, "__iron_module_init") == 0) return v;
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, arena->type, "__alloc_arena", span);
+    IronLIR_Instr *none = iron_lir_const_null(ctx->current_func, ctx->entry_block, arena->type, span);
+    insert_in_entry_before_terminator(ctx, none);
+    insert_in_entry_before_terminator(ctx, iron_lir_store(ctx->current_func, ctx->entry_block, slot,
+                                                          none->id, span));
+    /* (A loop's condition runs again without leaving the scope.) */
+    release_held_arena(ctx, slot, arena->type, span);
+    iron_lir_store(ctx->current_func, ctx->current_block, slot, v, span);
+    IronLIR_DropEntry held = {0};
+    held.alloca_id = slot;
+    held.object_type = arena->type;
+    held.scope_leave = DROP_ENTRY_ARENA_HELD;
+    arrput(ctx->drop_stacks[ctx->defer_depth - 1], held);
+    return v;
+}
+
 static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     if (!expr) return IRON_LIR_VALUE_INVALID;
     if (!ctx->current_block) return IRON_LIR_VALUE_INVALID; /* dead code after return */
@@ -11622,15 +11685,17 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
      * and frees it in bulk at reset / arena-drop). */
     case IRON_HIR_EXPR_ARENA_ALLOC: {
         IronHIR_Expr *value = expr->arena_alloc.inner;
+        IronLIR_ValueId arena_val = IRON_LIR_VALUE_INVALID;
+        if (expr->arena_alloc.arena) {
+            arena_val = lower_alloc_arena(ctx, expr->arena_alloc.arena, value, span);
+            if (!ctx->current_block || block_is_terminated(ctx->current_block))
+                return IRON_LIR_VALUE_INVALID;
+        }
         IronLIR_ValueId inner = lower_expr(ctx, value);
         /* (a copy of a value read from a place, as for `heap`, #2934) */
         if (value && value->type)
             inner = copy_for_new_owner(ctx, value, inner, value->type, span);
         inner = coerce_to_interface(ctx, coerce_to_optional(ctx, inner, type, span), type, span);
-        IronLIR_ValueId arena_val = IRON_LIR_VALUE_INVALID;
-        if (expr->arena_alloc.arena) {
-            arena_val = lower_expr(ctx, expr->arena_alloc.arena);
-        }
         return iron_lir_arena_alloc(ctx->current_func, ctx->current_block,
                                      inner, arena_val,
                                      expr->arena_alloc.allow_drop_skip,
@@ -12063,8 +12128,8 @@ static IronHIR_Expr **try_operands(IronHIR_Expr *e, bool *ordered) {
     case IRON_HIR_EXPR_RC: arrput(out, e->rc.inner); break;
     case IRON_HIR_EXPR_ARENA_ALLOC:
         *ordered = false;
-        arrput(out, e->arena_alloc.inner);
         arrput(out, e->arena_alloc.arena);
+        arrput(out, e->arena_alloc.inner);
         break;
     case IRON_HIR_EXPR_WEAK_RC_DOWNGRADE: arrput(out, e->weak_rc_downgrade.strong_rc_val); break;
     case IRON_HIR_EXPR_WEAK_RC_UPGRADE: arrput(out, e->weak_rc_upgrade.weak_rc_val); break;
@@ -18079,6 +18144,13 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         }
         if (!ctx->current_block || block_is_terminated(ctx->current_block)) break;
         iron_lir_arena_push(ctx->current_func, ctx->current_block, arena_val, span);
+        /* The block has a count of its own (iron_arena_rt_push), so an
+         * arena without a name ends with it (#3168). */
+        if (stmt->in_arena.arena) {
+            TempOwned *made = NULL;
+            note_owned_temp(ctx, &made, stmt->in_arena.arena, arena_val, span);
+            release_owned_temps(ctx, &made, span);
+        }
 
         push_defer_scope(ctx);
         int arena_base_depth = ctx->defer_depth;
