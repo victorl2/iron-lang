@@ -4351,15 +4351,23 @@ function that only sends, and every pool of workers. So the summary says which i
 
 - `items`: `TAKEN`, it may take one and use it; `LOOSE`, a channel of new values may no
   longer be one after the call: something else was sent, an item was kept, the channel
-  went somewhere;
+  went somewhere; `GIVEN`, what it returns may be an item (`func next(q) -> shared Job`):
+  the caller's use of the result is looked at as that of its own `recv`;
 - `items_from`: the parameters it sends there. The caller knows whether they are new;
 - `takes_items`, of the function: it takes from a channel that no parameter shows. The
-  caller compares the items of every global channel.
+  caller compares the items of every global channel. A function value counts as what it
+  is where the code shows it, and as one that takes where nothing does (a field, an
+  element, a global, a result), as for a global lock (`call_takes_global`).
+
+An `init` has no `self` that its caller could look at: what it takes through `self` counts
+for each of its parameters and as `takes_items`. A `drop` or `copy` block counts where it runs,
+in the summary and in the window (`block_item_accesses`).
 
 At a call that is `TAKEN` the objects that only the items reach (`LOCKS_ITEMS`) are
 accesses under a lock with no name, unless the channel is `channel_of_new`: made in this
 function, every value sent on it new (`sent_as_new`: made in the `send`, or held by a
-local that keeps what it reaches behind its lock), and given only to functions that are
+local that keeps what it reaches behind its lock, alone, in a local list or given to a
+function that sends it, or an item put back on the channel it came from), and given only to functions that are
 not `LOOSE`. Such an item has one taker, or users that all go through its own lock.
 That is the rule `recv_of_new` has for a `recv` in the body, with functions followed. A
 callee that is not in view, or a function value that nothing names, is both. A lambda in
@@ -4367,11 +4375,13 @@ view is read; for one that is hidden the table keeps what its items reach
 (`HiddenRow.items`), when its body takes any. The facts are part of the cache key and not of
 a stub: a library cannot name a lock yet, and a callee with a stub counts as both.
 
-Refused though correct: a pool started by a function that is given the channel, and one
-over a global channel. Nothing there shows what the channel carries, and `recv` written
+Refused though correct: a pool started by a function that is given the channel, one
+over a global channel or a channel in a field, and a channel of functions. Nothing there shows what the channel carries, and `recv` written
 in the body of the task is refused there too.
 
 `inner_lock_matrix.py` (`turns`, `items`) holds the shapes of both.
+`tests/fuzz/turn_lock_names_fuzz.py` writes loops whose turns name a lock and compares the
+answer with an oracle that runs the turns.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 

@@ -458,6 +458,36 @@ def items():
     glob = 'val gq = Channel[shared Bx](4)\n'
     row('global', MADE + '\ngq.send(b)', 'go()', glob + 'func go() {\n    val x = gq.recv()\n    x.put()\n}\n')
     row('global_further', MADE + '\ngq.send(b)', 'on()', glob + 'func go() {\n    val x = gq.recv()\n    x.put()\n}\nfunc on() { go() }\n')
+    # A function value takes it from the global one: nothing at the call names the
+    # channel, nor, in a field, a list or a global, the function.
+    made, take = MADE + '\ngq.send(b)', glob + 'func go() { gq.recv().put() }\n'
+    on = 'func on(f: func() -> Void) { f() }\n'
+    row('value_named', made + '\nval f = go', 'f()', take)
+    row('value_given', made, 'on(go)', take + on)
+    row('value_given_further', made, 'far(go)', take + on + 'func far(f: func() -> Void) { on(f) }\n')
+    row('value_lambda', made, 'on(func() { go() })', take + on)
+    row('value_returned', made + '\nval f = mk()', 'f()', take + 'func mk() -> threadsafe func() -> Void { return go }\n')
+    row('value_field', made + '\nval h = Hold(go)', 'h.f()', take + 'object Hold { val f: threadsafe func() -> Void }\n')
+    row('value_method', made + '\nval h = Hold(go)', 'h.run()', take + 'object Hold {\n    val f: threadsafe func() -> Void\n    readonly func run() { self.f() }\n}\n')
+    row('value_list', made + '\nval fs: [threadsafe func() -> Void] = [go]', 'for f in fs { f() }', take)
+    row('value_global', made, 'kept()', take + 'val kept: threadsafe func() -> Void = go\n')
+    # An `init` takes through what it stored.
+    wk = 'object Wk {\n    val n: Int\n    val q: shared Channel[shared Bx]\n    init(q: shared Channel[shared Bx]) {\n        self.n = 1\n        self.q = q\n%s    }\n%s}\n'
+    build = 'val w = Wk(q)\nprintln("{w.n}")'
+    row('init_field', hsent, build, wk % ('        self.q.recv().put()\n', ''))
+    row('init_method', hsent, build, wk % ('        self.go()\n', '    func go() { self.q.recv().put() }\n'))
+    row('init_second_name', hsent, build, wk % ('        val p = self.q\n        p.recv().put()\n', ''))
+    row('init_shared', hsent, build.replace('Wk(q)', 'shared Wk(q)'), wk % ('        self.q.recv().put()\n', ''))
+    row('init_further', hsent, 'mkw(q)', wk % ('        self.q.recv().put()\n', '') + 'func mkw(q: shared Channel[shared Bx]) {\n    ' + build.replace('\n', '\n    ') + '\n}\n')
+    # A `drop` block does, where a value ends in a function that is called.
+    end = '    drop { self.q.recv().put() }\n'
+    ends = 'func mkw(q: shared Channel[shared Bx]) {\n    %s\n}\n'
+    row('drop', hsent, 'mkw(q)', wk % ('', end) + ends % build.replace('\n', '\n    '))
+    row('drop_replaced', hsent, 'mkw(q)', wk % ('', end) + ends % 'var w: Wk? = Wk(q)\n    w = null')
+    dg = 'object Dg {\n    val n: Int\n    drop { %s }\n}\nfunc mkd() {\n    val w = Dg(1)\n    println("{w.n}")\n}\n'
+    row('drop_global', made, 'mkd()', glob + dg % 'gq.recv().put()')
+    row('drop_global_further', made, 'mkd()', take + dg % 'go()')
+    row('drop_global_in_view', made, 'if true {\n    val w = Dg(1)\n    println("{w.n}")\n}', glob + dg % 'gq.recv().put()')
     # The callee leaves the task that takes it.
     REJECT['items.left_running'] = program(B + 'func go(q: Channel[shared Bx]) { spawn("w") {\n    ' + use + '\n} }\n', sent, 'go(q)', 'println("{rd(c)}")')
     # Two locks, each taken from the channel by a function.
@@ -483,6 +513,40 @@ def items():
     fine('pool_or_stop', jobs, pool, new, decls='func work(q: Channel[shared Job]) {\n    while true {\n        val x = q.recv_or_stop()\n        if x == null { break }\n        x.put()\n    }\n}\n')
     fine('pipeline', jobs + '\nval p = Channel[shared Job](4)', 'for i in range(2) { spawn("w") { work(q, p) } }', new, 'println("{p.recv().get() >= 0}")',
          decls='func work(q: Channel[shared Job], p: Channel[shared Job]) {\n    val x = q.recv()\n    x.put()\n    p.send(x)\n}\n')
+    # A function hands the item on, or sends what it is given; a job goes back on
+    # its channel; and the jobs are kept in a list too.
+    nxt = 'func next(q: Channel[shared Job]) -> shared Job { return q.recv() }\n'
+    worker = 'func work(q: Channel[shared Job]) {\n    val x = next(q)\n    x.put()\n}\n'
+    give = 'func sub(q: Channel[shared Job], j: shared Job) { q.send(j) }\n'
+    fine('pool_next', jobs, pool, new, decls=nxt + worker)
+    fine('pool_next_named', jobs, pool, new, decls=nxt.replace('return q.recv()', '\n    val x = q.recv()\n    x.put()\n    return x\n') + worker)
+    fine('pool_next_twice', jobs, pool, new, decls=nxt + 'func far(q: Channel[shared Job]) -> shared Job { return next(q) }\n' + worker.replace('next', 'far'))
+    fine('pool_submit_named', jobs, pool, 'for i in range(2) {\n    val j = shared Job()\n    sub(q, j)\n    println("{j.get() >= 0}")\n}', decls=work + give)
+    fine('pool_retry', jobs, pool, new, decls=work.replace('x.put()\n', 'x.put()\n    if x.get() < 0 { q.send(x) }\n'))
+    fine('pool_list', jobs, 'val js = [shared Job(), shared Job()]', pool, 'for j in js { q.send(j) }\nfor j in js { println("{j.get() >= 0}") }', decls=work)
+    fine('pool_list_filled', jobs, 'var js: [shared Job] = []', pool,
+         'for i in range(2) {\n    val j = shared Job()\n    js.push(j)\n    q.send(j)\n}\nfor j in js { println("{j.get() >= 0}") }', decls=work)
+    # The same, but for one step: then two locks lead to one object.
+    jx = 'object Job {\n    val m: Mutex[D]\n    init(v: D) { self.m = Mutex(v) }\n' + BX.split('init(v: D) { self.m = Mutex(v) }\n')[1]
+
+    def loose(name, *parts, decls=''):
+        REJECT['items.loose.' + name] = program(CELL + jx + decls, *parts)
+    mine = 'shared Job(D(c, 1))'
+    loose('next', jobs, pool, f'for i in range(2) {{ q.send({mine}) }}', decls=nxt + worker)
+    loose('next_kept', jobs, 'val ks = Channel[shared Cell](4)', 'for i in range(2) { spawn("w") { work(q, ks) } }',
+          'q.send(shared Job(D(shared Cell(0), 1)))\nprintln("{rd(ks.recv())}")',
+          decls=nxt + 'func work(q: Channel[shared Job], ks: Channel[shared Cell]) {\n    val x = next(q)\n    ks.send(x.m.lock().get().c)\n    x.put()\n}\n')
+    loose('submit', jobs, pool, f'for i in range(2) {{\n    val j = {mine}\n    sub(q, j)\n}}', decls=work + give)
+    loose('submit_other', jobs, pool, 'val u = shared Job(D(shared Cell(0), 1))\nfor i in range(2) { sub(q, u) }',
+          decls=work + 'func sub(q: Channel[shared Job], j: shared Job) { q.send(shared Job(D(j.m.lock().get().c, 1))) }\n')
+    loose('list', jobs, f'val js = [{mine}, {mine}]', pool, 'for j in js { q.send(j) }', decls=work)
+    loose('list_filled', jobs, 'var js: [shared Job] = []', pool,
+          f'for i in range(2) {{\n    val j = {mine}\n    js.push(j)\n    q.send(j)\n}}', decls=work)
+    loose('list_mixed', jobs, f'val u = {mine}\nval w = {mine}\nvar js: [shared Job] = []\njs.push(u)\njs.push(w)', pool, 'for j in js { q.send(j) }', decls=work)
+    loose('retry', jobs, pool, 'q.send(shared Job(D(shared Cell(0), 1)))',
+          decls=work.replace('x.put()\n', 'q.send(shared Job(D(x.m.lock().get().c, 1)))\n    x.put()\n'))
+    loose('retry_other', jobs, 'val p = Channel[shared Job](4)', f'p.send({mine})\np.send({mine})', pool,
+          'for i in range(2) {\n    val x = p.recv()\n    q.send(x)\n}', decls=work)
     fine('pool_mutex', 'val q = Channel[shared Mutex[D]](4)', 'for i in range(2) { spawn("w") { work(q) } }', 'for i in range(2) { q.send(shared Mutex(D(shared Cell(0), 1))) }',
          decls='func work(q: Channel[shared Mutex[D]]) {\n    val x = q.recv()\n    for i in range(3000) { x.lock().get().c.v += 1 }\n}\n')
     fine('one_worker', jobs, 'spawn("w") {\n    while true {\n        val x = q.recv()\n        x.put()\n    }\n}', 'sub(q)\nsub(q)', decls=sub)
@@ -492,9 +556,16 @@ def items():
     OVER['items.sends_that_one'] = program(B + 'func sub(q: Channel[shared Bx], b: shared Bx) { q.send(b) }\n', MADE, ch, READS, 'sub(q, b)', 'println("{await t}")')
     ACCEPT['items.ended'] = program(B + go, sent, READS, 'println("{await t}")', 'go(q)')
     ACCEPT['items.numbers'] = program(CELL + 'func go(q: Channel[Int]) -> Int { return q.recv() }\n', 'val q = Channel[Int](1)', 'q.send(1)', READS, 'println("{go(q)}")', 'println("{await t}")')
-    # The channel is a parameter, or a global: nothing shows what it carries,
+    # The channel is a parameter, a field or a global, or carries functions:
+    # nothing shows what it carries,
     # and `recv` in the body of the task is refused too.
     fine('pool_of_a_parameter', jobs, 'st(q)', new, decls=work + 'func st(q: Channel[shared Job]) { ' + pool + ' }\n', into=OVER)
+    fine('pool_of_a_field', 'val p = shared Crew()\np.start()\nfor i in range(2) { p.submit() }',
+         decls=work.replace('q: Channel', 'q: shared Channel') + 'object Crew {\n    val q: shared Channel[shared Job]\n    init() { self.q = shared Channel[shared Job](4) }\n'
+         '    func start() {\n        for i in range(2) {\n            val q = self.q\n            spawn("w") { work(q) }\n        }\n    }\n    func submit() { self.q.send(shared Job()) }\n}\n', into=OVER)
+    fine('pool_of_functions', 'val q = Channel[threadsafe func() -> Void](4)', pool, 'val m = shared Mutex(D(shared Cell(0), 1))',
+         'for i in range(2) { q.send(func() { for k in range(300) { m.lock().get().c.v += 1 } }) }',
+         decls='func work(q: Channel[threadsafe func() -> Void]) {\n    val f = q.recv()\n    f()\n}\n', into=OVER)
     fine('pool_of_a_global', 'for i in range(2) { spawn("w") { work() } }', 'for i in range(2) { gj.send(shared Job()) }',
          decls='val gj = Channel[shared Job](4)\nfunc work() {\n    val x = gj.recv()\n    x.put()\n}\n', into=OVER)
 
@@ -624,6 +695,10 @@ def turns():
     alone('own_object_read', loop('val m = shared Mutex(shared Cell(0))', get, put))
     alone('own_boxed', loop('val b = shared Bx(D(shared Cell(0), 1))', 'b.put()', see), base=B)
     alone('own_guard', loop('val m = shared Mutex(shared Cell(0))', 'if true {', '    val g = m.lock()', '    g.get().v = 1', '}', get))
+    # (The locks of all turns are kept, and each object still has the one.)
+    alone('own_kept', 'var xs: [shared Mutex[shared Cell]] = []',
+          loop('val m = shared Mutex(shared Cell(0))', 'xs.push(m)', put, get), 'for x in xs { println("{x.lock().get().v >= 0}") }')
+    later('kept', 'var xs: [shared Mutex[shared Cell]] = []', loop('val m = shared Mutex(c)', 'xs.push(m)', put, get))
     alone('numbers', 'val ns = [shared Mutex(0), shared Mutex(0)]',
           loop('val m = ns[i]', 'm.lock().set(1)', 'spawn("t") { println("{m.lock().get()}") }'))
 

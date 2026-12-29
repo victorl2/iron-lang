@@ -9271,7 +9271,7 @@ the program has ("Values that hide state" below).
   channel hands each job to one taker, so there is nothing to order when every
   job is new: the channel is a local `val` made there, what is sent on it is made in
   the `send` or held by a local that shares nothing it reaches, and the functions
-  it is given to do no more than send such values and take them. A pool of
+  it is given to do no more than send such values, take them and put them back. A pool of
   workers over a channel of new jobs is accepted, and so is a function that
   only sends.<!-- /unreleased --> A write through
   what a read guard hands out is not ordered against the other readers.

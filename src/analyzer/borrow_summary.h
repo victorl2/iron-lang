@@ -46,6 +46,7 @@ typedef enum {
  * channel itself is. */
 #define IRON_BORROW_ITEMS_TAKEN 1u
 #define IRON_BORROW_ITEMS_LOOSE 2u
+#define IRON_BORROW_ITEMS_GIVEN 4u   /* what is returned may be an item: the caller's use of it decides */
 
 /* Where a handle goes: it is the result, it can be reached from the result,
  * or it is stored under a parameter, which has the bit of its slot. */
