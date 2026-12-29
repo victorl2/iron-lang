@@ -423,11 +423,12 @@ uint64_t Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
     pool->pending++;
     if (pool_item_counted(pool, fn)) task_begin(pool_is_own(pool));
 
-    /* Elastic pools spawn a new worker on demand: if no worker is currently
-     * parked in the timed wait AND we haven't hit max_threads, spawn now.
-     * This ensures the submit never stalls on an empty pool. */
+    /* Elastic pools spawn a new worker on demand: if more items are queued
+     * than workers parked in the timed wait AND we haven't hit max_threads,
+     * spawn now. A worker that was woken for an earlier item still counts
+     * as parked until it runs, and will take only that one (#3556). */
     if (pool->is_elastic
-        && pool->idle_threads == 0
+        && pool->queue_count > pool->idle_threads
         && pool->thread_count < pool->max_threads) {
         pool_spawn_elastic_worker_locked(pool);
     }
@@ -464,7 +465,7 @@ uint64_t Iron_pool_submit_wait(Iron_Pool *pool,
     if (pool_item_counted(pool, fn)) task_begin(pool_is_own(pool));
 
     if (pool->is_elastic
-        && pool->idle_threads == 0
+        && pool->queue_count > pool->idle_threads
         && pool->thread_count < pool->max_threads) {
         pool_spawn_elastic_worker_locked(pool);
     }
@@ -499,7 +500,7 @@ void Iron_pool_submit_group(Iron_Pool *pool, void (*fn)(void *), void *arg,
     group->pending++;
 
     if (pool->is_elastic
-        && pool->idle_threads == 0
+        && pool->queue_count > pool->idle_threads
         && pool->thread_count < pool->max_threads) {
         pool_spawn_elastic_worker_locked(pool);
     }
@@ -631,6 +632,15 @@ int Iron_pool_live_thread_count(const Iron_Pool *p) {
     Iron_Pool *mp = (Iron_Pool *)p;
     IRON_MUTEX_LOCK(mp->lock);
     int n = mp->thread_count;
+    IRON_MUTEX_UNLOCK(mp->lock);
+    return n;
+}
+
+int Iron_pool_idle_count(const Iron_Pool *p) {
+    if (!p) return 0;
+    Iron_Pool *mp = (Iron_Pool *)p;
+    IRON_MUTEX_LOCK(mp->lock);
+    int n = mp->idle_threads;
     IRON_MUTEX_UNLOCK(mp->lock);
     return n;
 }
@@ -843,7 +853,7 @@ bool Iron_pool_mark_leaked(Iron_Pool *pool, uint64_t ticket) {
         if (pool->pending == 0) IRON_COND_BROADCAST(pool->work_done);
         /* ... and another worker may take its place, now if work waits. */
         pool->thread_count--;
-        if (pool->queue_count > 0 && pool->idle_threads == 0 && !pool->shutdown)
+        if (pool->queue_count > pool->idle_threads && !pool->shutdown)
             pool_spawn_elastic_worker_locked(pool);
     }
     IRON_MUTEX_UNLOCK(pool->lock);
