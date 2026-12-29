@@ -10,9 +10,10 @@
 #   narrowed_pin/stopped_*.iron   the place is given another implementor
 #       (or null, or the same implementor again) under the call: the forms
 #       of the issue. The program stops after printing "before", without a
-#       memory error, in the unchecked build, the release build and with
-#       --borrow-check=strict. Built by the compiler before the fix these
-#       read the bytes of the other implementor as their own type.
+#       memory error, in the unchecked build and the release build, and is
+#       refused with --borrow-check=strict (#3447). Built by the compiler
+#       before the fix of #2849 these read the bytes of the other
+#       implementor as their own type.
 #   narrowed_pin/kept_*.iron      what goes on running: the callee changes
 #       the implementor where it is, or another place, and the place is
 #       replaced once the call has returned. The expected output, no
@@ -43,15 +44,16 @@ for f in "${dir}"/stopped_*.iron; do
     want="${MESSAGE}"
     for flag in "" "--release" "--borrow-check=strict"; do
         if ! (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1); then
-            # Where the borrow checker runs it may see the change and
-            # reject the call (E0377): that is the better answer.
+            # Strict sees the change and rejects the call (E0377), or says
+            # that nothing shows it cannot happen (E0381, #3447).
             if [ "${flag}" = "--borrow-check=strict" ] &&
-               grep -qE 'error\[E0377\]' "${work}/${name}.log"; then
+               grep -qE 'error\[E03(77|81)\]' "${work}/${name}.log"; then
                 rejected=$((rejected + 1))
                 continue
             fi
             cat "${work}/${name}.log"; fail "does not build (${flag:-default}): ${f}"
         fi
+        [ "${flag}" != "--borrow-check=strict" ] || fail "strict accepts a program that stops: ${f}"
         valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
         rc=$?
         { [ "${rc}" -eq 134 ] && grep -q "${want}" "${work}/${name}.vg" &&
@@ -62,7 +64,7 @@ for f in "${dir}"/stopped_*.iron; do
     done
     stopped=$((stopped + 1))
 done
-[ "${stopped}" -ge 9 ] || fail "only ${stopped} stopped fixtures found"
+[ "${stopped}" -ge 10 ] || fail "only ${stopped} stopped fixtures found"
 
 kept=0
 for f in "${dir}"/kept_*.iron; do
@@ -104,4 +106,4 @@ for fn in $(grep -oE 'func pinned_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
 done
 [ "${quiet}" -ge 6 ] && [ "${pinned}" -ge 3 ] || fail "cost.iron: ${quiet} quiet and ${pinned} pinned functions"
 
-echo "narrowed_pin_memcheck OK (${stopped} stopped, ${rejected} of them rejected with the checker on, ${kept} kept, ${quiet} quiet, ${pinned} pinned)"
+echo "narrowed_pin_memcheck OK (${stopped} stopped, ${rejected} of them rejected under strict, ${kept} kept, ${quiet} quiet, ${pinned} pinned)"

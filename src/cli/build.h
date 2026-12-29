@@ -114,6 +114,12 @@ int iron_build(const char *source_path, const char *output_path,
 void iron_warnings_as_errors_set(bool on);
 bool iron_warnings_as_errors(void);
 
+/* `--check-overflow` / `--no-check-overflow` (#3613): integer overflow stops
+ * the program, or wraps. Set by main when one was given, and then follows
+ * every build of the invocation, as above. Without either, a debug build
+ * (`--debug`, not `--release`) checks and any other wraps. */
+void iron_check_overflow_set(bool on);
+
 /* How many warnings of `diags` stop the build: none unless the setting is
  * on; otherwise every warning outside the standard library, whose warnings
  * a program cannot fix. When some do, the line that says so is printed on

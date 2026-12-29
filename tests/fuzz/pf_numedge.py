@@ -574,8 +574,9 @@ class NumEdgeGen(ProbeGen):
         return Probe([f'val {n} = {t}({src})', f'println("{{{n}}}")'], errors={'E0311'})
 
     def p_bad_exp(self):
+        """An exponent without digits (E0003)."""
         n = self.fresh('bad')
-        lit = self.r.choice(['1e5', '2.5e3', '1.0e-3', '3E2'])
+        lit = self.r.choice(['1e', '2.5e+', '1.0e-', '3E'])
         return Probe([f'val {n} = {lit}', f'println("{{{n}}}")'], errors={'E0003'})
 
     def p_bad_mix(self):

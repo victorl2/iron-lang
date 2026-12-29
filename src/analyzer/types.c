@@ -1724,7 +1724,10 @@ bool iron_type_list_in_columns(const Iron_Type *t) {
     if (!t || t->kind != IRON_TYPE_ARRAY || t->array.layout_hint != 1 || t->array.size >= 0 ||
         t->array.is_bounded)
         return false;
-    const Iron_Type *e = t->array.elem;
+    return iron_type_has_columns(t->array.elem);
+}
+
+bool iron_type_has_columns(const Iron_Type *e) {
     if (!e || e->kind != IRON_TYPE_OBJECT || !e->object.decl) return false;
     const char *name = e->object.decl->name;
     if (iron_type_name_is_runtime_provided(name)) return false;

@@ -1,0 +1,51 @@
+-- #2317: the lock, channel or arena a field held ends when the field is
+-- assigned: in a function, through a `var` parameter, in a global, an
+-- element, behind a handle and in an init that stores the field again.
+object D {
+    val id: Int
+    init(id: Int) { self.id = id }
+    drop { println("drop {self.id}") }
+}
+object T {
+    var m: Mutex[shared D]
+    var r: RWLock[shared D]
+    var c: Channel[Int]
+    var a: Arena
+    init(n: Int) {
+        self.m = Mutex(shared D(n))
+        self.r = RWLock(shared D(n + 1))
+        self.c = Channel[Int](2)
+        self.a = Arena(64)
+        if n > 100 {
+            self.m = Mutex(shared D(n + 2))
+            self.c = Channel[Int](4)
+        }
+    }
+}
+var g = T(10)
+func change(var t: T, n: Int) {
+    t.m = Mutex(shared D(n))
+    t.r = RWLock(shared D(n + 1))
+    t.c = Channel[Int](3)
+    t.a = Arena(128)
+}
+func main() {
+    var t = T(20)
+    println("assigned")
+    t.m = Mutex(shared D(30))
+    t.r = RWLock(shared D(31))
+    t.c = Channel[Int](3)
+    println("a call")
+    change(t, 40)
+    println("a global")
+    change(g, 50)
+    println("an element")
+    var ts = [T(60)]
+    ts[0].m = Mutex(shared D(70))
+    println("a handle")
+    val s = shared T(80)
+    s.r = RWLock(shared D(90))
+    println("an init")
+    val u = T(200)
+    println("{t.m.lock().get().id} {g.r.read().get().id} {ts[0].m.lock().get().id} {s.a.capacity()} {t.a.capacity()}")
+}

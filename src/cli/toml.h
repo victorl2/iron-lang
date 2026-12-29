@@ -56,6 +56,9 @@ typedef struct {
     char *ml_backend;
     char *target_cpu;   /* [build] settings forwarded to ironc */
     char *simd;
+    /* [build].check_overflow: "off" or "on" (#3613): integer overflow stops
+     * the program. NULL when absent: on with --debug only. */
+    char *check_overflow;
     char *dev;          /* "on" or "off": --dev; any other value sets `error` */
 
     /* Legacy [dependencies] table. It is no longer supported (no package
