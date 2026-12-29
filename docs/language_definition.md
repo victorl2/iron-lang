@@ -14990,6 +14990,7 @@ func main() {
 | `s.column_count()`, `s.column_name(i)` | the columns of the result |
 | `s.value(i)`, `s.is_null(i)` | the value of column `i` (from 0) as a `DbValue`; whether it is NULL |
 | `s.int(i)`, `s.float(i)`, `s.text(i)`, `s.blob(i)`, `s.int_or(i, d)`, `s.float_or(i, d)`, `s.text_or(i, d)` | the value as in a `DbRows` |
+| `s.explain() -> String` | how the statement finds its rows, a line for each table |
 
 Give values to a statement as parameters and never as part of its text: a
 parameter cannot change what the statement says.
@@ -15024,11 +15025,22 @@ aggregate, collations a program defined, the functions of dates and of
 JSON, and every statement that is not a `SELECT`. A statement that breaks the rules
 of SQL is `DbError.Syntax` with the byte where it does.
 
-**Cost.** `WHERE rowid = x` and comparisons of the rowid, or of an `INTEGER
-PRIMARY KEY`, go to the rows directly, in joins too. No other index is used
-yet: every other condition is asked of each row, and a join without such a
-condition asks for each pair. `ORDER BY`, `GROUP BY`, `DISTINCT` and the
-subqueries keep their rows in memory.
+**Cost.** Conditions joined by `AND` that compare a column with a value, or
+with a column of a table further left, are looked up, in joins too: by the
+rowid or an `INTEGER PRIMARY KEY`, or by an index, a `UNIQUE` or a `PRIMARY
+KEY` whose first columns they name with `=`, with one range after them. An
+index that holds every column the statement uses is read alone. Every other
+condition is asked of each row, and a join without a condition that can be
+looked up goes through each pair. Tables are joined in the order they are
+written. Indexes with a `WHERE`, indexes of expressions and those of a
+`WITHOUT ROWID` table beside its primary key are not used. `ORDER BY`, `GROUP
+BY`, `DISTINCT` and the subqueries keep their rows in memory. `s.explain()`
+says what was chosen; its text is for people, and may change:
+
+```text
+look up trades by the index trades_symbol (symbol =, day from to)
+scan notes
+```
 <!-- /unreleased -->
 
 ---

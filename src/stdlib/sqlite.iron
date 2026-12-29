@@ -254,6 +254,53 @@ object SqliteView {
     val sql: String
 }
 
+-- One column of an index as it is written: "" is an expression, and a
+-- `collation` of "" the one of the column.
+object SqliteKeyPart {
+    val name: String
+    val collation: String
+    val reversed: Bool
+}
+
+-- The columns of a UNIQUE or PRIMARY KEY of a table.
+object SqliteUnique {
+    val parts: [SqliteKeyPart]
+    val primary: Bool
+}
+
+-- An order in which rows can be looked up: that of an index, or (`own`)
+-- that of a table without rowid.
+object SqliteKey {
+    val name: String
+    val table: Int
+    val root: Int
+    val own: Bool
+    -- For each part the number of the column in its table, whether it goes
+    -- down, and its collation (numbers of sqlite_sql.iron).
+    val columns: [Int]
+    val reversed: [Bool]
+    val collations: [Int]
+}
+
+patch object SqliteKey {
+    readonly func says_same(other: SqliteKey) -> Bool {
+        if self.columns.len() != other.columns.len() { return false }
+        for i in range(self.columns.len()) {
+            if self.columns[i] != other.columns[i] or self.collations[i] != other.collations[i] { return false }
+        }
+        return true
+    }
+}
+
+-- What entries of an index are compared with. `after`: the place behind
+-- all entries that begin with `cells`, and not the first of them.
+object SqliteProbe {
+    val cells: [SqliteCell]
+    val collations: [Int]
+    val reversed: [Bool]
+    val after: Bool
+}
+
 -- The pages of one open database. `mem` is the page cache, slot after slot
 -- of `page_size` bytes; for a database that is in memory as a whole it is
 -- the database, and page n is slot n - 1.
@@ -290,6 +337,7 @@ nocopy object SqlitePager {
     var readers: Int
     var tables: [DbTable]
     var indexes: [DbIndex]
+    var keys: [SqliteKey]
     var views: [SqliteView]
     var schema_read: Bool
     -- SQLite counts the changes of the schema; this is its number.
@@ -317,6 +365,7 @@ nocopy object SqlitePager {
         self.readers = 0
         self.tables = []
         self.indexes = []
+        self.keys = []
         self.views = []
         self.schema_read = false
         self.schema_version = 0
@@ -462,6 +511,7 @@ patch object SqlitePager {
         self.tables = []
         self.views = []
         self.indexes = []
+        self.keys = []
         self.slot_page = []
         self.slot_pins = []
         self.slot_used = []
@@ -787,6 +837,67 @@ patch object DbRows {
             return Result.Ok(true)
         }
         return Result.Ok(false)
+    }
+
+    -- Moves an index to the place `probe` says: `next` gives the first
+    -- entry that does not come before it.
+    func _seek_key(probe: SqliteProbe) -> Result[Void, DbError] {
+        self._restart()
+        self.started = true
+        if self.root == 0 { return Result.Ok() }
+        try self._enter(self.root)
+        while true {
+            val top = self.slots.len() - 1
+            var low = 0
+            var high = self.counts[top]
+            while low < high {
+                val middle = (low + high) >> 1
+                try self._take_cell(top, middle)
+                val order = try self._order_to(probe)
+                self._leave_row()
+                if order < 0 or order == 0 and probe.after { low = middle + 1 } else { high = middle }
+            }
+            if self.leafs[top] {
+                self.steps[top] = low
+                return Result.Ok()
+            }
+            -- (the entry of an inner page comes after its child)
+            self.steps[top] = 2 * low + 1
+            try self._enter(self._child(top, low))
+        }
+        return Result.Ok()
+    }
+
+    -- -1, 0 or 1: the entry comes before the cells of `probe`, begins with
+    -- them, or comes after them.
+    func _order_to(probe: SqliteProbe) -> Result[Int, DbError] {
+        for i in range(probe.cells.len()) {
+            val c = __sqlite_cell_order(try self._key_cell(i), probe.cells[i], probe.collations[i])
+            if c != 0 {
+                if probe.reversed[i] { return Result.Ok(-c) }
+                return Result.Ok(c)
+            }
+        }
+        return Result.Ok(0)
+    }
+
+    -- Value `field` of an entry of an index.
+    func _key_cell(field: Int) -> Result[SqliteCell, DbError] {
+        if not try self._read_header(field) {
+            return Result.Err(DbError.Corrupt(self.pages[self.pages.len() - 1], "an entry of an index has too few values"))
+        }
+        return self._stored_cell(field, false)
+    }
+
+    -- As `_stored`, for a slot of a statement.
+    func _stored_cell(field: Int, real: Bool) -> Result[SqliteCell, DbError] {
+        val kind = self.types[field]
+        val length = __sqlite_type_size(kind)
+        var from = self.starts[field]
+        if from + length > self.local { try self._gather() }
+        if self.spilled { return Result.Ok(__sqlite_stored_cell(self.spill.view(), from, kind, length, real)) }
+        from += self.at
+        return Result.Ok(__sqlite_stored_cell(self.pager.mem.view(), from, kind, length, real))
     }
 
     -- The scan starts over: `next` gives the first row.
@@ -1140,6 +1251,26 @@ patch object DbRows {
         if v == null { return Result.Ok(fallback) }
         return Result.Ok(v)
     }
+}
+
+-- The same value as __sqlite_value gives.
+//iron:caps none
+func __sqlite_stored_cell(b: Bytes, at: Int, kind: Int, length: Int, real: Bool) -> SqliteCell {
+    if kind == 0 { return __sqlite_cell_null() }
+    if kind == 7 {
+        val x = __sqlite_float(b, at)
+        if x != x { return __sqlite_cell_null() }
+        return __sqlite_cell_real(x)
+    }
+    if kind >= 12 {
+        val text = __sqlite_string(b.slice(at, at + length))
+        if (kind & 1) == 0 { return SqliteCell(__SQLITE_BLOB, 0, 0.0, text) }
+        return __sqlite_cell_text(text)
+    }
+    var number = kind - 8
+    if kind <= 6 { number = __sqlite_int(b, at, length) }
+    if real { return __sqlite_cell_real(Float(number)) }
+    return __sqlite_cell_int(number)
 }
 
 -- The value of serial type `kind` in the `length` bytes at `at`.
@@ -1621,35 +1752,110 @@ func __sqlite_converted(value: DbValue, affinity: DbAffinity) -> Result[DbValue,
     return Result.Ok(number)
 }
 
--- The columns of a list in parentheses, by name. "" is an expression.
-func __sqlite_read_columns(var r: SqliteReader) -> [String] {
-    var names: [String] = []
+-- The columns of a list in parentheses.
+func __sqlite_read_columns(var r: SqliteReader) -> [SqliteKeyPart] {
+    var parts: [SqliteKeyPart] = []
     if not r.accept_mark(40) {
         r.broken = true
-        return names
+        return parts.take()
     }
     while not r.at_end() {
         val name = r.name_here()
         r.advance()
         var plain = name != null
-        if r.accept("collate") { r.advance() }
-        if r.at_word("asc") or r.at_word("desc") { r.advance() }
+        var collation = ""
+        var reversed = false
+        if r.accept("collate") { collation = r.name() }
+        if r.at_word("asc") or r.at_word("desc") {
+            reversed = r.at_word("desc")
+            r.advance()
+        }
         if not r.at_mark(44) and not r.at_mark(41) {
             plain = false
             while not r.at_end() and not r.at_mark(44) and not r.at_mark(41) {
                 if r.at_mark(40) { val _ = r.skip_group() } else { r.advance() }
             }
         }
-        if plain and name != null { names.push(name) } else { names.push("") }
-        if r.accept_mark(41) { return names }
+        if plain and name != null {
+            parts.push(SqliteKeyPart(name, collation, reversed))
+        } else {
+            parts.push(SqliteKeyPart("", "", false))
+        }
+        if r.accept_mark(41) { return parts.take() }
         val _ = r.accept_mark(44)
     }
     r.broken = true
-    return names
+    return parts.take()
+}
+
+-- The columns of the index a CREATE INDEX statement makes; none when it
+-- does not hold every row, or not by columns alone.
+func __sqlite_read_index(sql: String) -> [SqliteKeyPart] {
+    var r = SqliteReader(sql)
+    r.advance()
+    var made = r.accept("create")
+    val _ = r.accept("unique")
+    if not r.accept("index") { made = false }
+    val _ = r.name()
+    if not r.accept("on") { made = false }
+    val _ = r.name()
+    var parts = __sqlite_read_columns(r)
+    val _ = r.accept_mark(59)
+    if not made or r.broken or not r.at_end() { return [] }
+    return parts.take()
+}
+
+-- The key with these parts of table `t`; null when a part is no column of
+-- it, or is compared in a way that is not known here.
+func __sqlite_key(name: String, table: DbTable, t: Int, root: Int, own: Bool, parts: [SqliteKeyPart]) -> SqliteKey? {
+    var columns: [Int] = []
+    var reversed: [Bool] = []
+    var collations: [Int] = []
+    for part in parts {
+        var column = -1
+        for i in range(table.columns.len()) {
+            if __sqlite_same_name(table.columns[i].name, part.name) { column = i }
+        }
+        if column < 0 { return null }
+        var by = part.collation
+        if by == "" { by = table.columns[column].collation }
+        val collation = __sqlite_collation(by)
+        if collation < 0 { return null }
+        columns.push(column)
+        reversed.push(part.reversed)
+        collations.push(collation)
+    }
+    if columns.len() == 0 { return null }
+    return SqliteKey(name, t, root, own, columns.take(), reversed.take(), collations.take())
+}
+
+-- The keys of the UNIQUE and PRIMARY KEY of table `t`, as SQLite numbers
+-- their indexes: one that says the same as an earlier one has none. When
+-- one is not understood the numbers are not known either, and only the
+-- order of the table itself is given.
+func __sqlite_unique_keys(table: DbTable, t: Int, uniques: [SqliteUnique]) -> [SqliteKey] {
+    var keys: [SqliteKey] = []
+    var own: [SqliteKey] = []
+    var known = true
+    for unique in uniques {
+        val key = __sqlite_key("", table, t, table.root, unique.primary and table.without_rowid, unique.parts)
+        if key == null {
+            known = false
+            continue
+        }
+        if key.own { own.push(key.copy()) }
+        var again = false
+        for other in keys {
+            if other.says_same(key) { again = true }
+        }
+        if not again { keys.push(key.copy()) }
+    }
+    if not known { return own.take() }
+    return keys.take()
 }
 
 -- The table a CREATE TABLE statement makes.
-func __sqlite_read_table(name: String, root: Int, sql: String) -> Result[DbTable, DbError] {
+func __sqlite_read_table(name: String, root: Int, sql: String, var uniques: [SqliteUnique]) -> Result[DbTable, DbError] {
     val damaged = DbError.Corrupt(1, "the statement of the table {name} cannot be read")
     var r = SqliteReader(sql)
     r.advance()
@@ -1657,7 +1863,7 @@ func __sqlite_read_table(name: String, root: Int, sql: String) -> Result[DbTable
     val _ = r.name()
     if not r.accept_mark(40) { return Result.Err(damaged) }
     var drafts: [SqliteDraft] = []
-    var key: [String] = []
+    var key: [SqliteKeyPart] = []
     var key_reversed = false
     while not r.at_end() {
         -- a constraint of the table, or a column
@@ -1669,10 +1875,11 @@ func __sqlite_read_table(name: String, root: Int, sql: String) -> Result[DbTable
         if r.accept("primary") {
             r.advance()
             key = __sqlite_read_columns(r)
+            uniques.push(SqliteUnique(key.copy(), true))
             r.skip_conflict()
             constraint = true
         } elif r.accept("unique") {
-            val _ = __sqlite_read_columns(r)
+            uniques.push(SqliteUnique(__sqlite_read_columns(r), false))
             r.skip_conflict()
             constraint = true
         } elif r.accept("check") {
@@ -1689,8 +1896,8 @@ func __sqlite_read_table(name: String, root: Int, sql: String) -> Result[DbTable
         } elif not constraint {
             var column = SqliteDraft(r.name())
             var reversed = false
-            if __sqlite_read_column(r, column, reversed) {
-                key = [column.name]
+            if __sqlite_read_column(r, column, reversed, uniques) {
+                key = [SqliteKeyPart(column.name, "", reversed)]
                 key_reversed = reversed
             }
             drafts.push(column)
@@ -1719,7 +1926,7 @@ func __sqlite_read_table(name: String, root: Int, sql: String) -> Result[DbTable
     for k in range(key.len()) {
         var found = false
         for i in range(drafts.len()) {
-            if __sqlite_same_name(drafts[i].name, key[k]) {
+            if __sqlite_same_name(drafts[i].name, key[k].name) {
                 found = true
                 if places[i] != 0 {
                     return Result.Err(DbError.Unsupported("the table {name}, whose key names a column twice"))
@@ -1750,7 +1957,16 @@ func __sqlite_read_table(name: String, root: Int, sql: String) -> Result[DbTable
     }
     if not without_rowid and key.len() == 1 and not key_reversed {
         for i in range(drafts.len()) {
-            if places[i] == 1 and __sqlite_same_name(drafts[i].declared, "integer") { fields[i] = -1 }
+            if places[i] == 1 and __sqlite_same_name(drafts[i].declared, "integer") {
+                fields[i] = -1
+                -- (it has no index)
+                var others: [SqliteUnique] = []
+                for unique in uniques {
+                    if not unique.primary { others.push(unique.copy()) }
+                }
+                uniques.clear()
+                for unique in others { uniques.push(unique.copy()) }
+            }
         }
     }
 
@@ -1769,7 +1985,7 @@ func __sqlite_read_table(name: String, root: Int, sql: String) -> Result[DbTable
 
 -- Reads what follows the name of a column. True when it is the primary
 -- key; `reversed` says then that it was declared DESC.
-func __sqlite_read_column(var r: SqliteReader, var column: SqliteDraft, var reversed: Bool) -> Bool {
+func __sqlite_read_column(var r: SqliteReader, var column: SqliteDraft, var reversed: Bool, var uniques: [SqliteUnique]) -> Bool {
     var is_key = false
     var first = -1
     var last = -1
@@ -1801,6 +2017,7 @@ func __sqlite_read_column(var r: SqliteReader, var column: SqliteDraft, var reve
             r.advance()
             is_key = true
             if r.accept("desc") { reversed = true } else { val _ = r.accept("asc") }
+            uniques.push(SqliteUnique([SqliteKeyPart(column.name, "", reversed)], true))
             r.skip_conflict()
             val _ = r.accept("autoincrement")
         } elif r.accept("not") {
@@ -1814,6 +2031,7 @@ func __sqlite_read_column(var r: SqliteReader, var column: SqliteDraft, var reve
         } elif r.accept("null") {
             r.skip_conflict()
         } elif r.accept("unique") {
+            uniques.push(SqliteUnique([SqliteKeyPart(column.name, "", false)], false))
             r.skip_conflict()
         } elif r.accept("check") {
             val _ = r.skip_group()
@@ -1963,6 +2181,7 @@ patch object Database {
             Result.Err(e) -> {
                 pager.tables = []
                 pager.indexes = []
+                pager.keys = []
                 pager.views = []
                 pager.end()
                 return Result.Err(e)
@@ -1973,7 +2192,8 @@ patch object Database {
 
     static func _read_schema(pager: shared SqlitePager) -> Result[Void, DbError] {
         val sql = "CREATE TABLE sqlite_schema(type text, name text, tbl_name text, rootpage int, sql text)"
-        val schema = try __sqlite_read_table("sqlite_schema", 1, sql)
+        var uniques: [SqliteUnique] = []
+        val schema = try __sqlite_read_table("sqlite_schema", 1, sql, uniques)
         if pager.page_count == 0 {
             pager.tables = [DbTable(schema.name, schema.columns.copy(), schema.sql, false, 0)]
             return Result.Ok()
@@ -1981,6 +2201,8 @@ patch object Database {
         pager.tables = [schema.copy()]
         try pager.begin()
         var rows = DbRows(pager, schema.columns, 1, false, true)
+        -- the keys of the tables so far, in the order SQLite numbers them
+        var keys: [SqliteKey] = []
         while try rows.next() {
             val kind = try rows.text_or(0, "")
             val name = try rows.text_or(1, "")
@@ -1994,7 +2216,36 @@ patch object Database {
             -- (a virtual table has no page of its own)
             if kind == "table" and root != 0 {
                 if root < 2 or root > pager.page_count { return Result.Err(DbError.Corrupt(1, "the table {name} starts at page {root}")) }
-                pager.tables.push(try __sqlite_read_table(name, root, made))
+                uniques.clear()
+                val table = try __sqlite_read_table(name, root, made, uniques)
+                for key in __sqlite_unique_keys(table, pager.tables.len(), uniques) { keys.push(key.copy()) }
+                pager.tables.push(table.copy())
+            }
+        }
+        for key in keys {
+            if key.own { pager.keys.push(key.copy()) }
+        }
+        for i in range(pager.indexes.len()) {
+            val index = pager.indexes[i]
+            var t = -1
+            for k in range(pager.tables.len()) {
+                if __sqlite_same_name(pager.tables[k].name, index.table) { t = k }
+            }
+            -- (an index of a table without rowid leads to its key, and is
+            -- not used)
+            if t < 0 or pager.tables[t].without_rowid { continue }
+            if index.sql != "" {
+                val key = __sqlite_key(index.name, pager.tables[t], t, index.root, false, __sqlite_read_index(index.sql))
+                if key != null { pager.keys.push(key.copy()) }
+                continue
+            }
+            var number = 0
+            for key in keys {
+                if key.table != t { continue }
+                number += 1
+                if __sqlite_same_name(index.name, "sqlite_autoindex_{pager.tables[t].name}_{number}") {
+                    pager.keys.push(SqliteKey(index.name, t, index.root, false, key.columns.copy(), key.reversed.copy(), key.collations.copy()))
+                }
             }
         }
         return Result.Ok()
