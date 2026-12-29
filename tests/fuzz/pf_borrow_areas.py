@@ -72,6 +72,14 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
             again, each under a test of a condition (#3386); drawn only
             when PF_BORROW_AREAS names it.
 
+  condforms  a program of `paths` or `freepaths` with each test written in
+            another way that asks the same (#3387); drawn only when
+            PF_BORROW_AREAS names it.
+
+  condvars  a program of `paths` or `freepaths` with each condition in a
+            `var`, which some of them change on the way (#3387); drawn only
+            when PF_BORROW_AREAS names it.
+
   wide      a function that changes many lists (40 to 119, around and past
            the 48 the checker once kept per function, #1724), by itself,
            through helpers that share them out, a chain of helpers or two
@@ -419,6 +427,7 @@ tell (see `settle`):
 Areas of the issue that are not generated, and why, are listed in
 NOT_GENERATED at the end.
 """
+import re
 import random
 
 from pf_borrow import Body
@@ -13988,6 +13997,97 @@ def area_freepaths(g):
 
 
 OWN['freepaths'] = area_freepaths
+
+
+def area_condvars(g):
+    """A program of `paths` or `freepaths` whose conditions are held by a
+    `var` (#3387) that is given another value in some of them: between two
+    tests, under a third one, by a closure or by a function it is lent to."""
+    b = g.pick(area_paths, area_freepaths, area_freepaths)(g)
+    g.tag('condvars')
+    names = [m.group(1) for m in (re.match(r'^ *va[lr] (go|other|n) = ', x) for x in b.lines) if m]
+    lines = [re.sub(r'^( *)val (go|other|n) = ', r'\1var \2 = ', x) for x in b.lines]
+    if not names:
+        b.lines = lines
+        return b
+    name = g.rng.choice(names)
+    first = next(i for i, x in enumerate(lines) if re.match(rf'^ *var {name} = ', x))
+    depth = len(lines[first]) - len(lines[first].lstrip())
+    spots = []       # where a statement can stand in the block that declares it
+    for i in range(first + 1, len(lines) + 1):
+        d = len(lines[i]) - len(lines[i].lstrip()) if i < len(lines) else 0
+        if i < len(lines) and d == depth and lines[i].strip()[0] != '}':
+            spots.append(i)
+        if d < depth or (d == depth and lines[i].strip() == '}' and depth > 4):
+            break
+    if spots and g.chance(0.5):
+        value = g.k() if name == 'n' else g.pick(f'not {name}', f'cond({g.k()})')
+        change = f'{name} = {value}'
+        how = g.pick('plain', 'plain', 'plain', 'under', 'lent', 'closure')
+        g.tag('changed', how)
+        if how == 'under':
+            change = f'if cond({g.k()}) {{ {change} }}'
+        elif how == 'lent':
+            kind = 'Int' if name == 'n' else 'Bool'
+            top = f'func alter(var x: {kind}) {{ x = {"3" if name == "n" else "not x"} }}'
+            if top not in g.tops:
+                g.tops.append(top)
+            change = f'alter({name})'
+        elif how == 'closure':
+            change = f'val alter = func() {{ {name} = {"3" if name == "n" else "not " + name} }}\nalter()'
+        at = g.rng.choice(spots)
+        lines[at:at] = [' ' * depth + x for x in change.split('\n')]
+    b.lines = lines
+    return b
+
+
+OWN['condvars'] = area_condvars
+
+
+OPPOSITE = {'==': '!=', '!=': '==', '<': '>=', '>=': '<', '>': '<=', '<=': '>'}
+MIRRORED = {'==': '==', '!=': '!=', '<': '>', '>': '<', '<=': '>=', '>=': '<='}
+
+
+def area_condforms(g):
+    """A program of `paths` or `freepaths` whose tests are each written in
+    another way that asks the same (#3387): `n >= 3` for `not (n < 3)`,
+    `3 > n` for `n < 3`, `not x or not y` for `not (x and y)`."""
+    b = g.pick(area_paths, area_freepaths)(g)
+    g.tag('condforms')
+
+    def atom(t, negated):
+        m = re.match(r'^(\w+) (==|<) (\w+)$', t)
+        if not m:
+            return f'not {t}' if negated else t
+        left, op, right = m.groups()
+        wrapped = negated and g.chance(0.3)
+        if negated and not wrapped:
+            op = OPPOSITE[op]
+        if g.chance(0.4):
+            left, op, right = right, MIRRORED[op], left
+        t = f'{left} {op} {right}'
+        return f'not ({t})' if wrapped else t
+
+    def form(t):
+        negated = t.startswith('not ')
+        if negated:
+            t = t[4:]
+            if t[0] == '(':
+                t = t[1:-1]
+        for word, dual in (('and', 'or'), ('or', 'and')):
+            sides = t.split(f' {word} ')
+            if len(sides) == 2:
+                if negated and g.chance(0.6):
+                    return f' {dual} '.join(atom(x, True) for x in sides)
+                t = f' {word} '.join(atom(x, False) for x in sides)
+                return f'not ({t})' if negated else t
+        return atom(t, negated)
+
+    b.lines = [re.sub(r'\bif (.*?) \{', lambda m: f'if {form(m.group(1))} {{', x) for x in b.lines]
+    return b
+
+
+OWN['condforms'] = area_condforms
 
 
 def choose(g):

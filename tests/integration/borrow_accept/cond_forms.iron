@@ -1,0 +1,145 @@
+// Near misses of compile_fail/borrow/cond_form_*: a condition and its
+// opposite, each written in the way that reads best (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+enum Side {
+    Buy,
+    Sell,
+    Flat
+}
+// `==` and `!=`, with the operands in either order.
+func equal(x: Int, y: Int) {
+    val a = heap P(1)
+    val b = heap P(2)
+    var v = V(b)
+    if x == y {
+        v = V(a)
+    }
+    free a
+    if y != x {
+        println("equal {v.p.hp}")
+    }
+    free b
+}
+// `<` and `>=`, `>` and `<=`, between integers.
+func less(x: Int, y: Int) {
+    val a = heap P(3)
+    if x < y {
+        free a
+    }
+    if x >= y {
+        println("less {a.hp}")
+        free a
+    }
+    val b = heap P(4)
+    if x <= y {
+        free b
+    }
+    if x > y {
+        println("less or equal {b.hp}")
+        free b
+    }
+    val c = heap P(5)
+    if x > y {
+        free c
+    }
+    if not (y < x) {
+        println("greater {c.hp}")
+        free c
+    }
+}
+// `==` and `!=` are opposites between floats too, and `<` is `>` the other
+// way round.
+func floats(x: Float, y: Float) {
+    val a = heap P(6)
+    if x == y {
+        free a
+    }
+    if x != y {
+        println("float {a.hp}")
+        free a
+    }
+    val b = heap P(7)
+    if x < y {
+        free b
+    }
+    if not (y > x) {
+        println("float less {b.hp}")
+        free b
+    }
+}
+// A constant of an enum.
+func side_of(side: Side) {
+    val a = heap P(8)
+    if side == Side.Buy {
+        free a
+    }
+    if side != Side.Buy {
+        println("side {a.hp}")
+        free a
+    }
+}
+// Whether an optional is null.
+func optional(limit: Int?, name: String?) {
+    val a = heap P(9)
+    if limit != null {
+        free a
+    }
+    if limit == null {
+        println("no limit {a.hp}")
+        free a
+    }
+    val label = name
+    val b = heap P(10)
+    if label == null {
+        free b
+    }
+    if label != null {
+        println("label {b.hp}")
+        free b
+    }
+}
+// `not (x and y)` is `not x or not y`.
+func logic(x: Bool, y: Bool) {
+    val a = heap P(11)
+    if x or y {
+        free a
+    }
+    if not x and not y {
+        println("neither {a.hp}")
+        free a
+    }
+    val b = heap P(12)
+    if x and y {
+        free b
+    }
+    if not x or not y {
+        println("not both {b.hp}")
+        free b
+    }
+}
+func main() {
+    equal(1, 1)
+    equal(1, 2)
+    less(1, 2)
+    less(2, 2)
+    less(3, 2)
+    floats(1.0, 1.0)
+    floats(1.0, 2.0)
+    val zero = 0.0
+    floats(zero / zero, 1.0)
+    side_of(Side.Buy)
+    side_of(Side.Sell)
+    optional(null, null)
+    optional(3, "x")
+    logic(false, false)
+    logic(true, false)
+    logic(true, true)
+}
