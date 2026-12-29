@@ -2370,6 +2370,36 @@ static bool resolved_embeds_iface(IronLIR_Module *module, const bool *needs_ifac
     return idx >= 0 && needs_iface[idx];
 }
 
+/* Which implementors the union of an interface keeps behind a pointer: when
+ * the largest is over 64 bytes and over twice the smallest, each one of that
+ * size, so that the small ones do not carry its padding. Decided for every
+ * interface before the first type is written: the drop and copy glue of an
+ * interface value, its wrapping and its reads all ask, and a field of an
+ * earlier type can need the glue ahead of the union (#2773). */
+static void record_indirect_variants(EmitCtx *ctx, Iron_IfaceEntry *entry) {
+    int smallest_size = 999999, largest_size = 0;
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl = &entry->impls[j];
+        if (!impl->is_alive || !impl->decl) continue;
+        int sz = emit_estimate_type_size(impl->decl);
+        if (sz < smallest_size) smallest_size = sz;
+        if (sz > largest_size)  largest_size = sz;
+    }
+    if (largest_size <= 2 * smallest_size || largest_size <= 64) return;
+    const char *iface_mangled = emit_mangle_name(entry->iface_name, ctx->arena);
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl = &entry->impls[j];
+        if (!impl->is_alive || !impl->decl) continue;
+        int sz = emit_estimate_type_size(impl->decl);
+        if (sz <= 2 * smallest_size || sz <= 64) continue;
+        char ikey_buf[512];
+        snprintf(ikey_buf, sizeof(ikey_buf), "%s:%s", iface_mangled, impl->type_name);
+        const char *ikey_str = iron_arena_strdup(ctx->arena, ikey_buf, strlen(ikey_buf));
+        if (!ikey_str) iron_oom_abort("emit_structs.c:record_indirect_variants key");
+        shput(ctx->indirect_variants, ikey_str, true);
+    }
+}
+
 /* An interface's tagged union with its constructors and reference
  * helpers, its split collection and its reduced-storage constructors.
  * Each live implementor's struct is complete by now: the dependency walk
@@ -2399,19 +2429,6 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         iron_strbuf_appendf(sb, "    %s_TAG__NONE = 0,\n", iface_mangled);
     iron_strbuf_appendf(sb, "} %s_Tag;\n\n", iface_mangled);
 
-    /* Phase 48-03: Variant size analysis for large variant indirection.
-     * If the largest variant is >2x the smallest AND >64 bytes, store
-     * it via pointer indirection to avoid union padding waste. */
-    int smallest_size = 999999, largest_size = 0;
-    for (int j = 0; j < entry->impl_count; j++) {
-        Iron_IfaceImpl *impl = &entry->impls[j];
-        if (!impl->is_alive || !impl->decl) continue;
-        int sz = emit_estimate_type_size(impl->decl);
-        if (sz < smallest_size) smallest_size = sz;
-        if (sz > largest_size)  largest_size = sz;
-    }
-    bool has_indirect = (largest_size > 2 * smallest_size && largest_size > 64);
-
     /* Union of concrete types */
     iron_strbuf_appendf(sb, "typedef union {\n");
     iron_strbuf_appendf(sb, "    char _dummy;\n");
@@ -2421,19 +2438,9 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         if (!impl->is_alive) continue;
         const char *impl_mangled = emit_mangle_name(impl->type_name, ctx->arena);
         const char *impl_c = emit_c_user_identifier(impl->type_name, ctx->arena);
-        bool is_indirect = false;
-        if (has_indirect && impl->decl) {
-            int sz = emit_estimate_type_size(impl->decl);
-            if (sz > 2 * smallest_size && sz > 64) {
-                is_indirect = true;
-                /* Track this variant as indirect (arena-alloc key for stb_ds) */
-                char ikey_buf[512];
-                snprintf(ikey_buf, sizeof(ikey_buf), "%s:%s", iface_mangled, impl->type_name);
-                const char *ikey_str = iron_arena_strdup(ctx->arena, ikey_buf, strlen(ikey_buf));
-                if (!ikey_str) iron_oom_abort("emit_structs.c:emit_type_decls indirect_variant_key");
-                shput(ctx->indirect_variants, ikey_str, true);
-            }
-        }
+        char ikey[512];
+        snprintf(ikey, sizeof(ikey), "%s:%s", iface_mangled, impl->type_name);
+        bool is_indirect = (shgeti(ctx->indirect_variants, ikey) >= 0);
         if (is_indirect) {
             iron_strbuf_appendf(sb, "    %s *%s;\n", impl_mangled, impl_c);
         } else {
@@ -2883,6 +2890,9 @@ void emit_settle_lent_holds(EmitCtx *ctx) {
 
 void emit_type_decls(EmitCtx *ctx) {
     IronLIR_Module *module = ctx->module;
+
+    for (int k = 0; ctx->iface_reg && k < (int)shlen(ctx->iface_reg->map); k++)
+        record_indirect_variants(ctx, &ctx->iface_reg->map[k].value);
 
     /* A `T?` field of a builtin T (String?, Int?): its Iron_Optional_T
      * typedef must precede the object structs (#189). Optionals of user
