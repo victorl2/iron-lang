@@ -46,7 +46,8 @@ lambda that reads first).
           list, which stops it: E0377 with the checker.
   near, ahead   accepted in the three modes.
 
-A part of the cells is built (--no-borrow-check for a break) and run under
+A part of the cells is built without the checker (a break also without the
+errors of every build: --no-borrow-check) and run under
 valgrind: a near miss runs clean; of the breaks that were accepted by a
 unchecked build before the rule (FREED), each reads freed memory, or stops
 where a view held over a call of a function value is pinned (#2963) before it
@@ -281,7 +282,7 @@ def observe(ironc, work, cell, full, valgrind):
     if not valgrind or not is_run(cell, full):
         return None
     exe = os.path.join(work, label + ".bin")
-    rc, out = run([ironc, "build", path, "-o", exe] + (["--no-borrow-check"] if cell[3] == "break" else []), cwd=work)
+    rc, out = run([ironc, "build", path, "-o", exe] + ["--no-borrow-check" if cell[3] == "break" else "--borrow-check=off"], cwd=work)
     if rc != 0:
         return "%s: does not build\n%s" % (label, out[:900])
     rc, out = run(["valgrind", "-q", "--error-exitcode=99", exe], cwd=work)
