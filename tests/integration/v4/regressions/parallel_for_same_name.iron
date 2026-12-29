@@ -1,0 +1,34 @@
+-- A turn of a parallel `for` may give a binding of its own the name of an
+-- outer one it has read, and call a closure that declares its bindings at
+-- any depth: the closure was refused (E0208) for a binding it declares in
+-- a nested block. What is outer and what is own is told by the
+-- declaration, not by the name. (#2306)
+func main() {
+    var out: [Int] = [1, 2, 3, 4]
+    var n = 40
+    val pick = func(k: Int) -> Int {
+        var r = 0
+        if k > 1 {
+            var m = k
+            m += 1
+            r = m
+        }
+        return r
+    }
+    for i in range(4) parallel {
+        val before = n
+        out[i] = before + i + pick(i)
+        var out: [Int] = [i]
+        out[0] += 1
+        out.push(before)
+        var n = out[0]
+        n += out[1]
+        {
+            var before = n
+            before += 1
+            n = before
+        }
+        assert(n == i + 42)
+    }
+    println("{out[0]} {out[3]} {n}")
+}

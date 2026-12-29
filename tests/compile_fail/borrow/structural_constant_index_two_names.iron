@@ -1,0 +1,17 @@
+-- B3 (#3283): two constant indices that differ are two elements only while
+-- nothing moves the elements. The receiver and the argument may be one object, and its list is turned through the other name.
+object B {
+    var bs: [[Int]]
+    init() { self.bs = [[1, 2], [3, 4]] }
+    //iron:borrow
+    func go(o: shared B) {
+        for x in self.bs[0] {
+            o.bs.reverse()
+            self.bs[1].push(x)
+        }
+    }
+}
+func main() {
+    val b = shared B()
+    b.go(b)
+}

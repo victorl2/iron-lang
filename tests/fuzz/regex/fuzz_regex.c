@@ -169,7 +169,7 @@ int main(int argc, char **argv) {
     g_state = (argc > 2 ? strtoull(argv[2], NULL, 10) : 1) * 0x9E3779B97F4A7C15u | 1;
     long compiled = 0;
     for (long i = 0; i < count; i++) {
-        uint8_t in[2048];
+        uint8_t in[8192];
         size_t n = 0;
         in[n++] = (uint8_t)pick(4);
         in[n++] = pick(3) ? 0 : (uint8_t)pick(256);
@@ -180,8 +180,14 @@ int main(int argc, char **argv) {
         if (re) compiled++;
         iron_regex_free(re);
         in[n++] = 0xFF;
-        for (uint32_t k = pick(40); k; k--)
+        /* Now and then with long stretches that match little, which the
+         * search for a literal passes over. */
+        bool sparse = !pick(4);
+        for (uint32_t k = pick(40); k; k--) {
             n = put(in, n, sizeof in, k_text[pick((uint32_t)(sizeof k_text / sizeof *k_text))]);
+            if (!sparse) continue;
+            for (uint32_t fill = pick(300); fill && n < sizeof in; fill--) in[n++] = '~';
+        }
         LLVMFuzzerTestOneInput(in, n);
     }
     printf("regex fuzz OK: %ld patterns, %ld compiled\n", count, compiled);
