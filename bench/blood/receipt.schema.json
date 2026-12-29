@@ -1,0 +1,73 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "iron-bench.receipt.v1: one suite, measured in one session on one machine",
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["schema", "suite", "title", "iron_version", "captured_at", "measurement_tier", "gates", "machine", "session", "programs", "workloads"],
+ "properties": {
+  "schema": {"const": "iron-bench.receipt.v1"},
+  "suite": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+  "title": {"type": "string"},
+  "iron_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+[0-9A-Za-z.+-]*$"},
+  "captured_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+  "measurement_tier": {"enum": ["publishable", "exploratory"]},
+  "gates": {"type": "array", "items": {
+   "type": "object", "additionalProperties": false, "required": ["name", "required", "observed", "ok"],
+   "properties": {"name": {"type": "string"}, "required": {}, "observed": {}, "ok": {"type": "boolean"}}}},
+  "machine": {
+   "type": "object", "additionalProperties": false,
+   "required": ["cpu", "architecture", "system", "system_version", "processors", "memory_bytes"],
+   "properties": {
+    "cpu": {"type": "string"}, "architecture": {"enum": ["arm64", "x86_64"]}, "system": {"enum": ["macOS", "Linux"]},
+    "system_version": {"type": "string"}, "processors": {"type": "integer"}, "memory_bytes": {"type": "integer"}}},
+  "session": {
+   "type": "object", "additionalProperties": false,
+   "required": ["runner", "order", "runs", "warmup", "locked", "pinned_cpu", "mains_power", "counters"],
+   "properties": {
+    "runner": {"type": "string"}, "order": {"const": "ABBA"}, "runs": {"type": "integer"}, "warmup": {"type": "integer"},
+    "locked": {"type": "boolean"}, "pinned_cpu": {"type": ["integer", "null"]}, "mains_power": {"type": ["boolean", "null"]},
+    "counters": {"enum": ["user mode", "user and kernel mode"]}}},
+  "programs": {"type": "object", "additionalProperties": {
+   "type": "object", "additionalProperties": false,
+   "required": ["name", "role", "language", "binary", "flags", "allocator", "version", "compiler", "cpu_target", "stripped_bytes", "sha256"],
+   "properties": {
+    "name": {"type": "string"}, "role": {"enum": ["iron", "blood", "reference", "control"]}, "language": {"type": "string"},
+    "binary": {"type": "string", "pattern": "^bin/[^/]+$"}, "flags": {"type": "string"}, "allocator": {"type": "string"}, "version": {"type": "string"},
+    "compiler": {"type": ["string", "null"]}, "cpu_target": {"type": ["string", "null"]},
+    "stripped_bytes": {"type": "integer"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}},
+  "workloads": {"type": "array", "items": {
+   "type": "object", "additionalProperties": false,
+   "required": ["id", "title", "repeat", "inputs", "caveats", "load_before", "other_cpu", "parity", "results", "comparisons"],
+   "properties": {
+    "id": {"type": "string"}, "title": {"type": "string"}, "repeat": {"type": "integer"},
+    "inputs": {"type": "array", "items": {
+     "type": "object", "additionalProperties": false, "required": ["name", "bytes", "sha256"],
+     "properties": {"name": {"type": "string"}, "bytes": {"type": "integer"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}},
+    "caveats": {"type": "array", "items": {"type": "string"}},
+    "load_before": {"type": "number"}, "other_cpu": {"type": "number"},
+    "parity": {
+     "type": "object", "additionalProperties": false, "required": ["ok", "sha256", "stdout_bytes"],
+     "properties": {"ok": {"const": true}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "stdout_bytes": {"type": "integer"}}},
+    "results": {"type": "object", "additionalProperties": {
+     "type": "object",
+     "required": ["command", "hot_path", "tier", "coded_bytes", "samples", "wall_ns_median", "wall_ns_ci95", "peak_rss_bytes_median"],
+     "properties": {
+      "command": {"type": "string"}, "tier": {"enum": ["strict-1to1", "idiomatic-safe", "unchecked"]},
+      "hot_path": {
+       "type": "object", "additionalProperties": false, "required": ["written_in", "files"],
+       "properties": {
+        "written_in": {"enum": ["iron-safe", "iron-unchecked", "runtime-c", "Blood", "C", "C++", "Rust"]},
+        "files": {"type": "array", "items": {"type": "string", "pattern": "^(src|bench)/[A-Za-z0-9_./-]+$"}}}},
+      "coded_bytes": {"type": ["integer", "null"]},
+      "samples": {"type": "object", "required": ["wall_ns", "user_ns", "sys_ns", "peak_rss_bytes", "instructions", "cycles"],
+       "additionalProperties": {"type": ["array", "null"], "items": {"type": "number"}}}}}},
+    "comparisons": {"type": "array", "items": {
+     "type": "object", "additionalProperties": false,
+     "required": ["of", "against", "ratio", "ci95", "verdict", "same_tier", "instructions_ratio"],
+     "properties": {
+      "of": {"type": "string"}, "against": {"type": "string"}, "ratio": {"type": "number"},
+      "ci95": {"type": "array", "items": {"type": "number"}}, "verdict": {"enum": ["faster", "slower", "inconclusive"]},
+      "same_tier": {"type": "boolean"},
+      "instructions_ratio": {"type": ["number", "null"]}}}}}}}
+ }
+}
