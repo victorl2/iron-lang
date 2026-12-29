@@ -345,9 +345,11 @@ func __png_unpack(file: __PngFile, packed: Bytes, layout: PixelLayout, out: View
         val keep = max(before + state.at - done * row, __FLATE_INFLATE_FAR)
         val gone = state.at - keep
         if gone > 0 {
+            -- What leaves has to be in the checksum.
+            state.sum = __flate_adler32(state.sum, raw.view().slice(state.summed, state.at))
             __png_move_down(raw.view_mut(), gone, keep)
             state.at -= gone
-            state.summed -= gone
+            state.summed = state.at
             before += gone
         }
     }

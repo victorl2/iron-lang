@@ -14,10 +14,11 @@ that shares nothing with the library.
      buffer one byte short is NoRoom.
   4. Pictures of every layout written at every level: the reference reads the
      same pixels from the file, and so does the library.
-  5. Files that break a rule of the format, one for each rule; a file cut at
+  5. Pictures larger than what the decoder keeps in memory at once.
+  6. Files that break a rule of the format, one for each rule; a file cut at
      every byte; a picture over the limits; a small file that asks for a lot
      of memory.
-  6. Files changed at random (fixed seeds), with the checksums put right so
+  7. Files changed at random (fixed seeds), with the checksums put right so
      that the change reaches the code behind them: the library and the
      reference refuse the same files and read the same pixels.
 
@@ -166,6 +167,88 @@ def generated(tool, rng):
     for colour in (2, 6):
         rows = picture(rng, 301, 120, colour, 8, True)
         compare(tool, png.write(301, 120, colour, 8, rows, filters=lambda n: (n * 7 // 3) % 5), f"301x120 colour {colour}")
+
+
+def large(tool, rng):
+    """Pictures that go through the window of the decoder several times, by
+    every kind of block, and what can be wrong with them."""
+    def file(width, height, colour, depth, packed):
+        return png.SIGNATURE + png.chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, colour, 0, 0, 0)) + b"".join(
+            png.chunk(b"IDAT", packed[k:k + 100000]) for k in range(0, len(packed), 100000)) + png.chunk(b"IEND", b"")
+
+    def packer(level, strategy):
+        z = zlib.compressobj(level, zlib.DEFLATED, 15, 9, strategy)
+        return lambda raw: z.compress(raw) + z.flush()
+
+    def rows_of(width, height, step):
+        size = width * step
+        noise = [rng.randbytes(size) for _ in range(7)]
+        flat = [bytes([v] * step) * width for v in (0, 9, 255)]
+        few = [bytes(rng.choice(b"abcd") for _ in range(size)) for _ in range(3)]
+        out = []
+        for y in range(height):
+            out.append(rng.choice(rng.choice([noise, flat, flat, few])))
+        return out
+
+    ways = [("stored", packer(0, zlib.Z_DEFAULT_STRATEGY)), ("level 1", packer(1, zlib.Z_DEFAULT_STRATEGY)),
+            ("level 9", packer(9, zlib.Z_DEFAULT_STRATEGY)), ("no matches", packer(6, zlib.Z_HUFFMAN_ONLY)),
+            ("fixed codes", packer(6, zlib.Z_FIXED)), ("runs", packer(6, zlib.Z_RLE))]
+    for k, (how, pack) in enumerate(ways):
+        width, height, colour, depth, step = (1100, 900, 2, 8, 3) if k % 2 == 0 else (60000, 12, 6, 16, 8)
+        rows = rows_of(width, height, step)
+        raw = bytearray()
+        for y, row in enumerate(rows):
+            kind = y * 7 // 3 % 5 if y % 50 == 1 else 2 * (y % 2)
+            above = rows[y - 1] if y else bytes(len(row))
+            raw.append(kind)
+            if kind == 0:
+                raw += row
+            elif kind == 2:
+                raw += bytes((a - b) & 255 for a, b in zip(row, above))
+            else:
+                raw += bytes((row[i] - png.predict(kind, row, i, step, above)) & 255 for i in range(len(row)))
+        packed = pack(bytes(raw))
+        what = f"large, {how}"
+        data = file(width, height, colour, depth, packed)
+        layout = "Rgb8" if step == 3 else "Rgba16"
+        pixels = b"".join(rows)
+        if depth == 16:
+            swapped = bytearray(pixels)
+            swapped[::2], swapped[1::2] = pixels[1::2], pixels[::2]
+            pixels = bytes(swapped)
+        got = tool.run("decode", data)
+        check(got == f"ok {width} {height} {layout}", f"{what}: {got}")
+        check(tool.pixels() == pixels, f"{what}: the pixels differ")
+        if step == 3:
+            rgba = bytearray(b"\xff") * (width * height * 4)
+            for c in range(3):
+                rgba[c::4] = pixels[c::3]
+            got = tool.run("as", data, layout="Rgba8")
+            check(got.startswith("ok"), f"{what} into RGBA: {got}")
+            check(tool.pixels() == bytes(rgba), f"{what} into RGBA: the pixels differ")
+        wrong_sum = packed[:-1] + bytes([packed[-1] ^ 1])
+        early = bytearray(raw)
+        early[0] = 5
+        last = bytearray(raw)
+        last[-(width * step + 1)] = 77
+        for name, bad, error in [
+                ("cut", packed[:len(packed) * 9 // 10], "Truncated"), ("cut in the checksum", packed[:-2], "Truncated"),
+                ("another checksum", wrong_sum, "BadChecksum"), ("a row too few", zlib.compress(raw[:-(width * step + 1)], 1), "Truncated"),
+                ("a byte too many", zlib.compress(bytes(raw) + b"x", 1), "Corrupt"),
+                ("a window too many", zlib.compress(bytes(raw) + bytes(2000000), 1), "Corrupt"),
+                ("a wrong filter in the first row", zlib.compress(early, 1), "Corrupt"),
+                ("a wrong filter in the last row", zlib.compress(last, 1), "Corrupt")]:
+            got = tool.run("decode", file(width, height, colour, depth, bytes(bad)))
+            check(got.split("(")[0] == f"err {error}", f"{what}, {name}: {got}")
+    # What the library writes itself.
+    rows = rows_of(1000, 700, 4)
+    pixels = b"".join(rows)
+    for level in (1, 4, 6, 9):
+        got = tool.run("encode", pixels, layout="Rgba8", width=1000, height=700, level=level)
+        written = tool.pixels()
+        check(got == f"ok {len(written)}", f"large, written at {level}: {got}")
+        got = tool.run("as", written, layout="Rgba8")
+        check(got.startswith("ok") and tool.pixels() == pixels, f"large, written at {level} and read: {got}")
 
 
 def layouts(tool, rng):
@@ -352,6 +435,7 @@ def main():
         rng = random.Random(3374)
         suite(tool, under)
         generated(tool, rng)
+        large(tool, rng)
         layouts(tool, rng)
         encoded(tool, rng, under)
         rules(tool, rng)
