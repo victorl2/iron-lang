@@ -84,7 +84,23 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define PLACE_MAX 8
+/* The steps of a path: PLACE_WRITTEN of them are kept. One that grows on its
+ * way through calls (the path of an argument, then what the callee does
+ * under it) is kept for PLACE_GROWN when the type it starts at can hold a
+ * value of its own type (holds_itself): a function that calls itself on a
+ * part of what it was given makes the path longer each time, and with k
+ * such parts there are k * k * ... of them. One that is longer keeps
+ * PLACE_KEPT, a part (a field and an element) less: the paths that were cut
+ * are then no more than those that were not. What is left out is said by a
+ * last step CUT_STEP: see there. */
+#define PLACE_MAX 16
+#define PLACE_WRITTEN (PLACE_MAX - 1)
+#define PLACE_GROWN 8
+#define PLACE_KEPT 6
+
+/* `stored` of a place whose last element of a growable list lies past the
+ * cut, or somewhere the function that says so does not know. */
+#define STORED_FAR 64
 
 /* A path that goes through a view which came out of a call. Such a view is
  * one of what the call was given or of something stored anywhere under it
@@ -113,7 +129,7 @@ typedef struct {
     const Iron_Symbol *written;          /* the binding as written: `root` may be the handle it copies */
     /* path[0..stored) ends at the last element of a growable list on the
      * way: what follows is stored in that element, in the buffer of the
-     * list. 0: no growable list on the way. */
+     * list. 0: no growable list on the way. STORED_FAR: past the cut. */
     int                stored;
     /* path[0..within - 1) is the optional value or the interface value
      * nearest the place that the place lies in: a binding, a field or an
@@ -121,7 +137,7 @@ typedef struct {
      * as what a null check or an `is` test found in it. What lies there ends
      * when that value becomes null, or the value of another implementor
      * (#2609, #3021). 0: none on the way. Read for a view of an array stored
-     * where it sits (view_hit). */
+     * where it sits (view_hit). STORED_FAR: past the cut. */
     int                within;
     /* The path goes through a `shared` handle kept in a field or an
      * element (shared_place): what a hold on the elements of a `shared`
@@ -140,6 +156,9 @@ typedef struct {
     bool               behind_fresh;
     /* The binding is a `shared` handle: the type of the object it is to. */
     const Iron_Type   *object;
+    /* The type of the name the path starts at, where an expression says it
+     * (the receiver has no symbol): for place_grown(). */
+    const Iron_Type   *root_type;
     /* The place is reached through a parameter that is given by value: it
      * lies in the argument, path[0..lent - 1), as the callee has it. The
      * call keeps what that value owns itself (a String) and pins its lists,
@@ -176,8 +195,10 @@ static PartPath part_below(PartPath p, int depth) {
 
 /* The place is what a view is a view of, or anything under it: a path that
  * goes on from an element of the view does not go on from the place. */
+static void place_part_cut(Place *p);
 static void part_open(Place *out, const Iron_Type *elem) {
     part_append(&out->part, out->depth, (PartPath){ 1, 0, elem });
+    place_part_cut(out);
 }
 
 /* `out` gets a path of a callee appended from `depth` on, whose `lent` is
@@ -350,6 +371,7 @@ typedef struct {
     bool             blocks;        /* the program has `drop` or `copy` blocks */
     const Iron_Node *decl;          /* the function walked */
     struct ClashSet *collect;       /* set: nothing is reported, the clashes of `decl` are listed */
+    bool             known;         /* with `collect`: it starts from the clashes of the last pass (compute_clashes) */
     int              later;         /* lambdas and tasks entered that run at another time */
     bool             clash_later;   /* clash_add: the callee's clash placed here has Clash.later */
     int              asked_later;   /* of those: lambdas only called by name, while every
@@ -698,7 +720,271 @@ static bool gives_back(const Iron_Type *t, int depth) {
  * field has this name. */
 static const char ELEMENT[] = "[..]";
 
+/* Can a value of this type hold, at any depth, a value of a type that holds
+ * itself: does a path from it have no end? (A list or an optional value of
+ * the type in it, a `shared` handle to one.) A type that is not known, or
+ * whose fields are not, is taken to. Kept for the program. */
+enum { HOLDS_OPEN = 1, HOLDS_NOT, HOLDS_ITSELF };
+static _Thread_local struct { const Iron_ObjectDecl *key; char value; } *g_holds_itself;
+
+static bool holds_itself(const Iron_Type *t) {
+    if (!t) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE: return holds_itself(t->nullable.inner);
+        case IRON_TYPE_ARRAY:    return holds_itself(t->array.elem);
+        case IRON_TYPE_VIEW:     return holds_itself(t->view.elem);
+        case IRON_TYPE_RC:       return holds_itself(t->rc.inner);
+        case IRON_TYPE_INTERFACE: case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_PTR:
+        case IRON_TYPE_WEAK_RC:
+            return true;
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (holds_itself(t->tuple.elem_types[i])) return true;
+            return false;
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            if (!ed) return true;
+            if (!ed->has_payloads) return false;
+            if (!t->enu.variant_payload_types || iron_type_enum_has_boxed_payload(t)) return true;
+            for (int i = 0; i < ed->variant_count; i++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
+                const Iron_Type **pts = (const Iron_Type **)t->enu.variant_payload_types[i];
+                for (int k = 0; ev && k < ev->payload_count; k++)
+                    if (!pts || holds_itself(pts[k])) return true;
+            }
+            return false;
+        }
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od) return true;
+            if (t->object.elem || t->object.elem2)
+                return (t->object.elem && holds_itself(t->object.elem)) ||
+                       (t->object.elem2 && holds_itself(t->object.elem2));
+            if (od->generic_param_count > 0) return true;
+            ptrdiff_t at = hmgeti(g_holds_itself, od);
+            if (at >= 0) return g_holds_itself[at].value != HOLDS_NOT;
+            hmput(g_holds_itself, od, HOLDS_OPEN);
+            bool itself = false;
+            for (int i = 0; !itself && i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                itself = !f || f->kind != IRON_NODE_FIELD ||
+                         holds_itself(f->resolved_type ? f->resolved_type : f->field_type_cached);
+            }
+            hmput(g_holds_itself, od, itself ? HOLDS_ITSELF : HOLDS_NOT);
+            return itself;
+        }
+        default:
+            return false;
+    }
+}
+
+bool iron_borrow_type_holds_itself(const Iron_Type *t) { return holds_itself(t); }
+
 static bool is_element_step(const char *step) { return step == ELEMENT; }
+
+/* The last step of a path that was cut (#1738): one step or more that are
+ * not known. The place is somewhere under the steps before it, never the
+ * place they name. A place without a name for such a path had no hold and
+ * no effect, and what it was a place of was changed under a loop or a view
+ * without a word. So a comparison of two places asks whether they may be
+ * what is asked (may_be_prefix, may_be_same, may_hold_element_to), and
+ * where the answer would let a program through, whether they are
+ * (is_prefix_known, same_place_known). As a name in a message it makes
+ * `a.b...`. */
+static const char CUT_STEP[] = "..";
+
+static bool is_cut_step(const char *step) { return step == CUT_STEP; }
+
+static bool path_is_cut(const char *const *path, int depth) {
+    return depth > 0 && is_cut_step(path[depth - 1]);
+}
+
+/* One step more, when the path has fewer than `max` (at most
+ * PLACE_WRITTEN); the path is cut there otherwise. */
+static void path_push(const char **path, int *depth, const char *step, int max) {
+    if (path_is_cut(path, *depth)) return;
+    path[*depth] = *depth < max ? step : CUT_STEP;
+    (*depth)++;
+}
+
+/* `stored` and `lent` of a path that may be cut. An element that is the
+ * first step left out is known: the list is the place the kept steps name.
+ * What was counted further down is somewhere there. (`lent` lets a change
+ * through that is stored before it: the first step it may be.) */
+static void path_counts(const char *const *path, int depth, int *stored, int *lent) {
+    if (*stored > STORED_FAR) *stored = STORED_FAR;
+    if (!path_is_cut(path, depth)) return;
+    if (*stored > depth) *stored = STORED_FAR;
+    if (*lent > depth) *lent = depth;
+}
+
+/* The path keeps its first `max` steps. */
+static void path_cut(const char **path, int *depth, int max, int *stored, int *lent) {
+    if (*depth <= max || (*depth == max + 1 && path_is_cut(path, *depth))) return;
+    path[max] = CUT_STEP;
+    *depth = max + 1;
+    path_counts(path, *depth, stored, lent);
+}
+
+static bool place_is_cut(const Place *p) { return path_is_cut(p->path, p->depth); }
+
+/* `part` of a place that was cut. The steps nobody knows come where the path
+ * is cut already: `..` says as much, and the place has no part. Or they come
+ * before that, and what follows the view goes on past the cut; when it
+ * starts there, none of it is known (`past` is then `depth`). */
+static void place_part_cut(Place *p) {
+    if (!place_is_cut(p)) return;
+    /* (Place.within counts as Place.stored does, but for the value itself.) */
+    if (p->within > p->depth) p->within = STORED_FAR;
+    if (!p->part.from) return;
+    int kept = p->depth - 1;
+    if (p->part.from - 1 > kept) p->part = (PartPath){ 0, 0, NULL };
+    else if (p->part.past > kept) p->part.past = p->depth;
+}
+
+/* One step more: `grows` for an element of a growable list. */
+static void place_push(Place *p, const char *step, bool grows, int max) {
+    if (grows) p->stored = place_is_cut(p) ? STORED_FAR : p->depth + 1;
+    path_push(p->path, &p->depth, step, max);
+    path_counts(p->path, p->depth, &p->stored, &p->lent);
+    place_part_cut(p);
+}
+
+static void place_cut(Place *p, int max) {
+    path_cut(p->path, &p->depth, max, &p->stored, &p->lent);
+    place_part_cut(p);
+}
+
+/* `out` goes on with a path of its own `stored`, `lent` and `part`: what a
+ * callee names under a parameter, under the argument given for it. */
+#define PART_NONE ((PartPath){ 0, 0, NULL })
+
+static void place_extend(Place *out, const char *const *path, int depth, int stored, int within,
+                         int lent, PartPath part) {
+    int from = out->depth;
+    if (stored > 0) out->stored = place_is_cut(out) ? STORED_FAR : from + stored;
+    if (within > 0) out->within = from + within;
+    place_lent(out, from, lent);
+    part_append(&out->part, from, part);
+    for (int i = 0; i < depth; i++) path_push(out->path, &out->depth, path[i], PLACE_WRITTEN);
+    path_counts(out->path, out->depth, &out->stored, &out->lent);
+    place_part_cut(out);
+}
+
+static const Iron_Type *global_type(const Iron_Symbol *g);
+
+/* The place as a function keeps it for its callers, or as a reading that
+ * goes on names it: with no more steps than such a path may have. */
+static void place_grown(Place *p) {
+    if (p->depth <= (place_is_cut(p) ? PLACE_KEPT + 1 : PLACE_GROWN)) return;
+    const Iron_Type *t = p->behind ? p->behind : p->root_type;
+    if (!t && p->root) t = global_type(p->root);
+    if (holds_itself(t)) place_cut(p, PLACE_KEPT);
+}
+
+/* The paths a callee names, seen under one argument: of a path that is cut
+ * there (place_grown) only the first steps are left. With k parts of its own
+ * type in a type, k * k of them or more then say one thing, and looking each
+ * up among all that was found was most of the time of a check. */
+typedef struct {
+    /* By root (from ROOT_BESIDE on): how many steps its argument has, once
+     * a path was seen to be cut under it; 0 before. */
+    signed char under[64];
+    struct { uint64_t key; char value; } *seen;   /* stb_ds */
+    const char *last;        /* the entry asked before (cut_again_seen), */
+    uint64_t    last_hash;   /* and the hash of it without its path */
+} CutAgain;
+
+static signed char *cut_under(CutAgain *a, int root) {
+    return root >= -8 && root < 56 ? &a->under[root + 8] : NULL;
+}
+
+/* How many of the steps of a path are left under the argument of `root`;
+ * -1 when they all may be, or that is not known. */
+static int cut_again_left(CutAgain *a, int root, const char *const *path, int depth) {
+    const signed char *under = cut_under(a, root);
+    if (!under || *under == 0 || *under >= PLACE_KEPT) return -1;
+    return *under + depth > (path_is_cut(path, depth) ? PLACE_KEPT + 1 : PLACE_GROWN)
+               ? PLACE_KEPT - *under : -1;
+}
+
+/* The path of an entry with the steps that are left of it. */
+static void cut_again_reduce(int left, const char **path, int *depth, int *stored) {
+    for (int i = left; i < PLACE_MAX; i++) path[i] = NULL;
+    *depth = 0;
+    if (*stored > left + 1) *stored = STORED_FAR;
+}
+
+/* `h` with the bytes from `at` to `end`. (A padding byte that differs costs
+ * a look-up.) */
+static uint64_t cut_again_hash(uint64_t h, const char *at, const char *end) {
+    for (uint64_t i = 1; at < end; i++) {
+        uint64_t word = 0;
+        size_t size = (size_t)(end - at) < sizeof(word) ? (size_t)(end - at) : sizeof(word);
+        memcpy(&word, at, size);
+        at += size;
+        if (word == 0) continue;
+        h = (h ^ word ^ (i << 56)) * 0x100000001b3ull;
+        h ^= h >> 29;
+    }
+    return h;
+}
+
+static bool cut_again_known(CutAgain *a, uint64_t h) {
+    if (hmgeti(a->seen, h) >= 0) return true;
+    hmput(a->seen, h, 1);
+    return false;
+}
+
+#define CUT_AGAIN_HASH 0xcbf29ce484222325ull
+
+/* Was an entry seen that says the same under that argument, where `left`
+ * steps are left of its `path`? The entry is the `size` bytes at `what`,
+ * with `path`, `depth` and `stored` in it, in that order. What it says
+ * beside them is most often what the one before it says, and an entry is
+ * long: it is hashed again only where it differs. */
+static bool cut_again_seen(CutAgain *a, int left, const void *what, size_t size,
+                           const char *const *path, const int *depth, const int *stored) {
+    const char *entry = what;
+    const size_t part[4][2] = {
+        { 0, (size_t)((const char *)path - entry) },
+        { (size_t)((const char *)(path + PLACE_MAX) - entry), (size_t)((const char *)depth - entry) },
+        { (size_t)((const char *)(depth + 1) - entry), (size_t)((const char *)stored - entry) },
+        { (size_t)((const char *)(stored + 1) - entry), size },
+    };
+    bool same = a->last != NULL;
+    for (int i = 0; same && i < 4; i++)
+        same = memcmp(a->last + part[i][0], entry + part[i][0], part[i][1] - part[i][0]) == 0;
+    if (!same) {
+        a->last_hash = CUT_AGAIN_HASH;
+        for (int i = 0; i < 4; i++)
+            a->last_hash = cut_again_hash(a->last_hash, entry + part[i][0], entry + part[i][1]);
+    }
+    a->last = entry;
+    int counted = *stored > left + 1 ? STORED_FAR : *stored;
+    uint64_t h = cut_again_hash(a->last_hash, (const char *)&counted, (const char *)(&counted + 1));
+    return cut_again_known(a, cut_again_hash(h, (const char *)path, (const char *)(path + left)));
+}
+
+/* The place `p` of an entry with a path of `depth` steps, as the callers
+ * get it: cut when it grew. */
+static void cut_again_place(CutAgain *a, int root, const char *const *path, int depth, Place *p) {
+    int extended = p->depth;
+    if (extended == depth) return;
+    bool whole = !place_is_cut(p) && !path_is_cut(path, depth);
+    place_grown(p);
+    signed char *under = cut_under(a, root);
+    if (under && whole && p->depth != extended) *under = (signed char)(extended - depth);
+}
+
+/* The steps of `p` after its first `from`, appended to `path`. */
+static void path_rest(const Place *p, int from, const char **path, int *depth) {
+    if (place_is_cut(p) && p->depth <= from) {
+        path_push(path, depth, CUT_STEP, PLACE_WRITTEN);
+        return;
+    }
+    for (int i = from; i < p->depth; i++) path_push(path, depth, p->path[i], PLACE_WRITTEN);
+}
 
 static bool place_of(const Iron_Node *e, Place *out);
 static const Iron_FuncDecl *direct_callee(const Iron_CallExpr *ce);
@@ -860,6 +1146,12 @@ static const Iron_Node *view_origin_of(const Iron_Node *e, bool text, bool *call
             method = iron_borrow_callee_of(g_effect_summaries, e);
             if (!method && mc->object)
                 method = iron_borrow_interface_signature(reached(expr_type(mc->object)), mc->method);
+            /* A reader's own bytes, as those of a builder. */
+            if (iron_method_lends_receiver(method)) {
+                if (!text) return NULL;
+                e = mc->object;
+                continue;
+            }
         } else if (e->kind == IRON_NODE_CALL) {
             const Iron_CallExpr *ce = (const Iron_CallExpr *)e;
             /* A function the code names, and a function value: every
@@ -1007,9 +1299,8 @@ static bool loop_variable_place(const Iron_Ident *id, Place *out) {
         return false;
     }
     if (is_handle(elem) || (elem && elem->kind == IRON_TYPE_NULLABLE)) return false;
-    if (!place_of(fs->iterable, out) || out->depth >= PLACE_MAX) return false;
-    out->path[out->depth++] = ELEMENT;
-    if (!fixed) out->stored = out->depth;
+    if (!place_of(fs->iterable, out)) return false;
+    place_push(out, ELEMENT, !fixed, PLACE_WRITTEN);
     return true;
 }
 
@@ -1198,13 +1489,9 @@ static void subst_restore(const Iron_Node *lambda, int env) {
 static void subst_place(Place *p) {
     if (!g_subst) return;
     const Subst *s = subst_of(p->root);
-    if (!s || s->fn || s->place.depth + p->depth > PLACE_MAX) return;
+    if (!s || s->fn) return;
     Place n = s->place;
-    for (int i = 0; i < p->depth; i++) n.path[n.depth++] = p->path[i];
-    if (p->stored > 0) n.stored = s->place.depth + p->stored;
-    if (p->within > 0) n.within = s->place.depth + p->within;
-    place_lent(&n, s->place.depth, p->lent);
-    part_append(&n.part, s->place.depth, p->part);
+    place_extend(&n, p->path, p->depth, p->stored, p->within, p->lent, p->part);
     n.through_shared = n.through_shared || p->through_shared;
     if (s->place.depth == 0 && !s->view) n.root_is_list_handle = p->root_is_list_handle;
     *p = n;
@@ -1333,10 +1620,41 @@ static PartPath part_counted(PartPath tail, int depth) {
     return p;
 }
 
+/* The steps of an expression, read from the outside in: the last ones are
+ * the first of the path. A ring that keeps as many as a path has. */
+typedef struct {
+    const char *step[PLACE_MAX];
+    bool        grows[PLACE_MAX];   /* the step is an element of a growable list */
+    int         count;
+    int         last_grows;         /* the first such step read, or -1 */
+} StepsRead;
+
+static void step_read(StepsRead *r, const char *step, bool grows) {
+    r->step[r->count % PLACE_MAX] = step;
+    r->grows[r->count % PLACE_MAX] = grows;
+    if (grows && r->last_grows < 0) r->last_grows = r->count;
+    r->count++;
+}
+
+/* The steps after what `out` has; `tail`: the views among them that came
+ * out of a call (part_met); `within`: the steps below the value of
+ * Place.within, or -1. */
+static void place_push_read(Place *out, const StepsRead *r, int within, PartPath tail) {
+    int from = out->depth;
+    part_append(&out->part, from, part_counted(tail, r->count));
+    bool was_cut = place_is_cut(out);
+    for (int i = r->count - 1; i >= 0 && !place_is_cut(out); i--)
+        place_push(out, r->step[i % PLACE_MAX], r->grows[i % PLACE_MAX], PLACE_WRITTEN);
+    /* (Past the cut the steps are not looked at.) */
+    if (r->last_grows >= 0 && place_is_cut(out) &&
+        (was_cut || from + r->count - r->last_grows > out->depth))
+        out->stored = STORED_FAR;
+    if (within >= 0) out->within = from + r->count - within + 1;
+    place_part_cut(out);
+}
+
 static bool place_of(const Iron_Node *e, Place *out) {
-    const char *rev[PLACE_MAX];
-    bool grows[PLACE_MAX];   /* the step is an element of a growable list */
-    int depth = 0;
+    StepsRead rev = { .count = 0, .last_grows = -1 };
     int crossed = -1;        /* in `rev`: the step taken out of such a handle nearest the place */
     PartPath tail = { -1, -1, NULL };   /* in `rev`: how many steps follow such a view (PartPath) */
     int within = -1;         /* the steps below the value of Place.within */
@@ -1347,10 +1665,10 @@ static bool place_of(const Iron_Node *e, Place *out) {
             bool fixed, called = false;
             const Iron_Type *vt = et;
             e = view_list_of(e, &fixed, &called);
-            if (called) part_met(&tail, depth, vt);
+            if (called) part_met(&tail, rev.count, vt);
             et = e ? expr_type(e) : NULL;
         }
-        if (within < 0 && crossed < 0 && holds_one_of(e, et)) within = depth;
+        if (within < 0 && crossed < 0 && holds_one_of(e, et)) within = rev.count;
         if (!e || (e->kind != IRON_NODE_FIELD_ACCESS && e->kind != IRON_NODE_INDEX &&
                    e->kind != IRON_NODE_METHOD_CALL))
             break;
@@ -1365,37 +1683,37 @@ static bool place_of(const Iron_Node *e, Place *out) {
                     list = mc->object;
             }
             const Iron_Type *ot = list ? expr_type(list) : NULL;
-            if (!ot || depth >= PLACE_MAX) return false;
+            if (!ot) return false;
+            bool grows;
             if (is_view(ot)) {
                 /* `m[i]` with `m` a view: the element of its source. */
                 bool fixed, called = false;
                 if (e->kind != IRON_NODE_INDEX || !(list = view_list_of(list, &fixed, &called)))
                     return false;
-                if (called) part_met(&tail, depth + 1, ot);
-                grows[depth] = !fixed;
+                if (called) part_met(&tail, rev.count + 1, ot);
+                grows = !fixed;
             } else if (ot->kind == IRON_TYPE_ARRAY) {
-                grows[depth] = ot->array.size < 0;
+                grows = ot->array.size < 0;
             } else {
                 return false;
             }
-            rev[depth++] = ELEMENT;
+            step_read(&rev, ELEMENT, grows);
             e = list;
             continue;
         }
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
-        if (!fa->object || !fa->field || depth >= PLACE_MAX) return false;
+        if (!fa->object || !fa->field) return false;
         const Iron_Type *ot = expr_type(fa->object);
         if (!ot) return false;
         if (fa->object->kind != IRON_NODE_IDENT) {
             while (ot && ot->kind == IRON_TYPE_NULLABLE) ot = ot->nullable.inner;
             if (ot && ot->kind == IRON_TYPE_RC && g_through_shared) {
-                if (crossed < 0) crossed = depth;
+                if (crossed < 0) crossed = rev.count;
             } else if (!ot || ot->kind != IRON_TYPE_OBJECT) {
                 return false;
             }
         }
-        grows[depth] = false;
-        rev[depth++] = fa->field;
+        step_read(&rev, fa->field, false);
         e = fa->object;
     }
     if (!e || e->kind != IRON_NODE_IDENT) return false;
@@ -1408,31 +1726,21 @@ static bool place_of(const Iron_Node *e, Place *out) {
     if (pick && pick->given) {
         /* The view parameter of a lambda, read as a view a callee gives
          * it: the list that is a view of. */
-        if (crossed >= 0 || pick->given->place.depth + depth > PLACE_MAX) return false;
+        if (crossed >= 0) return false;
         g_pick_uses++;
         *out = pick->given->place;
-        part_append(&out->part, out->depth, part_counted(tail, depth));
-        for (int i = depth - 1; i >= 0; i--) {
-            out->path[out->depth++] = rev[i];
-            if (grows[i]) out->stored = out->depth;
-        }
-        if (within >= 0) out->within = out->depth - within + 1;
+        place_push_read(out, &rev, within, tail);
         return true;
     }
     if ((!subject && payload_place(id, out)) || loop_variable_place(id, out)) {
         if (crossed >= 0) return false;
-        if (out->depth + depth > PLACE_MAX) return false;
-        part_append(&out->part, out->depth, part_counted(tail, depth));
-        for (int i = depth - 1; i >= 0; i--) {
-            out->path[out->depth++] = rev[i];
-            if (grows[i]) out->stored = out->depth;
-        }
-        if (within >= 0) out->within = out->depth - within + 1;
+        place_push_read(out, &rev, within, tail);
         return true;
     }
     memset(out, 0, sizeof(*out));
     out->root = id->resolved_sym;
     out->root_name = id->name;
+    out->root_type = id->resolved_type;
     out->root_is_handle = is_handle(id->resolved_type);
     out->written = id->resolved_sym;
     {
@@ -1444,7 +1752,8 @@ static bool place_of(const Iron_Node *e, Place *out) {
         out->root_is_list_handle = in && in->kind == IRON_TYPE_OBJECT && in->object.decl &&
                                    in->object.decl->name &&
                                    strncmp(in->object.decl->name, "__RcList__", 10) == 0 &&
-                                   depth > 0 && strcmp(rev[depth - 1], "items") == 0;
+                                   rev.count > 0 &&
+                                   strcmp(rev.step[(rev.count - 1) % PLACE_MAX], "items") == 0;
     }
     /* `val r2 = r` with `r` a handle that is never pointed elsewhere: both
      * name the same object. So do a global `val` and the global `val` it
@@ -1468,19 +1777,15 @@ static bool place_of(const Iron_Node *e, Place *out) {
         out->root = src->resolved_sym;
         out->root_name = src->name;
     }
-    out->depth = depth;
-    out->part = part_counted(tail, depth);
-    for (int i = 0; i < depth; i++) {
-        out->path[i] = rev[depth - 1 - i];
-        if (grows[depth - 1 - i]) out->stored = i + 1;
-    }
+    place_push_read(out, &rev, within, tail);
     if (crossed >= 0) {
         /* What a handle refers to is not stored where the handle is: no
          * copy of the bytes around the handle has it. */
         out->through_shared = true;
-        if (out->stored < depth - 1 - crossed) out->stored = depth - 1 - crossed;
+        int behind = rev.count - 1 - crossed;
+        if (out->stored < behind) out->stored = behind;
+        path_counts(out->path, out->depth, &out->stored, &out->lent);
     }
-    if (within >= 0) out->within = depth - within + 1;
     subst_place(out);
     return true;
 }
@@ -1516,22 +1821,60 @@ static bool same_root(const Place *a, const Place *b) {
     return strcmp(a->root_name, b->root_name) == 0;
 }
 
-/* `a` is `b` or a place that contains it. */
-static bool is_prefix(const Place *a, const Place *b) {
-    if (!same_root(a, b) || a->depth > b->depth) return false;
-    for (int i = 0; i < a->depth; i++)
+/* `a` may be `b` or a place that contains it. Without a cut: it is. */
+static bool may_be_prefix(const Place *a, const Place *b) {
+    if (!same_root(a, b)) return false;
+    for (int i = 0; i < a->depth; i++) {
+        if (i >= b->depth) return false;
+        if (is_cut_step(a->path[i]) || is_cut_step(b->path[i])) return true;
         if (strcmp(a->path[i], b->path[i]) != 0) return false;
+    }
     return true;
 }
 
-static bool same_place(const Place *a, const Place *b) {
-    return a->depth == b->depth && is_prefix(a, b);
+/* `a` may contain `b`, and is not `b`. */
+static bool may_be_under(const Place *b, const Place *a) {
+    if (!may_be_prefix(a, b)) return false;
+    return a->depth < b->depth || place_is_cut(b);
 }
 
-/* `a` is a list that `b` is reached through an element of: `gs` for
+static bool may_be_same(const Place *a, const Place *b) {
+    return may_be_prefix(a, b) && may_be_prefix(b, a);
+}
+
+/* `a` is `b` or contains it, whatever was cut. */
+static bool is_prefix_known(const Place *a, const Place *b) {
+    return !place_is_cut(a) && a->depth <= b->depth - (place_is_cut(b) ? 1 : 0) &&
+           may_be_prefix(a, b);
+}
+
+/* One place, whatever was cut. */
+static bool same_place_known(const Place *a, const Place *b) {
+    return !place_is_cut(a) && !place_is_cut(b) && a->depth == b->depth && may_be_prefix(a, b);
+}
+
+/* Written the same: one of the two says all that the other does. (The steps
+ * say which of them are elements, but for those that were cut.) */
+static bool equal_place(const Place *a, const Place *b) {
+    if (a->depth != b->depth || !same_root(a, b)) return false;
+    for (int i = 0; i < a->depth; i++)
+        if (strcmp(a->path[i], b->path[i]) != 0) return false;
+    return !place_is_cut(a) || a->stored == b->stored;
+}
+
+/* `a` may be a list that `b` is reached through an element of: `gs` for
  * `gs[i].list`. The element, and with it `b`, ends when `a` loses it. */
-static bool holds_element_to(const Place *a, const Place *b) {
-    return a->depth < b->depth && is_prefix(a, b) && is_element_step(b->path[a->depth]);
+static bool may_hold_element_to(const Place *a, const Place *b) {
+    if (!may_be_under(b, a)) return false;
+    for (int i = 0; i < a->depth; i++) {
+        if (is_cut_step(b->path[i])) return true;
+        if (!is_cut_step(a->path[i])) continue;
+        /* `a` is under its kept steps: an element further down. */
+        for (int k = i + 1; k < b->depth; k++)
+            if (is_element_step(b->path[k]) || is_cut_step(b->path[k])) return true;
+        return false;
+    }
+    return is_element_step(b->path[a->depth]) || is_cut_step(b->path[a->depth]);
 }
 
 /* ── An object behind a `shared` handle that has no name (#2646) ─────────── */
@@ -1628,9 +1971,7 @@ static void behind_place(const Iron_Type *object, const Iron_Node *handle, Place
  * is reached from one without such a handle on the way) and for what is
  * behind no handle at all. */
 static bool behind_of(const Iron_Node *e, Place *out) {
-    const char *rev[PLACE_MAX];
-    bool grows[PLACE_MAX];
-    int depth = 0;
+    StepsRead rev = { .count = 0, .last_grows = -1 };
     int within = -1;    /* as in place_of() */
     const Iron_Type *object = NULL;
     PartPath tail = { -1, -1, NULL };
@@ -1640,11 +1981,11 @@ static bool behind_of(const Iron_Node *e, Place *out) {
             bool fixed, called = false;
             const Iron_Type *vt = et;
             e = view_list_of(e, &fixed, &called);
-            if (called) part_met(&tail, depth, vt);
+            if (called) part_met(&tail, rev.count, vt);
             et = e ? expr_type(e) : NULL;
         }
         if (!e) return false;
-        if (within < 0 && holds_one_of(e, et)) within = depth;
+        if (within < 0 && holds_one_of(e, et)) within = rev.count;
         if (e->kind == IRON_NODE_UNARY &&
             ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
             e = ((const Iron_UnaryExpr *)e)->operand;
@@ -1652,15 +1993,13 @@ static bool behind_of(const Iron_Node *e, Place *out) {
         }
         object = rc_object(et);
         if (object) break;
-        if (depth >= PLACE_MAX) return false;
         if (e->kind == IRON_NODE_FIELD_ACCESS) {
             const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
             const Iron_Type *ot = fa->object ? expr_type(fa->object) : NULL;
             while (ot && ot->kind == IRON_TYPE_NULLABLE) ot = ot->nullable.inner;
             if (!fa->field || !ot || (ot->kind != IRON_TYPE_OBJECT && ot->kind != IRON_TYPE_RC))
                 return false;
-            grows[depth] = false;
-            rev[depth++] = fa->field;
+            step_read(&rev, fa->field, false);
             e = fa->object;
             continue;
         }
@@ -1674,18 +2013,19 @@ static bool behind_of(const Iron_Node *e, Place *out) {
         }
         const Iron_Type *lt = list ? expr_type(list) : NULL;
         if (!lt) return false;
+        bool grows;
         if (is_view(lt)) {
             bool fixed, called = false;
             if (e->kind != IRON_NODE_INDEX || !(list = view_list_of(list, &fixed, &called)))
                 return false;
-            if (called) part_met(&tail, depth + 1, lt);
-            grows[depth] = !fixed;
+            if (called) part_met(&tail, rev.count + 1, lt);
+            grows = !fixed;
         } else if (lt->kind == IRON_TYPE_ARRAY) {
-            grows[depth] = lt->array.size < 0;
+            grows = lt->array.size < 0;
         } else {
             return false;
         }
-        rev[depth++] = ELEMENT;
+        step_read(&rev, ELEMENT, grows);
         e = list;
     }
     /* A binding is a name: place_of() has it, and one_object() says
@@ -1697,14 +2037,8 @@ static bool behind_of(const Iron_Node *e, Place *out) {
         if (place_of(e, &named) && named.depth == 0) return false;
     }
     behind_place(object, e, out);
-    out->depth = depth;
-    out->part = part_counted(tail, depth);
-    for (int i = 0; i < depth; i++) {
-        out->path[i] = rev[depth - 1 - i];
-        if (grows[depth - 1 - i]) out->stored = i + 1;
-    }
-    if (within >= 0) out->within = depth - within + 1;
-    out->root_is_list_handle = depth > 0 && strcmp(out->path[0], "items") == 0 &&
+    place_push_read(out, &rev, within, tail);
+    out->root_is_list_handle = out->depth > 0 && strcmp(out->path[0], "items") == 0 &&
                                object->kind == IRON_TYPE_OBJECT && object->object.decl &&
                                object->object.decl->name &&
                                strncmp(object->object.decl->name, "__RcList__", 10) == 0;
@@ -1941,18 +2275,17 @@ static const Iron_Node *field_pointee(Structural *c, const Iron_FieldAccess *fa)
 /* Canonicalize a single immutable pointer step for local B3 checks.
  * Stop at another indirection, where a field path no longer proves identity. */
 static bool local_place(Structural *c, const Iron_Node *e, Place *out) {
-    const char *suffix[PLACE_MAX];
-    int count = 0;
+    StepsRead suffix = { .count = 0, .last_grows = -1 };
     for (const Iron_Node *n = e; n && n->kind == IRON_NODE_FIELD_ACCESS;) {
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)n;
         if (is_handle(expr_type(n))) {
             const Iron_Node *pointee = field_pointee(c, fa);
             if (!pointee || !place_of(pointee, out)) break;
-            for (int i = count; i > 0; i--) out->path[out->depth++] = suffix[i - 1];
+            place_push_read(out, &suffix, -1, (PartPath){ -1, -1, NULL });
             return true;
         }
-        if (count == PLACE_MAX || !fa->field) return false;
-        suffix[count++] = fa->field;
+        if (!fa->field) return false;
+        step_read(&suffix, fa->field, false);
         n = fa->object;
     }
     return place_of(e, out);
@@ -2446,8 +2779,8 @@ static bool pattern_place(const Iron_Node *d, Place *out, int guard) {
         if (!t || t->kind != IRON_TYPE_ENUM) return false;
     }
     const char *variant = ((const Iron_Pattern *)d)->variant_name;
-    if (!variant || out->depth >= PLACE_MAX) return false;
-    out->path[out->depth++] = variant;
+    if (!variant) return false;
+    place_push(out, variant, false, PLACE_WRITTEN);
     return true;
 }
 
@@ -2469,6 +2802,10 @@ static bool payload_place(const Iron_Ident *id, Place *out) {
     /* What is stored in the payload itself ends with the subject, as what
      * is stored in an element ends with its list. */
     out->stored = out->depth;
+    path_counts(out->path, out->depth, &out->stored, &out->lent);
+    /* (Of a payload past the cut no part is told from another: it is held
+     * as any place is, in the arm too.) */
+    if (place_is_cut(out)) return true;
     out->arm = id->resolved_sym;
     out->arm_depth = out->depth;
     return true;
@@ -2908,14 +3245,17 @@ void iron_borrow_read_site(const Iron_Node *decl, void (*run)(void *ctx, Iron_No
 const Iron_Node *iron_borrow_view_origin_read(const Iron_Node *e) { return view_origin(e); }
 
 bool iron_borrow_view_given_read(const Iron_Node *name, const Iron_Symbol **root,
-                                 const char **steps, int max, int *depth) {
+                                 const char **steps, int max, int *depth, bool *cut) {
     const ViewPick *pick = (int)arrlen(g_picks) > g_pick_base ? view_pick_of(name) : NULL;
     if (!pick || !pick->given) return false;
     const Place *p = &pick->given->place;
-    if (!p->root || p->behind || p->depth > max) return false;
+    int kept = place_is_cut(p) ? p->depth - 1 : p->depth;
+    if (!p->root || p->behind) return false;
+    *cut = kept < p->depth || kept > max;
+    if (kept > max) kept = max;
     *root = p->root;
-    *depth = p->depth;
-    for (int i = 0; i < p->depth; i++) steps[i] = is_element_step(p->path[i]) ? NULL : p->path[i];
+    *depth = kept;
+    for (int i = 0; i < kept; i++) steps[i] = is_element_step(p->path[i]) ? NULL : p->path[i];
     return true;
 }
 
@@ -3074,6 +3414,8 @@ void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
     iron_borrow_operand_forget();
     hmfree(g_global_keeps);
     g_global_keeps = NULL;
+    hmfree(g_holds_itself);
+    g_holds_itself = NULL;
     for (int i = 0; i < (int)hmlen(g_seen_params); i++) hmfree(g_seen_params[i].value);
     hmfree(g_seen_params);
     g_seen_params = NULL;
@@ -3255,8 +3597,7 @@ static _Thread_local const Iron_Node *g_beside_decl;
 static bool effect_root_named(const Place *place, const Iron_Node *decl, Effect *e);
 
 static bool effect_root(const Place *place, const Iron_Node *decl, Effect *e) {
-    if (g_beside_place && decl == g_beside_decl && place->depth > g_beside_place->depth &&
-        is_prefix(g_beside_place, place)) {
+    if (g_beside_place && decl == g_beside_decl && may_be_under(place, g_beside_place)) {
         e->root = ROOT_BESIDE;
         return true;
     }
@@ -3376,19 +3717,22 @@ static bool shared_list(const Iron_Node *object) {
  * False when the argument is not a place the caller can name. */
 /* The type of the object a global that is a `shared` handle is to; NULL
  * for any other global. */
-static const Iron_Type *global_object(const Iron_Symbol *g) {
+static const Iron_Type *global_type(const Iron_Symbol *g) {
     const Iron_Type *gt = g->type;
     const Iron_Node *gd = g->decl_node;
     if (!gt && gd && gd->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)gd)->init)
         gt = expr_type(((const Iron_ValDecl *)gd)->init);
     if (!gt && gd && gd->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)gd)->init)
         gt = expr_type(((const Iron_VarDecl *)gd)->init);
-    return rc_object(gt);
+    return gt;
 }
 
-/* `stored` of the place an effect lands on: the effect's own count, moved
- * behind the place of the argument. An effect on a view parameter counts
- * the element step of the view as an element of a growable list, since the
+static const Iron_Type *global_object(const Iron_Symbol *g) { return rc_object(global_type(g)); }
+
+/* What an effect adds to `stored` of the place it lands on: its own count,
+ * which goes on behind the place of the argument (place_extend). An effect
+ * on a view parameter counts the element step of the view as an element of
+ * a growable list, since the
  * function cannot see what it was given a view of (view_list). The call
  * can: when the argument is a view of an array of fixed size or of a
  * bounded vector (`fixed`), the elements lie where the array sits, and
@@ -3396,9 +3740,8 @@ static const Iron_Type *global_object(const Iron_Symbol *g) {
  * stays. (A function can assign an element of its view parameter or a
  * field of one, and nothing further down: `stored` is 1 for every effect
  * it has there.) #2749. */
-static void effect_stored(Place *out, int stored, bool fixed) {
-    if (stored <= 0 || (fixed && stored == 1)) return;
-    out->stored = out->depth + stored;
+static int effect_stored(int stored, bool fixed) {
+    return stored <= 0 || (fixed && stored == 1) ? 0 : stored;
 }
 
 /* The place of an argument, for an effect on its parameter: place_of(), or
@@ -3476,12 +3819,8 @@ static bool effect_place(const Effect *e, const Iron_Node *call, const Iron_Node
             if (!*is_table_out && !is_growable_list(at)) return false;
         }
     }
-    if (out->depth + e->depth > PLACE_MAX) return false;
-    effect_stored(out, e->stored, fixed);
-    if (e->within > 0) out->within = out->depth + e->within;
-    place_lent(out, out->depth, e->lent);
-    part_append(&out->part, out->depth, e->part);
-    for (int i = 0; i < e->depth; i++) out->path[out->depth++] = e->path[i];
+    place_extend(out, e->path, e->depth, effect_stored(e->stored, fixed), e->within,
+                 e->lent, e->part);
     return true;
 }
 
@@ -3504,12 +3843,8 @@ static bool effect_behind(const Effect *e, const Iron_Node *call, const Iron_Nod
         arg = args[e->root - recv];
     bool fixed = false;
     if (!arg || !arg_place(arg, true, out, &fixed)) return false;
-    if (out->depth + e->depth > PLACE_MAX) return false;
-    effect_stored(out, e->stored, fixed);
-    if (e->within > 0) out->within = out->depth + e->within;
-    place_lent(out, out->depth, e->lent);
-    part_append(&out->part, out->depth, e->part);
-    for (int i = 0; i < e->depth; i++) out->path[out->depth++] = e->path[i];
+    place_extend(out, e->path, e->depth, effect_stored(e->stored, fixed), e->within,
+                 e->lent, e->part);
     return true;
 }
 
@@ -3754,6 +4089,7 @@ static void collect_keeps(EffectWalk *w, const Iron_Node *body) {
         memset(&k, 0, sizeof(k));
         if (!place_of(vd->init, &place) || place.depth == 0 || !effect_root(&place, w->decl, &k.place))
             continue;
+        if (place_is_cut(&place)) continue;   /* which handle is not known */
         k.place.depth = place.depth;
         for (int d = 0; d < place.depth; d++) k.place.path[d] = place.path[d];
         k.span = s->span;
@@ -3797,9 +4133,10 @@ static bool only_counted(const Iron_Type *t) {
     return is_bounded(t) && !gives_back(reached(t)->array.elem, 0);
 }
 
+/* (Or may have one past the cut.) */
 static bool has_element_step(const Place *place) {
     for (int i = 0; i < place->depth; i++)
-        if (is_element_step(place->path[i])) return true;
+        if (is_element_step(place->path[i]) || is_cut_step(place->path[i])) return true;
     return false;
 }
 
@@ -3896,12 +4233,9 @@ static bool is_reorder(const Iron_Type *t, const char *m) {
     return !t->array.is_bounded || holds_viewed_bytes(t->array.elem, 0);
 }
 
-static bool element_place(const Place *list, const Iron_Type *list_type, Place *out) {
-    if (list->depth >= PLACE_MAX) return false;
+static void element_place(const Place *list, const Iron_Type *list_type, Place *out) {
     *out = *list;
-    out->path[out->depth++] = ELEMENT;
-    if (list_type->array.size < 0) out->stored = out->depth;
-    return true;
+    place_push(out, ELEMENT, list_type->array.size < 0, PLACE_WRITTEN);
 }
 
 /* `put` and `add` of a map or a set may move its entries. No loop over the
@@ -4094,9 +4428,8 @@ static bool given_view_elements(const Iron_Node *arg, Place *el, const Iron_Type
     const Iron_Type *t = arg ? expr_type(arg) : NULL;
     bool fixed = false;
     if (!is_view(t) || !t->view.is_mut || !view_list(arg, &fixed)) return false;
-    if (!place_of(arg, el) || el->depth >= PLACE_MAX) return false;
-    el->path[el->depth++] = ELEMENT;
-    if (!fixed) el->stored = el->depth;
+    if (!place_of(arg, el)) return false;
+    place_push(el, ELEMENT, !fixed, PLACE_WRITTEN);
     *elem = t->view.elem;
     return true;
 }
@@ -4225,7 +4558,15 @@ static bool given_through_view(const Effect *e, const Iron_Node *call, const Iro
  * to `set` when the callers of that function can name the place. */
 static void bring_effects(EffectWalk *w, EffectSet *set, const Effect *theirs, const Iron_Node *n,
                           const Iron_Node *callee) {
+    CutAgain again = { { 0 }, NULL, NULL, 0 };
     for (int i = 0; i < (int)arrlen(theirs); i++) {
+        int left = cut_again_left(&again, theirs[i].root, theirs[i].path, theirs[i].depth);
+        if (left >= 0) {
+            const Effect *e = &theirs[i];
+            if (cut_again_seen(&again, left, e, offsetof(Effect, cause), e->path, &e->depth,
+                               &e->stored))
+                continue;
+        }
         Place place;
         bool table;
         if (theirs[i].root == ROOT_SHARED) {
@@ -4253,6 +4594,8 @@ static void bring_effects(EffectWalk *w, EffectSet *set, const Effect *theirs, c
          * reached through a view, or is one. */
         if (theirs[i].root != ROOT_GLOBAL && given_through_view(&theirs[i], n, callee))
             mine.viewed = true;
+        /* (Not one the callee has as it is here: a path that is written.) */
+        cut_again_place(&again, theirs[i].root, theirs[i].path, theirs[i].depth, &place);
         if (!effect_root(&place, w->decl, &mine)) continue;
         EffectSet *into = mine.root == ROOT_BEHIND ? &w->routed : set;
         /* As inside_effect(): a global is inside an element only below one
@@ -4266,6 +4609,7 @@ static void bring_effects(EffectWalk *w, EffectSet *set, const Effect *theirs, c
         for (int k = 0; k < place.depth; k++) mine.path[k] = place.path[k];
         add_effect(into, &mine);
     }
+    hmfree(again.seen);
 }
 
 typedef struct { EffectWalk *w; Iron_Visitor *v; } EffectSite;
@@ -4398,9 +4742,10 @@ static void effect_site(void *ctx, Iron_Node *n) {
         if (is_element_set(mc, &set_elem)) {
             /* `xs.set(i, v)`: the element is given another value. */
             Place el;
-            if ((place_of(mc->object, &place) || behind_of(mc->object, &place)) &&
-                element_place(&place, t, &el))
+            if (place_of(mc->object, &place) || behind_of(mc->object, &place)) {
+                element_place(&place, t, &el);
                 assign_effect(w, &el, set_elem, fills(NULL, set_elem, mc->args[1]), n->span);
+            }
             { w->viewed = false; return; }
         }
         if (mc->method && table && is_table_growth(mc->method)) {
@@ -4418,10 +4763,11 @@ static void effect_site(void *ctx, Iron_Node *n) {
         }
         if (is_reorder(t, mc->method)) {
             Place el;
-            if (((place_of(mc->object, &place) && !(place.depth > 0 && is_handle(t))) ||
-                 behind_list(mc->object, t, &place)) &&
-                element_place(&place, reached(t), &el))
+            if ((place_of(mc->object, &place) && !(place.depth > 0 && is_handle(t))) ||
+                behind_list(mc->object, t, &place)) {
+                element_place(&place, reached(t), &el);
                 reorder_effect(w, &el, plain_elements(t), n->span);
+            }
             { w->viewed = false; return; }
         }
         if (mc->method && (table || is_growable_list(t) || loses_elements(t, mc->method)) &&
@@ -4444,7 +4790,7 @@ static void effect_site(void *ctx, Iron_Node *n) {
         Place behind;
         if (mc->method && (table || is_growable_list(t) || loses_elements(t, mc->method)) &&
             is_change(mc->method, table) && behind_of(mc->object, &behind) &&
-            (behind.depth > 0 || rc_list_items(t)) && behind.depth < PLACE_MAX) {
+            (behind.depth > 0 || rc_list_items(t))) {
             Effect b;
             memset(&b, 0, sizeof(b));
             b.cause = n->span;
@@ -4654,7 +5000,7 @@ static void stated_effects(const Iron_Node *decl, const Iron_BorrowSummary *s,
             e.root = w->kind == IRON_OPW_SELF ? ROOT_SELF : w->index;
         }
         bool part = w->opaque;
-        for (int k = 0; k < w->depth && e.depth < PLACE_MAX; k++) {
+        for (int k = 0; k < w->depth && !path_is_cut(e.path, e.depth); k++) {
             const Iron_Type *t = w->types[k];
             while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
             if (!w->steps[k] && (!t || t->kind != IRON_TYPE_ARRAY)) {
@@ -4663,10 +5009,10 @@ static void stated_effects(const Iron_Node *decl, const Iron_BorrowSummary *s,
                 part = true;
                 break;
             }
-            e.path[e.depth++] = w->steps[k] ? w->steps[k] : ELEMENT;
+            path_push(e.path, &e.depth, w->steps[k] ? w->steps[k] : ELEMENT, PLACE_WRITTEN);
             if (!w->steps[k] && t->array.size < 0) e.stored = e.depth;
         }
-        if (part) e.stored = PLACE_MAX;
+        if (part) e.stored = STORED_FAR;
         if (w->adds && !part) {
             /* A list that is only added to: its elements move, and none
              * ends. (Of a parameter itself the summary has it. Of a global
@@ -4682,7 +5028,7 @@ static void stated_effects(const Iron_Node *decl, const Iron_BorrowSummary *s,
     for (int i = 0; i < coarse; i++) {
         Effect e = found->list[i];
         if (e.root != ROOT_GLOBAL || e.depth > 0 || e.inside) continue;
-        e.stored = PLACE_MAX;
+        e.stored = STORED_FAR;
         add_stated(found, &e);
     }
     Iron_Node **params, *body;
@@ -4695,7 +5041,7 @@ static void stated_effects(const Iron_Node *decl, const Iron_BorrowSummary *s,
         Effect e;
         memset(&e, 0, sizeof(e));
         e.root = i < 0 ? ROOT_SELF : i;
-        e.stored = PLACE_MAX;
+        e.stored = STORED_FAR;
         add_stated(found, &e);
     }
 }
@@ -4968,7 +5314,7 @@ static const Effect *effects_of(const Iron_Node *decl) {
     /* Effects only grow from one pass to the next, and there are only so
      * many to find: a root is a parameter, the receiver, a global or a
      * shared list of some element type, and a path has at most PLACE_MAX
-     * field names of the program. So this ends. */
+     * steps, names of the program. So this ends. */
     /* A local copy of a global handle is followed or not by what the
      * functions called after it change (global_copy_followed), which these
      * passes are computing: they leave every copy alone. What a function
@@ -5197,6 +5543,7 @@ struct Loops {
      * type has k + k*k + ... paths, and looking for each among all of them
      * was most of the time of a check. */
     UnderSeen  *seen;     /* stb_ds */
+    int         told;     /* how often an entry of `under` was said to be over a view as well */
 };
 
 
@@ -5286,13 +5633,12 @@ static const Iron_Node *given_place(const Iron_Node *arg) {
  * which is the same object for the whole call. */
 static bool under_place(const Iron_Node *base, const UnderLoop *own, bool own_self, Place *out) {
     bool fixed = false;
-    if ((!own_self && is_handle(expr_type(base))) || !arg_place(base, false, out, &fixed) ||
-        out->depth + own->depth > PLACE_MAX)
+    if ((!own_self && is_handle(expr_type(base))) || !arg_place(base, false, out, &fixed))
         return false;
     /* (Under an element of a view parameter: what the argument is a view
      * of says whether that element lies in the buffer of a list.) */
-    effect_stored(out, own->stored, fixed);
-    for (int i = 0; i < own->depth; i++) out->path[out->depth++] = own->path[i];
+    place_extend(out, own->path, own->depth, effect_stored(own->stored, fixed), 0, 0,
+                 PART_NONE);
     return true;
 }
 
@@ -5315,10 +5661,8 @@ static bool global_loop_of(const Iron_Node *e, GlobalLoop *out) {
      * call that is given it holds it (arg_loop_hold). */
     const Iron_Type *items = e && e->kind == IRON_NODE_IDENT ? rc_list_items(t) : NULL;
     if (items && is_growable_list(items)) {
-        if (!place_of(e, &out->place) || !place_is_global(&out->place) ||
-            out->place.depth >= PLACE_MAX)
-            return false;
-        out->place.path[out->place.depth++] = "items";
+        if (!place_of(e, &out->place) || !place_is_global(&out->place)) return false;
+        place_push(&out->place, "items", false, PLACE_WRITTEN);
         out->place.root_is_list_handle = true;
         out->span = e->span;
         out->elem = reached(items)->array.elem;
@@ -5434,6 +5778,7 @@ static bool loops_add_under(Loops *l, const UnderLoop *s) {
         UnderLoop *first = &l->under[l->seen[at].value];
         if (under_same(first, s)) {
             bool news = s->view && !first->view;
+            if (news) l->told++;
             first->view = first->view || s->view;
             return news;
         }
@@ -5441,6 +5786,7 @@ static bool loops_add_under(Loops *l, const UnderLoop *s) {
         for (int i = 0; i < (int)arrlen(l->under); i++)
             if (under_same(&l->under[i], s)) {
                 bool news = s->view && !l->under[i].view;
+                if (news) l->told++;
                 l->under[i].view = l->under[i].view || s->view;
                 return news;
             }
@@ -5453,7 +5799,7 @@ static bool loops_add_under(Loops *l, const UnderLoop *s) {
 
 static bool loops_add_global(Loops *l, const GlobalLoop *g) {
     for (int i = 0; i < (int)arrlen(l->globals); i++)
-        if (same_place(&l->globals[i].place, &g->place) && l->globals[i].is_table == g->is_table &&
+        if (equal_place(&l->globals[i].place, &g->place) && l->globals[i].is_table == g->is_table &&
             l->globals[i].fixed == g->fixed) {
             bool news = g->view && !l->globals[i].view;
             l->globals[i].view = l->globals[i].view || g->view;
@@ -5498,6 +5844,9 @@ typedef struct {
     Loops           *into;
     const Iron_Node *callee;
     const Iron_Node *fparam;
+    /* The places under a parameter that were handed on (each says the same
+     * every time), while Loops.told is this. */
+    int              done, told;
 } LoopRelay;
 
 /* A lambda the walk is inside that the callee of `call` runs before it
@@ -5538,7 +5887,7 @@ static void loop_relays_add(LoopWalk *x, const Iron_Node *call, const Iron_Node 
             known = (*x->relays)[k].call == call && (*x->relays)[k].into == x->found &&
                     (*x->relays)[k].fparam == bp[brecv + i];
         if (known) continue;
-        LoopRelay r = { call, x->decl, x->found, bodies[b], bp[brecv + i] };
+        LoopRelay r = { call, x->decl, x->found, bodies[b], bp[brecv + i], 0, 0 };
         arrput(*x->relays, r);
         LoopWork w = { bodies[b], bp[brecv + i] };
         arrput(*x->todo, w);
@@ -5709,7 +6058,7 @@ static const Iron_Node *loop_base(const Iron_Node *call, const UnderLoop *own, i
 
 /* Gives `r->into` what the callee's loops are in the function that makes
  * the call. True when that was news. */
-static bool loop_relay(const LoopRelay *r) {
+static bool loop_relay(LoopRelay *r) {
     ptrdiff_t at = hmgeti(g_loops, r->fparam);
     if (at < 0) return false;
     const Loops *theirs = g_loops[at].value;
@@ -5717,8 +6066,22 @@ static bool loop_relay(const LoopRelay *r) {
     int count, recv;
     decl_params(r->callee, &params, &count, &recv, &body);
     bool grew = false;
-    for (int k = 0; k < (int)arrlen(theirs->under); k++) {
-        const UnderLoop *own = &theirs->under[k];
+    CutAgain again = { { 0 }, NULL, NULL, 0 };
+    if (r->told != theirs->told) r->done = 0;
+    r->told = theirs->told;
+    int from = r->done;
+    r->done = (int)arrlen(theirs->under);
+    const UnderLoop *under = theirs->under;
+    for (int k = from; k < r->done; k++) {
+        /* (A function that calls itself adds to the list that is read here,
+         * and the list may have moved.) */
+        if (theirs->under != under) again.last = NULL;
+        under = theirs->under;
+        const UnderLoop *own = &under[k];
+        int left = cut_again_left(&again, own->root, own->path, own->depth);
+        if (left >= 0 && cut_again_seen(&again, left, own, sizeof(*own), own->path, &own->depth,
+                                        &own->stored))
+            continue;
         const Iron_Node *base = loop_base(r->call, own, recv);
         if (!base) continue;
         if (own->depth == 0) {
@@ -5735,6 +6098,7 @@ static bool loop_relay(const LoopRelay *r) {
          * call gives for that. */
         Place p;
         if (!under_place(base, own, is_own_self(r->decl, base), &p)) continue;
+        cut_again_place(&again, own->root, own->path, own->depth, &p);
         UnderLoop mine = *own;
         if (under_of_place(r->decl, &p, &mine)) {
             if (loops_add_under(r->into, &mine)) grew = true;
@@ -5752,6 +6116,7 @@ static bool loop_relay(const LoopRelay *r) {
     }
     for (int k = 0; k < (int)arrlen(theirs->globals); k++)
         if (loops_add_global(r->into, &theirs->globals[k])) grew = true;
+    hmfree(again.seen);
     return grew;
 }
 
@@ -6045,6 +6410,10 @@ typedef struct {
     int              generation;
     bool             open;
     bool             final;
+    /* While its cycle is computed: how many it had at the end of the last
+     * pass, and how many every caller in the cycle has placed (clashes_of). */
+    int              had;
+    int              settled;
 } ClashSlot;
 
 /* What clashes_of() reads off a body before it walks it as the rule does:
@@ -6589,16 +6958,21 @@ static bool same_clash(const Clash *a, const Clash *b) {
            same_effect(&a->change, &b->change);
 }
 
+/* Equal for clashes that same_clash() calls the same. */
+static uint64_t clash_key(const Clash *k) {
+    return (effect_key(&k->hold) * 0x9e3779b97f4a7c15ull) ^ effect_key(&k->change) ^
+           (uint64_t)k->kind ^ ((uint64_t)k->runs << 20) ^ ((uint64_t)k->gives << 28) ^
+           ((uint64_t)k->given << 36) ^ ((uint64_t)k->given_at << 40) ^
+           ((uint64_t)k->given_param << 48) ^ ((uint64_t)(uintptr_t)k->given_fn * 31u) ^
+           ((uint64_t)k->beside << 56) ^ (k->calls ? k->calls->hash : 0) ^
+           (k->run_with ? k->run_with->hash * 31u : 0) ^
+           (k->given_with ? k->given_with->hash * 257u : 0) ^
+           (k->held ? k->held->hash * 131u : 0) ^ (k->changed ? 0x5bd1e995u : 0) ^
+           (k->hold.kept ? 0x2c1b3c6du : 0) ^ (k->turned ? 0x7a3f9d21u : 0);
+}
+
 static void clash_put(ClashSet *set, const Clash *k) {
-    uint64_t key = (effect_key(&k->hold) * 0x9e3779b97f4a7c15ull) ^ effect_key(&k->change) ^
-                   (uint64_t)k->kind ^ ((uint64_t)k->runs << 20) ^ ((uint64_t)k->gives << 28) ^
-                   ((uint64_t)k->given << 36) ^ ((uint64_t)k->given_at << 40) ^
-                   ((uint64_t)k->given_param << 48) ^ ((uint64_t)(uintptr_t)k->given_fn * 31u) ^
-                   ((uint64_t)k->beside << 56) ^ (k->calls ? k->calls->hash : 0) ^
-                   (k->run_with ? k->run_with->hash * 31u : 0) ^
-                   (k->given_with ? k->given_with->hash * 257u : 0) ^
-                   (k->held ? k->held->hash * 131u : 0) ^ (k->changed ? 0x5bd1e995u : 0) ^
-                   (k->hold.kept ? 0x2c1b3c6du : 0) ^ (k->turned ? 0x7a3f9d21u : 0);
+    uint64_t key = clash_key(k);
     ptrdiff_t at = hmgeti(set->heads, key);
     int head = at >= 0 ? set->heads[at].value : -1;
     for (int i = head; i >= 0; i = set->next[i])
@@ -6608,16 +6982,23 @@ static void clash_put(ClashSet *set, const Clash *k) {
     hmput(set->heads, key, (int)arrlen(set->list) - 1);
 }
 
+/* The path of a place for the callers of a function: one they may add to. */
+static void effect_path(const Place *place, Effect *e) {
+    Place p = *place;
+    place_grown(&p);
+    e->depth = p.depth;
+    e->stored = p.stored;
+    e->within = p.within;
+    e->part = p.part;
+    for (int i = 0; i < p.depth; i++) e->path[i] = p.path[i];
+}
+
 /* The place as a root and a path of `decl`; false when its callers cannot
  * name it. */
 static bool place_effect(const Place *place, const Iron_Node *decl, Effect *e) {
     memset(e, 0, sizeof(*e));
     if (!effect_root(place, decl, e)) return false;
-    e->depth = place->depth;
-    e->stored = place->stored;
-    e->part = place->part;
-    e->within = place->within;
-    for (int i = 0; i < place->depth; i++) e->path[i] = place->path[i];
+    effect_path(place, e);
     return true;
 }
 
@@ -6635,11 +7016,7 @@ static bool hold_effect(const Place *place, const Iron_Node *decl, Effect *e) {
     memset(e, 0, sizeof(*e));
     e->root = ROOT_BEHIND;
     e->behind = place->object;
-    e->depth = place->depth;
-    e->stored = place->stored;
-    e->part = place->part;
-    e->within = place->within;
-    for (int i = 0; i < place->depth; i++) e->path[i] = place->path[i];
+    effect_path(place, e);
     return true;
 }
 
@@ -6759,13 +7136,10 @@ static bool lent_effect(const Place *place, const Iron_Node *decl, Effect *e) {
     if (param < 0) return false;
     memset(e, 0, sizeof(*e));
     e->root = param;
-    e->depth = place->depth;
-    e->stored = place->stored;
-    e->part = place->part;
-    e->within = place->within;
-    for (int i = 0; i < place->depth; i++) e->path[i] = place->path[i];
+    effect_path(place, e);
     int mode = lent_mode(((const Iron_Param *)place->root->decl_node)->resolved_type);
     e->lent = place->lent > 0 ? place->lent : mode;
+    path_counts(e->path, e->depth, &e->stored, &e->lent);
     return true;
 }
 
@@ -6782,6 +7156,7 @@ static bool held_effect(const Hold *h, const Iron_Node *decl, Effect *e) {
         if (e->lent > 0 && h->place.stored <= 0 && h->view_of != VIEW_OF_PART) return false;
     } else {
         e->lent = h->place.lent;
+        path_counts(e->path, e->depth, &e->stored, &e->lent);
     }
     e->kept = h->kept;
     return true;
@@ -7748,11 +8123,8 @@ static bool place_under_given(const Hold *given, const char *const *path, int de
     if (!sits && given->view_of != VIEW_OF_LIST && given->view_of != VIEW_OF_PART &&
         !view_of_param(given->view_of))
         return false;
-    if (given->place.depth + depth > PLACE_MAX) return false;
     Place under = given->place;
-    if (stored > 1 || (stored == 1 && !sits)) under.stored = under.depth + stored;
-    if (within > 0) under.within = under.depth + within;
-    for (int i = 0; i < depth; i++) under.path[under.depth++] = path[i];
+    place_extend(&under, path, depth, effect_stored(stored, sits), within, 0, PART_NONE);
     *out = under;
     return true;
 }
@@ -8142,7 +8514,7 @@ static void lambda_view_params(Structural *c, const Iron_Node *call, const Iron_
         Hold *held = at >= 0 ? c->lambda_views[at].value : NULL;
         bool known = false;
         for (int g = 0; !known && g < (int)arrlen(held); g++)
-            known = held[g].view_of == h.view_of && same_place(&held[g].place, &h.place);
+            known = held[g].view_of == h.view_of && equal_place(&held[g].place, &h.place);
         if (known) continue;
         h.iterator = NULL;
         arrput(held, h);
@@ -8163,7 +8535,7 @@ static bool lambda_view_is(Structural *c, const Iron_Node *lambda, int gives, co
     ptrdiff_t at = hmgeti(c->lambda_views, param);
     Hold *held = at >= 0 ? c->lambda_views[at].value : NULL;
     for (int g = 0; g < (int)arrlen(held); g++)
-        if (held[g].view_of == h->view_of && same_place(&held[g].place, &h->place)) return true;
+        if (held[g].view_of == h->view_of && equal_place(&held[g].place, &h->place)) return true;
     Hold mine = *h;
     mine.iterator = NULL;
     arrput(held, mine);
@@ -8191,7 +8563,7 @@ static void called_lambda_view_params(Structural *c, const Iron_Node *call,
         Hold *held = at >= 0 ? c->lambda_views[at].value : NULL;
         bool known = false;
         for (int g = 0; !known && g < (int)arrlen(held); g++)
-            known = held[g].view_of == h.view_of && same_place(&held[g].place, &h.place);
+            known = held[g].view_of == h.view_of && equal_place(&held[g].place, &h.place);
         if (known) continue;
         h.iterator = NULL;
         arrput(held, h);
@@ -8222,7 +8594,7 @@ static void stage_lambda_view_params(Structural *c, const Iron_Node *call,
             Hold *held = at >= 0 ? c->lambda_views[at].value : NULL;
             bool known = false;
             for (int g = 0; !known && g < (int)arrlen(held); g++)
-                known = held[g].view_of == h.view_of && same_place(&held[g].place, &h.place);
+                known = held[g].view_of == h.view_of && equal_place(&held[g].place, &h.place);
             if (known) continue;
             arrput(held, h);
             hmput(c->lambda_views, param, held);
@@ -8251,8 +8623,7 @@ static bool unknown_behind_handle(Structural *c, const Iron_Node *call, const Ir
     memset(&h, 0, sizeof(h));
     if (!arg || !is_handle(expr_type(arg)) || !place_of(arg, &h.place) || h.place.depth == 0)
         return false;
-    for (int i = 0; i < k->hold.depth && h.place.depth < PLACE_MAX; i++)
-        h.place.path[h.place.depth++] = k->hold.path[i];
+    place_extend(&h.place, k->hold.path, k->hold.depth, k->hold.stored, 0, 0, PART_NONE);
     h.place.through_shared = true;
     h.view_of = k->view_of;
     h.owns = k->owns;
@@ -8483,6 +8854,25 @@ static bool clash_placed(Structural *c, const Iron_Node *call, const Iron_Node *
     return false;
 }
 
+/* The clash `k` of the callee is of a function it runs, and the call gives
+ * it one this function was given: what this function's callers read is all
+ * that comes of it here (clash_runs), but for a view of a local of its own
+ * and in code that runs later. */
+static bool clash_handed_on(Structural *c, const Iron_Node *call, const Iron_Node *callee,
+                            const Clash *k) {
+    if (c->view_pass || c->later != 0 || k->given || k->calls || k->changed || !k->runs ||
+        k->runs == RUNS_UNKNOWN)
+        return false;
+    Iron_Node **params, *body, **args;
+    int count, recv, arg_count;
+    const Iron_Node *receiver;
+    decl_params(callee, &params, &count, &recv, &body);
+    call_args(call, &receiver, &args, &arg_count);
+    int at = k->runs - 1 - recv;
+    return at >= 0 && at < arg_count && count - recv == arg_count && args[at] &&
+           fn_param_index(c->decl, args[at]) >= 0;
+}
+
 /* The clashes of the callee of `call`, placed in this function. True when
  * a report was made. The second walk (view_pass) places only what the
  * first could not: a view parameter of the callee whose argument has no
@@ -8562,6 +8952,40 @@ static bool stage_placed(Structural *c, const Iron_Node *call, const Iron_Node *
     return false;
 }
 
+/* How many of the clashes of `callee` its callers placed on the last pass
+ * over the cycle that is computed. */
+static int clashes_settled(const Iron_Node *callee) {
+    ptrdiff_t at = hmgeti(g_clashes, callee);
+    return at >= 0 && g_clashes[at].open && !g_clashes[at].final ? g_clashes[at].settled : 0;
+}
+
+/* Does the clash `k` of the callee say, for the callers of this function,
+ * what one before it said: the place it holds, or the one it changes, is
+ * cut under its argument to the same first steps? With k parts of its own
+ * type in a type that two parameters have, there are k * k pairs of paths
+ * for each step they grow by. Each of the two is cut by itself. */
+static bool clash_said_again(CutAgain *a, const Clash *k, const Iron_Node *call,
+                             const Iron_Node *callee) {
+    const Effect *ends[2] = { &k->hold, &k->change };
+    int left[2];
+    for (int i = 0; i < 2; i++) {
+        const Effect *e = ends[i];
+        const signed char *under = cut_under(a, e->root);
+        Place place;
+        bool table;
+        if (under && *under == 0 && e->depth >= PLACE_KEPT &&
+            effect_place(e, call, callee, &place, &table))
+            cut_again_place(a, e->root, e->path, e->depth, &place);
+        left[i] = cut_again_left(a, e->root, e->path, e->depth);
+    }
+    if (left[0] < 0 && left[1] < 0) return false;
+    Clash one = *k;
+    if (left[1] >= 0) cut_again_reduce(left[1], one.change.path, &one.change.depth, &one.change.stored);
+    if (left[0] >= 0) cut_again_reduce(left[0], one.hold.path, &one.hold.depth, &one.hold.stored);
+    return cut_again_known(a, cut_again_hash(CUT_AGAIN_HASH, (const char *)&one,
+                                             (const char *)(&one + 1)));
+}
+
 static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *callee) {
     bool handed = c->collect;
     bool any = true;
@@ -8594,6 +9018,7 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
     }
     const Clash *theirs = clashes_of(callee);
     int count = (int)arrlen(theirs);
+    int settled = c->known ? clashes_settled(callee) : 0;
     /* A clash that was reported to the checker is not the last one that is
      * asked: `for s in v` with `v` a view of a list of the receiver is a
      * loop over that list and then a view of it, and only the second is an
@@ -8602,47 +9027,74 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
     if (report_ends(c, call, stage_placed(c, call, callee), &met)) return true;
     /* (What the callee holds itself first, then what a function it is
      * given does: the report that names the callee is the plainer one.) */
+    CutAgain again = { { 0 }, NULL, NULL, 0 };
+    int on_runs = 0;
+    bool runs_given = false;
     for (int i = 0; i < 2 * count; i++) {
         const Clash *k = &theirs[i % count];
         Hold h;
         if ((k->calls != NULL) != (i >= count)) continue;
+        /* (One answer for each parameter that is run.) */
+        bool plain = !k->given && !k->changed && !k->calls;
+        if (plain && k->runs != on_runs) {
+            on_runs = k->runs;
+            runs_given = clash_handed_on(c, call, callee, k);
+        }
+        bool on = plain && k->runs && runs_given;
+        int left = on && c->collect
+                       ? cut_again_left(&again, k->hold.root, k->hold.path, k->hold.depth) : -1;
+        if (left >= 0 && cut_again_seen(&again, left, k, sizeof(*k), k->hold.path, &k->hold.depth,
+                                        &k->hold.stored))
+            continue;
+        if (plain && !k->runs && c->collect && !c->view_pass &&
+            (i < settled ||
+             (!view_of_param(k->view_of) && clash_said_again(&again, k, call, callee))))
+            continue;
         if (k->changed) {
             Place place;
             bool table;
             if (effect_place(&k->change, call, callee, &place, &table) &&
                 report_ends(c, call, value_change_met(c, call, NULL, NULL, true, &k->change, &place,
                                                       table), &met))
-                return true;
+                goto done;
             continue;
         }
         if (k->calls) {
             if (report_ends(c, call, calls_placed(c, call, callee, k), &met))
-                return true;
+                goto done;
             continue;
         }
         if (!any) continue;
         if (k->given) {
             if (!c->view_pass && report_ends(c, call, given_placed(c, call, callee, k), &met))
-                return true;
+                goto done;
             continue;
         }
         if (!c->view_pass) {
             bool told = false;
-            if (clash_hold(k, call, callee, &h))
+            if (clash_hold(k, call, callee, &h)) {
+                Effect named;
+                if (on && c->collect && k->hold.depth >= PLACE_KEPT &&
+                    held_effect_run(&h, c->decl, &named)) {
+                    Place placed = h.place;
+                    cut_again_place(&again, k->hold.root, k->hold.path, k->hold.depth, &placed);
+                }
                 told = clash_placed(c, call, callee, k, &h);
-            else if (k->runs == RUNS_UNKNOWN && unknown_behind_handle(c, call, callee, k))
+            } else if (k->runs == RUNS_UNKNOWN && unknown_behind_handle(c, call, callee, k))
                 told = true;
             else if (k->runs && k->runs != RUNS_UNKNOWN && !k->gives)
                 told = runs_on_temporary(c, call, callee, k);
-            if (report_ends(c, call, told, &met)) return true;
+            if (report_ends(c, call, told, &met)) goto done;
             continue;
         }
         const Hold *may_be = views_given_for(c, clash_root_argument(k, call, callee));
         for (int g = 0; g < (int)arrlen(may_be); g++)
             if (hold_under_view(k, &may_be[g], &h) &&
                 report_ends(c, call, clash_placed(c, call, callee, k, &h), &met))
-                return true;
+                goto done;
     }
+done:
+    hmfree(again.seen);
     return met;
 }
 
@@ -8734,21 +9186,18 @@ static void change_behind(const Effect *how, const Place *place, const Place *be
     e.global = NULL;
     e.whole = false;
     e.depth = 0;
-    for (int i = beside->depth; i < place->depth; i++) e.path[e.depth++] = place->path[i];
+    path_rest(place, beside->depth, e.path, &e.depth);
     e.stored = place->stored > beside->depth ? place->stored - beside->depth : 0;
     e.part = part_below(place->part, beside->depth);
+    if (place->stored == STORED_FAR) e.stored = STORED_FAR;
     *out = e;
 }
 
 /* Where a change behind a handle given beside (ROOT_BESIDE) lands when the
- * handle is `beside` here. False when the place is too deep to name. */
-static bool beside_behind_place(const Effect *e, const Place *beside, Place *out) {
+ * handle is `beside` here. */
+static void beside_behind_place(const Effect *e, const Place *beside, Place *out) {
     *out = *beside;
-    if (beside->depth + e->depth > PLACE_MAX) return false;
-    if (e->stored > 0) out->stored = beside->depth + e->stored;
-    part_append(&out->part, beside->depth, e->part);
-    for (int i = 0; i < e->depth; i++) out->path[out->depth++] = e->path[i];
-    return true;
+    place_extend(out, e->path, e->depth, e->stored, 0, 0, e->part);
 }
 
 /* A call of what the function walked was given for params[param], with the
@@ -9111,9 +9560,12 @@ static void lambda_givens(Structural *c, const Iron_Node *lambda, const Place *b
                  * handle: as a place here, and from the handle on. */
                 g.place = *beside;
                 g.place.stored = g.change.stored;
+                Place whole = *beside;
+                whole.depth = g.change.depth;
+                for (int k = 0; k < whole.depth; k++) whole.path[k] = g.change.path[k];
+                path_rest(&whole, beside->depth, g.place.path, &g.place.depth);
                 g.place.part = g.change.part;
-                for (int k = beside->depth; k < g.change.depth; k++)
-                    g.place.path[g.place.depth++] = g.change.path[k];
+                place_part_cut(&g.place);
                 change_behind(&g.change, &g.place, beside, &g.change);
                 g.has_place = true;
                 g.local = true;
@@ -9623,12 +10075,11 @@ static bool giver_meets(Structural *c, const Iron_Node *call, const Iron_Node *f
         next.change = kf->change;
         next.table = kf->change.is_table;
         if (kf->change.root == ROOT_BESIDE) {
-            if (!beside_behind_place(&kf->change, &theirs_beside, &next.place)) return false;
+            beside_behind_place(&kf->change, &theirs_beside, &next.place);
         } else if (kf->change.root == ROOT_GLOBAL && kf->change.global && !ours) {
             /* A global is behind the handle when the handle is it. */
             if (!effect_place(&kf->change, NULL, NULL, &next.place, &next.table) ||
-                next.place.depth <= theirs_beside.depth ||
-                !is_prefix(&theirs_beside, &next.place))
+                !may_be_under(&next.place, &theirs_beside))
                 return false;
             change_behind(&kf->change, &next.place, &theirs_beside, &next.change);
         } else {
@@ -9639,7 +10090,7 @@ static bool giver_meets(Structural *c, const Iron_Node *call, const Iron_Node *f
             if (kf->change.root == ROOT_SHARED || kf->change.handle) return false;
             next.change.root = ROOT_BESIDE;
             next.change.global = NULL;
-            if (!beside_behind_place(&next.change, &theirs_beside, &next.place)) return false;
+            beside_behind_place(&next.change, &theirs_beside, &next.place);
         }
         next.has_place = true;
         next.local = true;
@@ -10221,7 +10672,7 @@ static bool given_meets_beside(Structural *c, const Iron_Node *call, HolderKind 
         if (kf->hold.root < recv || kf->hold.root - recv + 1 != beside_at) continue;
         Hold h;
         memset(&h, 0, sizeof(h));
-        if (!beside_behind_place(&kf->hold, beside, &h.place)) continue;
+        beside_behind_place(&kf->hold, beside, &h.place);
         h.view_of = kf->view_of;
         h.owns = kf->owns;
         clash_hold_as(kf, &h);
@@ -10314,7 +10765,8 @@ static bool given_placed(Structural *c, const Iron_Node *call, const Iron_Node *
         /* Behind the handle the callee gives beside. */
         g.change = k->change;
         g.table = k->change.is_table;
-        if (!has_beside || !beside_behind_place(&k->change, &beside, &g.place)) return false;
+        if (!has_beside) return false;
+        beside_behind_place(&k->change, &beside, &g.place);
         g.has_place = true;
         g.local = true;
         arrput(given, g);
@@ -10407,7 +10859,7 @@ static bool given_placed(Structural *c, const Iron_Node *call, const Iron_Node *
         Given *gb = &given[i];
         gb->beside = &beside;
         if (gb->kind == GIVEN_CHANGE && !gb->local && gb->has_place &&
-            gb->place.depth > beside.depth && is_prefix(&beside, &gb->place)) {
+            may_be_under(&gb->place, &beside)) {
             /* A change the callee names that lands behind the handle here
              * (it was given one handle for both). */
             change_behind(&gb->change, &gb->place, &beside, &gb->change);
@@ -10460,7 +10912,7 @@ static void value_call_gives(Structural *c, const Iron_Node *call) {
         /* (A handle that is no place, the result of a call or an object
          * made there: some object of its type, and nothing a lambda
          * changes is found behind it by a name.) */
-        bool placed = place_of(handle, &beside);
+        bool placed = place_of(handle, &beside) && !place_is_cut(&beside);
         if (!placed) {
             if (!rc_object(ht)) continue;
             behind_place(rc_object(ht), NULL, &beside);
@@ -10576,7 +11028,8 @@ static bool view_inner(const Hold *h, Place *inner) {
     if (h->view_of == VIEW_OF_LIST || h->view_of == VIEW_OF_PART) return true;
     /* The buffer of a builder is its own, wherever the builder is stored. */
     if (h->view_of == VIEW_OF_BUILDER || h->place.stored <= 0) return false;
-    inner->depth = h->place.stored - 1;
+    /* (Past the cut: somewhere under the place, as that says of itself.) */
+    if (h->place.stored <= inner->depth) inner->depth = h->place.stored - 1;
     return true;
 }
 
@@ -10663,6 +11116,22 @@ static bool part_place(const Place *place, const Place *held, int *n, Place *out
     if (at == 0) { *out = *place; return true; }
     if (!place->part.from) return false;
     int known = place->part.from - 1, cut = known + at - 1, past = place->part.past;
+    if (past == place->depth && place_is_cut(place)) {
+        /* Nothing is known after the place the call was given: that place,
+         * and then any place under it. */
+        if (at > 2 || known > held->depth || !same_root(place, held)) return false;
+        for (int i = 0; i < known; i++)
+            if (strcmp(place->path[i], held->path[i]) != 0) return false;
+        *out = *place;
+        out->part = PART_NONE;
+        out->depth = known;
+        out->stored = held->stored < known ? held->stored : known;
+        if (at == 2) {
+            path_push(out->path, &out->depth, CUT_STEP, PLACE_WRITTEN);
+            out->stored = STORED_FAR;
+        }
+        return true;
+    }
     const Iron_Type *root = held->behind ? held->behind : binding_type(held->root);
     while (cut < held->depth && past < place->depth &&
            iron_borrow_other_elements(root, held->path, cut, ELEMENT, place->part.elem)) {
@@ -10676,16 +11145,20 @@ static bool part_place(const Place *place, const Place *held, int *n, Place *out
     for (int i = 0; i < known; i++)
         if (strcmp(place->path[i], held->path[i]) != 0) return false;
     *out = *place;
-    out->part = (PartPath){ 0, 0, NULL };
+    out->part = PART_NONE;
     out->depth = 0;
     for (int i = 0; i < cut; i++) out->path[out->depth++] = held->path[i];
     /* (A path that is too long to name is one below the hold all the same.) */
-    for (int i = past; i < place->depth && out->depth < PLACE_MAX; i++)
-        out->path[out->depth++] = place->path[i];
+    for (int i = past; i < place->depth; i++)
+        path_push(out->path, &out->depth, place->path[i], PLACE_WRITTEN);
     /* The element of the view may be in the buffer of a list, whatever the
      * call was given. */
     int stored = place->stored > past ? place->stored - past : past < place->depth ? 1 : 0;
-    out->stored = stored > 0 ? cut + stored : held->stored < cut ? held->stored : cut;
+    out->stored = place->stored == STORED_FAR ? STORED_FAR
+                  : stored > 0                ? cut + stored
+                  : held->stored < cut        ? held->stored
+                                              : cut;
+    path_counts(out->path, out->depth, &out->stored, &out->lent);
     return true;
 }
 
@@ -10693,11 +11166,12 @@ static bool view_hit_at(const Effect *e, const Place *place, bool table, const H
 
 /* Is what `held` names in an element of a bounded vector that lies in
  * `place`, or is it? The vector that is written there may be a shorter one,
- * without that element. */
+ * without that element. (Where a place was cut, it may be.) */
 static bool in_bounded_under(const Place *place, const Place *held) {
-    if (!is_prefix(place, held)) return false;
+    if (!may_be_prefix(place, held)) return false;
     const Iron_Type *root = held->behind ? held->behind : binding_type(held->root);
-    for (int i = place->depth; i < held->depth; i++) {
+    for (int i = place->depth - (place_is_cut(place) ? 1 : 0); i < held->depth; i++) {
+        if (is_cut_step(held->path[i])) return true;
         if (!is_element_step(held->path[i])) continue;
         const Iron_Type *t = path_type(root, held->path, i, ELEMENT);
         if (!t || is_bounded(t)) return true;
@@ -10738,7 +11212,7 @@ static bool view_hit_at(const Effect *e, const Place *place, bool table, const H
     if (h->place.lent > 0 && place->stored < h->place.lent) return false;
     /* A view of the place or of something stored under it: any change of
      * the place or under it may have ended what the view reads (#2695). */
-    if (h->view_of == VIEW_OF_PART && is_prefix(&h->place, place)) return true;
+    if (h->view_of == VIEW_OF_PART && may_be_prefix(&h->place, place)) return true;
     /* An element of what the view is of: another one lies there once they
      * change places, and, in an array that sits where it is, once those of
      * a list around it do. A bounded vector is let be: the manual says of
@@ -10746,9 +11220,10 @@ static bool view_hit_at(const Effect *e, const Place *place, bool table, const H
      * with the value that is there (#3160). */
     if (h->turned == TURNED_ELEMENT)
         return !h->kept && h->view_of != VIEW_OF_BOUNDED &&
-               ((place->depth == h->place.depth + 1 && is_prefix(&h->place, place)) ||
-                (h->view_of == VIEW_OF_FIXED && is_prefix(place, &h->place) &&
-                 place->depth >= h->place.stored && has_element_step(place)));
+               (((place->depth == h->place.depth + 1 || place_is_cut(place) ||
+                  place_is_cut(&h->place)) && may_be_prefix(&h->place, place)) ||
+                (h->view_of == VIEW_OF_FIXED && may_be_prefix(place, &h->place) &&
+                 (place_is_cut(place) || place->depth >= h->place.stored) && has_element_step(place)));
     /* Elements that change places take along what lies in a buffer of their
      * own: only bytes in the element itself are left to another value. (A
      * view of a part of the list was answered above.) The variable of a loop
@@ -10757,34 +11232,36 @@ static bool view_hit_at(const Effect *e, const Place *place, bool table, const H
         return !h->kept &&
                (h->view_of == VIEW_OF_TEXT || h->view_of == VIEW_OF_PART ||
                 h->view_of == VIEW_OF_BOUNDED || (h->turned && h->owns)) &&
-               is_prefix(place, &h->place) && place->depth >= h->place.stored;
+               may_be_prefix(place, &h->place) &&
+               /* (Past the cut of `place` nothing says where the bytes lie.) */
+               (place_is_cut(place) || place->depth >= h->place.stored);
     Place inner;
     bool has_inner = view_inner(h, &inner);
     bool counted = h->view_of == VIEW_OF_BOUNDED;
     if (e->replaced) {
-        if (has_inner && is_prefix(place, &inner)) return true;
+        if (has_inner && may_be_prefix(place, &inner)) return true;
         /* The array lies in an optional value or in an interface value
          * (#2609, #3021): it ends with that value, and with anything that
          * is in, but not when the optional itself is given a value that is
          * not null, whose array lies where the view points. */
         if ((h->view_of == VIEW_OF_FIXED || h->view_of == VIEW_OF_BOUNDED) &&
-            place->depth < h->place.within && is_prefix(place, &h->place) &&
+            place->depth < h->place.within && may_be_prefix(place, &h->place) &&
             (place->depth < h->place.within - 1 || !e->filled))
             return true;
         if (h->view_of == VIEW_OF_FIXED) return in_bounded_under(place, &h->place);
         return (h->view_of == VIEW_OF_TEXT || h->view_of == VIEW_OF_BUILDER || counted) &&
-               is_prefix(place, &h->place);
+               may_be_prefix(place, &h->place);
     }
     /* A builder that is added to, emptied or finished: its buffer moved or
      * was given away. */
-    if (e->builder) return h->view_of == VIEW_OF_BUILDER && same_place(place, &h->place);
+    if (e->builder) return h->view_of == VIEW_OF_BUILDER && may_be_same(place, &h->place);
     /* What is left is a list that is added to or removed from. */
     if (table || e->inside) return false;
-    if (has_inner && same_place(place, &inner)) return true;
+    if (has_inner && may_be_same(place, &inner)) return true;
     if (!e->shrinks) return false;
-    if (has_inner && holds_element_to(place, &inner)) return true;
-    if (holds_element_to(place, &h->place)) return true;
-    return counted && same_place(place, &h->place);
+    if (has_inner && may_hold_element_to(place, &inner)) return true;
+    if (may_hold_element_to(place, &h->place)) return true;
+    return counted && may_be_same(place, &h->place);
 }
 
 /* The hold of a view of `e`: a view-typed expression, or what a view was
@@ -11040,7 +11517,7 @@ static void view_element(void *ctx, Iron_Node *at, Iron_Node *origin, bool part)
     c->told_given = NULL;
 }
 
-/* A place as a number: the same for two places same_place() takes for one
+/* A place as a number: the same for two places equal_place() takes for one
  * (a root is one declaration and one name, a step is its text). */
 static uint64_t place_hash(const Place *p) {
     uint64_t h = 0xcbf29ce484222325ull;
@@ -11062,11 +11539,11 @@ static bool place_add(PlaceSet *out, const Place *p) {
     ptrdiff_t at = hmgeti(out->seen, h);
     if (at >= 0) {
         const Place *first = &out->items[out->seen[at].value];
-        if (same_place(first, p) && first->stored == p->stored && first->within == p->within)
+        if (equal_place(first, p) && first->stored == p->stored && first->within == p->within)
             return false;
         /* Two places of one number: the whole set is read. */
         for (int i = 0; i < (int)arrlen(out->items); i++)
-            if (same_place(&out->items[i], p) && out->items[i].stored == p->stored &&
+            if (equal_place(&out->items[i], p) && out->items[i].stored == p->stored &&
                 out->items[i].within == p->within)
                 return false;
     } else {
@@ -11086,9 +11563,8 @@ static void places_free(PlaceSet *set) {
 /* A place with one more step, as place_of() takes it. */
 static bool place_step(const Place *from, const char *step, bool grows, PlaceSet *out) {
     Place p = *from;
-    if (p.depth >= PLACE_MAX) return false;
-    p.path[p.depth++] = step;
-    if (grows) p.stored = p.depth;
+    place_push(&p, step, grows, PLACE_WRITTEN);
+    place_grown(&p);
     return place_add(out, &p);
 }
 
@@ -11109,7 +11585,7 @@ static bool element_parts_add(Structural *c, const Iron_Node *node, const Hold *
     Hold *parts = at >= 0 ? c->element_parts[at].value : NULL;
     for (int i = 0; i < (int)arrlen(parts); i++)
         if (parts[i].view_of == h->view_of && parts[i].whole == h->whole &&
-            same_place(&parts[i].place, &h->place) && parts[i].place.stored == h->place.stored &&
+            equal_place(&parts[i].place, &h->place) && parts[i].place.stored == h->place.stored &&
             parts[i].place.within == h->place.within)
             return false;
     Hold part = *h;
@@ -11124,9 +11600,9 @@ static bool element_parts_add(Structural *c, const Iron_Node *node, const Hold *
  * table of every such `at` of the function, which is filled until nothing
  * is added: a view that is made from an element of itself
  * (`r = r[0].subs.view()` in a loop) has origins that name themselves,
- * and each round adds a step to a place, which has at most PLACE_MAX. So
- * such a view is named as deep as a place goes and no deeper, as
- * place_of() names a path. */
+ * and each round adds a step to a place, which is cut in the end. So
+ * such a view is named as deep as that and is somewhere under there from
+ * then on. */
 static void element_places(Structural *c, const Iron_Node *at, PlaceSet *out) {
     if (!c->elements_placed) {
         /* (Set first: the holds of an origin ask for the table as it is.
@@ -11237,7 +11713,8 @@ static void named_places(Structural *c, const Iron_Node *e, PlaceSet *out) {
      * for it is held twice.) */
     if (holds_one_of(e, expr_type(e)))
         for (int i = 0; i < (int)arrlen(out->items); i++)
-            out->items[i].within = out->items[i].depth + 1;
+            out->items[i].within = place_is_cut(&out->items[i]) ? STORED_FAR
+                                                                : out->items[i].depth + 1;
     places_free(&sub);
 }
 
@@ -11332,7 +11809,7 @@ static void view_hold_read(void *ctx, Iron_Node *origin) {
     g_name_payload = named;
     if (!held || (int)arrlen(g_picks) <= g_pick_base) return;
     for (int i = 0; i < (int)arrlen(r->holds); i++)
-        if (r->holds[i].view_of == h.view_of && same_place(&r->holds[i].place, &h.place)) return;
+        if (r->holds[i].view_of == h.view_of && equal_place(&r->holds[i].place, &h.place)) return;
     arrput(r->holds, h);
 }
 
@@ -11354,7 +11831,7 @@ static bool same_view_hold(const Hold *a, const Hold *b) {
     const Place *p = &a->place, *q = &b->place;
     if (p->root != q->root || p->depth != q->depth || p->root_is_handle != q->root_is_handle ||
         p->root_is_list_handle != q->root_is_list_handle || p->root_is_rc != q->root_is_rc ||
-        p->written != q->written || p->stored != q->stored ||
+        p->written != q->written || p->stored != q->stored || p->within != q->within ||
         p->through_shared != q->through_shared || p->behind != q->behind ||
         p->behind_fresh != q->behind_fresh || p->object != q->object || p->lent != q->lent ||
         p->arm != q->arm || p->arm_depth != q->arm_depth || p->part.from != q->part.from ||
@@ -11387,7 +11864,7 @@ static void holds_under_given(Structural *c, const Hold *h, Hold **out, const Ir
     if (at < 0) {
         for (int i = 0; i < (int)arrlen(*out); i++)
             if ((*out)[i].view_of == h->view_of && (*out)[i].whole == h->whole &&
-                (*out)[i].owns == h->owns && same_place(&(*out)[i].place, &h->place))
+                (*out)[i].owns == h->owns && equal_place(&(*out)[i].place, &h->place))
                 return;
         arrput(*out, *h);
         return;
@@ -11523,8 +12000,10 @@ static bool hold_in_arm(const Hold *h, Hold *out) {
     out->place.written = p->arm;
     out->place.root_name = p->arm->name;
     for (int i = p->arm_depth; i < p->depth; i++) out->place.path[out->place.depth++] = p->path[i];
-    if (p->stored > p->arm_depth) out->place.stored = p->stored - p->arm_depth;
-    if (p->within > p->arm_depth) out->place.within = p->within - p->arm_depth;
+    if (p->stored > p->arm_depth)
+        out->place.stored = p->stored == STORED_FAR ? STORED_FAR : p->stored - p->arm_depth;
+    if (p->within > p->arm_depth)
+        out->place.within = p->within == STORED_FAR ? STORED_FAR : p->within - p->arm_depth;
     return h->view_of != VIEW_OF_FIXED || h->owns || out->place.stored > 0 || out->place.within > 0;
 }
 
@@ -11758,7 +12237,7 @@ static void hold_live(Structural *c, const Iron_Node *n, const Hold *h, bool len
     for (int i = 0; i < (int)arrlen(held); i++) {
         if (held[i].origin != h->origin || held[i].view_of != h->view_of ||
             held[i].turned != h->turned ||
-            !same_place(&held[i].place, &h->place))
+            !equal_place(&held[i].place, &h->place))
             continue;
         /* Read after the call as well: that is what is said. */
         if (!lent) held[i].lent = false;
@@ -11904,7 +12383,7 @@ static void view_is_given(void *ctx, Iron_Node *n, Iron_Node *operand, Iron_Node
         bool known = false;
         for (int i = 0; !known && i < (int)arrlen(held); i++)
             known = held[i].origin == h->origin && held[i].view_of == h->view_of &&
-                    same_place(&held[i].place, &h->place);
+                    equal_place(&held[i].place, &h->place);
         if (known) continue;
         arrput(held, *h);
         hmput(c->views_given, (const Iron_Node *)operand, held);
@@ -11984,7 +12463,7 @@ static void view_change_text(const Effect *e, const Place *place, const Hold *ho
         if (under) given.depth = place->part.from - 1;
         place_text(&given, changed_name, sizeof(changed_name));
     }
-    bool same = !place || (!under && same_place(place, &hold->place));
+    bool same = !place || (!under && may_be_same(place, &hold->place));
     /* Behind a handle that has no name, or behind two handles that may be
      * to one object (#2646): what is changed may be what the view reads. */
     bool may = place && (place->behind || hold->place.behind || one_object(place, &hold->place));
@@ -12006,10 +12485,10 @@ static void view_change_text(const Effect *e, const Place *place, const Hold *ho
         behind_text(&shown, shown_name, sizeof(shown_name));
         behind_text(&hold->place, held_name, sizeof(held_name));
         const char *what = e->builder ? "change" : e->reorders ? "reorder" : e->replaced ? "replace" : "add to or remove from";
-        if (e->counted || (!same_place(&shown, &hold->place) && !e->replaced && !e->builder))
+        if (e->counted || (!may_be_same(&shown, &hold->place) && !e->replaced && !e->builder))
             what = "remove from";
         snprintf(does, does_size, "%s%s %s%s", third_person ? "may " : "", what, shown_name, through);
-        if (same_place(&shown, &hold->place)) snprintf(of, of_size, "it");
+        if (may_be_same(&shown, &hold->place)) snprintf(of, of_size, "it");
         else snprintf(of, of_size, "%s", held_name);
         return;
     }
@@ -12022,7 +12501,7 @@ static void view_change_text(const Effect *e, const Place *place, const Hold *ho
         verb = third_person ? "may add to or remove from" : "add to or remove from";
     else if (e->replaced)
         verb = third_person ? "replaces" : "replace";
-    else if (e->counted || (!same && place && holds_element_to(place, &hold->place) && e->shrinks))
+    else if (e->counted || (!same && place && may_hold_element_to(place, &hold->place) && e->shrinks))
         verb = third_person ? "removes from" : "remove from";
     else
         verb = third_person ? "adds to or removes from" : "add to or remove from";
@@ -12063,11 +12542,11 @@ static void report_view_change(Structural *c, const Iron_Node *at, const Hold *h
  * `place` is what is changed; `replaced` and `owned` as in an Effect. */
 static bool element_change(const Place *place, bool replaced, bool owned, const Hold *h) {
     if (h->kind != HOLD_FOR || h->is_table) return false;
+    if (!may_hold_element_to(&h->place, place)) return false;
     int d = h->place.depth;
-    if (place->depth <= d || !is_prefix(&h->place, place) || !is_element_step(place->path[d]))
-        return false;
-    /* Behind a list stored in the element: not in the loop's copy. */
-    if (place->stored > d + 1) return false;
+    /* Behind a list stored in the element: not in the loop's copy. (Not
+     * known when the step to the element is past a cut.) */
+    if (!place_is_cut(&h->place) && d < place->depth && place->stored > d + 1) return false;
     return !replaced || owned;
 }
 
@@ -12117,7 +12596,7 @@ static void report_element(Structural *c, const Iron_Node *at, const Hold *hold,
     char name[160], msg[400];
     Place list = hold->place;
     /* `l.lines` for the list behind the handle `l.lines`. */
-    if (hold->elements_only) list.depth--;
+    if (hold->elements_only && !place_is_cut(&list)) list.depth--;
     place_text(&list, name, sizeof(name));
     if (hold->iterator) {
         char who[120];
@@ -12264,9 +12743,9 @@ static void changed(Structural *c, const Iron_Node *at, const Place *named, cons
              * `clear`), or a list on the way to the array that loses the
              * element it is in, ends them as well. Adding to a bounded
              * vector moves nothing. */
-            bool same = !replaced && shrinks && !table && same_place(place, &h->place);
-            bool outer = !replaced && shrinks && !table && holds_element_to(place, &h->place);
-            if (!(replaced ? is_prefix(place, &h->place) : same || outer)) continue;
+            bool same = !replaced && shrinks && !table && may_be_same(place, &h->place);
+            bool outer = !replaced && shrinks && !table && may_hold_element_to(place, &h->place);
+            if (!(replaced ? may_be_prefix(place, &h->place) : same || outer)) continue;
             if (c->collect) return;
             if (hmgeti(c->reported, at) >= 0) continue;
             hmput(c->reported, at, 1);
@@ -12297,12 +12776,12 @@ static void changed(Structural *c, const Iron_Node *at, const Place *named, cons
             continue;
         }
         /* A list that loses an element ends the lists inside it. */
-        if (!replaced && shrinks && !table && holds_element_to(place, &h->place)) {
+        if (!replaced && shrinks && !table && may_hold_element_to(place, &h->place)) {
             report(c, at, h, "remove an element on the way to");
             if (report_ends(c, at, true, &met)) return;
             continue;
         }
-        if (replaced ? !is_prefix(place, &h->place) : !same_place(place, &h->place)) continue;
+        if (replaced ? !may_be_prefix(place, &h->place) : !may_be_same(place, &h->place)) continue;
         if (!replaced && h->is_table != table) continue;
         /* The body of a loop over a plain binding is E0346's. */
         if (h->kind == HOLD_FOR && h->plain && !h->is_table && place->depth == 0 &&
@@ -12403,7 +12882,9 @@ static bool repoint_visit(Iron_Visitor *v, Iron_Node *n) {
     Place place;
     if (!t) return true;
     if (!place_of(t, &place) && !shared_place(t, &place)) return true;
-    if (is_prefix(&place, x->handle)) x->found = true;
+    /* (A handle that is pointed elsewhere for certain: the elements are
+     * held otherwise.) */
+    if (is_prefix_known(&place, x->handle)) x->found = true;
     return !x->found;
 }
 
@@ -12435,14 +12916,14 @@ static void start_for_shared(Structural *c, Iron_ForStmt *fs) {
     memset(&h, 0, sizeof(h));
     /* The handle: a place of its own, or one behind other handles. */
     if (!place_of(handle, &h.place) && !shared_place(handle, &h.place)) return;
-    if (h.place.depth == 0 || h.place.depth >= PLACE_MAX) return;
+    if (h.place.depth == 0) return;
     if (!root_is_stable(&h.place, fs->body)) return;
     RepointCtx x = { &h.place, false };
     Iron_Visitor v = { &x, repoint_visit, NULL };
     iron_ast_walk(fs->body, &v);
     if (x.found) return;
     /* The list behind it, as an element of it is written: `l.lines.items`. */
-    h.place.path[h.place.depth++] = "items";
+    place_push(&h.place, "items", false, PLACE_WRITTEN);
     h.place.through_shared = true;
     h.kind = HOLD_FOR;
     h.elements_only = true;
@@ -12476,11 +12957,11 @@ static void for_hold_put(Structural *c, const Iron_Node *body, const Hold *h) {
         return;
     }
     const Hold *first = &c->for_bodies[at].value;
-    if (same_place(&first->place, &h->place) && first->fixed == h->fixed) return;
+    if (equal_place(&first->place, &h->place) && first->fixed == h->fixed) return;
     ptrdiff_t more = hmgeti(c->for_more, body);
     Hold *others = more >= 0 ? c->for_more[more].value : NULL;
     for (int i = 0; i < (int)arrlen(others); i++)
-        if (same_place(&others[i].place, &h->place) && others[i].fixed == h->fixed) return;
+        if (equal_place(&others[i].place, &h->place) && others[i].fixed == h->fixed) return;
     arrput(others, *h);
     hmput(c->for_more, body, others);
 }
@@ -12633,7 +13114,7 @@ static void report_call(Structural *c, const Iron_Node *call, const Iron_Node *c
     if (e->root == ROOT_SHARED)
         snprintf(label, sizeof(label),
                  "`%s` adds to or removes from a shared list of this type%s", who, where);
-    else if (place && !e->replaced && holds_element_to(place, &hold->place))
+    else if (place && !e->replaced && may_hold_element_to(place, &hold->place))
         snprintf(label, sizeof(label), "`%s` removes from a list it is an element of%s", who,
                  where);
     else
@@ -13159,12 +13640,7 @@ static bool av_effect_place(const Effect *e, int recv, const Av *av, int n, cons
         }
     }
     if (out->behind && !for_view) return false;
-    if (out->depth + e->depth > PLACE_MAX) return false;
-    if (e->stored > 0) out->stored = out->depth + e->stored;
-    if (e->within > 0) out->within = out->depth + e->within;
-    place_lent(out, out->depth, e->lent);
-    part_append(&out->part, out->depth, e->part);
-    for (int i = 0; i < e->depth; i++) out->path[out->depth++] = e->path[i];
+    place_extend(out, e->path, e->depth, e->stored, e->within, e->lent, e->part);
     return true;
 }
 
@@ -13225,11 +13701,9 @@ static bool av_view_change(const Effect *e, const Av *base, Place *out) {
     given.elem = base->elem;
     if (!view_is_part(&given))
         return place_under_given(&given, e->path, e->depth, e->stored, e->within, out);
-    if (base->place.depth >= PLACE_MAX) return false;
     *out = base->place;
-    out->path[out->depth++] = ELEMENT;
     /* (The element type is said of a growable list alone.) */
-    if (base->elem || view_of_param(base->view_of)) out->stored = out->depth;
+    place_push(out, ELEMENT, base->elem || view_of_param(base->view_of), PLACE_WRITTEN);
     return true;
 }
 
@@ -13249,7 +13723,7 @@ static bool part_change_misses(const Effect *e, const Iron_Node *param, const Av
     const Iron_Type *elem = is_view(vt) ? vt->view.elem : NULL;
     if (!elem) return false;
     if (h->kind == HOLD_FOR)
-        return base->elem && same_place(&base->place, &h->place) &&
+        return base->elem && same_place_known(&base->place, &h->place) &&
                !iron_type_equals(elem, base->elem);
     if (h->kind != HOLD_VIEW || h->view_of == VIEW_OF_TEXT || view_is_part(h)) return false;
     const Iron_Type *t = elem;
@@ -13322,7 +13796,7 @@ static bool same_call_arg(const CallArg *a, const CallArg *b) {
     return a->own.root == b->own.root && a->own.stored == b->own.stored &&
            same_part(&a->own.part, &b->own.part) &&
            a->own.within == b->own.within &&
-           same_place(&a->own, &b->own);
+           equal_place(&a->own, &b->own);
 }
 
 /* The record of these arguments (the one kept, when there is one). */
@@ -14284,7 +14758,7 @@ static void lambda_value_changes(Structural *c, const Iron_Node *lambda, const P
         Effect e;
         memset(&e, 0, sizeof(e));    /* (effect_root_named() sets what its root needs) */
         const Place *place = &sunk[i].place;
-        if (beside && place->depth > beside->depth && is_prefix(beside, place)) {
+        if (beside && may_be_under(place, beside)) {
             e.root = ROOT_BESIDE;
             e.depth = place->depth;
             e.stored = place->stored;
@@ -14721,12 +15195,12 @@ static bool effect_hits_at(const Effect *e, const Place *place, bool table, cons
     if (h->place.lent != 0) return false;
     if (element_change(place, e->replaced, e->owned, h)) return true;
     if (e->handle || e->inside) return false;    /* no list changes */
-    if (e->replaced) return is_prefix(place, &h->place);
+    if (e->replaced) return may_be_prefix(place, &h->place);
     if (h->fixed)
         return e->shrinks && !table &&
-               (same_place(place, &h->place) || holds_element_to(place, &h->place));
-    if (e->shrinks && !table && holds_element_to(place, &h->place)) return true;
-    return same_place(place, &h->place) && h->is_table == table;
+               (may_be_same(place, &h->place) || may_hold_element_to(place, &h->place));
+    if (e->shrinks && !table && may_hold_element_to(place, &h->place)) return true;
+    return may_be_same(place, &h->place) && h->is_table == table;
 }
 
 /* What `callee` changes through a method called through an interface
@@ -15056,7 +15530,7 @@ static bool arg_loop_hold(Structural *c, const Iron_Node *arg, const Iron_Node *
         return false;
     if (t == items) {
         /* The list is changed as `xs.items`, as a local loop holds it. */
-        it->place.path[it->place.depth++] = "items";
+        place_push(&it->place, "items", false, PLACE_WRITTEN);
         it->place.root_is_list_handle = true;
     }
     it->kind = HOLD_FOR;
@@ -15659,7 +16133,7 @@ static bool given_view_changes(Structural *c, const Iron_Node *call, const Hold 
             if (view_reported(c, call, h) || already_e0370(c, call)) return true;
             char of[160], name[160], during[320], msg[640];
             Place source = el;
-            source.depth--;
+            if (!place_is_cut(&source)) source.depth--;
             place_text(&source, of, sizeof(of));
             place_text(&h->place, name, sizeof(name));
             if (h->kind == HOLD_VIEW) {
@@ -15729,7 +16203,7 @@ static void views_held_at(Structural *c, const Hold *elements, Hold **held) {
         if (c->holds[k].kind != HOLD_VIEW) continue;
         bool listed = false;
         for (int j = 0; !listed && j < own; j++)
-            listed = same_place(&(*held)[j].place, &c->holds[k].place) &&
+            listed = equal_place(&(*held)[j].place, &c->holds[k].place) &&
                      (*held)[j].view_of == c->holds[k].view_of;
         if (!listed) arrput(*held, c->holds[k]);
     }
@@ -15934,7 +16408,7 @@ static void inline_put(Structural *c, const Iron_Node *lambda, Hold *given, cons
             for (int k = 0; !known && k < (int)arrlen(have); k++)
                 known = have[k].kind == given[i].kind && have[k].view_of == given[i].view_of &&
                         have[k].origin == given[i].origin && have[k].fixed == given[i].fixed &&
-                        same_place(&have[k].place, &given[i].place);
+                        equal_place(&have[k].place, &given[i].place);
             if (!known) arrput(have, given[i]);
         }
         arrfree(given);
@@ -15960,6 +16434,64 @@ static void start_call(Structural *c, Iron_Node *call) {
     }
 }
 
+/* A receiver that is a `shared` handle found in an element (`xs[i].h`,
+ * `hs[i]`) is the object behind the handle, which lies in no list. The
+ * handle is read before the call and kept until the method has returned
+ * (#2580), so the element may move, be replaced or be removed under it
+ * (#3285). Not of a method that may change its receiver, nor of an object
+ * with a `nocopy` part or a lock in it (#2916): for those the generated
+ * code pins the list the handle was read from, and a change of the list
+ * stops the program. A part of the object (`xs[i].h.part`) is no handle.
+ *
+ * And only when no argument can lie in an element itself
+ * (`xs[i].h.with(xs[i].part, f)`, `xs[i].h.with(xs.get(i).part, f)`): what
+ * is lent by value is guarded where it lies and has no hold here, so that
+ * the hold of the receiver is what finds a change of the list under it. So
+ * every argument is a number, a `Bool`, a `String` or a function value
+ * (copies), or a variable or fields of one that are not reached through a
+ * pointer. A parameter is no variable here, nor is `self`: the caller may
+ * have lent an element's part for it.
+ *
+ * Nor when the call has a view or a pointer for its result: it may be of
+ * the object, which is kept no longer than the method runs. */
+static bool handle_receiver_kept(const Iron_Node *call, const Iron_Node *receiver, const Iron_Node *decl,
+                                 Iron_Node *const *args, int arg_count) {
+    const Iron_Type *t = expr_type(receiver), *result = expr_type(call);
+    if (!result || is_view(result) || result->kind == IRON_TYPE_PTR) return false;
+    if (!t || t->kind != IRON_TYPE_RC || !t->rc.inner || t->rc.inner->kind != IRON_TYPE_OBJECT ||
+        !decl || decl->kind != IRON_NODE_METHOD_DECL)
+        return false;
+    const Iron_MethodDecl *md = (const Iron_MethodDecl *)decl;
+    if (!(md->is_readonly || md->is_pure) || iron_type_held_nocopy_part(t->rc.inner)) return false;
+    for (int i = 0; i < arg_count; i++) {
+        if (!args[i]) return false;
+        switch ((int)args[i]->kind) {
+            case IRON_NODE_INT_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_STRING_LIT:
+            case IRON_NODE_BOOL_LIT: case IRON_NODE_NULL_LIT: case IRON_NODE_INTERP_STRING:
+            case IRON_NODE_BINARY: case IRON_NODE_LAMBDA:
+                continue;   /* a value of its own */
+            default: break;
+        }
+        const Iron_Type *at = expr_type(args[i]);
+        if (at && (((int)at->kind >= (int)IRON_TYPE_INT && (int)at->kind <= (int)IRON_TYPE_STRING) ||
+                   at->kind == IRON_TYPE_FUNC))
+            continue;
+        const Iron_Node *place = args[i];
+        if (place->kind == IRON_NODE_UNARY &&
+            (int)((const Iron_UnaryExpr *)place)->op == IRON_OP_IMPLICIT_ADDRESS)
+            place = ((const Iron_UnaryExpr *)place)->operand;
+        while (place && place->kind == IRON_NODE_FIELD_ACCESS) {
+            place = ((const Iron_FieldAccess *)place)->object;
+            const Iron_Type *pt = place ? expr_type(place) : NULL;
+            if (!pt || pt->kind == IRON_TYPE_PTR) return false;
+        }
+        if (!place || place->kind != IRON_NODE_IDENT) return false;
+        const Iron_Symbol *sym = ((const Iron_Ident *)place)->resolved_sym;
+        if (!sym || sym->sym_kind != IRON_SYM_VARIABLE) return false;
+    }
+    return true;
+}
+
 static void start_call_read(Structural *c, Iron_Node *call) {
     Iron_Node **args;
     int arg_count;
@@ -15981,7 +16513,7 @@ static void start_call_read(Structural *c, Iron_Node *call) {
     /* The second walk: the views that are read after the call, and nothing
      * else. */
     views_live_at(c, call, &elements);
-    if (decl && receiver && !c->view_pass) {
+    if (decl && receiver && !c->view_pass && !handle_receiver_kept(call, receiver, decl, args, arg_count)) {
         h.span = receiver->span;
         h.under = view_call_holds(c, (Iron_Node *)call, (Iron_Node *)receiver) == 2;
         element_lists(c, receiver, &h, &elements);
@@ -16349,7 +16881,7 @@ static void start_call_read(Structural *c, Iron_Node *call) {
                 bool listed = false;
                 for (int j = 0; !listed && j < (int)arrlen(views); j++)
                     listed = views[j].view_of == c->holds[k].view_of &&
-                             same_place(&views[j].place, &c->holds[k].place);
+                             equal_place(&views[j].place, &c->holds[k].place);
                 if (!listed) arrput(views, c->holds[k]);
             }
             /* And a view that function value is given by the function
@@ -16497,7 +17029,7 @@ static void direct_behind(Structural *c, Iron_Node *n) {
         how.owned = true;
     } else if (is_element_set(mc, &set_elem)) {
         Place el;
-        if (!element_place(&place, t, &el)) return;
+        element_place(&place, t, &el);
         place = el;
         how.replaced = true;
         how.filled = fills(NULL, set_elem, mc->args[1]);
@@ -16508,7 +17040,8 @@ static void direct_behind(Structural *c, Iron_Node *n) {
         how.builder = true;
     } else if (is_reorder(t, mc->method)) {
         Place el;
-        if (!behind_list(mc->object, t, &place) || !element_place(&place, reached(t), &el)) return;
+        if (!behind_list(mc->object, t, &place)) return;
+        element_place(&place, reached(t), &el);
         place = el;
         how.inside = true;
         how.replaced = true;
@@ -16555,9 +17088,10 @@ static void direct_change(Structural *c, Iron_Node *n) {
             const Iron_Type *set_elem = NULL;
             if (is_element_set(mc, &set_elem)) {
                 Place el;
-                if ((local_place(c, mc->object, &place) || shared_place(mc->object, &place)) &&
-                    element_place(&place, t, &el))
+                if (local_place(c, mc->object, &place) || shared_place(mc->object, &place)) {
+                    element_place(&place, t, &el);
                     direct_assign(c, n, &el, set_elem, fills(NULL, set_elem, mc->args[1]));
+                }
                 break;
             }
             if (is_reorder(t, mc->method)) {
@@ -16566,9 +17100,10 @@ static void direct_change(Structural *c, Iron_Node *n) {
                 how.replaced = true;
                 how.reorders = true;
                 how.plain = plain_elements(t);
-                if ((local_place(c, mc->object, &place) || shared_place(mc->object, &place)) &&
-                    element_place(&place, reached(t), &el))
+                if (local_place(c, mc->object, &place) || shared_place(mc->object, &place)) {
+                    element_place(&place, reached(t), &el);
                     changed(c, n, &el, &how, "reorder");
+                }
                 break;
             }
             if (table && is_table_growth(mc->method)) {
@@ -17028,9 +17563,9 @@ static void structural_free(Structural *c) {
  * view, what it is a view of (k_view_of). PLACE is a root (`self`,
  * `param(N)`, `global(NAME)`, `extern(NAME)` for a global of another
  * library, `handle{T}`, `shared{T}`, `beside`, `-` for none), the steps
- * (`.field`, `[]`), then `:` and the letters of k_marks, `@N`, `?N` and
- * `^N` (Effect.stored, Effect.within, Effect.lent), `~F~P` (Effect.part)
- * and `%{T}` (Effect.elem). EXTRA are the other
+ * (`.field`, `[]`, and `..` at the end for a path that was cut), then `:` and
+ * the letters of k_marks, `@N`, `?N` and `^N` (Effect.stored, Effect.within,
+ * Effect.lent), `~F~P` (Effect.part) and `%{T}` (Effect.elem). EXTRA are the other
  * fields of a clash, by name; ` to{T}` and ` new{T}` after `beside` are the
  * object of the handle given beside (Effect.behind of the hold), `new` where
  * the function made it (Clash.beside_fresh). Nothing here is a rule: what is read back is
@@ -17081,6 +17616,7 @@ static void st_type(StubText *t, const Iron_Type *ty, bool needed) {
 static void st_path(StubText *t, const char *const *path, int depth) {
     for (int i = 0; i < depth; i++) {
         if (is_element_step(path[i])) { st_put(t, "[]"); continue; }
+        if (is_cut_step(path[i])) { st_put(t, CUT_STEP); continue; }
         st_put(t, ".");
         st_word(t, path[i]);
     }
@@ -17579,6 +18115,7 @@ static int sr_path(StubRead *r, const char **path) {
     while (r->ok && (*r->s == '.' || (r->s[0] == '[' && r->s[1] == ']'))) {
         if (depth == PLACE_MAX) { r->ok = false; break; }
         if (sr_take(r, "[]")) { path[depth++] = ELEMENT; continue; }
+        if (sr_take(r, CUT_STEP)) { path[depth++] = CUT_STEP; break; }
         r->s++;
         const char *w;
         size_t n = sr_word(r, &w);
@@ -18015,8 +18552,10 @@ static Clash *signature_clashes(const Iron_Node *sig) {
 
 /* The clashes of one function, from those its callees have now (stb_ds,
  * the caller's). The body is walked as the rule walks it, with the same
- * holds, and nothing is reported. */
-static Clash *compute_clashes(const Iron_Node *decl) {
+ * holds, and nothing is reported. `known`, not NULL: the clashes found on
+ * the last pass, which come first; those that are settled in a callee are
+ * not placed again. */
+static Clash *compute_clashes(const Iron_Node *decl, const Clash *known) {
     if (iron_borrow_operand_is_signature(decl)) return signature_clashes(decl);
     if (iron_borrow_decl_is_foreign(decl)) {
         /* A function of a library: as its stub states them. */
@@ -18035,8 +18574,10 @@ static Clash *compute_clashes(const Iron_Node *decl) {
         if (arrlen(clashes_of(edges[i])) > 0) walk = true;
     if (!walk) return NULL;
     ClashSet set = { NULL, NULL, NULL };
+    for (int i = 0; i < (int)arrlen(known); i++) clash_put(&set, &known[i]);
     Structural c;
     memset(&c, 0, sizeof(c));
+    c.known = known != NULL;
     c.decl = decl;
     c.program = (Iron_Program *)g_effect_program;
     c.summaries = g_effect_summaries;
@@ -18077,17 +18618,19 @@ static bool clashes_stable(const Clash *before, const Clash *now) {
         in_order = same_clash(&before[i], &now[i]);
     if (in_order) return true;
     /* Neither list holds a clash twice (clash_put). */
-    for (int i = 0; i < (int)arrlen(now); i++) {
-        bool found = false;
-        for (int k = 0; !found && k < (int)arrlen(before); k++)
-            found = same_clash(&before[k], &now[i]);
-        if (!found) return false;
-    }
-    return true;
+    ClashSet known = { NULL, NULL, NULL };
+    for (int i = 0; i < (int)arrlen(before); i++) clash_put(&known, &before[i]);
+    int count = (int)arrlen(known.list);
+    for (int i = 0; i < (int)arrlen(now); i++) clash_put(&known, &now[i]);
+    bool same = (int)arrlen(known.list) == count;
+    hmfree(known.heads);
+    arrfree(known.next);
+    arrfree(known.list);
+    return same;
 }
 
 static void clash_slot_open(const Iron_Node *decl) {
-    ClashSlot slot = { decl, NULL, 0, true, false };
+    ClashSlot slot = { decl, NULL, 0, true, false, 0, 0 };
     hmputs(g_clashes, slot);
 }
 
@@ -18137,20 +18680,38 @@ static const Clash *clashes_of(const Iron_Node *decl) {
     bool outer_cycle = g_clash_cycle;
     const Iron_Node **order = clash_order(decl);
     /* Clashes only grow from one pass to the next, and there are only so
-     * many: two roots and two paths of at most PLACE_MAX field names. */
+     * many: two roots and two paths of at most PLACE_MAX field names. From
+     * the third pass on a function starts from what it found on the last
+     * one, and places of a callee in the cycle only what was not there
+     * then: two parameters of a type with k parts of its own type have so
+     * many pairs of paths that placing them all on each pass was most of a
+     * check. The last pass is a whole one: the order of a list, and with it
+     * which clash a report names, is that of a pass from the start. */
+    bool whole = false;
     for (int pass = 0;; pass++) {
         g_clash_generation++;
         g_clash_cycle = false;
         bool grew = false;
+        bool from_known = pass >= 2 && !whole;
         for (int i = 0; i < (int)arrlen(order); i++) {
-            Clash *found = compute_clashes(order[i]);
+            ptrdiff_t at_slot = hmgeti(g_clashes, order[i]);
+            ClashSlot *of = &g_clashes[at_slot];
+            of->settled = pass >= 3 && from_known ? of->had : 0;
+            of->had = (int)arrlen(of->clashes);
+        }
+        for (int i = 0; i < (int)arrlen(order); i++) {
             ptrdiff_t slot = hmgeti(g_clashes, order[i]);
+            Clash *found = compute_clashes(order[i], from_known ? g_clashes[slot].clashes : NULL);
+            slot = hmgeti(g_clashes, order[i]);   /* (the table may have grown) */
             if (!clashes_stable(g_clashes[slot].clashes, found)) grew = true;
             arrfree(g_clashes[slot].clashes);
             g_clashes[slot].clashes = found;
             g_clashes[slot].generation = g_clash_generation;
         }
-        if ((pass == 0 && !g_clash_cycle) || (pass > 0 && !grew)) break;
+        if (pass == 0 && !g_clash_cycle) break;
+        if (pass == 0 || grew) continue;
+        if (!from_known) break;
+        whole = true;
     }
     for (int i = 0; i < (int)arrlen(order); i++) {
         ptrdiff_t slot = hmgeti(g_clashes, order[i]);

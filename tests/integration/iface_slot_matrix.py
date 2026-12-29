@@ -276,7 +276,10 @@ def run_cell(args, cell, out):
     exe = os.path.join(out, name + '.exe')
     with open(path, 'w') as f:
         f.write(src)
-    r = subprocess.run([args.ironc, 'build', path, '-o', exe], capture_output=True, text=True,
+    # (this one changes the field while a call is lent it: E0377, and what the
+    # callee then reads is what the cell shows)
+    mode = ['--borrow-check=off'] if cell[:2] == ('extra', 'nocopy-in-lambda') else []
+    r = subprocess.run([args.ironc, 'build', *mode, path, '-o', exe], capture_output=True, text=True,
                        errors='replace', cwd=out)
     if r.returncode != 0:
         text = re.sub(r'\x1b\[[0-9;]*m', '', r.stdout + r.stderr)

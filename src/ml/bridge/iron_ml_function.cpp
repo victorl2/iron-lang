@@ -56,11 +56,12 @@ struct Kept {
     }
 };
 
-// Calls fn and turns a reported failure into a CallbackError.
+// Calls fn and turns a failure into a CallbackError: one fn reported,
+// whatever it returned, or a -1 without a report.
 int64_t run(IronMlCallbackFn fn, void *ctx, int64_t arg, const char *what) {
     t_failure = Failure{};
     int64_t r = fn(ctx, arg);
-    if (r != -1) return r;
+    if (r != -1 && !t_failure.set) return r;
     Failure f = std::move(t_failure);
     t_failure = Failure{};
     if (!f.set) throw CallbackError(IRON_ML_ERR_BACKEND, std::string(what) + " failed");
