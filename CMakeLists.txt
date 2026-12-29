@@ -7178,6 +7178,14 @@ if(Python3_EXECUTABLE)
     set_tests_properties(stub_changes_fuzz_far PROPERTIES
         LABELS "borrow" TIMEOUT 900
         PASS_REGULAR_EXPRESSION "stub_changes_fuzz OK")
+    # Generated programs that use a view beside a task that has its list,
+    # against a model that knows the elements each view shows (#2440).
+    add_test(NAME lent_views_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/lent_views_fuzz.py
+            run $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_views_fuzz 1 600 -j2)
+    set_tests_properties(lent_views_fuzz PROPERTIES
+        LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lent_views_fuzz OK")
     # Tasks that reach a library's globals, checked against the stub and
     # against the source (#1721): every task gets the verdict of the
     # generator's model from both, and with `--same-name` the consumer

@@ -3488,6 +3488,31 @@ function or asked for a `weak`, any handle of its type may be it.
 Not found: a function that writes the object of a global through a local
 (`val n = g`, `n.v = 3`) is not known to write the global (#3664).
 
+**Views (#2440).** A task cannot capture a view, so the views are those of
+the code beside it, taken before the `spawn`. `follow_view` finds what a
+local view is of: every view it is given, those a call leaves in it
+through a `var` parameter included, and `places_of` takes a call that
+returns a view to the list or view arguments it was given (`E0369` allows
+one). Every such place is `open`: a view is anywhere in its list.
+
+What writes through a view: an assigned element, a method of the table of
+built-ins whose summary stores in `self` (`fill`, `copy_from`), an
+operation whose signature takes a `ViewMut` (`store`), and a call that is
+given a `ViewMut` for a `ViewMut` parameter (`view_lent`). The last is a
+write unless `view_param_only_read` shows from the body that it is not. It
+knows a list of uses that read (a plain element, `len`, `to_list`,
+`as_view`, a loop over plain elements, a slice, a call that itself only
+reads, a `return`) and takes any other for a write: the view bound to a
+name, for one. The summary fact `writes(v)` is not used for this, because
+it is not recorded for a write through such a name, nor for `fill`. A
+method called through an interface, an unknown function value, a native
+function and one of a library stub have no body to ask and write.
+
+`tests/fuzz/lent_views_fuzz.py` generates views of six lists, made,
+cut, assigned and handed back, and used in fifteen ways beside a task; its
+model knows the elements each view shows. Seeds 1 to 6000, before and
+after: 549 races accepted, 348 refused; none accepted, 897 refused.
+
 **Cost.** Nothing for a program with no task: one walk for a `spawn`. The
 calls are visited only when some function has a pair. The cache is not
 concerned: the pass runs after it and stores nothing in it.
