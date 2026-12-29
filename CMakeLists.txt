@@ -1007,8 +1007,9 @@ if(IRON_BUILD_GRAMMARS)
         LABELS "phase-m5-invariant;phase-m1-invariant")
 
     add_test(NAME test_grammar_keyword_drift_tree_sitter
-        COMMAND ${CMAKE_COMMAND} -E compare_files
-                "${_gr_ts_committed}" "${_gr_ts_gen}")
+        COMMAND ${CMAKE_COMMAND} "-DGENERATED=${_gr_ts_gen}"
+                -P "${CMAKE_SOURCE_DIR}/tests/grammars/tree_sitter/drift.cmake"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties(test_grammar_keyword_drift_tree_sitter PROPERTIES
         LABELS "phase-m5-invariant;phase-m1-invariant")
 
@@ -1333,7 +1334,7 @@ add_test(NAME diag_help_quality
         -DSOURCE=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/help_quality.iron
         -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/help_quality.expected_help
         -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
-# Exponent literals and tuple positions: a help line, and no cascade.
+# Incomplete exponents and tuple positions: a help line, and no cascade.
 add_test(NAME diag_literal_help
     COMMAND ${CMAKE_COMMAND}
         -DIRONC=$<TARGET_FILE:ironc>
@@ -1725,10 +1726,7 @@ if(NOT WIN32)
 
     add_test(
         NAME test_ironc_target_web_smoke
-        # Runs ironc build --target=web on a trivial fixture.
-        # Accepts either outcome: emcc found (banner on stdout) or emcc absent (install one-liner on stderr).
-        # Both prove dispatch reached build_web.c — neither is a parse error.
-        COMMAND /bin/sh -c "echo 'func main() {}' > /tmp/iron_test_target_web.iron && $<TARGET_FILE:ironc> build --target=web /tmp/iron_test_target_web.iron 2>&1 | grep -qE 'using emcc|emcc not found in PATH'"
+        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/integration/web/modules.sh $<TARGET_FILE:ironc>
     )
 endif()
 
@@ -4836,6 +4834,16 @@ if(UNIX)
     set_tests_properties(test_match_payload_route_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "match_payload_route_matrix OK")
+
+    # An optional handle given to a task by the ways it was given its object
+    # (#3785): one verdict with the plain handle, in every mode.
+    add_test(NAME test_optional_handle_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/optional_handle_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_optional_handle_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "optional_handle_matrix OK")
 
     # The matrix of #2745: every method that changes a list by how the list
     # is reached, under a view that is read afterwards. The methods are read

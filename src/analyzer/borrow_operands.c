@@ -436,7 +436,9 @@ static void implementor_blocks(const char *name, const Iron_Node ***out, const I
  * they hold, not any block of the program.
  *
  * `owned`: not those of what lies behind a `shared` handle or in a function
- * value, which other holders may keep. */
+ * value, which other holders may keep.
+ *
+ * Without `open`: only the blocks the type itself shows. */
 enum {
     BLOCKS_IMPLEMENTORS = 1,   /* `implementors` above */
     BLOCKS_OWNED        = 2,   /* `owned` */
@@ -513,7 +515,7 @@ static void collect_blocks(const Iron_Type *first, int how, const Iron_Node ***o
                 }
                 /* fall through */
             case IRON_TYPE_FUNC: case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_ERROR:
-                if (owned && t->kind == IRON_TYPE_FUNC) break;
+                if (!open || (owned && t->kind == IRON_TYPE_FUNC)) break;
                 if ((how & BLOCKS_CAPTURED) && t->kind == IRON_TYPE_FUNC) {
                     const Iron_Node **held = captured_blocks();
                     for (ptrdiff_t i = 0; i < arrlen(held); i++) arrput(*out, held[i]);
@@ -2247,6 +2249,17 @@ void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *read_in_place,
     for (int k = 0; k < (int)arrlen(blocks); k++) arrput(*out, blocks[k]);
 }
 
+bool iron_borrow_block_shown(const Iron_Node *n, const Iron_Node *block) {
+    if (!is_expression(n)) return false;
+    const Iron_Node **found = NULL;
+    bool shown = false;
+    read_blocks();
+    collect_blocks(((const Iron_ExprNode *)n)->resolved_type, 0, &found, NULL);
+    for (int i = 0; !shown && i < (int)arrlen(found); i++) shown = found[i] == block;
+    arrfree(found);
+    return shown;
+}
+
 /* Finds a use of `self` that is not another field of it by name. */
 typedef struct { const char *field; const Iron_Node *plain; bool found; } SelfUse;
 
@@ -3417,8 +3430,8 @@ static bool type_in_stub(const Iron_Type *t, bool functions, int depth) {
              * not have. */
             if ((iron_borrow_is_library_stub(file) && !functions) || iron_stdlib_origin_classify(file) == 1)
                 return false;
-            /* (The late lines may name one of a library below: this stub
-             * declares what they name.) */
+            /* (The late lines may name one of a library below, whose stub the
+             * consumer has.) */
             const Iron_Program *program = iron_borrow_structural_program();
             for (int i = 0; program && i < program->decl_count; i++)
                 if (program->decls[i] == (const Iron_Node *)(t->kind == IRON_TYPE_OBJECT

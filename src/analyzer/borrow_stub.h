@@ -107,8 +107,13 @@
  *
  * A summary that says that a function runs what it does not name
  * (`calls-unfollowed`) and reads a private global may run what the global
- * holds: `func __iron_changes_held_<global>(_0: [func(Int) -> Void])` gives
- * the type of each such global that holds a function. */
+ * holds: `func __iron_changes_held_<package>_<n>(_kept: [func(Int) -> Void])`
+ * gives the type of each such global that holds a function, here `kept`.
+ *
+ * These lines may name a private type that nothing else of the stub names.
+ * It is declared as `__iron_changes_own_<n>_<package>_<type>`, <n> being the
+ * length of the package's word, so that a program or another library may
+ * have a type of that name (IRON_STUB_OWN). An error names it `<type>`. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 

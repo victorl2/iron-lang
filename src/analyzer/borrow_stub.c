@@ -124,8 +124,8 @@ int iron_borrow_stub_held(const Iron_Program *program, const char *name, int at,
             !iron_origin_is_stub_changes_types(d->span.filename, fd->name))
             continue;
         const Iron_Param *p = fd->param_count > 0 ? (const Iron_Param *)fd->params[0] : NULL;
-        if (p && p->name && strcmp(p->name + 1, name) != 0) continue;
-        const Iron_Type *t = p && fd->param_count == 1 ? p->resolved_type : NULL;
+        if (!p || !p->name || strcmp(p->name + 1, name) != 0) continue;
+        const Iron_Type *t = fd->param_count == 1 ? p->resolved_type : NULL;
         *out = t && t->kind != IRON_TYPE_ERROR ? t : NULL;
         return i + 1;
     }
@@ -675,7 +675,7 @@ typedef struct {
     StubWriter  *w;
     const char **seen;   /* stb_ds: the parameter lists written */
     const char **held;   /* stb_ds: those of the private globals */
-    bool         any, any_held;
+    bool         any;
 } ClosureWriter;
 
 static void line_add(const char ***lines, const char *line, Iron_Arena *arena) {
@@ -748,29 +748,6 @@ static void held_add(ClosureWriter *k, const char *name, const Iron_Type *t) {
     iron_strbuf_free(&sb);
 }
 
-/* The lines of a library below, for a consumer that has this stub alone. One
- * of an older format has none: its functions may be any. */
-static void below_add(ClosureWriter *k, const Iron_Node *d) {
-    static const size_t held = sizeof(IRON_STUB_HELD) - 1;
-    const Iron_FuncDecl *fd = d->kind == IRON_NODE_FUNC_DECL ? (const Iron_FuncDecl *)d : NULL;
-    Iron_StubClosure is = iron_borrow_stub_closure(d);
-    if (is == IRON_STUB_ANY_CLOSURE) k->any = true;
-    if (iron_stub_borrow_version(d->span.filename) != IRON_STUB_BORROW_VERSION) k->any_held = true;
-    if (is == IRON_STUB_ONE_CLOSURE) {
-        Captured *all = NULL;
-        for (int i = 0; i + 1 < fd->param_count; i++) {
-            Captured c = { NULL, false, false, NULL };
-            c.type = iron_borrow_stub_capture(d, i, &c.var, &c.heap);
-            arrput(all, c);
-        }
-        closure_add(k, ((const Iron_Param *)fd->params[0])->resolved_type, all);
-    } else if (fd && fd->name && strncmp(fd->name, IRON_STUB_HELD, held) == 0) {
-        const Iron_Param *p = fd->param_count > 0 ? (const Iron_Param *)fd->params[0] : NULL;
-        if (p && p->name) held_add(k, p->name + 1, fd->param_count == 1 ? p->resolved_type : NULL);
-        else k->any_held = true;
-    }
-}
-
 static void lines_write(FILE *out, const char *prefix, const char *package, const char *const *lines, bool any) {
     char word[256];
     iron_origin_package_word(package, word, sizeof(word));
@@ -781,23 +758,23 @@ static void lines_write(FILE *out, const char *prefix, const char *package, cons
 /* What each closure of the library captures, and the private globals that
  * hold a function: a consumer has no other way to know what a function value
  * it is given may reach. The body of a generic function or method is in the
- * stub, with the lambdas in it; its instances are here. */
+ * stub, with the lambdas in it; its instances are here, those of a library
+ * below too. (What else that one has is in its own stub, #3074.) */
 static void writer_late(void *ctx, FILE *out, const char *package) {
     StubWriter *w = (StubWriter *)ctx;
     const Iron_Program *program = iron_borrow_structural_program();
     if (!w || !w->result || !program) return;
-    ClosureWriter k = { w, NULL, NULL, false, false };
+    ClosureWriter k = { w, NULL, NULL, false };
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *d = program->decls[i];
         if (!d) continue;
-        bool below = d->span.filename && iron_borrow_is_library_stub(d->span.filename);
-        if (below) below_add(&k, d);
         if (d->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)d)->generic_param_count > 0) continue;
         Iron_Visitor v = { &k, closure_visit, NULL };
         iron_ast_walk(d, &v);
         const Iron_ValDecl *vd = d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
         const Iron_VarDecl *rd = d->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)d : NULL;
-        if (below || (!vd && !rd) || (vd ? vd->is_pub : rd->is_pub)) continue;
+        if ((!vd && !rd) || (vd ? vd->is_pub : rd->is_pub)) continue;
+        if (d->span.filename && iron_borrow_is_library_stub(d->span.filename)) continue;
         for (int b = 0; b < (vd && vd->binding_count ? vd->binding_count : 1); b++) {
             const char *name = rd ? rd->name : vd->binding_count ? vd->binding_names[b] : vd->name;
             const Iron_Type *t = name ? iron_borrow_type_of_global(d, name) : NULL;
@@ -805,7 +782,7 @@ static void writer_late(void *ctx, FILE *out, const char *package) {
         }
     }
     lines_write(out, IRON_STUB_CLOSURE, package, k.seen, k.any);
-    lines_write(out, IRON_STUB_HELD, package, k.held, k.any_held);
+    lines_write(out, IRON_STUB_HELD, package, k.held, false);
     arrfree(k.seen);
     arrfree(k.held);
 }

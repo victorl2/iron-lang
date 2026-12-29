@@ -4715,7 +4715,11 @@ static void scan_call(Loans *c, Iron_Node *n) {
      * to what runs it (#1763): whoever calls this function makes the call. */
     if (c->infer && c->own && !c->own->unfollowed_call &&
         iron_borrow_call_unfollowed(c->summaries, n, c->root, NULL) &&
-        iron_borrow_summary_set_unfollowed(c->own, c->root, c->keep))
+        iron_borrow_summary_set_unfollowed(c->own, c->root, false, c->keep))
+        c->own_changed = true;
+    if (c->infer && c->own && !c->own->unfollowed_field &&
+        iron_borrow_call_unfollowed_field(c->summaries, n, c->root, c->root, NULL) &&
+        iron_borrow_summary_set_unfollowed(c->own, c->root, true, c->keep))
         c->own_changed = true;
     if (c->infer && c->own && !c->own->runs_unknown &&
         iron_borrow_call_runs_unknown(c->summaries, n, c->root))
@@ -4762,6 +4766,10 @@ static void scan_call(Loans *c, Iron_Node *n) {
         }
         if (k.s->unfollowed_call && !c->own->unfollowed_call) {
             c->own->unfollowed_call = k.s->unfollowed_call;
+            c->own_changed = true;
+        }
+        if (k.s->unfollowed_field && !c->own->unfollowed_field) {
+            c->own->unfollowed_field = k.s->unfollowed_field;
             c->own_changed = true;
         }
         if (iron_borrow_summary_join_globals(c->own, k.s, c->keep)) c->own_changed = true;
@@ -5322,14 +5330,13 @@ bool iron_loan_rc_table_call(const Iron_Node *call, const Iron_Node *id) {
 
 /* May a closure of the library keep a handle it was given? The summary of a
  * library function says where the function puts a handle (`hands`), but not
- * that a closure it makes captured it (#3712). */
+ * that a closure it makes captured it (#3712). The closure may be one that a
+ * library below made for it. */
 static bool library_closure_keeps(const Iron_Node *callee) {
     const Iron_Program *program = iron_borrow_structural_program();
-    const char *file = callee->span.filename;
-    if (!file || !iron_borrow_is_library_stub(file)) return false;
+    if (!iron_borrow_is_library_stub(callee->span.filename)) return false;
     for (int i = 0; program && i < program->decl_count + program->prelude_decl_count; i++) {
         const Iron_Node *d = program->decls[i];
-        if (!d || !d->span.filename || strcmp(d->span.filename, file) != 0) continue;
         Iron_StubClosure is = iron_borrow_stub_closure(d);
         if (is == IRON_STUB_ANY_CLOSURE) return true;
         for (int k = 0; is == IRON_STUB_ONE_CLOSURE && k < ((const Iron_FuncDecl *)d)->param_count - 1; k++) {
@@ -5544,7 +5551,8 @@ static void rc_list_use(Loans *c, Iron_FlowBinding b, const Iron_Node *id) {
  * it: what it does to globals, to shared lists and to tasks, this function
  * may do through what it calls (6.9.9). Running on the main thread is not
  * passed on, as for a lambda. */
-static void fn_value_effects(Loans *c, const Iron_Node *decl) {
+/* `fields`: what it says of functions held in a field counts too. */
+static void fn_value_effects(Loans *c, const Iron_Node *decl, bool fields) {
     const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, decl);
     if (!s || !c->own) return;
     if (s->reads_globals) own_flag(c, &c->own->reads_globals);
@@ -5557,6 +5565,10 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl) {
     if (s->calls_foreign || iron_borrow_callee_foreign(s, decl)) own_flag(c, &c->own->calls_foreign);
     if (s->unfollowed_call && !c->own->unfollowed_call) {
         c->own->unfollowed_call = s->unfollowed_call;
+        c->own_changed = true;
+    }
+    if (fields && s->unfollowed_field && !c->own->unfollowed_field) {
+        c->own->unfollowed_field = s->unfollowed_field;
         c->own_changed = true;
     }
     if (iron_borrow_summary_join_globals(c->own, s, c->keep)) c->own_changed = true;
@@ -5576,7 +5588,7 @@ static void block_effects(Loans *c, const Iron_Node *n) {
     iron_borrow_blocks_at(n, c->block_reads, &blocks);
     for (int i = 0; i < (int)arrlen(blocks); i++) {
         if (blocks[i] == c->root) continue;
-        fn_value_effects(c, blocks[i]);
+        fn_value_effects(c, blocks[i], iron_borrow_block_shown(n, blocks[i]));
         const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, blocks[i]);
         if (s && s->main_thread && !c->own->main_thread && arrlen(c->closures) == 0) {
             c->own->main_thread = s->main_thread;
@@ -5615,7 +5627,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                     own_flag(c, &c->own->handle_lock);
                 if (c->infer && sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node &&
                     hmgeti(c->callee_ids, (const Iron_Node *)n) < 0)
-                    fn_value_effects(c, sym->decl_node);
+                    fn_value_effects(c, sym->decl_node, true);
                 break;
             }
             if (idx >= c->n) {      /* the implicit `self` */

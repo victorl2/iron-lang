@@ -6006,7 +6006,11 @@ static void apart_build(Ctx *c, Iron_Node *task, const Iron_Symbol *sym);
 
 static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap) {
     if (!cap->sym || task->kind != IRON_NODE_SPAWN) return NULL;
-    if (cap->type && cap->type->kind == IRON_TYPE_RC) {
+    /* An optional handle holds an object as a plain one does, and is given
+     * others by the same statements (#3785). */
+    const Iron_Type *held = cap->type && cap->type->kind == IRON_TYPE_NULLABLE ? cap->type->nullable.inner
+                                                                               : cap->type;
+    if (held && held->kind == IRON_TYPE_RC) {
         Window w = { .c = c, .start = task, .sym = cap->sym, .local_handles = true,
                      .task_writes = task_may_write(c, task, cap->sym),
                      .renews = binding_confined(c, cap->sym, task, true) };
@@ -8113,6 +8117,26 @@ static const char *value_label(const Iron_Node *e, bool field_call, char *buf, s
     "give the value the type `threadsafe func`, which is checked where the value "   \
     "is made, or call a function by its name"
 
+/* What the task does is done by the turns of a parallel `for`, itself or
+ * in a task a turn starts, and nothing keeps two turns apart. */
+static bool in_turns(const Ctx *c) {
+    for (ptrdiff_t i = 0; i < arrlen(c->tasks); i++)
+        if (c->tasks[i]->kind == IRON_NODE_FOR && !iron_parallel_for_one_turn_at_a_time(c->tasks[i]))
+            return true;
+    return false;
+}
+
+/* A call by the turns of a function held in a field is an error of every
+ * build (#2437): two turns run the function at once, and nothing in the
+ * program's text says that it may be. One that the checked modes have
+ * reported for a task of another kind becomes one of every build. */
+static bool turn_field_report(Ctx *c, const Iron_Node *key, Iron_Span span) {
+    if (hmgeti(c->turn_reported, key) >= 0) return false;
+    hmput(c->turn_reported, key, 1);
+    if (report_once(c, key)) return true;
+    return !iron_borrow_violation_promote(c->fn, IRON_ERR_BORROW_GLOBAL_RACE, span);
+}
+
 static void check_unfollowed_call(Ctx *c, const Iron_Node *call) {
     const Iron_Node *what = NULL;
     if (!iron_borrow_call_unfollowed(c->summaries, call, NULL, &what) || !what) return;
@@ -8121,7 +8145,11 @@ static void check_unfollowed_call(Ctx *c, const Iron_Node *call) {
         c->turn->ordered = true;
         return;
     }
-    if (!report_once(c, what)) return;
+    const Iron_Node *field = NULL;
+    bool every_build = in_turns(c) &&
+                       iron_borrow_call_unfollowed_field(c->summaries, call, NULL, c->fn->decl, &field);
+    if (every_build) what = field;
+    if (!(every_build ? turn_field_report(c, what, what->span) : report_once(c, what))) return;
     const Iron_Node *task = c->tasks[arrlen(c->tasks) - 1];
     char who[160], name[200], msg[640];
     Iron_Span none;
@@ -8134,11 +8162,11 @@ static void check_unfollowed_call(Ctx *c, const Iron_Node *call) {
              "%s %s %s, a function value that is not `threadsafe`%s: the function it holds is "
              "not in view here, and it may use a global without a lock",
              who, callee ? "calls" : "gives", name, callee ? "" : ", to a callee that may call it");
-    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE,
-                                  what->span, msg,
-                                  in_promise(c) ? (callee ? "called here" : "given here")
-                                  : callee ? "called by the task here" : "given by the task here",
-                                  none, NULL, UNFOLLOWED_HELP);
+    (every_build ? iron_borrow_violation_always : iron_borrow_violation_labeled)(
+        c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, what->span, msg,
+        in_promise(c) ? (callee ? "called here" : "given here")
+        : callee ? "called by the task here" : "given by the task here",
+        none, NULL, UNFOLLOWED_HELP);
 }
 
 /* `block`: `callee` is a `drop` or `copy` block that a value at `call` may
@@ -8200,15 +8228,20 @@ static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node 
 
     /* A callee that runs a function value nothing shows the function of:
      * the task runs it (#1763). */
-    if (s->unfollowed_call && report_once(c, callee)) {
+    /* A block only where the type of the value says that it runs it: a
+     * function value may hide any value, and a program is not refused in
+     * every build for what one may hold. */
+    bool every_build = s->unfollowed_field && in_turns(c) &&
+                       (!block || iron_borrow_block_shown(call, callee));
+    const char *runner = every_build ? s->unfollowed_field : s->unfollowed_call;
+    if (runner && (every_build ? turn_field_report(c, callee, call->span) : report_once(c, callee))) {
         in[0] = '\0';
-        if (strcmp(s->unfollowed_call, name) != 0)
-            snprintf(in, sizeof(in), " (in `%s`)", s->unfollowed_call);
+        if (strcmp(runner, name) != 0) snprintf(in, sizeof(in), " (in `%s`)", runner);
         snprintf(msg, sizeof(msg),
                  "%s %s, which calls a function value that is not `threadsafe`%s: the function "
                  "it holds is not in view there, and it may use a global without a lock",
                  who, act, in);
-        iron_borrow_violation_labeled(
+        (every_build ? iron_borrow_violation_always : iron_borrow_violation_labeled)(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, call->span, msg, here,
             s->declared ? s->hint_span : none, s->declared ? "its summary says so" : NULL,
             UNFOLLOWED_HELP);

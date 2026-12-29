@@ -25,6 +25,7 @@
  */
 
 #include "analyzer/int_convert.h"
+#include "lir/c_names.h"
 #include "analyzer/channel_methods.h"
 #include "analyzer/stdlib_private.h"
 #include "analyzer/typecheck.h"
@@ -21563,6 +21564,56 @@ static bool report_big_int_literal(Iron_Visitor *v, Iron_Node *node) {
     return true;
 }
 
+/* Compare the prototypes C sees (#3428). The ordinary C type names
+ * account for aliases such as Int and Int64, also behind a raw pointer.
+ * Only the outermost type gets the string and void pointer conversions
+ * of emit_extern_prototypes. */
+static const char *extern_type_name(TypeCtx *ctx, const Iron_Type *t, bool result) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) {
+        const Iron_Type *inner = t->nullable.inner;
+        if (iron_type_is_void_pointer(inner) || (result && inner && inner->kind == IRON_TYPE_STRING))
+            t = inner;
+    }
+    if (t && t->kind == IRON_TYPE_STRING) return "const char *";
+    return iron_c_type_name(t, NULL, ctx->arena);
+}
+
+static bool same_extern_signature(TypeCtx *ctx, const Iron_FuncDecl *a, const Iron_FuncDecl *b) {
+    if (a->param_count != b->param_count ||
+        strcmp(extern_type_name(ctx, a->resolved_return_type, true),
+               extern_type_name(ctx, b->resolved_return_type, true)) != 0) return false;
+    for (int i = 0; i < a->param_count; i++) {
+        const Iron_Param *pa = (const Iron_Param *)a->params[i];
+        const Iron_Param *pb = (const Iron_Param *)b->params[i];
+        if (strcmp(extern_type_name(ctx, pa->resolved_type, false),
+                   extern_type_name(ctx, pb->resolved_type, false)) != 0) return false;
+    }
+    return true;
+}
+
+static void check_extern_declarations(TypeCtx *ctx, Iron_Program *program) {
+    struct { const char *key; Iron_FuncDecl *value; } *seen = NULL;
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_FUNC_DECL) continue;
+        Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
+        if (!fd->is_extern || !fd->extern_c_name) continue;
+        Iron_FuncDecl *first = shget(seen, fd->extern_c_name);
+        if (!first) {
+            shput(seen, fd->extern_c_name, fd);
+            continue;
+        }
+        if (same_extern_signature(ctx, first, fd)) continue;
+        char msg[512];
+        snprintf(msg, sizeof(msg), "extern funcs '%s' and '%s' declare the C function '%s' "
+                 "with different signatures", first->name, fd->name, fd->extern_c_name);
+        iron_diag_emit_labeled(ctx->diags, ctx->arena, IRON_DIAG_ERROR, IRON_ERR_DUPLICATE_DECL,
+                               fd->span, msg, NULL, first->span, "first declaration here",
+                               NULL, "use the same parameter and result types in both declarations");
+    }
+    shfree(seen);
+}
+
 /* Methods of two types whose generated names coincide (#481): a method
  * is named after its type lowercased up to the first underscore, so
  * `A_b.c` and `A.b_c` (or `Ab.m` and `AB.m`) would share one function
@@ -22305,6 +22356,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     check_iface_tier_strengthening(&ctx, program);
 
     check_method_name_collisions(&ctx, program);
+    if (!ctx.diags->error_count) check_extern_declarations(&ctx, program);
 
     check_by_value_cycles_late(&cyc);
 

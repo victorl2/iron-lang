@@ -349,8 +349,7 @@ SEE = '''func see(c: shared Acc) -> Int {
 '''
 
 # Two libraries: NAME: (one, other, program, the second is built on the first,
-# verdict). A program has the stub of the upper library alone, or of both when
-# neither knows the other.
+# verdict). The program has both stubs.
 MAKE = 'pub func mk(a: shared Acc) -> func(Int) -> Void { return func(n: Int) { a.v += n } }\n'
 BESIDE = '''func main() {
     val c = shared Acc(0)
@@ -380,6 +379,12 @@ TWO = {
                        'pub func outer(a: shared Acc) -> func(Int) -> Void { return hold(a, func(b: shared Acc) { b.v += 1 }) }\n',
                        BESIDE % ('val g = outer(c)', 'g(1)'), True, 'E0379'),
     'held_below': (LIBRARY + KEEP, 'pub func fire2() { fire() }\n', BESIDE % ('keep(func() { c.v += 1 })', 'fire2()'), True, 'E0379'),
+    # An instance the upper library makes captures a private type of the lower.
+    'private_type_below': (LIBRARY + 'object Box[T] {\n    var a: T\n    init(a: T) { self.a = a }\n}\n'
+                           'pub func hold[T](x: T, f: func(T) -> Void) -> func(Int) -> Void {\n    val b = shared Box(x)\n'
+                           '    return func(n: Int) { f(b.a) }\n}\n',
+                           'pub func outer(a: shared Acc) -> func(Int) -> Void { return hold(a, func(b: shared Acc) { b.v += 1 }) }\n',
+                           BESIDE % ('val g = outer(c)', 'g(1)'), True, 'E0379'),
     'type_below': (LIBRARY, 'pub func mk(a: shared Acc) -> func(Int, Int) -> Void { return func(n: Int, m: Int) { a.v += n } }\n'
                    'pub func pl(k: Int) -> func(Int) -> Void { return func(n: Int) { println("{n + k}") } }\n',
                    BESIDE % ('val g = pl(1)', 'g(1)'), True, 'ok'),
@@ -530,23 +535,15 @@ def part(name, text):
 
 
 def archive(tools, where, name, text, *flags):
-    """The stub of the library `text`, or None and what the compiler said. Each
-    directive line is kept once: a stub that repeats the declarations of the
-    library below has them twice (#1636)."""
+    """The stub of the library `text`, or None and what the compiler said."""
     with open(os.path.join(where, f'{name}.iron'), 'w') as f:
         f.write(text)
     r = run([os.path.join(tools, 'ironc'), 'build', '--emit-archive', '--pkg-name', name, *flags, f'{name}.iron',
              '-o', f'lib{name}.a'], cwd=where)
     if r.returncode:
         return None, r.stdout
-    out, seen = [], set()
     with open(os.path.join(where, f'{name}.iron-stub')) as f:
-        for l in f.read().split('\n'):
-            again = l.lstrip().startswith('//iron:') and l in seen
-            seen = seen | {l} if l.lstrip().startswith('//iron:') else set()
-            if not again:
-                out.append(l)
-    return '\n'.join(out), None
+        return f.read(), None
 
 
 def names_of_types(tools, work, name):
@@ -585,7 +582,7 @@ def two_libraries(tools, work, name):
                         if stacked else archive(tools, where, 'two', other))
     if error:
         return [f'{name}: a library does not build\n{error}']
-    stubs = part('two.iron-stub', above) if stacked else part('svc.iron-stub', below) + part('two.iron-stub', above)
+    stubs = part('svc.iron-stub', below) + part('two.iron-stub', above)
     path, problems = os.path.join(where, 'p.iron'), []
     with open(path, 'w') as f:
         f.write(stubs + '-- @file: "app.iron" @line: 1\n' + SEE + app)
