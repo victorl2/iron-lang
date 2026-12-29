@@ -1428,6 +1428,16 @@ uncached, cold and warm for every borrow fixture. A change to a rule, to
 the summary format or to what a rule reads must bump
 `IRON_BORROW_RULES_VERSION`.
 
+`ironc check` in a package does not use this table. It keeps only which
+functions had nothing to report, under keys made from the text
+(`check_reuse.h`), and runs the rules for the others. A rule that reads a
+declaration to which neither the text of the function nor that of anything
+it names leads has to put it in that key: today those are imports, patches
+of library types, methods of every list, `drop` and `copy` blocks and, for a
+function that leads to a task, the whole program. The tests are
+`tests/integration/check_reuse_edits.py` and `check_reuse_parts.py`; the
+second wants a pair of programs (`check_reuse_probes.py`) for every part.
+
 A type hashed for a key is followed 256 levels deep, well past what any
 rule follows; a program with a deeper one is not cached at all rather
 than keyed on part of a type.

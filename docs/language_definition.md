@@ -16058,6 +16058,12 @@ by `iron check`, `build`, `run` and `test`, ignores them, and with them
 were loaded. A single file given to `ironc` stores nothing, and neither
 does a package of fewer than 64 functions: there the stored results would
 cost more to read and write than analyzing again.
+<!-- unreleased -->`iron check` of such a package goes further: it keeps, in the
+same directory, which functions its checks had nothing to report about, and
+leaves those out of every check that looks at one function at a time while
+the function and all that its text can lead to are as they were. The switches
+above turn this off as well, and `--report-borrow` does not use it. What is
+reported is the same.<!-- /unreleased -->
 `--simd=MODE` (`dispatch`, `baseline` or `off`) and `--target-cpu=CPU`
 choose the SIMD implementation and the CPU baseline (the
 [SIMD guide](simd.md)), `--ml-backend=FLAVOR` the backend of `import ml`
