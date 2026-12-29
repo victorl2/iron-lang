@@ -47,6 +47,12 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            or behind a handle to a call of its own while it runs a function
            it was given, and the function changes the place (#1534); drawn
            only when PF_BORROW_AREAS names it.
+  operandfn a function value read out of a global, a field or an element
+           and run, or given to a list stage or a call, whose function gives
+           that place another one while it runs (#3365): accepted, and what
+           the closure holds is alive to its end. The break is a String or a
+           list of a global lent beside such a function. Drawn only when
+           PF_BORROW_AREAS names it.
   chanlocal a channel declared in a task, a closure or a parallel loop body
            carries a pointer to a local of that body, and the local's block
            ends before the receive (#1639); drawn only when PF_BORROW_AREAS
@@ -61,6 +67,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
             condition, its negation, another one or none, in a function or
             in the turns of a loop (#3339); drawn only when PF_BORROW_AREAS
             names it.
+
+  freepaths  as `paths`, for an object that is released, used and released
+            again, each under a test of a condition (#3386); drawn only
+            when PF_BORROW_AREAS names it.
 
   wide      a function that changes many lists (40 to 119, around and past
            the 48 the checker once kept per function, #1724), by itself,
@@ -10415,6 +10425,63 @@ OLEND_FREE = {
 }
 
 
+def area_operandfn(g):
+    """`g.safe`: a closure kept in a place any function can write replaces
+    itself while it runs; the call and the stage hold what they read.
+    `g.must`: the same function value beside a String or a list the callee
+    reads after it ran, which the closure frees."""
+    g.family = 'operand'
+    odecl(g, 'oname')
+    b = Body()
+    kind = 'func(String) -> Bool'
+    top(g, 'func o_yes(s: String) -> Bool {\n    return s.len() > 0\n}')
+    where = g.pick('global', 'global', 'field', 'shared', 'elem')
+    if where in ('field', 'shared'):
+        top(g, f'object OFn {{\n    var f: {kind}\n    init(f: {kind}) {{\n        self.f = f\n    }}\n}}')
+    top(g, {'global': f'var o_fn: {kind} = o_yes',
+            'field': 'var o_fh = OFn(o_yes)',
+            'shared': 'val o_fs = shared OFn(o_yes)',
+            'elem': f'var o_fl: [{kind}] = [o_yes]'}[where])
+    place = {'global': 'o_fn', 'field': 'o_fh.f', 'shared': 'o_fs.f', 'elem': 'o_fl[0]'}[where]
+    # a closure may not capture a list, so an element is replaced by name
+    change = f'{place} = o_yes'
+    if where == 'elem':
+        top(g, 'func o_reset() {\n    o_fl[0] = o_yes\n}')
+        change = 'o_reset()'
+    brk = g.chance(0.3)
+    lent = g.pick('string', 'list')
+    if brk:
+        top(g, 'var o_title = oname(1)' if lent == 'string' else 'var o_title = [oname(1), oname(2)]')
+        change = 'o_title = oname(7)' if lent == 'string' else 'o_title = [oname(7)]'
+    g.tag('fnvalue', where, *(['breaks', lent] if brk else []))
+    b.line(f'val held = oname({g.k()})')
+    b.line(f'{place} = func(s: String) -> Bool {{\n    {change}\n    println("{{held.upper()}}")\n'
+           '    return s.len() > 3\n}')
+    if brk:
+        t = 'String' if lent == 'string' else '[String]'
+        read = 'k.upper().len()' if lent == 'string' else 'k[0].upper().len() + k.len()'
+        top(g, f'func o_beside(k: {t}, f: {kind}) -> Int {{\n    if f("name") {{\n        return {read}\n'
+               '    }\n    return 0\n}')
+        b.line(f'println("{{o_beside(o_title, {place})}}")')
+        g.safe, g.must = False, True
+        return b
+    how = g.pick('call', 'filter', 'map', 'each', 'chain', 'given', 'given2')
+    g.tag(how)
+    b.line('val xs = [oname(1), oname(2), oname(3)]')
+    if how in ('given', 'given2'):
+        top(g, f'func o_run2(f: {kind}) -> Bool {{\n    val a = f(oname(5))\n    return f(oname(6)) and a\n}}')
+        top(g, f'func o_run3(f: {kind}) -> Bool {{\n    return o_run2(f) and f(oname(4))\n}}')
+    b.line({'call': f'println("{{{place}(oname(4))}} {{{place}(oname(5))}}")',
+            'filter': f'println("{{xs.filter({place}).len()}}")',
+            'map': f'println("{{xs.map({place}).len()}}")',
+            'each': f'xs.filter({place}).forEach(func(s: String) {{\n    println(s)\n}})',
+            'chain': f'println("{{xs.filter({place}).map({place}).len()}}")',
+            'given': f'println("{{o_run2({place})}}")',
+            'given2': f'println("{{o_run3({place})}}")'}[how])
+    g.safe, g.must = True, False
+    return b
+
+
 def area_operandlent(g):
     """`g.must`: the function the caller gives changes the place the callee
     lends while it runs it. Near misses (`g.safe`): the function changes
@@ -12174,7 +12241,7 @@ def paramcheck_modes(g, ironc, d, name, res):
     d = os.path.abspath(d)
     src = os.path.join(d, name + '.iron')
     modes = []
-    for m in ([], ['--borrow-check=on'], ['--borrow-check=strict']):
+    for m in (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict']):
         rc, _, err = pf_borrow.run_cmd([ironc, 'check'] + m + [src])
         modes.append([rc, re.findall(r'error\[(E\d{4})\]', err)])
     res['modes'] = modes
@@ -13521,6 +13588,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'matchheld': area_matchheld, 'matchmoved': area_matchmoved, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
        'typeptr': area_typeptr, 'typefor': area_typefor, 'typeearly': area_typeearly, 'carried': area_carried,
        'elemwrite': area_elemwrite, 'elemview': area_elemview, 'operandlent': area_operandlent,
+       'operandfn': area_operandfn,
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept, 'ifaceelem': area_ifaceelem}
 OWN['partsheld'] = area_partsheld
 OWN['elemconst'] = area_elemconst
@@ -13823,6 +13891,103 @@ def area_paths(g):
 
 
 OWN['paths'] = area_paths
+
+
+def area_freepaths(g):
+    """An object that is released, used and given a new value, each under a
+    test of a condition, of its negation or under none (#3386): rule B2
+    follows the conditions of a path as B1 does (area_paths). The object is
+    made in the turn of the loop or before it, and so is the condition. The
+    release may be deferred. A condition over a `var` that is assigned on
+    the way selects nothing."""
+    g.family = 'life'
+    b = Body()
+    turns = g.chance(0.4)
+    two = g.chance(0.3)
+    changes = g.chance(0.15)
+    inside = turns and g.chance(0.6)      # the condition is declared by the turn
+    made_inside = turns and g.chance(0.85)
+    g.tag('freepaths', 'turns' if turns else 'once', 'two' if two else 'one')
+    tests = []
+    last = [None]     # the test the last release was under
+
+    def negated(t):
+        if t.startswith('not '):
+            return t[5:-1] if t[4] == '(' else t[4:]
+        return f'not ({t})' if ' ' in t else f'not {t}'
+
+    def conditions():
+        kind = 'var' if changes else 'val'
+        form = g.pick('call', 'compare', 'turn' if inside else 'compare')
+        if form == 'call':
+            b.line(f'{kind} go = cond({g.k()}{" + i" if inside else ""})')
+            tests.append('go')
+        elif form == 'turn':
+            tests.append(f'i {g.pick("==", "<")} {g.pick(1, 2)}')
+        else:
+            b.line(f'{kind} n = {g.k()}')
+            tests.append(f'n < {g.k()}')
+        if two:
+            b.line(f'val other = cond({g.k()})')
+            tests.append('other')
+
+    def test():
+        if last[0] and g.chance(0.8):
+            return negated(last[0])
+        t = g.rng.choice(tests)
+        if two and g.chance(0.25):
+            t = f'{tests[0]} {g.pick("and", "or")} other'
+        return t if g.chance(0.5) else negated(t)
+
+    def under(p, *lines):
+        if not g.chance(p):
+            for text in lines:
+                b.line(text)
+            return
+        t = test()
+        if 'free c' in lines:
+            last[0] = t
+        b.open(f'if {t}')
+        for text in lines:
+            b.line(text)
+        if g.chance(0.1):
+            b.close(' else {')
+            b.depth += 1
+            b.line(g.pick('println("other way")', 'println("{c.v}")', 'free c'))
+        b.close()
+
+    def make():
+        b.line(f'var c = heap Cell({g.rng.randrange(1, 99)})')
+
+    if not inside:
+        conditions()
+    if not made_inside:
+        make()
+    if turns:
+        b.open(f'for i in range({g.pick(2, 3)})')
+        if inside:
+            conditions()
+        if made_inside:
+            make()
+    for step in range(g.pick(2, 2, 2, 3, 4)):
+        what = 'free' if step == 0 else g.pick('free', 'use', 'use', 'both', 'both', 'renew')
+        if changes and step == 1 and tests[0][0] in 'gn':
+            b.line('go = not go' if tests[0] == 'go' else f'n = {g.k()}')
+        if what == 'both':
+            under(0.98, 'println("{c.v}")', 'free c')
+        elif what == 'renew':
+            under(0.97, 'free c', f'c = heap Cell({g.rng.randrange(1, 99)})')
+        else:
+            under(0.97, 'free c' if what == 'free' else 'println("{c.v}")')
+    if g.chance(0.25):
+        b.line('defer println("end")')
+        b.line(f'defer if {test()} {{ free c }}')
+    if turns:
+        b.close()
+    return b
+
+
+OWN['freepaths'] = area_freepaths
 
 
 def choose(g):

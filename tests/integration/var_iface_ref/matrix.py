@@ -56,7 +56,7 @@ whole value assigned to the captured parameter of the object's own type,
 for four kinds of object, by every way a function value or a task reaches
 the parameter and for every place the list can have.
 
-It builds each in the default mode and runs it under valgrind. A program
+It builds each without the checker and runs it under valgrind. A program
 
   - never makes a memory error and loses no memory (a read of a large
     implementor through a `var` parameter made a block nothing freed,
@@ -289,7 +289,7 @@ def run_one(ironc, workdir, case):
     with open(src, 'w') as f:
         f.write(source(case))
     try:
-        b = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=300)
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         return name, 'BUILD-TIMEOUT', ''
     if b.returncode != 0:
@@ -351,7 +351,7 @@ def run_written(ironc, workdir, case):
     with open(src, 'w') as f:
         f.write(text)
     try:
-        b = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=300)
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], capture_output=True, text=True, timeout=300)
         if b.returncode != 0:
             errs = [ln for ln in (b.stdout + b.stderr).splitlines() if ln.startswith('error')]
             return 'BUILD-FAILED ' + (errs[0] if errs else '')

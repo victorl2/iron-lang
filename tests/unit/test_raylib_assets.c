@@ -22,7 +22,11 @@ static int wrong;
 /* Damaged so that part of it can be used: these may load. */
 static const char *const partly[] = {
     "claims_more.wav", "claims_more.qoa", "glyphs_missing.fnt", "one_point_off_the_curve.ttf",
-    "offsets_leave_int.otf",
+    "offsets_leave_int.otf", "prediction_leaves_int.wav", "rate_of_4_ghz.ogg",
+    "division_99.mod", "loop_after_sample.mod", "loop_of_four_bytes.mod", "turns_round.mod",
+    "no_tempo.xm", "starts_again_at_200.xm", "notes_after_the_last.xm", "notes_past_the_end.xm", "row_99.xm",
+    "envelope_of_200_points.xm", "envelope_loops_at_250.xm", "loop_past_the_sample.xm", "loop_after_the_sample.xm",
+    "sample_of_4_gb.xm", "repeats_no_sample.xm", "note_below_the_first.xm", "period_0.xm", "turns_round.xm",
 };
 
 typedef struct {
