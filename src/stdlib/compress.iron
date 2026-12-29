@@ -2969,9 +2969,57 @@ func __flate_link_all(data: Bytes, from: Int, to: Int, factor: UInt64, mask: UIn
     if link.len() != 65536 or head.len() != 131072 or from < 0 or data.len() < 8 { return }
     var i = from
     while i < to {
-        val h = Int(((__flate_load_u64(data, i) * factor) >> 47) & mask)
-        link[i & 65535] = head[h]
-        head[h] = UInt16(i & 65535)
+        if i > from and i + 32 <= to and (i & 65535) <= 65504 and i + 40 <= data.len() {
+            val here = data.slice(i - 1, i + 39)
+            val as_before = Simd[UInt8, 32].load(here, 0) == Simd[UInt8, 32].load(here, 1)
+            if as_before.all() and __flate_load_u64(here, 31) == __flate_load_u64(here, 32) {
+                -- In a run of one byte the last position with these bytes is
+                -- the one before.
+                val last = Simd[UInt16, 16].iota() + Simd[UInt16, 16].splat(UInt16((i - 1) & 65535))
+                last.store(link, i & 65535)
+                val next = last + 16
+                next.store(link, (i & 65535) + 16)
+                head[Int(((__flate_load_u64(data, i) * factor) >> 47) & mask)] = UInt16((i + 31) & 65535)
+                i += 32
+                continue
+            }
+        }
+        var stop = to
+        if to - i > 32 { stop = i + 32 }
+        while i < stop {
+            val h = Int(((__flate_load_u64(data, i) * factor) >> 47) & mask)
+            link[i & 65535] = head[h]
+            head[h] = UInt16(i & 65535)
+            i += 1
+        }
+    }
+}
+
+-- How far the byte before `from` goes on, up to `end`.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_run_end(data: Bytes, from: Int, end: Int) -> Int {
+    if from < 1 or end > data.len() { return from }
+    val byte = Simd[UInt8, 32].splat(data[from - 1])
+    var i = from
+    while i + 32 <= end {
+        if not (Simd[UInt8, 32].load(data, i) == byte).all() { break }
+        i += 32
+    }
+    while i < end and data[i] == data[from - 1] { i += 1 }
+    return i
+}
+
+-- The steps of a part inside a run of one byte that goes on to `stop`,
+-- counted from the start of the part: nothing is cheaper than the byte before,
+-- as often as a match may be long.
+func __flate_plan_run(step: ViewMut[UInt32], byte: UInt8, stop: Int) {
+    step.fill(258 | 1 << 24)
+    var i = max(stop - 257, 0)
+    while i < step.len() {
+        var one: UInt32 = 1 | UInt32(byte) << 9
+        if stop - i > 2 { one = UInt32((stop - i) & 511) | 1 << 24 }
+        step[i] = one
         i += 1
     }
 }
@@ -3161,14 +3209,28 @@ func __flate_plan_steps(costs: ViewMut[UInt64], step: ViewMut[UInt32], ahead_of:
                         cost[j] = best & __FLATE_COST_ONLY
                         j += 1
                     }
+                    -- Where the match goes over a run of one byte, the byte
+                    -- before is a cheaper distance: from there on the search
+                    -- goes on.
+                    var upto = first
+                    if b != 0 {
+                        j = close
+                        while j > first and base + j >= 9 {
+                            if __flate_load_u64(near, base + j - 8) == __flate_load_u64(near, base + j - 9) {
+                                upto = j
+                                break
+                            }
+                            j -= 258
+                        }
+                    }
                     val longest = price + len_price[258]
                     j = close
-                    while j > first {
+                    while j > upto {
                         j -= 1
                         step[j] = UInt32(longest & __FLATE_TOKEN_ONLY)
                         cost[j] = cost[j + 258] + (longest & __FLATE_COST_ONLY)
                     }
-                    top = first & 4095
+                    top = upto & 4095
                     held = 0
                     rest = cost[top]
                     break
@@ -3579,13 +3641,19 @@ func __flate_deflate_run(var z: __FlateDeflater, data: Bytes, level: Int, out: V
             if linked > n { linked = n }
             -- (a last part of less than eight bytes begins after links_end)
             if from <= links_end { z.link_to(data, from + linked) }
-            z.make_prices()
-            if linked > 0 {
+            var run = 0
+            if from > 0 and n == __FLATE_DEFLATE_PART { run = __flate_run_end(data, from, min(from + n + 258, len)) - from }
+            if run < __FLATE_DEFLATE_PART { z.make_prices() }
+            if run >= __FLATE_DEFLATE_PART {
+                __flate_plan_run(z.step.view_mut(), data[from], run)
+            } elif linked > 0 {
                 val place = from & 65535
                 __flate_lay_out(z.link.view().slice(place, place + linked), UInt16((from - 1) & 65535),
                         z.back.view_mut().slice(0, linked), z.sym.view_mut().slice(0, linked))
             }
-            if from >= __FLATE_PLAN_BEFORE and linked == __FLATE_DEFLATE_PART {
+            if run >= __FLATE_DEFLATE_PART {
+                -- (planned)
+            } elif from >= __FLATE_PLAN_BEFORE and linked == __FLATE_DEFLATE_PART {
                 __flate_plan_inner(z.costs.view_mut(), z.step.view_mut(), z.back, z.sym, z.link, z.depth, data, from)
             } else {
                 __flate_plan_edge(z.costs.view_mut(), z.step.view_mut(), z.back, z.sym, z.link, z.depth, data, from, n, linked)
@@ -3594,7 +3662,7 @@ func __flate_deflate_run(var z: __FlateDeflater, data: Bytes, level: Int, out: V
             var next = from + n + __FLATE_DEFLATE_PART
             if next > links_end { next = links_end }
             at = __flate_follow(z, data, at, from, from + n, next)
-            __flate_learn(z.seen.view().slice(0, 320), z.learned.view_mut(), z.lately.view_mut())
+            if run < __FLATE_DEFLATE_PART { __flate_learn(z.seen.view().slice(0, 320), z.learned.view_mut(), z.lately.view_mut()) }
         }
         from += __FLATE_DEFLATE_PART
     }
