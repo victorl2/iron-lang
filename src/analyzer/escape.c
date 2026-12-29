@@ -13,6 +13,7 @@
  */
 
 #include "analyzer/escape.h"
+#include "analyzer/check_reuse.h"
 #include "analyzer/borrow_conditions.h"
 #include "analyzer/list_ownership.h"
 #include "lexer/lexer.h"
@@ -803,7 +804,7 @@ void iron_escape_analyze(Iron_Program *program, Iron_Scope *global_scope,
         /* HARD-05: cancel poll inside top-level decl loop. */
         if (iron_cancel_requested(cancel_flag)) break;
         Iron_Node *decl = program->decls[i];
-        if (!decl) continue;
+        if (!decl || iron_check_reuse_skip(decl, diags)) continue;
         switch ((int)(decl->kind)) {
             case IRON_NODE_FUNC_DECL: {
                 Iron_FuncDecl *fd = (Iron_FuncDecl *)decl;
@@ -827,6 +828,7 @@ void iron_escape_analyze(Iron_Program *program, Iron_Scope *global_scope,
         }
     }
 
+    (void)iron_check_reuse_skip(NULL, diags);
     arrfree(ctx.heap_bindings);
     arrfree(ctx.freed_names);
     arrfree(ctx.released_names);

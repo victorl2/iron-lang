@@ -267,11 +267,11 @@ patch object Math {
             -- The median of three elements. Where they lie is drawn from a
             -- fixed sequence, so that an order the input has, or gets from
             -- the exchanges below, does not make each pivot a poor one.
-            draw = draw * 6364136223846793005 + 1442695040888963407
+            draw = draw.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
             val a = xs[low + Int(draw >> 20) % (high - low)]
-            draw = draw * 6364136223846793005 + 1442695040888963407
+            draw = draw.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
             val b = xs[low + Int(draw >> 20) % (high - low)]
-            draw = draw * 6364136223846793005 + 1442695040888963407
+            draw = draw.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
             val c = xs[low + Int(draw >> 20) % (high - low)]
             pivot = max(min(a, b), min(max(a, b), c))
             -- Three parts: below the pivot, equal to it, above it.

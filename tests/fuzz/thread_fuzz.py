@@ -2303,8 +2303,8 @@ CASES = {
     '1830_turn_one_lock': _case(
         ('decl', 'mutex', 'lock', None),
         ('pfor', [('acc', 'guard', 'lock', 'w'), ('acc', 'locked', 'lock', 'w')])),
-    # #1731, not closed: a function given the handle a global holds writes
-    # through it, which is no write of the global.
+    # #1731, closed by #3664: a function given the handle a global holds
+    # writes through it, which is a write of the global.
     '1731_global_handle_argument': _gcase(
         [[('ga', 'cell')]],
         ('spawn', 't', [('acc', 'g:arg', 'ga', 'w')]),
@@ -2561,7 +2561,7 @@ NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '
            '1829_awaited_then_read', '1763_threadsafe_field_under_lock',
            '1763_unfollowed_first_thread', '2168_awaited_then_written', '1830_turn_readers',
            '1830_turn_own_object', '1830_turn_one_lock', '2175_reads_unwritten'}
-GAPS = {'1731_global_handle_argument': 'docs/dev/BORROW-CHECK.md, #1731'}
+GAPS = {}
 
 
 def cases(ironc, outdir, handles=False):
