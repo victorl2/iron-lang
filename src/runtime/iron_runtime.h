@@ -1300,7 +1300,7 @@ void   iron_lent_guard_to_element(const void *key);
  * does not reach (#3688). */
 bool   iron_lent_in_round(const void *place, size_t size);
 #define IRON_LENT_IN_ROUND(place, size)                                             \
-    (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&          \
+    (IRON_LENT_GUARDS() &&                                                          \
      iron_lent_in_round((const void *)(place), (size_t)(size)))
 void   iron_lent_home_gone(const void *home);
 /* The same for a loop over a view (#3105), which reads its elements where
