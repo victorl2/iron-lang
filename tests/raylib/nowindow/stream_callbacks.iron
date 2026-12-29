@@ -1,0 +1,43 @@
+-- The callback of a stream and its processors are given to the stream they
+-- are called on (#1998), in both call forms.
+-- audio: null
+
+import raylib
+import atomic
+import time
+
+func heard(what: String, frames: AtomicInt) {
+    for i in range(6000) {
+        if frames.get() > 0 { break }
+        Time.sleep(10)
+    }
+    println("{what}: {frames.get() > 0}")
+}
+
+func main() -> Int32 {
+    Window.set_trace_log_level(TraceLogLevel.ERROR)
+    Audio.init()
+    val first = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1))
+    val second = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1))
+    val a = AtomicInt.new(0)
+    val b = AtomicInt.new(0)
+    val c = AtomicInt.new(0)
+    val d = AtomicInt.new(0)
+    first.set_callback(func(buffer: Int, frames: UInt32) { a.add(Int(frames)) })
+    first.attach_processor(func(buffer: Int, frames: UInt32) { b.add(Int(frames)) })
+    AudioStream.set_callback(second, func(buffer: Int, frames: UInt32) { c.add(Int(frames)) })
+    AudioStream.attach_processor(second, func(buffer: Int, frames: UInt32) { d.add(Int(frames)) })
+    first.play()
+    heard("stream.set_callback", a)
+    heard("stream.attach_processor", b)
+    println("the other stream is silent: {c.get() == 0 and d.get() == 0}")
+    second.play()
+    heard("AudioStream.set_callback", c)
+    heard("AudioStream.attach_processor", d)
+    first.detach_processor()
+    second.detach_processor()
+    first.unload()
+    second.unload()
+    Audio.close()
+    return Int32(0)
+}

@@ -1,0 +1,19 @@
+good/square.obj: true 2 meshes, 0 animations
+good/square.glb: true 1 meshes, 0 animations
+good/triangle.gltf: true 1 meshes, 0 animations
+good/bones.glb: true 1 meshes, 1 animations
+good/square.iqm: true 1 meshes, 1 animations
+good/voxels.vox: true 1 meshes, 0 animations
+bad/corner_9.obj: false 0 meshes, 0 animations
+bad/no_face.obj: false 0 meshes, 0 animations
+bad/index_9.glb: false 0 meshes, 0 animations
+bad/buffer_missing.gltf: false 0 meshes, 0 animations
+bad/node_of_itself.glb: false 0 meshes, 0 animations
+bad/index_9.iqm: false 0 meshes, 1 animations
+bad/magic_only.iqm: false 0 meshes, 0 animations
+bad/size_0.vox: false 0 meshes, 0 animations
+bad/magic_only.vox: false 0 meshes, 0 animations
+good/square.mtl: 2 materials
+good/forty_materials.mtl: 40 materials
+bad/no_material.mtl: 0 materials
+bad/zeros.mtl: 1 materials

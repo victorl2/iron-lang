@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-int iron_test(const char *dir_path);
+int iron_test(const char *dir_path, bool dev);
 
 /* Whether the file declares `func main(` at the start of a line. */
 bool iron_file_defines_main(const char *path);
@@ -19,6 +19,7 @@ typedef struct {
     bool        allocations;  /* --allocations */
     const char *warmup;       /* its value: passes of a region that do not count */
     const char *replay_command;   /* what the report puts before `--replay` */
+    bool        dev;      /* --dev: the C is compiled without optimization */
 } IronTestOpts;
 
 /* Builds `source` as a test binary (`test "name" { ... }` blocks), runs each
