@@ -1126,6 +1126,54 @@ GAP_PROGRAMS["map_in_array_loop_variable"] = (3029, map_program(
     "", "var m: Map[Int, Box[Pt]]", _MAP_INIT, "m.get(0).unwrap().a", "m.get(0).unwrap().a = 70", loop=True))
 
 
+# The variable of a loop over an array of fixed size or a bounded vector, or a
+# part of it, lent to a function of the program that writes the array itself:
+# the copy the loop owns has the buffers of the array, and nothing was kept for
+# the call (#3098). A list stopped.
+def named_in_array_loop(array, part):
+    return """object Wide {
+    var r: Int
+    var xs: [Int]
+    init(r: Int) {
+        self.r = r
+        self.xs = [r]
+    }
+}
+object Outer {
+    var n: Int
+    var w: Wide
+    init(r: Int) {
+        self.n = r
+        self.w = Wide(r)
+    }
+}
+var ws: %s = [Outer(3), Outer(4)]
+func write() {
+    ws[0].w.r += 100
+    ws[0].w.xs[0] = 70
+}
+func read(%s) -> Int {
+    write()
+    return %s.xs[0] * 10 + %s.r
+}
+func main() {
+    println("direct 33")
+    for x in ws {
+        val got = read(%s)
+        println("callee {got}")
+        break
+    }
+    println("end")
+}
+""" % ((array,) + (("v: Wide", "v", "v", "x.w") if part else ("v: Outer", "v.w", "v.w", "x")))
+
+
+for _array, _named in (("[Outer; 2]", "array"), ("[Outer; <=4]", "bounded_vector")):
+    for _part in (False, True):
+        GAP_PROGRAMS["named_in_%s_loop%s" % (_named, "_part" if _part else "")] = (
+            3098, named_in_array_loop(_array, _part))
+
+
 def gap_program(name):
     if name in GAP_PROGRAMS:
         return GAP_PROGRAMS[name][1]
@@ -1484,7 +1532,9 @@ CLOSED = ["plain_object", "handed_out_before", "readonly_receiver", "object_para
           "closure_holds_box_pointer", "readonly_method_writes_box",
           "lists_nested_15_var_parameter", "chain_of_17_objects",
           "map_box_cell", "map_box_cell_in_element", "map_below_20_objects",
-          "map_value_of_20_objects", "map_in_array_loop_variable"]
+          "map_value_of_20_objects", "map_in_array_loop_variable",
+          "named_in_array_loop", "named_in_array_loop_part", "named_in_bounded_vector_loop",
+          "named_in_bounded_vector_loop_part"]
 
 
 # ── A task started under the call (#3029) ───────────────────────────────────

@@ -40,6 +40,8 @@ typedef struct { IronLIR_BlockId key; IronLIR_BlockId value; } HirLir_DomEntry;
 /* ── Per-variable alloca tracking ────────────────────────────────────────── */
 typedef struct { IronHIR_VarId key; IronLIR_ValueId value; } VarAllocaEntry;
 typedef struct { IronHIR_VarId key; IronLIR_ValueId value; } VarValEntry;
+/* A value of loop_vars. */
+#define LOOP_VAR_PINNED_COPY 2
 /* A FileHandle bound by a match arm: the binding names the payload in the
  * matched value, so a read of it sees what `close()` did to that payload. */
 typedef struct {
@@ -546,7 +548,9 @@ typedef struct {
 
     /* Variable maps (per-function, reset each function) */
     VarAllocaEntry  *var_alloca_map;  /* HIR VarId -> LIR alloca ValueId */
-    VarValEntry     *loop_vars;       /* for-loop variables: they borrow list elements */
+    /* for-loop variables: they borrow list elements (LOOP_VAR_PINNED_COPY:
+     * an element of the copy the loop made of an array) */
+    VarValEntry     *loop_vars;
     /* for-loop variable -> where its loop reads the element (ForVarElement) */
     struct { IronHIR_VarId key; struct ForVarElement value; } *for_var_elements;
     /* The `for` variables of the loops being lowered that nothing keeps for
@@ -3360,6 +3364,20 @@ static struct ViewRound *view_keep_round_of(HIR_to_LIR_Ctx *ctx, const IronHIR_E
 static bool var_is_capture(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid);
 static HoldKind operand_hold_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e);
 
+/* Whether operand `e` is the variable of a loop over an array of fixed size
+ * or a bounded vector whose copy has its buffers pinned (LOOP_COPY_PINS), or
+ * a part of it. The pin keeps the buffers where they are and says nothing of
+ * what is written into them, and there is no element to keep the variable by
+ * (for_element_place): a callee that writes the array writes the buffers the
+ * variable was lent with, so a call keeps the variable as it keeps an
+ * element of a list (#3098). */
+static bool operand_of_pinned_copy(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    const IronHIR_Expr *var = variable_in_bytes(e);
+    if (!var) return false;
+    ptrdiff_t li = hmgeti(ctx->loop_vars, var->ident.var_id);
+    return li >= 0 && ctx->loop_vars[li].value == LOOP_VAR_PINNED_COPY;
+}
+
 /* Whether operand `e` is a part of the variable of a `for` loop over
  * interface values that no other keep answers for (#3027): the variable
  * read as one of its implementors (narrowed by `is`, the binding of an arm
@@ -3566,7 +3584,8 @@ static int operand_needs_hold_in(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n,
     /* (The hold of the place a view was read out of parks what is released
      * there; it does not keep the callee from reading a number written
      * there.) */
-    if (!by_copy && !beside_view && !reached && !in_round && !match_subject_needs_hold(ctx, e, NULL))
+    if (!by_copy && !beside_view && !reached && !in_round && !match_subject_needs_hold(ctx, e, NULL) &&
+        !(kind == HOLD_LENT && operand_of_pinned_copy(ctx, e)))
         return HOLD_NO;
     if (kind == HOLD_PLACE || kind == HOLD_LENT || guarded) return HOLD_YES;
     /* An object converted to an interface at the call (#2572): the callee
@@ -17190,7 +17209,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         }
         /* The loop variable borrows each element from the list: returning
          * it hands the caller a copy instead of moving the slot. */
-        hmput(ctx->loop_vars, stmt->for_loop.var_id, 1);
+        hmput(ctx->loop_vars, stmt->for_loop.var_id,
+              loop_done != IRON_LIR_VALUE_INVALID ? LOOP_VAR_PINNED_COPY : 1);
         Iron_Type *int_type  = iron_type_make_primitive(IRON_TYPE_INT);
 
         /* Alloca for loop index */

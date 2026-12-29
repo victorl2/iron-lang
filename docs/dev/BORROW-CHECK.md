@@ -11199,6 +11199,13 @@ the walk and the record above did not reach.
     prune pins and holds leave such a keep alone, and
     `emit_prescan_lent_ranges` counts it only for a block it leaves shared
     (below), which is pinned and recorded.
+  - **The variable of a loop over an array** of fixed size or a bounded
+    vector, and a part of it, is kept for a call as an element of a list is
+    (`operand_of_pinned_copy`, `hir_to_lir.c`). The loop pins the buffers
+    of the array and no operand was kept beside that, so there was nothing
+    to copy; and a function of the program that wrote the array itself was
+    not stopped either: the callee read `703` where the loop over a list
+    stopped (`around_named_in_*_loop*`, `order_array_loops`).
   - **The copy** (`emit_lent_copy_value`) is made of bytes, block by block:
     `<T>_lent_copy` and `<T>_lent_uncopy` for each object, interface, enum
     and list of interface values, written on first use. Counted parts are

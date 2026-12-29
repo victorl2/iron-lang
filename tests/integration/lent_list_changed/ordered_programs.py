@@ -874,3 +874,87 @@ linked 33
 wood 3123
 now 70 70 4 70
 """)
+PROGRAMS["order_array_loops"] = ("""// The variable of a loop over an array of fixed size or a bounded vector is
+// read out of a copy the loop owns, which has the buffers of the array: a call
+// that is given the variable, or a part of it, copies it as it copies an
+// element of a list (#3098).
+object Wide {
+    var r: Int
+    var xs: [Int]
+    init(r: Int) {
+        self.r = r
+        self.xs = [r]
+    }
+    readonly func total() -> Int { return self.xs[0] * 10 + self.r }
+    readonly func locked_total() -> Int {
+        sync()
+        return self.total()
+    }
+}
+object Outer {
+    var n: Int
+    var w: Wide
+    init(r: Int) {
+        self.n = r
+        self.w = Wide(r)
+    }
+}
+val m = Mutex[Int](0)
+var arr: [Wide; 2] = [Wide(3), Wide(4)]
+var vec: [Wide; <=4] = [Wide(3), Wide(4)]
+var parts: [Outer; 2] = [Outer(3), Outer(4)]
+var nested: [[Wide; 2]; 1] = [[Wide(3), Wide(4)]]
+func write() {
+    arr[0].r = 70
+    arr[0].xs[0] = 70
+    vec[0].r = 70
+    vec[0].xs[0] = 70
+    parts[0].w.r = 70
+    parts[0].w.xs[0] = 70
+    nested[0][0].r = 70
+    nested[0][0].xs[0] = 70
+}
+func reset() {
+    arr[0] = Wide(3)
+    vec[0] = Wide(3)
+    parts[0] = Outer(3)
+    nested[0][0] = Wide(3)
+}
+func sync() {
+    m.lock().set(0)
+    spawn("writer") {
+        write()
+        m.lock().set(1)
+    }
+    while m.lock().get() == 0 {}
+}
+func go(v: Wide) -> Int {
+    sync()
+    return v.total()
+}
+func main() {
+    for w in arr { println("array {go(w)}") }
+    reset()
+    for w in arr { println("receiver {w.locked_total()}") }
+    reset()
+    for w in vec { println("vector {go(w)}") }
+    reset()
+    for p in parts { println("part {go(p.w)}") }
+    reset()
+    for row in nested {
+        for w in row { println("nested {go(w)}") }
+    }
+    println("now {arr[0].total()} {vec[0].total()} {parts[0].w.total()} {nested[0][0].total()}")
+}
+""", """array 33
+array 44
+receiver 33
+receiver 44
+vector 33
+vector 44
+part 33
+part 44
+nested 33
+nested 44
+now 770 770 770 770
+""")
