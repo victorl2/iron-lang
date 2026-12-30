@@ -1,0 +1,289 @@
+-- Zlib.compress_into and Zlib.decompress_into, which are written in Iron,
+-- beside Zlib.compress and Zlib.decompress, whose failures are zlib's own.
+--
+--   zlib_buffers edges              data at the edges of the format, every level
+--   zlib_buffers malformed          streams cut and changed at every place
+--   zlib_buffers fuzz ROUNDS SEED   streams changed at random
+--   zlib_buffers files FILE...      each file at every level, read back
+--
+-- Around every output there are bytes that must not change.
+import compress
+import io
+import os
+
+val GUARD = 64
+
+object Rng {
+    var state: UInt64
+
+    init(seed: Int) { self.state = UInt64(seed) * 0x9E3779B97F4A7C1 + 0x3279 }
+
+    func next() -> UInt64 {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 7
+        self.state ^= self.state << 17
+        return self.state
+    }
+
+    func below(n: Int) -> Int { return Int((self.next() >> 1) % UInt64(n)) }
+
+    func byte() -> UInt8 { return UInt8((self.next() >> 32) & 255) }
+}
+
+func fail(what: String) {
+    println("FAIL {what}")
+    OS.exit(1)
+}
+
+func guarded(length: Int) -> [UInt8] { return fill(length + 2 * GUARD, UInt8(0xA5)) }
+
+func check_guards(room: View[UInt8], what: String) {
+    for i in range(GUARD) {
+        if room[i] != 0xA5 or room[room.len() - 1 - i] != 0xA5 { fail("{what}: a byte outside the output changed") }
+    }
+}
+
+func same(a: Bytes, b: Bytes) -> Bool {
+    if a.len() != b.len() { return false }
+    for i in range(a.len()) {
+        if a[i] != b[i] { return false }
+    }
+    return true
+}
+
+func said(r: Result[Int, CompressError]) -> String {
+    match r {
+        Result.Ok(n) -> { return "ok {n}" }
+        Result.Err(e) -> { return Compress.describe(e) }
+    }
+    return ""
+}
+
+func text_of(data: Bytes) -> String {
+    var b = StringBuilder.with_capacity(data.len())
+    b.push_bytes(data)
+    return b.finish()
+}
+
+-- `data` at `level`, read back by zlib and by Iron. The length of the stream.
+func trip(data: Bytes, level: Int, what: String) -> Int {
+    val most = Zlib.bound(data.len())
+    var room = guarded(most)
+    val size = Zlib.compress_into(data, level, room.view_mut().slice(GUARD, GUARD + most)).expect(what)
+    check_guards(room, what)
+    val stream = room.view().slice(GUARD, GUARD + size)
+    match Zlib.decompress(text_of(stream)) {
+        Result.Ok(back) -> { if not same(back.bytes(), data) { fail("{what}: zlib reads other data") } }
+        Result.Err(e) -> { fail("{what}: zlib says {Compress.describe(e)}") }
+    }
+    var plain = guarded(data.len())
+    val got = said(Zlib.decompress_into(stream, plain.view_mut().slice(GUARD, GUARD + data.len())))
+    if got != "ok {data.len()}" { fail("{what}: {got}") }
+    check_guards(plain, what)
+    if not same(plain.view().slice(GUARD, GUARD + data.len()), data) { fail("{what}: Iron reads other data") }
+    if data.len() > 0 {
+        val short = said(Zlib.decompress_into(stream, plain.view_mut().slice(GUARD, GUARD + data.len() - 1)))
+        if short != "the result is larger than {data.len() - 1} bytes" { fail("{what}, one byte short: {short}") }
+    }
+    if data.len() < 100000 {
+        -- A buffer of the stream's length is enough, and one byte less is not.
+        var exact = guarded(size)
+        val fits = said(Zlib.compress_into(data, level, exact.view_mut().slice(GUARD, GUARD + size)))
+        if fits != "ok {size}" or not same(exact.view().slice(GUARD, GUARD + size), stream) { fail("{what}, exact room: {fits}") }
+        check_guards(exact, what)
+        val less = said(Zlib.compress_into(data, level, exact.view_mut().slice(GUARD, GUARD + size - 1)))
+        if less != "the result is larger than {size - 1} bytes" { fail("{what}, too little room: {less}") }
+    }
+    return size
+}
+
+-- What Iron says of `stream`, given `room` bytes, is what zlib says of it.
+func compare(stream: Bytes, room: Int, what: String) -> Bool {
+    var out = guarded(room)
+    val got = Zlib.decompress_into(stream, out.view_mut().slice(GUARD, GUARD + room))
+    check_guards(out, what)
+    match Zlib.decompress(text_of(stream)) {
+        Result.Ok(data) -> {
+            val n = data.byte_len()
+            if n > room {
+                if said(got) != "the result is larger than {room} bytes" { fail("{what}: {said(got)} for {n} bytes") }
+                return true
+            }
+            if said(got) != "ok {n}" { fail("{what}: zlib reads {n} bytes, Iron: {said(got)}") }
+            if not same(out.view().slice(GUARD, GUARD + n), data.bytes()) { fail("{what}: other data") }
+            return true
+        }
+        Result.Err(e) -> {
+            val want = Compress.describe(e)
+            val have = said(got)
+            -- (what comes first where the room ends before the fault)
+            if have != want and have != "the result is larger than {room} bytes" { fail("{what}: zlib says {want}, Iron: {have}") }
+        }
+    }
+    return false
+}
+
+func sample(kind: Int, n: Int, var rng: Rng) -> [UInt8] {
+    var data = fill(n, UInt8(0))
+    var i = 0
+    if kind == 7 {
+        -- Runs of one byte of every length, with a few others between them.
+        while i < n {
+            val end = min(n, i + 1 + rng.below(1 << rng.below(15)))
+            val b = UInt8(rng.below(3) & 3)
+            while i < end {
+                data[i] = b
+                i += 1
+            }
+            for k in range(rng.below(12)) {
+                if i < n { data[i] = rng.byte() }
+                i += 1
+            }
+        }
+        return data
+    }
+    while i < n {
+        var b: UInt8 = 97
+        if kind == 1 { b = rng.byte() }
+        if kind == 2 { b = "9:30,1050.25\n".bytes()[i % 13] }
+        if kind == 3 { b = UInt8((97 + rng.below(4)) & 255) }
+        if kind == 4 { b = UInt8((i >> 3) & 255) }
+        if kind == 5 {
+            b = rng.byte()
+            if i >= 300 and (i / 700) % 3 != 0 { b = data[i - 1 - i % 299] }
+        }
+        if kind == 6 {
+            -- Kinds in turn, each long enough for blocks of its own.
+            val turn = (i / 9000) % 4
+            if turn == 1 { b = rng.byte() }
+            if turn == 2 { b = UInt8((97 + rng.below(3)) & 255) }
+            if turn == 3 and i >= 32768 { b = data[i - 32768] }
+        }
+        data[i] = b
+        i += 1
+    }
+    return data
+}
+
+func edges() {
+    var rng = Rng(1)
+    var made = 0
+    var total = 0
+    for kind in range(8) {
+        for n in [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 63, 64, 65, 66, 95, 96, 97, 127, 257, 258, 259, 260, 1023,
+                  1024, 1025, 4088, 4095, 4096, 4097, 4103, 4104, 4105, 8192, 32767, 32768, 32769, 32776, 32777, 36864,
+                  36872, 36880, 40961, 65535, 65536, 65537, 200001] {
+            val data = sample(kind, n, rng)
+            for level in [1, 2, 6, 7, 9] {
+                total += trip(data, level, "kind {kind}, {n} bytes, level {level}")
+                made += 1
+            }
+        }
+    }
+    -- Lines that are nearly all one byte, and the same in what is not: the byte
+    -- before is a cheaper distance than the line before. zlib makes 3,773
+    -- bytes of them at level 6.
+    var lines = fill(1500000, UInt8(0))
+    for i in range(lines.len()) {
+        if i % 2500 < 400 and i % 2500 % 7 == 0 { lines[i] = UInt8(max(i % 2500 / 7 * 37 & 255, 1) & 255) }
+    }
+    val size = trip(lines, 6, "lines of zeros")
+    if size > 3900 { fail("lines of zeros: {size} bytes") }
+    println("edges OK {made} {total}")
+}
+
+func malformed() {
+    var rng = Rng(2)
+    var seen = 0
+    for kind in [2, 3, 5] {
+        for level in [1, 6] {
+            val data = sample(kind, 700, rng)
+            var room = fill(Zlib.bound(700), UInt8(0))
+            val size = Zlib.compress_into(data, level, room.view_mut()).expect("compress")
+            val stream = room.view().slice(0, size)
+            for n in range(size) {
+                compare(stream.slice(0, n), 5000, "kind {kind} level {level} cut at {n}")
+                seen += 1
+            }
+            var changed = fill(size, UInt8(0))
+            for at in range(size) {
+                for bit in range(8) {
+                    changed.view_mut().copy_from(stream)
+                    changed[at] = changed[at] ^ UInt8((1 << bit) & 255)
+                    compare(changed, 5000, "kind {kind} level {level} byte {at} bit {bit}")
+                    seen += 1
+                }
+            }
+            var longer = fill(size + 1, UInt8(0))
+            longer.view_mut().slice(0, size).copy_from(stream)
+            if said(Zlib.decompress_into(longer, room.view_mut())) != "the compressed data is corrupt" { fail("a byte after the stream") }
+        }
+    }
+    println("malformed OK {seen}")
+}
+
+func fuzz(rounds: Int, seed: Int) {
+    var rng = Rng(seed)
+    var seeds: [[UInt8]] = []
+    for kind in range(8) {
+        for level in [1, 6, 9] {
+            val data = sample(kind, 200 + rng.below(12000), rng)
+            var room = fill(Zlib.bound(data.len()), UInt8(0))
+            val size = Zlib.compress_into(data, level, room.view_mut()).expect("compress")
+            var stream = fill(size, UInt8(0))
+            stream.view_mut().copy_from(room.view().slice(0, size))
+            seeds.push(stream.take())
+        }
+    }
+    var good = 0
+    for round in range(rounds) {
+        val from = rng.below(seeds.len())
+        val size = seeds[from].len()
+        var stream = fill(size, UInt8(0))
+        stream.view_mut().copy_from(seeds[from])
+        for k in range(rng.below(4)) {
+            -- Most changes at the start, where the codes are.
+            var at = rng.below(size)
+            if rng.below(2) == 0 { at = at % 80 }
+            val how = rng.below(4)
+            if how == 0 { stream[at % size] = rng.byte() }
+            if how == 1 { stream[at % size] = stream[at % size] ^ UInt8((1 << rng.below(8)) & 255) }
+            if how == 2 {
+                val other = rng.below(seeds.len())
+                var n = rng.below(60)
+                val begin = rng.below(seeds[other].len())
+                for i in range(n) {
+                    if at + i < size and begin + i < seeds[other].len() { stream[at + i] = seeds[other][begin + i] }
+                }
+            }
+            if how == 3 { stream[at % size] = 255 }
+        }
+        var end = size
+        if rng.below(8) == 0 { end = rng.below(size + 1) }
+        var room = 40000
+        if rng.below(4) == 0 { room = rng.below(13000) }
+        if compare(stream.view().slice(0, end), room, "seed {seed} round {round}") { good += 1 }
+        -- The bytes as data.
+        if round % 16 == 0 { trip(stream, 1 + rng.below(9), "seed {seed} round {round} as data") }
+    }
+    println("fuzz OK {rounds} {good}")
+}
+
+func files(paths: View[String]) {
+    for path in paths {
+        val data = IO.read_file_max(path, 1 << 30).expect("the file can be read")
+        for level_ in range(9) {
+            val size = trip(data.bytes(), level_ + 1, "{path} level {level_ + 1}")
+            println("{path} {level_ + 1} {data.byte_len()} {size}")
+        }
+    }
+    println("files OK {paths.len()}")
+}
+
+func main(args: [String]) {
+    if args.len() == 0 { fail("usage: zlib_buffers edges|malformed|fuzz ROUNDS SEED|files FILE...") }
+    if args[0] == "edges" { edges() }
+    if args[0] == "malformed" { malformed() }
+    if args[0] == "fuzz" { fuzz(args[1].to_int().expect("rounds"), args[2].to_int().expect("a seed")) }
+    if args[0] == "files" { files(args.view().slice(1, args.len())) }
+}

@@ -9,14 +9,14 @@ import raylib
 import os
 
 func picture(c: Color) -> Texture {
-    return Image.color(Int32(8), Int32(8), c).to_texture()
+    return Image.color(Int32(8), Int32(8), c).to_texture().expect("to_texture")
 }
 
 func main() -> Int32 {
     Window.set_trace_log_level(TraceLogLevel.NONE)
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
-    Window.init(Int32(64), Int32(64), "freed_gpu_resources")
-    val shader = Shader.load("", "tests/assets/shaders/grayscale.fs")
+    Window.init(Int32(64), Int32(64), "freed_gpu_resources").expect("Window.init")
+    val shader = Shader.load("", "tests/assets/shaders/grayscale.fs").expect("Shader.load")
     val tex = picture(RED)
     if c == "live" {
         -- The next texture has the name of the one before it.
@@ -40,7 +40,7 @@ func main() -> Int32 {
         model.unload()
         println("{model.is_valid()}")
         -- raylib's own shader and font are never unloaded.
-        val standard = Shader.load("", "")
+        val standard = Shader.load("", "").expect("Shader.load")
         standard.unload()
         println("{standard.is_valid()}")
         val font = Font.default()
@@ -70,7 +70,7 @@ func main() -> Int32 {
         tex.draw(Int32(0), Int32(0), WHITE)
     }
     if c == "render_texture_part" {
-        val target = RenderTexture.load(Int32(8), Int32(8))
+        val target = RenderTexture.load(Int32(8), Int32(8)).expect("RenderTexture.load")
         target.unload()
         target.texture.draw(Int32(0), Int32(0), WHITE)
     }
@@ -89,7 +89,7 @@ func main() -> Int32 {
         cube.draw(material, Matrix.identity())
     }
     if c == "model_after" {
-        val model = Model.load("tests/assets/models/cube.obj")
+        val model = Model.load("tests/assets/models/cube.obj").expect("Model.load")
         println("{model.is_valid()}")
         model.unload()
         model.draw(Vector3.zero(), Float32(1.0), WHITE)

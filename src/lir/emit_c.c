@@ -7608,6 +7608,7 @@ static void emit_debug_list_check(Iron_StrBuf *sb, const EmitDebugListCall *d, i
     free(call);
 }
 
+static bool g_emit_virtual_tasks = false;
 static bool g_emit_line_directives;
 static bool g_emit_count_allocations;
 
@@ -15433,6 +15434,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_val(sb, instr->id);
             iron_strbuf_appendf(sb, ";\n");
         }
+        /* A C library may call back, and what it holds then belongs to the OS
+         * thread: a wait under it must not move the task to another (#3655). */
+        if (is_extern_call && g_emit_virtual_tasks) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "IRON_FOREIGN_ENTER();\n");
+        }
         emit_indent(sb, ind);
         if (sret_call) {
             /* The result is written through the first argument. */
@@ -15777,7 +15784,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *cfn0 = emit_find_ir_func(ctx, callee_ir_name ? callee_ir_name
                                                                            : callee_any_name);
                 Iron_Type *p0t = (cfn0 && cfn0->param_count > 0) ? cfn0->params[0].type : NULL;
-                if (fn->is_mut_receiver_method && arg_id == 1 && column_object(ctx, p0t)) {
+                /* `self` of the enclosing method is a pointer: a callee that
+                 * takes its receiver by value, a method of a `nocopy` object
+                 * written in C among them, is given what it points to. */
+                if (fn->is_mut_receiver_method && arg_id == 1 && p0t &&
+                    (column_object(ctx, p0t) ||
+                     (p0t->kind == IRON_TYPE_OBJECT && !cfn0->is_mut_receiver_method &&
+                      !(cfn0->param_is_lent && cfn0->param_is_lent[0]) &&
+                      !(cfn0->param_is_var && cfn0->param_is_var[0])))) {
                     emit_read_place(sb, ctx, p0t, arg_id);
                     continue;
                 }
@@ -16198,6 +16212,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_insert_text(sb, call_text_at, iron_strbuf_get(&decls), decls.len);
             iron_strbuf_free(&decls);
             arrfree(lent_cells);
+        }
+        if (is_extern_call && g_emit_virtual_tasks) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "iron_foreign_leave();\n");
         }
         if (c_optional_ptr) {
             unsigned id = (unsigned)instr->id;
@@ -23637,6 +23655,8 @@ static bool array_lit_elems_all_objects(IronLIR_Func *fn, IronLIR_Instr *lit) {
 }
 
 /* ── Main entry point ─────────────────────────────────────────────────────── */
+
+void iron_lir_emit_set_virtual_tasks(bool on) { g_emit_virtual_tasks = on; }
 
 const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                             Iron_DiagList *diags,

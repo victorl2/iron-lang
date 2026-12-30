@@ -448,8 +448,10 @@ IRON_INTR_FN Iron_View_uint8_t iron_string_bytes(const Iron_String *s) {
 Iron_String iron_bytes_to_string(Iron_View_uint8_t b);   /* lossy: U+FFFD */
 bool        iron_bytes_valid_utf8(Iron_View_uint8_t b);
 bool        iron_bytes_to_text(Iron_View_uint8_t b, Iron_String *out);  /* false: not UTF-8 */
-/* FileHandle.read_into (iron_os.c). */
+/* FileHandle.read_into and read_into_at (iron_os.c). */
 int64_t     Iron_filehandle__read_into(int64_t fd, int64_t stamp, Iron_View_uint8_t out);
+int64_t     Iron_filehandle__read_into_at(int64_t fd, int64_t stamp, int64_t offset,
+                                          Iron_View_uint8_t out);
 Iron_String iron_bytes_to_string_exact(Iron_View_uint8_t b);
 
 IRON_INTR_FN int64_t iron_bytes_index_of(Iron_View_uint8_t b, uint8_t x) {
