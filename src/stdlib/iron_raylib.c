@@ -1725,13 +1725,23 @@ void Iron_draw_circle(int32_t cx, int32_t cy, float r, struct Iron_Color color) 
     DrawCircle((int)cx, (int)cy, r, rl);
 }
 
+/* A shape is drawn with one step for each segment, side, ring and slice,
+ * and raylib takes any count: 2^30 of them take hours. The count is held
+ * to more than a screen can show (#1974). The rings and the slices of a
+ * sphere or a capsule multiply, and each line of a grid is one of its own. */
+enum { iron_rl_draw_segments = 4096, iron_rl_draw_rings = 1024, iron_rl_draw_grid = 65536 };
+
+static int at_most(int32_t count, int most) {
+    return count < most ? (int)count : most;
+}
+
 void Iron_draw_circle_sector(struct Iron_Vector2 center, float r, float start, float end, int32_t segments, struct Iron_Color color) {
     IRON_RL_NEED_WINDOW("Draw.circle_sector");
     Vector2 ct;
     Color cl;
     memcpy(&ct, &center, sizeof(Vector2));
     memcpy(&cl, &color,  sizeof(Color));
-    DrawCircleSector(ct, r, start, end, (int)segments, cl);
+    DrawCircleSector(ct, r, start, end, at_most(segments, iron_rl_draw_segments), cl);
 }
 
 void Iron_draw_circle_sector_lines(struct Iron_Vector2 center, float r, float start, float end, int32_t segments, struct Iron_Color color) {
@@ -1740,7 +1750,7 @@ void Iron_draw_circle_sector_lines(struct Iron_Vector2 center, float r, float st
     Color cl;
     memcpy(&ct, &center, sizeof(Vector2));
     memcpy(&cl, &color,  sizeof(Color));
-    DrawCircleSectorLines(ct, r, start, end, (int)segments, cl);
+    DrawCircleSectorLines(ct, r, start, end, at_most(segments, iron_rl_draw_segments), cl);
 }
 
 /* raylib 6 takes the circle center as a Vector2. */
@@ -1822,7 +1832,7 @@ void Iron_draw_ring(struct Iron_Vector2 center, float inner_r, float outer_r, fl
     Color cl;
     memcpy(&ct, &center, sizeof(Vector2));
     memcpy(&cl, &color,  sizeof(Color));
-    DrawRing(ct, inner_r, outer_r, start, end, (int)segments, cl);
+    DrawRing(ct, inner_r, outer_r, start, end, at_most(segments, iron_rl_draw_segments), cl);
 }
 
 void Iron_draw_ring_lines(struct Iron_Vector2 center, float inner_r, float outer_r, float start, float end, int32_t segments, struct Iron_Color color) {
@@ -1831,7 +1841,7 @@ void Iron_draw_ring_lines(struct Iron_Vector2 center, float inner_r, float outer
     Color cl;
     memcpy(&ct, &center, sizeof(Vector2));
     memcpy(&cl, &color,  sizeof(Color));
-    DrawRingLines(ct, inner_r, outer_r, start, end, (int)segments, cl);
+    DrawRingLines(ct, inner_r, outer_r, start, end, at_most(segments, iron_rl_draw_segments), cl);
 }
 
 /* Rectangle primitives (DRAW2D-12) */
@@ -1931,7 +1941,7 @@ void Iron_draw_rectangle_rounded(struct Iron_Rectangle rec, float roundness, int
     Color c;
     memcpy(&r, &rec,   sizeof(Rectangle));
     memcpy(&c, &color, sizeof(Color));
-    DrawRectangleRounded(r, roundness, (int)segments, c);
+    DrawRectangleRounded(r, roundness, at_most(segments, iron_rl_draw_segments), c);
 }
 
 void Iron_draw_rectangle_rounded_lines(struct Iron_Rectangle rec, float roundness, int32_t segments, struct Iron_Color color) {
@@ -1940,7 +1950,7 @@ void Iron_draw_rectangle_rounded_lines(struct Iron_Rectangle rec, float roundnes
     Color c;
     memcpy(&r, &rec,   sizeof(Rectangle));
     memcpy(&c, &color, sizeof(Color));
-    DrawRectangleRoundedLines(r, roundness, (int)segments, c);
+    DrawRectangleRoundedLines(r, roundness, at_most(segments, iron_rl_draw_segments), c);
 }
 
 void Iron_draw_rectangle_rounded_lines_ex(struct Iron_Rectangle rec, float roundness, int32_t segments, float thick, struct Iron_Color color) {
@@ -1949,7 +1959,7 @@ void Iron_draw_rectangle_rounded_lines_ex(struct Iron_Rectangle rec, float round
     Color c;
     memcpy(&r, &rec,   sizeof(Rectangle));
     memcpy(&c, &color, sizeof(Color));
-    DrawRectangleRoundedLinesEx(r, roundness, (int)segments, thick, c);
+    DrawRectangleRoundedLinesEx(r, roundness, at_most(segments, iron_rl_draw_segments), thick, c);
 }
 
 /* Triangle primitives (DRAW2D-13) — 2 fixed-point variants */
@@ -1984,7 +1994,7 @@ void Iron_draw_poly(struct Iron_Vector2 center, int32_t sides, float r, float ro
     Color c;
     memcpy(&ct, &center, sizeof(Vector2));
     memcpy(&c,  &color,  sizeof(Color));
-    DrawPoly(ct, (int)sides, r, rotation, c);
+    DrawPoly(ct, at_most(sides, iron_rl_draw_segments), r, rotation, c);
 }
 
 void Iron_draw_poly_lines(struct Iron_Vector2 center, int32_t sides, float r, float rotation, struct Iron_Color color) {
@@ -1993,7 +2003,7 @@ void Iron_draw_poly_lines(struct Iron_Vector2 center, int32_t sides, float r, fl
     Color c;
     memcpy(&ct, &center, sizeof(Vector2));
     memcpy(&c,  &color,  sizeof(Color));
-    DrawPolyLines(ct, (int)sides, r, rotation, c);
+    DrawPolyLines(ct, at_most(sides, iron_rl_draw_segments), r, rotation, c);
 }
 
 void Iron_draw_poly_lines_ex(struct Iron_Vector2 center, int32_t sides, float r, float rotation, float thick, struct Iron_Color color) {
@@ -2002,7 +2012,7 @@ void Iron_draw_poly_lines_ex(struct Iron_Vector2 center, int32_t sides, float r,
     Color c;
     memcpy(&ct, &center, sizeof(Vector2));
     memcpy(&c,  &color,  sizeof(Color));
-    DrawPolyLinesEx(ct, (int)sides, r, rotation, thick, c);
+    DrawPolyLinesEx(ct, at_most(sides, iron_rl_draw_segments), r, rotation, thick, c);
 }
 
 /* Triangle array variants (DRAW2D-13 — array ABI confirmed by Task 1 probe).
@@ -6220,7 +6230,7 @@ Iron_List_float Iron_wave_load_samples(struct Iron_Wave wave) {
      * Length = frameCount × channels (raylib convention). */
     RL_USE(Wave, wave, w, &wave, "Wave.load_samples");
     float *raw = LoadWaveSamples(w);
-    int64_t n = (int64_t)(w.frameCount * w.channels);
+    int64_t n = (int64_t)w.frameCount * w.channels;
     Iron_List_float out = Iron_List_float_create_with_capacity(n);
     if (raw) {
         for (int64_t i = 0; i < n; i++) {
@@ -7189,7 +7199,7 @@ void Iron_draw_sphere_ex(struct Iron_Vector3 center, float radius,
     Color   c;
     memcpy(&ctr, &center, sizeof(Vector3));
     memcpy(&c,   &color,  sizeof(Color));
-    DrawSphereEx(ctr, radius, (int)rings, (int)slices, c);
+    DrawSphereEx(ctr, radius, at_most(rings, iron_rl_draw_rings), at_most(slices, iron_rl_draw_rings), c);
 }
 
 void Iron_draw_sphere_wires(struct Iron_Vector3 center, float radius,
@@ -7199,7 +7209,7 @@ void Iron_draw_sphere_wires(struct Iron_Vector3 center, float radius,
     Color   c;
     memcpy(&ctr, &center, sizeof(Vector3));
     memcpy(&c,   &color,  sizeof(Color));
-    DrawSphereWires(ctr, radius, (int)rings, (int)slices, c);
+    DrawSphereWires(ctr, radius, at_most(rings, iron_rl_draw_rings), at_most(slices, iron_rl_draw_rings), c);
 }
 
 /* DRAW3D-04 batch 2: cylinder (4 variants) / capsule (2 variants) /
@@ -7220,7 +7230,7 @@ void Iron_draw_cylinder(struct Iron_Vector3 position, float radius_top,
     Color   c;
     memcpy(&p, &position, sizeof(Vector3));
     memcpy(&c, &color,    sizeof(Color));
-    DrawCylinder(p, radius_top, radius_bottom, height, (int)slices, c);
+    DrawCylinder(p, radius_top, radius_bottom, height, at_most(slices, iron_rl_draw_segments), c);
 }
 
 void Iron_draw_cylinder_ex(struct Iron_Vector3 start, struct Iron_Vector3 end,
@@ -7232,7 +7242,7 @@ void Iron_draw_cylinder_ex(struct Iron_Vector3 start, struct Iron_Vector3 end,
     memcpy(&s, &start, sizeof(Vector3));
     memcpy(&e, &end,   sizeof(Vector3));
     memcpy(&c, &color, sizeof(Color));
-    DrawCylinderEx(s, e, start_radius, end_radius, (int)sides, c);
+    DrawCylinderEx(s, e, start_radius, end_radius, at_most(sides, iron_rl_draw_segments), c);
 }
 
 void Iron_draw_cylinder_wires(struct Iron_Vector3 position, float radius_top,
@@ -7243,7 +7253,7 @@ void Iron_draw_cylinder_wires(struct Iron_Vector3 position, float radius_top,
     Color   c;
     memcpy(&p, &position, sizeof(Vector3));
     memcpy(&c, &color,    sizeof(Color));
-    DrawCylinderWires(p, radius_top, radius_bottom, height, (int)slices, c);
+    DrawCylinderWires(p, radius_top, radius_bottom, height, at_most(slices, iron_rl_draw_segments), c);
 }
 
 void Iron_draw_cylinder_wires_ex(struct Iron_Vector3 start, struct Iron_Vector3 end,
@@ -7255,7 +7265,7 @@ void Iron_draw_cylinder_wires_ex(struct Iron_Vector3 start, struct Iron_Vector3 
     memcpy(&s, &start, sizeof(Vector3));
     memcpy(&e, &end,   sizeof(Vector3));
     memcpy(&c, &color, sizeof(Color));
-    DrawCylinderWiresEx(s, e, start_radius, end_radius, (int)sides, c);
+    DrawCylinderWiresEx(s, e, start_radius, end_radius, at_most(sides, iron_rl_draw_segments), c);
 }
 
 void Iron_draw_capsule(struct Iron_Vector3 start, struct Iron_Vector3 end,
@@ -7267,7 +7277,7 @@ void Iron_draw_capsule(struct Iron_Vector3 start, struct Iron_Vector3 end,
     memcpy(&s, &start, sizeof(Vector3));
     memcpy(&e, &end,   sizeof(Vector3));
     memcpy(&c, &color, sizeof(Color));
-    DrawCapsule(s, e, radius, (int)slices, (int)rings, c);
+    DrawCapsule(s, e, radius, at_most(slices, iron_rl_draw_rings), at_most(rings, iron_rl_draw_rings), c);
 }
 
 void Iron_draw_capsule_wires(struct Iron_Vector3 start, struct Iron_Vector3 end,
@@ -7279,7 +7289,7 @@ void Iron_draw_capsule_wires(struct Iron_Vector3 start, struct Iron_Vector3 end,
     memcpy(&s, &start, sizeof(Vector3));
     memcpy(&e, &end,   sizeof(Vector3));
     memcpy(&c, &color, sizeof(Color));
-    DrawCapsuleWires(s, e, radius, (int)slices, (int)rings, c);
+    DrawCapsuleWires(s, e, radius, at_most(slices, iron_rl_draw_rings), at_most(rings, iron_rl_draw_rings), c);
 }
 
 /* Pitfall 4: Vector2 size (XZ extent). */
@@ -7308,7 +7318,7 @@ void Iron_draw_ray(struct Iron_Ray ray, struct Iron_Color color) {
 /* Pitfall 6: no Color parameter. raylib draws grid in its internal gray. */
 void Iron_draw_grid(int32_t slices, float spacing) {
     IRON_RL_NEED_WINDOW("Draw.grid");
-    DrawGrid((int)slices, spacing);
+    DrawGrid(at_most(slices, iron_rl_draw_grid), spacing);
 }
 
 /* ── Models (Phase 70) ────────────────────────────────────────────── */
@@ -8579,17 +8589,17 @@ Iron_List_int32_t Iron_random_load_sequence(uint32_t count, int32_t min, int32_t
         min = low;
     }
     int *seq = LoadRandomSequence((unsigned int)count, (int)min, (int)max);
+    if (count > 0 && !seq) iron_oom_abort("Random.load_sequence");
     Iron_List_int32_t out = {0};
     out.items    = NULL;
     out.count    = 0;
     out.capacity = 0;
     if (count > 0 && seq != NULL) {
         out.items    = (int32_t *)calloc((size_t)count, sizeof(int32_t));
+        if (!out.items) iron_oom_abort("Random.load_sequence");
         out.capacity = (int64_t)count;
-        if (out.items) {
-            memcpy(out.items, seq, (size_t)count * sizeof(int32_t));
-            out.count = (int64_t)count;
-        }
+        memcpy(out.items, seq, (size_t)count * sizeof(int32_t));
+        out.count = (int64_t)count;
     }
     UnloadRandomSequence(seq);
     return out;

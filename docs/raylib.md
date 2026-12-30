@@ -847,6 +847,16 @@ call answers is what the function answers when there is nothing there:
   `AudioStream.load` take 8, 16 or 32 bits a sample;
   `AudioStream.set_buffer_size_default` takes 0 to 1048576 frames.
 <!-- unreleased -->
+- **A count of segments.** The sectors, rings, polygons, rounded rectangles,
+  cylinders and capsules of `Draw` take at most 4096 segments or sides, the
+  spheres and the capsules 1024 rings and 1024 slices, and `Draw.grid` 65536
+  slices. A larger count draws the shape with that many.
+- **A wave of any length.** `Wave.copy`, `crop` and `load_samples` take a wave
+  as long as memory holds. `Sound.from_wave` and `Wave.to_sound` are an error
+  for a sound of 4 GiB or more once it is in the device's format, and
+  `Wave.export` for a file of 2 GiB or more.
+- **A range of random values.** `Random.get_value` and `load_sequence` take
+  any two `Int32`, in either order.
 - **A rectangle or a point beside an image.** `Image.from_rectangle`, `crop`
   and `draw` use the part of a rectangle that lies on its image, in whole
   pixels. With no part left (or a NaN) `draw` returns the image as it was,
