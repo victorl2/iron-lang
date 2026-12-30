@@ -1067,20 +1067,20 @@ struct Iron_Image Iron_image__from_screen(void);
  * (width, height, text) — no color arg; output is a grayscale bitmap
  * rendered with the default font (requires Window.init() first per
  * RESEARCH Pitfall 4). */
-struct Iron_Image Iron_image_color(struct Iron_Image self, int32_t width, int32_t height, struct Iron_Color color);
-struct Iron_Image Iron_image_gradient_linear(struct Iron_Image self, int32_t width, int32_t height, int32_t direction,
+struct Iron_Image Iron_image_color(int32_t width, int32_t height, struct Iron_Color color);
+struct Iron_Image Iron_image_gradient_linear(int32_t width, int32_t height, int32_t direction,
                                               struct Iron_Color start, struct Iron_Color finish);
-struct Iron_Image Iron_image_gradient_radial(struct Iron_Image self, int32_t width, int32_t height, float density,
+struct Iron_Image Iron_image_gradient_radial(int32_t width, int32_t height, float density,
                                               struct Iron_Color inner, struct Iron_Color outer);
-struct Iron_Image Iron_image_gradient_square(struct Iron_Image self, int32_t width, int32_t height, float density,
+struct Iron_Image Iron_image_gradient_square(int32_t width, int32_t height, float density,
                                               struct Iron_Color inner, struct Iron_Color outer);
-struct Iron_Image Iron_image_checked(struct Iron_Image self, int32_t width, int32_t height, int32_t checks_x, int32_t checks_y,
+struct Iron_Image Iron_image_checked(int32_t width, int32_t height, int32_t checks_x, int32_t checks_y,
                                       struct Iron_Color c1, struct Iron_Color c2);
-struct Iron_Image Iron_image_white_noise(struct Iron_Image self, int32_t width, int32_t height, float factor);
-struct Iron_Image Iron_image_perlin_noise(struct Iron_Image self, int32_t width, int32_t height, int32_t offset_x,
+struct Iron_Image Iron_image_white_noise(int32_t width, int32_t height, float factor);
+struct Iron_Image Iron_image_perlin_noise(int32_t width, int32_t height, int32_t offset_x,
                                            int32_t offset_y, float scale);
-struct Iron_Image Iron_image_cellular(struct Iron_Image self, int32_t width, int32_t height, int32_t tile_size);
-struct Iron_Image Iron_image_text(struct Iron_Image self, int32_t width, int32_t height, Iron_String text);
+struct Iron_Image Iron_image_cellular(int32_t width, int32_t height, int32_t tile_size);
+struct Iron_Image Iron_image_text(int32_t width, int32_t height, Iron_String text);
 
 /* Image export (narrowed TEX-04). */
 bool Iron_image__export(struct Iron_Image img, Iron_String path);
@@ -1285,7 +1285,7 @@ void Iron_texture_draw_n_patch(struct Iron_Texture tex, struct Iron_NPatchInfo n
  * Pitfall 9 + 67-RESEARCH.md Open Question 2.
  * Font.load_data DEFERRED: same [UInt8] FFI blocker (raw fileData input).
  */
-struct Iron_Font Iron_font_default(struct Iron_Font self);
+struct Iron_Font Iron_font_default(void);
 struct Iron_Font Iron_font__load(Iron_String file_name);
 struct Iron_Font Iron_font__load_ex(Iron_String file_name, int32_t font_size, Iron_List_int32_t codepoints);
 struct Iron_Font Iron_font__from_image(const struct Iron_Image *image, struct Iron_Color key,
@@ -1349,9 +1349,9 @@ typedef struct {
  * then frees raylib's rectangle buffer. unload_data releases each glyph
  * image. The Iron list retains its backing storage. */
 Iron_Tuple_Image__Rectangle_
-Iron_font_gen_image_atlas(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs, int32_t font_size,
+Iron_font_gen_image_atlas(Iron_List_Iron_GlyphInfo glyphs, int32_t font_size,
                            int32_t padding, int32_t pack_method);
-void Iron_font_unload_data(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs);
+void Iron_font_unload_data(Iron_List_Iron_GlyphInfo glyphs);
 
 /* Phase 66 Font-dependent Image deferrals closed (TEX-05/07 Font variant).
  * ImageTextEx allocates a fresh Image from rendering `text` with the
@@ -1360,7 +1360,7 @@ void Iron_font_unload_data(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyph
  *
  * Font lifetime MUST outlive both calls (Pitfall 6 in 67-RESEARCH.md) —
  * raylib reads Font._recs / _glyphs internally to look up glyphs. */
-struct Iron_Image Iron_image_text_ex(struct Iron_Image self, const struct Iron_Font *font, Iron_String text,
+struct Iron_Image Iron_image_text_ex(const struct Iron_Font *font, Iron_String text,
                                       float font_size, float spacing,
                                       struct Iron_Color tint);
 struct Iron_Image Iron_image_draw_text_ex(struct Iron_Image img, const struct Iron_Font *font,
@@ -1655,7 +1655,7 @@ void Iron_audiostream_stop(struct Iron_AudioStream stream);
 void Iron_audiostream_set_volume(struct Iron_AudioStream stream, float volume);
 void Iron_audiostream_set_pitch(struct Iron_AudioStream stream, float pitch);
 void Iron_audiostream_set_pan(struct Iron_AudioStream stream, float pan);
-void Iron_audiostream_set_buffer_size_default(struct Iron_AudioStream self, int32_t size);
+void Iron_audiostream_set_buffer_size_default(int32_t size);
 
 /* Phase 73-01: AUDIO-12 callback wirings (5) — close AUDIO-12 at 19/19.
  * Consume the 16-slot Iron_Closure → AudioCallback trampoline built in
@@ -1769,7 +1769,7 @@ void Iron_draw_grid(int32_t slices, float spacing);
 
 /* MODEL-01: Model load / from_mesh / is_valid / unload */
 struct Iron_Model Iron_model__load(Iron_String file_name);
-struct Iron_Model Iron_model_from_mesh(struct Iron_Model self, const struct Iron_Mesh *mesh);
+struct Iron_Model Iron_model_from_mesh(const struct Iron_Mesh *mesh);
 bool              Iron_model_is_valid(struct Iron_Model model);
 void              Iron_model_unload(struct Iron_Model model);
 
@@ -1822,19 +1822,19 @@ void Iron_mesh_draw_instanced(struct Iron_Mesh mesh, const struct Iron_Material 
 /* MODEL-06: Mesh generation (Plan 70-03) — 11 procedural mesh constructors.
  * Plan 70-03 Task 1 lands Iron_mesh_cube as the 120 B Mesh RETURN probe.
  * Task 2 appends the remaining 10 after clang validation. */
-struct Iron_Mesh Iron_mesh_cube(struct Iron_Mesh self, float width, float height, float length);
+struct Iron_Mesh Iron_mesh_cube(float width, float height, float length);
 
 /* MODEL-06 remaining (10) */
-struct Iron_Mesh Iron_mesh_poly(struct Iron_Mesh self, int32_t sides, float radius);
-struct Iron_Mesh Iron_mesh_plane(struct Iron_Mesh self, float width, float length, int32_t res_x, int32_t res_z);
-struct Iron_Mesh Iron_mesh_sphere(struct Iron_Mesh self, float radius, int32_t rings, int32_t slices);
-struct Iron_Mesh Iron_mesh_hemi_sphere(struct Iron_Mesh self, float radius, int32_t rings, int32_t slices);
-struct Iron_Mesh Iron_mesh_cylinder(struct Iron_Mesh self, float radius, float height, int32_t slices);
-struct Iron_Mesh Iron_mesh_cone(struct Iron_Mesh self, float radius, float height, int32_t slices);
-struct Iron_Mesh Iron_mesh_torus(struct Iron_Mesh self, float radius, float size, int32_t rad_seg, int32_t sides);
-struct Iron_Mesh Iron_mesh_knot(struct Iron_Mesh self, float radius, float size, int32_t rad_seg, int32_t sides);
-struct Iron_Mesh Iron_mesh_heightmap(struct Iron_Mesh self, const struct Iron_Image *heightmap, struct Iron_Vector3 size);
-struct Iron_Mesh Iron_mesh_cubicmap(struct Iron_Mesh self, const struct Iron_Image *cubicmap, struct Iron_Vector3 cube_size);
+struct Iron_Mesh Iron_mesh_poly(int32_t sides, float radius);
+struct Iron_Mesh Iron_mesh_plane(float width, float length, int32_t res_x, int32_t res_z);
+struct Iron_Mesh Iron_mesh_sphere(float radius, int32_t rings, int32_t slices);
+struct Iron_Mesh Iron_mesh_hemi_sphere(float radius, int32_t rings, int32_t slices);
+struct Iron_Mesh Iron_mesh_cylinder(float radius, float height, int32_t slices);
+struct Iron_Mesh Iron_mesh_cone(float radius, float height, int32_t slices);
+struct Iron_Mesh Iron_mesh_torus(float radius, float size, int32_t rad_seg, int32_t sides);
+struct Iron_Mesh Iron_mesh_knot(float radius, float size, int32_t rad_seg, int32_t sides);
+struct Iron_Mesh Iron_mesh_heightmap(const struct Iron_Image *heightmap, struct Iron_Vector3 size);
+struct Iron_Mesh Iron_mesh_cubicmap(const struct Iron_Image *cubicmap, struct Iron_Vector3 cube_size);
 
 /* Iron's [Material] lowers to Iron_List_Iron_Material in C (LIST_TYPE_REVERSE
  * mode, first consumer is Iron_material_load below). Layout-compatible with
@@ -1867,7 +1867,7 @@ typedef struct Iron_List_Iron_ModelAnimation {
 
 /* MODEL-07: Materials (6) */
 Iron_List_Iron_Material Iron_material__load(Iron_String file_name);
-struct Iron_Material    Iron_material_default(struct Iron_Material self);
+struct Iron_Material    Iron_material_default(void);
 bool                    Iron_material_is_valid(struct Iron_Material material);
 void                    Iron_material_unload(struct Iron_Material material);
 struct Iron_Material    Iron_material_set_texture(struct Iron_Material material,
@@ -1890,7 +1890,7 @@ void                          Iron_model_update_animation_ex(struct Iron_Model m
                                                              float frame_b,
                                                              float blend);
 void                          Iron_modelanimation_unload(struct Iron_ModelAnimation anim);
-void                          Iron_modelanimation_unload_all(struct Iron_ModelAnimation self, Iron_List_Iron_ModelAnimation anims);
+void                          Iron_modelanimation_unload_all(Iron_List_Iron_ModelAnimation anims);
 
 /* MODEL-09: Billboards (3) */
 void Iron_draw_billboard(struct Iron_Camera3D camera, const struct Iron_Texture *texture,
