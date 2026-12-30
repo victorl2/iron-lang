@@ -1,0 +1,25 @@
+-- An outer `var` keeps the object of the turn before, which the task of that
+-- turn may still read (#2556).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    var last = shared Cell(0)
+    for i in range(2) {
+        val cell = shared Cell(i)
+        last.bump()
+        spawn("t") {
+            println("task {cell.v}")
+            return 0
+        }
+        last = cell
+    }
+}
