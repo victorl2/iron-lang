@@ -7944,6 +7944,11 @@ static bool stdlib_implicit_receiver(const Iron_MethodDecl *md) {
     return false;
 }
 
+bool iron_call_without_receiver(const Iron_MethodCallExpr *call, const Iron_MethodDecl *method) {
+    return method->is_static || (!call->receiver_is_arg && receiver_names_type(call->object) &&
+                                 stdlib_implicit_receiver(method));
+}
+
 static void report_missing_receiver(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                     const char *type_name) {
     char msg[256], help[320];
@@ -14493,15 +14498,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                     }
                                 }
                             }
-                            /* Phase 84 MUTTIER-03 E0242: pure caller calling a
-                             * non-pure callee. Applies to every method call from
-                             * pure context regardless of receiver-mutability
-                             * (pure can only call pure — readonly is not pure
-                             * enough). Skip the synth-accessor getter special
-                             * case: synth getters are retrofitted is_pure=true
-                             * in Plan 84-01, so `self.pub_field` reads from a
-                             * pure method already pass md->is_pure here. */
-                            if (ctx->in_pure_method && !md->is_pure) {
+                            /* An instance method needs the pure tier. For a
+                             * call without a receiver, effects.c checks what
+                             * the function does, as for a free call (#2244). */
+                            if (ctx->in_pure_method && !md->is_pure &&
+                                !iron_call_without_receiver(mc, md)) {
                                 char msg[256];
                                 snprintf(msg, sizeof(msg),
                                          "cannot call non-pure method '%s.%s' "

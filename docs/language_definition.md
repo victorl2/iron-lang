@@ -3101,6 +3101,13 @@ whatever the callee does with it. An object reached through a `shared` or
 part of the parameter. A function writes a global, so that a `pure` method
 may not call it (`E0242`), when it or a function it calls does one of
 these to a global `var`.
+<!-- unreleased -->
+A `pure` method can call a static function under the same rule as a
+top-level function. Neither the function nor what it calls may perform
+I/O or write a global (`E0242`). For a function implemented by the runtime
+the compiler uses its declared capabilities (5.11). Calling an instance
+method as `T.m(x)` still requires a `pure` method.
+<!-- /unreleased -->
 The modifiers are only valid inside object, patch
 and interface bodies (`E0245`), and `init` takes none.
 <!-- unreleased -->
