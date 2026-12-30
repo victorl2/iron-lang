@@ -1257,7 +1257,7 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
     Iron_Arena walk_arena = iron_arena_create(64 * 1024);
     Iron_DiagList diags   = iron_diaglist_create();
     struct Iron_BorrowResult *borrow = NULL;
-    IronLsp_CompileRequest req = { .version = doc->version,
+    IronLsp_CompileRequest req = { .server = server, .version = doc->version,
                                     .cancel_flag = cancel,
                                     .borrow_out = &borrow };
     Iron_Program *program = ilsp_facade_compile_for_nav(

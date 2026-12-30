@@ -10047,6 +10047,73 @@ before; stops at the pin now), the unit tests of the table
 (`prog_fuzz_borrow_matchmoved`, seeds 1-150 under valgrind: 51 of the 150
 programs fail built by the compiler before the change, none after).
 
+### A type match on a place whose value is changed (#2584)
+
+The match of #2397 is lent the bytes of the value. A value the arm replaces
+in the place is parked, so the arm reads what it matched; one that is
+changed where it lies (`xs[0].close()`) is not, and the binding shows a
+`nocopy` object as it was. `check_place_arms` (`borrow_operands.c`) reports
+the arm that reads its binding after such a change, E0377, as the rule of
+#1571 does for a local. It is a flow of its own and adds nothing to
+`Operands.views`: a loop over a list in the binding, or an enum match on a
+part of it, is held by the rules it had.
+
+*Changed or replaced.* The list of what a function changes names places
+that may release memory, and the summary of an interface method says of its
+receiver only that it is written. `func shut(var l: Link) { l.close() }` and
+`func swap(var l: Link) { l = Tcp() }` had the same entry. The entry an
+interface method makes for its receiver now carries
+`Iron_OperandWrite.inside`, which goes up through the callers with it. Two
+changes of one place are one entry, which is `inside` when either is, so a
+function that replaces the value and then changes the new one is taken to
+change the old one. Not in the stub of a library: a change a library
+function makes inside a value is not followed
+(#3844).
+
+*What is not reported.* The matrix is
+`tests/integration/type_match_place_changed/matrix.py`; each program it
+refuses is built with `--no-borrow-check` and prints the stale binding.
+The matrices of #2972 (`iface_layout`) and #3091 (`builder_below_keep`)
+write such arms too: they require the error and then hold a build with
+`--no-borrow-check` to what the run time did before. In the second a builder
+behind a list grows, which the stale binding does show; the summary of a
+method does not say so, and a local is refused there as well.
+
+- An interface whose values can all be copied (the match has a copy), and an
+  implementor of numbers and Strings only. One that owns a list is reported:
+  the bytes are a copy and the list is not, so the arm would see a part of
+  the change.
+- A change after the arm assigned the place, or a place around it, as it is
+  written, with fixed indexes and no handle that may refer to something else
+  by then (`gives_another`). One that a function replaced is not known to be
+  replaced on every path: `swap(xs[0])` followed by `xs[0].close()` is
+  reported although the binding is right.
+- A change of an element at another number, while no element of a list on
+  the way may have moved (`arm_moves`: `insert`, `remove`, `reverse`, a call
+  that can reach the list). After that a number names another element, and
+  both this and the point above are not used.
+- A function value of unknown origin, and a function that changes more than
+  64 places inside values where the checker is off (its list says "anything"
+  and that one of them was inside: E0377 where it is on).
+
+The changes that are not followed leave the binding stale in every build:
+#3844.
+
+*Other names.* A value the arm moves out of the place (`val o =
+xs.remove(0)`, `take()`) is the same `nocopy` object, and a change of `o` is
+a change of what the arm reads (`arm_other_name`). A pointer to the binding,
+or a value that holds one (`Kept(t)`, `[t]`, a function value that captured
+the pointer), is read as the binding is (`arm_kept`).
+
+*Why the binding is not a view of the place.* For a variable that other code
+can replace the arm reads through a pointer the runtime moves when the value
+is parked (#2019, below), and there a change is seen. It needs the address of
+the interface value. An element of a list of interface values has none: the
+list keeps each implementor in an array of its own (#2033), and that is the
+subject the programs have. An implementor kept behind a pointer because it
+is large is read where it is, so its binding is not stale; which one is large
+is decided after the checker ran, and the program is refused as a local is.
+
 ### The view an arm of a type match has of its subject (#2019)
 
 The binding of an arm of a type match on a local binding is the binding
@@ -11027,7 +11094,7 @@ cell. Main has the first of these for a large implementor (#2576). So:
   again, `Tcp(t) -> { if t.usable() { self.close_at(i) } }`, is ordinary
   code, and the record cannot tell it from an arm that reads the binding
   afterwards. That arm reads the object as it was, which the checker
-  reports for a local subject only (#2584).
+  reports (#2584, "A type match on a place whose value is changed").
   What it does have is the guard: a part with a `drop` block of an
   implementor that lies in the bytes is not released there under the arm
   (`iron_lent_guard`). The cell of a large one had none, so the block ran

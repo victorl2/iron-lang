@@ -36,6 +36,11 @@ int64_t Iron_len(Iron_String s) {
 
 /* ── assert ──────────────────────────────────────────────────────────────── */
 
+#ifndef IRON_TASKS_VIRTUAL
+_Thread_local const char *iron_assert_file;
+_Thread_local int iron_assert_line;
+#endif
+
 void Iron_assert(bool cond, Iron_String msg) {
     if (!cond) {
         /* Buffered stdout dies with abort(); flush it first so a failing
@@ -43,6 +48,8 @@ void Iron_assert(bool cond, Iron_String msg) {
          * order (same discipline as the iron_panic_* helpers). */
         fflush(stdout);
         fprintf(stderr, "assertion failed: %s\n", iron_string_cstr(&msg));
+        if (iron_assert_file && iron_assert_line > 0)
+            fprintf(stderr, "  site: %s:%d\n", iron_assert_file, iron_assert_line);
         fflush(stderr);
         abort();
     }

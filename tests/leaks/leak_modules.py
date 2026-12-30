@@ -184,7 +184,7 @@ func wr(path: String, content: String) -> Int {
 }
 
 func rm(path: String) -> Int {
-    match IO.delete_file(path) {
+    match IO.remove(path) {
         Result.Ok(_) -> return 1
         Result.Err(e) -> return io_code(e)
     }
@@ -348,20 +348,20 @@ files.add('file_exists_is_dir', '''
 files.add('create_list_delete_dir', '''
     val d = tmp_path("dir")
     var n = 0
-    match IO.create_dir(d) {
+    match IO.make_dir(d, false) {
         Result.Ok(_) -> n += 1
         Result.Err(e) -> n += io_code(e)
     }
-    match IO.create_dir(d) {
+    match IO.make_dir(d, false) {
         Result.Ok(_) -> n += 1
         Result.Err(e) -> n += io_code(e)
     }
     for k in range(4) {
         n += wr(IO.join_path(d, "entry_{k}.txt"), text(i + k))
     }
-    match IO.list_files(d) {
+    match IO.list_dir(d) {
         Result.Ok(names) -> {
-            for name in names.split("\\n") {
+            for name in names {
                 n += name.len()
             }
         }
@@ -372,8 +372,8 @@ files.add('create_list_delete_dir', '''
     }
     return n + rm(d)
 ''')
-files.add('list_files_tmp', '''
-    match IO.list_files(TMP) {
+files.add('list_dir_tmp', '''
+    match IO.list_dir(TMP) {
         Result.Ok(names) -> return names.len()
         Result.Err(e) -> return io_code(e)
     }
@@ -491,7 +491,7 @@ files.add('delete_missing_file', '''
     return rm(tmp_path("never_made"))
 ''')
 files.add('list_missing_dir', '''
-    match IO.list_files(tmp_path("no_dir")) {
+    match IO.list_dir(tmp_path("no_dir")) {
         Result.Ok(names) -> return names.len()
         Result.Err(e) -> return io_code(e)
     }
@@ -506,7 +506,7 @@ files.add('result_helpers', '''
     n += IO.read_file(p).value_or("fallback").len()
     n += IO.read_file(tmp_path("rh_missing")).value_or("fallback").len()
     n += IO.copy_file(tmp_path("rh_missing"), p, true).value_or(7)
-    if IO.delete_file(p).is_err() {
+    if IO.remove(p).is_err() {
         n += 100
     }
     return n
@@ -2800,7 +2800,7 @@ http.add('serve_file', '''
     }
     val r = Http.get("{HTTP.base}/file", 5000)
     val served = await server
-    if IO.delete_file(tmp_path("served.txt")).is_ok() {
+    if IO.remove(tmp_path("served.txt")).is_ok() {
         n += 1
     }
     return n + resp(r) + served
@@ -5171,7 +5171,7 @@ ml.add('save_load_tensors', '''
         MlResult.Ok(back) -> n += back.len() + back[0].numel()
         MlResult.Err(e) -> n -= 1000
     }
-    if IO.delete_file(p).is_ok() {
+    if IO.remove(p).is_ok() {
         n += 1
     }
     return n
@@ -5184,7 +5184,7 @@ ml.add('save_load_module', '''
         return -1
     }
     var n = fail(model.save_to(p)) + fail(other.load_from(p))
-    if IO.delete_file(p).is_ok() {
+    if IO.remove(p).is_ok() {
         n += 1
     }
     return n
@@ -5230,7 +5230,7 @@ ml.add('archive_write_read', '''
         }
         MlResult.Err(e) -> n -= 2000
     }
-    if IO.delete_file(p).is_ok() {
+    if IO.remove(p).is_ok() {
         n += 1
     }
     return n

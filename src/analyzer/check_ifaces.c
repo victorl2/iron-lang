@@ -907,6 +907,7 @@ static void forget(void) {
     maker_free(&S.made);
     store_free();
     if (S.open) iron_effects_note_closures(false);
+    iron_global_init_note(false);
     S.open = S.sliced = S.clean = S.expected = S.found = false;
     S.rounds = S.errors = 0;
 }
@@ -976,6 +977,7 @@ static bool look(const char *source, size_t len, size_t skip) {
 
 void iron_check_ifaces_expect(void) {
     forget();
+    iron_global_init_note(true);
     S.expected = true;
 }
 

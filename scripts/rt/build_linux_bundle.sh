@@ -19,6 +19,7 @@
 #   MUSL_SHA256      SHA-256 of that release's tarball (required for a
 #                    MUSL_VERSION other than the default)
 #   OPENSSL_VERSION  OpenSSL release for TLS (default 3.5.9)
+#   OPENSSL_SHA256   required for a different OpenSSL release
 #   LLVM_SRC         llvm-project checkout for compiler-rt (cloned when unset)
 #   JOBS             parallel jobs (default: nproc)
 #   IRON_COMMIT      the short commit hash recorded in the manifest (default: git rev-parse --short=8 HEAD)
@@ -94,10 +95,16 @@ if [ ! -f "$work/builtins/lib/linux/libclang_rt.builtins-$arch.a" ] && \
    [ ! -f "$work/builtins/lib/$triple/libclang_rt.builtins.a" ]; then
     echo "== compiler-rt builtins $llvm for $triple"
     src=${LLVM_SRC:-$work/llvm-project}
+    # Standalone compiler-rt needs LLVM's own CMake modules when there is
+    # no installed LLVM package. Refresh an older sparse tree we created,
+    # but never change the checkout a caller supplies through LLVM_SRC.
     if [ ! -d "$src/compiler-rt" ]; then
         git clone --depth 1 --branch "llvmorg-$llvm" --filter=blob:none --sparse \
             https://github.com/llvm/llvm-project.git "$src" >/dev/null 2>&1
-        ( cd "$src" && git sparse-checkout set compiler-rt cmake third-party >/dev/null 2>&1 )
+    fi
+    if [ ! -d "$src/compiler-rt" ] ||
+       { [ -z "${LLVM_SRC:-}" ] && [ ! -d "$src/llvm/cmake/modules" ]; }; then
+        ( cd "$src" && git sparse-checkout set compiler-rt cmake third-party llvm/cmake/modules )
     fi
     cmake -S "$src/compiler-rt/lib/builtins" -B "$work/builtins-build" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
@@ -121,18 +128,20 @@ builtins=$(find "$work/builtins/lib" -name 'libclang_rt.builtins*.a' | head -1)
 # 3. OpenSSL, static, against the same musl. OPENSSLDIR only seeds the
 #    default trust path; iron_tls.c also probes the distributions' CA
 #    bundles. no-async: it needs ucontext, which musl lacks.
-openssl=${OPENSSL_VERSION:-3.5.9}
+. "$here/scripts/rt/openssl_source.sh"
 ossl_prefix="$work/openssl"
-if [ ! -f "$ossl_prefix/lib/libssl.a" ] && [ ! -f "$ossl_prefix/lib64/libssl.a" ]; then
+if ! openssl_cached "$ossl_prefix" ||
+   { [ ! -f "$ossl_prefix/lib/libssl.a" ] && [ ! -f "$ossl_prefix/lib64/libssl.a" ]; }; then
     echo "== openssl $openssl"
-    rm -rf "$work/openssl-$openssl"
-    curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-$openssl/openssl-$openssl.tar.gz" | tar -xz -C "$work"
+    unpack_openssl "$work"
+    rm -rf "$ossl_prefix"
     case "$arch" in x86_64) ossl_target=linux-x86_64;; aarch64) ossl_target=linux-aarch64;; esac
     ( cd "$work/openssl-$openssl" &&
       CC="$clang --target=$triple --sysroot=$musl_prefix" AR="$tc/bin/llvm-ar" RANLIB="$tc/bin/llvm-ranlib" \
       ./Configure "$ossl_target" no-shared no-tests no-docs no-apps no-dso no-engine no-async \
           no-afalgeng no-ktls no-module no-secure-memory -fPIC --prefix="$ossl_prefix" --openssldir=/etc/ssl >/dev/null &&
       make -j "$jobs" build_libs >/dev/null && make install_dev >/dev/null )
+    record_openssl_source "$ossl_prefix"
 fi
 ossl_lib=$(dirname "$(find "$ossl_prefix" -name libssl.a | head -1)")
 
