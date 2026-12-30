@@ -28,6 +28,17 @@
 #include <pthread.h>
 #define IRON_JSON_THREAD_PAGES 1
 #endif
+/* The tasks of one OS thread use its pages one after the other, which the
+ * thread sanitizer cannot see: with virtual tasks it is given none. */
+#if defined(IRON_TASKS_VIRTUAL) && defined(IRON_JSON_THREAD_PAGES)
+#if defined(__SANITIZE_THREAD__)
+#undef IRON_JSON_THREAD_PAGES
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#undef IRON_JSON_THREAD_PAGES
+#endif
+#endif
+#endif
 
 #include <fenv.h>
 #include <float.h>
@@ -68,7 +79,11 @@ typedef struct {
     size_t count, cap;
     Iron_List_Iron_Json first[8];
 } JsonDropStack;
+#ifdef IRON_TASKS_VIRTUAL
+static IRON_OS_LOCAL(JsonDropStack *) json_dropping;
+#else
 static _Thread_local JsonDropStack *json_dropping;
+#endif
 
 static void json_drop_push(JsonDropStack *s, Iron_List_Iron_Json list) {
     if (s->count == s->cap) {
@@ -254,7 +269,12 @@ typedef struct {
     unsigned text_hits;
 } JsonBuilder;
 
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot json_builder_thread_slot;
+#define json_builder_thread (*(char *)iron_task_slot(&json_builder_thread_slot, sizeof(char)))
+#else
 static _Thread_local char json_builder_thread;
+#endif
 
 static void json_forget_object_samples(struct JsonObjectSamples *samples);
 
@@ -518,7 +538,11 @@ Iron_Json Iron_jsonnative_empty_array(Iron_Optional_Iron_JsonBuildContext_ state
 
 /* The common case releases both fields in place. Bound direct callbacks:
  * user mutation can create deeper graphs than the input parser accepted. */
+#ifdef IRON_TASKS_VIRTUAL
+static IRON_OS_LOCAL(unsigned) json_object_drop_depth;
+#else
 static _Thread_local unsigned json_object_drop_depth;
+#endif
 
 static size_t json_object_values_offset(size_t n) {
     return (n * sizeof(Iron_String) + sizeof(void *) + 7) & ~(size_t)7;

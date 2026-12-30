@@ -70,11 +70,21 @@ static void cz_unlock(CzLock *l) { pthread_mutex_unlock(l); }
 
 /* ── What the last call on this thread reported ─────────────────────────── */
 
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct {
+    int64_t     status;
+    const char *detail;   /* IRON_COMPRESS_UNSUPPORTED: what is not read */
+    int64_t     limit;    /* IRON_COMPRESS_TOO_LARGE */
+} CzLast;
+static IronTaskSlot cz_last_slot;
+#define cz_last (*(CzLast *)iron_task_slot(&cz_last_slot, sizeof(CzLast)))
+#else
 static _Thread_local struct {
     int64_t     status;
     const char *detail;   /* IRON_COMPRESS_UNSUPPORTED: what is not read */
     int64_t     limit;    /* IRON_COMPRESS_TOO_LARGE */
 } cz_last;
+#endif
 
 static void cz_report(int status, const char *detail) {
     cz_last.status = status;

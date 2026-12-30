@@ -10,6 +10,7 @@
 #           toolchain, which is the one that compiles the Iron programs)
 #   GO CARGO  for the Go and Rust programs of the scheduler and connection suites (default: go
 #           and cargo on PATH); each is left out when there is none
+#   ONE_BILLION=1  also writes the one billion rows of the challenge, 13.8 GB
 #   CPU     the processor every compiler is told to build for (default:
 #           x86-64-v3 on x86-64, apple-m1 on a Mac: the defaults of Blood)
 #   IRON_CPU  the same for Iron alone (default: CPU)
@@ -42,7 +43,7 @@ fi
 
 # json_stream, floats and the others are what a program would be: a release
 # build, for the processor the others are built for.
-for p in log_search json_filter json_filter_modes json_stream json_stream_modes json_typed floats csv_fold csv_count zlib_files lz4_files image_files scheduler; do
+for p in log_search json_filter json_filter_modes json_stream json_stream_modes json_typed floats csv_fold csv_count zlib_files lz4_files image_files scheduler one_billion_rows; do
     "$IRONC" build --release --target-cpu="$IRON_CPU" "$here/$p.iron" -o "$bin/iron_$p"
 done
 
@@ -75,6 +76,8 @@ if command -v "$BLOOD" >/dev/null; then
     mkdir -p "$ws/lz4/pkg" "$ws/lz4/bench"
     cp -R "$src/pkg/lz4" "$ws/lz4/pkg/lz4" && cp "$tests"/lz4/blood/*.blood "$ws/lz4/bench/"
     rm -rf "$ws/sched" && mkdir -p "$ws/sched" && cp "$tests"/scheduler/blood/*.blood "$ws/sched/"
+    workspace rows brc
+    cp -R "$src/bench/1brc" "$ws/rows/brc"
     workspace tools pkg/regex pkg/walk pkg/verify pkg/binfmt pkg/tar apps/bgrep apps/bjq apps/bdev apps/bbench
     mkdir -p "$ws/tools/pkg" "$ws/tools/apps"
     for p in regex walk verify binfmt tar; do cp -R "$src/pkg/$p" "$ws/tools/pkg/$p"; done
@@ -95,7 +98,7 @@ if command -v "$BLOOD" >/dev/null; then
     cp "$tests"/image/blood/*.blood "$ws/image/bench/"
     (cd "$ws/json" && "$BLOOD" load .)
     (cd "$ws/float" && "$BLOOD" load .)
-    for w in zlib csv lz4 image tools controls; do (cd "$ws/$w" && "$BLOOD" load --stage-only .); done
+    for w in zlib csv lz4 rows image tools controls; do (cd "$ws/$w" && "$BLOOD" load --stage-only .); done
     blood_build json bench_json.main blood-json-thin --lto=thin
     blood_build float float_bench.main float_blood_thin --lto=thin
     blood_build zlib zdriver.main zlib-blood
@@ -104,6 +107,7 @@ if command -v "$BLOOD" >/dev/null; then
     blood_build lz4 lz4bench.main lz4-blood
     blood_build image imgbench.main image-blood
     blood_build sched bench.sched.main sched-blood
+    blood_build rows brc.main 1brc-blood --lto=thin
     blood_build tools bgrep.main bgrep
     blood_build tools bjq.main bjq
     blood_build tools bbench.main bbench
@@ -153,6 +157,27 @@ if [ "$(uname -s)" = Linux ]; then
     if command -v "$CARGO" >/dev/null; then
         (cd "$sched/rust" && CARGO_TARGET_DIR="$ws/sched-rust" RUSTFLAGS="-C target-cpu=$CPU -C linker=$CC" "$CARGO" build --release --locked)
         cp "$ws/sched-rust/release/scheduler-bench" "$bin/sched-rust"
+    fi
+fi
+
+# The one billion row challenge: Blood's C program and its generator, which
+# writes the same rows every time, and the fastest C program, made to give its
+# memory back before it ends, so that all of its work is counted.
+if [ "$(uname -s)" = Linux ]; then
+    brc=$src/bench/1brc fastest=$dir/src/1brc-austindonisan/1brc.c
+    "$CC" -O3 $march -flto -fuse-ld=lld -pthread "$brc/c_1brc.c" -lm -o "$bin/1brc-c"
+    grep -q '^#define UNMAP false$' "$fastest"
+    sed 's/^#define UNMAP false$/#define UNMAP true/' "$fastest" > "$ws/1brc-fastest.c"
+    "$CC" -std=c17 $march -Ofast "$ws/1brc-fastest.c" -o "$bin/1brc-c-fastest"
+    "$CC" -O3 -pthread "$brc/gen_1brc.c" -lm -o "$bin/1brc-gen"
+    rows() {   # count file sha256
+        [ -f "$dir/data/$2" ] || { "$bin/1brc-gen" "$1" "$dir/data/$2.part" >&2 && mv "$dir/data/$2.part" "$dir/data/$2"; }
+        [ -z "$3" ] || echo "$3  $dir/data/$2" | sha256sum -c --quiet
+    }
+    rows 10000000 1brc-10m.txt 0de3aa2d1b7db27e4e7fd0830474b0f7ed10a5b2c776fe82e9107b019d65d64e
+    if [ "${ONE_BILLION:-0}" = 1 ]; then
+        rows 1000000000 1brc-1b.txt ""
+        "$bin/1brc-c" "$dir/data/1brc-1b.txt" | cmp - "$brc/expected_1b.out"
     fi
 fi
 
