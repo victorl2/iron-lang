@@ -348,6 +348,9 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_infer.c
     src/analyzer/borrow_callorder.c
     src/analyzer/borrow_handles.c
+    src/analyzer/borrow_turn_facts.c
+    src/analyzer/borrow_turn_locks.c
+    src/analyzer/borrow_turn_run.c
     src/analyzer/borrow_takes.c
     src/analyzer/borrow_builtins.c
     src/analyzer/borrow_receiver.c
@@ -4941,6 +4944,72 @@ if(UNIX)
     set_tests_properties(test_receiver_writes_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "receiver_writes_matrix OK")
+
+    # The matrix of #3788: the turns of a parallel `for` run a function that
+    # writes a global's object under another name. Every way to the object by
+    # fields alone is E0380 in every mode, and so are two turns that come to
+    # one object with the numbers they have (#3818); an object or an element of the
+    # turn's own, and a loop a lock could order, are accepted without the
+    # checker; the races such a build still accepts are listed.
+    add_test(NAME test_turn_shared_object_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/turn_shared_object_matrix.py
+            $<TARGET_FILE:ironc> --jobs 2)
+    set_tests_properties(test_turn_shared_object_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_shared_object_matrix OK")
+
+    # The matrix of #3811: a function the turns run writes a global beside a
+    # lock or code not in view. Where no turn can hold a lock it is E0380 in
+    # every mode, and so it is where two turns hold two locks (#3829); where
+    # one orders the turns the program is accepted
+    # without the checker, and run.
+    add_test(NAME test_turn_lock_place_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/turn_lock_place_matrix.py
+            $<TARGET_FILE:ironc> --jobs 2)
+    set_tests_properties(test_turn_lock_place_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_lock_place_matrix OK")
+
+    # Random functions whose turns write elements of a list, their own, one
+    # they look for or all of them (#3794): the program run one turn after
+    # the other says which, and none that keep apart may be refused.
+    add_test(NAME turn_element_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_element_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_element_fuzz 1 24 -j2)
+    set_tests_properties(turn_element_fuzz PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_element_fuzz OK")
+
+    # The same where a call stands between the turn and the element: an index
+    # it is given, a part of what it made, a number it changed (#3806).
+    add_test(NAME turn_element_fuzz_given
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_element_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_element_fuzz_given 1 24 -j2 --given)
+    set_tests_properties(turn_element_fuzz_given PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_element_fuzz OK")
+
+    # Random bodies whose turns take locks, ask what one holds and change it
+    # (#3829): a model that steps three turns through every order says which
+    # globals two of them write at once, and no other may be refused by the
+    # rule that follows two turns.
+    add_test(NAME turn_lock_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_lock_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_lock_fuzz 1 60 -j2)
+    set_tests_properties(turn_lock_fuzz PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_lock_fuzz OK")
+
+    # What number each turn comes to (#3818): random calculations with
+    # numbers, copies, lists and handles say which element a turn writes.
+    add_test(NAME turn_value_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_value_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_value_fuzz 1 16 -j2)
+    set_tests_properties(turn_value_fuzz PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_value_fuzz OK")
 
     # A place is compared the same however deep it lies (#1738): each hold by
     # each route of a change at depths up to 24, with the verdict of the

@@ -13,9 +13,9 @@ Rows, how the value is named: ROWS below.
             receiver exactly when it does. Built without the checker, which
             refuses some of these programs.
     turns   a function the turns of a parallel `for` call makes the call on
-            a global: E0380 for a change, in every mode (with
-            --borrow-check=on and strict only where the global is written
-            under another name, #3664), and nothing for a read.
+            a global: E0380 for a change, in every mode (an element that is
+            written is the same one in every turn, #3794), and nothing for a
+            read.
     task    a task and the code beside it make the call: an error of the
             checked modes for a change, and nothing for a read of a value
             that both only read.
@@ -136,17 +136,16 @@ func items() -> Set[Int] {
 }
 """
 
-# row: (what is declared, the value in the call, before the call, kinds,
-# a write under another name: an error of the checked modes only)
+# row: (what is declared, the value in the call, before the call, kinds)
 ROWS = {
-    "global":  ("var g_{m}: {T} = {new}", "g_{m}", "", None, False),
-    "field":   ("var g_{m}: Box_{K} = Box_{K}()", "g_{m}.v", "", None, False),
-    "deep":    ("var g_{m}: Outer_{K} = Outer_{K}()", "g_{m}.b.v", "", None, False),
-    "behind":  ("val g_{m}: shared Box_{K} = shared Box_{K}()", "g_{m}.v", "", None, False),
-    "handle":  ("val g_{m}: shared {T} = shared {ctor}", "g_{m}", "", ("M", "S", "O"), False),
-    "element": ("var g_{m}: [shared {T}] = [shared {ctor}]", "g_{m}[0]", "", ("M", "S", "O"), False),
-    "renamed": ("val g_{m}: shared Box_{K} = shared Box_{K}()", "h.v", "val h = g_{m}\n    ", None, True),
-    "second":  ("val g_{m}: shared {T} = shared {ctor}", "h", "val h = g_{m}\n    ", ("M", "S", "O"), True),
+    "global":  ("var g_{m}: {T} = {new}", "g_{m}", "", None),
+    "field":   ("var g_{m}: Box_{K} = Box_{K}()", "g_{m}.v", "", None),
+    "deep":    ("var g_{m}: Outer_{K} = Outer_{K}()", "g_{m}.b.v", "", None),
+    "behind":  ("val g_{m}: shared Box_{K} = shared Box_{K}()", "g_{m}.v", "", None),
+    "handle":  ("val g_{m}: shared {T} = shared {ctor}", "g_{m}", "", ("M", "S", "O")),
+    "element": ("var g_{m}: [shared {T}] = [shared {ctor}]", "g_{m}[0]", "", ("M", "S", "O")),
+    "renamed": ("val g_{m}: shared Box_{K} = shared Box_{K}()", "h.v", "val h = g_{m}\n    ", None),
+    "second":  ("val g_{m}: shared {T} = shared {ctor}", "h", "val h = g_{m}\n    ", ("M", "S", "O")),
 }
 # A view of what a handle shares is E0370 before the thread rule is asked.
 NO_VIEW = {"behind", "renamed"}
@@ -174,7 +173,7 @@ def declaration(row, kind, m):
 
 
 def call(row, kind, m):
-    _, value, before, _, _ = ROWS[row]
+    _, value, before, _ = ROWS[row]
     return before.format(m=m) + re.sub(r"\bR\b", value.format(m=m), CALLS[kind][m])
 
 
@@ -253,7 +252,7 @@ def check_program(ironc, work, what, row, kind, table):
                 codes |= left.pop(line, set())
             changes = table[kind][m]
             if what == "turns":
-                want = changes and (checked or not ROWS[row][4])
+                want = changes
                 right = codes == ({"E0380"} if want else set())
             else:
                 want = (changes or (row == "var" and m in BY_TIER)) and checked

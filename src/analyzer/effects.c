@@ -198,6 +198,16 @@ static const char *caps_text(const Iron_Directive *dir) {
     return v + 4;
 }
 
+bool iron_caps_stated(const Iron_Node *decl, uint8_t *caps) {
+    int count = 0;
+    const Iron_Directive *dirs = decl_dirs(decl, &count);
+    for (int i = 0; i < count; i++) {
+        const char *t = caps_text(&dirs[i]);
+        if (t) return iron_caps_parse(t, caps, NULL, NULL);
+    }
+    return false;
+}
+
 static bool span_seen(EffCtx *c, Iron_Span sp) {
     for (int i = 0; i < (int)arrlen(c->reported); i++) {
         Iron_Span r = c->reported[i];

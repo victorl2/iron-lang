@@ -1,0 +1,1 @@
+and no one lock is held at every write: turns 0 and 1 both write `total`, the first while it holds `a` and the second while it holds `b`
