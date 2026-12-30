@@ -1725,6 +1725,51 @@ time, so a rate is an upper bound on over-rejection, not an estimate of
 it; what matters over time is the `false` column and a rate that moves
 without a rule change.
 
+## A method named through its type (#3635, #3639)
+
+`T.m(x, a)` is the call `x.m(a)`. The type checker knows it: it sets
+`receiver_is_arg` on the call when the first argument has the type of the
+receiver (`check_method_call_args`). The rules did not all know it. A
+summary has a slot for the receiver and one for each parameter, and the
+rules of loans, of iterated and lent places and of views read the arguments
+of the call as it was written: `x` for the first parameter, `a` for the one
+after it, and no receiver. So `Store.keep(store, cb)` kept a closure over a
+local where `store.keep(cb)` is `E0376`, and `Bag.grow(bag, bag.xs.view())`
+read a freed list where the other form is `E0370`, in every build. The
+unchecked build stopped the first with `dangling stack pointer to frame` and
+said nothing for the second.
+
+There is now one form. `named_calls_begin` (`analyzer.c`) gives each such
+call its receiver as `object` before the passes that check a typed program
+(captures to lock guards), and `named_calls_end` puts the call back as it
+was written, for comptime, lowering and the editor. A new rule has nothing
+to do for the second form. The type checker runs before that and tests
+`receiver_is_arg` itself, for the operands that keep what a test found
+(`check_expr_operands_keep_narrowing`, #2806).
+
+Not another form: a method is no value (`Store.keep`, `store.keep` without a
+call: `E0219`), a function with a `var` parameter is none (`E0395`), an
+interface method cannot be called through the name of the interface
+(`E0216`), nor a method of a generic object through its name (`E0351`). A
+static function has no receiver, and its arguments were always its
+parameters.
+
+**Tests.** `tests/integration/named_call_matrix.py`: 14 calls that break a
+rule and 10 correct neighbours, in both forms and the three modes; main
+accepted 12 of the 14 in the second form. `prog_fuzz_borrow_named` runs the
+generated programs with the methods of `Hub` named through the type, against
+the reference model and the run time. Of seeds 1 to 94,000 of
+`pf_borrow.py`, 6,115 programs call such a method: checker and model agree
+on each in both forms. Before, 252 of the 406 of seeds 1 to 6,000 were
+stamped otherwise in the second form.
+
+Three programs of the tree are accepted now that `on` refused
+(`operand_kept/kept_lent_type_method`, `kept_box_receiver_arena_binding`,
+`kept_lent_box_receiver_routes`): a receiver named through its type was held
+to the rule of a lent argument, and in the first form each was accepted.
+What a function value may do to the receiver under its method is `E0377` in
+both forms.
+
 ## The reference model
 
 `tests/fuzz/borrow_model.py` states the rules of manual 6.9 a second time,
