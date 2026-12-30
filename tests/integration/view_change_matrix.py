@@ -55,7 +55,7 @@ OPS = {
 HELD = {}
 # (they change the length, or need a list with storage of its own)
 NOT_FIXED = {"push", "pop", "insert", "remove", "clear", "take", "free", "sort_by"}
-NOT_BOUNDED = {"take", "free"}                                      # E0211, E0220: a plain value
+NOT_BOUNDED = {"take", "free", "sort_by"}                           # E0211, E0220: a plain value
 
 ELEMENTS = {
     "String": dict(first="[name(1), name(2)]", other="[name(3), name(4)]", v="name(7)",
