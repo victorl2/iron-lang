@@ -835,6 +835,23 @@ def generate(rng):
     return g
 
 
+def named_calls(src):
+    """The program with every `h.set(p)` and `h.get()` on a `Hub` written
+    `Hub.set(h, p)` and `Hub.get(h)`, the same calls (#3635): the stamps, the
+    summaries and the run must be what they are for the first form. A name
+    is a `Hub` where its declaration says so: `gh` in the whole program, any
+    other in its function."""
+    out = []
+    for part in re.split(r'(?m)^(?=func |object |interface )', src):
+        hubs = set(re.findall(r'\b(\w+)(?:: | = )Hub\b', part))
+        if re.search(r'(?m)^var gh = Hub\(', src):
+            hubs.add('gh')
+        out.append(re.sub(r'(?<![\w.])(\w+)\.(set|get)\((\)?)',
+                          lambda m: f'Hub.{m[2]}({m[1]}' + (')' if m[3] else ', ')
+                          if m[1] in hubs else m[0], part))
+    return ''.join(out)
+
+
 # ------------------------------------------------------------------ oracle
 
 # The rule of each code (manual 6.9): what a rejection is counted under in
