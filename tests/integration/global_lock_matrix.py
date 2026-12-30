@@ -202,7 +202,7 @@ def more():
         mine = 'val m = shared Mutex[shared Acc](SRC)\n'
         turn = f'for i in range({N}) parallel {{\n    {use}\n    val k = peek()\n}}\nprintln("{{z}}")'
         beside = f'val t = spawn("in") {{\n    var s = 0\n    for i in range({N}) {{ s += peek() }}\n    return s\n}}\nfor i in range({N}) {{ {use} }}\nprintln("{{await t}} {{z}}")'
-        left = f'func start(m: shared Mutex[shared Acc]) {{\n    val h = spawn("l") {{\n        for i in range({10 * N}) {{ {use} }}\n        return 1\n    }}\n}}\n'
+        left = f'func start(m: shared Mutex[shared Acc]) {{\n    val _ = spawn("l") {{\n        for i in range({10 * N}) {{ {use} }}\n        return 1\n    }}\n}}\n'
         for source, races in (('cur', True), ('shared Acc(8)', False)):
             kind = 'global' if races else 'own'
             for var, decls in (('', VAL), ('_var', CUR)):
@@ -212,12 +212,15 @@ def more():
                 out[f'lock_here_{how}_beside{var}_{kind}'] = (decls + HEAD + main_of(mine.replace('SRC', source) + (beside if not var else beside.replace('peek()', 'cur.v'))), races)
                 out[f'lock_given_{how}_to_a_left_task{var}_{kind}'] = (decls + HEAD + left + main_of(mine.replace('SRC', source) + f'start(m)\nfor i in range({10 * N}) {{ z += peek() }}\nprintln("{{z}}")'), races)
     # A task that a callee left running, and a write by another name, with no lock at all.
-    left = f'func start() {{\n    val h = spawn("l") {{\n        var s = 0\n        for i in range({10 * N}) {{ s += peek() }}\n        return s\n    }}\n}}\n'
+    left = f'func start() {{\n    val _ = spawn("l") {{\n        var s = 0\n        for i in range({10 * N}) {{ s += peek() }}\n        return s\n    }}\n}}\n'
     for how, body in (('by_callee', 'up(SRC)'), ('renamed', 'val o = SRC\no.v += 1'), ('handed', 'val o = GET\no.v += 1')):
         for races in (True, False):
             text = body.replace('SRC', 'cur' if races else 'shared Acc(8)').replace('GET', 'hand()' if races else 'fresh()')
             out[f'left_reader_{how}_{"global" if races else "own"}'] = (
                 VAL + HEAD + 'func g() {\n' + indent(text) + '}\n' + left + main_of(f'start()\nfor i in range({10 * N}) {{ g() }}\nprintln("{{z}}")'), races)
+            # (The end of the handle waits for the task.)
+            out[f'ended_reader_{how}_{"global" if races else "own"}'] = (
+                VAL + HEAD + 'func g() {\n' + indent(text) + '}\n' + left.replace('val _', 'val h') + main_of(f'start()\nfor i in range({N}) {{ g() }}\nprintln("{{z}}")'), False)
     # Turns of a parallel loop.
     out['turns_own_lock'] = (CUR + HEAD + 'func g() {\n    val m = Mutex[shared Acc](cur)\n    m.lock().get().v += 1\n}\n' + main_of(f'for i in range({N}) parallel {{ g() }}\nprintln("{{cur.v}} {{z}}")'), True)
     out['turns_lock_global'] = (VAL + 'val GL = Mutex(cur)\n' + HEAD + wr('g', 'GL') + main_of(f'for i in range({N}) parallel {{ val n = g() }}\nprintln("{{cur.v}} {{z}}")'), False)
@@ -277,8 +280,9 @@ STANDS = {
     'beside': ('', f'val t = spawn("t") {{\n    var s = 0\n    for i in range({N}) {{ s += B }}\n    return s\n}}\nfor i in range({N}) {{ A }}\nprintln("{{await t}} {{z}}")'),
     'two_tasks': ('', f'val t = spawn("t") {{\n    for i in range({N}) {{ A }}\n    return 1\n}}\nval u = spawn("u") {{\n    var s = 0\n    for i in range({N}) {{ s += B }}\n    return s\n}}\nprintln("{{await t}} {{await u}} {{z}}")'),
     'turns': ('', f'for i in range({N}) parallel {{\n    A\n    val k = B\n}}\nprintln("{{z}}")'),
-    'left': (f'func start() {{\n    val h = spawn("l") {{\n        for i in range({10 * N}) {{ A }}\n        return 1\n    }}\n}}\n', f'start()\nfor i in range({10 * N}) {{ z += B }}\nprintln("{{z}}")'),
-    'left_other': (f'func start() {{\n    val h = spawn("l") {{\n        var s = 0\n        for i in range({10 * N}) {{ s += B }}\n        return s\n    }}\n}}\n', f'start()\nfor i in range({10 * N}) {{ A }}\nprintln("{{z}}")'),
+    'ends': (f'func start() {{\n    val h = spawn("l") {{\n        for i in range({N}) {{ A }}\n        return 1\n    }}\n}}\n', f'start()\nfor i in range({N}) {{ z += B }}\nprintln("{{z}}")'),
+    'left': (f'func start() {{\n    val _ = spawn("l") {{\n        for i in range({10 * N}) {{ A }}\n        return 1\n    }}\n}}\n', f'start()\nfor i in range({10 * N}) {{ z += B }}\nprintln("{{z}}")'),
+    'left_other': (f'func start() {{\n    val _ = spawn("l") {{\n        var s = 0\n        for i in range({10 * N}) {{ s += B }}\n        return s\n    }}\n}}\n', f'start()\nfor i in range({10 * N}) {{ A }}\nprintln("{{z}}")'),
     'given_back': (f'func start() -> Task[Int] {{\n    val h = spawn("l") {{\n        for i in range({N}) {{ A }}\n        return 1\n    }}\n    return h.take()\n}}\n', f'val t = start()\nfor i in range({N}) {{ z += B }}\nprintln("{{await t}} {{z}}")'),
     'after_it': ('', f'val t = spawn("t") {{\n    for i in range({N}) {{ A }}\n    return 1\n}}\nval n = await t\nfor i in range({N}) {{ z += B }}\nprintln("{{n}} {{z}}")'),
 }
@@ -328,7 +332,7 @@ def cells():
         for uses in ('writes', 'reads'):
             for source in ('global', 'own'):
                 for stand in STANDS:
-                    races = (uses, source) == ('writes', 'global') and stand != 'after_it'
+                    races = (uses, source) == ('writes', 'global') and stand not in ('after_it', 'ends')
                     out[f'shape.{shape}.{uses}.{source}.{stand}'] = (shape_program(shape, uses == 'writes', source == 'global', stand), races)
     for leak in LEAKS:
         for stand in ('in_task', 'left'):
@@ -348,7 +352,7 @@ OVER = (
     'more.two_lock_globals_of_two_objects',
     # What a list of locks has, and what a callee puts in a lock global, is not
     # followed to the place that made it (lock_keeps).
-    'shape.global_list.writes.own.[!a]*', 'shape.global_set_by_callee.writes.own.[!a]*',
+    'shape.global_list.writes.own.[!ae]*', 'shape.global_set_by_callee.writes.own.[!ae]*',
     # Turns that use a lock behind a `var` global or in a list are compared by the type.
     'shape.global_list.reads.*.turns', 'shape.global_var.*.turns',
     # A lock that is made in place is a value the call is given: what it does is not
@@ -359,6 +363,7 @@ OVER = (
     # nothing is beside it (E0380).
     'shape.own_[!i]*.writes.global.after_it', 'shape.own_interface.writes.global.after_it',
     'shape.own_in_an_enum.writes.global.after_it',
+    'shape.own_[!i]*.writes.global.ends', 'shape.own_interface.writes.global.ends', 'shape.own_in_an_enum.writes.global.ends',
 )
 
 

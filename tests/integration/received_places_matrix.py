@@ -233,8 +233,6 @@ UNPROVEN = (
     'turns_under_a_lock_of_a_callee',
     # A channel of a global may carry any object of its type.
     'turns_of_a_global_service',
-    # A task counts as left where its handle ends, though that end waits for it.
-    'ends_with_the_callee',
     # A lambda that has the channel is called with an object of that type.
     'param_of_a_lambda.*write*.new', 'param_of_an_outer_lambda.*write*.new',
     # One value holds the channel and an object of a global.

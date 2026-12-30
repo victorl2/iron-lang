@@ -4948,7 +4948,8 @@ of a list, and the turns that only the checked modes refuse (#4015).
 returns what it received, or that is given the channel out of a field, a list or a result; a
 lambda with the channel that is called with an object of that type; one value that has both
 the channel and a global's object; a channel of a global, whatever is sent on it; a lock that a
-callee takes; a task whose handle ends in the callee, which waits (#3873).
+callee takes. A task whose handle ends in the callee, which waits, is over with the call
+(`handle_ends_here`, #3972).
 
 ### A function given by name to a method of a list (#3897)
 

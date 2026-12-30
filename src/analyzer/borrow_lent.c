@@ -3386,6 +3386,42 @@ static void leave(Lent *c, const Meeting *m, const Iron_Node *to, bool handed, c
     arrfree(params);
 }
 
+typedef struct { const Iron_Node *decl; int inside, mentions, awaits; bool kept; } HandleUses;
+
+static bool handle_visit(Iron_Visitor *v, Iron_Node *n) {
+    HandleUses *h = v->ctx;
+    const Iron_Node *of = n->kind == IRON_NODE_AWAIT ? ((const Iron_AwaitExpr *)n)->handle : n;
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) h->inside++;
+    if (!of || of->kind != IRON_NODE_IDENT) return true;
+    const Iron_Symbol *sym = ((const Iron_Ident *)of)->resolved_sym;
+    if (!sym || sym->decl_node != h->decl) return true;
+    if (h->inside) h->kept = true;
+    if (n == of) h->mentions++;
+    else h->awaits++;
+    return true;
+}
+
+static void handle_post(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) ((HandleUses *)v->ctx)->inside--;
+}
+
+/* `val h = spawn(..)`, where the code does nothing with `h` but await it: the
+ * task is over where `h` ends, since that waits (7.1). */
+static bool handle_ends_here(Lent *c, const Iron_Node *spawn, Iron_Node *in) {
+    const Iron_Node *d = spawn->kind == IRON_NODE_SPAWN ? parent_of(c, spawn) : NULL;
+    if (!d || d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->init != spawn) return false;
+    const char *name = ((const Iron_ValDecl *)d)->name;
+    if (((const Iron_ValDecl *)d)->is_global || !name || strcmp(name, "_") == 0) return false;
+    Iron_Node *body = in->kind == IRON_NODE_LAMBDA ? ((Iron_LambdaExpr *)in)->body
+                    : in->kind == IRON_NODE_FUNC_DECL ? ((Iron_FuncDecl *)in)->body
+                    : in->kind == IRON_NODE_METHOD_DECL ? ((Iron_MethodDecl *)in)->body : NULL;
+    if (!body) return false;
+    HandleUses h = { .decl = d };
+    Iron_Visitor v = { &h, handle_visit, handle_post };
+    iron_ast_walk(body, &v);
+    return !h.kept && h.mentions == h.awaits;
+}
+
 /* What the task of `m->start` takes out of channels (`got`) and does to other
  * objects (`mine`), with what stands beside it, and what is left of that for
  * the caller. `around` (stb_ds): the function, and the lambdas and the tasks
@@ -3436,7 +3472,7 @@ static void received_beside(Lent *c, const Meeting *m, Iron_Node *const *around,
     /* (What a task leaves running is that task's: its `await` ends neither.) */
     bool in_task = false;
     for (ptrdiff_t i = 1; i < arrlen(around); i++) in_task |= around[i]->kind == IRON_NODE_SPAWN;
-    if (left && !in_task) {
+    if (left && !in_task && !handle_ends_here(c, m->start, arrlast(around))) {
         const Iron_Node *to = handed ? arrlast(around) : c->fn->decl;
         /* (Not over when the function is.) */
         arrfree(c->staying);
