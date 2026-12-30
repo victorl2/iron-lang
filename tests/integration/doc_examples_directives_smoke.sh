@@ -68,4 +68,26 @@ out="$(run "${work}/flags.md")" || { echo "${out}"; fail "doctest-flags did not 
 printf '# t\n\n<!-- doctest-check-only: no build -->\n\n%s\n' "${stops}" > "${work}/check.md"
 out="$(run "${work}/check.md")" || { echo "${out}"; fail "doctest-check-only ran the program"; }
 
+# The manual keeps the old version of an example next to its replacement.
+# Check the shared output against the current program.
+pair='<!-- unreleased -->
+```iron
+func main() { println("x") }
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
+func main() { println("old") }
+```
+-->'
+printf '%s\n\n```output\nx\n```\n' "${pair}" > "${work}/pair.md"
+out="$(run "${work}/pair.md")" || { echo "${out}"; fail "lost the output after a released example"; }
+grep -q 'output matches' <<< "${out}" || fail "output was ignored"
+printf '%s\n\n```output\nold\n```\n' "${pair}" > "${work}/old.md"
+out="$(run "${work}/old.md")" && fail "accepted the released output"
+grep -q 'stdout differs' <<< "${out}" || { echo "${out}"; fail "the output was not compared"; }
+printf '%s\n\nA new paragraph.\n\n```output\nx\n```\n' "${pair}" > "${work}/stray.md"
+out="$(run "${work}/stray.md")" && fail "accepted output after prose"
+grep -q STRAY_OUTPUT <<< "${out}" || fail "missing stray output error"
+
 echo "doc_examples_directives_smoke OK"
