@@ -334,7 +334,7 @@ struct IronLIR_Instr {
              * reach (never addressed, not shared with a closure, not a
              * global): no call pins an optional in it, so a store to it
              * needs no look at the pins (#2336, set by
-             * iron_lir_prune_stack_scopes). */
+             * iron_lir_prune_stack_scopes or the inliner). */
             bool        opt_private;
             /* No instruction of the function as it is emitted takes an
              * address in the slot or shares it: no pointer is made into
@@ -360,6 +360,11 @@ struct IronLIR_Instr {
              * capture of the function it was made in only, so inlining
              * clears it (#3149). */
             int         capture;
+            /* The slot a value is moved into by `take()` (#3830). A read of
+             * the variable it was moved from names that variable wherever an
+             * address is taken, and the variable is zeroed and may be
+             * assigned again: no read of this slot is replaced by it. */
+            bool        holds_moved;
         } alloca;
 
         /* IRON_LIR_LOAD */

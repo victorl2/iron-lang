@@ -1760,12 +1760,11 @@ static void inject_pattern_let_stmts(IronHIR_LowerCtx *ctx,
     }
 }
 
-/* Lower a single statement node; emit it into ctx->current_block.
- * Returns a HIR stmt if the caller needs to add it to a block manually,
- * otherwise NULL (already appended). */
-static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
-                                const char *binding, Iron_Type *type, bool mutable,
-                                bool boxed, Iron_Span span) {
+/* Start the task of `val h = spawn(...)`, for a binding named `binding`: the
+ * statements go to ctx->current_block, and the handle of type `type` is
+ * returned for the binding to take. */
+static IronHIR_Expr *lower_spawn_handle(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
+                                        const char *binding, Iron_Type *type, Iron_Span span) {
     IronHIR_Module *mod = ctx->module;
     IronHIR_Block *blk = ctx->current_block;
     Iron_Type *raw_type = iron_type_make_primitive(IRON_TYPE_NULL);
@@ -1829,7 +1828,16 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
     bool unnamed = binding && strcmp(binding, "_") == 0;
     IronHIR_Expr *wrap = iron_hir_expr_func_ref(
         mod, unnamed ? "iron_task_wrap_detached" : "iron_task_wrap", NULL, span);
-    IronHIR_Expr *init = iron_hir_expr_call(mod, wrap, HIR_ARR(mod, args), 1, type, span);
+    return iron_hir_expr_call(mod, wrap, HIR_ARR(mod, args), 1, type, span);
+}
+
+/* `val h = spawn(...)`, `var h = spawn(...)` in a function. */
+static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
+                                const char *binding, Iron_Type *type, bool mutable,
+                                bool boxed, Iron_Span span) {
+    IronHIR_Module *mod = ctx->module;
+    IronHIR_Block *blk = ctx->current_block;
+    IronHIR_Expr *init = lower_spawn_handle(ctx, ss, binding, type, span);
     IronHIR_VarId id = iron_hir_alloc_var(mod, hir_local_name(ctx, binding), type, mutable);
     if (boxed) iron_hir_var_set_boxed(mod, id);
     declare_var(ctx, binding, id);
@@ -5250,6 +5258,22 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
                 pop_scope(ctx);
                 ctx->current_block = outer;
                 as = iron_hir_stmt_block(mod, dblk, gspan);
+            }
+
+            /* `val t = spawn(...)`: the task starts here, and the global
+             * takes its handle (#3017). */
+            if (!as && init_ast && init_ast->kind == IRON_NODE_SPAWN) {
+                IronHIR_Block *sblk = iron_hir_block_create(mod);
+                IronHIR_Block *outer = ctx->current_block;
+                ctx->current_block = sblk;
+                push_scope(ctx);
+                IronHIR_Expr *handle = lower_spawn_handle(ctx, (Iron_SpawnStmt *)init_ast, nm,
+                                                          gtype, gspan);
+                iron_hir_block_add_stmt(sblk, iron_hir_stmt_assign(
+                    mod, make_global_ident(ctx, nm, gtype, gspan), handle, gspan));
+                pop_scope(ctx);
+                ctx->current_block = outer;
+                as = iron_hir_stmt_block(mod, sblk, gspan);
             }
 
             /* May activate more globals (fixed point) and queue lambda

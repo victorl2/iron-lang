@@ -73,7 +73,11 @@ typedef struct WsSession {
 #ifdef _WIN32
     CRITICAL_SECTION send_lock;
 #else
+#ifdef IRON_TASKS_VIRTUAL
+    iron_mutex_t send_lock;     /* held while a write waits, which leaves the OS thread */
+#else
     pthread_mutex_t send_lock;
+#endif
 #endif
 } WsSession;
 
@@ -115,7 +119,12 @@ typedef struct WsLast {
     char tls_name[WS_TLS_NAME];
 } WsLast;
 
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot ws_last_slot;
+#define ws_last (*(WsLast *)iron_task_slot(&ws_last_slot, sizeof(WsLast)))
+#else
 static _Thread_local WsLast ws_last;
+#endif
 
 static void ws_last_clear(void) {
     ws_last.kind = 0;
@@ -808,7 +817,11 @@ static void lock_send(WsSession *session) {
 #ifdef _WIN32
     EnterCriticalSection(&session->send_lock);
 #else
+#ifdef IRON_TASKS_VIRTUAL
+    iron_mutex_lock(&session->send_lock);
+#else
     pthread_mutex_lock(&session->send_lock);
+#endif
 #endif
 }
 
@@ -816,7 +829,11 @@ static void unlock_send(WsSession *session) {
 #ifdef _WIN32
     LeaveCriticalSection(&session->send_lock);
 #else
+#ifdef IRON_TASKS_VIRTUAL
+    iron_mutex_unlock(&session->send_lock);
+#else
     pthread_mutex_unlock(&session->send_lock);
+#endif
 #endif
 }
 
@@ -830,6 +847,8 @@ static WsSession *session_new(WsTransport transport, int is_client,
     session->open = 1;
 #ifdef _WIN32
     InitializeCriticalSection(&session->send_lock);
+#elif defined(IRON_TASKS_VIRTUAL)
+    iron_mutex_init(&session->send_lock);
 #else
     if (pthread_mutex_init(&session->send_lock, NULL) != 0) {
         free(session);
@@ -848,6 +867,8 @@ static void session_free(WsSession *session) {
     iron_mutex_destroy(&session->state_lock);
 #ifdef _WIN32
     DeleteCriticalSection(&session->send_lock);
+#elif defined(IRON_TASKS_VIRTUAL)
+    iron_mutex_destroy(&session->send_lock);
 #else
     pthread_mutex_destroy(&session->send_lock);
 #endif

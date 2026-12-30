@@ -1,0 +1,1 @@
+error[E0380]: task `counter` writes the global `hits` without a lock
