@@ -1,0 +1,218 @@
+// Records read into objects with CsvDecodable (#3377).
+import csv
+import io
+
+object Trade impl CsvDecodable {
+    val symbol: String
+    val price: Float       //csv:px
+    val size: Int32        //csv:Trade Size
+    val venue: String?
+    val live: Bool?
+    val note: String?      //csv:skip
+}
+
+object Sizes impl CsvDecodable {
+    val a: Int
+    val b: Int8
+    val c: Int16
+    val d: Int32
+    val e: UInt8
+    val f: UInt16
+    val g: UInt32
+    val h: Float32
+    val i: Bool
+    val j: Float
+    val k: Int?
+    val l: String
+}
+
+// A field that has a value before anything is read.
+object Limits impl CsvDecodable {
+    var low: Int
+    var high: Int
+    init() {
+        self.low = 7
+        self.high = 9
+    }
+}
+
+object Key impl CsvDecodable {
+    val day: Int
+    val symbol: String
+}
+
+// Reads its fields itself.
+object Quote impl CsvDecodable {
+    val key: Key
+    val spread: Int
+    static func read_csv(var r: CsvReader) -> Result[Quote, CsvError] {
+        val key = try r.read[Key]()
+        val ask = try r.column("ask")
+        val spread = (try r.int(ask)) - (try r.int(try r.column("bid")))
+        if spread < 0 { return Result.Err(r.invalid(ask, "is below the bid")) }
+        return Result.Ok(Quote(Key(key.day, key.symbol), spread))
+    }
+}
+
+func trades(text: String) {
+    match Csv.decode[Trade](text) {
+        Result.Ok(list) -> {
+            println("{list.len()} trades")
+            for t in list {
+                var venue = "no venue"
+                val v = t.venue
+                if v != null { venue = v }
+                var live = "not said"
+                val l = t.live
+                if l != null { live = "{l}" }
+                println("  {t.symbol} {t.price} {t.size} {venue} {live}")
+            }
+        }
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+
+func sizes(fields: String) {
+    match Csv.decode[Sizes]("a,b,c,d,e,f,g,h,i,j,k,l\n" + fields + "\n") {
+        Result.Ok(list) -> {
+            for s in list {
+                var k = "null"
+                val some = s.k
+                if some != null { k = "{some}" }
+                println("{s.a} {s.b} {s.c} {s.d} {s.e} {s.f} {s.g} {s.h} {s.i} {s.j} {k} [{s.l}]")
+            }
+        }
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+
+func limits(text: String) {
+    match Csv.decode[Limits](text) {
+        Result.Ok(list) -> println("{list[0].low} {list[0].high}")
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+
+object Row impl CsvDecodable {
+    val id: Int
+    val rate: Float
+    val name: String
+    val part: Int?
+}
+
+object Random {
+    var state: UInt64
+    init(seed: UInt64) { self.state = seed }
+}
+
+patch object Random {
+    func next() -> Int {
+        self.state = self.state * 6364136223846793005 + 1442695040888963407
+        return Int((self.state >> 1) ^ (self.state >> 33))
+    }
+}
+
+func name(var random: Random) -> String {
+    val parts = ["a", ",", "\"", "\n", "\r", " ", "é", "0", "-", "true"]
+    var out = ""
+    for i in range(random.next() % 7) { out = out + parts[random.next() % parts.len()] }
+    return out
+}
+
+// What CsvWriter writes is what is read back.
+func round_trip() -> Result[Int, CsvError] {
+    var random = Random(3377)
+    var ids: [Int] = []
+    var rates: [Float] = []
+    var names: [String] = []
+    var w = CsvWriter.text()
+    w.record(["id", "rate", "name", "part"])
+    for i in range(3000) {
+        // Numbers of every length, of both signs.
+        val id = (random.next() >> (random.next() % 63)) * (1 - 2 * (random.next() % 2))
+        val rate = Float(id) / Float(1 + random.next() % 1000)
+        val text = name(random)
+        w.int(id)
+        w.float(rate)
+        w.field(text)
+        if i % 3 == 0 { w.empty() } else { w.int(i) }
+        w.end_record()
+        ids.push(id)
+        rates.push(rate)
+        names.push(text)
+    }
+    val rows = try Csv.decode[Row](try w.finish())
+    var same = 0
+    for i in range(rows.len()) {
+        val row = rows[i]
+        val part = row.part
+        val part_same = (part == null and i % 3 == 0) or (part != null and part == i)
+        if row.id == ids[i] and row.rate == rates[i] and row.name == names[i] and part_same { same += 1 }
+    }
+    return Result.Ok(same)
+}
+
+func quotes() -> Result[Void, CsvError] {
+    var r = CsvReader.of("ask,day,bid,symbol\n12,20261229,10,A\n9,20261229,10,B\n8,x,7,C\n5,20261230,5,D\n")
+    try r.read_header()
+    while try r.next() {
+        match r.read[Quote]() {
+            Result.Ok(q) -> println("{q.key.day} {q.key.symbol} {q.spread}")
+            Result.Err(e) -> println(Csv.describe(e))
+        }
+    }
+    return Result.Ok()
+}
+
+func main() {
+    trades("symbol,px,Trade Size,venue,live\nAAPL,1.5,100,X,TRUE\n\"MS\"\"FT\",2,-3,,\n")
+    // In another order, with a column nobody asked for.
+    trades("Trade Size,other,symbol,px\n7,?,A,0.25\n")
+    trades("symbol,px,Trade Size\n")
+    trades("")
+    // A column that is not there, in every record it is missing from.
+    trades("symbol,other\nA,1\n")
+    // Every field that is wrong.
+    trades("symbol,px,Trade Size,live\nA,1,1,true\nA,x,99999999999,yes\n")
+    trades("symbol,px,Trade Size\nA,,\n")
+    trades("symbol,px,px,Trade Size\nA,1,2,3\n")
+    trades("symbol,px,Trade Size\nA,1\n")
+
+    sizes("-9223372036854775808,-128,-32768,-2147483648,0,0,0,0.5,true,-0.0,,")
+    sizes("9223372036854775807,127,32767,2147483647,255,65535,4294967295,1,FALSE,1.25,000000000000000012,x y")
+    sizes("9223372036854775808,128,32768,2147483648,256,65536,4294967296,1,1,.,1.5,")
+    sizes("999999999999999999,-129,-32769,-2147483649,-1,-1,-1,1,true,1,12:4,")
+    sizes("1000000000000000000,1,1,1,1,1,1,1,true,1,1/2,")
+
+    limits("high\n3\n")
+    // The column is there and has nothing: that is no value.
+    limits("low,high\n3,\n")
+
+    match quotes() {
+        Result.Ok(_) -> println("read")
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+    // Without a header no field has a name.
+    var bare = CsvReader.of("1,A\n")
+    if bare.next().value_or(false) {
+        match bare.read[Key]() {
+            Result.Ok(k) -> println(k.symbol)
+            Result.Err(e) -> println(Csv.describe(e))
+        }
+        bare.set_header(["day", "symbol"])
+        match bare.read[Key]() {
+            Result.Ok(k) -> println("{k.day} {k.symbol}")
+            Result.Err(e) -> println(Csv.describe(e))
+        }
+        // Another header, other places.
+        bare.set_header(["symbol", "day"])
+        match bare.read[Key]() {
+            Result.Ok(k) -> println(k.symbol)
+            Result.Err(e) -> println(Csv.describe(e))
+        }
+    }
+    match round_trip() {
+        Result.Ok(same) -> println("{same} of 3000 records are the same")
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}

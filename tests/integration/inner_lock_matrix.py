@@ -632,7 +632,7 @@ object Cs impl Sh {
 ''')
 
     # Named after it is put there: the lock keeps no use of that name out.
-    GAPS['many.set_named_after'] = (3866, program(CELL + '''func mk() -> shared Cell { return shared Cell(0) }
+    REJECT['many.set_named_after'] = program(CELL + '''func mk() -> shared Cell { return shared Cell(0) }
 func bump(c: shared Cell) {
     val own = Mutex(0)
     for i in range(2000) {
@@ -645,7 +645,7 @@ func go(m: shared Mutex[shared Cell]) {
     m.lock().set(n)
     bump(n)
 }
-''', 'c.v = 1\nval m = shared Mutex(mk())', beside('for i in range(300) { go(m) }', 'for i in range(100000) { m.lock().get().v += 1 }')))
+''', 'c.v = 1\nval m = shared Mutex(mk())', beside('for i in range(300) { go(m) }', 'for i in range(100000) { m.lock().get().v += 1 }'))
 
     # A lock made with its type written out is a lock like any other.
     typed = into.replace('Mutex(', 'Mutex[shared Cell](')

@@ -642,43 +642,68 @@ static bool can_carry(const Iron_Type *t, int depth) {
 
 /* Can a value of this type hold a pointer, a function value or an
  * interface value, looking inside enums too? (can_carry answers yes for
- * every enum with a payload; this is for the operand of `try`, a Result.) */
-static bool may_hold_borrow(const Iron_Type *t, int depth) {
+ * every enum with a payload, in an object too; this is for the operand of
+ * `try`, a Result.) */
+typedef struct HeldType {
+    const Iron_Type *type;
+    const struct HeldType *outer;
+} HeldType;
+
+static bool may_hold_in(const Iron_Type *t, const HeldType *outer, int depth) {
     if (!t) return false;
-    if (depth > 6) return true;
+    if (depth > 32) return true;
     switch ((int)t->kind) {
         case IRON_TYPE_PTR: case IRON_TYPE_VIEW: case IRON_TYPE_FUNC:
         case IRON_TYPE_INTERFACE: case IRON_TYPE_GENERIC_PARAM:
             return true;
-        case IRON_TYPE_NULLABLE: return may_hold_borrow(t->nullable.inner, depth);
-        case IRON_TYPE_ARRAY:    return may_hold_borrow(t->array.elem, depth);
-        case IRON_TYPE_RC:       return may_hold_borrow(t->rc.inner, depth + 1);
-        case IRON_TYPE_WEAK_RC:  return may_hold_borrow(t->weak_rc.inner, depth + 1);
+        case IRON_TYPE_NULLABLE: return may_hold_in(t->nullable.inner, outer, depth);
+        case IRON_TYPE_ARRAY:    return may_hold_in(t->array.elem, outer, depth);
+        case IRON_TYPE_RC:       return may_hold_in(t->rc.inner, outer, depth);
+        case IRON_TYPE_WEAK_RC:  return may_hold_in(t->weak_rc.inner, outer, depth);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (may_hold_borrow(t->tuple.elem_types[i], depth)) return true;
+                if (may_hold_in(t->tuple.elem_types[i], outer, depth)) return true;
             return false;
-        case IRON_TYPE_ENUM: {
-            const Iron_EnumDecl *ed = t->enu.decl;
-            if (!ed) return true;
-            if (!ed->has_payloads) return false;
-            if (!t->enu.variant_payload_types) return true;
-            for (int i = 0; i < ed->variant_count; i++) {
-                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
-                if (!ev || !t->enu.variant_payload_types[i]) continue;
-                for (int k = 0; k < ev->payload_count; k++) {
-                    const Iron_Type *pt = t->enu.variant_payload_types[i][k];
-                    if (pt == t) continue;
-                    if (!pt || may_hold_borrow(pt, depth + 1)) return true;
-                }
-            }
-            return false;
-        }
-        case IRON_TYPE_OBJECT: return can_carry(t, depth);
+        case IRON_TYPE_ENUM: case IRON_TYPE_OBJECT:
+            break;
         default:
             return false;
     }
+    /* A type inside itself (a list of its own kind) adds nothing. */
+    for (const HeldType *h = outer; h; h = h->outer)
+        if (h->type == t || iron_type_equals(h->type, t)) return false;
+    const HeldType here = { t, outer };
+    if (t->kind == IRON_TYPE_ENUM) {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed) return true;
+        if (!ed->has_payloads) return false;
+        if (!t->enu.variant_payload_types) return true;
+        for (int i = 0; i < ed->variant_count; i++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
+            if (!ev || !t->enu.variant_payload_types[i]) continue;
+            for (int k = 0; k < ev->payload_count; k++) {
+                const Iron_Type *pt = t->enu.variant_payload_types[i][k];
+                if (!pt || may_hold_in(pt, &here, depth + 1)) return true;
+            }
+        }
+        return false;
+    }
+    if (may_hold_in(t->object.elem, &here, depth + 1) ||
+        may_hold_in(t->object.elem2, &here, depth + 1)) return true;
+    const Iron_ObjectDecl *od = t->object.decl;
+    if (!od) return can_carry(t, 0);
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Node *fn = od->fields[i];
+        if (!fn || fn->kind != IRON_NODE_FIELD) continue;
+        const Iron_Field *fd = (const Iron_Field *)fn;
+        const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
+        if (!ft && fd->type_ann) return true;   /* not resolved: assume it can */
+        if (may_hold_in(ft, &here, depth + 1)) return true;
+    }
+    return false;
 }
+
+static bool may_hold_borrow(const Iron_Type *t) { return may_hold_in(t, NULL, 0); }
 
 /* An object with a field declared as a view. The declaration is E0369 on
  * every build, so what such a value is stored in is not reported again. */
@@ -5716,7 +5741,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
              * Result that can hold no borrow is exact; any other is
              * reported rather than accepted. */
             if ((int)u->op == IRON_TOK_TRY && u->operand &&
-                may_hold_borrow(((const Iron_ExprNode *)u->operand)->resolved_type, 0)) {
+                may_hold_borrow(((const Iron_ExprNode *)u->operand)->resolved_type)) {
                 emit(c, u->span,
                      "the borrow checker does not follow a borrow through 'try' yet: this Result "
                      "can hold a pointer, a function value or an interface value",

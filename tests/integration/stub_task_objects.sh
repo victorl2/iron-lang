@@ -27,6 +27,20 @@ pub object Cell {
     pub init(v: Int) { self.v = v }
     pub func bump() { self.v += 1 }
 }
+pub interface Runs {
+    func start()
+}
+pub object Own impl Runs {
+    pub val c: shared Cell
+    pub init(c: shared Cell) { self.c = c }
+    pub func start() {
+        val c = self.c
+        spawn("own") {
+            c.bump()
+            return 0
+        }
+    }
+}
 pub object Feed {
     pub val c: shared Cell
     pub init(c: shared Cell) { self.c = c }
@@ -209,6 +223,15 @@ both start_late E0379 <<< '    val t = f.start()
 both watcher_write E0379 <<< '    val w = watcher()
     w(cell)
     cell.bump()'
+# The library's interface: its signature states what every type that
+# implements it does (a consumer cannot add one, E0339).
+both runs_two ok <<< '    var a: Runs = Own(shared Cell(1))
+    var b: Runs = Own(shared Cell(2))
+    a.start()
+    b.start()'
+both runs_twice E0379 <<< '    var a: Runs = Own(shared Cell(1))
+    a.start()
+    a.start()'
 both watch_read ok <<< '    f.watch()
     println("{cell.v}")'
 both write_first ok <<< '    cell.bump()

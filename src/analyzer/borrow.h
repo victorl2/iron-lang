@@ -311,6 +311,12 @@ void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program,
 void iron_borrow_task_calls(Iron_BorrowFunc *fn, const struct Iron_BorrowSummaries *summaries,
                             Iron_Arena *arena, Iron_DiagList *diags);
 bool iron_borrow_task_arg_refused(const struct Iron_BorrowSummaries *summaries, const Iron_Node *call);
+/* Adds to the summary of `decl` the objects it uses by a name of its own
+ * once they are in a lock (Iron_BesideUse), and which of its parameters and
+ * whether its result leads to one (#3866). True when a fact is new. */
+bool iron_borrow_beside_infer(const Iron_Node *decl, Iron_Program *program,
+                              struct Iron_BorrowSummaries *table, Iron_Arena *arena,
+                              const _Atomic bool *cancel_flag);
 /* Adds to the summary of `decl` what the tasks it leaves running reach
  * that its caller may hold (IRON_TASK_READS and the kinds after it). True
  * when a fact is new. */

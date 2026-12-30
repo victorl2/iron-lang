@@ -20,6 +20,7 @@
 #include "parser/ast.h"
 #include "vendor/stb_ds.h"
 
+#include <ctype.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
@@ -94,7 +95,11 @@ typedef struct {
      * resolved (see TypeCtx.body_file in typecheck.c). */
     const char *body_file;
     Iron_Span   body_span;
+    const Iron_Node *body_decl;
 } ResolveCtx;
+
+static const char *const *instance_arguments(const Iron_Node *decl, int *count);
+static bool names_type_argument(ResolveCtx *ctx, const char *name);
 
 /* ── Forward declarations ────────────────────────────────────────────────── */
 
@@ -316,6 +321,83 @@ static void check_runtime_type_name(ResolveCtx *ctx, const char *name,
     }
 }
 
+static void duplicate_object(const Iron_ObjectDecl *od, bool library, const char *file,
+                             Iron_Arena *arena, Iron_DiagList *diags) {
+    const char *name = od->name ? od->name : "?";
+    char msg[256], help[256];
+    snprintf(msg, sizeof(msg), "duplicate type declaration '%s'", name);
+    if (library && iron_origin_is_library_stub(file))
+        snprintf(help, sizeof(help), "`%s` already declares '%s'; rename this one", file, name);
+    else if (library)
+        snprintf(help, sizeof(help), "the standard library already declares '%s'; rename this one", name);
+    else
+        snprintf(help, sizeof(help), "rename one of the two declarations");
+    iron_diag_emit(diags, arena, IRON_DIAG_ERROR, IRON_ERR_DUPLICATE_DECL, od->span, msg, help);
+}
+
+struct Iron_RejectedObject {
+    const char *key;
+    const char *value; /* file that owns the name */
+};
+
+static void free_rejected_objects(void *ptr) {
+    struct Iron_RejectedObject *objects = ptr;
+    shfree(objects);
+}
+
+bool iron_object_rejected(const Iron_Program *program, const char *name) {
+    if (!program || !program->rejected_objects || !name) return false;
+    struct Iron_RejectedObject *objects = program->rejected_objects;
+    return shgeti(objects, name) >= 0;
+}
+
+/* Object members are separate top-level declarations. Once the library
+ * has the name, attaching a second object's members by name checks its
+ * init against the library's fields and changes calls inside the library.
+ * Do this once, before patches, interface defaults and generic rounds. */
+void iron_reject_library_redeclarations(Iron_Program *program, Iron_Arena *arena,
+                                        Iron_DiagList *diags) {
+    struct { const char *key; Iron_ObjectDecl *value; } *library = NULL;
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
+        if (!od->name || od->is_patch) continue;
+        Iron_ObjectDecl *first = shget(library, od->name);
+        if (!first) {
+            if (iron_stdlib_origin_classify(od->span.filename) == 1)
+                shput(library, od->name, od);
+            continue;
+        }
+        duplicate_object(od, true, first->span.filename, arena, diags);
+        shput(program->rejected_objects, od->name, first->span.filename);
+    }
+    if (program->rejected_objects) {
+        if (!iron_arena_on_free(arena, free_rejected_objects, program->rejected_objects))
+            iron_oom_abort("duplicate object names");
+        int kept = 0;
+        for (int i = 0; i < program->decl_count; i++) {
+            Iron_Node *d = program->decls[i];
+            const char *name = NULL;
+            if (d && d->kind == IRON_NODE_OBJECT_DECL) name = ((Iron_ObjectDecl *)d)->name;
+            if (d && d->kind == IRON_NODE_METHOD_DECL) name = ((Iron_MethodDecl *)d)->type_name;
+            const char *owner = name ? shget(program->rejected_objects, name) : NULL;
+            if (owner) {
+                /* Keep the original and its patches, including standard
+                 * library patches declared in another prelude file. */
+                const char *file = d->span.filename;
+                if (iron_stdlib_origin_classify(file) != 1 ||
+                    (iron_origin_is_library_stub(file) && strcmp(file, owner))) continue;
+            }
+            program->decls[kept++] = d;
+        }
+        /* Generic instances are appended to this same array. */
+        arrsetlen(program->decls, kept);
+        program->decl_count = kept;
+    }
+    shfree(library);
+}
+
 static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
     switch ((int)(node->kind)) {
         case IRON_NODE_OBJECT_DECL: {
@@ -369,22 +451,8 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
                 !iron_scope_define(ctx->global_scope, ctx->arena, sym)) {
                 Iron_Symbol *prev = iron_scope_lookup(ctx->global_scope, sym->name);
                 bool prev_in_stdlib = prev && is_stdlib_decl(ctx, prev);
-                char dmsg[256], dhelp[256];
-                snprintf(dmsg, sizeof(dmsg), "duplicate type declaration '%s'",
-                         sym->name ? sym->name : "?");
-                if (prev_in_stdlib && iron_origin_is_library_stub(prev->span.filename))
-                    snprintf(dhelp, sizeof(dhelp), "`%s` already declares '%s'; rename this one",
-                             prev->span.filename, sym->name ? sym->name : "?");
-                else if (prev_in_stdlib)
-                    snprintf(dhelp, sizeof(dhelp),
-                             "the standard library already declares '%s'; rename this one",
-                             sym->name ? sym->name : "?");
-                else
-                    snprintf(dhelp, sizeof(dhelp), "rename one of the two declarations");
-                iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
-                               IRON_ERR_DUPLICATE_DECL, od->span,
-                               iron_arena_strdup(ctx->arena, dmsg, strlen(dmsg)),
-                               iron_arena_strdup(ctx->arena, dhelp, strlen(dhelp)));
+                duplicate_object(od, prev_in_stdlib, prev ? prev->span.filename : NULL,
+                                 ctx->arena, ctx->diags);
                 if (prev && !prev_in_stdlib && prev->span.line > 0) {
                     char nmsg[256];
                     snprintf(nmsg, sizeof(nmsg), "'%s' is first declared here",
@@ -722,6 +790,39 @@ static bool is_written_out_builtin_type(ResolveCtx *ctx, Iron_Node *n) {
     return !sym || sym->sym_kind == IRON_SYM_ENUM_VARIANT;
 }
 
+/* In f[Bytes] and f[View[Int]] the parser cannot yet distinguish a
+ * type argument from an index. These types have no declaration. Bind the
+ * name as a type on this occurrence only, so check_expr rejects it if
+ * the brackets turn out to be indexing a value (#1641). Installing the
+ * symbol in the scope would hide declarations of the same name. */
+static void resolve_bracket_operand(ResolveCtx *ctx, Iron_Node *n) {
+    if (!n || iron_cancel_requested(ctx->cancel_flag)) return;
+    if (n->kind == IRON_NODE_IDENT) {
+        Iron_Ident *id = (Iron_Ident *)n;
+        const char *name = id->name;
+        if ((name[0] == 'V' && (!strcmp(name, "View") || !strcmp(name, "ViewMut") ||
+                                !strcmp(name, "Void"))) ||
+            (name[0] == 'B' && !strcmp(name, "Bytes")) ||
+            (name[0] == 'T' && !strcmp(name, "Task"))) {
+            Iron_Symbol *sym = iron_scope_lookup(ctx->current_scope, name);
+            if (!sym || sym->sym_kind == IRON_SYM_ENUM_VARIANT) {
+                id->resolved_sym = iron_symbol_create(ctx->arena, name, IRON_SYM_TYPE,
+                                                      NULL, id->span);
+                if (!id->resolved_sym) ctx->in_error_recovery = true;
+                return;
+            }
+        }
+    } else if (n->kind == IRON_NODE_ARRAY_LIT) {
+        /* A list or tuple type can contain another such name. */
+        Iron_ArrayLit *a = (Iron_ArrayLit *)n;
+        if (a->size) resolve_expr(ctx, a->size);
+        for (int i = 0; i < a->element_count; i++)
+            resolve_bracket_operand(ctx, a->elements[i]);
+        return;
+    }
+    resolve_expr(ctx, n);
+}
+
 static void resolve_expr(ResolveCtx *ctx, Iron_Node *node) {
     if (!node) return;
     /* HARD-05: cancel poll at expression walker entry. */
@@ -930,7 +1031,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                     bool same_file =
                         sym->span.filename == use_file ||
                         strcmp(sym->span.filename, use_file) == 0;
-                    if (!same_file) {
+                    if (!same_file && !names_type_argument(ctx, sym->name)) {
                         emit_cross_module_private(ctx, sym, id);
                     }
                 }
@@ -1470,8 +1571,8 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
              * object is left with no symbol, which is how the checker
              * tells the two apart. */
             if (!is_written_out_builtin_type(ctx, ie->object))
-                resolve_expr(ctx, ie->object);
-            resolve_expr(ctx, ie->index);
+                resolve_bracket_operand(ctx, ie->object);
+            resolve_bracket_operand(ctx, ie->index);
             break;
         }
 
@@ -1713,6 +1814,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                     mc_slot->moves_binding         = false;
                     mc_slot->take_rejected         = false;
                     mc_slot->moves_place           = false;
+                    mc_slot->receiver_is_arg       = false;
                     mc_slot->generic_args         = NULL;
                     mc_slot->generic_arg_count    = 0;
                     mc_slot->is_generated         = is_generated;
@@ -2351,8 +2453,8 @@ void iron_type_patch_registry_free(Iron_TypePatchRegistry *reg) {
 
 /* Stdlib modules an `import` may name (src/stdlib/<name>.iron). */
 static const char *const k_stdlib_modules[] = {
-    "arena", "atomic", "binary", "box", "channel", "compress", "crypto", "decimal", "encoding", "filehandle", "float",
-    "simd", "hashable", "hint", "http", "int", "io", "json", "list", "log", "map", "math", "regex",
+    "arena", "atomic", "binary", "box", "channel", "compress", "crypto", "csv", "decimal", "encoding", "filehandle", "float",
+    "simd", "hashable", "hint", "http", "image", "int", "io", "json", "list", "log", "map", "math", "regex", "sqlite",
     "ml", "mutex", "mysql", "net", "os",
     "ptr", "raylib", "rwlock", "set", "string", "testing", "time", "url",
     "websocket", NULL
@@ -2464,7 +2566,7 @@ static bool in_prelude(const char *file) {
 static const char *const k_import_modules[] = {
     "testing",
     "math", "io", "time", "log", "hint", "os", "atomic", "net", "http", "websocket", "url",
-    "json", "crypto", "encoding", "mysql", "ml", "raylib", "decimal", "compress", "binary", "regex", NULL
+    "json", "crypto", "encoding", "mysql", "ml", "raylib", "decimal", "compress", "binary", "csv", "regex", "image", "sqlite", NULL
 };
 
 /* The module of k_import_modules that the prelude file `file` belongs to
@@ -2478,6 +2580,7 @@ static const char *prelude_file_module(const char *file) {
     const char *dot = strrchr(base, '.');
     size_t len = dot ? (size_t)(dot - base) : strlen(base);
     if (len >= 3 && strncmp(base, "ml_", 3) == 0) return "ml";
+    if (len >= 6 && strncmp(base, "image_", 6) == 0) return "image";
     if (len >= 6 && strncmp(base, "regex_", 6) == 0) return "regex";
     for (int i = 0; k_import_modules[i]; i++)
         if (strlen(k_import_modules[i]) == len && strncmp(k_import_modules[i], base, len) == 0)
@@ -2531,41 +2634,121 @@ static void collect_prelude_scope(ResolveCtx *ctx, Iron_Scope *global, Iron_Aren
     global->stdlib_scope = prelude;
 }
 
+/* The source text of the type arguments an instance was made with, or NULL
+ * for a declaration that is no instance. */
+static const char *const *instance_arguments(const Iron_Node *decl, int *count) {
+    *count = 0;
+    if (!decl) return NULL;
+    if (decl->kind == IRON_NODE_FUNC_DECL)
+        return iron_generics_argument_texts(((const Iron_FuncDecl *)decl)->name, count);
+    if (decl->kind == IRON_NODE_OBJECT_DECL)
+        return iron_generics_argument_texts(((const Iron_ObjectDecl *)decl)->name, count);
+    if (decl->kind != IRON_NODE_METHOD_DECL) return NULL;
+    const Iron_MethodDecl *md = (const Iron_MethodDecl *)decl;
+    const char *const *args = iron_generics_argument_texts(md->method_name, count);
+    return args ? args : iron_generics_argument_texts(md->type_name, count);
+}
+
+/* Is `name` a type the enclosing instance was given? `T.f()` and `g[T]()`
+ * in a template then name it because the caller wrote it, whose file sees
+ * it: the template's file does not have to. */
+static bool names_type_argument(ResolveCtx *ctx, const char *name) {
+    int count = 0;
+    const char *const *args = instance_arguments(ctx->body_decl, &count);
+    size_t len = name ? strlen(name) : 0;
+    if (len == 0) return false;
+    for (int i = 0; args && i < count; i++) {
+        for (const char *at = args[i]; (at = strstr(at, name)); at += len) {
+            char before = at > args[i] ? at[-1] : ' ', after = at[len];
+            if (!isalnum((unsigned char)before) && before != '_' &&
+                !isalnum((unsigned char)after) && after != '_')
+                return true;
+        }
+    }
+    return false;
+}
+
+static void define_type_name(Iron_Scope *scope, Iron_Scope *global, const char *name,
+                             Iron_Arena *arena) {
+    Iron_Symbol *s = name ? iron_scope_lookup(global, name) : NULL;
+    if (s && (s->sym_kind == IRON_SYM_TYPE || s->sym_kind == IRON_SYM_ENUM ||
+              s->sym_kind == IRON_SYM_INTERFACE))
+        iron_scope_define(scope, arena, s);
+}
+
+/* Defines the types that the annotation `n` names, and adds the objects
+ * among them that were new to `left`. */
+static void define_named_types(Iron_Scope *scope, Iron_Scope *global, Iron_Node *n,
+                               Iron_ObjectDecl ***left, Iron_Arena *arena) {
+    if (!n || n->kind != IRON_NODE_TYPE_ANNOTATION) return;
+    Iron_TypeAnnotation *a = (Iron_TypeAnnotation *)n;
+    if (a->name && !iron_scope_lookup(scope, a->name)) {
+        define_type_name(scope, global, a->name, arena);
+        Iron_Symbol *s = iron_scope_lookup(scope, a->name);
+        if (s && s->decl_node && s->decl_node->kind == IRON_NODE_OBJECT_DECL)
+            arrput(*left, (Iron_ObjectDecl *)s->decl_node);
+    }
+    for (int i = 0; i < a->generic_arg_count; i++)
+        define_named_types(scope, global, a->generic_args[i], left, arena);
+    for (int i = 0; i < a->func_param_count; i++)
+        define_named_types(scope, global, a->func_params[i], left, arena);
+    for (int i = 0; i < a->tuple_elem_count; i++)
+        define_named_types(scope, global, a->tuple_elems[i], left, arena);
+    define_named_types(scope, global, a->func_return, left, arena);
+    define_named_types(scope, global, a->pointer_pointee, left, arena);
+    define_named_types(scope, global, a->weak_rc_inner, left, arena);
+    define_named_types(scope, global, a->rc_inner, left, arena);
+    define_named_types(scope, global, a->array_elem_ann, left, arena);
+}
+
+/* The types of the fields of `od`, and of theirs: Fields[Self]() starts
+ * from a value of each. */
+static void define_field_types(Iron_Scope *scope, Iron_Scope *global, Iron_ObjectDecl *od,
+                               Iron_Arena *arena) {
+    Iron_ObjectDecl **left = NULL;
+    arrput(left, od);
+    while (arrlen(left) > 0) {
+        Iron_ObjectDecl *next = arrpop(left);
+        for (int i = 0; i < next->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)next->fields[i];
+            if (f) define_named_types(scope, global, f->type_ann, &left, arena);
+        }
+    }
+    arrfree(left);
+}
+
 /* Instantiation writes concrete type names into a template. Give the
  * instance just those types (also in compound arguments), and give a
- * copied interface default its receiver. Neither imports caller values. */
+ * copied interface default its receiver and the types of the receiver's
+ * fields, which a reflection loop writes into it. Neither imports caller
+ * values. */
 Iron_Scope *iron_decl_scope(Iron_Scope *global, const Iron_Node *decl, Iron_Arena *arena) {
     if (!global || !global->stdlib_scope || !decl || !in_prelude(decl->span.filename))
         return global;
     int count = 0;
-    const char *const *args = NULL;
+    const char *const *args = instance_arguments(decl, &count);
     Iron_Symbol *owner = NULL;
-    if (decl->kind == IRON_NODE_FUNC_DECL)
-        args = iron_generics_argument_texts(((Iron_FuncDecl *)decl)->name, &count);
-    if (decl->kind == IRON_NODE_OBJECT_DECL)
-        args = iron_generics_argument_texts(((Iron_ObjectDecl *)decl)->name, &count);
     if (decl->kind == IRON_NODE_METHOD_DECL) {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)decl;
-        args = iron_generics_argument_texts(md->method_name, &count);
-        if (!args) args = iron_generics_argument_texts(md->type_name, &count);
         if (md->is_iface_default && !iron_scope_lookup(global->stdlib_scope, md->type_name))
             owner = iron_scope_lookup(global, md->type_name);
     }
     if (!args && !owner) return global->stdlib_scope;
     Iron_Scope *scope = iron_scope_create(arena, global->stdlib_scope, IRON_SCOPE_BLOCK);
     if (!scope) iron_oom_abort("stdlib instance scope");
-    if (owner) iron_scope_define(scope, arena, owner);
+    if (owner) {
+        iron_scope_define(scope, arena, owner);
+        if (owner->decl_node && owner->decl_node->kind == IRON_NODE_OBJECT_DECL) {
+            define_field_types(scope, global, (Iron_ObjectDecl *)owner->decl_node, arena);
+        }
+    }
     Iron_DiagList scratch = iron_diaglist_create();
     for (int i = 0; i < count; i++) {
         Iron_Lexer lexer = iron_lexer_create(args[i], decl->span.filename, arena, &scratch);
         Iron_Token *tokens = iron_lex_all(&lexer);
-        for (ptrdiff_t j = 0; j < arrlen(tokens); j++) {
-            if (tokens[j].kind != IRON_TOK_IDENTIFIER) continue;
-            Iron_Symbol *s = iron_scope_lookup(global, tokens[j].value);
-            if (s && (s->sym_kind == IRON_SYM_TYPE || s->sym_kind == IRON_SYM_ENUM ||
-                      s->sym_kind == IRON_SYM_INTERFACE))
-                iron_scope_define(scope, arena, s);
-        }
+        for (ptrdiff_t j = 0; j < arrlen(tokens); j++)
+            if (tokens[j].kind == IRON_TOK_IDENTIFIER)
+                define_type_name(scope, global, tokens[j].value, arena);
         arrfree(tokens);
     }
     iron_diaglist_free(&scratch);
@@ -2837,8 +3020,10 @@ Iron_Scope *iron_resolve(Iron_Program *program, Iron_Arena *arena,
             case IRON_NODE_METHOD_DECL:
                 ctx.body_file = decl->span.filename;
                 ctx.body_span = decl->span;
+                ctx.body_decl = decl;
                 resolve_node(&ctx, decl);
                 ctx.body_file = NULL;
+                ctx.body_decl = NULL;
                 break;
             case IRON_NODE_OBJECT_DECL:
             case IRON_NODE_INTERFACE_DECL:

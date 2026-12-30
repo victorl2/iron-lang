@@ -174,6 +174,26 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
 
 /* ── Join ────────────────────────────────────────────────────────────────── */
 
+bool iron_borrow_add_beside(Iron_BorrowSummary *s, const char *name, bool write, bool given, Iron_Arena *arena) {
+    int i = 0;
+    for (; i < s->beside_count; i++) {
+        int cmp = strcmp(name, s->beside[i].name);
+        if (!cmp) cmp = (int)given - (int)s->beside[i].given;
+        if (!cmp) {
+            if (!write || s->beside[i].write) return false;
+            return s->beside[i].write = true;
+        }
+        if (cmp < 0) break;
+    }
+    Iron_BesideUse *uses = BORROW_ARRAY(arena, Iron_BesideUse, (size_t)s->beside_count + 1);
+    if (i) memcpy(uses, s->beside, (size_t)i * sizeof(*uses));
+    uses[i] = (Iron_BesideUse){ summary_string(arena, name, strlen(name)), write, given };
+    if (i < s->beside_count) memcpy(uses + i + 1, s->beside + i, (size_t)(s->beside_count - i) * sizeof(*uses));
+    s->beside = uses;
+    s->beside_count++;
+    return true;
+}
+
 bool iron_borrow_add_task_fact(Iron_BorrowSummary *s, Iron_TaskFactKind kind, const char *name,
                                Iron_Span at, Iron_Arena *arena) {
     int i = 0;
@@ -433,6 +453,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->calls && !d->calls) { d->calls = true; changed = true; }
         if (p->writes && !d->writes) { d->writes = true; changed = true; }
         if (p->changes && !d->changes) { d->changes = true; changed = true; }
+        if (p->locked && !d->locked) d->locked = changed = true;
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->hands_field) changed |= iron_borrow_summary_hand_field(d, p->hands_field);
@@ -450,6 +471,10 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         const Iron_TaskFact *f = &src->task_facts[i];
         changed |= iron_borrow_add_task_fact(dst, f->kind, f->name, f->at, arena);
     }
+    for (int i = 0; i < src->beside_count; i++)
+        changed |= iron_borrow_add_beside(dst, src->beside[i].name, src->beside[i].write, src->beside[i].given, arena);
+    if (src->result_locked && !dst->result_locked) dst->result_locked = changed = true;
+    if (src->lambda_locks && !dst->lambda_locks) dst->lambda_locks = changed = true;
     for (int i = 0; i < src->shared_type_count; i++)
         changed |= add_shared_type(dst, src->shared_types[i], arena);
     changed |= iron_borrow_summary_join_globals(dst, src, arena);
@@ -998,7 +1023,7 @@ bool iron_borrow_type_holds_function(const Iron_Type *t) {
 }
 
 /* A global of a library has no initializer in the stub: the function named
- * after it carries the line of its code (borrow_stub.h, format 16). */
+ * after it carries the line of its code (borrow_stub.h, format 17). */
 static void stub_global_code(Iron_BorrowSummaries *table, const Iron_Program *program,
                              const Iron_Node *d, const char *name) {
     static const size_t len = sizeof(IRON_STUB_GLOBAL_CODE) - 1;
@@ -1880,6 +1905,16 @@ static const Iron_Node *program_global(Iron_Program *program, const char *name, 
     return NULL;
 }
 
+/* The global of that name in a slice that is not the standard library's. */
+static const Iron_Node *slice_global(Iron_Program *program, const char *name, size_t len) {
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (global_decl_names(d, name, len) && !iron_origin_is_standard(d->span.filename)) return d;
+    }
+    return NULL;
+}
+
 /* The global of that name declared in one file. */
 static const Iron_Node *file_global(Iron_Program *program, const char *name, size_t len,
                                     const char *filename) {
@@ -1936,14 +1971,19 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         names++;
         const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
         bool of_stub = h->decl && iron_origin_is_library_stub(h->decl->span.filename);
-        if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) decl = NULL;
+        if (decl && of_stub && iron_origin_in_slice()) {
+            const Iron_Node *own = slice_global(h->program, start, (size_t)(p - start));
+            if (own) decl = own;
+        } else if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) {
+            decl = NULL;
+        }
         /* A stub declares the `pub` globals of its library (#1612), so the
          * name may be one of this function's own stub. One that only the
          * stub of another library declares is that library's `pub` global
          * or a private one of this library with the same name, and the
          * stub does not say which: it is taken to be both. */
         bool either = false;
-        if (decl && of_stub && iron_origin_is_library_stub(decl->span.filename) &&
+        if (decl && of_stub && iron_origin_is_other_library(decl->span.filename) &&
             strcmp(decl->span.filename, h->decl->span.filename) != 0) {
             const Iron_Node *own = file_global(h->program, start, (size_t)(p - start),
                                                h->decl->span.filename);
@@ -1952,7 +1992,9 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         }
         /* A global the library's stub declares (#1612): the stub does not
          * say whether the function assigns it as a whole, so it may. */
-        bool library = decl && decl->span.filename && iron_borrow_is_library_stub(decl->span.filename);
+        bool library = decl && decl->span.filename &&
+                       (iron_borrow_is_library_stub(decl->span.filename) ||
+                        (of_stub && iron_origin_in_slice()));
         Iron_BorrowGlobal g = { .name = summary_string(h->arena, start, (size_t)(p - start)), .decl = decl,
                                 .assigned = write && library };
         if (decl && iron_borrow_global_is_guarded(decl, g.name)) {

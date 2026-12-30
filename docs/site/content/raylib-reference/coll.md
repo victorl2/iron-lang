@@ -237,11 +237,20 @@ Category: [3D](#3d) · raylib: `GetRayCollisionBox`
 
 Ray vs axis-aligned bounding box.
 
+<!-- unreleased -->
 ```iron
+val ray = Ray(Vector3(Float32(0.0), Float32(10.0), Float32(0.0)), Vector3(Float32(0.0), Float32(-1.0), Float32(0.0)))
+val model = Model.load("assets/ship.obj").expect("Model.load")
+val hit = Ray.hit_box(ray, Model.bounding_box(model))
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val ray = Ray(Vector3(Float32(0.0), Float32(10.0), Float32(0.0)), Vector3(Float32(0.0), Float32(-1.0), Float32(0.0)))
 val model = Model.load("assets/ship.obj")
 val hit = Ray.hit_box(ray, Model.bounding_box(model))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2885) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/collision_smoke.iron)
 
