@@ -609,8 +609,11 @@ static bool keeps_argument(const Iron_MethodCallExpr *mc, const Iron_Type *t, in
     return t->object.elem2 ? strcmp(m, "put") == 0 || (i == 1 && strcmp(m, "get_or") == 0) : i == 0 && strcmp(m, "add") == 0;
 }
 
-/* Has the lambda or the task a copy of what it names? */
+/* Has the lambda or the task a copy of what it names? A list it only
+ * borrows. */
 static bool copies_capture(const Iron_CaptureEntry *c) {
+    const Iron_Type *t = bare(c->type);
+    if (t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0) return false;
     return !c->is_borrowed && !c->is_mutable && !iron_type_holds_interface(c->type) && !iron_type_nocopy_part(c->type);
 }
 
@@ -3172,7 +3175,7 @@ static Val run_builtin(Run *r, const Iron_MethodCallExpr *mc, Val recv, bool cha
         Val v = slot_get(r, obj, name, elem);
         /* That of a map gives a copy. In a list the element stays where it is,
          * and what keeps it makes the copy (copy_kept). */
-        if (map && copies_out(r, elem)) {
+        if (map && copies_out(r, elem) && !iron_type_map_value_lends(elem)) {
             if (strcmp(m, "find") == 0 && !is_whole(r, obj)) return stop(r);
             copy_made(r, (const Iron_Node *)mc, v, elem);
         }
@@ -5267,7 +5270,8 @@ static bool matches(Run *r, const Iron_Node *pattern, const Iron_Node *subject, 
         Val in = slot_get(r, v.obj, payload_name(r, p->variant_name, i), type);
         if (runs_blocks(r, type) && !iron_type_nocopy_part(type)) {
             /* A copy, which ends with the arm. */
-            copy_made(r, pattern, in, type);
+            const bool viewed = iron_type_pattern_views_payload(type) || (type->kind == IRON_TYPE_ENUM && iron_type_enum_has_boxed_payload(type));
+            if (!viewed) copy_made(r, pattern, in, type);
             in = in.kind == V_OBJ && r->objs[in.obj].list ? stop(r) : copied(r, in, false);
             made_one(r, in, type);
             r->depth++;
@@ -5548,8 +5552,8 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
             Val in = first >= 0 ? entry_at(r, q.values.obj, k) : element_at(r, q.values.obj, k, q.value);
             bind(r, s, f->var_name2, in);
             if (runs_blocks(r, q.value)) {   /* a copy, which ends with the round */
+                if (!iron_type_map_value_lends(q.value)) copy_made(r, s, in, q.value);
                 if (iron_type_nocopy_part(q.value) || (in.kind == V_OBJ && r->objs[in.obj].list)) (void)stop(r);
-                copy_made(r, s, in, q.value);
                 if (in.kind == V_OBJ) {   /* (one of its own, which the round may end) */
                     in = copied(r, in, false);
                     r->bindings[r->bound_at].v = r->bound = in;
@@ -5620,6 +5624,7 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 Val in = slot_get(r, v.obj, element_name(r, i), part);
                 bool ends = runs_blocks(r, part);
                 if (!d->binding_names[i]) {
+                    if (!moves) copy_made(r, s, in, part);
                     if (ends) (void)stop(r);   /* (it is copied all the same, or stays) */
                     continue;
                 }

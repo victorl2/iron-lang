@@ -130,6 +130,10 @@ func gr(xs: [Cp]) -> Cp? { return xs.get(0) }
 func yes(x: Cp) -> Bool { return true }
 func mkl() -> [Cp] { return [Cp(201), Cp(202)] }
 func par2(x: Cp, n: Int) -> Int { return n }
+enum T { Leaf(Cp), Node(T, T) }
+enum R { L([Cp]), O(Cp?), S(Sh) }
+enum R2 { P([Cp]?), Q }
+func app(f: func() -> Int) -> Int { return f() }
 func gl(x: [Cp]) -> [Cp] { return x.copy() }
 '''
 
@@ -290,6 +294,33 @@ SHAPES = {
     "iface get copy": "val xs: [Sh] = [Q(n + 1), A(n + 2)]\nval y = xs[1].copy()",
     "opt list": "val xs: [Cp?] = [Cp(n + 1), null, Cp(n + 2)]\nval y = xs.copy()",
     "opt elem": "val xs: [Cp?] = [Cp(n + 1), null, Cp(n + 2)]\nval y = xs[2]",
+    "rec enum match": "val t = T.Leaf(Cp(n + 1))\nmatch t {\n    T.Leaf(x) -> { see(0) }\n    T.Node(a, b) -> { }\n}",
+    "rec enum node": "val t = T.Node(T.Leaf(Cp(n + 1)), T.Leaf(Cp(n + 2)))\nmatch t {\n    T.Node(a, b) -> { see(0) }\n    else -> { }\n}",
+    "destruct ignored": "val t = (Cp(n + 1), 2)\nval (_, q) = t",
+    "destruct ign temp": "val c = Cp(n + 1)\nval (_, q) = (c, 2)",
+    "rec enum keep": "val t = T.Leaf(Cp(n + 1))\nmatch t {\n    T.Leaf(x) -> {\n        see(0)\n        val y = x\n    }\n    T.Node(a, b) -> { }\n}",
+    "rec enum name": "val t = T.Leaf(Cp(n + 1))\nval u = t",
+    "rec enum copy": "val t = T.Node(T.Leaf(Cp(n + 1)), T.Leaf(Cp(n + 2)))\nval u = t.copy()",
+    "match list": "val r: R = R.L([Cp(n + 1)])\nmatch r {\n    R.L(xs) -> { see(0) }\n    R.O(o) -> { }\n    R.S(s) -> { }\n}",
+    "match opt": "val r: R = R.O(Cp(n + 1))\nmatch r {\n    R.O(o) -> { see(0) }\n    R.L(xs) -> { }\n    R.S(s) -> { }\n}",
+    "match opt list": "val r = R2.P([Cp(n + 1)])\nmatch r {\n    R2.P(o) -> { see(0) }\n    R2.Q -> { }\n}",
+    "match iface in enum": "val r = R.S(Q(n + 1))\nmatch r {\n    R.S(s) -> { see(0) }\n    else -> { }\n}",
+    "map iface get": "var m: Map[Int, Sh] = Map()\nm.put(1, Q(n + 1))\nval z = m.get(1).side()",
+    "map iface for": "var m: Map[Int, Sh] = Map()\nm.put(1, Q(n + 1))\nfor (k, v) in m { see(0) }",
+    "map iface copy": "var m: Map[Int, Sh] = Map()\nm.put(1, Q(n + 1))\nval z = m.copy()",
+    "map list get": "var m: Map[Int, [Cp]] = Map()\nm.put(1, [Cp(n + 1)])\nval z = m.get(1).len()",
+    "map list for": "var m: Map[Int, [Cp]] = Map()\nm.put(1, [Cp(n + 1)])\nfor (k, v) in m { see(0) }",
+    "map list values": "var m: Map[Int, [Cp]] = Map()\nm.put(1, [Cp(n + 1)])\nval z = m.values()",
+    "spawn list": "val xs = [Cp(n + 1)]\nval h = spawn(\"t\") { return xs.len() }\nval z = await h",
+    "spawn list elem": "val xs = [Cp(n + 1)]\nval h = spawn(\"t\") { return xs[0].k }\nval z = await h",
+    "spawn fixed": "val a: [Cp; 2] = [Cp(n + 1), Cp(n + 2)]\nval h = spawn(\"t\") { return a[0].k }\nval z = await h",
+    "spawn tuple": "val a = (Cp(n + 1), 2)\nval h = spawn(\"t\") {\n    val (p, q) = a\n    return q\n}\nval z = await h",
+    "spawn enum": "val a = E.B(Cp(n + 1))\nval h = spawn(\"t\") {\n    match a {\n        E.C -> { return 1 }\n        else -> { return 2 }\n    }\n}\nval z = await h",
+    "spawn map": "var m: Map[Int, Cp] = Map()\nm.put(1, Cp(n + 1))\nval w = m.copy()\nval h = spawn(\"t\") { return w.len() }\nval z = await h",
+    "stage list": "val xs = [Cp(n + 1)]\nval q = [0]\nval z = q.map(func(j: Int) -> Int { return xs[j].k })",
+    "stage obj": "val c = Cp(n + 1)\nval q = [0]\nval z = q.map(func(j: Int) -> Int { return c.k })",
+    "lent lambda list": "val xs = [Cp(n + 1)]\nval z = app(func() -> Int { return xs.len() })",
+    "lent lambda obj": "val c = Cp(n + 1)\nval z = app(func() -> Int { return c.k })",
     "gen box": "val b = Bx(Cp(n + 1))\nval c = b",
     "match lent sub": "val xs = [E.B(Cp(n + 1))]\nmatch xs[0] {\n    E.B(x) -> { see(0) }\n    else -> { }\n}",
     "while get": "var i = 0\nval xs = [Cp(n + 1), Cp(n + 2)]\nwhile i < 2 {\n    val y = xs[i]\n    i += 1\n}",
