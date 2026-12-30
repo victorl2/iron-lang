@@ -195,7 +195,8 @@ expect_line 'pub func invoke(f: func() -> Void) {' '//iron:summary calls(f)'
 expect_line 'pub func invoke2(f: func() -> Void) {' '//iron:summary calls(f)'
 expect_line 'pub func maybe(f: func() -> Void, yes: Bool) {' '//iron:summary calls(f)'
 expect_line 'pub func invoke_keep(f: func() -> Void) {' 'calls(f)'
-expect_line 'pub func via_iface(r: Runner, f: func() -> Void) {' '//iron:summary calls(f)'
+# A type that implements Runner may be in the program that uses the library.
+expect_line 'pub func via_iface(r: Runner, f: func() -> Void) {' '//iron:summary reads-within(r.*), calls(f)'
 expect_line '    pub func run(f: func() -> Void) {' '//iron:summary calls(f)'
 grep -B4 -F 'pub func keep_only(f: func() -> Void) {' "${STUB}" | grep -q 'calls(f)' &&
     fail "keep_only states calls(f)"
@@ -578,7 +579,7 @@ pack nostar.iron-stub more_than_the_list_keeps
 
 # A stub of format 8 has `all` alone, which does not say what the function
 # changes far from what it is given: anything (#2288).
-sed -e 's/^-- iron-stub-borrow: 16$/-- iron-stub-borrow: 8/' \
+sed -e 's/^-- iron-stub-borrow: 21$/-- iron-stub-borrow: 8/' \
     -e 's|^\( *//iron:changes all\) [^l].*$|\1|' "${STUB}" > format8.iron-stub
 pack format8.iron-stub kept_run_later
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 && fail "format 8, a kept function run later: accepted"

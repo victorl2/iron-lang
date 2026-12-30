@@ -1,0 +1,86 @@
+-- A task reads a shared table with its methods while a function writes
+-- another one, or after the task has ended (#3706).
+val M = shared Map[Int, String]()
+val NAMES = shared Set[String]()
+
+func change() {
+    val h = M
+    for i in range(2000) { h.put(i, "a value long enough for the heap {i}") }
+}
+
+func add_names() {
+    val h = NAMES
+    for i in range(2000) { h.add("name {i}") }
+}
+
+func marks() -> shared Map[Int, Bool] {
+    val m = shared Map[Int, Bool]()
+    for i in range(10) { m.put(i, true) }
+    return m
+}
+
+-- The function writes the map after the `await`.
+//iron:borrow
+func after() {
+    val a = M
+    val t = spawn("after") {
+        var s = 0
+        for i in range(2000) { if a.has(i) { s += 1 } }
+        return s + a.len()
+    }
+    println("after {await t}")
+    change()
+}
+
+-- A map of its own, beside a global that has a second name.
+//iron:borrow
+func own() {
+    val a = shared Map[Int, String]()
+    a.put(1, "one")
+    val t = spawn("own") {
+        var s = 0
+        for i in range(2000) { if a.has(1) { s += a.get(1).len() } }
+        return s
+    }
+    change()
+    println("own {await t}")
+}
+
+-- A map of another type, and a set of another type.
+//iron:borrow
+func other_types() {
+    val a = marks()
+    val t = spawn("types") {
+        var s = 0
+        for i in range(2000) { if a.has(i) { s += 1 } }
+        return s
+    }
+    change()
+    add_names()
+    println("types {await t}")
+}
+
+-- Both only read.
+func count() -> Int {
+    val h = M
+    return h.len()
+}
+
+//iron:borrow
+func readers() {
+    val a = M
+    val t = spawn("readers") {
+        var s = 0
+        for i in range(2000) { if a.has(i) { s += 1 } }
+        return s
+    }
+    val n = count()
+    println("readers {await t} {n}")
+}
+
+func main() {
+    after()
+    own()
+    other_types()
+    readers()
+}
