@@ -3878,6 +3878,7 @@ if(NOT WIN32)
     )
     set_tests_properties(test_stub_changes PROPERTIES
         PASS_REGULAR_EXPRESSION "stub_changes OK"
+        FAIL_REGULAR_EXPRESSION "FAIL:"
         TIMEOUT 300
     )
     # A task that reaches a global of a library through its stub (#1721).
