@@ -1,0 +1,74 @@
+-- An index, an offset or a count outside its range stops the program and
+-- says which call, which argument and what the range is (#1888), as the
+-- index of a list does. raylib checks few of them.
+-- cases: gamepad gamepad_negative axes button vibration touch touch_id codepoint_at codepoint_next codepoint_previous insert color crop from_rectangle wave_start wave_end sequence nothing
+
+import raylib
+import os
+
+func show[T](label: String, found: T?) {
+    println("{label}: {found == null}")
+}
+
+func show_codepoint(read: (Int32, Int32)) {
+    val (codepoint, size) = read
+    println("{codepoint} {size}")
+}
+
+func main() -> Int32 {
+    Window.set_trace_log_level(TraceLogLevel.NONE)
+    val c = OS.env_or("IRON_RAYLIB_CASE", "")
+    val far = Int32(100000000)
+    if c == "gamepad" { println("{Gamepad.get_name(Int32(4))}") }
+    if c == "gamepad_negative" { println("{Gamepad.is_available(Int32(-1))}") }
+    if c == "axes" { println("{Gamepad.get_axis_count(far)}") }
+    if c == "button" { println("{Gamepad.is_button_down(far, GamepadButton.LEFT_FACE_UP)}") }
+    if c == "vibration" { Gamepad.set_vibration(far, Float32(1.0), Float32(1.0), Float32(0.1)) }
+    if c == "touch" { println("{Touch.get_position(Int32(8)).x}") }
+    if c == "touch_id" { println("{Touch.get_point_id(Int32(-1))}") }
+    if c == "codepoint_at" { show_codepoint(Text.codepoint_at("abc", Int32(4))) }
+    if c == "codepoint_next" { show_codepoint(Text.codepoint_next("abc", far)) }
+    if c == "codepoint_previous" { show_codepoint(Text.codepoint_previous("abc", Int32(-1))) }
+    if c == "insert" { println(Text.insert("abc", "x", Int32(4))) }
+    if c == "color" {
+        val image = Image.color(Int32(4), Int32(2), RED)
+        println("{image.get_color(Int32(3), Int32(1)).r}")
+        println("{image.get_color(Int32(3), Int32(2)).r}")
+    }
+    if c == "crop" {
+        val image = Image.color(Int32(4), Int32(2), RED).crop(Rectangle(Float32(2.0), Float32(1.0), Float32(9.0), Float32(9.0)))
+        println("{image.width}x{image.height}")
+        val none = image.crop(Rectangle(Float32(2.0), Float32(0.0), Float32(1.0), Float32(1.0)))
+        none.unload()
+    }
+    if c == "from_rectangle" {
+        val image = Image.color(Int32(4), Int32(2), RED)
+        val part = Image.from_rectangle(image, Rectangle(Float32(-3.0), Float32(0.0), Float32(3.0), Float32(1.0)))
+        part.unload()
+    }
+    if c == "wave_start" {
+        val wave = Wave.load("tests/raylib/assets/good/sixteen_bits.wav").expect("sixteen_bits.wav")
+        val part = wave.crop(Int32(256), Int32(300))
+        part.unload()
+    }
+    if c == "wave_end" {
+        val wave = Wave.load("tests/raylib/assets/good/sixteen_bits.wav").expect("sixteen_bits.wav").crop(Int32(6), Int32(256))
+        println("{wave.frameCount}")
+        val part = wave.crop(Int32(0), Int32(251))
+        part.unload()
+    }
+    if c == "sequence" {
+        println("{Random.load_sequence(UInt32(5), Int32(5), Int32(1)).len()}")
+        println("{Random.load_sequence(UInt32(6), Int32(1), Int32(5)).len()}")
+    }
+    if c == "nothing" {
+        show("no gamepad", Gamepad.get_name(Int32(0)))
+        show("no monitor", Window.get_monitor_width(Int32(0)))
+        show("no name", Keyboard.get_name(KeyboardKey.A))
+        show("not in the text", Text.find_index("abc", "x"))
+        show("a surrogate", Text.codepoint_to_utf8(Int32(55296)))
+        show("a letter", Text.codepoint_to_utf8(Int32(65)))
+        show("no glyphs", Font.default().get_glyph_index(Int32(65)))
+    }
+    return Int32(0)
+}

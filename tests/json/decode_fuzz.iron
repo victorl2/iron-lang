@@ -1,0 +1,449 @@
+-- Json.decode against the tree reader (#3565): the same text is read by both,
+-- and what the decoder says (the value, or its errors with their paths) has to
+-- be what this program finds in the tree. The texts are documents of the right
+-- shape and of nearly the right shape, with keys in any order, unknown keys,
+-- escapes and spaces, and the same texts broken at a random place.
+--
+-- usage: decode_fuzz [seed [count]]
+import json
+import os
+
+object Leg impl JsonDecodable {
+    val price: Float
+    val size: Int?
+    val tags: [String]
+}
+
+object Doc impl JsonDecodable {
+    val id: Int
+    val name: String        //json:full name
+    val open: Bool
+    val small: UInt8?
+    val leg: Leg
+    val legs: [Leg]
+    val best: Leg?
+    val rates: Map[String, Int]
+    val grid: [[Int?]]
+    val any: Json?
+    val kids: [Doc]
+    val hidden: Int?        //json:skip
+}
+
+object Random {
+    var state: Int
+
+    init(seed: Int) { self.state = seed % 2147483646 + 1 }
+
+    func below(n: Int) -> Int {
+        self.state = self.state * 48271 % 2147483647
+        return self.state / 8 % n
+    }
+
+    func one_in(n: Int) -> Bool { return self.below(n) == 0 }
+}
+
+-- ── Writing a text ─────────────────────────────────────────────────────────
+
+func gap(var out: StringBuilder, var rnd: Random) {
+    if not rnd.one_in(4) { return }
+    val spaces: [UInt8] = [32, 10, 9, 13]
+    for i in range(rnd.below(20)) { out.push_byte(spaces[rnd.below(4)]) }
+}
+
+func hex4(var out: StringBuilder, n: Int) {
+    for i in range(4) {
+        val d = (n >> (12 - 4 * i)) & 15
+        if d < 10 { out.push_byte(UInt8((48 + d) & 255)) } else { out.push_byte(UInt8((87 + d) & 255)) }
+    }
+}
+
+-- `s`, plain ASCII, with some letters written as escapes.
+func quoted(var out: StringBuilder, var rnd: Random, s: String) {
+    out.push_byte(34)
+    val b = s.bytes()
+    val some = rnd.one_in(8)
+    for i in range(b.len()) {
+        if some and rnd.one_in(3) {
+            out.push_str("\\u")
+            hex4(out, Int(b[i]))
+        } else {
+            out.push_byte(b[i])
+        }
+    }
+    out.push_byte(34)
+}
+
+func text(var out: StringBuilder, var rnd: Random) {
+    val words = ["", "a", "full name", "a longer text, past sixteen bytes and more", "é", "日本語 text", "id", "tab"]
+    if rnd.one_in(6) {
+        out.push_str("\"x\\n\\\"\\u00e9\\ud83d\\ude00\\\\y\"")
+        return
+    }
+    val w = words[rnd.below(8)]
+    if w.byte_len() == w.len() { quoted(out, rnd, w) } else {
+        out.push_byte(34)
+        out.push_str(w)
+        out.push_byte(34)
+    }
+}
+
+func whole(var out: StringBuilder, var rnd: Random) {
+    if rnd.one_in(4) { out.push_byte(45) }
+    match rnd.below(4) {
+        0 -> out.push_str("0")
+        1 -> out.push_int(rnd.below(300))
+        2 -> out.push_int(rnd.below(100000000) * 7919 + 1)
+        else -> out.push_int(9223372036854775807 - rnd.below(3))
+    }
+}
+
+func fraction(var out: StringBuilder, var rnd: Random) {
+    out.push_int(rnd.below(3000))
+    if rnd.one_in(3) { return }
+    out.push_str(".")
+    out.push_int(rnd.below(1000000))
+    if rnd.one_in(5) { out.push_str("e-3") }
+}
+
+-- A value of any type; `depth` says how much may still be nested in it.
+func anything(var out: StringBuilder, var rnd: Random, depth: Int) {
+    val kind = rnd.below(8)
+    if kind == 0 { out.push_str("null") }
+    elif kind == 1 { out.push_str("true") }
+    elif kind == 2 { out.push_str("false") }
+    elif kind == 3 { whole(out, rnd) }
+    elif kind == 4 { fraction(out, rnd) }
+    elif kind == 5 or depth == 0 { text(out, rnd) }
+    elif kind == 6 {
+        out.push_byte(91)
+        for i in range(rnd.below(4)) {
+            if i > 0 { out.push_byte(44) }
+            gap(out, rnd)
+            anything(out, rnd, depth - 1)
+            gap(out, rnd)
+        }
+        out.push_byte(93)
+    } else {
+        out.push_byte(123)
+        for i in range(rnd.below(4)) {
+            if i > 0 { out.push_byte(44) }
+            gap(out, rnd)
+            text(out, rnd)
+            gap(out, rnd)
+            out.push_byte(58)
+            gap(out, rnd)
+            anything(out, rnd, depth - 1)
+            gap(out, rnd)
+        }
+        out.push_byte(125)
+    }
+}
+
+-- How often a value is of another type than its field: one in `wrong`.
+func list_of(var out: StringBuilder, var rnd: Random, wrong: Int, depth: Int, what: String) {
+    out.push_byte(91)
+    var n = rnd.below(4)
+    if depth <= 0 { n = 0 }
+    for i in range(n) {
+        if i > 0 { out.push_byte(44) }
+        gap(out, rnd)
+        field(out, rnd, wrong, depth - 1, what)
+        gap(out, rnd)
+    }
+    out.push_byte(93)
+}
+
+func field(var out: StringBuilder, var rnd: Random, wrong: Int, depth: Int, what: String) {
+    if rnd.one_in(wrong) {
+        anything(out, rnd, 2)
+        return
+    }
+    if what == "int" { whole(out, rnd) }
+    elif what == "float" { fraction(out, rnd) }
+    elif what == "string" { text(out, rnd) }
+    elif what == "bool" { if rnd.one_in(2) { out.push_str("true") } else { out.push_str("false") } }
+    elif what == "small" { out.push_int(rnd.below(260)) }
+    elif what == "int?" { if rnd.one_in(3) { out.push_str("null") } else { whole(out, rnd) } }
+    elif what == "strings" { list_of(out, rnd, wrong, 1, "string") }
+    elif what == "ints" { list_of(out, rnd, wrong, 1, "int?") }
+    elif what == "grid" { list_of(out, rnd, wrong, 2, "ints") }
+    elif what == "legs" { list_of(out, rnd, wrong, 2, "leg") }
+    elif what == "docs" { list_of(out, rnd, wrong, depth, "doc") }
+    elif what == "leg" { members(out, rnd, wrong, 0, ["price", "size", "tags"], ["float", "int?", "strings"]) }
+    elif what == "rates" { members(out, rnd, wrong, 0, ["a", "b c", "a", "id"], ["int", "int", "int", "int"]) }
+    elif what == "doc" {
+        members(out, rnd, wrong, depth,
+            ["id", "full name", "open", "small", "leg", "legs", "best", "rates", "grid", "any", "kids", "hidden"],
+            ["int", "string", "bool", "small", "leg", "legs", "leg", "rates", "grid", "any", "docs", "int"])
+    }
+    else { anything(out, rnd, 3) }
+}
+
+func members(var out: StringBuilder, var rnd: Random, wrong: Int, depth: Int, names: [String], kinds: [String]) {
+    out.push_byte(123)
+    -- mostly in order; sometimes from another place on, some twice
+    val n = names.len()
+    var from = 0
+    if rnd.one_in(3) { from = rnd.below(n) }
+    var first = true
+    for i in range(n) {
+        val at = (from + i) % n
+        if rnd.one_in(wrong * 2) { continue }
+        for again in range(1 + Int(rnd.one_in(30))) {
+            if not first { out.push_byte(44) }
+            first = false
+            gap(out, rnd)
+            if rnd.one_in(12) {
+                quoted(out, rnd, ["fullname", "i", "ID", "full names", "extra"][rnd.below(5)])
+                gap(out, rnd)
+                out.push_byte(58)
+                gap(out, rnd)
+                anything(out, rnd, 2)
+                out.push_byte(44)
+                gap(out, rnd)
+            }
+            quoted(out, rnd, names[at])
+            gap(out, rnd)
+            out.push_byte(58)
+            gap(out, rnd)
+            field(out, rnd, wrong, depth, kinds[at])
+            gap(out, rnd)
+        }
+    }
+    out.push_byte(125)
+}
+
+-- ── What the tree says ─────────────────────────────────────────────────────
+
+func step(key: String) -> String {
+    if key == "full name" or key == "b c" { return "[\"" + key + "\"]" }
+    return "." + key
+}
+
+func wanted(var bad: [String], path: String, what: String, v: Json) {
+    bad.push(path + ": expected " + what + ", found " + v.type_name())
+}
+
+func an_int(v: Json, path: String, var bad: [String]) -> String {
+    val n = v.as_int()
+    if n != null { return n.to_string() }
+    wanted(bad, path, "an integer", v)
+    return ""
+}
+
+func a_string(v: Json, path: String, var bad: [String]) -> String {
+    val s = v.as_string()
+    if s != null { return "'" + s + "'" }
+    wanted(bad, path, "a string", v)
+    return ""
+}
+
+func checked(v: Json, path: String, kind: String, var bad: [String]) -> String {
+    if kind == "int" { return an_int(v, path, bad) }
+    if kind == "string" { return a_string(v, path, bad) }
+    if kind == "bool" {
+        val b = v.as_bool()
+        if b != null { return "{b}" }
+        wanted(bad, path, "true or false", v)
+        return ""
+    }
+    if kind == "float" {
+        val f = v.as_float()
+        if f != null { return "{f}" }
+        wanted(bad, path, "a number", v)
+        return ""
+    }
+    if kind.ends_with("?") {
+        if v.is_null() { return "null" }
+        return checked(v, path, kind.byte_slice(0, kind.byte_len() - 1), bad)
+    }
+    if kind == "small" {
+        val n = v.as_int()
+        if n == null {
+            wanted(bad, path, "an integer", v)
+            return ""
+        }
+        if n < 0 or n > 255 { bad.push(path + ": {n} is not a value of UInt8") }
+        return n.to_string()
+    }
+    if kind.starts_with("[") {
+        if not v.is_array() {
+            wanted(bad, path, "an array", v)
+            return ""
+        }
+        val inner = kind.byte_slice(1, kind.byte_len() - 1)
+        var out = "["
+        var i = 0
+        for x in v.items() {
+            out = out + checked(x, path + "[{i}]", inner, bad) + ","
+            i += 1
+        }
+        return out + "]"
+    }
+    if kind == "json" { return v.to_string() }
+    if not v.is_object() {
+        wanted(bad, path, "an object", v)
+        return ""
+    }
+    if kind == "rates" {
+        var total = 0
+        var keys: Map[String, Int] = Map[String, Int]()
+        for i in range(v.len()) {
+            val key = v.key_at(i)
+            val x = v.value_at(i)
+            if key != null and x != null {
+                an_int(x, path + map_step(key), bad)
+                val n = x.as_int()
+                if n != null { keys.put(key, n) }
+            }
+        }
+        for (k, n) in keys { total = total + n % 1000 + k.byte_len() }
+        return "map {keys.len()} {total}"
+    }
+    return by_fields(v, path, kind, bad)
+}
+
+func map_step(key: String) -> String {
+    val b = key.bytes()
+    var plain = b.len() > 0
+    for i in range(b.len()) {
+        val c = Int(b[i])
+        if not ((c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95) { plain = false }
+    }
+    if plain { return "." + key }
+    return "[" + Json.str(key).to_string() + "]"
+}
+
+func by_fields(v: Json, path: String, kind: String, var bad: [String]) -> String {
+    var names = ["price", "size", "tags"]
+    var kinds = ["float", "int?", "[string]"]
+    if kind == "doc" {
+        names = ["id", "full name", "open", "small", "leg", "legs", "best", "rates", "grid", "any", "kids"]
+        kinds = ["int", "string", "bool", "small?", "leg", "[leg]", "leg?", "rates", "[[int?]]", "json?", "[doc]"]
+    }
+    -- The errors come in the order of the text: go through the members.
+    var shown: [String] = []
+    for i in range(names.len()) { shown.push("") }
+    var found: [Bool] = []
+    for i in range(names.len()) { found.push(false) }
+    for m in range(v.len()) {
+        val key = v.key_at(m)
+        val x = v.value_at(m)
+        if key != null and x != null {
+            for i in range(names.len()) {
+                if names[i] == key {
+                    shown[i] = checked(x, path + step(key), kinds[i], bad)
+                    found[i] = true
+                }
+            }
+        }
+    }
+    var out = "\{"
+    for i in range(names.len()) {
+        if not found[i] {
+            if kinds[i].ends_with("?") { shown[i] = "null" } else { bad.push(path + step(names[i]) + ": missing") }
+        }
+        out = out + shown[i] + ";"
+    }
+    return out + "}"
+}
+
+-- ── What the decoder says ──────────────────────────────────────────────────
+
+func opt(n: Int?) -> String {
+    if n != null { return n.to_string() }
+    return "null"
+}
+
+func show_leg(l: Leg) -> String {
+    var out = "\{{l.price};{opt(l.size)};["
+    for t in l.tags { out = out + "'" + t + "'," }
+    return out + "];}"
+}
+
+func show_doc(d: Doc) -> String {
+    var out = "\{{d.id};'{d.name}';{d.open};"
+    val small = d.small
+    if small != null { out = out + "{small};" } else { out = out + "null;" }
+    out = out + show_leg(d.leg) + ";["
+    for l in d.legs { out = out + show_leg(l) + "," }
+    out = out + "];"
+    if d.best != null { out = out + show_leg(d.best) + ";" } else { out = out + "null;" }
+    var total = 0
+    for (k, n) in d.rates { total = total + n % 1000 + k.byte_len() }
+    out = out + "map {d.rates.len()} {total};["
+    for row in d.grid {
+        out = out + "["
+        for n in row { out = out + opt(n) + "," }
+        out = out + "],"
+    }
+    out = out + "];"
+    if d.any != null { out = out + d.any.to_string() + ";[" } else { out = out + "null;[" }
+    for k in d.kids { out = out + show_doc(k) + "," }
+    if d.hidden != null { out = out + "HIDDEN" }
+    return out + "];}"
+}
+
+func decoded(text: String) -> String {
+    match Json.decode[Doc](text) {
+        Result.Ok(d) -> { return show_doc(d) }
+        Result.Err(e) -> { return Json.describe_decode(e) }
+    }
+}
+
+func from_tree(text: String) -> String {
+    match Json.parse(text) {
+        Result.Err(e) -> { return Json.describe(e) }
+        Result.Ok(v) -> {
+            var bad: [String] = []
+            val shown = checked(v, "$", "doc", bad)
+            if bad.len() == 0 { return shown }
+            return "\n".join(bad)
+        }
+    }
+}
+
+-- `text` with one byte lost, another one, or cut.
+func damaged(text: String, var rnd: Random) -> String {
+    val n = text.byte_len()
+    val at = rnd.below(n)
+    val front = text.byte_slice(0, at)
+    if rnd.one_in(3) { return front }
+    val signs = ["", ",", ":", "\"", "[", "]", "\{", "}", "\\", "0", "-", " ", "\n", "e", "\u{1}"]
+    return front + signs[rnd.below(15)] + text.byte_slice(at + 1, n)
+}
+
+func number_arg(args: [String], i: Int, other: Int) -> Int {
+    if args.len() <= i { return other }
+    match args[i].to_int() {
+        Result.Ok(n) -> { return n }
+        Result.Err(_) -> { return other }
+    }
+}
+
+func main(args: [String]) {
+    val seed = number_arg(args, 0, 1)
+    val count = number_arg(args, 1, 4000)
+    var rnd = Random(seed)
+    var good = 0
+    var wrong = 0
+    var broken = 0
+    var failed = 0
+    for i in range(count) {
+        var out = StringBuilder()
+        gap(out, rnd)
+        field(out, rnd, [1000000, 200, 20][rnd.below(3)], 2, "doc")
+        gap(out, rnd)
+        var text = out.finish()
+        if rnd.one_in(3) { text = damaged(text, rnd) }
+        val want = from_tree(text)
+        val got = decoded(text)
+        if got.starts_with("\{") { good += 1 } elif got.starts_with("$") { wrong += 1 } else { broken += 1 }
+        if got != want {
+            failed += 1
+            if failed <= 5 { println("DIFFERENT, text {i} of seed {seed}\n{text}\n-- decode\n{got}\n-- tree\n{want}\n") }
+        }
+    }
+    println("decode_fuzz: {count} texts, {good} read, {wrong} with errors, {broken} broken, {failed} different")
+    if failed > 0 or good < count / 10 or wrong < count / 10 or broken < count / 10 { OS.exit(1) }
+}

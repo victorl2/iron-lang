@@ -2426,12 +2426,12 @@ __attribute__((noreturn))
 #endif
 void iron_panic_no_window(const char *call);
 
-/* A raylib list of paths used after its unload (#1945). Called by the
- * shims of src/stdlib/iron_raylib.c. Definition in iron_panic.c. */
+/* A format of Text.format_* that does not take the value (#1888). Called by
+ * the shims of src/stdlib/iron_raylib.c. Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
-void iron_panic_unloaded_list(const char *call);
+void iron_panic_text_format(const char *call, const char *takes, const char *format);
 
 /* IO.read_range with a negative offset or a negative max_bytes (#1851):
  * `what` names the argument. Called by src/stdlib/iron_io.c. Definition
@@ -2484,12 +2484,23 @@ void iron_panic_test_input(const char *what);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
-void iron_panic_short_pixels(const char *call, int64_t need, int64_t have);
+void iron_panic_short_pixels(const char *call, bool pixels, int64_t need, int64_t have);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
 void iron_panic_rectangle_outside(const char *call, bool whole, int64_t x, int64_t y, int64_t width,
                                   int64_t height, int64_t in_width, int64_t in_height);
+/* A rectangle with no pixel on its image, and an index, an offset or a
+ * count outside its range (#1888). Called by src/stdlib/iron_raylib.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_rectangle_beside(const char *call, double x, double y, double width, double height,
+                                 int64_t in_width, int64_t in_height);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_argument_range(const char *call, const char *what, int64_t value, int64_t low, int64_t high);
 
 /* A shift by a negative count. Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -4994,6 +5005,12 @@ int64_t               Iron_filehandle__truncate(int64_t fd, int64_t stamp, int64
 int64_t               Iron_filehandle__seek(int64_t fd, int64_t stamp, int64_t offset);
 int64_t               Iron_filehandle__position(int64_t fd, int64_t stamp);
 int64_t               Iron_filehandle__size(int64_t fd, int64_t stamp);
+int64_t               Iron_filehandle__try_lock_range(int64_t fd, int64_t stamp, int64_t offset,
+                                                      int64_t length, bool shared);
+int64_t               Iron_filehandle__unlock_range(int64_t fd, int64_t stamp, int64_t offset,
+                                                    int64_t length);
+int64_t               Iron_filehandle__range_is_locked(int64_t fd, int64_t stamp, int64_t offset,
+                                                       int64_t length);
 int64_t               Iron_linereader__newline_at(Iron_String text, int64_t from);
 int64_t               Iron_filehandle__error_code(void);
 int64_t               Iron_filehandle__error_errno(void);
