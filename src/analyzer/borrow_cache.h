@@ -48,7 +48,7 @@
 
 /* Bump whenever a rule, a summary or the key changes what an entry means:
  * every earlier entry then misses. */
-#define IRON_BORROW_RULES_VERSION 278u
+#define IRON_BORROW_RULES_VERSION 279u
 
 /* The version in force: IRON_BORROW_RULES_VERSION unless a test set
  * another (0 restores it). */

@@ -210,28 +210,10 @@ BESIDE = {
     "held": "val gate = GATE.lock()\nW",
 }
 
-ONLY_SOME = ("let go", "atomic after")
-ALL = ("after", "let go", "atomic after")
-KNOWN = {
-    # #4044: the copy is made only when the value has the part.
-    "for_elem_val": ONLY_SOME,
-    "match_val": ONLY_SOME,
-    "opt_val": ONLY_SOME,
-    "opt_narrow": ONLY_SOME,
-    "list_copy": ONLY_SOME,
-    "list_slice": ONLY_SOME,
-    "map_get": ONLY_SOME,
-    "ret_if": ONLY_SOME,
-    "list_get": ONLY_SOME,
-    "iface_mixed": ONLY_SOME,
-    "map_copy": ONLY_SOME,
-    "enum_copy": ONLY_SOME,
-    "match_bind": ALL,
-    "filter": ALL,
-    "lambda_gives_back": ALL,
-}
+KNOWN = {}
 REFUSED = {
-    # #4044: the function that gives a new object is taken to copy it.
+    # The function that gives a new object is taken to copy it: one that uses
+    # no lock counts as touching each global of its summary with none.
     "from_call": ("after",),
     "copy_call": ("after",),
     "ret_local": ("after",),
