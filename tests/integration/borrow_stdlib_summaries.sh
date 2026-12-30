@@ -10,14 +10,11 @@ IRONC="$1"
 TESTS="$2"
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Stubs with a declared summary: 356 in all. all_modules.iron sees the 28
-# outside raylib; raylib.iron sees raylib's 328 (callbacks, resource consumption,
-# and main-thread calls) and those 28 less the 4 of json,
-# which it does not import (the two cannot share a file).
-# docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
-# tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
-DECLARED_ALL=28
-DECLARED_RAYLIB=357
+# Count the reviewed list and channel summaries as we check them below.
+# The rest are fixed per import set. An unreviewed addition or removal
+# still changes the count (docs/dev/BORROW-STDLIB-STUBS.md).
+DECLARED_ALL=19
+DECLARED_RAYLIB=348
 
 report() {
     local f="$1" out
@@ -29,6 +26,13 @@ report() {
 # NAME SUMMARY: the stdlib function NAME reports exactly SUMMARY.
 expect() {
     local rows="$1" name="$2" summary="$3" row
+    case "$name" in
+        __Array.*|Channel.*)
+            if [ "$summary" != none ]; then
+                ((DECLARED_ALL += 1))
+                ((DECLARED_RAYLIB += 1))
+            fi ;;
+    esac
     row="$(grep -F "\"name\": \"${name}\"," <<< "${rows}")"
     [ -n "${row}" ] || fail "no standard library function named ${name}"
     grep -qF "\"summary\": \"${summary}\"" <<< "${row}" || { echo "${row}"; fail "${name}: expected summary ${summary}"; }
@@ -44,6 +48,7 @@ expect "${rows}" "__Array.map"                "self>result, f>result, calls(f)"
 expect "${rows}" "__Array.filter"             "self>result, calls(f)"
 expect "${rows}" "__Array.reduce"             "self>result, init>result, f>result, calls(f)"
 expect "${rows}" "__Array.forEach"            "calls(f)"
+expect "${rows}" "__Array.sort_by"            "calls(key)"
 expect "${rows}" "Channel.send"           "value>self"
 expect "${rows}" "Channel.recv"           "self>result"
 expect "${rows}" "Channel.send_or_stop"   "value>self"
@@ -102,4 +107,4 @@ n="$(count_declared "${rows}")"
     fail "${n} standard library stubs declare a summary with raylib, expected ${DECLARED_RAYLIB}"
 }
 
-echo "borrow_stdlib_summaries OK (${DECLARED_ALL} + 328 declared)"
+echo "borrow_stdlib_summaries OK (${DECLARED_ALL} declared, ${DECLARED_RAYLIB} with raylib)"
