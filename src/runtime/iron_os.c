@@ -264,7 +264,13 @@ bool iron_debug_panic_stop(const char *site_file, int site_line, const char *fmt
  * count (the limit a file exceeded, or the bytes that reached a file
  * before a write failed). The Iron side of the operation reads it at once
  * and builds the IOError its Result carries (stdlib/filehandle.iron). */
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct { int64_t code; int64_t sys; int64_t count; } IronIoLast;
+static IronTaskSlot iron_io_last_slot;
+#define iron_io_last (*(IronIoLast *)iron_task_slot(&iron_io_last_slot, sizeof(IronIoLast)))
+#else
 static _Thread_local struct { int64_t code; int64_t sys; int64_t count; } iron_io_last;
+#endif
 
 int64_t iron_io_error_kind(int sys_errno) {
     switch (sys_errno) {
@@ -1585,6 +1591,10 @@ int pthread_setname_np(pthread_t thread, const char *name);
  * system once: on Linux it is a system call. A thread's id does not change
  * while it runs, and the runtime does not fork. */
 uint64_t iron_thread_os_id(void) {
+#ifdef IRON_TASKS_VIRTUAL
+    /* Who holds a lock is a task, wherever it runs now. */
+    if (iron_tl()->vt) return iron_tl()->id;
+#endif
     static _Thread_local uint64_t cached;
     if (cached) return cached;
 #if defined(__APPLE__)
@@ -1599,8 +1609,16 @@ uint64_t iron_thread_os_id(void) {
     return cached;
 }
 
+#ifdef IRON_TASKS_VIRTUAL
+static bool task_set_name(const char *name);
+static void os_slots_free(void);
+#endif
+
 void iron_thread_set_name(const char *name) {
     if (!name) return;
+#ifdef IRON_TASKS_VIRTUAL
+    if (task_set_name(name)) return;
+#endif
     sched_set_name(name);
     if (!thread_name_changes(name)) return;
 #if defined(__APPLE__)
@@ -1619,10 +1637,17 @@ void iron_thread_set_name(const char *name) {
  * destructor runs when the thread exits. */
 static pthread_key_t s_adopt_key;
 static bool s_adopt_ok;
+#ifdef IRON_TASKS_VIRTUAL
+static IRON_OS_LOCAL(bool) t_adopted;
+#else
 static _Thread_local bool t_adopted;
+#endif
 static void adopt_exit(void *v) {
     (void)v;
     iron_stack_thread_exit();
+#ifdef IRON_TASKS_VIRTUAL
+    os_slots_free();
+#endif
 }
 #ifdef __APPLE__
 /* On macOS a thread's _Thread_local storage is itself freed by a key
@@ -1682,6 +1707,9 @@ static void *iron_thread_proc(void *p) {
      * table number and its cached generation slots. */
     void *r = fn(arg);
     iron_stack_thread_exit();
+#ifdef IRON_TASKS_VIRTUAL
+    os_slots_free();
+#endif
     sched_thread_end();
     return r;
 }
@@ -1730,6 +1758,7 @@ bool iron_thread_equal(iron_thread_t a, iron_thread_t b) {
     return pthread_equal(iron_thread_native(a), iron_thread_native(b)) != 0;
 }
 
+#ifndef IRON_TASKS_VIRTUAL
 void iron_mutex_init(iron_mutex_t *m)    { pthread_mutex_init(MUTEX(m), NULL); }
 void iron_mutex_lock(iron_mutex_t *m)    { if (!sched_mutex_lock(MUTEX(m))) pthread_mutex_lock(MUTEX(m)); }
 void iron_mutex_unlock(iron_mutex_t *m)  { if (!sched_mutex_unlock(MUTEX(m))) pthread_mutex_unlock(MUTEX(m)); }
@@ -1788,6 +1817,8 @@ void iron_rwlock_wrunlock(iron_rwlock_t *l) {
 }
 void iron_rwlock_destroy(iron_rwlock_t *l)  { pthread_rwlock_destroy(RWLOCK(l)); }
 
+#endif
+
 /* A wait with a limit. `Time.sleep` in a task of a TaskGroup and its time
  * limits rest on it, so it does not follow the wall clock where the system
  * has a wait on another one (glibc 2.30, macOS): a clock set back an hour
@@ -1801,6 +1832,9 @@ int pthread_cond_clockwait(pthread_cond_t *cond, pthread_mutex_t *mutex, clockid
 #elif !defined(__APPLE__)
 #define TIMEDWAIT_CLOCK CLOCK_REALTIME
 #endif
+#ifdef IRON_TASKS_VIRTUAL
+#include "runtime/iron_tasks_impl.h"
+#else
 int iron_cond_timedwait_ms(iron_cond_t *cv, iron_mutex_t *lock, int timeout_ms) {
     if (timeout_ms < 0) timeout_ms = 0;
     bool expired;
@@ -1829,6 +1863,7 @@ int iron_cond_timedwait_ms(iron_cond_t *cv, iron_mutex_t *lock, int timeout_ms) 
     if (rc == ETIMEDOUT)  return IRON_TIMEDWAIT_EXPIRED;
     return IRON_TIMEDWAIT_ERROR;
 }
+#endif
 
 #endif
 
@@ -1920,7 +1955,12 @@ _Static_assert(_Alignof(struct iron_library) <= 16, "Iron_Library alignment");
 #define LIBRARY(lib) ((struct iron_library *)(void *)(lib)->opaque)
 
 /* Guarded calls the calling thread is inside, of any library. */
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot t_library_calls_slot;
+#define t_library_calls (*(unsigned long *)iron_task_slot(&t_library_calls_slot, sizeof(unsigned long)))
+#else
 static _Thread_local unsigned long t_library_calls;
+#endif
 
 /* Shared by leave and by a refused enter: a refused enter raised the count
  * for a moment, and a close may have seen it and be waiting. */
@@ -1947,6 +1987,9 @@ bool iron_library_enter(Iron_Library *lib) {
         return false;
     }
     t_library_calls++;
+#ifdef IRON_TASKS_VIRTUAL
+    iron_foreign_enter();
+#endif
     return true;
 }
 
@@ -1959,6 +2002,9 @@ void iron_library_leave(Iron_Library *lib) {
         abort();
     }
     t_library_calls--;
+#ifdef IRON_TASKS_VIRTUAL
+    iron_foreign_leave();
+#endif
     library_exit(l);
 }
 

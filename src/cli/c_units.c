@@ -534,7 +534,10 @@ static int assign_units(Cut *c, bool force) {
         if (it->kind != ITEM_FUNC) continue;
         if (c->names[it->name].local || c->names[it->name].helper) { it->kind = ITEM_DECL; continue; }
         funcs++;
-        if (it->file && !force) c->names[name_of(c, it->file, (size_t)it->file_len, true)].funcs++;
+        if (it->file && !force) {
+            int file = name_of(c, it->file, (size_t)it->file_len, true);   /* can move c->names */
+            c->names[file].funcs++;
+        }
     }
     if (funcs < (force ? 1 : MIN_FUNCS)) return 1;
     for (ptrdiff_t i = 0; i < arrlen(c->names); i++) {
@@ -547,8 +550,8 @@ static int assign_units(Cut *c, bool force) {
     for (ptrdiff_t i = 0; i < arrlen(c->items); i++) {
         Item *it = &c->items[i];
         if (it->kind != ITEM_FUNC) continue;
-        const Name *key = &c->names[it->file && !force
-                                        ? name_of(c, it->file, (size_t)it->file_len, true) : it->name];
+        int by = it->file && !force ? name_of(c, it->file, (size_t)it->file_len, true) : it->name;
+        const Name *key = &c->names[by];
         it->unit = key->unit ? key->unit
                              : units + (int)(text_hash(key->s, (size_t)key->len) % (uint64_t)groups);
     }

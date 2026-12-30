@@ -115,7 +115,12 @@ typedef struct WsLast {
     char tls_name[WS_TLS_NAME];
 } WsLast;
 
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot ws_last_slot;
+#define ws_last (*(WsLast *)iron_task_slot(&ws_last_slot, sizeof(WsLast)))
+#else
 static _Thread_local WsLast ws_last;
+#endif
 
 static void ws_last_clear(void) {
     ws_last.kind = 0;
