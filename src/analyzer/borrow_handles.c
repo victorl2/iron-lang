@@ -229,6 +229,7 @@ typedef struct {
      * is read through any other is an object made here. */
     DeclSet                    *given;   /* stb_ds */
     int                         judging; /* the scope whose condition is asked about, or -1 */
+    bool                        dropping; /* the call of a `drop` block is asked about: it is no call that the body makes */
     bool                        turns;   /* depends_on(): it says how often a loop turns */
     bool                        odd;     /* what the body does may be up to more than what it is given (`steady`) */
     bool                        moves;   /* the write being looked at may put another handle there */
@@ -1494,7 +1495,7 @@ static uint64_t depends_on_binding(Handles *h, const Iron_Symbol *sym, bool insi
         bool behind = v->how != VALUE_WHOLE && v->how != VALUE_PART;
         if (behind && !inside && v->shared) continue;
         /* What a call changes is changed after its arguments are read. */
-        if (behind && v->call && v->seq == reader_of(h) && !turns_back(h, v->seq, v->seq, NOWHERE)) continue;
+        if (behind && v->call && v->seq == reader_of(h) && !h->dropping && !turns_back(h, v->seq, v->seq, NOWHERE)) continue;
         if (!v->expr && !v->call) return BY_ANY;
         given += !behind;
         if (v->call) by |= depends_on_call(h, v->call);
@@ -3054,8 +3055,13 @@ static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
     }
     /* The blocks that run there. */
     const Iron_BlockRun *runs = iron_borrow_runs_of(n);
+    /* Which values of a map end when one is put into it is not known: with no
+     * other before it, none does. That each is one place is said only when
+     * that holds for the new one too. */
     for (ptrdiff_t i = 0; i < arrlen(runs); i++) {
+        h->dropping = true;
         call_writes(h, runs[i].run);
+        h->dropping = false;
         if (h->own) node_reads(h, runs[i].run);
     }
     if (h->own) node_reads(h, n);
