@@ -2977,6 +2977,9 @@ typedef struct HttpClientState {
 #ifdef _WIN32
     CRITICAL_SECTION lock;
     CONDITION_VARIABLE available;
+#elif defined(IRON_TASKS_VIRTUAL)
+    iron_mutex_t lock;
+    iron_cond_t available;
 #else
     pthread_mutex_t lock;
     pthread_cond_t available;
@@ -2987,6 +2990,10 @@ static int http_client_lock_init(HttpClientState *client) {
 #ifdef _WIN32
     InitializeCriticalSection(&client->lock);
     InitializeConditionVariable(&client->available);
+    return 1;
+#elif defined(IRON_TASKS_VIRTUAL)
+    iron_mutex_init(&client->lock);
+    iron_cond_init(&client->available);
     return 1;
 #else
     if (pthread_mutex_init(&client->lock, NULL) != 0) return 0;
@@ -3001,6 +3008,8 @@ static int http_client_lock_init(HttpClientState *client) {
 static void http_client_lock(HttpClientState *client) {
 #ifdef _WIN32
     EnterCriticalSection(&client->lock);
+#elif defined(IRON_TASKS_VIRTUAL)
+    iron_mutex_lock(&client->lock);
 #else
     pthread_mutex_lock(&client->lock);
 #endif
@@ -3009,6 +3018,8 @@ static void http_client_lock(HttpClientState *client) {
 static void http_client_unlock(HttpClientState *client) {
 #ifdef _WIN32
     LeaveCriticalSection(&client->lock);
+#elif defined(IRON_TASKS_VIRTUAL)
+    iron_mutex_unlock(&client->lock);
 #else
     pthread_mutex_unlock(&client->lock);
 #endif
@@ -3017,16 +3028,29 @@ static void http_client_unlock(HttpClientState *client) {
 static void http_client_signal(HttpClientState *client) {
 #ifdef _WIN32
     WakeAllConditionVariable(&client->available);
+#elif defined(IRON_TASKS_VIRTUAL)
+    iron_cond_broadcast(&client->available);
 #else
     pthread_cond_broadcast(&client->available);
 #endif
 }
+
+/* One connection is free: only one of those that wait can have it. With
+ * hundreds of them, waking all each time took more time than the requests. */
+#ifdef IRON_TASKS_VIRTUAL
+#define http_client_signal_one(client) \
+    ((client)->closing ? iron_cond_broadcast(&(client)->available) : iron_cond_signal(&(client)->available))
+#else
+#define http_client_signal_one(client) http_client_signal(client)
+#endif
 
 static int http_client_wait(HttpClientState *client, int milliseconds) {
     iron_sched_refuse("a connection of an HTTP client");
 #ifdef _WIN32
     return SleepConditionVariableCS(&client->available, &client->lock,
                                     (DWORD)milliseconds) != 0;
+#elif defined(IRON_TASKS_VIRTUAL)
+    return iron_cond_timedwait_ms(&client->available, &client->lock, milliseconds) == 0;
 #else
     struct timespec until;
     if (clock_gettime(CLOCK_REALTIME, &until) != 0) return 0;
@@ -3044,6 +3068,9 @@ static int http_client_wait(HttpClientState *client, int milliseconds) {
 static void http_client_lock_destroy(HttpClientState *client) {
 #ifdef _WIN32
     DeleteCriticalSection(&client->lock);
+#elif defined(IRON_TASKS_VIRTUAL)
+    iron_cond_destroy(&client->available);
+    iron_mutex_destroy(&client->lock);
 #else
     pthread_cond_destroy(&client->available);
     pthread_mutex_destroy(&client->lock);
@@ -3090,6 +3117,10 @@ static HttpClientSlot *http_client_acquire(HttpClientState *client,
         if (cancelled || remaining <= 0 ||
             (!http_client_wait(client, slice) && slice == remaining)) {
             *error = cancelled ? IRON_ERR_NET_CANCELLED : IRON_ERR_NET_TIMEOUT;
+#ifdef IRON_TASKS_VIRTUAL
+            /* The wake-up may have been for this one, which does not use it. */
+            http_client_signal_one(client);
+#endif
             http_client_unlock(client);
             return NULL;
         }
@@ -3102,7 +3133,7 @@ static void http_client_release(HttpClientState *client, HttpClientSlot *slot,
     if (!reusable || client->closing) http_client_slot_close(slot);
     else slot->last_used_ms = Iron_monotonic_now_ms();
     slot->busy = 0;
-    http_client_signal(client);
+    http_client_signal_one(client);
     http_client_unlock(client);
 }
 
@@ -4074,7 +4105,11 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
      * ready queue while its taker is busy serving another. */
     int max_events = st->callers > 1 ? 1 : HTTP_POLL_EVENTS;
     http_poller_unlock(st);
+#ifdef IRON_TASKS_VIRTUAL
+    int n = iron_task_epoll_wait(st->ep, evs, max_events, wait_ms);
+#else
     int n = epoll_wait(st->ep, evs, max_events, wait_ms);
+#endif
     int wait_sys = n < 0 ? errno : 0;
     http_poller_lock(st);
     if (n < 0 && wait_sys != EINTR && !st->closed) st->fail_sys = wait_sys;

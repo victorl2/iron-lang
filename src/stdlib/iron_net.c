@@ -298,6 +298,23 @@ static int iron_net_set_nonblocking(int64_t fd) {
 static int iron_net_poll(int64_t fd, short events, int timeout_ms) {
     if (fd < 0) return -1;
     if (timeout_ms != 0) iron_sched_refuse("a socket");
+#ifdef IRON_TASKS_VIRTUAL
+    /* The task waits, not its OS thread. What woke it may be an old report,
+     * so poll has the last word. */
+    if (timeout_ms > 0) {
+        Iron_Deadline dl = Iron_deadline_from_timeout_ms(timeout_ms);
+        for (int left = timeout_ms; left > 0; left = Iron_deadline_remaining_ms(dl)) {
+            int how = iron_task_wait_fd((int)fd, events, left, NULL, NULL);
+            if (how == IRON_FD_SYSTEM) break;
+            if (how == IRON_FD_READY) return 1;
+            timeout_ms = 0;
+            struct pollfd now = { .fd = (int)fd, .events = events };
+            int rc = poll(&now, 1, 0);
+            if (rc > 0) return rc;
+            if (how != IRON_FD_LOOK || rc != 0) break;
+        }
+    }
+#endif
 #ifdef _WIN32
     WSAPOLLFD pfd;
     pfd.fd      = (SOCKET)fd;
@@ -704,10 +721,16 @@ static void iron_net_last_endpoint_of(int64_t fd, int64_t stamp, bool peer) {
     /* A loop over a poller ends each round of accepts with a TimedOut that
      * names its listener, so the last text is kept. A stamp is never given
      * twice and its address never changes. */
+#ifdef IRON_TASKS_VIRTUAL
+    typedef struct { int64_t stamp; char text[IRON_NET_ENDPOINT_CAP]; } Known;
+    static IronTaskSlot known_slot;
+#define known (*(Known *)iron_task_slot(&known_slot, sizeof(Known)))
+#else
     static _Thread_local struct {
         int64_t stamp;
         char    text[IRON_NET_ENDPOINT_CAP];
     } known;
+#endif
     if (fd < 0) return;
     IronNetAddress address;
     if (stamp == 0) {
@@ -727,6 +750,7 @@ static void iron_net_last_endpoint_of(int64_t fd, int64_t stamp, bool peer) {
         memcpy(known.text, net_last.endpoint, sizeof(known.text));
         known.stamp = stamp;
     }
+#undef known
 }
 
 static bool iron_net_closing(const IronNetOwned *own) {
@@ -764,6 +788,9 @@ static void iron_net_close_value(int64_t fd, int64_t stamp, bool wake) {
 #else
         shutdown((int)fd, SHUT_RDWR);
 #endif
+#ifdef IRON_TASKS_VIRTUAL
+        iron_task_fd_wake((int)fd);
+#endif
     }
     if (e->users == 0) {
         net_release_locked(e);
@@ -772,6 +799,10 @@ static void iron_net_close_value(int64_t fd, int64_t stamp, bool wake) {
     net_unlock(e);
     if (close_now) IRON_NET_CLOSE(fd);
 }
+
+#ifdef IRON_TASKS_VIRTUAL
+static bool net_closing_now(const void *own) { return iron_net_closing((const IronNetOwned *)own); }
+#endif
 
 /* iron_net_poll for an operation on a pinned socket: waits in slices and
  * returns IRON_NET_WAIT_CLOSED once another holder of the value closed
@@ -783,6 +814,20 @@ static int iron_net_wait(int64_t fd, short events, int timeout_ms,
     for (;;) {
         if (iron_net_closing(own)) return IRON_NET_WAIT_CLOSED;
         if (iron_task_cancelled()) return IRON_NET_WAIT_CANCELLED;
+#ifdef IRON_TASKS_VIRTUAL
+        /* A close and a cancelled group wake the task, so it waits in one
+         * piece. Whoever has an entry tries again and may find the socket not
+         * ready after all; a connect cannot, and is served by the poll below. */
+        if (own) {
+            iron_sched_refuse("a socket");
+            int how = iron_task_wait_fd((int)fd, events, timeout_ms, net_closing_now, own);
+            if (how != IRON_FD_SYSTEM) {
+                if (iron_net_closing(own)) return IRON_NET_WAIT_CLOSED;
+                if (iron_task_cancelled()) return IRON_NET_WAIT_CANCELLED;
+                return how == IRON_FD_LATE ? 0 : 1;
+            }
+        }
+#endif
         int slice = own && timeout_ms > IRON_NET_WAIT_SLICE_MS ? IRON_NET_WAIT_SLICE_MS : timeout_ms;
         slice = iron_task_wait_slice(slice);
         int rc = iron_net_poll(fd, events, slice);
@@ -802,6 +847,15 @@ static Iron_NetError iron_net_wait_error(int rc) {
 }
 
 /* ── Iron_Net_tcp_listen_result equivalent ───────────────────────────── */
+
+#ifdef IRON_TASKS_VIRTUAL
+/* A lookup may ask a server and wait for it, without a descriptor to watch. */
+static int net_getaddrinfo(const char *host, const char *service, const struct addrinfo *hints, struct addrinfo **out) {
+    IRON_MAY_BLOCK
+    return getaddrinfo(host, service, hints, out);
+}
+#define getaddrinfo net_getaddrinfo
+#endif
 
 /* Build a service string from an integer port so getaddrinfo(AI_NUMERICSERV)
  * can resolve it without DNS. */
@@ -1175,7 +1229,11 @@ static Iron_Result_TcpSocket_Error iron_net_accept_engine(int64_t lfd,
         /* Wait in slices: a listener closed by another task (the shutdown
          * pattern of the guide) is noticed within one slice even where
          * closing it does not wake the poll (macOS). */
+#ifdef IRON_TASKS_VIRTUAL
+        int rc = iron_net_wait(lfd, POLLIN, rem, own);  /* (the close wakes it) */
+#else
         int rc = iron_net_wait(lfd, POLLIN, rem > 100 ? 100 : rem, own);
+#endif
         if (rc == 0) continue;
         if (rc < 0) {
             out.v1 = iron_net_wait_error(rc);
@@ -1405,8 +1463,8 @@ static Iron_Result_String_NetError iron_net_read_string(Iron_TcpSocket s, int64_
     /* A read returns what one recv gives, never more than 1 MiB: the
      * buffer is not sized from a large max_bytes (#602). */
     int64_t cap = max_bytes < (int64_t)(1 << 20) ? max_bytes : (int64_t)(1 << 20);
-    uint8_t small[4096];
-    uint8_t *buffer = cap <= (int64_t)sizeof(small) ? small : (uint8_t *)malloc((size_t)cap);
+    uint8_t on_stack[4096];
+    uint8_t *buffer = cap <= (int64_t)sizeof(on_stack) ? on_stack : (uint8_t *)malloc((size_t)cap);
     if (!buffer) {
         out.v1 = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
         return out;
@@ -1418,7 +1476,7 @@ static Iron_Result_String_NetError iron_net_read_string(Iron_TcpSocket s, int64_
     }
     if (received.v1.code == 0 && received.v0 == 0) *ended = true;
     out.v1 = received.v1;
-    if (buffer != small) free(buffer);
+    if (buffer != on_stack) free(buffer);
     return out;
 }
 
@@ -3085,7 +3143,11 @@ Iron_List_int64_t Iron_netpollernative_wait(int64_t h, int64_t timeout) {
 #endif
     for (;;) {
 #if defined(IRON_NET_POLLER_EPOLL)
+#ifdef IRON_TASKS_VIRTUAL
+        int n = iron_task_epoll_wait(p->set, found, IRON_NET_POLLER_BATCH, rem);
+#else
         int n = epoll_wait(p->set, found, IRON_NET_POLLER_BATCH, rem);
+#endif
 #elif defined(IRON_NET_POLLER_KQUEUE)
         struct timespec ts = { rem / 1000, (long)(rem % 1000) * 1000000L };
         int n = kevent(p->set, NULL, 0, found, IRON_NET_POLLER_BATCH, &ts);

@@ -165,6 +165,17 @@ also significant in one place: in `X.Y(args)` and `X.Y`, an uppercase `X`
 makes the expression a possible enum variant construction; the resolver
 distinguishes it from a method call or field access (section 3.6).
 
+<!-- unreleased -->
+A top-level declaration cannot use a built-in type name (E0201). This
+applies to objects, interfaces, enums, functions and global bindings,
+including private declarations and individual names in a destructuring
+`val`. The names are `Int`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt`,
+`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float`, `Float32`, `Float64`,
+`Bool`, `String`, `Void`, `Simd`, `Mask`, `Task`, `View`, `ViewMut`, `Bytes`
+and `Self`. For example, rename `object View` to `object CellView`.
+Local bindings, fields and enum variants can still use these names.
+<!-- /unreleased -->
+
 The following words are keywords and cannot be used as identifiers:
 
 ```text
@@ -3956,7 +3967,8 @@ Everything else in section 9 (strings, lists, `Result`, `ParseError`,
 `RangeError`, `IOError`, `Box`,
 `Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `Ptr`)
 and the vector types of section 2.10 are available without an import.
-`import simd` is still accepted and makes nothing available.
+<!-- unreleased -->There is no standard module named `simd`. Remove `import simd` (E0209).
+Use `Simd[T, N]` and `Mask[T, N]` directly.<!-- /unreleased --><!-- released: `import simd` is still accepted and makes nothing available. -->
 
 A standard library import is per package, not per file: a module imported
 by one file of a package is usable in every file of it, and the other
@@ -9037,6 +9049,60 @@ The checker reports none of these: the programs are accepted with and
 without borrow checking.
 
 <!-- unreleased -->
+What the match is lent is the value as it was matched. A method that
+changes the value where it lies, called on the place while an arm runs, is
+not seen through the binding, and a `nocopy` object is one object: the
+binding would show a connection as open that the arm has closed. So an arm
+may not read its binding after such a change:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+
+func main() {
+    var links: [Link] = [Tcp()]
+    match links[0] {
+        Tcp(t) -> {
+            links[0].close()
+            println("{t.usable()}")
+        }
+    }
+}
+```
+
+Read the binding first, or read the place (`links[0].usable()`) after the
+change. The rule is the one for a variable, above: the change may be made by
+a function or a method the arm calls, "after" follows the order of
+evaluation, an index is not compared unless both are numbers and no element
+was moved, and the error is one of every build when the change names the same variable. A change
+through another handle to the object that holds the place is `E0377` where
+borrow checking is on. Giving the place another value is not such a change,
+as said above, nor is anything done to the place after the arm itself
+assigned it. An implementor of numbers and Strings alone is the value that
+was matched, as a copy would be, and is not reported. A change that the
+checker cannot follow, by a function value whose body is not known or by a
+function of a library, is not reported, and the binding then shows the value
+as it was.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A subject read through a view (`match v[0]`, `match v[i].shape`,
 `match d.shapes.view()[0]`) is lent in the same way, where the array or the
 list keeps it. The view does not pin the list it is of.
@@ -10542,10 +10608,12 @@ pub func fwalk(var o: Book) {
 A call is then judged as with the source of the library: `fwalk(book)` is
 `E0377` with the checker on, since its loop runs over the list it changes,
 and a call that gives a function a view of what it frees is `E0377` on every
-build. The form of the items belongs to the compiler and changes with the
-format. A line that cannot be read is an error (`E0382`). A stub of an older
-format has no such line, and those calls are not reported: rebuild the
-library.
+build. A global of another library, private or not, is written with the
+library that owns it, `extern(NAME)in(PACKAGE)` (borrow format 16), so the
+rule also holds where the view and the change come through different stubs.
+The form of the items belongs to the compiler and changes with the format.
+A line that cannot be read is an error (`E0382`). A stub of an older format
+has no such line, and those calls are not reported: rebuild the library.
 <!-- /unreleased -->
 
 `PATH` is the steps from there to the place, each after the type of the
@@ -12430,7 +12498,10 @@ literals, list literals and indexing, object
 construction, the built-ins `len`, `range`, `fill` and `read_file(path)`
 (which reads a file relative to the source file and yields its contents),
 and calls to top-level functions whose bodies use only `val`, `var`,
-assignment, `if`, `while`, `for` and `return` over those values. The
+assignment, `if`, <!-- unreleased -->`match` over an integer or an enum, <!-- /unreleased -->`while`, `for` and `return` over those values.<!-- unreleased -->
+A function can construct an enum, pass it to another function and match
+it as a statement or for a value. Only the selected arm runs. An enum
+cannot be kept in the final constant (`E0231`).<!-- /unreleased --> The
 evaluation computes what the same call computes at run time: integer
 arithmetic wraps at the width of its type<!-- unreleased --> (an overflow is an error,
 `E0232`, in a build with `--check-overflow`)<!-- /unreleased -->, unsigned values compare and
@@ -12440,8 +12511,8 @@ divide as unsigned, a shift by the width or more gives 0 (or the sign for
 built at compile time only when it has no `init` (positional
 construction). Method calls<!-- unreleased --> (except `wrapping_add` and its like,
 section 3.2.1)<!-- /unreleased -->, field access, string concatenation,
-interpolation, reading a global, `break` and `continue`, lambdas, `match`,
-enum values, tuples (literals and destructuring), and `heap` or `shared`
+interpolation, reading a global, `break` and `continue`, lambdas, <!-- released: `match`,
+enum values, --> tuples (literals and destructuring), and `heap` or `shared`
 allocation are not available at compile time (`E0231`). The result is
 kept as a constant only when it is a number, a boolean, a string, or a list
 or object built from such values: a result that is or holds an optional (a call to a
@@ -16284,8 +16355,10 @@ operators of expressions, `CASE`, `CAST`, `LIKE`, `GLOB`; the aggregates
 
 The values follow SQLite's rules: how a text compares with a number, when a
 sum becomes a float, what a cast makes of a text. An answer that is not
-SQLite's is a bug, with one exception: a name in double quotes that is no
-column is an error, where SQLite takes it for a text.
+SQLite's is a bug, with two exceptions: a name in double quotes that is no
+column is an error, where SQLite takes it for a text; and a text such as
+`'1e210'` is read as the nearest float, where some versions of SQLite give the
+one beside it.
 
 **What is refused,** each by its name: right and full joins, joins in
 parentheses, window functions, recursive `WITH`, table functions, `REGEXP`,
@@ -16302,8 +16375,14 @@ index that holds every column the statement uses is read alone. Every other
 condition is asked of each row, and a join without a condition that can be
 looked up goes through each pair. Tables are joined in the order they are
 written. Indexes with a `WHERE`, indexes of expressions and those of a
-`WITHOUT ROWID` table beside its primary key are not used. `ORDER BY`, `GROUP
-BY`, `DISTINCT` and the subqueries keep their rows in memory. `s.explain()`
+`WITHOUT ROWID` table beside its primary key are not used. A table that is
+gone through whole, or by a range of the rowid, is read a page at a time:
+comparisons of its columns with values, and the aggregates of one table
+without a key or grouped by a column of integers, are then worked out for the
+whole page, which is many times faster than row by row; `WHERE a = 1 AND b <
+?` takes part in it, `WHERE a + 1 = 2` does not. `ORDER BY`, `GROUP BY`,
+`DISTINCT` and the subqueries keep their rows in memory, `ORDER BY` with
+`LIMIT` only about as many as it asks for. `s.explain()`
 says what was chosen; its text is for people, and may change:
 
 ```text
@@ -16614,8 +16693,8 @@ text from others for people to open in one has to change those fields itself.
 <!-- unreleased -->
 ### 9.21 `image` (import)
 
-`import image` gives `Bitmap`, a picture in memory, and `Png`, which reads
-and writes PNG files. JPEG and WebP are not there yet. All of it is written
+`import image` gives `Bitmap`, a picture in memory, and `Png`, `Jpeg` and
+`Webp`, which read and write the files of these formats. All of it is written
 in Iron, and it works on whole buffers.
 
 ```iron
@@ -16670,6 +16749,8 @@ both.)
 | `crop(x, y, width, height) -> Bitmap` | a copy of a part, which has to lie inside the picture |
 | `Bitmap.pixel_bytes(layout) -> Int` | the bytes of a pixel |
 | `Bitmap.describe(error: ImageError) -> String` | the error as one line of text |
+| `Bitmap.format_of(data: Bytes) -> ImageFormat?` | `ImageFormat.Png`, `ImageFormat.Jpeg` or `ImageFormat.Webp` by the first bytes of a file, or `null` |
+| `Bitmap.decode(data: Bytes) -> Result[Bitmap, ImageError]` | the picture in a file of any of the formats, as the `decode` of the format gives it |
 
 `convert` gives the three colours the value of gray, makes a missing alpha
 opaque, and drops an alpha without blending. 8 bits become 16 by repeating
@@ -16677,22 +16758,47 @@ the byte and 16 become 8 by keeping the high byte. Gray is 0.299 of red,
 0.587 of green and 0.114 of blue. A side of 0, a list of another length than
 the size asks for, a row or a part outside the picture stop the program.
 
-**Reading.**
+**Reading.** `Jpeg` and `Webp` have the same four functions as `Png`.
 
 | Function | Result |
 |--------|--------|
-| `Png.info(data: Bytes)` | `Result[ImageInfo, ImageError]`: `format`, `width`, `height`, `layout`; `data` may end where the pixels start |
+| `Png.info(data: Bytes)` | `Result[ImageInfo, ImageError]`: `format`, `width`, `height`, `layout`, `orientation`; `data` may end where the pixels start |
 | `Png.decode(data: Bytes)` | `Result[Bitmap, ImageError]`: the picture in the layout of the file, within `ImageLimits.standard()` |
 | `Png.decode_as(data: Bytes, layout: PixelLayout, limits: ImageLimits)` | the same in the layout `layout`, by the rules of `convert` |
 | `Png.decode_into(data: Bytes, layout: PixelLayout, limits: ImageLimits, out: ViewMut[UInt8])` | `Result[ImageInfo, ImageError]`: the pixels are written to the start of `out`, a buffer of the program that can be used again |
 
-Every kind of pixel of the format is read, interlaced or not. The layout of
+**PNG.** Every kind of pixel of the format is read, interlaced or not. The layout of
 the file is the one that keeps every value: a palette is `Rgb8`, gray of 1, 2
 and 4 bits is `Gray8`, and a transparent colour (tRNS) adds an alpha. Every
 checksum is compared. No colour is changed: gamma, colour profiles and
 other metadata are passed over, and of an animation the still picture is
 read. An index outside the palette is black, and bytes after the end of the
 compressed pixels or of the file are ignored, as other readers do.
+
+**JPEG.** Baseline, extended and progressive files with 8 bits a sample are
+read, with every pair of sampling factors. The layout is `Gray8` or `Rgb8`;
+the inks of a CMYK or YCCK file become red, green and blue without a colour
+profile. The pixels are those that libjpeg gives with its settings
+unchanged, to the bit. A file that ends before its last block or without the
+marker of its end is `Truncated`: no gray area takes the place of what is
+missing. Lossless, hierarchical and arithmetic coded files and files with 12
+bits a sample are `Unsupported`.
+
+**WebP.** Still pictures of both kinds are read, the lossy (VP8) with or
+without an alpha beside it and the lossless (VP8L). The layout is `Rgba8`
+when the file has an alpha and `Rgb8` when not. The pixels are those that
+libwebp gives with its settings unchanged, to the bit. An animation is
+`Unsupported`; colour profiles and other metadata are passed over.
+
+A camera writes its pixels as the sensor has them and says in the EXIF data
+how to turn them. `info` of a JPEG or a WebP gives that as `orientation`, and
+`decode` does not turn the picture:
+
+| `orientation` | To be upright, the picture is turned |
+|---------|---------|
+| 1 | not at all; also when the file says nothing, and for a PNG |
+| 3, 6, 8 | by half a turn, a quarter to the right, a quarter to the left |
+| 2, 4, 5, 7 | as for 1, 3, 6, 8, after left and right have changed places |
 
 **Limits.** `ImageLimits(max_width, max_height, max_pixels)` says which
 sizes the program is ready for; `ImageLimits.standard()` is 65,535 on each
@@ -16705,6 +16811,47 @@ before as well.
 of `Zlib`, 1 to 9. The file has the layout of the picture, but an alpha that
 is opaque everywhere is left out, so an opaque `Rgba8` reads back as `Rgb8`.
 
+`Jpeg.encode(image: Bitmap, quality: Int, sampling: JpegSampling)` gives a
+baseline JPEG file. The quality goes from 1, the smallest file, to 100, and
+is the scale of libjpeg; 75 to 90 suit most photos. `JpegSampling.Yuv420`
+keeps one colour for each two by two pixels and the brightness of each;
+`JpegSampling.Yuv444` keeps every colour, which text and thin lines need. The
+file is the one that libjpeg writes for the same settings. JPEG has no
+alpha and 8 bits a sample, so an alpha is dropped and 16 bits become 8, as
+in `convert`; the gray layouts give a gray file.
+
+`Webp.encode_lossless(image: Bitmap)` gives a WebP file of the lossless kind:
+each pixel reads back as it was, the colours under a transparent alpha
+included, with 16 bits made 8. A side may have 16,384 pixels. There is no
+function that writes lossy WebP files.
+
+```iron
+import image
+
+func main() {
+    var picture = Bitmap(64, 48, PixelLayout.Rgb8)
+    for i in range(picture.pixels.len()) { picture.pixels[i] = UInt8(i / 40 & 255) }
+    val file = Jpeg.encode(picture, 85, JpegSampling.Yuv420).expect("a small picture")
+
+    val format = Bitmap.format_of(file)
+    if format != null and format == ImageFormat.Jpeg { println("JPEG") }
+    match Jpeg.info(file) {
+        Result.Ok(found) -> println("{found.width} x {found.height}, orientation {found.orientation}")
+        Result.Err(e) -> println(Bitmap.describe(e))
+    }
+    match Bitmap.decode(file.bytes().slice(0, 700)) {
+        Result.Ok(_) -> println("a picture")
+        Result.Err(e) -> println(Bitmap.describe(e))
+    }
+}
+```
+
+```output
+JPEG
+64 x 48, orientation 1
+the data ends too early
+```
+
 **Failure.** Bad data is never a panic, and nothing of a damaged picture is
 given; `decode_into` may have written to its buffer.
 
@@ -16715,7 +16862,7 @@ given; `decode_into` may have written to its buffer.
 | `Corrupt(String)` | the data is not what the format allows; the text says what |
 | `BadChecksum` | a checksum of the file does not match |
 | `Unsupported(String)` | a valid file of a kind that the library does not read |
-| `TooLarge(Int, Int)` | the width and the height of a picture over the limits, or whose file could pass 2 GiB |
+| `TooLarge(Int, Int)` | the width and the height of a picture over the limits, or larger than a file of the format can be |
 | `NoRoom(Int)` | the buffer of `decode_into` is too short; the bytes it needs |
 
 The module is not available for the web target.

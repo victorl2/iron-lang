@@ -23,7 +23,7 @@ promised about tasks, locks, channels, guards and stops holds in both.
 
 | Waits that let another task run | Waits that keep the OS thread |
 |---|---|
-| channels, `Mutex`, `RWLock`, `await`, groups, `Time.sleep` | sockets, files, name lookup, C functions |
+| channels, `Mutex`, `RWLock`, `await`, groups, `Time.sleep`; connect, accept, read and write of a socket, `NetPoller.wait`, and TLS, WebSocket, MySQL, the HTTP server and the HTTP client above them | files, name lookup, C functions: another OS thread takes the ready tasks over |
 
 An import of `ml` is refused: libtorch keeps state for each OS thread.
 
@@ -46,11 +46,38 @@ An import of `ml` is refused: libtorch keeps state for each OS thread.
   start in the order of their `spawn`. A woken task goes to the carrier that
   woke it, and another carrier takes it when it has waited for some
   microseconds. One idle carrier sleeps to the next deadline.
+  While there are fewer than processors, several start side by side: one after
+  the other took ten milliseconds and more on a busy machine, in which new
+  tasks did not run.
+- **Descriptors** (`iron_tasks_fds.h`). A task that would wait in `poll` arms
+  its socket in one epoll set, for one report, and waits in the table of queues
+  on a count of the reports. Up to two idle carriers sleep in the set instead
+  of on their own; carriers between two tasks look into it every 10 us or so,
+  and the monitor does when all are busy. A close, and a group that is asked to
+  stop, wake the task themselves, so its wait is not cut into slices. While
+  another carrier is idle, a task first sleeps up to a millisecond in `poll`
+  itself, which saves a round through the set when the answer comes soon. Under a
+  schedule, on other OS threads and for what epoll does not take, the wait is
+  the `poll` of a build without the switch.
 - **The monitor.** A task in a C function that blocks, or that computes for
   long, keeps its carrier. When tasks are ready and nobody is idle, the monitor
-  starts one more carrier for each that has used no processor time since it
-  looked last, and some more when none has taken a task for 10 ms. At most
-  1,024 (`IRON_CARRIERS_MAX`); they end after five idle seconds.
+  looks each millisecond while calls block, else each ten, and starts one more
+  carrier for each that is asleep in a call into a C library or in a system
+  call, and some more when none has taken a task for 10 ms. A carrier that has
+  used no processor time may also just not have been given any, or wait for a
+  lock of malloc or of the kernel whose owner was not: more carriers would only
+  wait with it. So who can run does not count, and who sleeps in the runtime on
+  a futex or inside the kernel does after 10 ms, for at most as many as
+  processors, and for any number after 100 ms. At most 1,024
+  (`IRON_CARRIERS_MAX`); they end after five idle seconds.
+- **Calls that block.** Generated code tells of each call into a C library
+  where in the program it is (`IronBlockSite`), and so does the library at a
+  file operation and a name lookup (`IRON_MAY_BLOCK`). When the monitor finds a
+  carrier asleep in such a call while tasks wait, it writes that down for the
+  place; from then on the place gives the ready tasks of its carrier to
+  another one at once instead of after the monitor's next look, and a carrier
+  is started when all are taken. A place whose calls turn out short loses the
+  mark again. `IRON_TASKS_STATS=1` counts the calls handed over.
 - **Stacks.** 8 MB of address space, of which the touched pages are memory,
   and a guard below. A stock Linux allows about 32,000 at a time
   (`vm.max_map_count`). A task that uses its stack up stops the program with
@@ -91,5 +118,8 @@ in this mode with `IRON_TASKS=virtual` in its environment.
   their races. Races inside OpenSSL are not reported: it keeps state for each
   OS thread, which tasks share in turn.
 - valgrind and the address sanitizer know the stacks.
-- A debugger shows the tasks that run; one that waits is no thread and is not
-  in its list.
+- A debugger lists the tasks that run as threads. For all of them, in a
+  stopped program: `call (void)iron_tasks_dump()` in gdb. It prints each task
+  with what it does, and for one that is not running the registers it goes on
+  with. `set $sp=`, `set $rbp=` and `set $pc=` with these three, then `bt`,
+  shows where it waits; put the old values back before the program goes on.

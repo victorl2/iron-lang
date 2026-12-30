@@ -406,11 +406,14 @@ static void caps_write(const Iron_Node *decl, const char *indent, FILE *out) {
 
 /* What the writer keeps while one stub is printed. */
 typedef struct { const Iron_Node *key; char value; } DeclSet;
+typedef struct { const Iron_Node *key; int value; } FuncAt;
 typedef struct {
     const Iron_BorrowResult *result;
     DeclSet                 *decls;    /* the declarations the check saw */
+    FuncAt                  *funcs;    /* and where a function is in `result` */
     const char             **types;    /* stb_ds: the types the lists name */
     Iron_Arena               arena;
+    bool                     no_stamps;
 } StubWriter;
 
 /* `//iron:clashes TEXT`, in parts of one line each when it is long: the
@@ -468,12 +471,11 @@ static void writer_emit_borrow(StubWriter *w, const Iron_Node *decl,
                                const char *indent, FILE *out) {
     const Iron_BorrowResult *result = w->result;
     if (decl->kind == IRON_NODE_OBJECT_DECL) {
-        writer_emit_object(result, (const Iron_ObjectDecl *)decl, indent, out);
+        if (!w->no_stamps) writer_emit_object(result, (const Iron_ObjectDecl *)decl, indent, out);
         return;
     }
-    const Iron_BorrowFunc *fn = NULL;
-    for (int i = 0; i < result->count; i++)
-        if (result->funcs[i].decl == decl) { fn = &result->funcs[i]; break; }
+    ptrdiff_t at = hmgeti(w->funcs, decl);
+    const Iron_BorrowFunc *fn = at >= 0 ? &result->funcs[w->funcs[at].value] : NULL;
     if (!fn) {
         const Iron_BorrowSummary *s = iron_borrow_summary_of(result->summaries, decl);
         if (s && !iron_borrow_summary_is_default(s)) {
@@ -485,7 +487,8 @@ static void writer_emit_borrow(StubWriter *w, const Iron_Node *decl,
         return;
     }
     if (fn->stamp != IRON_BORROW_STAMP_FOREIGN) {
-        fprintf(out, "%s//iron:stamp %s%s\n", indent, iron_borrow_stamp_name(fn->stamp),
+        if (w->no_stamps) fprintf(out, "%s//iron:stamp unverified\n", indent);
+        else fprintf(out, "%s//iron:stamp %s%s\n", indent, iron_borrow_stamp_name(fn->stamp),
                 fn->stamp != IRON_BORROW_STAMP_UNVERIFIED && stub_fully_verified(fn) ? " full" : "");
         if (fn->summary && strcmp(fn->summary, "none") != 0)
             fprintf(out, "%s//iron:summary %s\n", indent, fn->summary);
@@ -496,7 +499,7 @@ static void writer_emit_borrow(StubWriter *w, const Iron_Node *decl,
 static void writer_emit(void *ctx, const Iron_Node *decl, const char *indent, FILE *out) {
     StubWriter *w = (StubWriter *)ctx;
     if (!w || !w->result || !decl) return;
-    if (decl->kind == IRON_NODE_METHOD_DECL &&
+    if (!w->no_stamps && decl->kind == IRON_NODE_METHOD_DECL &&
         (((const Iron_MethodDecl *)decl)->is_drop || ((const Iron_MethodDecl *)decl)->is_copy)) {
         /* The stamp and capabilities of a block stand above its object. */
         changes_write(w, decl, indent, out);
@@ -557,9 +560,21 @@ static void writer_finish(void *ctx, FILE *out, const char *package) {
     iron_borrow_operand_far_markers(false);
     iron_borrow_structural_end();
     hmfree(w->decls);
+    hmfree(w->funcs);
     arrfree(w->types);
     iron_arena_free(&w->arena);
     free(w);
+}
+
+void iron_borrow_stub_no_stamps(const Iron_StubBorrow *sb) {
+    if (sb->ctx) ((StubWriter *)sb->ctx)->no_stamps = true;
+}
+
+const char **iron_borrow_stub_types_taken(const Iron_StubBorrow *sb, int *count) {
+    StubWriter *w = (StubWriter *)sb->ctx;
+    *count = w ? (int)arrlen(w->types) : 0;
+    if (w) arrsetlen(w->types, 0);
+    return w ? w->types : NULL;
 }
 
 Iron_StubBorrow iron_borrow_stub_writer(const Iron_BorrowResult *result,
@@ -575,6 +590,7 @@ Iron_StubBorrow iron_borrow_stub_writer(const Iron_BorrowResult *result,
     if (!w) return sb;
     w->result = result;
     w->arena = iron_arena_create(4096);
+    for (int i = result->count - 1; i >= 0; i--) hmput(w->funcs, result->funcs[i].decl, i);
     int total = program->decl_count + program->prelude_decl_count;
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];

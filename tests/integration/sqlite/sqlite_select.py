@@ -215,6 +215,11 @@ SELECT a, max(id), b FROM t GROUP BY a ORDER BY a
 SELECT a, min(id), b, c FROM t GROUP BY a ORDER BY a
 ;; SELECT 1;
 SELECT max(id), b FROM t
+SELECT likelihood(3, 0.5), min(1, NULL, 2)
+SELECT lower(b), count(*) FROM t GROUP BY 1 COLLATE NOCASE ORDER BY 1
+SELECT t.a, u.k, t.id FROM t, u ORDER BY t.a, u.k DESC, t.id, u.rowid LIMIT 7 OFFSET 3
+SELECT t.b, u.k, t.id FROM t, u ORDER BY t.c DESC, u.k, t.id, u.rowid LIMIT 40
+SELECT m, sum(n) FROM (SELECT 1 AS m, 9223372036854775807 AS n UNION ALL SELECT 1, -5) GROUP BY m
 SELECT b, b = (SELECT max(a) FROM t WHERE a = 5), b IN (SELECT min(a) FROM t WHERE a = 5), b = (SELECT a FROM t WHERE a = 5 LIMIT 1) FROM t WHERE b LIKE '5%'
 SELECT max(id, e, 'a '), min(t.rowid, e, 'B'), max(k.o, e) FROM t, (SELECT 'b' AS o) AS k ORDER BY id
 SELECT count(*) + 1, sum(a) * 2 FROM t
@@ -334,6 +339,9 @@ SELECT a FROM t, u
 SELECT 1 2 3
 SELECT 'a
 SELECT (1
+SELECT likelihood(3, 2)
+SELECT min(NULL, abs(-9223372036854775807 - 1))
+SELECT b FROM t GROUP BY 3 COLLATE NOCASE
 SELECT id FROM t WHERE
 SELECT id FROM t ORDER BY 9
 SELECT id FROM t GROUP BY 3
@@ -443,14 +451,29 @@ class Batch:
                 if counted:
                     # (which row of a group a column is from is not said, nor
                     # which one a query gives that stands for a value)
-                    if "= ( SELECT" in sql or "( SELECT" in sql and "LIMIT" not in sql:
+                    if "= ( SELECT" in sql or "( SELECT" in sql and "LIMIT" not in sql or "HAVING" in sql:
                         continue
                     names, rows, mine = got[0], [f"{len(rows)} rows"], [f"{len(mine)} rows"]
                 if not in_order(sql):
                     rows, mine = sorted(rows), sorted(mine)
+                if rows != mine and names == got[0]:
+                    rows, mine = rounded(rows), rounded(mine)
+                    if not in_order(sql):
+                        rows, mine = sorted(rows), sorted(mine)
                 if names != got[0] or rows != mine:
                     fail(name, sql, args, got, [names] + rows)
         return missing
+
+
+def rounded(rows):
+    """Floats far from 1 to 15 digits: SQLite reads '1e210' as the float beside
+    the nearest one."""
+    def word(w):
+        if w[:1] != "F":
+            return w
+        x = struct.unpack("<d", struct.pack("<Q", int(w[1:]) % 2 ** 64))[0]
+        return f"F{x:.14e}" if x != 0 and not 1e-100 < abs(x) < 1e100 else w
+    return [" ".join(word(w) for w in row.split(" ")) for row in rows]
 
 
 def in_order(sql):
@@ -475,7 +498,7 @@ def readable(line):
             except ValueError:
                 pass
         if w[:1] == "F":
-            out.append("F" + repr(struct.unpack("<d", struct.pack("<Q", int(w[1:])))[0]))
+            out.append("F" + repr(struct.unpack("<d", struct.pack("<Q", int(w[1:]) % 2 ** 64))[0]))
         else:
             out.append(w)
     return " ".join(out)
@@ -827,6 +850,9 @@ def statement(exe, work):
     return "".join(out)
 
 
+NUMBER_REPLACED = "SELECT typeof(replace(5, '', 'x')), typeof(1.5), typeof(replace(1.5, '', ''))"
+
+
 def main():
     if sqlite3.sqlite_version_info < (3, 44):
         # (concat, and how a float is written and summed, are of 3.43 and 3.44)
@@ -862,6 +888,10 @@ def main():
     batch = Batch(tools, work, path)
     batch.check([(q, []) for q in QUERIES], True)
     batch.check([(q, []) for q in WRONG], False)
+    # The answer of SQLite 3.46 and later, whatever version Python has.
+    for (name, _), answer in zip(batch.tools, batch.run([(NUMBER_REPLACED, [])])):
+        if answer[0][1:] != ["row T" + b"text".hex() + " T" + b"real".hex() + " T" + b"text".hex()]:
+            fail(name, NUMBER_REPLACED, [], str(answer[0]), None)
     print(f"{len(QUERIES)} statements as SQLite {sqlite3.sqlite_version} answers them, {len(WRONG)} refused as it does")
     maker = Maker(rng)
     missing = done = 0
@@ -869,6 +899,8 @@ def main():
         statements = []
         while len(statements) < 200:
             sql = maker.statement()
+            if "replace(" in sql and sqlite3.sqlite_version_info < (3, 46):
+                continue    # it gives a number back as a number when there is nothing to look for
             statements.append((sql, [maker.argument() for _ in range(sql.count("?"))]))
         missing += batch.check(statements, False)
         done += len(statements)
@@ -878,6 +910,8 @@ def main():
         batch.check([(mutant(rng), []) for _ in range(200)], False, True)
         done += 200
     print(f"{done} statements with words changed: refused where SQLite refuses them")
+    refused, _ = shared.damaged(tools[-1:], work, f"select/{seed}", max(count // 4, 200), "--damaged")
+    print(f"statements over {max(count // 4, 200)} damaged files: {refused} refused, none stopped the program")
     if FAILURES:
         sys.exit(f"{len(FAILURES)} differences")
     print("sqlite select OK")

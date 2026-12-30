@@ -306,6 +306,7 @@ add_library(iron_compiler STATIC
     src/analyzer/int_convert.c
     src/analyzer/stdlib_private.c
     src/analyzer/stdlib_reach.c
+    src/analyzer/check_ifaces.c
     src/analyzer/check_reuse.c
     src/cli/iron_import_detect.c
     src/analyzer/escape.c
@@ -851,11 +852,12 @@ if(NOT WIN32)
 endif()
 
 # A compiler for one test only (#3515): it can make the keys of check_reuse.c
-# without one of their parts (IRON_CHECK_REUSE_LEAVE_OUT), to see that the
-# test notices. Never installed or shipped.
+# without one of their parts (IRON_CHECK_REUSE_LEAVE_OUT), and the slices of
+# check_ifaces.c without something they stand on (IRON_CHECK_IFACES_LEAVE_OUT),
+# to see that the tests notice. Never installed or shipped.
 if(NOT WIN32)
   add_executable(ironc_reuse_mutant $<TARGET_OBJECTS:ironc_cli> src/cli/elide_force.c
-                 src/analyzer/check_reuse.c)
+                 src/analyzer/check_reuse.c src/analyzer/check_ifaces.c)
   target_include_directories(ironc_reuse_mutant PRIVATE src)
   target_compile_definitions(ironc_reuse_mutant PRIVATE IRON_CHECK_REUSE_MUTANT=1)
   target_link_libraries(ironc_reuse_mutant iron_compiler iron_runtime iron_stdlib m pthread ${CMAKE_DL_LIBS})
@@ -2476,6 +2478,18 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "copied_array_view_matrix OK")
     endif()
+    # A value moved out of a variable with take() is read from storage of its
+    # own, not from the variable, whatever is assigned to that next (#3830).
+    if(NOT WIN32)
+        add_test(
+            NAME test_taken_value_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/taken_value_matrix.py
+                    $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/taken_value_matrix -j 4
+        )
+        set_tests_properties(test_taken_value_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "taken_value_matrix OK")
+    endif()
     # A closure that captures a lock, a channel or an arena holds its own
     # reference to it (#2610): what the handle is, how it is bound, how the
     # closure outlives the block of the binding. The computed output, no
@@ -2503,6 +2517,19 @@ if(NOT WIN32)
         set_tests_properties(test_capture_name_matrix PROPERTIES
             LABELS "integration;codegen" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "capture_name_matrix OK")
+    endif()
+    # A `shared` handle given to a function value whose lambda starts a task
+    # (#2557): ways the value is made, kept and called, by ways the handle
+    # gets to it. A race is E0379 in a marked function, with `on` and `strict`.
+    if(NOT WIN32)
+        add_test(
+            NAME test_function_value_task_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/function_value_task_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_function_value_task_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "function_value_task_matrix OK")
     endif()
     # A heap or arena binding captured by a lambda, a task or a parallel for,
     # and again by a body inside that one (#2660, #2794): the binding, the
@@ -3005,6 +3032,20 @@ if(NOT WIN32)
         set_tests_properties(test_lent_names_matrix PROPERTIES
             LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
             PASS_REGULAR_EXPRESSION "lent_names_matrix OK")
+    endif()
+    # An object of an earlier turn of a loop, kept outside the turn while its
+    # task may still read it (#2556): 31 ways to keep it by kinds of loop and
+    # ways to start the task, other shapes, handles to other types. Each is
+    # E0379 with `on` and `strict`; the same awaited in its turn is accepted.
+    if(NOT WIN32)
+        add_test(
+            NAME test_handle_turn_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/handle_turn_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2
+        )
+        set_tests_properties(test_handle_turn_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "handle_turn_matrix OK")
     endif()
     # The programs of #2608 (98: a call written in the initializer of a
     # global): each is accepted or rejected as its twin with the call moved
@@ -3774,10 +3815,10 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_stdlib_summaries OK"
     )
     add_test(
-        NAME test_borrow_stub
+        NAME test_borrow_stub_smoke
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_stub.sh $<TARGET_FILE:iron>
     )
-    set_tests_properties(test_borrow_stub PROPERTIES
+    set_tests_properties(test_borrow_stub_smoke PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_stub OK"
         TIMEOUT 300
     )
@@ -3837,6 +3878,7 @@ if(NOT WIN32)
     )
     set_tests_properties(test_stub_changes PROPERTIES
         PASS_REGULAR_EXPRESSION "stub_changes OK"
+        FAIL_REGULAR_EXPRESSION "FAIL:"
         TIMEOUT 300
     )
     # A task that reaches a global of a library through its stub (#1721).
@@ -4215,24 +4257,42 @@ if(Python3_FOUND)
     set_tests_properties(test_check_passes_parity PROPERTIES
         LABELS "integration" PASS_REGULAR_EXPRESSION "check_passes_parity OK"
         FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
-    # A check that leaves out the functions it knows to have nothing to report
-    # prints what a full one does, after random edits (#3515).
-    add_test(NAME test_check_reuse_edits
-             COMMAND ${Python3_EXECUTABLE}
-                     ${CMAKE_SOURCE_DIR}/tests/integration/check_reuse_edits.py
-                     $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4
-                     --iron $<TARGET_FILE:iron>)
-    set_tests_properties(test_check_reuse_edits PROPERTIES
-        LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_edits OK"
-        FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
-    # Each part of the key of such a function, taken away, is noticed.
+    # (Both tables are not kept on Windows: check_reuse.c, check_ifaces.c.)
     if(NOT WIN32)
+        # A check that leaves out the functions it knows to have nothing to report
+        # prints what a full one does, after random edits (#3515).
+        add_test(NAME test_check_reuse_edits
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_SOURCE_DIR}/tests/integration/check_reuse_edits.py
+                         $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4
+                         --iron $<TARGET_FILE:iron>)
+        set_tests_properties(test_check_reuse_edits PROPERTIES
+            LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_edits OK"
+            FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+        # So does one that looks only at the files that changed and the interfaces
+        # of the others.
+        add_test(NAME test_check_ifaces_edits
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_SOURCE_DIR}/tests/integration/check_ifaces_edits.py
+                         $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4)
+        set_tests_properties(test_check_ifaces_edits PROPERTIES
+            LABELS "integration" PASS_REGULAR_EXPRESSION "check_ifaces_edits OK"
+            FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+        # Each part of the key of such a function, taken away, is noticed.
         add_test(NAME test_check_reuse_parts
                  COMMAND ${Python3_EXECUTABLE}
                          ${CMAKE_SOURCE_DIR}/tests/integration/check_reuse_parts.py
                          $<TARGET_FILE:ironc_reuse_mutant> ${CMAKE_SOURCE_DIR} -j 2)
         set_tests_properties(test_check_reuse_parts PROPERTIES
             LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_parts OK"
+            FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 2 TIMEOUT 3600)
+        # And each thing a check of the changed files alone stands on.
+        add_test(NAME test_check_ifaces_parts
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_SOURCE_DIR}/tests/integration/check_ifaces_parts.py
+                         $<TARGET_FILE:ironc_reuse_mutant> ${CMAKE_SOURCE_DIR} -j 2)
+        set_tests_properties(test_check_ifaces_parts PROPERTIES
+            LABELS "integration" PASS_REGULAR_EXPRESSION "check_ifaces_parts OK"
             FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 2 TIMEOUT 3600)
     endif()
 endif()
@@ -5304,6 +5364,30 @@ if(Python3_EXECUTABLE)
                     $<TARGET_FILE:ironc> --sanitize --count=1500)
             set_tests_properties(test_image_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "image_ops OK")
+        endif()
+        add_test(NAME test_jpeg_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/jpeg_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_jpeg_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "jpeg_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_jpeg_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/jpeg_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --count=1500)
+            set_tests_properties(test_jpeg_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "jpeg_ops OK")
+        endif()
+        add_test(NAME test_webp_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/webp_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_webp_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "webp_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_webp_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/webp_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --count=1500)
+            set_tests_properties(test_webp_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "webp_ops OK")
         endif()
         # The automaton of the regex engine beside its simulation, on
         # patterns made at random (#3396).

@@ -179,6 +179,14 @@ typedef struct {
     Iron_Type   *value; /* the in-progress or completed mono type */
 } MonoRegistryEntry;
 
+/* While resolving a payload, the arguments that got us here are written
+ * in terms of the enclosing enum's parameters. A constructor has none. */
+typedef struct EnumExpansion {
+    const Iron_EnumDecl        *decl;
+    Iron_Node                 **args;
+    const struct EnumExpansion *parent;
+} EnumExpansion;
+
 /* Phase 85 INIT: branch-local definite-assignment set entry. stb_ds
  * string-set where presence of a key means the named field is still
  * unassigned on the current control-flow path. value is a sentinel (always
@@ -336,6 +344,7 @@ typedef struct {
     const Iron_Node   *try_chain_recv;       /* receiver of the chain a 'try' is applied to */
     bool               try_in_lambda;
     Iron_Type         *try_outer_return;
+    const EnumExpansion *expansion;
     MonoRegistryEntry *mono_registry;        /* stb_ds map: mangled_name -> mono Iron_Type* (cycle detection + caching) */
     /* Phase 87-02 SELF-01/02/03: name of the enclosing ObjectDecl when
      * checking a method body or resolving a method's return type. Set at
@@ -598,12 +607,23 @@ static const char *names_help(TypeCtx *ctx, const char *what, const char *owner,
     return r;
 }
 
+/* A constructor or static call written for the rejected declaration
+ * cannot tell us the type of its result. Keep checking its arguments. */
+static bool rejected_object_call(TypeCtx *ctx, Iron_Node *recv) {
+    if (!ctx->program || !ctx->program->rejected_objects ||
+        !recv || recv->kind != IRON_NODE_IDENT) return false;
+    Iron_Ident *id = (Iron_Ident *)recv;
+    return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE &&
+           iron_object_rejected(ctx->program, id->name) && iron_stdlib_origin_classify(id->span.filename) == 0;
+}
+
 /* A type name declared twice, typically a user type named like a standard
  * library one (`object Box`): E0201 already reports it, and every use then
  * resolved to the other declaration, so "no field 'n' on type 'Box'"
  * followed at each use (#322). */
 static bool type_name_declared_twice(TypeCtx *ctx, const char *name) {
     if (!ctx->program || !name) return false;
+    if (iron_object_rejected(ctx->program, name)) return true;
     /* Called for every field access, so the declarations are counted once
      * rather than walked per call (#1592). */
     int count = ctx->program->decl_count;
@@ -1991,7 +2011,7 @@ static bool report_private_member(TypeCtx *ctx, bool is_pub, Iron_Span decl_span
  * their own, made with the instance. */
 static bool pub_fields_in_place(const Iron_ObjectDecl *od) {
     return od && od->generic_param_count == 0 && od->name &&
-           iron_origin_is_library_stub(od->span.filename) &&
+           iron_origin_is_other_library(od->span.filename) &&
            !iron_generics_instance_of(od->name, NULL, NULL);
 }
 
@@ -4887,21 +4907,21 @@ static int enum_param_named(const Iron_EnumDecl *ed, const Iron_Node *n) {
 }
 
 /* Does annotation `n` mention the type parameter `name` anywhere? */
-static bool annotation_mentions(const Iron_Node *n, const char *name, int depth) {
-    if (!n || n->kind != IRON_NODE_TYPE_ANNOTATION || depth > 24) return false;
+static bool annotation_mentions(const Iron_Node *n, const char *name) {
+    if (!n || n->kind != IRON_NODE_TYPE_ANNOTATION) return false;
     const Iron_TypeAnnotation *a = (const Iron_TypeAnnotation *)n;
     if (a->name && strcmp(a->name, name) == 0 && !a->is_func && !a->is_tuple) return true;
     for (int i = 0; i < a->generic_arg_count; i++)
-        if (annotation_mentions(a->generic_args[i], name, depth + 1)) return true;
+        if (annotation_mentions(a->generic_args[i], name)) return true;
     for (int i = 0; i < a->func_param_count; i++)
-        if (annotation_mentions(a->func_params[i], name, depth + 1)) return true;
+        if (annotation_mentions(a->func_params[i], name)) return true;
     for (int i = 0; i < a->tuple_elem_count; i++)
-        if (annotation_mentions(a->tuple_elems[i], name, depth + 1)) return true;
-    return annotation_mentions(a->func_return, name, depth + 1) ||
-           annotation_mentions(a->pointer_pointee, name, depth + 1) ||
-           annotation_mentions(a->weak_rc_inner, name, depth + 1) ||
-           annotation_mentions(a->rc_inner, name, depth + 1) ||
-           annotation_mentions(a->array_elem_ann, name, depth + 1);
+        if (annotation_mentions(a->tuple_elems[i], name)) return true;
+    return annotation_mentions(a->func_return, name) ||
+           annotation_mentions(a->pointer_pointee, name) ||
+           annotation_mentions(a->weak_rc_inner, name) ||
+           annotation_mentions(a->rc_inner, name) ||
+           annotation_mentions(a->array_elem_ann, name);
 }
 
 /* May the type parameter `gi` of enum `ed` be Void? Only when every
@@ -4915,12 +4935,43 @@ static bool enum_param_may_be_void(const Iron_EnumDecl *ed, int gi) {
         const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[v];
         if (!ev) continue;
         for (int k = 0; k < ev->payload_count; k++) {
-            if (!annotation_mentions(ev->payload_type_anns[k], gp->name, 0)) continue;
+            if (!annotation_mentions(ev->payload_type_anns[k], gp->name)) continue;
             if (ev->payload_count != 1 || enum_param_named(ed, ev->payload_type_anns[k]) != gi)
                 return false;
         }
     }
     return true;
+}
+
+/* Trace one argument backwards along the active payloads. An argument
+ * carried back to its own position inside another type grows every trip
+ * around the cycle. A permutation of bare parameters does not grow, and
+ * an argument independent of them (even Opt[Int]) ends the trace. Walk
+ * the finite annotations, not the possibly recursive resolved types. */
+static bool growing_enum_arg(const EnumExpansion *at, const Iron_Node *arg,
+                             const Iron_EnumDecl *target, int position, bool wrapped) {
+    if (!at || !arg) return false;
+    const Iron_EnumDecl *ed = at->decl;
+    int bare = enum_param_named(ed, arg);
+    for (int i = 0; i < ed->generic_param_count; i++) {
+        const Iron_Ident *p = (const Iron_Ident *)ed->generic_params[i];
+        if (!p || !p->name) continue;
+        if (bare >= 0 ? i != bare : !annotation_mentions(arg, p->name)) continue;
+        bool grows = wrapped || bare < 0;
+        if (ed == target && i == position && grows) return true;
+        if (at->args && growing_enum_arg(at->parent, at->args[i], target, position, grows))
+            return true;
+    }
+    return false;
+}
+
+static Iron_Type *resolve_enum_payload(TypeCtx *ctx, Iron_EnumDecl *ed,
+                                       Iron_Node **args, Iron_Node *payload) {
+    EnumExpansion here = {ed, args, ctx->expansion};
+    ctx->expansion = &here;
+    Iron_Type *t = resolve_type_annotation(ctx, payload);
+    ctx->expansion = here.parent;
+    return t;
 }
 
 /* A type parameter of a generic function, method or object bound to Void
@@ -5023,6 +5074,16 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
                 lt->array.elem->kind != IRON_TYPE_ERROR) {
                 Iron_Type *rl = rc_list_type(ctx, lt->array.elem);
+                if (rl && rl->kind == IRON_TYPE_RC && lt->array.is_unordered) {
+                    /* Keep the attribute on this use of the wrapper. Changing
+                     * the field in __RcList[T] would make every shared list
+                     * of T in the program unordered (#1675). */
+                    Iron_Type *wrapper = ARENA_ALLOC(ctx->arena, Iron_Type);
+                    if (!wrapper) iron_oom_abort("typecheck.c:unordered shared list");
+                    *wrapper = *rl->rc.inner;
+                    wrapper->object.unordered_items = lt;
+                    rl->rc.inner = wrapper;
+                }
                 if (nullable && rl && rl->kind != IRON_TYPE_ERROR) {
                     Iron_Type *nt = iron_type_make_nullable(ctx->arena, rl);
                     return nt ? nt : iron_type_make_primitive(IRON_TYPE_ERROR);
@@ -5235,8 +5296,8 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
              (!strcmp(name, "Simd") || !strcmp(name, "Mask"))) {
         if (ann->generic_arg_count == 2) {
             Iron_Type *elem = resolve_type_annotation(ctx, ann->generic_args[0]);
-            /* A Void lane was reported where it is written (E0388). */
-            if (elem && elem->kind == IRON_TYPE_VOID)
+            /* An unknown lane or a Void lane was reported where written. */
+            if (elem && (elem->kind == IRON_TYPE_ERROR || elem->kind == IRON_TYPE_VOID))
                 return iron_type_make_primitive(IRON_TYPE_ERROR);
             const char *width = ((Iron_TypeAnnotation *)ann->generic_args[1])->name;
             char *end = NULL;
@@ -5456,6 +5517,25 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                         }
                     }
 
+                    /* The cache stops Tree[T] -> Tree[T]. It cannot stop
+                     * N[T] -> N[Opt[T]]: each key would be new (#1696). */
+                    for (const EnumExpansion *e = ctx->expansion; e; e = e->parent) {
+                        if (e->decl != ed) continue;
+                        for (int i = 0; i < ed->generic_param_count; i++) {
+                            if (!growing_enum_arg(ctx->expansion, ann->generic_args[i],
+                                                  ed, i, false)) continue;
+                            const Iron_Ident *p = (const Iron_Ident *)ed->generic_params[i];
+                            char msg[256];
+                            snprintf(msg, sizeof(msg),
+                                     "recursive enum '%s' keeps growing type argument '%s'",
+                                     ed->name, p->name);
+                            emit_error(ctx, IRON_ERR_CIRCULAR_TYPE, ann->span, msg,
+                                       "use the same type arguments in the recursive payload");
+                            return iron_type_make_primitive(IRON_TYPE_ERROR);
+                        }
+                        break;
+                    }
+
                     /* Build monomorphized Iron_Type */
                     Iron_Type *mono = iron_arena_alloc(ctx->arena, sizeof(Iron_Type),
                         _Alignof(Iron_Type));
@@ -5518,8 +5598,8 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                         for (int k = 0; k < ev->payload_count; k++) {
                             /* T is already bound to the concrete type arg in gen_scope,
                              * so no post-substitution is needed. */
-                            row[k] = resolve_type_annotation(
-                                ctx, ev->payload_type_anns[k]);
+                            row[k] = resolve_enum_payload(
+                                ctx, ed, ann->generic_args, ev->payload_type_anns[k]);
                         }
                         vpt[j] = row;
                     }
@@ -6970,8 +7050,12 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
      * Fixed-size arrays and bounded vectors are plain values: they have no
      * storage of their own for free() to give back either (#2345). */
     bool frees = strcmp(m, "free") == 0;
-    if (frees || strcmp(m, "copy") == 0 || strcmp(m, "take") == 0) {
+    bool takes = strcmp(m, "take") == 0;
+    if (frees || takes || strcmp(m, "copy") == 0) {
         if (arr_type->array.size >= 0 || arr_type->array.is_bounded) {
+            /* Even a rejected mutation is a reason to keep var. Record
+             * that use without a second error about mutability (#1677). */
+            if (frees || takes) mark_requires_mutable(ctx, mc->object);
             char msg[256];
             snprintf(msg, sizeof(msg), "'%s' is only available on dynamic lists, not '%s'",
                      m, iron_type_to_string(arr_type, ctx->arena));
@@ -6986,14 +7070,15 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
             iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false,
                                nocopy_element(arr_type->array.elem),
                                "copy()", "use take() on a mutable list to transfer its elements, or store shared references to share them");
-        if (m[0] == 't') check_array_mutable(ctx, mc->object, mc->span, "take from");
+        if (takes) check_array_mutable(ctx, mc->object, mc->span, "take from");
     }
     /* A fixed-size array [T; N] keeps its length: push, pop, insert, remove
      * and clear used to compile and change it. */
-    if (arr_type->array.size >= 0 && !arr_type->array.is_bounded &&
-        (strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 ||
-         strcmp(m, "insert") == 0 || strcmp(m, "remove") == 0 ||
-         strcmp(m, "clear") == 0)) {
+    bool grows = strcmp(m, "push") == 0 || strcmp(m, "insert") == 0;
+    bool resizes = grows || strcmp(m, "pop") == 0 || strcmp(m, "remove") == 0 ||
+                   strcmp(m, "clear") == 0;
+    if (arr_type->array.size >= 0 && !arr_type->array.is_bounded && resizes) {
+        mark_requires_mutable(ctx, mc->object);
         char msg[256];
         snprintf(msg, sizeof(msg), "'%s' would change the length of fixed-size array '%s'",
                  m, iron_type_to_string(arr_type, ctx->arena));
@@ -7001,24 +7086,21 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
                    "use a dynamic list [T] or a bounded vector [T; <=N]");
         return result;
     }
+    bool modifies = resizes || frees || strcmp(m, "set") == 0 ||
+                    strcmp(m, "reverse") == 0 || strcmp(m, "sort") == 0 ||
+                    strcmp(m, "set_unchecked") == 0;
     if (arr_type->array.is_unordered && !unordered_list_allows(m)) {
+        if (modifies) mark_requires_mutable(ctx, mc->object);
         report_unordered_position(ctx, mc->span);
         return result;
     }
-    if (strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 || strcmp(m, "insert") == 0 ||
-        strcmp(m, "remove") == 0 || strcmp(m, "clear") == 0 || strcmp(m, "take") == 0)
+    if (resizes || takes)
         (void)iterated_collection_changed(ctx, mc->object, mc->span,
-                                    strcmp(m, "push") == 0 || strcmp(m, "insert") == 0
-                                        ? "add to" : "remove from");
+                                          grows ? "add to" : "remove from");
     /* Mutating a list or array needs a mutable path to it (#174). free()
      * too: through a parameter that is only read it ended the storage of
      * the caller's list, which the caller freed again (#2345). */
-    if (strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 || strcmp(m, "set") == 0 ||
-        strcmp(m, "insert") == 0 || strcmp(m, "remove") == 0 ||
-        strcmp(m, "clear") == 0 || strcmp(m, "reverse") == 0 || frees ||
-        strcmp(m, "sort") == 0 || strcmp(m, "set_unchecked") == 0) {
-        check_array_mutable(ctx, mc->object, mc->span, "modify");
-    }
+    if (modifies) check_array_mutable(ctx, mc->object, mc->span, "modify");
     /* get_unchecked / set_unchecked and push keep their dedicated checks
      * (push's argument type; its count is checked here: `xs.push()` was
      * accepted and failed in the C compiler). */
@@ -7813,6 +7895,67 @@ static void report_init_on_value(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     emit_error(ctx, IRON_ERR_INIT_ON_VALUE, mc->span, msg, help);
 }
 
+/* `Result.is_ok()`: the receiver is the type's name, not a value. */
+static bool receiver_names_type(const Iron_Node *recv) {
+    if (!recv || recv->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)recv;
+    return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE;
+}
+
+/* A few native wrappers still declare self for a namespace call. The
+ * namespace shims take no receiver at the C boundary. On types that also
+ * have instance methods, only the listed shims omit or ignore self.
+ * In particular a return type of T does not make T.m a constructor. */
+static bool stdlib_implicit_receiver(const Iron_MethodDecl *md) {
+    if (!md->type_name || !md->method_name || !md->body ||
+        md->body->kind != IRON_NODE_BLOCK || ((Iron_Block *)md->body)->stmt_count ||
+        !iron_stdlib_origin_is_stub_file(md->span.filename) ||
+        iron_origin_is_library_stub(md->span.filename)) return false;
+    static const char *const namespaces[] = {
+        "Audio", "Draw", "Files", "Gamepad", "Gestures", "Keyboard", "Math", "Mouse", "RMath",
+        "Random", "Text", "Touch", "Window",
+    };
+    for (size_t i = 0; i < sizeof(namespaces) / sizeof(*namespaces); i++)
+        if (!strcmp(namespaces[i], md->type_name)) return true;
+
+    static const char *const functions[] = {
+        "Arena.new", "Arena.synchronized", "AudioStream.load",
+        "AudioStream.set_buffer_size_default", "Font.default", "Font.from_image",
+        "Font.from_memory", "Font.gen_image_atlas", "Font.load", "Font.load_data",
+        "Font.load_ex", "Font.unload_data", "Image.cellular", "Image.checked", "Image.color",
+        "Image.from_screen", "Image.from_texture", "Image.gradient_linear",
+        "Image.gradient_radial", "Image.gradient_square", "Image.load", "Image.load_anim",
+        "Image.load_anim_from_memory", "Image.load_from_memory", "Image.load_raw",
+        "Image.perlin_noise", "Image.text", "Image.text_ex", "Image.white_noise",
+        "Material.default", "Material.load", "Mesh.cone", "Mesh.cube", "Mesh.cubicmap",
+        "Mesh.cylinder", "Mesh.heightmap", "Mesh.hemi_sphere", "Mesh.knot", "Mesh.plane",
+        "Mesh.poly", "Mesh.sphere", "Mesh.torus", "Model.from_mesh", "Model.load",
+        "ModelAnimation.load", "ModelAnimation.unload_all", "Music.load",
+        "Music.load_from_memory", "RenderTexture.load", "Shader.load", "Shader.load_from_memory",
+        "Sound.from_wave", "Sound.load", "String.from_byte", "Texture.load",
+        "Texture.load_cubemap", "Wave.load", "Wave.load_from_memory",
+    };
+    size_t n = strlen(md->type_name);
+    for (size_t i = 0; i < sizeof(functions) / sizeof(*functions); i++) {
+        const char *f = functions[i];
+        if (!strncmp(f, md->type_name, n) && f[n] == '.' &&
+            !strcmp(f + n + 1, md->method_name)) return true;
+    }
+    return false;
+}
+
+static void report_missing_receiver(TypeCtx *ctx, Iron_MethodCallExpr *mc,
+                                    const char *type_name) {
+    char msg[256], help[320];
+    snprintf(msg, sizeof(msg), "'%s' is a method of '%s' and needs a value to call it on",
+             mc->method ? mc->method : "?", type_name ? type_name : "?");
+    snprintf(help, sizeof(help),
+             "call it on a value (`x.%s(...)`), or declare it `static func %s` "
+             "if it does not use `self`",
+             mc->method ? mc->method : "m", mc->method ? mc->method : "m");
+    emit_error(ctx, IRON_ERR_METHOD_ON_TYPE, mc->span, msg, help);
+}
+
 /* Argument check for a call that resolved to method `md`.
  * via_type: the call names the type (`T.m(...)`). Lowering then treats
  * `T.m(x, ...)` as `x.m(...)` when the argument count covers the receiver
@@ -7873,21 +8016,9 @@ static bool check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             return true;
         }
     }
-    /* `T.m()` on a method of a program's own type: the call has no value
-     * for `self`, and the method used to run on an uninitialized one. The
-     * standard library's namespace objects (`Math.sqrt(x)`) keep the
-     * module convention. */
     if (via_type && iron_method_recv_count(md) == 1 && !args_include_receiver &&
-        !md->is_init && !md->is_iface_default &&
-        iron_stdlib_origin_classify(md->span.filename) == 0) {
-        char msg[256], help[320];
-        snprintf(msg, sizeof(msg), "'%s' is a method of '%s' and needs a value to call it on",
-                 md->method_name ? md->method_name : "?", md->type_name ? md->type_name : "?");
-        snprintf(help, sizeof(help),
-                 "call it on a value (`x.%s(...)`), or declare it `static func %s` "
-                 "if it does not use `self`",
-                 md->method_name ? md->method_name : "m", md->method_name ? md->method_name : "m");
-        emit_error(ctx, IRON_ERR_METHOD_ON_TYPE, mc->span, msg, help);
+        !md->is_init && !md->is_iface_default && !stdlib_implicit_receiver(md)) {
+        report_missing_receiver(ctx, mc, md->type_name);
         return false;
     }
     if (md->generic_param_count > 0) return false;
@@ -8398,6 +8529,10 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, "unknown SIMD method", NULL);
             return intr_error(mc);
         }
+        if (receiver_names_type(mc->object)) {
+            report_missing_receiver(ctx, mc, ((Iron_Ident *)mc->object)->name);
+            return intr_error(mc);
+        }
         Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
         Iron_Type *result = recv_t;
         int argc = op->id == IRON_INTR_SIMD_WITH || op->id == IRON_INTR_SIMD_STORE ||
@@ -8540,6 +8675,14 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         }
         return NULL;
     }
+    /* Static intrinsics were handled before resolving a value receiver.
+     * The key methods below also look for a declared method and diagnose
+     * a type used as a value themselves. */
+    if (info->id != IRON_INTR_KEY_HASH && info->id != IRON_INTR_KEY_EQUALS &&
+        receiver_names_type(mc->object)) {
+        report_missing_receiver(ctx, mc, ((Iron_Ident *)mc->object)->name);
+        return intr_error(mc);
+    }
     Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
     Iron_Type *bool_t = iron_type_make_primitive(IRON_TYPE_BOOL);
     Iron_Type *void_t = iron_type_make_primitive(IRON_TYPE_VOID);
@@ -8556,6 +8699,7 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             }
             Iron_Type *v = mc->generic_arg_count == 1
                 ? resolve_type_annotation(ctx, mc->generic_args[0]) : NULL;
+            if (v && v->kind == IRON_TYPE_ERROR) return intr_error(mc);
             if (!v || v->kind != IRON_TYPE_SIMD || v->simd.mask ||
                 !iron_type_equals(v->simd.elem, elem)) {
                 emit_error(ctx, IRON_ERR_ARG_TYPE, mc->span,
@@ -9649,13 +9793,6 @@ static void prefer_expected_instance(TypeCtx *ctx, Iron_Node *tmpl, Iron_Type *e
             return;
     }
     for (int i = 0; i < ngp; i++) bind[i] = iargs[i];
-}
-
-/* `Result.is_ok()`: the receiver is the type's name, not a value. */
-static bool receiver_names_type(const Iron_Node *recv) {
-    if (!recv || recv->kind != IRON_NODE_IDENT) return false;
-    const Iron_Ident *id = (const Iron_Ident *)recv;
-    return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE;
 }
 
 static bool object_declares_method(TypeCtx *ctx, const char *type_name, const char *method);
@@ -11260,6 +11397,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
              * of a static call or a module constant. Everywhere else an
              * identifier needs a value. A local can shadow the type (#2253). */
             Iron_Symbol *value_sym = target_sym ? target_sym : id->resolved_sym;
+            /* A bare enum variant is never a value here. It cannot hide
+             * the type bound by resolve_bracket_operand (#1641). */
+            if (target_sym && target_sym->sym_kind == IRON_SYM_ENUM_VARIANT &&
+                is_type_symbol(id->resolved_sym))
+                value_sym = id->resolved_sym;
             if (node != ctx->call_callee && node != ctx->member_receiver &&
                 is_type_symbol(value_sym)) {
                 result = reject_type_as_value(ctx, id);
@@ -11771,6 +11913,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_CALL: {
             Iron_CallExpr *ce = (Iron_CallExpr *)node;
+            if (rejected_object_call(ctx, ce->callee)) {
+                for (int i = 0; i < ce->arg_count; i++) (void)check_expr(ctx, ce->args[i]);
+                result = ce->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             /* `p.take()` written as the call of the prelude's function
              * (check_value_take): the place is given as the optional it
              * is declared as, and what a null test found there does not
@@ -12704,7 +12851,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 ((Iron_Ident *)mc->object)->names_part = true;
                 check_partial_self(ctx, mc->object, mc->span, "method call on");
             }
-            if (narrow_refused_member_use(ctx, mc->object, mc->method, mc->span)) {
+            if (rejected_object_call(ctx, mc->object) ||
+                narrow_refused_member_use(ctx, mc->object, mc->method, mc->span)) {
                 for (int ai = 0; ai < mc->arg_count; ai++) (void)check_expr(ctx, mc->args[ai]);
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
                 mc->resolved_type = result;
@@ -14903,6 +15051,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
                 if (f && f->name && strcmp(f->name, fa->field) == 0) {
                     field_type    = declared_field_type(ctx, od, f);
+                    if (obj_type->object.unordered_items && strcmp(fa->field, "items") == 0)
+                        field_type = obj_type->object.unordered_items;
                     matched_field = f;
                     break;
                 }
@@ -15227,19 +15377,20 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_INDEX: {
             Iron_IndexExpr *idx_e = (Iron_IndexExpr *)node;
-            /* `Simd[UInt8, 16]` where a value goes (#1506). Every use the
-             * checker takes as a type has been read before this point; the
-             * resolver gave the name no symbol, so this is the error. */
-            if (idx_e->object && idx_e->object->kind == IRON_NODE_IDENT &&
-                SIMD_NAME_START(((Iron_Ident *)idx_e->object)->name) &&
-                is_simd_type_base(idx_e->object)) {
+            /* A built-in type written where a value goes (#1506, #1641).
+             * Reject the whole type once, not its name and its argument
+             * as two separate values. */
+            Iron_Ident *base = idx_e->object && idx_e->object->kind == IRON_NODE_IDENT
+                ? (Iron_Ident *)idx_e->object : NULL;
+            Iron_Symbol *sym = base ? base->resolved_sym : NULL;
+            if ((base && SIMD_NAME_START(base->name) && is_simd_type_base(idx_e->object)) ||
+                (sym && sym->sym_kind == IRON_SYM_TYPE && !sym->decl_node && !sym->type)) {
                 Iron_Node *ann = type_ann_from_expr(ctx, node);
                 Iron_Type *t = ann ? resolve_type_annotation(ctx, ann) : NULL;
                 if (!t || t->kind != IRON_TYPE_ERROR) {
                     char msg[256];
                     snprintf(msg, sizeof(msg), "'%s' is a type, not a value",
-                             t && t->kind == IRON_TYPE_SIMD ? iron_type_to_string(t, ctx->arena)
-                                                            : ((Iron_Ident *)idx_e->object)->name);
+                             t ? iron_type_to_string(t, ctx->arena) : base->name);
                     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, idx_e->span, msg, NULL);
                 }
                 result = idx_e->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
@@ -16320,7 +16471,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     for (int kk = 0; kk < vev->payload_count; kk++) {
                         /* T is bound to concrete inferred_args[i] in gen2 scope,
                          * so no post-substitution needed. */
-                        row[kk] = resolve_type_annotation(ctx, vev->payload_type_anns[kk]);
+                        row[kk] = resolve_enum_payload(ctx, ed, NULL, vev->payload_type_anns[kk]);
                     }
                     vpt[vj] = row;
                 }
@@ -18840,10 +18991,10 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             }
             ctx->for_iterable = saved_for_iterable;
             tc_push_scope(ctx, IRON_SCOPE_BLOCK);
-            /* Define loop variable with appropriate type.
-             * For array iteration (for x in arr) the loop var has elem type.
-             * For integer bound (for i in n) the loop var is Int. */
-            Iron_Type *loop_var_type = iron_type_make_primitive(IRON_TYPE_INT);
+            /* Only range gives the loop variable Int by default. When the
+             * iterable failed to type check (such as blocks[Nope]), keep
+             * that error on the variable throughout the body (#1742). */
+            Iron_Type *loop_var_type = iron_type_make_primitive(IRON_TYPE_ERROR);
             Iron_Type *loop_var2_type = NULL;
             /* `for (k, v) in shared` through an rc handle iterates the table. */
             Iron_Type *hash_t = (iter_t && iter_t->kind == IRON_TYPE_RC && iter_t->rc.inner)
@@ -18922,13 +19073,16 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 ((Iron_CallExpr *)fs->iterable)->callee->kind == IRON_NODE_IDENT &&
                 ((Iron_Ident *)((Iron_CallExpr *)fs->iterable)->callee)->name &&
                 strcmp(((Iron_Ident *)((Iron_CallExpr *)fs->iterable)->callee)->name, "range") == 0;
-            if (iter_t && iron_type_is_integer(iter_t) && !is_range_call) {
-                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,
-                           "a for loop does not iterate over an integer",
-                           "count with range: `for i in range(n)` goes from 0 to n - 1");
+            if (iter_t && iron_type_is_integer(iter_t)) {
+                if (is_range_call)
+                    loop_var_type = iron_type_make_primitive(IRON_TYPE_INT);
+                else
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,
+                               "a for loop does not iterate over an integer",
+                               "count with range: `for i in range(n)` goes from 0 to n - 1");
             } else if (iter_t && iter_t->kind != IRON_TYPE_ERROR && !hk && !block_iter &&
                 iter_t->kind != IRON_TYPE_ARRAY && iter_t->kind != IRON_TYPE_STRING &&
-                iter_t->kind != IRON_TYPE_VIEW && !iron_type_is_integer(iter_t)) {
+                iter_t->kind != IRON_TYPE_VIEW) {
                 char msg[256];
                 snprintf(msg, sizeof(msg), "cannot iterate over a value of type '%s'",
                          iron_type_to_string(iter_t, ctx->arena));
@@ -18936,7 +19090,6 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                            iter_t->kind == IRON_TYPE_NULLABLE
                                ? "check it for null first: `if xs != null { for x in xs { ... } }`"
                                : "a for loop iterates a list, a String, a Map or Set, or range(n)");
-                loop_var_type = iron_type_make_primitive(IRON_TYPE_ERROR);
             }
             /* `for x in [Mb.No]`: the loop variable would take an element
              * type nothing decided (#1208). */
@@ -21095,11 +21248,10 @@ static bool is_builtin_type_name(const char *name) {
     static const char *const names[] = {
         "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16",
         "UInt32", "UInt64", "Float", "Float32", "Float64", "Bool", "String",
-        "Void", "Simd", "Mask", "Task", "View", "ViewMut", "Bytes", "Self",
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         if (strcmp(name, names[i]) == 0) return true;
-    return false;
+    return iron_builtin_type_without_symbol(name);
 }
 
 /* `impl I` on a type of the program, or in a patch the program writes,
@@ -21109,7 +21261,7 @@ static bool is_builtin_type_name(const char *name) {
  * type's method on it, and the numbers of its own types would change here. */
 static void report_library_interface(TypeCtx *ctx, const Iron_ObjectDecl *od,
                                      const char *name, Iron_Span span) {
-    if (!name || iron_origin_is_library_stub(od->span.filename)) return;
+    if (!name || iron_origin_in_slice() || iron_origin_is_library_stub(od->span.filename)) return;
     Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
     if (!sym || sym->sym_kind != IRON_SYM_INTERFACE || !sym->decl_node ||
         !iron_origin_is_library_stub(sym->decl_node->span.filename)) return;
@@ -21410,6 +21562,9 @@ static bool check_iface_impl_signature(TypeCtx *ctx, Iron_ObjectDecl *od,
         Iron_Param *sp = (Iron_Param *)sig->params[i];
         Iron_Param *ip = (Iron_Param *)impl->params[i + off];
         if (!sp || !ip || sp->kind != IRON_NODE_PARAM || ip->kind != IRON_NODE_PARAM) continue;
+        /* Even a body that only reads this argument must keep the
+         * interface's var. Dropping it as W0614 suggests is E0353. */
+        if (sp->is_var && ip->is_var) ip->requires_mutable = true;
         Iron_Type *st = resolve_type_annotation(ctx, sp->type_ann);
         Iron_Type *it = resolve_type_annotation(ctx, ip->type_ann);
         if (!st || !it || st->kind == IRON_TYPE_ERROR || it->kind == IRON_TYPE_ERROR) continue;

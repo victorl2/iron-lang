@@ -160,7 +160,7 @@ static IronAllocKind kind_of(const char *path, const char *op) {
         if (*c == '/' || *c == '\\') file = c + 1;
     if (strcmp(file, "iron_arena_rt.c") == 0) return IRON_ALLOC_ARENA;
 #ifdef IRON_TASKS_VIRTUAL
-    if (strcmp(file, "iron_tasks_impl.h") == 0) return IRON_ALLOC_RUNTIME;
+    if (starts(file, "iron_tasks_")) return IRON_ALLOC_RUNTIME;
 #endif
     if (strcmp(file, "iron_heap_track.c") == 0)
         return starts(op, "iron_list_") ? IRON_ALLOC_HEAP : IRON_ALLOC_RUNTIME;   /* a list that grows */

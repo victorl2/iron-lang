@@ -92,6 +92,10 @@ module.exports = grammar({
     // `[[func() -> Int]; 3]`: a fill of lists of functions, or a list
     // literal whose element is the list type `[func() -> Int]`.
     [$.function_list_type, $._type],
+    // A conditional can be a single match arm. The token after else
+    // distinguishes the next arm (->) from the conditional's block ({).
+    [$.if_statement],
+    [$.comptime_if_statement],
   ],
 
   // Tokens that look like keywords (`self`, `super`, `true`, `false`, `null`)
@@ -401,7 +405,9 @@ module.exports = grammar({
 
     block: $ => seq('{', repeat($._statement), '}'),
 
-    _statement: $ => choice(
+    _statement: $ => choice($._non_expression_statement, $.expression_statement),
+
+    _non_expression_statement: $ => choice(
       $.block,
       $.val_declaration,
       $.var_declaration,
@@ -420,7 +426,6 @@ module.exports = grammar({
       $.free_statement,
       $.leak_statement,
       $.arena_block,
-      $.expression_statement,
     ),
 
     assignment_statement: $ => prec.right(1, seq(
@@ -522,24 +527,9 @@ module.exports = grammar({
       'else', '->',
       field('body', $._match_arm_body),
     ),
-    // A single statement after `->`, as the parser takes it: also a val or
-    // var declaration (`1 -> val q: Res[Pt, String] = Res.Ok(p)`), a
-    // defer, free or leak, a loop or a nested match.
-    _match_arm_body: $ => choice(
-      $.block,
-      $.val_declaration,
-      $.var_declaration,
-      $.return_statement,
-      $.break_statement,
-      $.continue_statement,
-      $.assignment_statement,
-      $.defer_statement,
-      $.free_statement,
-      $.leak_statement,
-      $.while_statement,
-      $.match_statement,
-      $._expression,
-    ),
+    // iron_parse_stmt takes a single statement after ->. An expression
+    // here is the arm's value, without an expression_statement wrapper.
+    _match_arm_body: $ => choice($._non_expression_statement, $._expression),
 
     return_statement: $ => prec.right(seq(
       'return',
@@ -811,12 +801,16 @@ module.exports = grammar({
       $.constant_pattern,
     ),
 
-    // Negative literal or constant expression arm: `-5 -> ...`,
-    // `1 << 3 -> ...`. Operators are flat (no precedence); the tree only
-    // feeds highlighting, ironc evaluates the constant.
+    // Bare literals and names keep their own patterns. A prefix, grouping
+    // or infix operator makes a constant expression. ironc evaluates it.
     constant_pattern: $ => choice(
-      seq('-', $._constant_atom, repeat(seq($._constant_op, $._constant_atom))),
-      seq($._constant_atom, repeat1(seq($._constant_op, $._constant_atom))),
+      seq($._constant_term, repeat(seq($._constant_op, $._constant_operand))),
+      seq($._constant_atom, repeat1(seq($._constant_op, $._constant_operand))),
+    ),
+    _constant_operand: $ => choice($._constant_atom, $._constant_term),
+    _constant_term: $ => choice(
+      seq(choice('-', '~'), $._constant_operand),
+      seq('(', $._constant_operand, repeat(seq($._constant_op, $._constant_operand)), ')'),
     ),
     _constant_atom: $ => choice($.integer_literal, $.float_literal, $.identifier),
     _constant_op: $ => choice('+', '-', '*', '/', '%', '<<', '>>', '&', '|', '^'),
@@ -880,8 +874,9 @@ module.exports = grammar({
 
     generic_type: $ => prec(2, choice(
       seq($.type_identifier, '[', commaSep1($._type), ']'),
-      seq(alias(choice('Simd', 'Mask'), $.type_identifier),
-        '[', $._type, ',', $.integer_literal, ']'),
+      // As in generic_expression, leave the name to ironc. A keyword
+      // here would take the receiver in [Simd.shuffle(...)] (#3755).
+      seq($.type_identifier, $._simd_type_arguments),
     )),
 
     // [T], [T]? or [T; Size] (the parser permits the nullable suffix on
@@ -989,6 +984,10 @@ module.exports = grammar({
     // match `(string_literal (interpolation))` for the interpolated shape.
     string_literal: $ => choice(
       seq('"', repeat(choice($._string_body, $.escape_sequence, $.interpolation)), '"'),
+      // In an interpolation the lexer also accepts a string between
+      // two \" delimiters. Its closing delimiter is not an escape (#1650).
+      seq('\\"', repeat(choice($._string_body, $.interpolation,
+        alias($._nested_escape, $.escape_sequence))), '\\"'),
       seq('"""', repeat(choice(
         $._string_body, $.escape_sequence, $.interpolation,
         token.immediate('"'), token.immediate('""'),
@@ -997,6 +996,7 @@ module.exports = grammar({
 
     // A `}` inside a string is text (`"}"` in an interpolation, #382).
     _string_body: $ => token.immediate(prec(1, /[^"\\{]+/)),
+    _nested_escape: $ => token.immediate(/\\(u\{[0-9a-fA-F]{1,6}\}|x[0-9a-fA-F]{2}|[0-9A-Za-z\\{}])/),
 
     interpolation: $ => seq('{', $._expression, '}'),
 

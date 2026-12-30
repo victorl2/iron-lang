@@ -626,7 +626,12 @@ static Iron_Node *clone_block(ExpandCtx *ctx, Iron_Node *body,
     return out;
 }
 
-static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node);
+static Iron_Node *expand_expr_part(ExpandCtx *ctx, Iron_Node *node, bool type_arg);
+
+static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
+    return expand_expr_part(ctx, node, false);
+}
+
 static void expand_block(ExpandCtx *ctx, Iron_Node *node);
 
 static Iron_Node *metadata_value(ExpandCtx *ctx, Iron_FieldAccess *fa) {
@@ -661,9 +666,19 @@ static bool typeinfo_call(Iron_Node *node, const char **out_type) {
     return true;
 }
 
-static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
+/* The parser leaves many bracketed types as expressions (#3663).
+ * Recognize a reflected type before looking for a metadata value.
+ * Only the parts that can spell a type inherit this context. */
+static Iron_Node *expand_expr_part(ExpandCtx *ctx, Iron_Node *node, bool type_arg) {
     if (!node) return NULL;
     switch ((int)node->kind) {
+        case IRON_NODE_TYPE_ANNOTATION:
+            return type_arg ? subst_type(ctx, node) : node;
+        case IRON_NODE_IDENT: {
+            const char *name = ((Iron_Ident *)node)->name;
+            Iron_Node *bound = type_arg && name ? binding_type(ctx, name) : NULL;
+            return bound ? bound : node;
+        }
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
             const char *tn = NULL;
@@ -676,6 +691,10 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
                            : make_null(ctx, fa->span);
             }
             fa->object = expand_expr(ctx, fa->object);
+            if (type_arg && ctx->field && ctx->field_var &&
+                ident_named(fa->object, ctx->field_var) &&
+                fa->field && strcmp(fa->field, "type") == 0)
+                return ctx->field->type_ann;
             Iron_Node *meta = metadata_value(ctx, fa);
             if (meta) return meta;
             if (ctx->field && ctx->field_var &&
@@ -826,8 +845,12 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
         case IRON_NODE_INDEX: {
             Iron_IndexExpr *i = (Iron_IndexExpr *)node;
             i->object = expand_expr(ctx, i->object);
-            if (i->type_arg_count == 0 && i->index &&
-                i->index->kind == IRON_NODE_IDENT) {
+            if (i->type_arg_count > 0) {
+                for (int k = 0; k < i->type_arg_count; k++)
+                    i->type_args[k] = expand_expr_part(ctx, i->type_args[k], true);
+                /* The resolver reads index, the type checker reads type_args. */
+                i->index = i->type_args[0];
+            } else if (i->index && i->index->kind == IRON_NODE_IDENT) {
                 Iron_Ident *id = (Iron_Ident *)i->index;
                 Iron_Node *bound = id->name
                     ? binding_type(ctx, id->name) : NULL;
@@ -835,10 +858,8 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
             } else if (i->index && i->index->kind == IRON_NODE_TYPE_ANNOTATION) {
                 i->index = subst_type(ctx, i->index);  /* `f[E?](x)` */
             } else {
-                i->index = expand_expr(ctx, i->index);
+                i->index = expand_expr_part(ctx, i->index, true);
             }
-            for (int k = 0; k < i->type_arg_count; k++)
-                i->type_args[k] = subst_type(ctx, i->type_args[k]);
             return node;
         }
         case IRON_NODE_SLICE: {
@@ -859,7 +880,7 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
             a->type_ann = subst_type(ctx, a->type_ann);
             a->size = expand_expr(ctx, a->size);
             for (int i = 0; i < a->element_count; i++)
-                a->elements[i] = expand_expr(ctx, a->elements[i]);
+                a->elements[i] = expand_expr_part(ctx, a->elements[i], type_arg);
             return node;
         }
         case IRON_NODE_CONSTRUCT: {
@@ -896,7 +917,13 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_RC: {
             Iron_RcExpr *rc = (Iron_RcExpr *)node;
-            rc->inner = expand_expr(ctx, rc->inner);
+            rc->inner = expand_expr_part(ctx, rc->inner, type_arg);
+            return node;
+        }
+        case IRON_NODE_WEAK_RC_NULL: {
+            Iron_WeakRcNullExpr *w = (Iron_WeakRcNullExpr *)node;
+            if (type_arg && w->is_alloc_form)
+                w->alloc_inner = expand_expr_part(ctx, w->alloc_inner, true);
             return node;
         }
         case IRON_NODE_SPAWN: {
