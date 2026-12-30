@@ -10,14 +10,17 @@ IRONC="$1"
 TESTS="$2"
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Stubs with a declared summary: 357 in all. all_modules.iron sees the 27
-# outside raylib; raylib.iron sees raylib's 330 (callbacks, resource consumption,
-# and main-thread calls) and those 27 less the 4 of json,
+# Stubs with a declared summary: 356 in all. all_modules.iron sees the 28
+# outside raylib; raylib.iron sees raylib's 328 (callbacks, resource consumption,
+# and main-thread calls) and those 28 less the 4 of json,
 # which it does not import (the two cannot share a file).
 # docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
 # tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
-DECLARED_ALL=27
-DECLARED_RAYLIB=358
+# The report has 4 more, which declare nothing: a method of the library that
+# is native, neither `readonly` nor `pure`, changes its object (#2446).
+# raylib.iron sees `Box.free` and `Channel.close` alone.
+DECLARED_ALL=$((28 + 4))
+DECLARED_RAYLIB=$((357 + 2))
 
 report() {
     local f="$1" out
@@ -48,6 +51,7 @@ expect "${rows}" "Channel.send"           "value>self"
 expect "${rows}" "Channel.recv"           "self>result"
 expect "${rows}" "Channel.send_or_stop"   "value>self"
 expect "${rows}" "Channel.recv_or_stop"   "self>result"
+expect "${rows}" "Channel.next"           "self>result"
 expect "${rows}" "Mutex.new"              "value>result"
 expect "${rows}" "Mutex.lock"             "self>result, result>self"
 expect "${rows}" "MutexGuard.get"         "self>result"
@@ -62,6 +66,7 @@ expect "${rows}" "JsonNative.own_array"   "values>result, restructures(values)"
 expect "${rows}" "JsonNative.own_object"  "keys>result, restructures(keys), values>result, restructures(values)"
 expect "${rows}" "JsonNative.take_object" "keys>result, restructures(keys), values>result, restructures(values)"
 expect "${rows}" "JsonNative.small_object" "k1>result, v1>result, k2>result, v2>result"
+for m in Timer.update Timer.reset Box.free Channel.close; do expect "${rows}" "${m}" "changes(self)"; done
 # The default is reported as such.
 expect "${rows}" "JsonNative.number_pair" "none"
 expect "${rows}" "Arena.save"             "none"
@@ -83,11 +88,11 @@ expect "${rows}" "AudioStream.set_callback"     "escapes(cb), task(cb)"
 expect "${rows}" "AudioStream.attach_processor" "escapes(cb), task(cb)"
 # The window, input and drawing calls belong to the main thread; work on
 # an image or a vector does not.
-expect "${rows}" "Window.init"      "main-thread"
+expect "${rows}" "Window._init"     "main-thread"
 expect "${rows}" "Draw.rectangle"   "main-thread"
 expect "${rows}" "Keyboard.is_down" "main-thread"
-expect "${rows}" "Texture.load"     "main-thread"
-expect "${rows}" "Image.load"       "none"
+expect "${rows}" "Texture._load"    "main-thread"
+expect "${rows}" "Image._load"      "none"
 expect "${rows}" "Image.resize"     "consumes(self)"
 expect "${rows}" "Image.unload"     "consumes(self)"
 expect "${rows}" "Texture.unload"   "consumes(self), main-thread"
@@ -101,4 +106,4 @@ n="$(count_declared "${rows}")"
     fail "${n} standard library stubs declare a summary with raylib, expected ${DECLARED_RAYLIB}"
 }
 
-echo "borrow_stdlib_summaries OK (${DECLARED_ALL} + 330 declared)"
+echo "borrow_stdlib_summaries OK (${DECLARED_ALL} + 328 declared)"

@@ -81,6 +81,9 @@ typedef struct Iron_Type {
             /* Map[K, V]: the value type (elem is the key type). NULL for
              * every other object type. */
             struct Iron_Type          *elem2;
+            /* The items type of a shared [T, unordered] handle. Its
+             * __RcList[T] declaration is shared with ordered lists. */
+            struct Iron_Type          *unordered_items;
         } object;
 
         /* IRON_TYPE_INTERFACE */
@@ -468,6 +471,9 @@ bool iron_type_name_is_runtime_provided(const char *name);
  * any other element type. A list written `[T]` may be in columns too: the
  * two are one type, and the list value carries its layout. */
 bool iron_type_list_in_columns(const Iron_Type *t);
+/* Whether a list of `elem` can be kept in columns at all: an object that is
+ * no table, set or channel and none the runtime declares. */
+bool iron_type_has_columns(const Iron_Type *elem);
 /* An interface type is the nocopy part of a value when one of its declared
  * implementors is or holds a nocopy object (#1341): adding such an
  * implementor makes the interface's values move-only program-wide. The

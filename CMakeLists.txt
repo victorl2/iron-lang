@@ -293,6 +293,7 @@ add_library(iron_compiler STATIC
     src/lexer/lexer.c
     src/parser/ast.c
     src/parser/parser.c
+    src/parser/decl_text.c
     src/parser/printer.c
     src/analyzer/types.c
     src/analyzer/scope.c
@@ -305,6 +306,8 @@ add_library(iron_compiler STATIC
     src/analyzer/int_convert.c
     src/analyzer/stdlib_private.c
     src/analyzer/stdlib_reach.c
+    src/analyzer/check_ifaces.c
+    src/analyzer/check_reuse.c
     src/cli/iron_import_detect.c
     src/analyzer/escape.c
     src/analyzer/capture.c
@@ -344,8 +347,13 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_ratchet.c
     src/analyzer/borrow_infer.c
     src/analyzer/borrow_callorder.c
+    src/analyzer/borrow_handles.c
+    src/analyzer/borrow_turn_facts.c
+    src/analyzer/borrow_turn_locks.c
+    src/analyzer/borrow_turn_run.c
     src/analyzer/borrow_takes.c
     src/analyzer/borrow_builtins.c
+    src/analyzer/borrow_receiver.c
     src/analyzer/borrow_cache.c
     src/analyzer/borrow_fix.c
     src/analyzer/diag_fix.c
@@ -356,6 +364,7 @@ add_library(iron_compiler STATIC
     src/analyzer/unseen_code.c
     src/analyzer/caps.c
     src/analyzer/effects.c
+    src/analyzer/may.c
     src/analyzer/method_index.c
     src/analyzer/iface_collect.c
     src/analyzer/iface_defaults.c
@@ -376,10 +385,12 @@ add_library(iron_compiler STATIC
     src/lir/c_names.c
     src/lir/emit_structs.c
     src/lir/emit_split.c
+    src/lir/emit_native_rows.c
     src/lir/emit_fusion.c
     src/lir/fusion_safety.c
     src/lir/layout_analysis.c
     src/lir/value_range.c
+    src/lir/overflow_ranges.c
     src/lir/print.c
     src/lir/verify.c
     src/lir/lir_optimize.c
@@ -474,14 +485,6 @@ set_source_files_properties(
     src/stdlib/iron_compress_inftrees.c
     src/stdlib/iron_compress_inffast.c
     PROPERTIES COMPILE_FLAGS "${_iron_vendor_quiet}")
-
-# ── iron_regex static library ──────────────────────────────────────────────
-# The engine in C of the regex module (#3291), which `ironc build` compiles into
-# a program that imports regex. Built here as well so that every platform
-# and every sanitizer build compiles it, and for tests/fuzz/regex.
-add_library(iron_regex STATIC src/stdlib/iron_regex.c)
-target_include_directories(iron_regex PUBLIC src PRIVATE src/vendor)
-target_link_libraries(iron_regex iron_runtime Threads::Threads)
 
 # ── Fuzz targets (opt-in) ──────────────────────────────────────────────────
 # Gated behind -DIRON_ENABLE_FUZZING=ON to keep normal developer builds
@@ -852,6 +855,18 @@ if(NOT WIN32)
   target_link_libraries(ironc_elide_measure iron_compiler iron_runtime iron_stdlib m pthread ${CMAKE_DL_LIBS})
 endif()
 
+# A compiler for one test only (#3515): it can make the keys of check_reuse.c
+# without one of their parts (IRON_CHECK_REUSE_LEAVE_OUT), and the slices of
+# check_ifaces.c without something they stand on (IRON_CHECK_IFACES_LEAVE_OUT),
+# to see that the tests notice. Never installed or shipped.
+if(NOT WIN32)
+  add_executable(ironc_reuse_mutant $<TARGET_OBJECTS:ironc_cli> src/cli/elide_force.c
+                 src/analyzer/check_reuse.c src/analyzer/check_ifaces.c)
+  target_include_directories(ironc_reuse_mutant PRIVATE src)
+  target_compile_definitions(ironc_reuse_mutant PRIVATE IRON_CHECK_REUSE_MUTANT=1)
+  target_link_libraries(ironc_reuse_mutant iron_compiler iron_runtime iron_stdlib m pthread ${CMAKE_DL_LIBS})
+endif()
+
 # ── ironls language server executable (Phase 2 M1 LSP Core) ──────────────────
 # Second binary next to ironc/iron. Links iron_compiler as a PUBLIC static
 # lib so the LSP analyzer output never diverges from the compiler's. Platform
@@ -988,8 +1003,9 @@ if(IRON_BUILD_GRAMMARS)
         LABELS "phase-m5-invariant;phase-m1-invariant")
 
     add_test(NAME test_grammar_keyword_drift_tree_sitter
-        COMMAND ${CMAKE_COMMAND} -E compare_files
-                "${_gr_ts_committed}" "${_gr_ts_gen}")
+        COMMAND ${CMAKE_COMMAND} "-DGENERATED=${_gr_ts_gen}"
+                -P "${CMAKE_SOURCE_DIR}/tests/grammars/tree_sitter/drift.cmake"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties(test_grammar_keyword_drift_tree_sitter PROPERTIES
         LABELS "phase-m5-invariant;phase-m1-invariant")
 
@@ -1314,7 +1330,7 @@ add_test(NAME diag_help_quality
         -DSOURCE=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/help_quality.iron
         -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/help_quality.expected_help
         -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
-# Exponent literals and tuple positions: a help line, and no cascade.
+# Incomplete exponents and tuple positions: a help line, and no cascade.
 add_test(NAME diag_literal_help
     COMMAND ${CMAKE_COMMAND}
         -DIRONC=$<TARGET_FILE:ironc>
@@ -1706,10 +1722,7 @@ if(NOT WIN32)
 
     add_test(
         NAME test_ironc_target_web_smoke
-        # Runs ironc build --target=web on a trivial fixture.
-        # Accepts either outcome: emcc found (banner on stdout) or emcc absent (install one-liner on stderr).
-        # Both prove dispatch reached build_web.c — neither is a parse error.
-        COMMAND /bin/sh -c "echo 'func main() {}' > /tmp/iron_test_target_web.iron && $<TARGET_FILE:ironc> build --target=web /tmp/iron_test_target_web.iron 2>&1 | grep -qE 'using emcc|emcc not found in PATH'"
+        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/integration/web/modules.sh $<TARGET_FILE:ironc>
     )
 endif()
 
@@ -2133,6 +2146,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "caps_smoke OK"
         TIMEOUT 600
     )
+    # What a function may allocate and what may stop it: --report-allocs and
+    # --report-panics (#3341).
+    add_test(
+        NAME test_may_report
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/may_report_test.py
+                $<TARGET_FILE:ironc>)
+    set_tests_properties(test_may_report PROPERTIES
+        LABELS "integration" TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "may_report OK")
     # The record of what a program was built from (src/cli/build_manifest.h):
     # it repeats, one change changes one entry, and it can be checked later.
     add_test(
@@ -2420,6 +2442,19 @@ if(NOT WIN32)
                 PASS_REGULAR_EXPRESSION "plain_in_optional_matrix OK")
         endforeach()
     endif()
+    # `"{a}"` for a `T?` is the call of T.to_string() (#3686): where the
+    # value lies by what to_string() does beside it, the same answer for a
+    # `T?` as for a `T` in the three modes; what is accepted runs the same.
+    if(NOT WIN32)
+        add_test(
+            NAME test_optional_text_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/optional_text_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_optional_text_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "optional_text_matrix OK")
+    endif()
     # A `nocopy` value in an optional, given by value and read at the
     # caller's place after the place was left null or given another value
     # (#3068): what the parameter is, how it is read, what happens to the
@@ -2446,6 +2481,18 @@ if(NOT WIN32)
         set_tests_properties(test_copied_array_view_matrix PROPERTIES
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "copied_array_view_matrix OK")
+    endif()
+    # A value moved out of a variable with take() is read from storage of its
+    # own, not from the variable, whatever is assigned to that next (#3830).
+    if(NOT WIN32)
+        add_test(
+            NAME test_taken_value_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/taken_value_matrix.py
+                    $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/taken_value_matrix -j 4
+        )
+        set_tests_properties(test_taken_value_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "taken_value_matrix OK")
     endif()
     # A closure that captures a lock, a channel or an arena holds its own
     # reference to it (#2610): what the handle is, how it is bound, how the
@@ -2474,6 +2521,19 @@ if(NOT WIN32)
         set_tests_properties(test_capture_name_matrix PROPERTIES
             LABELS "integration;codegen" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "capture_name_matrix OK")
+    endif()
+    # A `shared` handle given to a function value whose lambda starts a task
+    # (#2557): ways the value is made, kept and called, by ways the handle
+    # gets to it. A race is E0379 in a marked function, with `on` and `strict`.
+    if(NOT WIN32)
+        add_test(
+            NAME test_function_value_task_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/function_value_task_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_function_value_task_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "function_value_task_matrix OK")
     endif()
     # A heap or arena binding captured by a lambda, a task or a parallel for,
     # and again by a body inside that one (#2660, #2794): the binding, the
@@ -2707,6 +2767,18 @@ if(NOT WIN32)
         set_tests_properties(test_task_group PROPERTIES
             LABELS "integration;tsan" TIMEOUT 3600
             PASS_REGULAR_EXPRESSION "task_group OK")
+    endif()
+    # ch.close() and ch.next() (#3611): a close that races with those that
+    # send, receive and wait, as task_group above.
+    if(NOT WIN32)
+        add_test(
+            NAME test_channel_close
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/channel_close.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_channel_close PROPERTIES
+            LABELS "integration;tsan" TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "channel_close OK")
     endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
@@ -2978,6 +3050,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
             PASS_REGULAR_EXPRESSION "lent_names_matrix OK")
     endif()
+    # An object of an earlier turn of a loop, kept outside the turn while its
+    # task may still read it (#2556): 31 ways to keep it by kinds of loop and
+    # ways to start the task, other shapes, handles to other types. Each is
+    # E0379 with `on` and `strict`; the same awaited in its turn is accepted.
+    if(NOT WIN32)
+        add_test(
+            NAME test_handle_turn_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/handle_turn_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2
+        )
+        set_tests_properties(test_handle_turn_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "handle_turn_matrix OK")
+    endif()
     # The programs of #2608 (98: a call written in the initializer of a
     # global): each is accepted or rejected as its twin with the call moved
     # into main is, and rejected with the checker on unless listed.
@@ -3057,6 +3143,27 @@ if(NOT WIN32)
         set_tests_properties(test_heap_cell_matrix PROPERTIES
             LABELS "integration" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "heap_cell_matrix (OK|SKIPPED)")
+    endif()
+    # A list kept in columns, or an element of one, given to a library or
+    # made by one (#3117, #3164).
+    if(NOT WIN32)
+        add_test(
+            NAME test_library_columns
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/library_columns.py $<TARGET_FILE:iron>
+        )
+        set_tests_properties(test_library_columns PROPERTIES
+            LABELS "integration" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "library_columns OK")
+        # A list kept in columns given to C, which reads rows (#3601).
+        add_test(
+            NAME test_native_rows
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/native_rows.py
+                    $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_native_rows PROPERTIES
+            LABELS "integration" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "native_rows OK"
+        )
     endif()
     # An element of a list of interface values read on one side of a
     # library boundary (the variable of a `for` loop, the binding of an arm
@@ -3464,6 +3571,15 @@ if(NOT WIN32)
         set_tests_properties(test_schedule_seed PROPERTIES
             LABELS "integration" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "schedule_seed OK")
+        # IRON_TASKS=virtual: tasks that share a few OS threads (#3655).
+        add_test(
+            NAME test_virtual_tasks
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/virtual_tasks.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_virtual_tasks PROPERTIES
+            LABELS "integration" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "virtual_tasks OK")
         # The jobs of a pool that several threads submit, in 100 interleavings
         # (#3580).
         add_test(
@@ -3751,6 +3867,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_globals OK"
         TIMEOUT 300
     )
+    # What the stub says of the functions a library's globals hold (#3420).
+    add_test(
+        NAME test_stub_held_functions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_held_functions.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_held_functions PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_held_functions OK"
+        TIMEOUT 600
+    )
     # The initializers of a library's globals run in each consumer of its
     # stub: private globals only, no global, two names that differ in `-`
     # and `_`, a library over a library (#1733).
@@ -3779,6 +3904,16 @@ if(NOT WIN32)
     )
     set_tests_properties(test_stub_thread_globals PROPERTIES
         PASS_REGULAR_EXPRESSION "stub_thread_globals OK"
+        TIMEOUT 300
+    )
+    # A library function that leaves a task running with an object of the
+    # caller's, read from its stub (#2555).
+    add_test(
+        NAME test_stub_task_objects
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_task_objects.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_task_objects PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_task_objects OK"
         TIMEOUT 300
     )
     # A library function that runs the function it is given, read from its
@@ -4138,6 +4273,43 @@ if(Python3_FOUND)
     set_tests_properties(test_check_passes_parity PROPERTIES
         LABELS "integration" PASS_REGULAR_EXPRESSION "check_passes_parity OK"
         FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+    # A check that leaves out the functions it knows to have nothing to report
+    # prints what a full one does, after random edits (#3515).
+    add_test(NAME test_check_reuse_edits
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/check_reuse_edits.py
+                     $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4
+                     --iron $<TARGET_FILE:iron>)
+    set_tests_properties(test_check_reuse_edits PROPERTIES
+        LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_edits OK"
+        FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+    # So does one that looks only at the files that changed and the interfaces
+    # of the others.
+    add_test(NAME test_check_ifaces_edits
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/check_ifaces_edits.py
+                     $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4)
+    set_tests_properties(test_check_ifaces_edits PROPERTIES
+        LABELS "integration" PASS_REGULAR_EXPRESSION "check_ifaces_edits OK"
+        FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+    # Each part of the key of such a function, taken away, is noticed.
+    if(NOT WIN32)
+        add_test(NAME test_check_reuse_parts
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_SOURCE_DIR}/tests/integration/check_reuse_parts.py
+                         $<TARGET_FILE:ironc_reuse_mutant> ${CMAKE_SOURCE_DIR} -j 2)
+        set_tests_properties(test_check_reuse_parts PROPERTIES
+            LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_parts OK"
+            FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 2 TIMEOUT 3600)
+        # And each thing a check of the changed files alone stands on.
+        add_test(NAME test_check_ifaces_parts
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_SOURCE_DIR}/tests/integration/check_ifaces_parts.py
+                         $<TARGET_FILE:ironc_reuse_mutant> ${CMAKE_SOURCE_DIR} -j 2)
+        set_tests_properties(test_check_ifaces_parts PROPERTIES
+            LABELS "integration" PASS_REGULAR_EXPRESSION "check_ifaces_parts OK"
+            FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 2 TIMEOUT 3600)
+    endif()
 endif()
 # The kernel32 functions the Windows bundle ships for C adapters (#1796):
 # the probe imports exactly the listed names and runs under Wine.
@@ -4337,7 +4509,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # The vendored sources and shim normally compile with the Iron driver flags.
     target_compile_options(raylib_headless PRIVATE -w -ffunction-sections -fdata-sections)
     target_link_options(raylib_headless INTERFACE -Wl,--gc-sections)
-    target_link_libraries(raylib_headless PUBLIC iron_runtime m ${CMAKE_DL_LIBS})
+    target_link_libraries(raylib_headless PUBLIC iron_stdlib iron_runtime m ${CMAKE_DL_LIBS})
     add_executable(test_raylib_audio_threads tests/unit/test_raylib_audio_threads.c)
     target_link_libraries(test_raylib_audio_threads PRIVATE raylib_headless)
     add_test(NAME test_stdlib_raylib_audio_threads COMMAND test_raylib_audio_threads
@@ -4571,6 +4743,18 @@ if(UNIX)
         LABELS "integration" PROCESSORS 4 TIMEOUT 600
         PASS_REGULAR_EXPRESSION "unseen_code_places OK")
 
+    # A method named through its type, `T.m(x, a)`, gets the verdict of
+    # `x.m(a)` in the three modes (#3635, #3639).
+    if(NOT WIN32)
+        add_test(
+            NAME test_named_call_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/named_call_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2)
+        set_tests_properties(test_named_call_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "named_call_matrix OK")
+    endif()
+
     # The checker against existing code: the fixtures written to show a
     # memory error must be rejected as traps.txt says, and every program
     # that passes `ironc check` must be accepted, bar rejections.txt (#970).
@@ -4738,6 +4922,16 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "match_payload_route_matrix OK")
 
+    # An optional handle given to a task by the ways it was given its object
+    # (#3785): one verdict with the plain handle, in every mode.
+    add_test(NAME test_optional_handle_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/optional_handle_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_optional_handle_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "optional_handle_matrix OK")
+
     # The matrix of #2745: every method that changes a list by how the list
     # is reached, under a view that is read afterwards. The methods are read
     # out of borrow_builtins.c, so one that is added there needs a cell.
@@ -4748,6 +4942,85 @@ if(UNIX)
     set_tests_properties(test_view_change_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_change_matrix (OK|SKIPPED)")
+
+    # The matrix of #2453: does a call change what it is called on, by the
+    # method (every built-in of a list, a map, a set and a StringBuilder,
+    # one behind an interface, one that hands its object to native code)
+    # and by how the value is named. Each method is run, and the thread
+    # rule refuses it in two threads exactly when its receiver changed.
+    add_test(NAME test_receiver_writes_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/receiver_writes_matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_receiver_writes_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "receiver_writes_matrix OK")
+
+    # The matrix of #3788: the turns of a parallel `for` run a function that
+    # writes a global's object under another name. Every way to the object by
+    # fields alone is E0380 in every mode, and so are two turns that come to
+    # one object with the numbers they have (#3818); an object or an element of the
+    # turn's own, and a loop a lock could order, are accepted without the
+    # checker; the races such a build still accepts are listed.
+    add_test(NAME test_turn_shared_object_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/turn_shared_object_matrix.py
+            $<TARGET_FILE:ironc> --jobs 2)
+    set_tests_properties(test_turn_shared_object_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_shared_object_matrix OK")
+
+    # The matrix of #3811: a function the turns run writes a global beside a
+    # lock or code not in view. Where no turn can hold a lock it is E0380 in
+    # every mode, and so it is where two turns hold two locks (#3829); where
+    # one orders the turns the program is accepted
+    # without the checker, and run.
+    add_test(NAME test_turn_lock_place_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/turn_lock_place_matrix.py
+            $<TARGET_FILE:ironc> --jobs 2)
+    set_tests_properties(test_turn_lock_place_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_lock_place_matrix OK")
+
+    # Random functions whose turns write elements of a list, their own, one
+    # they look for or all of them (#3794): the program run one turn after
+    # the other says which, and none that keep apart may be refused.
+    add_test(NAME turn_element_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_element_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_element_fuzz 1 24 -j2)
+    set_tests_properties(turn_element_fuzz PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_element_fuzz OK")
+
+    # The same where a call stands between the turn and the element: an index
+    # it is given, a part of what it made, a number it changed (#3806).
+    add_test(NAME turn_element_fuzz_given
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_element_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_element_fuzz_given 1 24 -j2 --given)
+    set_tests_properties(turn_element_fuzz_given PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_element_fuzz OK")
+
+    # Random bodies whose turns take locks, ask what one holds and change it
+    # (#3829): a model that steps three turns through every order says which
+    # globals two of them write at once, and no other may be refused by the
+    # rule that follows two turns.
+    add_test(NAME turn_lock_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_lock_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_lock_fuzz 1 60 -j2)
+    set_tests_properties(turn_lock_fuzz PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_lock_fuzz OK")
+
+    # What number each turn comes to (#3818): random calculations with
+    # numbers, copies, lists and handles say which element a turn writes.
+    add_test(NAME turn_value_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_value_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_value_fuzz 1 16 -j2)
+    set_tests_properties(turn_value_fuzz PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_value_fuzz OK")
 
     # A place is compared the same however deep it lies (#1738): each hold by
     # each route of a change at depths up to 24, with the verdict of the
@@ -4790,6 +5063,17 @@ if(UNIX)
     set_tests_properties(test_view_task_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_task_matrix (OK|SKIPPED)")
+
+    # A `shared` handle that reaches a task by another route than its name
+    # (#2553): 22 routes by ways the task is started, by callees and `self`,
+    # by turns of a loop. Each racing program is E0379 in a marked function,
+    # with `on` and `strict`; the same with nothing to race on is accepted.
+    add_test(NAME test_handle_route_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/handle_route_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_handle_route_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "handle_route_matrix OK")
 
     # The same change made by a `drop` block that runs as the task ends
     # (#3182): the task came out of a call, so no expression names it, and the
@@ -5065,7 +5349,7 @@ if(Python3_EXECUTABLE)
     # stays within its limit on the sanitized macOS job as groups are added.
     # thread_fuzz_parts fails when the table needs more parts than are
     # registered here; raise the count with it.
-    set(IRON_THREAD_FUZZ_PARTS 10)
+    set(IRON_THREAD_FUZZ_PARTS 12)
     foreach(k RANGE 0 ${IRON_THREAD_FUZZ_PARTS})
         add_test(NAME thread_fuzz_${k}
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/thread_fuzz.py
@@ -5161,7 +5445,46 @@ if(Python3_EXECUTABLE)
             set_tests_properties(test_regex_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "regex_ops OK")
         endif()
-        # The engine written in Iron beside the one in C (#3396).
+        # The image module: PngSuite, generated pictures of every kind and
+        # changed files, against a reader in Python (#3374).
+        add_test(NAME test_image_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/image_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_image_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "image_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_image_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/image_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --count=1500)
+            set_tests_properties(test_image_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "image_ops OK")
+        endif()
+        add_test(NAME test_jpeg_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/jpeg_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_jpeg_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "jpeg_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_jpeg_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/jpeg_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --count=1500)
+            set_tests_properties(test_jpeg_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "jpeg_ops OK")
+        endif()
+        add_test(NAME test_webp_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/webp_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_webp_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "webp_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_webp_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/webp_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --count=1500)
+            set_tests_properties(test_webp_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "webp_ops OK")
+        endif()
+        # The automaton of the regex engine beside its simulation, on
+        # patterns made at random (#3396).
         add_test(NAME test_regex_engines
             COMMAND ${CMAKE_COMMAND} -E env bash ${CMAKE_SOURCE_DIR}/tests/integration/regex/regex_engines.sh
                 $<TARGET_FILE:ironc> 20000 1)
@@ -5182,6 +5505,42 @@ if(Python3_EXECUTABLE)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_ops.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_filehandle_ops PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "filehandle_ops OK")
+        # Reads at an offset into a buffer, and locks between handles and
+        # between programs (#3713).
+        add_test(NAME test_filehandle_locks
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_locks/run.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_filehandle_locks PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "filehandle locks OK")
+        # Databases SQLite wrote, read by the sqlite module and compared row
+        # for row; damaged files, and files other programs write (#3381).
+        # docs/dev/fuzzing.md has the longer runs.
+        add_test(NAME test_sqlite_read
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_read.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_read)
+        set_tests_properties(test_sqlite_read PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "sqlite read OK")
+        # SELECT statements, the same rows as SQLite gives for them: a list of
+        # them, some made at random and some with words changed (#3381).
+        add_test(NAME test_sqlite_select
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_select.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_select)
+        set_tests_properties(test_sqlite_select PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "sqlite select OK")
+        # Rows read into objects by the names of their fields (#3381).
+        add_test(NAME test_sqlite_rows
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_rows.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_rows)
+        set_tests_properties(test_sqlite_rows PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "sqlite rows OK")
+        # MappedFile (#3610): every mode of the checker, sanitizers, valgrind,
+        # a file that is cut while it is mapped, the handler of SIGBUS beside
+        # those of C code, and the views that would outlive the mapping.
+        add_test(NAME test_mapped_file
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/mapped_file.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_mapped_file PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "mapped_file OK")
         # IO.replace_file: the order of its calls, what is left when each
         # step fails or the process is killed there (a preloaded library
         # injects the fault, on Linux), and several writers at once (#3269).
@@ -5214,6 +5573,13 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_int_conversion PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "int_conversion OK")
+        # Integer overflow stops the program in a checked build: every type
+        # and operator at its ends, the flags, the manifest key (#3613).
+        add_test(NAME test_check_overflow
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/check_overflow.sh
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_check_overflow PROPERTIES
+            LABELS "integration" TIMEOUT 900 PASS_REGULAR_EXPRESSION "check_overflow OK")
         # A match that gives a value: subjects, arm forms, positions,
         # program order, ownership, and what is rejected (#2036).
         add_test(NAME test_match_value
@@ -5321,6 +5687,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_binary PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "binary OK")
+        # The csv module: every operation and every error, from a String, a
+        # file and a mapped file, and the mistakes the compiler refuses
+        # (#3377).
+        add_test(NAME test_csv
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/csv.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_csv PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "csv OK")
         # A program prints the same for every --target-cpu (#1991), the end
         # of a view read with load_or and short comparisons included (#3477).
         add_test(NAME test_simd_target_cpu
@@ -5391,6 +5765,16 @@ if(Python3_EXECUTABLE)
             --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_runtime)
     set_tests_properties(prog_fuzz_borrow PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600)
+    # The programs of `life`, `iter` and `consume` with the methods of their
+    # `Hub` named through the type (#3635): the reference model and the run
+    # must agree with the checker as they do for the first form.
+    add_test(NAME prog_fuzz_borrow_named
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_named 1 200 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_named_runtime)
+    set_tests_properties(prog_fuzz_borrow_named PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_NAMED=1")
     # Mutations whose required outcome is known (#3342, pf_mutpair.py): a
     # `free` before the last use, an inverted guard, `<=` for `<`. Every
     # mutant must be refused, stop with its message or fail its test, in the
@@ -6457,6 +6841,18 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "glue_walk_matrix (OK|SKIPPED)")
     endif()
+    # An arena lives as long as a handle to it (#3168): every place an
+    # arena lies in by what gives the place another one, each with every way
+    # of reading the arena before the change and using it after, under
+    # valgrind.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_arena_handles_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/arena_handles/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/arena_handles_matrix)
+        set_tests_properties(test_arena_handles_matrix PROPERTIES
+            LABELS "codegen;borrow;memcheck" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "arena_handles OK")
+    endif()
     # A `drop` block that names the place of the value that is ending
     # (#2805): every kind of value by the place it is in, an assignment or
     # the end of the program, and what the block does there, under valgrind.
@@ -6828,10 +7224,12 @@ if(Python3_EXECUTABLE)
         # stage, over an array of fixed size or a bounded vector: the
         # object is recorded where the element lies by then (#3042), with
         # those that lend the object itself out of the variable (#3106) and
-        # the same through a view (#3105). Every 97th of the 18707 programs.
+        # the same through a view (#3105) and out of a lambda or a task that
+        # captured the variable (#3107), or the object, out of a view of an
+        # array in the variable (#3688). Every 293rd of the 117722 programs.
         add_test(NAME test_for_round_lent_nocopy_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_nocopy_matrix.py
-                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 97 --valgrind)
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 293 --valgrind)
         set_tests_properties(test_for_round_lent_nocopy_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_lent_nocopy_matrix (OK|SKIPPED)")
@@ -7377,6 +7775,14 @@ if(Python3_EXECUTABLE)
     set_tests_properties(lent_names_fuzz PROPERTIES
         LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
         PASS_REGULAR_EXPRESSION "lent_names_fuzz OK")
+    # Functions that write the object of a global through handles read from
+    # it, under any name (#3664).
+    add_test(NAME lent_names_fuzz_renamed
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/lent_names_fuzz.py
+            run $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_names_fuzz_renamed 1 3000 -j2 --renamed)
+    set_tests_properties(lent_names_fuzz_renamed PROPERTIES
+        LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lent_names_fuzz OK")
     add_test(NAME stub_thread_fuzz
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_thread_fuzz.py
             $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_thread_fuzz 1 400)
@@ -7586,6 +7992,13 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/json_fuzz.py
             --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/json_fuzz)
     set_tests_properties(json_fuzz PROPERTIES
+        LABELS "stdlib" PROCESSORS 2 TIMEOUT 900)
+    # The csv module against a reference reader and Python's csv on random
+    # and irregular files (tests/fuzz/csv_fuzz.py). Fixed seeds.
+    add_test(NAME csv_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/csv_fuzz.py
+            --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/csv_fuzz)
+    set_tests_properties(csv_fuzz PROPERTIES
         LABELS "stdlib" PROCESSORS 2 TIMEOUT 900)
     # Comments never change a program: random comments in every spelling
     # over runnable fixtures, then fmt --migrate-comments and fmt
@@ -9326,6 +9739,10 @@ if(NOT IRON_COMPILER_OPT_FLAGS STREQUAL "")
         endif()
     endforeach()
 endif()
+
+# A new test goes into a file of its own next to its sources,
+# tests/.../NAME.test.cmake, and not into this file.
+include(cmake/TestFiles.cmake)
 
 # The quick subset (#1730). Keep these two lines last: the label is added
 # to tests registered above, and a later set_tests_properties(... LABELS ...)

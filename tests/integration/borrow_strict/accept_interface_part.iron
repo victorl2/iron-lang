@@ -1,0 +1,86 @@
+-- #3447: calls on a part of an interface value that strict accepts: what
+-- they run changes the part, or something that cannot hold the interface
+-- value; the implementor is copied, and the interface value assigned from
+-- the copy; the call runs a function it is given that is known to leave the
+-- value alone; the function is vouched for.
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) {
+        self.n = k
+        self.xs = [k, k, k]
+    }
+    func go() -> Int {
+        change()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+    func add(k: Int) -> Int {
+        self.xs.push(k)
+        self.n += k
+        return self.n + self.xs.sum()
+    }
+    func with(f: func() -> Void) -> Int {
+        f()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+}
+interface Shape { readonly func area() -> Int }
+object Sq impl Shape {
+    var e: El
+    init() { self.e = El(5) }
+    readonly func area() -> Int { return self.e.n }
+}
+object Other impl Shape {
+    var a: Int
+    init() { self.a = 6666 }
+    readonly func area() -> Int { return self.a }
+}
+object Desk {
+    var shape: Shape
+    init() { self.shape = Sq() }
+    func run() -> Int {
+        var n = 0
+        if self.shape is Sq { n = self.shape.e.go() }
+        if self.shape is Sq { n += self.shape.e.add(2) }
+        return n
+    }
+    func copied() -> Int {
+        if self.shape is Sq {
+            var sq = self.shape.copy()
+            val n = sq.e.with(gf)
+            self.shape = sq.copy()
+            return n
+        }
+        return -1
+    }
+    func each(f: func() -> Void) -> Int {
+        if self.shape is Sq { return self.shape.e.with(f) }
+        return -1
+    }
+    //iron:noborrow: nothing it runs replaces the shape
+    func vouched() -> Int {
+        if self.shape is Sq { return self.shape.e.with(gf) }
+        return -1
+    }
+    func after() -> Int {
+        var n = 0
+        if self.shape is Sq { n = self.shape.e.add(1) }
+        self.shape = Other()
+        return n + self.shape.area()
+    }
+}
+var gd: Desk = Desk()
+var gf: func() -> Void = func() {}
+func swap_it() { gd.shape = Other() }
+func change() { counted += 1 }
+var counted: Int = 0
+func main() {
+    gf = func() { counted += 1 }
+    println("{gd.run()}")
+    println("{gd.copied()}")
+    println("{gd.each(change)}")
+    println("{gd.vouched()}")
+    println("{gd.after()}")
+}

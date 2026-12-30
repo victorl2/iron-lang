@@ -131,6 +131,33 @@ def main():
         if run.returncode != 0:
             fail("a `const volatile FeedOrder *` field was refused", run)
 
+        # Two Iron spellings, one C prototype (#3428).
+        source = work / "aliases.iron"
+        for first, second in [
+            ("(width: Int32, height: Int32)", "(width: Int32)"),
+            ("(x: UInt32)", "(x: Int32)"),
+            ("(x: *unchecked Int32)", "(x: *unchecked Float32)"),
+            ("() -> Int", "() -> Int32"),
+            ("() -> String", "()"),
+        ]:
+            for a, b in [("open_box", "OpenBox"), ("OpenBox", "open_box")]:
+                source.write_text(f"extern func {a}{first}\nextern func {b}{second}\n"
+                                  'func main() { println("a") }\n', encoding="utf-8")
+                run = sh([ironc, "check", source], work)
+                if run.returncode == 0 or not all(s in run.stderr for s in
+                        ("E0201", "OpenBox", "open_box", "aliases.iron:2:", "first declaration here")):
+                    fail(f"conflicting declarations of {a} and {b}", run)
+
+        source.write_text(
+            "extern func open_box(width: Int32, height: Int32)\n"
+            "extern func OpenBox(w: Int32, h: Int32) -> Void\n"
+            "extern func read_id(a: Int, b: UInt, p: *unchecked Void) -> String?\n"
+            "extern func ReadId(x: Int64, y: UInt64, q: ?*unchecked Void) -> String\n"
+            "func main() {}\n", encoding="utf-8")
+        run = sh([ironc, "build", source, "-o", work / f"aliases{exe}"], work)
+        if run.returncode != 0:
+            fail("compatible extern declarations", run)
+
         # 3. What has no C form is a comment, and the header still compiles.
         shapes = work / "shapes_extern.h"
         run = sh([ironc, "check", f"--extern-header={shapes}", HERE / "shapes.iron"], work)

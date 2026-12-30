@@ -1,0 +1,1 @@
+error[E0223]: recursive enum 'N' keeps growing type argument 'T'

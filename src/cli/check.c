@@ -8,6 +8,8 @@
 #include <string.h>
 #include <errno.h>
 
+#include "analyzer/check_ifaces.h"
+#include "analyzer/check_reuse.h"
 #include "analyzer/analyzer.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_entry.h"
@@ -20,6 +22,7 @@
 #include "cli/borrow_witness.h"
 #include "cli/extern_header.h"
 #include "analyzer/caps.h"
+#include "analyzer/may.h"
 #include "analyzer/stdlib_prepend.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
@@ -521,6 +524,8 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     int report_borrow = opts ? opts->report_borrow : 0;
     bool json = opts && opts->json;
     int report_caps = opts ? opts->report_caps : 0;
+    int report_allocs = opts ? opts->report_allocs : 0;
+    int report_panics = opts ? opts->report_panics : 0;
     /* Phase 9 D-11 (Option A): the strict_v3 flag is now threaded into
      * iron_analyze_buffer via the IronAnalysisMode enum. CLI mode keeps
      * the legacy strict-v3 grammar enforcement; CLI_LENIENT honors
@@ -541,6 +546,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     char *original = (json || witness) ? strdup(source) : NULL;
 
     /* The stdlib prelude, shared with the language server */
+    iron_check_ifaces_expect();
     int stdlib_prepended_lines = iron_stdlib_prepend(&source, source_path, base_dir);
 
     /* 2. Set up arena and diagnostics */
@@ -560,22 +566,58 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
      * of the functions the program reaches. */
     const char *elide_report = getenv("IRON_STDLIB_ELIDE_REPORT");
     bool report_anyway = elide_report && strcmp(elide_report, "1") == 0;
-    iron_stdlib_elide_request((report_anyway || (!report_borrow && !report_caps)) &&
+    iron_stdlib_elide_request((report_anyway || (!report_borrow && !report_caps && !report_allocs &&
+                                                !report_panics)) &&
                               !witness && !why);
+    iron_may_request(report_allocs || report_panics);
     /* IRON_CHECK_EVERY_PASS=1 (internal): run the passes whose results only
      * code generation and the reports read too, so the parity test can
      * compare. */
     const char *every_pass = getenv("IRON_CHECK_EVERY_PASS");
     iron_analysis_set_diagnostics_only(!report_borrow && !witness && !why &&
                                        !(every_pass && strcmp(every_pass, "1") == 0));
+    bool sliced = false, clean = false;
+    if (iron_analysis_diagnostics_only()) {
+        size_t library = 0;
+        for (int line = 0; line < stdlib_prepended_lines && source[library]; library++)
+            if (source[library] == '\n') line++;
+        iron_check_reuse_open(source_path, source, library);
+        /* Only what changed, against the interfaces of the rest. */
+        if (target == IRON_TARGET_NATIVE && !json && !verbose && !report_caps && !witness &&
+            !(opts && opts->extern_header))
+            sliced = iron_check_ifaces_begin(source, strlen(source), library);
+    }
+    Iron_AnalyzeResult result;
+    memset(&result, 0, sizeof(result));
+    while (sliced) {
+        size_t len;
+        const char *slice = iron_check_ifaces_slice(&len);
+        iron_check_reuse_slices(true);
+        result = iron_analyze_buffer_for_target(slice, len, source_path, analysis_mode, &arena,
+                                                &diags, NULL, stdlib_prepended_lines + 1, target);
+        IronIfacesNext next = iron_check_ifaces_next(result.program, result.borrow, &diags);
+        iron_check_reuse_slices(false);
+        clean = next == IRON_IFACES_CLEAN && !iron_check_ifaces_verifying();
+        sliced = next == IRON_IFACES_AGAIN;
+        if (clean) break;
+        /* Nothing of a slice stays: not a message, not a type. */
+        memset(&result, 0, sizeof(result));
+        iron_diaglist_free(&diags);
+        iron_arena_free(&arena);
+        arena = iron_arena_create(64 * 1024);
+        diags = iron_diaglist_create();
+    }
     iron_borrow_entry_request(report_borrow != 0, opts ? opts->borrow_entry : NULL);
-    Iron_AnalyzeResult result = iron_analyze_buffer_for_target(
-        source, strlen(source), source_path,
-        analysis_mode,
-        &arena, &diags,
-        NULL,
-        stdlib_prepended_lines + 1,
-        target);
+    if (!clean) {
+        result = iron_analyze_buffer_for_target(
+            source, strlen(source), source_path,
+            analysis_mode,
+            &arena, &diags,
+            NULL,
+            stdlib_prepended_lines + 1,
+            target);
+        iron_check_ifaces_whole(result.program, result.borrow, &diags);
+    }
     iron_borrow_entry_request(false, NULL);
 
     /* 4. Print all diagnostics (the excerpts follow the prelude's file
@@ -607,6 +649,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
         free(source);
         free(original);
         free(base_dir);
+        iron_may_request(false);
         iron_stdlib_elide_request(false);
         iron_analysis_set_diagnostics_only(false);
         iron_stdlib_prelude_release();
@@ -633,6 +676,12 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     /* `--report-caps`: the capabilities of the package's functions. */
     if (report_caps && result.caps)
         iron_caps_report(result.caps, stdout, report_caps == 2);
+    /* `--report-allocs`, `--report-panics` (analyzer/may.h). */
+    iron_may_request(false);
+    if (report_allocs && result.may)
+        iron_may_report(result.may, IRON_MAY_ALLOCATE, stdout, report_allocs == 2);
+    if (report_panics && result.may)
+        iron_may_report(result.may, IRON_MAY_PANIC, stdout, report_panics == 2);
 
     /* 5. Verbose: print analysis summary */
     if (verbose) {
@@ -670,6 +719,8 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     if (exit_code == 0 && iron_warnings_as_errors_count(&diags) > 0) exit_code = 1;
     iron_stdlib_elide_request(false);
     iron_analysis_set_diagnostics_only(false);
+    if (!iron_check_reuse_close(&diags)) exit_code = 1;
+    if (!iron_check_ifaces_end()) exit_code = 1;
 
     iron_diaglist_free(&diags);
     iron_arena_free(&arena);

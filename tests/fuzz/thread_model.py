@@ -97,6 +97,7 @@ the answers they give for the first writing (#1405).
 
 import os
 import random
+import re
 
 PRELUDE = '''import atomic
 
@@ -593,9 +594,9 @@ func tally_look(t: Tally) -> Int {
 #   ('acc', 'g:arg', global, 'w')         a function gives the handle the global
 #                                         holds to one that writes through it:
 #                                         `g_hand()`, which calls `touch(g)`.
-#                                         Not a write of the global as the
-#                                         rule counts them (#1731): only the
-#                                         stored cases have it
+#                                         A task that does it writes the
+#                                         global (#3664); only the stored
+#                                         cases have it
 #   ('acc', 'g:drop', global, rw)         a value whose `drop` block does it ends
 #                                         where the statement is (#1755)
 #   ('acc', 'g:copy', global, rw)         a value whose `copy` block does it is
@@ -754,12 +755,16 @@ class Prog:
         # functions take it.
         self.turn_globals = []
         self.turn_lock = {}
+        # `--renamed` (#3788): cell global -> how the function that writes
+        # it names it, one of TURN_ROUTES.
+        self.turn_routes = {}
 
     def like(self, body=None, **changes):
         """This program with another body, or other settings."""
         p = Prog(self.body if body is None else body, self.note, self.handles, self.globals,
                  self.split, self.deep)
         p.turn_globals = self.turn_globals
+        p.turn_routes = self.turn_routes
         p.turn_lock = self.turn_lock
         for k, v in changes.items():
             setattr(p, k, v)
@@ -1556,7 +1561,10 @@ def _turn_checked_verdict(prog, lines):
     itself a lock). A turn may write its own element of a list that no
     other code of the turns uses and that the program gives no other name
     (`_turn_owned`, #3284)."""
-    written = {s[2] for s in _walk(prog.body) if s[0] == 'tg' and s[3] == 'w'}
+    # (`--renamed`: a write under another name is no reason to refuse a read,
+    # as in _global_verdict)
+    written = {s[2] for s in _walk(prog.body)
+               if s[0] == 'tg' and s[3] == 'w' and s[2] not in prog.turn_routes}
     named_twice = {s[2] for s in _walk(prog.body) if s[0] == 'tg' and s[1] == 'beside'}
 
     def judge(stmts, in_task, owned=frozenset()):
@@ -1585,11 +1593,17 @@ def _turn_checked_verdict(prog, lines):
     return judge(prog.body, False)
 
 
-def turn_ordered(prog, loop):
-    """Could a lock order the turns of LOOP, as a default build asks
-    (manual 6.9.8)? Its body, or a function it runs, names a global that is
-    or may hold a lock; or it names a value from outside the loop that may
-    hold one. A lock the turn makes orders nothing."""
+# The declarations whose value is a lock with a guard: it is let go where the
+# guard ends.
+TURN_SCOPED = ('mutex', 'mutexof', 'mutexh', 'rwlock')
+
+
+def turn_locks(prog, loop):
+    """What of LOOP may be a lock (manual 6.9.8), by the id of its
+    statement: 'scoped', a lock that is let go where its guard ends, or
+    'hand', what may be a lock made by hand, held from there on: a channel,
+    an atomic, a wait for another task, or a value that may hold one of
+    these. A lock the turn makes orders nothing."""
     kinds = {}
     for s in _walk(prog.body):
         if s[0] == 'decl':
@@ -1599,34 +1613,83 @@ def turn_ordered(prog, loop):
     inside = {s[2] for s in _walk(loop[1]) if s[0] == 'decl'}
     inside |= {s[1] for s in _walk(loop[1]) if s[0] in ('spawn', 'spawnr') and s[1]}
     inside |= {s[2] for s in _walk(loop[1]) if s[0] in ('awaitr', 'turnlock')}
+    global_kinds = prog.global_kinds() if prog.globals else {}
 
-    def lockish(name):
+    def of_name(name):
         if name is None or name in inside:
-            return False
+            return None
         kind = kinds.get(name)
-        return kind is None or kind in TURN_LOCKISH or hides(kind)
+        if kind in TURN_SCOPED:
+            return 'scoped'
+        return 'hand' if kind is None or kind in TURN_LOCKISH or hides(kind) else None
 
-    for s in _walk(loop[1]):
+    def of(s):
         k = s[0]
-        if k == 'tg' and s[1] in ('locked', 'lockhere'):
-            return True
-        if k == 'acc' and (s[1].startswith('g:') or hides(s[1]) or lockish(s[2])):
-            return True
-        if k == 'decl' and (hides(s[1]) or lockish(s[3])):
-            return True
-        if k in ('turnlock', 'set', 'wait', 'send', 'sendh', 'sendn', 'sendk', 'recv', 'drain'):
-            return True
+        if k == 'tg':
+            return 'scoped' if s[1] in ('locked', 'lockhere') else None
+        if k == 'acc' and s[1].startswith('g:'):
+            return 'scoped' if global_kinds.get(s[2]) == 'lock' else 'hand'
+        if k == 'acc':
+            return 'hand' if hides(s[1]) else of_name(s[2])
+        if k == 'decl':
+            return 'hand' if hides(s[1]) else of_name(s[3])
+        if k == 'turnlock':
+            return 'scoped'
+        if k in ('set', 'wait', 'send', 'sendh', 'sendn', 'sendk', 'recv', 'drain'):
+            return 'hand'
         if k in ('await', 'awaitr') and s[1] not in inside:
-            return True
-    return False
+            return 'hand'
+        return None
+    return {id(s): of(s) for s in _walk(loop[1]) if of(s)}
+
+
+def turn_ordered_at(prog, loop, use):
+    """Could a lock order the turns of LOOP at the `tg` statement USE, as a
+    build without the checker asks (manual 6.9.8, #3811)? A guard is held
+    there; or what may be a lock made by hand came before it; or only some
+    turns come there and a lock may have chosen them; or it runs at a time
+    the place does not show, and the body uses a lock at all."""
+    if use[1] in ('locked', 'lockhere') or (loop[1] and loop[1][0][0] == 'turnlock'):
+        return True
+    locks = turn_locks(prog, loop)
+    by_hand = 'hand' in locks.values()
+    # A `drop` block, and a function that is only named.
+    if use[1] in ('drop', 'val', 'arg') and locks:
+        return True
+    # What a turn may only read, a lock made by hand anywhere may keep apart.
+    if use[3] == 'r' and by_hand:
+        return True
+    met = set()
+
+    def go(stmts, some):
+        """The answer at USE in STMTS; None when it is not there."""
+        for s in stmts:
+            if s is use:
+                return 'hand' in met or (some and (bool(met) or by_hand))
+            if id(s) in locks:
+                met.add(locks[id(s)])
+            if s[0] in ('spawn', 'spawnr'):
+                got = go(s[2], some)
+            elif s[0] in ('loop', 'if0', 'pfor', 'each'):
+                if s[0] != 'if0' and any(x is use for x in _walk(s[1])):
+                    # (a round before may have used it)
+                    met.update(locks[id(x)] for x in _walk(s[1]) if id(x) in locks)
+                got = go(s[1], some or s[0] == 'if0')
+            else:
+                got = None
+                some = some or s[0] == 'continue'
+            if got is not None:
+                return got
+        return None
+    return bool(go(loop[1], False))
 
 
 def turn_default_verdict(prog, lines):
     """Why a build with no marker rejects a program for what the turns of
     a parallel `for` do to a `tg` global, or None (#2325): a turn writes
-    one by name (`E0208`); or, unless a lock could order the turns, a
-    function a turn runs writes one, or reads a list whose own element the
-    turn writes (`E0380`)."""
+    one by name (`E0208`); or, where no lock could order the turns
+    (`turn_ordered_at`), a function a turn runs writes one, or reads a list
+    whose own element the turn writes (`E0380`)."""
     for loop in _walk(prog.body):
         if loop[0] != 'pfor':
             continue
@@ -1634,15 +1697,14 @@ def turn_default_verdict(prog, lines):
         for s in uses:
             if s[1] == 'name' and s[3] == 'w':
                 return f'a turn writes the global {s[2]}: line {lines.get(id(s), 0)}'
-        if turn_ordered(prog, loop):
-            continue
         for s in uses:
-            if s[3] == 'w' and s[1] in TURN_WRITES_BY_FUNCTION:
+            if s[3] == 'w' and s[1] in TURN_WRITES_BY_FUNCTION and not turn_ordered_at(prog, loop, s):
                 return (f'a function a turn runs writes the global {s[2]}: '
                         f'line {lines.get(id(s), 0)}')
         own = {s[2] for s in loop[1] if s[0] == 'tg' and s[1] == 'own'}
         for s in uses:
-            if s[3] == 'r' and s[1] in TURN_READS_BY_FUNCTION and s[2] in own:
+            if s[3] == 'r' and s[1] in TURN_READS_BY_FUNCTION and s[2] in own and \
+                    not turn_ordered_at(prog, loop, s):
                 return (f'a function a turn runs reads the global {s[2]}, whose own element '
                         f'the turn writes: line {lines.get(id(s), 0)}')
     return None
@@ -1650,15 +1712,65 @@ def turn_default_verdict(prog, lines):
 
 def turn_gap(prog, lines, racy):
     """Is every race of RACY (those of a default build) one between `tg`
-    uses in a parallel `for` whose turns a lock could order? Such a loop
-    stays with the checked modes."""
+    uses in a parallel `for`, one of them where a lock could order the
+    turns? Such a use stays with the checked modes."""
     at = {}
     for loop in _walk(prog.body):
-        if loop[0] == 'pfor' and turn_ordered(prog, loop):
+        if loop[0] == 'pfor':
             for s in _walk(loop[1]):
                 if s[0] == 'tg':
-                    at[lines.get(id(s), 0)] = True
-    return all(a in at and b in at for a, b, _ in racy)
+                    line = lines.get(id(s), 0)
+                    at[line] = at.get(line, False) or turn_ordered_at(prog, loop, s)
+    return all(a in at and b in at and (at[a] or at[b]) for a, b, _ in racy)
+
+
+# `--renamed` (#3788): the body of the function that writes the cell global
+# {n}, which every turn that calls it writes, under another name.
+TURN_ROUTES = {
+    'local': ['val c = {n}', 'c.v = c.v + 1'],
+    'given': ['{n}_poke({n})'],
+    'returned': ['val c = {n}_cell()', 'c.v = c.v + 1'],
+    'field': ['val c = {n}_box.c', 'c.v = c.v + 1'],
+    'method': ['{n}_box.hit()'],
+    'weak': ['val c = {n}.weak().shared()', 'if c != null {{ c.v = c.v + 1 }}'],
+    'wrapped': ['val b = TBox({n})', 'b.c.v = b.c.v + 1'],
+    'wrapped_method': ['val b = TBox({n})', 'b.hit()'],
+    # an element that no turn chooses (#3794)
+    'element': ['val c = {n}_all[1]', 'c.v = c.v + 1'],
+    'element_given': ['{n}_poke({n}_all[1])'],
+    'each': ['for c in {n}_all {{', '    c.v = c.v + 1', '}}'],
+    'each_given': ['for c in {n}_all {{', '    {n}_poke(c)', '}}'],
+    'counted': ['for k in range(2) {{', '    val c = {n}_all[k]', '    c.v = c.v + 1', '}}'],
+    'swept': ['{n}_sweep({n}_all)'],
+    # an argument that every turn gives alike, a part of what a call made, a
+    # condition on what a call changes (#3806)
+    'index_given': ['val c = {n}_at({n}_all, 1)', 'c.v = c.v + 1'],
+    'index_given_poke': ['{n}_poke_at(1)'],
+    'part_of_call': ['val (c, d) = {n}_both({n})', 'c.v = c.v + 1'],
+    'part_of_call_far': ['val (d, c) = {n}_both(shared Cell(0))', '{n}_poke(c)'],
+    'object_of_call': ['val b = {n}_boxed({n})', 'b.c.v = b.c.v + 1'],
+    'each_changed': ['for c in {n}_all {{', '    if c.v < 1000000 {{ {n}_poke(c) }}', '}}'],
+}
+
+
+def _turn_route_lines(prog):
+    """What the routes of `--renamed` use."""
+    if not prog.turn_routes:
+        return []
+    out = ['object TBox {', '    val c: shared Cell', '    init(c: shared Cell) {', '        self.c = c', '    }',
+           '    readonly func hit() {', '        val h = self.c', '        h.v = h.v + 1', '    }', '}']
+    for n in sorted(prog.turn_routes):
+        out += [f'val {n}_box = TBox({n})',
+                f'val {n}_all: [shared Cell] = [shared Cell(0), {n}]',
+                f'func {n}_sweep(cells: [shared Cell]) {{', '    for c in cells {',
+                '        c.v = c.v + 1', '    }', '}',
+                f'func {n}_poke(c: shared Cell) {{', '    c.v = c.v + 1', '}',
+                f'func {n}_cell() -> shared Cell {{', f'    return {n}', '}',
+                f'func {n}_at(cells: [shared Cell], k: Int) -> shared Cell {{', '    return cells[k]', '}',
+                f'func {n}_poke_at(k: Int) {{', f'    {n}_poke({n}_all[k])', '}',
+                f'func {n}_both(c: shared Cell) -> (shared Cell, shared Cell) {{', f'    return (c, {n})', '}',
+                f'func {n}_boxed(c: shared Cell) -> TBox {{', '    return TBox(c)', '}']
+    return out
 
 
 def _turn_lines(prog):
@@ -1687,6 +1799,7 @@ def _turn_lines(prog):
                 '        return self.m.len()', '    }', '}']
     for name, kind in prog.turn_globals:
         out.append(init[kind].format(n=name))
+    out += _turn_route_lines(prog)
     lock_of = {v: k for k, v in prog.turn_lock.items()}
     used = {(s[1], s[2], s[3]) for s in _walk(prog.body) if s[0] == 'tg'}
     used |= {('fn', n, rw) for how, n, rw in used if how in ('fn2', 'lockhere')}
@@ -1709,7 +1822,9 @@ def _turn_lines(prog):
             out += [f'func {n}_locked() {{', f'    val guard = {lock_of[n]}.lock()',
                     f'    {bump}', '}']
         elif how == 'cfn':
-            out += ([f'func {n}_set() {{', f'    {n}.v = {n}.v + 1', '}'] if w else
+            body = [x.format(n=n) for x in TURN_ROUTES[prog.turn_routes[n]]] if n in prog.turn_routes else \
+                [f'{n}.v = {n}.v + 1']
+            out += ([f'func {n}_set() {{'] + ['    ' + x for x in body] + ['}'] if w else
                     [f'func {n}_get() -> Int {{', f'    return {n}.v', '}'])
         elif how == 'ownfn':
             out += [f'func {n}_set(i: Int) {{', f'    {n}[i] = {n}[i] + 1', '}']
@@ -1776,8 +1891,11 @@ def _global_verdict(prog, lines):
     None: a task may not write one, and may not read one that some function
     writes. Where the write is, and whether anything orders the two, does
     not matter. An `Int` declared with `val` is written by nobody. A write
-    is an assignment through the global's name or a method called on it; a
-    function given the handle it holds only reads the global (#1731)."""
+    is an assignment through the global's name or a method called on it. A
+    task that gives the handle to a function that writes through it writes
+    the global too (#3664); what other code writes that way is no reason to
+    refuse a task that reads it, and is compared with the task it runs
+    beside (E0379)."""
     kinds = prog.global_kinds()
     written = {s[2] for s in _walk(prog.body)
                if s[0] == 'acc' and s[1].startswith('g:') and s[3] == 'w' and
@@ -1801,7 +1919,7 @@ def _global_verdict(prog, lines):
                             f'line {line}')
                 continue
             if k == 'acc' and s[1].startswith('g:') and kinds[s[2]] == 'cell' and in_task:
-                if s[3] == 'w' and s[1] != 'g:arg':
+                if s[3] == 'w':
                     return f'a task writes the global {s[2]}: line {line}'
                 if s[2] in written:
                     return f'a task reads the global {s[2]}, which is written: line {line}'
@@ -1817,7 +1935,89 @@ def _global_verdict(prog, lines):
     return judge(prog.body, False)
 
 
+# `--receivers` (#2453): every cell is a map behind a `shared` handle,
+# written by `put` and read by `get_or`, and of the globals that are cells
+# one in three stays such a map, one is an interface value and one a
+# StringBuilder, changed and read by their methods. What a call changes is
+# then said by the method and not by an assignment: the run, its races and
+# the documented verdict are those of the program without it.
+RECEIVERS = '''interface Act {
+    func hit()
+    readonly func count() -> Int
+}
+object Tick impl Act {
+    var n: Int
+    init() { self.n = 0 }
+    func hit() { self.n += 1 }
+    readonly func count() -> Int { return self.n }
+}
+object Still impl Act {
+    val n: Int
+    init() { self.n = 0 }
+    func hit() {}
+    readonly func count() -> Int { return self.n }
+}
+func table_of(v: Int) -> shared Map[Int, Int] {
+    val m = shared Map[Int, Int]()
+    m.put(0, v)
+    return m
+}
+'''
+_VALUE = r'([A-Za-z_]\w*(?:\[\d+\]|\.\w+(?:\(\))?)*)'
+
+
+def receivers():
+    return os.environ.get('THREAD_FUZZ_RECEIVERS') == '1'
+
+
+def _as_receivers(src):
+    """The program with its cells written as maps, line for line."""
+    end = src.index('object Holder {')
+    head, text = src[:end], src[end:]
+    for name in sorted(set(re.findall(r'^val (gc\d+) = ', text, re.M))):
+        kind = int(name[2:]) % 3
+        if kind == 1:
+            continue
+        ty, new, write, read = (('Act', 'Tick()', 'hit()', 'count()') if kind == 2 else
+                                ('StringBuilder', 'StringBuilder.new()', 'push_int(1)', 'len()'))
+        text = re.sub(rf'^val {name} = .*$', f'var {name}: {ty} = {new}', text, flags=re.M)
+        text = re.sub(rf'\b{name}\.v = .*$', f'{name}.{write}', text, flags=re.M)
+        text = re.sub(rf'\b(?:touch\({name}\)|{name}\.bump\(\))', f'{name}.{write}', text)
+        text = re.sub(rf'\b{name}\.(?:v\b|peek\(\))', f'{name}.{read}', text)
+    # The handles, by the names the program gives them.
+    cells = set(re.findall(r'\b(\w+)(?:: shared Cell\b| = shared Cell\()', text))
+    cells |= set(re.findall(r'\bval \((\w+), \w+\) = ', text))
+    more = True
+    while more:
+        found = {a for a, b in re.findall(r'\bva[lr] (\w+) = (\w+)$', text, re.M) if b in cells}
+        found |= {a for a, b in re.findall(r'\bfor (\w+) in (\w+)\b', text) if b != 'range'}
+        found |= set(re.findall(r'\bval (strong\d+|taken\d+|pitem\d+) = ', text))
+        more = not found <= cells
+        cells |= found
+
+    def method(m):
+        return m.group(1).split('.')[-1] in cells or m.group(1).endswith(('.c', ']'))
+
+    text = re.sub(_VALUE + r'\.bump\(\)', lambda m: f'{m.group(1)}.put(0, 1)' if method(m) else m.group(0), text)
+    text = re.sub(_VALUE + r'\.peek\(\)', lambda m: f'{m.group(1)}.get_or(0, 0)' if method(m) else m.group(0), text)
+    text = re.sub(_VALUE + r'\.v \+= 1', r'\1.put(0, 1)', text)
+    text = re.sub(_VALUE + r'\.v = (.*)$', r'\1.put(0, \2)', text, flags=re.M)
+    text = re.sub(_VALUE + r'\.v\b', r'\1.get_or(0, 0)', text)
+    # A cell made from what another holds: the read stays.
+    text = re.sub(r'\bshared Cell\(\d+\)', 'shared Map[Int, Int]()', text)
+    text = re.sub(r'\bshared Cell\(', 'table_of(', text)
+    text = re.sub(r'\bshared Cell\b', 'shared Map[Int, Int]', text)
+    return head + text + RECEIVERS
+
+
 def render(prog):
+    if receivers():
+        src, lines = _render(prog.like(split=False))
+        return _as_receivers(src), lines
+    return _render(prog)
+
+
+def _render(prog):
     """The program as Iron source, and the line of every statement (by
     identity of its tuple)."""
     takes = getattr(prog, 'takes', False)

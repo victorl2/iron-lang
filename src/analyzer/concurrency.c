@@ -13,11 +13,13 @@
 #include "analyzer/typecheck.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/concurrency.h"
+#include "analyzer/check_reuse.h"
 #include "analyzer/borrow_config.h"
 #include "analyzer/intrinsics.h"
 #include "analyzer/list_ownership.h"
 #include "analyzer/method_index.h"
 #include "analyzer/types.h"
+#include "analyzer/borrow_receiver.h"
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_summary.h"
 #include "vendor/stb_ds.h"
@@ -459,34 +461,17 @@ static bool method_call_mutates(ConcurrencyCtx *ctx, Iron_MethodCallExpr *mc, bo
     if (through_handle && t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     if (through_handle && t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
     if (!t || !mc->method) return false;
-    if (t->kind == IRON_TYPE_ARRAY) return iron_list_method_changes(mc->method);
-    /* A `StringBuilder` operation, as the thread rule and the purity tiers
-     * have it: all but `len()` and `bytes()` change the builder (#2323). */
-    if (mc->intrinsic) {
-        const Iron_IntrinsicInfo *info = iron_intrinsic_info((Iron_Intrinsic)mc->intrinsic);
-        if (info && (info->recv & IRON_INTR_RECV_SB) && !(info->recv & IRON_INTR_RECV_STATIC))
-            return info->id != IRON_INTR_SB_LEN && info->id != IRON_INTR_SB_BYTES;
-    }
+    if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || t->kind == IRON_TYPE_NULLABLE)
+        return false;
+    /* The one answer of borrow_receiver.h, by the tiers. */
+    Iron_ReceiverUse use = iron_builtin_receiver_use(t, mc->method);
+    if (use != IRON_RECEIVER_UNKNOWN) return use == IRON_RECEIVER_CHANGED;
     if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl && through_handle) {
-        /* As E0235 and the thread rule have it: the tier of the signature
-         * decides, and for a signature with none, whether some
-         * implementation in the program is neither `readonly` nor `pure`. */
-        const Iron_InterfaceDecl *iface = t->interface.decl;
-        const Iron_FuncDecl *sig = NULL;
-        for (int i = 0; !sig && i < iface->method_count; i++) {
-            const Iron_Node *m = iface->method_sigs[i];
-            if (m && m->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)m)->name &&
-                strcmp(((const Iron_FuncDecl *)m)->name, mc->method) == 0)
-                sig = (const Iron_FuncDecl *)m;
-        }
-        /* Not a method of the interface: a built-in (`copy()`, `take()`),
-         * which has rules of its own. */
-        if (!sig) return false;
-        if (sig->is_readonly || sig->is_pure) return false;
-        if (!iface->name || !ctx->program) return true;
-        if (!ctx->methods)
+        if (ctx->program && !ctx->methods)
             ctx->methods = iron_method_index_new(ctx->program->decls, ctx->program->decl_count);
-        return iron_method_index_iface_may_mutate(ctx->methods, iface->name, sig->name);
+        /* (UNKNOWN: a built-in, `copy()` or `take()`, which has rules of
+         * its own.) */
+        return iron_iface_receiver_use(ctx->methods, t->interface.decl, mc->method) == IRON_RECEIVER_CHANGED;
     }
     if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
     const char *tn = t->object.decl->name;
@@ -496,12 +481,6 @@ static bool method_call_mutates(ConcurrencyCtx *ctx, Iron_MethodCallExpr *mc, bo
                strcmp(tn, "Channel") == 0 || strcmp(tn, "RWLock") == 0 ||
                strcmp(tn, "RWReadGuard") == 0 || strcmp(tn, "RWWriteGuard") == 0))
         return false;
-    if (tn && strcmp(tn, "Map") == 0)
-        return strcmp(mc->method, "put") == 0 || strcmp(mc->method, "remove") == 0 ||
-               strcmp(mc->method, "clear") == 0 || strcmp(mc->method, "take") == 0;
-    if (tn && strcmp(tn, "Set") == 0)
-        return strcmp(mc->method, "add") == 0 || strcmp(mc->method, "remove") == 0 ||
-               strcmp(mc->method, "clear") == 0 || strcmp(mc->method, "take") == 0;
     if (!ctx->program) return false;
     if (!ctx->methods)
         ctx->methods = iron_method_index_new(ctx->program->decls, ctx->program->decl_count);
@@ -6237,7 +6216,7 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
         /* HARD-05: cancel poll inside top-level decl loop. */
         if (iron_cancel_requested(cancel_flag)) break;
         Iron_Node *decl = program->decls[i];
-        if (!decl) continue;
+        if (!decl || iron_check_reuse_skip_taskless(decl, diags)) continue;
         Iron_BorrowEnforcement enforcement = iron_borrow_enforcement(objects, decl);
         ctx.race_is_error = enforcement.mode != IRON_BORROW_OFF && !enforcement.vouched;
         switch ((int)(decl->kind)) {
@@ -6269,6 +6248,7 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
         }
     }
 
+    (void)iron_check_reuse_skip(NULL, diags);
     if (!iron_cancel_requested(cancel_flag)) check_turn_facts(&ctx);
     turn_facts_free(&ctx);
     closures_free(&ctx);

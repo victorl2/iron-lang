@@ -13,13 +13,19 @@
  * Facts are only ever added and there are finitely many, so it ends. */
 
 #include "analyzer/borrow.h"
+#include "analyzer/caps.h"
+#include "analyzer/borrow_handles.h"
 #include "analyzer/generics.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/scope.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/borrow_stub.h"
+#include "analyzer/borrow_turn_locks.h"
+#include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -40,6 +46,7 @@ typedef struct {
     struct { const Iron_Node *key; int value; } *index;
     int                   cur;
     bool                  blocks;  /* the program has `drop` or `copy` blocks */
+    bool                  turns;   /* it has a parallel `for` */
 } Infer;
 
 static int node_of(Infer *x, const Iron_Node *decl) {
@@ -68,6 +75,7 @@ static void add_edge(Infer *x, const Iron_Node *callee) {
 
 static bool edge_visit(Iron_Visitor *v, Iron_Node *n) {
     Infer *x = (Infer *)v->ctx;
+    if (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel) x->turns = true;
     /* A function named as a value, and the `drop` and `copy` blocks a
      * value may run: the function takes over what they do to globals
      * (fn_value_effects and block_effects in borrow_loans.c), so it is
@@ -152,6 +160,104 @@ static bool join_sigs(Infer *x, int node, Iron_Arena *arena, int **queue) {
     return joined;
 }
 
+/* Does the function call itself, through others or not? */
+static bool calls_itself(const Infer *x, int node) {
+    char *met = calloc((size_t)arrlen(x->nodes) + 1, 1);
+    int *work = NULL;
+    bool found = false;
+    arrput(work, node);
+    while (met && !found && arrlen(work) > 0) {
+        const InferNode *n = &x->nodes[arrpop(work)];
+        for (int i = 0; !found && i < (int)arrlen(n->callees); i++) {
+            int to = n->callees[i];
+            /* (Every expression of a type with a `drop` block has an edge
+             * to the block, those in the block itself too.) */
+            const Iron_Node *d = x->nodes[to].decl;
+            if (d->kind == IRON_NODE_METHOD_DECL &&
+                (((const Iron_MethodDecl *)d)->is_drop || ((const Iron_MethodDecl *)d)->is_copy))
+                continue;
+            found = to == node;
+            if (met[to]) continue;
+            met[to] = 1;
+            arrput(work, to);
+        }
+    }
+    arrfree(work);
+    free(met);
+    return found;
+}
+
+/* Where the functions touch globals with no lock (#3811), read by the rule
+ * for the turns of a parallel `for`. Which functions use a lock first, to
+ * the end: it takes places away from the second question, whose facts only
+ * grow once the first is settled. */
+static void lock_facts(Infer *x, Iron_Program *program, const int *order,
+                       const _Atomic bool *cancel_flag) {
+    if (!x->turns) return;
+    Iron_MethodIndex *methods = iron_lock_method_index(program);
+    /* A call through an interface runs an implementation (calls_itself). */
+    for (int i = 0; i < (int)arrlen(x->nodes); i++)
+        for (int k = 0; k < (int)arrlen(x->nodes[i].sigs); k++) {
+            int sig = node_of(x, x->nodes[i].sigs[k]);
+            if (sig >= 0) arrput(x->nodes[sig].callees, i);
+        }
+    for (int pass = 0; pass < 2; pass++) {
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (int k = 0; k < (int)arrlen(order); k++) {
+                if (cancel_flag && atomic_load(cancel_flag)) break;
+                InferNode *n = &x->nodes[order[k]];
+                Iron_BorrowSummary *own = iron_borrow_summary_mut(x->table, n->decl);
+                if (!own) continue;
+                if (n->body && !n->symbolic) {
+                    iron_borrow_summaries_set_caller(x->table, n->decl);
+                    /* Recursion is a loop: it may wait for the lock. */
+                    if (pass == 0 && own->locks && !own->by_hand && calls_itself(x, order[k])) {
+                        own->by_hand = true;
+                        grew = true;
+                    }
+                    grew |= pass == 0 ? iron_lock_uses_infer(n->decl, n->body, x->table, methods, own)
+                                      : iron_lock_open_infer(n->decl, n->body, x->table, methods, own);
+                }
+                for (int i = 0; i < (int)arrlen(n->sigs); i++)
+                    grew |= iron_lock_facts_join(iron_borrow_summary_mut(x->table, n->sigs[i]), own);
+            }
+        }
+    }
+    iron_borrow_summaries_set_caller(x->table, NULL);
+    iron_method_index_free(methods);
+}
+
+/* A function of the standard library with no Iron body does the same when it
+ * is given the same, unless it says that it reads a clock, a file or the
+ * like: its own `//iron:caps` line, or those of the blocks of its type. */
+static void steady_natives(const Iron_Program *program, Iron_BorrowSummaries *table) {
+    struct { char *key; bool value; } *types = NULL;
+    const uint8_t fine = IRON_CAP_PANIC;
+    int total = program->decl_count + program->prelude_decl_count;
+    uint8_t caps;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        const char *name = d && d->kind == IRON_NODE_OBJECT_DECL ? ((const Iron_ObjectDecl *)d)->name : NULL;
+        if (!name || !iron_origin_may_declare_summary(d->span.filename) || !iron_caps_stated(d, &caps)) continue;
+        ptrdiff_t at = shgeti(types, name);
+        shput(types, name, !(caps & ~fine) && (at < 0 || types[at].value));
+    }
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || (d->kind != IRON_NODE_FUNC_DECL && d->kind != IRON_NODE_METHOD_DECL) ||
+            !iron_borrow_decl_is_foreign(d) || !iron_origin_may_declare_summary(d->span.filename) ||
+            iron_origin_is_library_stub(d->span.filename))
+            continue;
+        const char *type = d->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)d)->type_name : NULL;
+        ptrdiff_t at = type ? shgeti(types, type) : -1;
+        bool steady = iron_caps_stated(d, &caps) ? !(caps & ~fine) : at >= 0 && types[at].value;
+        Iron_BorrowSummary *s = steady ? iron_borrow_summary_mut(table, d) : NULL;
+        if (s) s->steady = true;
+    }
+    shfree(types);
+}
+
 void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *table,
                                  Iron_Arena *arena, const _Atomic bool *cancel_flag) {
     if (!program || !table) return;
@@ -187,7 +293,21 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         add_node(&x, d, s->declared ? NULL : body);
         x.nodes[arrlen(x.nodes) - 1].symbolic = true;
     }
-    /* Which signatures each method implements. */
+    /* Which signatures each method implements, and whether those are all the
+     * methods a call of the signature can run. */
+    bool whole = iron_borrow_whole_program(program);
+    for (int i = 0; whole && i < program->decl_count; i++) {
+        const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)program->decls[i];
+        if (!id || id->kind != IRON_NODE_INTERFACE_DECL || !id->name ||
+            iron_stdlib_origin_classify(id->span.filename) != 0 ||
+            iron_borrow_is_library_stub(id->span.filename))
+            continue;
+        for (int m = 0; m < id->method_count; m++) {
+            Iron_BorrowSummary *s = id->method_sigs[m]
+                                        ? iron_borrow_summary_mut(table, id->method_sigs[m]) : NULL;
+            if (s && !s->declared) s->all_in_view = true;
+        }
+    }
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
         if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
@@ -206,6 +326,9 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
                     int impl = name ? node_of(&x, iron_borrow_method_decl(table, od->name, name))
                                     : -1;
                     if (impl >= 0 && node_of(&x, sig) >= 0) arrput(x.nodes[impl].sigs, sig);
+                    if (impl >= 0 && x.nodes[impl].body && !od->is_patch) continue;
+                    Iron_BorrowSummary *s = sig ? iron_borrow_summary_mut(table, sig) : NULL;
+                    if (s) s->all_in_view = false;
                 }
             }
         }
@@ -282,6 +405,8 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     /* Pop callees first on the initial walk. Only pending nodes occupy
      * the worklist. Each revisit follows growth in a finite set of facts. */
     for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
+    bool handles = iron_borrow_handles_matter(program);
+    if (handles) steady_natives(program, table);
     while (arrlen(queue) > 0) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
         int at = arrpop(queue);
@@ -290,10 +415,15 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         iron_borrow_summaries_set_caller(table, x.nodes[at].decl);
         bool changed = !x.nodes[at].symbolic && iron_borrow_loans_infer(x.nodes[at].decl, program, table, arena, &scratch,
                                                cancel_flag);
+        if (handles && !x.nodes[at].symbolic)
+            changed |= iron_borrow_handles_infer(x.nodes[at].decl, table,
+                                                 iron_borrow_summary_mut(table, x.nodes[at].decl), arena);
         if (x.nodes[at].template)
             changed |= iron_borrow_summary_join(iron_borrow_summary_mut(table, x.nodes[at].decl),
                                                 iron_borrow_summary_of(table, x.nodes[at].template), arena);
         changed |= iron_borrow_task_infer(x.nodes[at].decl, x.nodes[at].body, table, arena, x.nodes[at].symbolic);
+        if (!x.nodes[at].symbolic)
+            changed |= iron_borrow_task_objects_infer(x.nodes[at].decl, program, table, arena, cancel_flag);
         iron_arena_free(&scratch);
         iron_borrow_summaries_set_caller(table, NULL);
         if (!changed) continue;
@@ -333,6 +463,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         if (s && x.nodes[i].visited) s->incomplete = true;
     }
     arrfree(work);
+    lock_facts(&x, program, order, cancel_flag);
 
     /* Definite effects belong to a concrete callee. A different interface
      * implementation can leave its parameter live. */
