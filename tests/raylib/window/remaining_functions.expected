@@ -1,5 +1,5 @@
-before a window: ''
-names 'a' '' ''
+before a window: 'null'
+names 'a' 'null' 'null'
 2: ####..####..####..####..
 4: ########################
 6: ########################
@@ -10,4 +10,4 @@ measured alike true
 nothing 0
 no font 0
 closing
-closed: ''
+closed: 'null'
