@@ -130,6 +130,11 @@ typedef struct Iron_BorrowParamSummary {
     /* The parameters on a channel of which the function sends an object that
      * this one is or leads to. */
     uint64_t    sends;
+    /* What it leads to may end with a lock or a channel that another
+     * parameter or the result holds: the function put it there, and a `drop`
+     * block may then use it where that ends (#3934). Inferred only, and taken
+     * to be so for a function of a library; the thread rule's alone. */
+    bool        kept;
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */
     const char *hands_field;
@@ -557,6 +562,14 @@ void iron_borrow_summaries_set_caller(Iron_BorrowSummaries *table, const Iron_No
 const char *iron_borrow_direct_store_field(const Iron_Node *decl);
 
 const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const Iron_Node *call);
+
+/* `m.put(k, v)`, `s.has(k)`: a `Map` or a `Set` hashes the key it is given
+ * and compares it with those it holds, which no text says. False when the
+ * call is no such call, or its keys are numbers or strings. `out`: the
+ * `hash` and the `equals` of the key type, of an interface or a type
+ * parameter those of the signature; NULL for one not in view (#3934). */
+bool iron_borrow_key_methods(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                             const Iron_Node *out[2]);
 
 /* A method of the standard library whose view is a view of its receiver
  * (`//iron:lends`): `r.key_bytes()`. `method` may be NULL. */

@@ -527,6 +527,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->writes && !d->writes) { d->writes = true; changed = true; }
         if (p->changes && !d->changes) { d->changes = true; changed = true; }
         if (p->locked && !d->locked) d->locked = changed = true;
+        if (p->kept && !d->kept) d->kept = changed = true;
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->receives & ~d->receives) { d->receives |= p->receives; changed = true; }
@@ -1809,6 +1810,33 @@ const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const 
     if (t->kind == IRON_TYPE_ARRAY)
         return iron_borrow_method_decl(table, "__Array", mc->method);
     return NULL;
+}
+
+bool iron_borrow_key_methods(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                             const Iron_Node *out[2]) {
+    static const char *const names[2] = { "hash", "equals" };
+    /* (`copy` puts every key in a new table.) */
+    static const char *const keyed[] = { "put", "add", "get", "get_or", "find", "has", "remove", "copy", NULL };
+    out[0] = out[1] = NULL;
+    if (!table || !call || call->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    if (!mc->object || !mc->method || iron_borrow_run_block(call)) return false;
+    const Iron_Type *t = ((const Iron_ExprNode *)mc->object)->resolved_type;
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_PTR))
+        t = t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t->kind == IRON_TYPE_RC ? t->rc.inner : t->ptr.pointee;
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    if (!od || !od->name || !t->object.elem || (strcmp(od->name, "Map") != 0 && strcmp(od->name, "Set") != 0))
+        return false;
+    bool uses = false;
+    for (int i = 0; keyed[i] && !uses; i++) uses = strcmp(mc->method, keyed[i]) == 0;
+    if (!uses) return false;
+    const Iron_Type *k = t->object.elem;
+    const char *type = k->kind == IRON_TYPE_OBJECT && k->object.decl        ? k->object.decl->name
+                     : k->kind == IRON_TYPE_INTERFACE && k->interface.decl ? k->interface.decl->name
+                     : k->kind == IRON_TYPE_GENERIC_PARAM                  ? "Hashable" : NULL;
+    if (!type) return false;
+    for (int i = 0; i < 2; i++) out[i] = iron_borrow_method_decl(table, type, names[i]);
+    return true;
 }
 
 static void free_summary_index(void *ctx) {

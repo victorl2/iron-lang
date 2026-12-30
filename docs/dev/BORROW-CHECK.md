@@ -1413,6 +1413,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/stub_clashes/` (`test_stub_clashes`, `test_stub_clashes_split`) | `//iron:clashes` (#1770): what a library function holds, calls and changes, with one verdict against the stub and against the library's source |
 | `tests/integration/unnamed_global_matrix.py` (`test_unnamed_global_matrix`) | an object that a call reaches through a global (#3856, #3855): 6 kinds of global, 16 ways to it, read and written beside a task, as a race and with an object of its own, from source and against a stub, with the checker off, `on` and `strict`; 20 ways a local object gets to a global unseen, when it is put there, where it comes from, and the correct programs beside them |
 | `tests/integration/list_function_matrix.py` (`test_list_function_matrix`) | what a named function given to `forEach`, `map`, `filter` or `reduce` does with the elements (#3897): 826 programs, by element, place of the list, method, what the function does and the code beside it, against the same program with a loop |
+| `tests/integration/unnamed_code_matrix.py` (`test_unnamed_code_matrix`) | what a function or a task does through a `drop` block, a `copy` block or the `hash` and `equals` of a key (#3934): 1244 programs, each with a verdict, and the correct ones that are still refused |
 | `tests/integration/held_object_matrix.py` (`test_held_object_matrix_1`, `_2`) | an object that a task's callee uses through a field, beside a call that uses a global's (#3872), and which of them are the function's own (#3873): 1,947 programs, by how it is held, how it gets to the global or does not, what the task does and what the call does, in every mode |
 | `tests/integration/received_object_matrix.py` (`test_received_object_matrix`) | an object that a task's callee takes out of a channel it is given, beside a call that uses a global's (#3898): 592 programs, by how it is taken, what is done with it, where the object on the channel comes from and what the call beside does, in every mode; `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
@@ -3773,8 +3774,7 @@ for a lambda, a function given by name and one a global holds.
 
 **Not followed.** What a function given as a parameter returns (`f().n` in the
 callee, #3699), what a lock holds, when the object is also named outside the
-lock (#3700), and the `drop`, `copy`, `hash` and `equals` the compiler calls
-(#3684): a write made there is missed too. A stub of an older format says
+lock (#3700). A stub of an older format says
 nothing, and a call of its functions is accepted, as it was.
 
 **Cost.** Nothing for a program with no global that holds a handle. What is
@@ -4711,7 +4711,7 @@ to the parameter is asked about in the function (`own_enter`), and the call must
 one whose functions are known. `try` hands its value on. A function given for a
 parameter and run there is read with what the call there gives it (`own_run_given`).
 The `drop` of a channel or a lock, which the runtime writes, keeps nothing
-(`own_runtime_drop`); the blocks of what it holds are asked about by themselves.
+(`own_blocks`); the blocks of what it holds are asked about by themselves.
 
 `try f()` has two ways out: the value goes on, and the error is one more result of the
 function, asked about as a `return` is. In a lambda, whose result is not followed, the
@@ -4808,9 +4808,8 @@ is asked in this order:
 
 - *nothing*, when its body never names a parameter (`leaves_unnamed`);
 - *it only reads*, when each parameter is only read (`param_only_read`), or when its
-  summary has no write through what it is given and its code runs only what it names
-  (`runs_what_it_names`). The second part is needed because a summary has nothing of
-  a read by a `drop` block or a `hash`;
+  summary has no write through what it is given (`iron_borrow_function_leaves_shared`;
+  what a block or a `hash` does is in the summary, see the section below);
 - *it only puts another value in a lock* (`replaced_only`), as for a direct call;
 - *it writes*, otherwise.
 
@@ -4826,6 +4825,62 @@ what `map` hands out, which is what the named function returns.
 the list and 7 ways to make the call with a function that writes or reads and an
 object that is shared or not. A correct program may be refused only when the loop is
 refused too: 2 are, each in `on` and `strict`.
+
+### Code that a function runs and does not name (#3934)
+
+    object Has {
+        val a: shared Acc
+        init(a: shared Acc) { self.a = a }
+        drop { self.a.v += 1 }
+    }
+    func g(a: shared Acc) {
+        val c = Channel[Has](1)
+        c.send(Has(a))
+    }
+
+`g` writes the object of `a` when `c` ends, and its summary said nothing of it. Three
+kinds of code run with no name in the text: the `drop` and `copy` blocks, those of what
+a channel or a lock still holds when it ends, and the `hash` and `equals` of a key.
+
+**The blocks.** `writes_visit` in `borrow_handles.c` asks each run that `borrow_runs.c`
+places for what it writes and, now, for what it reads. A block that runs later than the
+node it is found at (at the end of a scope, on the way out) sees the value as it is then:
+the question is asked without the order of statements.
+
+**What ends with a lock or a channel.** A handle that comes out of a lock is not followed,
+because the lock orders its use. A block that runs when the lock itself ends has no such
+order. What is put in is recorded as a value of the local (`Value.kept`), and looked at
+only when a run is asked about (`Handles.ended`). A callee may do the storing:
+`params[i].kept` says that what the parameter leads to may end with a lock or a channel that
+another argument, a global or the result has. It is inferred only: a function of a library
+stub is taken to keep what it is given.
+
+**The keys.** `iron_borrow_key_methods` gives the `hash` and the `equals` that a method of
+a `Map` or a `Set` runs, those of the signature of `Hashable` when the key is an interface
+value or a type parameter. They are callees: an edge of the fixed point, part of the cache
+key, reads of the key that is given and of those the table holds.
+
+**In the task itself** `borrow_lent.c` asks the same of the code written there: `run_uses`
+for a block, with what a lock or a channel holds (`Lent.ends`), `use_call` for a key.
+
+**Two routes that needed no block.** `Has.of(a)`, with an `init of`, was read as a method
+called on its first argument, so everything such an `init` does was lost. And a store into
+the result of a call (`same(q).h = a`, `m.get(1).put(a)`) went nowhere: it is now in the
+result and in what the result came out of (`store_into_result`).
+
+**Whose object it is.** `reach_stays` follows a block and a `hash` as it does a callee
+(`own_blocks`, `own_keys`), so a function whose objects are its own stays accepted.
+
+**Refused though correct.** What a `Box` holds, what comes back out of a lock or a channel,
+an object that a closure or a task sends, a list given as `var`. `OVER` in the test has the
+list. The closures and the `var` list are refused too when the use is written with no block.
+
+**Not followed.** An object of a global that the function puts in a lock of its own and uses
+through it, in a block or not: #3890.
+
+`tests/integration/unnamed_code_matrix.py` has the ways a value comes to its end, is copied
+or is hashed, by what the block does and the code beside it, in a function, in the task
+itself, and with the value put in by a callee.
 
 ### An object put in a lock and used by its own name (#3866)
 

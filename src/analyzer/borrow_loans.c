@@ -4686,6 +4686,8 @@ static void native_change(Loans *c, const Iron_Node *callee, const Iron_Node *re
 /* A call seen before the analysis: the columns its summary needs, and, for
  * a summary being inferred, what follows from the callee's without
  * following any value. */
+static void fn_value_effects(Loans *c, const Iron_Node *decl, bool fields);
+
 static void scan_call(Loans *c, Iron_Node *n) {
     Iron_Node **args;
     int argc;
@@ -4735,6 +4737,12 @@ static void scan_call(Loans *c, Iron_Node *n) {
             }
         }
     }
+    /* The `hash` and `equals` a map or a set runs on a key are calls the
+     * compiler inserts, as a `drop` block is (#3934). */
+    const Iron_Node *keys[2];
+    if (c->infer && c->own && iron_borrow_key_methods(c->summaries, n, keys))
+        for (int i = 0; i < 2; i++)
+            if (keys[i] && keys[i] != c->root) fn_value_effects(c, keys[i], true);
     Callee k = callee_of(c, n);
     /* A function value nothing shows the function of, run here or handed
      * to what runs it (#1763): whoever calls this function makes the call. */

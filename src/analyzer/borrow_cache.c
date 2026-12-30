@@ -922,8 +922,8 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->changes ? 0x6368616e676573ull : 0u);
         h = mix(h, p->shared_writes);
         h = mix(h, p->hands);
-        h = mix(h, p->locked ? 0x6c6f636b6564ull : 0u);
         h = mix(mix(mix(h, p->receives), p->hands_channel), p->sends);
+        h = mix(h, (p->locked ? 0x6c6f636b6564ull : 0u) + (p->kept ? 1u : 0u));
         if (p->hands_field) h = mix_str(h, p->hands_field);
         h = ways_sig(h, &p->reads);
     }
@@ -1285,6 +1285,10 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
                                      k->methods, it->interface.decl->name, mc->method) ? 0x6d75 : 0x726f);
             }
             if (callee_gives_to_task(k, callee)) k->cur_has_task = true;
+            /* `s.add(k)` runs the `hash` and `equals` of the key (#3934). */
+            const Iron_Node *keys[2];
+            if (iron_borrow_key_methods(k->summaries, node, keys))
+                for (int i = 0; i < 2; i++) k->h = mix(k->h, keys[i] ? callee_sig(k, keys[i]) : 0x6b);
             break;
         }
         case IRON_NODE_SPAWN:
