@@ -902,6 +902,7 @@ The module is pure Iron (#3377). Its one error type is the enum `CsvError`, for 
 | `CsvReader.next`, `read_header`; `Csv.parse`, `parse_with`, `count`, `count_with` (6) | `Err` with the kind of the error and its place. The end of the input is `Ok(false)`. | fine: Result | unchanged |
 | `CsvReader.text`, `int`, `float`, `bool`, `record` (5) | `Err(Encoding)`, or `Err(Fields)` for a field that is empty, something else or out of range. | fine: Result | unchanged |
 | `CsvReader.column` (1) | `Err(NoColumn)`, `Err(TwoColumns)`. | fine: Result | unchanged |
+| `Csv.decode[T]`, `decode_with[T]`, `CsvReader.read[T]` (3) | `Err(Fields)` with every field of the record that is wrong, or the error of the reading. A field marked `//csv:skip` that has no value is a mistake in the program and stops it. | fine: Result | unchanged |
 | `CsvReader.field` (1) | an index past the last field panics, as for a list. | fine: panic | unchanged |
 | `CsvReader.open`, `open_with`, `CsvWriter.create`, `create_with` (4) | `Err(Io)`. | fine: Result | unchanged |
 | `CsvWriter.finish` (1) | `Err` with the first error of the writer. The calls before it report nothing; a writer that is not finished is `E0315`. | fine: Result | unchanged |

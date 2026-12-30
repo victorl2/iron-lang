@@ -158,7 +158,12 @@ static inline void iron_arena_unkeep(void *b) {
  * (iron_runtime.h:334). `in arena {}` pushes on entry, pops on exit; bare
  * `heap` inside resolves the innermost via iron_arena_rt_current(). current()
  * returns NULL when empty (→ general allocator, ARENA-05). */
+#ifdef IRON_TASKS_VIRTUAL
+#include "runtime/iron_task_locals.h"
+#define iron_arena_rt_tls_top (iron_tl()->arena_top)
+#else
 extern _Thread_local Iron_Arena_RT *iron_arena_rt_tls_top;
+#endif
 void           iron_arena_rt_push(Iron_Arena_RT *a);
 void           iron_arena_rt_pop(void);
 Iron_Arena_RT *iron_arena_rt_current(void);
