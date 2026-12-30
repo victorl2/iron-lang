@@ -18,6 +18,7 @@
 #ifndef IRON_TASK_LOCALS_H
 #define IRON_TASK_LOCALS_H
 
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -48,6 +49,7 @@ typedef struct IronTaskLocals {
     void      **slots;              /* iron_task_slot */
     uint32_t    nslots;
     uint32_t    foreign;            /* calls into C libraries on the stack */
+    _Atomic bool *in_call;          /* of the carrier that runs the task: foreign != 0 */
 
     uint32_t    opt_pin_count;
     bool        ending_on;
@@ -118,8 +120,26 @@ void *iron_task_slot(IronTaskSlot *slot, size_t size);
 /* A call into a C library: a wait in a callback under it keeps the OS thread,
  * which the library may hold a lock on. Around each such call in generated
  * code. */
-static inline void iron_foreign_enter(void) { iron_tl()->foreign++; }
-static inline void iron_foreign_leave(void) { iron_tl()->foreign--; }
+static inline void iron_foreign_enter(void) {
+    IronTaskLocals *l = iron_tl();
+    if (l->foreign++ == 0 && l->in_call) atomic_store_explicit(l->in_call, true, memory_order_relaxed);
+}
+static inline void iron_foreign_leave(void) {
+    IronTaskLocals *l = iron_tl();
+    if (--l->foreign == 0 && l->in_call) atomic_store_explicit(l->in_call, false, memory_order_relaxed);
+}
+
+/* The C library declares that the address of errno never changes, so the
+ * compiler may keep it over a wait, after which the task can be on another OS
+ * thread. This asks each time. */
+#include <errno.h>
+static inline int *iron_errno_at(void) {
+    int *(*at)(void) = __errno_location;
+    __asm__ volatile("" : "+r"(at));
+    return at();
+}
+#undef errno
+#define errno (*iron_errno_at())
 
 #if defined(__has_feature)
 #if __has_feature(thread_sanitizer)
@@ -128,9 +148,8 @@ static inline void iron_foreign_leave(void) { iron_tl()->foreign--; }
  * other there, which the thread sanitizer does not know. It takes atomic
  * accesses as they are. */
 #define IRON_OS_LOCAL(type) _Thread_local _Atomic(type)
-#include <errno.h>
 #undef errno
-#define errno (*(_Atomic(int) *)__errno_location())
+#define errno (*(_Atomic(int) *)iron_errno_at())
 #endif
 #endif
 #ifndef IRON_UNSEEN
@@ -142,6 +161,25 @@ static inline void iron_foreign_leave(void) { iron_tl()->foreign--; }
 void iron_task_start(void *(*fn)(void *), void *arg, const char *name);
 /* False: the caller is an OS thread, which sleeps in the system. */
 bool iron_task_sleep_ns(int64_t ns);
+/* The task waits until `fd` can be read (POLLIN) or written (POLLOUT), and
+ * others run meanwhile. `over(what)` is asked once it can be woken: true ends
+ * the wait. Who makes that true calls iron_task_fd_wake after it. The caller
+ * keeps `fd` open for the whole wait. */
+enum {
+    IRON_FD_SYSTEM,     /* no virtual task, or not such a descriptor: ask poll */
+    IRON_FD_LOOK,       /* it is probably ready: try, and wait again if not */
+    IRON_FD_LATE,       /* the time is over */
+    IRON_FD_OVER        /* `over`, or the task was asked to stop */
+};
+int iron_task_fd_wait(int fd, short events, int64_t timeout_ms, bool (*over)(const void *),
+                      const void *what);
+void iron_task_fd_wake(int fd);
+/* The same, and a cancelled group ends the wait (iron_threads.c). */
+int iron_task_wait_fd(int fd, short events, int64_t timeout_ms, bool (*over)(const void *),
+                      const void *what);
+/* epoll_wait for a set of the caller's: a task waits for the set itself. */
+struct epoll_event;
+int iron_task_epoll_wait(int set, struct epoll_event *events, int max, int timeout_ms);
 /* Another task may run here when IRON_SCHEDULE is set. */
 void iron_task_point(void);
 /* Stops the carriers when no task runs any more. */

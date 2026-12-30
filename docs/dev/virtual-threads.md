@@ -23,7 +23,7 @@ promised about tasks, locks, channels, guards and stops holds in both.
 
 | Waits that let another task run | Waits that keep the OS thread |
 |---|---|
-| channels, `Mutex`, `RWLock`, `await`, groups, `Time.sleep` | sockets, files, name lookup, C functions |
+| channels, `Mutex`, `RWLock`, `await`, groups, `Time.sleep`; connect, accept, read and write of a socket, `NetPoller.wait`, and TLS, WebSocket, MySQL and the HTTP server above them | files, name lookup, C functions; the HTTP client's wait for a request of its pool |
 
 An import of `ml` is refused: libtorch keeps state for each OS thread.
 
@@ -46,11 +46,28 @@ An import of `ml` is refused: libtorch keeps state for each OS thread.
   start in the order of their `spawn`. A woken task goes to the carrier that
   woke it, and another carrier takes it when it has waited for some
   microseconds. One idle carrier sleeps to the next deadline.
+  While there are fewer than processors, several start side by side: one after
+  the other took ten milliseconds and more on a busy machine, in which new
+  tasks did not run.
+- **Descriptors** (`iron_tasks_fds.h`). A task that would wait in `poll` arms
+  its socket in one epoll set, for one report, and waits in the table of queues
+  on a count of the reports. Up to two idle carriers sleep in the set instead
+  of on their own; carriers between two tasks look into it every 10 us or so,
+  and the monitor does when all are busy. A close, and a group that is asked to
+  stop, wake the task themselves, so its wait is not cut into slices. Under a
+  schedule, on other OS threads and for what epoll does not take, the wait is
+  the `poll` of a build without the switch.
 - **The monitor.** A task in a C function that blocks, or that computes for
   long, keeps its carrier. When tasks are ready and nobody is idle, the monitor
-  starts one more carrier for each that has used no processor time since it
-  looked last, and some more when none has taken a task for 10 ms. At most
-  1,024 (`IRON_CARRIERS_MAX`); they end after five idle seconds.
+  looks each millisecond while calls block, else each ten, and starts one more
+  carrier for each that is asleep in a call into a C library or in a system
+  call, and some more when none has taken a task for 10 ms. A carrier that has
+  used no processor time may also just not have been given any, or wait for a
+  lock of malloc or of the kernel whose owner was not: more carriers would only
+  wait with it. So who can run does not count, and who sleeps in the runtime on
+  a futex or inside the kernel does after 10 ms, for at most as many as
+  processors, and for any number after 100 ms. At most 1,024
+  (`IRON_CARRIERS_MAX`); they end after five idle seconds.
 - **Stacks.** 8 MB of address space, of which the touched pages are memory,
   and a guard below. A stock Linux allows about 32,000 at a time
   (`vm.max_map_count`). A task that uses its stack up stops the program with

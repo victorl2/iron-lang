@@ -552,6 +552,35 @@ def reads(under, flags):
         check(f"reader, {under}, {carriers} carriers", got == (0, "bad 0\n", ""), str(got))
 
 
+SOCKETS_OUT = """echoes 2000 of 2000, true
+large true
+late timed out after 30
+read closed
+accepted true true
+accept closed
+dial refused
+many: cancelled 200
+poller 70 true
+"""
+SOCKETS_FEW = SOCKETS_OUT.replace("200\n", "200\nfew threads\n")
+
+
+def sockets(under, flags, carriers, command=(), times=1):
+    """What the program says does not depend on the mode. Only how many threads
+    it takes does: 200 tasks that wait hold none in a virtual build."""
+    source = (tests / "integration/virtual_tasks/sockets.iron").read_text()
+    for mode in ("threads", "virtual") if not flags and not command else ("virtual",):
+        exe = f"sockets_{mode}_{under.replace(' ', '_')}"
+        ok, log = build(exe, source, mode, flags)
+        check(f"{exe} builds", ok, log)
+        for n in carriers if ok and mode == "virtual" else ("",) if ok else ():
+            for i in range(times):
+                port = 20000 + os.getpid() % 40 * 1000 + int(n or 0) * 10
+                got = run([*command, f"./{exe}", str(port)], IRON_CARRIERS=n or "1")
+                out = SOCKETS_FEW if mode == "virtual" else SOCKETS_OUT
+                check(f"{exe} on {n}, run {i}", got == (0, out, ""), str(got))
+
+
 def switch():
     ok, log = build("odd", "func main() {}\n", "green")
     check("another value is refused", not ok and "'threads' (the default) or 'virtual'" in log, log)
@@ -588,14 +617,17 @@ def sanitized():
             got = run(["./kept_tsan"], IRON_CARRIERS="4")
             check("kept has no race", got == (0, KEPT_OUT, ""), str(got))
         reads("the thread sanitizer", tsan)
+        sockets("the thread sanitizer", tsan, ("2", "8"))
     ok, log = build("kept_asan", KEPT, "virtual", "-fsanitize=address -g -O1")
     if ok:
         got = run(["./kept_asan"], IRON_CARRIERS="4")
         check("kept under the address sanitizer", got == (0, KEPT_OUT, ""), str(got))
         reads("the address sanitizer", "-fsanitize=address -g -O1")
+        sockets("the address sanitizer", "-fsanitize=address -g -O1", ("4",))
     if shutil.which("valgrind"):
         got = run(["valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full", "./kept_virtual"], IRON_CARRIERS="4")
         check("kept under valgrind", got == (0, KEPT_OUT, ""), str(got))
+        sockets("valgrind", "", ("4",), ("valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full"))
         got = run(["valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full", "./ending_virtual"], IRON_CARRIERS="4")
         check("ending under valgrind", got == (0, ENDING_OUT, ""), str(got))
 
@@ -609,6 +641,7 @@ with tempfile.TemporaryDirectory(prefix="iron-virtual-tasks-") as work:
     counted()
     over_and_over()
     reads("as it is", "")
+    sockets("as it is", "", ("1", "2", "16"), times=5)
     switch()
     schedules()
     sanitized()

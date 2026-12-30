@@ -50,6 +50,7 @@ tests/integration/v4/regressions/task_handle_end_once.iron 3
 tests/integration/v4/regressions/task_handle_end_waits.iron 2
 tests/integration/v4/regressions/websocket_close_wakes_receive.iron 1
 tests/integration/v4-fail/regressions/stdlib_float_to_int_arg.iron 2
+tests/integration/virtual_tasks/sockets.iron 5
 tests/integration/virtual_tasks.py 5
 tests/leaks/leak_gen.py 2
 tests/leaks/leak_modules.py 12
