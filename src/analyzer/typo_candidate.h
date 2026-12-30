@@ -79,6 +79,10 @@ const char *iron_best_typo_candidate(struct Iron_Scope *scope,
                                       Iron_Arena        *arena,
                                       const char        *name);
 
+/* A type, enum or interface visible from file (#1552). */
+const char *iron_best_type_candidate(struct Iron_Scope *scope, Iron_Arena *arena,
+                                     const char *name, const char *file);
+
 /* Help text "did you mean 'candidate'?" (arena-owned), or NULL when
  * candidate is NULL. */
 const char *iron_did_you_mean(Iron_Arena *arena, const char *candidate);

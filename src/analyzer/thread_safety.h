@@ -46,6 +46,7 @@ void iron_thread_hidden_build(const Iron_Program *program, Iron_Arena *arena);
 void iron_thread_hidden_free(void);
 uint64_t iron_thread_hidden_hash(void);
 bool iron_thread_may_hide(const Iron_Type *t);
+bool iron_thread_holds_pointer(const Iron_Type *t, Iron_ThreadPart *out);
 
 
 bool iron_sync_type(const Iron_Type *t);

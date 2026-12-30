@@ -2658,10 +2658,165 @@ static const char *prelude_file_module(const char *file) {
     if (len >= 3 && strncmp(base, "ml_", 3) == 0) return "ml";
     if (len >= 6 && strncmp(base, "image_", 6) == 0) return "image";
     if (len >= 6 && strncmp(base, "regex_", 6) == 0) return "regex";
+    if (len >= 7 && strncmp(base, "sqlite_", 7) == 0) return "sqlite";
+    if (len >= 5 && strncmp(base, "time_", 5) == 0) return "time";
     for (int i = 0; k_import_modules[i]; i++)
         if (strlen(k_import_modules[i]) == len && strncmp(k_import_modules[i], base, len) == 0)
             return k_import_modules[i];
     return NULL;
+}
+
+/* An import makes a module available throughout the package. Count the
+ * declarations the package names, including types used only in signatures
+ * and patterns. The prelude's own dependencies do not count. */
+typedef struct {
+    Iron_Scope *global;
+    uint64_t    used;       /* iron_module_bit of each */
+} ImportUses;
+
+_Static_assert(sizeof k_import_modules / sizeof k_import_modules[0] <= 65,
+               "one bit for each module");
+
+uint64_t iron_module_bit(const char *name, size_t len) {
+    for (int i = 0; k_import_modules[i]; i++)
+        if (strlen(k_import_modules[i]) == len && memcmp(k_import_modules[i], name, len) == 0)
+            return (uint64_t)1 << i;
+    return 0;
+}
+
+static _Thread_local struct {
+    bool            on, known;
+    Iron_ModuleUse *files;  /* stb_ds string map */
+} g_module_uses;
+
+void iron_module_uses_note(bool on) {
+    shfree(g_module_uses.files);
+    g_module_uses.files = NULL;
+    g_module_uses.known = false;
+    g_module_uses.on = on;
+}
+
+bool iron_module_uses(const Iron_ModuleUse **files, int *count) {
+    *files = g_module_uses.files;
+    *count = (int)shlen(g_module_uses.files);
+    return g_module_uses.known;
+}
+
+static void use_import(ImportUses *uses, const Iron_Symbol *sym) {
+    if (!sym || !sym->decl_node || !in_prelude(sym->span.filename)) return;
+    const char *module = prelude_file_module(sym->span.filename);
+    if (module) uses->used |= iron_module_bit(module, strlen(module));
+}
+
+static void use_type(ImportUses *uses, const char *name) {
+    if (name) use_import(uses, iron_scope_lookup(uses->global, name));
+}
+
+static bool visit_import_use(Iron_Visitor *v, Iron_Node *n) {
+    ImportUses *uses = v->ctx;
+    switch ((int)n->kind) {
+        case IRON_NODE_IDENT: {
+            Iron_Ident *id = (Iron_Ident *)n;
+            use_type(uses, id->constraint_name);
+            if (id->resolved_sym) use_import(uses, id->resolved_sym);
+            else use_type(uses, id->name);
+            break;
+        }
+        case IRON_NODE_ENUM_DECL: {
+            /* The ordinary walk visits an enum's variants but not its
+             * type parameters, whose bounds can require an import. */
+            Iron_EnumDecl *e = (Iron_EnumDecl *)n;
+            for (int i = 0; i < e->generic_param_count; i++)
+                iron_ast_walk(e->generic_params[i], v);
+            break;
+        }
+        case IRON_NODE_CONSTRUCT: use_type(uses, ((Iron_ConstructExpr *)n)->type_name); break;
+        case IRON_NODE_ENUM_CONSTRUCT: use_type(uses, ((Iron_EnumConstruct *)n)->enum_name); break;
+        case IRON_NODE_PATTERN: use_type(uses, ((Iron_Pattern *)n)->enum_name); break;
+        case IRON_NODE_IS: use_type(uses, ((Iron_IsExpr *)n)->type_name); break;
+        case IRON_NODE_METHOD_DECL: use_type(uses, ((Iron_MethodDecl *)n)->type_name); break;
+        case IRON_NODE_OBJECT_DECL: {
+            Iron_ObjectDecl *o = (Iron_ObjectDecl *)n;
+            if (o->is_patch) use_type(uses, o->name);
+            use_type(uses, o->extends_name);
+            for (int i = 0; i < o->implements_count; i++) use_type(uses, o->implements_names[i]);
+            break;
+        }
+        /* These type arguments and nested annotations are not children
+         * in the ordinary expression walk. */
+        case IRON_NODE_METHOD_CALL: {
+            Iron_MethodCallExpr *m = (Iron_MethodCallExpr *)n;
+            for (int i = 0; i < m->generic_arg_count; i++) iron_ast_walk(m->generic_args[i], v);
+            break;
+        }
+        case IRON_NODE_INDEX: {
+            Iron_IndexExpr *x = (Iron_IndexExpr *)n;
+            for (int i = 1; i < x->type_arg_count; i++) iron_ast_walk(x->type_args[i], v);
+            break;
+        }
+        case IRON_NODE_TYPE_ANNOTATION: {
+            Iron_TypeAnnotation *a = (Iron_TypeAnnotation *)n;
+            use_type(uses, a->name);
+            for (int i = 0; i < a->tuple_elem_count; i++) iron_ast_walk(a->tuple_elems[i], v);
+            for (int i = 0; i < a->func_param_count; i++) iron_ast_walk(a->func_params[i], v);
+            iron_ast_walk(a->func_return, v);
+            iron_ast_walk(a->pointer_pointee, v);
+            iron_ast_walk(a->weak_rc_inner, v);
+            iron_ast_walk(a->rc_inner, v);
+            iron_ast_walk(a->array_elem_ann, v);
+            break;
+        }
+        default: break;
+    }
+    return true;
+}
+
+/* The modules the package names; noted for each file when that is asked. */
+static uint64_t modules_used(ResolveCtx *ctx, Iron_Program *program) {
+    ImportUses uses = { .global = ctx->global_scope };
+    Iron_Visitor visitor = { .ctx = &uses, .visit_node = visit_import_use };
+    uint64_t all = 0;
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *user = program->decls[i];
+        if (!user || in_prelude(user->span.filename)) continue;
+        uses.used = 0;
+        iron_ast_walk(user, &visitor);
+        all |= uses.used;
+        if (!g_module_uses.on || !user->span.filename || !uses.used) continue;
+        if (!g_module_uses.files) sh_new_strdup(g_module_uses.files);
+        uint64_t before = shget(g_module_uses.files, user->span.filename);
+        shput(g_module_uses.files, user->span.filename, before | uses.used);
+    }
+    g_module_uses.known = g_module_uses.on;
+    return all;
+}
+
+static void warn_unused_imports(ResolveCtx *ctx, Iron_Program *program) {
+    iron_module_uses_note(g_module_uses.on);
+    if (ctx->diags->error_count || iron_stdlib_origin_classify(NULL) < 0) return;
+    bool scanned = g_module_uses.on;
+    uint64_t used = scanned ? modules_used(ctx, program) : 0;
+    /* A slice does not have every file: check_ifaces.c asks what the others
+     * use, and has the whole program checked when no file uses an import. */
+    if (iron_origin_in_slice()) return;
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_IMPORT_DECL || iron_stdlib_origin_classify(d->span.filename) != 0)
+            continue;
+        Iron_ImportDecl *imp = (Iron_ImportDecl *)d;
+        if (!imp->path || imp->alias) continue;
+        /* A local import documents a dependency. Only these standard
+         * modules require an import to make their declarations visible. */
+        uint64_t module = iron_module_bit(imp->path, strlen(imp->path));
+        if (!module) continue;
+        if (!scanned) used = modules_used(ctx, program);
+        scanned = true;
+        if (used & module) continue;
+        char msg[128];
+        snprintf(msg, sizeof(msg), "unused import '%s'", imp->path);
+        iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_WARNING, IRON_WARN_UNUSED_IMPORT,
+                       iron_span_merge(imp->span, imp->path_span), msg, "remove this import");
+    }
 }
 
 /* Does a file of the program (any file of the package: an import is per
@@ -3119,10 +3274,8 @@ Iron_Scope *iron_resolve(Iron_Program *program, Iron_Arena *arena,
     ctx.current_scope = ctx.global_scope = global;
     order_global_inits(program);
 
-    /* Phase 4 Plan 04-01 (EDIT-07): post-pass — flag any aliased imports
-     * that never resolved a reference. Runs after Pass 2 so every
-     * Iron_Ident has its resolved_sym set (or NULL for unresolved). */
     validate_imports(&ctx, program);
+    warn_unused_imports(&ctx, program);
 
     iron_method_index_free(ctx.methods);
     iron_object_index_free(ctx.objects);

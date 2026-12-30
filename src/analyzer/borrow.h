@@ -233,6 +233,9 @@ void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList
 /* Has a rule recorded a violation with this code at this position of `fn`
  * during the check in progress? */
 bool iron_borrow_violation_at(const Iron_BorrowFunc *fn, int code, Iron_Span span);
+/* How many of the violations found so far are errors of every build. */
+int iron_borrow_violations_always(const Iron_BorrowFunc *fn);
+
 /* Takes back the violations recorded at `span`, for one that is an error of
  * every build in their place. False when one of them is that already. */
 bool iron_borrow_violation_yield(Iron_BorrowFunc *fn, int code, Iron_Span span);
@@ -399,6 +402,9 @@ bool iron_borrow_type_may_hold(const struct Iron_Type *t, const void *object);
 /* What interface values and closures of the program reach, as one number:
  * the result cache keys every function with a task or a send on it. */
 uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program);
+/* Which interfaces only have values without a lock in them, as one number:
+ * the turns of a parallel for are read by it (type_lock_free). */
+uint64_t iron_borrow_interface_locks_hash(Iron_Program *program);
 /* A global `Mutex` or `RWLock` whose contents hold a `shared` or `weak`
  * handle to an object that can be written. */
 bool iron_borrow_global_holds_handle(const Iron_Node *global_decl, const char *name);
