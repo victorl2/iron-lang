@@ -14,33 +14,34 @@
 --
 -- Asset resolution: loads cube.obj + grayscale.fs + invert.fs relative
 -- to the binary's working directory. Model falls back to procedural
--- cube if Model.is_valid returns false; shaders fall back to raylib
--- default internally if load fails (is_valid check emits warning).
+-- cube if Model.load returns an error; a shader that does not load or
+-- compile ends the program.
 --
 
 import raylib
 
 func main() -> Int32 {
-    Window.init(Int32(800), Int32(600), "Post-FX — Iron + raylib")
+    Window.init(Int32(800), Int32(600), "Post-FX — Iron + raylib").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
     -- Offscreen render target for 3D scene
-    val rt = RenderTexture.load(Int32(800), Int32(600))
+    val rt = RenderTexture.load(Int32(800), Int32(600)).expect("RenderTexture.load")
 
     -- Load both shaders at startup. Empty VS string uses raylib's default
     -- vertex stage for post-FX.
-    val fx_grayscale = Shader.load("", "tests/assets/shaders/grayscale.fs")
-    val fx_invert    = Shader.load("", "tests/assets/shaders/invert.fs")
+    val fx_grayscale = Shader.load("", "tests/assets/shaders/grayscale.fs").expect("Shader.load")
+    val fx_invert    = Shader.load("", "tests/assets/shaders/invert.fs").expect("Shader.load")
 
     -- Resolve invert.fs's u_intensity uniform (set per-frame when active).
     val loc_intensity = Shader.get_location(fx_invert, "u_intensity")
 
     -- Load the 3D scene model, falling back to a procedural cube if needed.
-    var model = Model.load("tests/assets/models/cube.obj")
-    if not Model.is_valid(model) {
-        model.unload()
-        print("cube.obj failed to load; falling back to Mesh.cube")
-        model = Model.from_mesh(Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0)))
+    val model = match Model.load("tests/assets/models/cube.obj") {
+        Result.Ok(loaded) -> loaded
+        Result.Err(_) -> {
+            print("cube.obj failed to load; falling back to Mesh.cube")
+            Model.from_mesh(Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0)))
+        }
     }
 
     -- Orbital camera.
@@ -75,9 +76,9 @@ func main() -> Int32 {
             }
         }
 
-        -- Set u_intensity on the invert shader every frame. raylib no-ops if
-        -- loc_intensity == -1.
-        if loc_intensity >= Int32(0) {
+        -- Set u_intensity on the invert shader every frame. The location is
+        -- null when the shader does not use that uniform.
+        if loc_intensity != null {
             Shader.set_value(fx_invert, loc_intensity, intensity_bytes, ShaderUniformDataType.FLOAT)
         }
 

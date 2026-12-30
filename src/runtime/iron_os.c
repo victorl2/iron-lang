@@ -264,7 +264,13 @@ bool iron_debug_panic_stop(const char *site_file, int site_line, const char *fmt
  * count (the limit a file exceeded, or the bytes that reached a file
  * before a write failed). The Iron side of the operation reads it at once
  * and builds the IOError its Result carries (stdlib/filehandle.iron). */
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct { int64_t code; int64_t sys; int64_t count; } IronIoLast;
+static IronTaskSlot iron_io_last_slot;
+#define iron_io_last (*(IronIoLast *)iron_task_slot(&iron_io_last_slot, sizeof(IronIoLast)))
+#else
 static _Thread_local struct { int64_t code; int64_t sys; int64_t count; } iron_io_last;
+#endif
 
 int64_t iron_io_error_kind(int sys_errno) {
     switch (sys_errno) {
@@ -897,17 +903,32 @@ static Iron_String fh_read_open(int fd, int64_t offset, int64_t max_bytes) {
     return slot[cur];
 }
 
-/* read_into: the rules of read, into the program's own bytes. */
-int64_t Iron_filehandle__read_into(int64_t fd64, int64_t stamp, Iron_View_uint8_t out) {
+/* read_into and read_into_at (offset >= 0): the rules of read, into the
+ * program's own bytes. */
+static int64_t fh_read_into(int64_t fd64, int64_t stamp, int64_t offset, Iron_View_uint8_t out) {
     int fd;
     if (!fh_begin(fd64, stamp, FH_NEED_READ, &fd, NULL)) return 0;
+#ifndef _WIN32
+    if (offset >= 0 && (int64_t)(off_t)offset != offset) {
+        fh_fail(EOVERFLOW, 0);
+        fh_end(fd);
+        return 0;
+    }
+#endif
     uint64_t left = 0;
-    bool regular = fh_regular_left(fd, -1, &left);
+    bool regular = fh_regular_left(fd, offset, &left);
     int64_t length = 0;
     while (length < out.len) {
-        int64_t got = fh_read_some(fd, (char *)out.ptr + length, (size_t)(out.len - length), -1);
+        if (offset > INT64_MAX - length) break;   /* past the largest offset */
+        int64_t at = offset < 0 ? -1 : offset + length;
+        int64_t got = fh_read_some(fd, (char *)out.ptr + length, (size_t)(out.len - length), at);
         if (got < 0) {
-            fh_fail(errno, 0);
+            int saved = errno;
+            /* As read_at: an offset past what the file system can hold is
+             * past the end of every file there. */
+            if (regular && offset >= 0 && length == 0 &&
+                (saved == EINVAL || saved == EOVERFLOW || saved == EFBIG)) break;
+            fh_fail(saved, 0);
             length = 0;
             break;
         }
@@ -916,6 +937,16 @@ int64_t Iron_filehandle__read_into(int64_t fd64, int64_t stamp, Iron_View_uint8_
     }
     fh_end(fd);
     return length;
+}
+
+int64_t Iron_filehandle__read_into(int64_t fd, int64_t stamp, Iron_View_uint8_t out) {
+    return fh_read_into(fd, stamp, -1, out);
+}
+
+int64_t Iron_filehandle__read_into_at(int64_t fd, int64_t stamp, int64_t offset,
+                                      Iron_View_uint8_t out) {
+    if (offset < 0) iron_panic_filehandle_argument("read_into_at", "offset", offset);
+    return fh_read_into(fd, stamp, offset, out);
 }
 
 Iron_String Iron_filehandle__read(int64_t fd, int64_t stamp, int64_t max_bytes) {
@@ -1086,6 +1117,129 @@ int64_t Iron_filehandle__position(int64_t fd64, int64_t stamp) {
     if (at < 0) fh_fail(errno, 0);
     fh_end(fd);
     return at < 0 ? -1 : (int64_t)at;
+}
+
+/* Locks on a range of bytes (#3713). They belong to the open file, not to
+ * the process: the older fcntl locks of POSIX are dropped when the process
+ * closes any descriptor of the file, and do not exclude two handles of one
+ * program. Linux and macOS have open-file-description locks, which exclude
+ * the older kind as well; Windows has only locks of an open file. A lock
+ * ends with the file: the system drops it when the descriptor is closed. */
+#define FH_LOCK_SHARED    0
+#define FH_LOCK_EXCLUSIVE 1
+#define FH_LOCK_NONE      2
+
+#ifdef _WIN32
+/* 1: done, 0: another open file holds a lock there, -1: errno is set. */
+static int fh_lock_range(int fd, int64_t offset, int64_t length, int how) {
+    HANDLE file = (HANDLE)_get_osfhandle(fd);
+    if (file == INVALID_HANDLE_VALUE) { errno = EBADF; return -1; }
+    OVERLAPPED at;
+    memset(&at, 0, sizeof at);
+    at.Offset = (DWORD)((uint64_t)offset & 0xffffffffu);
+    at.OffsetHigh = (DWORD)((uint64_t)offset >> 32);
+    DWORD low = (DWORD)((uint64_t)length & 0xffffffffu);
+    DWORD high = (DWORD)((uint64_t)length >> 32);
+    if (how == FH_LOCK_NONE) {
+        if (UnlockFileEx(file, 0, low, high, &at)) return 1;
+        if (GetLastError() == ERROR_NOT_LOCKED) return 1;
+    } else {
+        DWORD flags = LOCKFILE_FAIL_IMMEDIATELY;
+        if (how == FH_LOCK_EXCLUSIVE) flags |= LOCKFILE_EXCLUSIVE_LOCK;
+        if (LockFileEx(file, flags, 0, low, high, &at)) return 1;
+        DWORD why = GetLastError();
+        if (why == ERROR_LOCK_VIOLATION || why == ERROR_IO_PENDING) return 0;
+    }
+    errno = GetLastError() == ERROR_ACCESS_DENIED ? EACCES : EIO;
+    return -1;
+}
+
+static int fh_range_is_locked(int fd, int64_t offset, int64_t length) {
+    int got = fh_lock_range(fd, offset, length, FH_LOCK_EXCLUSIVE);
+    if (got < 0) return -1;
+    if (got == 0) return 1;
+    return fh_lock_range(fd, offset, length, FH_LOCK_NONE) < 0 ? -1 : 0;
+}
+#elif defined(F_OFD_SETLK) && defined(F_OFD_GETLK)
+static bool fh_flock(struct flock *lock, int64_t offset, int64_t length, short type) {
+    memset(lock, 0, sizeof *lock);     /* l_pid has to be 0 */
+    lock->l_type = type;
+    lock->l_whence = SEEK_SET;
+    lock->l_start = (off_t)offset;
+    lock->l_len = (off_t)length;
+    if ((int64_t)lock->l_start == offset && (int64_t)lock->l_len == length) return true;
+    errno = EOVERFLOW;
+    return false;
+}
+
+static int fh_lock_range(int fd, int64_t offset, int64_t length, int how) {
+    struct flock lock;
+    short type = how == FH_LOCK_NONE ? F_UNLCK : how == FH_LOCK_SHARED ? F_RDLCK : F_WRLCK;
+    if (!fh_flock(&lock, offset, length, type)) return -1;
+    int result;
+    do { result = fcntl(fd, F_OFD_SETLK, &lock); } while (result < 0 && errno == EINTR);
+    if (result == 0) return 1;
+    if (how != FH_LOCK_NONE && (errno == EAGAIN || errno == EACCES)) return 0;
+    return -1;
+}
+
+static int fh_range_is_locked(int fd, int64_t offset, int64_t length) {
+    struct flock lock;
+    if (!fh_flock(&lock, offset, length, F_WRLCK)) return -1;
+    int result;
+    do { result = fcntl(fd, F_OFD_GETLK, &lock); } while (result < 0 && errno == EINTR);
+    if (result < 0) return -1;
+    return lock.l_type != F_UNLCK;
+}
+#else
+/* A system without them: an error, never a lock that does not hold. */
+static int fh_lock_range(int fd, int64_t offset, int64_t length, int how) {
+    (void)fd; (void)offset; (void)length; (void)how;
+    errno = ENOSYS;
+    return -1;
+}
+
+static int fh_range_is_locked(int fd, int64_t offset, int64_t length) {
+    return fh_lock_range(fd, offset, length, FH_LOCK_NONE);
+}
+#endif
+
+static void fh_check_range(const char *operation, int64_t offset, int64_t length) {
+    if (offset < 0) iron_panic_filehandle_argument(operation, "offset", offset);
+    if (length < 0) iron_panic_filehandle_argument(operation, "length", length);
+}
+
+static int64_t fh_lock_result(int fd, int result) {
+    if (result < 0) fh_fail(errno, 0);
+    fh_end(fd);
+    return result;
+}
+
+/* try_lock and try_lock_shared: 1 the lock is held, 0 another open file is
+ * in the way, -1 with the last file error set. No bytes: nothing to take. */
+int64_t Iron_filehandle__try_lock_range(int64_t fd64, int64_t stamp, int64_t offset,
+                                        int64_t length, bool shared) {
+    fh_check_range(shared ? "try_lock_shared" : "try_lock", offset, length);
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_NOTHING, &fd, NULL)) return -1;
+    int how = shared ? FH_LOCK_SHARED : FH_LOCK_EXCLUSIVE;
+    return fh_lock_result(fd, length == 0 ? 1 : fh_lock_range(fd, offset, length, how));
+}
+
+int64_t Iron_filehandle__unlock_range(int64_t fd64, int64_t stamp, int64_t offset,
+                                      int64_t length) {
+    fh_check_range("unlock", offset, length);
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_NOTHING, &fd, NULL)) return -1;
+    return fh_lock_result(fd, length == 0 ? 1 : fh_lock_range(fd, offset, length, FH_LOCK_NONE));
+}
+
+int64_t Iron_filehandle__range_is_locked(int64_t fd64, int64_t stamp, int64_t offset,
+                                         int64_t length) {
+    fh_check_range("is_locked", offset, length);
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_NOTHING, &fd, NULL)) return -1;
+    return fh_lock_result(fd, length == 0 ? 0 : fh_range_is_locked(fd, offset, length));
 }
 
 /* size: the size of the file now; -1 with the last file error set. */
@@ -1437,6 +1591,10 @@ int pthread_setname_np(pthread_t thread, const char *name);
  * system once: on Linux it is a system call. A thread's id does not change
  * while it runs, and the runtime does not fork. */
 uint64_t iron_thread_os_id(void) {
+#ifdef IRON_TASKS_VIRTUAL
+    /* Who holds a lock is a task, wherever it runs now. */
+    if (iron_tl()->vt) return iron_tl()->id;
+#endif
     static _Thread_local uint64_t cached;
     if (cached) return cached;
 #if defined(__APPLE__)
@@ -1451,8 +1609,16 @@ uint64_t iron_thread_os_id(void) {
     return cached;
 }
 
+#ifdef IRON_TASKS_VIRTUAL
+static bool task_set_name(const char *name);
+static void os_slots_free(void);
+#endif
+
 void iron_thread_set_name(const char *name) {
     if (!name) return;
+#ifdef IRON_TASKS_VIRTUAL
+    if (task_set_name(name)) return;
+#endif
     sched_set_name(name);
     if (!thread_name_changes(name)) return;
 #if defined(__APPLE__)
@@ -1471,10 +1637,17 @@ void iron_thread_set_name(const char *name) {
  * destructor runs when the thread exits. */
 static pthread_key_t s_adopt_key;
 static bool s_adopt_ok;
+#ifdef IRON_TASKS_VIRTUAL
+static IRON_OS_LOCAL(bool) t_adopted;
+#else
 static _Thread_local bool t_adopted;
+#endif
 static void adopt_exit(void *v) {
     (void)v;
     iron_stack_thread_exit();
+#ifdef IRON_TASKS_VIRTUAL
+    os_slots_free();
+#endif
 }
 #ifdef __APPLE__
 /* On macOS a thread's _Thread_local storage is itself freed by a key
@@ -1534,6 +1707,9 @@ static void *iron_thread_proc(void *p) {
      * table number and its cached generation slots. */
     void *r = fn(arg);
     iron_stack_thread_exit();
+#ifdef IRON_TASKS_VIRTUAL
+    os_slots_free();
+#endif
     sched_thread_end();
     return r;
 }
@@ -1582,6 +1758,7 @@ bool iron_thread_equal(iron_thread_t a, iron_thread_t b) {
     return pthread_equal(iron_thread_native(a), iron_thread_native(b)) != 0;
 }
 
+#ifndef IRON_TASKS_VIRTUAL
 void iron_mutex_init(iron_mutex_t *m)    { pthread_mutex_init(MUTEX(m), NULL); }
 void iron_mutex_lock(iron_mutex_t *m)    { if (!sched_mutex_lock(MUTEX(m))) pthread_mutex_lock(MUTEX(m)); }
 void iron_mutex_unlock(iron_mutex_t *m)  { if (!sched_mutex_unlock(MUTEX(m))) pthread_mutex_unlock(MUTEX(m)); }
@@ -1640,6 +1817,8 @@ void iron_rwlock_wrunlock(iron_rwlock_t *l) {
 }
 void iron_rwlock_destroy(iron_rwlock_t *l)  { pthread_rwlock_destroy(RWLOCK(l)); }
 
+#endif
+
 /* A wait with a limit. `Time.sleep` in a task of a TaskGroup and its time
  * limits rest on it, so it does not follow the wall clock where the system
  * has a wait on another one (glibc 2.30, macOS): a clock set back an hour
@@ -1653,6 +1832,9 @@ int pthread_cond_clockwait(pthread_cond_t *cond, pthread_mutex_t *mutex, clockid
 #elif !defined(__APPLE__)
 #define TIMEDWAIT_CLOCK CLOCK_REALTIME
 #endif
+#ifdef IRON_TASKS_VIRTUAL
+#include "runtime/iron_tasks_impl.h"
+#else
 int iron_cond_timedwait_ms(iron_cond_t *cv, iron_mutex_t *lock, int timeout_ms) {
     if (timeout_ms < 0) timeout_ms = 0;
     bool expired;
@@ -1681,6 +1863,7 @@ int iron_cond_timedwait_ms(iron_cond_t *cv, iron_mutex_t *lock, int timeout_ms) 
     if (rc == ETIMEDOUT)  return IRON_TIMEDWAIT_EXPIRED;
     return IRON_TIMEDWAIT_ERROR;
 }
+#endif
 
 #endif
 
@@ -1772,7 +1955,12 @@ _Static_assert(_Alignof(struct iron_library) <= 16, "Iron_Library alignment");
 #define LIBRARY(lib) ((struct iron_library *)(void *)(lib)->opaque)
 
 /* Guarded calls the calling thread is inside, of any library. */
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot t_library_calls_slot;
+#define t_library_calls (*(unsigned long *)iron_task_slot(&t_library_calls_slot, sizeof(unsigned long)))
+#else
 static _Thread_local unsigned long t_library_calls;
+#endif
 
 /* Shared by leave and by a refused enter: a refused enter raised the count
  * for a moment, and a close may have seen it and be waiting. */
@@ -1799,6 +1987,9 @@ bool iron_library_enter(Iron_Library *lib) {
         return false;
     }
     t_library_calls++;
+#ifdef IRON_TASKS_VIRTUAL
+    iron_foreign_enter();
+#endif
     return true;
 }
 
@@ -1811,6 +2002,9 @@ void iron_library_leave(Iron_Library *lib) {
         abort();
     }
     t_library_calls--;
+#ifdef IRON_TASKS_VIRTUAL
+    iron_foreign_leave();
+#endif
     library_exit(l);
 }
 

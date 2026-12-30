@@ -182,6 +182,58 @@ func step(var a: JsonReader, var b: JsonStream, op: Int) -> Bool {
     return x.to_string() == y.to_string()
 }
 
+-- next_item() between a key and its value, and before an element is read,
+-- says that there is a member and passes nothing.
+func between(var t: Tally) {
+    var r = JsonReader.stream("\{\"a\" : 1,\"b\":[ 2 , 3]}")
+    t.ok(r.begin_object() and r.next_item(), "between: the first member")
+    t.ok(text_same(r.next_key(), "a") and r.next_item() and r.next_item(), "between: a key and its value")
+    t.ok(r.int_or(0) == 1 and r.next_item(), "between: the second member")
+    t.ok(r.key_bytes().equals("b".bytes()) and r.next_item(), "between: a lent key and its value")
+    t.ok(r.begin_array() and r.next_item() and r.next_item(), "between: an element not read")
+    t.ok(r.int_or(0) == 2 and r.next_item() and r.int_or(0) == 3, "between: the elements")
+    t.ok(not r.next_item() and not r.next_item(), "between: the ends")
+    t.ok(why(r.finish()) == "ok", "between: finish")
+}
+
+-- One step for every value, as a program walks a text it does not know.
+func walked(var r: JsonStream, var left: Int) {
+    left -= 1
+    if left < 0 { return }
+    match r.peek() {
+        JsonKind.Object -> {
+            r.begin_object()
+            while left > 0 and r.next_item() {
+                val _key = r.next_key()
+                walked(r, left)
+            }
+        }
+        JsonKind.Array -> {
+            r.begin_array()
+            while left > 0 and r.next_item() { walked(r, left) }
+        }
+        JsonKind.String -> { r.string_or("") }
+        JsonKind.Int -> { r.int_or(0) }
+        JsonKind.Float -> { r.float_or(0.0) }
+        JsonKind.Bool -> { r.bool_or(false) }
+        JsonKind.Null -> { r.null() }
+    }
+}
+
+-- A walk over a broken text comes to an end.
+func broken_walks(var t: Tally) {
+    for part in ["x", "tru", "nul", "-", "01", "1.", "+1", "\"a", "\"\\x\"", "", ",", ":", "]", "}", "[", "\{", "1 2", "[1,", "\{\"a\"", "\{\"a\":", "\{1:2}", "\{\"a\" 1}"] {
+        for text in ["[{part}]", "[ {part} , 1]", "[1,{part}", "[1,{part}]", "[1, {part}]", "\{\"a\":{part}}", "\{\"a\":1,{part}}", "\{\"a\":[{part}],\"b\":2}", part] {
+            var r = JsonReader.stream(text)
+            var left = 100
+            walked(r, left)
+            t.ok(left > 0, "broken: the walk of {text} does not end")
+            var whole = JsonReader.stream(text)
+            t.ok(why(r.finish()) == why(whole.finish()), "broken: finish after the walk of {text}")
+        }
+    }
+}
+
 -- The step that reads what is next, most of the time.
 func fitting(kind: JsonKind, var rnd: Random) -> Int {
     if rnd.below(12) == 0 { return rnd.below(15) }
@@ -517,6 +569,8 @@ func part(name: String, t: Tally) {
 
 func main() {
     var a = Tally()
+    between(a)
+    broken_walks(a)
     written(a)
     part("written", a)
     var b = Tally()
