@@ -180,7 +180,7 @@ pub val BEGIN: func(shared Cell) -> Void = begin
 pub func run(c: shared Cell) { BEGIN(c) }
 -- What these do with the result of a function they are given (#3699).
 pub func hit(k: func() -> shared Cell) { k().v += 1 }
-pub func relay(f: func(shared Cell) -> Void, k: func() -> shared Cell) { f(k()) }
+pub func relay_result(f: func(shared Cell) -> Void, k: func() -> shared Cell) { f(k()) }
 pub func fetch(k: func() -> shared Cell) -> shared Cell { return k() }
 pub func peek(k: func() -> shared Cell) -> Int { return k().v }
 pub func watcher() -> func(shared Cell) -> Void {
@@ -192,7 +192,7 @@ IRON
 iron build > build.log 2>&1 || { cat build.log; fail "library build"; }
 STUB="${WORK}/lib/target/feeds.iron-stub"
 [ -f "${STUB}" ] || fail "no stub written"
-for item in 'task-reads(Cell)' 'task-writes(Cell)' 'result-reads(Cell)' 'writes-shared(k)' 'hands-part(k>f)' 'hands(k>result)'; do
+for item in 'task-reads(Cell)' 'task-writes(Cell)' 'result-reads(Cell)' 'writes-shared(k)' 'hands-part(k>f)' 'hands(k>result)' 'reads-within(k.*Cell)'; do
     grep -q "^ *//iron:summary .*${item}" "${STUB}" || { cat "${STUB}"; fail "the stub does not state ${item}"; }
 done
 cd "${WORK}"
@@ -323,7 +323,7 @@ both result_written E0379 "${GET}" <<< "${TASK}
     hit(get)
     await t"
 both result_given E0379 "${GET}" <<< "${TASK}
-    relay(poke, get)
+    relay_result(poke, get)
     await t"
 both result_returned E0379 "${GET}" <<< "${TASK}
     change()
@@ -333,11 +333,28 @@ both result_read ok "${GET}" <<< "${TASK}
     await t"
 both result_other ok "${GET}" <<< "${TASK}
     hit(other)
-    relay(poke, other)
+    relay_result(poke, other)
     await t"
+# ... out of what a lambda captured (#3970), written and read.
+BOX='object Tin { val c: shared Cell }
+func go(b: shared Tin) { hit(func() -> shared Cell { return b.c }) }
+func see(b: shared Tin) { println("{peek(func() -> shared Cell { return b.c })}") }
+'
+for way in 'go println("{z.v}")' 'see z.v += 1'; do
+    both "captured_${way%% *}" E0379 "${BOX}" <<< "    val b = shared Tin(shared Cell(1))
+    val z = b.c
+    val t = spawn(\"t\") { ${way#* } return 0 }
+    ${way%% *}(b)
+    await t"
+    both "captured_${way%% *}_other" ok "${BOX}" <<< "    val b = shared Tin(shared Cell(1))
+    val z = shared Cell(1)
+    val t = spawn(\"t\") { ${way#* } return 0 }
+    ${way%% *}(b)
+    await t"
+done
 both result_joined ok "${GET}" <<< "${TASK}
     await t
-    relay(poke, get)"
+    relay_result(poke, get)"
 both drop_joined ok <<< '    val c = cell
     val t = spawn("t") { println("{c.v}") return 0 }
     await t
