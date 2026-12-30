@@ -3,7 +3,7 @@
 All notable changes to Iron are published as [GitHub releases](https://github.com/victorl2/iron-lang/releases).
 This file is generated from those release notes automatically on each publish.
 
-## v10.0.0-alpha: Views Held Through Lambdas, Interfaces and Shared Handles (2026-12-22)
+## v10.0.0-alpha: Views Held Through Lambdas, Interfaces and Shared Handles (2026-12-30)
 
 The full notes, with every breaking change, its diagnostic and what to
 write instead, are in [docs/release/v10.0.0-alpha.md](docs/release/v10.0.0-alpha.md).
@@ -53,6 +53,23 @@ write instead, are in [docs/release/v10.0.0-alpha.md](docs/release/v10.0.0-alpha
   `Math.select_kth`, every width in `binary`, ranked locks,
   `IRON_SCHEDULE`, `iron test --allocations`, and the frame loop on the
   web.
+- **Added since then (2026-12-30), breaking:** the stub format is 16 and
+  library functions have other C names, so every library is rebuilt;
+  `T.m(x, a)` follows the rules of `x.m(a)` (E0370, E0377, E0376);
+  `comptime` in every position is worked out by the build (E0231, E0232);
+  a type name is no value (E0202, E0220); with `caps`, what a library
+  does before `main` counts (E0384); more races are E0379 and E0380 with
+  the borrow checker on; in `raylib`, what a file, the driver or the
+  sound device can refuse returns `Result[_, RaylibError]`, lookups
+  return `T?`, numbers out of range stop the program, and the functions
+  of `Files` and `Text` that repeat the standard library are removed;
+  `IOError` has two new cases (E0224); `ml` needs a backend package of
+  bridge ABI 26.
+- **Added since then, new:** `csv`, `image`, `sqlite` (reads only,
+  experimental), `Json.decode`, `JsonReader.stream`, `MappedFile`,
+  `Net.poller`, zlib and LZ4 on the program's own buffers, floats with an
+  exponent, `--dev` builds, and tasks as virtual threads behind
+  `IRON_TASKS=virtual`.
 
 ## v9.0.0-alpha: `Result` Across Networking and JSON, `try`, and a `match` That Gives a Value (2026-12-21)
 
