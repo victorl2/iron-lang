@@ -680,7 +680,7 @@ static void emit_stdlib(IronLsp_CompletionCandidate **out_arr,
      * introduce a true iteration API if the list grows. */
     static const char *const stdlib_modules[] = {
         "testing",
-        "math", "io", "time", "log", "hint", "simd", "os", "atomic", "net", "http",
+        "math", "io", "time", "log", "hint", "os", "atomic", "net", "http",
         "websocket", "url", "json", "crypto", "encoding", "mysql", "ml", "string", "list", "raylib", "decimal", "compress", "binary", "csv", "regex", "image", "sqlite",
     };
     size_t n = sizeof(stdlib_modules) / sizeof(stdlib_modules[0]);
@@ -1098,7 +1098,7 @@ static void emit_object_members_by_name(IronLsp_CompletionCandidate **out_arr,
     };
     IronLsp_WorkspaceIndex *wi = server ? server->workspace_index : NULL;
     ilsp_patch_for_each_method((Iron_Program *)program, wi, type_name,
-                               doc->uri ? doc->uri : "", emit_patch_member_field,
+                               ilsp_nav_uri_to_path(doc->uri ? doc->uri : "", arena), emit_patch_member_field,
                                &ctx_pms, NULL);
 }
 

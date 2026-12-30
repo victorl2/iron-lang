@@ -105,7 +105,7 @@ borrow_audit_failed() {
     local output="$1"
     grep -qF "borrow audit:" <<< "${output}" || return 1
     echo "[FAIL] (borrow audit: a run-time check stopped code the borrow checker verified: a checker bug)"
-    grep -E "^(iron|panic):|site:|function:|borrow audit:|^  [a-z0-9]" <<< "${output}" | head -12 >&2
+    grep -m 12 -E "^(iron|panic):|site:|function:|borrow audit:|^  [a-z0-9]" <<< "${output}" >&2
     echo FAIL > "${RESULT_FILE}"
     return 0
 }
@@ -182,6 +182,12 @@ WORK_DIR=$(mktemp -d /tmp/iron_test_XXXXXX)
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
 shopt -s nullglob
+
+# A mismatch may start past the first lines of a long fixture. Keep the
+# differing lines for the first-pass report even if the retry passes.
+output_diff() {
+    diff -u -L expected -L actual <(printf '%s\n' "$1") <(printf '%s\n' "$2") || :
+}
 
 # Phase 93 multi-file integration fixtures: directory-shaped fixtures under
 # tests/integration/multi_file/<case>/ with N >= 1 .iron files plus a sibling
@@ -264,8 +270,7 @@ if [ -z "${IRON_TEST_ONE:-}" ] && [ "${CATEGORY}" = "integration" ] && [ -d "${T
             PASS=$((PASS + 1))
         else
             echo "[FAIL]"
-            echo "  Expected: $(echo "${expected}" | head -5)"
-            echo "  Actual:   $(echo "${actual}" | head -5)"
+            output_diff "${expected}" "${actual}"
             FAIL=$((FAIL + 1))
         fi
     done
@@ -302,8 +307,8 @@ if [ -z "${IRON_TEST_ONE:-}" ] && [ "${CATEGORY}" = "integration" ] && [ -d "${T
             continue
         fi
 
-        case_bin_name=$(grep -oE 'name *= *"[^"]+"' "${case_abs}/iron.toml" | head -1 \
-                        | sed -E 's/name *= *"([^"]+)"/\1/')
+        case_bin_name=$(grep -oE 'name *= *"[^"]+"' "${case_abs}/iron.toml" \
+                        | sed -nE '1s/name *= *"([^"]+)"/\1/p')
         binary="${case_abs}/target/${case_bin_name}"
         if [ ! -x "${binary}" ]; then
             echo "[FAIL] (binary ${binary} not produced)"
@@ -369,8 +374,7 @@ noopt_parity_check() {
     got=$("${dir}/${name}" 2>&1) || true
     if [ "${got}" != "${want}" ]; then
         echo "[FAIL] (--no-optimize output differs)"
-        echo "  Expected: $(echo "${want}" | head -5)"
-        echo "  Actual:   $(echo "${got}" | head -5)"
+        output_diff "${want}" "${got}"
         return 1
     fi
     [ -n "${rc_dir}" ] && iron_rc_record "${rc_dir}" "${key_file}"
@@ -435,12 +439,12 @@ run_one_fixture() {
     if grep -qE '^[[:space:]]*(--|//)[[:space:]]*@expected-pass-after:' <<< "$(head -n 10 "${test_file}")"; then
         expected_pass_after=$(head -n 10 "${test_file}" \
             | grep -oE '@expected-pass-after:[[:space:]]+phase-[0-9]+' \
-            | head -1 | sed 's/.*phase-//')
+            | sed -n '1s/.*phase-//p')
     fi
     if grep -qE '^[[:space:]]*(--|//)[[:space:]]*@expect-panic:' <<< "$(head -n 10 "${test_file}")"; then
         expect_panic_substr=$(head -n 10 "${test_file}" \
             | grep -E '^[[:space:]]*(--|//)[[:space:]]*@expect-panic:' \
-            | head -1 | sed -E 's#^[[:space:]]*(--|//)[[:space:]]*@expect-panic:[[:space:]]*##')
+            | sed -nE '1s#^[[:space:]]*(--|//)[[:space:]]*@expect-panic:[[:space:]]*##p')
     fi
 
     if [ ! -f "${expected_file}" ] && [ "${compile_only}" -eq 0 ] && [ -z "${expect_panic_substr}" ] && [ -z "${expected_pass_after}" ]; then
@@ -581,7 +585,7 @@ run_one_fixture() {
                 echo XFAIL > "${RESULT_FILE}"
             else
                 echo "[FAIL] (@expect-panic: stderr missing '${expect_panic_substr}', exit ${run_rc})"
-                printf '%s\n' "${run_output}" | head -20 >&2
+                head -20 <<< "${run_output}" >&2
                 echo FAIL > "${RESULT_FILE}"
             fi
         else
@@ -623,13 +627,11 @@ run_one_fixture() {
     else
         if [ -n "${expected_pass_after}" ] && classify_xfail "${expected_pass_after}"; then
             echo "[XFAIL] (output mismatch; expected-pass-after: phase-${expected_pass_after})"
-            echo "  Expected: $(echo "${expected}" | head -5)"
-            echo "  Actual:   $(echo "${actual}" | head -5)"
+            output_diff "${expected}" "${actual}"
             echo XFAIL > "${RESULT_FILE}"
         else
             echo "[FAIL]"
-            echo "  Expected: $(echo "${expected}" | head -5)"
-            echo "  Actual:   $(echo "${actual}" | head -5)"
+            output_diff "${expected}" "${actual}"
             echo FAIL > "${RESULT_FILE}"
         fi
     fi
@@ -787,7 +789,7 @@ if [ "${CATEGORY}" = "v4-fail" ] || [ "${CATEGORY}" = "compile_fail" ]; then
         if grep -qE '^[[:space:]]*(--|//)[[:space:]]*@expected-pass-after:' <<< "$(head -n 10 "${test_file}")"; then
             expected_pass_after=$(head -n 10 "${test_file}" \
                 | grep -oE '@expected-pass-after:[[:space:]]+phase-[0-9]+' \
-                | head -1 | sed 's/.*phase-//')
+                | sed -n '1s/.*phase-//p')
         fi
 
         build_log="${WORK_DIR}/$(basename "${test_file}" .iron)_$$.log"

@@ -216,7 +216,7 @@ func added_groups(device: MlDevice, dir: String) {
         three_steps(whole, c, d)
         println("{kind}: goes on from its file: {same_layer(a, c) and same_layer(b, d)}")
     }
-    val _ = IO.delete_file(path)
+    val _ = IO.remove(path)
 
     // The group's own options, the first value of the sum among them.
     var o = MlAdagradOptions.defaults()
@@ -299,7 +299,7 @@ func sampler(dir: String) {
     expect_ok(t.load(must(archive.read_archive("sampler"))))
     println("the value beside it: {must(archive.read_int("epoch")) == 4}")
     println("the loaded sampler continues: {same(batch(t.next(3)), second) and same(batch(t.next(3)), third)}")
-    val _ = IO.delete_file(path)
+    val _ = IO.remove(path)
 }
 
 func main(args: [String]) {

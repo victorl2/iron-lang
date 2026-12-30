@@ -20,5 +20,5 @@ func main() {
         sums.push(await b)
     }
     println("{sums[0]} {sums[39]}")
-    IO.delete_file("mapped_t.txt").expect("deleted")
+    IO.remove("mapped_t.txt").expect("deleted")
 }

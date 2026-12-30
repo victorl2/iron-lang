@@ -2014,6 +2014,13 @@ static Iron_WebSocket upgrade_server(WsTransport transport,
         session_free(taken);
         return ws_none();
     }
+    /* The answer is out. Bytes following the request are the beginning
+     * of the first frame, even when only part of it arrived (#2511).
+     * Take them before changing the stamp. If a close wins the race,
+     * session_free below releases them. HTTPS uses stamp zero. */
+    session->prefetch = iron_http_pending_take(transport.socket.fd,
+                                               transport.socket.stamp,
+                                               &session->prefetch_len);
     if (owned) {
         /* The handle has not left this function, so the session is still
          * this call's alone. The new stamp cannot fail for want of memory;
