@@ -1240,3 +1240,92 @@ kept 5
 handle 6 6
 address 4
 """)
+PROGRAMS["order_written_elsewhere"] = ("""// A function that writes a `Box` it was lent, and a pointer that is only read,
+// say nothing of a call that runs neither: the value is copied (#3098).
+object Count {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object Part {
+    var k: Box[Count]
+    var n: Int
+    init(n: Int) {
+        self.n = n
+        self.k = Box[Count](Count(n))
+    }
+    readonly func get() -> Int { return inner(self) }
+}
+interface Shape {
+    readonly func total() -> Int
+    func put()
+}
+object Dot impl Shape {
+    var r: Int
+    var xs: [Count]
+    init(r: Int) {
+        self.r = r
+        self.xs = [Count(r)]
+    }
+    readonly func total() -> Int { return self.xs[0].n * 10 + self.r }
+    func put() {
+        self.r = 70
+        self.xs[0].n = 70
+    }
+}
+object Desk {
+    var r: Int
+    var b: Box[Part]
+    init(n: Int) {
+        self.r = n
+        self.b = Box[Part](Part(n))
+    }
+}
+func inner(p: Part) -> Int { return p.k.unwrap().n }
+func bump(c: Box[Count]) { c.unwrap().n += 1 }
+func peek(p: *unchecked Count) -> Int { return p.n }
+func first(cs: [Count]) -> Int { return peek(Ptr.of(cs[0])) }
+val m = Mutex[Int](0)
+var desk = Desk(3)
+var shape: Shape = Dot(3)
+var dot = Dot(3)
+func write() {
+    desk.r = 70
+    desk.b.unwrap().k.unwrap().n = 70
+    shape.put()
+    dot.put()
+}
+func sync() {
+    m.lock().set(0)
+    spawn("writer") {
+        write()
+        m.lock().set(1)
+    }
+    while m.lock().get() == 0 {}
+}
+func desk_of(v: Desk) -> Int {
+    sync()
+    return v.b.unwrap().get() * 10 + v.r
+}
+func shape_of(v: Shape) -> Int {
+    sync()
+    return v.total()
+}
+func dot_of(v: Dot) -> Int {
+    sync()
+    return first(v.xs) * 10 + v.r
+}
+func main() {
+    val c = Box[Count](Count(1))
+    bump(c)
+    println("count {c.unwrap().n}")
+    println("desk {desk_of(desk)}")
+    shape = Dot(3)
+    println("shape {shape_of(shape)}")
+    dot = Dot(3)
+    println("dot {dot_of(dot)}")
+}
+""", """count 2
+desk 33
+shape 33
+dot 33
+""")

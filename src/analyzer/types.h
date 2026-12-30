@@ -369,6 +369,10 @@ bool iron_type_enter(Iron_TypeSeen *seen, const Iron_Type *t);
         }                                        \
     } while (0)
 
+/* Whether `test` is true of an implementor of the interface `t`. True where
+ * they cannot be told: no program is known, or one is generic. */
+bool iron_type_any_implementor(const Iron_Type *t, bool (*test)(const Iron_Type *, void *), void *arg);
+
 /* Is `t` an interface value, or does it hold one by value: in an object
  * field, a tuple part, an optional, an enum payload, or an element of a
  * fixed array or a bounded vector (#1376, #1566)? Such a value is never

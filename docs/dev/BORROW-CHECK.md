@@ -11187,7 +11187,9 @@ the walk and the record above did not reach.
     standard library counts only where a function of the program reaches it
     (`program_orders_unseen`). A release, a copy, a table and a text
     that may run code of a value count where any `drop`, `copy`, `hash`,
-    `equals` or `to_string` of the module counts. The table is empty for a
+    `equals` or `to_string` of the module counts; so do the end of a `Box`,
+    a lock and a channel, `set` and `get` of a guard and an assignment in a
+    list of interface values, by what they hold (`native_ends_element`). The table is empty for a
     program that starts no task, or has no lock, no atomic and no `extern`
     function; a library build and a program that uses one take everything
     to be there, so a value lent across that boundary is copied where one
@@ -11217,6 +11219,16 @@ the walk and the record above did not reach.
     cell of a large implementor, is guarded against its release as for a
     value that is shared (`emit_type_lent_code`). A lock and a channel are
     counted by the copy and need no guard.
+  - **Written by the callee.** A parameter given by value is read-only but
+    for what a pointer reaches: `v.b.unwrap().n += 1`, `Ptr.of(v.xs[0])`, a
+    list handed to an `extern` function. That write is the caller's to see,
+    and a pointer that is kept has to stay good, so a value that owns such
+    an element or cell is lent, with its record, when a function the
+    operation may run does it (`lent_blocks_written`,
+    `iron_lir_lent_written_inside`; a function value, a method of an
+    interface and an `extern` function may run any). The write of the callee
+    then stops as in a program without a lock, and what a lock orders in
+    that value is not seen. A function of a library is not looked into.
   - **Not copied:** an operation whose result or `var` argument may hold a
     pointer or a view (it may give back a place inside the value), the
     subject of a match, the round of a loop and an enum held by its place.
@@ -11228,7 +11240,8 @@ the walk and the record above did not reach.
   - The cells `order_` hold it: the lock by 28 kinds of value and 7 ways
     the value is given, and the other ways to order the two by four kinds;
     all must run and read the value as it was
-    (`test_lent_ordered_matrix`, `test_lent_ordered_memcheck`).
+    (`test_lent_ordered_matrix`, `test_lent_ordered_memcheck`;
+    `lent_ordered_fuzz` does the same for values of random types).
 - **The gate.** The cells `table_` (13 kinds of map by place and way: 273
   must stop, 234 must run; `test_lent_table_written_matrix` runs one in
   four), `task_` (47 ways by three kinds of memory: 99 must stop, 42 must

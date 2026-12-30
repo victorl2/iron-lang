@@ -19,4 +19,11 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "lent_list_changed_matrix OK")
     endif()
+    # The same over values of random types.
+    add_test(NAME lent_ordered_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/lent_ordered_fuzz.py
+            run $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_ordered_fuzz 1 80 -j2)
+    set_tests_properties(lent_ordered_fuzz PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 2 TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lent_ordered_fuzz OK")
 endif()

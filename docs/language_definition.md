@@ -8587,6 +8587,8 @@ keeps an operand that is in use by value, in every mode:
   because the only thing it owns is a `nocopy` part (section 6.7); the
   value given to an operation
   that returns a pointer or a view, or leaves one in a `var` argument;
+  a value that the operation, or what it calls, writes inside through the
+  pointer `unwrap()` or `Ptr.of` gives, or keeps such a pointer into;
   the subject of a `match` and the variable of a `for` loop during its
   round.
 - An object of a concrete type given to a parameter of interface type is

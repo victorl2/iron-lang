@@ -9506,7 +9506,6 @@ static void copy_lent_where_ordered(IronLIR_Module *module) {
                  * task makes it.) */
                 if (hold && !iron_lir_type_holds_iface(t, 0)) continue;
                 if (hold && t->kind == IRON_TYPE_ENUM) continue;
-                if (iron_lir_lent_written_inside(t, &table)) continue;
                 if (lent) {
                     /* What the slot was given is what the operation reads. */
                     value = IRON_LIR_VALUE_INVALID;
@@ -9547,10 +9546,14 @@ static void copy_lent_where_ordered(IronLIR_Module *module) {
                                                     kr.uses[u]->id, &table);
                         for (ptrdiff_t w = 0; w < arrlen(lr.uses); w++)
                             if (lent_use_points(fn, lr.uses[w])) copies = false;
+                        if (copies && iron_lir_lent_written_inside(module, fn, t, lr.uses, &table)) copies = false;
                         lent_region_free(&lr);
                     }
                     lent_region_free(&kr);
                 }
+                if (copies && (iron_lir_lent_written_inside(module, fn, t, r.uses, &table) ||
+                               iron_lir_lent_written_inside(module, fn, t, given.uses, &table)))
+                    copies = false;
                 if (copies) {
                     if (lent && !yields) lent_yield_slot(fn, keep, value, t, r.uses);
                     if (arrlen(given.uses) > 0) lent_yield_slot(fn, keep, value, t, given.uses);
