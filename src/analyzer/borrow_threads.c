@@ -4726,19 +4726,23 @@ static void window_loop_exit(Iron_Flow *f, void *state, Iron_Node *loop) {
  * numbers, text, and objects, tuples, lists and enums of those. No handle,
  * pointer, view, closure, interface value or generic value, and no lock,
  * channel or other shared primitive, at any depth. */
-static bool type_inert_in(const Iron_Type *t, const void ***seen, int depth) {
+static bool type_inert_in(const Iron_Type *t, bool closed, const void ***seen, int depth) {
     if (!t) return false;
     if (depth > 32) return false;
     switch ((int)t->kind) {
         case IRON_TYPE_PTR: case IRON_TYPE_VIEW: case IRON_TYPE_FUNC:
         case IRON_TYPE_INTERFACE: case IRON_TYPE_GENERIC_PARAM:
-        case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC:
             return false;
-        case IRON_TYPE_NULLABLE: return type_inert_in(t->nullable.inner, seen, depth + 1);
-        case IRON_TYPE_ARRAY:    return type_inert_in(t->array.elem, seen, depth + 1);
+        case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC: {
+            Iron_ThreadPart part;
+            return closed && !iron_thread_unsafe_type(t, false, false, &part) &&
+                   type_inert_in(t->kind == IRON_TYPE_RC ? t->rc.inner : t->weak_rc.inner, closed, seen, depth + 1);
+        }
+        case IRON_TYPE_NULLABLE: return type_inert_in(t->nullable.inner, closed, seen, depth + 1);
+        case IRON_TYPE_ARRAY:    return type_inert_in(t->array.elem, closed, seen, depth + 1);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (!type_inert_in(t->tuple.elem_types[i], seen, depth + 1)) return false;
+                if (!type_inert_in(t->tuple.elem_types[i], closed, seen, depth + 1)) return false;
             return true;
         case IRON_TYPE_ENUM:
             if (!t->enu.decl || !t->enu.variant_payload_types) return true;
@@ -4747,21 +4751,27 @@ static bool type_inert_in(const Iron_Type *t, const void ***seen, int depth) {
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
                 for (int k = 0; k < ev->payload_count; k++)
-                    if (!type_inert_in(t->enu.variant_payload_types[v][k], seen, depth + 1))
+                    if (!type_inert_in(t->enu.variant_payload_types[v][k], closed, seen, depth + 1))
                         return false;
             }
             return true;
         case IRON_TYPE_OBJECT: {
             const Iron_ObjectDecl *od = t->object.decl;
-            if (!od || iron_sync_type(t)) return false;
-            if (t->object.elem && !type_inert_in(t->object.elem, seen, depth + 1)) return false;
-            if (t->object.elem2 && !type_inert_in(t->object.elem2, seen, depth + 1)) return false;
+            if (!od) return false;
+            if (iron_sync_type(t)) {
+                if (closed && (is_named_object(t, "AtomicInt") || is_named_object(t, "AtomicBool"))) return true;
+                return closed && t->object.elem &&
+                       (is_named_object(t, "Mutex") || is_named_object(t, "RWLock") || is_named_object(t, "Channel")) &&
+                       type_inert_in(t->object.elem, closed, seen, depth + 1);
+            }
+            if (t->object.elem && !type_inert_in(t->object.elem, closed, seen, depth + 1)) return false;
+            if (t->object.elem2 && !type_inert_in(t->object.elem2, closed, seen, depth + 1)) return false;
             for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
                 if ((*seen)[i] == (const void *)od) return true;
             arrput(*seen, (const void *)od);
             for (int i = 0; i < od->field_count; i++) {
                 const Iron_Field *f = (const Iron_Field *)od->fields[i];
-                if (f && !type_inert_in(f->resolved_type, seen, depth + 1)) return false;
+                if (f && !type_inert_in(f->resolved_type, closed, seen, depth + 1)) return false;
             }
             return true;
         }
@@ -4783,10 +4793,22 @@ static bool inert(const Ctx *c, const Iron_Type *t) {
 
 static bool type_inert(const Iron_Type *t) {
     const void **seen = NULL;
-    bool ok = type_inert_in(t, &seen, 0);
+    bool ok = type_inert_in(t, false, &seen, 0);
     arrfree(seen);
     return ok;
 }
+
+/* No object that can be written outside a lock is reached from it, nor put
+ * where it leads: what `type_inert` allows, a handle to an object that never
+ * changes, and a lock, a channel or an atomic of such values. */
+static bool type_closed(const Iron_Type *t) {
+    const void **seen = NULL;
+    bool ok = type_inert_in(t, true, &seen, 0);
+    arrfree(seen);
+    return ok;
+}
+
+bool iron_borrow_type_closed(const Iron_Type *t) { return type_closed(t); }
 
 /* The one mention of a local in the function, and whether it runs as often
  * as the declaration: no loop and no closure begins between the two. */
@@ -4936,24 +4958,25 @@ static bool recv_of_new(Ctx *c, const Iron_Node *n, int depth) {
 
 /* The globals it reads hold no handle: none leads to an object (a table of
  * numbers, a text). */
-static bool all_plain(const Iron_BorrowGlobal *set, int count) {
+static bool all_plain(const Iron_BorrowGlobal *set, int count, bool closed) {
     for (int i = 0; i < count; i++) {
         /* (One of a library may have no declaration here.) */
         const Iron_Type *t = set[i].decl ? global_type(set[i].decl, set[i].name) : NULL;
-        if (!t || !type_inert(t)) return false;
+        if (!t || !(closed ? type_closed(t) : type_inert(t))) return false;
     }
     return true;
 }
 
 static bool reads_plain_globals(const Iron_BorrowSummary *s) {
-    return !s->reads_globals && all_plain(s->read_globals, s->read_global_count);
+    return !s->reads_globals && all_plain(s->read_globals, s->read_global_count, false);
 }
 
 /* No handle can come from a global it uses, or go to one. */
 static bool uses_plain_globals(const Iron_BorrowSummary *s) {
-    return reads_plain_globals(s) && !s->writes_globals &&
-           all_plain(s->written_globals, s->written_global_count) &&
-           all_plain(s->changed_globals, s->changed_global_count);
+    return !s->reads_globals && !s->writes_globals && !s->guarded_open &&
+           all_plain(s->read_globals, s->read_global_count, true) &&
+           all_plain(s->written_globals, s->written_global_count, true) &&
+           all_plain(s->changed_globals, s->changed_global_count, true);
 }
 
 /* `T.f(...)` with `f` a `static func` of the type `T` named there, or
@@ -5101,11 +5124,16 @@ typedef struct {
     bool loops;
 } Confine;
 
+/* A value of the type brings no object in and takes none out. */
+static bool kept_apart(const Confine *k, const Iron_Type *t) {
+    return inert(k->c, t) || (k->scan && type_closed(t));
+}
+
 /* A value put into what the binding reaches, or given to a call beside
  * it: nothing through which a handle could come in or go out. */
 static bool deep_value_ok(Confine *k, const Iron_Node *v) {
     if (!v) return false;
-    return inert(k->c, ((const Iron_ExprNode *)v)->resolved_type) || fresh_in(k->c, v, 0, true);
+    return kept_apart(k, ((const Iron_ExprNode *)v)->resolved_type) || fresh_in(k->c, v, 0, true);
 }
 
 /* A call on the binding, or given it: the callee keeps nothing of what it
@@ -5118,10 +5146,10 @@ static bool deep_call_ok(Confine *k, const Iron_Node *call, const Iron_Node *chi
         (!s || s->incomplete || (s->detaches && !k->tasks) ||
          !(k->scan ? uses_plain_globals(s)
                    : !s->reads_globals && !s->writes_globals && !s->written_global_count &&
-                         !s->changed_global_count && !s->read_global_count) ||
-         s->touches_guarded || s->handle_lock || (s->runs_unknown && k->tasks)))
+                         !s->changed_global_count && !s->read_global_count && !s->touches_guarded) ||
+         s->handle_lock || (s->runs_unknown && k->tasks)))
         return false;
-    if (!inert(k->c, ((const Iron_ExprNode *)call)->resolved_type)) return false;
+    if (!kept_apart(k, ((const Iron_ExprNode *)call)->resolved_type)) return false;
     Iron_Node **args = NULL;
     int argc = 0;
     if (call->kind == IRON_NODE_METHOD_CALL) {
@@ -5176,7 +5204,7 @@ static bool deep_table_call_ok(Confine *k, const Iron_Node *call, const Iron_Nod
     const Iron_Type *t = ((const Iron_ExprNode *)child)->resolved_type;
     if (!t || is_handle(t) || iron_builtin_receiver_use(t, mc->method) == IRON_RECEIVER_UNKNOWN) return false;
     const Iron_Type *r = ((const Iron_ExprNode *)call)->resolved_type;
-    if (r && !type_inert(r)) return false;
+    if (r && !type_inert(r) && !kept_apart(k, r)) return false;
     for (int i = 0; i < mc->arg_count; i++)
         if (!deep_value_ok(k, mc->args[i])) return false;
     return true;
@@ -5266,7 +5294,7 @@ static bool use_confined(Confine *k) {
             const Iron_Type *t = ((const Iron_ExprNode *)child)->resolved_type;
             if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
             if ((is_named_object(t, "Map") || is_named_object(t, "Set")) && mc->method && strcmp(mc->method, "take")) {
-                bool ok = k->deep ? inert(k->c, mc->resolved_type) : holds_no_handle(parent);
+                bool ok = k->deep ? kept_apart(k, mc->resolved_type) : holds_no_handle(parent);
                 for (int a = 0; ok && a < mc->arg_count; a++)
                     ok = k->deep ? deep_value_ok(k, mc->args[a]) : holds_no_handle(mc->args[a]);
                 return ok;
@@ -5292,7 +5320,7 @@ static bool use_confined(Confine *k) {
     if (k->deep && (place || k->scan) && parent && parent->kind == IRON_NODE_METHOD_CALL &&
         ((const Iron_MethodCallExpr *)parent)->object == child && deep_table_call_ok(k, parent, child))
         return true;
-    if (k->deep) return place && inert(k->c, ((const Iron_ExprNode *)child)->resolved_type);
+    if (k->deep) return place && kept_apart(k, ((const Iron_ExprNode *)child)->resolved_type);
     return place && holds_no_handle(child);
 }
 
@@ -10038,20 +10066,36 @@ typedef struct {
 } ReadGuardUses;
 
 static bool guard_use_writes(Ctx *c, const Iron_Node **parents);
+static const Iron_Node *read_guard_write(Ctx *c, const Iron_Node *decl, Iron_Node *in);
 
 static bool read_guard_visit(Iron_Visitor *v, Iron_Node *n) {
     ReadGuardUses *r = v->ctx;
     if (r->write) return false;
     arrput(r->parents, (const Iron_Node *)n);
-    if (n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == r->decl &&
-        guard_use_writes(r->c, r->parents))
-        r->write = n;
+    if (n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == r->decl) {
+        if (guard_use_writes(r->c, r->parents)) r->write = n;
+        /* `for s in x`: what a turn does with `s`. */
+        ptrdiff_t i = arrlen(r->parents) - 1;
+        while (i > 0 && (r->parents[i - 1]->kind == IRON_NODE_FIELD_ACCESS || r->parents[i - 1]->kind == IRON_NODE_INDEX)) i--;
+        const Iron_Node *loop = i > 0 ? r->parents[i - 1] : NULL;
+        if (!r->write && loop && loop->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)loop)->iterable == r->parents[i])
+            r->write = read_guard_write(r->c, loop, (Iron_Node *)loop);
+    }
     return !r->write;
 }
 
 static void read_guard_post(Iron_Visitor *v, Iron_Node *n) {
     ReadGuardUses *r = v->ctx;
     if (arrlen(r->parents) && arrlast(r->parents) == n) (void)arrpop(r->parents);
+}
+
+/* The first use of the binding `decl` under `in` that writes through it. */
+static const Iron_Node *read_guard_write(Ctx *c, const Iron_Node *decl, Iron_Node *in) {
+    ReadGuardUses r = { .c = c, .decl = decl };
+    Iron_Visitor v = { &r, read_guard_visit, read_guard_post };
+    iron_ast_walk(in, &v);
+    arrfree(r.parents);
+    return r.write;
 }
 
 /* handle_use_writes for what a read guard hands out: a function value in it
@@ -10074,12 +10118,9 @@ static bool holds_captured_handle(const Iron_Type *t) {
 /* The guard scan's report of a write through `n`, taken from a read guard. */
 static void read_guard_writes(Ctx *c, GuardScan *gs, const Iron_Node *n, const Iron_Node *bound) {
     if (bound) {
-        ReadGuardUses r = { .c = c, .decl = bound };
-        Iron_Visitor rv = { &r, read_guard_visit, read_guard_post };
-        iron_ast_walk((Iron_Node *)c->fn->decl, &rv);
-        arrfree(r.parents);
-        if (r.write)
-            guard_report(c, r.write,
+        const Iron_Node *write = read_guard_write(c, bound, (Iron_Node *)c->fn->decl);
+        if (write)
+            guard_report(c, write,
                          "this writes an object through a handle taken from a read guard: "
                          "the other readers of the lock are not kept out",
                          "written here", n, "taken from a read guard here",
@@ -10140,14 +10181,14 @@ static bool guard_scan_visit(Iron_Visitor *v, Iron_Node *n) {
                          "`val x = g.get()`");
             return true;
         }
-        Confine k = { .c = c, .decl = parent, .scan = true, .loops = !read,
+        Confine k = { .c = c, .decl = parent, .scan = true, .loops = true,
                       .deep = scan_holds_deep(((const Iron_ExprNode *)n)->resolved_type) };
         Iron_Visitor cv = { &k, confine_visit, confine_post };
         iron_ast_walk((Iron_Node *)c->fn->decl, &cv);
         arrfree(k.parents);
         arrfree(k.closures);
         if (k.deep && (!k.homed || k.escapes)) {
-            Confine flat = { .c = c, .decl = parent, .scan = true, .loops = !read };
+            Confine flat = { .c = c, .decl = parent, .scan = true, .loops = true };
             Iron_Visitor fv = { &flat, confine_visit, confine_post };
             iron_ast_walk((Iron_Node *)c->fn->decl, &fv);
             arrfree(flat.parents);

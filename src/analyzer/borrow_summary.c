@@ -460,6 +460,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     if (src->detaches && !dst->detaches) { dst->detaches = true; changed = true; }
     if (src->block_touches > dst->block_touches) { dst->block_touches = src->block_touches; changed = true; }
     if (src->touches_guarded && !dst->touches_guarded) { dst->touches_guarded = true; changed = true; }
+    if (src->guarded_open && !dst->guarded_open) dst->guarded_open = changed = true;
     if (src->handle_lock && !dst->handle_lock) { dst->handle_lock = true; changed = true; }
     if (src->takes_held && !dst->takes_held) dst->takes_held = changed = true;
     if (src->runs_unknown && !dst->runs_unknown) { dst->runs_unknown = true; changed = true; }
@@ -2070,7 +2071,7 @@ static void read_item(Hint *h, const char *s, size_t len) {
             return;
         }
         if (is_word(name, name_len, "globals") && is_word(arg, arg_len, "guarded")) {
-            sum->touches_guarded = true;
+            sum->touches_guarded = sum->guarded_open = true;
             return;
         }
         if (is_word(name, name_len, "calls-local")) {

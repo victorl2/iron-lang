@@ -60,6 +60,7 @@
  * invent them. */
 
 #include "analyzer/thread_safety.h"
+#include "analyzer/borrow_lent.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_builtins.h"
@@ -4142,10 +4143,17 @@ static bool global_value_is_plain(const Iron_Type *t) {
                  t->kind == IRON_TYPE_STRING);
 }
 
+static void own_guarded(Loans *c, const Iron_Symbol *sym) {
+    if (!iron_borrow_global_is_guarded(sym->decl_node, sym->name)) return;
+    own_flag(c, &c->own->touches_guarded);
+    if (!iron_borrow_type_closed(iron_borrow_global_type(sym->decl_node, sym->name)))
+        own_flag(c, &c->own->guarded_open);
+}
+
 /* The function reads (or writes) the global `ident` names. */
 static void own_global(Loans *c, const Iron_Node *ident, bool write) {
     const Iron_Symbol *sym = ((const Iron_Ident *)ident)->resolved_sym;
-    if (iron_borrow_global_is_guarded(sym->decl_node, sym->name)) own_flag(c, &c->own->touches_guarded);
+    own_guarded(c, sym);
     if (iron_borrow_summary_add_global(c->own, sym->decl_node, sym->name, write, c->root,
                                        c->keep))
         c->own_changed = true;
@@ -4177,7 +4185,7 @@ static void own_changes(Loans *c, int slot) {
 
 static void own_changed_global(Loans *c, const Iron_Node *ident) {
     const Iron_Symbol *sym = ((const Iron_Ident *)ident)->resolved_sym;
-    if (iron_borrow_global_is_guarded(sym->decl_node, sym->name)) own_flag(c, &c->own->touches_guarded);
+    own_guarded(c, sym);
     if (iron_borrow_summary_add_changed_global(c->own, sym->decl_node, sym->name, c->root, c->keep))
         c->own_changed = true;
 }
@@ -4746,6 +4754,7 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (k.s->writes_globals) own_flag(c, &c->own->writes_globals);
         if (k.s->detaches) own_flag(c, &c->own->detaches);
         if (k.s->touches_guarded) own_flag(c, &c->own->touches_guarded);
+        if (k.s->guarded_open) own_flag(c, &c->own->guarded_open);
         if (k.s->handle_lock) own_flag(c, &c->own->handle_lock);
         if (k.s->takes_held) own_flag(c, &c->own->takes_held);
         if (k.s->runs_unknown) own_flag(c, &c->own->runs_unknown);
@@ -5538,6 +5547,7 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl, bool fields) {
     if (s->writes_globals) own_flag(c, &c->own->writes_globals);
     if (s->detaches) own_flag(c, &c->own->detaches);
     if (s->touches_guarded) own_flag(c, &c->own->touches_guarded);
+    if (s->guarded_open) own_flag(c, &c->own->guarded_open);
     if (s->handle_lock) own_flag(c, &c->own->handle_lock);
     if (s->takes_held) own_flag(c, &c->own->takes_held);
     if (s->runs_unknown) own_flag(c, &c->own->runs_unknown);

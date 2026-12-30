@@ -393,6 +393,9 @@ const struct Iron_Type *iron_borrow_type_of_global(const Iron_Node *global_decl,
 /* A value of the type holds nothing that leads to an object, at any depth:
  * no handle, pointer, view, closure, interface value or lock. */
 bool iron_borrow_type_inert(const struct Iron_Type *t);
+/* The same for a value that may also hold handles to objects that never
+ * change, and locks, channels and atomics of such values. */
+bool iron_borrow_type_closed(const struct Iron_Type *t);
 /* May a value of the type lead to an object of the declaration `object`
  * through a handle? True for whatever does not show what it holds. */
 bool iron_borrow_type_may_hold(const struct Iron_Type *t, const void *object);

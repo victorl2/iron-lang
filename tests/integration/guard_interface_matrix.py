@@ -174,10 +174,13 @@ def twins():
     # A read guard: what is written through it is not ordered with the others.
     for want, name, use in (('over', 'see', 'if m.read().get().see() < 0 { return }'),
                             ('reject', 'up', 'for i in range(20000) { m.read().get().up() }'),
+                            ('accept', 'each_plain', 'val g = m.read()\nval x = g.get()\nfor s in x { if s.c.v < 0 { return } }'),
+                            ('reject', 'each_place', 'val g = m.read()\nval x = g.get()\nfor s in x { s.c.v += 1 }'),
                             ('reject', 'each_up', 'val g = m.read()\nval x = g.get()\nfor s in x { ups(s) }'),
                             ('reject', 'cell', 'bump(m.read().get().cell())')):
-        for t in ('Sh', 'Cs'):
-            yield want, f'read.{name}.{t}', program(HEAD + MADE[t] + HELP.replace('%T', t), *((f'RWLock[[shared {t}]]', '[made()]') if name == 'each_up' else (f'RWLock[shared {t}]', 'made()')), use)
+        # (An interface shows no fields.)
+        for t in ('Cs',) if '.c.v' in use else ('Sh', 'Cs'):
+            yield want, f'read.{name}.{t}', program(HEAD + MADE[t] + HELP.replace('%T', t), *((f'RWLock[[shared {t}]]', '[made()]') if name.startswith('each') else (f'RWLock[shared {t}]', 'made()')), use)
 
 
 def alone():
@@ -220,6 +223,66 @@ func lg() -> shared Log {
 '''
     yield 'accept', 'global.plain', program(HEAD + logged, 'Mutex[shared Log]', 'lg()', 'm.lock().get().plain()')
     yield 'reject', 'global.handle', program(HEAD + logged, 'Mutex[shared Log]', 'lg()', 'm.lock().get().other()\nbump(loose)')
+    # What a global lock or channel holds decides, and so does a handle to an
+    # object that never changes. `Lx` is asked with each as `out`.
+    for want, name, decl, use in (
+            ('accept', 'mutex', 'val gl = Mutex(0)', 'gl.lock().set(self.c.v)'),
+            ('accept', 'rwlock', 'val gl = RWLock([1])', 'if gl.read().get().len() < 0 { return }'),
+            ('accept', 'atomic', 'val gl = AtomicInt.new(0)', 'gl.add(1)'),
+            ('accept', 'channel', 'val gl = Channel[Int](100000)', 'gl.send(1)'),
+            ('accept', 'frozen', 'object Fix { val n: Int }\nval gl = shared Fix(1)', 'self.c.v += gl.n'),
+            ('reject', 'mutex_of_cell', 'val gl = Mutex(shared Cell(0))', 'gl.lock().set(self.c)'),
+            ('reject', 'mutex_of_list', 'val gl = Mutex([shared Cell(0)])', 'gl.lock().set([self.c])'),
+            ('reject', 'mutex_of_optional', 'val gl = Mutex[shared Cell?](null)', 'gl.lock().set(self.c)'),
+            ('reject', 'mutex_of_interface', 'val gl = Mutex[[shared Out]]([])', 'gl.lock().set([])'),
+            ('reject', 'channel_of_cell', 'val gl = Channel[shared Cell](100000)', 'gl.send(self.c)'),
+            ('reject', 'lock_in_object', 'object App { val m: Mutex[shared Cell] }\nval gl = shared App(Mutex(shared Cell(0)))', 'gl.m.lock().set(self.c)'),
+            ('reject', 'lock_in_lock', 'val gl = Mutex(shared Mutex(shared Cell(0)))', 'gl.lock().get().lock().set(self.c)')):
+        t = f'''{decl}
+interface Out {{ func out() }}
+object Lx impl Out {{
+    var c: shared Cell
+    init() {{ self.c = shared Cell(0) }}
+    func out() {{ {use} }}
+}}
+func lx() -> shared Out {{
+    val x: Out = Lx()
+    return shared x.take()
+}}
+'''
+        yield want, 'guarded.' + name, program(HEAD + t, 'Mutex[shared Out]', 'lx()', 'm.lock().get().out()')
+    given = '''object Fix { val n: Int }
+interface Out {
+    func put(ch: shared Channel[Int], f: shared Fix)
+    func keep(l: shared Mutex[shared Cell])
+    readonly func last() -> shared Fix
+}
+object Lx impl Out {
+    var c: shared Cell
+    var f: shared Fix
+    init() {
+        self.c = shared Cell(0)
+        self.f = shared Fix(1)
+    }
+    func put(ch: shared Channel[Int], f: shared Fix) {
+        self.f = f
+        ch.send(f.n)
+    }
+    func keep(l: shared Mutex[shared Cell]) { l.lock().set(self.c) }
+    readonly func last() -> shared Fix { return self.f }
+}
+func lx() -> shared Out {
+    val x: Out = Lx()
+    return shared x.take()
+}
+val one = shared Fix(2)
+val out = shared Channel[Int](100000)
+val safe = shared Mutex(shared Cell(0))
+'''
+    for want, name, use in (('accept', 'given.frozen', 'm.lock().get().put(out, one)'),
+                            ('accept', 'gives.frozen', 'val f = m.lock().get().last()\nif f.n < 0 { return }'),
+                            ('reject', 'given.lock', 'm.lock().get().keep(safe)')):
+        yield want, name, program(HEAD + given, 'Mutex[shared Out]', 'lx()', use)
     # By value, in an object and in a handle to one.
     held = 'object Crate {\n    var s: Sh\n    init() { self.s = Cs(shared Cell(0)) }\n}\n'
     by = 'Mutex[shared Crate]'
