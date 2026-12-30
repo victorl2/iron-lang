@@ -46,7 +46,7 @@ func names(n: Int) {
     val sent = send(n)                                               -- WARN
     val typed: Result[Int, Fault] = send(n)                          -- WARN
     val void_ok = post()                                             -- WARN
-    val file = IO.delete_file("/nonexistent-dir/x")                  -- WARN
+    val file = IO.remove("/nonexistent-dir/x")                  -- WARN
     var again = send(n)                                              -- WARN
     again = send(n + 1)
     var only_set: Result[Int, Fault] = Result.Ok(0)                  -- WARN

@@ -20,6 +20,7 @@
 
 #include "lsp/facade/compile.h"
 #include "lsp/facade/nav/nav_common.h"
+#include "lsp/facade/nav/visibility.h"
 #include "lsp/server/cancel.h"
 #include "lsp/server/server.h"
 #include "lsp/store/document.h"
@@ -550,6 +551,8 @@ static void construct_hints(HintCtx *c, Iron_ObjectDecl *od, Iron_Node **args,
         }
     }
     if (has_init || od->field_count <= 0) return;
+    if (ilsp_vis_library_private_constructor(p, od) &&
+        !ilsp_facade_is_stdlib_path(c->doc->uri)) return;
     const char **names = (const char **)iron_arena_alloc(
         c->walk_arena, sizeof(const char *) * (size_t)od->field_count, _Alignof(const char *));
     if (!names) return;
@@ -573,6 +576,8 @@ static bool hint_visit(Iron_Visitor *v, Iron_Node *n) {
         if (call->callee && call->callee->kind == IRON_NODE_IDENT) {
             const Iron_Symbol *sym = ((Iron_Ident *)call->callee)->resolved_sym;
             Iron_Node *d = sym ? sym->decl_node : NULL;
+            if (ilsp_vis_library_private(c->program, d, NULL) &&
+                !ilsp_facade_is_stdlib_path(c->doc->uri)) return true;
             if (d && d->kind == IRON_NODE_FUNC_DECL) {
                 Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
                 param_hints(c, fd->params, fd->param_count, call->args, call->arg_count);
