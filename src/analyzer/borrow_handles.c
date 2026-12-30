@@ -1521,6 +1521,8 @@ bool iron_borrow_call_leaves_shared(const Iron_BorrowSummaries *table, const Iro
     bool stub = c.decl && iron_origin_is_library_stub(c.decl->span.filename);
     bool leaves = c.s && !c.s->incomplete && !c.s->runs_any && !c.s->runs_unknown && !c.s->unfollowed_call &&
                   !c.s->calls_field &&
+                  /* (An object a lock holds has no name among these writes.) */
+                  !c.s->takes_held && !c.s->touches_guarded && !c.s->handle_lock &&
                   (is_signature(&c, n) ? c.s->all_in_view : c.told && (stub || !c.s->declared)) &&
                   (!stub || iron_stub_borrow_version(c.decl->span.filename) >= IRON_STUB_SHARED_WRITES_FORMAT);
     for (int k = 0; leaves && k < c.s->param_count; k++) leaves = !c.s->params[k].shared_writes && !c.s->params[k].calls;
