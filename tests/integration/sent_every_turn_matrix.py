@@ -451,6 +451,13 @@ func rec(b: shared Bx, k: Int) {
     b.a = %s
 }
 func put(b: shared Bx) { b.a = %s }
+func eat(d: Dd) { println("e") }
+func mk(b: shared Bx) -> Dd { return Dd(b) }
+func odd(i: Int) -> Bool { return i < 3 }
+enum En {
+    One(Dd),
+    No
+}
 '''
     old, new = [], []
     for value, into in (('.s', old), ('new', new)):
@@ -460,7 +467,10 @@ func put(b: shared Bx) { b.a = %s }
                       ('counted', 'val k = num(b) + 1\nprintln("{k}")'), ('matched', 'match num(b) {\n    1 -> { println("1") }\n    else -> { println("2") }\n}'),
                       ('recursive', 'rec(b, 2)'), ('function_value', 'val f = put\nf(b)'), ('interface', 'var k: Bk = By(1)\nk.go(b)'), ('init', 'println("{Up(b).n}")'),
                       ('each', 'val bs = [b]\nbs.forEach(put)'), ('scope', 'if true {\n    val d = Dd(b)\n    println("{d.b.a.v}")\n}'),
-                      ('cleared', 'var ds = [Dd(b)]\nds.clear()'), ('replaced', 'var ds = [Dd(b)]\nds = []\nprintln("{ds.len()}")')):
+                      ('cleared', 'var ds = [Dd(b)]\nds.clear()'), ('replaced', 'var ds = [Dd(b)]\nds = []\nprintln("{ds.len()}")'),
+                      ('given_for_a_moment', 'eat(Dd(b))'), ('made_for_nothing', 'mk(b)'), ('result_replaced', 'var d = mk(b)\nval q = shared Bx(shared Acc(0), shared Acc(1))\nd = mk(q)'),
+                      ('scope_under_a_condition', 'if odd(1) {\n    val d = Dd(b)\n    println("{d.b.a.v}")\n}'),
+                      ('part_of_a_match', 'match En.One(Dd(b)) {\n    En.One(d) -> { println("m") }\n    En.No -> { println("n") }\n}')):
         setup = 'val b = shared Bx(shared Acc(0), shared Acc(1))'
         after = f'\n{how}\nval ys = [z, b.a]\nfor c in ys {{ ch.send(c) }}' + '\nfor i in range(2) { ch.send(shared Acc(i)) }'
         R('unread.' + name, 'b.a = shared Acc(2)\nb.s = shared Acc(3)\nval z = b.s' + after, setup, old[0])
@@ -469,6 +479,12 @@ func put(b: shared Bx) { b.a = %s }
         text = 'for c in ys { ch.send(c) }' if into is R else 'for i in range(2) { ch.send(ys[i]) }'
         into(f'unread.deferred.{name}', f'b.a = shared Acc(2)\nb.s = shared Acc(3)\nval z = b.{"s" if into is R else "a"}\nif true {{ defer b.a = {value} }}\nval ys = [z, b.a]\n{text}'
              '\nfor i in range(2) { ch.send(shared Acc(i)) }', 'val b = shared Bx(shared Acc(0), shared Acc(1))', old[0])
+    # A `var` parameter that is a field has two names in the body.
+    var_fld = 'func sv(var x: shared Acc, b: shared Bx) -> shared Acc {\n    x = %s\n    return b.a\n}\n'
+    for name, value, into in (('same', 'b.s', R), ('new', 'shared Acc(6)', A)):
+        text = 'for c in ys { ch.send(c) }' if into is R else 'for i in range(2) { ch.send(ys[i]) }'
+        into(f'unread.var_field.{name}', f'b.a = shared Acc(2)\nb.s = shared Acc(3)\nval z = b.s\nval y = sv(b.a, b)\nval ys = [z, y]\n{text}'
+             '\nfor i in range(2) { ch.send(shared Acc(i)) }', 'val b = shared Bx(shared Acc(0), shared Acc(1))', old[0] + var_fld % value)
     # A condition that comes again, and a number that is a `Bool`.
     A('if.and_then_not', 'val c = odd(1)\nif c { xs[1] = xs[0] }\nif not c { for i in range(2) { ch.send(xs[i]) } }', two + REST.replace('range(3)', 'range(4)'), odd)
     gb = f'func g(ch: {CH}, xs: {LIST}, b: Bool) {{ for i in range(2) {{ if b {{ ch.send(xs[i]) }} }} }}\n'

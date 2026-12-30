@@ -111,6 +111,8 @@ typedef struct {
     int               made, steps, limit, loops, depth;
     int               lent;     /* steps of the bodies that were run, which are not taken from the others */
     int               unsure;   /* branches around that are not known */
+    bool              blocks;   /* a `drop` or a `copy` block runs somewhere in the function (after_blocks) */
+    NodeSet          *ending;   /* the statements that were asked about: does one run in it? */
     int               branch;   /* a list of an earlier one is kept as it is */
     int               guess;    /* conditions around, that are not known and may tell the turns apart */
     bool              may_leave;   /* the way may have ended at something that is not known */
@@ -153,6 +155,7 @@ typedef struct {
     int               closures;
     bool              found;
     bool              odd;        /* something in it runs at another time */
+    bool              blocks;     /* a `drop` or a `copy` block runs in it */
 } Scan;
 
 static bool is_closure(const Iron_Node *n) {
@@ -254,6 +257,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
         s->closures++;
         s->odd = true;
     }
+    if (s->r->ask && (s->r->ask->ends(s->r->ask->ctx, n, false) || s->r->ask->ends(s->r->ask->ctx, n, true))) s->blocks = true;
     if (!s->found && n == s->r->at) {
         s->found = true;
         for (ptrdiff_t i = 0; i < arrlen(s->parents); i++) arrput(s->r->way, s->parents[i]);
@@ -278,14 +282,15 @@ static bool scan_callee(Run *r, const Iron_Node *decl, const Iron_SentCall *c) {
     Iron_Visitor v = { &s, scan_visit, scan_post };
     iron_ast_walk((Iron_Node *)decl, &v);
     arrfree(s.parents);
-    hmput(r->read, decl, !s.odd);
-    return !s.odd;
+    hmput(r->read, decl, !s.odd && !s.blocks);
+    return !s.odd && !s.blocks;
 }
 
 static void scan(Run *r) {
     Scan s = { .r = r };
     Iron_Visitor v = { &s, scan_visit, scan_post };
     iron_ast_walk((Iron_Node *)r->decl, &v);
+    r->blocks = s.blocks;
     arrfree(s.parents);
     for (ptrdiff_t i = 0; i < arrlen(r->way); i++) hmput(r->on_way, r->way[i], true);
 }
@@ -781,6 +786,7 @@ static void forget(Run *r, const Iron_Node *n) {
         drop_fields(r);
         return;
     }
+    if (r->blocks) drop_fields(r);   /* (a value that is declared in there ends in there) */
     Iron_Visitor fv = { r, forget_fields_visit, NULL };
     if (arrlen(r->fields)) iron_ast_walk((Iron_Node *)n, &fv);
     visit_calls(r, n);
@@ -817,9 +823,18 @@ static bool run_body(Run *r, const Iron_Node *call, const Val *self, Val *out) {
     if (!body || c.decl == r->decl) return false;
     for (ptrdiff_t i = 0; i < arrlen(r->calls); i++)
         if (r->calls[i] == c.decl) return false;
+    if (!scan_callee(r, c.decl, &c)) return false;
+    for (int i = 0; i < c.count; i++) {
+        /* (A field, an element or a global that the body changes has another name in it.) */
+        const Iron_Node *d = c.args[i] && c.args[i]->kind == IRON_NODE_IDENT ? decl_of(c.args[i]) : NULL;
+        if (((const Iron_Param *)c.params[i])->is_var && (!d || is_open(r, d))) return false;
+        for (int k = 0; d && k < i; k++)
+            if (c.args[k] && c.args[k]->kind == IRON_NODE_IDENT && decl_of(c.args[k]) == d &&
+                (((const Iron_Param *)c.params[i])->is_var || ((const Iron_Param *)c.params[k])->is_var))
+                return false;
+    }
     for (int i = 0; i < c.count; i++) visit_calls(r, c.args[i]);
     if (!self) visit_calls(r, c.receiver);
-    if (!scan_callee(r, c.decl, &c)) return false;
     Val on = self ? *self : c.receiver ? eval(r, c.receiver) : (Val){ 0 };
     Val *given = NULL;
     for (int i = 0; i < c.count; i++) {
@@ -848,8 +863,6 @@ static bool run_body(Run *r, const Iron_Node *call, const Val *self, Val *out) {
     if (c.self) set_slot(r, c.self, on);
     for (int i = 0; i < c.count; i++) set_slot(r, c.params[i], given[i]);
     (void)run(r, body);
-    for (int i = 0; i < c.count; i++)
-        if (r->ask->ends(r->ask->ctx, c.params[i], true)) drop_fields(r);
     arrsetlen(r->calls, arrlen(r->calls) - 1);
     bool done = r->exact && !r->stop;
     if (out) *out = done ? r->ret : (Val){ 0 };
@@ -874,7 +887,6 @@ static bool run_body(Run *r, const Iron_Node *call, const Val *self, Val *out) {
             const Slot *s = slot_of(r, c.params[i]);
             Val v = s ? s->val : (Val){ 0 };
             if (d && v.kind != V_PLACE) set_slot(r, d, v);
-            else if (!d) drop_fields(r);
         }
         arrfree(before);
     } else {
@@ -1096,12 +1108,12 @@ static After run_for(Run *r, const Iron_ForStmt *f) {
         }
         if (!f->var_name2) set_slot(r, d, range ? number(i) : list.kind == V_LIST ? r->lists[list.n].items[i] : (Val){ 0 });
         a = run(r, f->body);
-        if (arrlen(r->fields) && r->ask->ends(r->ask->ctx, d, true)) drop_fields(r);
+        if (r->blocks) drop_fields(r);
         /* (The turns of a parallel `for` do not see each other's end.) */
         if (f->is_parallel) a = NEXT;
     }
     if (!known) forget(r, f->body);
-    if (r->ask->ends(r->ask->ctx, d, true)) drop_fields(r);
+    if (r->blocks) drop_fields(r);
     r->long_range = was;
     return loop_ends(r, known ? a : NEXT, from);
 }
@@ -1195,8 +1207,43 @@ static bool run_change(Run *r, const Iron_MethodCallExpr *mc, Val *out) {
     return true;
 }
 
+typedef struct { Run *r; const Iron_Node *top; bool found; } Ending;
+
+static bool ending_visit(Iron_Visitor *v, Iron_Node *n) {
+    Ending *e = v->ctx;
+    /* (What the statement declares ends with its block, which asks for it.) */
+    bool declares = n == e->top && (n->kind == IRON_NODE_VAL_DECL || n->kind == IRON_NODE_VAR_DECL);
+    if (e->r->ask->ends(e->r->ask->ctx, n, false) || (!declares && e->r->ask->ends(e->r->ask->ctx, n, true))) e->found = true;
+    return !e->found;
+}
+
+/* A `drop` or `copy` block that runs anywhere in the statement may have put
+ * another object in a field: for a value that was made for a moment, one that
+ * is replaced, a part that a `match` named, a local of a branch. */
+static void after_blocks(Run *r, const Iron_Node *n) {
+    if (!r->blocks || !arrlen(r->fields)) return;
+    ptrdiff_t at = hmgeti(r->ending, n);
+    bool ends = at >= 0 && r->ending[at].value;
+    if (at < 0) {
+        Ending e = { r, n, false };
+        Iron_Visitor v = { &e, ending_visit, NULL };
+        iron_ast_walk((Iron_Node *)n, &v);
+        hmput(r->ending, n, e.found);
+        ends = e.found;
+    }
+    if (ends) drop_fields(r);
+}
+
+static After run_statement(Run *r, const Iron_Node *n);
+
 static After run(Run *r, const Iron_Node *n) {
     if (!n || r->stop) return NEXT;
+    After a = run_statement(r, n);
+    if (n->kind != IRON_NODE_BLOCK) after_blocks(r, n);
+    return a;
+}
+
+static After run_statement(Run *r, const Iron_Node *n) {
     const Iron_Node *first = n->kind == IRON_NODE_IF      ? ((const Iron_IfStmt *)n)->condition
                              : n->kind == IRON_NODE_WHILE ? ((const Iron_WhileStmt *)n)->condition
                              : n->kind == IRON_NODE_FOR   ? ((const Iron_ForStmt *)n)->iterable
@@ -1275,7 +1322,7 @@ static After run(Run *r, const Iron_Node *n) {
         }
         case IRON_NODE_MATCH: {
             const Iron_MatchStmt *m = (const Iron_MatchStmt *)n;
-            if (r->ask->ends(r->ask->ctx, n, true)) drop_fields(r);
+            if (r->blocks) drop_fields(r);
             if (m->subject && in_set(r->on_way, m->subject)) (void)reach_in(r, m->subject);
             Val on = m->subject ? eval(r, m->subject) : (Val){ 0 };
             bool known = on.kind == V_INT;
@@ -1284,12 +1331,16 @@ static After run(Run *r, const Iron_Node *n) {
                 Val at = known && mc && mc->pattern && mc->pattern->kind == IRON_NODE_INT_LIT ? eval(r, mc->pattern) : (Val){ 0 };
                 if (at.kind == V_INT && at.n == on.n) {
                     After a = run(r, mc->body);
-                    if (r->ask->ends(r->ask->ctx, n, true)) drop_fields(r);
+                    if (r->blocks) drop_fields(r);
                     return a;
                 }
                 known &= at.kind == V_INT;
             }
-            if (known) return m->else_body ? run(r, m->else_body) : NEXT;
+            if (known) {
+                After a = m->else_body ? run(r, m->else_body) : NEXT;
+                if (r->blocks) drop_fields(r);
+                return a;
+            }
             for (int i = 0; i < m->case_count; i++)
                 if (m->cases[i] && m->cases[i]->kind == IRON_NODE_MATCH_CASE) maybe(r, ((const Iron_MatchCase *)m->cases[i])->body, true);
             maybe(r, m->else_body, true);
@@ -1436,6 +1487,7 @@ static void run_free(Run *r) {
     hmfree(r->parts);
     hmfree(r->read);
     hmfree(r->bound);
+    hmfree(r->ending);
     hmfree(r->on_way);
     hmfree(r->wild);
     hmfree(r->mutated);
