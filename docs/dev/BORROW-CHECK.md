@@ -4870,10 +4870,21 @@ can order two threads there:
   the body one turn may write and then let the others go on. Such a place
   counts as ordered. A place every turn comes to with no lock behind it is
   a race whatever follows.
-- *Later.* A `drop` or `copy` block, a function that is only named, a
-  lambda and a deferred statement run at a time the place does not show:
-  any use of a lock in the body orders them, and so does a call of code not
-  in view that is given a function.
+- *Later.* A `drop` block, a function that is only named, a lambda and a
+  deferred statement run at a time the place does not show: any use of a lock
+  in the body orders them, and so does a call of code not in view that is
+  given a function.
+- *Copies.* A `copy` block runs where the copy is made, and is judged there
+  as a call is (`iron_borrow_copy_time`): `x.copy()` of a name or a part of a
+  value, a name that is bound, assigned, put in a list, a tuple, an enum or an
+  object, a parameter that is given back, and what a lambda or a task
+  captures. A value without a name is moved and copies nothing. When the
+  value may lack the part with the block (an element of a list or a map, an
+  optional, a variant, one implementor of several), the place counts as one
+  that only some runs come to. Any other expression whose type has the block
+  is judged as *later*: the lists of blocks are made by type and name it also
+  where nothing is copied. `turn_copy_block_matrix.py` counts what each
+  spelling copies and holds the rule to it; what it leaves is #4044.
 
 - *Whose.* A lock that the turn made orders nobody. A name of the body leads
   to the locks of all it is bound to, given, or has put into it, under any
