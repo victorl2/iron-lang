@@ -360,6 +360,11 @@ struct IronLIR_Instr {
              * capture of the function it was made in only, so inlining
              * clears it (#3149). */
             int         capture;
+            /* The slot a value is moved into by `take()` (#3830). A read of
+             * the variable it was moved from names that variable wherever an
+             * address is taken, and the variable is zeroed and may be
+             * assigned again: no read of this slot is replaced by it. */
+            bool        holds_moved;
         } alloca;
 
         /* IRON_LIR_LOAD */

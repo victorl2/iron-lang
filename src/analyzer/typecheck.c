@@ -598,12 +598,23 @@ static const char *names_help(TypeCtx *ctx, const char *what, const char *owner,
     return r;
 }
 
+/* A constructor or static call written for the rejected declaration
+ * cannot tell us the type of its result. Keep checking its arguments. */
+static bool rejected_object_call(TypeCtx *ctx, Iron_Node *recv) {
+    if (!ctx->program || !ctx->program->rejected_objects ||
+        !recv || recv->kind != IRON_NODE_IDENT) return false;
+    Iron_Ident *id = (Iron_Ident *)recv;
+    return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE &&
+           iron_object_rejected(ctx->program, id->name) && iron_stdlib_origin_classify(id->span.filename) == 0;
+}
+
 /* A type name declared twice, typically a user type named like a standard
  * library one (`object Box`): E0201 already reports it, and every use then
  * resolved to the other declaration, so "no field 'n' on type 'Box'"
  * followed at each use (#322). */
 static bool type_name_declared_twice(TypeCtx *ctx, const char *name) {
     if (!ctx->program || !name) return false;
+    if (iron_object_rejected(ctx->program, name)) return true;
     /* Called for every field access, so the declarations are counted once
      * rather than walked per call (#1592). */
     int count = ctx->program->decl_count;
@@ -710,6 +721,8 @@ static void move_kept_match_value(TypeCtx *ctx, Iron_Node **slot);
 static Iron_Ident *match_value_read(TypeCtx *ctx, Iron_Node **slot);
 static void check_block_stmts(TypeCtx *ctx, Iron_Node **stmts, int count);
 static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node);
+static void enter_decl(TypeCtx *ctx, Iron_Scope *global, Iron_Node *decl);
+
 static bool lambda_omits_types(const Iron_Node *n);
 static void unify_generic(Iron_Node *ann_node, Iron_Type *actual,
                           Iron_Node **gps, int ngp, Iron_Type **bind);
@@ -3966,6 +3979,7 @@ static bool collect_assigned_visit(Iron_Visitor *v, Iron_Node *n) {
 
 static char hash_container_kind(const Iron_Type *t);
 static bool is_task_handle(const Iron_Type *type);
+static bool match_value_is_plain(const Iron_Type *t);
 
 /* Does `name.take()` leave null in the binding (#1473)? An optional `var`
  * parameter or global whose value is moved out; a list, a map, a set and a
@@ -4606,7 +4620,8 @@ static void check_expr_operands_keep_narrowing(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
             Iron_Node **ops = NULL;
-            arrput(ops, mc->object);
+            /* `T.m(x, a)`: `x` is the receiver, used where it lives (#3635). */
+            if (!mc->receiver_is_arg) arrput(ops, mc->object);
             for (int i = 0; i < mc->arg_count; i++) arrput(ops, mc->args[i]);
             check_operands_keep_narrowing(ctx, ops, (int)arrlen(ops), true);
             arrfree(ops);
@@ -7809,6 +7824,67 @@ static void report_init_on_value(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     emit_error(ctx, IRON_ERR_INIT_ON_VALUE, mc->span, msg, help);
 }
 
+/* `Result.is_ok()`: the receiver is the type's name, not a value. */
+static bool receiver_names_type(const Iron_Node *recv) {
+    if (!recv || recv->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)recv;
+    return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE;
+}
+
+/* A few native wrappers still declare self for a namespace call. The
+ * namespace shims take no receiver at the C boundary. On types that also
+ * have instance methods, only the listed shims omit or ignore self.
+ * In particular a return type of T does not make T.m a constructor. */
+static bool stdlib_implicit_receiver(const Iron_MethodDecl *md) {
+    if (!md->type_name || !md->method_name || !md->body ||
+        md->body->kind != IRON_NODE_BLOCK || ((Iron_Block *)md->body)->stmt_count ||
+        !iron_stdlib_origin_is_stub_file(md->span.filename) ||
+        iron_origin_is_library_stub(md->span.filename)) return false;
+    static const char *const namespaces[] = {
+        "Audio", "Draw", "Files", "Gamepad", "Gestures", "Keyboard", "Math", "Mouse", "RMath",
+        "Random", "Text", "Touch", "Window",
+    };
+    for (size_t i = 0; i < sizeof(namespaces) / sizeof(*namespaces); i++)
+        if (!strcmp(namespaces[i], md->type_name)) return true;
+
+    static const char *const functions[] = {
+        "Arena.new", "Arena.synchronized", "AudioStream.load",
+        "AudioStream.set_buffer_size_default", "Font.default", "Font.from_image",
+        "Font.from_memory", "Font.gen_image_atlas", "Font.load", "Font.load_data",
+        "Font.load_ex", "Font.unload_data", "Image.cellular", "Image.checked", "Image.color",
+        "Image.from_screen", "Image.from_texture", "Image.gradient_linear",
+        "Image.gradient_radial", "Image.gradient_square", "Image.load", "Image.load_anim",
+        "Image.load_anim_from_memory", "Image.load_from_memory", "Image.load_raw",
+        "Image.perlin_noise", "Image.text", "Image.text_ex", "Image.white_noise",
+        "Material.default", "Material.load", "Mesh.cone", "Mesh.cube", "Mesh.cubicmap",
+        "Mesh.cylinder", "Mesh.heightmap", "Mesh.hemi_sphere", "Mesh.knot", "Mesh.plane",
+        "Mesh.poly", "Mesh.sphere", "Mesh.torus", "Model.from_mesh", "Model.load",
+        "ModelAnimation.load", "ModelAnimation.unload_all", "Music.load",
+        "Music.load_from_memory", "RenderTexture.load", "Shader.load", "Shader.load_from_memory",
+        "Sound.from_wave", "Sound.load", "String.from_byte", "Texture.load",
+        "Texture.load_cubemap", "Wave.load", "Wave.load_from_memory",
+    };
+    size_t n = strlen(md->type_name);
+    for (size_t i = 0; i < sizeof(functions) / sizeof(*functions); i++) {
+        const char *f = functions[i];
+        if (!strncmp(f, md->type_name, n) && f[n] == '.' &&
+            !strcmp(f + n + 1, md->method_name)) return true;
+    }
+    return false;
+}
+
+static void report_missing_receiver(TypeCtx *ctx, Iron_MethodCallExpr *mc,
+                                    const char *type_name) {
+    char msg[256], help[320];
+    snprintf(msg, sizeof(msg), "'%s' is a method of '%s' and needs a value to call it on",
+             mc->method ? mc->method : "?", type_name ? type_name : "?");
+    snprintf(help, sizeof(help),
+             "call it on a value (`x.%s(...)`), or declare it `static func %s` "
+             "if it does not use `self`",
+             mc->method ? mc->method : "m", mc->method ? mc->method : "m");
+    emit_error(ctx, IRON_ERR_METHOD_ON_TYPE, mc->span, msg, help);
+}
+
 /* Argument check for a call that resolved to method `md`.
  * via_type: the call names the type (`T.m(...)`). Lowering then treats
  * `T.m(x, ...)` as `x.m(...)` when the argument count covers the receiver
@@ -7816,6 +7892,7 @@ static void report_init_on_value(TypeCtx *ctx, Iron_MethodCallExpr *mc,
  * (the stdlib module convention, `Math.sqrt(x)`). The check mirrors that. */
 static bool check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                    Iron_MethodDecl *md, bool via_type) {
+    mc->receiver_is_arg = false;
     if (md->is_array_extension) return false;
     /* An init makes an object: it writes every field without releasing
      * what the field held and is not counted as a change of the object.
@@ -7860,6 +7937,7 @@ static bool check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             ctx, ((Iron_Param *)md->params[0])->type_ann);
         Iron_Type *a0 = ((Iron_ExprNode *)mc->args[0])->resolved_type;
         args_include_receiver = self_t && a0 && iron_type_equals(self_t, a0);
+        mc->receiver_is_arg = args_include_receiver && !md->is_init;
         /* `T.init(x, ...)` with one argument more than the init takes and
          * an `x` of type T is the same call spelled on the type. */
         if (args_include_receiver && md->is_init) {
@@ -7867,21 +7945,9 @@ static bool check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             return true;
         }
     }
-    /* `T.m()` on a method of a program's own type: the call has no value
-     * for `self`, and the method used to run on an uninitialized one. The
-     * standard library's namespace objects (`Math.sqrt(x)`) keep the
-     * module convention. */
     if (via_type && iron_method_recv_count(md) == 1 && !args_include_receiver &&
-        !md->is_init && !md->is_iface_default &&
-        iron_stdlib_origin_classify(md->span.filename) == 0) {
-        char msg[256], help[320];
-        snprintf(msg, sizeof(msg), "'%s' is a method of '%s' and needs a value to call it on",
-                 md->method_name ? md->method_name : "?", md->type_name ? md->type_name : "?");
-        snprintf(help, sizeof(help),
-                 "call it on a value (`x.%s(...)`), or declare it `static func %s` "
-                 "if it does not use `self`",
-                 md->method_name ? md->method_name : "m", md->method_name ? md->method_name : "m");
-        emit_error(ctx, IRON_ERR_METHOD_ON_TYPE, mc->span, msg, help);
+        !md->is_init && !md->is_iface_default && !stdlib_implicit_receiver(md)) {
+        report_missing_receiver(ctx, mc, md->type_name);
         return false;
     }
     if (md->generic_param_count > 0) return false;
@@ -8392,6 +8458,10 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, "unknown SIMD method", NULL);
             return intr_error(mc);
         }
+        if (receiver_names_type(mc->object)) {
+            report_missing_receiver(ctx, mc, ((Iron_Ident *)mc->object)->name);
+            return intr_error(mc);
+        }
         Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
         Iron_Type *result = recv_t;
         int argc = op->id == IRON_INTR_SIMD_WITH || op->id == IRON_INTR_SIMD_STORE ||
@@ -8533,6 +8603,14 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             return intr_error(mc);
         }
         return NULL;
+    }
+    /* Static intrinsics were handled before resolving a value receiver.
+     * The key methods below also look for a declared method and diagnose
+     * a type used as a value themselves. */
+    if (info->id != IRON_INTR_KEY_HASH && info->id != IRON_INTR_KEY_EQUALS &&
+        receiver_names_type(mc->object)) {
+        report_missing_receiver(ctx, mc, ((Iron_Ident *)mc->object)->name);
+        return intr_error(mc);
     }
     Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
     Iron_Type *bool_t = iron_type_make_primitive(IRON_TYPE_BOOL);
@@ -9645,13 +9723,6 @@ static void prefer_expected_instance(TypeCtx *ctx, Iron_Node *tmpl, Iron_Type *e
     for (int i = 0; i < ngp; i++) bind[i] = iargs[i];
 }
 
-/* `Result.is_ok()`: the receiver is the type's name, not a value. */
-static bool receiver_names_type(const Iron_Node *recv) {
-    if (!recv || recv->kind != IRON_NODE_IDENT) return false;
-    const Iron_Ident *id = (const Iron_Ident *)recv;
-    return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE;
-}
-
 static bool object_declares_method(TypeCtx *ctx, const char *type_name, const char *method);
 static char hash_container_kind(const Iron_Type *t);
 
@@ -9854,20 +9925,21 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
     if (named->kind == IRON_TYPE_RC || named->kind == IRON_TYPE_WEAK_RC ||
         named->kind == IRON_TYPE_PTR || named->kind == IRON_TYPE_GENERIC_PARAM)
         return NULL;
-    if (is_task_handle(named) || hash_container_kind(named)) return NULL;
-    if (named->kind == IRON_TYPE_ARRAY && named->array.size < 0 && !named->array.is_bounded)
+    if (is_task_handle(named) || (!mc->moves_any && hash_container_kind(named))) return NULL;
+    if (!mc->moves_any && named->kind == IRON_TYPE_ARRAY && named->array.size < 0 &&
+        !named->array.is_bounded)
         return NULL;
-    if (named && named->kind == IRON_TYPE_OBJECT && named->object.decl &&
+    if (!mc->moves_any && named->kind == IRON_TYPE_OBJECT && named->object.decl &&
         object_declares_method(ctx, named->object.decl->name, "take"))
         return NULL;
-    if (named && named->kind == IRON_TYPE_INTERFACE && named->interface.decl) {
+    if (!mc->moves_any && named->kind == IRON_TYPE_INTERFACE && named->interface.decl) {
         Iron_InterfaceDecl *idl = named->interface.decl;
         for (int i = 0; i < idl->method_count; i++) {
             Iron_FuncDecl *sig = (Iron_FuncDecl *)idl->method_sigs[i];
             if (sig && sig->name && strcmp(sig->name, "take") == 0) return NULL;
         }
     }
-    if (!never_copied_implicitly(t)) return NULL;
+    if (!mc->moves_any && !never_copied_implicitly(t)) return NULL;
 
     /* The same for a field path (`if self.o != null { self.o.take() }`):
      * the path is read again as it is declared. The narrowing is put back
@@ -11764,6 +11836,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_CALL: {
             Iron_CallExpr *ce = (Iron_CallExpr *)node;
+            if (rejected_object_call(ctx, ce->callee)) {
+                for (int i = 0; i < ce->arg_count; i++) (void)check_expr(ctx, ce->args[i]);
+                result = ce->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             /* `p.take()` written as the call of the prelude's function
              * (check_value_take): the place is given as the optional it
              * is declared as, and what a null test found there does not
@@ -12697,7 +12774,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 ((Iron_Ident *)mc->object)->names_part = true;
                 check_partial_self(ctx, mc->object, mc->span, "method call on");
             }
-            if (narrow_refused_member_use(ctx, mc->object, mc->method, mc->span)) {
+            if (rejected_object_call(ctx, mc->object) ||
+                narrow_refused_member_use(ctx, mc->object, mc->method, mc->span)) {
                 for (int ai = 0; ai < mc->arg_count; ai++) (void)check_expr(ctx, mc->args[ai]);
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
                 mc->resolved_type = result;
@@ -12719,6 +12797,27 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             ctx->member_receiver = mc->object;
             /* A method on an `rc [T]` handle is a method on its list. */
             rc_list_unwrap_expr(ctx, &mc->object);
+
+            /* `x.__moved()`, written by the standard library only: a generic
+             * body cannot say take() of a T, which plain types do not have,
+             * nor name it, which copies it or is E0328. Here T is known. */
+            if (mc->object && mc->method && strcmp(mc->method, "__moved") == 0 &&
+                mc->arg_count == 0 &&
+                iron_stdlib_private_in_library(ctx->body_file ? ctx->body_span : mc->span,
+                                               ctx->program ? ctx->program->user_source_start_line : 0)) {
+                Iron_Type *mt = check_expr(ctx, mc->object);
+                const Iron_Type *in = mt && mt->kind == IRON_TYPE_NULLABLE ? mt->nullable.inner : mt;
+                /* Not known yet: the instance it comes from is made after this
+                 * round. */
+                if (!in || in->kind == IRON_TYPE_ERROR || in->kind == IRON_TYPE_GENERIC_PARAM) {
+                    mc->resolved_type = result = mt;
+                    break;
+                }
+                bool plain = match_value_is_plain(in) ||
+                             (in && (in->kind == IRON_TYPE_RC || in->kind == IRON_TYPE_WEAK_RC));
+                mc->method = plain ? "copy" : "take";
+                mc->moves_any = !plain;
+            }
 
             if (mc->object && mc->method && strcmp(mc->method, "take") == 0 && mc->arg_count == 0) {
                 Iron_Type *recv_t = check_expr(ctx, mc->object);
@@ -16045,7 +16144,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
             Iron_Type *enum_type = esym->type;
             Iron_EnumDecl *ed = enum_type->enu.decl;
-            report_private_enum(ctx, ed, ec->span);
+            if (!ec->stands_for_self) report_private_enum(ctx, ed, ec->span);
 
             /* Generic enum: infer type args from argument types */
             if (ed->generic_param_count > 0) {
@@ -20436,6 +20535,15 @@ static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
 
 /* ── Check function / method declarations ────────────────────────────────── */
 
+/* The type of the initializer of a global. A `spawn` gives the handle of its
+ * task, as in the initializer of a local binding (#3017). */
+static Iron_Type *check_global_init(TypeCtx *ctx, Iron_Node **init, Iron_Type *ann_type,
+                                    const char *name) {
+    if ((*init)->kind != IRON_NODE_SPAWN) return check_expected(ctx, init, ann_type, name, false);
+    check_stmt(ctx, *init);
+    return task_type(ctx, ((Iron_SpawnStmt *)*init)->result_type);
+}
+
 /* Duplicate recovery within a package uses the later signature for
  * diagnostics. A rejected client declaration must never change a symbol
  * shared with the prelude, including a built-in. */
@@ -22011,8 +22119,9 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                  * or Iron_. */
                 if (sig->return_type &&
                     sig->return_type->kind == IRON_NODE_TYPE_ANNOTATION) {
-                    Iron_TypeAnnotation *ra = (Iron_TypeAnnotation *)sig->return_type;
-                    if (!ra->is_self_type && !(ra->name && strcmp(ra->name, "Self") == 0)) {
+                    /* `Result[Self, E]` as well as `Self`: what is built from
+                     * it is not dispatched, so the dispatcher needs no type. */
+                    if (!iron_type_ann_mentions_self(sig->return_type)) {
                         Iron_Type *rt = resolve_type_annotation(&ctx, sig->return_type);
                         if (rt && !type_mentions_error(rt, 0)) sig->resolved_return_type = rt;
                     }
@@ -22047,7 +22156,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             Iron_Type *ann_type = vd->type_ann
                 ? resolve_type_annotation(&ctx, vd->type_ann) : NULL;
             Iron_Type *init_type = NULL;
-            if (vd->init) init_type = check_expected(&ctx, &vd->init, ann_type, vd->name, false);
+            if (vd->init) init_type = check_global_init(&ctx, &vd->init, ann_type, vd->name);
             if (ann_type && init_type && vd->init)
                 init_type = type_bounded_vector_literal(&ctx, ann_type, init_type, vd->init);
             Iron_Type *decl_type = vd->type_ann ? ann_type
@@ -22081,7 +22190,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             Iron_Type *ann_type = vd->type_ann
                 ? resolve_type_annotation(&ctx, vd->type_ann) : NULL;
             Iron_Type *init_type = NULL;
-            if (vd->init) init_type = check_expected(&ctx, &vd->init, ann_type, vd->name, false);
+            if (vd->init) init_type = check_global_init(&ctx, &vd->init, ann_type, vd->name);
             if (ann_type && init_type && vd->init)
                 init_type = type_bounded_vector_literal(&ctx, ann_type, init_type, vd->init);
             Iron_Type *decl_type = vd->type_ann ? ann_type

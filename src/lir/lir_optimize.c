@@ -1589,6 +1589,7 @@ static bool run_copy_propagation(IronLIR_Module *module) {
                         fn->value_table[ptr] != NULL &&
                         fn->value_table[ptr]->kind == IRON_LIR_ALLOCA &&
                         !alloca_is_capture_alias(fn, ptr) &&
+                        !fn->value_table[ptr]->alloca.holds_moved &&
                         /* Module-global slot (2026-07 remediation): any CALL
                          * can rewrite the global — loads must stay real. */
                         !lir_vid_is_global_slot(fn, ptr) &&
@@ -2670,6 +2671,7 @@ static bool run_store_load_elim(IronLIR_Module *module) {
                         fn->value_table[in->store.ptr] != NULL &&
                         fn->value_table[in->store.ptr]->kind == IRON_LIR_ALLOCA &&
                         !alloca_is_capture_alias(fn, in->store.ptr) &&
+                        !fn->value_table[in->store.ptr]->alloca.holds_moved &&
                         hmgeti(addr_slots, in->store.ptr) < 0) {
                         /* A store that converts its value (an object into an
                          * interface slot, which may box it) must not be

@@ -1,0 +1,376 @@
+-- Json.decode: a type with `impl JsonDecodable` read from a text (#3565).
+-- What each decision of the design means for a program: the names, optional
+-- and missing fields, defaults, the errors with their paths, a read_json
+-- written by hand, and broken text. Prints what fails and one line at the end.
+import json
+import os
+
+object Tally {
+    var checks: Int
+    var failed: Int
+
+    init() {
+        self.checks = 0
+        self.failed = 0
+    }
+
+    func same(got: String, want: String) {
+        self.checks += 1
+        if got != want {
+            self.failed += 1
+            println("FAIL\n  got  {got}\n  want {want}")
+        }
+    }
+}
+
+-- What `Json.decode` says of `text`: `show` of the value, or the errors.
+func said[T](text: String, show: func(T) -> String) -> String {
+    match Json.decode[T](text) {
+        Result.Ok(v) -> { return show(v) }
+        Result.Err(e) -> { return errors(e) }
+    }
+}
+
+func errors(e: JsonDecodeError) -> String {
+    match e {
+        JsonDecodeError.Text(why) -> { return "text: " + Json.describe(why) }
+        JsonDecodeError.Fields(list) -> { return "{list.len()} | " + Json.describe_decode(e).replace("\n", " | ") }
+    }
+}
+
+func opt(n: Int?) -> String {
+    if n != null { return n.to_string() }
+    return "null"
+}
+
+-- ── Names, and what may be absent ──────────────────────────────────────────
+
+object Order impl JsonDecodable {
+    val id: Int
+    val placed_at: String       //json:placedAt
+    val note: String?
+    val price: Float
+    //json:is open
+    val open: Bool
+    val margin: Int?            //json:skip
+}
+
+func show_order(o: Order) -> String {
+    var note = "null"
+    if o.note != null { note = "'" + o.note + "'" }
+    return "{o.id} {o.placed_at} {note} {o.price} {o.open} {opt(o.margin)}"
+}
+
+func names(var t: Tally) {
+    val s = show_order
+    t.same(said[Order]("""\{"id":1,"placedAt":"now","note":"n","price":2.5,"is open":true}""", s), "1 now 'n' 2.5 true null")
+    -- any order, unknown keys whatever they hold, an Int for a Float
+    t.same(said[Order]("""\{"is open":false,"x":\{"id":[9,\{}]},"price":3,"y":null,"placedAt":"p","id":7,"z":"\\n"}""", s), "7 p null 3 false null")
+    -- absent and null are the same for `T?`
+    t.same(said[Order]("""\{"note":null,"id":1,"placedAt":"","price":0,"is open":true}""", s), "1  null 0 true null")
+    -- a skipped field is never read; its key is an unknown one
+    t.same(said[Order]("""\{"margin":5,"id":1,"placedAt":"","price":0,"is open":true}""", s), "1  null 0 true null")
+    -- the name in the program is not a key when a directive gives another
+    t.same(said[Order]("""\{"id":1,"placed_at":"x","price":0,"open":true}""", s), "2 | $.placedAt: missing | $[\"is open\"]: missing")
+    -- keys are compared as text, not as they are written
+    t.same(said[Order]("""\{"i\\u0064":4,"placed\\u0041t":"a\\u00e9\\ud83d\\ude00b","price":1e2,"is\\u0020open":true}""", s), "4 aé😀b null 100 true null")
+    -- a prefix or a longer key is another key
+    t.same(said[Order]("""\{"i":1,"idd":2,"id":3,"placedAt":"","price":0,"is open":true}""", s), "3  null 0 true null")
+    -- of a key that is there twice the last one counts
+    t.same(said[Order]("""\{"id":1,"note":"a","id":2,"placedAt":"b","placedAt":"c","note":null,"price":0,"is open":true}""", s), "2 c null 0 true null")
+}
+
+-- ── Every error, with its path ─────────────────────────────────────────────
+
+object Address impl JsonDecodable {
+    val street: String
+    val zip: Int?
+}
+
+object Person impl JsonDecodable {
+    val name: String
+    val address: Address
+    val old: [Address]
+    val tags: [String]
+    val rates: Map[String, Float]
+    val scores: [Int?]
+    val grid: [[Int]]
+    val extra: Json?
+}
+
+func show_person(p: Person) -> String {
+    var out = "{p.name} {p.address.street} {opt(p.address.zip)} {p.old.len()} {p.tags.len()} {p.rates.len()} "
+    for s in p.scores { out = out + opt(s) + "," }
+    for row in p.grid { out = out + " {row.len()}" }
+    if p.extra != null { out = out + " " + p.extra.to_string() }
+    return out
+}
+
+func paths(var t: Tally) {
+    val s = show_person
+    t.same(said[Person]("""\{"name":"a","address":\{"street":"s","zip":1},"old":[\{"street":"x"}],"tags":["t","u"],"rates":\{"a":1,"b":2.5},"scores":[1,null,3],"grid":[[],[1,2]],"extra":\{"k":[null]}}""", s),
+        "a s 1 1 2 2 1,null,3, 0 2 \{\"k\":[null]}")
+    t.same(said[Person]("""\{"name":1,"address":\{"zip":"1"},"old":[\{"street":"x"},\{"street":null}],"tags":["t",2,"u",[]],"rates":\{"a":"1","b c":true},"scores":[1.5,null,3],"grid":[[],[1,"2"],3]}""", s),
+        "11 | $.name: expected a string, found int | $.address.zip: expected an integer, found string | $.address.street: missing | $.old[1].street: expected a string, found null | $.tags[1]: expected a string, found int | $.tags[3]: expected a string, found array | $.rates.a: expected a number, found string | $.rates[\"b c\"]: expected a number, found bool | $.scores[0]: expected an integer, found float | $.grid[1][1]: expected an integer, found string | $.grid[2]: expected an array, found int")
+    t.same(said[Person]("\{}", s), "7 | $.name: missing | $.address: missing | $.old: missing | $.tags: missing | $.rates: missing | $.scores: missing | $.grid: missing")
+    -- a wrong value is one error, not a missing field as well
+    t.same(said[Person]("""\{"address":[1,2],"old":null,"tags":\{},"rates":[],"scores":\{"a":1},"grid":"g"}""", s),
+        "7 | $.address: expected an object, found array | $.old: expected an array, found null | $.tags: expected an array, found object | $.rates: expected an object, found array | $.scores: expected an array, found object | $.grid: expected an array, found string | $.name: missing")
+    t.same(said[Person]("[]", s), "1 | $: expected an object, found array")
+    -- the parts of the error, for a program
+    match Json.decode[Address]("""\{"street":7}""") {
+        Result.Ok(_) -> t.same("Ok", "Err")
+        Result.Err(e) -> {
+            match e {
+                JsonDecodeError.Text(_) -> t.same("Text", "Fields")
+                JsonDecodeError.Fields(list) -> {
+                    t.same(list[0].path, "$.street")
+                    match list[0].problem {
+                        JsonFieldProblem.Expected(what, found) -> {
+                            t.same(what, "a string")
+                            t.same("{found == JsonKind.Int}", "true")
+                        }
+                        else -> t.same("another problem", "Expected")
+                    }
+                }
+            }
+        }
+    }
+}
+
+-- ── Numbers ────────────────────────────────────────────────────────────────
+
+object Sizes impl JsonDecodable {
+    val a: Int8?
+    val b: Int16?
+    val c: Int32?
+    val d: UInt8?
+    val e: UInt16?
+    val f: UInt32?
+    val g: UInt64?
+    val h: Float32?
+    val i: Int?
+    val j: Float?
+}
+
+func show_sizes(s: Sizes) -> String {
+    var out = ""
+    if s.a != null { out = out + "a{s.a} " }
+    if s.b != null { out = out + "b{s.b} " }
+    if s.c != null { out = out + "c{s.c} " }
+    if s.d != null { out = out + "d{s.d} " }
+    if s.e != null { out = out + "e{s.e} " }
+    if s.f != null { out = out + "f{s.f} " }
+    if s.g != null { out = out + "g{s.g} " }
+    if s.h != null { out = out + "h{s.h} " }
+    if s.i != null { out = out + "i{s.i} " }
+    if s.j != null { out = out + "j{s.j} " }
+    return out
+}
+
+func numbers(var t: Tally) {
+    val s = show_sizes
+    t.same(said[Sizes]("""\{"a":-128,"b":-32768,"c":-2147483648,"d":0,"e":0,"f":0,"g":0,"h":0.5,"i":-9223372036854775808,"j":-0.0}""", s),
+        "a-128 b-32768 c-2147483648 d0 e0 f0 g0 h0.5 i-9223372036854775808 j-0 ")
+    t.same(said[Sizes]("""\{"a":127,"b":32767,"c":2147483647,"d":255,"e":65535,"f":4294967295,"g":9223372036854775807,"h":2,"i":9223372036854775807,"j":1e3}""", s),
+        "a127 b32767 c2147483647 d255 e65535 f4294967295 g9223372036854775807 h2 i9223372036854775807 j1000 ")
+    t.same(said[Sizes]("""\{"a":128,"b":-32769,"c":2147483648,"d":-1,"e":65536,"f":-1,"g":-1}""", s),
+        "7 | $.a: 128 is not a value of Int8 | $.b: -32769 is not a value of Int16 | $.c: 2147483648 is not a value of Int32 | $.d: -1 is not a value of UInt8 | $.e: 65536 is not a value of UInt16 | $.f: -1 is not a value of UInt32 | $.g: -1 is not a value of UInt64")
+    -- a whole Float is no Int, and an integer beyond Int is read as a Float
+    t.same(said[Sizes]("""\{"i":3.0}""", s), "1 | $.i: expected an integer, found float")
+    t.same(said[Sizes]("""\{"i":9223372036854775808}""", s), "1 | $.i: expected an integer, found float")
+    t.same(said[Sizes]("""\{"j":9223372036854775808}""", s), "j{9223372036854775808.0} ")
+}
+
+-- ── A type with an init keeps its defaults; private fields are read ───────
+
+object Settings impl JsonDecodable {
+    val retries: Int
+    val host: String
+    val tags: [String]
+    val made: Int       //json:skip
+
+    init() {
+        self.retries = 3
+        self.host = "localhost"
+        self.tags = ["a", "b"]
+        self.made = 42
+    }
+}
+
+func show_settings(s: Settings) -> String { return "{s.retries} {s.host} {s.tags.len()} {s.made}" }
+
+func defaults(var t: Tally) {
+    val s = show_settings
+    t.same(said[Settings]("\{}", s), "3 localhost 2 42")
+    t.same(said[Settings]("""\{"host":"h","tags":[],"made":1}""", s), "3 h 0 42")
+    t.same(said[Settings]("""\{"host":5}""", s), "1 | $.host: expected a string, found int")
+    t.same(said[Settings]("""\{"retries":null}""", s), "1 | $.retries: expected an integer, found null")
+}
+
+-- ── read_json written by hand ──────────────────────────────────────────────
+
+enum Side { Buy, Sell }
+
+-- An enum is read by an object that holds it.
+object SideText {
+    val side: Side
+}
+patch object SideText impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[SideText, JsonDecodeError] {
+        val s = try Json.read[String](r)
+        if s == "buy" { return Result.Ok(SideText(Side.Buy)) }
+        if s == "sell" { return Result.Ok(SideText(Side.Sell)) }
+        return Result.Err(Json.invalid("expected \"buy\" or \"sell\", found \"" + s + "\""))
+    }
+}
+
+-- Reads two elements and leaves the rest of the array, or stops at an error in
+-- the middle of it: what follows is read as if it had read the whole value.
+object Pair {
+    val a: Int
+    val b: Address
+}
+patch object Pair impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Pair, JsonDecodeError] {
+        if not r.begin_array() { return Result.Err(Json.invalid("expected a pair")) }
+        if not r.next_item() { return Result.Err(Json.invalid("empty")) }
+        val a = try Json.read[Int](r)
+        if not r.next_item() { return Result.Err(Json.invalid("one element")) }
+        val b = try Json.read[Address](r)
+        return Result.Ok(Pair(a, b))
+    }
+}
+
+-- Looks at nothing.
+object Any {
+    val n: Int
+}
+patch object Any impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Any, JsonDecodeError] {
+        if r.null() { return Result.Ok(Any(2)) }
+        return Result.Ok(Any(1))
+    }
+}
+
+object Trade impl JsonDecodable {
+    val side: SideText
+    val pairs: [Pair]
+    val any: Any
+    val last: Int
+}
+
+func show_trade(x: Trade) -> String {
+    var side = "sell"
+    if x.side.side == Side.Buy { side = "buy" }
+    var sum = 0
+    for p in x.pairs { sum += p.a }
+    return "{side} {x.pairs.len()} {sum} {x.any.n} {x.last}"
+}
+
+func by_hand(var t: Tally) {
+    val s = show_trade
+    t.same(said[Trade]("""\{"side":"buy","pairs":[[1,\{"street":"s"}],[2,\{"street":"s"},3,[4]]],"any":\{"a":[1,2]},"last":9}""", s), "buy 2 3 1 9")
+    t.same(said[Trade]("""\{"any":5,"side":"hold","pairs":[[],[1],3,[1,\{"street":1,"zip":""},\{"x":[0]}],["1",2,3]],"last":9}""", s),
+        "7 | $.side: expected \"buy\" or \"sell\", found \"hold\" | $.pairs[0]: empty | $.pairs[1]: one element | $.pairs[2]: expected a pair | $.pairs[3].street: expected a string, found int | $.pairs[3].zip: expected an integer, found string | $.pairs[4]: expected an integer, found string")
+    t.same(said[Trade]("""\{"side":4,"pairs":[],"any":null,"last":9}""", s), "1 | $.side: expected a string, found int")
+}
+
+-- ── Other roots, and a type inside itself ──────────────────────────────────
+
+object Node impl JsonDecodable {
+    val v: Int
+    val kids: [Node]
+}
+
+func depth(n: Node) -> Int {
+    var most = 0
+    for k in n.kids { most = max(most, depth(k)) }
+    return most + 1
+}
+
+func nested(n: Int, inner: String) -> String {
+    var out = StringBuilder()
+    for i in range(n) { out.push_str("\{\"v\":{i},\"kids\":[") }
+    out.push_str(inner)
+    for i in range(n) { out.push_str("]}") }
+    return out.finish()
+}
+
+func a_len(m: Map[String, [Bool]]) -> Int {
+    return m.get("a").len()
+}
+
+func roots(var t: Tally) {
+    t.same(said[[Int]]("[1, 2, 3]", func(l: [Int]) -> String { return "{l.sum()}" }), "6")
+    t.same(said[[Int]]("[1, \"2\", 3]", func(l: [Int]) -> String { return "{l.sum()}" }), "1 | $[1]: expected an integer, found string")
+    t.same(said[Map[String, [Bool]]]("""\{"a":[true],"b":[],"a":[false,false]}""", func(m: Map[String, [Bool]]) -> String { return "{m.len()} {a_len(m)}" }), "2 2")
+    t.same(said[Int](" 5 ", func(n: Int) -> String { return "{n}" }), "5")
+    t.same(said[Json]("[1,\{}]", func(j: Json) -> String { return j.to_string() }), "[1,\{}]")
+    t.same(said[Json]("null", func(j: Json) -> String { return j.to_string() }), "null")
+    t.same(said[Node](nested(200, ""), func(n: Node) -> String { return "{depth(n)}" }), "200")
+    -- the limits are those of the readers: 512 containers
+    t.same(said[Node](nested(256, ""), func(n: Node) -> String { return "{depth(n)}" }), "256")
+    t.same("{said[Node](nested(257, ""), func(n: Node) -> String { return "{depth(n)}" }).starts_with("text: ")}", "true")
+    match Json.decode_with[Node](nested(3, ""), JsonLimits(4, -1)) {
+        Result.Ok(_) -> t.same("Ok", "Err")
+        Result.Err(e) -> t.same("{errors(e).starts_with("text: ")}", "true")
+    }
+    match Json.decode_with[Node](nested(3, ""), JsonLimits(6, 10)) {
+        Result.Ok(_) -> t.same("Ok", "Err")
+        Result.Err(e) -> t.same("{errors(e).starts_with("text: ")}", "true")
+    }
+}
+
+-- ── Broken text: the text is the error, whatever its fields are ───────────
+
+func broken(var t: Tally) {
+    val good = """\{"name":1,"address":\{"zip":"\\u00e9"},"old":[\{"street":"x"}],"grid":[[1,-2.5e3]],"extra":[true,false,null]}"""
+    match Json.decode[Person](good) {
+        Result.Ok(_) -> t.same("Ok", "Err")
+        Result.Err(e) -> t.same("{errors(e).starts_with("text: ")}", "false")
+    }
+    for n in range(good.byte_len()) {
+        val text = good.byte_slice(0, n)
+        var want = ""
+        match Json.parse(text) {
+            Result.Ok(_) -> { want = "a document" }
+            Result.Err(e) -> { want = "text: " + Json.describe(e) }
+        }
+        t.same(said[Person](text, show_person), want)
+        t.same(said[Order](text, show_order), want)
+    }
+    t.same("{said[Order]("""\{"id":1} x""", show_order).starts_with("text: ")}", "true")
+    t.same("{said[Order]("""\{"id":1,}""", show_order).starts_with("text: ")}", "true")
+    t.same("{said[Order]("""\{"id":01}""", show_order).starts_with("text: ")}", "true")
+    -- a list of errors is as long as a person reads, whatever the text is
+    var many = StringBuilder()
+    many.push_str("[0")
+    for i in range(3000) { many.push_str(",\"x\"") }
+    many.push_str("]")
+    match Json.decode[[Int]](many.finish()) {
+        Result.Ok(_) -> t.same("Ok", "Err")
+        Result.Err(e) -> {
+            match e {
+                JsonDecodeError.Text(_) -> t.same("Text", "Fields")
+                JsonDecodeError.Fields(list) -> {
+                    t.same("{list.len()}", "1000")
+                    t.same(list[999].path, "$[1000]")
+                }
+            }
+        }
+    }
+}
+
+func main() {
+    var t = Tally()
+    names(t)
+    paths(t)
+    numbers(t)
+    defaults(t)
+    by_hand(t)
+    roots(t)
+    broken(t)
+    println("decode: {t.checks} checks, {t.failed} failed")
+    if t.failed > 0 { OS.exit(1) }
+}
