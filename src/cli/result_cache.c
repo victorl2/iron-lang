@@ -3,15 +3,15 @@
  * <dir>/<key>.r is one entry, text, a line for each thing the result was
  * made from:
  *
- *   iron-result 1
- *   F <sha256> <path>              a file that was read, by content
+ *   iron-result 2
+ *   F <digest> <path>              a file that was read, by content
  *   N <path>                       a path that was not there
  *   E <f|d|o> <path>               one that was: a file, a directory, other
  *   L <sha256> <path>              a directory that was listed, by its names
  *   I <size> <mtime> <ctime> <inode> <path>   a program that was run
  *   C <sha256> <n>, then n lines   a command of the C compiler's driver that
  *                                  only prints what it would do, by its answer
- *   O <sha256> <path>              what the command made
+ *   O <digest> <path>              what the command made
  *   T <1|2> <n>, then n bytes      what it printed, in order
  *   end <sha256>                   of everything above
  *
@@ -72,6 +72,7 @@ void iron_result_cache_keep_test_program(const char *path) { (void)path; }
 #undef dlopen
 
 #include "lsp/store/sha256.h"
+#include "parser/decl_text.h"
 #include "vendor/stb_ds.h"
 
 #include <errno.h>
@@ -94,7 +95,7 @@ void iron_result_cache_keep_test_program(const char *path) { (void)path; }
 
 extern char **environ;
 
-#define MAGIC "iron-result 1"
+#define MAGIC "iron-result 2"
 #define PATH_CAP 4500
 #define KEEP_ENTRIES 16         /* commands with a kept result, newest first */
 #define KEEP_PROGRAMS 2         /* test programs */
@@ -149,17 +150,29 @@ static void h_int(IlspSha256Ctx *c, long long v) {
     h_str(c, buf);
 }
 
+/* The content of a file: the 128-bit digest that the kept checks use for the
+ * same text (decl_text.h), and the size. It has to tell an edited file from
+ * the one that was read, not to withstand somebody making two that agree, and
+ * a check of a large package spent most of its time on SHA-256 of its text. */
 static bool digest_file(const char *path, uint8_t out[32]) {
     FILE *f = fopen(path, "rb");
     if (!f) return false;
-    IlspSha256Ctx c;
-    ilsp_sha256_init(&c);
-    static uint8_t buf[1 << 16];
+    /* fread fills the buffer except at the end of the file, so equal contents
+     * are digested in equal pieces. */
+    static _Alignas(8) uint8_t buf[1 << 16];
+    Iron_Digest d = iron_digest_start(0x46);
+    uint64_t size = 0;
     size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) ilsp_sha256_update(&c, buf, n);
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        iron_digest_bytes(&d, buf, n);
+        size += n;
+    }
     bool ok = !ferror(f);
     fclose(f);
-    ilsp_sha256_final(&c, out);
+    d = iron_digest_end(d);
+    memset(out, 0, 32);
+    memcpy(out, &d, sizeof(d));
+    memcpy(out + sizeof(d), &size, sizeof(size));
     return ok;
 }
 
@@ -462,7 +475,11 @@ static const char *const k_flags[] = {
     "--no-strict-v3", "--dev", NULL
 };
 static const char *const k_build_flags[] = {
-    "--release", "--offline", "--borrow-audit", "--no-optimize", "--simd=", NULL
+    "--release", "--offline", "--borrow-audit", "--no-optimize", "--simd=", "--check-overflow",
+    "--no-check-overflow", NULL
+};
+static const char *const k_test_flags[] = {
+    "--offline", "--check-overflow", "--no-check-overflow", NULL
 };
 
 static bool is_set(const char *name) {
@@ -530,7 +547,7 @@ static bool command(int argc, char **argv, IlspSha256Ctx *c) {
             if (strcmp(a, "--target-cpu") == 0 && strcmp(v, "native") == 0) return false;
             a = v;
         } else if (in_list(a, k_flags) ||
-                   (S.cmd == CMD_TEST && strcmp(a, "--offline") == 0) ||
+                   (S.cmd == CMD_TEST && in_list(a, k_test_flags)) ||
                    (S.cmd == CMD_BUILD &&
                     (in_list(a, k_build_flags) ||
                      ((a[1] == 'l' || a[1] == 'L') && a[2] != '\0')))) {
