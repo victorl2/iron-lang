@@ -1554,13 +1554,22 @@ static void ask_locked_by(Handles *h, const Iron_Node *n, const Call *c, bool ma
 
 /* `app(func() -> shared Acc { return ch.recv() })`, `chs.map(take_one)`: what
  * the call gives back may be what a function it is given returned. */
-static void functions_return(Handles *h, const Call *c) {
+static void functions_return(Handles *h, const Iron_Node *n, const Call *c) {
+    bool lock = h->in_lock && leads_to_lock(h, type_of(n));
     for (ptrdiff_t f = 0; f < arrlen(c->args); f++) {
         const Iron_Node *e = c->args[f].expr;
         const Iron_Type *t = bare(type_of(e));
         if (!t || t->kind != IRON_TYPE_FUNC || iron_borrow_type_inert(t->func.return_type)) continue;
         const Iron_Node *fn = iron_borrow_function_value(e);
         if (!fn) fn = iron_borrow_global_callee(h->table, e);
+        const Iron_BorrowSummary *in = lock && fn && fn->kind == IRON_NODE_FUNC_DECL ? iron_borrow_summary_of(h->table, fn) : NULL;
+        /* `apply(wrap, cur)`, `xs.map(wrap)`: the lock is made by the function
+         * given, around what the callee was given with it (#3972). */
+        bool locks = lock && !in;
+        for (int k = 0; in && k < in->param_count; k++) locks |= in->params[k].locked;
+        for (ptrdiff_t i = 0; locks && i < arrlen(c->args); i++)
+            if (i != f) ask_put(h, c->args[i].expr, NULL);
+        for (int g = 0; in && g < in->locked_global_count; g++) ask_put(h, NULL, &in->locked_globals[g]);
         if (!fn || fn->kind != IRON_NODE_FUNC_DECL) {
             ask_only_received(h, e);
             if (fn && fn->kind == IRON_NODE_PARAM) ask_received(h, e);
@@ -1667,7 +1676,7 @@ static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
         if (h->way && n->kind == IRON_NODE_CALL && !c.decl) ask(h, ((const Iron_CallExpr *)n)->callee, ASK_WITHIN);
     }
     h->way = way;
-    if (!makes) functions_return(h, &c);
+    if (!makes) functions_return(h, n, &c);
     arrfree(c.args);
 }
 

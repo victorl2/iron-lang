@@ -258,6 +258,9 @@ SHAPES = {
     'own_field_method': ('object S {\n    val m: Mutex[shared Acc]\n    init(a: shared Acc) { self.m = Mutex[shared Acc](a) }\n    readonly func go() { HIT(self.m.lock().get()) }\n}\nfunc g() {\n    val s = S(FROM)\n    s.go()\n}\n', '', 'g()'),
     'own_lambda_given': ('func with(m: shared Mutex[shared Acc], f: func(shared Acc) -> Void) {\n    val l = m.lock()\n    f(l.get())\n}\nfunc g() {\n    val m = shared Mutex[shared Acc](FROM)\n    with(m, func(a: shared Acc) { HIT(a) })\n}\n', '', 'g()'),
     'own_function_given': ('func bump(a: shared Acc) { HIT(a) }\nfunc with(m: shared Mutex[shared Acc], f: func(shared Acc) -> Void) {\n    val l = m.lock()\n    f(l.get())\n}\nfunc g() {\n    val m = shared Mutex[shared Acc](FROM)\n    with(m, bump)\n}\n', '', 'g()'),
+    'own_wrapped_by_function_given': ('func wrap(a: shared Acc) -> shared Mutex[shared Acc] { return shared Mutex[shared Acc](a) }\nfunc ap(f: func(shared Acc) -> shared Mutex[shared Acc], a: shared Acc) -> shared Mutex[shared Acc] { return f(a) }\nfunc g() {\n    val m = ap(wrap, FROM)\n    HIT(m.lock().get())\n}\n', '', 'g()'),
+    'own_wrapped_by_lambda_given': ('func ap(f: func(shared Acc) -> shared Mutex[shared Acc], a: shared Acc) -> shared Mutex[shared Acc] { return f(a) }\nfunc g() {\n    val m = ap(func(a: shared Acc) -> shared Mutex[shared Acc] { return shared Mutex[shared Acc](a) }, FROM)\n    HIT(m.lock().get())\n}\n', '', 'g()'),
+    'own_wrapped_by_map': ('func wrap(a: shared Acc) -> shared Mutex[shared Acc] { return shared Mutex[shared Acc](a) }\nfunc g() {\n    val xs = [FROM]\n    val ms = xs.map(wrap)\n    HIT(ms[0].lock().get())\n}\n', '', 'g()'),
     'own_in_place': ('', '', 'HIT(Mutex[shared Acc](FROM).lock().get())'),
     'own_replaced_before': ('func g() {\n    val m = shared Mutex[shared Acc](FROM)\n    m.lock().set(shared Acc(3))\n    val k = shared Mutex[shared Acc](FROM)\n    HIT(k.lock().get())\n}\n', '', 'g()'),
 }
@@ -283,6 +286,11 @@ STANDS = {
     'ends': (f'func start() {{\n    val h = spawn("l") {{\n        for i in range({N}) {{ A }}\n        return 1\n    }}\n}}\n', f'start()\nfor i in range({N}) {{ z += B }}\nprintln("{{z}}")'),
     'left': (f'func start() {{\n    val _ = spawn("l") {{\n        for i in range({10 * N}) {{ A }}\n        return 1\n    }}\n}}\n', f'start()\nfor i in range({10 * N}) {{ z += B }}\nprintln("{{z}}")'),
     'left_other': (f'func start() {{\n    val _ = spawn("l") {{\n        var s = 0\n        for i in range({10 * N}) {{ s += B }}\n        return s\n    }}\n}}\n', f'start()\nfor i in range({10 * N}) {{ A }}\nprintln("{{z}}")'),
+    'ends_var': (f'func start() {{\n    var h = spawn("l") {{\n        for i in range({N}) {{ A }}\n        return 1\n    }}\n}}\n', f'start()\nfor i in range({N}) {{ z += B }}\nprintln("{{z}}")'),
+    # (The outer task is over with the call; the one it starts is not.)
+    'left_by_a_task': (f'func start() {{\n    val h = spawn("o") {{\n        val _ = spawn("l") {{\n            for i in range({10 * N}) {{ A }}\n            return 1\n        }}\n        return 1\n    }}\n}}\n', f'start()\nfor i in range({10 * N}) {{ z += B }}\nprintln("{{z}}")'),
+    'left_by_an_awaited_task': (f'func start() {{\n    val h = spawn("o") {{\n        val _ = spawn("l") {{\n            for i in range({10 * N}) {{ A }}\n            return 1\n        }}\n        return 1\n    }}\n    val n = await h\n}}\n', f'start()\nfor i in range({10 * N}) {{ z += B }}\nprintln("{{z}}")'),
+    'left_by_a_callee_of_a_task': (f'func deep() {{\n    val _ = spawn("l") {{\n        for i in range({10 * N}) {{ A }}\n        return 1\n    }}\n}}\nfunc start() {{\n    val h = spawn("o") {{\n        deep()\n        return 1\n    }}\n}}\n', f'start()\nfor i in range({10 * N}) {{ z += B }}\nprintln("{{z}}")'),
     'given_back': (f'func start() -> Task[Int] {{\n    val h = spawn("l") {{\n        for i in range({N}) {{ A }}\n        return 1\n    }}\n    return h.take()\n}}\n', f'val t = start()\nfor i in range({N}) {{ z += B }}\nprintln("{{await t}} {{z}}")'),
     'after_it': ('', f'val t = spawn("t") {{\n    for i in range({N}) {{ A }}\n    return 1\n}}\nval n = await t\nfor i in range({N}) {{ z += B }}\nprintln("{{n}} {{z}}")'),
 }
@@ -332,7 +340,7 @@ def cells():
         for uses in ('writes', 'reads'):
             for source in ('global', 'own'):
                 for stand in STANDS:
-                    races = (uses, source) == ('writes', 'global') and stand not in ('after_it', 'ends')
+                    races = (uses, source) == ('writes', 'global') and stand not in ('after_it', 'ends', 'ends_var')
                     out[f'shape.{shape}.{uses}.{source}.{stand}'] = (shape_program(shape, uses == 'writes', source == 'global', stand), races)
     for leak in LEAKS:
         for stand in ('in_task', 'left'):
@@ -363,7 +371,7 @@ OVER = (
     # nothing is beside it (E0380).
     'shape.own_[!i]*.writes.global.after_it', 'shape.own_interface.writes.global.after_it',
     'shape.own_in_an_enum.writes.global.after_it',
-    'shape.own_[!i]*.writes.global.ends', 'shape.own_interface.writes.global.ends', 'shape.own_in_an_enum.writes.global.ends',
+    'shape.own_[!i]*.writes.global.ends*', 'shape.own_interface.writes.global.ends*', 'shape.own_in_an_enum.writes.global.ends*',
 )
 
 
