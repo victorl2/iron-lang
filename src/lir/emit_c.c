@@ -23764,7 +23764,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
 
     /* ── Phase 48: Module-level prescan for split collections & layout analysis */
     emit_prescan_object_soa(&ctx);
-    emit_prescan_split_collections(&ctx);
+    bool has_split_literals = emit_prescan_split_collections(&ctx);
     emit_prescan_lent_ranges(&ctx);
 
     /* ── Phase 53: Interprocedural return type collection ────────────────────
@@ -23779,7 +23779,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
     /* Functions returning a literal whose concrete types are unknown. */
     struct { char *key; bool value; } *ret_unknown = NULL;
 
-    if (ctx.split_collection_ids && hmlen(ctx.split_collection_ids) > 0 && ctx.iface_reg) {
+    if (has_split_literals) {
         for (int fi = 0; fi < module->func_count; fi++) {
             IronLIR_Func *fn = module->funcs[fi];
             if (!fn || fn->is_extern || fn->block_count == 0) continue;
@@ -23880,7 +23880,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
      * while it arrives as a split list (#1221). (So were CALL results
      * matched, with the id of a literal elsewhere: a CALL is never a
      * literal, and only the literals are tracked.) */
-    if (ctx.split_collection_ids && hmlen(ctx.split_collection_ids) > 0 && ctx.iface_reg) {
+    if (has_split_literals) {
         /* Tracking map: collection (function, ValueId) -> set of concrete
          * type names. */
         struct { uint64_t key; const char **value; } *coll_types = NULL;
@@ -24025,7 +24025,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
      * callers, collect the union of concrete types.  If exactly one concrete
      * type and the specialization heuristic approves, mark the parameter's
      * collection as monomorphic inside the callee. */
-    if (ctx.split_collection_ids && hmlen(ctx.split_collection_ids) > 0 && ctx.iface_reg) {
+    if (has_split_literals) {
         /* param_types: "func_name:param_idx" -> stb_ds array of type names */
         struct { char *key; const char **value; } *param_types = NULL;
         /* call_site_counts: "func_name" -> number of CALL sites found */
