@@ -104,7 +104,7 @@ func resident_kb() -> Int {
 }
 
 func main() -> Int32 {
-    Window.init(Int32(SCREEN_W), Int32(SCREEN_H), "Trading UI: Iron + raylib")
+    Window.init(Int32(SCREEN_W), Int32(SCREEN_H), "Trading UI: Iron + raylib").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
     val bg = Color.rgb(UInt8(18), UInt8(20), UInt8(26))
@@ -199,8 +199,9 @@ func main() -> Int32 {
         if editing {
             var ch = Keyboard.get_char_pressed()
             while ch > Int32(0) {
-                if filter.len() < 12 {
-                    filter = filter + Text.to_upper(Text.codepoint_to_utf8(ch))
+                val letter = Text.codepoint_to_utf8(ch)
+                if letter != null and filter.len() < 12 {
+                    filter = filter + letter.upper()
                 }
                 ch = Keyboard.get_char_pressed()
             }

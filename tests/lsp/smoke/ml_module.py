@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from package_files import Client  # noqa: E402
 
 FILES = {
+    "prefix_s.iron": "import s\n\nfunc main() {\n}\n",
     "partial.iron": "import m\n\nfunc main() {\n}\n",
     "prog.iron": (
         "import ml\n"
@@ -72,6 +73,10 @@ def main():
             c.open("partial.iron")
             got = labels(c.request("textDocument/completion", c.at("partial.iron", "import m", len("import m"))))
             check("ml" in got, "`import m` completes to ml (%s)" % [g for g in got if g.startswith("m")])
+
+            c.open("prefix_s.iron")
+            got = labels(c.request("textDocument/completion", c.at("prefix_s.iron", "import s", len("import s"))))
+            check("string" in got and "simd" not in got, "`import s` offers string without simd (#1729)")
 
             c.open("prog.iron")
             errors = [d for d in c.diagnostics("prog.iron") if d.get("severity") == 1]
