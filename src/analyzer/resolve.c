@@ -1722,6 +1722,22 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
             /* If fully-qualified (Shape.Circle), validate enum exists in scope */
             if (pat->enum_name) {
                 Iron_Symbol *esym = iron_scope_lookup(ctx->current_scope, pat->enum_name);
+                pat->interface_qualifier = esym && esym->sym_kind == IRON_SYM_INTERFACE;
+                if (pat->interface_qualifier) {
+                    char msg[384], help[384];
+                    const char *name = pat->variant_name ? pat->variant_name : "";
+                    const char *binding = pat->binding_count == 1 && pat->binding_names
+                        ? pat->binding_names[0] : NULL;
+                    snprintf(msg, sizeof(msg), "an interface cannot qualify a match arm: '%s.%s'",
+                             pat->enum_name, name);
+                    snprintf(help, sizeof(help), "name the implementor without the interface: write `%s%s%s%s`",
+                             name, pat->binding_count ? "(" : "",
+                             pat->binding_count ? (binding ? binding : "_") : "",
+                             pat->binding_count ? ")" : "");
+                    iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
+                                   IRON_ERR_UNKNOWN_VARIANT, pat->span, msg, help);
+                    goto define_bindings;
+                }
                 if (!esym || esym->sym_kind != IRON_SYM_ENUM) {
                     char msg[256];
                     snprintf(msg, sizeof(msg), "unknown enum '%s'", pat->enum_name);

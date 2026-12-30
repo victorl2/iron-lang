@@ -770,6 +770,9 @@ typedef struct {
     const char  **binding_names;   /* stb_ds array; NULL entries = wildcard _ */
     Iron_Node   **nested_patterns; /* stb_ds array; NULL entries = simple binding */
     int           binding_count;
+    /* The resolver diagnosed an interface used as an enum qualifier.
+     * Check the rest of the arm as written without the qualifier. */
+    bool          interface_qualifier;
 } Iron_Pattern;
 
 typedef struct {

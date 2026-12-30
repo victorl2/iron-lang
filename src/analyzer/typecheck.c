@@ -1156,7 +1156,9 @@ static const char *type_match_arm_name(Iron_MatchCase *mc) {
     if (!mc || !mc->pattern) return NULL;
     if (mc->pattern->kind == IRON_NODE_PATTERN) {
         Iron_Pattern *p = (Iron_Pattern *)mc->pattern;
-        return p->enum_name ? NULL : p->variant_name;
+        /* After the resolver's error on Sh.Sq(c), still type c as Sq
+         * and count Sq for exhaustiveness (#1600). */
+        return p->enum_name && !p->interface_qualifier ? NULL : p->variant_name;
     }
     if (mc->pattern->kind == IRON_NODE_IDENT) return ((Iron_Ident *)mc->pattern)->name;
     return NULL;
