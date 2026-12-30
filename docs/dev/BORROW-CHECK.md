@@ -1416,6 +1416,8 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/unnamed_code_matrix.py` (`test_unnamed_code_matrix`) | what a function or a task does through a `drop` block, a `copy` block or the `hash` and `equals` of a key (#3934): 1244 programs, each with a verdict, and the correct ones that are still refused |
 | `tests/integration/held_object_matrix.py` (`test_held_object_matrix_1`, `_2`) | an object that a task's callee uses through a field, beside a call that uses a global's (#3872), and which of them are the function's own (#3873): 1,947 programs, by how it is held, how it gets to the global or does not, what the task does and what the call does, in every mode |
 | `tests/integration/received_object_matrix.py` (`test_received_object_matrix`) | an object that a task's callee takes out of a channel it is given, beside a call that uses a global's (#3898): 592 programs, by how it is taken, what is done with it, where the object on the channel comes from and what the call beside does, in every mode; `--tsan` runs each and compares what ThreadSanitizer says |
+| `tests/integration/callee_channel_matrix.py` (`test_callee_channel_matrix`) | a channel that callees use (#3962, #3969): 224 programs, each cell of `lock_own_name_matrix.py` that goes through a channel with the send, the receive or both made by a function, one behind it, a generic one or a method; what a callee does with what it received; what may be used after a call that sends; locks that are filled after they were sent |
+| `tests/integration/sent_by_callee_matrix.py` (`test_sent_by_callee_matrix`) | every other way to a send (#3969): 151 programs, by how the function, the `drop` block or the value that sends gets the object and the channel, in a task, on every turn of a loop, and one object given to two values whose blocks send it; correct twins of each, the correct ones that are still refused, and the four ways that are still accepted (#4005); `--tsan` runs each |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -4782,14 +4784,114 @@ Two sides that both take an object out of a channel are not compared: each messa
 goes to one of them, and a use of an object after it was sent is `check_send`'s.
 
 **Left:** the turns of a parallel `for`, a task that a callee starts, and a parameter that
-is the global's object, used by its name beside the task (#3968); an object that a callee
-sends, used by its own name beside the receiver (#3969); an object that a function value
+is the global's object, used by its name beside the task (#3968); an object that a function value
 returns out of a field (#3970).
 
 Refused though correct: a channel that the function got from its caller, that a
 global has, or that a function value kept in a local sends on, an object used under one
 lock on both sides, and what the list above has for `iron_borrow_reach_stays`, when the
 type of the message is also a type that a global used beside the task leads to.
+
+### A channel that callees use (#3962, #3969)
+
+    func snd(ch: shared Channel[shared Cell], c: shared Cell) { ch.send(c) }
+
+**A call that sends is a send where it is written** (`call_sends`, `check_send_call`).
+`sends` of the callee's summary says which argument goes on the channel of which: another
+argument, the same one (`job.go()` with the channel and the object in `job`: its own bit),
+or the channel of a global (`IRON_BORROW_SENDS_GLOBAL`). A function held by a `val`
+(`val f = snd`) is read as the function. The call gets the verdict that `ch.send(x)` in its
+place has, and the matrix holds the two to one another. What differs:
+
+- *A part* (`sends_a_part`). `ch.send(p.c)` in the callee sends no `p`. When no item of the
+  channel can be, or lead to, a value of the type of the argument, only the objects the
+  items lead to count as sent, and `p.n` may be used.
+- *What it returns.* An object that is sent and may be returned too is no new object
+  of the caller.
+- *What is left in the channel* (`runs_on_what_is_left`). The end of the channel that was
+  sent on runs the `drop` blocks of items nobody received. Those runs are no use after
+  the send. A block that is reached in another way too still is.
+- *The next turn* (`sends_after_use`). A call that is reached again uses, before it sends,
+  what an earlier turn sent, if the callee does more with such an object than send it.
+- *A producer* (`replaces_sent`). `self.q.send(self.c)` and `self.c = shared Cell(0)` in the
+  statement after it: what is reached from the value afterwards is the new object,
+  when no other field leads to one of its type. Every store to the field, there and in the
+  caller, puts a new object, the callee does nothing with the value but reach its
+  fields, and the argument is the local itself. With the assignment first, before anything
+  else is done with the value, the call may be made on every turn, when nothing else
+  the callee is given, and no global it uses, leads to such an object.
+  A call through an interface is asked neither question: the body that runs may be another.
+
+**A channel that stays in the function** (`channel_stays_here`): a `val` made with its
+channels, given only to callees that send on it, receive from it and return what they
+received (`callee_only_passes`). A send on it crosses to nobody. What was sent comes
+out again under another name, so
+
+- `store_hops` follows an object that is in a lock through the sends and receives of
+  callees, and through what a callee does with what it received (`received`);
+- `received_accesses`: `work(ch)`, where `work` uses what it takes out, is an access of
+  each object its items lead to, beside a task or after a send on another channel, unless
+  all that was sent on it, here or by a callee, is new and has no other name
+  (`channel_fed_new`, `feeds_new`).
+
+**A lock that was sent** is not private (`lock_leaves`, `locks_new`): not when a field of
+the local is sent (`b.send(l.b)`), when a method sends it, when a call made it and sent
+it, or when a call took it out of a channel. What is put in it later is an object in a
+lock that others have (#3866).
+
+The handle facts are inferred for a program where a function other than `main` sends on a
+channel (`iron_borrow_channel_sends_matter`), also when it has no global.
+
+**Left** (#4005): a function value that is not a `val`, an object that a loop sends on
+every turn when it is a parameter or a field, and a compiled library, whose stub has no
+`sends`.
+
+Refused though correct, as with the send in its place: a pipeline stage that uses what it
+received and sends it on in a loop, a `var` that is given a new object after the send, a
+channel of one thread that is in a `var`, a list or a field or has a second name, an object read
+after the `await` of the thread that took it, and an object with a lock of its own.
+
+### Sends that no call names (#3969)
+
+    object End { ..  drop { self.q.send(self.a) } }
+    if true { val k = End(o, c) }      // sends `o` where `k` ends
+    o.v += 1
+
+**One list of what is sent.** `note_sent` (borrow_handles.c) writes down each send of a
+function as an object and a channel, either of them NULL for a global's, however it is
+made: in place, by a callee, by a `drop` or `copy` block (`block_sends`), by a function
+given for a parameter or to a method of a list (`given_function_sends`).
+`hand_sent_out` turns the list into `sends` of the parameters and `global_sends`, once
+the walk knows where each of the two comes from. The channel may come out of a callee, a
+field, a list, another channel or a global.
+
+**Every such send is asked about** (`call_sends`, `global_sends_of`):
+
+- *The run of a block* is a call where the value ends. The window starts at the run
+  (`iron_borrow_runs_of`), and the value is what was sent.
+- *A function given by its name* (`ap(put, c, o)`, `xs.map(give)`): the callee says that it
+  calls the parameter, so what else it is given is sent if the function sends it
+  (`given_sends`).
+- *A global's object* (`func put(ch: ..) { ch.send(cur) }`): the caller may have another
+  name for it (`cur = o`), so it is asked by the type, as `ch.send(cur)` is.
+- *A task that is awaited* and sends (`callee_hands_over`): what it sent is with the
+  receiver, which goes on, so the task is not over for that object.
+
+**By name or by type** (`sent_by_names`). `End(o, c)` in a local that keeps what it has to
+itself sends `o` and nothing else, and `o` is asked about by its name; `End(shared Acc(1), c)`
+sends an object that has none. Otherwise any object of the type that is used afterwards
+may be the one.
+
+**One object, two blocks** (`check_sent_twice`). `[End(o, c), End(o, c)]` ends once and
+sends `o` twice, to two threads. So it is asked where the values are made: two of them, or
+one on every turn, that are given one object, by one name or by two when neither is the
+only name of its object (`senders_share`).
+
+Refused though correct: `c.send(a)` and `c.send(b)` of two parameters, here by blocks;
+an object that a value keeps beside the one that its block sends (the summary says
+of a block that it sends something of its `self`, not which field); values that replace
+one another in a map or a `var` and were given different locals; a list of handles
+whose blocks send; a channel of one thread that is in the value with the object.
 
 ### A function given by name to a method of a list (#3897)
 

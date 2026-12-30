@@ -4206,6 +4206,7 @@ static void window_owners(const Window *w, WindowState *s, const Iron_Node *n) {
  * value may be) go before it: they meet a task of an earlier round only. */
 static bool runs_on_what_is_left(const Window *w, const Iron_Node *n);
 static bool sends_after_use(const Window *w, const Iron_Node *n);
+static bool hands_a_global(const Ctx *c, const Iron_Node *n);
 
 static void window_runs(Iron_Flow *f, void *state, const Iron_Node *n, Iron_RunWhen when, const char *name) {
     const Window *w = iron_flow_ctx(f);
@@ -4441,7 +4442,7 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
             if (acc[i].idle) continue;
             const Iron_Node *y = acc[i].x;
             if (w->only_from && root_symbol(y ? y : acc[i].root) != w->only_from) continue;
-            if (w->replaced_in && root_symbol(y ? y : acc[i].root) == w->replaced_in) continue;
+            if (w->replaced_in && root_symbol(y ? y : acc[i].root) == w->replaced_in && !hands_a_global(w->c, n)) continue;
             bool read_guard = false;
             const Iron_Node *lock = y ? reach_lock(w->c, y, &read_guard)
                                     : acc[i].lock ? acc[i].lock
@@ -14286,6 +14287,51 @@ static bool channel_is_of(Ctx *c, const Iron_Node *n, const Iron_Symbol *sym) {
 
 /* Does the function `d` do more with an object of a type that was sent than
  * send it? */
+/* Which body the call runs, the value decides: the target is the signature of
+ * an interface, or its default. */
+static bool dispatched(const Ctx *c, const Iron_Node *n) {
+    if (n->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_Type *t = node_type(((const Iron_MethodCallExpr *)n)->object);
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC)) t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+    const Iron_Node *d = iron_borrow_call_target(c->summaries, n);
+    return !t || t->kind == IRON_TYPE_INTERFACE || t->kind == IRON_TYPE_GENERIC_PARAM || (d && d->kind == IRON_NODE_FUNC_DECL);
+}
+
+/* May the call put an object of a global in what it is given? */
+static bool hands_a_global(const Ctx *c, const Iron_Node *n) {
+    const Iron_Node *d = call_node(n) ? iron_borrow_call_target(c->summaries, n) : NULL;
+    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
+    return call_node(n) && (!s || s->handed_global_count > 0 || s->incomplete);
+}
+
+/* Does the function put only new objects in the fields of a value of the type,
+ * under whatever name? */
+typedef struct { Ctx *c; const void *decl; bool other; } OnlyNew;
+
+static bool only_new_visit(Iron_Visitor *v, Iron_Node *n) {
+    OnlyNew *k = v->ctx;
+    const Iron_AssignStmt *a = n->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)n : NULL;
+    const Iron_Node *at = a ? a->target : NULL;
+    for (; at && (at->kind == IRON_NODE_FIELD_ACCESS || at->kind == IRON_NODE_INDEX);
+         at = at->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)at)->object : ((const Iron_FieldAccess *)at)->object) {
+        const Iron_Type *t = at->kind == IRON_NODE_FIELD_ACCESS ? node_type(((const Iron_FieldAccess *)at)->object) : NULL;
+        while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC)) t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+        if (t && t->kind == IRON_TYPE_OBJECT && (const void *)t->object.decl == k->decl && !type_inert(node_type(a->target)) &&
+            !fresh_in(k->c, a->value, 0, true))
+            k->other = true;
+    }
+    return !k->other;
+}
+
+static bool only_new_put(Ctx *c, const Iron_Type *t) {
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC)) t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+    if (!t || t->kind != IRON_TYPE_OBJECT) return false;
+    OnlyNew k = { c, t->object.decl, false };
+    Iron_Visitor v = { &k, only_new_visit, NULL };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    return !k.other;
+}
+
 /* ── A producer that replaces what it sends ────────────────────────────────
  *
  *     func flush() { self.q.send(self.batch)          func pump() { self.cur = shared Rec()
@@ -14300,7 +14346,7 @@ typedef struct {
     Ctx             *c;         /* of the callee */
     const Iron_Node *of;        /* the declaration of the value */
     const char      *field;
-    int              good, all;
+    int              good, all, names, places;
     bool             bad;
 } Replaces;
 
@@ -14333,6 +14379,12 @@ static bool puts_new(Replaces *k, const Iron_Node *n, const char *field) {
 static bool replaces_visit(Iron_Visitor *v, Iron_Node *n) {
     Replaces *k = v->ctx;
     if (is_closure_node(n)) k->bad = true;
+    /* (Whatever else has the value may put another object there.) */
+    if (n->kind == IRON_NODE_FIELD_ACCESS && is_the_value(k, ((const Iron_FieldAccess *)n)->object)) k->places++;
+    if (is_the_value(k, n)) k->names++;
+    const Iron_AssignStmt *a = n->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)n : NULL;
+    const char *to = a ? field_of_value(k, a->target) : NULL;
+    if (to && !type_inert(node_type(a->target)) && !puts_new(k, n, to)) k->bad = true;
     const char *field = NULL;
     if (sends_of_value(k, n, &field)) {
         k->all++;
@@ -14374,7 +14426,7 @@ static bool replaces_sent(const Ctx *c, const CallSend *by, bool after) {
     Replaces k = { .c = &in, .of = of };
     Iron_Visitor v = { &k, replaces_visit, NULL };
     iron_ast_walk((Iron_Node *)body, &v);
-    bool ok = !k.bad && k.field && k.all > 0 && (!after || k.good == k.all);
+    bool ok = !k.bad && k.field && k.all > 0 && (!after || (k.good == k.all && k.names == k.places));
     /* The field is the one way from the value to such an object. */
     const Iron_Type *t = node_type(by->value);
     while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC)) t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
@@ -14428,6 +14480,12 @@ static bool sent_type(const Holders *h, const void *type) {
 
 static bool function_uses_sent(const Ctx *c, const Iron_Node *d, const Holders *sent, int depth);
 
+static bool leads_to_sent(const Holders *h, const Iron_Type *t) {
+    for (ptrdiff_t i = 0; i < arrlen(h->uses); i++)
+        if (!h->uses[i].type || type_leads_to(t, NULL, h->uses[i].type, LEADS_BESIDE)) return true;
+    return false;
+}
+
 static bool sent_uses_visit(Iron_Visitor *v, Iron_Node *n) {
     SentUses *k = v->ctx;
     if (k->uses) return false;
@@ -14441,7 +14499,7 @@ static bool sent_uses_visit(Iron_Visitor *v, Iron_Node *n) {
     bool may = false;
     for (ptrdiff_t i = 0; !may && i < arrlen(acc); i++) may = !acc[i].idle && sent_type(k->sent, acc[i].type);
     arrfree(acc);
-    if (may) k->uses = !d || function_uses_sent(k->c, d, k->sent, k->depth + 1);
+    if (may) k->uses = !d || dispatched(k->c, n) || function_uses_sent(k->c, d, k->sent, k->depth + 1);
     return !k->uses;
 }
 
@@ -14463,10 +14521,16 @@ static bool function_uses_sent(const Ctx *c, const Iron_Node *d, const Holders *
 static bool sends_after_use(const Window *w, const Iron_Node *n) {
     const Iron_Node *d = iron_borrow_run_block(n) ? iron_borrow_run_block(n) : iron_borrow_call_target(w->c->summaries, n);
     if (!d && n->kind == IRON_NODE_CALL) d = named_function(w->c, ((const Iron_CallExpr *)n)->callee);
-    if (!d || !w->holders) return true;
+    if (!d || !w->holders || dispatched(w->c, n)) return true;
     CallSend *sends = NULL;
     call_sends(w->c, n, &sends);
-    bool renews = arrlen(sends) > 0;
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(w->c->summaries, d);
+    bool renews = arrlen(sends) > 0 && s && globals_stay_plain(s) && reads_plain_globals(s);
+    /* (What else it is given may lead to what an earlier turn sent.) */
+    for (int i = 0; renews && i < s->param_count; i++) {
+        const Iron_Node *arg = arg_of_slot(w->c, n, i);
+        if (arg && arg != sends[0].value) renews = !leads_to_sent(w->holders, node_type(arg));
+    }
     for (ptrdiff_t i = 0; renews && i < arrlen(sends); i++)
         renews = sends_a_part(w->c, sends[i].value, sends[i].channel) && replaces_sent(w->c, &sends[i], false);
     arrfree(sends);
@@ -14580,6 +14644,20 @@ static bool channel_stays_here(Ctx *c, const Iron_Node *v) {
     return !s.leaves;
 }
 
+/* Is there a channel in a value of the type, or may there be one? */
+static bool has_channel(const Iron_Type *t, int depth) {
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || t->kind == IRON_TYPE_ARRAY))
+        t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->kind == IRON_TYPE_WEAK_RC ? t->weak_rc.inner
+          : t->kind == IRON_TYPE_ARRAY ? t->array.elem : t->nullable.inner;
+    if (!t || type_inert(t)) return false;
+    if (t->kind != IRON_TYPE_OBJECT || depth > 8) return true;
+    if (is_named_object(t, "Channel") || has_channel(t->object.elem, depth + 1) || has_channel(t->object.elem2, depth + 1)) return true;
+    const Iron_ObjectDecl *od = t->object.decl;
+    for (int i = 0; od && i < od->field_count; i++)
+        if (od->fields[i] && has_channel(((const Iron_Field *)od->fields[i])->resolved_type, depth + 1)) return true;
+    return false;
+}
+
 /* The objects that the items of the channels in a value of the type lead to. */
 static void sent_types(const Iron_Type *t, Reached **out, int depth) {
     while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC))
@@ -14601,6 +14679,51 @@ static void sent_types(const Iron_Type *t, Reached **out, int depth) {
         if (od->fields[i]) sent_types(((const Iron_Field *)od->fields[i])->resolved_type, out, depth + 1);
 }
 
+/* Does the function send only what it is given, and new objects that it gives
+ * no other name? */
+typedef struct { Ctx *c; int depth; bool other; } FeedsNew;
+
+static bool feeds_new(const Ctx *c, const Iron_Node *d, int depth);
+
+static bool feeds_new_visit(Iron_Visitor *v, Iron_Node *n) {
+    FeedsNew *k = v->ctx;
+    if (!call_node(n)) return !k->other;
+    const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    if (mc && is_named_object(node_type(mc->object), "Channel")) {
+        const Iron_Node *x = mc->method && iron_channel_sends(mc->method) && mc->arg_count ? mc->args[0] : NULL;
+        const Iron_Ident *id = x ? place_root(x) : NULL;
+        /* (`sends` has what a parameter leads to.) */
+        bool given = id && ((id->name && strcmp(id->name, "self") == 0) ||
+                            (id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_PARAM));
+        if (x && !given && !fresh_in(k->c, x, 0, true)) k->other = true;
+        return !k->other;
+    }
+    StartArgs a = start_args(n);
+    bool channel = false;
+    for (int i = 0; !channel && i < a.count; i++) channel = a.args[i] && has_channel(node_type(a.args[i]), 0);
+    channel |= a.recv && has_channel(node_type(a.recv), 0);
+    if (channel) {
+        const Iron_Node *d = iron_borrow_call_target(k->c->summaries, n);
+        if (!d || dispatched(k->c, n) || !feeds_new(k->c, d, k->depth + 1)) k->other = true;
+    }
+    return !k->other;
+}
+
+static bool feeds_new(const Ctx *c, const Iron_Node *d, int depth) {
+    const Iron_Node *body = d->kind == IRON_NODE_FUNC_DECL     ? ((const Iron_FuncDecl *)d)->body
+                            : d->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)d)->body : NULL;
+    if (!body || depth > 8 || iron_borrow_decl_is_foreign(d)) return false;
+    Iron_BorrowFunc fn;
+    memset(&fn, 0, sizeof(fn));
+    fn.decl = (Iron_Node *)d;
+    Ctx in = { .fn = &fn, .program = c->program, .summaries = c->summaries, .arena = c->arena };
+    FeedsNew k = { &in, depth, false };
+    Iron_Visitor v = { &k, feeds_new_visit, NULL };
+    iron_ast_walk((Iron_Node *)body, &v);
+    ctx_release(&in);
+    return !k.other;
+}
+
 /* Is all that the function sends on the channel, or on one in it, new? */
 typedef struct { Ctx *c; const Iron_Symbol *sym; bool other; } FedNew;
 
@@ -14615,6 +14738,11 @@ static bool fed_new_visit(Iron_Visitor *v, Iron_Node *n) {
     for (ptrdiff_t i = 0; !k->other && i < arrlen(sends); i++)
         k->other = root_symbol(sends[i].channel) == k->sym && !fresh_in(k->c, sends[i].value, 0, true);
     arrfree(sends);
+    const Iron_Node *d = k->other || !call_node(n) ? NULL : iron_borrow_call_target(k->c->summaries, n);
+    StartArgs a = start_args(n);
+    bool given = d && a.recv && root_symbol(a.recv) == k->sym;
+    for (int i = 0; d && !given && i < a.count; i++) given = a.args[i] && root_symbol(a.args[i]) == k->sym;
+    if (given && !(mc && is_named_object(node_type(mc->object), "Channel")) && (dispatched(k->c, n) || !feeds_new(k->c, d, 0))) k->other = true;
     return !k->other;
 }
 
@@ -14712,7 +14840,8 @@ static bool check_sent_holders(Ctx *c, const Iron_Node *send, const Iron_Node *a
     arrfree(acc);
     const Iron_Node *other = NULL;
     if (arrlen(h.uses)) {
-        Window w = { .c = c, .start = send, .holders = &h, .by_call = by != NULL, .replaced_in = part && !returned && replaces_sent(c, by, true) ? root_symbol(arg) : NULL,
+        Window w = { .c = c, .start = send, .holders = &h, .by_call = by != NULL, .replaced_in = part && !returned && arg->kind == IRON_NODE_IDENT && !dispatched(c, send) && replaces_sent(c, by, true) &&
+                                            only_new_put(c, node_type(arg)) ? root_symbol(arg) : NULL,
                      .sent_on = by ? by->channel : NULL, .only_from = only_from, .own = only_from };
         c->holder_hit = NULL;
         c->holder_starter = NULL;
