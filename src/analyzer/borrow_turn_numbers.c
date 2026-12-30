@@ -251,6 +251,7 @@ struct Iron_TurnNumbers {
     bool             from_start;  /* a loop over a list that can only be run from its first round on */
     bool             writes_lists;   /* one that writes lists, maybe that one */
     bool             untold;      /* it may write what no path leads to (Path.anywhere) */
+    bool             failed;      /* an expression in it is none that is read */
     bool             endless;     /* it has a `while`, or a function that calls itself */
     /* While it is read. */
     Local           *locals;      /* of the function that is read */
@@ -309,7 +310,7 @@ static Path made_here(int level) { return (Path){ .level = level }; }
 
 /* (How deep the call is that made it does not matter.) */
 static bool same_path(const Path *a, const Path *b) {
-    if (!a->sym || !b->sym) return !a->sym && !b->sym && a->anywhere == b->anywhere;
+    if (!a->sym || !b->sym) return !a->sym && !b->sym && a->anywhere == b->anywhere && a->picked == b->picked && a->last_picked == b->last_picked;
     if (a->sym->decl_node != b->sym->decl_node || strcmp(a->sym->name, b->sym->name) != 0 || a->steps != b->steps) return false;
     for (int i = 0; i < a->steps; i++)
         if (strcmp(a->step[i], b->step[i]) != 0) return false;
@@ -545,6 +546,10 @@ static int function_of(Iron_TurnNumbers *t, const Iron_Node *decl, const Iron_No
     for (ptrdiff_t i = 1; i < arrlen(t->functions); i++)
         if (t->functions[i].decl == decl && same_given(t->functions[i].given, given)) {
             const Function *f = &t->functions[i];
+            if (f->read && f->body == -2) {   /* (it was not read, and is not now) */
+                arrfree(given);
+                return -1;
+            }
             t->endless |= !f->read;   /* it calls itself, and may write what it does later */
             if (!f->read || f->outer) t->writes++, t->outer++;
             if (!f->read || f->outer_list) t->list_writes++, t->outer_lists++;
@@ -825,7 +830,7 @@ static int made_of(Iron_TurnNumbers *t, const Iron_Node *e, const Iron_Type *wan
         case IRON_NODE_ARRAY_LIT: {
             const Iron_ArrayLit *a = (const Iron_ArrayLit *)e;
             const Iron_Type *of = want ? want : type;
-            if (a->size || is_view(of) || !can_make(of) || (of->kind == IRON_TYPE_TUPLE && of->tuple.elem_count != a->element_count) ||
+            if (a->size || is_view(of) || !can_make(of) || (of->kind == IRON_TYPE_TUPLE && (of->tuple.elem_count != a->element_count || a->element_count > TUPLE_MAX)) ||
                 (of->kind == IRON_TYPE_ARRAY && of->array.size >= 0 && of->array.size != a->element_count))
                 return -1;
             Parts parts = NO_PARTS;
@@ -934,9 +939,18 @@ static int method(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
                ? op_of(t, OP_UNKNOWN, -1, parts.first, NULL) : -1;
 }
 
-/* The operation; -1 when it is none of these. */
+static int operation(Iron_TurnNumbers *t, const Iron_Node *e, int depth);
+
+/* The operation; -1 when it is none of these. The loop is not read then, so
+ * nothing else in it is: an index is tried in two ways (only_read), and what
+ * is in it would be in twice as many at each step in. */
 static int expression(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
-    if (!e || depth > NESTED_MAX) return -1;
+    int of = t->failed || !e || depth > NESTED_MAX ? -1 : operation(t, e, depth);
+    t->failed |= of < 0;
+    return of;
+}
+
+static int operation(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
     const Iron_Type *type = type_of(e);
     switch ((int)e->kind) {
         case IRON_NODE_INT_LIT: {
@@ -1006,11 +1020,11 @@ static int set(Iron_TurnNumbers *t, const Iron_Node *target, int value, int befo
     if (sym && sym->decl_node->kind != IRON_NODE_VAR_DECL && !lent && !(at >= 0 && t->locals[at].leads)) return -1;
     if (at >= 0 && !t->locals[at].leads) return op_of(t, OP_SET, at, value, NULL);
     Path p;
-    int cell = cell_of(t, target, &p, depth + 1);
+    int within = t->writes, cell = cell_of(t, target, &p, depth + 1);
     if (cell < 0) return -1;
     /* Which of the index and the value comes first is not asked: neither may
      * write anything. */
-    if (p.picked && t->writes != before) return -1;
+    if (t->writes != within || (p.picked && t->writes != before)) return -1;
     bool list = p.last_picked;
     if (list && p.sym) p.steps--;
     writes(t, &p, list);
@@ -1145,8 +1159,9 @@ static bool statement(Iron_TurnNumbers *t, const Iron_Node *s, int *op, int dept
             int value = is_scalar(type_of(a->value)) ? expression(t, a->value, depth + 1) : -1;
             if (value < 0) return false;
             if (a->op != (Iron_OpKind)IRON_TOK_ASSIGN) {
+                const int within = t->writes;
                 int by = iron_turn_plain_operator(a->op), old = expression(t, a->target, depth + 1);
-                if (old < 0) return false;
+                if (old < 0 || t->writes != within) return false;   /* (`next().n += 1` calls it once) */
                 value = by == IRON_TOK_EOF ? op_of(t, OP_UNKNOWN, -1, value, NULL)
                                            : add(t, (Op){ .kind = OP_BINARY, .a = old, .b = value, .c = -1, .n = by, .type = type_of(a->target) });
             }

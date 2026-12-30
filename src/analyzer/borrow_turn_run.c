@@ -713,6 +713,14 @@ static Val shared_at(Run *r, int obj, const char *name, const Iron_Type *type) {
 static Val copied(Run *r, Val v, bool deep);
 static int renewed_of(Run *r, const Iron_ObjectDecl *od);
 
+static const char *element_name(Run *r, long long k);
+
+/* An element whose index or key is not known: it may be any of them. */
+static bool is_vague(const char *name) {
+    size_t n = strlen(name);
+    return n > 2 && *name == '[' && name[n - 2] == '?';
+}
+
 /* A slot of `obj` that was not known until now; what is a copy of the object
  * has its own from here on. */
 static void slot_add(Run *r, int obj, const char *name, Val v) {
@@ -734,6 +742,9 @@ static Val slot_get(Run *r, int obj, const char *name, const Iron_Type *type) {
     if (o.jumbled && *name == '[') return unknown(0);
     if (r->apart.on && is_scalar(bare(type)) && up_to_order(r, obj, name, type)) return unknown(0);
     if (s) return s->v;
+    if (o.shared && is_vague(name))   /* (or what was there is no more) */
+        for (ptrdiff_t i = 0; i < arrlen(r->stores); i++)
+            if (r->stores[i].obj == obj && *r->stores[i].name == '[') return unknown(0);
     Val was;
     if (!o.lost && among_many(&o, name, type, &was)) return was;
     /* (What is lost under a lock may still be what nothing changes. Where the
@@ -853,6 +864,23 @@ static void seen_by_calls(Run *r, int obj, const char *name) {
     }
 }
 
+/* The element is written. When it is not known which one that is, it may be
+ * any of those that were known, and one that is may be any that was not. */
+static void others_unknown(Run *r, int obj, const char *name) {
+    Obj *o = &r->objs[obj];
+    const bool vague = is_vague(name);
+    for (ptrdiff_t i = 0; i < arrlen(o->slots); i++)
+        if (*o->slots[i].name == '[' && strcmp(o->slots[i].name, name) != 0 && (vague || is_vague(o->slots[i].name))) o->slots[i].v = unknown(0);
+    if (!vague) return;
+    const int len = o->list && !o->lost && !o->jumbled && o->len <= LIST_MAX ? o->len : -1;
+    o->many = NULL;
+    o->entries = NULL;
+    o->whole = false;
+    o->lost |= len < 0;
+    for (int k = 0; k < len; k++)
+        if (!slot_in(r, obj, element_name(r, k))) slot_add(r, obj, element_name(r, k), unknown(0));
+}
+
 static void slot_put(Run *r, int obj, const char *name, Val v) {
     if (r->declaring && r->objs[obj].maker != r->maker) (void)stop(r);
     if (r->in_main && (arrlen(r->objs) > START_MAX || arrlen(r->objs[obj].slots) > START_MAX)) (void)stop(r);   /* (keep_start) */
@@ -860,7 +888,8 @@ static void slot_put(Run *r, int obj, const char *name, Val v) {
     r->objs[obj].entries = NULL;
     const Slot *was = slot_in(r, obj, name);
     if (!was || !same_value(was->v, v)) changed(r, obj, v.kind <= V_BOOL && (!was || was->v.kind <= V_BOOL) && (*name != '[' || r->objs[obj].list));
-    seen_by_calls(r, obj, name);
+    seen_by_calls(r, obj, is_vague(name) ? NULL : name);
+    if (*name == '[') others_unknown(r, obj, name);
     if (r->objs[obj].shared) arrput(r->stores, ((SlotName){ obj, name }));
     if (r->objs[obj].shared || r->objs[obj].given) give(r, v);
     if (r->objs[obj].jumbled) {   /* which one is lost is not known */
@@ -1038,7 +1067,7 @@ static const char *element_of(Run *r, Val at) {
     if (at.kind != V_UNKNOWN || !at.key || at.negated) return NULL;
     r->vague |= !at.literal;
     char s[32];
-    snprintf(s, sizeof(s), "[#%llx]", (unsigned long long)at.key);
+    snprintf(s, sizeof(s), at.literal ? "[#%llx]" : "[#%llx?]", (unsigned long long)at.key);   /* (is_vague) */
     return iron_arena_strdup(r->arena, s, strlen(s));
 }
 

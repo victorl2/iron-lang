@@ -8,9 +8,11 @@ Each shape has the number that it comes to when it runs. With
 
     race   the turns meet when COUNT is 1: E0380 without the checker too.
     own    the turns meet when it is not: accepted without the checker.
+    other  COUNT is set when it is another number, and the turns meet then:
+           accepted, or else a wrong number was believed.
 
-A shape in GAPS is not followed: both are accepted, and a race that is told
-there now belongs in SHAPES.
+A shape in GAPS or in UNTOLD is not followed: all three are accepted, and a race
+that is told there now belongs in SHAPES.
 
 Usage: long_loop_matrix.py IRONC [--jobs N] [--only REGEX] [--run]
   --run  builds and runs each shape, and compares the number that is written
@@ -304,6 +306,77 @@ var GX = Acc()
 var GL: [shared Acc] = []
 """
 
+INDEX = r"""
+var l9 = [1, 2, 3, 4, 5]
+var GM: Map[Int, Int] = Map()
+var GT = [5, 6]
+object B { var xs: [Int]
+    init() { self.xs = [1, 2, 3, 4] } }
+val GB = shared B()
+func un(k: Int) -> Int { return (k >> 4) & 3 }
+"""
+
+LISTS = r"""
+var X: [Int] = []
+"""
+
+BEFORE = r"""
+val a = shared Acc()
+val b = shared Acc()
+var hs = [a, b]
+"""
+
+NEXT = r"""
+var calls = 0
+val one = shared Page()
+func next() -> shared Page {
+    calls += 1
+    return one
+}
+"""
+
+KEEP = r"""
+var calls = 0
+val one = shared Page()
+object Keep { val h: shared Page
+    var n: Int
+    init(h: shared Page, n: Int) {
+        self.h = h
+        self.n = n } }
+func bump() -> Int {
+    calls += 1
+    return calls
+}
+"""
+
+AT = r"""
+var calls = 0
+val one = shared Page()
+var xs = [0, 0, 0]
+func at() -> Int {
+    calls += 1
+    return calls % 3
+}
+"""
+
+UNREAD = r"""
+var calls = 0
+func at(k: Int) -> Int {
+    calls += 1
+    match k % 3 { 0 -> { return 1 }
+        else -> { return 2 } }
+    return 0
+}
+"""
+
+INC = r"""
+func inc(var n: Int) { n += 1 }
+"""
+
+NINE = r"""
+func nine(k: Int) -> (Int, Int, Int, Int, Int, Int, Int, Int, Int) { return (k, 1, 2, 3, 4, 5, 6, 7, 8) }
+"""
+
 # name: (declarations, what `main` does, the number, what it comes to)
 SHAPES = {
     "object": ("", "var t = 0\nfor k in range(30011) {\n    var a = Acc()\n    a.add(k)\n    t = (t + a.t) % 1000\n}",
@@ -570,16 +643,98 @@ GAPS = {
         "s.t", 100),
 }
 
+# Nor are these, in which a number that was there before must not be believed.
+UNTOLD = {
+    "unknown index, read elem": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100",
+        "l9[3]", 100),
+    "unknown index, contains old": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nvar t = 0\nif l9.contains(4) { t = 1 }",
+        "t", 0),
+    "unknown index, contains new": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nvar t = 0\nif l9.contains(100) { t = 1 }",
+        "t", 1),
+    "unknown index, sort": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nl9.sort()",
+        "l9[4]", 100),
+    "unknown index, reverse": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nl9.reverse()",
+        "l9[1]", 100),
+    "unknown index, pop": (INDEX, "var v2 = -3\nl9[((v2 >> 4) & 3) + 1] = 100\nval p = l9.pop()",
+        "p", 100),
+    "unknown index, remove": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval p = l9.remove(3)",
+        "p", 100),
+    "unknown index, insert": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nl9.insert(0, 4)",
+        "l9[4]", 100),
+    "unknown index, for": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nvar t = 0\nfor x in l9 { t += x }",
+        "t", 111),
+    "unknown index, long for": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nvar t = 0\nfor k in range(9000) { t = (t + l9[k % 5]) % 1000 }",
+        "t", 800),
+    "unknown index, long for in": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nvar t = 0\nfor k in range(9000) { for x in l9 { t = (t + x) % 1000 } }",
+        "t", 0),
+    "unknown index, map": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9.map(func(x: Int) -> Int { return x + 1 })",
+        "ys[3]", 101),
+    "unknown index, filter": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9.filter(func(x: Int) -> Bool { return x > 3 })",
+        "ys[0]", 100),
+    "unknown index, reduce": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval y = l9.reduce(0, func(a: Int, x: Int) -> Int { return a + x })",
+        "y", 111),
+    "unknown index, copy": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9.copy()",
+        "ys[3]", 100),
+    "unknown index, copy sum": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9.copy()",
+        "ys.sum()", 111),
+    "unknown index, slice": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9[1..5]",
+        "ys[2]", 100),
+    "unknown index, view": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9.view()",
+        "ys[3]", 100),
+    "unknown index, view sum": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9.view()\nvar t = 0\nfor x in ys { t += x }",
+        "t", 111),
+    "unknown index, field": (INDEX, "var v2 = -3\nGB.xs[(v2 >> 4) & 3] = 100",
+        "GB.xs.sum()", 106),
+    "unknown index, field two": (INDEX, "var v2 = -3\nval h = GB\nh.xs[(v2 >> 4) & 3] = 100",
+        "GB.xs.sum()", 106),
+    "unknown index, map val": (INDEX, "var v2 = -3\nGM.put(3, 5)\nGM.put((v2 >> 4) & 3, 7)",
+        "GM.get(3) + GM.len()", 8),
+    "unknown index, map vals": (INDEX, "var v2 = -3\nGM.put(3, 5)\nGM.put((v2 >> 4) & 3, 7)\nvar t = 0\nfor v in GM.values() { t += v }",
+        "t", 7),
+    "unknown index, map remove": (INDEX, "var v2 = -3\nGM.put(3, 5)\nGM.put(2, 5)\nGM.remove((v2 >> 4) & 3)",
+        "GM.len()", 1),
+    "unknown index, grow": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nl9.push(3)",
+        "l9.sum()", 114),
+    "unknown index, long write": (LISTS, "for k in range(300) { X.push(k) }\nvar v2 = -3\nX[(v2 >> 4) & 3] = 1000",
+        "X.sum()", 45847),
+    "unknown index, asked before": (INDEX, "var v2 = -3\nval a = l9[(v2 >> 4) & 3]\nl9[3] = 9\nval b = l9[(v2 >> 4) & 3]\nvar t = 0\nif a == b { t = 1 }",
+        "t", 0),
+    "unknown index, asked after": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 7\nl9[3] = 9\nval b = l9[(v2 >> 4) & 3]",
+        "b", 9),
+    "unknown index, read then written": (INDEX, "var v2 = -3\nval a = l9[3]\nl9[(v2 >> 4) & 3] = 7",
+        "l9[3] * 10 + a", 74),
+    "unknown index, copied before": (INDEX, "var v2 = -3\nval ys = l9.copy()\nl9[(v2 >> 4) & 3] = 7",
+        "ys[3] * 10 + l9[3]", 47),
+    "unknown index, handles": (BEFORE, "var v2 = -3\na.add(3)\nhs[(v2 >> 4) & 1] = a\nhs[1].add(4)",
+        "b.t * 10 + a.t", 7),
+    "call in a compound target": (NEXT, "for k in range(9011) { next().n += 1 }",
+        "calls", 9011),
+    "call in a target": (NEXT, "for k in range(9011) { next().n = calls }",
+        "calls * 2 + one.n", 27032),
+    "call in a made target": (KEEP, "for k in range(9011) { Keep(one, bump()).h.n += 1 }",
+        "calls", 9011),
+    "call in a compound index": (AT, "for k in range(9011) { xs[at()] += 1 }",
+        "calls + xs[0]", 12014),
+    "function that is not read, in an index": (UNREAD, "val xs = [1, 2, 3]\nvar t = 0\nfor k in range(9011) { t = xs[at(k)] }",
+        "calls", 9011),
+    "function that is not read, in a row": (UNREAD, "val xs = [[1], [2, 3], [3]]\nvar t = 0\nfor k in range(9011) { t = xs[at(k)].len() }",
+        "calls", 9011),
+    "a number of an object, then of a row": (INC, "var t = 0\nfor k in range(9011) {\n    var v = Page()\n    inc(v.n)\n    var rows: [[Int; 2]; 2] = [[1, 2], [3, 4]]\n    for r in rows {\n        inc(rows[1][0])\n        t = t + r[0]\n    }\n}",
+        "t", 36044),
+    "nine parts of a tuple": (NINE, "var t = 0\nfor k in range(9011) {\n    nine(k)\n    t += 1\n}",
+        "t", 9011),
+}
+
 
 def program(decls, turn, code):
     lines = "".join("    " + line + "\n" for line in code.split("\n"))
     return HEAD + decls + "\nfunc turn(i: Int) {\n" + turn + "}\nfunc main() {\n" + lines + "    for i in range(8) parallel { turn(i) }\n}\n"
 
 
-def twin(shape, race):
+def twin(shape, race, equal="=="):
     decls, code, number, comes_to = shape
     turn = "    if COUNT.get() == 1 { put(pages[%s]) } else { put(pages[%s]) }\n" % (("i % 2", "i") if race else ("i", "i % 2"))
-    return program(decls, turn, code + "\nif (%s) == %s { COUNT.set(1) }" % (number, comes_to))
+    return program(decls, turn, code + "\nif (%s) %s %s { COUNT.set(1) }" % (number, equal, comes_to))
 
 
 def run(command, seconds=120):
@@ -608,6 +763,9 @@ def shape_of(ironc, name, shape, gap, runs):
             wrong.append("%s: is told now: move it to SHAPES" % name)
         elif code == 0 or "E0380" not in text:
             wrong.append("%s: the race is accepted or refused for something else:\n%s" % (name, text[:1500]))
+        code, text = check(ironc, folder, "other", twin(shape, True, "!="))
+        if code != 0:
+            wrong.append("%s: another number is believed:\n%s" % (name, text[:1500]))
         if runs:
             decls, body, number, comes_to = shape
             path = os.path.join(folder, "run.iron")
@@ -629,7 +787,7 @@ def main():
     ap.add_argument("--run", action="store_true")
     args = ap.parse_args()
     ironc = os.path.abspath(args.ironc)
-    shapes = [(n, s, False) for n, s in SHAPES.items()] + [(n, s, True) for n, s in GAPS.items()]
+    shapes = [(n, s, False) for n, s in SHAPES.items()] + [(n, s, True) for n, s in [*GAPS.items(), *UNTOLD.items()]]
     shapes = [s for s in shapes if re.search(args.only, s[0])]
     wrong = []
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
@@ -641,7 +799,7 @@ def main():
     if wrong or not shapes:
         print("long_loop_matrix FAILED: %d wrong of %d shapes" % (len(wrong), len(shapes)))
         return 1
-    print("long_loop_matrix OK: %d shapes told, %d gaps" % (len(shapes) - gaps, gaps))
+    print("long_loop_matrix OK: %d shapes told, %d not" % (len(shapes) - gaps, gaps))
     return 0
 
 

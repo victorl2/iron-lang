@@ -3971,11 +3971,11 @@ with two captured values that have a block.
 for the same bits, and an answer that differs between `Float` and `Float32` is
 unknown.
 
-*Loops that only calculate* (`borrow_turn_numbers.c`, #3901, #3937, #3996). `for k in
+*Loops that only calculate* (`borrow_turn_numbers.c`, #3901, #3937, #3996, #4012). `for k in
 range(30000) { t = (t * 3 + k) % 1000 }` uses up every budget node by node. A
 loop whose body only reads and sets numbers, with `if`, `break`, `continue`,
 loops and calls of functions and methods that do no more, is turned into a list
-of operations and run from that (at most 2000000 of them before the loop of
+of operations and run from that (at most 4000000 of them before the loop of
 `main`, 1000000 in all turns). When that is not enough what it sets is unknown
 afterwards, and the rest is followed. An operation that would stop the program
 ends the reading.
@@ -3983,7 +3983,7 @@ ends the reading.
 A number lies in a variable, in a field (`a.sums.t`) or in a list (`xs[k]`),
 and a number may pick the object that has it: `xs[k % 2].add(k)`,
 `val a = xs[k % 2]`, `for a in xs`, `grid[i][j]`, `pick(k).t` of a function that
-returns a handle. Such a loop changes no handle and replaces no object. The
+returns a handle. The
 objects and lists that it comes to are nodes, which it asks of the run around
 it when it first names them (`Iron_NumberSource`), one for each `Obj`. So two
 names, or two elements, that lead to one object lead to one node, and it is
@@ -3994,6 +3994,29 @@ of the loop is kept (`put_back`).
 What a loop may write is known when it is read, as ways from a name with `[]`
 for any element (`Path`: `xs[].t`). When the loop is not run to its end, all
 that these lead to is unknown (`lose`).
+
+A loop may make an object, a list, a tuple, a map or a set, take a view or a
+slice, and put another object where one was (#4012). What it makes is a node
+that no `Obj` stands for. In a `Path` it is a start without a name (`made_here`),
+and writing it is not a write of the function that made it, so that a function
+that only makes something is still one that writes nothing. A write through a
+handle that lies in something made there may be to anything (`untold`): the loop
+is then run to its end or nothing is known. Such a node lasts to the end of the
+round or the call, unless the call returns it (`round_over`, `drop_copies`).
+
+A view leads to its list, with where it starts and how many it has. A map or a
+set has numbers, `Bool`s or strings for keys, a string by its text as it is
+written, so that a key that is put together is not known, and nor is the map
+then. One with more than 64 entries is kept beside the slots of its object
+(`Obj.entries`), as a long list is.
+
+Not read, so that the turns after such a loop are accepted: types with a `drop`
+or a `copy` block, `nocopy` ones and generic ones; fields that are nullable, an
+enum, an interface or a function; a `for` over a map, `find`; a function that
+calls itself with what it made; an object that is lent while the function it is
+given to changes the original, where that is a global; a function given to
+`map`, `filter`, `reduce` or `forEach` in a loop, and what it reads of an element
+that it wrote in the list that is gone over.
 
 What is given by value is read as it was at the call, also when the function
 changes the original (`G.t += 1` in `of(a: Acc)`, called with `G`; a `readonly`
@@ -4008,13 +4031,15 @@ of one, a slice, `fill` and `copy_from`, and `map`, `filter`, `reduce` and
 `forEach` with a function that only calculates are run on that, inside a loop
 (the methods) and outside one (`on_numbers`, `stage_of_numbers`).
 
-`turn_number_fuzz.py` holds the results against compiled programs, in five
+`turn_number_fuzz.py` holds the results against compiled programs, in six
 streams: numbers in variables, globals that `main` changes, objects and lists,
-and what a number picks, in locals of the turns and in globals of `main`.
+what a number picks, in locals of the turns and in globals of `main`, and what a
+loop makes. `long_loop_matrix.py` has each shape with the number it comes to.
 
 *What `main` did before the loop* (`run_main`). When `main` has the loop, its
 statements up to there are run first (at most 20000 nodes, and the loops that
-only calculate apart from these), and the turns that
+only calculate apart from these; what a round made and nothing leads to any more
+is taken away after it, `pack`), and the turns that
 are run against each other start from what they left: `ON.set(1)`, a list that
 `main` filled, a flag. Where `main` does something that is not followed, or has
 the loop where it may not come to it, the turns start from the declared values
