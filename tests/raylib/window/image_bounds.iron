@@ -8,8 +8,7 @@ func size_of(img: Image) -> String { return "{img.width}x{img.height}" }
 
 func text(font: Font, size: Float32, spacing: Float32) {
     val img = Image.text_ex(font, "hello", size, spacing, WHITE)
-    val png = img.export_to_memory(".png")
-    println("text {size_of(img)} png {png.len() > 0}")
+    println("text {size_of(img)} png {img.export_to_memory(".png").is_ok()}")
     img.unload()
     val base = Image.color(Int32(64), Int32(64), BLACK).draw_text_ex(font, "hello", Vector2(Float32(1.0), Float32(1.0)), size, spacing, WHITE)
     println("drawn into {size_of(base)}")
@@ -18,7 +17,7 @@ func text(font: Font, size: Float32, spacing: Float32) {
 
 func main() -> Int32 {
     Window.set_trace_log_level(TraceLogLevel.ERROR)
-    Window.init(Int32(320), Int32(240), "image_bounds")
+    Window.init(Int32(320), Int32(240), "image_bounds").expect("Window.init")
     val font = Font.default()
     text(font, Float32(40.0), Float32(1.0))
     text(font, Float32(20.0), Float32(1000000000.0))
@@ -31,27 +30,24 @@ func main() -> Int32 {
 
     -- One level goes to the texture, not the seven the image had before.
     val turned = Image.color(Int32(64), Int32(64), RED).mipmaps().rotate_cw()
-    val texture = turned.to_texture()
+    val texture = turned.to_texture().expect("to_texture")
     println("texture {texture.width}x{texture.height} levels {texture.mipmaps}")
 
     val column = Image.color(Int32(8), Int32(48), RED).mipmaps()
-    val good = Texture.load_cubemap(column, CubemapLayout.LINE_VERTICAL)
+    val good = Texture.load_cubemap(column, CubemapLayout.LINE_VERTICAL).expect("Texture.load_cubemap")
     println("cubemap {good.is_valid()} side {good.width} levels {good.mipmaps}")
     val cross = Image.color(Int32(32), Int32(24), RED)
-    val drawn = Texture.load_cubemap(cross, CubemapLayout.AUTO_DETECT)
+    val drawn = Texture.load_cubemap(cross, CubemapLayout.AUTO_DETECT).expect("Texture.load_cubemap")
     println("cross {drawn.is_valid()} side {drawn.width}")
     -- A column narrower than its squares, and an image too small for one.
     val narrow = Image.color(Int32(1), Int32(60), RED)
-    val refused = Texture.load_cubemap(narrow, CubemapLayout.LINE_VERTICAL)
+    println("refused {Texture.load_cubemap(narrow, CubemapLayout.LINE_VERTICAL).is_err()}")
     val dot = Image.color(Int32(3), Int32(1), RED)
-    val small = Texture.load_cubemap(dot, CubemapLayout.AUTO_DETECT)
-    println("refused {refused.is_valid()} {small.is_valid()}")
+    println("refused {Texture.load_cubemap(dot, CubemapLayout.AUTO_DETECT).is_err()}")
 
     texture.unload()
     good.unload()
     drawn.unload()
-    refused.unload()
-    small.unload()
     turned.unload()
     column.unload()
     cross.unload()

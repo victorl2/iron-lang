@@ -1,0 +1,10 @@
+// Only a type with `impl CsvDecodable` is read from CSV (#3377).
+import csv
+
+object Trade {
+    val price: Float
+}
+
+func main() {
+    println("{Csv.decode[Trade]("").is_ok()}")
+}

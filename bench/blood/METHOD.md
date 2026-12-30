@@ -61,7 +61,9 @@ These rows are `iron-safe` today:
 | `log-regex` | the search of the `regex` module (`regex_search.iron`), and the ends of a line in the program |
 | `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
 | `floats-canada` | `String.to_float` (`float_text.iron`) |
-| `lz4` | the codec and the checksum of its frames (`compress.iron`) |
+| `csv` | the reader (`csv.iron`); the file is mapped |
+| `lz4`, `zlib` | the codecs and the checksums (`compress.iron`) |
+| `image` | the filters and the CRC of PNG (`image_png.iron`, `image.iron`) |
 
 The receipts of a version before one of these was in Iron say `runtime-c` for
 it, which was true then. The others are `runtime-c`:
@@ -69,7 +71,7 @@ it, which was true then. The others are `runtime-c`:
 | Workload | Where the time goes |
 |---|---|
 | `json-filter`, `stream-*`, `typed-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
-| `decompress`, `compress-*` | zlib (`iron_compress_*.c`) |
+| `1brc-*` | the program itself, which is safe Iron; the file is read by the kernel into its buffer |
 | `sched-*` | starting, waking and awaiting tasks, channels and locks (`iron_threads.c`); the tasks themselves are Iron |
 
 The rows that are `runtime-c` say how fast a program of a user is. They are not evidence of what
@@ -113,9 +115,35 @@ of the whole process with all its threads, on both kinds of cores where the
 processor has two. `p99` is what the workload measures one by one: how late a
 task woke, or how long a submit took.
 
-There is no receipt of this suite yet: the gate "pinned to one processor" has
-no counterpart for eight threads. A table is indicative, and on a machine with
+There is no receipt of this suite or of the next yet: the gate "pinned to one
+processor" has no counterpart for eight threads. A table is indicative, and on a machine with
 other work the times say little; the instructions are steadier.
+
+## The one billion row challenge
+
+The rows are those of Blood's generator, which `build.sh` builds and runs:
+413 stations, 10 million rows (138 MB, checked with a SHA-256) and, with
+`ONE_BILLION=1`, one billion (13.8 GB; Blood's expected answer is compared).
+Without that file its workload is left out.
+
+`threads.py` runs these programs as well. They print the answer, every byte
+of which has to agree, and the time is that of the whole process. The file is
+read once before each run, so that it comes from memory. Blood's program and
+its C program start a thread for each processor there is, on Blood's own
+machine eight. Here every program is given eight processors, one of each
+core, or one for the row with one thread.
+
+Two C programs are beside Iron. The first is the one Blood compares itself
+with. The second is the fastest found that holds for every file of the
+challenge's rules, 10,000 names of up to 100 bytes. (It prints a mean just
+below zero as `-0.0`, where the challenge's own program prints `0.0`; no mean
+of these files is one.) Faster ones
+hold only for the names of the usual file or for names of a few bytes, and are
+left out. It is changed in one line: it hands its memory back in the process
+that is measured, where it leaves that to one that outlives the answer.
+
+Iron's program holds for every such file too, and checks every row: any other
+line ends it with status 2.
 
 ## The connection suite
 
@@ -170,9 +198,6 @@ its place, with the same order, warm-up and parity.
 - **The references are compiled by clang 23**, the one that compiles Iron's
   programs. ripgrep and jq are the binaries of their releases, whose target
   processor their authors chose; the receipt has no `cpu_target` for them.
-- **Iron on Linux is built for `x86-64-v2`**, everything else for `x86-64-v3`:
-  Iron does not build for v3 there (#1991). This is to its disadvantage;
-  `cpu_target` of each program says what it was built for.
 - **No A/A control runs yet**, and only the wall time has an interval.
 - **Programs that are not the same thing** on both sides are listed in
   [README.md](README.md) and as `caveats` in the receipts.
