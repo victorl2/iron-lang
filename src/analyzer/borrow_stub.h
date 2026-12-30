@@ -69,7 +69,27 @@
  *
  * Format 12 adds the functions a function gives to a function it is given
  * (`passes(N:S)param(M)`, #2991). In a stub of an older format a function
- * with a parameter that is a function of functions gives it any. */
+ * with a parameter that is a function of functions gives it any.
+ *
+ * Format 13 adds the summary items for handles (#3664): `changes(a)`,
+ * `writes-shared(a)`, `writes-within(a)`, `hands(a>result)`,
+ * `hands-part(a>b)` and `globals(o: g)`, `globals(h: g)`. In a stub of an
+ * older format a function says nothing of the objects behind the handles
+ * it is given: a call of it is accepted, as it was.
+ *
+ * Format 14 adds the summary items `task-reads(T)`, `task-writes(T)`,
+ * `task-locked(T)`, and `result-reads(T)`, `result-writes(T)`,
+ * `result-locked(T)` (#2555). In a stub of an older
+ * format nothing is said: the call is accepted, as it was.
+ *
+ * Format 15 adds `//iron:stamp` above every global that holds a function,
+ * itself or inside its value (#3420): the stamp of its initializer, with
+ * ` full` when every function the global may hold is verified and reaches
+ * only such functions. In a stub of an older format nothing says so, and the
+ * global counts as holding one that is not verified.
+ *
+ * Format 16 names the archive in a clash on a global of another library,
+ * `extern(NAME)in(PACKAGE)`, even when the global is private (#3767). */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -82,7 +102,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 12
+#define IRON_STUB_BORROW_VERSION 16
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
@@ -99,6 +119,9 @@ void iron_borrow_stub_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagL
  * declaration of a readable stub or states none (or an invalid one): it is
  * then foreign, as a stub declaration always was. */
 bool iron_borrow_stub_stamp(const Iron_Node *decl, Iron_BorrowStamp *stamp, bool *full);
+
+/* Whether a stub that states stamps at all declares `decl`. */
+bool iron_borrow_stub_states(const Iron_Node *decl);
 
 /* A block the compiler runs for a value of a library type. */
 typedef struct {
@@ -120,5 +143,15 @@ int iron_borrow_stub_blocks(const Iron_Node *object_decl,
  * writer's `finish` (it is called by iron_print_pub_stubs_borrow). */
 Iron_StubBorrow iron_borrow_stub_writer(const Iron_BorrowResult *result,
                                         const Iron_Program *program);
+
+/* For check_ifaces.c, whose readers look at no stamp: each function is
+ * written `unverified`, an object with no stamp, and a `drop` or `copy` block
+ * with the lines of a function. */
+void iron_borrow_stub_no_stamps(const Iron_StubBorrow *sb);
+
+/* The types named by the lines written since the last call, which a reader
+ * of the lines wants as the parameters of a function called
+ * IRON_STUB_CHANGES_TYPES and something. Good until the next line. */
+const char **iron_borrow_stub_types_taken(const Iron_StubBorrow *sb, int *count);
 
 #endif /* IRON_BORROW_STUB_H */

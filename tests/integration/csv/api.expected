@@ -1,0 +1,72 @@
+-- records
+line 1: [a] [b]
+line 2: [1] [2]
+line 1: [a] [b]
+line 3: [x, "y"] [two
+lines]
+line 5: [last] []
+line 1: [a] [b]
+error: a record of 1 fields where the first has 2, line 2, column 1
+error: a record of 3 fields where the first has 2, line 3, column 1
+line 4: [5] [6]
+line 1: [a] [b]
+error: a quote inside an unquoted field, line 2, column 4
+line 1: [a] [b]
+error: text after a closing quote, line 2, column 4
+line 1: [a] [b]
+error: a quote that is never closed, line 2, column 3
+line 1: [a]
+line 2: [?]
+error: the file is in UTF-16, line 1, column 1
+error: text after a closing quote, line 1, column 10
+-- options
+line 2: [a] [b'; ] [c;d]
+line 3: [] []
+line 6: [e]
+line 1: [5" pipe] ["a" b] [c]
+line 2: []
+line 3: [d]
+line 1: [abc] [def]
+error: more than max_field_bytes (3), line 2, column 5
+line 1: [a] [b]
+error: more than max_fields (2), line 2, column 1
+line 1: [a]
+error: more than max_record_bytes (100000), line 2, column 1
+true 100001
+error: more than max_fields (100001), line 2, column 1
+-- fields
+total 23
+error: there is no column 'size'
+error: there are two columns 'price'
+error: column 'size', line 2, column 5: no value
+error: column 'size', line 2, column 5: expected an integer, found '2.5'
+error: column 'size', line 2, column 5: '92233720368547758080' does not fit Int
+error: column 'price', line 2, column 1: expected a number, found '1
+.5'
+true false true on 2
+false false true on 2
+error: column 'on', line 3, column 1: expected true or false, found 'yes'
+3
+2 2
+-- writing
+plain,"a,b","a""b","a
+b"," a","a	",
+,﻿,é,',#,\,x
+""
+""
+1,
+error: a record of 1 fields where the first has 2, line 2, column 1
+'#a';'it\'s';'a;b';'back\\slash'
+\#a;it's;a\;b;back\\slash
+error: column '2', line 1, column 2: a field holds a delimiter, a line end or the start of a comment, and the options have no quote
+"-5"-"-0.5"-5
+-- files
+finish gives ''
+name|count|ratio|note
+3000 rows, 4498500000, 0, 26500, line 4002
+name|count|ratio|note
+3000 rows, 4498500000, 0, 26500, line 4002
+name|count|ratio|note
+error: column 'count', line 4003, column 10: expected an integer, found 'x'
+error: missing.csv: there is no such file
+error: missing/x.csv: there is no such file

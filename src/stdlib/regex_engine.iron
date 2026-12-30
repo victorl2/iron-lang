@@ -1,13 +1,7 @@
--- regex_engine.iron -- the engine of the regex module written in Iron
--- (#3396): regex_parse.iron reads a pattern, regex_program.iron compiles it,
+-- regex_engine.iron -- the engine of the regex module (#3396):
+-- regex_parse.iron reads a pattern, regex_program.iron compiles it,
 -- regex_search.iron searches with it, and a RegexEngine is one compiled
 -- pattern that any number of tasks may search with at once.
---
--- It gives the matches, the groups and the errors of the engine in C
--- (iron_regex.c), which regex.iron still calls: the two are compared on
--- patterns and texts made at random by tests/integration/regex/
--- regex_engines.iron. It takes the place of the C one when it is at least as
--- fast in every kind of search.
 
 -- Where a cache is kept between searches; null before the first one.
 //iron:caps none
@@ -83,6 +77,11 @@ func _rx_answer_first(p: shared RegexFirst, text: Bytes, q: RegexQuery, var out:
     return g.get().answer(text, q, out)
 }
 
+func _rx_span_first(p: shared RegexFirst, text: Bytes, after: Bool, start: Int, end: Int) -> (Bool, Int, Int) {
+    val g = p.cache.lock()
+    return g.get().span(text, after, start, end)
+}
+
 func _rx_answer_at(p: shared RegexPlace, text: Bytes, q: RegexQuery, var out: [Int]) -> (Bool, Int, Int) {
     val g = p.cache.lock()
     val kept = g.get()
@@ -129,6 +128,13 @@ patch object RegexEngine {
 
     -- The span of one match.
     readonly func span(text: Bytes, after: Bool, start: Int, end: Int) -> RegexMatch? {
+        -- With no other search under way the first place is free.
+        if self.busy.compare_and_set(0, 1) {
+            val (found, from, to) = _rx_span_first(self.first, text, after, start, end)
+            self.busy.add(-1)
+            if not found { return null }
+            return RegexMatch(from, to)
+        }
         var none: [Int] = []
         val (found, from, to) = self.ask(text, RegexQuery(after, start, end, 2, false, false), none)
         if not found { return null }

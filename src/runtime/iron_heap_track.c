@@ -53,8 +53,44 @@ iron_atomic_u64 iron_alloc_id_counter;
 _Atomic(iron_atomic_u64 *) iron_gen_chunks[IRON_GEN_CHUNKS];
 
 #define IRON_GEN_TCACHE 64
+#ifdef IRON_TASKS_VIRTUAL
+/* What this file keeps for each task (iron_task_locals.h). */
+struct GuardShelf;
+typedef struct { uintptr_t at, from; size_t size; const void *slot; } LeftValue;
+typedef struct {
+    struct GuardShelf *shelf;
+    IronOptPin *opt_more;
+    LeftValue *left;
+    size_t left_cap;
+    uintptr_t gap_lo, gap_span;
+    uint32_t opt_more_cap;
+    bool recv_hit_narrowed, opt_hit_element, opt_hit_moved, guard_hit_round;
+    _Alignas(16) char epin_thread;      /* its address names the task */
+} HeapTl;
+#define HEAP_TL ((HeapTl *)(void *)&iron_tl()->heap)
+#define t_shelf             (HEAP_TL->shelf)
+#define s_opt_more          (HEAP_TL->opt_more)
+#define s_opt_more_cap      (HEAP_TL->opt_more_cap)
+#define s_opt_hit_element   (HEAP_TL->opt_hit_element)
+#define s_opt_hit_moved     (HEAP_TL->opt_hit_moved)
+#define s_recv_hit_narrowed (HEAP_TL->recv_hit_narrowed)
+#define s_guard_hit_round   (HEAP_TL->guard_hit_round)
+#define s_epin_thread       (HEAP_TL->epin_thread)
+#define s_left              (HEAP_TL->left)
+#define s_leftcap           (HEAP_TL->left_cap)
+#define s_gap_lo            (HEAP_TL->gap_lo)
+#define s_gap_span          (HEAP_TL->gap_span)
+/* The free slots stay with the OS thread. */
+typedef struct { uint32_t slot[IRON_GEN_TCACHE]; int n; } GenTl;
+_Static_assert(sizeof(GenTl) <= sizeof(IronTlGens), "fits");
+#define GEN_TL ((GenTl *)(void *)&iron_tl_os()->gens)
+#define t_gen_free  (GEN_TL->slot)
+#define t_gen_nfree (GEN_TL->n)
+#endif
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local uint32_t t_gen_free[IRON_GEN_TCACHE];
 static _Thread_local int      t_gen_nfree;
+#endif
 static iron_spin_t            s_gen_lock = IRON_SPIN_INIT;
 static uint32_t              *s_gen_free;        /* global free stack */
 static size_t                 s_gen_nfree, s_gen_cap;
@@ -86,7 +122,12 @@ static iron_atomic_u64 *gen_entry(uint32_t slot) {
     return &c[slot & ((1u << IRON_GEN_CHUNK_BITS) - 1)];
 }
 
-static uint32_t gen_take_slot(void) {
+#ifndef IRON_UNSEEN      /* iron_task_locals.h */
+#define IRON_UNSEEN
+#endif
+/* (The slots an OS thread keeps pass from one task on it to the next, which
+ * orders nothing: the thread sanitizer must not look.) */
+IRON_UNSEEN static uint32_t gen_take_slot(void) {
     if (t_gen_nfree > 0) return t_gen_free[--t_gen_nfree];
     gen_lock();
     while (s_gen_nfree > 0 && t_gen_nfree < IRON_GEN_TCACHE / 2)
@@ -99,7 +140,7 @@ static uint32_t gen_take_slot(void) {
     return s;
 }
 
-static void gen_give_slot(uint32_t s) {
+IRON_UNSEEN static void gen_give_slot(uint32_t s) {
     if (t_gen_nfree == IRON_GEN_TCACHE) {
         gen_lock();
         if (s_gen_nfree + IRON_GEN_TCACHE / 2 > s_gen_cap) {
@@ -199,6 +240,9 @@ bool iron_gen_end(uint64_t gen) {
 static void guard_shelf_thread_exit(void);
 void iron_gen_thread_exit(void) {
     guard_shelf_thread_exit();
+#ifdef IRON_TASKS_VIRTUAL
+    if (iron_tl()->vt) return;          /* a task ends, not the thread under it */
+#endif
     if (t_gen_nfree == 0) return;
     gen_lock();
     if (s_gen_nfree + (size_t)t_gen_nfree > s_gen_cap) {
@@ -305,7 +349,9 @@ static void addr_unpin(const void *buf, int kind) { addr_unpin_row(buf, kind, 0)
 /* Whether the last pinned interface value a check of this thread found
  * was one a call uses as an implementor (kind 3), for the text of the
  * panic. */
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local bool s_recv_hit_narrowed;
+#endif
 bool iron_recv_pinned_was_narrowed(void) { return s_recv_hit_narrowed; }
 
 /* An interface value at `buf` that a method is running on (kind 1) or a
@@ -336,12 +382,14 @@ static bool addr_is_pinned(const void *buf, int kind) {
  * of calls moves to the heap and gives the memory back when the nest is
  * that shallow again. */
 /* (`need` of an entry: iron_runtime.h.) */
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local uint32_t iron_opt_pin_count;
 _Thread_local IronOptPin iron_opt_pins_first[IRON_OPT_PINS_INLINE];
 static _Thread_local IronOptPin *s_opt_more;
 static _Thread_local uint32_t s_opt_more_cap;
 static _Thread_local bool s_opt_hit_element;
 static _Thread_local bool s_opt_hit_moved;   /* with s_opt_hit_element */
+#endif
 
 /* The elements of bounded vectors pinned by a thread that has started work
  * on another one since (iron_elem_pins_share), under the pin lock. The
@@ -580,6 +628,14 @@ bool iron_row_find_slow(const void *place, IronRowRef *out) {
     return found;
 }
 
+IronRowsOnly *iron_rows_only = NULL;
+
+bool iron_columns_kept_slow(const char *type) {
+    for (const IronRowsOnly *r = iron_rows_only; r; r = r->next)
+        if (iron_cstr_cmp(r->type, type) == 0) return false;
+    return true;
+}
+
 uint64_t iron_list_pin(const void *buf) {
     if (buf) addr_pin(buf, 0);
     return iron_gen_new(false);
@@ -643,7 +699,9 @@ bool iron_list_row_moves(const void *buf, int64_t count, bool reversed) {
  * says nothing: a list that grew may lie where another one was pinned. */
 static struct { const void *buf; const void *orig; const void *owner; bool moving; } *s_epins;
 static size_t s_nepins, s_epincap;
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local char s_epin_thread;
+#endif
 
 void iron_list_grow_pin(const void *buf) {
     if (!buf) return;
@@ -1115,7 +1173,9 @@ static struct {
     bool copy;
     /* With `copy`: the bytes of the whole value the operation reads a copy
      * of (iron_lent_copy_guard_place, #2420). Such an entry answers only
-     * for the order of the elements of an array inside it. */
+     * for the order of the elements of an array inside it, or, with
+     * `whole_size`, the size of an element, for the order of the array the
+     * elements of a view lie in (iron_lent_copy_guard_view, #3688). */
     bool place;
     /* The slot of the round's keep, which the keys of the holds of that
      * round lie in (iron_lent_guard_round_held), else 0 and 0. */
@@ -1157,7 +1217,8 @@ static struct {
     /* A track whose element the variable of a loop is a copy of, once a
      * view was made of an array in that variable (#3105): the bytes at
      * `off` in the variable at `var` stand for the ones at `at`. 0 on
-     * every other entry. */
+     * every other entry. `slot_size` is then the size of an implementor of
+     * an interface the variable has a copy of (iron_lent_track_object). */
     uintptr_t var;
 } *s_guards;
 static size_t s_nguards, s_guardcap;
@@ -1213,7 +1274,9 @@ typedef struct GuardShelf {
 static GuardShelf s_first_shelves[GUARD_SHELVES_FIRST];
 static size_t s_nfirst_shelves;                 /* under the pin lock */
 static GuardShelf *s_shelves, *s_free_shelves;  /* under the pin lock */
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local GuardShelf *t_shelf;
+#endif
 
 static void shelf_counted(bool in) {
     if (in) {
@@ -1729,7 +1792,9 @@ static bool guard_armed(size_t g) { return key_armed(s_guards[g].key); }
  * a `drop` block (`drops`): the round keeps the locks and the objects
  * without one in the element by what they own. Called with the pin lock
  * held. */
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local bool s_guard_hit_round;
+#endif
 
 /* Are the `size` bytes at `lo` no concern of the guard at `g`, because
  * its own round holds them by their place? Its holds are those whose keys
@@ -1756,9 +1821,11 @@ static bool guard_round_holds(size_t g, uintptr_t lo, size_t size, bool parks) {
 }
 /* Values that left their place to be released elsewhere (IRON_REPLACED)
  * while a guard was in force: the `size` bytes at `at` lay at `from`. */
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local size_t iron_lent_left_count;
 static _Thread_local struct { uintptr_t at, from; size_t size; const void *slot; } *s_left;
 static _Thread_local size_t s_leftcap;
+#endif
 
 /* The value waiting at `lo`, or -1. */
 static ptrdiff_t left_at(uintptr_t lo) {
@@ -2033,6 +2100,57 @@ void iron_lent_guard_cells_next(const void *element, size_t size, const void *ke
     pin_unlock();
 }
 
+/* The `count` elements of `size` bytes at `lo` are about to be read by a
+ * loop. Where they lie in the variable of a loop that has said what it
+ * stands for (iron_lent_track_var), they are where
+ * the element of that loop is, or what is left of it: `key` follows them
+ * there. False when they lie in no such variable. Called with the pin lock
+ * held. */
+static bool tracks_through_var(const void *key, uintptr_t lo, size_t size, size_t count,
+                               IronLentParts parts, uint64_t loop) {
+    bool in_variable = false;
+    size_t n = s_nguards;
+    for (size_t g = 0; g < n; g++) {
+        if (!s_guards[g].track || !s_guards[g].var) continue;
+        uintptr_t from = s_guards[g].var + s_guards[g].off, to = from + s_guards[g].size;
+        if (from >= lo + size * count || to <= lo) continue;
+        in_variable = true;
+        for (size_t k = from > lo ? (from - lo) / size : 0; k < count && lo + k * size < to; k++) {
+            uintptr_t el = lo + k * size;
+            uintptr_t a = from > el ? from : el, b = to < el + size ? to : el + size;
+            __typeof__(*s_guards) e = s_guards[g];
+            e.key = key;
+            e.at += a - from;
+            e.off = a - el;
+            e.size = b - a;
+            e.count = 1;
+            e.first = k;
+            e.var = 0;
+            e.parts = parts;
+            e.whole_size = size;
+            e.loop = loop;
+            guard_put(&e);
+        }
+    }
+    /* What left the element of that loop is no less gone here. */
+    n = s_ngone;
+    for (size_t i = 0; i < n; i++) {
+        uintptr_t at = s_gone[i].var + s_gone[i].off;
+        if (!s_gone[i].var || s_gone[i].lent || at < lo || at - lo >= size * count ||
+            s_gone[i].size > size - (at - lo) % size)
+            continue;
+        in_variable = true;
+        __typeof__(*s_gone) e = s_gone[i];
+        e.key = key;
+        e.first = (at - lo) / size;
+        e.off = (at - lo) % size;
+        e.loop = loop;
+        e.var = 0;
+        gone_put(&e);
+    }
+    return in_variable;
+}
+
 /* ── Where the elements of a loop over an array are (#3042) ──────────────
  * A loop over an array of fixed size or a bounded vector reads a copy of
  * the array, and the elements may change places in the array meanwhile,
@@ -2057,7 +2175,8 @@ void iron_lent_track_span(const void *span, const void *addr, size_t size, size_
     e.whole_size = size;
     pin_lock();
     e.loop = ++s_track_loops;
-    guard_put(&e);
+    /* (an array in the captured variable of a loop, #3107) */
+    if (!tracks_through_var(span, e.at, size, count, parts, e.loop)) guard_put(&e);
     pin_unlock();
 }
 
@@ -2141,44 +2260,10 @@ void iron_lent_track_part(const void *span, const void *addr, size_t size, size_
  * the element of that loop is, or what is left of it. */
 void iron_lent_track_at(const void *key, const void *addr, size_t size, IronLentParts parts) {
     if (!addr || size == 0) return;
-    uintptr_t lo = (uintptr_t)addr, hi = lo + size;
-    bool in_variable = false;
+    uintptr_t lo = (uintptr_t)addr;
     pin_lock();
     uint64_t loop = ++s_track_loops;
-    size_t n = s_nguards;
-    for (size_t g = 0; g < n; g++) {
-        if (!s_guards[g].track || !s_guards[g].var) continue;
-        uintptr_t from = s_guards[g].var + s_guards[g].off, to = from + s_guards[g].size;
-        uintptr_t a = from > lo ? from : lo, b = to < hi ? to : hi;
-        if (a >= b) continue;
-        in_variable = true;
-        __typeof__(*s_guards) e = s_guards[g];
-        e.key = key;
-        e.at += a - from;
-        e.off = a - lo;
-        e.size = b - a;
-        e.var = 0;
-        e.first = 0;
-        e.parts = parts;
-        e.whole_size = size;
-        e.loop = loop;
-        guard_put(&e);
-    }
-    /* What left the element of that loop is no less gone here. */
-    n = s_ngone;
-    for (size_t i = 0; i < n; i++) {
-        uintptr_t at = s_gone[i].var + s_gone[i].off;
-        if (!s_gone[i].var || s_gone[i].lent || at < lo || at + s_gone[i].size > hi) continue;
-        in_variable = true;
-        __typeof__(*s_gone) e = s_gone[i];
-        e.key = key;
-        e.first = 0;
-        e.off = at - lo;
-        e.loop = loop;
-        e.var = 0;
-        gone_put(&e);
-    }
-    if (!in_variable) {
+    if (!tracks_through_var(key, lo, size, 1, parts, loop)) {
         __typeof__(*s_guards) e;
         memset(&e, 0, sizeof e);
         e.key = key;
@@ -2203,6 +2288,28 @@ void iron_lent_track_var(const void *round, const void *var) {
         if (s_guards[g].track && s_guards[g].key == round) s_guards[g].var = (uintptr_t)var;
     for (size_t i = 0; i < s_ngone; i++)
         if (s_gone[i].key == round && !s_gone[i].lent) s_gone[i].var = (uintptr_t)var;
+    pin_unlock();
+}
+
+/* The implementor of `size` bytes in the variable of a loop over a list of
+ * interface values, at `var`, is a copy of the one at `addr`, in the array of
+ * its class (#3107). Its size is kept, whatever is left of it: the interface
+ * value has room for a larger one. */
+void iron_lent_track_object(const void *round, const void *var, const void *addr, size_t size) {
+    if (!var || !addr || size == 0) return;
+    __typeof__(*s_guards) e;
+    memset(&e, 0, sizeof e);
+    e.key = round;
+    e.at = (uintptr_t)addr;
+    e.size = size;
+    e.count = 1;
+    e.track = true;
+    e.home = VIEW_HOME;
+    e.var = (uintptr_t)var;
+    e.slot_size = size;
+    pin_lock();
+    e.loop = ++s_track_loops;
+    guard_put(&e);
     pin_unlock();
 }
 
@@ -2287,6 +2394,10 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
             if (!s_guards[t].track || (round ? s_guards[t].key != round : !s_guards[t].var)) continue;
             uintptr_t a = (round ? lo : s_guards[t].var) + s_guards[t].off, b = a + s_guards[t].size;
             if (a >= to || b <= from) continue;
+            /* (An implementor in a list is parked by the hold of the round
+             * when it is replaced: only the record of what the call reads
+             * goes to it, #3107.) */
+            if (!round && s_guards[t].slot_size && !(e.copy && !e.place)) continue;
             found = true;
             if (one && !s_guards[t].column) {
                 if (best == (size_t)-1 || s_guards[t].off < s_guards[best].off) best = t;
@@ -2301,6 +2412,9 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
         }
         if (best != (size_t)-1) {
             e.at = s_guards[best].at + from - (round ? lo : s_guards[best].var) - s_guards[best].off;
+            /* (the interface value has room for a larger implementor) */
+            size_t whole = round ? 0 : s_guards[best].slot_size, in = whole ? from - s_guards[best].var : 0;
+            if (whole && e.size > whole - in) e.size = whole - in;
             e.home = s_guards[best].home;
             guard_put(&e);
         }
@@ -2326,6 +2440,34 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
     for (size_t g = s_nguards; g-- > 0;)
         if (s_guards[g].size == 0) guard_del(g);
     pin_unlock();
+}
+
+bool iron_lent_in_round(const void *place, size_t size) {
+    uintptr_t lo = (uintptr_t)place;
+    bool in = false;
+    if (size == 0) return false;            /* (a view of nothing) */
+    pin_lock();
+    for (size_t g = 0; g < s_nguards && !in; g++) {
+        /* (The variable of a loop over a list of interface values follows
+         * what a method changes in the element, iron_round_hold: what is
+         * read there where it lies is not as it was.) */
+        if (!s_guards[g].track || !s_guards[g].var || s_guards[g].slot_size) continue;
+        uintptr_t at = s_guards[g].var + s_guards[g].off;
+        in = at < lo + size && lo < at + s_guards[g].size;
+    }
+    for (size_t i = 0; i < s_ngone && !in; i++) {
+        if (s_gone[i].lent || !s_gone[i].var) continue;
+        uintptr_t at = s_gone[i].var + s_gone[i].off;
+        in = at < lo + size && lo < at + s_gone[i].size;
+    }
+    pin_unlock();
+    return in;
+}
+
+/* The same for whatever `key` guards and records in the captured variable
+ * of a loop, which is known by its address (#3107). */
+void iron_lent_guard_to_element(const void *key) {
+    iron_lent_guard_to_round(key, NULL, SIZE_MAX, NULL);
 }
 
 /* Elements of a list kept in columns move in one of them (`to` NULL: they
@@ -2377,6 +2519,21 @@ void iron_lent_copy_guard_place(const void *key, const void *addr, size_t size) 
     guard_add_kind(key, addr, size, false, true, true, false, NULL, 0);
 }
 
+void iron_lent_copy_guard_view(const void *key, const void *addr, size_t element, size_t count) {
+    if (!addr || element == 0 || count == 0) return;
+    __typeof__(*s_guards) e;
+    memset(&e, 0, sizeof e);
+    e.key = key;
+    e.at = (uintptr_t)addr;
+    e.size = element * count;
+    e.count = 1;
+    e.copy = e.place = true;
+    e.whole_size = element;
+    pin_lock();
+    guard_put(&e);
+    pin_unlock();
+}
+
 /* The records of `key` are of an object declared `nocopy` that a call is
  * lent as the copy a loop has of it (#3106): the loop keeps what the copy
  * owns, so replacing the object where it is recorded stops nothing, and
@@ -2393,7 +2550,7 @@ void iron_lent_copy_ends_replaced(const void *key) {
  * value an operation reads a copy of (iron_lent_copy_guard_place, in
  * force)? An array that only holds such a value in one of its elements
  * does not: the element moves as a whole and its records follow it. */
-bool iron_lent_copy_rearranged(const void *place, size_t size) {
+bool iron_lent_copy_rearranged(const void *place, size_t size, size_t element) {
     if (!place || size == 0) return false;
     uintptr_t lo = (uintptr_t)place;
     bool hit = false;
@@ -2401,7 +2558,11 @@ bool iron_lent_copy_rearranged(const void *place, size_t size) {
     for (size_t g = 0; g < s_nguards && !hit; g++) {
         if (!s_guards[g].copy || !s_guards[g].place) continue;
         uintptr_t at = s_guards[g].at;
-        if (lo < at || lo - at >= s_guards[g].size || size > s_guards[g].size - (lo - at)) continue;
+        if (s_guards[g].whole_size) {       /* (iron_lent_copy_guard_view) */
+            if (s_guards[g].whole_size != element || at - lo >= size) continue;
+        } else if (lo < at || lo - at >= s_guards[g].size || size > s_guards[g].size - (lo - at)) {
+            continue;
+        }
         hit = guard_armed(g);
     }
     pin_unlock();
@@ -2460,10 +2621,12 @@ bool iron_lent_copy_holds(const void *place, size_t size) {
  * recorded it. The entries of a thread are its own. The bounds of all of
  * them are kept for the test written at each store: an address outside
  * them asks nothing more. */
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local const void *iron_lent_walk_key;
 _Thread_local uint32_t  iron_lent_range_count;
 _Thread_local uintptr_t iron_lent_range_lo;
 _Thread_local uintptr_t iron_lent_range_span;
+#endif
 /* The entries of one keep, as other threads are told of them (#3029,
  * #3088): made when a task is started or a message is sent while they are
  * in force, and never changed. Who knows of the group holds a reference, so
@@ -2484,9 +2647,21 @@ typedef struct {
     IronLentGroup *group;                   /* NULL until another thread is told */
 } IronLentRange;
 #define IRON_LENT_RANGES_INLINE 8
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct {
+    IronLentRange first[IRON_LENT_RANGES_INLINE];
+    IronLentRange *more;
+    uint32_t more_cap;
+} RangesTl;
+#define RANGES_TL ((RangesTl *)(void *)(iron_tl()->heap.bytes + sizeof(HeapTl)))
+#define s_ranges_first    (RANGES_TL->first)
+#define s_ranges_more     (RANGES_TL->more)
+#define s_ranges_more_cap (RANGES_TL->more_cap)
+#else
 static _Thread_local IronLentRange s_ranges_first[IRON_LENT_RANGES_INLINE];
 static _Thread_local IronLentRange *s_ranges_more;
 static _Thread_local uint32_t s_ranges_more_cap;
+#endif
 
 static IronLentRange *lent_range_slot(uint32_t i) {
     return i < IRON_LENT_RANGES_INLINE ? &s_ranges_first[i] : &s_ranges_more[i - IRON_LENT_RANGES_INLINE];
@@ -2514,20 +2689,32 @@ typedef struct {
 /* What the code that runs on this thread was given and has learned since.
  * The entries below `base` are of code that waits for the task this thread
  * runs meanwhile (iron_lent_task_begin): not the task's. */
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct {
+#else
 static _Thread_local struct {
+#endif
     IronLentFact *facts;
     uint32_t n, cap, base;
     bool news;                              /* something was noted since the start */
     uint64_t self;                          /* iron_lent_self, or 0 */
     IronLentSnap *snap;                     /* of what is known now, once one was made */
     IronLentSnap *seen;                     /* the last one learned from: it adds nothing */
+#ifdef IRON_TASKS_VIRTUAL
+} LentKnown;
+_Static_assert(sizeof(HeapTl) + sizeof(RangesTl) + sizeof(LentKnown) <= sizeof(IronTlHeapTrack), "fits");
+#define s_known (*(LentKnown *)(void *)(iron_tl()->heap.bytes + sizeof(HeapTl) + sizeof(RangesTl)))
+#else
 } s_known;
+#endif
 /* The bytes between two neighbours where the last write that met none of
  * them went: the next one is likely to go there too. An entry that ends
  * leaves them free; one that comes, and another task, clear this. */
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local uintptr_t s_gap_lo, s_gap_span;
 _Thread_local bool iron_lent_task_awaited;
 _Thread_local const char *iron_lent_written_by;
+#endif
 
 uint64_t iron_lent_self(void) {
     static _Atomic uint64_t last;
@@ -3514,7 +3701,9 @@ bool iron_match_park_value_slow(void *place, const void *value, size_t size, siz
  * opened under it may still be open) and is never given out again. Other
  * threads read a registered block only under the registry lock, which the
  * exit takes before the block disappears with its thread. */
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local IronStackTLS iron_stk = { .gen = IRON_STACK_GEN_INIT };
+#endif
 static iron_spin_t s_stack_lock = IRON_SPIN_INIT;
 static struct {
     IronStackTLS *tls;        /* NULL when the number is free or retired */
