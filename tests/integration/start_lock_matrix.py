@@ -303,7 +303,7 @@ KNOWN = ('loop.task_of_the_next.*.race',)
 def slowly(text):
     """The same program with a sleep in each round of its loops: the optimizer
     makes one access of a loop that calls nothing, and that seldom meets the other
-    side's."""
+    side's. (For --tsan alone, which is run by hand: no test waits for it.)"""
     text = re.sub(r'for i in range\((\d{4,})\) \{ (.*) \}', r'for i in range(12) {\n        \2\n        Time.sleep(1)\n    }', text)
     return 'import time\n' + text
 
