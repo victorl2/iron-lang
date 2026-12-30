@@ -204,23 +204,25 @@ for crash in "${crashes[@]}"; do
         continue
     fi
 
-    # Step 1: minimize. libFuzzer writes min-* next to crash-*.
+    # Step 1: give this input its own output path, even on a rerun.
+    # Keep the logs out of the input globs as well.
+    report=$(mktemp -d "${CRASH_DIR}/min-XXXXXXXX")
+    minimized="${report}/$(basename "${crash}")"
     "${FUZZ_BIN}" \
         -minimize_crash=1 \
         -runs=10000 \
         -timeout=10 \
         -malloc_limit_mb=2048 \
-        -artifact_prefix="${CRASH_DIR}/min-" \
+        -exact_artifact_path="${minimized}" \
         "${crash}" \
-        2>"${CRASH_DIR}/$(basename "${crash}").min.stderr" \
+        2>"${report}/min.stderr" \
         || true
-    minimized="$(ls "${CRASH_DIR}"/min-* 2>/dev/null | head -n1 || true)"
-    if [[ -z "${minimized}" ]]; then
+    if [[ ! -f "${minimized}" ]]; then
         minimized="${crash}"
     fi
 
     # Step 2: replay minimized input once to capture crashing stderr.
-    replay_stderr="${CRASH_DIR}/$(basename "${crash}").replay.stderr"
+    replay_stderr="${report}/replay.stderr"
     "${FUZZ_BIN}" -runs=1 -timeout=10 -malloc_limit_mb=2048 "${minimized}" 2>"${replay_stderr}" || true
 
     # Step 3: compute signature.

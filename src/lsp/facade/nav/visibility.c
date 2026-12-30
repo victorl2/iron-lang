@@ -116,3 +116,11 @@ bool ilsp_vis_library_private(const Iron_Program    *program,
     return name && iron_stdlib_private_decl(name) &&
            iron_stdlib_private_in_library(decl->span, start);
 }
+
+bool ilsp_vis_library_private_constructor(const Iron_Program *program,
+                                         const Iron_ObjectDecl *object) {
+    if (!object || !iron_stdlib_private_object(object->name)) return false;
+    for (int i = 0; i < object->field_count; i++)
+        if (ilsp_vis_library_private(program, object->fields[i], object)) return true;
+    return false;
+}

@@ -15,12 +15,12 @@ puts it in IRON_RT_DIR:
 
 When none applies the test cannot run and exits 77, which ctest reports as
 skipped. With IRON_WINDOWS_TESTS_REQUIRED=1 in the environment, as on the
-CI runners that have Wine and the SDK, that is a failure instead: there the
+pre-merge image with Wine and the SDK, that is a failure instead: there the
 test must never be skipped.
 
 On Linux Wine is found by the names in WINE_PROGRAMS on PATH, and by
 nothing else; scripts/ci/self-hosted/check-image.sh checks the same names
-in the runner image.
+in the pre-merge image.
 """
 import hashlib
 import os

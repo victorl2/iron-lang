@@ -560,6 +560,7 @@ typedef struct {
      * values (INIT-11), and enforce the "no methods before full assignment"
      * rule (INIT-09). Defaults false at every construction site. */
     bool               is_init;
+    bool               is_implicit_init; /* fieldless object without a written init */
     /* Phase 85 INIT-08: named-init identifier for call-site dispatch. NULL
      * for non-init methods AND for anonymous init. Anonymous init dispatch
      * lives on Type(args); named dispatch on Type.<init_name>(args). When

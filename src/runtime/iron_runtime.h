@@ -1545,6 +1545,9 @@ int    iron_mem_cmp(const void *a, const void *b, size_t n);
 unsigned iron_simd_cpu_features(void);
 size_t iron_cstr_len(const char *s);
 int    iron_cstr_cmp(const char *a, const char *b);
+void   iron_sort_by(void *rows, int64_t count, size_t stride, const void *tracked,
+                    const void *keys, int64_t key_count, size_t width,
+                    int (*compare)(const void *, const void *));
 void   iron_sort(void *base, size_t count, size_t size,
                  int (*cmp)(const void *, const void *));
 /* Allocation failure in a runtime container (iron_oom.c): reports `where`
@@ -3612,10 +3615,34 @@ static inline int64_t Iron_min(int64_t a, int64_t b) { return a < b ? a : b; }
 static inline int64_t Iron_max(int64_t a, int64_t b) { return a > b ? a : b; }
 static inline int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi) { return val < lo ? lo : val > hi ? hi : val; }
 static inline int64_t Iron_abs(int64_t val) { return val < 0 ? -val : val; }
+/* An assertion in the library names the program's call into it (#2459).
+ * A callback can call the library again. Keep the previous site in the
+ * calling frame and the current one on the task, even across a yield. */
+typedef struct { const char *file; int line; } Iron_AssertSite;
+#ifdef IRON_TASKS_VIRTUAL
+#define iron_assert_file (iron_tl()->assert_file)
+#define iron_assert_line (iron_tl()->assert_line)
+#else
+extern _Thread_local const char *iron_assert_file;
+extern _Thread_local int iron_assert_line;
+#endif
+static inline Iron_AssertSite iron_assert_site(const char *file, int line) {
+    Iron_AssertSite old = { iron_assert_file, iron_assert_line };
+    iron_assert_file = file;
+    iron_assert_line = line;
+    return old;
+}
 void    Iron_assert(bool cond, Iron_String msg);
 /* `assert(cond, "text")`: a test where the call stands. The String is made
  * only for the message of a program that stops. */
 #define iron_assert_text(cond, text, len)                                       \
+    do {                                                                        \
+        if (!IRON_LIKELY(cond)) {                                               \
+            iron_assert_site(IRON_SITE);                                         \
+            iron_assert_text_failed((text), (len));                              \
+        }                                                                       \
+    } while (0)
+#define iron_library_assert_text(cond, text, len)                                       \
     do {                                                                        \
         if (!IRON_LIKELY(cond)) iron_assert_text_failed((text), (len));         \
     } while (0)
@@ -3626,7 +3653,7 @@ IRON_COLD_FN _Noreturn void iron_assert_text_failed(const char *text, size_t len
 #endif
 #ifdef IRON_DEBUG_TRAPS_ON
 IRON_CHECK_FN void iron_dbg_assert(bool cond, Iron_String msg) {
-    if (!cond && iron_debug_panic_stop(0, 0, "assertion failed: %s", iron_string_cstr(&msg)))
+    if (!cond && iron_debug_panic_stop(iron_assert_file, iron_assert_line, "assertion failed: %s", iron_string_cstr(&msg)))
         IRON_DEBUG_BREAK();
     Iron_assert(cond, msg);
 }
@@ -4198,6 +4225,32 @@ IRON_SORT_CMP_FLOAT(iron_sort_cmp_double, double)
 static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
     return iron_string_compare((const Iron_String *)pa, (const Iron_String *)pb);
 }
+
+/* A block a lent value owns, copied for the operation that is given the
+ * value (#3098, emit_lent_copy in emit_helpers.c): `p` names the copy
+ * afterwards. A block of no bytes is no block. */
+#define IRON_LENT_COPY_BLOCK(p, bytes) do { \
+        size_t _lb = (bytes); \
+        const void *_lf = (const void *)(p); \
+        (p) = NULL; \
+        if (_lf && _lb) { \
+            (p) = iron_mem_alloc(_lb); \
+            if (!(p)) iron_oom_abort("copy of a lent value"); \
+            iron_mem_copy((p), _lf, _lb); \
+        } \
+    } while (0)
+/* The same for the block of a list of `n` elements of `row` bytes. */
+#define IRON_LENT_COPY_LIST(l, T, n, row) do { \
+        size_t _lb = (l).items && (n) > 0 ? (size_t)(n) * (row) : 0; \
+        const void *_lf = (const void *)(l).items; \
+        (l).storage_align = iron_list_copy_alignment((l).storage_align); \
+        (l).items = NULL; \
+        if (_lb) { \
+            (l).items = (T *)IRON_LIST_ALLOC(T, (l).storage_align, _lb); \
+            if (!(l).items) iron_oom_abort("copy of a lent list"); \
+            iron_mem_copy((l).items, _lf, _lb); \
+        } \
+    } while (0)
 
 #define IRON_ARCHIVE_LOCAL
 #define IRON_LIST_DECL(T, suffix) \

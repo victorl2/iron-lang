@@ -20,7 +20,7 @@ apply to; the rest were checked by signature.
 | Module | Foreign | Read closely | Declared | Reviewed | Notes |
 |---|---|---|---|---|---|
 | `string` | 27 | 3 | 0 | #969, 2026-12-06 | `split`, `chars` and `join` build new values. The other methods are compiler built-ins (below) |
-| `list` | 5 | 5 | 4 | #969, 2026-12-06; #1763, 2026-12-17 | `map`, `filter`, `reduce`, and `forEach`: each calls its function during the call, which the summary now says (`calls(f)`); `sum` reads |
+| `list` | 6 | 6 | 5 | #969, 2026-12-06; #1763, 2026-12-17 | `map`, `filter`, `reduce`, `sort_by` (#1819) and `forEach`: each calls its function during the call, which the summary now says (`calls(f)`); `sum` reads |
 | `map`, `set`, `hashable` | 0 | 0 | 0 | #969, 2026-12-06 | no stubs: built-ins and an interface |
 | `int`, `float`, `math`, `hint` | 26 | 0 | 0 | #969, 2026-12-06 | numbers in, numbers out |
 | `io`, `filehandle` | 32 | 14 | 0 | #969, 2026-12-06 | results are new values; `FileHandle.close` leaves a handle that later calls reject (fd -1) |
@@ -93,6 +93,7 @@ check (or the memory error) the declaration stands for.
 | `[T].map` `self>result, f>result, calls(f)` | `list_map`, `list_map_closure` |
 | `[T].filter` `self>result, calls(f)` | `list_filter` |
 | `[T].reduce` `self>result, init>result, f>result, calls(f)` | `list_reduce` |
+| `[T].sort_by` `calls(key)` | `list_sort_by_calls_key` |
 | `[T].forEach` `calls(f)`, and the `calls(f)` of the three above (#1763): the method runs the function it is given, so what that function changes is changed where the method is called, and a function that hands its parameter to the method calls it | `list_method_calls_function`; in a task, `../thread_unfollowed_list_method` |
 | `Channel.send` `value>self` | `channel_send` |
 | `Channel.recv` `self>result` | `channel_recv` |
