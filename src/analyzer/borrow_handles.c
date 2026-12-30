@@ -1512,10 +1512,7 @@ void iron_borrow_call_reads(const Iron_BorrowSummaries *table, const Iron_Node *
     arrfree(c.args);
 }
 
-/* `xs.forEach(f)`, `map`, `filter`, `reduce` with functions that are named:
- * does none of them write through a handle it is given? Then the call writes
- * nothing the elements reach. */
-static bool stage_leaves_shared(const Iron_BorrowSummaries *table, const Iron_MethodCallExpr *mc) {
+bool iron_borrow_stage_leaves_shared(const Iron_BorrowSummaries *table, const Iron_MethodCallExpr *mc) {
     const Iron_Type *list = bare(type_of(mc->object));
     if (list && list->kind == IRON_TYPE_RC) list = bare(list->rc.inner);
     if (!list || list->kind != IRON_TYPE_ARRAY || iron_builtin_receiver_use(list, mc->method) != IRON_RECEIVER_READ)
@@ -1542,7 +1539,7 @@ static bool stage_leaves_shared(const Iron_BorrowSummaries *table, const Iron_Me
 }
 
 bool iron_borrow_call_leaves_shared(const Iron_BorrowSummaries *table, const Iron_Node *n) {
-    if (n->kind == IRON_NODE_METHOD_CALL && stage_leaves_shared(table, (const Iron_MethodCallExpr *)n)) return true;
+    if (n->kind == IRON_NODE_METHOD_CALL && iron_borrow_stage_leaves_shared(table, (const Iron_MethodCallExpr *)n)) return true;
     Handles h;
     memset(&h, 0, sizeof(h));
     h.table = table;

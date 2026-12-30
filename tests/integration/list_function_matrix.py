@@ -107,6 +107,7 @@ def more_of(task, before='add(o)\n    val xs = [o]', head='', beside='sum += pee
 PUBLISH = 'func publish(a: shared Acc) {\n    cur = a\n    up(a)\n}\n'
 FIRST = 'func first(a: shared Acc) -> Bool {\n    cur = a\n    return true\n}\n'
 PICK = 'func pick(b: shared Acc, a: shared Acc) -> shared Acc {\n    DO(b)\n    return a\n}\n'
+MAPS = 'func mk(a: shared Acc) -> shared Acc {\n    up(a)\n    return %s\n}\n'
 DROPS = '''object Drops {
     val l: [shared Acc]
     init(l: [shared Acc]) { self.l = l.copy() }
@@ -144,14 +145,26 @@ MORE = {
     'unnamed_mixed': (more_of('[shared Acc(2), o].forEach(up)'), True),
     'unnamed_made': (more_of('make().forEach(up)', head='func make() -> [shared Acc] { return [shared Acc(4)] }\n'), False),
     'unnamed_global': (more_of('make().forEach(up)', head='func make() -> [shared Acc] { return [cur] }\n'), True),
+    # `map` hands out what the function returned.
+    'map_new': (more_of('val r = xs.map(mk)\nup(r[0])', 'add(o)\n    val xs = [shared Acc(2)]', MAPS % 'shared Acc(a.v)'), False),
+    'map_same': (more_of('val r = xs.map(mk)\nup(r[0])', 'add(o)\n    val xs = [shared Acc(2)]', MAPS % 'a'), False),
+    'map_unnamed': (more_of('val r = [shared Acc(2)].map(mk)\nup(r[0])', head=MAPS % 'a'), False),
+    'map_global': (more_of('val r = xs.map(mk)\nup(r[0])', 'add(o)\n    val xs = [shared Acc(2)]',
+                           MAPS.replace('    up(a)\n', '') % 'cur'), True),
+    'map_shared': (more_of('val r = xs.map(mk)\nup(r[0])', head=MAPS.replace('    up(a)\n', '') % 'a'), True),
+    'map_published': (more_of('val r = xs.map(mk)\nr.forEach(publish)', 'val xs = [shared Acc(2)]', MAPS % 'a' + PUBLISH), True),
     # `reduce` gives the function what it returned for the element before.
-    'reduce_back': (more_of('val r = xs.reduce(shared Acc(9), pick)', head=PICK.replace('DO', 'up')), True),
-    'reduce_back_read': (more_of('val r = xs.reduce(shared Acc(9), pick)', head=PICK.replace('DO', 'look')), False),
+    'reduce_back': (more_of('val r = xs.reduce(shared Acc(9), pick)', 'add(o)\n    val xs = [o, o]', head=PICK.replace('DO', 'up')), True),
+    'reduce_back_read': (more_of('val r = xs.reduce(shared Acc(9), pick)', 'add(o)\n    val xs = [o, o]', head=PICK.replace('DO', 'look')), False),
     # Which function it is depends on the run.
     'function_var': (more_of('var f = look\nf = up\nxs.forEach(f)'), True),
     'function_field': (more_of('xs.forEach(h.f)', 'add(o)\n    val h = Has(up)\n    val xs = [o]',
                                'object Has { val f: func(shared Acc) -> Void }\n'), True),
     'function_element': (more_of('xs.forEach(all[1])', head='val all = [look, up]\n'), True),
+    # It is given the object and does nothing with it.
+    'idle': (more_of('xs.forEach(idle)', head='func idle(a: shared Acc) {}\n', beside='bump()'), False),
+    'idle_filter': (more_of('val r = xs.filter(idle)\nsum_of(r)', head='func idle(a: shared Acc) -> Bool { return true }\n'
+                            'func sum_of(l: [shared Acc]) { for a in l { up(a) } }\n'), True),
     # A lambda is read where it is written.
     'lambda': (more_of('xs.forEach(func(a: shared Acc) { up(a) })'), True),
     'lambda_read': (more_of('xs.forEach(func(a: shared Acc) { look(a) })'), False),
@@ -166,9 +179,9 @@ MORE = {
     'turns_read': (TURNS.replace('DO', 'look'), False),
     # No global: the task and the code beside it hold the list or the object.
     'captured': (CAPTURED.replace('TASK', 'up(o)').replace('BESIDE', 'xs.forEach(up)'), True),
-    'captured_list': (CAPTURED.replace('TASK', 'xs.forEach(up)').replace('BESIDE', 'o.v += 1'), True),
+    'captured_list': (CAPTURED.replace('TASK', 'xs.forEach(up)').replace('BESIDE', 'for i in range(200000) { o.v += 1 }'), True),
     'captured_read': (CAPTURED.replace('TASK', 'xs.forEach(look)').replace('BESIDE', 'println("{o.v}")'), False),
-    'captured_read_write': (CAPTURED.replace('TASK', 'xs.forEach(look)').replace('BESIDE', 'o.v += 1'), True),
+    'captured_read_write': (CAPTURED.replace('TASK', 'xs.forEach(look)').replace('BESIDE', 'for i in range(200000) { o.v += 1 }'), True),
 }
 
 # (`[Part(o)]` in the task: it captures `o` and puts it in an object.)

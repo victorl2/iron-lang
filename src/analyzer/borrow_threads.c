@@ -3735,13 +3735,25 @@ static void element_accesses(const Ctx *c, const Iron_MethodCallExpr *mc, CallAc
         const Iron_Node *fn = iron_borrow_function_value(f);
         if (!fn) fn = iron_borrow_global_callee(c->summaries, f);
         if (fn && fn->kind == IRON_NODE_LAMBDA) continue;
-        bool reads = fn && fn->kind == IRON_NODE_FUNC_DECL;
-        for (int k = 0; reads && k < ((const Iron_FuncDecl *)fn)->param_count; k++)
+        /* What it does by its summary, or as the call `f(x)` is read. */
+        bool leaves = iron_borrow_stage_leaves_shared(c->summaries, mc);
+        bool reads = leaves || (fn && fn->kind == IRON_NODE_FUNC_DECL);
+        for (int k = 0; reads && !leaves && k < ((const Iron_FuncDecl *)fn)->param_count; k++)
             reads = given_only_read(c, fn, ((const Iron_FuncDecl *)fn)->params[k]);
-        ptrdiff_t first = arrlen(*out);
-        value_accesses(c, mc->object, out);
-        /* (A `readonly` method it calls may write what a lock holds.) */
-        for (ptrdiff_t k = first; reads && k < arrlen(*out); k++) (*out)[k].reads |= !(*out)[k].under;
+        /* One that reads nothing through what it is given leaves it alone; what
+         * it puts in a lock is for beside_accesses. */
+        const Iron_BorrowSummary *s = leaves ? iron_borrow_summary_of(c->summaries, fn) : NULL;
+        bool idle = s && !s->takes_held;
+        for (int k = 0; idle && k < s->param_count; k++) idle = !s->params[k].reads.count;
+        CallAccess *used = NULL;
+        value_accesses(c, mc->object, &used);
+        for (ptrdiff_t k = 0; k < arrlen(used); k++) {
+            if (idle && !used[k].held) continue;
+            /* (A `readonly` method it calls may write what a lock holds.) */
+            used[k].reads |= reads && !used[k].under;
+            arrput(*out, used[k]);
+        }
+        arrfree(used);
         return;
     }
 }
@@ -6322,12 +6334,15 @@ static bool own_value(Own *k, const Iron_Node *n) {
     }
     if (own_builtin(k, n)) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
-        /* (What a function it is given returns is not looked at, but for
-         * `filter`, which hands out what the list holds.) */
-        for (int i = 0; i < mc->arg_count; i++)
-            if (!mc->args[i] || !own_type(mc->args[i]) ||
-                (own_type(mc->args[i])->kind == IRON_TYPE_FUNC && strcmp(mc->method, "filter") != 0))
-                return false;
+        /* (`filter` hands out what the list holds, and `map` what the function
+         * returned, which is looked at when it is named.) */
+        for (int i = 0; i < mc->arg_count; i++) {
+            if (!mc->args[i] || !own_type(mc->args[i])) return false;
+            if (own_type(mc->args[i])->kind != IRON_TYPE_FUNC || !strcmp(mc->method, "filter")) continue;
+            const Iron_FuncDecl *named = strcmp(mc->method, "map") ? NULL : own_named_function(k, mc->args[i]);
+            if (!named) return false;
+            own_result(k, (const Iron_Node *)named);
+        }
         return own_builtin_args(k, n, NULL) && own_value(k, mc->object);
     }
     const Iron_Node *d = own_target(k, n);
