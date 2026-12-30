@@ -585,6 +585,16 @@ static bool alloca_is_capture_alias(IronLIR_Func *fn, IronLIR_ValueId alloca_id)
     return iron_lir_slot_capture(fn, fn->value_table[alloca_id]) != NULL;
 }
 
+/* Whether `slot` is an ALLOCA that is another name for storage outside this
+ * function's own variables: a global, the place a `var` parameter is, or a
+ * variable a closure shares. Code that does not name the slot can write it. */
+static bool lir_slot_is_shared(IronLIR_Func *fn, IronLIR_ValueId slot) {
+    if (!fn || slot == IRON_LIR_VALUE_INVALID || (ptrdiff_t)slot >= arrlen(fn->value_table)) return false;
+    const IronLIR_Instr *in = fn->value_table[slot];
+    return in && in->kind == IRON_LIR_ALLOCA &&
+           (in->alloca.global_name || in->alloca.reference_param || alloca_is_capture_alias(fn, slot));
+}
+
 /* ── Stack-array optimization pre-pass (ARR-01) ─────────────────────────── */
 
 /* Element types a fill() result may keep in a stack array: values with no
@@ -1336,6 +1346,100 @@ static IronLIR_ValueId lir_storage_chain_root(IronLIR_Func *fn, IronLIR_ValueId 
         break;
     }
     return IRON_LIR_VALUE_INVALID;
+}
+
+static bool lir_type_is_plain_list(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded &&
+           !(t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE);
+}
+
+/* Which places a value of type `t` can be written over: 1 for a number, 2
+ * for a Bool, 3 for a String, 4 for a growable list, 5 for a view and 6 for a
+ * handle, whose elements or object are not in their own bytes. Values of two of these are never in
+ * one place. 0 for every other type, whose bytes may include any of them (a
+ * list of interface values too: a store to its element changes the list,
+ * #2114). */
+static int lir_place_class(const Iron_Type *t) {
+    if (!t) return 0;
+    if (iron_type_is_numeric(t)) return 1;
+    if (t->kind == IRON_TYPE_BOOL) return 2;
+    if (t->kind == IRON_TYPE_STRING) return 3;
+    if (t->kind == IRON_TYPE_VIEW) return 5;
+    if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC) return 6;
+    return lir_type_is_plain_list(t) ? 4 : 0;
+}
+
+/* Whether the write `in` (a STORE, SET_FIELD, SET_INDEX or PTR_STORE) may
+ * change what `slot` holds under another name (#4027). A `var` parameter is
+ * the caller's place, which may be a global this function also writes by
+ * name, a field of one, an element of a list, or the place of another `var`
+ * parameter. A pass that knows what a slot holds from the last store to it
+ * asks this of every write in between.
+ *
+ * Calls, releases and the like are not asked here: they may write every
+ * shared slot, and each pass treats them so already. `false` is for a write
+ * that cannot reach the slot:
+ *   - the slot, or the place written, is a variable of this function's own;
+ *   - both are globals, of different names;
+ *   - a global is a static, and an element of a growable list is on the heap;
+ *   - the types are of two kinds that are never in one place. */
+static IronLIR_ValueId lir_type_view_subject(IronLIR_Func *fn, IronLIR_Instr *slot);
+static bool lir_write_may_reach(IronLIR_Func *fn, const IronLIR_Instr *in, IronLIR_ValueId slot) {
+    if (slot == IRON_LIR_VALUE_INVALID || (ptrdiff_t)slot >= arrlen(fn->value_table)) return false;
+    IronLIR_Instr *held = fn->value_table[slot];
+    if (!held || held->kind != IRON_LIR_ALLOCA) return false;
+
+    IronLIR_ValueId to = IRON_LIR_VALUE_INVALID;   /* the slot written into, when it is known */
+    IronLIR_ValueId value = IRON_LIR_VALUE_INVALID;
+    switch ((int)in->kind) {
+    case IRON_LIR_STORE:
+        to = in->store.ptr;
+        value = in->store.value;
+        if (to == slot) return true;
+        break;
+    case IRON_LIR_SET_FIELD:
+        to = lir_storage_chain_root(fn, in->field.object, NULL);
+        value = in->field.value;
+        break;
+    case IRON_LIR_SET_INDEX: {
+        IronLIR_ValueId list = in->index.array;
+        const IronLIR_Instr *ld = (ptrdiff_t)list < arrlen(fn->value_table) ? fn->value_table[list] : NULL;
+        const Iron_Type *lt = ld ? (ld->kind == IRON_LIR_ALLOCA ? ld->alloca.alloc_type : ld->type)
+                              : list >= 1 && list <= (IronLIR_ValueId)fn->param_count ? fn->params[list - 1].type
+                              : NULL;
+        if (held->alloca.global_name && lir_type_is_plain_list(lt)) return false;
+        if (lir_set_index_writes_slot(fn, list)) to = lir_storage_chain_root(fn, list, NULL);
+        value = in->index.value;
+        break;
+    }
+    case IRON_LIR_PTR_STORE:
+        return lir_slot_is_shared(fn, slot);
+    default:
+        return false;
+    }
+
+    IronLIR_Instr *dest = to != IRON_LIR_VALUE_INVALID && (ptrdiff_t)to < arrlen(fn->value_table)
+                                ? fn->value_table[to] : NULL;
+    if (dest && dest->kind != IRON_LIR_ALLOCA) dest = NULL;
+    /* The view an arm of a type match has of its subject is a second name of
+     * the subject, which may be a variable of this function. */
+    bool view = lir_type_view_subject(fn, held) != IRON_LIR_VALUE_INVALID ||
+                (dest && lir_type_view_subject(fn, dest) != IRON_LIR_VALUE_INVALID);
+    if (!view) {
+        if (!lir_slot_is_shared(fn, slot)) return false;
+        if (dest && !lir_slot_is_shared(fn, to)) return false;
+        if (dest && dest->alloca.global_name && held->alloca.global_name &&
+            strcmp(dest->alloca.global_name, held->alloca.global_name) != 0)
+            return false;
+    }
+    const Iron_Type *written = NULL;
+    if (in->kind == IRON_LIR_STORE && dest) written = dest->alloca.alloc_type;
+    else if (value != IRON_LIR_VALUE_INVALID && (ptrdiff_t)value < arrlen(fn->value_table) && fn->value_table[value])
+        written = fn->value_table[value]->type;
+    else if (value >= 1 && value <= (IronLIR_ValueId)fn->param_count)
+        written = fn->params[value - 1].type;
+    int a = lir_place_class(written), b = lir_place_class(held->alloca.alloc_type);
+    return !a || !b || a == b;
 }
 
 /* `$lent_guard(place, key, round)`: the guard of a call that is lent the
@@ -2551,6 +2655,8 @@ static bool run_scalar_copy_coalescing(IronLIR_Module *module) {
  *   STORE to alloca A  -> update last_store[A] = stored_value
  *   SET_INDEX on A     -> delete last_store[A]  (array element mutated)
  *   SET_FIELD on obj O -> delete last_store[O]  (field mutated)
+ *   any of these to a place another slot may be a name of
+ *                      -> delete that slot too    (lir_write_may_reach)
  *   CALL, and a release that may run a `drop` block
  *                      -> delete escaped allocas from last_store
  *
@@ -2590,6 +2696,12 @@ static bool run_store_load_elim(IronLIR_Module *module) {
 
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in = blk->instrs[ii];
+
+                /* A write to one name of a place is a write to them all. */
+                for (ptrdiff_t ei = hmlen(last_store) - 1; ei >= 0; ei--) {
+                    IronLIR_ValueId held = last_store[ei].key;
+                    if (lir_write_may_reach(fn, in, held)) hmdel(last_store, held);
+                }
 
                 switch ((int)(in->kind)) {
                 case IRON_LIR_STORE:
@@ -3733,6 +3845,9 @@ static IronLIR_ValueId detect_indvar(IronLIR_Func *fn, IronLIR_Block *latch) {
         /* ptr must be an ALLOCA */
         if ((ptrdiff_t)ptr >= arrlen(fn->value_table) || !fn->value_table[ptr]) continue;
         if (fn->value_table[ptr]->kind != IRON_LIR_ALLOCA) continue;
+        /* A counter other code can write (a global, a `var` parameter) does
+         * not count by the step alone (#4027). */
+        if (lir_slot_is_shared(fn, ptr)) continue;
 
         /* val must be ADD(LOAD(ptr), CONST_INT) or ADD(CONST_INT, LOAD(ptr)) */
         if ((ptrdiff_t)val >= arrlen(fn->value_table) || !fn->value_table[val]) continue;
@@ -5906,9 +6021,11 @@ bool run_pointer_check_elimination(IronLIR_Module *module,
  *   - HEAP_ALLOC / RC_ALLOC / ARENA_ALLOC / ARENA_PUSH / ARENA_POP
  *     (allocator traffic; ARENA_POP frees arena-backed stores wholesale)
  *   - SET_FIELD (conservative: a list held in an object field)
- *   - STORE to a watched alloca (breaks load-equivalence)
+ *   - STORE to a watched alloca (breaks load-equivalence), or a STORE or
+ *     SET_INDEX to a place the alloca may be another name of
+ *     (lir_write_may_reach: a `var` parameter that is a global or an element)
  *   - POISON (malformed IR — never elide across it)
- * SET_INDEX / GET_INDEX are deliberately NOT barriers: an element write can
+ * SET_INDEX / GET_INDEX are otherwise NOT barriers: an element write can
  * change neither any list's count nor its items pointer (growth is only ever
  * a method CALL), and SSA index values are immutable. The runtime
  * Iron_List_*_get/_set/_pop macro guards (fallback call path, iron_runtime.h)
@@ -6015,7 +6132,7 @@ static bool bce_values_equiv(IronLIR_Func *fn,
 /* MAY-CHANGE-BOUND / MAY-FREE-BACKING classifier (see the barrier-set block
  * comment above). (int) cast opts out of -Werror=switch-enum: the barrier
  * cases are exhaustive by construction; everything else is a non-barrier. */
-static bool bce_instr_is_barrier(IronLIR_Instr *in,
+static bool bce_instr_is_barrier(IronLIR_Func *fn, IronLIR_Instr *in,
                                  const IronLIR_ValueId *watched,
                                  int watched_count) {
     switch ((int)(in->kind)) {
@@ -6038,8 +6155,10 @@ static bool bce_instr_is_barrier(IronLIR_Instr *in,
     case IRON_LIR_POISON:
         return true;
     case IRON_LIR_STORE:
+    case IRON_LIR_SET_INDEX:
         for (int i = 0; i < watched_count; i++) {
-            if (in->store.ptr == watched[i]) return true;
+            if (in->kind == IRON_LIR_STORE && in->store.ptr == watched[i]) return true;
+            if (lir_write_may_reach(fn, in, watched[i])) return true;
         }
         return false;
     default:
@@ -6069,18 +6188,18 @@ static bool bce_region_has_barrier(IronLIR_Func *fn,
          * the block at its top and re-executes `from` first). Mirrors the
          * gencheck same-block arm. */
         for (int i = from_idx + 1; i < to_idx; i++) {
-            if (bce_instr_is_barrier(from_blk->instrs[i], watched, watched_count))
+            if (bce_instr_is_barrier(fn, from_blk->instrs[i], watched, watched_count))
                 return true;
         }
         return false;
     }
 
     for (int i = from_idx + 1; i < from_blk->instr_count; i++) {
-        if (bce_instr_is_barrier(from_blk->instrs[i], watched, watched_count))
+        if (bce_instr_is_barrier(fn, from_blk->instrs[i], watched, watched_count))
             return true;
     }
     for (int i = 0; i < to_idx; i++) {
-        if (bce_instr_is_barrier(to_blk->instrs[i], watched, watched_count))
+        if (bce_instr_is_barrier(fn, to_blk->instrs[i], watched, watched_count))
             return true;
     }
 
@@ -6091,7 +6210,7 @@ static bool bce_region_has_barrier(IronLIR_Func *fn,
     bool to_on_cycle = block_on_cycle(fn, to_blk);
     if (to_on_cycle) {
         for (int i = to_idx + 1; i < to_blk->instr_count; i++) {
-            if (bce_instr_is_barrier(to_blk->instrs[i], watched, watched_count))
+            if (bce_instr_is_barrier(fn, to_blk->instrs[i], watched, watched_count))
                 return true;
         }
     }
@@ -6118,7 +6237,7 @@ static bool bce_region_has_barrier(IronLIR_Func *fn,
         }
         if (bid == from_blk->id) continue; /* handled above */
         for (int i = 0; i < blk->instr_count; i++) {
-            if (bce_instr_is_barrier(blk->instrs[i], watched, watched_count)) {
+            if (bce_instr_is_barrier(fn, blk->instrs[i], watched, watched_count)) {
                 barrier = true;
                 break;
             }
@@ -6153,6 +6272,7 @@ static bool bce_loop_stores_to_alloca(IronLIR_Func *fn, IronLIR_LoopInfo *L,
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->kind == IRON_LIR_STORE && in->store.ptr == alloca_vid)
                 return true;
+            if (lir_write_may_reach(fn, in, alloca_vid)) return true;
         }
     }
     return false;
@@ -6400,12 +6520,16 @@ static int t2_elide_loop(IronLIR_Func *fn, IronLIR_DomEntry *idom, IronLIR_LoopI
     (void)bce_find_def(fn, nval, &nblk);
     bool n_in_header = nblk == hdr;
     bool loop_barrier_free = true;
+    /* The slot the list was read from: a write to it, or to another name of
+     * it, may leave a shorter list. */
+    IronLIR_Instr *ad = is_list ? t2_def(fn, arr) : NULL;
+    IronLIR_ValueId from = ad && ad->kind == IRON_LIR_LOAD ? ad->load.ptr : arr;
     if (is_list) {
         for (int bi = 0; bi < fn->block_count && loop_barrier_free; bi++) {
             IronLIR_Block *blk = fn->blocks[bi];
             if (hmgeti(L->body_blocks, blk->id) < 0) continue;
             for (int ii = 0; ii < blk->instr_count; ii++)
-                if (bce_instr_is_barrier(blk->instrs[ii], NULL, 0)) { loop_barrier_free = false; break; }
+                if (bce_instr_is_barrier(fn, blk->instrs[ii], &from, 1)) { loop_barrier_free = false; break; }
         }
         if (!n_in_header && !loop_barrier_free) return 0;
     }
@@ -6443,7 +6567,7 @@ static int t2_elide_loop(IronLIR_Func *fn, IronLIR_DomEntry *idom, IronLIR_LoopI
             if (written) continue;
             /* A list's length read in the header must still hold here. */
             if (is_list && !loop_barrier_free &&
-                bce_region_has_barrier(fn, hdr, br, A, g, NULL, 0)) continue;
+                bce_region_has_barrier(fn, hdr, br, A, g, &from, 1)) continue;
             g->index.bounds_elide = true;
             elided++;
         }
@@ -6644,7 +6768,7 @@ static int bce_ask_before_loop(IronLIR_Func *fn, IronLIR_DomEntry *idom,
         for (int ii = 0; ii < A->instr_count; ii++) {
             IronLIR_Instr *g = A->instrs[ii];
             if (g->kind != IRON_LIR_GET_INDEX && iron_lir_instr_may_trap(fn, g)) return 0;
-            if (++size > BCE_BEFORE_LOOP_MAX_INSTRS || bce_instr_is_barrier(g, NULL, 0)) return 0;
+            if (++size > BCE_BEFORE_LOOP_MAX_INSTRS || bce_instr_is_barrier(fn, g, NULL, 0)) return 0;
             if ((g->kind != IRON_LIR_GET_INDEX && g->kind != IRON_LIR_SET_INDEX) ||
                 g->index.bounds_elide || g->index.bounds_unchecked) continue;
             if (count == BCE_BEFORE_LOOP_MAX_ACCESSES || !bce_checked_shape(fn, g)) return 0;
@@ -6911,7 +7035,7 @@ static bool run_bounds_check_elimination(IronLIR_Module *module,
                             IronLIR_Block *blk = fn->blocks[bi];
                             if (hmgeti(L->body_blocks, blk->id) < 0) continue;
                             for (int ii = 0; ii < blk->instr_count; ii++) {
-                                if (bce_instr_is_barrier(blk->instrs[ii],
+                                if (bce_instr_is_barrier(fn, blk->instrs[ii],
                                                          watched, watched_count)) {
                                     loop_barrier = true;
                                     break;
@@ -6957,7 +7081,7 @@ static bool run_bounds_check_elimination(IronLIR_Module *module,
                 IronLIR_Block *blk = fn->blocks[bi];
                 if (hmgeti(L->body_blocks, blk->id) < 0) continue;
                 for (int ii = 0; ii < blk->instr_count; ii++) {
-                    if (bce_instr_is_barrier(blk->instrs[ii], NULL, 0)) {
+                    if (bce_instr_is_barrier(fn, blk->instrs[ii], NULL, 0)) {
                         body_barrier = true;
                         break;
                     }
