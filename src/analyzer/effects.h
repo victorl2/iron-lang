@@ -60,4 +60,10 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
                                     const _Atomic bool *cancel_flag,
                                     struct Iron_MayResult **may);
 
+/* For check_ifaces.c: which files write a closure that owns a value whose end
+ * runs a block. The end of any function value may be the end of one of them.
+ * Asked for before the check, and good until it is asked for again. */
+void iron_effects_note_closures(bool on);
+const char *const *iron_effects_closure_files(int *count);
+
 #endif /* IRON_EFFECTS_H */

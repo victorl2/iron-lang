@@ -8,12 +8,18 @@ print one line with their own measurements:
 
 The time is the program's own, from the first task to the last, as in Blood's
 run.sh of the suite: the start of the process and of its threads is outside.
+The programs of the one billion row challenge print their answer instead, as
+everybody's program for it does: the time is of the whole process, and every
+byte is compared.
+
 Instructions and cycles are of user mode, of the whole process with all its
 threads.
 """
 import ctypes
+import hashlib
 import os
 import struct
+import time
 
 THREADS = 8
 FIELDS = ("wall_ns", "user_ns", "sys_ns", "peak_rss_bytes", "instructions", "cycles", "p99_ns")
@@ -48,6 +54,24 @@ def _read_counters(fds):
     return int(sum(r[0] for r in read) * max(r[1] for r in read) / on) if on else 0
 
 
+def _cpu_list(path):
+    """The processors of a list as the kernel writes it, 0-3,8."""
+    with open(path) as f:
+        ends = [part.split("-") for part in f.read().strip().split(",") if part]
+    return [n for e in ends for n in range(int(e[0]), int(e[-1]) + 1)]
+
+
+def processors(count):
+    """`count` processors, one of each core, the performance cores first."""
+    allowed, fast = os.sched_getaffinity(0), "/sys/devices/cpu_core/cpus"
+    fast = _cpu_list(fast) if os.path.exists(fast) else []
+    first = [n for n in sorted(allowed) if n == min(_cpu_list(f"/sys/devices/system/cpu/cpu{n}/topology/thread_siblings_list"))]
+    order = sorted(first, key=lambda n: (n not in fast, n)) + sorted(allowed - set(first))
+    if len(order) < count:
+        raise RuntimeError(f"{count} processors are wanted and {len(order)} can be used")
+    return order[:count]
+
+
 def result(text):
     """The fields of the RESULT line, the last line a program prints."""
     line = text.strip().splitlines()[-1] if text.strip() else ""
@@ -64,9 +88,12 @@ def same_work(fields):
     return fields["workload"], fields["ops"], fields["checksum"]
 
 
-def run(argv, environment, cwd):
-    """One run: the fields of its RESULT line and a sample of FIELDS."""
-    environment = {**environment, "BLOOD_THREADS": str(THREADS), "GOMAXPROCS": str(THREADS)}
+def run(argv, environment, cwd, count=THREADS, answer=False):
+    """One run: what it has to agree on with the others, and a sample of FIELDS.
+    A program that prints its answer gets `count` processors to itself, for
+    the ones that start a thread for each processor there is."""
+    environment = {**environment, "BLOOD_THREADS": str(count), "GOMAXPROCS": str(count)}
+    given = processors(count) if answer else None
     units = [int(open(p).read()) for p in _UNITS if os.path.exists(p)] or [0]
     go_read, go_write = os.pipe()
     out_read, out_write = os.pipe()
@@ -78,6 +105,8 @@ def run(argv, environment, cwd):
             os.read(go_read, 1)
             os.dup2(out_write, 1)
             os.chdir(cwd)
+            if given:
+                os.sched_setaffinity(0, given)
             os.execve(argv[0], argv, environment)
         finally:
             os._exit(127)
@@ -86,16 +115,22 @@ def run(argv, environment, cwd):
     counters = {}
     try:
         counters = {e: [_open_counter(e, u, pid) for u in units] for e in (_INSTRUCTIONS, _CYCLES)}
+        start = time.monotonic_ns()
         os.write(go_write, b"x")
     finally:
         os.close(go_write)
-        with os.fdopen(out_read) as f:
+        with os.fdopen(out_read, "rb") as f:
             text = f.read()
         _, status, used = os.wait4(pid, 0)
+        wall = time.monotonic_ns() - start
     if status:
         raise RuntimeError(f"{' '.join(argv)} ended with status {status}")
-    fields = result(text)
-    count = {e: _read_counters(fds) for e, fds in counters.items()}
-    return fields, {"wall_ns": int(fields["elapsed_ns"]), "user_ns": int(used.ru_utime * 1e9), "sys_ns": int(used.ru_stime * 1e9),
-                    "peak_rss_bytes": used.ru_maxrss * 1024, "instructions": count[_INSTRUCTIONS], "cycles": count[_CYCLES],
-                    "p99_ns": int(fields["p99_ns"])}
+    counted = {e: _read_counters(fds) for e, fds in counters.items()}
+    if answer:
+        agreed, wall, p99 = (hashlib.sha256(text).hexdigest(), len(text)), wall, 0
+    else:
+        fields = result(text.decode())
+        agreed, wall, p99 = same_work(fields), int(fields["elapsed_ns"]), int(fields["p99_ns"])
+    return agreed, {"wall_ns": wall, "user_ns": int(used.ru_utime * 1e9), "sys_ns": int(used.ru_stime * 1e9),
+                    "peak_rss_bytes": used.ru_maxrss * 1024, "instructions": counted[_INSTRUCTIONS], "cycles": counted[_CYCLES],
+                    "p99_ns": p99}

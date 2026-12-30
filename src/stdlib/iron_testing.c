@@ -29,7 +29,12 @@ static struct {
 } g = { .test = -1 };
 
 /* The address of a thread-local names the thread that draws. */
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot s_thread_slot;
+#define s_thread (*(char *)iron_task_slot(&s_thread_slot, sizeof(char)))
+#else
 static _Thread_local char s_thread;
+#endif
 static const char *s_owner;
 
 static uint64_t next_random(void) {   /* splitmix64 */
@@ -370,8 +375,15 @@ enum { MAX_REGIONS = 32, MAX_OPEN = 16 };
 static struct { char name[96]; uint64_t passes, counted, total, least; } s_timed[MAX_REGIONS];
 static int         s_ntimed;
 static iron_spin_t s_times_lock = IRON_SPIN_INIT;
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct { struct { int region; uint64_t start; } open[MAX_OPEN]; int nopen; } OpenTimes;
+static IronTaskSlot s_open_slot;
+#define t_open  (((OpenTimes *)iron_task_slot(&s_open_slot, sizeof(OpenTimes)))->open)
+#define t_nopen (((OpenTimes *)iron_task_slot(&s_open_slot, sizeof(OpenTimes)))->nopen)
+#else
 static _Thread_local struct { int region; uint64_t start; } t_open[MAX_OPEN];
 static _Thread_local int t_nopen;
+#endif
 
 static uint64_t clock_ns(void) {
     struct timespec ts;

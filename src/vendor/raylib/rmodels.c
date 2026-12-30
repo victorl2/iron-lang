@@ -6842,7 +6842,7 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
     }
 
     result = cgltf_load_buffers(&options, data, fileName);
-    if (result != cgltf_result_success) TRACELOG(LOG_INFO, "MODEL: [%s] Failed to load animation buffers", fileName);
+    if (result != cgltf_result_success) TRACELOG(LOG_WARNING, "MODEL: [%s] Failed to load animation buffers", fileName);  // Iron: was LOG_INFO
 
     // Iron: what is read below without a check has to be there
     if ((result == cgltf_result_success) && (data->skins_count > 0) && !AreAnimationsLoadedGLTF(data))
