@@ -657,9 +657,9 @@ moded --borrow-check=on > warm.txt 2>&1 && fail "mode: a table filled with the c
 grep -q 'E0377' warm.txt || { cat warm.txt; fail "mode: no E0377"; }
 
 # ── What a call runs or keeps without a name for it (#3934) ───────────────
-# `main` is not edited, and its task has the calls. First the hash of a key
-# starts to read the object that `bump` writes; then `pour` starts to keep the
-# object in the channel of the task, whose end runs a block that reads it.
+# `main` is not edited, and its task makes the calls beside a write of the object.
+# First the hash of a key starts to read it; then `pour` starts to keep it in the
+# channel of the task, whose end runs a block that reads it.
 unnamed_with() {   # $1: what `hash` returns; $2: what `pour` sends
     cat > src/main.iron <<IRON
 object Acc {
@@ -667,8 +667,8 @@ object Acc {
     init(v: Int) { self.v = v }
 }
 object Key impl Hashable {
-    val a: shared Acc
-    init(a: shared Acc) { self.a = a }
+    val n: Int
+    init(n: Int) { self.n = n }
     pure func hash() -> Int { return $1 }
     pure func equals(other: Hashable) -> Bool { return false }
 }
@@ -677,23 +677,18 @@ object Has {
     init(a: shared Acc) { self.a = a }
     drop { if self.a.v == -1 { println("x") } }
 }
-var cur = shared Acc(1)
-func bump() { cur.v += 1 }
-func name(a: shared Acc) { cur = a }
+val cur = shared Acc(1)
 object W {
     val a: shared Acc
     init(a: shared Acc) { self.a = a }
-    func key() -> Key { return Key(self.a) }
     func pour(c: shared Channel[Has]) { c.send(Has($2)) }
 }
+func bump() { cur.v += 1 }
 func main() {
-    val a = shared Acc(1)
-    name(a)
-    val w = shared W(a)
+    val w = shared W(cur)
     val t = spawn("t") {
         var s = Set[Key]()
-        val k = w.key()
-        s.add(k)
+        s.add(Key(1))
         val c = shared Channel[Has](1)
         w.pour(c)
         return 1
@@ -703,7 +698,7 @@ func main() {
 }
 IRON
 }
-for edit in "self.a.v|shared Acc(2)" "1|self.a"; do
+for edit in "cur.v|shared Acc(2)" "1|self.a"; do
     unnamed_with 1 "shared Acc(2)"
     "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "unnamed (${edit}): the first program was rejected"; }
     unnamed_with "${edit%|*}" "${edit#*|}"

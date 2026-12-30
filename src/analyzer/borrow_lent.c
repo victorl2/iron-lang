@@ -154,6 +154,7 @@ typedef struct {
      * one that stores in a global. */
     const Iron_Node            *scope;
     bool                        blocks;      /* the program has `drop` or `copy` blocks */
+    bool                        ends;           /* what is asked about is read by a block that ends a value */
     Iron_BlockReads            *block_reads;
     const void                **following;   /* the bindings being followed to what they hold */
     bool                        cut;         /* a binding met itself: what was found is a part */
@@ -1170,7 +1171,7 @@ static void objects_in(Lent *c, const Iron_Type *t, Iron_TypeSeen *seen, const I
         }
         case IRON_TYPE_OBJECT: {
             const Iron_ObjectDecl *od = t->object.decl;
-            if (!od || iron_sync_type(t) || !iron_type_enter(seen, t)) return;
+            if (!od || (iron_sync_type(t) && !c->ends) || !iron_type_enter(seen, t)) return;
             objects_in(c, t->object.elem, seen, out, depth + 1);
             objects_in(c, t->object.elem2, seen, out, depth + 1);
             for (int i = 0; i < od->field_count; i++) objects_in(c, field_type(od->fields[i]), seen, out, depth + 1);
@@ -1569,6 +1570,11 @@ static void use_call(Doing *d, const Iron_Node *n) {
     else if (value) add_use(d, (Place){ .root = ROOT_ANY, .name = "a function value", .by_value = true }, true, false);
     /* (A method of an interface may be that of any type that has one.) */
     use_globals(d, s, n->kind == IRON_NODE_METHOD_CALL && target && target->kind == IRON_NODE_FUNC_DECL ? NULL : target);
+    /* `s.add(k)` runs the `hash` and `equals` of the key (#3934). */
+    const Iron_Node *keys[2];
+    if (iron_borrow_key_methods(c->summaries, n, keys))
+        for (int i = 0; i < 2; i++)
+            if (keys[i]) use_globals(d, iron_borrow_summary_of(c->summaries, keys[i]), keys[i]);
     /* (a function value the code shows to be one function) */
     const Iron_Node *named = held && held->kind == IRON_NODE_FUNC_DECL && value ? held : target;
     Iron_Node **params = NULL;
@@ -1668,6 +1674,10 @@ static void run_uses(Lent *c, const Iron_Node *run, Use **out) {
     Doing d = { c, run, out, NULL };
     use_globals(&d, iron_borrow_summary_of(c->summaries, iron_borrow_run_block(run)), iron_borrow_run_block(run));
     use_held(&d, ((const Iron_MethodCallExpr *)run)->object);
+    /* (What a lock or a channel holds ends with it, under no lock.) */
+    c->ends = true;
+    use_reads(&d, run);
+    c->ends = false;
     shared_uses(c, run, out);
 }
 
@@ -2044,6 +2054,9 @@ static bool values_visit(Iron_Visitor *v, Iron_Node *n) {
     if (x->lambdas && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT)) {
         const Iron_Node *target = iron_borrow_call_target(x->c->summaries, n);
         value_summary(x->c, target);
+        const Iron_Node *keys[2];
+        if (iron_borrow_key_methods(x->c->summaries, n, keys))
+            for (int i = 0; i < 2; i++) value_summary(x->c, keys[i]);
         /* `get().v = 1`, where `get` hands out the handle of a global. */
         const Iron_BorrowSummary *s = target ? iron_borrow_summary_of(x->c->summaries, target) : NULL;
         for (int i = 0; s && i < s->handed_global_count; i++) value_globals(x->c, &s->handed_globals[i], 1, true);

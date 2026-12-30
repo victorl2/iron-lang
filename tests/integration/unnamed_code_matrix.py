@@ -10,7 +10,9 @@ program beside it reads or writes the object through a global; in `global` cells
 `g` gets the object from the global and is called beside a task that writes it.
 Each cell is written once with the object that the global has, and once with one
 of its own. MORE has the ways that fit no table, in `task` cells and in `each`
-cells, where the task gives `g` by name to a method of a list.
+cells, where the task gives `g` by name to a method of a list. In `direct` cells
+the code stands in the task, or beside it, with no `g`, and in `filled` cells a
+callee puts the value in something that this code owns.
 
 Where the two are one object and one side writes, the program must be E0379 (or
 E0380) in `on` and `strict`. Every other program must be accepted, but for the
@@ -341,6 +343,69 @@ def each_program(decls, body, same):
             EACH.replace('ELEM', 'o' if same else 'shared Acc(1)'))
 
 
+# The same code written in the task itself (`task`), or beside one (`main`).
+GETS = '''object W {
+    val a: shared Acc
+    init(a: shared Acc) { self.a = a }
+    readonly func get_a() -> shared Acc { return self.a }
+METHODS}
+'''
+DIRECT = '''func main() {
+    val o = shared Acc(1)
+    ADD
+    val w = shared W(o)
+    val t = spawn("t") {
+        for i in range(200000) { TASK }
+        return 1
+    }
+    for i in range(200000) { MAIN }
+    println("{await t} {o.v}")
+}
+'''
+
+
+def direct_program(decls, holder, body, side, same):
+    mine = '\n            ' + body.replace('\n', '\n            ') + '\n        '
+    return (HEAD + decls + holder + DIRECT.replace('ADD', 'add(o)' if same else '')
+            .replace('TASK', mine if side == 'task' else 'bump()').replace('MAIN', mine if side == 'main' else 'bump()'))
+
+
+# What the code there owns, filled by a callee with a value whose block uses the
+# object: the type, how it is made, how it is filled.
+FILLED = {
+    'chan': ('shared Channel[Has]', 'val c = shared Channel[Has](1)', 'c.send(Has(self.a))'),
+    'plain_chan': ('Channel[Has]', 'val c = Channel[Has](1)', 'c.send(Has(self.a))'),
+    'mutex': ('Mutex[Has]', 'val c = Mutex[Has](Has(shared Acc(1)))', 'c.lock().set(Has(self.a))'),
+    'shared_mutex': ('shared Mutex[Has]', 'val c = shared Mutex[Has](Has(shared Acc(1)))', 'c.lock().set(Has(self.a))'),
+    'shared_list': ('shared [Has]', 'val c = shared [Has(shared Acc(1))]', 'c.push(Has(self.a))'),
+    'list': ('[Has]', 'var c = [Has(shared Acc(1))]', 'c.push(Has(self.a))'),
+    'field': ('shared Bx', 'val c = shared Bx()', 'c.h = Has(self.a)'),
+    'chan_field': ('shared Q', 'val c = shared Q()', 'c.put(self.a)'),
+}
+
+
+def filled_cells():
+    for does, block in (('read', DROP_R), ('write', DROP_W)):
+        for name, (ty, make, fill) in FILLED.items():
+            c = ('var c: ' if ty[0] == '[' else 'c: ') + ty
+            method = GETS.replace('METHODS', '    func pour(%s) { %s }\n' % (c, fill))
+            ways = {
+                'method': (method, make + '\nw.pour(c)'),
+                'function': (GETS.replace('METHODS', '') + 'func pour(%s, w: shared W) { %s }\n' %
+                             (c, fill.replace('self', 'w')), make + '\npour(c, w)'),
+                'deep': (method + 'func more(%s, w: shared W) { w.pour(c) }\n' % c, make + '\nmore(c, w)'),
+            }
+            if ty.startswith('shared'):
+                ways['returned'] = (GETS.replace('METHODS', '    func mk() -> %s {\n        %s\n        %s\n        return c\n    }\n' %
+                                                 (ty, make, fill)), 'val c = w.mk()')
+            for way, (holder, body) in ways.items():
+                for side in ('task', 'main'):
+                    # (Beside a task that writes the global, any `Acc` from a call may be its object.)
+                    for same in (True, False) if side == 'task' else (True,):
+                        yield ('.'.join(('filled', does, name, way, side, 'same' if same else 'own')),
+                               direct_program(block + BX + QU, holder, body, side, same), same)
+
+
 # A global that the block of a value or a `hash` reads by its name: `val cur`.
 NAMED = '''func main() {
     val o = shared Acc(1)
@@ -364,7 +429,8 @@ BY_NAME = {
 # `guard_get`, `channel_recv`: what comes out of a lock or a channel of the function
 # is taken to be written. `lambda_send`, `task_send`, `closure_*`: an object a
 # closure or a task sends or keeps. `each.*.same`: a walk of a list uses its elements,
-# as `for a in b.l { g(a) }` does.
+# as `for a in b.l { g(a) }` does. `filled`: a list given as `var`, and what a block
+# writes that is replaced in a lock.
 OVER = [
     'task.drop.box.read.writes.own', 'task.drop.box.write.*.own', 'task.drop.channel_recv.read.reads.same',
     '*.drop.chan_in_obj.*.own', 'task.drop.chan_in_obj.read.reads.same',
@@ -372,6 +438,7 @@ OVER = [
     '*.lambda_send.own', '*.task_send.own', 'more.closure_put.own', 'more.closure_key.own',
     'each.hash_none.same', 'each.drop_[!f]*.same', 'each.chan_fresh.same', 'each.set_fresh.same',
     'each.of_none.same', 'each.result_other.same',
+    'filled.*.list.*.own', 'filled.write.*mutex.[!r]*.own',
 ]
 
 
@@ -396,6 +463,17 @@ def cells():
         out['more.' + name + '.own'] = (task_program(decls, body, 'bump()', False), False)
         out['each.' + name + '.same'] = (each_program(decls, body, True), race)
         out['each.' + name + '.own'] = (each_program(decls, body, False), False)
+    for kind, table in (('drop', DROPS), ('copy', COPIES), ('hash', HASHES), ('equals', EQUALS)):
+        for how, body in table.items():
+            if 'return' in body:
+                continue
+            body = 'val a = w.get_a()\n' + ('val y = Has(a)\n' if kind == 'copy' else '') + body
+            for side in ('task', 'main'):
+                for does in ('read', 'write') if kind in ('drop', 'copy') else ('read',):
+                    out['.'.join(('direct', kind, how, does, side))] = (
+                        direct_program(types_of(kind, does, body), GETS.replace('METHODS', ''), body, side, True), True)
+    for name, text, race in filled_cells():
+        out[name] = (text, race)
     named = HEAD.replace('var cur', 'val cur').replace('func add(a: shared Acc) { cur = a }\n', '')
     for name, (decls, body) in BY_NAME.items():
         g = 'func g(a: shared Acc) {\n    ' + indent(body) + '\n}\n'
