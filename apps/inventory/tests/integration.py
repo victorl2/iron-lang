@@ -1026,7 +1026,7 @@ def t_concurrent_mixed_load():
     if errors and all(st == 503 for st, _ in errors):
         what += (" (every error is a 503: a database statement took over "
                  "INVENTORY_DB_TIMEOUT_MS; a server with disk syncs on a slow disk "
-                 "does this: scripts/ci/mysql_server.sh preloads libeatmydata, #1726)")
+                 "can cause this, see #1726)")
     eq(errors[:5], [], what)
     check(counts["ok"] > 100, f"made progress ({counts['ok']} requests)")
     # Quantities stayed consistent with the movement log.
