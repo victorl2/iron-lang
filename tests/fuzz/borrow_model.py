@@ -497,8 +497,26 @@ class Parser:
         return Node('str', t.line, parts=parts)
 
 
+def name_receivers(decls):
+    """`T.m(x, a)` is the call `x.m(a)` (manual 5.4, #3635): the receiver is
+    the first argument. T is an object the program declares and m one of its
+    methods; the calls are turned in place."""
+    methods = {d.name: {m.name for m in d.methods} - {'init'} for d in decls if d.kind == 'object'}
+    todo = list(decls)
+    while todo:
+        n = todo.pop()
+        if isinstance(n, (list, tuple)):
+            todo.extend(n)
+        elif isinstance(n, Node):
+            if (n.kind == 'call' and n.args and n.fn.kind == 'field' and n.fn.obj.kind == 'name' and
+                    n.fn.name in methods.get(n.fn.obj.name, ())):
+                n.fn.obj, n.args = n.args[0], n.args[1:]
+            todo.extend(n.__dict__.values())
+    return decls
+
+
 def parse(src):
-    return Parser(src).program()
+    return name_receivers(Parser(src).program())
 
 
 

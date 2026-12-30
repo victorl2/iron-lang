@@ -6,7 +6,7 @@
 import raylib
 
 func main() -> Int32 {
-    Window.init(Int32(64), Int32(64), "tex_test")
+    Window.init(Int32(64), Int32(64), "tex_test").expect("Window.init")
 
     -- Color math
     val hsv = Color.to_hsv(RED)
@@ -27,12 +27,12 @@ func main() -> Int32 {
     val valid = Image.is_valid(cropped)
 
     -- Texture / RenderTexture
-    val tex = Image.to_texture(img_color)
+    val tex = Image.to_texture(img_color).expect("Image.to_texture")
     val tex_valid = Texture.is_valid(tex)
     Texture.set_filter(tex, TextureFilter.BILINEAR)
     Texture.set_wrap(tex, TextureWrap.CLAMP)
 
-    val rt = RenderTexture.load(Int32(64), Int32(64))
+    val rt = RenderTexture.load(Int32(64), Int32(64)).expect("RenderTexture.load")
     val rt_valid = RenderTexture.is_valid(rt)
 
     -- Cleanup

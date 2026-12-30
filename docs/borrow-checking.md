@@ -524,6 +524,14 @@ standard library pass: none of its functions is unverified. A call to a
 `//iron:noborrow` function passes as well, unless that function itself
 reaches unverified code.
 
+<!-- unreleased -->
+Strict also reports a call it can show neither right nor wrong: one on a
+part of an interface value (`if self.shape is Circle { self.shape.center.move(1, 0) }`)
+that runs a function value, which may assign `self.shape` while the call uses
+it. The program would stop there. Make the call on a copy of the implementor
+and assign the field from it, or run the function afterwards (manual, section 6.9.10).
+<!-- /unreleased -->
+
 A strict package whose `--report-borrow` says every verified function is
 fully verified has no path from its own code to Iron code the checker
 rejected. What remains outside is C code and what you vouched for; the
@@ -561,6 +569,12 @@ functions on a `libraries:` line. Under `"strict"`, calling a library
 function stamped `unverified`, or one without ` full`, is `E0381`. A stub
 from an older compiler has no such lines; its functions are `foreign` and
 calls into them are trusted.
+
+<!-- unreleased -->
+A public global that holds a function has the same line above it. Calling
+the function is `E0381` when one it may hold is not fully verified, and when
+the stub is from a compiler that did not record it (rebuild the library).
+<!-- /unreleased -->
 
 Because the stub carries them, a function's stamp and summary are part of a
 library's interface. A release that changes what a public function does

@@ -37,6 +37,11 @@ TYPE_HELPER = re.compile(r"^(?:static )?(?:inline )?[\w ]+?\*? ?(Iron_(?:Optiona
 # can leave a program with nothing to ask where the whole file has something;
 # test_optional_pin_memcheck holds the definitions to that.
 NO_QUESTION = re.compile(r"^\s*#define (IRON_\w+)\(.*/\* (?:nothing|no call) here .*\*/\s*$")
+# The value names of a function's boxed slots are macros, undefined after its
+# body (emit_func_body_into in emit_c.c). Such a line belongs to the function, whose
+# own text, with the #define, is compared: by itself it names nothing, and the
+# last one of its number may stand after a function the pruned C leaves out.
+VALUE_UNDEF = re.compile(r"^\s*#undef _v\d+(?:_box)?\s*$")
 # A type's tag is its place among the program's types: the C names it by
 # the macro, whose value moves with the types before it.
 TAG = re.compile(r"^(#define IRON_TAG_\w+) \d+$", re.M)
@@ -130,11 +135,58 @@ def chunks(path):
     return out
 
 
+# The hold of a parameter for the length of the call, taken at the entry and
+# given back at each exit.
+HOLD = re.compile(r"^    (?:Iron_\w+_(copied|drop)|iron_string_(retain|release))\(&(_v\d+)\);$")
+VALUE = re.compile(r"\b_v\d+\b")
+
+
+def numbered(chunk):
+    """The values of a function numbered by first use: a hold takes numbers
+    of its own, so those after it differ."""
+    ids = {}
+    return VALUE.sub(lambda m: ids.setdefault(m.group(0), "_v#%d" % len(ids)), chunk)
+
+
+def without_holds(whole, pruned):
+    """A function takes no hold of a parameter that every caller of the
+    program holds (#3526). A caller that does not may be a left-out operator:
+    then the whole C has the hold and the pruned C does not. `whole` without
+    the holds of the parameters that `pruned` holds nowhere, when it takes
+    and gives back each of them."""
+    w = whole.split("\n")
+    params = set(VALUE.findall(next(l for l in w if l.strip())))
+    kinds = {}
+    for m in filter(None, map(HOLD.match, w)):
+        if m.group(3) in params:
+            kinds.setdefault(m.group(3), set()).add(m.group(1) or m.group(2))
+    held = {m.group(3) for m in map(HOLD.match, pruned.split("\n")) if m}
+    gone = {v for v, k in kinds.items() if k in ({"copied", "drop"}, {"retain", "release"}) and v not in held}
+    return "\n".join(l for l in w if not (HOLD.match(l) and HOLD.match(l).group(3) in gone))
+
+
+def signature(chunk):
+    first = next((l for l in chunk.split("\n") if l.strip()), "")
+    return first if first.endswith(") {") else None
+
+
+def held_alike(whole, pruned):
+    """The declarations of the whole C, each function that differs from the
+    pruned one only by such holds as the pruned C has it."""
+    fewer = {signature(c): c for c in set(pruned) - set(whole) if signature(c)}
+    out = []
+    for c in whole:
+        p = fewer.get(signature(c))
+        out.append(p if p and numbered(without_holds(c, p)) == numbered(p) else c)
+    return out
+
+
 def main():
     whole, pruned = chunks(sys.argv[1]), chunks(sys.argv[2])
+    whole = held_alike(whole, pruned)
     # Sets: a declaration repeated (a prototype before each helper that
     # calls it) says nothing more the second time.
-    ws, ps = set(whole), set(pruned)
+    ws, ps = ({c for c in cs if not VALUE_UNDEF.match(c)} for cs in (whole, pruned))
     bad = 0
     unasked = {m.group(1) for m in map(NO_QUESTION.match, ps) if m}
     for c in sorted(ps - ws):
@@ -147,7 +199,7 @@ def main():
     for c in ps:
         known.update(IDENT.findall(c))
     for c in sorted(ws - ps):
-        if c.strip() in ("#else", "#endif"):
+        if c.strip() in ("#else", "#endif") or c.strip().startswith("#if defined(IRON_SIMD_BASELINE) ||"):
             # Between the two forms of a declaration (a vector type, a clone):
             # what the arms declare is compared by itself.
             continue
