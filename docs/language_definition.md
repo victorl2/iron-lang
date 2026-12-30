@@ -522,8 +522,11 @@ may have replaced the field:
   `equals` block of a value that is bound, replaced or compared, which
   includes a `match` whose arms bind a payload or an implementor), so also
   at a condition joined with `and` whose later part calls
-  (`p.tag != null and p.tag.len() > 0` leaves `p.tag` unchecked in the
-  block);
+  <!-- unreleased -->code of the program. A standard library method on a
+  `String`, number or `Bool` with only arguments of those types keeps the
+  check (`p.tag != null and p.tag.len() > 0` keeps `p.tag` narrowed in the
+  block), provided evaluating the receiver and arguments keeps it too;<!-- /unreleased --><!-- released:   (`p.tag != null and p.tag.len() > 0` leaves `p.tag` unchecked in the
+  block); -->
 - at an assignment to a place that may be the field or contain it: the
   path itself (unless the value is of the narrowed type and has no `drop`
   block), what it is a field of (`self.inner = v` under a check of
