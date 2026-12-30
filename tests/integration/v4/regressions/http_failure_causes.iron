@@ -361,7 +361,7 @@ func building() {
     println("file, content type with a tab: {response(Http.file_response(200, "iron_http_causes_probe.txt", "text/plain;\tcharset=utf-8", 100))}")
     -- a zero byte would have opened the file named by the prefix
     println("file, zero byte in the path: {response(Http.file_response(200, "iron_http_causes_probe.txt" + nul + ".x", "text/plain", 100)).starts_with("File(")}")
-    IO.delete_file("iron_http_causes_probe.txt").expect("the probe file can be removed")
+    IO.remove("iron_http_causes_probe.txt").expect("the probe file can be removed")
 }
 
 func headers() {
