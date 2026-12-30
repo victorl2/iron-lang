@@ -366,53 +366,41 @@ static char *rewrite_template(const char *src, GenInst *gi, Iron_Arena *arena) {
 
 /* ── Instance spans (#594) ──────────────────────────────────────────────── */
 
-/* The instance is parsed from the printed template, laid out unlike the
- * source, so its spans named lines of the template's file that hold other
- * code. The printed tree has the template's shape: walk both in the same
- * order and give each instance node its template node's span. Type
- * annotations are left out of the walk (an argument such as Pair[Int, T]
- * has more nodes than the parameter it replaces). */
-typedef struct { Iron_Node **nodes; } SpanCollect;
-
-static bool span_collect_visit(Iron_Visitor *v, Iron_Node *n) {
-    if (!n || n->kind == IRON_NODE_TYPE_ANNOTATION) return false;
-    SpanCollect *c = (SpanCollect *)v->ctx;
-    arrput(c->nodes, n);
+/* An instance is parsed from the printed template. A substitution can
+ * replace a single name in an expression by an annotation or an index
+ * with children of its own (Box[T](x) with T = [Int] or Gen[Int]).
+ * Match direct children so the change stops at that argument (#2943). */
+static bool set_span_visit(Iron_Visitor *v, Iron_Node *n) {
+    n->span = *(Iron_Span *)v->ctx;
     return true;
 }
 
-static void collect_nodes(Iron_Node *root, SpanCollect *c) {
-    Iron_Visitor v = { .ctx = c, .visit_node = span_collect_visit, .post_visit = NULL };
+static void set_spans(Iron_Node *root, Iron_Span sp) {
+    Iron_Visitor v = { .ctx = &sp, .visit_node = set_span_visit };
     iron_ast_walk(root, &v);
 }
 
-static void set_spans(Iron_Node *root, Iron_Span sp) {
-    SpanCollect c = { NULL };
-    collect_nodes(root, &c);
-    for (ptrdiff_t i = 0; i < arrlen(c.nodes); i++) c.nodes[i]->span = sp;
-    arrfree(c.nodes);
+/* One stack of pending pairs for the whole declaration. The template's
+ * own generic parameters come first and are absent after specialization
+ * (#722). A method of a specialized object can still have its own. */
+typedef struct { Iron_Node *inst, *tmpl; } SpanPair;
+typedef struct {
+    SpanPair *pairs;
+    ptrdiff_t next;
+    int skip;
+} SpanWalk;
+
+static void instance_child(Iron_Node **slot, void *ctx) {
+    SpanWalk *w = ctx;
+    SpanPair pair = { *slot, NULL };
+    arrput(w->pairs, pair);
 }
 
-/* Takes a declaration's own generic parameters out of its collected nodes:
- * the instance of `func id[T](v: T)` is printed without `[T]`. */
-static void drop_generic_params(SpanCollect *c, Iron_Node *decl) {
-    Iron_Node **params = NULL;
-    int count = 0;
-    if (decl->kind == IRON_NODE_FUNC_DECL) {
-        params = ((Iron_FuncDecl *)decl)->generic_params;
-        count = ((Iron_FuncDecl *)decl)->generic_param_count;
-    } else if (decl->kind == IRON_NODE_METHOD_DECL) {
-        params = ((Iron_MethodDecl *)decl)->generic_params;
-        count = ((Iron_MethodDecl *)decl)->generic_param_count;
-    } else if (decl->kind == IRON_NODE_OBJECT_DECL) {
-        params = ((Iron_ObjectDecl *)decl)->generic_params;
-        count = ((Iron_ObjectDecl *)decl)->generic_param_count;
-    }
-    for (int i = 0; i < count; i++) {
-        for (ptrdiff_t k = 0; k < arrlen(c->nodes); k++) {
-            if (c->nodes[k] == params[i]) { arrdel(c->nodes, k); break; }
-        }
-    }
+static void template_child(Iron_Node **slot, void *ctx) {
+    SpanWalk *w = ctx;
+    if (w->skip > 0) { w->skip--; return; }
+    if (w->next < arrlen(w->pairs)) w->pairs[w->next].tmpl = *slot;
+    w->next++;
 }
 
 /* A function whose value matches were rewritten into statements keeps its
@@ -444,26 +432,31 @@ static void exchange_written_bodies(Iron_Node *root) {
 }
 
 static void copy_spans(Iron_Node *inst, Iron_Node *tmpl) {
-    SpanCollect a = { NULL }, b = { NULL };
-    collect_nodes(inst, &a);
     exchange_written_bodies(tmpl);
-    collect_nodes(tmpl, &b);
-    exchange_written_bodies(tmpl);
-    /* The template's `[T]` has no node in the instance: without this every
-     * statement of a generic function's instance took the declaration's
-     * line, and a debugger stepped through it on one line (#722). */
-    if (arrlen(a.nodes) != arrlen(b.nodes)) drop_generic_params(&b, tmpl);
-    bool same = arrlen(a.nodes) == arrlen(b.nodes);
-    for (ptrdiff_t i = 0; same && i < arrlen(a.nodes); i++)
-        same = a.nodes[i]->kind == b.nodes[i]->kind;
-    if (same) {
-        for (ptrdiff_t i = 0; i < arrlen(a.nodes); i++) a.nodes[i]->span = b.nodes[i]->span;
-    } else {
-        /* the shapes differ: the declaration's own line is still right */
-        for (ptrdiff_t i = 0; i < arrlen(a.nodes); i++) a.nodes[i]->span = tmpl->span;
+    SpanWalk w = {0};
+    SpanPair first = { inst, tmpl };
+    arrput(w.pairs, first);
+    while (arrlen(w.pairs)) {
+        SpanPair p = arrpop(w.pairs);
+        if (p.inst->kind != p.tmpl->kind) {
+            set_spans(p.inst, p.tmpl->span);
+            continue;
+        }
+        p.inst->span = p.tmpl->span;
+        ptrdiff_t start = arrlen(w.pairs);
+        iron_ast_visit_children(p.inst, instance_child, &w);
+        w.next = start;
+        w.skip = decl_generic_count(p.tmpl) - decl_generic_count(p.inst);
+        iron_ast_visit_children(p.tmpl, template_child, &w);
+        if (w.next != arrlen(w.pairs)) {
+            /* The nearest corresponding expression still has a source
+             * location. Never shift the spans of its siblings. */
+            arrsetlen(w.pairs, start);
+            set_spans(p.inst, p.tmpl->span);
+        }
     }
-    arrfree(a.nodes);
-    arrfree(b.nodes);
+    arrfree(w.pairs);
+    exchange_written_bodies(tmpl);
 }
 
 static bool same_member(Iron_MethodDecl *x, Iron_MethodDecl *y) {

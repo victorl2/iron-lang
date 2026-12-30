@@ -92,6 +92,34 @@ static void test_short_bytes_compared(void) {
     TEST_ASSERT_TRUE(iron_bytes_same(NULL, NULL, none));
 }
 
+/* Every possible single hit and single miss, across the 16-byte
+ * boundaries of a wide mask. Ask about the same mask after a branch. */
+#define CHECK_MASK(T, N) do { \
+    uint64_t full = UINT64_MAX >> (64 - (N)); \
+    for (int invert = 0; invert < 2; invert++) { \
+        for (int bit = 0; bit <= (N); bit++) { \
+            uint64_t want = bit < (N) ? UINT64_C(1) << bit : 0; \
+            if (invert) want ^= full; \
+            V_##T##_##N m; \
+            for (int i = 0; i < (N); i++) \
+                IRON_SIMD_AT(m, i) = (T)-(int)((want >> i) & 1); \
+            TEST_ASSERT_EQUAL_INT(want == full, iron_simd_all(m)); \
+            TEST_ASSERT_EQUAL_INT(want == 0, iron_simd_none(m)); \
+            uint64_t bits = iron_simd_any(m) ? iron_simd_bits(m) : 0; \
+            TEST_ASSERT_TRUE(bits == want); \
+        } \
+    } \
+} while (0)
+
+static void test_wide_masks(void) {
+    CHECK_MASK(uint8_t, 16);
+    CHECK_MASK(uint8_t, 32);
+    CHECK_MASK(int8_t, 64);
+    CHECK_MASK(int16_t, 16);
+    CHECK_MASK(uint32_t, 16);
+    CHECK_MASK(uint64_t, 8);
+}
+
 int main(void) {
 #if defined(__x86_64__) && defined(__clang__)
     __builtin_cpu_init();
@@ -110,5 +138,6 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_end_of_a_view);
     RUN_TEST(test_short_bytes_compared);
+    RUN_TEST(test_wide_masks);
     return UNITY_END();
 }

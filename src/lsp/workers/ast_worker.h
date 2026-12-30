@@ -6,9 +6,8 @@
  *
  * Each open document owns one ASTWorker whose main loop:
  *   1. Dequeue a message from doc->mailbox.
- *   2. On COMPILE: sleep up to 250 ms on the mailbox condvar
- *      (ilsp_mailbox_timedwait_ms) for coalescing; new posts wake us,
- *      we re-dequeue and pick up the newest coalesced version.
+ *   2. The mailbox holds a COMPILE for the bounded debounce interval
+ *      and delivers the newest version when it is due.
  *   3. Set TLS ilsp_current_doc_tls = doc; sigsetjmp(doc->abort_jmp, 1).
  *      - Return 0 path: call ilsp_facade_compile(server, doc, &req).
  *      - Return 1 path: SIGABRT recovery. Increment doc->abort_count.

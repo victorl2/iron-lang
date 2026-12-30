@@ -231,7 +231,6 @@ typedef struct {
     _Atomic bool           *cancel;
     int                     files_seen;     /* for T-03-04 cap */
     bool                    cap_hit;
-    bool                    skip_indexed;
 } WalkCtx;
 
 /* Consume path and source on every return path. The resulting entry is private
@@ -308,9 +307,8 @@ static void add_or_replace_entry(IronLsp_WorkspaceIndex *wi,
     add_or_replace_owned_entry(wi, canon, src, src_len, false);
 }
 
-/* Folder notifications register paths immediately. Parsing a new folder does
- * not block requests for documents already indexed. A reader of a newly
- * discovered file waits for its own entry to become available. */
+/* Startup and folder notifications register paths immediately. A reader
+ * of a newly discovered file waits only for its own entry. */
 static void *parse_queued_files(void *argument) {
     IronLsp_WorkspaceIndex *wi = argument;
     IRON_MUTEX_LOCK(wi->lock);
@@ -319,6 +317,7 @@ static void *parse_queued_files(void *argument) {
             IRON_COND_WAIT(wi->parse_changed, wi->lock);
         if (!arrlen(wi->parse_queue)) break;
         IronLsp_IndexEntry *slot = arrpop(wi->parse_queue);
+        wi->parse_busy = true;
         char *path = !slot->discarded && !atomic_load(&wi->parse_stop)
             ? strdup(slot->canonical_path) : NULL;
         IRON_MUTEX_UNLOCK(wi->lock);
@@ -329,6 +328,7 @@ static void *parse_queued_files(void *argument) {
         if (!source) free(path);
 
         IRON_MUTEX_LOCK(wi->lock);
+        wi->parse_busy = false;
         if (slot->discarded) {
             free_entry(parsed);
             free_entry(slot);
@@ -400,8 +400,7 @@ static void walk_dir(WalkCtx *ctx, const char *dir_path) {
                 ctx->cap_hit = true;
                 break;
             }
-            if (ctx->skip_indexed) queue_file(ctx->wi, child);
-            else add_or_replace_entry(ctx->wi, child);
+            queue_file(ctx->wi, child);
             ctx->files_seen++;
         }
     }
@@ -561,6 +560,10 @@ void ilsp_workspace_index_invalidate_dep(IronLsp_WorkspaceIndex *wi,
     /* Collect victim paths first so we can mutate the map safely. */
     char **victims = NULL;
     IRON_MUTEX_LOCK(wi->lock);
+    /* A named import can only be identified after parsing. Dropping all
+     * entries, in contrast, can discard the queued slots immediately. */
+    while (dep_name && (wi->parse_busy || arrlen(wi->parse_queue)))
+        IRON_COND_WAIT(wi->parse_changed, wi->lock);
     for (ptrdiff_t i = 0; i < shlen(wi->entries); i++) {
         IronLsp_IndexEntry *e = wi->entries[i].value;
         if (!e) continue;
@@ -780,7 +783,7 @@ bool ilsp_workspace_add_folder(IronLsp_WorkspaceIndex *wi, const char *path,
     read_folder_format(&folder);
     arrput(wi->folders, folder);
     if (seed) {
-        WalkCtx ctx = { .wi = wi, .skip_indexed = true };
+        WalkCtx ctx = { .wi = wi };
         walk_dir(&ctx, key);
     }
     return true;
