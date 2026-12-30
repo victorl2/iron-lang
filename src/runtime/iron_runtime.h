@@ -3683,6 +3683,8 @@ Iron_String (Iron_float_to_fixed)(double f, int64_t decimals,
  * Float32.  out must hold IRON_FMT_FLOAT_BUF bytes; returns out. */
 #define IRON_FMT_FLOAT_BUF 40
 const char *iron_fmt_float(double v, bool is_f32, char *out);
+/* Finite, nonzero magnitude. The mantissa excludes the leading bit. */
+uint64_t iron_ryu_digits(uint64_t mantissa, int exponent, bool is_f32, bool nearest, int *decimal);
 /* Decimal form of an integer for interpolation of nullable integers (the
  * plain ones go through the format string). out must hold
  * IRON_FMT_INT_BUF bytes; returns out. */
