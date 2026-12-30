@@ -1356,12 +1356,13 @@ typedef struct {
     bool              open;
     bool              behind;   /* what is walked is behind a handle or a pointer */
     bool              walk_all; /* past what is open */
+    bool              again;    /* a declaration was met a second time */
     bool              moves;    /* a place there may be given another function */
 } RunTypes;
 
 static bool run_seen(RunTypes *r, const void *decl) {
     for (ptrdiff_t i = 0; i < arrlen(r->seen); i++)
-        if (r->seen[i] == decl) return true;
+        if (r->seen[i] == decl) return r->again = true;
     arrput(r->seen, decl);
     return false;
 }
@@ -1394,9 +1395,9 @@ static void run_fields(RunTypes *r, const Iron_ObjectDecl *od, int depth) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
         if (!f || f->kind != IRON_NODE_FIELD) continue;
         ptrdiff_t had = arrlen(r->types);
+        r->again = false;
         run_types(r, f->resolved_type, depth + 1);
-        if (r->behind && f->is_var && (r->open || arrlen(r->types) > had || iron_borrow_type_may_run(r->table, f->resolved_type)) &&
-            iron_borrow_function_put(r->table, f->name))
+        if (r->behind && f->is_var && (r->open || r->again || arrlen(r->types) > had) && iron_borrow_function_put(r->table, f->name))
             r->moves = true;
     }
 }
@@ -1544,9 +1545,10 @@ bool iron_borrow_functions_move(const Iron_BorrowSummaries *table, const Iron_Ty
     if (f) t = f->resolved_type;
     RunTypes r = { .table = table, .behind = behind, .walk_all = true };
     run_types(&r, t, 0);
+    bool any = r.open || arrlen(r.types) > 0;
     arrfree(r.types);
     arrfree(r.seen);
-    return r.moves;
+    return any && r.moves;
 }
 
 typedef struct { Iron_BorrowSummaries *table; bool init; } ReadPuts;
