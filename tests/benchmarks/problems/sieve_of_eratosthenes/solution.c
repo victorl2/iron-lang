@@ -1,14 +1,14 @@
 #include <stdio.h>
 #include <stdint.h>
-#include <string.h>
 #include <time.h>
 #include <sys/resource.h>
 
 static int64_t sieve(int n) {
     int is_prime[10001];
-    memset(is_prime, 1, sizeof(int) * (n + 1));
     is_prime[0] = 0;
     is_prime[1] = 0;
+    for (int i = 2; i <= n; i++)
+        is_prime[i] = 1;
 
     for (int i = 2; i * i <= n; i++) {
         if (is_prime[i]) {
@@ -30,10 +30,10 @@ long get_memory_kb(void) {
 }
 
 int main(void) {
-    printf("Test 1: %lld (expected 4)\n", sieve(10));
-    printf("Test 2: %lld (expected 25)\n", sieve(100));
-    printf("Test 3: %lld (expected 168)\n", sieve(1000));
-    printf("Test 4: %lld (expected 1229)\n", sieve(10000));
+    printf("Test 1: %lld (expected 4)\n", (long long)sieve(10));
+    printf("Test 2: %lld (expected 25)\n", (long long)sieve(100));
+    printf("Test 3: %lld (expected 168)\n", (long long)sieve(1000));
+    printf("Test 4: %lld (expected 1229)\n", (long long)sieve(10000));
 
     long mem_before = get_memory_kb();
     int iterations = 3846;

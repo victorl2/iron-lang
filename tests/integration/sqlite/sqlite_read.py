@@ -189,7 +189,24 @@ def value(rng, usable):
 
 
 DEFAULTS = ["5", "-7", "+3", "0", "9223372036854775807", "1.5", "-2.25", "2.0", "'text'", "''", "'it''s'", "NULL",
-            "x'00ff'", "TRUE", "false", "(12)", "('in')", "- 4", "word", '"quoted"', "'12'", "'1.5'", "1e3"]
+            "x'00ff'", "TRUE", "false", "(12)", "('in')", "- 4", "word", '"quoted"', "'12'", "'1.5'"]
+
+
+def number_kept_as_written():
+    """Whether this SQLite gives a row older than a TEXT column the number of
+    its DEFAULT as it is written, as Iron does: 3.45 to 3.53 give 1e3, 3.55
+    gives 1000.0."""
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE t(a)")
+    db.execute("INSERT INTO t VALUES(1)")
+    db.execute("ALTER TABLE t ADD COLUMN b TEXT DEFAULT 1e3")
+    kept = db.execute("SELECT b FROM t").fetchone()[0] == "1e3"
+    db.close()
+    return kept
+
+
+# (The place in the list is part of what each seed makes.)
+DEFAULTS.append("1e3" if number_kept_as_written() else "1000.0")
 
 
 def make(rng, path):

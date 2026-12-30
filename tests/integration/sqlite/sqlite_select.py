@@ -850,6 +850,9 @@ def statement(exe, work):
     return "".join(out)
 
 
+NUMBER_REPLACED = "SELECT typeof(replace(5, '', 'x')), typeof(1.5), typeof(replace(1.5, '', ''))"
+
+
 def main():
     if sqlite3.sqlite_version_info < (3, 44):
         # (concat, and how a float is written and summed, are of 3.43 and 3.44)
@@ -885,6 +888,10 @@ def main():
     batch = Batch(tools, work, path)
     batch.check([(q, []) for q in QUERIES], True)
     batch.check([(q, []) for q in WRONG], False)
+    # The answer of SQLite 3.46 and later, whatever version Python has.
+    for (name, _), answer in zip(batch.tools, batch.run([(NUMBER_REPLACED, [])])):
+        if answer[0][1:] != ["row T" + b"text".hex() + " T" + b"real".hex() + " T" + b"text".hex()]:
+            fail(name, NUMBER_REPLACED, [], str(answer[0]), None)
     print(f"{len(QUERIES)} statements as SQLite {sqlite3.sqlite_version} answers them, {len(WRONG)} refused as it does")
     maker = Maker(rng)
     missing = done = 0
@@ -892,6 +899,8 @@ def main():
         statements = []
         while len(statements) < 200:
             sql = maker.statement()
+            if "replace(" in sql and sqlite3.sqlite_version_info < (3, 46):
+                continue    # it gives a number back as a number when there is nothing to look for
             statements.append((sql, [maker.argument() for _ in range(sql.count("?"))]))
         missing += batch.check(statements, False)
         done += len(statements)
