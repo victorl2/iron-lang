@@ -1863,6 +1863,11 @@ like a disagreement with the run time, and the counts are in
   the model reads call one: `free()` of a `Box`. (`is_null()` is
   `readonly`, `unwrap()` declares a summary.) A function that calls it on a
   parameter, or passes the parameter to one that does, `changes` it.
+- What a function reads through a pointer in a field of a parameter or of a
+  global (`reads-within(self.p)`, `globals(t: gh.p)`), and a global read under
+  another name, by a pointer to a part of it or by a view (`globals(t: gxs)`),
+  are in the summary (#3852). In a program with a `main` that holds only when
+  a global can have a second name (`iron_borrow_handles_matter`).
 - `detaches`: a task handle is `running` from its spawn until an
   `await` of it in the same body (the function's, a lambda's or a task's)
   and `lost` when its spawn runs again while it may still be running.

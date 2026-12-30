@@ -564,6 +564,25 @@ class Program:
             return any(self.holds_pointer(ft, seen + (o.name,)) for _, ft, _ in o.fields)
         return False
 
+    def global_type(self, g):
+        if g.type:
+            return strip_type(g.type)
+        if g.init is not None and g.init.kind == 'call' and g.init.fn.kind == 'name':
+            return g.init.fn.name
+        return None
+
+    def follows_handles(self):
+        """In a program with a `main`, what is read and written through
+        handles and pointers is looked at only when a global can have a
+        second name: a handle or a pointer, something that holds one, or a
+        `var` that a pointer may be taken of."""
+        def matters(g):
+            t = self.global_type(g)
+            if t is None or self.holds_pointer(t) or 'shared' in t:
+                return t is not None
+            return g.mut and self.kind_of(t) in ('value', 'list')
+        return 'main' not in self.funcs or any(matters(g) for g in self.globals.values())
+
     def kind_of(self, t):
         """What the model follows in a binding of type t."""
         t = strip_type(t)
@@ -633,6 +652,9 @@ class ParamFacts:
         # changed by a call that no body shows (#2453): a fact for the thread
         # rule, apart from `writes`
         self.changes = False
+        # the ways through its fields to the pointers that are read
+        # (`reads-within`, #3852): a fact for the thread rule as well
+        self.reads = []
         self.replaces = set()
         # not in the text: a list parameter the function iterates with
         # `for` while it may call a function parameter (B3 at the caller)
@@ -645,6 +667,7 @@ class Summary:
         self.shared_types = []
         self.read_globals = []
         self.written_globals = []
+        self.through_globals = []  # (global, way): as `reads` of a parameter
         self.detaches = False
         self.task_fields = set()
         # not in the text: the elements of a list parameter whose task
@@ -703,6 +726,8 @@ class Summary:
                 items.append(f'writes({p.name})')
             if p.changes:
                 items.append(f'changes({p.name})')
+            for way in p.reads:
+                items.append(f'reads-within({p.name}.{way})')
             for q in names:
                 if q in p.replaces:
                     items.append(f'replaces({p.name}>{q})')
@@ -714,6 +739,8 @@ class Summary:
             items.append('globals(r: ' + ' '.join(self.read_globals) + ')')
         if self.written_globals:
             items.append('globals(w: ' + ' '.join(self.written_globals) + ')')
+        if self.through_globals:
+            items.append('globals(t: ' + ' '.join(f'{g}.{way}' if way else g for g, way in self.through_globals) + ')')
         if self.detaches:
             items.append('detaches')
         return ', '.join(items) or 'none'
@@ -805,11 +832,13 @@ class State:
 
 
 class Bind:
-    __slots__ = ('uid', 'name', 'kind', 'type', 'param', 'glob', 'mut', 'line')
+    __slots__ = ('uid', 'name', 'kind', 'type', 'param', 'glob', 'mut', 'line', 'way', 'views')
 
     def __init__(self, uid, name, kind, typ, line, param=False, glob=False, mut=False):
         self.uid, self.name, self.kind, self.type, self.line = uid, name, kind, typ, line
         self.param, self.glob, self.mut = param, glob, mut
+        self.way = None      # of a `val`: the place it was read from (way_to)
+        self.views = None    # of a view: the global it was taken of
 
     def __repr__(self):
         return f'<{self.kind} {self.name}>'
@@ -1156,6 +1185,49 @@ class Analysis:
             e = e.obj
         return self.bind_of(e, scope)
 
+    def way_to(self, e, scope):
+        """The parameter or the global a place starts at, and the fields from
+        there to it; a `val` stands for the place it was read from. None: some
+        other value."""
+        if e.kind == 'name':
+            b = self.bind_of(e, scope)
+            return None if b is None else (b, []) if b.param or b.glob else b.way
+        if e.kind == 'field':
+            at = self.way_to(e.obj, scope)
+            return at and (at[0], at[1] + [e.name])
+        return None
+
+    def reads_through(self, at):
+        """What the pointer at the end of that way points to is read. The
+        pointer that is itself the parameter or the global is no fact: the
+        rule has it from the type."""
+        if at is None or not at[1] or not self.prog.follows_handles():
+            return
+        b, way = at[0], '.'.join(at[1])
+        if b.glob:
+            if (b.name, way) not in self.summary.through_globals:
+                self.summary.through_globals.append((b.name, way))
+        elif b.param:
+            p = self.summary.param(b.name)
+            if way not in p.reads:
+                p.reads.append(way)
+
+    def points_to(self, e, scope):
+        """A pointer given to a call is taken to be read through there. The
+        pointer to a global, or to a part of it (`hold(gxs[1])`), is
+        another name for the global."""
+        if self.type_of(e, scope).startswith(('*', '?*')):
+            self.reads_through(self.way_to(e, scope))
+            return
+        self.renamed_read(self.root_bind(e, scope) if e.kind in ('name', 'field', 'index') else None)
+
+    def renamed_read(self, b):
+        """The global is read under another name: by a pointer to a part of it,
+        or by a view of it."""
+        if b is not None and b.glob and self.prog.follows_handles() and \
+                (b.name, '') not in self.summary.through_globals:
+            self.summary.through_globals.append((b.name, ''))
+
     def type_of(self, e, scope):
         if e.kind == 'name':
             b = self.bind_of(e, scope)
@@ -1306,6 +1378,7 @@ class Analysis:
                 raise Outside(f'unknown name {e.name}')
             if b.glob:
                 self.summary.read_global(b.name)
+            self.renamed_read(b.views)
             if b.kind == 'task':
                 # a task handle used other than by `await`: it may be passed
                 # on or kept, and the task outlive the call (6.9.9)
@@ -1394,6 +1467,8 @@ class Analysis:
         through_pointer = ot.startswith('*') or ot.startswith('?*')
         if b is not None and b.glob:
             self.summary.read_global(b.name)
+        if through_pointer:
+            self.reads_through(self.way_to(e.obj, scope))
         if e.obj.kind in ('name', 'field'):
             # a field that cannot hold a pointer, read from an object held by
             # value, is not a use of what the object borrows
@@ -1621,6 +1696,8 @@ class Analysis:
             else:
                 c = self.carry(e, pt, st, scope, line, by_ref=mut)
             infos.append((c, self.place_of(e, scope), self.root_bind(e, scope), lams))
+            if pt and strip_type(pt).startswith(('*', '?*')):
+                self.points_to(e, scope)
         for b, text, own, conditional, qual in takes:
             # the call is an `await` or a `take()` of the caller's element
             key = (b.uid, text)
@@ -1709,6 +1786,12 @@ class Analysis:
                     self.summary.write_global(b.name)
             if p.changes and b is not None:
                 self.change(b)
+            at = self.way_to(exprs[i], scope) if p.reads else None
+            for way in p.reads:
+                self.reads_through(at and (at[0], at[1] + way.split('.')))
+        for t in S.through_globals:
+            if t not in self.summary.through_globals:
+                self.summary.through_globals.append(t)
         for g in S.read_globals:
             self.summary.read_global(g)
         for g in S.written_globals:
@@ -2053,6 +2136,10 @@ class Analysis:
             b = Bind(uid, s.name, kind, typ, line, mut=s.mut)
             self.fresh(uid, st)
             init = s.init
+            if init is not None and not s.mut and init.kind in ('name', 'field'):
+                b.way = self.way_to(init, scope)
+            if kind == 'view' and init is not None:
+                b.views = self.root_bind(init.fn.obj, scope)
             if init is not None:
                 if kind == 'func':
                     st.funcs[uid] = self.lambdas(init, st, scope)
@@ -2484,11 +2571,8 @@ class Model:
         b = self.global_binds.get(name)
         if b is None:
             g = self.prog.globals[name]
-            if g.type:
-                t = strip_type(g.type)
-            elif g.init is not None and g.init.kind == 'call' and g.init.fn.kind == 'name':
-                t = g.init.fn.name
-            else:
+            t = self.prog.global_type(g)
+            if t is None:
                 raise Outside(f'type of global {name}')
             b = Bind(('g', name), name, self.prog.kind_of(t), t, g.line, glob=True, mut=g.mut)
             self.global_binds[name] = b
