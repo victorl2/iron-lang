@@ -12,10 +12,10 @@ import ml
 import os
 
 object T {
-    static func ok(r: MlResult[Tensor]) -> Tensor {
+    static func ok(r: Result[Tensor, MlError]) -> Tensor {
         match r {
-            MlResult.Ok(t) -> return t
-            MlResult.Err(e) -> {
+            Result.Ok(t) -> return t
+            Result.Err(e) -> {
                 println("unexpected error: {e.to_string()}")
                 OS.exit(2)
             }
@@ -23,10 +23,10 @@ object T {
         return T.ok(r)
     }
 
-    static func grads(r: MlResult[[Tensor?]]) -> [Tensor?] {
+    static func grads(r: Result[[Tensor?], MlError]) -> [Tensor?] {
         match r {
-            MlResult.Ok(gs) -> return gs.copy()
-            MlResult.Err(e) -> {
+            Result.Ok(gs) -> return gs.copy()
+            Result.Err(e) -> {
                 println("unexpected error: {e.to_string()}")
                 OS.exit(2)
             }
@@ -34,7 +34,7 @@ object T {
         return T.grads(r)
     }
 
-    static func floats(xs: [Float], dev: MlDevice) -> MlResult[Tensor] {
+    static func floats(xs: [Float], dev: MlDevice) -> Result[Tensor, MlError] {
         return Ml.from_floats(xs, [xs.len()], dev)
     }
 
@@ -68,12 +68,12 @@ object T {
         }
         var bits: [String] = []
         match t.to_floats() {
-            MlResult.Ok(vs) -> {
+            Result.Ok(vs) -> {
                 for v in vs {
                     bits.push("{v.to_bits()}")
                 }
             }
-            MlResult.Err(e) -> bits.push("error")
+            Result.Err(e) -> bits.push("error")
         }
         var g = 0
         if t.requires_grad() {
@@ -82,11 +82,14 @@ object T {
         println("{label}:{T.on(t)} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
     }
 
-    static func status(label: String, e: MlError?) {
-        if e == null {
-            println("{label}: ok")
-        } else {
-            println("{label}: error {e.message}")
+    static func status(label: String, r: Result[Void, MlError]) {
+        match r {
+            Result.Ok(_) -> {
+                println("{label}: ok")
+            }
+            Result.Err(e) -> {
+                println("{label}: error {e.message}")
+            }
         }
     }
 
@@ -158,15 +161,15 @@ func chosen_inputs(dev: MlDevice) {
     T.show("da", gs[0])
     T.show("dunused", gs[1])
     match Ml.grad([y], [unused]) {
-        MlResult.Ok(g) -> println("unused without allow_unused: ok")
-        MlResult.Err(e) -> println("unused without allow_unused: error {e.message}")
+        Result.Ok(g) -> println("unused without allow_unused: ok")
+        Result.Err(e) -> println("unused without allow_unused: error {e.message}")
     }
     var sup = MlGradOptions.defaults()
     sup.grad_outputs = [T.ok(T.ok(T.floats([2.0], dev)).reshape([]))]
     val y2 = T.ok(T.ok(a.mul_tensor(a)).sum())
     match Ml.grad_with([y2], [a], sup) {
-        MlResult.Ok(g) -> T.show("da with grad_outputs", g[0])
-        MlResult.Err(e) -> println("grad_outputs: error {e.message}")
+        Result.Ok(g) -> T.show("da with grad_outputs", g[0])
+        Result.Err(e) -> println("grad_outputs: error {e.message}")
     }
 }
 

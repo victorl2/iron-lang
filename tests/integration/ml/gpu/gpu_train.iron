@@ -8,10 +8,10 @@ import io
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -19,10 +19,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("FAIL {e.to_string()}")
-        OS.exit(1)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
     }
 }
 
@@ -97,9 +100,9 @@ func main(args: [String]) {
     val dir = OS.env_or("TMPDIR", "/tmp")
 
     // The same model from the same seed, one copy moved to the GPU.
-    Ml.manual_seed(7)
+    expect_ok(Ml.manual_seed(7))
     val on_cpu = model()
-    Ml.manual_seed(7)
+    expect_ok(Ml.manual_seed(7))
     val on_gpu = model()
     expect_ok(on_gpu.to(gpu()))
     println("model moved to the gpu: {all_on(on_gpu, gpu())}")
@@ -123,7 +126,7 @@ func main(args: [String]) {
     val opt_path = IO.join_path(dir, "iron_gpu_train_opt.pt")
     expect_ok(on_gpu.save_to(model_path))
     expect_ok(opt_gpu.save_to(opt_path))
-    Ml.manual_seed(99)
+    expect_ok(Ml.manual_seed(99))
     val resumed = model()
     expect_ok(resumed.module().load(must(MlInputArchive.load_from_to(model_path, cpu()))))
     println("gpu checkpoint loaded on the cpu: {all_on(resumed, cpu())}")
@@ -137,7 +140,7 @@ func main(args: [String]) {
     // Saved on the CPU, loaded on the GPU.
     val cpu_path = IO.join_path(dir, "iron_gpu_train_cpu_model.pt")
     expect_ok(on_cpu.save_to(cpu_path))
-    Ml.manual_seed(5)
+    expect_ok(Ml.manual_seed(5))
     val to_gpu = model()
     expect_ok(to_gpu.to(gpu()))
     expect_ok(to_gpu.module().load(must(MlInputArchive.load_from_to(cpu_path, gpu()))))
@@ -157,8 +160,8 @@ func main(args: [String]) {
         }
         var examples: [MlExample] = []
         match b {
-            MlResult.Ok(es) -> examples = es.copy()
-            MlResult.Err(e) -> println("FAIL {e.to_string()}")
+            Result.Ok(es) -> examples = es.copy()
+            Result.Err(e) -> println("FAIL {e.to_string()}")
         }
         val stacked = must(MlExample.stack(examples))
         val out = must(on_gpu.forward(must(stacked.data.to(gpu()))))
@@ -167,7 +170,7 @@ func main(args: [String]) {
         }
     }
     println("loader batches run on the gpu: {batches == 3}")
-    IO.remove(model_path)
-    IO.remove(opt_path)
-    IO.remove(cpu_path)
+    val _ = IO.remove(model_path)
+    val _ = IO.remove(opt_path)
+    val _ = IO.remove(cpu_path)
 }

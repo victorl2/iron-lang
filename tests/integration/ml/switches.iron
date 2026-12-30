@@ -7,10 +7,10 @@
 import ml
 import os
 
-func ok(r: MlResult[Tensor]) -> Tensor {
+func ok(r: Result[Tensor, MlError]) -> Tensor {
     match r {
-        MlResult.Ok(t) -> return t
-        MlResult.Err(e) -> {
+        Result.Ok(t) -> return t
+        Result.Err(e) -> {
             println(e.to_string())
             OS.exit(1)
         }
@@ -18,11 +18,14 @@ func ok(r: MlResult[Tensor]) -> Tensor {
     return ok(r)
 }
 
-func status(label: String, e: MlError?) {
-    if e == null {
-        println("{label}: ok")
-    } else {
-        println("{label}: {e.kind} {e.to_string()}")
+func status(label: String, r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {
+            println("{label}: ok")
+        }
+        Result.Err(e) -> {
+            println("{label}: {e.kind} {e.to_string()}")
+        }
     }
 }
 
@@ -92,8 +95,8 @@ func cublas() {
     val acc = ok(Ml.zeros_with([2], MlTensorOptions.of(MlDtype.Float64, MlDevice.cpu())))
     val added = ok(acc.index_add(0, idx, x))
     match added.to_floats() {
-        MlResult.Ok(vs) -> println("  index_add on the cpu: {vs[0]} {vs[1]}")
-        MlResult.Err(e) -> println("  index_add on the cpu: {e.to_string()}")
+        Result.Ok(vs) -> println("  index_add on the cpu: {vs[0]} {vs[1]}")
+        Result.Err(e) -> println("  index_add on the cpu: {e.to_string()}")
     }
     status("deterministic off again", Ml.use_deterministic_algorithms(false, false))
 }
@@ -102,8 +105,8 @@ func autocast_dtype(label: String, device: MlDevice) {
     val a = ok(Ml.from_float32s([Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)], [2, 2], device))
     val r = a.matmul(a)
     match r {
-        MlResult.Ok(t) -> println("{label}: matmul {t.dtype_name()} autocast {Ml.is_autocast_enabled(device)}")
-        MlResult.Err(e) -> println("{label}: {e.to_string()}")
+        Result.Ok(t) -> println("{label}: matmul {t.dtype_name()} autocast {Ml.is_autocast_enabled(device)}")
+        Result.Err(e) -> println("{label}: {e.to_string()}")
     }
 }
 
@@ -111,11 +114,11 @@ func autocast() {
     val cpu = MlDevice.cpu()
     autocast_dtype("before", cpu)
     match MlAutocastGuard.new(cpu, MlDtype.BFloat16) {
-        MlResult.Ok(g) -> {
+        Result.Ok(g) -> {
             autocast_dtype("bfloat16 region", cpu)
             match MlAutocastGuard.new(cpu, MlDtype.Float16) {
-                MlResult.Ok(inner) -> autocast_dtype("nested float16 region", cpu)
-                MlResult.Err(e) -> println("nested: {e.to_string()}")
+                Result.Ok(inner) -> autocast_dtype("nested float16 region", cpu)
+                Result.Err(e) -> println("nested: {e.to_string()}")
             }
             autocast_dtype("back in the bfloat16 region", cpu)
             // Another thread is outside the region.
@@ -127,18 +130,18 @@ func autocast() {
             // Backward of what the region recorded.
             val w = ok(ok(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(2.0), Float32(1.0)], [2, 2], cpu)).requires_grad_())
             val y = ok(ok(w.matmul(w)).sum())
-            println("loss {y.dtype_name()} backward {y.backward() == null}")
+            println("loss {y.dtype_name()} backward {y.backward().is_ok()}")
             val gw = w.grad()
             if gw != null {
                 println("grad {gw.dtype_name()}")
             }
         }
-        MlResult.Err(e) -> println("bfloat16: {e.to_string()}")
+        Result.Err(e) -> println("bfloat16: {e.to_string()}")
     }
     autocast_dtype("after", cpu)
     match MlAutocastGuard.new(cpu, MlDtype.Float64) {
-        MlResult.Ok(g) -> println("float64 autocast: no error")
-        MlResult.Err(e) -> println("float64 autocast: {e.kind} {e.to_string()}")
+        Result.Ok(g) -> println("float64 autocast: no error")
+        Result.Err(e) -> println("float64 autocast: {e.kind} {e.to_string()}")
     }
     cuda_autocast()
 }
@@ -152,11 +155,11 @@ func autocast() {
 // the error kind of the guard.
 func cuda_region(cuda: MlDevice) -> String {
     match MlAutocastGuard.new(cuda, MlDtype.Float16) {
-        MlResult.Ok(g) -> {
+        Result.Ok(g) -> {
             val a = ok(Ml.from_float32s([Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)], [2, 2], cuda))
             return "region matmul {ok(a.matmul(a)).dtype_name()} autocast {Ml.is_autocast_enabled(cuda)}"
         }
-        MlResult.Err(e) -> return "{e.kind}"
+        Result.Err(e) -> return "{e.kind}"
     }
     return "?"
 }
@@ -184,17 +187,20 @@ func cuda_autocast() {
 // device and DeviceUnavailable for a device past the last one with every
 // package. One line either way. The numbers are checked in
 // gpu/gpu_memory.iron.
-func counter(r: MlResult[Int]) -> String {
+func counter(r: Result[Int, MlError]) -> String {
     match r {
-        MlResult.Ok(v) -> return "Ok"
-        MlResult.Err(e) -> return "{e.kind}"
+        Result.Ok(v) -> return "Ok"
+        Result.Err(e) -> return "{e.kind}"
     }
     return "?"
 }
 
-func outcome(e: MlError?) -> String {
-    if e != null {
-        return "{e.kind}"
+func outcome(r: Result[Void, MlError]) -> String {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            return "{e.kind}"
+        }
     }
     return "Ok"
 }
@@ -217,8 +223,8 @@ func cuda_memory() {
     println("counters of the cpu device: {counter(Ml.cuda_memory_allocated(cpu))} {counter(Ml.cuda_memory_reserved(cpu))} {counter(Ml.cuda_max_memory_allocated(cpu))} {counter(Ml.cuda_max_memory_reserved(cpu))} {outcome(Ml.cuda_reset_peak_memory_stats(cpu))}")
     println("counters of a device past the last: {counter(Ml.cuda_memory_allocated(far))} {counter(Ml.cuda_memory_reserved(far))} {counter(Ml.cuda_max_memory_allocated(far))} {counter(Ml.cuda_max_memory_reserved(far))} {outcome(Ml.cuda_reset_peak_memory_stats(far))}")
     match Ml.cuda_memory_allocated(far) {
-        MlResult.Ok(v) -> println("FAIL: {v} bytes on a device that does not exist")
-        MlResult.Err(e) -> println("the error names the function: {e.op}")
+        Result.Ok(v) -> println("FAIL: {v} bytes on a device that does not exist")
+        Result.Err(e) -> println("the error names the function: {e.op}")
     }
 }
 

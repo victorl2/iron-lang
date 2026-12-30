@@ -30,8 +30,8 @@ FILES = {
         "\n"
         "func main() {\n"
         "    match Ml.from_floats([1.0, 2.0, 3.0], [3], MlDevice.cpu()) {\n"
-        "        MlResult.Ok(x) -> println(\"{x.numel()}\")\n"
-        "        MlResult.Err(e) -> println(e.to_string())\n"
+        "        Result.Ok(x) -> println(\"{x.numel()}\")\n"
+        "        Result.Err(e) -> println(e.to_string())\n"
         "    }\n"
         "    val n = Ml.cuda_device_count()\n"
         "    println(\"{n}\")\n"
@@ -94,7 +94,7 @@ def main():
 
             h = c.request("textDocument/hover", c.at("prog.iron", "from_floats", 2))
             text = h["contents"]["value"] if h else ""
-            check("from_floats" in text and "MlResult" in text, "hover on from_floats: %r" % text)
+            check("from_floats" in text and "Result[Tensor, MlError]" in text, "hover on from_floats: %r" % text)
         finally:
             try:
                 c.request("shutdown", None, wait=10)

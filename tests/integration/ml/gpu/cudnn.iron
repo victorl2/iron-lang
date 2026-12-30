@@ -14,10 +14,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -25,10 +25,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("FAIL {e.to_string()}")
-        OS.exit(1)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
     }
 }
 
@@ -63,12 +66,12 @@ func diff(a: Tensor, b: Tensor) -> Float {
 func bits(t: Tensor) -> String {
     var parts: [String] = []
     match must(on_cpu(t).to_dtype(MlDtype.Float64)).to_floats() {
-        MlResult.Ok(vs) -> {
+        Result.Ok(vs) -> {
             for v in vs {
                 parts.push("{v.to_bits()}")
             }
         }
-        MlResult.Err(e) -> parts.push("?")
+        Result.Err(e) -> parts.push("?")
     }
     return ",".join(parts)
 }
@@ -101,14 +104,14 @@ func grads(out: Tensor, xs: [Tensor]) -> [Tensor] {
     val s = must(must(out.mul_tensor(out)).sum())
     var r: [Tensor] = []
     match Ml.grad([s], xs) {
-        MlResult.Ok(gs) -> {
+        Result.Ok(gs) -> {
             for g in gs {
                 if g != null {
                     r.push(on_cpu(g))
                 }
             }
         }
-        MlResult.Err(e) -> {
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -129,7 +132,7 @@ func compare_all(tf32: Bool) {
         tag = "tf32 on"
         bound = "5e-3"
     }
-    Ml.manual_seed(7)
+    expect_ok(Ml.manual_seed(7))
     val x = randn([8, 3, 32, 32])
     val w = randn([16, 3, 3, 3])
     val b = randn([16])
@@ -274,7 +277,7 @@ func main() {
     compare_all(false)
     compare_all(true)
     Ml.set_cudnn_allow_tf32(false)
-    Ml.manual_seed(11)
+    expect_ok(Ml.manual_seed(11))
     val x = randn([4, 8, 24, 24])
     val w = randn([16, 8, 3, 3])
     val reference = must(Ml.conv2d(x, w))
@@ -320,7 +323,7 @@ func main() {
         val wg = leaf(on_gpu(w))
         val y = must(Ml.conv2d(xg, wg))
         val g = grads(y, [xg, wg])
-        Ml.manual_seed(3)
+        expect_ok(Ml.manual_seed(3))
         val lstm = must(MlLSTM.new_with(MlLSTMOptions(8, 32, 2, true, false, 0.0, true)))
         expect_ok(lstm.module().to(gpu()))
         val seq = on_gpu(randn([20, 4, 8]))

@@ -10,10 +10,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -28,22 +28,22 @@ func show(label: String, t: Tensor) {
     }
     var values: [String] = []
     match t.to_dtype(MlDtype.Float64) {
-        MlResult.Ok(d) -> {
+        Result.Ok(d) -> {
             match d.contiguous() {
-                MlResult.Ok(c) -> {
+                Result.Ok(c) -> {
                     match c.to_floats() {
-                        MlResult.Ok(vs) -> {
+                        Result.Ok(vs) -> {
                             for v in vs {
                                 values.push("{v}")
                             }
                         }
-                        MlResult.Err(e) -> values.push("error {e.to_string()}")
+                        Result.Err(e) -> values.push("error {e.to_string()}")
                     }
                 }
-                MlResult.Err(e) -> values.push("error {e.to_string()}")
+                Result.Err(e) -> values.push("error {e.to_string()}")
             }
         }
-        MlResult.Err(e) -> values.push("error {e.to_string()}")
+        Result.Err(e) -> values.push("error {e.to_string()}")
     }
     println("{label}: {t.dtype_name()} [{",".join(sizes)}] {" ".join(values)}")
 }
@@ -67,10 +67,12 @@ func main(args: [String]) {
     // The Linear(3, 2) loads into an Iron MlLinear and computes with the
     // saved parameters.
     val linear = must(MlLinear.new(3, 2))
-    val e = linear.module().load(must(a.read_archive("model")))
-    if e != null {
-        println("FAIL {e.to_string()}")
-        OS.exit(1)
+    match linear.module().load(must(a.read_archive("model"))) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
     }
     for p in linear.module().named_parameters() {
         show(p.name, p.tensor)
@@ -78,8 +80,8 @@ func main(args: [String]) {
     forward(linear)
 
     match a.read_tensor("missing") {
-        MlResult.Ok(t) -> println("FAIL a missing key read")
-        MlResult.Err(err) -> println("missing key: {err.kind}")
+        Result.Ok(t) -> println("FAIL a missing key read")
+        Result.Err(err) -> println("missing key: {err.kind}")
     }
     println("live tensors: {Ml.live_tensors()}")
 }

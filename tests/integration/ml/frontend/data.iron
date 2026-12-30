@@ -28,10 +28,10 @@ import io
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -39,10 +39,10 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func must_floats(r: MlResult[[Float]]) -> [Float] {
+func must_floats(r: Result[[Float], MlError]) -> [Float] {
     match r {
-        MlResult.Ok(v) -> return v.copy()
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v.copy()
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -50,10 +50,10 @@ func must_floats(r: MlResult[[Float]]) -> [Float] {
     return []
 }
 
-func must_examples(r: MlResult[[MlExample]]) -> [MlExample] {
+func must_examples(r: Result[[MlExample], MlError]) -> [MlExample] {
     match r {
-        MlResult.Ok(v) -> return v.copy()
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v.copy()
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -64,13 +64,13 @@ func must_examples(r: MlResult[[MlExample]]) -> [MlExample] {
 // The sampler's next indices; empty at the end of the epoch.
 func next_indices(s: MlSampler, batch: Int) -> [Int] {
     match s.next(batch) {
-        MlResult.Ok(v) -> {
+        Result.Ok(v) -> {
             if v != null {
                 return v.copy()
             }
             return []
         }
-        MlResult.Err(e) -> {
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -79,31 +79,34 @@ func next_indices(s: MlSampler, batch: Int) -> [Int] {
 }
 
 // An example from two results, the first error being the result.
-func pair(x: MlResult[Tensor], y: MlResult[Tensor]) -> MlResult[MlExample] {
+func pair(x: Result[Tensor, MlError], y: Result[Tensor, MlError]) -> Result[MlExample, MlError] {
     match x {
-        MlResult.Ok(a) -> {
+        Result.Ok(a) -> {
             match y {
-                MlResult.Ok(b) -> {
-                    val ok: MlResult[MlExample] = MlResult.Ok(MlExample(a, b))
+                Result.Ok(b) -> {
+                    val ok: Result[MlExample, MlError] = Result.Ok(MlExample(a, b))
                     return ok
                 }
-                MlResult.Err(e) -> {
-                    val err: MlResult[MlExample] = MlResult.Err(e)
+                Result.Err(e) -> {
+                    val err: Result[MlExample, MlError] = Result.Err(e)
                     return err
                 }
             }
         }
-        MlResult.Err(e) -> {
-            val err: MlResult[MlExample] = MlResult.Err(e)
+        Result.Err(e) -> {
+            val err: Result[MlExample, MlError] = Result.Err(e)
             return err
         }
     }
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("unexpected error: {e.to_string()}")
-        OS.exit(2)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
     }
 }
 
@@ -124,12 +127,12 @@ func show(label: String, t: Tensor) {
     }
     var bits: [String] = []
     match t.to_floats() {
-        MlResult.Ok(vs) -> {
+        Result.Ok(vs) -> {
             for v in vs {
                 bits.push("{v.to_bits()}")
             }
         }
-        MlResult.Err(e) -> bits.push("error")
+        Result.Err(e) -> bits.push("error")
     }
     println("{label}: dtype={t.dtype_name()}{on(t)} sizes=[{",".join(sizes)}] values=[{" ".join(bits)}]")
 }
@@ -166,7 +169,7 @@ func device_of(args: [String]) -> MlDevice {
 
 // The batch is stacked where its examples are and moved to dev, as a
 // training loop moves the batch a loader gives it.
-func batch_line(label: String, b: MlResult[[MlExample]], dev: MlDevice) {
+func batch_line(label: String, b: Result[[MlExample], MlError], dev: MlDevice) {
     val stacked = must(MlExample.stack(must_examples(b)))
     show("{label} data", must(stacked.data.to(dev)))
     show("{label} target", must(stacked.target.to(dev)))
@@ -189,7 +192,7 @@ func tensors(dev: MlDevice) -> MlTensorDataset {
 threadsafe object Squares impl MlDataset {
     val n: Int
 
-    readonly func get(index: Int) -> MlResult[MlExample] {
+    readonly func get(index: Int) -> Result[MlExample, MlError] {
         return pair(Ml.from_floats([Float(index), Float(2 * index)], [2], MlDevice.cpu()), Ml.from_floats([Float(index * index)], [1], MlDevice.cpu()))
     }
 
@@ -200,7 +203,7 @@ threadsafe object Squares impl MlDataset {
 
 func samplers() {
     drain("sequential", must(MlSampler.sequential(7)), 3)
-    Ml.manual_seed(0)
+    expect_ok(Ml.manual_seed(0))
     val r = must(MlSampler.random(7))
     drain("random", r, 3)
     expect_ok(r.reset(5))
@@ -214,7 +217,7 @@ func samplers() {
 }
 
 func loaders(dev: MlDevice) {
-    Ml.manual_seed(1)
+    expect_ok(Ml.manual_seed(1))
     // The worker threads read a dataset in host memory.
     val normalized = MlMapDataset.new(tensors(cpu()), MlTransforms.normalize([0.5], [2.0]))
     var loader = MlDataLoader.new(normalized, must(MlSampler.random(10)), MlDataLoaderOptions(3, 2, null, true, true))
@@ -312,7 +315,7 @@ func mnist(dir: String, dev: MlDevice) {
     batch_line("mnist batch 0", must_batch(loader.next()), dev)
 }
 
-func must_batch(b: MlResult[[MlExample]]?) -> MlResult[[MlExample]] {
+func must_batch(b: Result[[MlExample], MlError]?) -> Result[[MlExample], MlError] {
     if b != null {
         return b
     }
@@ -332,13 +335,13 @@ func main(args: [String]) {
         samplers()
         loaders(dev)
         mnist(path + ".mnist", dev)
-        Ml.manual_seed(3)
+        expect_ok(Ml.manual_seed(3))
         val s = must(MlSampler.random(10))
         drain_one("before", s)
         expect_ok(s.save_to(path))
         drain_one("continue", s)
     } else {
-        Ml.manual_seed(9)
+        expect_ok(Ml.manual_seed(9))
         val s = must(MlSampler.random(10))
         expect_ok(s.load_from(path))
         drain_one("continue", s)

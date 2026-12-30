@@ -24,10 +24,10 @@ import io
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -35,25 +35,29 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("FAIL {e.to_string()}")
-        OS.exit(1)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
     }
 }
 
 // The outcome of a load: "loaded", or the error.
-func outcome(e: MlError?) -> String {
-    if e == null {
-        return "loaded"
+func outcome(r: Result[Void, MlError]) -> String {
+    match r {
+        Result.Ok(_) -> return "loaded"
+        Result.Err(e) -> return "{e.kind}: {e.message}"
     }
-    return "{e.kind}: {e.message}"
+    return ""
 }
 
 // The same without what LibTorch says after the bridge's own sentence
 // (its text names a source file of its build).
-func short_outcome(e: MlError?) -> String {
-    return outcome(e).split(": ")[0] + ": " + outcome(e).split(": ")[1]
+func short_outcome(r: Result[Void, MlError]) -> String {
+    return outcome(r).split(": ")[0] + ": " + outcome(r).split(": ")[1]
 }
 
 func device_of(name: String) -> MlDevice {
@@ -141,7 +145,7 @@ func refused(what: String, m: MlModule, path: String) {
     val before = snapshot(m)
     val e = m.load_from(path)
     println("{what}: {outcome(e)}")
-    if e == null or not holds(m, before) {
+    if e.is_ok() or not holds(m, before) {
         println("FAIL {what}: the module changed")
     }
 }
@@ -275,7 +279,7 @@ func modules(dir: String, device: MlDevice) {
     refused("the second layer differs", stack(4, 3, 2, device).module(), saved(half.module(), p))
 
     println("-- what loads")
-    Ml.manual_seed(7)
+    expect_ok(Ml.manual_seed(7))
     val source = net(2, 3, 5, device)
     val want = snapshot(source)
     expect_ok(source.save_to(p))
@@ -400,11 +404,11 @@ func optimizer(kind: String, params: [Tensor]) -> MlOptimizer {
 // One step of opt on the sum of squares of m's output for an input of ones.
 func train(m: MlLinear, n_in: Int, opt: MlOptimizer, dtype: MlDtype, device: MlDevice) {
     val x = must(must(Ml.ones([2, n_in])).to_device(device, dtype))
-    must(opt.step_with(func() -> MlResult[Tensor] {
+    must(opt.step_with(func() -> Result[Tensor, MlError] {
         expect_ok(opt.zero_grad())
         val loss = must(must(must(m.forward(x)).square()).sum())
         expect_ok(loss.backward())
-        return MlResult.Ok(loss)
+        return Result.Ok(loss)
     }))
 }
 
@@ -417,7 +421,7 @@ func loads_into(kinds: [String], path: String, device: MlDevice) -> [String] {
         val t_opt = optimizer(into, t.parameters())
         val before = must(t_opt.lr(0))
         val err = t_opt.load_from(path)
-        if err == null {
+        if err.is_ok() {
             loads.push(into)
         } elif must(t_opt.lr(0)) != before {
             loads.push("FAIL {into} changed")
@@ -433,7 +437,7 @@ func optimizers(dir: String, device: MlDevice) {
     println("-- the state of an optimizer")
     for kind in kinds {
         // The state after two steps on a Linear(4, 3).
-        Ml.manual_seed(11)
+        expect_ok(Ml.manual_seed(11))
         val m = linear(4, 3, true, device)
         val start = IO.join_path(dir, "match_start.pt")
         expect_ok(m.save_to(start))
@@ -509,7 +513,7 @@ func optimizers(dir: String, device: MlDevice) {
             val err = a_opt.load_from(o_path)
             train(a, 4, a_opt, f32, device)
             train(b, 4, b_opt, f32, device)
-            val untouched = err != null and holds(a.module(), snapshot(b.module()))
+            val untouched = err.is_err() and holds(a.module(), snapshot(b.module()))
             if other == "sizes" {
                 println("{kind}: other sizes: {outcome(err)}")
             }
@@ -583,8 +587,8 @@ func optimizers(dir: String, device: MlDevice) {
     // A model and a state loaded in an inference mode region step after it.
     val m4 = linear(4, 3, true, device)
     val o4 = optimizer("Adam", m4.parameters())
-    var e4: MlError? = null
-    var e5: MlError? = null
+    var e4: Result[Void, MlError] = Result.Ok()
+    var e5: Result[Void, MlError] = Result.Ok()
     {
         val guard = MlInferenceModeGuard.new(true)
         e4 = m4.load_from(start)

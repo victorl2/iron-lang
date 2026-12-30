@@ -19,10 +19,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -30,10 +30,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("FAIL {e.to_string()}")
-        OS.exit(1)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
     }
 }
 
@@ -105,10 +108,10 @@ func refused(name: String, e: MlError) {
 // An operator on cuda:0 against the same operator on the CPU. Float32
 // kernels are held to 5e-6 of the largest value, Float64 ones to 1e-12
 // (measured on an RTX 4080: 1.9e-7 at most, and 1.6e-16).
-func check(name: String, on_gpu: MlResult[Tensor], reference: MlResult[Tensor], bound: Float) {
+func check(name: String, on_gpu: Result[Tensor, MlError], reference: Result[Tensor, MlError], bound: Float) {
     val want = must(reference)
     match on_gpu {
-        MlResult.Ok(t) -> {
+        Result.Ok(t) -> {
             val d = diff(t, want)
             if not t.device().is_cuda() {
                 println("FAIL {name}: the result is not on cuda:0")
@@ -119,14 +122,14 @@ func check(name: String, on_gpu: MlResult[Tensor], reference: MlResult[Tensor], 
             }
             println("measured {name}: {d}")
         }
-        MlResult.Err(e) -> refused(name, e)
+        Result.Err(e) -> refused(name, e)
     }
 }
 
-func check_pair(name: String, on_gpu: MlResult[(Tensor, Tensor)], reference: MlResult[(Tensor, Tensor)], bound: Float) {
+func check_pair(name: String, on_gpu: Result[(Tensor, Tensor), MlError], reference: Result[(Tensor, Tensor), MlError], bound: Float) {
     val (want_a, want_b) = must(reference)
     match on_gpu {
-        MlResult.Ok(pair) -> {
+        Result.Ok(pair) -> {
             val (a, b) = pair
             val da = diff(a, want_a)
             val db = diff(b, want_b)
@@ -137,7 +140,7 @@ func check_pair(name: String, on_gpu: MlResult[(Tensor, Tensor)], reference: MlR
             }
             println("measured {name}: {da} and {db}")
         }
-        MlResult.Err(e) -> refused(name, e)
+        Result.Err(e) -> refused(name, e)
     }
 }
 
@@ -260,12 +263,17 @@ func main() {
     expect_ok(sum_c.backward())
     val want = leaf_c.grad()
     match leaf_g.lgamma() {
-        MlResult.Ok(y) -> {
-            val e = must(y.sum()).backward()
+        Result.Ok(y) -> {
+            match must(y.sum()).backward() {
+                Result.Ok(_) -> {}
+                Result.Err(e) -> {
+                    refused("backward through lgamma", e)
+                    println("the process goes on: done")
+                    return
+                }
+            }
             val got = leaf_g.grad()
-            if e != null {
-                refused("backward through lgamma", e)
-            } elif got != null and want != null {
+            if got != null and want != null {
                 val d = diff(got, want)
                 if d <= f {
                     println("ok   backward through lgamma: within {f} of the cpu")
@@ -277,7 +285,7 @@ func main() {
                 println("FAIL backward through lgamma: no gradient")
             }
         }
-        MlResult.Err(e) -> refused("backward through lgamma", e)
+        Result.Err(e) -> refused("backward through lgamma", e)
     }
 
     // Operators whose kernels are compiled ahead run in both states.

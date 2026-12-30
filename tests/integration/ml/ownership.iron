@@ -4,16 +4,16 @@ import ml
 
 func make(v: Float) -> Tensor? {
     match Ml.from_floats([v], [1], MlDevice.cpu()) {
-        MlResult.Ok(t) -> return t
-        MlResult.Err(e) -> println(e.to_string())
+        Result.Ok(t) -> return t
+        Result.Err(e) -> println(e.to_string())
     }
     return null
 }
 
 func value(t: Tensor) -> Float {
     match t.item() {
-        MlResult.Ok(v) -> return v.to_float()
-        MlResult.Err(e) -> println(e.to_string())
+        Result.Ok(v) -> return v.to_float()
+        Result.Err(e) -> println(e.to_string())
     }
     return -1.0
 }
@@ -54,8 +54,8 @@ func main() {
         println("tuple return: {Ml.live_tensors()}")
         if p != null and q != null {
             match p.mul_tensor(q) {
-                MlResult.Ok(r) -> println("p * q = {value(r)} live {Ml.live_tensors()}")
-                MlResult.Err(e) -> println(e.to_string())
+                Result.Ok(r) -> println("p * q = {value(r)} live {Ml.live_tensors()}")
+                Result.Err(e) -> println(e.to_string())
             }
         }
     }

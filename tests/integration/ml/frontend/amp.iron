@@ -26,10 +26,10 @@ import io
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -37,10 +37,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("unexpected error: {e.to_string()}")
-        OS.exit(2)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
     }
 }
 
@@ -57,12 +60,12 @@ func on(t: Tensor) -> String {
 func show(label: String, t: Tensor) {
     var bits: [String] = []
     match t.to_floats() {
-        MlResult.Ok(vs) -> {
+        Result.Ok(vs) -> {
             for v in vs {
                 bits.push("{v.to_bits()}")
             }
         }
-        MlResult.Err(e) -> bits.push("error")
+        Result.Err(e) -> bits.push("error")
     }
     println("{label}: dtype={t.dtype_name()}{on(t)} values=[{" ".join(bits)}]")
 }
@@ -89,8 +92,8 @@ func model(device: MlDevice) -> MlSequential {
 // The loss of net on (x, t) in an autocast region of dtype.
 func forward(net: MlSequential, x: Tensor, t: Tensor, device: MlDevice, dtype: MlDtype) -> Tensor {
     match MlAutocastGuard.new(device, dtype) {
-        MlResult.Ok(region) -> return must(Ml.mse_loss(must(net.forward(x)), t))
-        MlResult.Err(e) -> {
+        Result.Ok(region) -> return must(Ml.mse_loss(must(net.forward(x)), t))
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -131,7 +134,7 @@ func main(args: [String]) {
     expect_ok(Ml.set_num_threads(1))
 
     // Float16 with an enabled scaler.
-    Ml.manual_seed(0)
+    expect_ok(Ml.manual_seed(0))
     val net = model(device)
     val x = must(must(Ml.randn([16, 4])).to(device))
     val t = must(must(Ml.randn([16, 2])).to(device))
@@ -166,7 +169,7 @@ func main(args: [String]) {
     show_params("resumed trained", net)
 
     // BFloat16 with a disabled scaler.
-    Ml.manual_seed(1)
+    expect_ok(Ml.manual_seed(1))
     val net2 = model(device)
     val opt2 = must(MlOptimizer.sgd(net2.parameters(), MlSGDOptions(0.05, 0.9, 0.0, 0.0, false)))
     var off = MlGradScalerOptions.defaults()

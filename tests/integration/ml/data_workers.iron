@@ -14,29 +14,29 @@ threadsafe object Numbers impl MlDataset {
     val failing: Int
     val delay: Int
 
-    readonly func get(index: Int) -> MlResult[MlExample] {
+    readonly func get(index: Int) -> Result[MlExample, MlError] {
         if self.delay > 0 {
             Time.sleep(self.delay)
         }
         if index == self.failing {
-            val err: MlResult[MlExample] = MlResult.Err(MlError(MlErrorKind.Value, "Numbers.get", "example {index} fails"))
+            val err: Result[MlExample, MlError] = Result.Err(MlError(MlErrorKind.Value, "Numbers.get", "example {index} fails"))
             return err
         }
         match Ml.from_floats([Float(index)], [1], MlDevice.cpu()) {
-            MlResult.Ok(x) -> {
+            Result.Ok(x) -> {
                 match Ml.from_floats([Float(index * index)], [1], MlDevice.cpu()) {
-                    MlResult.Ok(y) -> {
-                        val ok: MlResult[MlExample] = MlResult.Ok(MlExample(x, y))
+                    Result.Ok(y) -> {
+                        val ok: Result[MlExample, MlError] = Result.Ok(MlExample(x, y))
                         return ok
                     }
-                    MlResult.Err(e) -> {
-                        val err: MlResult[MlExample] = MlResult.Err(e)
+                    Result.Err(e) -> {
+                        val err: Result[MlExample, MlError] = Result.Err(e)
                         return err
                     }
                 }
             }
-            MlResult.Err(e) -> {
-                val err: MlResult[MlExample] = MlResult.Err(e)
+            Result.Err(e) -> {
+                val err: Result[MlExample, MlError] = Result.Err(e)
                 return err
             }
         }
@@ -49,8 +49,8 @@ threadsafe object Numbers impl MlDataset {
 
 func sequential(n: Int) -> MlSampler {
     match MlSampler.sequential(n) {
-        MlResult.Ok(s) -> return s
-        MlResult.Err(e) -> {
+        Result.Ok(s) -> return s
+        Result.Err(e) -> {
             println("sampler: {e.to_string()}")
             return sequential(n)
         }
@@ -58,19 +58,19 @@ func sequential(n: Int) -> MlSampler {
 }
 
 // The indices of a batch, "error: ..." for a failed one.
-func text(b: MlResult[[MlExample]]) -> String {
+func text(b: Result[[MlExample], MlError]) -> String {
     match b {
-        MlResult.Ok(examples) -> {
+        Result.Ok(examples) -> {
             var parts: [String] = []
             for e in examples {
                 match e.data.to_floats() {
-                    MlResult.Ok(v) -> parts.push("{Int(v[0])}")
-                    MlResult.Err(x) -> parts.push("?")
+                    Result.Ok(v) -> parts.push("{Int(v[0])}")
+                    Result.Err(x) -> parts.push("?")
                 }
             }
             return " ".join(parts)
         }
-        MlResult.Err(e) -> return "error: {e.message}"
+        Result.Err(e) -> return "error: {e.message}"
     }
 }
 

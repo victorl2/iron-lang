@@ -15,8 +15,8 @@ object Tag impl MlLayer {
         return MlModule.new("Tag")
     }
 
-    readonly func forward(x: Tensor) -> MlResult[Tensor] {
-        val ok: MlResult[Tensor] = MlResult.Ok(x)
+    readonly func forward(x: Tensor) -> Result[Tensor, MlError] {
+        val ok: Result[Tensor, MlError] = Result.Ok(x)
         return ok
     }
 }

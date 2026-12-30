@@ -11,7 +11,7 @@ object MlExample {
 
     // Collate a batch: the data stacked along a new first dimension, and
     // the targets likewise (upstream transforms::Stack<Example<>>).
-    static func stack(batch: [MlExample]) -> MlResult[MlExample] {
+    static func stack(batch: [MlExample]) -> Result[MlExample, MlError] {
         var data: [Tensor] = []
         var targets: [Tensor] = []
         for e in batch {
@@ -19,20 +19,20 @@ object MlExample {
             targets.push(e.target)
         }
         match Ml.stack(data) {
-            MlResult.Ok(d) -> {
+            Result.Ok(d) -> {
                 match Ml.stack(targets) {
-                    MlResult.Ok(t) -> {
-                        val ok: MlResult[MlExample] = MlResult.Ok(MlExample(d, t))
+                    Result.Ok(t) -> {
+                        val ok: Result[MlExample, MlError] = Result.Ok(MlExample(d, t))
                         return ok
                     }
-                    MlResult.Err(e) -> {
-                        val err: MlResult[MlExample] = MlResult.Err(e)
+                    Result.Err(e) -> {
+                        val err: Result[MlExample, MlError] = Result.Err(e)
                         return err
                     }
                 }
             }
-            MlResult.Err(e) -> {
-                val err: MlResult[MlExample] = MlResult.Err(e)
+            Result.Err(e) -> {
+                val err: Result[MlExample, MlError] = Result.Err(e)
                 return err
             }
         }
@@ -46,25 +46,25 @@ object MlExample {
 // fields hold only thread-safe values (5.3.1), and an object that does
 // not is E0840 where it declares `impl MlDataset`.
 threadsafe interface MlDataset {
-    readonly func get(index: Int) -> MlResult[MlExample]
+    readonly func get(index: Int) -> Result[MlExample, MlError]
     readonly func size() -> Int?
 
     // The examples at indices, in order (upstream's get_batch of a
     // Dataset); the first error is the result.
-    readonly func get_batch(indices: [Int]) -> MlResult[[MlExample]] {
+    readonly func get_batch(indices: [Int]) -> Result[[MlExample], MlError] {
         var out: [MlExample] = []
         for i in indices {
             match self.get(i) {
-                MlResult.Ok(e) -> {
+                Result.Ok(e) -> {
                     out.push(e)
                 }
-                MlResult.Err(e) -> {
-                    val err: MlResult[[MlExample]] = MlResult.Err(e)
+                Result.Err(e) -> {
+                    val err: Result[[MlExample], MlError] = Result.Err(e)
                     return err
                 }
             }
         }
-        val ok: MlResult[[MlExample]] = MlResult.Ok(out.take())
+        val ok: Result[[MlExample], MlError] = Result.Ok(out.take())
         return ok
     }
 }
@@ -76,22 +76,22 @@ threadsafe object MlTensorDataset impl MlDataset {
     val data: Tensor
     val target: Tensor
 
-    readonly func get(index: Int) -> MlResult[MlExample] {
+    readonly func get(index: Int) -> Result[MlExample, MlError] {
         match self.data.select_int(0, index) {
-            MlResult.Ok(d) -> {
+            Result.Ok(d) -> {
                 match self.target.select_int(0, index) {
-                    MlResult.Ok(t) -> {
-                        val ok: MlResult[MlExample] = MlResult.Ok(MlExample(d, t))
+                    Result.Ok(t) -> {
+                        val ok: Result[MlExample, MlError] = Result.Ok(MlExample(d, t))
                         return ok
                     }
-                    MlResult.Err(e) -> {
-                        val err: MlResult[MlExample] = MlResult.Err(e)
+                    Result.Err(e) -> {
+                        val err: Result[MlExample, MlError] = Result.Err(e)
                         return err
                     }
                 }
             }
-            MlResult.Err(e) -> {
-                val err: MlResult[MlExample] = MlResult.Err(e)
+            Result.Err(e) -> {
+                val err: Result[MlExample, MlError] = Result.Err(e)
                 return err
             }
         }
@@ -113,21 +113,21 @@ threadsafe object MlMnist impl MlDataset {
     val images: Tensor
     val targets: Tensor
 
-    static func load(root: String, train: Bool) -> MlResult[MlMnist] {
+    static func load(root: String, train: Bool) -> Result[MlMnist, MlError] {
         val (hs, code, message) = MlNative.mnist_load(root, train)
         match MlSupport.tensor_list(hs, code, message, "MlMnist.load") {
-            MlResult.Ok(ts) -> {
-                val ok: MlResult[MlMnist] = MlResult.Ok(MlMnist(ts[0], ts[1]))
+            Result.Ok(ts) -> {
+                val ok: Result[MlMnist, MlError] = Result.Ok(MlMnist(ts[0], ts[1]))
                 return ok
             }
-            MlResult.Err(e) -> {
-                val err: MlResult[MlMnist] = MlResult.Err(e)
+            Result.Err(e) -> {
+                val err: Result[MlMnist, MlError] = Result.Err(e)
                 return err
             }
         }
     }
 
-    readonly func get(index: Int) -> MlResult[MlExample] {
+    readonly func get(index: Int) -> Result[MlExample, MlError] {
         return MlTensorDataset(self.images, self.targets).get(index)
     }
 
@@ -144,20 +144,20 @@ threadsafe object MlMapDataset impl MlDataset {
     // One dataset: held in a list, as a dataset cannot hold another by
     // value.
     val inner: [MlDataset]
-    val transform: threadsafe func(MlExample) -> MlResult[MlExample]
+    val transform: threadsafe func(MlExample) -> Result[MlExample, MlError]
 
-    static func new(inner: MlDataset, transform: threadsafe func(MlExample) -> MlResult[MlExample]) -> MlMapDataset {
+    static func new(inner: MlDataset, transform: threadsafe func(MlExample) -> Result[MlExample, MlError]) -> MlMapDataset {
         return MlMapDataset([inner.copy()], transform)
     }
 
-    readonly func get(index: Int) -> MlResult[MlExample] {
+    readonly func get(index: Int) -> Result[MlExample, MlError] {
         match self.inner[0].get(index) {
-            MlResult.Ok(e) -> {
+            Result.Ok(e) -> {
                 val f = self.transform
                 return f(e)
             }
-            MlResult.Err(e) -> {
-                val err: MlResult[MlExample] = MlResult.Err(e)
+            Result.Err(e) -> {
+                val err: Result[MlExample, MlError] = Result.Err(e)
                 return err
             }
         }
@@ -174,10 +174,10 @@ object MlTransforms {
     // (data - mean) / stddev per channel, the first dimension of the
     // data (upstream Normalize: Float32 tensors of shape [C, 1, 1]). The
     // target is kept.
-    static func normalize(mean: [Float], stddev: [Float]) -> threadsafe func(MlExample) -> MlResult[MlExample] {
+    static func normalize(mean: [Float], stddev: [Float]) -> threadsafe func(MlExample) -> Result[MlExample, MlError] {
         val m = MlDataSupport.per_channel(mean)
         val s = MlDataSupport.per_channel(stddev)
-        return func(e: MlExample) -> MlResult[MlExample] {
+        return func(e: MlExample) -> Result[MlExample, MlError] {
             return MlDataSupport.normalize(e, m, s)
         }
     }
@@ -198,13 +198,13 @@ object MlSampler {
     val owner: shared MlSamplerOwner
 
     // 0, 1, ..., size - 1.
-    static func sequential(size: Int) -> MlResult[MlSampler] {
+    static func sequential(size: Int) -> Result[MlSampler, MlError] {
         return MlDataSupport.sampler(0, size, 1, 0, true, "MlSampler.sequential")
     }
 
     // A permutation of 0 .. size - 1 drawn from the default generator
     // (Ml.manual_seed) at each reset.
-    static func random(size: Int) -> MlResult[MlSampler] {
+    static func random(size: Int) -> Result[MlSampler, MlError] {
         return MlDataSupport.sampler(1, size, 1, 0, true, "MlSampler.random")
     }
 
@@ -212,17 +212,17 @@ object MlSampler {
     // the epoch (set_epoch), so every replica draws the same one. With
     // allow_duplicates each replica gets ceil(size / replicas) indices,
     // some repeated; without, floor(size / replicas).
-    static func distributed_random(size: Int, replicas: Int, rank: Int, allow_duplicates: Bool) -> MlResult[MlSampler] {
+    static func distributed_random(size: Int, replicas: Int, rank: Int, allow_duplicates: Bool) -> Result[MlSampler, MlError] {
         return MlDataSupport.sampler(2, size, replicas, rank, allow_duplicates, "MlSampler.distributed_random")
     }
 
     // The share of replica `rank` of 0 .. size - 1, in order.
-    static func distributed_sequential(size: Int, replicas: Int, rank: Int, allow_duplicates: Bool) -> MlResult[MlSampler] {
+    static func distributed_sequential(size: Int, replicas: Int, rank: Int, allow_duplicates: Bool) -> Result[MlSampler, MlError] {
         return MlDataSupport.sampler(3, size, replicas, rank, allow_duplicates, "MlSampler.distributed_sequential")
     }
 
     // Start over, over `size` examples, or as many as before when null.
-    readonly func reset(size: Int?) -> MlError? {
+    readonly func reset(size: Int?) -> Result[Void, MlError] {
         var has = false
         var n = 0
         if size != null {
@@ -235,54 +235,51 @@ object MlSampler {
 
     // The next at most batch_size indices, or null at the end of the
     // epoch.
-    readonly func next(batch_size: Int) -> MlResult[[Int]?] {
+    readonly func next(batch_size: Int) -> Result[[Int]?, MlError] {
         val (idx, code, message) = MlNative.sampler_next(self.owner.raw, batch_size)
         if code != 0 {
-            val err: MlResult[[Int]?] = MlResult.Err(MlSupport.error(code, "MlSampler.next", message))
+            val err: Result[[Int]?, MlError] = Result.Err(MlSupport.error(code, "MlSampler.next", message))
             return err
         }
         if idx.len() == 0 {
-            val end: MlResult[[Int]?] = MlResult.Ok(null)
+            val end: Result[[Int]?, MlError] = Result.Ok(null)
             return end
         }
-        val ok: MlResult[[Int]?] = MlResult.Ok(idx.copy())
+        val ok: Result[[Int]?, MlError] = Result.Ok(idx.copy())
         return ok
     }
 
     // The epoch of a distributed sampler, which seeds its permutation.
-    readonly func set_epoch(epoch: Int) -> MlError? {
+    readonly func set_epoch(epoch: Int) -> Result[Void, MlError] {
         val (code, message) = MlNative.sampler_set_epoch(self.owner.raw, epoch)
         return MlSupport.status(code, message, "MlSampler.set_epoch")
     }
 
     // Write where the sampler is in its epoch into archive (upstream
     // Sampler::save), to resume there with load.
-    readonly func save(archive: MlOutputArchive) -> MlError? {
+    readonly func save(archive: MlOutputArchive) -> Result[Void, MlError] {
         val (code, message) = MlNative.sampler_save(self.owner.raw, archive.owner.raw)
         return MlSupport.status(code, message, "MlSampler.save")
     }
 
-    readonly func load(archive: MlInputArchive) -> MlError? {
+    readonly func load(archive: MlInputArchive) -> Result[Void, MlError] {
         val (code, message) = MlNative.sampler_load(self.owner.raw, archive.owner.raw)
         return MlSupport.status(code, message, "MlSampler.load")
     }
 
-    readonly func save_to(path: String) -> MlError? {
+    readonly func save_to(path: String) -> Result[Void, MlError] {
         val a = MlOutputArchive.new()
-        val e = self.save(a)
-        if e != null {
-            return e
-        }
+        try self.save(a)
         return a.save_to(path)
     }
 
-    readonly func load_from(path: String) -> MlError? {
+    readonly func load_from(path: String) -> Result[Void, MlError] {
         match MlInputArchive.load_from(path) {
-            MlResult.Ok(a) -> {
+            Result.Ok(a) -> {
                 return self.load(a)
             }
-            MlResult.Err(e) -> {
-                return e
+            Result.Err(e) -> {
+                return Result.Err(e)
             }
         }
     }
@@ -327,7 +324,7 @@ object MlDataJob {
 object MlDataDone {
     val seq: Int
     val epoch: Int
-    val batch: MlResult[[MlExample]]
+    val batch: Result[[MlExample], MlError]
 }
 
 // Batches of a dataset in the order of a sampler (upstream
@@ -439,10 +436,12 @@ nocopy object MlDataLoader {
         self.sent = 0
         self.returned = 0
         self.exhausted = false
-        val e = self.sampler.reset(self.dataset.size())
-        if e != null {
-            self.error = e
-            return
+        match self.sampler.reset(self.dataset.size()) {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> {
+                self.error = e
+                return
+            }
         }
         if self.tasks.len() > 0 {
             self.prefetch(MlDataSupport.max_jobs(self.options))
@@ -450,13 +449,13 @@ nocopy object MlDataLoader {
     }
 
     // The next batch of the epoch, or null after its last.
-    func next() -> MlResult[[MlExample]]? {
+    func next() -> Result[[MlExample], MlError]? {
         if not self.started {
             self.begin()
         }
         val failed = self.error
         if failed != null {
-            val err: MlResult[[MlExample]] = MlResult.Err(failed)
+            val err: Result[[MlExample], MlError] = Result.Err(failed)
             self.error = null
             self.exhausted = true
             return err
@@ -467,7 +466,7 @@ nocopy object MlDataLoader {
                 return null
             }
             match self.request() {
-                MlResult.Ok(idx) -> {
+                Result.Ok(idx) -> {
                     if idx == null {
                         self.exhausted = true
                         self.started = false
@@ -475,9 +474,9 @@ nocopy object MlDataLoader {
                     }
                     return self.dataset.get_batch(idx)
                 }
-                MlResult.Err(e) -> {
+                Result.Err(e) -> {
                     self.exhausted = true
-                    val err: MlResult[[MlExample]] = MlResult.Err(e)
+                    val err: Result[[MlExample], MlError] = Result.Err(e)
                     return err
                 }
             }
@@ -505,7 +504,7 @@ nocopy object MlDataLoader {
         return null
     }
 
-    func deliver(batch: MlResult[[MlExample]]) -> MlResult[[MlExample]]? {
+    func deliver(batch: Result[[MlExample], MlError]) -> Result[[MlExample], MlError]? {
         self.returned += 1
         self.prefetch(1)
         return batch
@@ -518,7 +517,7 @@ nocopy object MlDataLoader {
                 return
             }
             match self.request() {
-                MlResult.Ok(idx) -> {
+                Result.Ok(idx) -> {
                     if idx == null {
                         self.exhausted = true
                         return
@@ -527,7 +526,7 @@ nocopy object MlDataLoader {
                     self.sent += 1
                     self.in_flight += 1
                 }
-                MlResult.Err(e) -> {
+                Result.Err(e) -> {
                     self.exhausted = true
                     self.error = e
                     return
@@ -538,18 +537,18 @@ nocopy object MlDataLoader {
 
     // The sampler's next batch of indices, null at the end (also for a
     // short last batch with drop_last).
-    readonly func request() -> MlResult[[Int]?] {
+    readonly func request() -> Result[[Int]?, MlError] {
         match self.sampler.next(self.options.batch_size) {
-            MlResult.Ok(idx) -> {
+            Result.Ok(idx) -> {
                 if idx == null or (idx.len() < self.options.batch_size and self.options.drop_last) {
-                    val end: MlResult[[Int]?] = MlResult.Ok(null)
+                    val end: Result[[Int]?, MlError] = Result.Ok(null)
                     return end
                 }
-                val ok: MlResult[[Int]?] = MlResult.Ok(idx.copy())
+                val ok: Result[[Int]?, MlError] = Result.Ok(idx.copy())
                 return ok
             }
-            MlResult.Err(e) -> {
-                val err: MlResult[[Int]?] = MlResult.Err(e)
+            Result.Err(e) -> {
+                val err: Result[[Int]?, MlError] = Result.Err(e)
                 return err
             }
         }
@@ -571,13 +570,13 @@ nocopy object MlDataLoader {
 // Not part of the API.
 //iron:caps none
 object MlDataSupport {
-    static func sampler(kind: Int, size: Int, replicas: Int, rank: Int, allow_duplicates: Bool, op: String) -> MlResult[MlSampler] {
+    static func sampler(kind: Int, size: Int, replicas: Int, rank: Int, allow_duplicates: Bool, op: String) -> Result[MlSampler, MlError] {
         val (h, code, message) = MlNative.sampler_new(kind, size, replicas, rank, allow_duplicates)
         if code != 0 {
-            val err: MlResult[MlSampler] = MlResult.Err(MlSupport.error(code, op, message))
+            val err: Result[MlSampler, MlError] = Result.Err(MlSupport.error(code, op, message))
             return err
         }
-        val ok: MlResult[MlSampler] = MlResult.Ok(MlSampler(shared MlSamplerOwner(h)))
+        val ok: Result[MlSampler, MlError] = Result.Ok(MlSampler(shared MlSamplerOwner(h)))
         return ok
     }
 
@@ -611,7 +610,7 @@ object MlDataSupport {
 
     // A Float32 tensor [C, 1, 1] of values (upstream Normalize's mean and
     // stddev).
-    static func per_channel(values: [Float]) -> MlResult[Tensor] {
+    static func per_channel(values: [Float]) -> Result[Tensor, MlError] {
         var v: [Float32] = []
         for x in values {
             v.push(Float32(x))
@@ -619,38 +618,38 @@ object MlDataSupport {
         return Ml.from_float32s(v, [values.len(), 1, 1], MlDevice.cpu())
     }
 
-    static func normalize(e: MlExample, mean: MlResult[Tensor], stddev: MlResult[Tensor]) -> MlResult[MlExample] {
+    static func normalize(e: MlExample, mean: Result[Tensor, MlError], stddev: Result[Tensor, MlError]) -> Result[MlExample, MlError] {
         match mean {
-            MlResult.Ok(m) -> {
+            Result.Ok(m) -> {
                 match stddev {
-                    MlResult.Ok(s) -> {
+                    Result.Ok(s) -> {
                         match e.data.sub_tensor(m) {
-                            MlResult.Ok(c) -> {
+                            Result.Ok(c) -> {
                                 match c.div_tensor(s) {
-                                    MlResult.Ok(d) -> {
-                                        val ok: MlResult[MlExample] = MlResult.Ok(MlExample(d, e.target))
+                                    Result.Ok(d) -> {
+                                        val ok: Result[MlExample, MlError] = Result.Ok(MlExample(d, e.target))
                                         return ok
                                     }
-                                    MlResult.Err(x) -> {
-                                        val err: MlResult[MlExample] = MlResult.Err(x)
+                                    Result.Err(x) -> {
+                                        val err: Result[MlExample, MlError] = Result.Err(x)
                                         return err
                                     }
                                 }
                             }
-                            MlResult.Err(x) -> {
-                                val err: MlResult[MlExample] = MlResult.Err(x)
+                            Result.Err(x) -> {
+                                val err: Result[MlExample, MlError] = Result.Err(x)
                                 return err
                             }
                         }
                     }
-                    MlResult.Err(x) -> {
-                        val err: MlResult[MlExample] = MlResult.Err(x)
+                    Result.Err(x) -> {
+                        val err: Result[MlExample, MlError] = Result.Err(x)
                         return err
                     }
                 }
             }
-            MlResult.Err(x) -> {
-                val err: MlResult[MlExample] = MlResult.Err(x)
+            Result.Err(x) -> {
+                val err: Result[MlExample, MlError] = Result.Err(x)
                 return err
             }
         }

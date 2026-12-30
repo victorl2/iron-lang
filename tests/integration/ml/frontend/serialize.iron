@@ -17,10 +17,10 @@ import ml
 import os
 
 object S {
-    static func ok(r: MlResult[Tensor]) -> Tensor {
+    static func ok(r: Result[Tensor, MlError]) -> Tensor {
         match r {
-            MlResult.Ok(t) -> return t
-            MlResult.Err(e) -> {
+            Result.Ok(t) -> return t
+            Result.Err(e) -> {
                 println("unexpected error: {e.to_string()}")
                 OS.exit(2)
             }
@@ -28,10 +28,13 @@ object S {
         return S.ok(r)
     }
 
-    static func check(e: MlError?) {
-        if e != null {
-            println("unexpected error: {e.to_string()}")
-            OS.exit(2)
+    static func check(r: Result[Void, MlError]) {
+        match r {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
         }
     }
 
@@ -52,12 +55,12 @@ object S {
         }
         var bits: [String] = []
         match t.to_floats() {
-            MlResult.Ok(vs) -> {
+            Result.Ok(vs) -> {
                 for v in vs {
                     bits.push("{v.to_bits()}")
                 }
             }
-            MlResult.Err(e) -> bits.push("error")
+            Result.Err(e) -> bits.push("error")
         }
         var g = 0
         if t.requires_grad() {
@@ -86,84 +89,86 @@ func write(path: String, dev: MlDevice) {
     S.check(a.write_archive("sub", sub))
     S.check(a.save_to(path))
     S.check(Ml.save_tensors("{path}.list", [mean, counts]))
-    val bad = a.save_to("/nonexistent-dir/x.pt")
-    if bad == null {
-        println("save to a missing directory: ok")
-    } else {
-        println("save to a missing directory: error")
+    match a.save_to("/nonexistent-dir/x.pt") {
+        Result.Ok(_) -> {
+            println("save to a missing directory: ok")
+        }
+        Result.Err(_) -> {
+            println("save to a missing directory: error")
+        }
     }
     println("written")
 }
 
 func read(path: String, dev: MlDevice) {
     match MlInputArchive.load_from_to(path, dev) {
-        MlResult.Ok(a) -> {
+        Result.Ok(a) -> {
             match a.keys() {
-                MlResult.Ok(ks) -> println("keys: {",".join(ks)}")
-                MlResult.Err(e) -> println("keys: error {e.message}")
+                Result.Ok(ks) -> println("keys: {",".join(ks)}")
+                Result.Err(e) -> println("keys: error {e.message}")
             }
             S.show("weight", S.ok(a.read_tensor("weight")))
             S.show("running_mean", S.ok(a.read_buffer("running_mean")))
             S.show("counts", S.ok(a.read_tensor("counts")))
             match a.read_int("step") {
-                MlResult.Ok(v) -> println("step: {v}")
-                MlResult.Err(e) -> println("step: error {e.message}")
+                Result.Ok(v) -> println("step: {v}")
+                Result.Err(e) -> println("step: error {e.message}")
             }
             match a.read_float("lr") {
-                MlResult.Ok(v) -> println("lr: {v.to_bits()}")
-                MlResult.Err(e) -> println("lr: error {e.message}")
+                Result.Ok(v) -> println("lr: {v.to_bits()}")
+                Result.Err(e) -> println("lr: error {e.message}")
             }
             match a.read_bool("flag") {
-                MlResult.Ok(v) -> println("flag: {v}")
-                MlResult.Err(e) -> println("flag: error {e.message}")
+                Result.Ok(v) -> println("flag: {v}")
+                Result.Err(e) -> println("flag: error {e.message}")
             }
             match a.read_string("name") {
-                MlResult.Ok(v) -> println("name: {v}")
-                MlResult.Err(e) -> println("name: error {e.message}")
+                Result.Ok(v) -> println("name: {v}")
+                Result.Err(e) -> println("name: error {e.message}")
             }
             match a.read_int("lr") {
-                MlResult.Ok(v) -> println("lr as int: {v}")
-                MlResult.Err(e) -> println("lr as int: error {e.kind == MlErrorKind.Type}")
+                Result.Ok(v) -> println("lr as int: {v}")
+                Result.Err(e) -> println("lr as int: error {e.kind == MlErrorKind.Type}")
             }
             match a.try_read_tensor("missing") {
-                MlResult.Ok(t) -> {
+                Result.Ok(t) -> {
                     if t == null {
                         println("missing: absent")
                     } else {
                         println("missing: present")
                     }
                 }
-                MlResult.Err(e) -> println("missing: error")
+                Result.Err(e) -> println("missing: error")
             }
             match a.read_tensor("missing") {
-                MlResult.Ok(t) -> println("read missing: ok")
-                MlResult.Err(e) -> println("read missing: error")
+                Result.Ok(t) -> println("read missing: ok")
+                Result.Err(e) -> println("read missing: error")
             }
             match a.read_archive("sub") {
-                MlResult.Ok(sub) -> {
+                Result.Ok(sub) -> {
                     S.show("sub.bias", S.ok(sub.read_tensor("bias")))
                     match sub.read_int("depth") {
-                        MlResult.Ok(v) -> println("sub.depth: {v}")
-                        MlResult.Err(e) -> println("sub.depth: error {e.message}")
+                        Result.Ok(v) -> println("sub.depth: {v}")
+                        Result.Err(e) -> println("sub.depth: error {e.message}")
                     }
                 }
-                MlResult.Err(e) -> println("sub: error {e.message}")
+                Result.Err(e) -> println("sub: error {e.message}")
             }
         }
-        MlResult.Err(e) -> println("load: error {e.message}")
+        Result.Err(e) -> println("load: error {e.message}")
     }
     match Ml.load_tensors("{path}.list") {
-        MlResult.Ok(ts) -> {
+        Result.Ok(ts) -> {
             println("list: {ts.len()}")
             for i in range(ts.len()) {
                 S.show("list[{i}]", ts[i])
             }
         }
-        MlResult.Err(e) -> println("list: error {e.message}")
+        Result.Err(e) -> println("list: error {e.message}")
     }
     match MlInputArchive.load_from("{path}.absent") {
-        MlResult.Ok(a) -> println("absent file: ok")
-        MlResult.Err(e) -> println("absent file: error")
+        Result.Ok(a) -> println("absent file: ok")
+        Result.Err(e) -> println("absent file: error")
     }
 }
 

@@ -8,10 +8,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -52,15 +52,19 @@ func main() {
             bad += 1
         }
         if i % 7 == 0 {
-            val e = Ml.cuda_empty_cache()
-            if e != null {
-                bad += 1
+            match Ml.cuda_empty_cache() {
+                Result.Ok(_) -> {}
+                Result.Err(_) -> {
+                    bad += 1
+                }
             }
         }
         if i % 11 == 0 {
-            val e = Ml.cuda_reset_peak_memory_stats(gpu)
-            if e != null {
-                bad += 1
+            match Ml.cuda_reset_peak_memory_stats(gpu) {
+                Result.Ok(_) -> {}
+                Result.Err(_) -> {
+                    bad += 1
+                }
             }
         }
     }
@@ -69,9 +73,11 @@ func main() {
     println("readings that were not a count of bytes: {bad}")
     println("tasks that did not see their own tensor counted: {ra + rb}")
     println("allocated at the end: {must(Ml.cuda_memory_allocated(gpu))}")
-    val last = Ml.cuda_empty_cache()
-    if last != null {
-        println("FAIL {last.to_string()}")
+    match Ml.cuda_empty_cache() {
+        Result.Ok(_) -> {}
+        Result.Err(last) -> {
+            println("FAIL {last.to_string()}")
+        }
     }
     println("reserved at the end: {must(Ml.cuda_memory_reserved(gpu))}")
     println("live tensors: {Ml.live_tensors()}")

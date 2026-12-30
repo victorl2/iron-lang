@@ -6,7 +6,7 @@ import ml
 
 var losses: [Float] = [0.0]
 
-func evaluate() -> MlResult[Tensor] {
+func evaluate() -> Result[Tensor, MlError] {
     losses = []
     return Ml.ones([1])
 }

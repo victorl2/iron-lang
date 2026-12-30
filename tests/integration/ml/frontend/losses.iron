@@ -14,10 +14,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -25,10 +25,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("unexpected error: {e.to_string()}")
-        OS.exit(2)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
     }
 }
 
@@ -49,12 +52,12 @@ func show(label: String, t: Tensor) {
     }
     var bits: [String] = []
     match t.to_floats() {
-        MlResult.Ok(vs) -> {
+        Result.Ok(vs) -> {
             for v in vs {
                 bits.push("{v.to_bits()}")
             }
         }
-        MlResult.Err(e) -> bits.push("error")
+        Result.Err(e) -> bits.push("error")
     }
     var g = 0
     if t.requires_grad() {
@@ -77,7 +80,7 @@ func cpu() -> MlDevice {
 }
 
 func input(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
-    Ml.manual_seed(seed)
+    expect_ok(Ml.manual_seed(seed))
     return must(must(must(Ml.randn_with(sizes, MlTensorOptions.of(MlDtype.Float32, cpu()))).to(dev)).requires_grad_())
 }
 
@@ -135,8 +138,8 @@ func bce(dev: MlDevice) {
     val bad = must(MlBCEWithLogitsLoss.new_with(MlBCEWithLogitsLossOptions(MlReduction.Mean, null, floats([1.0, 2.0], [2]))))
     expect_ok(bad.module().to(dev))
     match bad.forward(input(204, [8, 3], dev), bce_targets(dev)) {
-        MlResult.Ok(_) -> println("bce bad pos_weight: no error")
-        MlResult.Err(e) -> println("bce bad pos_weight: error")
+        Result.Ok(_) -> println("bce bad pos_weight: no error")
+        Result.Err(e) -> println("bce bad pos_weight: error")
     }
 }
 
@@ -159,7 +162,7 @@ func cross_entropy(dev: MlDevice) {
     val x2 = input(212, [10, 3], dev)
     check("cross entropy weight ignore smoothing", m2.module(), x2, must(m2.forward(x2, labels(dev))))
     // Probabilities as targets.
-    Ml.manual_seed(213)
+    expect_ok(Ml.manual_seed(213))
     val probs = must(must(must(Ml.rand_with([10, 3], MlTensorOptions.of(MlDtype.Float32, cpu()))).to(dev)).softmax_int(1))
     val m3 = must(MlCrossEntropyLoss.new_with(MlCrossEntropyLossOptions(MlReduction.Mean, -100, 0.0, weight)))
     expect_ok(m3.module().to(dev))

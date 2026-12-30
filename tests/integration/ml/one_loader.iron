@@ -4,16 +4,16 @@ import ml
 
 func main() {
     match Ml.from_floats([1.0, 2.0, 3.0, 4.0], [4, 1], MlDevice.cpu()) {
-        MlResult.Ok(t) -> {
+        Result.Ok(t) -> {
             match MlSampler.sequential(4) {
-                MlResult.Ok(s) -> {
+                Result.Ok(s) -> {
                     var loader = MlDataLoader.new(MlTensorDataset(t, t), s, MlDataLoaderOptions(2, 2, null, true, false))
                     val b = loader.next()
                     println("{b != null}")
                 }
-                MlResult.Err(e) -> println(e.to_string())
+                Result.Err(e) -> println(e.to_string())
             }
         }
-        MlResult.Err(e) -> println(e.to_string())
+        Result.Err(e) -> println(e.to_string())
     }
 }

@@ -12,10 +12,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -23,10 +23,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("FAIL {e.to_string()}")
-        OS.exit(1)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
     }
 }
 
@@ -47,10 +50,10 @@ func kind_name(k: MlErrorKind) -> String {
 
 // A direct cuDNN operator: the error's kind, and whether its message says
 // that cuDNN is not installed and how to install it.
-func refused[T](name: String, r: MlResult[T]) {
+func refused[T](name: String, r: Result[T, MlError]) {
     match r {
-        MlResult.Ok(v) -> println("FAIL {name}: gave a value with cuDNN missing")
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> println("FAIL {name}: gave a value with cuDNN missing")
+        Result.Err(e) -> {
             val says = e.message.contains("runs on cuDNN, which is not installed") and
                        e.message.contains("iron ml install --force")
             println("{name}: {kind_name(e.kind)}, says cuDNN is not installed and how to install it: {says}")
@@ -108,14 +111,14 @@ func grads(out: Tensor, xs: [Tensor]) -> [Tensor] {
     val s = must(must(out.mul_tensor(out)).sum())
     var r: [Tensor] = []
     match Ml.grad([s], xs) {
-        MlResult.Ok(gs) -> {
+        Result.Ok(gs) -> {
             for t in gs {
                 if t != null {
                     r.push(on_cpu(t))
                 }
             }
         }
-        MlResult.Err(e) -> {
+        Result.Err(e) -> {
             println("FAIL {e.to_string()}")
             OS.exit(1)
         }
@@ -139,7 +142,7 @@ func main() {
     } else {
         println("cudnn version null")
     }
-    Ml.manual_seed(5)
+    expect_ok(Ml.manual_seed(5))
     val x = g(randn([2, 3, 8, 8]))
     val w = g(randn([4, 3, 3, 3]))
     val b = g(randn([4]))
@@ -241,8 +244,8 @@ func main() {
           diff(must(Ml.convolution(x, w, null, [1, 1], [0, 0], [1, 1], false, [0, 0], 1)),
                must(Ml.convolution(xc, wc, null, [1, 1], [0, 0], [1, 1], false, [0, 0], 1))))
     match Ml.conv2d(must(x.to_dtype(MlDtype.Float16)), must(w.to_dtype(MlDtype.Float16))) {
-        MlResult.Ok(h) -> println("conv2d in Float16 on cuda: a value")
-        MlResult.Err(e) -> println("FAIL conv2d in Float16: {e.to_string()}")
+        Result.Ok(h) -> println("conv2d in Float16 on cuda: a value")
+        Result.Err(e) -> println("FAIL conv2d in Float16: {e.to_string()}")
     }
     val t2 = must(must(must(Ml.randint_with(5, [4, 3], MlRandintOpOptions(MlDtype.Int64, null, cpu(), null))).add_scalar(MlScalar.int(1))).to_dtype(MlDtype.Int32))
     val il = must(must(Ml.full([4], MlScalar.int(30))).to_dtype(MlDtype.Int32))

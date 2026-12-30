@@ -20,10 +20,10 @@
 import ml
 import os
 
-func must[T](r: MlResult[T]) -> T {
+func must[T](r: Result[T, MlError]) -> T {
     match r {
-        MlResult.Ok(v) -> return v
-        MlResult.Err(e) -> {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> {
             println("unexpected error: {e.to_string()}")
             OS.exit(2)
         }
@@ -31,10 +31,13 @@ func must[T](r: MlResult[T]) -> T {
     return must(r)
 }
 
-func expect_ok(e: MlError?) {
-    if e != null {
-        println("unexpected error: {e.to_string()}")
-        OS.exit(2)
+func expect_ok(r: Result[Void, MlError]) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
     }
 }
 
@@ -55,26 +58,26 @@ func show(label: String, t: Tensor) {
     }
     var bits: [String] = []
     match t.to_floats() {
-        MlResult.Ok(vs) -> {
+        Result.Ok(vs) -> {
             for v in vs {
                 bits.push("{v.to_bits()}")
             }
         }
-        MlResult.Err(e) -> {
+        Result.Err(e) -> {
             // A sparse gradient (EmbeddingBag with sparse) has no flat
             // storage: print it as the dense tensor it stands for.
             match t.to_dense() {
-                MlResult.Ok(d) -> {
+                Result.Ok(d) -> {
                     match d.to_floats() {
-                        MlResult.Ok(vs) -> {
+                        Result.Ok(vs) -> {
                             for v in vs {
                                 bits.push("{v.to_bits()}")
                             }
                         }
-                        MlResult.Err(e2) -> bits.push("error")
+                        Result.Err(e2) -> bits.push("error")
                     }
                 }
-                MlResult.Err(e2) -> bits.push("error")
+                Result.Err(e2) -> bits.push("error")
             }
         }
     }
@@ -93,27 +96,27 @@ func f32() -> MlTensorOptions {
 // comes from the file.
 func made(read: Bool, seed: Int) {
     if read {
-        Ml.manual_seed(seed + 1000)
+        expect_ok(Ml.manual_seed(seed + 1000))
     } else {
-        Ml.manual_seed(seed)
+        expect_ok(Ml.manual_seed(seed))
     }
 }
 
 // A normal input drawn right after seed, with a gradient.
 func input(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
-    Ml.manual_seed(seed)
+    expect_ok(Ml.manual_seed(seed))
     return must(must(must(Ml.randn_with(sizes, f32())).to(dev)).requires_grad_())
 }
 
 // Values in [0, 1) drawn right after seed, with a gradient.
 func unit(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
-    Ml.manual_seed(seed)
+    expect_ok(Ml.manual_seed(seed))
     return must(must(must(Ml.rand_with(sizes, f32())).to(dev)).requires_grad_())
 }
 
 // Values in [0, 1) drawn right after seed, without a gradient.
 func plain(seed: Int, sizes: [Int], dev: MlDevice) -> Tensor {
-    Ml.manual_seed(seed)
+    expect_ok(Ml.manual_seed(seed))
     return must(must(Ml.rand_with(sizes, f32())).to(dev))
 }
 
@@ -184,11 +187,11 @@ func case_conv_transpose1d(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlConvTranspose1d.new(4, 3, [3]))
     ready(m.module(), "conv_transpose1d", read, path, dev)
     val a = input(110, [2, 4, 5], dev)
-    Ml.manual_seed(119)
+    expect_ok(Ml.manual_seed(119))
     check("conv transpose1d", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(120, [2, 4, 5], dev)
-    Ml.manual_seed(129)
+    expect_ok(Ml.manual_seed(129))
     show("conv transpose1d eval out0", must(m.forward(a2)))
 }
 
@@ -197,11 +200,11 @@ func case_conv_transpose1d_options(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlConvTranspose1d.new_with(MlConvTranspose1dOptions(4, 6, [3], [2], [1], [1], 2, false, [1], MlPaddingMode.Zeros)))
     ready(m.module(), "conv_transpose1d_options", read, path, dev)
     val a = input(210, [2, 4, 5], dev)
-    Ml.manual_seed(219)
+    expect_ok(Ml.manual_seed(219))
     check("conv transpose1d options", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(220, [2, 4, 5], dev)
-    Ml.manual_seed(229)
+    expect_ok(Ml.manual_seed(229))
     show("conv transpose1d options eval out0", must(m.forward(a2)))
 }
 
@@ -210,11 +213,11 @@ func case_conv_transpose1d_output_size(read: Bool, path: String, dev: MlDevice) 
     val m = must(MlConvTranspose1d.new_with(MlConvTranspose1dOptions(4, 2, [3], [2], [1], [0], 1, true, [1], MlPaddingMode.Zeros)))
     ready(m.module(), "conv_transpose1d_output_size", read, path, dev)
     val a = input(310, [2, 4, 5], dev)
-    Ml.manual_seed(319)
+    expect_ok(Ml.manual_seed(319))
     check("conv transpose1d output size", m.module(), [a], [must(m.forward_with(a, [10]))])
     expect_ok(m.module().eval())
     val a2 = input(320, [2, 4, 5], dev)
-    Ml.manual_seed(329)
+    expect_ok(Ml.manual_seed(329))
     show("conv transpose1d output size eval out0", must(m.forward_with(a2, [10])))
 }
 
@@ -223,11 +226,11 @@ func case_conv_transpose2d(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlConvTranspose2d.new(4, 3, [3]))
     ready(m.module(), "conv_transpose2d", read, path, dev)
     val a = input(410, [2, 4, 4, 5], dev)
-    Ml.manual_seed(419)
+    expect_ok(Ml.manual_seed(419))
     check("conv transpose2d", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(420, [2, 4, 4, 5], dev)
-    Ml.manual_seed(429)
+    expect_ok(Ml.manual_seed(429))
     show("conv transpose2d eval out0", must(m.forward(a2)))
 }
 
@@ -236,11 +239,11 @@ func case_conv_transpose2d_options(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlConvTranspose2d.new_with(MlConvTranspose2dOptions(4, 6, [3], [2], [1], [1], 2, false, [1], MlPaddingMode.Zeros)))
     ready(m.module(), "conv_transpose2d_options", read, path, dev)
     val a = input(510, [2, 4, 4, 5], dev)
-    Ml.manual_seed(519)
+    expect_ok(Ml.manual_seed(519))
     check("conv transpose2d options", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(520, [2, 4, 4, 5], dev)
-    Ml.manual_seed(529)
+    expect_ok(Ml.manual_seed(529))
     show("conv transpose2d options eval out0", must(m.forward(a2)))
 }
 
@@ -249,11 +252,11 @@ func case_conv_transpose2d_output_size(read: Bool, path: String, dev: MlDevice) 
     val m = must(MlConvTranspose2d.new_with(MlConvTranspose2dOptions(4, 2, [3], [2], [1], [0], 1, true, [1], MlPaddingMode.Zeros)))
     ready(m.module(), "conv_transpose2d_output_size", read, path, dev)
     val a = input(610, [2, 4, 4, 5], dev)
-    Ml.manual_seed(619)
+    expect_ok(Ml.manual_seed(619))
     check("conv transpose2d output size", m.module(), [a], [must(m.forward_with(a, [8, 10]))])
     expect_ok(m.module().eval())
     val a2 = input(620, [2, 4, 4, 5], dev)
-    Ml.manual_seed(629)
+    expect_ok(Ml.manual_seed(629))
     show("conv transpose2d output size eval out0", must(m.forward_with(a2, [8, 10])))
 }
 
@@ -262,11 +265,11 @@ func case_conv_transpose3d(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlConvTranspose3d.new(4, 3, [3]))
     ready(m.module(), "conv_transpose3d", read, path, dev)
     val a = input(710, [1, 4, 3, 4, 3], dev)
-    Ml.manual_seed(719)
+    expect_ok(Ml.manual_seed(719))
     check("conv transpose3d", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(720, [1, 4, 3, 4, 3], dev)
-    Ml.manual_seed(729)
+    expect_ok(Ml.manual_seed(729))
     show("conv transpose3d eval out0", must(m.forward(a2)))
 }
 
@@ -275,11 +278,11 @@ func case_conv_transpose3d_options(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlConvTranspose3d.new_with(MlConvTranspose3dOptions(4, 6, [3], [2], [1], [1], 2, false, [1], MlPaddingMode.Zeros)))
     ready(m.module(), "conv_transpose3d_options", read, path, dev)
     val a = input(810, [1, 4, 3, 4, 3], dev)
-    Ml.manual_seed(819)
+    expect_ok(Ml.manual_seed(819))
     check("conv transpose3d options", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(820, [1, 4, 3, 4, 3], dev)
-    Ml.manual_seed(829)
+    expect_ok(Ml.manual_seed(829))
     show("conv transpose3d options eval out0", must(m.forward(a2)))
 }
 
@@ -288,11 +291,11 @@ func case_conv_transpose3d_output_size(read: Bool, path: String, dev: MlDevice) 
     val m = must(MlConvTranspose3d.new_with(MlConvTranspose3dOptions(4, 2, [3], [2], [1], [0], 1, true, [1], MlPaddingMode.Zeros)))
     ready(m.module(), "conv_transpose3d_output_size", read, path, dev)
     val a = input(910, [1, 4, 3, 4, 3], dev)
-    Ml.manual_seed(919)
+    expect_ok(Ml.manual_seed(919))
     check("conv transpose3d output size", m.module(), [a], [must(m.forward_with(a, [6, 8, 6]))])
     expect_ok(m.module().eval())
     val a2 = input(920, [1, 4, 3, 4, 3], dev)
-    Ml.manual_seed(929)
+    expect_ok(Ml.manual_seed(929))
     show("conv transpose3d output size eval out0", must(m.forward_with(a2, [6, 8, 6])))
 }
 
@@ -301,11 +304,11 @@ func case_conv_transpose1d_dilation(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlConvTranspose1d.new_with(MlConvTranspose1dOptions(4, 3, [3], [2], [1], [0], 1, true, [2], MlPaddingMode.Zeros)))
     ready(m.module(), "conv_transpose1d_dilation", read, path, dev)
     val a = input(1010, [2, 4, 5], dev)
-    Ml.manual_seed(1019)
+    expect_ok(Ml.manual_seed(1019))
     check("conv transpose1d dilation", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(1020, [2, 4, 5], dev)
-    Ml.manual_seed(1029)
+    expect_ok(Ml.manual_seed(1029))
     show("conv transpose1d dilation eval out0", must(m.forward(a2)))
 }
 
@@ -314,11 +317,11 @@ func case_conv_transpose2d_each(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlConvTranspose2d.new_with(MlConvTranspose2dOptions(4, 3, [3, 2], [2, 1], [1, 0], [1, 0], 1, true, [1, 2], MlPaddingMode.Zeros)))
     ready(m.module(), "conv_transpose2d_each", read, path, dev)
     val a = input(1110, [2, 4, 4, 5], dev)
-    Ml.manual_seed(1119)
+    expect_ok(Ml.manual_seed(1119))
     check("conv transpose2d each", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(1120, [2, 4, 4, 5], dev)
-    Ml.manual_seed(1129)
+    expect_ok(Ml.manual_seed(1129))
     show("conv transpose2d each eval out0", must(m.forward(a2)))
 }
 
@@ -327,11 +330,11 @@ func case_conv_transpose3d_each(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlConvTranspose3d.new_with(MlConvTranspose3dOptions(4, 3, [3, 2, 1], [2, 1, 2], [1, 0, 0], [1, 0, 1], 1, true, [1, 2, 1], MlPaddingMode.Zeros)))
     ready(m.module(), "conv_transpose3d_each", read, path, dev)
     val a = input(1210, [1, 4, 3, 4, 3], dev)
-    Ml.manual_seed(1219)
+    expect_ok(Ml.manual_seed(1219))
     check("conv transpose3d each", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(1220, [1, 4, 3, 4, 3], dev)
-    Ml.manual_seed(1229)
+    expect_ok(Ml.manual_seed(1229))
     show("conv transpose3d each eval out0", must(m.forward(a2)))
 }
 
@@ -340,11 +343,11 @@ func case_unfold(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlUnfold.new([2, 3]))
     ready(m.module(), "unfold", read, path, dev)
     val a = input(1310, [2, 3, 4, 5], dev)
-    Ml.manual_seed(1319)
+    expect_ok(Ml.manual_seed(1319))
     check("unfold", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(1320, [2, 3, 4, 5], dev)
-    Ml.manual_seed(1329)
+    expect_ok(Ml.manual_seed(1329))
     show("unfold eval out0", must(m.forward(a2)))
 }
 
@@ -353,11 +356,11 @@ func case_unfold_options(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlUnfold.new_with(MlUnfoldOptions([2], [2, 1], [1], [1, 2])))
     ready(m.module(), "unfold_options", read, path, dev)
     val a = input(1410, [2, 3, 5, 6], dev)
-    Ml.manual_seed(1419)
+    expect_ok(Ml.manual_seed(1419))
     check("unfold options", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(1420, [2, 3, 5, 6], dev)
-    Ml.manual_seed(1429)
+    expect_ok(Ml.manual_seed(1429))
     show("unfold options eval out0", must(m.forward(a2)))
 }
 
@@ -366,11 +369,11 @@ func case_fold(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlFold.new([4, 5], [2, 3]))
     ready(m.module(), "fold", read, path, dev)
     val a = input(1510, [2, 18, 9], dev)
-    Ml.manual_seed(1519)
+    expect_ok(Ml.manual_seed(1519))
     check("fold", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(1520, [2, 18, 9], dev)
-    Ml.manual_seed(1529)
+    expect_ok(Ml.manual_seed(1529))
     show("fold eval out0", must(m.forward(a2)))
 }
 
@@ -379,11 +382,11 @@ func case_fold_options(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlFold.new_with(MlFoldOptions([5, 6], [2], [1], [1], [2])))
     ready(m.module(), "fold_options", read, path, dev)
     val a = input(1610, [2, 12, 12], dev)
-    Ml.manual_seed(1619)
+    expect_ok(Ml.manual_seed(1619))
     check("fold options", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(1620, [2, 12, 12], dev)
-    Ml.manual_seed(1629)
+    expect_ok(Ml.manual_seed(1629))
     show("fold options eval out0", must(m.forward(a2)))
 }
 
@@ -392,11 +395,11 @@ func case_fold_each(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlFold.new_with(MlFoldOptions([6, 7], [2, 2], [2, 1], [1, 0], [1, 2])))
     ready(m.module(), "fold_each", read, path, dev)
     val a = input(1710, [2, 12, 18], dev)
-    Ml.manual_seed(1719)
+    expect_ok(Ml.manual_seed(1719))
     check("fold each", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(1720, [2, 12, 18], dev)
-    Ml.manual_seed(1729)
+    expect_ok(Ml.manual_seed(1729))
     show("fold each eval out0", must(m.forward(a2)))
 }
 
@@ -405,11 +408,11 @@ func case_upsample_nearest(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlUpsample.new_with(MlUpsampleOptions([], [2.0, 1.5], MlUpsampleMode.Nearest, null)))
     ready(m.module(), "upsample_nearest", read, path, dev)
     val a = input(1810, [2, 3, 4, 4], dev)
-    Ml.manual_seed(1819)
+    expect_ok(Ml.manual_seed(1819))
     check("upsample nearest", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(1820, [2, 3, 4, 4], dev)
-    Ml.manual_seed(1829)
+    expect_ok(Ml.manual_seed(1829))
     show("upsample nearest eval out0", must(m.forward(a2)))
 }
 
@@ -418,11 +421,11 @@ func case_upsample_linear(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlUpsample.new_with(MlUpsampleOptions([7], [], MlUpsampleMode.Linear, true)))
     ready(m.module(), "upsample_linear", read, path, dev)
     val a = input(1910, [2, 3, 4], dev)
-    Ml.manual_seed(1919)
+    expect_ok(Ml.manual_seed(1919))
     check("upsample linear", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(1920, [2, 3, 4], dev)
-    Ml.manual_seed(1929)
+    expect_ok(Ml.manual_seed(1929))
     show("upsample linear eval out0", must(m.forward(a2)))
 }
 
@@ -431,11 +434,11 @@ func case_upsample_bilinear(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlUpsample.new_with(MlUpsampleOptions([5, 7], [], MlUpsampleMode.Bilinear, false)))
     ready(m.module(), "upsample_bilinear", read, path, dev)
     val a = input(2010, [2, 3, 4, 4], dev)
-    Ml.manual_seed(2019)
+    expect_ok(Ml.manual_seed(2019))
     check("upsample bilinear", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(2020, [2, 3, 4, 4], dev)
-    Ml.manual_seed(2029)
+    expect_ok(Ml.manual_seed(2029))
     show("upsample bilinear eval out0", must(m.forward(a2)))
 }
 
@@ -444,11 +447,11 @@ func case_upsample_bicubic(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlUpsample.new_with(MlUpsampleOptions([], [1.5, 2.0], MlUpsampleMode.Bicubic, null)))
     ready(m.module(), "upsample_bicubic", read, path, dev)
     val a = input(2110, [2, 3, 4, 4], dev)
-    Ml.manual_seed(2119)
+    expect_ok(Ml.manual_seed(2119))
     check("upsample bicubic", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(2120, [2, 3, 4, 4], dev)
-    Ml.manual_seed(2129)
+    expect_ok(Ml.manual_seed(2129))
     show("upsample bicubic eval out0", must(m.forward(a2)))
 }
 
@@ -457,11 +460,11 @@ func case_upsample_trilinear(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlUpsample.new_with(MlUpsampleOptions([3, 5, 4], [], MlUpsampleMode.Trilinear, true)))
     ready(m.module(), "upsample_trilinear", read, path, dev)
     val a = input(2210, [1, 2, 2, 3, 3], dev)
-    Ml.manual_seed(2219)
+    expect_ok(Ml.manual_seed(2219))
     check("upsample trilinear", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(2220, [1, 2, 2, 3, 3], dev)
-    Ml.manual_seed(2229)
+    expect_ok(Ml.manual_seed(2229))
     show("upsample trilinear eval out0", must(m.forward(a2)))
 }
 
@@ -470,11 +473,11 @@ func case_pixel_shuffle(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlPixelShuffle.new(2))
     ready(m.module(), "pixel_shuffle", read, path, dev)
     val a = input(2310, [2, 8, 3, 3], dev)
-    Ml.manual_seed(2319)
+    expect_ok(Ml.manual_seed(2319))
     check("pixel shuffle", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(2320, [2, 8, 3, 3], dev)
-    Ml.manual_seed(2329)
+    expect_ok(Ml.manual_seed(2329))
     show("pixel shuffle eval out0", must(m.forward(a2)))
 }
 
@@ -483,11 +486,11 @@ func case_pixel_unshuffle(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlPixelUnshuffle.new(2))
     ready(m.module(), "pixel_unshuffle", read, path, dev)
     val a = input(2410, [2, 2, 6, 4], dev)
-    Ml.manual_seed(2419)
+    expect_ok(Ml.manual_seed(2419))
     check("pixel unshuffle", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(2420, [2, 2, 6, 4], dev)
-    Ml.manual_seed(2429)
+    expect_ok(Ml.manual_seed(2429))
     show("pixel unshuffle eval out0", must(m.forward(a2)))
 }
 
@@ -496,11 +499,11 @@ func case_unflatten(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlUnflatten.new(1, [2, 3]))
     ready(m.module(), "unflatten", read, path, dev)
     val a = input(2510, [4, 6, 5], dev)
-    Ml.manual_seed(2519)
+    expect_ok(Ml.manual_seed(2519))
     check("unflatten", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(2520, [4, 6, 5], dev)
-    Ml.manual_seed(2529)
+    expect_ok(Ml.manual_seed(2529))
     show("unflatten eval out0", must(m.forward(a2)))
 }
 
@@ -509,11 +512,11 @@ func case_unflatten_last(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlUnflatten.new_with(MlUnflattenOptions(-1, [5, 1])))
     ready(m.module(), "unflatten_last", read, path, dev)
     val a = input(2610, [4, 6, 5], dev)
-    Ml.manual_seed(2619)
+    expect_ok(Ml.manual_seed(2619))
     check("unflatten last", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = input(2620, [4, 6, 5], dev)
-    Ml.manual_seed(2629)
+    expect_ok(Ml.manual_seed(2629))
     show("unflatten last eval out0", must(m.forward(a2)))
 }
 
@@ -522,11 +525,11 @@ func case_embedding_bag(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlEmbeddingBag.new(10, 4))
     ready(m.module(), "embedding_bag", read, path, dev)
     val a = ints([1, 2, 4, 5, 4, 3, 9, 0, 0, 2, 2, 7], [4, 3], dev)
-    Ml.manual_seed(2719)
+    expect_ok(Ml.manual_seed(2719))
     check("embedding bag", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = ints([1, 2, 4, 5, 4, 3, 9, 0, 0, 2, 2, 7], [4, 3], dev)
-    Ml.manual_seed(2729)
+    expect_ok(Ml.manual_seed(2729))
     show("embedding bag eval out0", must(m.forward(a2)))
 }
 
@@ -537,13 +540,13 @@ func case_embedding_bag_offsets(read: Bool, path: String, dev: MlDevice) {
     val a = ints([1, 2, 4, 5, 4, 3, 2, 9], [8], dev)
     val b = ints([0, 3, 4], [3], dev)
     val c = unit(2812, [8], dev)
-    Ml.manual_seed(2819)
+    expect_ok(Ml.manual_seed(2819))
     check("embedding bag offsets", m.module(), [a, b, c], [must(m.forward_with(a, b, c))])
     expect_ok(m.module().eval())
     val a2 = ints([1, 2, 4, 5, 4, 3, 2, 9], [8], dev)
     val b2 = ints([0, 3, 4], [3], dev)
     val c2 = unit(2822, [8], dev)
-    Ml.manual_seed(2829)
+    expect_ok(Ml.manual_seed(2829))
     show("embedding bag offsets eval out0", must(m.forward_with(a2, b2, c2)))
 }
 
@@ -553,12 +556,12 @@ func case_embedding_bag_max(read: Bool, path: String, dev: MlDevice) {
     ready(m.module(), "embedding_bag_max", read, path, dev)
     val a = ints([1, 2, 4, 5, 4, 3, 2, 9], [8], dev)
     val b = ints([0, 3, 4, 8], [4], dev)
-    Ml.manual_seed(2919)
+    expect_ok(Ml.manual_seed(2919))
     check("embedding bag max", m.module(), [a, b], [must(m.forward_with(a, b, null))])
     expect_ok(m.module().eval())
     val a2 = ints([1, 2, 4, 5, 4, 3, 2, 9], [8], dev)
     val b2 = ints([0, 3, 4, 8], [4], dev)
-    Ml.manual_seed(2929)
+    expect_ok(Ml.manual_seed(2929))
     show("embedding bag max eval out0", must(m.forward_with(a2, b2, null)))
 }
 
@@ -567,11 +570,11 @@ func case_embedding_bag_by_freq(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlEmbeddingBag.new_with(MlEmbeddingBagOptions(10, 4, null, 2.0, true, MlEmbeddingBagMode.Mean, false, false, null)))
     ready(m.module(), "embedding_bag_by_freq", read, path, dev)
     val a = ints([1, 2, 4, 5, 4, 3, 9, 0, 0, 2, 2, 7], [4, 3], dev)
-    Ml.manual_seed(3019)
+    expect_ok(Ml.manual_seed(3019))
     check("embedding bag by freq", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = ints([1, 2, 4, 5, 4, 3, 9, 0, 0, 2, 2, 7], [4, 3], dev)
-    Ml.manual_seed(3029)
+    expect_ok(Ml.manual_seed(3029))
     show("embedding bag by freq eval out0", must(m.forward(a2)))
 }
 
@@ -580,11 +583,11 @@ func case_embedding_bag_sparse(read: Bool, path: String, dev: MlDevice) {
     val m = must(MlEmbeddingBag.new_with(MlEmbeddingBagOptions(10, 4, null, 2.0, false, MlEmbeddingBagMode.Sum, true, false, null)))
     ready(m.module(), "embedding_bag_sparse", read, path, dev)
     val a = ints([1, 2, 4, 5, 4, 3, 9, 0, 0, 2, 2, 7], [4, 3], dev)
-    Ml.manual_seed(3119)
+    expect_ok(Ml.manual_seed(3119))
     check("embedding bag sparse", m.module(), [a], [must(m.forward(a))])
     expect_ok(m.module().eval())
     val a2 = ints([1, 2, 4, 5, 4, 3, 9, 0, 0, 2, 2, 7], [4, 3], dev)
-    Ml.manual_seed(3129)
+    expect_ok(Ml.manual_seed(3129))
     show("embedding bag sparse eval out0", must(m.forward(a2)))
 }
 
@@ -594,12 +597,12 @@ func case_embedding_bag_norm_weights(read: Bool, path: String, dev: MlDevice) {
     ready(m.module(), "embedding_bag_norm_weights", read, path, dev)
     val a = ints([1, 2, 4, 5, 4, 3, 9, 0, 0, 2, 2, 7], [4, 3], dev)
     val b = unit(3211, [4, 3], dev)
-    Ml.manual_seed(3219)
+    expect_ok(Ml.manual_seed(3219))
     check("embedding bag norm weights", m.module(), [a, b], [must(m.forward_with(a, null, b))])
     expect_ok(m.module().eval())
     val a2 = ints([1, 2, 4, 5, 4, 3, 9, 0, 0, 2, 2, 7], [4, 3], dev)
     val b2 = unit(3221, [4, 3], dev)
-    Ml.manual_seed(3229)
+    expect_ok(Ml.manual_seed(3229))
     show("embedding bag norm weights eval out0", must(m.forward_with(a2, null, b2)))
 }
 
@@ -609,12 +612,12 @@ func case_bilinear(read: Bool, path: String, dev: MlDevice) {
     ready(m.module(), "bilinear", read, path, dev)
     val a = input(3310, [5, 3], dev)
     val b = input(3311, [5, 4], dev)
-    Ml.manual_seed(3319)
+    expect_ok(Ml.manual_seed(3319))
     check("bilinear", m.module(), [a, b], [must(m.forward(a, b))])
     expect_ok(m.module().eval())
     val a2 = input(3320, [5, 3], dev)
     val b2 = input(3321, [5, 4], dev)
-    Ml.manual_seed(3329)
+    expect_ok(Ml.manual_seed(3329))
     show("bilinear eval out0", must(m.forward(a2, b2)))
 }
 
@@ -624,12 +627,12 @@ func case_bilinear_no_bias(read: Bool, path: String, dev: MlDevice) {
     ready(m.module(), "bilinear_no_bias", read, path, dev)
     val a = input(3410, [5, 3], dev)
     val b = input(3411, [5, 4], dev)
-    Ml.manual_seed(3419)
+    expect_ok(Ml.manual_seed(3419))
     check("bilinear no bias", m.module(), [a, b], [must(m.forward(a, b))])
     expect_ok(m.module().eval())
     val a2 = input(3420, [5, 3], dev)
     val b2 = input(3421, [5, 4], dev)
-    Ml.manual_seed(3429)
+    expect_ok(Ml.manual_seed(3429))
     show("bilinear no bias eval out0", must(m.forward(a2, b2)))
 }
 
@@ -639,12 +642,12 @@ func case_cosine_similarity(read: Bool, path: String, dev: MlDevice) {
     ready(m.module(), "cosine_similarity", read, path, dev)
     val a = input(3510, [5, 3], dev)
     val b = input(3511, [5, 3], dev)
-    Ml.manual_seed(3519)
+    expect_ok(Ml.manual_seed(3519))
     check("cosine similarity", m.module(), [a, b], [must(m.forward(a, b))])
     expect_ok(m.module().eval())
     val a2 = input(3520, [5, 3], dev)
     val b2 = input(3521, [5, 3], dev)
-    Ml.manual_seed(3529)
+    expect_ok(Ml.manual_seed(3529))
     show("cosine similarity eval out0", must(m.forward(a2, b2)))
 }
 
@@ -654,12 +657,12 @@ func case_cosine_similarity_options(read: Bool, path: String, dev: MlDevice) {
     ready(m.module(), "cosine_similarity_options", read, path, dev)
     val a = input(3610, [5, 3], dev)
     val b = input(3611, [5, 3], dev)
-    Ml.manual_seed(3619)
+    expect_ok(Ml.manual_seed(3619))
     check("cosine similarity options", m.module(), [a, b], [must(m.forward(a, b))])
     expect_ok(m.module().eval())
     val a2 = input(3620, [5, 3], dev)
     val b2 = input(3621, [5, 3], dev)
-    Ml.manual_seed(3629)
+    expect_ok(Ml.manual_seed(3629))
     show("cosine similarity options eval out0", must(m.forward(a2, b2)))
 }
 
@@ -669,12 +672,12 @@ func case_pairwise_distance(read: Bool, path: String, dev: MlDevice) {
     ready(m.module(), "pairwise_distance", read, path, dev)
     val a = input(3710, [5, 3], dev)
     val b = input(3711, [5, 3], dev)
-    Ml.manual_seed(3719)
+    expect_ok(Ml.manual_seed(3719))
     check("pairwise distance", m.module(), [a, b], [must(m.forward(a, b))])
     expect_ok(m.module().eval())
     val a2 = input(3720, [5, 3], dev)
     val b2 = input(3721, [5, 3], dev)
-    Ml.manual_seed(3729)
+    expect_ok(Ml.manual_seed(3729))
     show("pairwise distance eval out0", must(m.forward(a2, b2)))
 }
 
@@ -684,12 +687,12 @@ func case_pairwise_distance_options(read: Bool, path: String, dev: MlDevice) {
     ready(m.module(), "pairwise_distance_options", read, path, dev)
     val a = input(3810, [5, 3], dev)
     val b = input(3811, [5, 3], dev)
-    Ml.manual_seed(3819)
+    expect_ok(Ml.manual_seed(3819))
     check("pairwise distance options", m.module(), [a, b], [must(m.forward(a, b))])
     expect_ok(m.module().eval())
     val a2 = input(3820, [5, 3], dev)
     val b2 = input(3821, [5, 3], dev)
-    Ml.manual_seed(3829)
+    expect_ok(Ml.manual_seed(3829))
     show("pairwise distance options eval out0", must(m.forward(a2, b2)))
 }
 

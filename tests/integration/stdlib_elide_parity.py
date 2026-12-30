@@ -53,20 +53,20 @@ DISPATCH = """import ml
 
 func apply(l: MlLayer, x: Tensor) -> Bool {
     match l.forward(x) {
-        MlResult.Ok(y) -> return y.numel() == 2
-        MlResult.Err(e) -> return false
+        Result.Ok(y) -> return y.numel() == 2
+        Result.Err(e) -> return false
     }
 }
 
 func main() {
     match MlLinear.new(4, 2) {
-        MlResult.Ok(l) -> {
+        Result.Ok(l) -> {
             match Ml.zeros([1, 4]) {
-                MlResult.Ok(x) -> println("{apply(l, x)}")
-                MlResult.Err(e) -> println(e.to_string())
+                Result.Ok(x) -> println("{apply(l, x)}")
+                Result.Err(e) -> println(e.to_string())
             }
         }
-        MlResult.Err(e) -> println(e.to_string())
+        Result.Err(e) -> println(e.to_string())
     }
 }
 """
