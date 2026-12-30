@@ -134,6 +134,9 @@ Blood's WebP rows and the size of its WebAssembly output, two other
 published figures, are left out: Iron's standard library does not read this format yet,
 and the two web targets do not produce the same kind of module.
 
+The reading cells of Blood's SQLite suite are measured on their own, against
+SQLite: [sqlite/README.md](sqlite/README.md).
+
 ## Files
 
 `suites.py` lists the programs and the commands of every suite; `capture.py`
