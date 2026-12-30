@@ -1,0 +1,94 @@
+-- image_files.iron: Blood's image benchmark (benches/image), with its output:
+-- a file is read first, then decoded into one buffer of 64 MiB, always as
+-- RGBA, or encoded from raw RGBA that stands behind its width and height.
+--
+--   image_files png ROUNDS FILE [OUT]      decode, and print a digest of the pixels
+--   image_files jpeg ROUNDS FILE [OUT]     the same for a JPEG, without the digest
+--   image_files png-e ROUNDS FILE [OUT]    encode at level 6, libpng's default
+--   image_files jpeg-e-420 ROUNDS FILE [OUT], or jpeg-e-444: at quality 85
+--
+-- OUT gets what the first round made, for the comparison of build.sh.
+import image
+import io
+import os
+
+func hash(bytes: Bytes) -> UInt64 {
+    var h: UInt64 = 14695981039346656037
+    for b in bytes { h = (h ^ UInt64(b)) * 1099511628211 }
+    return h
+}
+
+func hex(v: UInt64) -> String {
+    val digits = "0123456789abcdef".bytes()
+    var out = StringBuilder.with_capacity(16)
+    var shift = 60
+    while shift >= 0 {
+        out.push_byte(digits[Int((v >> shift) & 15)])
+        shift -= 4
+    }
+    return out.finish()
+}
+
+func write(path: String, bytes: Bytes) {
+    var text = StringBuilder.with_capacity(bytes.len())
+    text.push_bytes(bytes)
+    IO.write_file(path, text.finish()).expect("the output is written")
+}
+
+func read(path: String) -> Result[[UInt8], IOError] {
+    val file = try FileHandle.open(path, OpenMode.Read)
+    var data = fill(try file.size(), UInt8(0))
+    val _ = try file.read_into(data.view_mut())
+    return Result.Ok(data.take())
+}
+
+func decode(mode: String, rounds: Int, data: Bytes, dump: String) -> Result[Void, ImageError] {
+    var out = fill(67108864, UInt8(1))
+    for i in range(rounds) {
+        var found = ImageInfo(ImageFormat.Png, 0, 0, PixelLayout.Rgba8, 1)
+        if mode == "jpeg" { found = try Jpeg.decode_into(data, PixelLayout.Rgba8, ImageLimits.standard(), out.view_mut()) }
+        else { found = try Png.decode_into(data, PixelLayout.Rgba8, ImageLimits.standard(), out.view_mut()) }
+        if i == 0 {
+            val pixels = out.view().slice(0, found.width * found.height * 4)
+            if mode == "jpeg" { println("ok w={found.width} h={found.height} bytes={pixels.len()}") }
+            else { println("ok w={found.width} h={found.height} bytes={pixels.len()} fnv={hex(hash(pixels))}") }
+            if dump != "" { write(dump, pixels) }
+        }
+    }
+    return Result.Ok()
+}
+
+func encode(mode: String, rounds: Int, data: Bytes, dump: String) -> Result[Void, ImageError] {
+    val width = Int(data[0]) | Int(data[1]) << 8
+    val height = Int(data[4]) | Int(data[5]) << 8
+    val picture = Bitmap.of(width, height, PixelLayout.Rgba8, data.slice(8, data.len()).to_list())
+    for i in range(rounds) {
+        var file = ""
+        if mode == "png-e" { file = try Png.encode(picture, 6) }
+        elif mode == "jpeg-e-420" { file = try Jpeg.encode(picture, 85, JpegSampling.Yuv420) }
+        else { file = try Jpeg.encode(picture, 85, JpegSampling.Yuv444) }
+        if i == 0 {
+            println("ok w={width} h={height}")
+            IO.write_stderr("out={file.byte_len()}\n").expect("written")
+            if dump != "" { write(dump, file) }
+        }
+    }
+    return Result.Ok()
+}
+
+func main(args: [String]) {
+    if args.len() < 3 {
+        println("usage: image_files MODE ROUNDS FILE [OUT]")
+        OS.exit(2)
+    }
+    val rounds = args[1].to_int().expect("ROUNDS is a number")
+    var dump = ""
+    if args.len() > 3 { dump = args[3] }
+    match read(args[2]) {
+        Result.Ok(data) -> {
+            if args[0] == "png" or args[0] == "jpeg" { decode(args[0], rounds, data, dump).expect("a picture of the suite") }
+            else { encode(args[0], rounds, data, dump).expect("a picture of the suite") }
+        }
+        Result.Err(e) -> println("cannot read {args[2]}: {e}")
+    }
+}

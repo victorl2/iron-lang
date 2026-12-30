@@ -1,0 +1,35 @@
+-- `go` leaves a task running that holds what a field of its parameter shares
+-- (#2555).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    var c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+func go(h: Holder) {
+    val c = h.c
+    spawn("t") {
+        println("task {c.v}")
+        return 0
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val h = Holder(cell)
+    go(h)
+    cell.bump()
+    println("{cell.v}")
+}
