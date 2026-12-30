@@ -2,7 +2,10 @@
 """Completion, hover and definition agree with the checker on what of the
 standard library a program can name (#1559).
 
-    stdlib_visibility.py <ironls>
+    stdlib_visibility.py <ironls> [PART PARTS]
+
+Three requests for each name and field of the library take long (#3777), so
+the suite asks for them in PARTS runs; the first one asks all the rest.
 
 Drives ironls over stdio (plain Python, the Client of package_files.py).
 
@@ -168,11 +171,12 @@ def in_doc(locs, s, rel):
 
 # ── Rule A: private to the standard library ─────────────────────────────
 
-def library_private(s, check, totals):
+def library_private(s, check, totals, part=0, parts=1):
     private_decls, private_fields = table()
     decls, objects = inventory()
     private = set(private_fields)
     seen_decls, seen_fields = set(), set()
+    asked = 0
     for stem in sorted(objects):
         module = module_of(stem)
         lines, fields, names = [], [], []
@@ -197,6 +201,11 @@ def library_private(s, check, totals):
         rel = s.open(head + "\n".join(lines) + "\nfunc main() {}\n")
         text = s.c.texts[rel]
         for needle, obj, field, hidden in fields:
+            if hidden:
+                seen_fields.add((obj, field))
+            asked += 1
+            if asked % parts != part:
+                continue
             line_start = text.index(needle)
             dot = text.index("= x.", line_start) + 4
             at = dot - line_start
@@ -205,7 +214,6 @@ def library_private(s, check, totals):
             d = s.definition(rel, needle, at + 1)
             what = "%s.%s (%s.iron)" % (obj, field, stem)
             if hidden:
-                seen_fields.add((obj, field))
                 totals["private fields"] += 1
                 check(not offered, "private field %s is offered after `x.`" % what)
                 check(h is None, "private field %s has a hover: %r" % (what, h))
@@ -217,6 +225,9 @@ def library_private(s, check, totals):
                 check(in_file(d, stem), "field %s: definition not in %s.iron: %r" % (what, stem, d))
         for needle, name in names:
             seen_decls.add(name)
+            asked += 1
+            if asked % parts != part:
+                continue
             totals["private names"] += 1
             line_start = text.index(needle)
             at = text.index("= " + name, line_start) + 2 - line_start
@@ -458,21 +469,23 @@ def library_document(s, check):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 4):
         print(__doc__)
         return 2
     ironls = os.path.abspath(sys.argv[1])
+    part, parts = (int(sys.argv[2]) - 1, int(sys.argv[3])) if len(sys.argv) == 4 else (0, 1)
     check = Checks()
     totals = {"private fields": 0, "other fields": 0, "private names": 0, "http types": 0}
     with tempfile.TemporaryDirectory(prefix="iron-lsp-vis-") as tmp:
         s = Session(ironls, os.path.realpath(tmp))
         try:
-            direct(s, check)
-            private_calls(s, check)
-            second_document(s, check)
-            library_document(s, check)
-            unimported(s, check, totals)
-            library_private(s, check, totals)
+            if part == 0:
+                direct(s, check)
+                private_calls(s, check)
+                second_document(s, check)
+                library_document(s, check)
+                unimported(s, check, totals)
+            library_private(s, check, totals, part, parts)
         finally:
             s.close()
     print("totals: %s" % ", ".join("%s %s" % kv for kv in totals.items()))

@@ -15,7 +15,7 @@ enum IOError {
     IsDirectory(String),
     -- A part of the path that must be a directory is a file.
     NotDirectory(String),
-    -- The destination exists (copy or move without overwrite, create_dir).
+    -- The destination exists (copy or move without overwrite, make_dir).
     AlreadyExists(String),
     -- The path names no file: it is empty, holds a zero byte or is too
     -- long; or the destination of a copy or move is its source.
