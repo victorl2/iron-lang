@@ -230,6 +230,10 @@ bool iron_borrow_block_shown(const Iron_Node *n, const Iron_Node *block);
  * any other node, and for an assignment that gives a place its first value.
  * `decl` is the function `n` is written in (NULL: not known). */
 void iron_borrow_blocks_replaced(const Iron_Node *decl, const Iron_Node *n, const Iron_Node ***out);
+/* iron_borrow_blocks_at without what a function value or a type parameter
+ * may hide: the blocks the types show, those of the implementors for an
+ * interface value. */
+void iron_borrow_shown_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const Iron_Node ***out);
 /* The `drop` blocks that run where something ends that no expression and
  * no assignment stands for (#3130), each a stb_ds array of the caller's in
  * which a block may be there twice. `owned`: those of what ends there for

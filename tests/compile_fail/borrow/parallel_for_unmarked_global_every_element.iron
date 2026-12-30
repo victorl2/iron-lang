@@ -1,0 +1,23 @@
+-- #3794: an error in every build, with the checker off too. Every turn writes each
+-- element of a global list of handles, so all of them write the same ones.
+object Page {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+}
+
+val pages: [shared Page] = [shared Page(), shared Page()]
+
+func add(i: Int) {
+    for h in pages {
+        h.n += 1
+    }
+}
+
+func main() {
+    for i in range(200000) parallel {
+        add(i)
+    }
+    println("{pages[0].n}")
+}
