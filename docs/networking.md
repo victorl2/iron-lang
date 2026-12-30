@@ -1068,7 +1068,7 @@ import net
 
 -- Serves until the poller is closed: every client gets back what it sends.
 func serve(poller: NetPoller, listener: TcpListener) {
-    var clients: Map[Int, TcpSocket] = {}
+    var clients = Map[Int, TcpSocket]()
     var next_token = 1
     while true {
         match poller.wait(60000) {
