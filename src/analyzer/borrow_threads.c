@@ -4730,16 +4730,11 @@ static bool type_inert_in(const Iron_Type *t, bool closed, const void ***seen, i
     if (!t) return false;
     if (depth > 32) return false;
     switch ((int)t->kind) {
-        case IRON_TYPE_PTR: case IRON_TYPE_VIEW:
+        /* (A `threadsafe func` too: it may have captured another lock around
+         * the object, which orders nothing with the first.) */
+        case IRON_TYPE_PTR: case IRON_TYPE_VIEW: case IRON_TYPE_FUNC:
         case IRON_TYPE_INTERFACE: case IRON_TYPE_GENERIC_PARAM:
             return false;
-        case IRON_TYPE_FUNC:
-            /* (It reaches objects only under locks. Given one, it could put
-             * it in such a lock, and it could return one.) */
-            for (int i = 0; closed && i < t->func.param_count; i++)
-                if (!type_inert_in(t->func.param_types[i], closed, seen, depth + 1)) return false;
-            return closed && t->func.is_threadsafe &&
-                   (!t->func.return_type || type_inert_in(t->func.return_type, closed, seen, depth + 1));
         case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC: {
             Iron_ThreadPart part;
             return closed && !iron_thread_unsafe_type(t, false, false, &part) &&

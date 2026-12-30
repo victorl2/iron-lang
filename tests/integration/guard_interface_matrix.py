@@ -356,6 +356,37 @@ val pipe = shared Channel[shared Cell](100000)
 '''
     yield 'reject', 'pipe.interface', program(HEAD + pipe, 'Mutex[shared Out]', 'lx()', 'm.lock().get().snd()\nbump(pipe.recv())')
     yield 'reject', 'pipe.object', program(HEAD + pipe, 'Mutex[shared Lx]', 'shared Lx(pipe)', 'm.lock().get().snd()\nbump(pipe.recv())')
+    # A `threadsafe func` that captured a lock of its own around the object.
+    hook = '''interface Out {
+    func up()
+    func hook() -> threadsafe func() -> Void
+    func hand()
+}
+object Lx impl Out {
+    var c: shared Cell
+    init() { self.c = shared Cell(0) }
+    func up() { self.c.v += 1 }
+    func hook() -> threadsafe func() -> Void {
+        val l = shared Mutex(self.c)
+        val f: threadsafe func() -> Void = func() {
+            val g = l.lock()
+            val x = g.get()
+            x.v += 1
+        }
+        return f
+    }
+    func hand() { line.send(self.hook()) }
+}
+func lx() -> shared Out {
+    val x: Out = Lx()
+    return shared x.take()
+}
+val line = Channel[threadsafe func() -> Void](100000)
+'''
+    turns = 'for i in range(20000) {\n    f()\n    m.lock().get().up()\n}'
+    for t, make in (('Out', 'lx()'), ('Lx', 'shared Lx()')):
+        yield 'reject', f'hook.returned.{t}', program(HEAD + hook, f'Mutex[shared {t}]', make, 'val f = m.lock().get().hook()\n' + turns)
+        yield 'reject', f'hook.sent.{t}', program(HEAD + hook, f'Mutex[shared {t}]', make, 'm.lock().get().hand()\nval f = line.recv()\n' + turns)
     # A `readonly` method on a part of what a read guard hands out may write behind
     # a handle in it.
     part = '''interface Tick {
