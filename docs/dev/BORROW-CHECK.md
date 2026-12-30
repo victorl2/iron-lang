@@ -4389,10 +4389,29 @@ is itself a handle to is left out: it is ending, so nobody else holds it.
 so such a handle was compared by name only. It now answers the interface.
 A call through it does what the implementations do, joined.
 
-Not followed: the result of one function parameter given to another,
-`f(k())`, or used by the function itself, `f().v = 1` (#3699). An object a
-value in a lock reaches and the code outside names too is followed since
-#3700 (below).
+**What a function that was given returns** (#3699). `f(k())` and
+`k().v = 1`, for a parameter `k`: only the caller knows the object. For
+`borrow_handles.c` a function value leads to what it returns when it is
+called, so the facts it has for a handle say the same of a function:
+`writes-shared(k)`, `hands-part(k>f)`, `hands(k>result)`. `ask_function`
+reads them at the call: a function of the program answers with the globals its
+summary hands out, a lambda with the values it returns, a parameter with
+itself, one summary further up, and a value out of a list, an object or a
+global with what any function in it may return. Of a function among the
+arguments it is asked whether the callee gives its result on
+(`result_given`); of any other argument it is assumed. `borrow_lent.c` takes
+the globals a call uses this way from `iron_borrow_given_uses`. In the
+function that was given `k` no global has a name yet, so there the objects
+`k` returns are compared by their type (`use_result`).
+`tests/integration/function_result_matrix.py` crosses each use of a result
+with each way to write the function that gives it.
+A read is followed the same way (#3970): `k().v` is
+`reads-within(k.*Cell)`. A lambda that returns `b.a` for a captured `b` hands
+out what `b` leads to, so the facts reach the parameter `b` of the function
+around it.
+
+An object a value in a lock reaches and the code outside names too is followed
+since #3700 (below).
 
 Refused though correct, each by a rule that was there: a function value that
 only reads what it is given when it comes from a parameter or a list (no
