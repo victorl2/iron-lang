@@ -59,6 +59,8 @@ bool iron_borrow_global_given_to(const Iron_BorrowGlobal *g, int slot);
  * is not known. A lambda of the function around the call that the call names is
  * read where it is written. */
 typedef struct { const Iron_Node *value, *channel, *callee; } Iron_BorrowValueSend;
+/* Does the `init` leave no function in the new object but those it is given? */
+bool iron_borrow_init_keeps_given(const Iron_BorrowSummaries *table, const Iron_Node *init);
 /* What the function values in the body of `decl` may be. NULL without one: every
  * value that does not show its function may then be any of its type. */
 typedef struct Iron_BorrowFnValues Iron_BorrowFnValues;

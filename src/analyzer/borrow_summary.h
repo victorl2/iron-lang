@@ -638,6 +638,8 @@ bool iron_borrow_function_field_moves(const Iron_BorrowSummaries *table, const s
 /* May code outside an `init` put a function, or a value with one, in a field of
  * that name (NULL: of any)? An object behind a handle may be the one. */
 bool iron_borrow_function_put(const Iron_BorrowSummaries *table, const char *field);
+/* Those fields, for the key of a function that asks. */
+uint64_t iron_borrow_functions_put_hash(const Iron_BorrowSummaries *table);
 /* Does a type parameter, or nothing at all, stand for part of the type?
  * (`depth` is 0.) */
 bool iron_borrow_type_is_open(const struct Iron_Type *t, int depth);

@@ -4,6 +4,7 @@
 #include "analyzer/channel_methods.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_stub.h"
+#include "analyzer/borrow_handles.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/method_index.h"
@@ -1039,6 +1040,7 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
         h = mix(h, (md->is_static ? 1u : 0u) | (md->is_readonly ? 2u : 0u) | (md->is_pure ? 4u : 0u));
         h = params_sig(k, h, md->params, md->param_count);
         h = mix(h, type_sig(k, md->resolved_return_type, 0));
+        h = mix(h, iron_borrow_init_keeps_given(k->summaries, d) ? 1u : 0u);
     }
     h = mix(h, iron_borrow_decl_is_foreign(d) ? 1 : 0);
     h = mix(h, summary_sig(iron_borrow_summary_of(k->summaries, d)));
@@ -1176,6 +1178,8 @@ static uint64_t functions_sig(Iron_BorrowKeys *k, const Iron_Type *t) {
     uint64_t h = iron_borrow_functions_of_type(k->summaries, t, &fns) ? 1 : 0;
     for (ptrdiff_t i = 0; i < arrlen(fns); i++) h = mix(h, callee_sig(k, fns[i]));
     arrfree(fns);
+    /* (And whether one that it holds may be put in its place.) */
+    if (iron_borrow_type_may_run(k->summaries, t)) h = mix(h, iron_borrow_functions_put_hash(k->summaries));
     hmput(k->functions, t, h);
     return h;
 }

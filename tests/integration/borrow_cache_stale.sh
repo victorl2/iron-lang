@@ -816,4 +816,59 @@ for edit in "cur.v|shared Acc(2)" "1|self.a"; do
     cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "unnamed (${edit}): warm and uncached differ"; }
 done
 
+# ── Which function a field holds (#4022) ──────────────────────────────────
+# `main` is not edited: `h.g(o)`, which may send `o` to the task. First a function
+# that nobody calls starts to put another one in a field `g`, which `h` may be
+# the object of; then the `init` of `Hook` starts to call a method that does.
+held_with() {   # $1: how `main` makes the object; $2: in `set`; $3: in `init`; $4: a method
+    cat > src/main.iron <<IRON
+object Acc {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+val hub = shared Channel[shared Acc](4)
+func nop(a: shared Acc) { }
+func out(a: shared Acc) { hub.send(a) }
+func bump(a: shared Acc) { a.v += 1 }
+func work(c: shared Channel[shared Acc]) {
+    val a: shared Acc = c.recv()
+    bump(a)
+}
+val other = [out]
+object Hook {
+    var g: func(shared Acc) -> Void
+    var n: Int
+    init(g: func(shared Acc) -> Void) {
+        self.g = g
+        self.n = 0
+        $3
+    }
+    $4
+}
+func set(var h: Hook) { $2 }
+func main() {
+    val h = $1Hook(nop)
+    val o = shared Acc(0)
+    h.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 1
+    }
+    bump(o)
+    println("{await t} {other.len()}")
+}
+IRON
+}
+for edit in "shared |h.n += 1||h.g = out||" "|h.n += 1|self.n += 1|h.n += 1|self.arm()|func arm() { self.g = out }"; do
+    IFS='|' read -r made set1 init1 set2 init2 method <<< "${edit}"
+    held_with "${made}" "${set1}" "${init1}" "${method}"
+    "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "held (${edit}): the first program was rejected"; }
+    held_with "${made}" "${set2}" "${init2}" "${method}"
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "held (${edit}): uncached, accepted"
+    grep -q 'E0379' plain.txt || { cat plain.txt; fail "held (${edit}): uncached, no E0379"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "held (${edit}): a warm cache accepted"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "held (${edit}): warm and uncached differ"; }
+done
+
 echo "borrow_cache_stale OK"

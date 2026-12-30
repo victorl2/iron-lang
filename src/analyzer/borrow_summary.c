@@ -1602,6 +1602,17 @@ bool iron_borrow_function_put(const Iron_BorrowSummaries *table, const char *fie
     return false;
 }
 
+uint64_t iron_borrow_functions_put_hash(const Iron_BorrowSummaries *table) {
+    uint64_t h = (table->fn_open ? 1u : 0u) | (table->fn_put_any ? 2u : 0u);
+    /* (In no order: another file may come first.) */
+    for (ptrdiff_t i = 0; i < arrlen(table->fn_put); i++) {
+        uint64_t name = 14695981039346656037ull;
+        for (const char *c = table->fn_put[i]; *c; c++) name = (name ^ (uint8_t)*c) * 1099511628211ull;
+        h += name << 2;
+    }
+    return h;
+}
+
 void iron_borrow_functions_read(Iron_BorrowSummaries *table, const Iron_Program *program, Iron_Arena *arena) {
     if (!table || !program || !arena || table->fn_read) return;
     table->fn_read = true;

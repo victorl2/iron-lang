@@ -478,11 +478,22 @@ CAPTURED = {
 }
 
 
+def shapes():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'which_function_shapes.txt')) as f:
+        for part in f.read().split('\n== ')[1:]:
+            head, text = part.split('\n', 1)
+            yield (*head.split(), text + '\n')
+
+
 def exact():
     for name, (decls, setup, call) in {**EXACT, **PLACED}.items():
         for kind in ('race', 'own'):
             text = PRELUDE + 'func nop(a: shared Acc) { }\n' + decls + main_with(setup, call)
             yield kind, 'exact.' + name, text.replace('@', 'bump' if kind == 'race' else 'nop').replace('$', 'get' if kind == 'race' else 'fresh')
+    for name, bad, ok, text in shapes():
+        text = PRELUDE + 'func nop(a: shared Acc) { }\nfunc fresh() -> shared Acc { return shared Acc(1) }\nfunc out(a: shared Acc) { hub.send(a) }\n' + text
+        yield 'race', 'shape.' + name, text.replace('@', bad)
+        yield 'own', 'shape.' + name, text.replace('@', ok)
     for name, (decls, setup, call) in CAPTURED.items():
         for kind in ('race', 'own'):
             text = (PRELUDE + decls + 'func main() {\n    val ch = shared Channel[shared Acc](4)\n    val o = shared Acc(0)\n' +
