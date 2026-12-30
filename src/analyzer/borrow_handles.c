@@ -120,6 +120,10 @@ typedef struct {
 typedef struct { char *key; int value; } WayMap;
 typedef struct { const Iron_Node *key; int value; } DeclSet;
 
+/* `object` leads to what is sent (NULL: an object of a global), and `channel` to
+ * the channel (NULL: that of a global). */
+typedef struct { const Iron_Node *object, *channel; } Sent;
+
 typedef struct {
     const Iron_Node            *decl;
     const Iron_BorrowSummaries *table;
@@ -167,8 +171,7 @@ typedef struct {
      * is read through any other is an object made here. */
     DeclSet                    *given;   /* stb_ds */
     bool                        changed;
-    const Iron_Node           **sent_globally;   /* stb_ds: on the channel of a global */
-    const Iron_Node           **sent_within;     /* stb_ds: on a channel reached from it */
+    Sent                       *sent;    /* stb_ds */
 } Handles;
 
 static const Iron_Type *type_of(const Iron_Node *e) {
@@ -263,6 +266,8 @@ static bool leads_to_channel(const Iron_Type *t) {
     iron_seen_free(&seen);
     return yes;
 }
+
+bool iron_borrow_type_has_channel(const Iron_Type *t) { return leads_to_channel(t); }
 
 /* May a value of the type be, or lead to, a handle that is followed? What a
  * function value captured is not: the body of a lambda is read where it is
@@ -605,6 +610,17 @@ static const Iron_Node *lock_place(const Iron_Node *e) {
 
 static void store_into(Handles *h, const Iron_Node *place, Value v, bool whole);
 
+/* The function sends an object of a global on the channels of `where`. */
+static void note_sent(Handles *h, const Iron_Node *object, const Iron_Node *channel) {
+    if (h->own) arrput(h->sent, ((Sent){ object, channel }));
+}
+
+static void sends_a_global(Handles *h, uint64_t where) {
+    if (!h->own || !(where & ~h->own->global_sends)) return;
+    h->own->global_sends |= where;
+    h->changed = true;
+}
+
 /* Does the value, stored somewhere, bring a handle there, or a channel or a
  * lock that has one? */
 static bool storable(Handles *h, const Value *v) {
@@ -629,10 +645,17 @@ static void store_into_result(Handles *h, const Iron_Node *n, Value v) {
     Call c;
     call_of(h, n, &c);
     bool lock = c.recv && orders(type_of(c.recv)) && !c.told;
+    /* (`hub().send(x)`, where `hub` gives the channel of a global.) */
+    if (says_received(&c) && (c.s->global_receives & IRON_BORROW_HANDS_IN_RESULT)) {
+        if (v.sent && v.expr) note_sent(h, v.expr, NULL);
+        if (v.sent_global) sends_a_global(h, IRON_BORROW_SENDS_GLOBAL);
+    }
     for (ptrdiff_t i = 0; !makes_object(h, n) && i < arrlen(c.args); i++) {
         const Iron_BorrowParamSummary *p = c.told ? iron_borrow_summary_param(c.s, c.args[i].slot) : NULL;
         if (p && !p->to_result &&
-            !(p->hands & (IRON_BORROW_HANDS_RESULT | IRON_BORROW_HANDS_IN_RESULT | IRON_BORROW_HANDS_OUT_OF)))
+            !(p->hands & (IRON_BORROW_HANDS_RESULT | IRON_BORROW_HANDS_IN_RESULT | IRON_BORROW_HANDS_OUT_OF)) &&
+            /* (`same(ch).send(x)`: a channel is no handle that `hands` follows.) */
+            !((v.sent || v.sent_global || v.channel) && ((p->hands_channel | p->receives) & IRON_BORROW_HANDS_IN_RESULT)))
             continue;
         Value in = v;
         /* (What a channel is sent there is followed by itself.) */
@@ -647,7 +670,8 @@ static void store_into(Handles *h, const Iron_Node *place, Value v, bool whole) 
     if (v.kept) place = lock_place(place);
     const Iron_Symbol *sym = root_of(place);
     if (!sym) store_into_result(h, root_expr(place), v);
-    if (sym && is_global(sym->decl_node) && v.sent && v.expr && h->own) arrput(h->sent_globally, v.expr);
+    if (sym && is_global(sym->decl_node) && v.sent && v.expr) note_sent(h, v.expr, NULL);
+    if (sym && is_global(sym->decl_node) && v.sent_global) sends_a_global(h, IRON_BORROW_SENDS_GLOBAL);
     if (!sym || is_global(sym->decl_node)) return;
     while (whole && place->kind == IRON_NODE_UNARY) place = ((const Iron_UnaryExpr *)place)->operand;
     v.how = whole && place->kind == IRON_NODE_IDENT ? VALUE_PART : VALUE_INTO;
@@ -658,6 +682,11 @@ static void store_into(Handles *h, const Iron_Node *place, Value v, bool whole) 
     while (place->kind == IRON_NODE_UNARY) place = ((const Iron_UnaryExpr *)place)->operand;
     v.field = place->kind == IRON_NODE_IDENT ? field : first_field(place);
     if (storable(h, &v)) add_value(h, sym->decl_node, v);
+    /* (`val e = ch`, and `e.send(x)`. What a parameter is given, `handed` has.) */
+    if (sym->decl_node && sym->decl_node->kind != IRON_NODE_PARAM && sym->decl_node != h->decl) {
+        if (v.sent && v.expr) note_sent(h, v.expr, place);
+        else if (v.sent_global) note_sent(h, NULL, place);
+    }
 }
 
 /* May the callee put what it is given there in a lock or a channel that
@@ -767,6 +796,45 @@ static void keep_ended(Handles *h, const Call *c) {
             store_into(h, c->recv, (Value){ .how = VALUE_INTO, .shared = true, .kept = true, .expr = c->args[from].expr }, false);
 }
 
+Iron_BorrowGivenSends iron_borrow_given_sends(const Iron_BorrowSummaries *table, const Iron_Node *e) {
+    Iron_BorrowGivenSends g = { NULL, false, false };
+    const Iron_Type *t = bare(type_of(e));
+    if (!t || t->kind != IRON_TYPE_FUNC) return g;
+    const Iron_Node *f = iron_borrow_function_value(e);
+    if (!f) f = iron_borrow_global_callee(table, e);
+    const Iron_BorrowSummary *s = f && f->kind == IRON_NODE_FUNC_DECL ? iron_borrow_summary_of(table, f) : NULL;
+    for (int i = 0; s && i < s->param_count; i++) {
+        if (s->params[i].sends & IRON_BORROW_SENDS_GLOBAL) g.globally = true;
+        if (s->params[i].sends & ~IRON_BORROW_SENDS_GLOBAL) g.on_a_channel = true;
+    }
+    if (g.globally || g.on_a_channel) g.callee = f;
+    return g;
+}
+
+/* `run(put, ch, a)`: a function of the program given by its name sends what it
+ * is given. Which argument goes to which of its parameters is not said, and
+ * what the callee gives it is (`hands`). */
+static void given_function_sends(Handles *h, const Call *c) {
+    ptrdiff_t count = arrlen(c->args);
+    for (ptrdiff_t f = 0; h->own && f < count; f++) {
+        Iron_BorrowGivenSends g = iron_borrow_given_sends(h->table, c->args[f].expr);
+        if (!g.globally && !g.on_a_channel) continue;
+        uint64_t to = slot_bit(c->args[f].slot);
+        for (ptrdiff_t from = 0; from < count; from++) {
+            const Iron_BorrowParamSummary *p = c->told ? iron_borrow_summary_param(c->s, c->args[from].slot) : NULL;
+            const Iron_Node *x = c->args[from].expr;
+            if (from == f || (p && !(p->hands & to)) || !carries(h, type_of(x))) continue;
+            if (g.globally) note_sent(h, x, NULL);
+            for (ptrdiff_t at = 0; g.on_a_channel && at < count; at++) {
+                const Iron_BorrowParamSummary *q = c->told ? iron_borrow_summary_param(c->s, c->args[at].slot) : NULL;
+                if (at == f || (q && !((q->hands | q->hands_channel) & to)) || !leads_to_channel(type_of(c->args[at].expr))) continue;
+                if (at == from) note_sent(h, x, x);
+                else store_into(h, c->args[at].expr, (Value){ .how = VALUE_INTO, .shared = true, .expr = x, .sent = true }, false);
+            }
+        }
+    }
+}
+
 static void call_values(Handles *h, const Iron_Node *n) {
     Call c;
     call_of(h, n, &c);
@@ -774,6 +842,8 @@ static void call_values(Handles *h, const Iron_Node *n) {
     /* What the callee leaves in one argument out of another, or out of a
      * global. Of a function whose body is not Iron (`list.push`, `Map.put`)
      * the receiver may keep every argument. */
+    if (says_received(&c)) sends_a_global(h, c.s->global_sends & IRON_BORROW_SENDS_GLOBAL);
+    given_function_sends(h, &c);
     int recv = c.recv ? 1 : 0;
     int first = c.decl && c.decl->kind == IRON_NODE_METHOD_DECL
                     ? iron_method_recv_count((const Iron_MethodDecl *)c.decl) : 0;
@@ -795,8 +865,8 @@ static void call_values(Handles *h, const Iron_Node *n) {
                     store_into(h, at, v, whole);
                     v.channel = false;
                 }
-                if (to == 0 && (p->sends & IRON_BORROW_SENDS_GLOBAL) && h->own) arrput(h->sent_globally, c.args[from].expr);
-                if (from == to && (p->sends & there) && h->own) arrput(h->sent_within, c.args[from].expr);
+                if (to == 0 && (p->sends & IRON_BORROW_SENDS_GLOBAL)) note_sent(h, c.args[from].expr, NULL);
+                if (from == to && (p->sends & there)) note_sent(h, c.args[from].expr, c.args[from].expr);
                 if (from != to && (p->sends & there)) {
                     v.sent = true;
                     store_into(h, at, v, whole);
@@ -2160,6 +2230,20 @@ static void node_reads(Handles *h, const Iron_Node *n) {
         if (args[i] && is_pointer(type_of(args[i]))) read_way(h, args[i], "");
 }
 
+/* What a `drop` or `copy` block sends of the value it runs on, and on which
+ * channel. */
+static void block_sends(Handles *h, const Iron_Node *run) {
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(h->table, iron_borrow_run_block(run));
+    int self = s ? iron_borrow_summary_self_slot(s) : -1;
+    if (self < 0) return;
+    const Iron_Node *value = ((const Iron_MethodCallExpr *)run)->object;
+    uint64_t sends = iron_borrow_summary_param(s, self)->sends;
+    if (sends & IRON_BORROW_SENDS_GLOBAL) note_sent(h, value, NULL);
+    if (sends & slot_bit(self)) note_sent(h, value, value);
+    if (s->global_sends & slot_bit(self)) note_sent(h, NULL, value);
+    sends_a_global(h, s->global_sends & IRON_BORROW_SENDS_GLOBAL);
+}
+
 static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
     Handles *h = v->ctx;
     h->seq++;
@@ -2183,6 +2267,7 @@ static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
             write_shared(h, ((const Iron_MethodCallExpr *)runs[i].run)->object, IRON_BORROW_SHARED_WITHIN);
         if (h->own) call_reads(h, runs[i].run);
         if (h->own) call_received(h, runs[i].run);
+        if (h->own) block_sends(h, runs[i].run);
     }
     h->ended = false;
     h->seq = seq;
@@ -2256,25 +2341,45 @@ static void hand_sent(Handles *h, const Value *v, int slot) {
     }
 }
 
-/* What is sent on the channel of a global, or by a callee that is given both
- * the object and the channel in one value. */
+/* Whose channels does the value lead to? */
+static uint64_t channels_of(Handles *h, const Iron_Node *e) {
+    uint64_t of = 0;
+    if (!leads_to_channel(type_of(e))) return 0;
+    begin(h, NULL);
+    ask_received(h, e);
+    for (ptrdiff_t i = 0; i < arrlen(h->found); i++)
+        of |= !h->found[i].received ? 0 : h->found[i].slot < 0 ? IRON_BORROW_SENDS_GLOBAL : slot_bit(h->found[i].slot);
+    return of;
+}
+
+/* What is sent on a channel that no parameter names: that of a global, one in
+ * the value a callee or a block is given, or one a local leads to. */
 static void hand_sent_out(Handles *h) {
-    for (int within = 0; within < 2; within++) {
-        const Iron_Node **sent = within ? h->sent_within : h->sent_globally;
-        for (ptrdiff_t i = 0; i < arrlen(sent); i++) {
-            begin(h, NULL);
-            ask(h, sent[i], ASK_ITSELF);
-            ask(h, sent[i], ASK_WITHIN);
-            for (ptrdiff_t k = 0; k < arrlen(h->found); k++) {
-                const Origin *o = &h->found[k];
-                if (o->received || o->slot < 0 || o->slot >= h->own->param_count) continue;
-                uint64_t bit = within ? slot_bit(o->slot) : IRON_BORROW_SENDS_GLOBAL;
-                if (h->own->params[o->slot].sends & bit) continue;
-                h->own->params[o->slot].sends |= bit;
+    int seq = h->seq;
+    for (ptrdiff_t i = 0; i < arrlen(h->sent); i++) {
+        const Sent *x = &h->sent[i];
+        h->seq = NOWHERE;
+        uint64_t where = x->channel ? channels_of(h, x->channel) : IRON_BORROW_SENDS_GLOBAL;
+        if (!where) continue;
+        if (!x->object) {
+            sends_a_global(h, where);
+            continue;
+        }
+        begin(h, NULL);
+        ask(h, x->object, ASK_ITSELF);
+        ask(h, x->object, ASK_WITHIN);
+        for (ptrdiff_t k = 0; k < arrlen(h->found); k++) {
+            const Origin *o = &h->found[k];
+            if (o->received || o->slot >= h->own->param_count) continue;
+            if (o->slot < 0) {
+                sends_a_global(h, where);
+            } else if (where & ~h->own->params[o->slot].sends) {
+                h->own->params[o->slot].sends |= where;
                 h->changed = true;
             }
         }
     }
+    h->seq = seq;
 }
 
 /* Can what `e` leads to hold a handle? Where a pointer that is handed on
@@ -2403,8 +2508,7 @@ static void run(Handles *h) {
     for (ptrdiff_t i = 0; i < hmlen(h->values); i++) arrfree(h->values[i].value);
     hmfree(h->values);
     arrfree(h->returns);
-    arrfree(h->sent_globally);
-    arrfree(h->sent_within);
+    arrfree(h->sent);
     arrfree(h->return_seqs);
     arrfree(h->scopes);
     arrfree(h->bodies);
