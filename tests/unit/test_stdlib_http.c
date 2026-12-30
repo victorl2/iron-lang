@@ -628,6 +628,31 @@ static void *persistent_server(void *arg) {
     return NULL;
 }
 
+/* Reject non-origin targets before trying to connect (#1951). */
+void test_http_client_requires_origin_form(void) {
+    const struct { const char *method, *target; } bad[] = {
+        { "GET", "http://other.example/x" },
+        { "OPTIONS", "*" },
+        { "CONNECT", "other.example:443" },
+        { "GET", "api/no-slash" },
+        { "GET", "" },
+        { "GET", "/bad path" }
+    };
+    Iron_HttpClient client = Iron_httpclient__open(
+        istr("http://127.0.0.1:1"), istr(""), false, 1, 1000);
+    TEST_ASSERT_EQUAL_INT64(0, iron_http_last_code());
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        Iron_HttpResponse response = Iron_httpclient__request(
+            client, istr(bad[i].method), istr(bad[i].target), istr(""), istr(""), 1024, 200);
+        TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT, iron_http_last_code());
+        Iron_String word = Iron_http__error_word();
+        assert_istr("target", word);
+        iron_string_release(&word);
+        Iron_httpresponse_dispose(response);
+    }
+    Iron_httpclient_close(client);
+}
+
 void test_http_client_reuses_one_connection_sequentially(void) {
     int64_t port = 0;
     PersistentServer server = { make_server(&port), 0, 0, 0 };
@@ -1232,6 +1257,7 @@ int main(void) {
     RUN_TEST(test_http_server_rejects_ambiguous_and_bounded_requests);
     RUN_TEST(test_http_client_rejects_transfer_coding_chain);
     RUN_TEST(test_http_32_concurrent_clients);
+    RUN_TEST(test_http_client_requires_origin_form);
     RUN_TEST(test_http_client_reuses_one_connection_sequentially);
     RUN_TEST(test_http_client_retries_stale_get_connection);
     RUN_TEST(test_http_client_does_not_retry_stale_post);
