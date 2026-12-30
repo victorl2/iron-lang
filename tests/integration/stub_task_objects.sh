@@ -27,6 +27,20 @@ pub object Cell {
     pub init(v: Int) { self.v = v }
     pub func bump() { self.v += 1 }
 }
+pub interface Runs {
+    func start()
+}
+pub object Own impl Runs {
+    pub val c: shared Cell
+    pub init(c: shared Cell) { self.c = c }
+    pub func start() {
+        val c = self.c
+        spawn("own") {
+            c.bump()
+            return 0
+        }
+    }
+}
 pub object Feed {
     pub val c: shared Cell
     pub init(c: shared Cell) { self.c = c }
@@ -147,6 +161,11 @@ pub func tally() -> shared Tally {
 func begin(c: shared Cell) { spawn("begin") { println("{c.v}") } }
 pub val BEGIN: func(shared Cell) -> Void = begin
 pub func run(c: shared Cell) { BEGIN(c) }
+-- What these do with the result of a function they are given (#3699).
+pub func hit(k: func() -> shared Cell) { k().v += 1 }
+pub func relay(f: func(shared Cell) -> Void, k: func() -> shared Cell) { f(k()) }
+pub func fetch(k: func() -> shared Cell) -> shared Cell { return k() }
+pub func peek(k: func() -> shared Cell) -> Int { return k().v }
 pub func watcher() -> func(shared Cell) -> Void {
     return func(c: shared Cell) {
         spawn("watcher") { return c.v }
@@ -156,7 +175,7 @@ IRON
 iron build > build.log 2>&1 || { cat build.log; fail "library build"; }
 STUB="${WORK}/lib/target/feeds.iron-stub"
 [ -f "${STUB}" ] || fail "no stub written"
-for item in 'task-reads(Cell)' 'task-writes(Cell)' 'result-reads(Cell)'; do
+for item in 'task-reads(Cell)' 'task-writes(Cell)' 'result-reads(Cell)' 'writes-shared(k)' 'hands-part(k>f)' 'hands(k>result)'; do
     grep -q "^ *//iron:summary .*${item}" "${STUB}" || { cat "${STUB}"; fail "the stub does not state ${item}"; }
 done
 cd "${WORK}"
@@ -209,6 +228,15 @@ both start_late E0379 <<< '    val t = f.start()
 both watcher_write E0379 <<< '    val w = watcher()
     w(cell)
     cell.bump()'
+# The library's interface: its signature states what every type that
+# implements it does (a consumer cannot add one, E0339).
+both runs_two ok <<< '    var a: Runs = Own(shared Cell(1))
+    var b: Runs = Own(shared Cell(2))
+    a.start()
+    b.start()'
+both runs_twice E0379 <<< '    var a: Runs = Own(shared Cell(1))
+    a.start()
+    a.start()'
 both watch_read ok <<< '    f.watch()
     println("{cell.v}")'
 both write_first ok <<< '    cell.bump()
@@ -261,6 +289,34 @@ both hook_starts E0379 'func go(c: shared Cell) { spawn("go") { println("{c.v}")
 ' <<< '    val q = Hook(go)
     q.call(cell)
     cell.bump()'
+# The library uses what a function of the consumer returns.
+GET='val G = shared Cell(0)
+func get() -> shared Cell { return G }
+func poke(c: shared Cell) { c.v += 1 }
+func other() -> shared Cell { return shared Cell(1) }
+func change() { fetch(get).v += 1 }
+'
+TASK='    val a = G
+    val t = spawn("t") { println("{a.v}") return 0 }'
+both result_written E0379 "${GET}" <<< "${TASK}
+    hit(get)
+    await t"
+both result_given E0379 "${GET}" <<< "${TASK}
+    relay(poke, get)
+    await t"
+both result_returned E0379 "${GET}" <<< "${TASK}
+    change()
+    await t"
+both result_read ok "${GET}" <<< "${TASK}
+    println(\"{peek(get)}\")
+    await t"
+both result_other ok "${GET}" <<< "${TASK}
+    hit(other)
+    relay(poke, other)
+    await t"
+both result_joined ok "${GET}" <<< "${TASK}
+    await t
+    relay(poke, get)"
 both drop_joined ok <<< '    val c = cell
     val t = spawn("t") { println("{c.v}") return 0 }
     await t

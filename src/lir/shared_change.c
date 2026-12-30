@@ -402,7 +402,10 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
                 strncmp(name, "iron_rotr_", 10) == 0 || strncmp(name, "iron_f64_", 9) == 0 ||
                 strncmp(name, "iron_clear_lowest_", 18) == 0 || strncmp(name, "iron_lowest_bit_", 16) == 0 ||
                 strncmp(name, "iron_bswap_", 11) == 0 || strncmp(name, "iron_mul_hi_", 12) == 0 ||
-                strncmp(name, "iron_mul_lo_", 12) == 0)) {
+                strncmp(name, "iron_mul_lo_", 12) == 0 ||
+                /* The built-in functions on numbers (section 9.1). */
+                strcmp(name, "min") == 0 || strcmp(name, "max") == 0 ||
+                strcmp(name, "clamp") == 0 || strcmp(name, "abs") == 0)) {
         if (in->call.self_by_addr || in->call.args_by_addr) return false;
         for (int i = 0; i < in->call.arg_count; i++) {
             const Iron_Type *at = value_type(fn, in->call.args[i]);
@@ -2070,23 +2073,38 @@ static bool holders_take_back(Holders *h, int fi) {
 }
 
 /* A count taken and given back in one block, of a value that stays for as
- * long as the function runs, is taken for nothing. */
+ * long as the function runs, is taken for nothing.
+ *
+ * The block is read from its end, so a release goes with the last count taken
+ * before it. A count that is not given back here belongs to an object or a
+ * list the value was stored in, which gives it back when it is dropped. With
+ * such a count before a pair,
+ *
+ *     retain v    -- owned by the list, given back where the list is freed
+ *     free(list)
+ *     retain v    -- held for a call
+ *     release v
+ *
+ * the first retain and the release leave the second retain too late: the
+ * list has given back a count that nobody took, and v is freed under its
+ * owner. */
 static void drop_pairs_of_kept(Holders *h, int fi) {
     IronLIR_Func *fn = h->module->funcs[fi];
     for (int bi = 0; bi < fn->block_count; bi++) {
         IronLIR_Block *blk = fn->blocks[bi];
-        for (int ii = 0; ii < blk->instr_count; ii++) {
+        for (int ii = blk->instr_count - 1; ii >= 0; ii--) {
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->kind != IRON_LIR_RC_RETAIN || in->rc_retain.for_kept_receiver ||
                 !value_stays(h, fi, in->rc_retain.target, NULL, 0))
                 continue;
             for (int k = ii + 1; k < blk->instr_count; k++) {
                 IronLIR_Instr *rel = blk->instrs[k];
-                if (rel->kind != IRON_LIR_RC_RELEASE || rel->rc_release.target != in->rc_retain.target) continue;
+                if (rel->kind != IRON_LIR_RC_RELEASE || rel->rc_release.for_kept_receiver ||
+                    rel->rc_release.target != in->rc_retain.target)
+                    continue;
                 arrdel(blk->instrs, k);
                 arrdel(blk->instrs, ii);
                 blk->instr_count -= 2;
-                ii--;
                 break;
             }
         }

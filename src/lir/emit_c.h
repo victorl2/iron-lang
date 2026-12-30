@@ -25,6 +25,9 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
 /* Emit `#line N "file.iron"` with each Iron source line change, so the
  * C compiler's debug info (-g) points at the Iron source. Off by default. */
 void iron_lir_emit_set_line_directives(bool on);
+/* Tasks are virtual threads (IRON_TASKS=virtual): a call of a C function says
+ * so to the scheduler. Off by default. */
+void iron_lir_emit_set_virtual_tasks(bool on);
 /* `iron test --allocations` (runtime/iron_alloc_count.h): every instruction
  * of the program stores its Iron line, for the allocations it makes. */
 void iron_lir_emit_set_count_allocations(bool on);

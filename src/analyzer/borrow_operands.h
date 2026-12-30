@@ -112,6 +112,12 @@ typedef struct Iron_OperandWrite {
      * for the list does not reach (#2135). Kept through the callers of the
      * function, and written to a stub after the entry that covers it. */
     bool                  covered;
+    /* The value in the place is changed where it lies, by a method called
+     * through its interface, and not (or not only) replaced by another
+     * value: what the arm of a type match on the place was lent is then
+     * changed as well (#2584). Two changes of one place are one entry, and
+     * it says this when either does. */
+    bool                  inside;
     /* The place is a list that is only added to here (`push`, `insert`,
      * `spare`): no element of it is released. A loop over an array of
      * fixed size or a bounded vector, which no pin protects, is hit by a
@@ -235,6 +241,10 @@ bool iron_borrow_block_shown(const Iron_Node *n, const Iron_Node *block);
  * any other node, and for an assignment that gives a place its first value.
  * `decl` is the function `n` is written in (NULL: not known). */
 void iron_borrow_blocks_replaced(const Iron_Node *decl, const Iron_Node *n, const Iron_Node ***out);
+/* iron_borrow_blocks_at without what a function value or a type parameter
+ * may hide: the blocks the types show, those of the implementors for an
+ * interface value. */
+void iron_borrow_shown_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const Iron_Node ***out);
 /* The `drop` blocks that run where something ends that no expression and
  * no assignment stands for (#3130), each a stb_ds array of the caller's in
  * which a block may be there twice. `owned`: those of what ends there for

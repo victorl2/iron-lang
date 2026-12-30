@@ -1624,9 +1624,10 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
     }
 }
 
-/* `send_or_stop` and `recv_or_stop` of a Channel[T] (#3348) and `next`
- * (#3611), written the first time a program calls one: the optional's C type
- * may exist nowhere else in it. An item that was not sent is dropped here. */
+/* `send_or_stop` and `recv_or_stop` of a Channel[T] (#3348), `next` (#3611)
+ * and `recv_timeout` (#1401), written the first time a program calls one. The
+ * optional's C type may exist nowhere else in it. An item that was not
+ * sent is dropped here. */
 static void emit_ensure_channel_call(EmitCtx *ctx, const Iron_Type *elem_type, const char *call) {
     bool send = strcmp(call, "send_or_stop") == 0;
     const char *elem_c = emit_type_to_c(elem_type, ctx);
@@ -1653,15 +1654,15 @@ static void emit_ensure_channel_call(EmitCtx *ctx, const Iron_Type *elem_type, c
     }
     emit_ensure_optional(ctx, elem_type);
     const char *opt_c = emit_optional_struct_name(elem_type, ctx);
+    bool timed = strcmp(call, "recv_timeout") == 0;
     iron_strbuf_appendf(&ctx->lifted_funcs,
-        "static %s Iron_Channel_%s_%s(Iron_Channel *const *ch) {\n"
+        "static %s Iron_Channel_%s_%s(Iron_Channel *const *ch%s) {\n"
         "    %s out;\n"
         "    iron_mem_set(&out, 0, sizeof out);\n"
-        "    out.has_value = %s(*ch, &out.value);\n"
+        "    out.has_value = Iron_channel_%s(*ch, &out.value%s);\n"
         "    return out;\n"
         "}\n\n",
-        opt_c, esc, call, opt_c,
-        strcmp(call, "next") == 0 ? "Iron_channel_next" : "Iron_channel_recv_or_stop");
+        opt_c, esc, call, timed ? ", int64_t ms" : "", opt_c, call, timed ? ", ms" : "");
 }
 
 void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
@@ -1820,7 +1821,7 @@ void emit_resolve_resource_calls(EmitCtx *ctx) {
             else if (strncmp(fmt, "Iron_Channel", 12) == 0) {
                 emit_ensure_channel(ctx, et);
                 const char *call = fmt + strlen("Iron_Channel_%s_");
-                if (strcmp(call, "next") == 0 || strstr(call, "_or_stop"))
+                if (strcmp(call, "next") == 0 || strcmp(call, "recv_timeout") == 0 || strstr(call, "_or_stop"))
                     emit_ensure_channel_call(ctx, et, call);
             }
             else emit_ensure_rwlock(ctx, et);
@@ -6493,6 +6494,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     hmfree(ctx->lent_param_scans);
     shfree(ctx->lent_range_types);
     hmfree(ctx->capture_alias_map);
+    hmfree(ctx->assert_texts);
     hmfree(ctx->fusion_dead);
     shfree(ctx->mono_registry);
     hmfree(ctx->param_alias_ids);
@@ -6501,7 +6503,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     shfree(ctx->indirect_variants);
     shfree(ctx->emitted_unions);
     shfree(ctx->emitted_structs);
-    hmfree(ctx->layout_overrides);
+    shfree(ctx->layout_overrides);
     shfree(ctx->iface_unordered_lit);
     shfree(ctx->iface_ordered_lit);
     shfree(ctx->iface_order_used);

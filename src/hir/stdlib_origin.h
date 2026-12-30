@@ -30,6 +30,17 @@ void iron_stdlib_origin_mark_unknown(void);
 /* An interface file emitted by a compiled Iron package. */
 bool iron_origin_is_library_stub(const char *filename);
 
+/* Is the program being analyzed a slice (analyzer/check_ifaces.h)? Each
+ * `.iron-stub` file in it then stands for a file of the program itself, not
+ * of a library: it says what its functions do in the whole program, and the
+ * names in its lines are the program's. */
+void iron_origin_set_slice(bool on);
+bool iron_origin_in_slice(void);
+/* `filename` is the stub of a library, and not of a file of a slice. */
+bool iron_origin_is_other_library(const char *filename);
+/* A file of the standard library itself. */
+bool iron_origin_is_standard(const char *filename);
+
 /* Two functions a library stub declares for its `//iron:changes` lines
  * (analyzer/borrow_stub.h), named with these prefixes and the package's
  * name: one whose parameters are the types the lines name, and one whose

@@ -20,14 +20,14 @@ apply to; the rest were checked by signature.
 | Module | Foreign | Read closely | Declared | Reviewed | Notes |
 |---|---|---|---|---|---|
 | `string` | 27 | 3 | 0 | #969, 2026-12-06 | `split`, `chars` and `join` build new values. The other methods are compiler built-ins (below) |
-| `list` | 5 | 5 | 4 | #969, 2026-12-06; #1763, 2026-12-17 | `map`, `filter`, `reduce`, and `forEach`: each calls its function during the call, which the summary now says (`calls(f)`); `sum` reads |
+| `list` | 6 | 6 | 5 | #969, 2026-12-06; #1763, 2026-12-17 | `map`, `filter`, `reduce`, `sort_by` (#1819) and `forEach`: each calls its function during the call, which the summary now says (`calls(f)`); `sum` reads |
 | `map`, `set`, `hashable` | 0 | 0 | 0 | #969, 2026-12-06 | no stubs: built-ins and an interface |
 | `int`, `float`, `math`, `hint` | 26 | 0 | 0 | #969, 2026-12-06 | numbers in, numbers out |
 | `io`, `filehandle` | 32 | 14 | 0 | #969, 2026-12-06 | results are new values; `FileHandle.close` leaves a handle that later calls reject (fd -1) |
 | `os`, `time`, `log`, `encoding` | 33 | 5 | 0 | #969, 2026-12-06 | `Log.set_level` writes a level kept in C as an atomic, not an Iron global |
 | `url` | 0 | 0 | 0 | #969, 2026-12-06 | all Iron |
 | `json` | 39 | 10 | 4 | #969, 2026-12-06; `small_object`, `take_object`, `number_pair` 2026-12-06 after #978 | `own_array`, `own_object`, `take_object` take the elements of the lists they are given; `small_object` takes its four arguments. `ascii_string`, `copy_string`, `decoded_string` copy the bytes. The writer (`w_*`) is an `Int` handle |
-| `channel` | 8 | 7 | 5 | #969, 2026-12-06; #3348 and #3611, 2026-12-28 | `close` keeps nothing; `next` is `recv`. `send`, `recv`, and the two that a request to stop ends, `send_or_stop` and `recv_or_stop`: a value that was sent stays in the channel, one that was not is dropped |
+| `channel` | 9 | 8 | 6 | #969, 2026-12-06; #3348 and #3611, 2026-12-28 | `close` keeps nothing; `next` and `recv_timeout` (#1401) carry what they receive. `send`, `recv`, and the two that a request to stop ends, `send_or_stop` and `recv_or_stop`: a value that was sent stays in the channel, one that was not is dropped |
 | `mutex` | 6 | 4 | 4 | #969, 2026-12-06 | `new`, `lock`, guard `get` and `set` |
 | `rwlock` | 9 | 6 | 6 | #969, 2026-12-06 | `new`, `read`, `write`, the guards' `get` and `set` |
 | `atomic` | 8 | 0 | 0 | #969, 2026-12-06 | `Int` handles to atomics; every operation synchronizes |
@@ -40,7 +40,7 @@ apply to; the rest were checked by signature.
 | `websocket` | 19 | 19 | 0 | #969, 2026-12-06 | as `http` |
 | `crypto` | 26 | 12 | 0 | #969, 2026-12-06 | results are new values. A hasher is an `Int` handle |
 | `mysql` | 51 | 25 | 0 | #969, 2026-12-06; #1885, 2026-12-17 | connections, statements, results and pools are `Int` handles; parameters are read during the call. The failure records (`MysqlFailure`) and the `(value, status)` pairs of the readers are new values |
-| `raylib` | 709 | 698 | 330 | #969, 2026-12-06; threads 2026-12-07 | the three calls that keep an audio callback, and the 265 that must run on the main thread: see "raylib and threads", where every binding is classified from the C. 74 stubs consume a resource: see "Handles" |
+| `raylib` | 690 | 679 | 328 | #969, 2026-12-06; threads 2026-12-07 | the three calls that keep an audio callback, and the 265 that must run on the main thread: see "raylib and threads", where every binding is classified from the C. 72 stubs consume a resource: see "Handles" |
 
 1,082 foreign functions in all; 354 declare a summary. The count of foreign
 functions is reported (`--report-borrow`), never driven down.
@@ -91,10 +91,12 @@ check (or the memory error) the declaration stands for.
 | `[T].map` `self>result, f>result, calls(f)` | `list_map`, `list_map_closure` |
 | `[T].filter` `self>result, calls(f)` | `list_filter` |
 | `[T].reduce` `self>result, init>result, f>result, calls(f)` | `list_reduce` |
+| `[T].sort_by` `calls(key)` | `list_sort_by_calls_key` |
 | `[T].forEach` `calls(f)`, and the `calls(f)` of the three above (#1763): the method runs the function it is given, so what that function changes is changed where the method is called, and a function that hands its parameter to the method calls it | `list_method_calls_function`; in a task, `../thread_unfollowed_list_method` |
 | `Channel.send` `value>self` | `channel_send` |
 | `Channel.recv` `self>result` | `channel_recv` |
 | `Channel.next` `self>result` | `channel_next` |
+| `Channel.recv_timeout` `self>result` | `channel_recv_timeout` |
 | `Channel.send_or_stop` `value>self` | `channel_send_or_stop` |
 | `Channel.recv_or_stop` `self>result` | `channel_recv_or_stop` |
 | `Mutex.new` `value>result` | `mutex_new` |
@@ -112,7 +114,6 @@ check (or the memory error) the declaration stands for.
 | `JsonNative.take_object` | `json_take_object` |
 | raylib `Audio.attach_mixed_processor`, `AudioStream.set_callback`, `AudioStream.attach_processor` `escapes(cb), task(cb)` | `raylib_audio_mixed_processor`, `raylib_stream_callback`, `raylib_stream_processor` |
 | raylib `consumes(self)` on resource cleanup and ownership transfers | `raylib_after_unload` |
-| raylib `Files.unload_list`, `Files.unload_dropped` `consumes(list)` | `raylib_paths_after_unload` |
 | raylib `main-thread` (265 stubs; one fixture per kind: drawing, input, a GPU upload, and a function that calls one) | `raylib_task_draws`, `raylib_task_polls_input`, `raylib_task_loads_texture`, `raylib_task_calls_painter` |
 
 Built without enforcement, each of these but the three of raylib (which
@@ -194,8 +195,7 @@ one branch consumed the resource.
 All 13 resource types declare `consumes(self)` on `unload()`.
 `Sound.unload_alias` ends an alias, and `Font.unload_data` and
 `ModelAnimation.unload_all` end the resources in their lists.
-`Files.unload_list` and `Files.unload_dropped` end a `FilePathList`. Iron
-still owns the list buffers. Image and wave transforms that return the
+Iron still owns the list buffers. Image and wave transforms that return the
 updated handle transfer the receiver to the result, as do texture
 mipmap generation, mesh upload and tangent generation, the music
 looping setter, and the model's mesh-material setter.
@@ -248,13 +248,12 @@ variant that takes it and is free to call from a task
 `Window.get_time` and `Window.wait_time` only read the clock, which GLFW
 documents as callable from any thread, and are not declared.
 
-**Safe from worker threads.** Each of these 26 bindings uses per-call
+**Safe from worker threads.** Each of these 18 bindings uses per-call
 storage for its text, path, digest or generated C source:
 
 `Text.format_i`, `format_f`, `format_s`,
-`subtext`, `replace`, `insert`, `join`, `split`, `to_upper`, `to_lower`,
-`to_pascal`, `to_snake`, `to_camel`, `codepoint_to_utf8`, `load_utf8`;
-`Files.stem`, `directory`, `parent_directory`, `working_directory`,
+`insert`, `to_pascal`, `to_snake`, `to_camel`, `codepoint_to_utf8`,
+`load_utf8`; `Files.stem`, `working_directory`,
 `application_directory`, `compute_md5`, `compute_sha1`,
 `export_data_as_code`; `Image.export_as_code`, `Wave.export_as_code`,
 `Mesh.export_as_code`.

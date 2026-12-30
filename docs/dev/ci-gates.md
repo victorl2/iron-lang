@@ -30,7 +30,7 @@ Quoting CONTEXT §D-11 verbatim:
 | Nightly | `leaks` |
 | By hand only | `soak` and `fuzz`: runs of hours do not belong on the hosted runners, and the `prog_fuzz_*` tests are left out of the `CI` suite for the same reason |
 
-A pull request or a push uses no self-hosted runner (silvaserver). Before
+The workflows run on GitHub-hosted runners. Before
 pushing, run the tests of what you changed on your own machine:
 `scripts/ci/quick.sh`, then the suites of the change (`ctest --test-dir
 build -R ...`), or the whole Linux suite on the build server
@@ -341,18 +341,33 @@ The latency and memory-growth measurements of the language server
 (`tests/lsp/slos`, `tests/lsp/soak`) and the Benchmark and build-time
 workflows are outside CTest and were already informational.
 
-## The Wine tests run on every Linux run
+## Require the Wine tests in the Linux pre-merge image
 
 `test_windows_broker_standin` and `test_windows_callbacks` build an Iron
 program for `windows-x86_64` and run it under Wine against a foreign DLL.
 The program links a Windows runtime bundle, which must be compiled from
 the checkout: a change to the runtime is what can break a foreign
-callback. The self-hosted Linux runners hold the pinned Windows SDK
-(`IRON_WINSDK`, see [scripts/ci/self-hosted](../../scripts/ci/self-hosted/README.md)),
-so `scripts/rt/build_windows_bundle.sh` compiles that bundle on Linux in
-every run, about 40 seconds, and the tests use it (#1797). The workflows
-set `IRON_WINDOWS_TESTS_REQUIRED=1` there: a Wine test that cannot run
-fails instead of being skipped.
+callback. The [pre-merge image](../../scripts/ci/premerge/Containerfile)
+sets `IRON_WINSDK` and `IRON_WINDOWS_BUILTINS`, so the tests use
+`scripts/rt/build_windows_bundle.sh` to build that bundle from source.
+It sets `IRON_WINDOWS_TESTS_REQUIRED=1` so a missing prerequisite fails
+the suite. The two tests are part of the ordinary Linux CTest run.
+
+Build this private image from the repository root with the Linux x86-64
+suite image as its base. The base must have Wine (both `wine` and
+`wineserver`), MinGW-w64 and the build tools. The build runs a Windows
+program under Wine and fails if it cannot. Use the resulting image for
+the pre-merge suite. Rebuild it when the pins change. The SDK and CRT
+licence acceptance in #1797 applies to this project's CI only. Keep the
+image and build cache private.
+
+```sh
+podman build -f scripts/ci/premerge/Containerfile --build-arg BASE_IMAGE="$base" -t iron-premerge .
+```
+
+To check the gate alone in that image after building Iron, run
+`ctest --test-dir build --no-tests=error -V -R '^test_windows_(runtime_on_linux|broker_standin|callbacks)$'`.
+Check that all three tests passed.
 
 Where there is no SDK (GitHub's hosted runners, a developer's machine) the tests use the development release's bundle when
 the checkout's runtime sources are the ones it was built from, and are
