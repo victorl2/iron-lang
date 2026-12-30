@@ -3008,6 +3008,20 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
             PASS_REGULAR_EXPRESSION "lent_names_matrix OK")
     endif()
+    # An object of an earlier turn of a loop, kept outside the turn while its
+    # task may still read it (#2556): 31 ways to keep it by kinds of loop and
+    # ways to start the task, other shapes, handles to other types. Each is
+    # E0379 with `on` and `strict`; the same awaited in its turn is accepted.
+    if(NOT WIN32)
+        add_test(
+            NAME test_handle_turn_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/handle_turn_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2
+        )
+        set_tests_properties(test_handle_turn_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "handle_turn_matrix OK")
+    endif()
     # The programs of #2608 (98: a call written in the initializer of a
     # global): each is accepted or rejected as its twin with the call moved
     # into main is, and rejected with the checker on unless listed.
