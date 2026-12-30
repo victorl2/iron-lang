@@ -387,7 +387,7 @@ def tsan(ironc, path, races):
     if b.returncode:
         return 'does not build: ' + (b.stdout + b.stderr)[:600]
     said = ''
-    for _ in range(3):
+    for _ in range(8 if races else 3):
         r = subprocess.run([exe], capture_output=True, text=True, env=env, timeout=120)
         said += r.stdout + r.stderr
         if 'data race' in said or (r.returncode and not races):
