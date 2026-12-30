@@ -9458,7 +9458,13 @@ the program has ("Values that hide state" below).
   type has one `val` path to a lock of that type. An access under a lock is
   not ordered against a use of the object by a name outside the lock, or
   under another lock: beside a task that reads `cell`, `slot.put()` is
-  `E0379` when what `slot.m` holds may have a handle to `cell`. A lock inside what
+  `E0379` when what `slot.m` holds may have a handle to `cell`. Nor is it ordered
+  against a function that puts an object in the lock and goes on using it by its
+  own name: after `val c = shared Cell(0)` and `slot.m.lock().set(c)`, whoever takes
+  the lock has `c` too, so a call of a function that then writes `c.v` is `E0379`
+  beside a task that takes the lock. Use the object before it is put there, or while the guard it is
+  put in with, or another guard of that lock, is held. A name that is given a new object after
+  the store (`self.cur = shared Cell(0)`) may be used. A lock inside what
   another lock holds is another lock: `val m = pool.lock().get()[i]`, then
   `m.lock()`, is ordered by the inner lock only, and an element has no name.
   An interface value or a function value may have the lock inside

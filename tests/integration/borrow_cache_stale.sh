@@ -563,6 +563,43 @@ grep -q 'E0377' plain.txt || { cat plain.txt; fail "ended: uncached, no E0377"; 
 "${IRON}" check > warm.txt 2>&1 && fail "ended: a warm cache accepted"
 cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "ended: warm and uncached differ"; }
 
+# ── A callee uses what it put in a lock (#3866) ─────────────────────────────
+# `main` is what it was. What its call does beside the lock is said by the
+# function two calls away.
+kept_with() {   # $1, $2: the last two statements of `put`
+    cat > src/main.iron <<IRON
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Bx { val m: Mutex[shared Cell] }
+func put(b: shared Bx) {
+    val c = shared Cell(0)
+    $1
+    $2
+}
+func outer(b: shared Bx) { put(b) }
+func main() {
+    val b = shared Bx(Mutex(shared Cell(0)))
+    val t = spawn("t") {
+        outer(b)
+        return 1
+    }
+    b.m.lock().get().v += 1
+    println("{await t}")
+}
+IRON
+}
+kept_with "c.v += 1" "b.m.lock().set(c)"
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "kept: the first program was rejected"; }
+kept_with "b.m.lock().set(c)" "c.v += 1"
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "kept: uncached, accepted"
+grep -q 'E0379' plain.txt || { cat plain.txt; fail "kept: uncached, no E0379"; }
+"${IRON}" check > warm.txt 2>&1 && fail "kept: a warm cache accepted"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "kept: warm and uncached differ"; }
+kept_with "c.v += 1" "b.m.lock().set(c)"
+"${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "kept: a warm cache rejected the first program"; }
+
 # ── Only the command line changes ─────────────────────────────────────────
 # The program is accepted with the checker off, and has an error with it on.
 ended_with "impl Step "

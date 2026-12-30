@@ -4665,6 +4665,64 @@ object in the global and once with code that only reads it.
 **Left:** what a function given by name to a list method writes (#3897) and what a
 callee takes out of a channel (#3898) are no use of the task, whatever the object.
 
+### An object put in a lock and used by its own name (#3866)
+
+    func put(b: shared Bx) {
+        val c = shared Cell(0)
+        b.m.lock().set(c)
+        c.v += 1
+    }
+
+A caller learned from the types that `put` reaches what `b.m` holds, under the lock. The
+last line takes no lock, and from the store on whoever takes it has the object. The store and the use
+written in one task were seen; in a callee nothing told the caller.
+
+**The facts** (`iron_borrow_beside_infer`, in the fixed point of the summaries). `beside`:
+the types of the objects the function uses with no lock while they may be in one, read or
+written. `params[i].locked`: what the parameter leads to may be put in a lock.
+`result_locked`: the result may be in one. `lambda_locks`: the same of a lambda in the body.
+A `beside` use is `given` when it is one only if a function the callee is given stores what it is
+given (`f(c)`, then `c`); the caller knows the function. A call of such a function has, for
+each object it reaches under a lock, a second access with no lock (`beside_accesses`).
+The facts are not in a stub: a library cannot name a lock.
+
+**Which names an object has** is found without the order of statements: `Names` joins a local
+with what it is given, what is stored in it and what a call may give back of its arguments.
+What runs after the store is a window from it (`Window.beside`), so a use on a path that has not
+met the store does not count. A store in a task has a second window from the `spawn`.
+
+**What is not such a use.**
+
+- One made with the lock of the store held, by the guard of the store or another of that
+  lock (`store_held`); for a store in a callee, when the call names one lock (`only_lock`). A
+  read guard orders reads. A deferred statement runs before the guards of its block end, unless the block may be left
+  before the guard is taken.
+- One through a name that has another object by then: the local is declared or assigned again, or
+  the place that was stored is given a new object (`refills`). That counts only if the function
+  gives the place nothing else, no closure and no other parameter may name it, and the object
+  leads to no other object, so that the old one cannot be put back inside it (`only_refilled`).
+- A call that only keeps the handle, gives it back or puts it in a lock again
+  (`only_keeps`, `param_only_handed`), and a read of a `val` field of a plain type or a lock.
+- One of an object that cannot be the stored one by its type (`store_leads_to`): the wrapper made
+  around it.
+- A lock made by the function that nothing else has (`lock_private`).
+
+**Two calls of such a function** never have one object: each uses the one it made
+(`ROLE_BESIDE`), and a call that only stores takes none out (`ROLE_STORES`). Any other access under
+the lock may have it.
+
+Refused though correct: two parts of one local value, one stored and the other used; a name
+that a list joined with another; a field that a method stores and refills, used by another method;
+two threads that only read, since a use under a lock counts as a write; two threads that call
+one function value (#3891). Not seen: an object that goes through a local channel, that is used under
+another lock nobody else has, or that a callee fetches from a global, and what a library does after
+it called a function value (#3890).
+
+`tests/integration/lock_own_name_matrix.py` holds the shapes. `tests/fuzz/lock_name_fuzz.py` writes
+random functions and runs each with the real objects and the real contents of the locks: an
+accepted program must have no race, and a refused one without a race must have a reason that
+`KNOWN` lists.
+
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 
 After #2216 a default build compared the turns for what they capture
