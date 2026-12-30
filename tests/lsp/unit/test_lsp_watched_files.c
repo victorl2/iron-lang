@@ -242,6 +242,58 @@ static void test_watched_files_dispatcher(void) {
     harness_destroy(&h);
 }
 
+static void test_navigation_shares_checked_files(void) {
+    Harness h;
+    harness_init(&h);
+    char text[] = "func example() -> Int { return 1 }\n";
+    IronLsp_Document doc = { .uri = "file:///tmp/nav%20cache.iron",
+                             .text = text, .text_len = strlen(text) };
+    Iron_Program *first = ilsp_facade_checked_program(&h.server, "/tmp/nav cache.iron",
+                                                      text, doc.text_len, NULL, &h.arena);
+    TEST_ASSERT_NOT_NULL(first);
+    struct Iron_BorrowResult *borrow = NULL;
+    _Atomic bool cancel = false;
+    IronLsp_CompileRequest req = { .server = &h.server, .borrow_out = &borrow,
+                                   .cancel_flag = &cancel };
+    Iron_DiagList diags = iron_diaglist_create();
+    TEST_ASSERT_EQUAL_PTR(first, ilsp_facade_compile_for_nav(&doc, &req, &h.arena, &diags));
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_NOT_NULL(borrow);
+    struct Iron_BorrowResult *saved = borrow;
+    iron_diaglist_free(&diags);
+
+    /* A completion's alternate text and the full document can coexist.
+     * Same length and version, different bytes. */
+    char *digit = strchr(text, '1');
+    *digit = 'x';
+    Iron_Program *changed = ilsp_facade_compile_for_nav(&doc, &req, &h.arena, &diags);
+    TEST_ASSERT_NOT_NULL(changed);
+    TEST_ASSERT_TRUE(changed != first);
+    TEST_ASSERT_TRUE(diags.error_count > 0);
+    int errors = diags.error_count;
+    iron_diaglist_free(&diags);
+    TEST_ASSERT_EQUAL_PTR(changed, ilsp_facade_compile_for_nav(&doc, &req, &h.arena, &diags));
+    TEST_ASSERT_EQUAL_INT(errors, diags.error_count);
+
+    *digit = '1';
+    atomic_store(&cancel, true);
+    Iron_DiagList again = iron_diaglist_create();
+    TEST_ASSERT_NULL(ilsp_facade_compile_for_nav(&doc, &req, &h.arena, &again));
+    TEST_ASSERT_NULL(borrow);
+    atomic_store(&cancel, false);
+    TEST_ASSERT_EQUAL_PTR(first, ilsp_facade_compile_for_nav(&doc, &req, &h.arena, &again));
+    TEST_ASSERT_EQUAL_PTR(saved, borrow);
+    ilsp_facade_invalidate_checked(&h.server);
+    /* The request arena still pins both results, including diagnostics. */
+    TEST_ASSERT_TRUE(first->decl_count > 0);
+    TEST_ASSERT_NOT_NULL(diags.items[0].message);
+    TEST_ASSERT_TRUE(first != ilsp_facade_compile_for_nav(&doc, &req, &h.arena, &again));
+    iron_diaglist_free(&diags);
+    iron_diaglist_free(&again);
+    ilsp_facade_invalidate_checked(&h.server);
+    harness_destroy(&h);
+}
+
 static void test_manifest_drops_checked_programs_for_all_buffers(void) {
     Harness h;
     harness_init(&h);
@@ -276,6 +328,7 @@ int main(void) {
     RUN_TEST(test_path_from_uri);
     RUN_TEST(test_find_root);
     RUN_TEST(test_watched_files_dispatcher);
+    RUN_TEST(test_navigation_shares_checked_files);
     RUN_TEST(test_manifest_drops_checked_programs_for_all_buffers);
     return UNITY_END();
 }

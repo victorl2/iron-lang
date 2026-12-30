@@ -8,6 +8,7 @@
 #include "analyzer/intrinsics.h"
 #include "analyzer/generics.h"
 #include "analyzer/method_index.h"
+#include "analyzer/typecheck.h"
 #include "analyzer/types.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_receiver.h"
@@ -970,7 +971,7 @@ static bool visit_direct(Iron_Visitor *v, Iron_Node *n) {
 
 /* ── Purity tiers ───────────────────────────────────────────────────────── */
 
-static EffNode *node_of(EffCtx *c, Iron_Node *decl) {
+static EffNode *node_of(EffCtx *c, const Iron_Node *decl) {
     ptrdiff_t k = hmgeti(c->index, decl);
     return k >= 0 ? &c->nodes[c->index[k].value] : NULL;
 }
@@ -978,13 +979,20 @@ static EffNode *node_of(EffCtx *c, Iron_Node *decl) {
 static bool visit_report(Iron_Visitor *v, Iron_Node *n) {
     EffCtx *c = (EffCtx *)v->ctx;
     if (n->kind == IRON_NODE_COMPTIME) return false;
-    if (n->kind != IRON_NODE_CALL) return true;
-    Iron_CallExpr *ce = (Iron_CallExpr *)n;
-    if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT) return true;
-    Iron_Ident *id = (Iron_Ident *)ce->callee;
-    Iron_Node *d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
-    if (!d || d->kind != IRON_NODE_FUNC_DECL) return true;
-    Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
+    const Iron_Node *d;
+    if (n->kind == IRON_NODE_CALL) {
+        Iron_CallExpr *ce = (Iron_CallExpr *)n;
+        if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT) return true;
+        Iron_Ident *id = (Iron_Ident *)ce->callee;
+        d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+        if (!d || d->kind != IRON_NODE_FUNC_DECL) return true;
+    } else if (c->in_pure && n->kind == IRON_NODE_METHOD_CALL) {
+        /* Use the same target as the edge that propagated its effects. */
+        d = iron_borrow_call_target(c->table, n);
+        if (!d || d->kind != IRON_NODE_METHOD_DECL ||
+            !iron_call_without_receiver((Iron_MethodCallExpr *)n, (const Iron_MethodDecl *)d))
+            return true;
+    } else return true;
     EffNode *e = node_of(c, d);
     if (!e) return true;
     bool io = (e->caps & EFF_IO_LIKE) != 0, gw = (e->caps & EFF_GLOBAL_WRITE) != 0;
@@ -992,20 +1000,20 @@ static bool visit_report(Iron_Visitor *v, Iron_Node *n) {
     if (c->in_pure && (io || gw)) {
         snprintf(msg, sizeof(msg),
                  "cannot call '%s' from a pure method: it %s",
-                 fd->name ? fd->name : "?",
+                 e->label ? e->label : "?",
                  io && gw ? "performs I/O and writes global state"
                  : io ? "performs I/O" : "writes global state");
         iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR,
-                       IRON_ERR_PURE_NON_PURE_CALL, ce->span,
+                       IRON_ERR_PURE_NON_PURE_CALL, n->span,
                        iron_arena_strdup(c->arena, msg, strlen(msg)),
                        "pure methods may only call functions without I/O "
                        "or global writes");
     } else if (!c->in_pure && io) {
         snprintf(msg, sizeof(msg),
                  "cannot call '%s' from a readonly method: it performs I/O",
-                 fd->name ? fd->name : "?");
+                 e->label ? e->label : "?");
         iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR,
-                       IRON_ERR_READONLY_IO, ce->span,
+                       IRON_ERR_READONLY_IO, n->span,
                        iron_arena_strdup(c->arena, msg, strlen(msg)),
                        "readonly methods may not perform I/O, directly or "
                        "through the functions they call");

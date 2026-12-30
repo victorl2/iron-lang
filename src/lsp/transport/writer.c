@@ -135,10 +135,12 @@ void ilsp_writer_destroy(IronLsp_Writer *w) {
     free(w);
 }
 
-void ilsp_writer_start(IronLsp_Writer *w) {
-    if (!w || w->started) return;
-    w->started = true;
-    IRON_THREAD_CREATE(w->thread, writer_thread_main, w);
+int ilsp_writer_start(IronLsp_Writer *w) {
+    if (!w) return EINVAL;
+    if (w->started) return 0;
+    int err = IRON_THREAD_CREATE(w->thread, writer_thread_main, w);
+    w->started = (err == 0);
+    return err;
 }
 
 void ilsp_writer_shutdown(IronLsp_Writer *w) {

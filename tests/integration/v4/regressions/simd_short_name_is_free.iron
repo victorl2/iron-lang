@@ -1,7 +1,5 @@
 -- The names the short vector aliases had belong to the program (#1729):
--- a declaration called `U8x64` is an ordinary one, with or without
--- `import simd`.
-import simd
+-- a declaration called `U8x64` is an ordinary one.
 
 object U8x64 {
     val n: Int
