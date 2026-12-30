@@ -23,7 +23,8 @@
 # form `-- key: value` in the first comment block of a test set:
 #   -- requires-file: PATH   skip the test when PATH does not exist
 #   -- inject: ACTION...     run tests/raylib/xinject with these actions
-#                            while the program runs (keyboard, mouse)
+#                            while the program runs (keyboard, mouse). Its
+#                            standard input ends when xinject finishes.
 #   -- exit: N               the exit status the program must end with
 #   -- stderr: TEXT          text the program's standard error must contain
 #   -- audio: null           play to a device that discards the sound
@@ -174,8 +175,7 @@ run_program() {  # run_program MODE SRC
         if [ -n "${inject}" ]; then
             cat > "${WORK}/${name}/with_input.sh" <<EOF
 #!/bin/sh
-"${WORK}/xinject" ${inject} &
-exec "\$@"
+"${WORK}/xinject" ${inject} | "\$@"
 EOF
             chmod +x "${WORK}/${name}/with_input.sh"
             (cd "${ROOT}" && IRON_RAYLIB_EXIT_AFTER_FRAMES=3000 timeout "${TIMEOUT_S}" \

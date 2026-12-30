@@ -45,7 +45,7 @@ bool iron_generics_is_template(const struct Iron_ObjectIndex *index, Iron_Node *
  * ObjectDecl) for `args`, recording it if new. NULL when an argument has
  * no source spelling (error / unresolved types). */
 const char *iron_generics_request(Iron_Node *decl, Iron_Type **args, int argc,
-                                  Iron_Arena *arena);
+                                  Iron_Span site, Iron_Arena *arena);
 
 /* The template an instance named `mangled` was made from, with its type
  * arguments (so `swap(p)` with `p: Pair[Int]` can bind T). NULL when the

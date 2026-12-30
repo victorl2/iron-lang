@@ -33,7 +33,9 @@ class ReportTest(unittest.TestCase):
             binary.parent.mkdir(parents=True)
             binary.write_text("""#!/bin/sh
 case "$1" in
-    -minimize*) cp "$INPUT" "$INPUT_DIR/min-1" ;;
+    -minimize*) for arg do
+        case "$arg" in -exact_artifact_path=*) cp "$INPUT" "${arg#*=}" ;; esac
+    done ;;
     *) cat "$LOG" >&2 ;;
 esac
 """)
@@ -51,7 +53,7 @@ esac
             (root / "crash-1").write_bytes(data)
             env = dict(os.environ, PATH=tmp + ":" + os.environ["PATH"],
                        LOG=str(root / "stderr"), BODY=str(root / "issue"),
-                       INPUT=str(root / "crash-1"), INPUT_DIR=tmp)
+                       INPUT=str(root / "crash-1"))
             result = subprocess.run(
                 ["bash", script, "--target", target, "--crash-dir", root,
                  "--run-id", "123", "--sha", "1234", "--open-issue"],
@@ -60,6 +62,44 @@ esac
             body = (root / "issue").read_text()
             self.assertIn("Fuzz crash: " + signature, body)
             return signature, body
+
+    def test_minimized_input_belongs_to_this_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "scripts" / SCRIPT.name
+            script.parent.mkdir()
+            shutil.copyfile(SCRIPT, script)
+            binary = root / "build/tests/fuzz/fuzz_comments"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("""#!/bin/sh
+for arg do
+    case "$arg" in -exact_artifact_path=*) out=${arg#*=} ;; esac
+    input=$arg
+done
+case "$1" in
+    -minimize*) case "$(cat "$input")" in
+        original) exit 1 ;;
+        *) printf 'short-' > "$out"; cat "$input" >> "$out" ;;
+    esac ;;
+    *) cat "$input" >> replayed ;;
+esac
+""")
+            binary.chmod(0o755)
+            reports = root / "input files"
+            reports.mkdir()
+            (root / "unrelated").write_text("unrelated\n")
+            (reports / "crash-1").write_text("original\n")
+            cmd = ["bash", script, "--target", "comments", "--crash-dir", reports,
+                   "--run-id", "123", "--sha", "1234"]
+            subprocess.run(cmd, cwd=root, check=True, capture_output=True)
+            replayed = root / "replayed"
+            self.assertEqual(replayed.read_text(), "original\n")
+            (reports / "min-stale").write_text("stale\n")
+            (reports / "crash-2").write_text("second\n")
+            (reports / "timeout-1").write_text("third\n")
+            replayed.write_text("")
+            subprocess.run(cmd, cwd=root, check=True, capture_output=True)
+            self.assertEqual(replayed.read_text().splitlines(), ["original", "short-second", "short-third"])
 
     def test_normalized_frames(self):
         trace = TRACE.replace("ADDR", "aaa")
