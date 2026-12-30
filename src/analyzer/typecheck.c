@@ -4710,27 +4710,6 @@ static Iron_Type *rc_list_type(TypeCtx *ctx, Iron_Type *elem) {
     return iron_type_make_rc(ctx->arena, isym->type);
 }
 
-/* Rewrites `*slot` (an expression of rc list type) into `(*slot).items`,
- * the list itself, so list methods, indexing and iteration apply. */
-static bool rc_list_unwrap_expr(TypeCtx *ctx, Iron_Node **slot) {
-    Iron_Node *e = slot ? *slot : NULL;
-    if (!e || (e->kind != IRON_NODE_IDENT && e->kind != IRON_NODE_FIELD_ACCESS &&
-               e->kind != IRON_NODE_INDEX && e->kind != IRON_NODE_CALL &&
-               e->kind != IRON_NODE_METHOD_CALL))
-        return false;
-    Iron_Type *t = check_expr(ctx, e);
-    if (!type_is_rc_list(t)) return false;
-    Iron_FieldAccess *fa = ARENA_ALLOC(ctx->arena, Iron_FieldAccess);
-    if (!fa) iron_oom_abort("typecheck.c:rc_list_unwrap_expr");
-    memset(fa, 0, sizeof(*fa));
-    fa->span = e->span;
-    fa->kind = IRON_NODE_FIELD_ACCESS;
-    fa->object = e;
-    fa->field = "items";
-    *slot = (Iron_Node *)fa;
-    return true;
-}
-
 /* `Shape.Empty`: testing against a unit variant compares tags only, so it
  * works whatever the other variants carry. */
 static bool is_unit_variant(const Iron_Node *n) {
@@ -5685,6 +5664,36 @@ static Iron_Type *declared_field_type(TypeCtx *ctx, Iron_ObjectDecl *od, Iron_Fi
     ctx->global_scope = global;
     ctx->current_scope = current;
     return t;
+}
+
+/* A method, subscript, len or for on a shared list uses the list in
+ * __RcList[T].items. Check the receiver just once, even when the rewrite
+ * applies. Checking the object of each link twice makes a chain exponential.
+ * The result belongs to this visit only (narrowing and generic instances
+ * can change what a later visit sees). */
+static Iron_Type *check_list_receiver(TypeCtx *ctx, Iron_Node **slot) {
+    Iron_Node *e = *slot;
+    Iron_Type *t = check_expr(ctx, e);
+    if (!type_is_rc_list(t) || !e ||
+        (e->kind != IRON_NODE_IDENT && e->kind != IRON_NODE_FIELD_ACCESS &&
+         e->kind != IRON_NODE_INDEX && e->kind != IRON_NODE_CALL &&
+         e->kind != IRON_NODE_METHOD_CALL))
+        return t;
+    Iron_Type *wrapper = t->rc.inner;
+    Iron_ObjectDecl *od = wrapper->object.decl;
+    Iron_Field *items = od->field_count == 1 ? (Iron_Field *)od->fields[0] : NULL;
+    if (!items || !items->name || strcmp(items->name, "items") != 0) return t;
+    Iron_FieldAccess *fa = ARENA_ALLOC(ctx->arena, Iron_FieldAccess);
+    if (!fa) iron_oom_abort("typecheck.c:check_list_receiver");
+    memset(fa, 0, sizeof(*fa));
+    fa->span = e->span;
+    fa->kind = IRON_NODE_FIELD_ACCESS;
+    fa->object = e;
+    fa->field = "items";
+    fa->resolved_type = wrapper->object.unordered_items
+        ? wrapper->object.unordered_items : declared_field_type(ctx, od, items);
+    *slot = (Iron_Node *)fa;
+    return fa->resolved_type;
 }
 
 /* ── Type tests on bindings other code can replace (#2022) ───────────────── */
@@ -12591,8 +12600,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 ce->arg_count == 1) {
                 Iron_Ident *fn_id = (Iron_Ident *)ce->callee;
                 if (strcmp(fn_id->name, "len") == 0) {
-                    rc_list_unwrap_expr(ctx, &ce->args[0]);   /* len(rc [T]) */
-                    Iron_Type *arg_t = check_expr(ctx, ce->args[0]);
+                    Iron_Type *arg_t = check_list_receiver(ctx, &ce->args[0]);
                     if (arg_t && arg_t->kind == IRON_TYPE_ARRAY) {
                         result = iron_type_make_primitive(IRON_TYPE_INT);
                         ce->resolved_type = result;
@@ -12872,8 +12880,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             /* A receiver that is a call returning nothing is reported
              * below, with the method named (E0220). */
             ctx->member_receiver = mc->object;
-            /* A method on an `rc [T]` handle is a method on its list. */
-            rc_list_unwrap_expr(ctx, &mc->object);
+            Iron_Type *obj_type_mc = check_list_receiver(ctx, &mc->object);
 
             /* `x.__moved()`, written by the standard library only: a generic
              * body cannot say take() of a T, which plain types do not have,
@@ -12882,7 +12889,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 mc->arg_count == 0 &&
                 iron_stdlib_private_in_library(ctx->body_file ? ctx->body_span : mc->span,
                                                ctx->program ? ctx->program->user_source_start_line : 0)) {
-                Iron_Type *mt = check_expr(ctx, mc->object);
+                Iron_Type *mt = obj_type_mc;
                 const Iron_Type *in = mt && mt->kind == IRON_TYPE_NULLABLE ? mt->nullable.inner : mt;
                 /* Not known yet: the instance it comes from is made after this
                  * round. */
@@ -12897,7 +12904,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
 
             if (mc->object && mc->method && strcmp(mc->method, "take") == 0 && mc->arg_count == 0) {
-                Iron_Type *recv_t = check_expr(ctx, mc->object);
+                Iron_Type *recv_t = obj_type_mc;
                 if (is_task_handle(recv_t)) {
                     iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "take()", "consume");
                     /* Taking the handle out of a `var` parameter (or a
@@ -12931,13 +12938,13 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             if (mc->method && mc->object && mc->arg_count > 0 &&
                 (strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0 ||
                  strcmp(mc->method, "set") == 0)) {
-                Iron_Type *lt = check_expr(ctx, mc->object);
+                Iron_Type *lt = obj_type_mc;
                 if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem)
                     check_expected(ctx, &mc->args[mc->arg_count - 1], lt->array.elem, "the element", false);
             }
 
             if (mc->method && strcmp(mc->method, "filter") == 0 && mc->object) {
-                Iron_Type *ct = check_expr(ctx, mc->object);
+                Iron_Type *ct = obj_type_mc;
                 if (ct && ct->kind == IRON_TYPE_ARRAY && nocopy_element(ct->array.elem))
                     iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false,
                                        nocopy_element(ct->array.elem),
@@ -12950,7 +12957,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             if (mc->method && strcmp(mc->method, "copy") == 0 &&
                 mc->arg_count == 0 && mc->object &&
                 !names_type(ctx, mc->object)) {
-                Iron_Type *ct = check_expr(ctx, mc->object);
+                Iron_Type *ct = obj_type_mc;
                 if (ct && ct->kind == IRON_TYPE_OBJECT && ct->object.decl &&
                     !hash_container_kind(ct) &&   /* Map/Set copy is their _clone */
                     !object_declares_method(ctx, ct->object.decl->name, "copy")) {
@@ -13410,7 +13417,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     /* In an interface default this name stands for Self (#1594). */
                     if (ctx->in_iface_default) self_recv0->stands_for_self = true;
                     self_recv0->resolved_sym = concrete0;
-                    self_recv0->resolved_type = concrete0->type;
+                    obj_type_mc = self_recv0->resolved_type = concrete0->type;
                 }
             }
             {
@@ -13421,8 +13428,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     break;
                 }
             }
-            ctx->member_receiver = mc->object;
-            Iron_Type *obj_type_mc = check_expr(ctx, mc->object);
             /* The receiver of a method has no expected type. */
             if (box_lacks_element(obj_type_mc, 0)) {
                 emit_box_without_element(ctx, mc->object->span);
@@ -15396,8 +15401,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 result = idx_e->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
                 break;
             }
-            rc_list_unwrap_expr(ctx, &idx_e->object);
-            Iron_Type *obj_type = check_expr(ctx, idx_e->object);
+            Iron_Type *obj_type = check_list_receiver(ctx, &idx_e->object);
             Iron_Type *idx_type = check_expr(ctx, idx_e->index);
 
             if (reject_opaque_access(ctx, obj_type, idx_e->span)) {
@@ -18914,10 +18918,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             if (fs->is_comptime) break;
             int errs_before = ctx->diags->error_count;
             Iron_Node *saved_for_iterable = ctx->for_iterable;
-            ctx->for_iterable = fs->iterable;  /* the unwrap checks it too */
-            rc_list_unwrap_expr(ctx, &fs->iterable);
             ctx->for_iterable = fs->iterable;
-            Iron_Type *iter_t = check_expr(ctx, fs->iterable);
+            Iron_Type *iter_t = check_list_receiver(ctx, &fs->iterable);
             if (fs->is_parallel) check_pool(ctx, fs->pool_expr, false);
             /* The chunked parallel loop runs over indices, so a list is
              * iterated as `for i in range(len(xs)) parallel { val x = xs[i]
