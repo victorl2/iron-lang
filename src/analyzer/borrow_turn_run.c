@@ -5480,7 +5480,9 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
     const Iron_Node *s = (const Iron_Node *)f;
     Rounds q;
     ptrdiff_t held = arrlen(r->held), temps = arrlen(r->temps);
-    if (over_table(f) && !r->apart.on && calculates(r, s, 0, 0, false, false)) return GO_ON;
+    const Iron_Type *table = over_table(f) ? bare(type_of(f->iterable)) : NULL;
+    /* (A pair it reads is a copy, whose blocks the numbers do not run.) */
+    if (table && !runs_blocks(r, table) && !r->apart.on && calculates(r, s, 0, 0, false, false)) return GO_ON;
     if (!rounds_of(r, f, &q)) {
         (void)stop(r);
         return GO_ON;
