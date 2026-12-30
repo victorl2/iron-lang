@@ -923,6 +923,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->shared_writes);
         h = mix(h, p->hands);
         h = mix(h, p->locked ? 0x6c6f636b6564ull : 0u);
+        h = mix(mix(mix(h, p->receives), p->hands_channel), p->sends);
         if (p->hands_field) h = mix_str(h, p->hands_field);
         h = ways_sig(h, &p->reads);
     }
@@ -933,6 +934,10 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     }
     h = mix(h, ((uint64_t)s->beside_count << 2) | (s->result_locked ? 1u : 0u) | (s->lambda_locks ? 2u : 0u));
     for (int i = 0; i < s->beside_count; i++) h = mix(mix_str(h, s->beside[i].name), (s->beside[i].write ? 2u : 1u) | (s->beside[i].given ? 4u : 0u));
+    h = mix(mix(h, (uint64_t)s->received_count), s->global_receives);
+    h = mix(h, s->global_sends);
+    for (int i = 0; i < s->received_count; i++)
+        h = mix(mix_str(h, s->received[i].name), ((uint64_t)(s->received[i].slot + 1) << 1) | (s->received[i].write ? 1u : 0u));
     h = mix(h, (uint64_t)s->shared_type_count);
     for (int i = 0; i < s->shared_type_count; i++) h = mix_str(h, s->shared_types[i]);
     /* The thread rule names the global and the function that touches it. */

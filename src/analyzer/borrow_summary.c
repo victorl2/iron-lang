@@ -194,6 +194,25 @@ bool iron_borrow_add_beside(Iron_BorrowSummary *s, const char *name, bool write,
     return true;
 }
 
+bool iron_borrow_add_received(Iron_BorrowSummary *s, int slot, const char *name, bool write, Iron_Arena *arena) {
+    int i = 0;
+    for (; i < s->received_count; i++) {
+        int cmp = slot != s->received[i].slot ? (slot < s->received[i].slot ? -1 : 1) : strcmp(name, s->received[i].name);
+        if (!cmp) {
+            if (!write || s->received[i].write) return false;
+            return s->received[i].write = true;
+        }
+        if (cmp < 0) break;
+    }
+    Iron_ReceivedUse *uses = BORROW_ARRAY(arena, Iron_ReceivedUse, (size_t)s->received_count + 1);
+    if (i) memcpy(uses, s->received, (size_t)i * sizeof(*uses));
+    uses[i] = (Iron_ReceivedUse){ slot, summary_string(arena, name, strlen(name)), write };
+    if (i < s->received_count) memcpy(uses + i + 1, s->received + i, (size_t)(s->received_count - i) * sizeof(*uses));
+    s->received = uses;
+    s->received_count++;
+    return true;
+}
+
 bool iron_borrow_add_task_fact(Iron_BorrowSummary *s, Iron_TaskFactKind kind, const char *name,
                                Iron_Span at, Iron_Arena *arena) {
     int i = 0;
@@ -510,6 +529,9 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->locked && !d->locked) d->locked = changed = true;
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
+        if (p->receives & ~d->receives) { d->receives |= p->receives; changed = true; }
+        if (p->hands_channel & ~d->hands_channel) { d->hands_channel |= p->hands_channel; changed = true; }
+        if (p->sends & ~d->sends) { d->sends |= p->sends; changed = true; }
         if (p->hands_field) changed |= iron_borrow_summary_hand_field(d, p->hands_field);
         for (int k = 0; k < p->reads.count; k++)
             changed |= iron_borrow_ways_add(&d->reads, p->reads.list[k], arena);
@@ -529,6 +551,10 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     }
     for (int i = 0; i < src->beside_count; i++)
         changed |= iron_borrow_add_beside(dst, src->beside[i].name, src->beside[i].write, src->beside[i].given, arena);
+    for (int i = 0; i < src->received_count; i++)
+        changed |= iron_borrow_add_received(dst, src->received[i].slot, src->received[i].name, src->received[i].write, arena);
+    if (src->global_receives & ~dst->global_receives) { dst->global_receives |= src->global_receives; changed = true; }
+    if (src->global_sends & ~dst->global_sends) { dst->global_sends |= src->global_sends; changed = true; }
     if (src->result_locked && !dst->result_locked) dst->result_locked = changed = true;
     if (src->lambda_locks && !dst->lambda_locks) dst->lambda_locks = changed = true;
     for (int i = 0; i < src->shared_type_count; i++)

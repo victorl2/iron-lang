@@ -46,6 +46,18 @@ typedef struct {
 /* (stb_ds, added to `*out`; the ways are the summaries' or in `arena`) */
 void iron_borrow_call_reads(const Iron_BorrowSummaries *table, const Iron_Node *call, Iron_Arena *arena,
                             Iron_BorrowCallRead **out);
+/* What a call does to the objects it takes out of a channel that a value it is
+ * given is or leads to (NULL: one of a global), by the name of their type
+ * ("": any): #3898. A callee that does not say writes them. */
+typedef struct {
+    const Iron_Node *value;
+    const char      *name;
+    bool             write;
+    bool             given;    /* by a function that the caller of the function around the call gave it */
+} Iron_BorrowCallReceived;
+/* (stb_ds, added to `*out`; the names are the summaries') */
+void iron_borrow_call_received(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                               Iron_BorrowCallReceived **out);
 /* Is it known that the call writes no object through a handle in what it is
  * given, beyond the handle that an argument is (#3872)? */
 bool iron_borrow_call_leaves_shared(const Iron_BorrowSummaries *table, const Iron_Node *call);

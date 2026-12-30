@@ -120,6 +120,16 @@ typedef struct Iron_BorrowParamSummary {
      * call returns: the function put it there (#3866). Inferred only; the
      * thread rule's alone. */
     bool        locked;
+    /* Where an object goes that the function takes out of a channel the
+     * parameter is or leads to (IRON_BORROW_HANDS_IN_RESULT, and a bit for
+     * each parameter): #3898. Inferred only; the thread rule's alone. */
+    uint64_t    receives;
+    /* The same of the channel itself: what is received there is received from
+     * this one. */
+    uint64_t    hands_channel;
+    /* The parameters on a channel of which the function sends an object that
+     * this one is or leads to. */
+    uint64_t    sends;
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */
     const char *hands_field;
@@ -211,9 +221,26 @@ typedef struct {
     bool        given;
 } Iron_BesideUse;
 
+/* The function reads or writes an object of the type `name` ("": of any) that
+ * it, or a function it calls, takes out of a channel: one that the parameter
+ * of `slot` is or leads to, or a global one (-1) (#3898). */
+typedef struct {
+    int         slot;
+    const char *name;
+    bool        write;
+} Iron_ReceivedUse;
+
 typedef struct Iron_BorrowSummary {
     Iron_TaskFact *task_facts;
     int task_fact_count;
+    /* Sorted by slot and name. Inferred only. */
+    Iron_ReceivedUse *received;
+    int received_count;
+    /* As `receives` and `hands_channel` of a parameter, for the channels of
+     * globals. */
+    uint64_t global_receives;
+    /* As `sends`, for the objects of globals. */
+    uint64_t global_sends;
     /* Sorted by name. Inferred only: a library has no lock around an object
      * of its own. */
     Iron_BesideUse *beside;
@@ -438,6 +465,8 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
 
 /* Adds a use beside a lock (Iron_BesideUse); true when it says more. */
 bool iron_borrow_add_beside(Iron_BorrowSummary *s, const char *name, bool write, bool given, Iron_Arena *arena);
+/* Adds a use of an object out of a channel; true when it says more. */
+bool iron_borrow_add_received(Iron_BorrowSummary *s, int slot, const char *name, bool write, Iron_Arena *arena);
 bool iron_borrow_add_task_fact(Iron_BorrowSummary *s, Iron_TaskFactKind kind, const char *name,
                                Iron_Span at, Iron_Arena *arena);
 

@@ -1413,6 +1413,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/stub_clashes/` (`test_stub_clashes`, `test_stub_clashes_split`) | `//iron:clashes` (#1770): what a library function holds, calls and changes, with one verdict against the stub and against the library's source |
 | `tests/integration/unnamed_global_matrix.py` (`test_unnamed_global_matrix`) | an object that a call reaches through a global (#3856, #3855): 6 kinds of global, 16 ways to it, read and written beside a task, as a race and with an object of its own, from source and against a stub, with the checker off, `on` and `strict`; 20 ways a local object gets to a global unseen, when it is put there, where it comes from, and the correct programs beside them |
 | `tests/integration/held_object_matrix.py` (`test_held_object_matrix_1`, `_2`) | an object that a task's callee uses through a field, beside a call that uses a global's (#3872), and which of them are the function's own (#3873): 1,947 programs, by how it is held, how it gets to the global or does not, what the task does and what the call does, in every mode |
+| `tests/integration/received_object_matrix.py` (`test_received_object_matrix`) | an object that a task's callee takes out of a channel it is given, beside a call that uses a global's (#3898): 592 programs, by how it is taken, what is done with it, where the object on the channel comes from and what the call beside does, in every mode; `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -4700,8 +4701,21 @@ The names of a pattern or of a destructuring may each have any part.
 Always the caller's, so no: a parameter or the `self` of the function the
 question is about, even when it calls itself (another run of it has other
 objects under the same names, `own_callers` and `own_bodies`). Not followed, so no
-too: the object that `reduce` hands from one element to the next, a value handed back by a task, a `var` argument, what a held function value
-returns or is given, a library function whose summary says nothing.
+too: the object that `reduce` hands from one element to the next, a value handed back
+by a task, what a held function value returns, a library function whose summary says
+nothing.
+
+A `var` argument is one more name of the caller's place: what the function assigns
+to the parameter is asked about in the function (`own_enter`), and the call must be
+one whose functions are known. `try` hands its value on. A function given for a
+parameter and run there is read with what the call there gives it (`own_run_given`).
+The `drop` of a channel or a lock, which the runtime writes, keeps nothing
+(`own_runtime_drop`); the blocks of what it holds are asked about by themselves.
+
+`try f()` has two ways out: the value goes on, and the error is one more result of the
+function, asked about as a `return` is. In a lambda, whose result is not followed, the
+answer is no. A parameter of a lambda that a list method runs has what the list holds
+(`own_lambda_param`).
 
 A use made after the task is over is left out as for one object (`after_task`),
 but only while every name on the way is declared inside the loops around the
@@ -4717,8 +4731,68 @@ the task does and by the call beside it. `ROUTES` there has the ways for the
 object to get to code with another name for it, each once with code that puts the
 object in the global and once with code that only reads it.
 
-**Left:** what a function given by name to a list method writes (#3897) and what a
-callee takes out of a channel (#3898) are no use of the task, whatever the object.
+**Left:** what a function given by name to a list method writes (#3897) is no use of
+the task, whatever the object.
+
+### An object that a task's callee takes out of a channel (#3898)
+
+    func work(ch: shared Channel[shared Acc]) { ch.recv().v += 1 }
+
+`work(c)` in a task and `peek()`, which reads `cur.v`, beside it: one object when
+whoever sent it had put it in `cur`. What comes out of a channel was not followed
+(borrow_handles.c), so that two workers of one channel are not one another's race,
+and nothing said that `work` writes anything.
+
+**The facts** are apart from those about what a parameter leads to, which two workers
+would be compared by:
+
+- `received` of a summary: the function, or one it calls, reads or writes an object
+  of that type which it took out of a channel that the parameter of `slot` is or
+  leads to, or out of one of a global (slot -1);
+- `receives` of a parameter, `global_receives` for the globals: such an object goes
+  to the result, or under another parameter;
+- `hands_channel` of a parameter: a channel it leads to goes there (`func src() ->
+  shared Channel[T] { return self.ch }`, an `init` that keeps its argument), so that
+  what the caller takes out of the result is still the parameter's;
+- `sends` of a parameter, `global_sends` for the globals: the object itself is sent on
+  a channel of another parameter (`func mv(a: shared Acc, m: ..) { m.send(a) }`), so
+  that the caller who receives from it has that object.
+
+They are found by the walk that follows handles, with one more state
+(`Handles.received`: what is asked about came out of a channel in the value). A
+`send` on a channel of the function stores the message in it (`Value.sent`), and a
+`recv` there gives it back. A list, a map or a lock of the function that is given the
+object or the channel has it from then on, and a function value hands out what its
+lambda returns (`functions_return`). The error of a `try` is handed on as what is
+returned. For a method of an interface the facts of every implementor are joined
+(`Call.joined`). They are not in a stub: a callee that does not say
+(a stub, a declared summary, an interface that is not all in view, a function value
+nothing shows) writes what any channel it is given carries.
+
+**The comparison** (`received_uses`, `received_meets` in borrow_lent.c). What the calls of
+the task take out of channels is compared with the uses beside it of a
+global's object, by a callee or by the names in the code (`uses_global`: a local has a
+global's object when any statement gives it one, or gives one to another name of the
+same object, `given_by_global`), and the
+calls beside the task with such uses of the task. By the type alone every pool of
+workers would be refused beside a global of the type of its jobs. So the question of
+#3872 is asked of the channel, or of the expression when no binding names it: is
+everything it leads to the function's own (`iron_borrow_reach_stays`)? For a function
+that was given for a parameter and is run there on what is followed (`f(ch.recv())`)
+it reads the functions that the calls on the way give (`own_run_given`).
+
+Two sides that both take an object out of a channel are not compared: each message
+goes to one of them, and a use of an object after it was sent is `check_send`'s.
+
+**Left:** the turns of a parallel `for`, a task that a callee starts, and a parameter that
+is the global's object, used by its name beside the task (#3968); an object that a callee
+sends, used by its own name beside the receiver (#3969); an object that a function value
+returns out of a field (#3970).
+
+Refused though correct: a channel that the function got from its caller, that a
+global has, or that a function value kept in a local sends on, an object used under one lock on both sides, and what the
+list above has for `iron_borrow_reach_stays`, when the type of the message is also a type that a
+global used beside the task leads to.
 
 ### An object put in a lock and used by its own name (#3866)
 
