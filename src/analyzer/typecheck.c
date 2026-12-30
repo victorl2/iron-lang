@@ -18450,6 +18450,11 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                              target_sym->type ? iron_type_to_string(target_sym->type, ctx->arena) : "T");
                     emit_error(ctx, IRON_ERR_PARM_READ_ONLY, as->span, msg,
                                sym_is_lambda_param(target_sym) ? LAMBDA_PARAM_READ_ONLY_HELP : phelp);
+                } else if (sym_is_loop_var(target_sym)) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "cannot assign to loop variable '%s'", target_name);
+                    emit_error(ctx, IRON_ERR_VAL_REASSIGN, as->span, msg,
+                               "use a local var for a changing value inside the loop");
                 } else {
                     char msg[256];
                     snprintf(msg, sizeof(msg),
@@ -19402,12 +19407,13 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                            "a type first, e.g. `val xs: [T] = ...`, and iterate xs");
                 loop_var_type = iron_type_make_primitive(IRON_TYPE_ERROR);
             }
+            /* Match the resolver: neither binding of a for is assignable. */
             tc_define(ctx, fs->var_name, IRON_SYM_VARIABLE, (Iron_Node *)fs, fs->span,
-                      true, loop_var_type);
+                      false, loop_var_type);
             if (fs->var_name2)
                 tc_define(ctx, fs->var_name2, IRON_SYM_VARIABLE, (Iron_Node *)fs, fs->span,
-                          true, loop_var2_type ? loop_var2_type
-                                               : iron_type_make_primitive(IRON_TYPE_ERROR));
+                          false, loop_var2_type ? loop_var2_type
+                                                : iron_type_make_primitive(IRON_TYPE_ERROR));
             /* `for i in range(n)`: i goes from 0 to n - 1 (#2120). */
             if (is_range_call && fs->var_name && !fs->var_name2 &&
                 iron_type_is_integer(loop_var_type)) {
