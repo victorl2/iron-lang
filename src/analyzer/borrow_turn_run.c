@@ -654,6 +654,7 @@ static bool changed_before(Run *r, int obj, const char *name, const Iron_Type *t
 static const Iron_TurnFacts *facts_of(Run *r);
 static bool up_to_order(Run *r, int obj, const char *name, const Iron_Type *type);
 static bool among_many(const Obj *o, const char *name, const Iron_Type *type, Val *v);
+static bool is_whole(const Run *r, int obj);
 
 /* What is at a place of a global that the turn did not write yet. */
 static Val shared_at(Run *r, int obj, const char *name, const Iron_Type *type) {
@@ -980,7 +981,7 @@ static Val copied(Run *r, Val v, bool deep) {
     int renewed = from.renews ? renewed_of(r, from.type) : -1;
     o = &r->objs[at];
     o->lost = from.lost || (from.renews && renewed < 0);
-    o->whole = from.whole && !o->lost;
+    o->whole = !o->lost && is_whole(r, of);
     bool lost = from.renews && renewed < 0;
     /* How often a value is copied is not told, nor so what that does. */
     if (lost && copies_reach_out(r, from.type)) (void)stop(r);

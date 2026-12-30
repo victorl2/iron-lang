@@ -3956,6 +3956,8 @@ does. The order below was measured on compiled programs, and
   itself, or changes a list or a handle that others have, ends the turn
   (`clash_of_events`, `changed`). The same goes for a map that `main` clears or
   goes over before the loop.
+  `turn_rounds_fuzz.py` writes rounds that leave something for the next one, and
+  runs them to see which came first.
 
 A compound assignment ends what its index was read out of with the block: the
 turn is left there. It is left too at a `copy` block of an unnamed value, a

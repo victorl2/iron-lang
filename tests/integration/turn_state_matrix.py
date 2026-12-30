@@ -553,6 +553,8 @@ OWN = {
     "first of a map under a lock": (FIRSTS, "val n = COUNT.get()\n" + LASTLY + "val g = A.lock()\npage.id = 0\nh.clear()\nif M.lock().get() == 1 { put(pages[i % 2]) } else { put(pages[i]) }", None),
     # (the key 0 is not the first one of these six, and the pass begins with it)
     "map that the rounds fill, its length": (SEEN, SIX + "if v == 0 and s.seen.len() == 0 { put(pages[i % 2]) } else { put(pages[i]) }\n    s.seen.put(9, 1)\n}", 48),
+    "map that the rounds fill, its copy": (SEEN, SIX + "if v == 0 and s.seen.copy().len() == 0 { put(pages[i % 2]) } else { put(pages[i]) }\n    s.seen.put(9, 1)\n}", 48),
+    "map that the turn fills, its copy": (SEEN, "val s = SEENS[i]\ns.seen.put(9, 1)\nif s.seen.copy().len() == 0 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
     "map that the rounds fill, a key": (SEEN, SIX + "if v == 0 and not s.seen.has(9) { put(pages[i % 2]) } else { put(pages[i]) }\n    s.seen.put(9, 1)\n}", 48),
     "map that the rounds fill, its values": (SEEN, SIX + "var n = 0\n    for x in s.seen.values() { n += x }\n    if v == 0 and n == 0 { put(pages[i % 2]) } else { put(pages[i]) }\n    s.seen.put(9, 1)\n}", 48),
     "map that the ends fill": (SEEN + "\nobject Fills {\n    val s: shared Seen\n    val k: Int\n    val i: Int\n    drop {\n        if self.k == 0 and self.s.seen.len() == 0 { put(pages[self.i % 2]) } else { put(pages[self.i]) }\n        self.s.seen.put(9, 1)\n    }\n}", "var h: Map[Int, Fills] = Map()\nfor k in range(6) { h.put(k * 8 + 3, Fills(SEENS[i], k, i)) }\nh.clear()", 48),
