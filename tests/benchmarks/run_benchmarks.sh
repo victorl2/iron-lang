@@ -6,6 +6,8 @@
 # runners can use --advisory-thresholds to report noisy performance breaches as
 # warnings while keeping compilation, execution, timeout, timing, and
 # correctness errors fatal.
+# --check-references runs each selected C reference once, including problems
+# skipped on the Iron side. It does not time or save comparisons.
 #
 # Subset mode (2026-07): set IRON_BENCH_PROBLEMS to a comma-separated list of
 # problem directory names to run only those benchmarks, e.g.
@@ -56,6 +58,7 @@ CHECK_REGRESSION=0
 WRITE_JSON=0
 JSON_FILE=""
 COMPARE_MODE=0
+CHECK_REFERENCES=0
 ADVISORY_THRESHOLDS=0
 # --only-parallel / --skip-parallel split the suite into two groups so the CI
 # workflow can run them as separate jobs concurrently. A benchmark is considered
@@ -89,6 +92,10 @@ while [[ $# -gt 0 ]]; do
             COMPARE_MODE=1
             shift
             ;;
+        --check-references)
+            CHECK_REFERENCES=1
+            shift
+            ;;
         --advisory-thresholds)
             ADVISORY_THRESHOLDS=1
             shift
@@ -102,7 +109,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         *)
-            echo "Usage: $0 [--problem NAME] [--verbose] [--save-baseline] [--check-regression] [--json FILE] [--compare] [--advisory-thresholds] [--only-parallel | --skip-parallel]"
+            echo "Usage: $0 [--problem NAME] [--verbose] [--save-baseline] [--check-regression] [--json FILE] [--compare] [--check-references] [--advisory-thresholds] [--only-parallel | --skip-parallel]"
             exit 1
             ;;
     esac
@@ -115,11 +122,16 @@ if [ ! -x "$IRONC" ]; then
     exit 1
 fi
 
-if ! command -v clang &>/dev/null; then
-    echo "ERROR: clang not found in PATH"
+toolchain=$("$IRONC" toolchain path)
+CC="$toolchain/bin/clang"
+if [ ! -x "$CC" ]; then
+    echo "ERROR: pinned clang not found at $CC"
     exit 1
 fi
-CC="clang"
+C_FLAGS=(-std=gnu17 -O3)
+if [[ "$(uname -s)" == Darwin ]]; then
+    C_FLAGS+=(-isysroot "${SDKROOT:-$(xcrun --show-sdk-path)}")
+fi
 
 if ! command -v python3 &>/dev/null; then
     echo "ERROR: python3 is required for portable timeout and memory tracking"
@@ -251,6 +263,10 @@ case "$GROUP_FILTER" in
     sequential) echo "Group: sequential (excluding parallel_*, concurrency_*, spawn_*)" ;;
     *)          echo "Group: all" ;;
 esac
+echo "C: $CC ${C_FLAGS[*]} -lm -lpthread"
+if [ "$CHECK_REFERENCES" -eq 0 ]; then
+    echo "Iron: $IRONC build --release (native -O3)"
+fi
 echo ""
 
 total=0
@@ -301,9 +317,15 @@ for problem_dir in "$PROBLEMS_DIR"/*/; do
 
     # Check for skip field
     skip_val=$(read_config "$config_file" "skip" 2>/dev/null || echo "")
-    if [ "$skip_val" = "true" ]; then
+    if [ "$CHECK_REFERENCES" -eq 0 ] && [ "$skip_val" = "true" ]; then
         skipped=$((skipped + 1))
         results+=("[SKIP] $problem_name: marked as skip in config")
+        continue
+    fi
+
+    if [ ! -s "$expected_file" ]; then
+        results+=("[ERROR] $problem_name: missing or empty expected_output.txt")
+        errors=$((errors + 1))
         continue
     fi
 
@@ -312,7 +334,7 @@ for problem_dir in "$PROBLEMS_DIR"/*/; do
     mkdir -p "$iron_build_dir"
 
     # ── Step 1: Compile C reference ────────────────────────────────────
-    if ! $CC -std=gnu17 -O3 -o "$c_bin" "$c_src" -lm -lpthread 2>"$BENCH_TMPDIR/c_compile_err"; then
+    if ! "$CC" "${C_FLAGS[@]}" -o "$c_bin" "$c_src" -lm -lpthread 2>"$BENCH_TMPDIR/c_compile_err"; then
         echo "[ERROR] $problem_name: C compilation failed"
         if [ $VERBOSE -eq 1 ]; then
             cat "$BENCH_TMPDIR/c_compile_err"
@@ -322,9 +344,23 @@ for problem_dir in "$PROBLEMS_DIR"/*/; do
         continue
     fi
 
+    if [ "$CHECK_REFERENCES" -eq 1 ]; then
+        if ! run_with_timeout "$timeout_sec" "$BENCH_TMPDIR/c_output" "$c_bin"; then
+            results+=("[ERROR] $problem_name: C execution failed or timed out")
+            errors=$((errors + 1))
+        elif ! check_correctness "$(cat "$BENCH_TMPDIR/c_output")" "$expected_file"; then
+            echo "[ERROR] $problem_name: C output incorrect"
+            if [ "$VERBOSE" -eq 1 ]; then head -10 "$BENCH_TMPDIR/c_output"; fi
+            errors=$((errors + 1))
+        else
+            passed=$((passed + 1))
+        fi
+        continue
+    fi
+
     # ── Step 2: Build Iron ─────────────────────────────────────────────
     # ironc outputs binary to cwd with basename of source file, so we cd to a temp dir
-    if ! (cd "$iron_build_dir" && "$IRONC" build "$iron_src" 2>"$BENCH_TMPDIR/iron_compile_err"); then
+    if ! (cd "$iron_build_dir" && "$IRONC" build --release "$iron_src" 2>"$BENCH_TMPDIR/iron_compile_err"); then
         echo "[ERROR] $problem_name: Iron compilation failed"
         if [ $VERBOSE -eq 1 ]; then
             cat "$BENCH_TMPDIR/iron_compile_err"
@@ -346,7 +382,7 @@ for problem_dir in "$PROBLEMS_DIR"/*/; do
     if [ $COMPARE_MODE -eq 1 ]; then
         iron_noopt_dir="$BENCH_TMPDIR/iron_noopt_${problem_name}"
         mkdir -p "$iron_noopt_dir"
-        if (cd "$iron_noopt_dir" && "$IRONC" build --no-optimize "$iron_src" 2>/dev/null); then
+        if (cd "$iron_noopt_dir" && "$IRONC" build --release --no-optimize "$iron_src" 2>/dev/null); then
             iron_noopt_bin="$iron_noopt_dir/main"
         fi
     fi
@@ -354,8 +390,8 @@ for problem_dir in "$PROBLEMS_DIR"/*/; do
     # ── Steps 3-5: Interleaved sampling + correctness ──────────────────
     # Run each binary SAMPLES times, alternating [C, Iron, C, Iron, ...] so
     # both sides experience the same scheduler/cache conditions at each pair.
-    # Sample 0 also measures peak RSS (via /usr/bin/time) and verifies Iron's
-    # output against expected_output.txt. Subsequent samples are timing-only.
+    # Sample 0 also measures peak RSS and verifies both outputs against
+    # expected_output.txt. Subsequent samples are timing-only.
     c_times=()
     iron_times=()
     c_mem_kb=0
@@ -378,6 +414,12 @@ for problem_dir in "$PROBLEMS_DIR"/*/; do
             fi
         fi
         c_output=$(cat "$BENCH_TMPDIR/c_output")
+        if [ "$s" -eq 0 ] && ! check_correctness "$c_output" "$expected_file"; then
+            echo "[ERROR] $problem_name: C output incorrect"
+            if [ "$VERBOSE" -eq 1 ]; then head -5 "$BENCH_TMPDIR/c_output"; fi
+            sample_status="correctness_fail"
+            break
+        fi
         c_sample_ms=$(extract_time_ms "$c_output")
         if [ -z "$c_sample_ms" ]; then
             sample_status="c_timing_fail"
@@ -402,7 +444,7 @@ for problem_dir in "$PROBLEMS_DIR"/*/; do
         iron_output=$(cat "$BENCH_TMPDIR/iron_output")
 
         # Correctness check on sample 0 only (output is deterministic).
-        if [ "$s" -eq 0 ] && [ -f "$expected_file" ]; then
+        if [ "$s" -eq 0 ]; then
             if ! check_correctness "$iron_output" "$expected_file"; then
                 echo "[ERROR] $problem_name: Iron output incorrect"
                 if [ $VERBOSE -eq 1 ]; then
@@ -461,6 +503,11 @@ for problem_dir in "$PROBLEMS_DIR"/*/; do
     if [ $COMPARE_MODE -eq 1 ] && [ -n "$iron_noopt_bin" ] && [ -x "$iron_noopt_bin" ]; then
         if run_with_timeout "$timeout_sec" "$BENCH_TMPDIR/iron_noopt_output" "$iron_noopt_bin"; then
             iron_noopt_output=$(cat "$BENCH_TMPDIR/iron_noopt_output")
+            if ! check_correctness "$iron_noopt_output" "$expected_file"; then
+                results+=("[ERROR] $problem_name: unoptimized Iron output incorrect")
+                errors=$((errors + 1))
+                continue
+            fi
             iron_noopt_ms=$(extract_time_ms "$iron_noopt_output")
         fi
     fi
@@ -535,6 +582,10 @@ if [ "${#results[@]}" -gt 0 ]; then
 fi
 
 echo ""
+if [ "$CHECK_REFERENCES" -eq 1 ]; then
+    echo "C references: $passed/$total passed ($errors errors)"
+    exit "$((errors != 0))"
+fi
 if [ "$ADVISORY_THRESHOLDS" -eq 1 ]; then
     echo "Results: $passed/$total within threshold ($warnings warnings, $errors errors, $skipped skipped)"
 else
