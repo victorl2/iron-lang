@@ -4,7 +4,7 @@
 import raylib
 
 func red_at(x: Int, y: Int) -> UInt8 {
-    val shot = Window.load_image_from_screen()
+    val shot = Window.load_image_from_screen().expect("the screen")
     val red = shot.get_color(Int32(x), Int32(y)).r
     shot.unload()
     return red
@@ -12,15 +12,15 @@ func red_at(x: Int, y: Int) -> UInt8 {
 
 func main() -> Int32 {
     Window.set_trace_log_level(TraceLogLevel.WARNING)
-    Window.init(Int32(200), Int32(200), "receivers")
+    Window.init(Int32(200), Int32(200), "receivers").expect("Window.init")
     val origin = Vector3.zero()
     val up = Vector3.of(Float32(0.0), Float32(1.0), Float32(0.0))
     val one = Vector3.of(Float32(1.0), Float32(1.0), Float32(1.0))
     val cam = Camera3D(Vector3.of(Float32(0.0), Float32(0.0), Float32(10.0)), origin, up, Float32(45.0), CameraProjection.PERSPECTIVE)
 
     val picture = Image.color(Int32(4), Int32(4), RED)
-    val material = Material.default().set_texture(MaterialMapIndex.ALBEDO, picture.to_texture())
-    val again = Material.set_texture(material, MaterialMapIndex.ALBEDO, picture.to_texture())
+    val material = Material.default().set_texture(MaterialMapIndex.ALBEDO, picture.to_texture().expect("the texture"))
+    val again = Material.set_texture(material, MaterialMapIndex.ALBEDO, picture.to_texture().expect("the texture"))
     picture.unload()
 
     val cube = Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0))
@@ -59,7 +59,7 @@ func main() -> Int32 {
         if form == 3 { Model.draw_wires_ex(model, origin, up, Float32(0.0), one, RED) }
         Draw.end_mode_3d()
         Draw.end()
-        val shot = Window.load_image_from_screen()
+        val shot = Window.load_image_from_screen().expect("the screen")
         var red = 0
         for y in range(200) {
             for x in range(200) {

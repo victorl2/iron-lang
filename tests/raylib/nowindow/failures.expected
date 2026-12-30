@@ -1,0 +1,93 @@
+== images
+File(not found no/such.png)
+File(a directory tests)
+Unsupported(CMakeLists.txt, .txt)
+Decode(tests/raylib/assets/bad/huge.qoi, IMAGE: Failed to load image data)
+File(not found no/such.gif)
+File(not found no/such.raw)
+Decode(tests/raylib/assets/good/page.png, the file is shorter than the image)
+Decode(, there are no bytes)
+Decode(, IMAGE: Failed to load image data)
+Unsupported(, .doc)
+Decode(, raylib gives no reason)
+Ok
+exit 0
+== image_writers
+png: File(not found no/such/a.png)
+bmp: File(not found no/such/a.bmp)
+qoi: File(not found no/such/a.qoi)
+raw: File(not found no/such/a.raw)
+h: Unsupported(no/such/a.h, .h)
+doc: Unsupported(no/such/a.doc, .doc)
+File(not found no/such/a.h)
+Empty
+Empty
+Unsupported(, .doc)
+Empty
+Empty
+Rejected(a palette has at least one colour)
+png: Ok
+4x4 230
+bmp: Ok
+4x4 230
+qoi: Ok
+4x4 230
+exit 0
+== waves
+File(not found no/such.wav)
+Unsupported(CMakeLists.txt, .txt)
+Decode(tests/raylib/assets/bad/no_frames.wav, raylib gives no reason)
+Decode(, there are no bytes)
+Decode(, WAVE: Failed to load WAV data)
+Unsupported(, .doc)
+exit 0
+== wave_writers
+wav: File(not found no/such/a.wav)
+qoa: File(not found no/such/a.qoa)
+raw: File(not found no/such/a.raw)
+doc: Unsupported(no/such/a.doc, .doc)
+File(not found no/such/a.h)
+File(not found no/such/a.h)
+exit 0
+== fonts
+File(not found no/such.ttf)
+Unsupported(CMakeLists.txt, .txt)
+Decode(tests/raylib/assets/bad/text.ttf, FONT: Failed to process TTF font data)
+File(not found no/such.ttf)
+Decode(, FONT: Failed to process TTF font data)
+Unsupported(, .doc)
+Decode(, FONT: Failed to process TTF font data)
+Empty
+Rejected(the image has no glyphs between lines of the key colour)
+exit 0
+== musics
+AudioDeviceNotReady
+AudioDeviceNotReady
+AudioDeviceNotReady
+AudioDeviceNotReady
+AudioDeviceNotReady
+AudioDeviceNotReady
+exit 0
+== decompress
+10
+Decode(, the DEFLATE data ends too early)
+Decode(, the DEFLATE data is damaged)
+Decode(, the DEFLATE data ends too early)
+Decode(, the DEFLATE data is damaged)
+exit 0
+== window
+Platform(65550, X11: The DISPLAY environment variable is missing, GLFW: Failed to initialize GLFW)
+ready false should close true
+Rejected(SYSTEM: Provided URL could be potentially malicious, avoid ['] character)
+Rejected(gamepad mappings are given once a window is open)
+exit 0
+== device
+true
+exit 0
+== animations
+File(not found no/such.glb)
+Unsupported(CMakeLists.txt, .txt)
+Decode(tests/raylib/assets/bad/magic_only.iqm, MODEL: [tests/raylib/assets/bad/magic_only.iqm] IQM file is not a valid model)
+0
+1
+exit 0
