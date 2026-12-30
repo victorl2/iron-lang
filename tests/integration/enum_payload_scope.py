@@ -1,5 +1,6 @@
 """Resolve an enum payload in the declaration and its argument in the caller."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -36,8 +37,7 @@ enum Res[T] { Ok(T), Err(Er), Both(T, Er), Byte(UInt8) }
 with tempfile.TemporaryDirectory() as d:
     path = Path(d) / "payload.iron"
     exe = Path(d) / "payload"
-    for text in [PROGRAM, PROGRAM.replace("T.", "Z.").replace("enum T ", "enum Z ").replace("[T,", "[Z,")
-                 .replace("E.", "T.").replace("enum E ", "enum T ").replace(", E]", ", T]")]:
+    for text in [PROGRAM, re.sub(r"\b[TE]\b", lambda m: {"T": "E", "E": "T"}[m[0]], PROGRAM)]:
         path.write_text(text)
         subprocess.run([sys.argv[1], "build", path, "-o", exe], check=True)
         assert subprocess.check_output([exe], text=True) == "9\n4\n7\n"

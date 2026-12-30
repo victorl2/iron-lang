@@ -850,6 +850,17 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
         }
 
         case IRON_TYPE_GENERIC_PARAM:
+            /* A template's Result[T, E] and an instance with user types
+             * named T and E must have distinct keys, also inside composite
+             * arguments. A source type name cannot start with a digit. */
+            if (abi && t->generic_param.name) {
+                size_t n = strlen(t->generic_param.name);
+                char *out = iron_arena_alloc(a, n + 2, 1);
+                if (!out) return "<oom parameter>";
+                out[0] = '0';
+                memcpy(out + 1, t->generic_param.name, n + 1);
+                return out;
+            }
             return t->generic_param.name ? t->generic_param.name : "<T>";
 
         case IRON_TYPE_TUPLE: {
