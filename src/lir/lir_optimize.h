@@ -60,7 +60,6 @@ typedef struct {
     struct { IronLIR_ValueId key; IronLIR_ValueId value; } *heap_array_ids;
     struct { IronLIR_ValueId key; bool value; }           *escaped_heap_ids;
     struct { char *key; int value; }                     *array_param_modes;
-    struct { IronLIR_ValueId key; bool value; }           *revoked_fill_ids;
 
     /* Expression inlining analysis — computed by iron_lir_compute_inline_info().
      * use_counts/inline_eligible/value_block are per-function and reset each func in emit_func_body.

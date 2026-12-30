@@ -17,8 +17,7 @@ func same_handle(a: shared N?, b: shared N?) -> Bool {
     return a == b
 }
 
--- A `weak N?` can only hold null today (#1669).
-func same_weak(a: weak N?, b: weak N?) -> Bool {
+func same_weak(a: weak N, b: weak N) -> Bool {
     return a == b
 }
 
@@ -65,6 +64,6 @@ func main() {
     if eq and a != c {
         println("if")
     }
-    println("weak null {same_weak(null, null)}")
+    println("weak null {same_weak(weak null, weak null)}")
     raw_checks()
 }

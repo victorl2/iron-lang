@@ -1,0 +1,70 @@
+-- A loop over the fields of an object with forty of them. The expansion
+-- counted what it had changed twice over in each round, so the count
+-- overflowed at the thirty-second field. It names the local below.
+
+interface Wide {
+    static func first_missing(last: Int) -> String? {
+        var b = Fields[Self]()
+        comptime for f in fields(Self) {
+            comptime if f.name != "a39" {
+                b.(f) = f.name.len()
+            }
+            comptime if f.name == "a39" {
+                if last > 0 { b.(f) = last }
+            }
+        }
+        return b.missing()
+    }
+}
+
+object Row impl Wide {
+    val a0: Int
+    val a1: Int
+    val a2: Int
+    val a3: Int
+    val a4: Int
+    val a5: Int
+    val a6: Int
+    val a7: Int
+    val a8: Int
+    val a9: Int
+    val a10: Int
+    val a11: Int
+    val a12: Int
+    val a13: Int
+    val a14: Int
+    val a15: Int
+    val a16: Int
+    val a17: Int
+    val a18: Int
+    val a19: Int
+    val a20: Int
+    val a21: Int
+    val a22: Int
+    val a23: Int
+    val a24: Int
+    val a25: Int
+    val a26: Int
+    val a27: Int
+    val a28: Int
+    val a29: Int
+    val a30: Int
+    val a31: Int
+    val a32: Int
+    val a33: Int
+    val a34: Int
+    val a35: Int
+    val a36: Int
+    val a37: Int
+    val a38: Int
+    val a39: Int
+}
+
+func say(name: String?) {
+    if name != null { println(name) } else { println("none") }
+}
+
+func main() {
+    say(Row.first_missing(0))
+    say(Row.first_missing(7))
+}

@@ -148,9 +148,10 @@ fi
 start_ns=$(date +%s%N)
 # The output of a passing test is kept whole in the JUnit file (CTest cuts
 # it at 1024 bytes otherwise): the fixture runners end with their counts,
-# which the report reads from there.
+# which the report reads from there. Give failures the same room for
+# fixture names and diffs when the report prints a retried test (#2512).
 "$script_dir/ctest_with_retry.sh" "$build_dir" "$jobs" "$result_prefix" -L '^quick$' \
-    --test-output-size-passed 1048576 \
+    --test-output-size-passed 1048576 --test-output-size-failed 1048576 \
     > "$build_dir/quick-ctest.log" 2>&1
 ctest_rc=$?
 end_ns=$(date +%s%N)
