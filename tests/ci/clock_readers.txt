@@ -8,7 +8,6 @@
 tests/benchmark/fusible/fusible_bench.iron 24
 tests/benchmark/reflection_hash_bench.iron 4
 tests/benchmark/soa/soa_bench.iron 28
-tests/ci/test_mysql_server.py 2
 tests/compile_fail/caps/time.iron 1
 tests/fuzz/dbg_fuzz.py 5
 tests/fuzz/fmt_fuzz.py 3

@@ -49,12 +49,12 @@ downloads it, and later builds use it.
 
 <!-- unreleased -->
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 26); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 27); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi26 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi27 (prebuilt bridge)
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -235,7 +235,7 @@ command to run:
 
 <!-- unreleased -->
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 26, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi26; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 27, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi27; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
@@ -1220,9 +1220,10 @@ AdamW are the same. The format LibTorch wrote before version 1.5 (a file
 without the key `pytorch_version`) is refused: LibTorch's reader of it
 reads past the parameters when the file holds more buffers than the
 optimizer has parameters. LBFGS keeps vectors as long as all its
-parameters together, so its state is compared by that length only. The
-state of an optimizer over a tied model saves and loads: its parameters
-hold each tensor once.
+parameters together, so its state is compared by length and element
+type. A checkpoint keeps the LBFGS history between steps. The next step
+computes its temporary coefficients again. The state of an optimizer
+over a tied model saves and loads. Its parameters hold each tensor once.
 <!-- /unreleased -->
 
 `step_with` takes a loss closure, `func() -> MlResult[Tensor]`: it zeroes
@@ -1801,7 +1802,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->26<!-- /unreleased --><!-- released: 11 -->) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now <!-- unreleased -->27<!-- /unreleased --><!-- released: 11 -->) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
