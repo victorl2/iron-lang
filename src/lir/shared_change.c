@@ -1171,6 +1171,13 @@ static bool native_notices_cancel(const char *name) {
     return name_starts(name, "Iron_Channel_") && has_suffix(name, "_or_stop");
 }
 
+/* A native that runs the function it is given on a thread of its own: the
+ * audio callbacks of raylib (`task(cb)` in the summary of their method). */
+static bool native_runs_on_thread(const char *name) {
+    return has_suffix(name, "_attach_mixed_processor") || has_suffix(name, "_attach_processor") ||
+           has_suffix(name, "_set_callback");
+}
+
 /* A native that asks tasks to stop: `cancel`, `await_within`, `all` and
  * `race` of a TaskGroup. */
 static bool native_cancels(const char *name) {
@@ -1375,9 +1382,7 @@ static void program_orders_unseen(IronLIR_Module *module, IronLIR_OrderTable *ta
                     /* (one that is given a function value may run it on a
                      * thread of its own) */
                     if (call_gives_function(fn, in)) tasks = true;
-                } else if ((!cf || cf->is_extern || cf->block_count == 0) && !name_starts(name, "Iron_") &&
-                           !name_starts(name, "__hash.") && call_gives_function(fn, in)) {
-                    /* (so may a native that keeps it: an audio callback) */
+                } else if (native_runs_on_thread(name) && call_gives_function(fn, in)) {
                     tasks = true;
                 } else if (native_cancels(name)) {
                     cancels = true;
