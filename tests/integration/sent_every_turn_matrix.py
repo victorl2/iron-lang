@@ -16,6 +16,9 @@ and the question is whether the next turn sends the same object:
   twice, apart  what the numbers and the lists say (#4026): `xs[i % 2]`, a list
             that has one object twice, an object that is put back (reject);
             another number, another object, one turn that sends (accept);
+  body      what changes the list or the field on the way (#4026): each method of a
+            list, a function, a condition, a lambda, another name, and two
+            objects that lead to one;
   unnamed   the channel is in a value that no name has: `Pipe(ch).put(x)`;
   gap       a race that is accepted, with the issue that holds it.
 
@@ -175,8 +178,8 @@ def other():
         A('replaced_by_a_task', program(turns(s('b.a') + '\nval p = spawn("p") {\n    b.a = shared Acc(i)\n    return 1\n}\nprintln("{await p}")'), BOX))
         A('on_a_channel_of_its_own', program(turns((send % 'b.a').replace('ch', 'a') + '\nval z = dr(a)') + '\nfor i in range(4) { ch.send(shared Acc(i)) }', f'val a = {CH}(8)\n' + BOX,
                                              f'func dr(x: {CH}) -> Int {{\n    val c = x.recv()\n    return 1\n}}\n'))
-        # The way around the loop that does not replace it is never taken.
-        A('replaced_in_an_inner_loop', program(turns(s('b.a') + '\nvar d = false\nwhile not d {\n    b.a = shared Acc(i)\n    d = true\n}'), BOX), OVER)
+        # (The run follows the inner loop: it is never left without a new one.)
+        A('replaced_in_an_inner_loop', program(turns(s('b.a') + '\nvar d = false\nwhile not d {\n    b.a = shared Acc(i)\n    d = true\n}'), BOX))
         # Refused before #4005 too: what a method or a callee is given may be what was sent.
         for name, call in (('method', 'b.renew(i)'), ('callee', 'ren(b, i)')):
             A('replaced_by_a_' + name, program(turns(s('b.a') + '\n' + call), 'var b = Nd(shared Acc(0))', 'func ren(var b: Nd, i: Int) { b.renew(i) }\n'), OVER)
@@ -338,13 +341,109 @@ def numbers():
     for into, name, more in ((REJECT, 'twice.unknown.part_of_two', 'b.a = a.a\n'), (OVER, 'apart.unknown.parts_of_their_own', '')):
         into[name] = nds + 'func main() {\n' + ind('val ch = shared Channel[shared Nd](8)\nval a = shared Nd(shared Acc(0))\nval b = shared Nd(shared Acc(1))\n' + more + 'val ns = [a, b]\nval t = spawn("t") { return work(ch) }\n'
             'val u = spawn("u") { return work(ch) }\nfor n in ns { ch.send(n) }\nfor i in range(2) { ch.send(shared Nd(shared Acc(i))) }\nprintln("{await t} {await u}")') + '}\n'
-    GAP['gap.each_by_a_method'] = (4026, program('for k in range(2) { xs.forEach(func(c: shared Acc) { ch.send(c) }) }', two))
+
+
+def bodies():
+    """What a call, a method of the list or a field does to what is sent (#4026)."""
+    two, four = ('var xs = [' + ', '.join(f'shared Acc({i})' for i in range(n)) + ']' for n in (2, 4))
+    send = '\nfor i in range(2) { ch.send(xs[i]) }' + '\nfor i in range(2) { ch.send(shared Acc(i)) }'
+    odd = 'func odd(i: Int) -> Bool { return i < 3 }\n'
+    LIST = '[shared Acc]'
+
+    def R(name, *parts):
+        REJECT['body.' + name] = program(*parts)
+
+    def A(name, *parts):
+        ACCEPT['body.' + name] = program(*parts)
+
+    def G(name, *parts):
+        GAP['gap.' + name] = (4026, program(*parts))
+    # Each change of a list, with an object that is there and with a new one.
+    for name, change in (('set', 'xs.set(1, %s)'), ('insert', 'xs.insert(0, %s)'), ('push', 'xs.clear()\nxs.push(shared Acc(5))\nxs.push(%s)')):
+        same = 'val z = xs[0]\n'
+        R(f'{name}.same', same + change % 'z' + (send if name != 'push' else '\nxs[0] = z' + send), two)
+        A(f'{name}.new', change % 'shared Acc(7)' + send, two)
+    R('pop.same', 'val z = xs.pop()\nxs.push(xs[0])' + send, two)
+    A('pop.put_back', 'val z = xs.pop()\nxs.push(z)' + send, two)
+    A('pop.new', 'val z = xs.pop()\nxs.push(shared Acc(7))' + send, two)
+    R('remove.same', 'xs[3] = xs[0]\nxs.remove(1)\nxs.remove(1)' + send, four)
+    A('remove.apart', 'xs[1] = xs[0]\nxs.remove(1)' + send, four)
+    A('clear', 'xs[1] = xs[0]\nxs.clear()\nfor i in range(2) { xs.push(shared Acc(i)) }' + send, two)
+    # A function that is called.
+    dup = f'func dup(var xs: {LIST}, i: Int) {{ xs[i] = xs[0] }}\n'
+    R('callee.puts', 'dup(xs, 1)' + send, two, dup)
+    A('callee.puts_the_same', 'dup(xs, 0)' + send, two, dup)
+    A('callee.of_a_copy', 'var ys = xs.copy()\ndup(ys, 1)\nprintln("{ys.len()}")' + send, two, dup)
+    R('callee.pushes', 'grow(xs, o, 2)' + send, OBJ + f'\nvar xs: {LIST} = []', f'func grow(var xs: {LIST}, o: shared Acc, n: Int) {{ for i in range(n) {{ xs.push(o) }} }}\n')
+    A('callee.pushes_new', 'grow(xs, 2)' + send, f'var xs: {LIST} = []', f'func grow(var xs: {LIST}, n: Int) {{ for i in range(n) {{ xs.push(shared Acc(i)) }} }}\n')
+    R('callee.makes', '\n' + send, OBJ + '\nval xs = mk(o)', f'func mk(o: shared Acc) -> {LIST} {{ return [o, o] }}\n')
+    A('callee.makes_new', '\n' + send, 'val xs = mk()', f'func mk() -> {LIST} {{ return [shared Acc(1), shared Acc(2)] }}\n')
+    R('callee.gives_it_back', 'val z = first(xs)\nxs[1] = z' + send, two, f'func first(xs: {LIST}) -> shared Acc {{ return xs[0] }}\n')
+    R('callee.of_a_callee', 'over(xs)' + send, two, dup + f'func over(var xs: {LIST}) {{ dup(xs, 1) }}\n')
+    A('callee.recursive', 'down(xs, 2)' + send, two, f'func down(var xs: {LIST}, n: Int) {{\n    if n > 0 {{\n        xs[0] = shared Acc(n)\n        down(xs, n - 1)\n    }}\n}}\n')
+    A('callee.replaces_what_it_put', 'both(xs)' + send, two, f'func both(var xs: {LIST}) {{\n    xs[1] = xs[0]\n    xs[0] = shared Acc(4)\n}}\n')
+    A('callee.returns_before', 'dup2(xs, 1)' + send, two, odd + f'func dup2(var xs: {LIST}, n: Int) {{\n    if n == 1 {{ return }}\n    xs[1] = xs[0]\n}}\n')
+    G('changed_by_a_callee_that_asks', 'dup3(xs, 1)' + send, two, odd + f'func dup3(var xs: {LIST}, n: Int) {{ if odd(n) {{ xs[1] = xs[0] }} }}\n')
+    G('changed_by_a_lambda', 'val one = [1]\none.forEach(func(i: Int) { xs[i] = xs[0] })' + send, two)
+    R('copy.of_a_list', 'val xs = [o, o].copy()' + send, OBJ)
+    A('copy.changed_itself', 'val xs = zs.copy()\nzs[1] = zs[0]\nprintln("{zs.len()}")' + send, two.replace('xs', 'zs'))
+    # A condition before the loop.
+    R('if.puts', 'if odd(1) { xs[1] = xs[0] }' + send, two, odd)
+    R('if.else_puts', 'if odd(4) { println("no") } else { xs[1] = xs[0] }' + send, two, odd)
+    R('if.of_two', 'if odd(9) { println("no") }\nif odd(1) { xs[1] = xs[0] }' + send, two, odd)
+    A('if.one_or_the_other', 'if odd(1) { xs[0] = o } else { xs[1] = o }' + send, OBJ + '\n' + two, odd)
+    A('if.never_both', 'if odd(1) { xs[0] = o }\nif not odd(1) { xs[1] = o }' + send, OBJ + '\n' + two, odd)
+    # A lambda that the list runs for each.
+    R('each.twice', 'for k in range(2) { xs.forEach(func(c: shared Acc) { ch.send(c) }) }', two)
+    R('each.listed', 'xs.forEach(func(c: shared Acc) { ch.send(c) })', OBJ + '\nval xs = [o, o, o, o]')
+    A('each.once', 'xs.forEach(func(c: shared Acc) { ch.send(c) })', four)
+    A('each.of_new_ones', 'for k in range(2) {\n    val xs = [shared Acc(k), shared Acc(k)]\n    xs.forEach(func(c: shared Acc) { ch.send(c) })\n}')
+    REJECT['body.each.twice_of_a_parameter'] = function(f'ch: {CH}, xs: {LIST}', 'for k in range(2) { xs.forEach(func(c: shared Acc) { ch.send(c) }) }', 'ch, xs', two)
+    ACCEPT['body.each.once_of_a_parameter'] = function(f'ch: {CH}, xs: {LIST}', 'xs.forEach(func(c: shared Acc) { ch.send(c) })', 'ch, xs', four)
+    # A list that goes through two functions.
+    g = f'func g(ch: {CH}, xs: {LIST}, n: Int) {{ for i in range(n) {{ ch.send(xs[i]) }} }}\n'
+    REJECT['body.given.two_deep'] = function(f'ch: {CH}, xs: {LIST}', 'g(ch, xs, 4)', 'ch, [o, o, o, o]', decls=g)
+    ACCEPT['body.given.two_deep_the_first'] = function(f'ch: {CH}, xs: {LIST}', 'g(ch, xs, 1)', 'ch, [o, o]', decls=g, rest=REST)
+    # The field of an object that has two names.
+    st = 'object St {\n    var a: shared Acc\n    var s: shared Acc\n    init(a: shared Acc, s: shared Acc) {\n        self.a = a\n        self.s = s\n    }\n    func swap() {\n        val x = self.a\n        self.a = self.s\n        self.s = x\n    }\n}\n'
+    R('name.put_back', turns('ch.send(b.a)\ne.a = e.s'), 'val b = shared St(shared Acc(0), shared Acc(1))\nval e = b', st)
+    R('name.swapped', turns('ch.send(b.a)\nb.swap()'), 'val b = shared St(shared Acc(0), shared Acc(1))', st)
+    A('name.new_by_the_other', turns('b.a = o\ne.a = shared Acc(i)\nch.send(b.a)'), OBJ + '\n' + BOX + '\nval e = b')
+    boxes = f'ch: {CH}, b: shared Nd, e: shared Nd, o: shared Acc'
+    ACCEPT['body.name.two_parameters'] = function(boxes, turns('b.a = o\ne.a = shared Acc(i)\nch.send(b.a)'), 'ch, b, b, o', OBJ + '\n' + BOX)
+    # Two objects that are new, and lead to one.
+    nds = HEAD.replace('use(ch.recv())', 'use(ch.recv().a)').replace('func work(ch: shared Channel[shared Acc])', 'func work(ch: shared Channel[shared Nd])')
+
+    def part(into, name, setup, body, decls=''):
+        into['body.part.' + name] = nds + decls + 'func main() {\n' + ind(
+            f'val ch = shared Channel[shared Nd](8)\n{setup}\nval t = spawn("t") {{ return work(ch) }}\nval u = spawn("u") {{ return work(ch) }}\n{body}\n'
+            'println("{await t} {await u}")') + '}\n'
+    rest = '\nfor i in range(2) { ch.send(shared Nd(shared Acc(i))) }'
+    ns, each = 'var ns = [shared Nd(shared Acc(0)), shared Nd(shared Acc(1))]', 'for i in range(2) { ch.send(ns[i]) }' + rest
+    part(REJECT, 'stored', ns + '\nns[1].a = ns[0].a', each)
+    part(REJECT, 'stored_by_a_callee', ns + '\nlink(ns[1], ns[0])', each, 'func link(n: shared Nd, m: shared Nd) { n.a = m.a }\n')
+    part(REJECT, 'built', OBJ + '\nval ns = [shared Nd(o), shared Nd(o)]', each)
+    part(REJECT, 'of_the_turn', OBJ, turns('val n = shared Nd(shared Acc(1))\nn.a = o\nch.send(n)'))
+    part(REJECT, 'of_no_name', OBJ, turns('ch.send(shared Nd(o))'))
+    part(ACCEPT, 'none', ns, each)
+    part(ACCEPT, 'replaced', ns + '\nns[1].a = ns[0].a\nns[1].a = shared Acc(3)', each)
+    part(ACCEPT, 'replaced_by_a_method', ns + '\nns[1].a = ns[0].a\nns[1].renew(3)', each)
+    given = f'func go(ch: shared Channel[shared Nd], ns: [shared Nd]) {{ for i in range(2) {{ ch.send(ns[i]) }} }}\n'
+    held = {}
+    part(held, 'given', OBJ + '\nval ns = [shared Nd(o), shared Nd(o)]', 'go(ch, ns)' + rest, given)
+    GAP['gap.part_of_two_in_a_given_list'] = (4026, held['body.part.given'])
+    # What the two lead to is a lock, or a channel: threads may share it.
+    for name, typ, make, use in (('lock', 'shared Mutex[Int]', 'shared Mutex(0)', 'n.m.lock().set(n.m.lock().get())'), ('channel', 'shared Channel[Int]', 'shared Channel[Int](8)', 'n.m.send(1)')):
+        use = 'val g = n.m.lock()\n        g.set(g.get() + 1)' if name == 'lock' else use
+        ACCEPT[f'body.part.a_{name}'] = (f'object Bx {{\n    val m: {typ}\n    var v: Int\n    init(m: {typ}) {{\n        self.m = m\n        self.v = 0\n    }}\n}}\n'
+            f'func work(ch: shared Channel[shared Bx]) -> Int {{\n    for i in range(2) {{\n        val n = ch.recv()\n        {use}\n        n.v += 1\n    }}\n    return 1\n}}\nfunc main() {{\n' + ind(
+            f'val ch = shared Channel[shared Bx](8)\nval m = {make}\nval t = spawn("t") {{ return work(ch) }}\nval u = spawn("u") {{ return work(ch) }}\nfor i in range(4) {{ ch.send(shared Bx(m)) }}\nprintln("{{await t}} {{await u}}")') + '}\n')
 
 
 def cells():
     for group in (REJECT, ACCEPT, OVER, GAP):
         group.clear()
-    for part in (same, other, stage, unnamed, numbers):
+    for part in (same, other, stage, unnamed, numbers, bodies):
         part()
     runner.GAPS.clear()
     runner.GAPS.update(GAP)

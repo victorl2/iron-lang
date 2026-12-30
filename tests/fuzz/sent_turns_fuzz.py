@@ -11,7 +11,7 @@ none is, it is correct. The first is a hole when it is accepted. The second,
 refused, is a refusal too many: they are counted, and `--over N` is how many are
 known to be.
 
-    sent_turns_fuzz.py IRONC [--seeds A-B] [--jobs N] [--over N] [--keep DIR] [-v]
+    sent_turns_fuzz.py IRONC [--seeds A-B] [--more] [--jobs N] [--over N] [--keep DIR] [-v]
 
 `--against OLD` adds conditions that a function answers, which the rule does not
 look into. What such a loop sends is not known, so not every race is seen: a hole
@@ -38,6 +38,30 @@ func snd(ch: shared Channel[shared Acc], a: shared Acc) { ch.send(a) }
 func ok(n: Int) -> Bool { return n % 3 != 1 }
 func each(ch: shared Channel[shared Acc], xs: [shared Acc], n: Int) { for i in range(n) { ch.send(xs[i]) } }
 '''
+MORE = '''func put_at(var xs: [shared Acc], i: Int, j: Int) { xs[i] = xs[j] }
+func grow(var xs: [shared Acc], a: shared Acc) { xs.push(a) }
+func grow_new(var xs: [shared Acc], n: Int) { for i in range(n) { xs.push(shared Acc(i)) } }
+func give(n: shared Nd, a: shared Acc) { n.a = a }
+func pass_on(n: shared Nd, m: shared Nd) {
+    val x = m.a
+    give(n, x)
+}
+func pick(xs: [shared Acc], i: Int) -> shared Acc { return xs[i] }
+func both(a: shared Acc) -> [shared Acc] { return [a, shared Acc(1), a] }
+func other(i: Int) -> shared Acc {
+    if i > 1 { return shared Acc(i) }
+    return shared Acc(0)
+}
+func each_of(ch: shared Channel[shared Acc], xs: [shared Acc], n: Int) { each(ch, xs, n) }
+'''
+METHODS = '''    func renew(i: Int) { self.a = shared Acc(i) }
+    func keep(a: shared Acc) {
+        val old = self.a
+        self.a = a
+        if old.v < 0 { println("no") }
+    }
+'''
+INIT = '    init(a: shared Acc) { self.a = a }\n'
 PER_FILE = 40
 
 
@@ -323,6 +347,207 @@ class Case:
         return text
 
 
+class More(Case):
+    """As above, with what else changes a list or a field: the other methods of a
+    list, functions and methods, a second name of an object, objects that lead to
+    others, and `forEach`."""
+
+    def new_box(self, e, a):
+        return {'id': self.fresh(e), 'a': a}
+
+    def place(self):
+        """A `shared Nd`: (text, value)."""
+        r = self.r
+        if r.random() < 0.6:
+            n = r.choice(['b', 'c', 'e'])
+            return n, lambda e: e[n]
+        t, n = self.num()
+        return f'ns[{t}]', lambda e: self.of(e['ns'], n(e))
+
+    @staticmethod
+    def of(items, i):
+        if not 0 <= i < len(items):
+            raise Bad
+        return items[i]
+
+    def obj(self):
+        r = self.r
+        pick = r.random()
+        if pick < 0.35:
+            return 'shared Acc(9)', self.fresh
+        if pick < 0.6:
+            t, n = self.num()
+            return f'xs[{t}]', lambda e: self.of(e['xs'], n(e))
+        if pick < 0.85:
+            t, n = self.place()
+            return f'{t}.a', lambda e: n(e)['a']
+        o = r.choice(['o', 'p'])
+        return o, lambda e: e[o]
+
+    @staticmethod
+    def sends(e, *what):
+        e['sent'].append(set(what))
+
+    def send(self):
+        r = self.r
+        pick = r.random()
+        if self.items and pick < 0.25:
+            c = r.choice(self.items)
+            return [f'ch.send({c})'], lambda e: self.sends(e, e[c])
+        if pick < 0.5:
+            t, n = self.num()
+            return [r.choice(['ch.send(%s)', 'snd(ch, %s)']) % f'xs[{t}]'], lambda e: self.sends(e, self.of(e['xs'], n(e)))
+        if pick < 0.65:
+            t, n = self.place()
+            return [f'ch.send({t}.a)'], lambda e: self.sends(e, n(e)['a'])
+        if pick < 0.8:
+            t, n = self.num()
+
+            def run(e):
+                x = self.of(e['ns'], n(e))
+                self.sends(e, x['id'], x['a'])
+            return [f'cn.send(ns[{t}])'], run
+        if pick < 0.92:
+            n, (t, v), (w, u), two = self.name('n'), self.obj(), self.obj(), r.random() < 0.4
+
+            def make(e):
+                a = v(e)
+                if two:
+                    a = u(e)
+                self.sends(e, self.fresh(e), a)
+            return [f'val {n} = shared Nd({t})'] + ([f'{n}.a = {w}'] if two else []) + [f'cn.send({n})'], make
+        t, v = self.obj()
+        d = self.name('d')
+        return [f'val {d} = {t}', f'ch.send({d})'], lambda e: self.sends(e, v(e))
+
+    def change(self):
+        r = self.r
+        pick = r.random()
+        if self.items:
+            pick = 0.55 + pick * 0.45
+        (t, n), (w, v) = self.num(), self.obj()
+
+        def on_list(do):
+            def run(e):
+                do(e, e['xs'])
+            return run
+        if pick < 0.1:
+            def run(e, xs):
+                x = v(e)
+                self.of(xs, n(e))
+                xs[n(e)] = x
+            return [r.choice([f'xs.set({t}, {w})', f'xs[{t}] = {w}'])], on_list(run)
+        if pick < 0.17:
+            def run(e, xs):
+                x, i = v(e), n(e)
+                if not 0 <= i <= len(xs):
+                    raise Bad
+                xs.insert(i, x)
+            return [f'xs.insert({t}, {w})'], on_list(run)
+        if pick < 0.24:
+            z = self.name('z')
+
+            def run(e, xs):
+                if not xs:
+                    raise Bad
+                x = xs.pop()
+                xs.append(x)
+                xs.append(x)
+            return [f'val {z} = xs.pop()', f'xs.push({z})', f'xs.push({z})'], on_list(run)
+        if pick < 0.29:
+            def run(e, xs):
+                self.of(xs, n(e))
+                del xs[n(e)]
+            return [f'xs.remove({t})'], on_list(run)
+        if pick < 0.36:
+            u, m = self.num()
+
+            def run(e, xs):
+                x = self.of(xs, m(e))
+                self.of(xs, n(e))
+                xs[n(e)] = x
+            return [f'put_at(xs, {t}, {u})'], on_list(run)
+        if pick < 0.43:
+            return [f'grow(xs, {w})'], on_list(lambda e, xs: xs.append(v(e)))
+        if pick < 0.48:
+            k = r.randrange(1, 4)
+            return [f'grow_new(xs, {k})'], on_list(lambda e, xs: xs.extend(self.fresh(e) for _ in range(k)))
+        if pick < 0.52:
+            return ['xs.clear()', f'xs.push({w})'] if w[:2] != 'xs' else ['xs = both(o)'], \
+                (on_list(lambda e, xs: xs.__setitem__(slice(None), [v(e)]) if w[:2] != 'xs' else xs.__setitem__(slice(None), [e['o'], self.fresh(e), e['o']])))
+        if pick < 0.55:
+            z = self.name('z')
+            return [f'val {z} = pick(xs, {t})', f'xs.push({z})'], on_list(lambda e, xs: xs.append(self.of(xs, n(e))))
+        q, m = self.place()
+
+        def give(e):
+            x = v(e)
+            m(e)['a'] = x
+        if pick < 0.72:
+            return [f'{q}.a = {w}'], give
+        if pick < 0.79:
+            return [r.choice([f'give({q}, {w})', f'{q}.keep({w})'])], give
+        if pick < 0.84:
+            u, k = self.place()
+
+            def run(e):
+                m(e)['a'] = k(e)['a']
+            return [f'pass_on({q}, {u})'], run
+        if pick < 0.9:
+            def run(e):
+                m(e)['a'] = self.fresh(e)
+            return [f'{q}.renew(3)'], run
+        if pick < 0.95:
+            return ['o = other(k)'], lambda e: e.__setitem__('o', self.fresh(e))
+        return ['k += 1'], lambda e: e.__setitem__('k', e['k'] + 1)
+
+    def loop(self, depth=0):
+        if self.r.random() < 0.12:
+            c = self.name('c')
+
+            def run(e):
+                for x in list(e['xs']):
+                    self.sends(e, x)
+            return ['xs.forEach(func(%s: shared Acc) { ch.send(%s) })' % (c, c)], run
+        return super().loop(depth)
+
+    def make(self):
+        r = self.r
+        self.items, self.vars, self.nums = [], ['k'], ['k']
+        pick = lambda: r.choice(['shared Acc(1)'] * 5 + ['o', 'p'])
+        items, boxes, alias = [pick() for _ in range(r.randrange(1, 4))], [r.choice(['new'] * 4 + ['b', 'c']) for _ in range(r.randrange(1, 4))], r.choice('bc')
+        inner = [pick() for _ in boxes]
+        before = [self.change() for _ in range(r.choice([0, 1, 1, 2]))]
+        parts = before + [self.loop()]
+        if r.random() < 0.15:
+            m = r.randrange(1, 4)
+            parts.append(([f'each_of(ch, xs, {m})'], lambda e: [self.sends(e, self.of(e['xs'], i)) for i in range(m)]))
+        lines, run = self.seq(parts)
+
+        def whole():
+            e = {'#': 2, 'o': 1, 'p': 2, 'k': 0, 'done': False, 'sent': []}
+            value = lambda x: e[x] if x in ('o', 'p') else self.fresh(e)
+            e['b'], e['c'] = self.new_box(e, self.fresh(e)), self.new_box(e, self.fresh(e))
+            e['e'] = e[alias]
+            e['xs'] = [value(x) for x in items]
+            e['ns'] = [e[x] if x != 'new' else self.new_box(e, value(a)) for x, a in zip(boxes, inner)]
+            try:
+                run(e)
+            except Return:
+                pass
+            return e['sent']
+        try:
+            sent = whole()
+        except Bad:
+            self.twice = None
+        else:
+            self.twice = sum(map(len, sent)) != len(set().union(*sent))
+        listed = ', '.join(x if x != 'new' else f'shared Nd({a})' for x, a in zip(boxes, inner))
+        head = ['var o = shared Acc(0)', 'val p = shared Acc(0)', f'var xs: [shared Acc] = [{", ".join(items)}]', 'val b = shared Nd(shared Acc(2))',
+                'val c = shared Nd(shared Acc(3))', f'val e = {alias}', f'var ns: [shared Nd] = [{listed}]', 'var k = 0', 'var done = false']
+        return '\n'.join(self.ind(head + lines))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('ironc')
@@ -332,9 +557,10 @@ def main():
     ap.add_argument('--keep')
     ap.add_argument('--against')
     ap.add_argument('-v', action='store_true')
+    ap.add_argument('--more', action='store_true', help='functions, methods, every change of a list and objects that lead to others')
     a = ap.parse_args()
     first, last = map(int, a.seeds.split('-'))
-    cases = [(s, c) for s in range(first, last + 1) for c in [Case(s, bool(a.against))] if c.twice is not None]
+    cases = [(s, c) for s in range(first, last + 1) for c in [(More if a.more else Case)(s, bool(a.against))] if c.twice is not None]
     worse = []
     with tempfile.TemporaryDirectory(prefix='sent_turns_') as tmp:
         work = a.keep or tmp
@@ -342,18 +568,24 @@ def main():
 
         def one(at):
             part = cases[at:at + PER_FILE]
-            text, line, where = HEAD, HEAD.count('\n'), []
+            head = HEAD.replace(INIT, INIT + METHODS) + MORE if a.more else HEAD
+            text, line, where = head, head.count('\n'), []
+            line0 = line
+            cn, given = (', cn: shared Channel[shared Nd]', ', cn') if a.more else ('', '')
             for seed, c in part:
-                t = f'func f{seed}(ch: shared Channel[shared Acc]) {{\n{c.text}\n}}\n'
+                t = f'func f{seed}(ch: shared Channel[shared Acc]{cn}) {{\n{c.text}\n}}\n'
                 where.append((line + 1, line + t.count('\n'), seed, c))
                 text += t
                 line += t.count('\n')
             text += 'func work(ch: shared Channel[shared Acc]) -> Int {\n    val a = ch.recv()\n    a.v += 1\n    return a.v\n}\nfunc main() {\n    val ch = shared Channel[shared Acc](64)\n' \
-                    '    val t = spawn("t") { return work(ch) }\n    val u = spawn("u") { return work(ch) }\n' + ''.join(f'    f{s}(ch)\n' for s, _ in part) + '    println("{await t} {await u}")\n}\n'
+                    '    val t = spawn("t") { return work(ch) }\n    val u = spawn("u") { return work(ch) }\n' + ('    val cn = shared Channel[shared Nd](64)\n    val w = spawn("w") { return cn.recv().a.v }\n' if cn else '') + ''.join(f'    f{s}(ch{given})\n' for s, _ in part) + '    println("{await t} {await u}")\n' + ('    println("{await w}")\n' if cn else '') + '}\n'
             path = os.path.join(work, f'sent_turns_{part[0][0]}.iron')
             with open(path, 'w') as f:
                 f.write(text)
             hits, other = read(a.ironc, path)
+            # (Another rule refuses the program: a field lent to a call that changes it.)
+            where = [w for w in where if not (a.more and any(w[0] <= at <= w[1] for at, _ in other))]
+            other = [t for at, t in other if not a.more or at <= line0]
             if a.against:
                 old, _ = read(a.against, path)
                 worse.extend(w[2:] for w in where if not w[3].twice and any(w[0] <= h <= w[1] for h in hits) and not any(w[0] <= h <= w[1] for h in old))
@@ -368,9 +600,9 @@ def main():
                 if m[1] == 'E0379':
                     hits.add(int(m[3]))
                 else:
-                    other.append(f'{path}: {m[1]}{m[2]}')
+                    other.append((int(m[3]), f'{path}: {m[1]}{m[2]}'))
             if r.returncode not in (0, 1) or (r.returncode and not hits and not other):
-                other.append(f'{path}: exit {r.returncode}: {out[-300:]}')
+                other.append((0, f'{path}: exit {r.returncode}: {out[-300:]}'))
             return hits, other
         with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
             answers = list(pool.map(one, range(0, len(cases), PER_FILE)))

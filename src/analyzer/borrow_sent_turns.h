@@ -5,6 +5,7 @@
 
 #include <stdbool.h>
 
+#include "analyzer/types.h"
 #include "parser/ast.h"
 
 /* Is what the expression makes a new object, that nothing else names? */
@@ -13,7 +14,26 @@ typedef enum {
     IRON_SENT_NEW,
     IRON_SENT_NEW_ALONE   /* ... and that leads to no other object, now or later */
 } Iron_SentNew;
-typedef Iron_SentNew (*Iron_SentNewFn)(void *ctx, const Iron_Node *e);
+
+/* A call that runs one body, which can be read: what each parameter is given,
+ * and the value whose method it is. `self`: the parameter that has it, or NULL. */
+typedef struct {
+    const Iron_Node *decl;
+    Iron_Node      **params, **args;
+    int              count;
+    const Iron_Node *receiver, *self;
+} Iron_SentCall;
+
+/* What the run asks of the rule. */
+typedef struct {
+    void *ctx;
+    Iron_SentNew (*is_new)(void *ctx, const Iron_Node *e);
+    bool (*call)(void *ctx, const Iron_Node *call, Iron_SentCall *out);
+    /* Is the task one that changes no object the code around it has? */
+    bool (*task)(void *ctx, const Iron_Node *spawn);
+    /* May two threads not both have a handle of the type? */
+    bool (*matters)(void *ctx, const Iron_Type *t);
+} Iron_SentAsk;
 
 /* What a call gives a parameter: a number, or a list by a number for each
  * object, -1 for one that is not known. */
@@ -26,6 +46,7 @@ typedef struct {
 
 typedef struct {
     bool same_object;   /* two turns certainly send one object, whatever names it */
+    bool same_part;     /* ... or two objects that lead to one */
     bool surely;        /* ... and nothing that is not known came between */
     bool same_place;    /* two turns read it at one place, with the same numbers */
     bool apart;         /* no two turns send one object: one turn alone sends, or
@@ -34,12 +55,11 @@ typedef struct {
 } Iron_SentTurns;
 
 /* What `arg` is each time that `at`, a call in the body of `decl`, is reached.
- * `given` (stb_ds, or NULL) is what parameters of `decl` are given. `steps` is what the questions of one function may cost, and
- * gets what is left of it. `value` (or NULL) gets what
+ * `given` (stb_ds, or NULL) is what parameters of `decl` are given. `steps` is what the
+ * questions of one function may cost, and gets what is left of it. `value` (or NULL) gets what
  * `arg` is, where that is a number or a list. */
 Iron_SentTurns iron_borrow_sent_turns(const Iron_Node *decl, const Iron_Node *at, const Iron_Node *arg,
-                                      const Iron_SentGiven *given,
-                                      Iron_SentNewFn is_new, void *ctx, int *steps, Iron_SentGiven *value);
+                                      const Iron_SentGiven *given, const Iron_SentAsk *ask, int *steps, Iron_SentGiven *value);
 
 /* Does the function give the local (a `val`, or a `var` that is assigned
  * nowhere and given to no `var` parameter) one value for its whole life? */

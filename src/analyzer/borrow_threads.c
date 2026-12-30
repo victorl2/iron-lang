@@ -15331,7 +15331,7 @@ static bool sent_every_turn(Ctx *c, const Iron_Node *send, const Iron_Node *arg,
     if (!runs_again(c, send) || iron_borrow_run_block(send) || (by && by->returned)) return false;
     if (turns->apart) return false;
     bool part = by && sends_a_part(c, arg, by->channel);
-    if (turns->same_object && !part) return true;
+    if ((turns->same_object || turns->same_part) && !part) return true;
     SentPlace p = { .c = c, .value = arg, .part = part, .counted = turns->same_place };
     bool again = false;
     /* (The callee may put another one there itself.) */
@@ -15373,11 +15373,79 @@ static int *sent_steps(Ctx *c) {
     return &c->sent_steps;
 }
 
+/* A call that runs one body, for borrow_sent_turns.c. */
+static bool sent_call(void *ctx, const Iron_Node *call, Iron_SentCall *out) {
+    const Ctx *c = ctx;
+    if (!call || (!call_node(call) && call->kind != IRON_NODE_CONSTRUCT) || dispatched(c, call)) return false;
+    CallArgs a = call_args(c->summaries, call);
+    if (!a.decl || iron_borrow_decl_is_foreign(a.decl)) return false;
+    memset(out, 0, sizeof(*out));
+    out->decl = a.decl;
+    out->params = a.params;
+    out->args = a.args;
+    out->count = a.count;
+    const Iron_MethodDecl *md = a.decl->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)a.decl : NULL;
+    /* (An argument that is left out is a default: not looked at.) */
+    if (a.count != (md ? md->param_count - a.first : ((const Iron_FuncDecl *)a.decl)->param_count)) return false;
+    if (md && a.first > 0) out->self = md->params[0];
+    if (call->kind == IRON_NODE_METHOD_CALL) out->receiver = iron_call_receiver(call, a.decl);
+    return true;
+}
+
+/* Does the task have only numbers, text and channels, and touch no global? Then
+ * it changes nothing that the code around it has. (What it takes out of a
+ * channel is its own.) */
+typedef struct { const Ctx *c; bool other; } TaskReach;
+
+static bool task_reach_visit(Iron_Visitor *v, Iron_Node *n) {
+    TaskReach *k = v->ctx;
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) k->other = true;
+    const Iron_BlockRun *runs = iron_borrow_runs_of(n);
+    if (arrlen(runs)) k->other = true;
+    if (!k->other && n->kind == IRON_NODE_IDENT) {
+        const Iron_Symbol *s = ((const Iron_Ident *)n)->resolved_sym;
+        const Iron_Type *t = referred_type(node_type(n));
+        if (!s || global_of((const Iron_Ident *)n)) k->other = true;
+        else if (s->sym_kind != IRON_SYM_FUNCTION && s->sym_kind != IRON_SYM_TYPE && !type_inert(t) && !is_named_object(t, "Channel")) k->other = true;
+    }
+    if (!k->other && call_node(n)) {
+        const Iron_Node *d = iron_borrow_call_target(k->c->summaries, n);
+        const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(k->c->summaries, d) : NULL;
+        const Iron_Type *on = n->kind == IRON_NODE_METHOD_CALL ? referred_type(node_type(((const Iron_MethodCallExpr *)n)->object)) : NULL;
+        const Iron_Symbol *f = n->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)n)->callee && ((const Iron_CallExpr *)n)->callee->kind == IRON_NODE_IDENT
+                                   ? ((const Iron_Ident *)((const Iron_CallExpr *)n)->callee)->resolved_sym : NULL;
+        bool built_in = is_named_object(on, "Channel") || (f && !f->decl_node && f->sym_kind == IRON_SYM_FUNCTION);
+        if (!built_in && (!s || dispatched(k->c, n) || s->incomplete || s->detaches || !reads_plain_globals(s) || s->writes_globals ||
+                          s->written_global_count || s->changed_global_count || s->touches_guarded || s->runs_unknown))
+            k->other = true;
+    }
+    return !k->other;
+}
+
+static bool sent_task(void *ctx, const Iron_Node *spawn) {
+    TaskReach k = { ctx, false };
+    Iron_Visitor v = { &k, task_reach_visit, NULL };
+    if (((const Iron_SpawnStmt *)spawn)->body) iron_ast_walk(((const Iron_SpawnStmt *)spawn)->body, &v);
+    return !k.other;
+}
+
+static bool sent_matters(void *ctx, const Iron_Type *t) {
+    (void)ctx;
+    Iron_ThreadPart part;
+    return iron_thread_unsafe_type(t, false, false, &part);
+}
+
+static Iron_SentTurns ask_turns(Ctx *c, const Iron_Node *decl, const Iron_Node *at, const Iron_Node *arg, const Iron_SentGiven *given,
+                                Iron_SentGiven *value) {
+    Iron_SentAsk ask = { c, new_object, sent_call, sent_task, sent_matters };
+    return iron_borrow_sent_turns(decl, at, arg, given, &ask, sent_steps(c), value);
+}
+
 /* What the turns of the loops around the send give it. */
 static Iron_SentTurns turns_of(Ctx *c, const Iron_Node *send, const Iron_Node *arg) {
     Iron_SentTurns none = { 0 };
     if (!runs_again(c, send) || iron_borrow_run_block(send)) return none;
-    return iron_borrow_sent_turns(c->fn->decl, send, arg, NULL, new_object, c, sent_steps(c), NULL);
+    return ask_turns(c, c->fn->decl, send, arg, NULL, NULL);
 }
 
 static bool check_sent_every_turn(Ctx *c, const Iron_Node *send, const Iron_Node *arg, const CallSend *by, const Iron_SentTurns *turns) {
@@ -15388,13 +15456,18 @@ static bool check_sent_every_turn(Ctx *c, const Iron_Node *send, const Iron_Node
     const void *object = object_of_handle(arg);
     const char *type = object ? type_name_of(object) : NULL;
     if (by) snprintf(how, sizeof(how), " by `%s`", callee_label(by->callee, callee, sizeof(callee)));
-    if (type)
+    if (turns->same_part && !turns->same_object)
+        snprintf(msg, sizeof(msg), "`%s` is another object each time it is sent on a channel%s, but two of them lead to one object: two threads may "
+                 "take it, and both write it", place, how);
+    else if (type)
         snprintf(msg, sizeof(msg), "`%s` is sent on a channel%s every time this is reached: two threads may take the one `shared %s`, and both write it",
                  place, how, type);
     else
         snprintf(msg, sizeof(msg), "an object of `%s` is sent on a channel%s every time this is reached: two threads may take the one object, and both "
                  "write it", place, how);
-    if (type) snprintf(help, sizeof(help), "send an object of its own each time, or share it as `Mutex[%s]`", type);
+    if (turns->same_part && !turns->same_object)
+        snprintf(help, sizeof(help), "give each its own, or keep what the threads share in a `Mutex`");
+    else if (type) snprintf(help, sizeof(help), "send an object of its own each time, or share it as `Mutex[%s]`", type);
     else snprintf(help, sizeof(help), "send an object of its own each time, or keep what the threads share in a `Mutex`");
     Iron_Span none;
     memset(&none, 0, sizeof(none));
@@ -15745,14 +15818,18 @@ static void check_sent_twice(Ctx *c) {
     arrfree(k.found);
 }
 
-/* `f(ch, xs)`, with one object in `xs` twice, where a loop of `f` sends an
- * element on each turn. */
+/* `f(ch, xs)`, with one object in `xs` twice, where a loop of `f`, or of a
+ * function that `f` gives the list to, sends an element on each turn. */
 typedef struct {
     Ctx *c;
     const Iron_Node *decl;
     const Iron_SentGiven *given;   /* stb_ds */
+    int depth;
     bool twice;
 } GivenList;
+
+enum { GIVEN_DEPTH = 6 };
+static bool given_twice(Ctx *c, const Iron_Node *in, const Iron_SentGiven *known, const Iron_Node *call, int depth);
 
 /* May the channel be one that the function made for itself? */
 static bool made_here(const Iron_Node *ch) {
@@ -15767,7 +15844,7 @@ static bool given_list_visit(Iron_Visitor *v, Iron_Node *n) {
     if (g->twice) return false;
     const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
     if (mc && mc->method && iron_channel_sends(mc->method) && mc->arg_count > 0 && is_named_object(node_type(mc->object), "Channel")) {
-        if (!made_here(mc->object)) g->twice = iron_borrow_sent_turns(g->decl, n, mc->args[0], g->given, new_object, g->c, sent_steps(g->c), NULL).surely;
+        if (!made_here(mc->object)) g->twice = ask_turns(g->c, g->decl, n, mc->args[0], g->given, NULL).surely;
     } else if (call_node(n)) {
         const Iron_Node *d = iron_borrow_call_target(g->c->summaries, n);
         bool own = false;
@@ -15776,50 +15853,51 @@ static bool given_list_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_BorrowSummary *s = d && !own && !dispatched(g->c, n) ? iron_borrow_summary_of(g->c->summaries, d) : NULL;
         for (int slot = 0; s && !g->twice && slot < s->param_count; slot++) {
             const Iron_Node *x = s->params[slot].sends ? arg_of_slot(g->c, n, slot) : NULL;
-            if (x && object_of_handle(x)) g->twice = iron_borrow_sent_turns(g->decl, n, x, g->given, new_object, g->c, sent_steps(g->c), NULL).surely;
+            if (x && object_of_handle(x)) g->twice = ask_turns(g->c, g->decl, n, x, g->given, NULL).surely;
         }
+        if (s && !g->twice) g->twice = given_twice(g->c, g->decl, g->given, n, g->depth + 1);
     }
     return !g->twice;
 }
 
-static bool check_given_list(Ctx *c, const Iron_Node *call, const Iron_Node *arg, const CallSend *by) {
-    const Iron_Type *t = node_type(arg);
-    if (!by->callee || by->slot < 0 || !t || t->kind != IRON_TYPE_ARRAY || dispatched(c, call)) return false;
-    Iron_Node **params;
-    int n = 0;
-    if (by->callee->kind == IRON_NODE_FUNC_DECL) {
-        params = ((const Iron_FuncDecl *)by->callee)->params;
-        n = ((const Iron_FuncDecl *)by->callee)->param_count;
-    } else if (by->callee->kind == IRON_NODE_METHOD_DECL) {
-        params = ((const Iron_MethodDecl *)by->callee)->params;
-        n = ((const Iron_MethodDecl *)by->callee)->param_count;
-    } else {
-        return false;
+/* Is a list that `call`, in the body of `in`, gives one that has an object twice,
+ * both of which are then sent? `known`: what `in` was given itself. */
+static bool given_twice(Ctx *c, const Iron_Node *in, const Iron_SentGiven *known, const Iron_Node *call, int depth) {
+    Iron_SentCall to;
+    if (depth > GIVEN_DEPTH || !sent_call(c, call, &to)) return false;
+    bool lists = false;
+    for (int k = 0; k < to.count; k++) {
+        const Iron_Type *t = to.args[k] ? node_type(to.args[k]) : NULL;
+        lists |= t && t->kind == IRON_TYPE_ARRAY && object_of_type(t->array.elem);
     }
+    if (!lists) return false;
     /* What the call gives, as far as it is known here. */
-    const Iron_BorrowSummary *of = iron_borrow_summary_of(c->summaries, by->callee);
     Iron_SentGiven *given = NULL;
     bool twice = false;
-    for (int k = 0; k < n; k++) {
-        int slot = iron_borrow_summary_slot(of, by->callee, k);
-        const Iron_Node *x = slot >= 0 ? arg_of_slot(c, call, slot) : NULL;
-        const Iron_Type *xt = x ? node_type(x) : NULL;
-        if (!x || !xt || (xt->kind != IRON_TYPE_INT && slot != by->slot)) continue;
+    for (int k = 0; k < to.count; k++) {
+        const Iron_Type *t = to.args[k] ? node_type(to.args[k]) : NULL;
+        if (!t || (t->kind != IRON_TYPE_INT && !(t->kind == IRON_TYPE_ARRAY && object_of_type(t->array.elem)))) continue;
         Iron_SentGiven value;
-        (void)iron_borrow_sent_turns(c->fn->decl, call, x, NULL, new_object, c, sent_steps(c), &value);
-        value.param = params[k];
-        for (ptrdiff_t a = 0; slot == by->slot && a < arrlen(value.objects); a++)
+        (void)ask_turns(c, in, call, to.args[k], known, &value);
+        value.param = to.params[k];
+        for (ptrdiff_t a = 0; a < arrlen(value.objects); a++)
             for (ptrdiff_t b = 0; !twice && value.objects[a] >= 0 && b < a; b++) twice = value.objects[a] == value.objects[b];
         arrput(given, value);
     }
-    GivenList g = { c, by->callee, given, false };
+    GivenList g = { c, to.decl, given, depth, false };
     if (twice) {
         Iron_Visitor v = { &g, given_list_visit, NULL };
-        iron_ast_walk((Iron_Node *)by->callee, &v);
+        iron_ast_walk((Iron_Node *)to.decl, &v);
     }
     for (ptrdiff_t k = 0; k < arrlen(given); k++) arrfree(given[k].objects);
     arrfree(given);
-    if (!g.twice) return false;
+    return g.twice;
+}
+
+static bool check_given_list(Ctx *c, const Iron_Node *call, const Iron_Node *arg, const CallSend *by) {
+    const Iron_Type *t = node_type(arg);
+    if (!by->callee || by->slot < 0 || !t || t->kind != IRON_TYPE_ARRAY) return false;
+    if (!given_twice(c, c->fn->decl, NULL, call, 0)) return false;
     if (!report_once(c, arg)) return true;
     char msg[480], callee[160], place[160];
     snprintf(msg, sizeof(msg), "`%s` has one object more than once, and `%s` sends an element of it on a channel each time: two threads may take the "
@@ -15878,7 +15956,11 @@ static void check_sent_value(Ctx *c, const Iron_Node *send, const Iron_Node *arg
         arrfree(c->also);
         c->also = NULL;
         if (!later) {
-            check_sent_from(c, send, arg, by, known, names);
+            /* What the turns are known to give a local: two that lead to one. */
+            const Iron_MethodCallExpr *in_place = by || send->kind != IRON_NODE_METHOD_CALL ? NULL : (const Iron_MethodCallExpr *)send;
+            if (!((turns->same_object || turns->same_part) && (!in_place || !channel_stays_here(c, in_place->object)) &&
+                  check_sent_every_turn(c, send, arg, by, turns)))
+                check_sent_from(c, send, arg, by, known, names);
             arrfree(names);
             return;
         }
