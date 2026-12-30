@@ -233,6 +233,8 @@ def more():
 # the use of the object `e`.
 SHAPES = {
     'global': ('val GL = Mutex(FROM)\nfunc g() { HIT(GL.lock().get()) }\n', '', 'g()'),
+    'global_made_by_init': ('object Slot {\n    val m: shared Mutex[shared Acc]\n    val n: Int\n    init() {\n        self.n = 1\n        self.m = shared Mutex(FROM)\n    }\n}\nval SL = shared Slot()\nfunc g() { HIT(SL.m.lock().get()) }\n', '', 'g()'),
+    'global_made_by_init_method': ('object Slot {\n    val m: shared Mutex[shared Acc]\n    val n: Int\n    init() {\n        self.n = 1\n        self.m = shared Mutex(FROM)\n    }\n}\nval SL = shared Slot()\npatch object Slot {\n    readonly func go() { HIT(self.m.lock().get()) }\n}\nfunc g() { SL.go() }\n', '', 'g()'),
     'global_in_place': ('val GL = Mutex(FROM)\n', '', 'HIT(GL.lock().get())'),
     'global_var': ('var GL = shared Mutex(FROM)\nfunc g() { HIT(GL.lock().get()) }\n', '', 'g()'),
     'global_list': ('val LS = [shared Mutex(FROM)]\nfunc g() { HIT(LS[0].lock().get()) }\n', '', 'g()'),
@@ -277,6 +279,23 @@ LEAKS = {
     'only_used': ('func lk() {\n    val l = GL.lock()\n    val q = l.get()\n    q.up()\n    l.set(shared Acc(5))\n    z_of(see(q))\n}\n', False),
     'only_another': ('func lk() { cur = shared Acc(6) }\n', False),
 }
+# The same for a lock that `init` puts in a field: (more of the object `Slot`, what
+# `init` makes the lock around, code run before the two sides, does it leak).
+FIELD_LEAKS = {
+    'kept_by_a_callee': ('', 'shared Acc(2)', 'func keep(a: shared Acc) { cur = a }\nfunc lk() {\n    val l = SL.m.lock()\n    keep(l.get())\n}\n', True),
+    'put_and_kept': ('', 'shared Acc(2)', 'func lk() {\n    val a = shared Acc(3)\n    SL.m.lock().set(a)\n    cur = a\n}\n', True),
+    'put_by_another_name': ('', 'shared Acc(2)', 'func lk() {\n    val o = SL\n    val m = o.m\n    m.lock().set(cur)\n}\n', True),
+    'field_given': ('', 'shared Acc(2)', 'func fil(m: shared Mutex[shared Acc]) { m.lock().set(cur) }\nfunc lk() { fil(SL.m) }\n', True),
+    'field_handed_back': ('    readonly func lock_of() -> shared Mutex[shared Acc] { return self.m }\n', 'shared Acc(2)', 'func lk() { SL.lock_of().lock().set(cur) }\n', True),
+    'object_handed_back': ('    readonly func give() -> shared Acc {\n        val l = self.m.lock()\n        return l.get()\n    }\n', 'shared Acc(2)', 'func lk() { cur = SL.give() }\n', True),
+    'init_from_a_global': ('', 'cur', 'func lk() { }\n', True),
+    'init_from_a_callee': ('', 'hand()', 'func lk() { }\n', True),
+    'field_in_a_list': ('', 'shared Acc(2)', 'func lk() {\n    val ms = [SL.m]\n    ms[0].lock().set(cur)\n}\n', True),
+    'field_in_a_lambda': ('', 'shared Acc(2)', 'func lk() {\n    val o = SL\n    val f = func() { o.m.lock().set(cur) }\n    f()\n}\n', True),
+    'through_an_interface': ('', 'shared Acc(2)', 'interface Filled { readonly func fil(a: shared Acc) }\npatch object Slot impl Filled {\n    readonly func fil(a: shared Acc) { self.m.lock().set(a) }\n}\nfunc lk() {\n    val f: Filled = Slot()\n    f.fil(cur)\n    SL.fil(cur)\n}\n', True),
+    'only_used': ('    readonly func bump() { self.m.lock().get().v += 1 }\n', 'shared Acc(2)', 'func lk() {\n    SL.bump()\n    SL.m.lock().set(shared Acc(5))\n    val l = SL.m.lock()\n    z_of(see(l.get()))\n}\n', False),
+    'only_another_slot': ('', 'shared Acc(2)', 'func lk() {\n    val o = shared Slot()\n    o.m.lock().get().v += 1\n    cur = shared Acc(7)\n}\n', False),
+}
 # Where the two uses stand. A is the one through the lock, B the other.
 STANDS = {
     'in_task': ('', f'val t = spawn("t") {{\n    for i in range({N}) {{ A }}\n    return 1\n}}\nfor i in range({N}) {{ z += B }}\nprintln("{{await t}} {{z}}")'),
@@ -305,6 +324,13 @@ def shape_program(shape, writes, same, stand):
     starts, body = (x.replace('A ', use + ' ').replace('A\n', use + '\n').replace('B ', 'peek() ').replace('B\n', 'peek()\n')
                     for x in STANDS[stand])
     return VAL + HEAD + decls + starts + main_of((before + '\n' if before else '') + body)
+
+
+def field_leak_program(leak, stand):
+    more_of_it, content, code, _ = FIELD_LEAKS[leak]
+    starts, body = (x.replace('A ', 'g() ').replace('B ', 'peek() ') for x in STANDS[stand])
+    return (CUR + HEAD + 'object Slot {\n    val m: shared Mutex[shared Acc]\n    init() { self.m = shared Mutex(' + content + ') }\n' + more_of_it +
+            '}\nval SL = shared Slot()\nfunc g() { SL.m.lock().get().v += 1 }\n' + code + starts + main_of('lk()\n' + body))
 
 
 def leak_program(leak, stand):
@@ -345,6 +371,9 @@ def cells():
     for leak in LEAKS:
         for stand in ('in_task', 'left'):
             out[f'leak.{leak}.{stand}'] = (leak_program(leak, stand), LEAKS[leak][1])
+    for leak in FIELD_LEAKS:
+        for stand in ('in_task', 'left'):
+            out[f'leak.field.{leak}.{stand}'] = (field_leak_program(leak, stand), FIELD_LEAKS[leak][3])
     for name, cell in more().items():
         out[f'more.{name}'] = cell
     return out

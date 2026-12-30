@@ -2201,6 +2201,8 @@ typedef struct {
     Lent             *c;
     KeepName         *names;     /* stb_ds */
     const Iron_Node **parents;   /* stb_ds */
+    const Iron_ObjectDecl *in;   /* the lock is the field `field` of every such object, or NULL */
+    const char       *field;
     bool              kept;
 } Keep;
 
@@ -2285,10 +2287,29 @@ static void keep_use(Keep *k, KeepKind kind) {
     k->kept = false;
 }
 
+static const Iron_Node *lock_content(const Iron_Node *e);
+
+/* `x.m`, where a lock may be the field `m` of the type asked about. */
+static void keep_field(Keep *k, const Iron_FieldAccess *fa) {
+    if (!fa->field || strcmp(fa->field, k->field) != 0 || type_receiver(fa->object)) return;
+    const Iron_Type *t = behind(type_of(fa->object));
+    if (t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl != k->in) return;
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl) {
+        k->kept = false;   /* (through an interface) */
+        return;
+    }
+    ptrdiff_t at = arrlen(k->parents) - 2;
+    const Iron_Node *p = at >= 0 ? k->parents[at] : NULL;
+    const Iron_AssignStmt *as = p && p->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)p : NULL;
+    if (as && as->target == (const Iron_Node *)fa) k->kept &= new_plain_object(k->c, lock_content(as->value));
+    else keep_use(k, KEEP_LOCK);
+}
+
 static bool keep_visit(Iron_Visitor *v, Iron_Node *n) {
     Keep *k = v->ctx;
     if (!k->kept) return false;
     arrput(k->parents, (const Iron_Node *)n);
+    if (k->in && n->kind == IRON_NODE_FIELD_ACCESS) keep_field(k, (const Iron_FieldAccess *)n);
     const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
     if (!sym || !sym->name) return true;
     for (ptrdiff_t i = 0; i < arrlen(k->names); i++)
@@ -2322,6 +2343,39 @@ static const Iron_Node *lock_content(const Iron_Node *e) {
     return type_receiver(mc->object) && strcmp(mc->method, "new") == 0 && mc->arg_count == 1 ? mc->args[0] : NULL;
 }
 
+/* The field of the object type that has a lock, when it is the one way from an
+ * object to a handle, and only an `init` makes such objects: all that is ever
+ * put in the field is then an assignment of it. */
+static const char *lock_field(Lent *c, const Iron_ObjectDecl *od) {
+    if (!od || od->is_pub || od->generic_param_count || iron_borrow_decl_is_foreign((const Iron_Node *)od)) return NULL;
+    const char *found = NULL;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        const Iron_Type *t = f ? behind(f->resolved_type) : NULL;
+        if (!t || !f->name) return NULL;
+        if ((named(t, "Mutex") || named(t, "RWLock")) && !found) {
+            found = f->name;
+            continue;
+        }
+        const void **seen = NULL;
+        bool leads = is_shared(f->resolved_type) || leads_to_handle(c, f->resolved_type, true, &seen, 0);
+        arrfree(seen);
+        if (leads) return NULL;
+        Iron_SharedObject *inner = NULL;
+        iron_borrow_type_shared_objects(f->resolved_type, &inner);
+        leads = arrlen(inner) > 0;
+        arrfree(inner);
+        if (leads) return NULL;
+    }
+    bool init = false;
+    for (int i = 0; found && !init && i < c->program->decl_count; i++) {
+        const Iron_Node *d = c->program->decls[i];
+        const Iron_MethodDecl *md = d && d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
+        init = md && md->is_init && md->owner_sym && md->owner_sym->decl_node == (const Iron_Node *)od;
+    }
+    return init ? found : NULL;
+}
+
 static bool lock_keeps(Lent *c, const Iron_Node *lock, const char *name) {
     const Iron_ValDecl *vd = (const Iron_ValDecl *)lock;
     const Iron_VarDecl *var = lock->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)lock : NULL;
@@ -2331,9 +2385,19 @@ static bool lock_keeps(Lent *c, const Iron_Node *lock, const char *name) {
     ptrdiff_t at = hmgeti(c->keeping, key);
     if (at >= 0) return c->keeping[at].value == 1;
     Keep k = { .c = c, .kept = new_plain_object(c, lock_content(var ? var->init : global_init(vd, name))) };
-    if (k.kept) keep_name(&k, lock, name, KEEP_LOCK);
+    if (k.kept) {
+        keep_name(&k, lock, name, KEEP_LOCK);
+    } else {
+        /* `val S = shared Slot()`, whose `init` makes the lock. */
+        const Iron_Type *t = behind(iron_borrow_global_type(lock, name));
+        hidden_on(c);
+        k.in = t && t->kind == IRON_TYPE_OBJECT && !iron_sync_type(t) ? t->object.decl : NULL;
+        k.field = lock_field(c, k.in);
+        k.kept = k.field != NULL;
+    }
     int total = c->program->decl_count + c->program->prelude_decl_count;
-    for (ptrdiff_t had = 0; k.kept && had < arrlen(k.names);) {
+    ptrdiff_t had = k.field ? -1 : 0;
+    while (k.kept && had < arrlen(k.names)) {
         had = arrlen(k.names);
         for (int i = 0; k.kept && i < total; i++) {
             const Iron_Node *d = c->program->decls[i];
