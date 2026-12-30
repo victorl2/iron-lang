@@ -582,43 +582,96 @@ AudioStream.set_buffer_size_default(Int32(4096))
 
 ## Audio callbacks {#callbacks}
 
+<!-- unreleased -->
+raylib calls a function of the program for each piece of sound it needs or has made. The function gets the address of the samples, as an `Int`, and the number of frames there. A frame holds one sample for each channel, and the samples of a frame lie next to each other.
+
+- **It runs on the audio thread**, while the program goes on, so its type is `threadsafe func(Int, UInt32) -> Void`: it may capture atomics, channels and locks, not a `var` of the function around it. Keep it short, and do not wait, print or load in it: a late callback is heard as a gap. Call no method of `Audio`, `Sound`, `Music` or `AudioStream` in it: the mixer holds its lock while the function runs, and the call would wait for ever.
+- **What it captured lives as long as raylib can call it**: until the callback is detached or replaced, or its stream is unloaded.
+- **To read or write the samples**, give the address and the count to a C function (`extern func`). A program that makes its samples in Iron uses [`AudioStream.update`](#audiostream-update) in its main loop instead.
+<!-- /unreleased -->
+<!-- released:
 > **Declared, but not yet usable**
 >
 > The following callback-based audio APIs are declared in `raylib.iron`, but they are not usable from Iron yet. The missing piece is compiler support for passing Iron closures through this FFI callback shape. Until that lands, use `AudioStream.update` in the main loop instead.
+-->
 
-### `AudioStream.set_callback(stream, cb: threadsafe func(Int, UInt32) -> Void)` *(currently unavailable)* {#audiostream-set-callback}
+### `AudioStream.set_callback(stream, cb: threadsafe func(Int, UInt32) -> Void)`<!-- released:  *(currently unavailable)*--> {#audiostream-set-callback}
 
 Category: [Callbacks](#callbacks) · raylib: `SetAudioStreamCallback`
 
-Per-stream audio-thread callback. This API is documented for completeness, but it is not usable from Iron yet; use the `update` pattern instead.
+<!-- unreleased -->Gives the stream a function that fills its buffer, in place of `update`. The buffer has the format the stream was loaded with: 32-bit floats when `sampleSize` is 32. The function is called while the stream plays. A second `set_callback` replaces the first.<!-- /unreleased --><!-- released: Per-stream audio-thread callback. This API is documented for completeness, but it is not usable from Iron yet; use the `update` pattern instead. -->
 
+<!-- unreleased -->
 ```iron
+import atomic
+
+val asked = AtomicInt.new(0)
+val st = AudioStream.load(UInt32(48000), UInt32(32), UInt32(1)).expect("AudioStream.load")
+st.set_callback(func(buffer: Int, frames: UInt32) {
+    asked.add(Int(frames))
+})
+st.play()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 -- Not yet available from Iron.
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3150) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
-### `AudioStream.attach_processor(stream, cb) / detach_processor(stream)` *(currently unavailable)* {#audiostream-attach-processor}
+### `AudioStream.attach_processor(stream, cb) / detach_processor(stream)`<!-- released:  *(currently unavailable)*--> {#audiostream-attach-processor}
 
 Category: [Callbacks](#callbacks) · raylib: `AttachAudioStreamProcessor / Detach`
 
-Add or remove a per-stream DSP processor. This API is not usable from Iron yet for the same callback-FFI reason.
+<!-- unreleased -->A processor sees the sound of one stream after raylib converted it for the device, 32-bit floats in two channels, and may change it in place. A stream may have several. They run in the order they were attached, and `detach_processor` removes them all. The stream of a music is `music.stream`.<!-- /unreleased --><!-- released: Add or remove a per-stream DSP processor. This API is not usable from Iron yet for the same callback-FFI reason. -->
 
+<!-- unreleased -->
 ```iron
+import atomic
+
+val heard = AtomicInt.new(0)
+val bgm = Music.load("assets/theme.ogg").expect("Music.load")
+bgm.stream.attach_processor(func(buffer: Int, frames: UInt32) {
+    heard.add(Int(frames))
+})
+Music.play(bgm)
+-- ... and when it is not needed any more:
+bgm.stream.detach_processor()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 -- Not yet available from Iron.
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3152) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
-### `Audio.attach_mixed_processor(cb) / detach_mixed_processor()` *(currently unavailable)* {#audio-attach-mixed}
+### `Audio.attach_mixed_processor(cb) / detach_mixed_processor()`<!-- released:  *(currently unavailable)*--> {#audio-attach-mixed}
 
 Category: [Callbacks](#callbacks) · raylib: `AttachAudioMixedProcessor / DetachAudioMixedProcessor`
 
-Master-bus DSP processor applied to every stream. This API is not usable from Iron yet.
+<!-- unreleased -->A processor of the whole mix, called for every piece of sound that goes to the device, also when nothing plays: 32-bit floats in two channels. `detach_mixed_processor` removes every one.<!-- /unreleased --><!-- released: Master-bus DSP processor applied to every stream. This API is not usable from Iron yet. -->
 
+<!-- unreleased -->
 ```iron
+import atomic
+
+val mixed = AtomicInt.new(0)
+Audio.attach_mixed_processor(func(buffer: Int, frames: UInt32) {
+    mixed.add(Int(frames))
+})
+-- ... and when it is not needed any more:
+Audio.detach_mixed_processor()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 -- Not yet available from Iron.
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2915) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
