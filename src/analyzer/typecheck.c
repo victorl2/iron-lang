@@ -21563,6 +21563,9 @@ static bool check_iface_impl_signature(TypeCtx *ctx, Iron_ObjectDecl *od,
         Iron_Param *sp = (Iron_Param *)sig->params[i];
         Iron_Param *ip = (Iron_Param *)impl->params[i + off];
         if (!sp || !ip || sp->kind != IRON_NODE_PARAM || ip->kind != IRON_NODE_PARAM) continue;
+        /* Even a body that only reads this argument must keep the
+         * interface's var. Dropping it as W0614 suggests is E0353. */
+        if (sp->is_var && ip->is_var) ip->requires_mutable = true;
         Iron_Type *st = resolve_type_annotation(ctx, sp->type_ann);
         Iron_Type *it = resolve_type_annotation(ctx, ip->type_ann);
         if (!st || !it || st->kind == IRON_TYPE_ERROR || it->kind == IRON_TYPE_ERROR) continue;
