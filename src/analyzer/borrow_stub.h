@@ -80,7 +80,13 @@
  * Format 14 adds the summary items `task-reads(T)`, `task-writes(T)`,
  * `task-locked(T)`, and `result-reads(T)`, `result-writes(T)`,
  * `result-locked(T)` (#2555). In a stub of an older
- * format nothing is said: the call is accepted, as it was. */
+ * format nothing is said: the call is accepted, as it was.
+ *
+ * Format 15 adds `//iron:stamp` above every global that holds a function,
+ * itself or inside its value (#3420): the stamp of its initializer, with
+ * ` full` when every function the global may hold is verified and reaches
+ * only such functions. In a stub of an older format nothing says so, and the
+ * global counts as holding one that is not verified. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -93,7 +99,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 14
+#define IRON_STUB_BORROW_VERSION 15
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
@@ -110,6 +116,9 @@ void iron_borrow_stub_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagL
  * declaration of a readable stub or states none (or an invalid one): it is
  * then foreign, as a stub declaration always was. */
 bool iron_borrow_stub_stamp(const Iron_Node *decl, Iron_BorrowStamp *stamp, bool *full);
+
+/* Whether a stub that states stamps at all declares `decl`. */
+bool iron_borrow_stub_states(const Iron_Node *decl);
 
 /* A block the compiler runs for a value of a library type. */
 typedef struct {
