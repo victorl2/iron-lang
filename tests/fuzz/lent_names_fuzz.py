@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Values lent to a task under one name and written under another (#3494).
 
-    lent_names_fuzz.py run  IRONC OUTDIR FIRST COUNT [-jN] [--renamed]
-    lent_names_fuzz.py show SEED [--loops N] [--renamed]
+    lent_names_fuzz.py run  IRONC OUTDIR FIRST COUNT [-jN] [--renamed | --tables | --callees]
+    lent_names_fuzz.py show SEED [--loops N] [--renamed | --tables | --callees]
 
 A task may use a value of the code that started it through a checked
 pointer, a list parameter, a `var` parameter, a loop variable, a `shared`
@@ -38,6 +38,16 @@ without a race is `coarse` when some handle the body writes and a global are
 connected by any of its statements in any order, `type` when the rule that
 compares handles by the type of their object refuses it, and `strict`
 otherwise.
+
+`--tables` (#3706) writes the programs of `--renamed` with the value of a
+node in a `shared` map of its own, which the body changes with `put` and
+the other side reads with a method the language has for a map, through a
+name it was given before the task started.
+
+`--callees` (#3852) writes the programs of `--renamed` with the other side
+reading in a function or a method it calls: it gives it a value, made
+before the task, that holds the handle of the global in a field, a list or
+an optional, beside another handle the callee leaves alone.
 """
 import os
 import random
@@ -528,10 +538,59 @@ WRITES = {'field': '{}.v = 7', 'bump': '{}.bump()', 'poke': 'poke({})', 'twice':
           'child': 'poke_child({})', 'childv': '{}.child().v = 8'}
 
 
+# What a node's value is in the writing with tables, and what is done to it.
+TABLES = (('    var v: Int\n', '    val v: shared Map[Int, Int]\n'),
+          ('        self.v = v\n', '        self.v = shared Map[Int, Int]()\n        self.v.put(0, v)\n'),
+          ('self.v = self.v + 1', 'self.v.put(0, self.v.get_or(0, 0) + 1)'),
+          ('.v = 5', '.v.put(0, 5)'), ('.v = 6', '.v.put(0, 6)'), ('.v = 7', '.v.put(0, 7)'),
+          ('.v = 8', '.v.put(0, 8)'))
+TABLE_READS = ('acc += {}.len()', 'acc += {}.get_or(0, 0)', 'if {}.has(0) {{ acc += 1 }}', 'acc += {}.keys().len()')
+
+
+# The other side reads in a callee: (what it is given, the call). A is the
+# handle that is read, B one that is not.
+HOLDS = '''object Hold {
+    val a: shared Node
+    val b: shared Node
+    readonly func first() -> Int { return self.a.v }
+    readonly func same_first() -> Int {
+        val x = self.a
+        return first_of(self) + look(x)
+    }
+    readonly func deep() -> Int { return next_of(self.a) }
+}
+func look(x: shared Node) -> Int { return x.v }
+func next_of(x: shared Node) -> Int {
+    val n = x.next
+    if n != null { return n.v }
+    return 0
+}
+func first_of(h: Hold) -> Int { return h.a.v }
+func by_part(h: Hold) -> shared Node { return h.a }
+func in_part(h: Hold) -> Int { return by_part(h).v }
+func in_list(xs: [shared Node]) -> Int {
+    var s = 0
+    for x in xs { s += x.v }
+    return s
+}
+func in_optional(h: Hold?) -> Int {
+    if h != null { return h.first() }
+    return 0
+}
+
+'''
+CALLEES = (('Hold(A, B)', '{}.first()'), ('Hold(A, B)', '{}.same_first()'), ('Hold(A, B)', 'first_of({})'),
+           ('Hold(A, B)', 'in_part({})'), ('[A, A]', 'in_list({})'), ('Hold(A, B)', 'in_optional({})'))
+CHILD_CALLEES = (('Hold(A, B)', '{}.deep()'), ('A', 'next_of({})'))
+
+
 class Renamed:
     """One program: where the body stands, what the other side reads, the body."""
 
-    def __init__(self, seed):
+    def __init__(self, seed, tables=False, callees=False):
+        self.tables = tables
+        self.callees = callees
+        self.seed = seed
         self.r = random.Random(seed * 15485863 + 3664)
         self.count = 0
         self.where = self.r.choice(['set', 'set', 'set', 'owner', 'task', 'task_set', 'late'])
@@ -635,16 +694,31 @@ class Renamed:
     def render(self, loops=0):
         head = f'for k in range({loops or 2}) ' + '{'
         reads = ['    acc += ' + READS[r] for r in self.reads]
+        named = []
+        if self.tables:
+            named = [f'    val r{i} = {READS[r]}' for i, r in enumerate(self.reads)]
+            reads = ['    ' + TABLE_READS[(self.seed + i) % len(TABLE_READS)].format(f'r{i}')
+                     for i in range(len(self.reads))]
+        if self.callees:
+            r, reads = random.Random(self.seed * 15485863 + 3852), []
+            for i, name in enumerate(self.reads):
+                value, call = r.choice(CHILD_CALLEES if 'child' in name else CALLEES)
+                value = value.replace('B', r.choice(GLOBALS)).replace('A', name.split('.child')[0])
+                named.append(f'    val r{i} = {value}')
+                reads.append('    acc += ' + call.format(f'r{i}'))
         body = self.lines(self.body, '    ')
         fn = [] if self.where in ('owner', 'task') else ['func set(k: Int) {'] + body + ['}', '']
         call = ['    set(k)'] if fn else body
         inner, outer = (call, reads) if self.where.startswith('task') else (reads, call)
-        out = fn + ['//iron:borrow', 'func main() {', '    var acc = 0', '    val t = spawn("t") {',
+        out = fn + ['//iron:borrow', 'func main() {', '    var acc = 0'] + named + ['    val t = spawn("t") {',
                     '        var acc = 0', '        ' + head] + ['        ' + ln for ln in inner] + \
             ['        }', '        println("{acc >= 0}")', '    }']
         beside = ['    ' + head] + ['    ' + ln for ln in outer] + ['    }']
         out += ['    await t'] + beside if self.where == 'late' else beside + ['    await t']
-        return NODES + '\n'.join(out + ['    println("{acc >= 0}")', '}']) + '\n'
+        text = NODES + (HOLDS if self.callees else '') + '\n'.join(out + ['    println("{acc >= 0}")', '}']) + '\n'
+        for was, now in TABLES if self.tables else ():
+            text = text.replace(was, now)
+        return text
 
     # the run: a node is [next or None]; its number is its place in `nodes`
 
@@ -672,6 +746,8 @@ class Renamed:
         for r in self.reads:
             g = heap[r.split('.child')[0]]
             read |= {(g, 'next'), (nodes[g], 'v')} if 'child' in r else {(g, 'v')}
+        if self.tables:   # the names were given before the task
+            read = {x for x in read if x[1] == 'v'}
 
         def value(src, env):
             kind = src[0]
@@ -750,9 +826,9 @@ class Renamed:
 
 
 def one_renamed(job):
-    ironc, outdir, seed = job
-    prog = Renamed(seed)
-    path = os.path.join(outdir, f'renamed{seed}.iron')
+    ironc, outdir, seed, kind = job
+    prog = Renamed(seed, kind == 'tables', kind == 'callees')
+    path = os.path.join(outdir, f'{kind}{seed}.iron')
     with open(path, 'w', encoding='utf-8') as f:
         f.write(prog.render())
     racy = prog.races()
@@ -770,6 +846,18 @@ def one_renamed(job):
     if status not in ('MISSED', 'strict', 'other'):
         os.remove(path)
     return seed, status, why, racy[:2], prog.tags
+
+
+def one_named(job):
+    return one_renamed((*job, 'renamed'))
+
+
+def one_table(job):
+    return one_renamed((*job, 'tables'))
+
+
+def one_callee(job):
+    return one_renamed((*job, 'callees'))
 
 
 # --------------------------------------------------------------- the runs
@@ -834,8 +922,8 @@ def run(ironc, outdir, seeds, jobs, job=one):
 def main(argv):
     if len(argv) >= 3 and argv[1] == 'show':
         loops = int(argv[argv.index('--loops') + 1]) if '--loops' in argv else 0
-        if '--renamed' in argv:
-            prog = Renamed(int(argv[2]))
+        if '--renamed' in argv or '--tables' in argv or '--callees' in argv:
+            prog = Renamed(int(argv[2]), '--tables' in argv, '--callees' in argv)
             print(prog.render(loops))
             print('-- races:', prog.races(), 'connected:', prog.connected(), file=sys.stderr)
             return 0
@@ -847,7 +935,8 @@ def main(argv):
         jobs = next((int(a[2:]) for a in argv if a.startswith('-j')), 1)
         first = int(argv[4])
         return run(os.path.abspath(argv[2]), argv[3], range(first, first + int(argv[5])), jobs,
-                   one_renamed if '--renamed' in argv else one)
+                   one_named if '--renamed' in argv else one_table if '--tables' in argv
+                   else one_callee if '--callees' in argv else one)
     print(__doc__)
     return 2
 

@@ -2,6 +2,7 @@
 #include "analyzer/thread_safety.h"
 #include "vendor/stb_ds.h"
 #include "hir/stdlib_origin.h"
+#include "analyzer/borrow_stub.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -36,6 +37,9 @@ typedef struct {
 
 static _Thread_local HiddenPart *g_hidden_parts;   /* stb_ds */
 static _Thread_local bool g_hidden_parts_on;
+/* (For any `func` value: a library has closures its stub does not describe.) */
+static const HiddenPart g_hidden_any = { NULL, NULL, "a library's stub does not say what its closures capture", false };
+static _Thread_local bool g_hidden_any_on;
 /* The table is made when it is first asked: most functions never ask. */
 static _Thread_local const Iron_Program *g_hidden_program;
 static _Thread_local Iron_Arena *g_hidden_arena;
@@ -44,6 +48,8 @@ static void hidden_parts_make(void);
 static const HiddenPart *hidden_find(const Iron_Type *t, bool pointer) {
     if (g_hidden_program && !g_hidden_parts_on) hidden_parts_make();
     if (!g_hidden_parts_on || !t) return NULL;
+    /* (It may be a pointer or not: that alone is no error of every build.) */
+    if (g_hidden_any_on && !pointer && t->kind == IRON_TYPE_FUNC) return &g_hidden_any;
     for (ptrdiff_t i = 0; i < arrlen(g_hidden_parts); i++) {
         const HiddenPart *h = &g_hidden_parts[i];
         if (pointer && !h->pointer) continue;
@@ -392,7 +398,32 @@ static bool hidden_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+/* ... and a closure of a library, which its stub describes (#3712). */
+static void hidden_stub_closure(HiddenScan *k, const Iron_FuncDecl *fd) {
+    const Iron_Type *ft = ((const Iron_Param *)fd->params[0])->resolved_type;
+    char why[480], detail[320];
+    for (int i = 0; !hidden_find(ft, true) && i + 1 < fd->param_count; i++) {
+        bool var, heap;
+        const Iron_Type *t = iron_borrow_stub_capture((const Iron_Node *)fd, i, &var, &heap);
+        Iron_ThreadPart part;
+        const bool pointer = iron_thread_holds_pointer(t, &part);
+        if (!pointer && hidden_part(ft)) continue;
+        if (var || heap) {
+            snprintf(why, sizeof(why), "a closure of that type in a library captures a `%s`%s",
+                     var ? "var" : "heap", var ? "" : " value");
+        } else if (flat_part(t, &part)) {
+            detail[0] = '\0';
+            if (k->arena) iron_describe_thread_part(k->arena, &part, detail, sizeof(detail));
+            snprintf(why, sizeof(why), "a closure of that type in a library captures a value: %s", detail);
+        } else {
+            continue;
+        }
+        hidden_add(k, ft, NULL, why, pointer);
+    }
+}
+
 void iron_thread_hidden_free(void) {
+    g_hidden_any_on = false;
     arrfree(g_hidden_parts);
     g_hidden_parts = NULL;
     g_hidden_parts_on = false;
@@ -412,6 +443,8 @@ static void hidden_parts_make(void) {
     g_hidden_parts_on = true;
     HiddenScan k = { arena, false };
     int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total && !g_hidden_any_on; i++)
+        g_hidden_any_on = iron_borrow_stub_closure(program->decls[i]) == IRON_STUB_ANY_CLOSURE;
     /* A capture may itself be a closure, and a field an interface value:
      * until nothing is added. */
     for (int pass = 0; pass < 16; pass++) {
@@ -438,6 +471,8 @@ static void hidden_parts_make(void) {
                                (g_hidden_parts[h].pointer || !pointer);
                     if (name && !had) hidden_add(&k, NULL, name, why, pointer);
                 }
+            } else if (iron_borrow_stub_closure(d) == IRON_STUB_ONE_CLOSURE) {
+                hidden_stub_closure(&k, (const Iron_FuncDecl *)d);
             } else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) {
                 Iron_Visitor v = { &k, hidden_lambda_visit, NULL };
                 iron_ast_walk(d, &v);
@@ -482,6 +517,7 @@ static uint64_t hidden_hash_type(const Iron_Type *t, int depth) {
 uint64_t iron_thread_hidden_hash(void) {
     uint64_t h = 0x70617274;
     if (g_hidden_program && !g_hidden_parts_on) hidden_parts_make();
+    if (g_hidden_any_on) h = hidden_hash_mix(h, 0xa17);
     for (ptrdiff_t i = 0; i < arrlen(g_hidden_parts); i++) {
         const HiddenPart *p = &g_hidden_parts[i];
         if (p->fn) h = hidden_hash_mix(h, hidden_hash_type(p->fn, 0));

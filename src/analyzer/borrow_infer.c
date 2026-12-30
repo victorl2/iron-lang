@@ -84,6 +84,8 @@ static bool edge_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_IDENT) {
         const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
         if (sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node) add_edge(x, sym->decl_node);
+        /* And a global that holds functions: the function may run them. */
+        add_edge(x, iron_borrow_global_code(x->table, n));
     }
     if (x->blocks) {
         const Iron_Node **blocks = NULL;
@@ -284,6 +286,9 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         }
     }
 
+    int codes = 0;
+    const Iron_Node *const *code = iron_borrow_global_codes(table, &codes);
+    for (int i = 0; i < codes; i++) add_node(&x, code[i], ((const Iron_FuncDecl *)code[i])->body);
     for (int i = 0; i < program->generic_template_count; i++) {
         Iron_Node *d = program->generic_templates[i];
         const Iron_BorrowSummary *s = iron_borrow_summary_of(table, d);

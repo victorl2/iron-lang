@@ -70,6 +70,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_places.h"
 #include "analyzer/borrow_rc.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_places.h"
 #include "analyzer/borrow_why.h"
 #include "analyzer/list_ownership.h"
@@ -4748,6 +4749,8 @@ static void scan_call(Loans *c, Iron_Node *n) {
     if (c->infer && c->own && !c->own->runs_unknown &&
         iron_borrow_call_runs_unknown(c->summaries, n, c->root))
         own_flag(c, &c->own->runs_unknown);
+    if (c->infer && c->own && !c->own->runs_any && iron_borrow_call_runs_any(c->summaries, n, c->root))
+        own_flag(c, &c->own->runs_any);
     bool field_call = !c->infer && !k.decl && iron_borrow_field_call(c->summaries, n);
     if (!c->infer && ((k.s && k.s->calls_field) || field_call)) {
         Iron_Node *lambda = field_call ? iron_borrow_field_call_lambda(c->root, n, c->summaries)
@@ -4770,7 +4773,9 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (k.s->detaches) own_flag(c, &c->own->detaches);
         if (k.s->touches_guarded) own_flag(c, &c->own->touches_guarded);
         if (k.s->handle_lock) own_flag(c, &c->own->handle_lock);
+        if (k.s->takes_held) own_flag(c, &c->own->takes_held);
         if (k.s->runs_unknown) own_flag(c, &c->own->runs_unknown);
+        if (k.s->runs_any) own_flag(c, &c->own->runs_any);
         /* Not through `AtomicInt` and `AtomicBool`: what orders two
          * threads there is the object, which its type shows where it is
          * shared, and one a function makes for itself orders nothing. */
@@ -5349,11 +5354,30 @@ bool iron_loan_rc_table_call(const Iron_Node *call, const Iron_Node *id) {
     return !r || !iron_thread_unsafe_type(r, false, false, &part);
 }
 
+/* May a closure of the library keep a handle it was given? The summary of a
+ * library function says where the function puts a handle (`hands`), but not
+ * that a closure it makes captured it (#3712). The closure may be one that a
+ * library below made for it. */
+static bool library_closure_keeps(const Iron_Node *callee) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    if (!iron_borrow_is_library_stub(callee->span.filename)) return false;
+    for (int i = 0; program && i < program->decl_count + program->prelude_decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        Iron_StubClosure is = iron_borrow_stub_closure(d);
+        if (is == IRON_STUB_ANY_CLOSURE) return true;
+        for (int k = 0; is == IRON_STUB_ONE_CLOSURE && k < ((const Iron_FuncDecl *)d)->param_count - 1; k++) {
+            bool var, heap;
+            if (holds_handle(iron_borrow_stub_capture(d, k, &var, &heap), 0)) return true;
+        }
+    }
+    return false;
+}
+
 /* Loan summaries describe the pointers carried by a value. For an inferred
  * summary, a handle to a pointer-free object need not appear in those
  * facts at all. Also require that there is nowhere to put a handle. */
-bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node *call,
-                             const Iron_Node *id) {
+static bool rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node *call, const Iron_Node *id,
+                          bool globals) {
     if (iron_loan_rc_table_call(call, id)) return true;
     Callee k = {0};
     k.decl = iron_borrow_call_target(table, call);
@@ -5376,9 +5400,22 @@ bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node 
             return false;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k.s, slot);
         return !p->escapes && !p->to_param && !p->to_result &&
-               (k.s->declared || rc_call_keeps_sole(k, call, id));
+               /* (A library says that it leaves the handle somewhere, that it
+                * runs a function it does not name, which may, and which globals
+                * it uses: one of them may be where the handle went, #3855.) */
+               (k.s->declared && (p->hands || k.s->unfollowed_call || !library_closure_keeps(k.decl))
+                    ? !p->hands && !k.s->unfollowed_call && (globals || !touches_globals(k.s))
+                    : rc_call_keeps_sole(k, call, id));
     }
     return false;
+}
+
+bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node *call, const Iron_Node *id) {
+    return rc_local_call(table, call, id, false);
+}
+
+bool iron_loan_rc_handed_nowhere(const Iron_BorrowSummaries *table, const Iron_Node *call, const Iron_Node *id) {
+    return rc_local_call(table, call, id, true);
 }
 
 /* One mention of a local that may be the only holder of an `rc` object.
@@ -5558,7 +5595,9 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl, bool fields) {
     if (s->detaches) own_flag(c, &c->own->detaches);
     if (s->touches_guarded) own_flag(c, &c->own->touches_guarded);
     if (s->handle_lock) own_flag(c, &c->own->handle_lock);
+    if (s->takes_held) own_flag(c, &c->own->takes_held);
     if (s->runs_unknown) own_flag(c, &c->own->runs_unknown);
+    if (s->runs_any) own_flag(c, &c->own->runs_any);
     if (s->calls_foreign || iron_borrow_callee_foreign(s, decl)) own_flag(c, &c->own->calls_foreign);
     if (s->unfollowed_call && !c->own->unfollowed_call) {
         c->own->unfollowed_call = s->unfollowed_call;
@@ -5598,6 +5637,7 @@ static void block_effects(Loans *c, const Iron_Node *n) {
 static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     Loans *c = (Loans *)v->ctx;
     if (c->blocks) block_effects(c, n);
+    if (c->infer && c->own && iron_borrow_takes_held(n)) own_flag(c, &c->own->takes_held);
     if (n->kind == IRON_NODE_FOR && !c->infer && ((const Iron_ForStmt *)n)->iterable)
         hmput(c->for_iterable, (const Iron_Node *)((const Iron_ForStmt *)n)->iterable, (const Iron_Node *)n);
     if (!c->infer && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL))

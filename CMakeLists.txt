@@ -334,6 +334,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_loans.c
     src/analyzer/borrow_structural.c
     src/analyzer/borrow_operands.c
+    src/analyzer/borrow_runs.c
     src/analyzer/thread_safety.c
     src/analyzer/borrow_tasks.c
     src/analyzer/borrow_lent.c
@@ -3918,6 +3919,14 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_task_objects OK"
         TIMEOUT 300
     )
+    # What a closure made inside a library reaches, by the kind of value it
+    # captured, the way it leaves the library and its use beside a task (#3712).
+    add_test(
+        NAME test_stub_closure_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/stub_closure_matrix.py
+                $<TARGET_FILE_DIR:iron> -j 4
+    )
+    set_tests_properties(test_stub_closure_matrix PROPERTIES TIMEOUT 600)
     # A library function that runs the function it is given, read from its
     # stub by the rule on loops (#1723).
     add_test(
@@ -5077,6 +5086,41 @@ if(UNIX)
     set_tests_properties(test_handle_route_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "handle_route_matrix OK")
+
+    # Three routes no name follows (#3673): a function value held by a global
+    # or given as a parameter, a `drop` or `copy` block (#3684), and a handle
+    # to an interface value (#3685), each with code that starts a task, that
+    # reads and that writes. The race is E0379 or E0380 in a marked function,
+    # with `on` and `strict`; the neighbours are accepted, but for the correct
+    # programs the script lists with the rule that refuses them.
+    add_test(NAME test_unnamed_route_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/unnamed_route_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_unnamed_route_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "unnamed_route_matrix OK")
+
+    # What a function does with the result of a function it is given (#3699):
+    # `f(k())`, `k().v += 1`. Each use of the result by each way to write the
+    # function that gives it, beside a task that reads or writes the object.
+    add_test(NAME test_function_result_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/function_result_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_function_result_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "function_result_matrix OK")
+
+    # An object under a lock that is also named outside it (#3700): the lock
+    # behind a `shared` handle, the guard a parameter. The race is E0379 or
+    # E0380 with `on` and `strict`; one lock on both sides is accepted. The
+    # turns of a parallel `for` are checked with no marker as well. So is a
+    # lock inside an interface value or a `threadsafe func` (#3702).
+    add_test(NAME test_inner_lock_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/inner_lock_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_inner_lock_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "inner_lock_matrix OK")
 
     # The same change made by a `drop` block that runs as the task ends
     # (#3182): the task came out of a call, so no expression names it, and the
