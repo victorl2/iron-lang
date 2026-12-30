@@ -1,0 +1,24 @@
+-- String methods have the same tier on a parameter, a local and a field (#2017).
+object P {
+    val s: String
+    init() { self.s = "abc" }
+    pure func of_field() -> Int { return self.s.len() }
+    pure func of_param(s: String) -> Int { return s.len() }
+    pure func of_local(s: String) -> Int {
+        val t = s
+        return t.len() + t.upper().len()
+    }
+    pure func normalized(s: String) -> String {
+        return s.trim().lower().replace("b", "x")
+    }
+    pure func number(s: String) -> Int { return s.to_int_or(0) }
+    pure func decimal(s: String) -> Float { return s.to_float_or(0.0) }
+    pure func locate(s: String) -> Int? { return s.index_of("b") }
+}
+
+func main() {
+    val p = P()
+    println("{p.of_field()} {p.of_param("abc")} {p.of_local("abc")}")
+    println(p.normalized(" ABC "))
+    println("{p.number("45")} {p.decimal("0.5")} {p.locate("abc")}")
+}
