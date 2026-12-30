@@ -439,7 +439,10 @@ def main():
     try:
         rc, tc = sh([ironc, "toolchain", "path"], work, env)
         clang = Path(tc.strip()) / "bin" / "clang"
-        rc, out = sh([clang, "-O1", "-g", "-Wall", "-Werror", "-I", root / "src", "-c",
+        sdk = []
+        if sys.platform == "darwin":     # the pinned clang does not find the headers of the system
+            sdk = ["-isysroot", sh(["xcrun", "--sdk", "macosx", "--show-sdk-path"], work)[1].strip()]
+        rc, out = sh([clang, *sdk, "-O1", "-g", "-Wall", "-Werror", "-I", root / "src", "-c",
                       Path(__file__).resolve().parent / "native_rows/native.c", "-o", "native.o"], work)
         if rc:
             sys.exit("FAIL: native.c does not compile\n" + out)
