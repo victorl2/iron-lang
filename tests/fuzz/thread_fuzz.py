@@ -2577,11 +2577,8 @@ NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '
            '1324_lock_holds_holder', '1343_lock_twice', '1722_destructured_sibling',
            '1829_awaited_then_read', '1763_threadsafe_field_under_lock',
            '1763_unfollowed_first_thread', '2168_awaited_then_written', '1830_turn_readers',
-           '1830_turn_own_object', '1830_turn_one_lock'}
-# ... and with no race that the checker rejects, though the rule as the model
-# states it does not. A function value may run a function that writes what a
-# lock global holds, and nothing says that this is not another global's object.
-STRICTER = {'2175_reads_unwritten': '#3972'}
+           '1830_turn_own_object', '1830_turn_one_lock',
+           '2175_reads_unwritten'}
 GAPS = {}
 
 
@@ -2595,16 +2592,10 @@ def cases(ironc, outdir, handles=False):
         r = classify(ironc, outdir, ('hcase_' if handles else 'case_') + name, prog)
         racy = bool(r.get('races'))
         line = f"case {name}{' (shared handles)' if handles else ''}: checker {r.get('checker')}, model {'race' if racy else 'no race'}"
-        if racy == (name in NO_RACE or name in REJECTED_NO_RACE or name in STRICTER):
+        if racy == (name in NO_RACE or name in REJECTED_NO_RACE):
             bad += 1
             line += ('  <- the model finds a race in a case stored as having none' if racy
                      else '  <- the model no longer finds the race of this case')
-        elif name in STRICTER:
-            if r['status'] != 'strict':
-                bad += 1
-                line += f"  <- {r['status']}: the case is accepted now, take it out of STRICTER"
-            else:
-                line += f'  (refused, {STRICTER[name]})'
         elif name in NO_RACE and r['status'] != 'ok':
             bad += 1
             line += f"  <- {r['status']}"

@@ -50,7 +50,7 @@ func in_lock(m: shared Mutex[shared Acc]) -> Int {{
     return 1
 }}
 func see_in_lock(m: shared Mutex[shared Acc]) -> Int {{ return m.lock().get().v }}
-func z_of(n: Int) {{ if n < 0 {{ println("no") }} }}
+func z_of(n: Int) {{ val k = n + 1 }}
 func locked(a: shared Acc) -> shared Mutex[shared Acc] {{ return shared Mutex[shared Acc](a) }}
 func swap_in(m: shared Mutex[shared Acc], a: shared Acc) {{ m.lock().set(a) }}
 '''
@@ -189,7 +189,7 @@ def more():
     out['lambda_in_task'] = (VAL + 'val GL = Mutex(cur)\n' + HEAD + wr('g', 'GL') + main_of(f'val f = func() -> Int {{ return g() }}\nval t = spawn("t") {{\n    var s = 0\n    for i in range({N}) {{ s += f() }}\n    return s\n}}\nfor i in range({N}) {{ z += peek() }}\nprintln("{{await t}} {{z}}")'), True)
     out['function_value_beside'] = (VAL + 'val GL = Mutex(cur)\n' + HEAD + wr('g', 'GL') + main_of(f'val f = g\nval t = spawn("t") {{\n    var s = 0\n    for i in range({N}) {{ s += peek() }}\n    return s\n}}\nfor i in range({N}) {{ z += f() }}\nprintln("{{await t}} {{z}}")'), True)
     out['only_the_lock_is_replaced'] = (VAL + 'val GL = Mutex(cur)\n' + HEAD + 'func g() -> Int {\n    GL.lock().set(shared Acc(4))\n    return 1\n}\n' + FIRES + task('g()', 'fires()'), False)
-    out['number_in_the_lock'] = (VAL + 'val GL = Mutex(0)\n' + HEAD + 'func g() -> Int {\n    val l = GL.lock()\n    l.set(l.get() + 1)\n    return 1\n}\nfunc fires() -> Int {\n    cur.v += 1\n    return 1\n}\n' + FIRES + task('g()', 'fires()'), False)
+    out['number_in_the_lock'] = (VAL + 'val GL = Mutex(0)\n' + HEAD + 'func g() -> Int {\n    val l = GL.lock()\n    l.set(l.get() + 1)\n    return 1\n}\n' + FIRES + task('g()', 'fires()'), False)
     out['lock_of_a_copy'] = (VAL + 'func rd() -> Int {\n    val own = Mutex(cur.v)\n    return own.lock().get()\n}\n' + HEAD + task('rd()', 'peek()'), False)
     out['parameter_in_the_lock'] = (CUR + HEAD + 'func g(a: shared Acc) -> Int {\n    val m = Mutex[shared Acc](a)\n    m.lock().get().v += 1\n    return 1\n}\n' + main_of(f'val k = shared Acc(1)\nadd(k)\nval t = spawn("t") {{\n    for i in range({N}) {{ k.v += 1 }}\n    return 1\n}}\nfor i in range({N}) {{ z += g(cur) }}\nprintln("{{await t}} {{z}}")'), True)
     out['own_object_beside_the_global'] = (CUR + HEAD + 'func g(a: shared Acc) -> Int {\n    val m = Mutex[shared Acc](a)\n    m.lock().get().v += 1\n    return 1\n}\n' + main_of(f'val mine = shared Acc(7)\nval k = shared Acc(1)\nadd(k)\nval t = spawn("t") {{\n    for i in range({N}) {{ k.v += 1 }}\n    return 1\n}}\nfor i in range({N}) {{ z += g(mine) }}\nprintln("{{await t}} {{z}}")'), False)
@@ -198,11 +198,107 @@ def more():
     out['one_own_lock_named_in_both'] = (CUR + HEAD + main_of(f'val m = shared Mutex[shared Acc](cur)\nval t = spawn("in") {{\n    for i in range({N}) {{ m.lock().get().v += 1 }}\n    return 1\n}}\nfor i in range({N}) {{ m.lock().get().v += 1 }}\nprintln("{{await t}} {{z}}")'), False)
     out['own_lock_in_task_peek_beside'] = (CUR + HEAD + main_of(f'val m = shared Mutex[shared Acc](cur)\nval t = spawn("in") {{\n    for i in range({N}) {{ m.lock().get().v += 1 }}\n    return 1\n}}\nfor i in range({N}) {{ z += peek() }}\nprintln("{{await t}} {{z}}")'), True)
     out['own_lock_by_callee_in_task_peek_beside'] = (CUR + HEAD + main_of(f'val m = shared Mutex[shared Acc](cur)\nval t = spawn("in") {{\n    for i in range({N}) {{ in_lock(m) }}\n    return 1\n}}\nfor i in range({N}) {{ z += peek() }}\nprintln("{{await t}} {{z}}")'), True)
+    for how, use in (('in_place', 'm.lock().get().v += 1'), ('by_callee', 'val n = in_lock(m)')):
+        mine = 'val m = shared Mutex[shared Acc](SRC)\n'
+        turn = f'for i in range({N}) parallel {{\n    {use}\n    val k = peek()\n}}\nprintln("{{z}}")'
+        beside = f'val t = spawn("in") {{\n    var s = 0\n    for i in range({N}) {{ s += peek() }}\n    return s\n}}\nfor i in range({N}) {{ {use} }}\nprintln("{{await t}} {{z}}")'
+        left = f'func start(m: shared Mutex[shared Acc]) {{\n    val h = spawn("l") {{\n        for i in range({10 * N}) {{ {use} }}\n        return 1\n    }}\n}}\n'
+        for source, races in (('cur', True), ('shared Acc(8)', False)):
+            kind = 'global' if races else 'own'
+            for var, decls in (('', VAL), ('_var', CUR)):
+                if var and not races:
+                    continue
+                out[f'lock_here_{how}_in_turns{var}_{kind}'] = (decls + HEAD + main_of(mine.replace('SRC', source) + turn), races)
+                out[f'lock_here_{how}_beside{var}_{kind}'] = (decls + HEAD + main_of(mine.replace('SRC', source) + (beside if not var else beside.replace('peek()', 'cur.v'))), races)
+                out[f'lock_given_{how}_to_a_left_task{var}_{kind}'] = (decls + HEAD + left + main_of(mine.replace('SRC', source) + f'start(m)\nfor i in range({10 * N}) {{ z += peek() }}\nprintln("{{z}}")'), races)
+    # A task that a callee left running, and a write by another name, with no lock at all.
+    left = f'func start() {{\n    val h = spawn("l") {{\n        var s = 0\n        for i in range({10 * N}) {{ s += peek() }}\n        return s\n    }}\n}}\n'
+    for how, body in (('by_callee', 'up(SRC)'), ('renamed', 'val o = SRC\no.v += 1'), ('handed', 'val o = GET\no.v += 1')):
+        for races in (True, False):
+            text = body.replace('SRC', 'cur' if races else 'shared Acc(8)').replace('GET', 'hand()' if races else 'fresh()')
+            out[f'left_reader_{how}_{"global" if races else "own"}'] = (
+                VAL + HEAD + 'func g() {\n' + indent(text) + '}\n' + left + main_of(f'start()\nfor i in range({10 * N}) {{ g() }}\nprintln("{{z}}")'), races)
     # Turns of a parallel loop.
     out['turns_own_lock'] = (CUR + HEAD + 'func g() {\n    val m = Mutex[shared Acc](cur)\n    m.lock().get().v += 1\n}\n' + main_of(f'for i in range({N}) parallel {{ g() }}\nprintln("{{cur.v}} {{z}}")'), True)
     out['turns_lock_global'] = (VAL + 'val GL = Mutex(cur)\n' + HEAD + wr('g', 'GL') + main_of(f'for i in range({N}) parallel {{ val n = g() }}\nprintln("{{cur.v}} {{z}}")'), False)
     out['turns_lock_global_and_peek'] = (VAL + 'val GL = Mutex(cur)\n' + HEAD + wr('g', 'GL') + main_of(f'for i in range({N}) parallel {{\n    val n = g()\n    val k = peek()\n}}\nprintln("{{cur.v}} {{z}}")'), True)
     return out
+
+
+# How else the use through the lock is reached: (declarations, what is run in
+# main first, the use). FROM is the object that is put in the lock and HIT(e)
+# the use of the object `e`.
+SHAPES = {
+    'global': ('val GL = Mutex(FROM)\nfunc g() { HIT(GL.lock().get()) }\n', '', 'g()'),
+    'global_in_place': ('val GL = Mutex(FROM)\n', '', 'HIT(GL.lock().get())'),
+    'global_var': ('var GL = shared Mutex(FROM)\nfunc g() { HIT(GL.lock().get()) }\n', '', 'g()'),
+    'global_list': ('val LS = [shared Mutex(FROM)]\nfunc g() { HIT(LS[0].lock().get()) }\n', '', 'g()'),
+    'global_given': ('val GL = shared Mutex(FROM)\nfunc use(m: shared Mutex[shared Acc]) { HIT(m.lock().get()) }\n', '', 'use(GL)'),
+    'global_given_by_callee': ('val GL = shared Mutex(FROM)\nfunc use(m: shared Mutex[shared Acc]) { HIT(m.lock().get()) }\nfunc g() { use(GL) }\n', '', 'g()'),
+    'global_renamed': ('val GL = shared Mutex(FROM)\nfunc g() {\n    val m = GL\n    HIT(m.lock().get())\n}\n', '', 'g()'),
+    'global_drop_block': ('val GL = Mutex(FROM)\nobject D {\n    val n: Int\n    drop { HIT(GL.lock().get()) }\n}\nfunc g() { val d = D(1) }\n', '', 'g()'),
+    'global_function_given': ('val GL = Mutex(FROM)\nfunc g() { HIT(GL.lock().get()) }\nfunc ap(f: func() -> Void) { f() }\n', '', 'ap(g)'),
+    'global_method': ('val GL = Mutex(FROM)\nobject W {\n    val n: Int\n    readonly func go() { HIT(GL.lock().get()) }\n}\n', '', 'W(1).go()'),
+    'global_interface': ('val GL = Mutex(FROM)\ninterface Job { readonly func go() }\nobject J impl Job {\n    val n: Int\n    readonly func go() { HIT(GL.lock().get()) }\n}\nfunc drive(j: Job) { j.go() }\n', '', 'drive(J(1))'),
+    'global_set_in_main': ('val GL = shared Mutex(shared Acc(2))\nfunc g() { HIT(GL.lock().get()) }\n', 'val m = GL\nm.lock().set(FROM)', 'g()'),
+    'global_set_by_callee': ('val GL = shared Mutex(shared Acc(2))\nfunc g() { HIT(GL.lock().get()) }\nfunc put_in(m: shared Mutex[shared Acc], a: shared Acc) { m.lock().set(a) }\n', 'put_in(GL, FROM)', 'g()'),
+    'own_by_getter': ('func mk() -> shared Mutex[shared Acc] { return shared Mutex[shared Acc](FROM) }\nfunc g() {\n    val m = mk()\n    HIT(m.lock().get())\n}\n', '', 'g()'),
+    'own_by_getter_of_getter': ('func mk() -> shared Mutex[shared Acc] { return shared Mutex[shared Acc](FROM) }\nfunc mk2() -> shared Mutex[shared Acc] { return mk() }\nfunc g() {\n    val m = mk2()\n    HIT(m.lock().get())\n}\n', '', 'g()'),
+    'own_set_by_callee': ('func put_in(m: shared Mutex[shared Acc]) { m.lock().set(FROM) }\nfunc g() {\n    val m = shared Mutex[shared Acc](shared Acc(0))\n    put_in(m)\n    HIT(m.lock().get())\n}\n', '', 'g()'),
+    'own_of_a_parameter': ('func inner(a: shared Acc) {\n    val m = Mutex[shared Acc](a)\n    HIT(m.lock().get())\n}\nfunc g() { inner(FROM) }\n', '', 'g()'),
+    'own_captured': ('func g() {\n    val m = shared Mutex[shared Acc](FROM)\n    val f = func() { HIT(m.lock().get()) }\n    f()\n}\n', '', 'g()'),
+    'own_channel_of_locks': ('func g() {\n    val c = Channel[shared Mutex[shared Acc]](1)\n    c.send(shared Mutex[shared Acc](FROM))\n    val m = c.recv()\n    HIT(m.lock().get())\n}\n', '', 'g()'),
+    'own_map_of_locks': ('func g() {\n    var ms = Map[Int, shared Mutex[shared Acc]]()\n    ms.put(1, shared Mutex[shared Acc](FROM))\n    val m = ms.get(1)\n    HIT(m.lock().get())\n}\n', '', 'g()'),
+    'own_in_an_enum': ('enum E {\n    A(shared Mutex[shared Acc]),\n    B\n}\nfunc g() {\n    val e = E.A(shared Mutex[shared Acc](FROM))\n    match e {\n        E.A(m) -> { HIT(m.lock().get()) }\n        E.B -> { }\n    }\n}\n', '', 'g()'),
+    'own_drop_block': ('object D {\n    val m: shared Mutex[shared Acc]\n    drop { HIT(self.m.lock().get()) }\n}\nfunc g() { val d = D(shared Mutex[shared Acc](FROM)) }\n', '', 'g()'),
+    'own_interface': ('interface P { readonly func go() }\nobject PI impl P {\n    val m: shared Mutex[shared Acc]\n    readonly func go() { HIT(self.m.lock().get()) }\n}\nfunc g() {\n    val p: P = PI(shared Mutex[shared Acc](FROM))\n    p.go()\n}\n', '', 'g()'),
+    'own_field_method': ('object S {\n    val m: Mutex[shared Acc]\n    init(a: shared Acc) { self.m = Mutex[shared Acc](a) }\n    readonly func go() { HIT(self.m.lock().get()) }\n}\nfunc g() {\n    val s = S(FROM)\n    s.go()\n}\n', '', 'g()'),
+    'own_lambda_given': ('func with(m: shared Mutex[shared Acc], f: func(shared Acc) -> Void) {\n    val l = m.lock()\n    f(l.get())\n}\nfunc g() {\n    val m = shared Mutex[shared Acc](FROM)\n    with(m, func(a: shared Acc) { HIT(a) })\n}\n', '', 'g()'),
+    'own_function_given': ('func bump(a: shared Acc) { HIT(a) }\nfunc with(m: shared Mutex[shared Acc], f: func(shared Acc) -> Void) {\n    val l = m.lock()\n    f(l.get())\n}\nfunc g() {\n    val m = shared Mutex[shared Acc](FROM)\n    with(m, bump)\n}\n', '', 'g()'),
+    'own_in_place': ('', '', 'HIT(Mutex[shared Acc](FROM).lock().get())'),
+    'own_replaced_before': ('func g() {\n    val m = shared Mutex[shared Acc](FROM)\n    m.lock().set(shared Acc(3))\n    val k = shared Mutex[shared Acc](FROM)\n    HIT(k.lock().get())\n}\n', '', 'g()'),
+}
+# Ways in which the object that a lock global was made with gets another name.
+# Run before the two sides, which are `g()` and `peek()`. (code, is it the object of `cur` then)
+LEAKS = {
+    'kept_by_a_callee': ('func keep(a: shared Acc) { cur = a }\nfunc lk() {\n    val l = GL.lock()\n    keep(l.get())\n}\n', True),
+    'kept_in_a_box': ('func lk() {\n    val l = GL.lock()\n    val b = Msg(l.get())\n    cur = b.a\n}\n', True),
+    'put_and_kept': ('func lk() {\n    val a = shared Acc(3)\n    GL.lock().set(a)\n    cur = a\n}\n', True),
+    'given_to_a_lambda': ('func with(f: func(shared Acc) -> Void) {\n    val l = GL.lock()\n    f(l.get())\n}\nfunc lk() { with(func(a: shared Acc) { cur = a }) }\n', True),
+    'handed_back': ('func pass(a: shared Acc) -> shared Acc { return a }\nfunc lk() {\n    val l = GL.lock()\n    cur = pass(l.get())\n}\n', True),
+    'pushed': ('func lk() {\n    var xs: [shared Acc] = []\n    val l = GL.lock()\n    xs.push(l.get())\n    cur = xs[0]\n}\n', True),
+    'sent': ('func lk() {\n    val c = Channel[shared Acc](1)\n    val l = GL.lock()\n    c.send(l.get())\n    cur = c.recv()\n}\n', True),
+    'only_used': ('func lk() {\n    val l = GL.lock()\n    val q = l.get()\n    q.up()\n    l.set(shared Acc(5))\n    z_of(see(q))\n}\n', False),
+    'only_another': ('func lk() { cur = shared Acc(6) }\n', False),
+}
+# Where the two uses stand. A is the one through the lock, B the other.
+STANDS = {
+    'in_task': ('', f'val t = spawn("t") {{\n    for i in range({N}) {{ A }}\n    return 1\n}}\nfor i in range({N}) {{ z += B }}\nprintln("{{await t}} {{z}}")'),
+    'beside': ('', f'val t = spawn("t") {{\n    var s = 0\n    for i in range({N}) {{ s += B }}\n    return s\n}}\nfor i in range({N}) {{ A }}\nprintln("{{await t}} {{z}}")'),
+    'two_tasks': ('', f'val t = spawn("t") {{\n    for i in range({N}) {{ A }}\n    return 1\n}}\nval u = spawn("u") {{\n    var s = 0\n    for i in range({N}) {{ s += B }}\n    return s\n}}\nprintln("{{await t}} {{await u}} {{z}}")'),
+    'turns': ('', f'for i in range({N}) parallel {{\n    A\n    val k = B\n}}\nprintln("{{z}}")'),
+    'left': (f'func start() {{\n    val h = spawn("l") {{\n        for i in range({10 * N}) {{ A }}\n        return 1\n    }}\n}}\n', f'start()\nfor i in range({10 * N}) {{ z += B }}\nprintln("{{z}}")'),
+    'left_other': (f'func start() {{\n    val h = spawn("l") {{\n        var s = 0\n        for i in range({10 * N}) {{ s += B }}\n        return s\n    }}\n}}\n', f'start()\nfor i in range({10 * N}) {{ A }}\nprintln("{{z}}")'),
+    'given_back': (f'func start() -> Task[Int] {{\n    val h = spawn("l") {{\n        for i in range({N}) {{ A }}\n        return 1\n    }}\n    return h.take()\n}}\n', f'val t = start()\nfor i in range({N}) {{ z += B }}\nprintln("{{await t}} {{z}}")'),
+    'after_it': ('', f'val t = spawn("t") {{\n    for i in range({N}) {{ A }}\n    return 1\n}}\nval n = await t\nfor i in range({N}) {{ z += B }}\nprintln("{{n}} {{z}}")'),
+}
+
+
+def hit(text, writes):
+    return re.sub(r'HIT\((.*?)\)( \}|\n|$)', lambda m: (m[1] + '.v += 1' if writes else f'z_of({m[1]}.v)') + m[2], text)
+
+
+def shape_program(shape, writes, same, stand):
+    decls, before, use = (hit(x, writes).replace('FROM', 'cur' if same else 'shared Acc(8)') for x in SHAPES[shape])
+    starts, body = (x.replace('A ', use + ' ').replace('A\n', use + '\n').replace('B ', 'peek() ').replace('B\n', 'peek()\n')
+                    for x in STANDS[stand])
+    return VAL + HEAD + decls + starts + main_of((before + '\n' if before else '') + body)
+
+
+def leak_program(leak, stand):
+    starts, body = (x.replace('A ', 'g() ').replace('B ', 'peek() ') for x in STANDS[stand])
+    return (CUR + 'val GL = shared Mutex(shared Acc(2))\n' + HEAD + 'func g() { GL.lock().get().v += 1 }\n' + LEAKS[leak][0] +
+            starts + main_of('lk()\n' + body))
 
 
 def cells():
@@ -228,6 +324,15 @@ def cells():
                         continue
                     out[f'held.{way}.{use}.{other}.{side}'] = (held_program(way, use, other, side),
                                                                HELD[way][2] and (USES[use][1] or OTHERS[other][1]))
+    for shape in SHAPES:
+        for uses in ('writes', 'reads'):
+            for source in ('global', 'own'):
+                for stand in STANDS:
+                    races = (uses, source) == ('writes', 'global') and stand != 'after_it'
+                    out[f'shape.{shape}.{uses}.{source}.{stand}'] = (shape_program(shape, uses == 'writes', source == 'global', stand), races)
+    for leak in LEAKS:
+        for stand in ('in_task', 'left'):
+            out[f'leak.{leak}.{stand}'] = (leak_program(leak, stand), LEAKS[leak][1])
     for name, cell in more().items():
         out[f'more.{name}'] = cell
     return out
@@ -235,7 +340,26 @@ def cells():
 
 # Refused though correct, each line with its reason. A cell that is accepted
 # is to be taken off.
-OVER = ()
+OVER = (
+    # A lock global beside an object of its type that the code reaches by a name is
+    # refused by the type (#1318), whatever is in the lock and also when both read.
+    'held.*.reads.named.*', 'held.*.callee_reads.named.*', 'held.own_object*.named.*',
+    # The same between two locks, whose objects no name tells apart.
+    'more.two_lock_globals_of_two_objects',
+    # What a list of locks has, and what a callee puts in a lock global, is not
+    # followed to the place that made it (lock_keeps).
+    'shape.global_list.writes.own.[!a]*', 'shape.global_set_by_callee.writes.own.[!a]*',
+    # Turns that use a lock behind a `var` global or in a list are compared by the type.
+    'shape.global_list.reads.*.turns', 'shape.global_var.*.turns',
+    # A lock that is made in place is a value the call is given: what it does is not
+    # told from a write, and `l.get()` as an argument is a handle that may be kept.
+    'shape.own_in_place.reads.global.beside', 'shape.own_in_place.reads.global.left_other', 'shape.own_in_place.writes.own.turns',
+    'shape.own_lambda_given.*', 'shape.own_function_given.*',
+    # A task may not write a global without a lock that everybody takes, also when
+    # nothing is beside it (E0380).
+    'shape.own_[!i]*.writes.global.after_it', 'shape.own_interface.writes.global.after_it',
+    'shape.own_in_an_enum.writes.global.after_it',
+)
 
 
 def refused_though_correct(name):

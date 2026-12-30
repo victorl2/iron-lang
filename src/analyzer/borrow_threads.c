@@ -9459,7 +9459,8 @@ void iron_borrow_call_shared_writes(Iron_Program *program, Iron_BorrowFunc *fn,
     call_accesses(&c, call, &acc);
     for (ptrdiff_t i = 0; i < arrlen(acc); i++)
         if (!acc[i].x && !acc[i].reads && acc[i].type)
-            arrput(*objects, ((Iron_SharedObject){ acc[i].type, acc[i].table, acc[i].root, acc[i].in_global, acc[i].global_name }));
+            arrput(*objects, ((Iron_SharedObject){ acc[i].type, acc[i].table, acc[i].root ? acc[i].root : acc[i].of, acc[i].in_global,
+                                                     acc[i].global_name, acc[i].under || acc[i].held }));
     arrfree(acc);
     ctx_release(&c);
 }

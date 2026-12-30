@@ -246,6 +246,11 @@ UNPROVEN = (
     # Nor may a task call a function that writes a global, whatever is beside it.
     'caller_takes_it_by_name.*.both_write.new', 'caller_takes_it_by_name.*.other_writes.new',
     'global_in_a_callee_task.*.both_write.new', 'global_in_a_callee_task.*.other_writes.new',
+    # `put(c, cur)` is a send where it is written (#3969), and an object that was sent and is
+    # used again is refused as after `c.send(cur)`, also when both sides only read it.
+    'turns_by_name.recv.none.same', 'callee_task_named.recv.none.same', 'callee_task_param.recv.none.same',
+    'param_of_a_lambda.recv.none.same', 'param_of_an_outer_lambda.recv.none.same', 'service.recv.none.same',
+    'callee_awaits',
 )
 
 
@@ -256,7 +261,7 @@ CHECKED_ONLY = (
     'turns.given_function.*', 'turns.given_lambda.*', 'turns.function_of_the_channel.*', 'turns.function_returns_it.*',
     'turns.function_returns_it_there.*', 'turns.own_lock_by_guard.*', 'turns.channel_put_in_a_lock.*',
     'turns_under_a_lock_a_lambda_is_given', 'turns_under_a_lock_of_a_callee', 'turns_of_a_global_service',
-    'global_channel_turns',
+    'global_channel_turns', 'turns_by_name.recv.none.same',
 )
 
 
