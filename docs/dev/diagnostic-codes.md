@@ -242,7 +242,7 @@ the invalid internal state being reported.
 | W0606 | `IRON_WARN_FORGOTTEN_FREE` | Heap allocation is never freed or leaked. | Bind `heap P()` and let the binding leave scope. | emitted |
 | W0607 | `IRON_WARN_UNREACHABLE_FREE` | A `free` is reached with the value already freed. | Write `free p` twice. | emitted |
 | W0610 | `IRON_WARN_DOC_COMMENT_TRUNCATED` | Documentation comment exceeds the stored line limit. | A `///` line longer than 8192 bytes. | emitted |
-| W0611 | `IRON_WARN_UNUSED_IMPORT` | Import is never referenced. | `import math` without using `Math`. | reserved |
+| W0611 | `IRON_WARN_UNUSED_IMPORT` | Import is never referenced. | `import math` without using `Math`. | emitted |
 | W0612 | `IRON_WARN_REDUNDANT_CAST` | Conversion leaves the type unchanged. | Convert an `Int` to `Int`. | emitted |
 | W0613 | `IRON_WARN_UNUSED_VAR` | Mutable local is never reassigned. | `var n = 1` followed only by reads. | emitted |
 | W0614 | `IRON_WARN_UNUSED_VAR_PARAM` | `var` parameter is never mutated. | Declare `func f(var n: Int)` and only read `n`. | emitted |

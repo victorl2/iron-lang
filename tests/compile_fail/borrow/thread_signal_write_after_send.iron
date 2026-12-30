@@ -1,6 +1,5 @@
 -- B7: the task writes the object after its send, so the `recv` does not
 -- order that write.
-import atomic
 
 object Cell {
     var v: Int

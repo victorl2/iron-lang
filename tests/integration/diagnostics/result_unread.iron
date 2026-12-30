@@ -2,7 +2,6 @@
 -- Result and has no handle, a handle that is never awaited, and a Result
 -- under a name that is never read. Each line that must warn ends in WARN;
 -- result_unread.py compares them with what the compiler reports.
-import http
 import io
 
 enum Fault { Refused(Int), Lost }
