@@ -2453,6 +2453,38 @@ static const char *conversion_hint(TypeCtx *ctx, Iron_Type *expected, Iron_Type 
     return iron_arena_strdup(ctx->arena, buf, strlen(buf));
 }
 
+static char hash_container_kind(const Iron_Type *t);
+
+/* v.copy() on a shared collection returns the collection. In particular,
+ * a generic body that stores the result as another T needs to know why
+ * it no longer has a T (#2003). Only specialize an existing mismatch. */
+static bool shared_copy_mismatch(TypeCtx *ctx, Iron_Node *value, const Iron_Type *expected) {
+    if (expected && expected->kind == IRON_TYPE_NULLABLE) expected = expected->nullable.inner;
+    if (!expected || expected->kind != IRON_TYPE_RC || !value ||
+        value->kind != IRON_NODE_METHOD_CALL) return false;
+    Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)value;
+    if (!mc->object || mc->arg_count || !mc->method || strcmp(mc->method, "copy") != 0)
+        return false;
+    Iron_Node *receiver = mc->object;
+    /* Typing a shared list call inserted the access to its items. */
+    if (type_is_rc_list(expected)) {
+        if (receiver->kind != IRON_NODE_FIELD_ACCESS) return false;
+        Iron_FieldAccess *fa = (Iron_FieldAccess *)receiver;
+        if (!fa->field || strcmp(fa->field, "items") != 0) return false;
+        receiver = fa->object;
+    } else if (!hash_container_kind(expected->rc.inner)) {
+        return false;
+    }
+    if (!receiver || !iron_type_equals(((Iron_ExprNode *)receiver)->resolved_type, expected))
+        return false;
+    char msg[512];
+    snprintf(msg, sizeof(msg), "copy() on '%s' copies the collection, but a shared handle is required",
+             iron_type_to_string(expected, ctx->arena));
+    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->span, msg,
+               "use the handle itself to share the collection, or wrap it in an object for a generic container");
+    return true;
+}
+
 static void emit_type_mismatch(TypeCtx *ctx, Iron_Span span,
                                 Iron_Type *expected, Iron_Type *got) {
     /* A tuple with an element that failed to check: reported there. */
@@ -2480,6 +2512,7 @@ static void emit_type_mismatch_maybe_literal(TypeCtx *ctx, Iron_Span span,
                                               Iron_Type *expected,
                                               Iron_Type *got,
                                               Iron_Node *init_node) {
+    if (shared_copy_mismatch(ctx, init_node, expected)) return;
     const char *suggestion = NULL;
     bool is_literal_rhs = false;
 
@@ -3986,7 +4019,6 @@ static bool collect_assigned_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
-static char hash_container_kind(const Iron_Type *t);
 static bool is_task_handle(const Iron_Type *type);
 static bool match_value_is_plain(const Iron_Type *t);
 
@@ -7151,7 +7183,7 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
             continue;
         }
         if (literal_range_error(ctx, want[i], at, mc->args[i])) continue;
-        if (!types_assignable(want[i], at)) {
+        if (!types_assignable(want[i], at) && !shared_copy_mismatch(ctx, mc->args[i], want[i])) {
             char msg[256];
             snprintf(msg, sizeof(msg),
                      "argument %d type mismatch: expected '%s', got '%s'", i + 1,
@@ -9796,7 +9828,6 @@ static void prefer_expected_instance(TypeCtx *ctx, Iron_Node *tmpl, Iron_Type *e
 }
 
 static bool object_declares_method(TypeCtx *ctx, const char *type_name, const char *method);
-static char hash_container_kind(const Iron_Type *t);
 
 /* The types whose `copy()` is the builtin of #1846: every type that has no
  * `copy` of its own. Objects, interface values, tuples and optionals of
@@ -14277,7 +14308,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             arg_type = arr_type->array.elem;   /* reported */
                         }
                         if (arg_type &&
-                            !push_type_compatible(arr_type->array.elem, arg_type)) {
+                            !push_type_compatible(arr_type->array.elem, arg_type) &&
+                            !shared_copy_mismatch(ctx, mc->args[0], arr_type->array.elem)) {
                             /* iron_type_to_string returns "<object>" / "<interface>"
                              * for object/interface types, so we fetch the decl name
                              * directly to get Circle / Square / Shape in the message. */
@@ -14827,7 +14859,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         arg_type = obj_type_mc->array.elem;
                     }
                     if (arg_type &&
-                        !push_type_compatible(obj_type_mc->array.elem, arg_type)) {
+                        !push_type_compatible(obj_type_mc->array.elem, arg_type) &&
+                        !shared_copy_mismatch(ctx, mc->args[0], obj_type_mc->array.elem)) {
                         const char *expected_s = type_display_name(
                             obj_type_mc->array.elem, ctx->arena);
                         const char *actual_s = type_display_name(
@@ -18438,7 +18471,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 value_type->kind  != IRON_TYPE_ERROR &&
                 !types_assignable(target_type, value_type) &&
                 !is_int_literal_narrowing(target_type, value_type, as->value) &&
-            !literal_range_error(ctx, target_type, value_type, as->value)) {
+                !literal_range_error(ctx, target_type, value_type, as->value) &&
+                !shared_copy_mismatch(ctx, as->value, target_type)) {
                 emit_type_mismatch(ctx, as->span, target_type, value_type);
             }
             /* Narrow literal in assignment (e.g., x = 42 where x: Int32) */
@@ -18648,7 +18682,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                    "Check for null before returning");
                     } else if (!types_assignable(ctx->current_return_type, ret_type) &&
                                !is_int_literal_narrowing(ctx->current_return_type, ret_type, rs->value) &&
-            !literal_range_error(ctx, ctx->current_return_type, ret_type, rs->value)) {
+                               !literal_range_error(ctx, ctx->current_return_type, ret_type, rs->value) &&
+                               !shared_copy_mismatch(ctx, rs->value, ctx->current_return_type)) {
                         /* Phase 25 PTR-03 (Plan 25-01): specialize to E0289
                          * IRON_ERR_PTR_REGIME_MISMATCH when both types are
                          * IRON_TYPE_PTR with differing is_unchecked (regime
