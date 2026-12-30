@@ -18,7 +18,8 @@ module float.iron verified=0 vouched=0 foreign=1
 module float_text.iron verified=26 vouched=0 foreign=0
 module hint.iron verified=0 vouched=0 foreign=2
 module http.iron verified=12 vouched=0 foreign=54
-module image.iron verified=25 vouched=0 foreign=0
+module image.iron verified=29 vouched=0 foreign=0
+module image_jpeg.iron verified=120 vouched=0 foreign=1
 module image_png.iron verified=59 vouched=0 foreign=1
 module int.iron verified=0 vouched=0 foreign=2
 module io.iron verified=15 vouched=0 foreign=23

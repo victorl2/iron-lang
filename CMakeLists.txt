@@ -5324,6 +5324,18 @@ if(Python3_EXECUTABLE)
             set_tests_properties(test_image_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "image_ops OK")
         endif()
+        add_test(NAME test_jpeg_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/jpeg_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_jpeg_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "jpeg_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_jpeg_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/jpeg_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --count=1500)
+            set_tests_properties(test_jpeg_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "jpeg_ops OK")
+        endif()
         # The automaton of the regex engine beside its simulation, on
         # patterns made at random (#3396).
         add_test(NAME test_regex_engines

@@ -89,6 +89,10 @@ with AddressSanitizer and UBSan. For a longer run by hand:
 tests/integration/image/image_ops.py build/ironc --count=100000 --seed=7
 ```
 
+`tests/integration/image/jpeg_ops.py` does the same for JPEG
+(`test_jpeg_ops`, `test_jpeg_ops_sanitized`), with changes in the headers as
+often as in the bits.
+
 The sqlite module is fuzzed through a program that uses it.
 `test_sqlite_read` has SQLite write databases of random shapes, compares
 what the module reads with what SQLite answers, and then changes bytes in

@@ -16614,9 +16614,9 @@ text from others for people to open in one has to change those fields itself.
 <!-- unreleased -->
 ### 9.21 `image` (import)
 
-`import image` gives `Bitmap`, a picture in memory, and `Png`, which reads
-and writes PNG files. JPEG and WebP are not there yet. All of it is written
-in Iron, and it works on whole buffers.
+`import image` gives `Bitmap`, a picture in memory, and `Png` and `Jpeg`,
+which read and write the files of these formats. WebP is not there yet. All
+of it is written in Iron, and it works on whole buffers.
 
 ```iron
 import image
@@ -16670,6 +16670,8 @@ both.)
 | `crop(x, y, width, height) -> Bitmap` | a copy of a part, which has to lie inside the picture |
 | `Bitmap.pixel_bytes(layout) -> Int` | the bytes of a pixel |
 | `Bitmap.describe(error: ImageError) -> String` | the error as one line of text |
+| `Bitmap.format_of(data: Bytes) -> ImageFormat?` | `ImageFormat.Png` or `ImageFormat.Jpeg` by the first bytes of a file, or `null` |
+| `Bitmap.decode(data: Bytes) -> Result[Bitmap, ImageError]` | the picture in a file of either format, as the `decode` of the format gives it |
 
 `convert` gives the three colours the value of gray, makes a missing alpha
 opaque, and drops an alpha without blending. 8 bits become 16 by repeating
@@ -16677,22 +16679,41 @@ the byte and 16 become 8 by keeping the high byte. Gray is 0.299 of red,
 0.587 of green and 0.114 of blue. A side of 0, a list of another length than
 the size asks for, a row or a part outside the picture stop the program.
 
-**Reading.**
+**Reading.** `Jpeg` has the same four functions as `Png`.
 
 | Function | Result |
 |--------|--------|
-| `Png.info(data: Bytes)` | `Result[ImageInfo, ImageError]`: `format`, `width`, `height`, `layout`; `data` may end where the pixels start |
+| `Png.info(data: Bytes)` | `Result[ImageInfo, ImageError]`: `format`, `width`, `height`, `layout`, `orientation`; `data` may end where the pixels start |
 | `Png.decode(data: Bytes)` | `Result[Bitmap, ImageError]`: the picture in the layout of the file, within `ImageLimits.standard()` |
 | `Png.decode_as(data: Bytes, layout: PixelLayout, limits: ImageLimits)` | the same in the layout `layout`, by the rules of `convert` |
 | `Png.decode_into(data: Bytes, layout: PixelLayout, limits: ImageLimits, out: ViewMut[UInt8])` | `Result[ImageInfo, ImageError]`: the pixels are written to the start of `out`, a buffer of the program that can be used again |
 
-Every kind of pixel of the format is read, interlaced or not. The layout of
+**PNG.** Every kind of pixel of the format is read, interlaced or not. The layout of
 the file is the one that keeps every value: a palette is `Rgb8`, gray of 1, 2
 and 4 bits is `Gray8`, and a transparent colour (tRNS) adds an alpha. Every
 checksum is compared. No colour is changed: gamma, colour profiles and
 other metadata are passed over, and of an animation the still picture is
 read. An index outside the palette is black, and bytes after the end of the
 compressed pixels or of the file are ignored, as other readers do.
+
+**JPEG.** Baseline, extended and progressive files with 8 bits a sample are
+read, with every pair of sampling factors. The layout is `Gray8` or `Rgb8`;
+the inks of a CMYK or YCCK file become red, green and blue without a colour
+profile. The pixels are those that libjpeg gives with its settings
+unchanged, to the bit. A file that ends before its last block or without the
+marker of its end is `Truncated`: no gray area takes the place of what is
+missing. Lossless, hierarchical and arithmetic coded files and files with 12
+bits a sample are `Unsupported`.
+
+A camera writes its pixels as the sensor has them and says in the EXIF data
+how to turn them. `Jpeg.info(data)` gives that as `orientation`, and
+`decode` does not turn the picture:
+
+| `orientation` | To be upright, the picture is turned |
+|---------|---------|
+| 1 | not at all; also when the file says nothing, and for a PNG |
+| 3, 6, 8 | by half a turn, a quarter to the right, a quarter to the left |
+| 2, 4, 5, 7 | as for 1, 3, 6, 8, after left and right have changed places |
 
 **Limits.** `ImageLimits(max_width, max_height, max_pixels)` says which
 sizes the program is ready for; `ImageLimits.standard()` is 65,535 on each
@@ -16705,6 +16726,42 @@ before as well.
 of `Zlib`, 1 to 9. The file has the layout of the picture, but an alpha that
 is opaque everywhere is left out, so an opaque `Rgba8` reads back as `Rgb8`.
 
+`Jpeg.encode(image: Bitmap, quality: Int, sampling: JpegSampling)` gives a
+baseline JPEG file. The quality goes from 1, the smallest file, to 100, and
+is the scale of libjpeg; 75 to 90 suit most photos. `JpegSampling.Yuv420`
+keeps one colour for each two by two pixels and the brightness of each;
+`JpegSampling.Yuv444` keeps every colour, which text and thin lines need. The
+file is the one that libjpeg writes for the same settings. JPEG has no
+alpha and 8 bits a sample, so an alpha is dropped and 16 bits become 8, as
+in `convert`; the gray layouts give a gray file.
+
+```iron
+import image
+
+func main() {
+    var picture = Bitmap(64, 48, PixelLayout.Rgb8)
+    for i in range(picture.pixels.len()) { picture.pixels[i] = UInt8(i / 40 & 255) }
+    val file = Jpeg.encode(picture, 85, JpegSampling.Yuv420).expect("a small picture")
+
+    val format = Bitmap.format_of(file)
+    if format != null and format == ImageFormat.Jpeg { println("JPEG") }
+    match Jpeg.info(file) {
+        Result.Ok(found) -> println("{found.width} x {found.height}, orientation {found.orientation}")
+        Result.Err(e) -> println(Bitmap.describe(e))
+    }
+    match Bitmap.decode(file.bytes().slice(0, 700)) {
+        Result.Ok(_) -> println("a picture")
+        Result.Err(e) -> println(Bitmap.describe(e))
+    }
+}
+```
+
+```output
+JPEG
+64 x 48, orientation 1
+the data ends too early
+```
+
 **Failure.** Bad data is never a panic, and nothing of a damaged picture is
 given; `decode_into` may have written to its buffer.
 
@@ -16715,7 +16772,7 @@ given; `decode_into` may have written to its buffer.
 | `Corrupt(String)` | the data is not what the format allows; the text says what |
 | `BadChecksum` | a checksum of the file does not match |
 | `Unsupported(String)` | a valid file of a kind that the library does not read |
-| `TooLarge(Int, Int)` | the width and the height of a picture over the limits, or whose file could pass 2 GiB |
+| `TooLarge(Int, Int)` | the width and the height of a picture over the limits, or larger than a file of the format can be |
 | `NoRoom(Int)` | the buffer of `decode_into` is too short; the bytes it needs |
 
 The module is not available for the web target.

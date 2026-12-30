@@ -96,7 +96,7 @@ PRIMARY_MODULES = {
     "csv": "CsvReader and CsvWriter: CSV files of any size, fields lent without a copy",
     "binary": "Binary: checked reads and exact writes of the numbers in a binary record",
     "regex": "Regex: regular expressions in linear time over text or bytes, matches as byte offsets, captures, replace, split",
-    "image": "Bitmap and Png: pictures in memory in eight pixel layouts, PNG files read and written",
+    "image": "Bitmap, Png and Jpeg: pictures in memory in eight pixel layouts, PNG and JPEG files read and written",
     "sqlite": "Database: SQLite 3 files read by an engine written in Iron, row by row or with SELECT (experimental)",
     "sqlite_sql": "sqlite: the SELECT statements of `db.prepare(sql)`",
 }
@@ -135,6 +135,7 @@ OPTIONAL_MODULES = {
     "ml_data": "ml: datasets, samplers, transforms and the data loader",
     "ml_serialize": "ml: archives and checkpoints in LibTorch's format",
     "ml_cuda": "ml: the memory counters of a CUDA device",
+    "image_jpeg": "image: Jpeg, which reads and writes JPEG files",
     "image_png": "image: Png, which reads and writes PNG files",
     "time_zones": "time: the generated table of the zones Zone.named knows (no declarations to call)",
     "regex_parse": "regex: the parser of the engine written in Iron (no declarations to call)",
