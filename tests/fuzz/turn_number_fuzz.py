@@ -22,6 +22,11 @@ that get a name, functions that return a handle, methods of a list in a loop
 and of a long list outside one. Half of its programs have all of that in
 globals which `main` changes, where a function is also lent what it changes.
 
+A fifth stream makes things in the loop (#4012): objects, lists, lists of a
+fixed length and tuples, by their `init`, by functions and behind handles. It
+changes maps and sets of numbers, reads lists through views and has `shared`
+lists. Half of its programs have these in globals too.
+
 Usage: turn_number_fuzz.py IRONC WORKDIR [--seed N] [--count N] [--jobs N]
 """
 import argparse
@@ -388,6 +393,155 @@ def rows(seed):
     return "".join(head), shapes
 
 
+MADE = BOXES + """object Pos { val x: Int
+    val y: Int }
+object Pack { var a: Tray
+    val h: shared Tray
+    var ys: [Int]
+    var n: Int
+    init(h: shared Tray, k: Int) { self.a = Tray(k & 255)
+        self.h = h
+        self.ys = [k & 15, 1]
+        self.n = 0
+        self.a.add(k & 7)
+        self.n = self.a.a + 1 }
+    func go(k: Int) -> Int { self.n = (self.n * 3 + k) & 65535
+        self.ys.push(self.n)
+        self.h.add(self.n)
+        self.a.b = self.h.b + 1
+        return self.ys.len() + self.n } }
+func tray1(k: Int) -> Tray { var a = Tray(k & 1023)
+    if k % 3 == 0 { return Tray(7) }
+    a.b = k & 31
+    return a }
+func tray2(k: Int) -> shared Tray { val a = shared Tray(k & 1023)
+    a.add(k & 63)
+    return a }
+func nums(k: Int) -> [Int] { var xs: [Int] = []
+    for j in range(k & 3) { xs.push(j * 5 + (k & 15)) }
+    xs.push(k & 7)
+    return xs }
+func duo(k: Int) -> (Int, Tray) { return ((k & 255) + 1, tray1(k)) }
+func ints(k: Int) -> (Int, Int) { val z = k & 1023
+    return (z, z * 3) }
+func sumv(v: View[Int]) -> Int { var s = 0
+    for x in v { s = (s * 3 + x) & 1048575 }
+    return s + v.len() }
+func longer(var xs: [Int], k: Int) { xs[0] += k & 7
+    if xs.len() < 9 { xs.push(k & 255) } }
+func table(m: Map[Int, Int], k: Int) -> Int { return m.get_or(k & 7, 5) + m.len() }
+func turned(b: Tray, k: Int) -> Tray { var c = b
+    c.a = b.b + (k & 15)
+    c.b = b.a
+    return c }
+"""
+MADE_NAMES = [("o1", "Tray", "Tray(3)"), ("h1", "shared Tray", "shared Tray(4)"), ("l1", "[Int]", "[1, 2, 3, 4, 5]"), ("l2", "[Int]", "[7]"), ("m1", "Map[Int, Int]", "Map()"), ("m2", "Map[String, Int]", "Map()"),
+              ("m3", "Map[Bool, Bool]", "Map()"), ("s1", "Set[Int]", "Set()"), ("sl", "shared [Int]", "shared [1, 2, 3, 4]"), ("sm", "shared Map[Int, Int]", "shared Map()")]
+
+
+class Made(Boxes):
+    """A function whose loops make things, and change maps."""
+
+    in_main = False
+
+    def small(self):
+        return "(%s & %d)" % (self.number(2), self.rnd.choice([3, 7, 7, 15, 127]))
+
+    def number(self, depth=0):
+        r = self.rnd
+        if r.random() < 0.3 and depth < 3:
+            n = "(%s & 1023)" % Function.number(self, 2)
+            m = r.choice(["m1", "sm"])
+            return r.choice(["tray1(%s).a" % n, "tray1(%s).sum()" % n, "tray2(%s).b" % n, "nums(%s)[0]" % n, "nums(%s).len()" % n, "Pos(%s, 3).x" % n, "Tray(%s).sum()" % n, "Pack(h1, %s).n" % n,
+                             "lent(tray1(%s), 3)" % n, "sumv(l1.view())", "sumv(nums(%s))" % n, "sumv(l1.view().slice(1, 3 + (%s & 1)))" % n, "%s.get_or(%s & 7, 3)" % (m, n), "%s.len()" % m, "s1.len()",
+                             "table(m1, %s)" % n, 'm2.get_or("%s", 2)' % r.choice("abc"), "sl[%s & 3]" % n, "sl.len()", "turned(o1, %s).a" % n, "[%s, 4, 9][%s & 1]" % (n, n), "o1.a", "h1.b",
+                             "l1[%s & 3]" % n, "l2.len()", "turned(tray1(%s), 1).b" % n])
+        return Function.number(self, depth)
+
+    def use(self, depth, name, kind):
+        """What the loop made is changed and read."""
+        r = self.rnd
+        n = self.number(2)
+        if kind == "tray":
+            return self.put(depth, r.choice(["%s.add(%s)", "%s.b ^= %s & 63", "v1 ^= %s.bump(%s)", "%s.on = %s %% 2 == 0", "into(%s, v1, %s)", "v1 += lent(%s, %s & 7)", "v1 ^= turned(%s, %s).b"]) % (name, n))
+        if kind == "pack":
+            return self.put(depth, r.choice(["v1 ^= %s.go(%s)", "%s.a.add(%s)", "%s.h.add(%s)", "%s.ys[1] += %s & 15", "v1 += %s.ys[0] + %s", "h1.b ^= %s.h.b + (%s & 7)"]) % (name, n))
+        if kind == "list":
+            return self.put(depth, r.choice(["%s.push(%s)", "%s[0] ^= %s", "v1 += %s.sum() ^ %s", "%s.insert(0, %s)", "longer(%s, %s)", "v1 ^= sumv(%s.view()) + (%s & 1)", "v1 += %s[%s & 0]",
+                                             "%s.sort()\n" + "    " * (depth + 1) + "v1 ^= %s & 3", "v1 += %s.copy().len() + (%s & 3)"]) % (name, n))
+        if kind == "map":
+            return self.put(depth, r.choice(["%s.put(%s & 7, 3)", "v1 += %s.get_or(%s & 7, 1)", "if %s.has(%s & 7) { v1 += 1 }", "if %s.remove(%s & 7) { v1 += 5 }", "v1 += table(%s, %s)"]) % (name, n))
+
+    def statement(self, depth, loops):
+        r = self.rnd
+        if r.random() > 0.6:
+            return Function.statement(self, depth, loops)
+        n, name = self.number(2), self.fresh("w")
+        small = "(%s & 1023)" % n
+        kind = r.randrange(10)
+        if kind < 5 and (loops or depth):
+            made, of = r.choice([("var %s = tray1(%s)", "tray"), ("var %s = Tray(%s)", "tray"), ("val %s = tray2(%s)", "tray2"), ("val %s = shared Tray(%s)", "tray2"), ("var %s = Pack(h1, %s)", "pack"),
+                                 ("val %s = shared Pack(tray2(3), %s)", "pack"), ("var %s = nums(%s)", "list"), ("var %s = [%s, 2, 3]", "list"), ("var %s = l1[(%s & 1)..4]", "list"), ("var %s = o1", "tray"),
+                                 ("val %s = h1", "tray2"), ("var %s: Map[Int, Int] = Map()", "map"), ("var %s = [tray1(1), tray1(%s)]", "trays"), ("var %s: [Int; 3] = [%s, 1, 2]", "fixed"),
+                                 ("val %s = [[%s, 1], [2, 3, 4]]", "rows"), ("val (%s, x%d) = ints(%%s)" % ("%s", self.count), "ints"), ("val (%s, x%d) = duo(%%s)" % ("%s", self.count), "part"),
+                                 ("val %s = l1.view().slice(%s & 1, 5)", "view"), ("val %s = shared [%s, 5]", "slist"), ("var %s = m1.copy()", "map")])
+            self.put(depth, made % ((name, small) if made.count("%s") == 2 else name))
+            x = "x%d" % self.count
+            for _ in range(r.randrange(1, 4)):
+                k = self.number(2)
+                if of in ("tray", "pack", "list", "map"):
+                    self.use(depth, name, of)
+                elif of == "tray2":
+                    self.put(depth, r.choice(["%s.add(%s)", "h1.a ^= %s.b + (%s & 7)", "v1 ^= held(%s, %s)", "v1 += %s.sum() ^ %s"]) % (name, k))
+                elif of == "trays":
+                    self.put(depth, r.choice(["%s[%s & 1].add(3)", "%s[0].b += %s & 7", "for y%d in %%s { v1 ^= y%d.sum() + (%%s & 1) }" % (self.count, self.count), "v1 += %s[1].a ^ %s"]) % (name, k))
+                elif of == "fixed":
+                    self.put(depth, r.choice(["%s[%s & 1] += 3", "v1 ^= %s[2] + %s", "for y%d in %%s { v1 += y%d ^ (%%s & 3) }" % (self.count, self.count)]) % (name, k))
+                elif of == "rows":
+                    self.put(depth, r.choice(["v1 += %s[%s & 1][0]", "v1 ^= %s[1].len() + %s"]) % (name, k))
+                elif of == "ints":
+                    self.put(depth, "v1 ^= %s * 3 + %s" % (name, x))
+                elif of == "part":
+                    self.put(depth, "v1 ^= %s * 3 + %s.sum()" % (name, x))
+                elif of == "view":
+                    self.put(depth, r.choice(["v1 += %s[%s & 3]", "v1 ^= sumv(%s) + (%s & 1)", "for y%d in %%s { v1 = v1 * 3 + y%d + (%%s & 1) }" % (self.count, self.count), "v1 += %s.len() ^ (%s & 3)"]) % (name, k))
+                else:
+                    self.put(depth, r.choice(["%s[%s & 1] += 1", "%s.push(%s)", "v1 ^= %s[0] + %s"]) % (name, k))
+            return None
+        m = r.choice(["m1", "sm"])
+        self.put(depth, r.choice([
+            "%s.put(%s, %s)" % (m, self.small(), n), "%s.put(%s, %s)" % (m, self.small(), n), "if %s.has(%s) { v1 += %s.len() }" % (m, self.small(), m), "if %s.remove(%s) { v1 ^= 9 }" % (m, self.small()),
+            "%s.put(3, %s.get_or(3, 0) + 1)" % (m, m), "%s.put(5, %s)\n%sv1 ^= %s.get(5)" % (m, n, "    " * (depth + 1), m), 'm2.put("%s", %s)' % (r.choice("abc"), n), 'm2.put("a", m2.get_or("a", 0) + 1)',
+            "m3.put(%s, %s)" % (self.truth(), self.truth()), "if m3.get_or(%s, true) { v1 += 1 }" % self.truth(), "if s1.add(%s) { v1 += 1 }" % self.small(), "if s1.has(%s) { v1 += 3 }" % self.small(),
+            "if s1.remove(%s) { v1 += 2 }" % self.small(), "if %s.len() > 90 { %s.clear() }" % (m, m), "sl[%s & 3] ^= %s" % (n, n), "sl.push(%s)" % n, "for y%d in sl { v1 = v1 * 3 + y%d }" % (self.count, self.count),
+            "o1 = tray1(%s)" % small, "o1 = Tray(%s)" % small, "l2 = nums(%s)" % small, "l2 = [%s]" % n, "o1 = turned(o1, %s)" % small, "h1.add(%s)" % n, "l1[%s & 3] = %s" % (n, n), "l2.push(%s)" % n,
+            "o1.b += 1"]))
+
+    def text(self):
+        if not self.in_main:
+            for name, kind, init in MADE_NAMES:
+                self.put(0, "var %s: %s = %s" % (name, kind, init))
+        out = Function.text(self)
+        end = "".join(" ^ %s" % x for x in ("o1.a", "o1.b * 3", "h1.a", "h1.b * 5", "l1.sum()", "l2.sum()", "l2.len()", "m1.len()", "m1.get_or(3, 1)", "m1.get_or(5, 1) * 3", 'm2.get_or("a", 7)', 'm2.get_or("c", 9)',
+                                            "s1.len()", "sl[1]", "sl.len()", "sm.len()", "sm.get_or(1, 4)", "sumv(l1.view())"))
+        at = out.rindex("\n}")
+        self.lines = []
+        self.put(0, "if m3.get_or(true, false) { v1 += 1 }")
+        self.put(0, "if s1.has(3) { v1 += 2 }")
+        back = out.rindex("    return ")
+        return out[:back] + "\n".join(self.lines) + "\n" + out[back:at] + end + out[at:]
+
+
+def made(seed):
+    """The fifth stream, in locals of the turns."""
+    rnd = random.Random("made%d" % seed)
+    head, shapes = [MADE], []
+    for k in range(10):
+        head.append(Made(rnd, "sum%d" % k, 0, [], True).text())
+        shapes.append("c.add(sum%d() %% 1000)" % k)
+    return "".join(head), shapes
+
+
 GLOBALS = """object Page { var n: Int
     init() { self.n = 0 } }
 val P: [shared Page] = [shared Page(), shared Page()]
@@ -403,18 +557,21 @@ func tick1(k: Int) -> Int { if k > 2 { T += 7 }
 IN_MAIN = 4
 
 
-def in_main(args, picks=False):
-    """What loops of `main` leave in globals. `picks`: of the fourth stream."""
+def in_main(args, picks=None):
+    """What loops of `main` leave in globals. `picks`: of the fourth stream
+    (`Rows`) or of the fifth (`Made`)."""
     ironc, workdir, seed = args
     works = 1 if picks else IN_MAIN   # (what is done before the loop has a limit)
-    rnd = random.Random("%s%d" % ("picks" if picks else "main", seed))
-    text = GLOBALS + (ROWS + "".join("var %s: %s = %s\n" % x for x in ROW_NAMES) + LENDS if picks else "") + "".join("var R%d = 0\n" % k for k in range(works))
+    name = {None: "main", Rows: "picks", Made: "makes"}[picks]
+    rnd = random.Random("%s%d" % (name, seed))
+    more = {None: ("", [], ""), Rows: (ROWS, ROW_NAMES, LENDS), Made: (MADE, MADE_NAMES, "")}[picks]
+    text = GLOBALS + more[0] + "".join("var %s: %s = %s\n" % x for x in more[1]) + more[2] + "".join("var R%d = 0\n" % k for k in range(works))
     for k in range(works):
-        f = (Rows if picks else Function)(rnd, "work%d" % k, 0, [], True)
-        f.ticks, f.in_main = not picks, picks
+        f = (picks or Function)(rnd, "work%d" % k, 0, [], True)
+        f.ticks, f.in_main = not picks, bool(picks)
         text += f.text()
     first = "".join("    R%d = work%d()\n    R%d = (R%d ^ T) & 1048575\n" % (k, k, k, k) for k in range(works))
-    path = os.path.join(workdir, "%s%d" % ("picks" if picks else "main", seed))
+    path = os.path.join(workdir, "%s%d" % (name, seed))
 
     def write(end, turn):
         with open(path + end, "w") as out:
@@ -442,13 +599,17 @@ def in_main(args, picks=False):
 
 
 def picks(args):
-    return in_main(args, True)
+    return in_main(args, Rows)
+
+
+def makes(args):
+    return in_main(args, Made)
 
 
 def judge(args):
     ironc, workdir, seed, make = args
     head, shapes = make(seed)
-    name = "%s%d" % ({program: "numbers", boxes: "boxes", rows: "rows"}[make], seed)
+    name = "%s%d" % ({program: "numbers", boxes: "boxes", rows: "rows", made: "made"}[make], seed)
     got, why = ends.numbers(ironc, workdir, shapes, name, ends.HEAD + head)
     if got is None:
         return seed, 0, 0, ["%s: does not run: %s" % (name, why[:1500])]
@@ -475,10 +636,11 @@ def main():
     os.makedirs(a.workdir, exist_ok=True)
     work = [(os.path.abspath(a.ironc), a.workdir, seed) for seed in range(a.seed, a.seed + a.count)]
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-        got = list(pool.map(judge, [w + (make,) for w in work for make in (program, boxes, rows)])) + list(pool.map(in_main, work)) + list(pool.map(picks, work))
+        got = list(pool.map(judge, [w + (make,) for w in work for make in (program, boxes, rows, made)])) + list(pool.map(in_main, work)) + list(pool.map(picks, work)) + list(pool.map(makes, work))
     bad = [b for _, _, _, x in got for b in x]
-    for name, part in (("in turns", got[2:3 * len(work):3]), ("in main", got[-len(work):])):
-        print("what a number picks, %s: %d of %d followed" % (name, sum(x[2] for x in part), sum(x[1] for x in part)))
+    n = len(work)
+    for name, part in (("what a number picks, in turns", got[2:4 * n:4]), ("what a number picks, in main", got[-2 * n:-n]), ("what a loop makes, in turns", got[3:4 * n:4]), ("what a loop makes, in main", got[-n:])):
+        print("%s: %d of %d followed" % (name, sum(x[2] for x in part), sum(x[1] for x in part)))
     for b in bad:
         print(b)
     count, followed = sum(x[1] for x in got), sum(x[2] for x in got)

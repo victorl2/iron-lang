@@ -98,9 +98,10 @@ enum {
     ELEMENTS_MAX = 1000, /* and those of any list that is shifted or sorted one by one */
     TEXT_MAX = 256,      /* bytes of a string whose text is known */
     STEPS_MAIN = 20000,  /* nodes looked at in `main` before the loop */
-    NUMBERS_MAIN = 2000000,   /* and in its loops that only calculate (borrow_turn_numbers.c) */
+    NUMBERS_MAIN = 4000000,   /* and in its loops that only calculate (borrow_turn_numbers.c) */
     NUMBERS_TURNS = 1000000,  /* the same for all that the turns do */
     START_MAX = 1024,    /* objects and places that `main` may have made by then: each order starts from a copy */
+    PACK_AFTER = 128,    /* objects that the rounds of a loop of `main` made, before the ones that nothing leads to are left out */
     ALIKE_AFTER = 64,    /* rounds of a loop that only fills a list or a channel, before the rest is counted */
     IN_ENV = 1 << 16     /* a binding of Run.envs, and not of Run.bindings */
 };
@@ -189,6 +190,8 @@ typedef struct {
     int              room, head;   /* of a channel: how many it takes; the first one is "[head]", `len` the count */
     const Iron_ListNumber *many;   /* arena: a long list of numbers, `many_count` of them, where it has no slot (#3937) */
     int              many_count;
+    const Iron_TableEntry *entries;   /* arena, by their key: all `entry_count` of a map or a set of many numbers, which is `lost` else (#4012) */
+    int              entry_count;
     Slot            *slots;     /* stb_ds: fields, elements ("[0]"), entries, payloads */
 } Obj;
 
@@ -307,6 +310,10 @@ typedef struct {
     Declared                   *declared;   /* stb_ds */
     Obj                        *made;       /* stb_ds: the objects of `declared` */
     int                        *twins;      /* stb_ds, beside `made`: the shared object that is this one, -1 */
+    bool                        vague_paths; /* a way in `objs` goes through an index that is not known */
+    int                         crowded;    /* places that an object got while it had half of START_MAX or more, `full`: nearly all */
+    int                         full;
+    int                         packed;     /* how many of `objs` there were when they were packed (pack) */
     int                         declaring;  /* an initializer is being run */
     int                         maker;      /* the one: an index of `declared` */
     bool                        either;     /* what is copied now is Obj.either */
@@ -411,9 +418,7 @@ static Val truth_of(bool b) { return (Val){ .kind = V_BOOL, .n = b }; }
 
 /* A string whose bytes are known. */
 static Val written(Run *r, const char *s, size_t n) {
-    uint64_t h = 0;
-    for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)s[i]) * 0x100000001b3u;
-    Val v = unknown(hash_u64(hash_u64(26, h), n) | 1);
+    Val v = unknown(iron_turn_text_key(s, n));
     v.literal = true;
     if (n <= TEXT_MAX && !memchr(s, 0, n) && hmgeti(r->texts, v.key) < 0) {
         const char *text = iron_arena_strdup(r->arena, s, n);
@@ -658,6 +663,19 @@ static bool among_many(const Obj *o, const char *name, const Iron_Type *type, Va
 static bool is_whole(const Run *r, int obj);
 
 /* What is at a place of a global that the turn did not write yet. */
+static void blur(Run *r, int obj, const char *name);
+static bool may_be_one(const char *a, const char *b);
+
+/* The object was not come to until now: what was written where it may be? */
+static void written_before(Run *r, int obj) {
+    const char *path = r->objs[obj].path;
+    r->vague_paths |= strstr(path, "?]") != NULL;
+    for (ptrdiff_t i = 0; r->vague_paths && i < arrlen(r->stores); i++) {
+        const Obj *w = &r->objs[r->stores[i].obj];
+        if (r->stores[i].obj != obj && w->shared && w->path && may_be_one(path, w->path)) blur(r, obj, r->stores[i].name);
+    }
+}
+
 static Val shared_at(Run *r, int obj, const char *name, const Iron_Type *type) {
     const Obj of = r->objs[obj];
     const char *path = path_of(r, &of, name);
@@ -681,6 +699,7 @@ static Val shared_at(Run *r, int obj, const char *name, const Iron_Type *type) {
         r->objs[at].global_name = of.global_name;
         r->objs[at].reach = is_lock(in) ? reach : REACH_UNKNOWN;   /* a copy of an atomic is the same one */
         r->objs[at].by_hand = !is_lock(in);
+        written_before(r, at);
         return (Val){ .kind = is_lock(in) ? V_LOCK : V_SYNC, .obj = at, .key = name_of(2, key ? key : 1, 1), .may_be_null = type->kind == IRON_TYPE_NULLABLE };
     }
     if (!in || orders(in)) return unknown(0);
@@ -703,12 +722,21 @@ static Val shared_at(Run *r, int obj, const char *name, const Iron_Type *type) {
     o->built = iron_type_reaches_builder(in);
     o->fixed = in->kind == IRON_TYPE_ARRAY && in->array.size >= 0;
     o->len = o->fixed && !in->array.is_bounded ? in->array.size : -1;
+    written_before(r, at);
     return (Val){ .kind = handle ? V_REF : V_OBJ, .obj = at, .key = name_of(2, key ? key : 1, 1),
                   .may_be_null = type->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_WEAK_RC };
 }
 
 static Val copied(Run *r, Val v, bool deep);
 static int renewed_of(Run *r, const Iron_ObjectDecl *od);
+
+static const char *element_name(Run *r, long long k);
+
+/* An element whose index or key is not known: it may be any of them. */
+static bool is_vague(const char *name) {
+    size_t n = strlen(name);
+    return n > 2 && *name == '[' && name[n - 2] == '?';
+}
 
 /* A slot of `obj` that was not known until now; what is a copy of the object
  * has its own from here on. */
@@ -731,6 +759,9 @@ static Val slot_get(Run *r, int obj, const char *name, const Iron_Type *type) {
     if (o.jumbled && *name == '[') return unknown(0);
     if (r->apart.on && is_scalar(bare(type)) && up_to_order(r, obj, name, type)) return unknown(0);
     if (s) return s->v;
+    if (o.shared && is_vague(name))   /* (or what was there is no more) */
+        for (ptrdiff_t i = 0; i < arrlen(r->stores); i++)
+            if (r->stores[i].obj == obj && *r->stores[i].name == '[') return unknown(0);
     Val was;
     if (!o.lost && among_many(&o, name, type, &was)) return was;
     /* (What is lost under a lock may still be what nothing changes. Where the
@@ -784,6 +815,7 @@ static void changed(Run *r, int obj, bool plain) {
 
 static void touched(Run *r, int obj) {
     r->objs[obj].many = NULL;
+    r->objs[obj].entries = NULL;
     changed(r, obj, false);
 }
 
@@ -837,9 +869,11 @@ static void seen_by_calls(Run *r, int obj, const char *name) {
             arrsetlen(r->objs[i].slots, 0);
             r->objs[i].lost = true;
             r->objs[i].whole = false;
+            r->objs[i].entries = NULL;
         } else {
             Slot *s = slot_in(r, (int)i, name);
             r->objs[i].whole = false;
+            r->objs[i].entries = NULL;
             if (s) s->v = unknown(0);
             else arrput(r->objs[i].slots, ((Slot){ name, unknown(0) }));
         }
@@ -847,14 +881,86 @@ static void seen_by_calls(Run *r, int obj, const char *name) {
     }
 }
 
+/* In Run.stores: all that a list holds was changed (put_numbers). */
+#define ANY_ELEMENT "[*]"
+
+/* May the two be one place, for an index in the way to one of them that is not
+ * known? `rows[#..?].at` and `rows[3].at`. */
+static bool may_be_one(const char *a, const char *b) {
+    bool vague = false;
+    for (;;) {
+        a += strspn(a, "#");   /* (the mark of shared_at) */
+        b += strspn(b, "#");
+        if (!*a || !*b) return vague && !*a && !*b;
+        if (*a == '[' && *b == '[') {
+            const char *x = strchr(a, ']'), *y = strchr(b, ']');
+            if (!x || !y) return false;
+            const bool any = x[-1] == '?' || y[-1] == '?';
+            if (!any && (x - a != y - b || memcmp(a, b, (size_t)(x - a)) != 0)) return false;
+            vague |= any;
+            a = x + 1;
+            b = y + 1;
+        } else if (*a++ != *b++) {
+            return false;
+        }
+    }
+}
+
+/* The slot may have been written by another name. */
+static void blur(Run *r, int obj, const char *name) {
+    Obj *o = &r->objs[obj];
+    if (o->looped > 0) (void)stop(r);
+    o->whole = false;
+    if (*name == '[') {
+        for (ptrdiff_t i = 0; i < arrlen(o->slots); i++)
+            if (*o->slots[i].name == '[') o->slots[i].v = unknown(0);
+        o->many = NULL;
+        o->entries = NULL;
+        o->lost = true;
+        if (!o->fixed) o->len = -1;
+    } else {
+        Slot *s = slot_in(r, obj, name);
+        if (s) s->v = unknown(0);
+        else arrput(o->slots, ((Slot){ name, unknown(0) }));
+    }
+    seen_by_calls(r, obj, *name == '[' ? NULL : name);
+}
+
+/* The slot of something shared is written, here or where it may be too. */
+static void stored(Run *r, int obj, const char *name) {
+    arrput(r->stores, ((SlotName){ obj, name }));
+    const char *path = r->objs[obj].path;
+    for (int i = 0; r->vague_paths && path && i < (int)arrlen(r->objs); i++)
+        if (i != obj && r->objs[i].shared && r->objs[i].path && may_be_one(path, r->objs[i].path)) blur(r, i, name);
+}
+
+/* The element is written. When it is not known which one that is, it may be
+ * any of those that were known, and one that is may be any that was not. */
+static void others_unknown(Run *r, int obj, const char *name) {
+    Obj *o = &r->objs[obj];
+    const bool vague = is_vague(name);
+    for (ptrdiff_t i = 0; i < arrlen(o->slots); i++)
+        if (*o->slots[i].name == '[' && strcmp(o->slots[i].name, name) != 0 && (vague || is_vague(o->slots[i].name))) o->slots[i].v = unknown(0);
+    if (!vague) return;
+    const int len = o->list && !o->lost && !o->jumbled && o->len <= LIST_MAX ? o->len : -1;
+    o->many = NULL;
+    o->entries = NULL;
+    o->whole = false;
+    o->lost |= len < 0;
+    for (int k = 0; k < len; k++)
+        if (!slot_in(r, obj, element_name(r, k))) slot_add(r, obj, element_name(r, k), unknown(0));
+}
+
 static void slot_put(Run *r, int obj, const char *name, Val v) {
     if (r->declaring && r->objs[obj].maker != r->maker) (void)stop(r);
     if (r->in_main && (arrlen(r->objs) > START_MAX || arrlen(r->objs[obj].slots) > START_MAX)) (void)stop(r);   /* (keep_start) */
     if (r->left) return;
+    r->objs[obj].entries = NULL;
     const Slot *was = slot_in(r, obj, name);
     if (!was || !same_value(was->v, v)) changed(r, obj, v.kind <= V_BOOL && (!was || was->v.kind <= V_BOOL) && (*name != '[' || r->objs[obj].list));
-    seen_by_calls(r, obj, name);
-    if (r->objs[obj].shared) arrput(r->stores, ((SlotName){ obj, name }));
+    seen_by_calls(r, obj, is_vague(name) ? NULL : name);
+    if (*name == '[') others_unknown(r, obj, name);
+    if (r->objs[obj].shared) stored(r, obj, name);
     if (r->objs[obj].shared || r->objs[obj].given) give(r, v);
     if (r->objs[obj].jumbled) {   /* which one is lost is not known */
         arrsetlen(r->objs[obj].slots, 0);
@@ -865,7 +971,9 @@ static void slot_put(Run *r, int obj, const char *name, Val v) {
     if (r->objs[obj].looped > 0) {
         /* A loop goes over the list as it is or as it was, which is not told:
          * it does not know the element any more. */
-        bool plain = s && s->v.kind <= V_BOOL && v.kind <= V_BOOL;
+        const Iron_Type any = { .kind = IRON_TYPE_INT };
+        Val old;
+        bool plain = v.kind <= V_BOOL && (s ? s->v.kind <= V_BOOL : among_many(&r->objs[obj], name, &any, &old));
         if (r->objs[obj].list && plain) arrput(r->redone, ((SlotName){ obj, name }));
         else (void)stop(r);
     }
@@ -878,6 +986,8 @@ static void slot_put(Run *r, int obj, const char *name, Val v) {
     /* A copy has what was there, which nothing read: it is not followed. */
     for (ptrdiff_t i = 0; r->objs[obj].copies && i < arrlen(r->objs); i++)
         if (r->objs[i].base == obj && !r->objs[i].whole && !slot_in(r, (int)i, name)) r->objs[i].lost = true;
+    r->crowded += arrlen(r->objs[obj].slots) >= START_MAX / 2;
+    r->full += arrlen(r->objs[obj].slots) >= START_MAX - 64;
     arrput(r->objs[obj].slots, ((Slot){ name, v }));
 }
 
@@ -974,6 +1084,8 @@ static Val copied(Run *r, Val v, bool deep) {
     o->len = from.len;
     o->many = from.many;
     o->many_count = from.many_count;
+    o->entries = from.entries;
+    o->entry_count = from.entry_count;
     o->variant = from.variant;
     o->type = from.type;
     o->jumbled = from.jumbled;
@@ -993,6 +1105,7 @@ static Val copied(Run *r, Val v, bool deep) {
         r->objs[at].lost |= from.whole;
         r->objs[at].whole = false;
         r->objs[at].many = NULL;
+        r->objs[at].entries = NULL;
         lost = true;
     }
     r->steps += (int)arrlen(from.slots);
@@ -1025,7 +1138,7 @@ static const char *element_of(Run *r, Val at) {
     if (at.kind != V_UNKNOWN || !at.key || at.negated) return NULL;
     r->vague |= !at.literal;
     char s[32];
-    snprintf(s, sizeof(s), "[#%llx]", (unsigned long long)at.key);
+    snprintf(s, sizeof(s), at.literal ? "[#%llx]" : "[#%llx?]", (unsigned long long)at.key);   /* (is_vague) */
     return iron_arena_strdup(r->arena, s, strlen(s));
 }
 
@@ -2001,6 +2114,7 @@ static bool from_declared(Run *r, int obj, const char *name, const Iron_Type *ty
             bool grows = t && t->kind == IRON_TYPE_ARRAY && !(of.root && of.root->kind == IRON_NODE_VAL_DECL) && changes(r, IRON_PLACE_LENGTH, NULL, NULL, t->array.elem);
             r->objs[now.obj].len = !grows || r->objs[now.obj].fixed ? was.len : -1;
         }
+        written_before(r, now.obj);
         r->twins[made] = now.obj;
     }
     v->obj = r->twins[made];
@@ -2008,9 +2122,6 @@ static bool from_declared(Run *r, int obj, const char *name, const Iron_Type *ty
     v->key = name_of(2, hash_str(0x70617468, r->objs[v->obj].path) | 1, 1);
     return true;
 }
-
-/* In Run.stores: all that a list holds was changed (put_numbers). */
-#define ANY_ELEMENT "[*]"
 
 /* Was the slot changed through another handle, which may lead to the object? */
 static bool stale(const Run *r, int obj, const char *name) {
@@ -2109,6 +2220,7 @@ static void replaced(Run *r, int obj, int depth) {
         if (r->objs[obj].slots[i].v.kind == V_OBJ) replaced(r, r->objs[obj].slots[i].v.obj, depth + 1);
     if (r->objs[obj].in_call) {
         arrsetlen(r->objs[obj].slots, 0);
+        r->objs[obj].entries = NULL;
         r->objs[obj].lost = true;
     }
     seen_by_calls(r, obj, NULL);
@@ -2593,7 +2705,7 @@ static bool is_method(const Iron_MethodCallExpr *mc, const char *name, int argc)
 }
 
 static Iron_NumberSource numbers_source(Run *r);
-static bool put_back(Run *r, const Iron_TurnNumbers *t);
+static bool put_back(Run *r, const Iron_TurnNumbers *t, bool all);
 
 /* The same for a long list of numbers, when the function only calculates. */
 static bool stage_of_numbers(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_Node *fn, Val so_far, Val *v) {
@@ -2605,7 +2717,7 @@ static bool stage_of_numbers(Run *r, const Iron_MethodCallExpr *mc, int obj, con
     Iron_ListNumber *in = NULL, *gives = NULL, *out = NULL, sum = as_number(so_far);
     const Iron_NumberSource source = numbers_source(r);
     Iron_NumbersEnd end = iron_turn_numbers_each(t, &source, obj, type, reduce ? &sum : NULL, &in, &gives, &r->numbers);
-    bool done = !r->left && end != IRON_NUMBERS_NO && put_back(r, t), sure = end == IRON_NUMBERS_DONE;
+    bool done = !r->left && end != IRON_NUMBERS_NO && put_back(r, t, false), sure = end == IRON_NUMBERS_DONE;
     const int count = r->objs[obj].len;
     iron_turn_numbers_free(t);
     *v = reduce && sure && is_number(result) ? from_number(sum, result) : unknown(0);
@@ -2826,7 +2938,7 @@ static bool in_table(Run *r, const Iron_MethodCallExpr *mc, int obj, const Val *
         } else if (s) {
             wrote(r, obj, "#");
             touched(r, obj);
-            if (r->objs[obj].shared) arrput(r->stores, ((SlotName){ obj, name }));
+            if (r->objs[obj].shared) stored(r, obj, name);
             seen_by_calls(r, obj, name);
             r->objs[obj].order = ++r->orders;
             s = slot_in(r, obj, name);
@@ -2837,6 +2949,60 @@ static bool in_table(Run *r, const Iron_MethodCallExpr *mc, int obj, const Val *
     } else {
         return false;
     }
+    return true;
+}
+
+static bool ask_table(void *run, int obj, const Iron_Type *type, Iron_TableEntry **in);
+static void put_table(Run *r, int obj, const Iron_TableEntry *in, bool known, const Iron_Type *type);
+
+/* A method of a map or a set of more numbers than have a slot each; false when
+ * it is not one that is followed. */
+static bool in_long_table(Run *r, const Iron_MethodCallExpr *mc, int obj, const Val *args, const Iron_Type *type, Val *v) {
+    const Obj o = r->objs[obj];
+    const bool map = type->object.elem2 != NULL, len = is_method(mc, "len", 0), has = is_method(mc, "has", 1), get = map && is_method(mc, "get", 1);
+    const bool other = map && is_method(mc, "get_or", 2), put = map && is_method(mc, "put", 2), add = !map && is_method(mc, "add", 1), gone = is_method(mc, "remove", 1);
+    *v = unknown(0);
+    if (!o.entries || r->apart.on || (o.shared && o.reach > REACH_OWN) || !(len || has || get || other || put || add || gone)) return false;
+    if (len) {
+        *v = number(o.entry_count);
+        return true;
+    }
+    long long key;
+    if (args[0].kind == V_INT || args[0].kind == V_BOOL) key = args[0].n;
+    else if (args[0].literal) key = (long long)args[0].key;
+    else return false;
+    int at = 0, end = o.entry_count;
+    while (at < end) {
+        int half = at + (end - at) / 2;
+        if (o.entries[half].key < key) at = half + 1;
+        else end = half;
+    }
+    const bool there = at < o.entry_count && o.entries[at].key == key;
+    const Iron_NumberValue is = there ? o.entries[at].v : (Iron_NumberValue){ .kind = IRON_NUMBER_UNKNOWN };
+    if (has) *v = truth_of(there);
+    if (add || gone) *v = truth_of(there == gone);
+    if ((get || other) && there && is.kind == IRON_NUMBER_KNOWN) *v = bare(type->object.elem2)->kind == IRON_TYPE_BOOL ? truth_of(is.n != 0) : number(is.n);
+    if (other && !there) *v = args[1];
+    if (get && !there) *v = stop(r);   /* (it stops the program) */
+    if (!(put || (add && !there) || (gone && there))) return true;
+    if (o.looped > 0 || !takes_numbers(r, obj)) {
+        *v = stop(r);
+        return true;
+    }
+    Iron_TableEntry *in = NULL;
+    if (!ask_table(r, obj, type, &in)) {
+        arrfree(in);
+        *v = stop(r);
+        return true;
+    }
+    wrote(r, obj, "#");
+    Iron_TableEntry e = { .key = key };
+    if (put) e.v = (Iron_NumberValue){ .kind = args[1].kind == V_INT || args[1].kind == V_BOOL ? IRON_NUMBER_KNOWN : IRON_NUMBER_UNKNOWN, .n = args[1].n };
+    if (gone) arrdel(in, at);
+    else if (there) in[at] = e;
+    else arrins(in, at, e);
+    put_table(r, obj, in, true, type);
+    arrfree(in);
     return true;
 }
 
@@ -2870,6 +3036,7 @@ static Val run_builtin(Run *r, const Iron_MethodCallExpr *mc, Val recv, bool cha
     if (!same_at_any_time(r, obj, part ? "[0]" : "", part)) return stop(r);
     Val moved;
     if (!list && is_table(type) && is_whole(r, obj) && in_table(r, mc, obj, args, type, &moved)) return moved;
+    if (!list && is_table(type) && r->objs[obj].entries && in_long_table(r, mc, obj, args, type, &moved)) return moved;
     if (list && is_method(mc, "sum", 0)) return of_all(r, mc, obj, part, NULL);
     if (list && is_method(mc, "contains", 1)) return of_all(r, mc, obj, part, &args[0]);
     const Obj o = r->objs[obj];
@@ -2951,15 +3118,20 @@ static Val run_builtin(Run *r, const Iron_MethodCallExpr *mc, Val recv, bool cha
     r->objs[obj].jumbled = false;
     /* `take()` moves what it holds to another one, and leaves it empty. */
     bool cleared = ends && is_method(mc, "clear", 0);   /* (what was in it ends when it is empty) */
-    bool take = (is_method(mc, "take", 0) || cleared) && !o.shared && !o.given && !o.lost;
+    bool take = (is_method(mc, "take", 0) || cleared) && !o.shared && !o.given && (!o.lost || o.entries);
     if (take) {
+        r->objs[obj].many = o.many;   /* (which `touched` took away) */
+        r->objs[obj].entries = o.entries;
         moved = copied(r, (Val){ .kind = V_OBJ, .obj = obj }, true);
         r->objs[moved.obj].base = o.base;
         r->objs[moved.obj].type = o.type;
     }
     arrsetlen(r->objs[obj].slots, 0);
+    r->objs[obj].many = NULL;
+    r->objs[obj].entries = NULL;
     r->objs[obj].lost = true;
     r->objs[obj].whole = false;
+    if (o.shared) stored(r, obj, ANY_ELEMENT);
     seen_by_calls(r, obj, NULL);
     if (take || (strcmp(m, "clear") == 0 && (!o.shared || r->in_main || r->start.known))) {
         r->objs[obj].from = -1;
@@ -3696,7 +3868,20 @@ static Val eval(Run *r, const Iron_Node *e) {
         }
         case IRON_NODE_RC: {
             const Iron_RcExpr *c = (const Iron_RcExpr *)e;
-            Val v = c->list_literal ? stop(r) : given(r, c->inner);
+            if (c->list_literal) {   /* `shared [1, 2]`: an object that has the list */
+                const Iron_Type *t = behind(type_of(e));
+                const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+                const Iron_Field *items = od && od->field_count == 1 ? (const Iron_Field *)od->fields[0] : NULL;
+                const Iron_Node *list = c->list_literal;
+                if (!items || !items->name || list->kind != IRON_NODE_ARRAY_LIT || runs_blocks(r, type_of(e))) return stop(r);
+                Val in = given(r, list);
+                if (r->left || in.kind != V_OBJ || !r->objs[in.obj].list) return stop(r);
+                int obj = new_obj(r, false);
+                r->objs[obj].heap = true;
+                slot_put(r, obj, items->name, in);
+                return (Val){ .kind = V_REF, .obj = obj };
+            }
+            Val v = given(r, c->inner);
             bool ends = runs_blocks(r, type_of(e)), own = taken_up(r, v);
             if (v.kind != V_OBJ && v.kind != V_LOCK && v.kind != V_SYNC) return stop(r);
             if (ends && !own && v.kind == V_OBJ && r->objs[v.obj].list) return stop(r);
@@ -4198,6 +4383,7 @@ static void apart_round(Run *r, bool jumbled, bool leaves) {
     for (ptrdiff_t i = r->apart.stores; !r->left && i < arrlen(r->stores); i++) {
         int obj = r->stores[i].obj;
         arrsetlen(r->objs[obj].slots, 0);
+        r->objs[obj].entries = NULL;
         r->objs[obj].lost = true;
         seen_by_calls(r, obj, NULL);
     }
@@ -4210,7 +4396,7 @@ static void apart_end(Run *r, bool jumbled, const Apart *was) {
     if (jumbled) r->apart = *was;
 }
 
-static bool calculates(Run *r, const Iron_Node *loop, long long from, long long to, bool lasts);
+static bool calculates(Run *r, const Iron_Node *loop, long long from, long long to, bool lasts, bool all);
 
 /* A loop that does nothing but `xs.push(k)` or `ch.send(k)`, from the round
  * `from` on: how much is there then is known, and what it is only when these
@@ -4228,7 +4414,7 @@ static bool fills(Run *r, const Iron_ForStmt *f, long long from, long long to) {
     if (r->left || (send ? v.kind != V_SYNC : v.kind != V_OBJ && v.kind != V_REF)) return false;
     Obj *o = &r->objs[v.obj];
     if (o->len < 0 || o->lost || o->looped || rest > (send ? o->room - o->len : INT_MAX - o->len)) return false;
-    if (!send && calculates(r, (const Iron_Node *)f, from, to, false)) return true;
+    if (!send && calculates(r, (const Iron_Node *)f, from, to, false, false)) return true;
     r->objs[v.obj].len += (int)rest;
     touched(r, v.obj);
     return true;
@@ -4245,7 +4431,8 @@ static bool number_in(Run *r, Place p, const Iron_Type *type, Val *v) {
 
 /* What is there, as such a loop has it. */
 static Iron_NumberValue for_numbers(Val v, const Iron_Type *type) {
-    if ((v.kind == V_REF || v.kind == V_OBJ) && !v.may_be_null && !v.weak) return (Iron_NumberValue){ .kind = IRON_NUMBER_OBJECT, .obj = v.obj };
+    if ((v.kind == V_REF || v.kind == V_OBJ) && !v.may_be_null && !v.weak) return (Iron_NumberValue){ .kind = IRON_NUMBER_OBJECT, .obj = v.obj, .count = -1 };
+    if (v.kind == V_VIEW) return (Iron_NumberValue){ .kind = IRON_NUMBER_OBJECT, .obj = v.obj, .first = v.n, .count = v.count };
     bool known = v.kind == (type && type->kind == IRON_TYPE_BOOL ? V_BOOL : V_INT);
     return (Iron_NumberValue){ .kind = known ? IRON_NUMBER_KNOWN : IRON_NUMBER_UNKNOWN, .n = v.n };
 }
@@ -4328,9 +4515,77 @@ static bool numbers_of(void *run, int obj, const Iron_Type *list, Iron_ListNumbe
     return !r->left;
 }
 
+/* What is in the map or the set. The key of a slot is as element_of has it. */
+static bool ask_table(void *run, int obj, const Iron_Type *type, Iron_TableEntry **in) {
+    Run *r = run;
+    const Obj o = r->objs[obj];
+    const Iron_Type *value = behind(type)->object.elem2;
+    if (r->left || o.ended || o.either || r->apart.on || (!r->in_main && (o.shared || o.given)) || !(o.entries ? o.reach <= REACH_OWN || !o.shared : is_whole(r, obj)))
+        return false;
+    const int count = o.entries ? o.entry_count : (int)arrlen(o.slots);
+    if (count > r->numbers) return false;
+    r->numbers -= count;
+    for (int i = 0; i < count; i++) {
+        if (o.entries) {
+            arrput(*in, o.entries[i]);
+            continue;
+        }
+        const Slot s = r->objs[obj].slots[i];
+        const char *key = s.name + 1;
+        Iron_TableEntry e = { .v = value ? for_numbers(s.v, value) : (Iron_NumberValue){ .kind = IRON_NUMBER_UNKNOWN } };
+        e.key = *key == '#' ? (long long)strtoull(key + 1, NULL, 16) : *key == 't' ? 1 : *key == 'f' ? 0 : strtoll(key, NULL, 10);
+        arrput(*in, e);
+    }
+    return true;
+}
+
+static int by_key(const void *a, const void *b) {
+    long long x = ((const Iron_TableEntry *)a)->key, y = ((const Iron_TableEntry *)b)->key;
+    return (x > y) - (x < y);
+}
+
+/* The map or the set has these entries now, in an order that is not known. */
+static void put_table(Run *r, int obj, const Iron_TableEntry *in, bool known, const Iron_Type *type) {
+    const Iron_Type *key = bare(behind(type)->object.elem), *value = bare(behind(type)->object.elem2);
+    const int count = (int)arrlen(in);
+    touched(r, obj);
+    if (r->left) return;
+    if (r->objs[obj].shared) stored(r, obj, ANY_ELEMENT);
+    seen_by_calls(r, obj, NULL);
+    for (ptrdiff_t i = 0; r->objs[obj].copies && i < arrlen(r->objs); i++)   /* (as slot_put has it) */
+        if (r->objs[i].base == obj && !r->objs[i].whole && !r->objs[i].entries) r->objs[i].lost = true;
+    Iron_TableEntry *all = known && count > LIST_MAX ? iron_arena_alloc(r->arena, (size_t)count * sizeof(*in), _Alignof(Iron_TableEntry)) : NULL;
+    arrsetlen(r->objs[obj].slots, 0);
+    r->objs[obj].base = r->objs[obj].from = -1;
+    r->objs[obj].order = ++r->orders;
+    r->objs[obj].whole = known && count <= LIST_MAX;
+    r->objs[obj].lost = !r->objs[obj].whole;
+    if (all) {
+        memcpy(all, in, (size_t)count * sizeof(*in));
+        qsort(all, (size_t)count, sizeof(*all), by_key);
+        r->objs[obj].entries = all;
+        r->objs[obj].entry_count = count;
+    }
+    for (int i = 0; r->objs[obj].whole && i < count; i++) {
+        Val at = key->kind == IRON_TYPE_STRING ? unknown((uint64_t)in[i].key) : key->kind == IRON_TYPE_BOOL ? truth_of(in[i].key != 0) : number(in[i].key), v = at;
+        at.literal = key->kind == IRON_TYPE_STRING;
+        if (!value) v = at;
+        else v = in[i].v.kind != IRON_NUMBER_KNOWN ? unknown(0) : value->kind == IRON_TYPE_BOOL ? truth_of(in[i].v.n != 0) : number(in[i].v.n);
+        arrput(r->objs[obj].slots, ((Slot){ element_of(r, at), v }));
+    }
+}
+
+static bool changed_for_numbers(void *run, int obj, long long k) {
+    const Run *r = run;
+    const char *name = arrlen(r->redone) ? element_name(run, k) : NULL;
+    for (ptrdiff_t i = 0; i < arrlen(r->redone); i++)
+        if (r->redone[i].obj == obj && strcmp(r->redone[i].name, name) == 0) return true;
+    return false;
+}
+
 static Iron_NumberSource numbers_source(Run *r) {
     return (Iron_NumberSource){ .run = r, .variable = variable_for_numbers, .field = field_for_numbers, .element = element_for_numbers,
-                                .length = length_for_numbers, .numbers = numbers_of };
+                                .length = length_for_numbers, .numbers = numbers_of, .entries = ask_table, .changed = changed_for_numbers };
 }
 
 /* May the loop write the list? What it did is told of a list that no other
@@ -4346,7 +4601,7 @@ static void put_numbers(Run *r, int obj, const Iron_ListNumber *in, bool known, 
     int len = (int)arrlen(in);
     touched(r, obj);
     if (r->left) return;
-    if (r->objs[obj].shared) arrput(r->stores, ((SlotName){ obj, ANY_ELEMENT }));
+    if (r->objs[obj].shared) stored(r, obj, ANY_ELEMENT);
     seen_by_calls(r, obj, NULL);
     for (ptrdiff_t i = 0; r->objs[obj].copies && i < arrlen(r->objs); i++)   /* (as slot_put has it) */
         if (r->objs[i].base == obj && !r->objs[i].whole) r->objs[i].lost = true;
@@ -4378,15 +4633,27 @@ static Alike alike(const Run *r, Place a, Place b) {
     return x->shared && y->shared && x->reach != REACH_SURE && y->reach != REACH_SURE && (x->reach != REACH_OWN || y->reach != REACH_OWN) ? NOT_TOLD : APART;
 }
 
+/* Is each number of the list or the table known? */
+static bool all_known(const Iron_ListLeft *l) {
+    const bool values = l->table && behind(l->type)->object.elem2;
+    for (ptrdiff_t k = 0; l->known && !l->table && k < arrlen(l->in); k++)
+        if (!l->in[k].known) return false;
+    for (ptrdiff_t k = 0; l->known && values && k < arrlen(l->entries); k++)
+        if (l->entries[k].v.kind != IRON_NUMBER_KNOWN) return false;
+    return l->known;
+}
+
 /* Puts what such a loop left where it lies; false when it is not known where
- * that is, and then nothing is. */
-static bool put_back(Run *r, const Iron_TurnNumbers *t) {
+ * that is, and then nothing is. `all`: nor when some of it is not known. */
+static bool put_back(Run *r, const Iron_TurnNumbers *t, bool all) {
     Iron_NumberLeft *numbers = NULL;
     Iron_ListLeft *lists = NULL;
     iron_turn_numbers_left(t, &numbers, &lists);
     bool told = !r->left;
+    for (ptrdiff_t i = 0; all && i < arrlen(numbers) && told; i++) told = !numbers[i].written || numbers[i].known;
+    for (ptrdiff_t i = 0; all && i < arrlen(lists) && told; i++) told = !lists[i].written || all_known(&lists[i]);
     for (ptrdiff_t i = 0; i < arrlen(lists) && told; i++) {
-        told = !lists[i].written || takes_numbers(r, lists[i].obj);
+        told = !lists[i].written || (takes_numbers(r, lists[i].obj) && !(lists[i].replaced && r->objs[lists[i].obj].in_call));
         const bool own = lists[i].written && told && r->objs[lists[i].obj].shared && r->objs[lists[i].obj].reach == REACH_OWN;
         for (ptrdiff_t k = 0; own && k < arrlen(lists) && told; k++)   /* (may the loop have read it by another way?) */
             told = !r->objs[lists[k].obj].shared || r->objs[lists[k].obj].reach <= REACH_OWN;
@@ -4405,7 +4672,9 @@ static bool put_back(Run *r, const Iron_TurnNumbers *t) {
         write_place(r, (Place){ .local = n.at.local, .at = n.at.at, .name = n.at.name }, !n.known ? unknown(0) : n.truth ? truth_of(n.n != 0) : number(n.n), NULL);
     }
     for (ptrdiff_t i = 0; i < arrlen(lists) && told && !r->left; i++)
-        if (lists[i].written) put_numbers(r, lists[i].obj, lists[i].in, lists[i].known, lists[i].type);
+        if (lists[i].table && lists[i].written) put_table(r, lists[i].obj, lists[i].entries, lists[i].known, lists[i].type);
+        else if (lists[i].written) put_numbers(r, lists[i].obj, lists[i].in, lists[i].known, lists[i].type);
+    for (ptrdiff_t i = 0; i < arrlen(lists); i++) arrfree(lists[i].entries);
     arrfree(numbers);
     arrfree(lists);
     return told;
@@ -4414,13 +4683,13 @@ static bool put_back(Run *r, const Iron_TurnNumbers *t) {
 /* The rest of a loop that only calculates with numbers: a `for` from the round
  * `from` on, or a `while`. `lasts`: it is too long to be followed node by node,
  * and so what it writes is better not known than the turn left. */
-static bool calculates(Run *r, const Iron_Node *loop, long long from, long long to, bool lasts) {
+static bool calculates(Run *r, const Iron_Node *loop, long long from, long long to, bool lasts, bool all) {
     if (r->left || r->declaring) return false;
     Iron_TurnNumbers *t = iron_turn_numbers(r->table, loop);
     if (!t) return false;
     const Iron_NumberSource source = numbers_source(r);
     Iron_NumbersEnd end = iron_turn_numbers_run(t, &source, from, to, &r->numbers);
-    bool done = !r->left && (end == IRON_NUMBERS_DONE || (end == IRON_NUMBERS_LOST && lasts)) && put_back(r, t);
+    bool done = !r->left && (end == IRON_NUMBERS_DONE || (end == IRON_NUMBERS_LOST && lasts)) && put_back(r, t, all);
     iron_turn_numbers_free(t);
     return done;
 }
@@ -4516,6 +4785,102 @@ static bool round_at(Run *r, const Rounds *q, long long k, bool sure, Val *v) {
     *v = copied(r, in, false);
     r->either = false;
     return true;
+}
+
+/* The object that the value has, whether it keeps it or not; -1. */
+static int object_of(Val v) { return v.kind < V_REF ? -1 : v.kind == V_FUNC ? v.count - 1 : v.obj; }
+
+static void set_object(Val *v, const int *to, int first) {
+    int at = object_of(*v);
+    if (at < first) return;
+    if (v->kind == V_FUNC) v->count = to[at - first] + 1;
+    else v->obj = to[at - first];
+}
+
+typedef struct { int first; int *to, *next; } Packing;   /* `to`: stb_ds, 0 or where it goes; `next`: stb_ds, those to look at */
+
+static void still_there(Packing *p, int obj) {
+    if (obj < p->first || p->to[obj - p->first]) return;
+    p->to[obj - p->first] = 1;
+    arrput(p->next, obj);
+}
+
+/* Every place that has the number of an object, but for the objects. `p`:
+ * they are still there, else they have the number `to`. */
+static void each_holder(Run *r, Packing *p, const int *to, int first) {
+#define HOLDER(v) do { if (p) still_there(p, object_of(v)); else set_object(&(v), to, first); } while (0)
+#define NUMBER(n) do { if (p) still_there(p, n); else if ((n) >= first) (n) = to[(n) - first]; } while (0)
+    for (ptrdiff_t i = 0; i < arrlen(r->bindings); i++) {
+        HOLDER(r->bindings[i].v);
+        if (r->bindings[i].is_place && !r->bindings[i].place.local) NUMBER(r->bindings[i].place.at);
+    }
+    for (ptrdiff_t k = 0; k < arrlen(r->envs); k++)
+        for (ptrdiff_t i = 0; i < arrlen(r->envs[k].bindings); i++) {
+            Binding *b = &r->envs[k].bindings[i];
+            HOLDER(b->v);
+            if (b->is_place && !b->place.local) NUMBER(b->place.at);
+        }
+    for (ptrdiff_t i = 0; i < arrlen(r->ends); i++) HOLDER(r->ends[i].v);
+    for (ptrdiff_t i = 0; i < arrlen(r->temps); i++) HOLDER(r->temps[i].v);
+    for (ptrdiff_t i = 0; i < arrlen(r->stores); i++) NUMBER(r->stores[i].obj);
+    for (ptrdiff_t i = 0; i < arrlen(r->redone); i++) NUMBER(r->redone[i].obj);
+    for (ptrdiff_t i = 0; i < arrlen(r->twins); i++) NUMBER(r->twins[i]);
+    for (ptrdiff_t i = 0; i < arrlen(r->held); i++) NUMBER(r->held[i].obj);
+    for (ptrdiff_t i = 0; i < arrlen(r->taken); i++) NUMBER(r->taken[i].obj);
+    HOLDER(r->result);
+    HOLDER(r->bound);
+#undef HOLDER
+#undef NUMBER
+}
+
+/* A round of a loop of `main` is done. The objects from `first` on were made
+ * since the loop began, and what is being run around it has none of them. Those
+ * that nothing leads to are left out, so that a long loop does not leave a copy
+ * for each call (START_MAX). `names`: the bindings that there were when the
+ * round began: those after them are gone. */
+static void pack(Run *r, int first, ptrdiff_t names) {
+    const int count = (int)arrlen(r->objs);
+    if (!r->in_main || r->left || r->declaring || r->apart.on || r->task_objs || r->pair || arrlen(r->defers) ||
+        count - (r->packed > first ? r->packed : first) < PACK_AFTER)
+        return;
+    if (!r->closures && !arrlast(r->frames).kept)
+        for (ptrdiff_t i = names; i < arrlen(r->bindings); i++) r->bindings[i].v = unknown(0);
+    Packing p = { .first = first };
+    arrsetlen(p.to, count - first);
+    memset(p.to, 0, (size_t)(count - first) * sizeof(*p.to));
+    each_holder(r, &p, NULL, first);
+    for (int i = 0; i < count; i++) {
+        if (i >= first && !r->objs[i].shared && !r->objs[i].root) continue;   /* (one of a global is found by its name) */
+        still_there(&p, i);
+        still_there(&p, r->objs[i].base);
+        for (ptrdiff_t k = 0; i < first && k < arrlen(r->objs[i].slots); k++) still_there(&p, object_of(r->objs[i].slots[k].v));
+        r->steps += i < first ? (int)arrlen(r->objs[i].slots) / 16 : 0;
+    }
+    while (arrlen(p.next)) {
+        const int obj = arrpop(p.next);
+        still_there(&p, r->objs[obj].base);
+        for (ptrdiff_t k = 0; k < arrlen(r->objs[obj].slots); k++) still_there(&p, object_of(r->objs[obj].slots[k].v));
+    }
+    int at = first;
+    for (int i = first; i < count; i++) p.to[i - first] = p.to[i - first] ? at++ : -1;
+    if (at < count) {
+        each_holder(r, NULL, p.to, first);
+        for (int i = 0; i < count; i++) {
+            if (i >= first && p.to[i - first] < 0) {
+                arrfree(r->objs[i].slots);
+                continue;
+            }
+            Obj o = r->objs[i];
+            if (o.base >= first) o.base = p.to[o.base - first];
+            for (ptrdiff_t k = 0; k < arrlen(o.slots); k++) set_object(&o.slots[k].v, p.to, first);
+            r->objs[i < first ? i : p.to[i - first]] = o;
+        }
+        arrsetlen(r->objs, at);
+        if (r->oldest >= first && r->oldest != INT_MAX) r->oldest = first;
+    }
+    r->packed = at;
+    arrfree(p.to);
+    arrfree(p.next);
 }
 
 static Go run_block(Run *r, const Iron_Node *body) {
@@ -4801,6 +5166,8 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
     /* (a list of numbers, which another loop may have made long) */
     bool each = !q.range && q.table < 0 && q.list.kind != V_VIEW && r->objs[q.list.obj].len > ALIKE_AFTER && !jumbled && made < 0 && !f->var_name2;
     int named = -1, named_at = -1, steps = r->steps, tries = 0;
+    const int before = (int)arrlen(r->objs), crowded = r->crowded, full = r->full;
+    int gave = 0;
     Apart around;
     Go go = GO_ON;
     /* When a round may end the loop, it matters which one comes first. Each
@@ -4821,16 +5188,23 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         }
         if (r->left) break;
         if (k >= ROUNDS_MAX && arrlenu(r->assumed) > assumed) (void)stop(r);
-        if ((counts || each) && k > 1 && tries < 2) {
+        if ((counts || each) && k > 1 && (tries < 2 || r->crowded != crowded)) {
             long long first_of_all = counts ? q.from.n : 0, end = counts ? q.to.n : r->objs[q.list.obj].len;
             long long rest = end - first_of_all - k, used = r->steps - steps;
             if (k == ALIKE_AFTER && counts && fills(r, f, first_of_all + k, end)) break;
             /* Too long: it is run at once when that says what it comes to,
              * and else when the rounds until here did not end it either. */
             bool last = k >= ALIKE_AFTER || used > r->steps_max / 2;
-            if ((last || tries == 0) && rest > (r->steps_max - r->steps) / (used / k + 1)) {
+            if (tries < 2 && (last || tries == 0) && rest > (r->steps_max - r->steps) / (used / k + 1)) {
                 tries += last ? 2 : 1;
-                if (calculates(r, s, first_of_all + k, end, last)) break;
+                if (calculates(r, s, first_of_all + k, end, last, false)) break;
+            }
+            /* A map gets more places than are followed: the first time only
+             * for an answer that has all, since it may end before that. */
+            const int filled = r->full != full ? 2 : r->crowded != crowded ? 1 : 0;
+            if (filled > gave) {
+                gave = filled;
+                if (calculates(r, s, first_of_all + k, end, false, filled == 1)) break;
             }
         }
         Trace t = trace_round(r);
@@ -4854,6 +5228,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         int inner = !q.range && v.kind == V_OBJ && r->objs[v.obj].list ? v.obj : -1;
         if (over >= 0) r->objs[over].looped++;
         if (inner >= 0) r->objs[inner].looped++;
+        const ptrdiff_t names = arrlen(r->bindings);
         go = run_block(r, f->body);
         if (over >= 0) r->objs[over].looped--;
         if (inner >= 0) loop_done(r, inner);
@@ -4863,6 +5238,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         if (first >= 0 && !same) (void)stop(r);
         if (same && counts && named < 0) named = names_variable(f);
         if (same && counts && !named) break;
+        pack(r, before, names);
     }
     if (over >= 0) {
         r->objs[over].looped++;
@@ -5010,19 +5386,22 @@ static Go run_one(Run *r, const Iron_Node *s) {
             int steps = r->steps;
             long long numbers = r->numbers;   /* (a method of a long list goes over all of it) */
             bool tried = false;
+            const int before = (int)arrlen(r->objs);
             for (int k = 0; !r->left; k++) {
                 if (!tried && (k == ALIKE_AFTER || r->steps - steps > r->steps_max / 4 || numbers - r->numbers > NUMBERS_TURNS / 10)) {
                     tried = true;
-                    if (calculates(r, s, 0, 0, false)) break;
+                    if (calculates(r, s, 0, 0, false, false)) break;
                 }
                 ptrdiff_t held = arrlen(r->held), temps = arrlen(r->temps);
                 bool yes = holds(r, eval(r, w->condition));
                 if (r->left) break;
                 header_ends(r, held, w->condition, temps);
                 if (!yes || r->left) break;
+                const ptrdiff_t names = arrlen(r->bindings);
                 Go go = run_block(r, w->body);
                 if (go == GO_BREAK) break;
                 if (go == GO_RETURN) return go;
+                pack(r, before, names);
             }
             return GO_ON;
         }
@@ -5126,7 +5505,7 @@ static void forget(Run *r) {
     arrsetlen(r->captured, 0);
     memset(&r->apart, 0, sizeof(r->apart));
     arrsetlen(r->temps, 0);
-    r->steps = r->depth = r->how = r->held_before = r->task_objs = r->orders = 0;
+    r->steps = r->depth = r->crowded = r->full = r->packed = r->how = r->held_before = r->task_objs = r->orders = 0;
     r->bound_at = -1;
     r->gives = NULL;
     r->doing = NULL;
