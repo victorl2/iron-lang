@@ -1220,9 +1220,10 @@ AdamW are the same. The format LibTorch wrote before version 1.5 (a file
 without the key `pytorch_version`) is refused: LibTorch's reader of it
 reads past the parameters when the file holds more buffers than the
 optimizer has parameters. LBFGS keeps vectors as long as all its
-parameters together, so its state is compared by that length only. The
-state of an optimizer over a tied model saves and loads: its parameters
-hold each tensor once.
+parameters together, so its state is compared by length and element
+type. A checkpoint keeps the LBFGS history between steps. The next step
+computes its temporary coefficients again. The state of an optimizer
+over a tied model saves and loads. Its parameters hold each tensor once.
 <!-- /unreleased -->
 
 `step_with` takes a loss closure, `func() -> MlResult[Tensor]`: it zeroes
