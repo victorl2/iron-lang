@@ -2717,8 +2717,8 @@ static bool stage_of_numbers(Run *r, const Iron_MethodCallExpr *mc, int obj, con
     Iron_ListNumber *in = NULL, *gives = NULL, *out = NULL, sum = as_number(so_far);
     const Iron_NumberSource source = numbers_source(r);
     Iron_NumbersEnd end = iron_turn_numbers_each(t, &source, obj, type, reduce ? &sum : NULL, &in, &gives, &r->numbers);
+    const int count = r->objs[obj].len;   /* (put_back may lose it) */
     bool done = !r->left && end != IRON_NUMBERS_NO && put_back(r, t, false), sure = end == IRON_NUMBERS_DONE;
-    const int count = r->objs[obj].len;
     iron_turn_numbers_free(t);
     *v = reduce && sure && is_number(result) ? from_number(sum, result) : unknown(0);
     if (done && (map || filter) && !r->left) {
