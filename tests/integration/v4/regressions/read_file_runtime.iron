@@ -5,5 +5,5 @@ func main() {
     IO.write_file("iron_empty_probe.txt", "").expect("the probe file is writable")
     val s = read_file("iron_empty_probe.txt")
     println("read {len(s)} bytes")
-    IO.delete_file("iron_empty_probe.txt")
+    IO.remove("iron_empty_probe.txt")
 }

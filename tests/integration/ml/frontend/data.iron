@@ -270,7 +270,7 @@ func loaders(dev: MlDevice) {
 // The four idx files of MNIST's test set (10000 images of 28 x 28), with
 // pixel (i + 3p) % 256 of image i and label i % 10.
 func write_mnist(dir: String) {
-    IO.create_dir(dir).expect("the MNIST fixture directory can be created")
+    IO.make_dir(dir, false).expect("the MNIST fixture directory can be created")
     var images = StringBuilder.with_capacity(16 + 10000 * 784)
     write_be(images, 2051)
     write_be(images, 10000)

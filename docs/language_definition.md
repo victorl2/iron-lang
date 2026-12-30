@@ -655,6 +655,13 @@ func main() {
 true
 ```
 
+<!-- unreleased -->
+In a generic declaration, `T?` makes the whole type argument optional.
+When `T` is a function, check the value for `null` before calling it.
+The function's return type stays the same. If `T` is already optional,
+the call or type annotation that supplies it is an error (`E0202`).
+<!-- /unreleased -->
+
 A nullable type may also be the element type of a list, fixed array or
 bounded vector (`[String?]`, `[Int?; 3]`), the value type of a map
 (`Map[String, Int?]`) and the element type of a channel
@@ -705,8 +712,10 @@ nobody
 true null false
 ```
 
-Nullable pointers are written `?*T` (section 6.4), and a nullable weak
-reference `weak T?` (section 6.3).
+<!-- unreleased -->Nullable pointers are written `?*T` (section 6.4). A weak
+handle already has an empty value, `weak null`. Write its type as
+`weak T` (section 6.3).<!-- /unreleased --><!-- released: Nullable pointers are written `?*T` (section 6.4), and a nullable weak
+reference `weak T?` (section 6.3). -->
 
 ### 2.3 Lists, fixed arrays and bounded vectors
 
@@ -1278,7 +1287,7 @@ These types are part of the memory model and are described in section 6:
 | `?*T` | a nullable checked pointer |
 | `*unchecked T` | an unchecked (raw) pointer for FFI and `Box` |
 | `shared T` | a strong reference-counted handle to a shared `T` |
-| `weak T`, `weak T?` | a weak handle that does not keep the `T` alive |
+| <!-- unreleased -->`weak T`<!-- /unreleased --><!-- released: `weak T`, `weak T?` --> | a weak handle that does not keep the `T` alive |
 | `shared [T]` | a shared, reference-counted list |
 | `Box[T]` | an owned heap cell that hands out unchecked pointers |
 
@@ -2770,7 +2779,20 @@ warning: `match`, `try`, a method of `Result` (`expect`, `is_err`), an
 argument, a binding. `val _ = call()` is the way to say that the result is
 dropped on purpose:
 
+<!-- unreleased -->
 ```iron
+import io
+
+func main() {
+    IO.remove("/tmp/iron-manual-missing.txt")                -- W0620
+    val _ = IO.remove("/tmp/iron-manual-missing.txt")        -- on purpose
+    val _ = IO.remove("/tmp/iron-manual-missing-2.txt")
+    println("done")
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import io
 
 func main() {
@@ -2780,6 +2802,7 @@ func main() {
     println("done")
 }
 ```
+-->
 
 <!-- unreleased -->
 The same warning covers a failure that no later code can see:
@@ -3994,7 +4017,12 @@ Functions, extern functions, objects, patches, interfaces, enums and global
 bindings are private to their file unless marked `pub`; global bindings use
 `pub val` and `pub var`. Using a private declaration from another file of
 the package is an error (`E0320`); for an interface that is naming it in a
-type, an `impl` list or the bound of a generic parameter. Object members are private to the declaring
+type, an `impl` list or the bound of a generic parameter.<!-- unreleased -->
+Naming a private object, enum or interface in a type, an `is` test or a
+patch also counts as a use. A caller can hold a value returned by a public
+function and pass it back without naming its type. An interface default
+may use the private members of its own implementor. For other types the
+rules of the file containing the default apply.<!-- /unreleased --> Object members are private to the declaring
 file unless marked `pub` (section 5.3). The word `private` is not accepted
 (`E0101`). Visibility does not make names local: all files of a package
 share one namespace, so two files may not declare the same top-level name,
@@ -5100,11 +5128,17 @@ that is copied implicitly (a number, a `Bool`, a string, an enum, a fixed
 array or bounded vector, a function value, a `shared` or weak handle, an
 optional of one of these) it gives the value, as naming it does, so a
 `shared` handle's `copy()` is another reference to the same object; an
-optional list gives `null` or a copy of the list. A generic body can
+optional list gives `null` or a copy of the list. <!-- unreleased -->A generic body can store a copy of a parameter `v: T` as another `T` when
+`v.copy()` returns `T`. An object's own method named `copy` still runs,
+including through a `shared` handle to it. On a `shared [T]`, `shared Map`
+or `shared Set`, `copy()` copies the collection. For example, if `h` is
+a `shared [Int]`, `h.copy()` gives a separate `[Int]`. Use `h` itself
+for another handle to the same list. To store the handle in a generic
+container that calls `v.copy()`, wrap it in an object.<!-- /unreleased --><!-- released: A generic body can
 therefore store a parameter of any type with `v.copy()`. Three receivers
 keep a `copy` of their own: an object that declares a method named `copy`
 (also through a `shared` handle to it), and a `shared [T]`, `shared Map` or
-`shared Set`, whose `copy()` copies the collection. An enum, a fixed
+`shared Set`, whose `copy()` copies the collection. --> An enum, a fixed
 array or a bounded vector that holds an interface value is not copied by
 naming it (6.8): its `copy()` copies each part, as an object's does. An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
@@ -5168,10 +5202,13 @@ block puts into a value that has ended is not ended again. A value with a
 `drop` block that is ending cannot be given another value: an assignment of
 it, or keeping a new handle to a shared object that is ending, stops the
 program, and so does a call of a function value while what it captured ends,
-or after that. A `copy` block that frees, clears or shrinks the collection
-being copied (`copy()`, a slice, `keys()`, `values()`) stops the program as
-such a change under a `for` loop over the collection does. Where the checker
-runs, both are rejected at the operation (6.9.7, `E0377`).
+or after that. The globals of a library end after those of the program that
+uses it, so all of this holds for a `drop` block of the library that calls a
+function value of the program then. A `copy` block that frees, clears or
+shrinks the collection being copied (`copy()`, a slice, `keys()`,
+`values()`) stops the program as such a change under a `for` loop over the
+collection does. Where the checker runs, both are rejected at the operation
+(6.9.7, `E0377`).
 <!-- /unreleased -->
 
 An interface value is never copied implicitly (6.8), so the only copy of
@@ -11726,8 +11763,13 @@ with a capacity above 2147483647", which names the line of the call and
 the capacity given.
 `ch.send(v)` blocks while the channel is full and `ch.recv()` blocks while
 it is empty. Channels are `nocopy` and <!-- unreleased -->are released<!-- /unreleased --><!-- released: are closed --> when their
-owner goes out of scope; there is <!-- unreleased -->no<!-- /unreleased --><!-- released: no explicit close and no --> non-blocking
-receive.<!-- unreleased --> In a task that can be asked to stop, `ch.recv_or_stop()` and
+owner goes out of scope; there is <!-- unreleased -->a<!-- /unreleased --><!-- released: no explicit close and no --> non-blocking
+receive.<!-- unreleased --> `ch.recv_timeout(ms: Int) -> T?` takes the oldest item,
+waiting up to `ms` milliseconds. Zero or less checks the queue without waiting.
+It gives `null` on timeout or when the channel is closed and empty. To send
+an optional value, wrap it in an object or an enum so that a timeout and a
+message are distinct (`E0220`).
+In a task that can be asked to stop, `ch.recv_or_stop()` and
 `ch.send_or_stop(v)` end the wait when it is (section 7.6).<!-- /unreleased --> A channel owns the items it holds as a map owns its values
 (section 9.10): `send` takes its argument like `put` (a list, map or set
 binding, or an object holding one, is `E0328`: send `xs.copy()` or
@@ -11772,6 +11814,7 @@ func main() {
 |---|---|
 | `ch.send(v)` | stops the program: `send on a closed channel`, with the line of the call. So does a `send` that is waiting for room when the channel is closed: its value would be lost |
 | `ch.recv()` | gives the items still queued, in order. With none left, also when it is waiting for one, it stops the program: `recv on a closed channel that is empty` |
+| `ch.recv_timeout(ms) -> T?` | takes an item if one remains, otherwise gives `null` immediately |
 | `ch.next() -> T?` | gives the items still queued, in order, and then `null` |
 | `ch.recv_or_stop() -> T?` | the same, and `null` at once in a task that was asked to stop (7.6); `Tasks.cancelled()` tells which it was |
 | `ch.send_or_stop(v) -> Bool` | gives `false`, also when it is waiting for room, and the value is dropped |
@@ -12268,7 +12311,7 @@ sees the last write to the same place that happens before it. The edges:
 |------|-----------|
 | `spawn` | everything before the `spawn` (or the parallel `for`) happens before the first statement of the task's body; for a spawn statement on a pool (7.1) as for a bound spawn |
 | `await` | everything the task's body did happens before `await` returns; every iteration of a parallel `for` happens before the statement after the loop |
-| `Channel` | a `send` happens before the `recv` that takes its value; the values of one sender arrive in the order it sent them; when the channel is full, the `recv` that makes room happens before the waiting `send` returns<!-- unreleased -->. The `close` that closes the channel happens before a `next` or a `recv_or_stop` that gives `null` because no more items come<!-- /unreleased --> |
+| `Channel` | a `send` happens before the `recv` that takes its value; the values of one sender arrive in the order it sent them; when the channel is full, the `recv` that makes room happens before the waiting `send` returns<!-- unreleased -->. A `recv_timeout` that takes an item orders the same operations as `recv`. A timeout orders nothing. The `close` that closes the channel happens before a `next`, `recv_timeout` or `recv_or_stop` that gives `null` because no more items come<!-- /unreleased --> |
 | `Mutex` | releasing a guard (when it leaves scope, 7.3) happens before the next `lock()` of the same mutex returns |
 | `RWLock` | releasing a write guard happens before every later `read()` or `write()` returns; releasing a read guard happens before a later `write()` returns |
 | `AtomicInt`, `AtomicBool` | every operation is sequentially consistent: all of them take place in one order that every thread sees, and a store happens before each load that reads its value, so what the storing thread did before it is seen after the load |
@@ -12881,8 +12924,8 @@ by returning it from the `Err` arm, as `quantity` does, when the caller is
 given a different error than the one received; with a `match` that gives a
 value (section 4.7.1) the `Ok` arm gives the number and the rest of the
 function is not nested. A `Result` that a statement ignores
-(`IO.delete_file(path)` on a line of its own) warns (`W0620`, section
-4.12); `val _ = IO.delete_file(path)` ignores it on purpose.
+(`IO.<!-- unreleased -->remove<!-- /unreleased --><!-- released: delete_file -->(path)` on a line of its own) warns (`W0620`, section
+4.12); `val _ = IO.<!-- unreleased -->remove<!-- /unreleased --><!-- released: delete_file -->(path)` ignores it on purpose.
 [Handling failure](handling-failure.md) shows each form and when to use
 it.
 
@@ -13280,6 +13323,16 @@ Methods on `[T]` (and, where noted, on fixed arrays, bounded vectors and
 | `sum() -> T` | sum of an `[Int]` or `[Float]` |
 | `view() -> View[T]`, `view_mut() -> ViewMut[T]` | borrow the elements; the mutable form needs a `var` list |
 | `spare(n) -> ViewMut[T]`, `commit(k)` | reserve and zero `n` scalar elements, then append the first `k` written elements (`k <= n`) |
+<!-- unreleased -->
+
+`xs.sort_by(key)` sorts a dynamic list in place. It calls `key` once per
+element in list order. The function takes an element and returns an `Int`,
+`Float` or `String`. The keys are ordered as for `sort()`, and the sort is
+stable. Equal keys keep their original order, including equal timestamps,
+positive and negative zero, and NaNs. For example,
+`bars.sort_by(func(b: Bar) -> Int { return b.ts })` puts the earliest bars
+first, keeping file order within a timestamp.
+<!-- /unreleased -->
 
 A slice `xs[a..b]` must lie within the list with `a <= b`; anything else
 is an index out of bounds panic, like `xs[i]`. `contains` compares with
@@ -13779,9 +13832,11 @@ a failed write.
 | `copy_file(src, dst, overwrite: Bool) -> Result[Int, IOError]` | copies a file; the value is the number of bytes copied. A failed copy leaves no destination |
 | `move_file(src, dst, overwrite: Bool) -> Result[Void, IOError]` | moves a file; without `overwrite` a destination that another process creates meanwhile is never replaced, and a move to another file system publishes only a complete copy |
 | `file_info(path) -> Result[FileInfo, IOError]` | `FileInfo { exists, is_file, is_dir: Bool, size, modified_unix: Int }`. A path that does not exist is `Ok` with `exists` false |
-| `create_dir(path) -> Result[Void, IOError]` | makes the directory; one that is already there is `Ok`, and the parent must exist |
-| `delete_file(path) -> Result[Void, IOError]` | removes the file, or the empty directory; a missing one is `NotFound` |
-| `list_files(dir) -> Result[String, IOError]` | the entries of a directory, one per line, in the order the system gives them |
+<!-- unreleased -->| `make_dir(path, parents: Bool) -> Result[Void, IOError]` | makes a directory. An existing directory succeeds. Set `parents` to true to make missing parent directories |<!-- /unreleased --><!-- released: | `create_dir(path) -> Result[Void, IOError]` | makes the directory; one that is already there is `Ok`, and the parent must exist | -->
+<!-- unreleased -->| `remove(path) -> Result[Void, IOError]` | removes a file or empty directory. A missing path gives `NotFound` |<!-- /unreleased --><!-- released: | `delete_file(path) -> Result[Void, IOError]` | removes the file, or the empty directory; a missing one is `NotFound` | -->
+<!-- unreleased -->| `list_dir(path) -> Result[[String], IOError]` | one name per entry except `.` and `..`, sorted by bytes. A newline in a name stays in that name |
+| `remove_dir_all(path) -> Result[Void, IOError]` | removes the directory and its contents. The last path component must be a directory. Links inside are removed without following them. On failure some entries may already be gone |
+| `write_atomic(path, content) -> Result[Void, IOError]` | writes a temporary file in the same directory, syncs it and renames it over the destination. Readers see the old or new file whole. For a directory sync and the outcome after a failure, use `replace_file` |<!-- /unreleased --><!-- released: | `list_files(dir) -> Result[String, IOError]` | the entries of a directory, one per line, in the order the system gives them | -->
 | `file_exists(path) -> Bool`, `is_dir(path) -> Bool` | tests; a path that cannot be examined names nothing |
 | `basename(path)`, `dirname(path)`, `extension(path)`, `join_path(a, b)` | path helpers (`extension` has no leading dot) |
 | `read_line() -> String?` | one line from standard input without its line ending, or `null` when the input has ended |
@@ -13796,8 +13851,8 @@ two paths that the failure is about.
 | `NotFound(path)` | the file, or a directory on its path, does not exist |
 | `PermissionDenied(path)` | the system refused access; also a read-only file system |
 | `IsDirectory(path)` | the path is a directory where a file is needed (reading, writing or copying it) |
-| `NotDirectory(path)` | a part of the path that must be a directory is a file (`"a.txt/b"`), or `list_files` of a file |
-| `AlreadyExists(path)` | the destination exists (copy or move without `overwrite`), or `create_dir` names a file |
+| `NotDirectory(path)` | a part of the path that must be a directory is a file (`"a.txt/b"`), or `<!-- unreleased -->list_dir<!-- /unreleased --><!-- released: list_files -->` of a file |
+| `AlreadyExists(path)` | the destination exists (copy or move without `overwrite`), or `<!-- unreleased -->make_dir<!-- /unreleased --><!-- released: create_dir -->` names a file |
 | `InvalidPath(path)` | the path names no file: it is empty, holds a zero byte or is too long; or the destination of a copy or move is its own source |
 | `TooLarge(path, limit)` | the file holds more than `limit` bytes: the `max_bytes` of the read, or what a `String` can hold |
 | `DiskFull(path, written)` | no space is left; `written` is the number of bytes that reached the file before the write stopped (0 for a copy, whose destination is removed) |
@@ -13840,7 +13895,43 @@ Pieces of a megabyte or more keep the cost of opening the file small; with
 `append_file`, which adds to the end of a file, this is how a program
 reads and writes more than memory holds.
 
+<!-- unreleased -->
 ```iron
+import io
+
+-- The number of lines of a file of any size, read 16 bytes at a time
+-- (a real program takes pieces of some megabytes).
+func count_lines(path: String) -> Result[Int, IOError] {
+    var lines = 0
+    var offset = 0
+    var unfinished = false
+    while true {
+        match IO.read_range(path, offset, 16) {
+            Result.Ok(piece) -> {
+                if piece.byte_len() == 0 { break }
+                offset += piece.byte_len()
+                lines += piece.count("\n")
+                unfinished = not piece.ends_with("\n")
+            }
+            Result.Err(e) -> return Result.Err(e)
+        }
+    }
+    if unfinished { lines += 1 }
+    return Result.Ok(lines)
+}
+
+func main() {
+    val path = "/tmp/iron_manual_read_range.txt"
+    IO.write_file(path, "open 101.5\nhigh 103.0\nlow 99.25\nclose 102.0").expect("the file is written")
+    println("{count_lines(path).value_or(-1)} lines")
+    println("{IO.read_range(path, 11, 4).value_or("")} {IO.read_range(path, 1000, 4).value_or("?").byte_len()}")
+    println("{IO.read_range("/tmp/iron_manual_missing_file", 0, 4).is_err()}")
+    IO.remove(path).expect("the file is deleted")
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import io
 
 -- The number of lines of a file of any size, read 16 bytes at a time
@@ -13873,6 +13964,7 @@ func main() {
     IO.delete_file(path).expect("the file is deleted")
 }
 ```
+-->
 
 ```output
 4 lines
@@ -13883,7 +13975,50 @@ true
 When a write fails, the file keeps the bytes that reached it, and what it
 held before a `write_file` is gone.
 
+<!-- unreleased -->
 ```iron
+import io
+
+func describe(e: IOError) -> String {
+    match e {
+        IOError.NotFound(path) -> return "{path} does not exist"
+        IOError.TooLarge(path, limit) -> return "{path} holds more than {limit} bytes"
+        IOError.IsDirectory(path) -> return "{path} is a directory"
+        else -> return "another failure"
+    }
+    return ""
+}
+
+func size_of(path: String) -> String {
+    match IO.read_file_max(path, 16) {
+        Result.Ok(text) -> return "{text.byte_len()} bytes"
+        Result.Err(e) -> return describe(e)
+    }
+    return ""
+}
+
+func main() {
+    val path = "/tmp/iron_manual_io.txt"
+    IO.write_file(path, "one\ntwo\n").expect("the file is written")
+    println("{size_of(path)}, {size_of("/tmp/iron_manual_missing_file")}, {size_of("/tmp")}")
+    IO.append_file(path, "three and more\n").expect("the file is appended to")
+    println("{size_of(path)}")
+    match IO.read_lines(path) {
+        Result.Ok(lines) -> println("{lines.len()} lines, the second is {lines[1]}")
+        Result.Err(e) -> println(describe(e))
+    }
+    match IO.file_info(path) {
+        Result.Ok(info) -> println("{info.exists} {info.is_file} {info.size}")
+        Result.Err(e) -> println(describe(e))
+    }
+    println("{IO.extension("a/b.iron")} {IO.basename("a/b.iron")} {IO.join_path("a", "b")}")
+    println("{IO.remove(path).is_ok()} {IO.remove(path).is_err()} {IO.file_exists(path)}")
+    val _ = IO.remove(path)    -- cleaning up: nothing to do if it fails
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import io
 
 func describe(e: IOError) -> String {
@@ -13923,6 +14058,7 @@ func main() {
     val _ = IO.delete_file(path)    -- cleaning up: nothing to do if it fails
 }
 ```
+-->
 
 ```output
 8 bytes, /tmp/iron_manual_missing_file does not exist, /tmp is a directory
@@ -14046,7 +14182,61 @@ it moves the position under the reader, which goes on from wherever it
 was left. `read_at`, `write_at`, `size` and `sync` do not touch the
 position and are safe beside a reader.
 
+<!-- unreleased -->
 ```iron
+import io
+
+-- Two fixed-size records, the second replaced in place, and the lines of
+-- the file read back one at a time.
+func run(path: String) -> Result[Void, IOError] {
+    val out = try FileHandle.open(path, OpenMode.Write)
+    try out.write("AAPL 101.50\nMSFT 310.25\n")
+    try out.write_at(12, "MSFT 311.00\n")
+    try out.sync()
+    out.close()
+
+    val log = try FileHandle.open(path, OpenMode.Append)
+    try log.write("GOOG 142.75\n")
+    println("size {try log.size()}")
+    log.close()
+
+    val file = try FileHandle.open(path, OpenMode.Read)
+    println("record 1: {(try file.read_at(12, 11))}")
+    try file.seek(24)
+    println("from 24: {(try file.read(4))}, now at {try file.position()}")
+
+    var lines = try LineReader.open(path)
+    var count = 0
+    while true {
+        val line = try lines.next()
+        if line == null { break }
+        count += 1
+    }
+    println("{count} lines")
+
+    -- a reader given the open file, from the second record on
+    try file.seek(12)
+    var rest = LineReader.new(file)
+    val record = try rest.next()
+    if record != null { println("next record: {record}") }
+    file.close()
+    println("closed: {file.size().is_err()}")
+    return Result.Ok()
+}
+
+func main() {
+    val path = "/tmp/iron_manual_filehandle.txt"
+    match run(path) {
+        Result.Ok(_) -> println("done")
+        Result.Err(e) -> println("failed")
+    }
+    println("{FileHandle.open("/tmp/iron_manual_missing_file", OpenMode.Read).is_err()}")
+    val _ = IO.remove(path)    -- cleaning up: nothing to do if it fails
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import io
 
 -- Two fixed-size records, the second replaced in place, and the lines of
@@ -14097,6 +14287,7 @@ func main() {
     val _ = IO.delete_file(path)    -- cleaning up: nothing to do if it fails
 }
 ```
+-->
 
 ```output
 size 36
@@ -14165,7 +14356,7 @@ func main() {
     println(save(path, "position 42"))
     println(IO.read_file(path).expect("the checkpoint"))
     println(save("/tmp/iron_manual_no_directory/checkpoint.txt", "position 43"))
-    IO.delete_file(path).expect("the checkpoint is deleted")
+    IO.remove(path).expect("the checkpoint is deleted")
 }
 ```
 
@@ -14257,7 +14448,9 @@ the first mapping; every other `SIGBUS` goes to the handler that was there
 before. C code that installs a handler of its own later comes first, and the
 program then stops by that one. What was printed and is still in the buffer of
 standard output is lost. A program that must go on when a file is cut reads it
-with a `FileHandle`.
+with a `FileHandle`. On macOS the mapping can keep the bytes the file had before
+it was cut: the program then reads those to the end and does not stop, so do not
+count on the message there.
 
 `open` on Windows is `PermissionDenied(path)` while another program has the
 file open to write. A program there that mapped the file to write it before
@@ -14310,7 +14503,7 @@ func main() {
         Result.Ok(lines) -> println("{lines} lines")
         Result.Err(_) -> println("it cannot be read, or it changed meanwhile")
     }
-    IO.delete_file(path).expect("it was there")
+    IO.remove(path).expect("it was there")
 }
 ```
 
@@ -15581,7 +15774,7 @@ func main() {
         total = total + piece.byte_len()
     }
     println("{total} bytes")
-    IO.delete_file("bars.csv.zst").expect("delete")
+    IO.remove("bars.csv.zst").expect("delete")
 }
 ```
 

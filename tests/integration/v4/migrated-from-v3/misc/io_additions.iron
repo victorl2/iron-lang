@@ -38,6 +38,6 @@ func main() {
         Result.Ok(lines) -> { println("read_lines ok: {lines.len()} {lines[0]} {lines[1]}") }
         Result.Err(_) -> { println("read_lines failed") }
     }
-    IO.delete_file("iron_append_test.txt").expect("the test file can be deleted")
-    IO.delete_file("iron_lines_test.txt").expect("the test file can be deleted")
+    IO.remove("iron_append_test.txt").expect("the test file can be deleted")
+    IO.remove("iron_lines_test.txt").expect("the test file can be deleted")
 }

@@ -21,7 +21,7 @@ func main() {
     -- take the temp directory from TEMP there.
     val tmp = OS.env_or("TEMP", "/tmp")
     val dir = IO.join_path(tmp, "iron_stdlib_calls_{Time.now_ms()}")
-    println("{IO.create_dir(dir).is_ok()} {IO.create_dir(dir).is_ok()} {IO.is_dir(dir)}")
+    println("{IO.make_dir(dir, false).is_ok()} {IO.make_dir(dir, false).is_ok()} {IO.is_dir(dir)}")
     val p = IO.join_path(dir, "a.txt")
     val w = IO.write_file(p, "one\n")
     val a = IO.append_file(p, "two\n")
@@ -38,10 +38,10 @@ func main() {
             }
         }
     }
-    val listing = IO.list_files(dir).expect("the directory was just created")
+    val listing = IO.list_dir(dir).expect("the directory was just created")
     println("{listing.contains("a.txt")}")
-    println("{IO.delete_file(p).is_ok()} {IO.file_exists(p)}")
-    match IO.delete_file(p) {
+    println("{IO.remove(p).is_ok()} {IO.file_exists(p)}")
+    match IO.remove(p) {
         Result.Ok(_) -> { println("deleted a missing file") }
         Result.Err(e) -> {
             match e {
@@ -50,5 +50,5 @@ func main() {
             }
         }
     }
-    IO.delete_file(dir)
+    IO.remove(dir)
 }
