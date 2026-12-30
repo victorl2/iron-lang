@@ -710,6 +710,8 @@ static void move_kept_match_value(TypeCtx *ctx, Iron_Node **slot);
 static Iron_Ident *match_value_read(TypeCtx *ctx, Iron_Node **slot);
 static void check_block_stmts(TypeCtx *ctx, Iron_Node **stmts, int count);
 static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node);
+static void enter_decl(TypeCtx *ctx, Iron_Scope *global, Iron_Node *decl);
+
 static bool lambda_omits_types(const Iron_Node *n);
 static void unify_generic(Iron_Node *ann_node, Iron_Type *actual,
                           Iron_Node **gps, int ngp, Iron_Type **bind);
@@ -1989,7 +1991,7 @@ static bool report_private_member(TypeCtx *ctx, bool is_pub, Iron_Span decl_span
  * their own, made with the instance. */
 static bool pub_fields_in_place(const Iron_ObjectDecl *od) {
     return od && od->generic_param_count == 0 && od->name &&
-           iron_origin_is_library_stub(od->span.filename) &&
+           iron_origin_is_other_library(od->span.filename) &&
            !iron_generics_instance_of(od->name, NULL, NULL);
 }
 
@@ -4607,7 +4609,8 @@ static void check_expr_operands_keep_narrowing(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
             Iron_Node **ops = NULL;
-            arrput(ops, mc->object);
+            /* `T.m(x, a)`: `x` is the receiver, used where it lives (#3635). */
+            if (!mc->receiver_is_arg) arrput(ops, mc->object);
             for (int i = 0; i < mc->arg_count; i++) arrput(ops, mc->args[i]);
             check_operands_keep_narrowing(ctx, ops, (int)arrlen(ops), true);
             arrfree(ops);
@@ -7817,6 +7820,7 @@ static void report_init_on_value(TypeCtx *ctx, Iron_MethodCallExpr *mc,
  * (the stdlib module convention, `Math.sqrt(x)`). The check mirrors that. */
 static bool check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                    Iron_MethodDecl *md, bool via_type) {
+    mc->receiver_is_arg = false;
     if (md->is_array_extension) return false;
     /* An init makes an object: it writes every field without releasing
      * what the field held and is not counted as a change of the object.
@@ -7861,6 +7865,7 @@ static bool check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             ctx, ((Iron_Param *)md->params[0])->type_ann);
         Iron_Type *a0 = ((Iron_ExprNode *)mc->args[0])->resolved_type;
         args_include_receiver = self_t && a0 && iron_type_equals(self_t, a0);
+        mc->receiver_is_arg = args_include_receiver && !md->is_init;
         /* `T.init(x, ...)` with one argument more than the init takes and
          * an `x` of type T is the same call spelled on the type. */
         if (args_include_receiver && md->is_init) {
@@ -20459,6 +20464,15 @@ static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
 
 /* ── Check function / method declarations ────────────────────────────────── */
 
+/* The type of the initializer of a global. A `spawn` gives the handle of its
+ * task, as in the initializer of a local binding (#3017). */
+static Iron_Type *check_global_init(TypeCtx *ctx, Iron_Node **init, Iron_Type *ann_type,
+                                    const char *name) {
+    if ((*init)->kind != IRON_NODE_SPAWN) return check_expected(ctx, init, ann_type, name, false);
+    check_stmt(ctx, *init);
+    return task_type(ctx, ((Iron_SpawnStmt *)*init)->result_type);
+}
+
 /* Duplicate recovery within a package uses the later signature for
  * diagnostics. A rejected client declaration must never change a symbol
  * shared with the prelude, including a built-in. */
@@ -21095,7 +21109,7 @@ static bool is_builtin_type_name(const char *name) {
  * type's method on it, and the numbers of its own types would change here. */
 static void report_library_interface(TypeCtx *ctx, const Iron_ObjectDecl *od,
                                      const char *name, Iron_Span span) {
-    if (!name || iron_origin_is_library_stub(od->span.filename)) return;
+    if (!name || iron_origin_in_slice() || iron_origin_is_library_stub(od->span.filename)) return;
     Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
     if (!sym || sym->sym_kind != IRON_SYM_INTERFACE || !sym->decl_node ||
         !iron_origin_is_library_stub(sym->decl_node->span.filename)) return;
@@ -22071,7 +22085,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             Iron_Type *ann_type = vd->type_ann
                 ? resolve_type_annotation(&ctx, vd->type_ann) : NULL;
             Iron_Type *init_type = NULL;
-            if (vd->init) init_type = check_expected(&ctx, &vd->init, ann_type, vd->name, false);
+            if (vd->init) init_type = check_global_init(&ctx, &vd->init, ann_type, vd->name);
             if (ann_type && init_type && vd->init)
                 init_type = type_bounded_vector_literal(&ctx, ann_type, init_type, vd->init);
             Iron_Type *decl_type = vd->type_ann ? ann_type
@@ -22105,7 +22119,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             Iron_Type *ann_type = vd->type_ann
                 ? resolve_type_annotation(&ctx, vd->type_ann) : NULL;
             Iron_Type *init_type = NULL;
-            if (vd->init) init_type = check_expected(&ctx, &vd->init, ann_type, vd->name, false);
+            if (vd->init) init_type = check_global_init(&ctx, &vd->init, ann_type, vd->name);
             if (ann_type && init_type && vd->init)
                 init_type = type_bounded_vector_literal(&ctx, ann_type, init_type, vd->init);
             Iron_Type *decl_type = vd->type_ann ? ann_type
