@@ -402,6 +402,10 @@ if(IRON_BUILD_LSP)
         ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_SOURCE_DIR}/src/vendor
         ${CMAKE_BINARY_DIR}/generated)
+    # Control time and spurious wakeups in the mailbox test only.
+    target_compile_definitions(test_lsp_mailbox_coalesce PRIVATE
+        Iron_monotonic_now_ms=mailbox_test_now_ms
+        iron_cond_timedwait_ms=mailbox_test_wait)
     target_link_libraries(test_lsp_mailbox_coalesce
         iron_compiler iron_runtime iron_stdlib unity pthread m)
     add_test(NAME test_lsp_mailbox_coalesce COMMAND test_lsp_mailbox_coalesce)

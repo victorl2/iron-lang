@@ -22,6 +22,10 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                     Iron_Arena *arena, Iron_DiagList *diags,
                     const _Atomic bool *cancel_flag);
 
+/* A static function or a native namespace call such as Math.sqrt.
+ * T.m(x, ...) with x as the receiver is still an instance call. */
+bool iron_call_without_receiver(const Iron_MethodCallExpr *call, const Iron_MethodDecl *method);
+
 /* Phase 20 PTR-10 (Plan 20-02a): walk a chain of FIELD_ACCESS / INDEX
  * back to the rooted IRON_NODE_IDENT and return its resolved Iron_Symbol.
  * Returns NULL when the chain doesn't terminate at an Iron_Ident or the
