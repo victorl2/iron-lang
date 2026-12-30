@@ -6330,11 +6330,17 @@ static bool own_builtin_args(Own *k, const Iron_Node *call, const Iron_Node *e) 
     return true;
 }
 
+static const Iron_FuncDecl *own_named_function(const Own *k, const Iron_Node *a);
+
 /* The functions the call may run. The one asked about is never among them:
  * another run of it has other objects under the same names. */
 static bool own_bodies(Own *k, const Iron_Node *call, const Iron_Node ***run) {
     Stay in = { .c = k->c };
-    return call_bodies(&in, call, run) && !in_types((const void *const *)*run, k->c->fn->decl);
+    /* (`val f = up`, then `f(x)`) */
+    const Iron_Node *f = call->kind == IRON_NODE_CALL && !iron_borrow_call_target(k->c->summaries, call)
+                             ? (const Iron_Node *)own_named_function(k, ((const Iron_CallExpr *)call)->callee) : NULL;
+    if (f) arrput(*run, f);
+    return (f || call_bodies(&in, call, run)) && !in_types((const void *const *)*run, k->c->fn->decl);
 }
 
 static bool own_is_init(const Iron_Node *d) {
@@ -7935,6 +7941,36 @@ void iron_borrow_spawn_window(Iron_BorrowFunc *fn, Iron_Program *program,
     Window w = { .c = &c, .start = spawn, .beside = beside };
     (void)run_window(w, root);
     ctx_release(&c);
+}
+
+/* Can the task of `start` still run when the body around it is left, and
+ * (`*handed`) only by the ways that return its handle? */
+static bool left_running(Ctx *c, const Iron_Node *start, bool by_result, bool *handed) {
+    Window w = { .c = c, .start = start, .callee = start->kind != IRON_NODE_SPAWN, .ends_by_result = by_result };
+    *handed = false;
+    if (!run_window(w, NULL).outstanding) return false;
+    w.hands_back = true;
+    w = run_window(w, NULL);
+    *handed = w.handed && !w.outstanding;
+    return true;
+}
+
+bool iron_borrow_start_window(Iron_BorrowFunc *fn, Iron_Program *program,
+                              const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
+                              const _Atomic bool *cancel_flag, Iron_Node *const *around, const Iron_Node *start,
+                              bool by_result, bool *handed, Iron_Node ***beside) {
+    Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena, .cancel = cancel_flag };
+    for (ptrdiff_t i = 1; i < arrlen(around); i++) arrput(c.scopes, around[i]);
+    bool left = left_running(&c, start, by_result, handed);
+    if (beside) {
+        Window w = { .c = &c, .start = start, .beside = beside, .callee = start->kind != IRON_NODE_SPAWN,
+                     .ends_by_result = by_result };
+        /* (The caller of a lambda has the handle that it returns.) */
+        Iron_Node *in = arrlast(around);
+        (void)run_window(w, *handed && in->kind == IRON_NODE_LAMBDA ? in : NULL);
+    }
+    ctx_release(&c);
+    return left;
 }
 
 const Iron_Node *iron_borrow_written_place(const Iron_Node *node) { return written_place(node); }

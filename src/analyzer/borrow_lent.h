@@ -26,6 +26,19 @@ void iron_borrow_spawn_window(Iron_BorrowFunc *fn, Iron_Program *program,
                               const _Atomic bool *cancel_flag, Iron_Node *root, Iron_Node *spawn,
                               Iron_Node ***beside);
 
+/* The same for the tasks that `start` leaves running, a `spawn` or a call of
+ * a function that starts one, whose handle is its result when `by_result`.
+ * `around` (stb_ds) has the function, and the lambdas and the tasks between it
+ * and `start`: what runs after the call of such a lambda is beside the task
+ * too, but for one that returns the handle, whose calls start the task. True
+ * when a task may still run when the function, or the task around it, is over;
+ * `*handed`: only when its handle is what is returned (#3968). `beside` may be
+ * NULL. */
+bool iron_borrow_start_window(Iron_BorrowFunc *fn, Iron_Program *program,
+                              const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
+                              const _Atomic bool *cancel_flag, Iron_Node *const *around, const Iron_Node *start,
+                              bool by_result, bool *handed, Iron_Node ***beside);
+
 /* The place an assignment, or a method that changes a list, a map or a
  * set, writes; NULL for any other node (borrow_threads.c). */
 const Iron_Node *iron_borrow_written_place(const Iron_Node *node);
