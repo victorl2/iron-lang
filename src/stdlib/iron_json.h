@@ -69,7 +69,8 @@ typedef struct Iron_JsonReader {
     Iron_String decoded;       /* what the last lent read decoded */
 } Iron_JsonReader;
 
-/* Must match `object JsonStream` in src/stdlib/json.iron field for field. */
+/* Must match `object JsonStream` in src/stdlib/json.iron field for field, up
+ * to the errors of Json.decode, which only Iron reads. */
 typedef struct Iron_JsonStream {
     Iron_JsonReader r;         /* `known` is the depth, `number` and `end` of every token */
     Iron_List_uint64_t outer;  /* the open containers beyond the 64 of `containers` */

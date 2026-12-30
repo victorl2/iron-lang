@@ -7,74 +7,74 @@ import raylib
 
 //iron:borrow
 func use_texture() {
-    val texture = Texture.load("a.png")
+    val texture = Texture.load("a.png").expect("Texture.load")
     texture.unload()
     texture.draw(Int32(0), Int32(0), WHITE)
 }
 //iron:borrow
 func use_font() {
-    val font = Font.load("a.ttf")
+    val font = Font.load("a.ttf").expect("Font.load")
     font.unload()
     font.draw_ex("x", Vector2.zero(), Float32(10.0), Float32(1.0), WHITE)
 }
 //iron:borrow
 func use_sound() {
-    val sound = Sound.load("a.wav")
+    val sound = Sound.load("a.wav").expect("Sound.load")
     sound.unload()
     val _ = sound.play()
 }
 //iron:borrow
 func use_shader() {
-    val shader = Shader.load("", "a.fs")
+    val shader = Shader.load("", "a.fs").expect("Shader.load")
     shader.unload()
     Draw.begin_shader_mode(shader)
 }
 //iron:borrow
 func use_wave() {
-    val wave = Wave.load("a.wav")
+    val wave = Wave.load("a.wav").expect("Wave.load")
     wave.unload()
     println("{wave.frameCount}")
 }
 //iron:borrow
 func use_music() {
-    val music = Music.load("a.ogg")
+    val music = Music.load("a.ogg").expect("Music.load")
     music.unload()
     music.update()
 }
 //iron:borrow
 func use_model() {
-    val model = Model.load("a.obj")
+    val model = Model.load("a.obj").expect("Model.load")
     model.unload()
     model.draw(Vector3.zero(), Float32(1.0), WHITE)
 }
 //iron:borrow
 func use_rt() {
-    val target = RenderTexture.load(Int32(8), Int32(8))
+    val target = RenderTexture.load(Int32(8), Int32(8)).expect("RenderTexture.load")
     target.unload()
     Draw.begin_texture_mode(target)
 }
 //iron:borrow
 func use_image() {
-    val image = Image.load("a.png")
+    val image = Image.load("a.png").expect("Image.load")
     image.unload()
-    val t = Image.to_texture(image)
+    val t = Image.to_texture(image).expect("Image.to_texture")
     t.unload()
 }
 //iron:borrow
 func double_unload() {
-    val twice = Texture.load("a.png")
+    val twice = Texture.load("a.png").expect("Texture.load")
     twice.unload()
     twice.unload()
 }
 //iron:borrow
 func static_unload_then_use() {
-    val by_name = Texture.load("a.png")
+    val by_name = Texture.load("a.png").expect("Texture.load")
     Texture.unload(by_name)
     Texture.draw(by_name, Int32(0), Int32(0), WHITE)
 }
 //iron:borrow
 func in_loop() {
-    val looped = Texture.load("a.png")
+    val looped = Texture.load("a.png").expect("Texture.load")
     for i in range(3) {
         looped.draw(Int32(0), Int32(0), WHITE)
         looped.unload()
@@ -82,7 +82,7 @@ func in_loop() {
 }
 //iron:borrow
 func field_after_unload() {
-    val read_back = Texture.load("a.png")
+    val read_back = Texture.load("a.png").expect("Texture.load")
     read_back.unload()
     println("{read_back.width}")
 }

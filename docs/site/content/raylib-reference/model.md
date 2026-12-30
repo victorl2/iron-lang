@@ -10,11 +10,18 @@
 
 Category: [Lifecycle](#lifecycle) · raylib: `LoadModel`
 
-Load .obj / .gltf / .glb / .iqm / .vox / .m3d. Check with `Model.is_valid`; pair with `unload`.
+Load .obj / .gltf / .glb / .iqm / .vox / .m3d. Check with `Model.is_valid`; pair with `unload`.<!-- unreleased --> Returns `Result[Model, RaylibError]`. A texture or `.mtl` file that is missing is not an error: the model has the default material.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val model = Model.load("tests/assets/models/cube.obj").expect("Model.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val model = Model.load("tests/assets/models/cube.obj")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3343) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
@@ -36,10 +43,18 @@ Category: [Lifecycle](#lifecycle) · raylib: `IsModelValid / UnloadModel`
 
 Validity guard + release meshes + materials.
 
+<!-- unreleased -->
 ```iron
+val model = Model.load("assets/ship.obj").expect("Model.load")
+if Model.is_valid(model) { Model.unload(model) }
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val model = Model.load("assets/ship.obj")
 if Model.is_valid(model) { Model.unload(model) }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3346) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
@@ -51,11 +66,20 @@ Category: [Query](#model-query) · raylib: `GetModelBoundingBox`
 
 Axis-aligned bounding box covering all meshes.
 
+<!-- unreleased -->
 ```iron
+val model = Model.load("assets/ship.obj").expect("Model.load")
+val bbox = Model.bounding_box(model)
+Draw.bounding_box(bbox, GREEN)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val model = Model.load("assets/ship.obj")
 val bbox = Model.bounding_box(model)
 Draw.bounding_box(bbox, GREEN)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3352) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
@@ -67,11 +91,20 @@ Category: [Draw](#model-draw) · raylib: `DrawModel / DrawModelEx`
 
 Render filled model. `_ex` takes axis-angle rotation + per-axis scale.
 
+<!-- unreleased -->
 ```iron
+val model = Model.load("assets/ship.obj").expect("Model.load")
+val origin = Vector3(Float32(0.0), Float32(0.0), Float32(0.0))
+Model.draw(model, origin, Float32(1.0), WHITE)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val model = Model.load("assets/ship.obj")
 val origin = Vector3(Float32(0.0), Float32(0.0), Float32(0.0))
 Model.draw(model, origin, Float32(1.0), WHITE)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3356) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
@@ -81,11 +114,20 @@ Category: [Draw](#model-draw) · raylib: `DrawModelWires / DrawModelWiresEx`
 
 Wireframe renders with matching `_ex` rotation/scale variants.
 
+<!-- unreleased -->
 ```iron
+val model = Model.load("assets/ship.obj").expect("Model.load")
+val origin = Vector3(Float32(0.0), Float32(0.0), Float32(0.0))
+Model.draw_wires(model, origin, Float32(1.0), BLACK)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val model = Model.load("assets/ship.obj")
 val origin = Vector3(Float32(0.0), Float32(0.0), Float32(0.0))
 Model.draw_wires(model, origin, Float32(1.0), BLACK)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3358) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
@@ -95,7 +137,7 @@ Model.draw_wires(model, origin, Float32(1.0), BLACK)
 
 Category: [Operations](#mesh-ops) · raylib: `UploadMesh / UpdateMeshBuffer`
 
-Create GPU VBO/VAO; update buffer contents (dynamic meshes).
+Create GPU VBO/VAO; update buffer contents (dynamic meshes).<!-- unreleased --> `update_buffer` stops the program for an index outside 0 to 6 or a negative offset.<!-- /unreleased -->
 
 ```iron
 val mesh = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
@@ -108,12 +150,20 @@ var m = Mesh.upload(mesh, false)
 
 Category: [Operations](#mesh-ops) · raylib: `UnloadMesh / ExportMesh / ExportMeshAsCode`
 
-Release + write mesh to .obj or embed as C source.
+Release + write mesh to .obj or embed as C source.<!-- unreleased --> `export` and `export_as_code` return `Result[Void, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val cube = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
+Mesh.export(cube, "cube.obj").expect("export")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val cube = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
 Mesh.export(cube, "cube.obj")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3386) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
@@ -208,10 +258,18 @@ Category: [Generation](#mesh-gen) · raylib: `GenMeshHeightmap / Cubicmap`
 
 Height-field terrain from a grayscale image; Minecraft-style voxel map from a color image.
 
+<!-- unreleased -->
 ```iron
+val heightmap_img = Image.load("assets/heightmap.png").expect("Image.load")
+val terrain = Mesh.heightmap(heightmap_img, Vector3(Float32(16.0), Float32(4.0), Float32(16.0)))
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val heightmap_img = Image.load("assets/heightmap.png")
 val terrain = Mesh.heightmap(heightmap_img, Vector3(Float32(16.0), Float32(4.0), Float32(16.0)))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3423) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
@@ -221,11 +279,18 @@ val terrain = Mesh.heightmap(heightmap_img, Vector3(Float32(16.0), Float32(4.0),
 
 Category: [Material](#material) · raylib: `LoadMaterials`
 
-Load materials from .mtl. Returns a list (.obj can reference multiple).
+Load materials from .mtl. Returns a list (.obj can reference multiple).<!-- unreleased --> Returns `Result[[Material], RaylibError]`; the list is empty for a file that is read and names no material.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val mats = Material.load("scene.mtl").expect("Material.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val mats = Material.load("scene.mtl")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3451) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
@@ -247,11 +312,20 @@ Category: [Material](#material) · raylib: `SetMaterialTexture`
 
 Assign texture to a material channel (albedo, normal, roughness, ...).
 
+<!-- unreleased -->
 ```iron
+val tex = Texture.load("assets/player.png").expect("Texture.load")
+val mat = Material.default()
+var textured = Material.set_texture(mat, MaterialMapIndex.ALBEDO, tex)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val tex = Texture.load("assets/player.png")
 val mat = Material.default()
 var textured = Material.set_texture(mat, MaterialMapIndex.ALBEDO, tex)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3457) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
@@ -259,12 +333,20 @@ var textured = Material.set_texture(mat, MaterialMapIndex.ALBEDO, tex)
 
 Category: [Material](#material) · raylib: `SetModelMeshMaterial`
 
-Associate a loaded material with one of the model's meshes.
+Associate a loaded material with one of the model's meshes.<!-- unreleased --> A mesh or a material the model does not have stops the program.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val model = Model.load("assets/ship.obj").expect("Model.load")
+var m = Model.set_mesh_material(model, Int32(0), Int32(0))
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val model = Model.load("assets/ship.obj")
 var m = Model.set_mesh_material(model, Int32(0), Int32(0))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3360) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
@@ -274,11 +356,18 @@ var m = Model.set_mesh_material(model, Int32(0), Int32(0))
 
 Category: [Animation](#animation) · raylib: `LoadModelAnimations`
 
-Load skeletal animation clips from .iqm / .gltf / .m3d.
+Load skeletal animation clips from .iqm / .gltf / .m3d.<!-- unreleased --> Returns `Result[[ModelAnimation], RaylibError]`; the list is empty for a model that is not animated.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val anims = ModelAnimation.load("character.iqm").expect("ModelAnimation.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val anims = ModelAnimation.load("character.iqm")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3473) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
@@ -288,11 +377,20 @@ Category: [Animation](#animation) · raylib: `IsModelAnimationValid`
 
 Check that animation's bone structure is compatible with this model.
 
+<!-- unreleased -->
 ```iron
+val model = Model.load("assets/ship.obj").expect("Model.load")
+val anims = ModelAnimation.load("assets/robot.glb").expect("ModelAnimation.load")
+if Model.animation_valid(model, anims[0]) { }
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val model = Model.load("assets/ship.obj")
 val anims = ModelAnimation.load("assets/robot.glb")
 if Model.animation_valid(model, anims[0]) { }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3361) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
@@ -302,12 +400,22 @@ Category: [Animation](#animation) · raylib: `UpdateModelAnimation / UpdateModel
 
 Apply a single animation at a fractional frame or blend two animations directly using the raylib 6 extended update path.
 
+<!-- unreleased -->
 ```iron
+val model = Model.load("assets/robot.glb").expect("Model.load")
+val anims = ModelAnimation.load("assets/robot.glb").expect("ModelAnimation.load")
+val frame = 0
+Model.update_animation(model, anims[0], Float32(frame))
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val model = Model.load("assets/robot.glb")
 val anims = ModelAnimation.load("assets/robot.glb")
 val frame = 0
 Model.update_animation(model, anims[0], Float32(frame))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3363) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
@@ -317,10 +425,18 @@ Category: [Animation](#animation) · raylib: `UnloadModelAnimation / UnloadModel
 
 Release single anim or full list.
 
+<!-- unreleased -->
 ```iron
+val anims = ModelAnimation.load("assets/robot.glb").expect("ModelAnimation.load")
+ModelAnimation.unload_all(anims)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val anims = ModelAnimation.load("assets/robot.glb")
 ModelAnimation.unload_all(anims)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3475) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
@@ -332,7 +448,22 @@ Category: [Billboards](#billboard) · raylib: `DrawBillboard`
 
 Screen-facing textured quad. Classic particle / tree-imposter primitive.
 
+<!-- unreleased -->
 ```iron
+val cam = Camera3D(
+    Vector3(Float32(10.0), Float32(10.0), Float32(10.0)),
+    Vector3(Float32(0.0), Float32(0.0), Float32(0.0)),
+    Vector3(Float32(0.0), Float32(1.0), Float32(0.0)),
+    Float32(45.0),
+    CameraProjection.PERSPECTIVE
+)
+val tex = Texture.load("assets/player.png").expect("Texture.load")
+val pos = Vector3(Float32(0.0), Float32(1.0), Float32(0.0))
+Draw.billboard(cam, tex, pos, Float32(2.0), WHITE)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val cam = Camera3D(
     Vector3(Float32(10.0), Float32(10.0), Float32(10.0)),
     Vector3(Float32(0.0), Float32(0.0), Float32(0.0)),
@@ -344,6 +475,7 @@ val tex = Texture.load("assets/player.png")
 val pos = Vector3(Float32(0.0), Float32(1.0), Float32(0.0))
 Draw.billboard(cam, tex, pos, Float32(2.0), WHITE)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2635) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
@@ -353,7 +485,24 @@ Category: [Billboards](#billboard) · raylib: `DrawBillboardRec / DrawBillboardP
 
 Source-rect crop (`_rec`); explicit up/origin/rotation (`_pro`) for oriented-particle effects.
 
+<!-- unreleased -->
 ```iron
+val cam = Camera3D(
+    Vector3(Float32(10.0), Float32(10.0), Float32(10.0)),
+    Vector3(Float32(0.0), Float32(0.0), Float32(0.0)),
+    Vector3(Float32(0.0), Float32(1.0), Float32(0.0)),
+    Float32(45.0),
+    CameraProjection.PERSPECTIVE
+)
+val tex = Texture.load("assets/player.png").expect("Texture.load")
+val src = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
+val pos = Vector3(Float32(0.0), Float32(1.0), Float32(0.0))
+val size = Vector2(Float32(2.0), Float32(2.0))
+Draw.billboard_rec(cam, tex, src, pos, size, WHITE)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val cam = Camera3D(
     Vector3(Float32(10.0), Float32(10.0), Float32(10.0)),
     Vector3(Float32(0.0), Float32(0.0), Float32(0.0)),
@@ -367,6 +516,7 @@ val pos = Vector3(Float32(0.0), Float32(1.0), Float32(0.0))
 val size = Vector2(Float32(2.0), Float32(2.0))
 Draw.billboard_rec(cam, tex, src, pos, size, WHITE)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2637) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
@@ -378,10 +528,18 @@ Category: [Bounding box](#bbox) · raylib: `DrawBoundingBox`
 
 Wireframe box draw. Pair with `Model.bounding_box` / `Mesh.bounding_box`.
 
+<!-- unreleased -->
 ```iron
+val model = Model.load("assets/ship.obj").expect("Model.load")
+Draw.bounding_box(Model.bounding_box(model), GREEN)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val model = Model.load("assets/ship.obj")
 Draw.bounding_box(Model.bounding_box(model), GREEN)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2641) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 

@@ -5394,3 +5394,147 @@ patch object DbStatement {
         return Result.Ok(v)
     }
 }
+
+
+-- ── Rows as objects ──────────────────────────────────────────────────────
+
+-- An object a row can be read into: `object Trade impl DbRow { ... }`. A
+-- field takes the value of the column with its name, the case of ASCII
+-- letters aside. //db:NAME is the name of the column when it is another,
+-- and a field marked //db:skip is not read. A field of type `T?` takes a
+-- NULL. Any other mismatch is an error that names the column.
+interface DbRow {
+    -- For each field the place of its column in the result, -1 for one
+    -- that is not read.
+    static func row_places(statement: DbStatement) -> Result[[Int], DbError] {
+        var places: [Int] = []
+        comptime for f in fields(Self) {
+            comptime if f.tag("db") == "" { comptime error("//db: needs the name of the column, or `skip`") }
+            comptime if f.tag("db") == "skip" {
+                places.push(-1)
+            } else {
+                comptime match f.type {
+                    Int -> {}
+                    Float -> {}
+                    String -> {}
+                    Bool -> {}
+                    DbValue -> {}
+                    Int? -> {}
+                    Float? -> {}
+                    String? -> {}
+                    Bool? -> {}
+                    else -> comptime error("this field cannot be read from a column: it can be an Int, a Float, a String, a Bool or a DbValue, or be marked //db:skip")
+                }
+                comptime if f.tag("db") == null {
+                    places.push(try __sqlite_place(statement, f.name))
+                } else {
+                    places.push(try __sqlite_place(statement, f.tag("db")))
+                }
+            }
+        }
+        return Result.Ok(places.take())
+    }
+
+    -- The row the statement stands on.
+    static func read_row(statement: DbStatement, places: [Int]) -> Result[Self, DbError] {
+        var b = Fields[Self]()
+        comptime for f in fields(Self) {
+            comptime if f.tag("db") != "skip" {
+                val place = places[f.index]
+                comptime match f.type {
+                    Int -> { b.(f) = try __sqlite_int_at(statement, place) }
+                    Float -> { b.(f) = try __sqlite_float_at(statement, place) }
+                    String -> { b.(f) = try __sqlite_text_at(statement, place) }
+                    Bool -> { b.(f) = try __sqlite_bool_at(statement, place) }
+                    DbValue -> { b.(f) = statement.value(place) }
+                    Int? -> { b.(f) = try statement.int(place) }
+                    Float? -> { b.(f) = try statement.float(place) }
+                    String? -> { b.(f) = try statement.text(place) }
+                    Bool? -> { if statement.is_null(place) { b.(f) = null } else { b.(f) = try __sqlite_bool_at(statement, place) } }
+                    else -> {}
+                }
+            }
+        }
+        val missing = b.missing()
+        if missing != null {
+            -- a mistake of the program, not of the data
+            assert(false, "DbRow: the field '{missing}' is marked //db:skip and has no value: make it optional, or give the type an init without parameters")
+        }
+        return Result.Ok(b.build())
+    }
+}
+
+func __sqlite_place(statement: DbStatement, name: String) -> Result[Int, DbError] {
+    for i in range(statement.column_count()) {
+        if __sqlite_same_name(statement.column_name(i), name) { return Result.Ok(i) }
+    }
+    return Result.Err(DbError.NotFound("column {name} in the result"))
+}
+
+func __sqlite_int_at(statement: DbStatement, place: Int) -> Result[Int, DbError] {
+    val v = try statement.int(place)
+    if v == null { return Result.Err(__sqlite_wrong_type(statement.column_name(place), DbValue.Null)) }
+    return Result.Ok(v)
+}
+
+func __sqlite_float_at(statement: DbStatement, place: Int) -> Result[Float, DbError] {
+    val v = try statement.float(place)
+    if v == null { return Result.Err(__sqlite_wrong_type(statement.column_name(place), DbValue.Null)) }
+    return Result.Ok(v)
+}
+
+func __sqlite_text_at(statement: DbStatement, place: Int) -> Result[String, DbError] {
+    val v = try statement.text(place)
+    if v == null { return Result.Err(__sqlite_wrong_type(statement.column_name(place), DbValue.Null)) }
+    return Result.Ok(v)
+}
+
+-- (a truth is stored as 0 or 1)
+func __sqlite_bool_at(statement: DbStatement, place: Int) -> Result[Bool, DbError] {
+    val n = try __sqlite_int_at(statement, place)
+    if n != 0 and n != 1 { return Result.Err(DbError.WrongType(statement.column_name(place), "{n}, which is no truth")) }
+    return Result.Ok(n == 1)
+}
+
+patch object DbStatement {
+    -- Runs the statement with `values` for its parameters, the first for
+    -- ?1, and gives all rows as objects.
+    func all[T: DbRow](values: [DbValue]) -> Result[[T], DbError] {
+        self._bind_all(values)
+        val rows = self._read_rows[T](-1)
+        -- (after an error too: the lock is given back)
+        self.reset()
+        return rows
+    }
+
+    -- The first row as an object, null when there is none.
+    func first[T: DbRow](values: [DbValue]) -> Result[T?, DbError] {
+        self._bind_all(values)
+        val rows = self._read_rows[T](1)
+        self.reset()
+        var found = try rows
+        if found.len() == 0 { return Result.Ok(null) }
+        return Result.Ok(found.pop())
+    }
+
+    -- At most `limit` rows, all for -1.
+    func _read_rows[T: DbRow](limit: Int) -> Result[[T], DbError] {
+        -- The first step plans the statement again when a table was
+        -- changed: the places are those after it.
+        var more = try self.step()
+        val places = try T.row_places(self)
+        var out: [T] = []
+        while more {
+            out.push(try T.read_row(self, places))
+            if out.len() == limit { break }
+            more = try self.step()
+        }
+        return Result.Ok(out.take())
+    }
+
+    func _bind_all(values: [DbValue]) {
+        self.reset()
+        assert(values.len() == self.bound.len(), "the statement has {self.bound.len()} parameters and was given {values.len()} values")
+        for i in range(values.len()) { self.bound[i] = values[i] }
+    }
+}
