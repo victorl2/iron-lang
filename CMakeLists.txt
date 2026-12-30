@@ -4256,27 +4256,28 @@ if(Python3_FOUND)
     set_tests_properties(test_check_passes_parity PROPERTIES
         LABELS "integration" PASS_REGULAR_EXPRESSION "check_passes_parity OK"
         FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
-    # A check that leaves out the functions it knows to have nothing to report
-    # prints what a full one does, after random edits (#3515).
-    add_test(NAME test_check_reuse_edits
-             COMMAND ${Python3_EXECUTABLE}
-                     ${CMAKE_SOURCE_DIR}/tests/integration/check_reuse_edits.py
-                     $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4
-                     --iron $<TARGET_FILE:iron>)
-    set_tests_properties(test_check_reuse_edits PROPERTIES
-        LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_edits OK"
-        FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
-    # So does one that looks only at the files that changed and the interfaces
-    # of the others.
-    add_test(NAME test_check_ifaces_edits
-             COMMAND ${Python3_EXECUTABLE}
-                     ${CMAKE_SOURCE_DIR}/tests/integration/check_ifaces_edits.py
-                     $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4)
-    set_tests_properties(test_check_ifaces_edits PROPERTIES
-        LABELS "integration" PASS_REGULAR_EXPRESSION "check_ifaces_edits OK"
-        FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
-    # Each part of the key of such a function, taken away, is noticed.
+    # (Both tables are not kept on Windows: check_reuse.c, check_ifaces.c.)
     if(NOT WIN32)
+        # A check that leaves out the functions it knows to have nothing to report
+        # prints what a full one does, after random edits (#3515).
+        add_test(NAME test_check_reuse_edits
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_SOURCE_DIR}/tests/integration/check_reuse_edits.py
+                         $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4
+                         --iron $<TARGET_FILE:iron>)
+        set_tests_properties(test_check_reuse_edits PROPERTIES
+            LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_edits OK"
+            FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+        # So does one that looks only at the files that changed and the interfaces
+        # of the others.
+        add_test(NAME test_check_ifaces_edits
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_SOURCE_DIR}/tests/integration/check_ifaces_edits.py
+                         $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4)
+        set_tests_properties(test_check_ifaces_edits PROPERTIES
+            LABELS "integration" PASS_REGULAR_EXPRESSION "check_ifaces_edits OK"
+            FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+        # Each part of the key of such a function, taken away, is noticed.
         add_test(NAME test_check_reuse_parts
                  COMMAND ${Python3_EXECUTABLE}
                          ${CMAKE_SOURCE_DIR}/tests/integration/check_reuse_parts.py

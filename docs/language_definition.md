@@ -9049,6 +9049,60 @@ The checker reports none of these: the programs are accepted with and
 without borrow checking.
 
 <!-- unreleased -->
+What the match is lent is the value as it was matched. A method that
+changes the value where it lies, called on the place while an arm runs, is
+not seen through the binding, and a `nocopy` object is one object: the
+binding would show a connection as open that the arm has closed. So an arm
+may not read its binding after such a change:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+
+func main() {
+    var links: [Link] = [Tcp()]
+    match links[0] {
+        Tcp(t) -> {
+            links[0].close()
+            println("{t.usable()}")
+        }
+    }
+}
+```
+
+Read the binding first, or read the place (`links[0].usable()`) after the
+change. The rule is the one for a variable, above: the change may be made by
+a function or a method the arm calls, "after" follows the order of
+evaluation, an index is not compared unless both are numbers and no element
+was moved, and the error is one of every build when the change names the same variable. A change
+through another handle to the object that holds the place is `E0377` where
+borrow checking is on. Giving the place another value is not such a change,
+as said above, nor is anything done to the place after the arm itself
+assigned it. An implementor of numbers and Strings alone is the value that
+was matched, as a copy would be, and is not reported. A change that the
+checker cannot follow, by a function value whose body is not known or by a
+function of a library, is not reported, and the binding then shows the value
+as it was.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A subject read through a view (`match v[0]`, `match v[i].shape`,
 `match d.shapes.view()[0]`) is lent in the same way, where the array or the
 list keeps it. The view does not pin the list it is of.

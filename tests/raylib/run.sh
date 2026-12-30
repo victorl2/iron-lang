@@ -147,17 +147,19 @@ run_program() {  # run_program MODE SRC
         for c in ${cases}; do
             status=0
             if [ "${mode}" = "window" ]; then
+                # Some versions of xvfb-run send the program's standard error
+                # to its standard output and some do not: here it always goes.
+                : > "${err}.case"
                 (cd "${ROOT}" && IRON_RAYLIB_CASE="${c}" timeout "${TIMEOUT_S}" xvfb-run -a -s "${SCREEN}" \
-                    "${bin}" >"${out}.case" 2>"${err}.case") 2>/dev/null || status=$?
+                    "${bin}" >"${out}.case" 2>&1) 2>/dev/null || status=$?
             else
                 (cd "${ROOT}" && IRON_RAYLIB_CASE="${c}" env -u DISPLAY -u WAYLAND_DISPLAY \
                     timeout "${TIMEOUT_S}" "${bin}" >"${out}.case" 2>"${err}.case") 2>/dev/null || status=$?
             fi
             {
                 echo "== ${c}"
-                # xvfb-run sends the program's standard error to its standard
-                # output; the hint of a panic and the shell's note about the
-                # abort are not part of the transcript.
+                # The hint of a panic and the shell's note about the abort are
+                # not part of the transcript.
                 grep -v -E '^(INFO|WARNING|DEBUG|TRACE): |^    > |^  hint: |^Aborted|^ALSA lib ' "${out}.case" || true
                 grep -E '^iron: ' "${err}.case" || true
                 echo "exit ${status}"
