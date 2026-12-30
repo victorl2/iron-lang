@@ -97,7 +97,7 @@ static _Thread_local struct {
     Maker        made;                /* of the files in the slice */
     NameAt      *dirty;               /* stb_ds: names whose meaning changed */
     char        *slice;               /* stb_ds */
-    int          rounds, wrong;
+    int          rounds, wrong, errors;
 } S;
 
 /* What a slice stands on by name, for `ironc_reuse_mutant`, a compiler only
@@ -908,7 +908,7 @@ static void forget(void) {
     store_free();
     if (S.open) iron_effects_note_closures(false);
     S.open = S.sliced = S.clean = S.expected = S.found = false;
-    S.rounds = 0;
+    S.rounds = S.errors = 0;
 }
 
 static bool same_path(const Now *now, const File *f) {
@@ -1088,11 +1088,45 @@ static void keep(void) {
     maker_free(&m);
 }
 
+/* Is what the slice reports what the program would? The type checker's errors
+ * are, about code that is in full in the slice: they stand on declarations,
+ * which an interface has as they are written. The rules after it stand on the
+ * hint lines, which may say more than the bodies do, so a slice that breaks
+ * one of those proves nothing. Neither does an error in or about an interface
+ * (its place and text are not the file's), nor one that says which other name
+ * of the program was meant: a slice does not have them all, so an undefined
+ * name (E0200) is never taken from it. */
+static bool reports_hold(const Iron_DiagList *diags) {
+    static const int k_codes[] = {
+        IRON_ERR_TYPE_MISMATCH, IRON_ERR_VAL_REASSIGN,
+        IRON_ERR_NULLABLE_ACCESS, IRON_ERR_MISSING_IFACE_METHOD, IRON_ERR_GENERIC_CONSTRAINT,
+        IRON_ERR_IMPORT_NOT_FOUND, IRON_ERR_RETURN_TYPE, IRON_ERR_ARG_COUNT, IRON_ERR_ARG_TYPE,
+        IRON_ERR_NOT_CALLABLE, IRON_ERR_NO_SUCH_FIELD, IRON_ERR_NO_SUCH_METHOD,
+        IRON_ERR_NUMERIC_CONVERSION, IRON_ERR_NONEXHAUSTIVE_MATCH, IRON_ERR_PATTERN_ARITY,
+        IRON_ERR_MUT_CALL_ON_VAL, IRON_ERR_PARM_READ_ONLY,
+        IRON_ERR_VAL_FIELD_REASSIGN, IRON_ERR_TYPE_MISMATCH_LITERAL, IRON_ERR_MISSING_RETURN,
+        IRON_ERR_CROSS_MODULE_PRIVATE, IRON_ERR_NOT_STRINGABLE, IRON_ERR_IFACE_SIGNATURE,
+        IRON_ERR_VOID_POSITION,
+    };
+    for (int i = 0; i < diags->count; i++) {
+        const Iron_Diagnostic *d = &diags->items[i];
+        bool known = false;
+        for (size_t k = 0; !known && k < sizeof(k_codes) / sizeof(k_codes[0]); k++)
+            known = d->level == IRON_DIAG_ERROR && d->code == k_codes[k];
+        const char *const said[] = { d->span.filename, d->related_span.filename, d->message,
+                                     d->suggestion, d->label, d->related_label, d->note };
+        for (size_t k = 0; known && k < sizeof(said) / sizeof(said[0]); k++)
+            known = !said[k] || (!strstr(said[k], ".iron-stub") && !strstr(said[k], "did you mean"));
+        if (!known || d->step_count > 0) return false;
+    }
+    return true;
+}
+
 IronIfacesNext iron_check_ifaces_next(Iron_Program *program, const Iron_BorrowResult *borrow,
                                       const Iron_DiagList *diags) {
     const char *why = NULL;
     S.rounds++;
-    if (diags->count > 0 && ON("reported")) why = "the slice has something to report";
+    if (!reports_hold(diags) && ON("reported")) why = "the slice has something to report";
     else if (iron_check_reuse_any_task() && ON("tasks")) why = "a changed function leads to a task";
     else why = make_ifaces(program, borrow, false);
     for (ptrdiff_t i = 0; !why && i < arrlen(S.now); i++) {
@@ -1113,9 +1147,13 @@ IronIfacesNext iron_check_ifaces_next(Iron_Program *program, const Iron_BorrowRe
         S.sliced = false;
         return IRON_IFACES_WHOLE;
     }
-    if (S.trace) fprintf(stderr, "check-ifaces: nothing to report, %d rounds\n", S.rounds);
+    if (S.trace)
+        fprintf(stderr, "check-ifaces: %s to report, %d rounds\n",
+                diags->count > 0 ? "errors" : "nothing", S.rounds);
     S.clean = true;
-    if (!S.verify) keep();
+    S.errors = diags->count;
+    /* Interfaces are kept of a program without errors only. */
+    if (!S.verify && diags->count == 0) keep();
     return IRON_IFACES_CLEAN;
 }
 
@@ -1225,6 +1263,13 @@ static bool says_it(const char *x, size_t xn, const char *y, size_t yn) {
 
 /* A verifying check: what the slice said against what the program says. */
 static void verify(const Iron_DiagList *diags, Maker *sliced, const char *why) {
+    if (S.errors > 0) {
+        if (diags->count == S.errors) return;
+        fprintf(stderr, "check-ifaces: WRONG: the slice reports %d errors, the program %d\n",
+                S.errors, diags->count);
+        S.wrong++;
+        return;
+    }
     if (diags->count > 0 || why) {
         fprintf(stderr, "check-ifaces: WRONG: the slice had nothing to report: %s\n",
                 why ? why : "the program has");

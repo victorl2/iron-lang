@@ -79,6 +79,7 @@ def cut(rng, lines, most):
 class Result:
     def __init__(self):
         self.problems, self.checks, self.sliced, self.broken, self.clean, self.why = [], 0, 0, 0, 0, {}
+        self.told = 0
         self.last_failed = False
 
 
@@ -121,6 +122,7 @@ class Kept:
         res.broken += whole[0] != 0
         res.clean += clean
         res.sliced += b"check-ifaces: nothing to report" in kept[2]
+        res.told += b"check-ifaces: errors to report" in kept[2]
         for w in WHY.findall(kept[2]) if clean else ():
             res.why[w] = res.why.get(w, 0) + 1
         kept = (kept[0], kept[1], OURS.sub(b"", kept[2]))
@@ -254,7 +256,7 @@ def main():
             for p in r.problems:
                 print("FAIL " + p, flush=True)
             total.problems += r.problems
-            for k in ("checks", "sliced", "broken", "clean"):
+            for k in ("checks", "sliced", "broken", "clean", "told"):
                 setattr(total, k, getattr(total, k) + getattr(r, k))
             for w, n in r.why.items():
                 total.why[w] = total.why.get(w, 0) + n
@@ -271,8 +273,8 @@ def main():
         print("%d problems, %d states, %d from a slice" % (len(total.problems), total.checks, total.sliced))
         raise SystemExit(1)
     print("check_ifaces_edits OK: %d states checked, %d with nothing to report, %d of them answered "
-          "from a slice; %d errors in a file that was not edited, or was, found" %
-          (total.checks, total.clean, total.sliced, turned))
+          "from a slice; %d with errors answered from one; %d errors in a file that was not "
+          "edited, or was, found" % (total.checks, total.clean, total.sliced, total.told, turned))
 
 
 if __name__ == "__main__":
