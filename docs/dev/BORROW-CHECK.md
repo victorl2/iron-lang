@@ -3971,7 +3971,7 @@ with two captured values that have a block.
 for the same bits, and an answer that differs between `Float` and `Float32` is
 unknown.
 
-*Loops that only calculate* (`borrow_turn_numbers.c`, #3901, #3937). `for k in
+*Loops that only calculate* (`borrow_turn_numbers.c`, #3901, #3937, #3996). `for k in
 range(30000) { t = (t * 3 + k) % 1000 }` uses up every budget node by node. A
 loop whose body only reads and sets numbers, with `if`, `break`, `continue`,
 loops and calls of functions and methods that do no more, is turned into a list
@@ -3980,21 +3980,37 @@ of operations and run from that (at most 2000000 of them before the loop of
 afterwards, and the rest is followed. An operation that would stop the program
 ends the reading.
 
-A number lies in a variable, in a field that a name leads to (`a.sums.t`), or in
-a list of whole numbers or `Bool`s that a name leads to (`xs[k]`, `push`, `len`,
-`for x in xs`). Such a loop changes no handle and replaces no object, so each
-name leads to one place for as long as it runs. The places are looked up once,
-before it runs. Two names of one place are one number (`same`), and where two
-handles may lead to one object and it is not known whether they do, the loop is
-not run. A function that is given an object is read for that object. One that is
-given the object by value, or a `readonly` method, may have the object or a copy
-of it, so nothing may be written while it runs. A list of more than 64 numbers
-is kept beside the slots of its object (`Obj.many`), until something else than
-an element or a `push` changes it.
+A number lies in a variable, in a field (`a.sums.t`) or in a list (`xs[k]`),
+and a number may pick the object that has it: `xs[k % 2].add(k)`,
+`val a = xs[k % 2]`, `for a in xs`, `grid[i][j]`, `pick(k).t` of a function that
+returns a handle. Such a loop changes no handle and replaces no object. The
+objects and lists that it comes to are nodes, which it asks of the run around
+it when it first names them (`Iron_NumberSource`), one for each `Obj`. So two
+names, or two elements, that lead to one object lead to one node, and it is
+only when the loop runs that an index says which. Where two handles may lead to
+one object, it is not known whether they do, and one of them is written, nothing
+of the loop is kept (`put_back`).
 
-`turn_number_fuzz.py` holds the results against compiled programs, in three
-streams: numbers in variables, globals that `main` changes, and objects and
-lists.
+What a loop may write is known when it is read, as ways from a name with `[]`
+for any element (`Path`: `xs[].t`). When the loop is not run to its end, all
+that these lead to is unknown (`lose`).
+
+What is given by value is read as it was at the call, also when the function
+changes the original (`G.t += 1` in `of(a: Acc)`, called with `G`; a `readonly`
+method; an array of a fixed length). When the function writes anything, the
+call has a copy (`copy_of`), and a list that can grow, which is not copied but
+kept, may not be written until the call is done (`hold`): that stops the
+program. A loop over an array of a fixed length goes over it as it was.
+
+A list of more than 64 numbers is kept beside the slots of its object
+(`Obj.many`). `sort`, `reverse`, `pop`, `insert`, `remove`, `sum` and `contains`
+of one, a slice, `fill` and `copy_from`, and `map`, `filter`, `reduce` and
+`forEach` with a function that only calculates are run on that, inside a loop
+(the methods) and outside one (`on_numbers`, `stage_of_numbers`).
+
+`turn_number_fuzz.py` holds the results against compiled programs, in five
+streams: numbers in variables, globals that `main` changes, objects and lists,
+and what a number picks, in locals of the turns and in globals of `main`.
 
 *What `main` did before the loop* (`run_main`). When `main` has the loop, its
 statements up to there are run first (at most 20000 nodes, and the loops that
