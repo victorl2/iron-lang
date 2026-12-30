@@ -7,7 +7,7 @@ object Cell {
 object Pair {
     val c: Cell
 }
-object View {
+object CellView {
     val p: *Cell
 }
 func cond(n: Int) -> Bool {
@@ -16,7 +16,7 @@ func cond(n: Int) -> Bool {
 //iron:borrow
 func main() {
     var s = shared Pair(Cell(5))
-    val view = View(s.c)
+    val view = CellView(s.c)
     if cond(1) {
         s = shared Pair(Cell(0))
     }

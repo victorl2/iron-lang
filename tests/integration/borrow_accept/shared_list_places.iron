@@ -8,7 +8,7 @@ object Pair {
     val c: Cell
 }
 
-object View {
+object CellView {
     val p: *Cell
 }
 
@@ -44,7 +44,7 @@ func sibling_index() -> Int {
 func kept() -> Int {
     var s = shared Pair(Cell(74))
     val keep = s
-    val views = [View(s.c)]
+    val views = [CellView(s.c)]
     s = shared Pair(Cell(0))
     return views[0].p.v + keep.c.v
 }

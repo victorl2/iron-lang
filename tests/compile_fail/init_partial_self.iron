@@ -646,18 +646,18 @@ object Lambda impl Named {
 }
 
 object TaskKeeper {
-    val c: Task
+    val c: WorkItem
 }
 
-func task_fill(var c: Task) {
+func task_fill(var c: WorkItem) {
     c.r = R(1)
 }
 
-func task_show(c: Task) {
+func task_show(c: WorkItem) {
     println("{c.n}")
 }
 
-object Task impl Named {
+object WorkItem impl Named {
     var n: Int
     var count: Int
     var r: R
@@ -722,7 +722,7 @@ object Task impl Named {
     // type form of a method
     init u7(n: Int) {
         self.n = n
-        val t = spawn("t") { Task.set(self) } // E0249
+        val t = spawn("t") { WorkItem.set(self) } // E0249
         await t
         self.count = 0
         self.r = R(2)
