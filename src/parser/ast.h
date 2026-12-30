@@ -285,6 +285,9 @@ typedef struct {
     /* Set by the type checker when some `x.take()` moves a local binding
      * (Iron_MethodCallExpr.moves_binding): the flow check of take_check.c has work to do. */
     bool          has_binding_take;
+    /* Names kept for error recovery after removing an object that
+     * redeclares one from a library (#1903). */
+    struct Iron_RejectedObject *rejected_objects;
     /* The text of each top-level declaration, those of generic instances
      * after the others (parser/decl_text.h). NULL unless the parser was
      * asked (Iron_Parser.want_text). */
@@ -1451,6 +1454,12 @@ typedef struct Iron_Visitor {
     /* Called after visiting children. May be NULL. */
     void (*post_visit)(struct Iron_Visitor *v, Iron_Node *node);
 } Iron_Visitor;
+
+/* Visit the direct children in walk order. The callback may replace a
+ * child through its slot. It decides whether to visit that child's own
+ * children. Optional children that are absent are skipped. */
+typedef void (*Iron_VisitSlot)(Iron_Node **slot, void *ctx);
+void iron_ast_visit_children(Iron_Node *root, Iron_VisitSlot visit, void *ctx);
 
 /* Walk the AST rooted at `root`, calling v->visit_node on each node.
  * If visit_node returns true, children are visited recursively.

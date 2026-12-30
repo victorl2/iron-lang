@@ -4,8 +4,9 @@
 Each program runs with an OS thread for every task and with virtual threads,
 and must do the same. On few carriers, so that tasks do change them: guards,
 the random numbers of a task and the handles it waits for go with it; what
-blocks in C or computes for long does not hold up the others; what a task
-allocates counts for the regions it has open itself; more tasks
+blocks in C or computes for long does not hold up the others, and a call that
+is known to block does not even for a moment; what a task allocates counts for
+the regions it has open itself; more tasks
 than there can be threads wait at the same time; a C function that calls back
 finds its own OS thread again; a stack that is used up says so. Then the same
 programs under schedules chosen by a seed, where the same seed must do the
@@ -192,6 +193,36 @@ func main() {
     var met = 0
     for i in range(60) { met += await tasks[i] }
     println("{met}")
+}
+"""
+
+# Calls that sleep in C, again and again: the place is known after the first,
+# and each later call gives its carrier's other work away at once.
+SLEEPS = """
+import atomic
+
+extern func usleep(us: Int32) -> Int32
+
+//iron:noborrow: it takes a number and keeps nothing
+func block(us: Int32) { usleep(us) }
+
+func main() {
+    var tasks: [Task[Int]] = []
+    val quick = AtomicInt.new(0)
+    for i in range(24) {
+        val t = spawn("sleeps") {
+            for k in range(20) {
+                block(2000)
+                val other = spawn("quick") { quick.add(1) }
+                await other
+            }
+            return 1
+        }
+        tasks.push(t.take())
+    }
+    var n = 0
+    for i in range(24) { n += await tasks[i] }
+    println("{n} {quick.get()}")
 }
 """
 
@@ -531,6 +562,16 @@ def in_both_modes():
     check("a stack that is used up is named", got[0] == -11 and "the task 'bottomless' has used up its stack" in got[2], str(got))
 
 
+def handed_over():
+    ok, log = build("sleeps", SLEEPS)
+    check("sleeps builds", ok, log)
+    for carriers in ("1", "2", "16") if ok else ():
+        code, out, err = run(["./sleeps"], IRON_CARRIERS=carriers, IRON_TASKS_STATS="1")
+        calls = re.search(r"(\d+) calls handed over", err)
+        check(f"calls that sleep are handed over, {carriers} carriers",
+              (code, out) == (0, "24 480\n") and calls and int(calls[1]) >= 100, out + err)
+
+
 def over_and_over():
     ok, log = build("short", SHORT, "virtual", "-DVT_IDLE_NS=300000")
     check("short builds", ok, log)
@@ -581,6 +622,103 @@ def sockets(under, flags, carriers, command=(), times=1):
                 check(f"{exe} on {n}, run {i}", got == (0, out, ""), str(got))
 
 
+FILES_OUT = """files 1240
+names 30
+answers 300
+holds 200, late too late in pool, next 200
+last 200, closed 8
+served 303
+"""
+
+
+def files(under, flags, carriers, command=()):
+    """Files, names and the shared connections of an HTTP client."""
+    source = (tests / "integration/virtual_tasks/files.iron").read_text()
+    for mode in ("threads", "virtual") if not flags and not command else ("virtual",):
+        exe = f"files_{mode}_{under.replace(' ', '_')}"
+        ok, log = build(exe, source, mode, flags)
+        check(f"{exe} builds", ok, log)
+        for n in carriers if ok and mode == "virtual" else ("1",) if ok else ():
+            os.makedirs("some_files", exist_ok=True)
+            got = run([*command, f"./{exe}", "some_files"], IRON_CARRIERS=n)
+            check(f"{exe} on {n}", got == (0, FILES_OUT, ""), str(got))
+
+
+# Tasks in each state, for the list that a debugger can ask for.
+STATES = """
+import time
+
+extern func usleep(us: Int32) -> Int32
+extern func raise(signal: Int32) -> Int32
+
+//iron:noborrow: it takes a number and keeps nothing
+func block(us: Int32) { usleep(us) }
+//iron:noborrow: it takes a number and keeps nothing
+func stop() { raise(5) }
+
+func main() {
+    val never = Channel[Int](1)
+    var tasks: [Task[Void]] = []
+    for i in range(3) {
+        val t = spawn("receives") { val got = never.recv() }
+        tasks.push(t.take())
+    }
+    val s = spawn("sleeper") { Time.sleep(600000) }
+    val c = spawn("in C") { block(600000000) }
+    while true {
+        stop()
+        Time.sleep(1)
+    }
+}
+"""
+
+
+def dumped():
+    if not shutil.which("gdb"):
+        return
+    ok, log = build("states", STATES, "virtual", "-g")
+    check("states builds", ok, log)
+    # The registers of a task that waits are known only after the first answer.
+    p = subprocess.Popen(["gdb", "-q", "-nx", "./states"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, errors="replace",
+                         env=dict(os.environ, IRON_CARRIERS="2", DEBUGINFOD_URLS=""))
+
+    def tell(*commands):
+        text = ""
+        p.stdin.write("".join(c + "\n" for c in commands) + "echo \\n-- that was it\\n\n")
+        p.stdin.flush()
+        for line in p.stdout:
+            text += line
+            if line.startswith("-- that was it"):
+                break
+        return text
+
+    # The program stops again and again: it is asked until each task has got
+    # to where it stays.
+    ready = "iron: 1 running, 0 ready, 4 waiting; 5 alive"
+    text = tell("set pagination off", "set confirm off", "run", "call (void)iron_tasks_dump()")
+    for i in range(10000):
+        if ready in text or "iron: " not in text:
+            break
+        text = tell("continue", "call (void)iron_tasks_dump()")
+    waits = re.findall(r"task \d+ 'receives' waits at 0x[0-9a-f]+  pc=(\S+) sp=(\S+) fp=(\S+)", text)
+    if waits:
+        pc, sp, fp = waits[0]
+        text += tell(f"set $sp={sp}", f"set $rbp={fp}", f"set $pc={pc}", "bt")
+    p.stdin.write("kill\nquit\n")
+    p.stdin.close()
+    p.wait()
+    if "ptrace" in text and "iron: tasks" not in text:
+        return                          # (not allowed here)
+    check("a debugger lists the tasks that wait", len(waits) == 3, text)
+    check("and the one that sleeps", re.search(r"'sleeper' sleeps  pc=0x", text), text)
+    check("and the one in a call of C code", re.search(r"'in C' runs on the thread [1-9]\d*, in a call of C code", text), text)
+    check("and counts them", ready in text, text)
+    check("and shows where one waits", "vt_main" in text and "vt_entry" in text, text)
+    if "-v" in sys.argv:
+        print(text)
+
+
 def switch():
     ok, log = build("odd", "func main() {}\n", "green")
     check("another value is refused", not ok and "'threads' (the default) or 'virtual'" in log, log)
@@ -618,16 +756,19 @@ def sanitized():
             check("kept has no race", got == (0, KEPT_OUT, ""), str(got))
         reads("the thread sanitizer", tsan)
         sockets("the thread sanitizer", tsan, ("2", "8"))
+        files("the thread sanitizer", tsan, ("2", "8"))
     ok, log = build("kept_asan", KEPT, "virtual", "-fsanitize=address -g -O1")
     if ok:
         got = run(["./kept_asan"], IRON_CARRIERS="4")
         check("kept under the address sanitizer", got == (0, KEPT_OUT, ""), str(got))
         reads("the address sanitizer", "-fsanitize=address -g -O1")
         sockets("the address sanitizer", "-fsanitize=address -g -O1", ("4",))
+        files("the address sanitizer", "-fsanitize=address -g -O1", ("4",))
     if shutil.which("valgrind"):
         got = run(["valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full", "./kept_virtual"], IRON_CARRIERS="4")
         check("kept under valgrind", got == (0, KEPT_OUT, ""), str(got))
         sockets("valgrind", "", ("4",), ("valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full"))
+        files("valgrind", "", ("4",), ("valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full"))
         got = run(["valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full", "./ending_virtual"], IRON_CARRIERS="4")
         check("ending under valgrind", got == (0, ENDING_OUT, ""), str(got))
 
@@ -638,10 +779,13 @@ if platform.system() != "Linux" or platform.machine() != "x86_64":
 with tempfile.TemporaryDirectory(prefix="iron-virtual-tasks-") as work:
     os.chdir(work)
     in_both_modes()
+    handed_over()
     counted()
     over_and_over()
     reads("as it is", "")
     sockets("as it is", "", ("1", "2", "16"), times=5)
+    files("as it is", "", ("1", "2", "16"))
+    dumped()
     switch()
     schedules()
     sanitized()

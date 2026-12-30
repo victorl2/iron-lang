@@ -158,6 +158,55 @@ func __sqlite_varint(b: Bytes, at: Int, stop: Int) -> (Int, Int) {
     return (0, 0)
 }
 
+-- The first of the `count` cells of a table page whose rowid is not below
+-- `rowid`, and whether it is that rowid. The pointers of the cells begin at
+-- `heads`. (-1, false) when a cell is damaged.
+//iron:caps none
+func __sqlite_find_rowid(page: Bytes, heads: Int, count: Int, leaf: Bool, rowid: Int) -> (Int, Bool) {
+    val usable = page.len()
+    var low = 0
+    var high = count
+    var exact = false
+    while low < high {
+        val middle = (low + high) >> 1
+        val pointer = heads + 2 * middle
+        var at = Int(page[pointer]) << 8 | Int(page[pointer + 1])
+        if at < heads or at >= usable { return (-1, false) }
+        if leaf {
+            var skip = 1
+            if page[at] >= 128 {
+                val (size, wide) = __sqlite_varint(page, at, usable)
+                skip = wide
+                if skip == 0 { return (-1, false) }
+            }
+            at += skip
+        } else {
+            at += 4
+        }
+        -- (most rowids take one to three bytes; behind the page are zeros,
+        -- and a number that runs into them is left to __sqlite_varint)
+        if at >= usable { return (-1, false) }
+        val word = Int.from_bits(UInt(page.load_u64_le_or(at, 0)))
+        var key = word & 127
+        if (word & 128) != 0 {
+            if (word & 32768) == 0 and at + 2 <= usable {
+                key = key << 7 | word >> 8 & 127
+            } elif (word & 8388608) == 0 and at + 3 <= usable {
+                key = key << 14 | (word >> 8 & 127) << 7 | word >> 16 & 127
+            } else {
+                val (long, wide) = __sqlite_varint(page, at, usable)
+                if wide == 0 { return (-1, false) }
+                key = long
+            }
+        }
+        if key < rowid { low = middle + 1 } else {
+            high = middle
+            exact = key == rowid
+        }
+    }
+    return (low, exact and low < count)
+}
+
 -- The bytes a value of this serial type takes; -1 for the two types no
 -- file may hold.
 //iron:caps none
@@ -587,8 +636,34 @@ patch object SqlitePager {
         return self._load(page)
     }
 
+    -- The rows on the leaves below the inner page in `slot`, from its child
+    -- `step` on, and the first child that is not a sound leaf of a table, or
+    -- one behind the last.
+    func _count_leaves(slot: Int, heads: Int, count: Int, step: Int) -> Result[(Int, Int), DbError] {
+        val base = slot * self.page_size
+        var rows = 0
+        for child in range(count + 1 - step) {
+            var at = heads - 4
+            if step + child < count {
+                at = __sqlite_be16(self.mem.view(), base + heads + 2 * (step + child))
+                if at < heads or at + 4 > self.usable { return Result.Ok((rows, step + child)) }
+            }
+            val page = __sqlite_be32(self.mem.view(), base + at)
+            if page < 2 or page > self.page_count { return Result.Ok((rows, step + child)) }
+            val leaf = try self.fetch(page)
+            val head = Int.from_bits(UInt(self.mem.view().load_u64_le_or(leaf * self.page_size, 0)))
+            self.release(leaf)
+            val cells = (head >> 24 & 255) << 8 | head >> 32 & 255
+            if (head & 255) != 13 or 8 + 2 * cells > self.usable { return Result.Ok((rows, step + child)) }
+            rows += cells
+        }
+        return Result.Ok((rows, count + 1))
+    }
+
     func release(slot: Int) {
-        if not self.whole { self.slot_pins[slot] -= 1 }
+        if self.whole { return }
+        assert(self.slot_pins[slot] > 0, "sqlite: a page is given back twice")
+        self.slot_pins[slot] -= 1
     }
 
     -- Reads `page` into a slot that is free, new, or not in use.
@@ -684,6 +759,7 @@ nocopy object DbRows {
     -- pointers start, whether it is a leaf, and the next step in it: a
     -- cell of a leaf, a child of a table's inner page, and in an index's
     -- inner page child 0, cell 0, child 1, cell 1 and so on.
+    var depth: Int
     var slots: [Int]
     var pages: [Int]
     var counts: [Int]
@@ -724,12 +800,13 @@ nocopy object DbRows {
         self.root = root
         self.keyed = keyed
         self.counted = counted
-        self.slots = []
-        self.pages = []
-        self.counts = []
-        self.heads = []
-        self.leafs = []
-        self.steps = []
+        self.depth = 0
+        self.slots = fill(__SQLITE_MAX_DEPTH, 0)
+        self.pages = fill(__SQLITE_MAX_DEPTH, 0)
+        self.counts = fill(__SQLITE_MAX_DEPTH, 0)
+        self.heads = fill(__SQLITE_MAX_DEPTH, 0)
+        self.leafs = fill(__SQLITE_MAX_DEPTH, false)
+        self.steps = fill(__SQLITE_MAX_DEPTH, 0)
         self.started = false
         self.on_row = false
         self.entered = 0
@@ -749,7 +826,7 @@ nocopy object DbRows {
     }
 
     drop {
-        for slot in self.slots { self.pager.release(slot) }
+        while self.depth > 0 { self._pop() }
         if self.counted { self.pager.end() }
     }
 }
@@ -776,8 +853,8 @@ patch object DbRows {
             if self.root == 0 { return Result.Ok(false) }
             try self._enter(self.root)
         }
-        while self.slots.len() > 0 {
-            val top = self.slots.len() - 1
+        while self.depth > 0 {
+            val top = self.depth - 1
             val step = self.steps[top]
             if self.leafs[top] {
                 if step < self.counts[top] {
@@ -810,33 +887,82 @@ patch object DbRows {
     -- Rows of an index and of a table without rowid have none: a panic.
     func seek(rowid: Int) -> Result[Bool, DbError] {
         assert(not self.keyed, "DbRows.seek on rows that have no rowid")
+        if not try self._find(rowid) { return Result.Ok(false) }
+        val top = self.depth - 1
+        val cell = self.steps[top]
+        self.steps[top] = cell + 1
+        try self._take_cell(top, cell)
+        return Result.Ok(true)
+    }
+
+    -- Goes before the first row whose rowid is not below `rowid`, or to the
+    -- end of the leaf where it would be; true when it is the row itself.
+    func _find(rowid: Int) -> Result[Bool, DbError] {
+        if self.depth > 0 and self.leafs[self.depth - 1] {
+            -- it can be on the same leaf as the row before
+            val top = self.depth - 1
+            val (low, exact) = self._find_in_page(top, rowid)
+            if exact or low > 0 and low < self.counts[top] {
+                self._leave_row()
+                self.has_last = false
+                self.steps[top] = low
+                return Result.Ok(exact)
+            }
+        }
         self._restart()
         self.started = true
         if self.root == 0 { return Result.Ok(false) }
         try self._enter(self.root)
         while true {
-            val top = self.slots.len() - 1
-            -- the first cell whose rowid is not below the one asked for
-            var low = 0
-            var high = self.counts[top]
-            while low < high {
-                val middle = (low + high) >> 1
-                val key = try self._cell_rowid(top, middle)
-                if key < rowid { low = middle + 1 } else { high = middle }
-            }
-            if not self.leafs[top] {
-                self.steps[top] = low + 1
-                try self._enter(self._child(top, low))
-                continue
+            val top = self.depth - 1
+            val (low, exact) = self._find_in_page(top, rowid)
+            if low < 0 {
+                -- (one of the cells gives the error)
+                for i in range(self.counts[top]) { val _ = try self._cell_rowid(top, i) }
+                return Result.Err(DbError.Corrupt(self.pages[top], "the cells of the page cannot be searched"))
             }
             self.steps[top] = low
-            if low == self.counts[top] { return Result.Ok(false) }
-            if try self._cell_rowid(top, low) != rowid { return Result.Ok(false) }
+            if self.leafs[top] { return Result.Ok(exact) }
             self.steps[top] = low + 1
-            try self._take_cell(top, low)
-            return Result.Ok(true)
+            try self._enter(self._child(top, low))
         }
         return Result.Ok(false)
+    }
+
+    readonly func _find_in_page(top: Int, rowid: Int) -> (Int, Bool) {
+        val base = self.slots[top] * self.pager.page_size
+        return __sqlite_find_rowid(self.pager.mem.view().slice(base, base + self.pager.usable), self.heads[top], self.counts[top], self.leafs[top], rowid)
+    }
+
+    -- How many rows there are.
+    func _count_all() -> Result[Int, DbError] {
+        self._restart()
+        self.started = true
+        var total = 0
+        if self.root == 0 { return Result.Ok(0) }
+        try self._enter(self.root)
+        while self.depth > 0 {
+            val top = self.depth - 1
+            if self.leafs[top] {
+                total += self.counts[top]
+                self._pop()
+                continue
+            }
+            -- the leaves below this page need no place on the way
+            val (rows, step) = try self.pager._count_leaves(self.slots[top], self.heads[top], self.counts[top], self.steps[top])
+            total += rows
+            self.entered += step - self.steps[top]
+            if self.entered > self.pager.page_count {
+                return Result.Err(DbError.Corrupt(self.pages[top], "a B-tree that comes back to a page of its own"))
+            }
+            self.steps[top] = step
+            if step <= self.counts[top] {
+                self.steps[top] = step + 1
+                try self._enter(self._child(top, step))
+            }
+            if self.depth - 1 == top { self._pop() }
+        }
+        return Result.Ok(total)
     }
 
     -- Moves an index to the place `probe` says: `next` gives the first
@@ -847,7 +973,7 @@ patch object DbRows {
         if self.root == 0 { return Result.Ok() }
         try self._enter(self.root)
         while true {
-            val top = self.slots.len() - 1
+            val top = self.depth - 1
             var low = 0
             var high = self.counts[top]
             while low < high {
@@ -884,7 +1010,7 @@ patch object DbRows {
     -- Value `field` of an entry of an index.
     func _key_cell(field: Int) -> Result[SqliteCell, DbError] {
         if not try self._read_header(field) {
-            return Result.Err(DbError.Corrupt(self.pages[self.pages.len() - 1], "an entry of an index has too few values"))
+            return Result.Err(DbError.Corrupt(self.pages[self.depth - 1], "an entry of an index has too few values"))
         }
         return self._stored_cell(field, false)
     }
@@ -907,7 +1033,7 @@ patch object DbRows {
 
     func _restart() {
         self._leave_row()
-        while self.slots.len() > 0 { self._pop() }
+        while self.depth > 0 { self._pop() }
         self.started = false
         self.entered = 0
         self.has_last = false
@@ -925,18 +1051,14 @@ patch object DbRows {
     }
 
     func _pop() {
-        self.pager.release(self.slots.pop())
-        val _ = self.pages.pop()
-        val _ = self.counts.pop()
-        val _ = self.heads.pop()
-        val _ = self.leafs.pop()
-        val _ = self.steps.pop()
+        self.depth -= 1
+        self.pager.release(self.slots[self.depth])
     }
 
     -- Goes down to `page`.
     func _enter(page: Int) -> Result[Void, DbError] {
         self.entered += 1
-        if self.entered > self.pager.page_count or self.slots.len() >= __SQLITE_MAX_DEPTH {
+        if self.entered > self.pager.page_count or self.depth >= __SQLITE_MAX_DEPTH {
             return Result.Err(DbError.Corrupt(page, "a B-tree that comes back to a page of its own"))
         }
         val slot = try self.pager.fetch(page)
@@ -955,12 +1077,14 @@ patch object DbRows {
             if not fits { return Result.Err(DbError.Corrupt(page, "a page of kind {kind} where another kind belongs")) }
             return Result.Err(DbError.Corrupt(page, "{count} cells do not fit in the page"))
         }
-        self.slots.push(slot)
-        self.pages.push(page)
-        self.counts.push(count)
-        self.heads.push(pointers)
-        self.leafs.push(leaf)
-        self.steps.push(0)
+        val top = self.depth
+        self.slots[top] = slot
+        self.pages[top] = page
+        self.counts[top] = count
+        self.heads[top] = pointers
+        self.leafs[top] = leaf
+        self.steps[top] = 0
+        self.depth = top + 1
         return Result.Ok()
     }
 
@@ -1119,7 +1243,7 @@ patch object DbRows {
     }
 
     readonly func _damaged_row() -> DbError {
-        return DbError.Corrupt(self.pages[self.pages.len() - 1], "the header of a row does not fit the row")
+        return DbError.Corrupt(self.pages[self.depth - 1], "the header of a row does not fit the row")
     }
 
     -- The stored value `field`, which the header has. `real`: an integer
@@ -1154,7 +1278,7 @@ patch object DbRows {
     func value(column: Int) -> Result[DbValue, DbError] {
         if self.columns.len() == 0 {
             val there = try self._read_header(column)
-            assert(there, "the entry of the index has no value {column}")
+            if not there { assert(false, "the entry of the index has no value {column}") }
             return self._stored(column, false)
         }
         val field = self.columns[column].field

@@ -1,0 +1,44 @@
+-- A value moved out of a variable with take() is its own: a function, a
+-- method or a task given it does not see what the variable holds next (#3830).
+nocopy object Order {
+    var id: Int
+    var qty: Int
+    init(id: Int, qty: Int) {
+        self.id = id
+        self.qty = qty
+    }
+    readonly func total() -> Int { return self.id * 1000 + self.qty }
+}
+nocopy object Ticket {
+    var order: Order
+    init(id: Int) { self.order = Order(id, id * 10) }
+}
+func send(o: Order) { println("send {o.id} {o.qty}") }
+func file(t: Ticket) { println("file {t.order.id} {t.order.qty}") }
+func main() {
+    var cur = Order(0, 0)
+    for i in range(3) {
+        cur.qty += 10
+        val full = cur.take()
+        cur = Order(i + 1, 0)
+        send(full)
+        println("total {full.total()}")
+    }
+    send(cur.take())
+    var t = Ticket(4)
+    val first = t.take()
+    t = Ticket(5)
+    file(first)
+    file(t)
+    var last: Order? = Order(6, 60)
+    val was = last.take()
+    last = Order(7, 70)
+    if was != null { send(was) }
+    if last != null { send(last) }
+    var job = Order(8, 80)
+    val given = job.take()
+    job = Order(9, 90)
+    val h = spawn("send") { send(given) }
+    await h
+    send(job)
+}

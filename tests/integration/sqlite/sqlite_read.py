@@ -189,7 +189,24 @@ def value(rng, usable):
 
 
 DEFAULTS = ["5", "-7", "+3", "0", "9223372036854775807", "1.5", "-2.25", "2.0", "'text'", "''", "'it''s'", "NULL",
-            "x'00ff'", "TRUE", "false", "(12)", "('in')", "- 4", "word", '"quoted"', "'12'", "'1.5'", "1e3"]
+            "x'00ff'", "TRUE", "false", "(12)", "('in')", "- 4", "word", '"quoted"', "'12'", "'1.5'"]
+
+
+def number_kept_as_written():
+    """Whether this SQLite gives a row older than a TEXT column the number of
+    its DEFAULT as it is written, as Iron does: 3.45 to 3.53 give 1e3, 3.55
+    gives 1000.0."""
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE t(a)")
+    db.execute("INSERT INTO t VALUES(1)")
+    db.execute("ALTER TABLE t ADD COLUMN b TEXT DEFAULT 1e3")
+    kept = db.execute("SELECT b FROM t").fetchone()[0] == "1e3"
+    db.close()
+    return kept
+
+
+# (The place in the list is part of what each seed makes.)
+DEFAULTS.append("1e3" if number_kept_as_written() else "1000.0")
 
 
 def make(rng, path):
@@ -412,7 +429,7 @@ def still_sound(tool, path, answer):
     return 1
 
 
-def damaged(tools, work, seed, count):
+def damaged(tools, work, seed, count, how="damaged"):
     """Files with bytes changed or cut off."""
     rng = random.Random(f"{seed}/damaged")
     sources = []
@@ -432,18 +449,18 @@ def damaged(tools, work, seed, count):
         data = bytearray(rng.choice(sources))
         page = struct.unpack(">H", data[16:18])[0]
         page = 65536 if page == 1 else page
-        how = rng.randrange(8)
+        kind = rng.randrange(8)
         for _ in range(rng.choice([1, 1, 2, 5, 20])):
-            if how == 0:
+            if kind == 0:
                 at = rng.randrange(100)
-            elif how < 5:
+            elif kind < 5:
                 # the start of a page: its kind, its cells, their places
                 start = rng.randrange(len(data) // page) * page
                 at = start + (100 if start == 0 else 0) + rng.randrange(40)
             else:
                 at = rng.randrange(len(data))
             data[at % len(data)] = rng.choice([0, 1, 127, 128, 255, rng.randrange(256), data[at % len(data)] ^ (1 << rng.randrange(8))])
-        if how == 7:
+        if kind == 7:
             del data[rng.randrange(len(data)):]
         batch.append(bytes(data))
         if len(batch) == 200 or n == count - 1:
@@ -453,13 +470,14 @@ def damaged(tools, work, seed, count):
                 with open(paths[-1], "wb") as f:
                     f.write(b)
             for name, tool in tools:
-                out = tool("damaged", *paths)
+                out = tool(how, *paths)
                 lines = [x for x in out.split("\n") if x]
                 if len(lines) != len(paths):
                     sys.exit(f"damaged files ({name}): {len(lines)} answers for {len(paths)} files")
             refused += sum(1 for x in lines if "error" in x)
-            for p, line in zip(paths, lines):
-                sound += still_sound(tools[0][1], p, line)
+            if how == "damaged":
+                for p, line in zip(paths, lines):
+                    sound += still_sound(tools[0][1], p, line)
             for p in paths:
                 os.remove(p)
             batch = []
