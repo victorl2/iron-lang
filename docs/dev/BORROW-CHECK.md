@@ -4096,7 +4096,7 @@ other code changes and that the turns count with, a fifth turn, and what lies
 behind code out of view. So is what is up to the result of a calculation that is
 longer than the limits above, or of a long loop that picks an object by a number
 (`xs[k % 2].add(k)`), or that lends an object by value to a function which
-changes that object. `turn_end_shapes.py` has more of them, in the third part
+changes that object (#3996). `turn_end_shapes.py` has more of them, in the third part
 of each group, each with a program.
 `turn_end_fuzz.py` writes random functions that make, lend, move, replace and
 drop values. Each writes what happens into one number, and is checked with the
