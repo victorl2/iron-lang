@@ -6,7 +6,7 @@ import io
 import raylib
 
 func main() {
-    println("{IO.create_dir("/tmp/iron_phase72").is_ok()}")
+    println("{IO.make_dir("/tmp/iron_phase72", false).is_ok()}")
     print("Phase 72 smoke setup done")
 
 -- ── FILE-01: a list of bytes as C code

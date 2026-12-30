@@ -73,7 +73,7 @@ func main() {
         Result.Err(_) -> { println("open failed") }
     }
     -- The handle is closed with the arm above; leave no file behind.
-    IO.delete_file(path).expect("the temporary file can be deleted")
+    IO.remove(path).expect("the temporary file can be deleted")
 
     val b = Box(Tag(3))
     println("{twice(func() -> Int { return b.unwrap().id })}")

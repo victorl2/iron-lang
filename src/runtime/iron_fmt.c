@@ -2,7 +2,7 @@
  *
  * Three runtime shims consumed by Iron's stdlib stubs in src/stdlib/int.iron
  * and src/stdlib/float.iron (landed in Plan 78-02). Each shim formats its
- * numeric argument into a stack buffer via snprintf, then wraps the result
+ * numeric argument into a stack buffer, then wraps the result
  * in an Iron_String via iron_string_from_cstr.
  *
  * Semantics (per Phase 78 CONTEXT.md):
@@ -28,6 +28,8 @@
 #include <string.h>
 
 #include "iron_runtime.h"
+#include "iron_ryu.h"
+#include "ryu.generated.h"
 
 Iron_String Iron_int_to_string(int64_t n) {
     char buf[24];
@@ -54,15 +56,6 @@ Iron_String Iron_int32_to_string(int32_t n) {
     return iron_string_from_cstr(buf, (size_t)len);
 }
 
-/* Shortest round-trip decimal form of v (the digits Python's repr and
- * JavaScript's Number.toString choose): the fewest significant digits that
- * parse back to exactly v, or to exactly (float)v when is_f32.  Layout
- * follows JavaScript: plain decimal for exponents -6..20 with no trailing
- * ".0" on whole values, scientific ("1e+21", "1.5e-7") outside that range.
- * NaN -> "NaN", infinities -> "inf" / "-inf", zero -> "0" and negative
- * zero -> "-0". String.to_float() reads every one of these forms back to
- * the same value (#1820).
- * out must hold IRON_FMT_FLOAT_BUF bytes; returns out. */
 const char *iron_fmt_int(int64_t v, char *out) {
     snprintf(out, IRON_FMT_INT_BUF, "%lld", (long long)v);
     return out;
@@ -73,33 +66,65 @@ const char *iron_fmt_uint(uint64_t v, char *out) {
     return out;
 }
 
+/* Ryu (Ulf Adams, PLDI 2018). Use the same integer kernel and split
+ * powers for binary32 and binary64. JSON also uses this path after its
+ * small-integer and short-interval cases. */
+uint64_t iron_ryu_digits(uint64_t mantissa, int exponent, bool is_f32, bool nearest, int *decimal) {
+    int bits = is_f32 ? 23 : 52;
+    int e2 = (exponent ? exponent : 1) - (is_f32 ? 127 : 1023) - bits - 2;
+    uint64_t m = exponent ? mantissa | (UINT64_C(1) << bits) : mantissa;
+    int64_t e10, shift;
+    int64_t index = Iron_ryu_scale(e2, &e10, &shift);
+    const uint64_t *scale = index < 0 ? ryu_pow5_inv_split[~index] : ryu_pow5_split[index];
+    uint64_t sig = Iron_ryu_digits(m, e2, mantissa != 0 || exponent <= 1,
+                                   scale[0], scale[1], shift,
+                                   nearest && !mantissa && exponent > 1, &e10);
+    *decimal = (int)e10;
+    return sig;
+}
+
+/* The least precision at which rounding v to the nearest decimal reads
+ * back as v, or as (float)v for binary32. At some exact powers of two a
+ * slightly more distant decimal also works with one fewer digit. Layout
+ * follows JavaScript: plain decimal for exponents -6..20 with no trailing
+ * ".0" on whole values, scientific ("1e+21", "1.5e-7") outside that range.
+ * NaN -> "NaN", infinities -> "inf" / "-inf", zero -> "0" and negative
+ * zero -> "-0". String.to_float() reads every one of these forms back to
+ * the same value (#1820).
+ * out must hold IRON_FMT_FLOAT_BUF bytes; returns out. */
 const char *iron_fmt_float(double v, bool is_f32, char *out) {
+    if (is_f32) v = (float)v;
     if (isnan(v))            { strcpy(out, "NaN");  return out; }
     if (isinf(v) && v > 0)   { strcpy(out, "inf");  return out; }
     if (isinf(v))            { strcpy(out, "-inf"); return out; }
     if (v == 0.0)            { strcpy(out, signbit(v) ? "-0" : "0"); return out; }
 
-    char sci[40];
-    int max_p = is_f32 ? 9 : 17;
-    for (int p = 1; p <= max_p; p++) {
-        snprintf(sci, sizeof(sci), "%.*e", p - 1, v);
-        double back = strtod(sci, NULL);
-        if (is_f32 ? ((float)back == (float)v) : (back == v)) break;
+    bool neg = signbit(v);
+    uint64_t fraction;
+    int exponent;
+    if (is_f32) {
+        float single = (float)v;
+        uint32_t u;
+        memcpy(&u, &single, sizeof u);
+        fraction = u & 0x7fffff;
+        exponent = (u >> 23) & 0xff;
+    } else {
+        uint64_t u;
+        memcpy(&u, &v, sizeof u);
+        fraction = u & ((UINT64_C(1) << 52) - 1);
+        exponent = (int)((u >> 52) & 0x7ff);
     }
-
-    /* sci is "[-]d[.ddd]e(+|-)XX": split into sign, digits, exponent. */
-    const char *c = sci;
-    bool neg = (*c == '-');
-    if (neg) c++;
-    char digits[24];
-    int n = 0;
-    for (; *c && *c != 'e'; c++) {
-        if (*c >= '0' && *c <= '9' && n < (int)sizeof(digits) - 1)
-            digits[n++] = *c;
-    }
-    int e = (*c == 'e') ? atoi(c + 1) : 0;
+    int decimal;
+    uint64_t sig = iron_ryu_digits(fraction, exponent, is_f32, true, &decimal);
+    char buf[24];
+    char *end = buf + sizeof buf, *digits = end;
+    do {
+        *--digits = (char)('0' + sig % 10);
+        sig /= 10;
+    } while (sig);
+    int n = (int)(end - digits);
+    int e = decimal + n - 1;
     while (n > 1 && digits[n - 1] == '0') n--;
-    digits[n] = '\0';
 
     char *o = out;
     if (neg) *o++ = '-';
