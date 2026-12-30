@@ -176,7 +176,8 @@ done
 cd "${WORK}"
 
 COUNT=0
-# $1: name, $2: ok or E0379, $3: what stands before `main`; the body of the marked `main` on stdin.
+# $1: name, $2: ok, E0379 or over (correct, accepted with the source and
+# refused with E0379 against the stub: name the issue), $3: what stands before `main`; the body of the marked `main` on stdin.
 # The library without the declarations WITHOUT names, its lines kept. A task
 # that captures an interface value may run any block of the program (E0380).
 without() {
@@ -195,18 +196,20 @@ both() {
         cat "$1.iron"
     } > "$1-stub.iron"
     { without lib/src/lib.iron; cat "$1.iron"; } > "$1-source.iron"
-    local side mode out rc
+    local side mode out rc want
     for side in stub source; do
+        want="$2"
+        [ "$2" != over ] || { [ "${side}" = source ] && want=ok || want=E0379; }
         for mode in "" --borrow-check=on --borrow-check=strict; do
             local packed=()
             [ "${side}" = source ] || packed=(--packed-source)
             out="$("${IRONC}" check ${mode:+"${mode}"} ${packed[@]+"${packed[@]}"} "$1-${side}.iron" 2>&1)"
             rc=$?
-            if [ "$2" = ok ]; then
+            if [ "${want}" = ok ]; then
                 [ "${rc}" = 0 ] || { echo "${out}"; fail "$1, ${side} ${mode}: refused"; }
             else
                 [ "${rc}" != 0 ] || fail "$1, ${side} ${mode}: accepted"
-                [ "$(grep -oE '^error\[E[0-9]+\]' <<< "${out}" | sort -u)" = "error[$2]" ] \
+                [ "$(grep -oE '^error\[E[0-9]+\]' <<< "${out}" | sort -u)" = "error[${want}]" ] \
                     || { echo "${out}"; fail "$1, ${side} ${mode}: another error"; }
             fi
             COUNT=$((COUNT + 1))
@@ -225,7 +228,8 @@ both watcher_write E0379 <<< '    val w = watcher()
     cell.bump()'
 # The library's interface: its signature states what every type that
 # implements it does (a consumer cannot add one, E0339).
-both runs_two ok <<< '    var a: Runs = Own(shared Cell(1))
+# (#3914: against the stub a `Runs` may be a `Hidden`, which is a `Tally`.)
+both runs_two over <<< '    var a: Runs = Own(shared Cell(1))
     var b: Runs = Own(shared Cell(2))
     a.start()
     b.start()'
