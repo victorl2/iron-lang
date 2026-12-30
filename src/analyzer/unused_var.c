@@ -409,6 +409,9 @@ static void check_function_body(UnusedVarCtx *ctx,
     if (!body) return;
     if (body->kind == IRON_NODE_BLOCK && ((Iron_Block *)body)->stmt_count == 0 &&
         iron_stdlib_origin_is_stub_file(body->span.filename)) return;
+    /* The library's code, made for a type of the program: a loop over the
+     * fields of an object without any leaves a `var` nothing writes. */
+    if (iron_stdlib_origin_classify(body->span.filename) == 1) return;
     arrsetlen(ctx->trackers, 0);
 
     /* Collect var params (VAL-06). */
@@ -507,7 +510,10 @@ void iron_unused_var_check(Iron_Program *program,
             check_function_body(&ctx, fd->params, fd->param_count, fd->body);
         } else if (d->kind == IRON_NODE_METHOD_DECL) {
             Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-            check_function_body(&ctx, md->params, md->param_count, md->body);
+            /* A synthesized default inherits all its parameters from
+             * the interface. Only its locals can drop var (#3662). */
+            int count = md->is_iface_default ? 0 : md->param_count;
+            check_function_body(&ctx, md->params, count, md->body);
         }
         /* Note: object methods are flattened into top-level Iron_MethodDecl
          * nodes by the parser, so the IRON_NODE_METHOD_DECL branch above

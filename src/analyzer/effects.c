@@ -621,6 +621,8 @@ static uint8_t stub_block_caps(EffCtx *c, const Iron_ObjectDecl *od, bool *has_b
     if (has_blocks) *has_blocks = true;
     if (iron_borrow_stub_unreadable(file) || iron_stub_borrow_version(file) < STUB_CAPS_FORMAT)
         return IRON_CAP_ALL;
+    /* (A slice has every block of the program, each with its own line.) */
+    if (iron_origin_in_slice()) return 0;
     uint8_t caps = 0;
     bool blocks = false;
     if (read_hint(c, (const Iron_Node *)od, &caps, NULL, &blocks) > 0 && blocks) return caps;
@@ -1293,6 +1295,20 @@ static int cmp_funcs(const void *a, const void *b) {
     return strcmp(x->name ? x->name : "", y->name ? y->name : "");
 }
 
+static _Thread_local bool         g_note_closures;
+static _Thread_local const char **g_closure_files;   /* stb_ds */
+
+void iron_effects_note_closures(bool on) {
+    g_note_closures = on;
+    arrfree(g_closure_files);
+    g_closure_files = NULL;
+}
+
+const char *const *iron_effects_closure_files(int *count) {
+    *count = (int)arrlen(g_closure_files);
+    return g_closure_files;
+}
+
 Iron_CapsResult *iron_effects_check(Iron_Program *program,
                                     Iron_Scope *global_scope,
                                     const struct Iron_BorrowResult *borrow,
@@ -1375,7 +1391,7 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
                 }
             }
         }
-        if (iron_origin_is_library_stub(d->span.filename)) c.has_stub = c.any_blocks = true;
+        if (iron_origin_is_other_library(d->span.filename)) c.has_stub = c.any_blocks = true;
     }
     if (shlen(c.blocks) > 0) c.any_blocks = true;
 
@@ -1452,6 +1468,19 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
         od->block_caps = c.any_blocks ? object_block_caps(&c, od) : 0;
         od->block_caps_known = true;
+    }
+    if (g_note_closures && c.any_blocks) {
+        const Closure *all = closures_of(&c);
+        for (int k = 0; k < (int)arrlen(all); k++) {
+            bool runs = false;
+            for (int i = 0; !runs && i < all[k].lam->capture_count; i++) {
+                if (!owns_capture(&all[k].lam->captures[i])) continue;
+                const TypeBlocks *b = blocks_of(&c, all[k].lam->captures[i].type);
+                runs = arrlen(b->nodes) > 0 || b->lib != 0;
+            }
+            if (runs && all[k].lam->span.filename)
+                arrput(g_closure_files, all[k].lam->span.filename);
+        }
     }
     result = (Iron_CapsResult *)iron_arena_alloc(arena, sizeof(Iron_CapsResult),
                                                  _Alignof(Iron_CapsResult));

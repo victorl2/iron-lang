@@ -4,6 +4,7 @@
 
 #include "vendor/stb_ds.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* Two multiply-and-fold lanes with constants of their own (the mixing step
@@ -36,6 +37,29 @@ void iron_digest_word(Iron_Digest *d, uint64_t w) { add_word(d, w); }
 void iron_digest_bytes(Iron_Digest *d, const void *p, size_t n) {
     const unsigned char *s = (const unsigned char *)p;
     add_word(d, n);
+    /* A long text goes through lanes that do not wait for each other: files
+     * of megabytes are digested whole. Every two words go into two of them,
+     * with other constants and the other way round, which keeps 128 bits of
+     * whatever part of the text differs. */
+    if (n >= 256) {
+        static const uint64_t k[8] = {
+            0x8ebc6af09c88c6e3ull, 0x1d8e4e27c47d124full, 0x4b33a62ed433d4a3ull, 0x4d5a2da51de1aa47ull,
+            0xa0761d6478bd642full, 0xe7037ed1a0b428dbull, 0x589965cc75374cc3ull, 0x2d358dccaa6c78a5ull,
+        };
+        uint64_t lane[8];
+        for (int i = 0; i < 8; i++) lane[i] = fold(d->a ^ k[i], d->b + k[7 - i]);
+        for (; n >= 64; s += 64, n -= 64) {
+            uint64_t w[8];
+            memcpy(w, s, 64);
+            for (int i = 0; i < 4; i++) {
+                uint64_t x = w[2 * i], y = w[2 * i + 1];
+                /* A word is added again, so that a factor of zero loses nothing. */
+                lane[i] = fold(lane[i] ^ x, y ^ k[i]) + x;
+                lane[i + 4] = fold(lane[i + 4] ^ y, x ^ k[i + 4]) + y;
+            }
+        }
+        for (int i = 0; i < 8; i++) add_word(d, lane[i]);
+    }
     for (; n >= 8; s += 8, n -= 8) {
         uint64_t w;
         memcpy(&w, s, 8);
@@ -112,6 +136,25 @@ static void use_words(Uses *u, const char *s, size_t n) {
     }
 }
 
+static int by_value(const void *x, const void *y) {
+    uint64_t a = *(const uint64_t *)x, b = *(const uint64_t *)y;
+    return a < b ? -1 : a > b;
+}
+
+uint64_t *iron_text_words(const char *s, size_t n) {
+    Uses *u = (Uses *)calloc(1, sizeof(*u));
+    if (!u) iron_oom_abort("decl_text.c:words");
+    use_words(u, s, n);
+    uint64_t *all = u->uses;
+    free(u);
+    size_t kept = 0, count = (size_t)arrlen(all);
+    if (count > 1) qsort(all, count, sizeof(*all), by_value);
+    for (size_t i = 0; i < count; i++)
+        if (kept == 0 || all[kept - 1] != all[i]) all[kept++] = all[i];
+    if (all) arrsetlen(all, kept);
+    return all;
+}
+
 static void name(uint64_t **list, const char *s) {
     if (s) arrput(*list, iron_name_hash(s, strlen(s)));
 }
@@ -184,6 +227,93 @@ static const uint64_t *keep(Iron_Arena *arena, uint64_t *list, int *count) {
     return out;
 }
 
+/* The token of `decl`'s first word, from tokens[*from]: declarations come in
+ * the order of their text, except a few the parser moves. */
+static int token_at(const Iron_Token *tokens, int count, int *from, uint32_t line, uint32_t col) {
+    for (int turn = 0; turn < 2; turn++) {
+        for (int i = turn == 0 ? *from : 0; i < count; i++)
+            if (tokens[i].line == line && tokens[i].col == col &&
+                tokens[i].kind != IRON_TOK_NEWLINE)
+                return *from = i;
+    }
+    return -1;
+}
+
+static int cmp_cut(const void *x, const void *y) {
+    const Iron_DeclCut *a = (const Iron_DeclCut *)x, *b = (const Iron_DeclCut *)y;
+    return a->at < b->at ? -1 : a->at > b->at;
+}
+
+/* The cut of `decl` into *c; false when it is not found. *from: where to look. */
+static bool cut_of(Iron_Node *decl, const Iron_Token *tokens, int count, int *from,
+                   Iron_DeclCut *c) {
+    const Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((Iron_FuncDecl *)decl)->body
+                          : decl->kind == IRON_NODE_METHOD_DECL ? ((Iron_MethodDecl *)decl)->body
+                                                                : NULL;
+    int i = token_at(tokens, count, from, decl->span.line, decl->span.col);
+    if (i < 0) return false;
+    while (i > 0 && tokens[i - 1].kind != IRON_TOK_NEWLINE &&
+           tokens[i - 1].kind != IRON_TOK_LBRACE && tokens[i - 1].kind != IRON_TOK_RBRACE &&
+           tokens[i - 1].kind != IRON_TOK_DOC_COMMENT)
+        i--;
+    memset(c, 0, sizeof(*c));
+    c->decl = decl;
+    c->at = tokens[i].offset;
+    if (!body) return true;
+    int b = body->kind == IRON_NODE_BLOCK
+                ? token_at(tokens, count, from, body->span.line, body->span.col) : -1;
+    if (b < 0 || tokens[b].kind != IRON_TOK_LBRACE) return false;
+    int depth = 1, e = b + 1;
+    for (; e < count; e++) {
+        if (tokens[e].kind == IRON_TOK_LBRACE) depth++;
+        else if (tokens[e].kind == IRON_TOK_RBRACE && --depth == 0) break;
+    }
+    if (e == count) return false;
+    c->body = c->keep = tokens[b].offset + 1;
+    c->end = tokens[e].offset;
+    const Iron_Token *k = &tokens[b + 1];
+    if (k->kind == IRON_TOK_NEWLINE && (k->comment & IRON_COMMENT_DIRECTIVE) &&
+        !(k->comment & IRON_COMMENT_OWN_LINE) && k->value)
+        c->keep = k->offset + 2 + (uint32_t)strlen(k->value);
+    *from = e;
+    return true;
+}
+
+static void note_cuts(Iron_Arena *arena, Iron_DeclText *t, const Iron_Token *tokens, int count) {
+    int most = t->decl_count, n = 0, from = 0;
+    for (int d = 0; d < t->decl_count; d++)
+        if (t->decls[d] && t->decls[d]->kind == IRON_NODE_INTERFACE_DECL)
+            most += ((Iron_InterfaceDecl *)t->decls[d])->method_count;
+    if (most == 0) return;
+    Iron_DeclCut *cuts = (Iron_DeclCut *)iron_arena_alloc(arena, sizeof(*cuts) * (size_t)most,
+                                                          _Alignof(Iron_DeclCut));
+    if (!cuts) iron_oom_abort("decl_text.c:cuts");
+    for (int d = 0; d < t->decl_count; d++) {
+        Iron_Node *decl = t->decls[d];
+        if (!decl) continue;
+        if (decl->kind == IRON_NODE_INTERFACE_DECL) {
+            Iron_InterfaceDecl *id = (Iron_InterfaceDecl *)decl;
+            for (int m = 0; m < id->method_count; m++) {
+                if (!id->method_sigs[m]) continue;
+                if (cut_of(id->method_sigs[m], tokens, count, &from, &cuts[n])) n++;
+                else t->uncut = true;
+            }
+            continue;
+        }
+        if (decl->kind != IRON_NODE_FUNC_DECL && decl->kind != IRON_NODE_METHOD_DECL &&
+            decl->kind != IRON_NODE_OBJECT_DECL)
+            continue;
+        /* (An accessor the parser made is made again.) */
+        if (decl->kind == IRON_NODE_METHOD_DECL && ((Iron_MethodDecl *)decl)->is_synth_accessor)
+            continue;
+        if (cut_of(decl, tokens, count, &from, &cuts[n])) n++;
+        else t->uncut = true;
+    }
+    if (n > 1) qsort(cuts, (size_t)n, sizeof(*cuts), cmp_cut);
+    t->cuts = cuts;
+    t->cut_count = n;
+}
+
 Iron_DeclText *iron_decl_text_note(Iron_Arena *arena, const Iron_Token *tokens, int count,
                                    const char *file, bool is_instance, Iron_Node **decls,
                                    int decl_count) {
@@ -208,7 +338,15 @@ Iron_DeclText *iron_decl_text_note(Iron_Arena *arena, const Iron_Token *tokens, 
         }
         /* (A marker between two files starts its lines again: what follows
          * it is counted from the wrapped difference, the same each time.) */
-        if (!started) { first = k->line; started = true; }
+        if (!started) {
+            first = k->line;
+            started = true;
+            t->from = k->offset;
+            t->line = k->line;
+            t->col = k->col;
+        }
+        if (k->kind != IRON_TOK_NEWLINE) t->to = k->offset + k->len;
+        if (k->kind == IRON_TOK_COMPTIME) t->has_comptime = true;
         /* The kind and where the token is, in one word when they fit. */
         uint32_t line = k->line - first;
         if ((uint32_t)k->kind < (1u << 9) && k->col < (1u << 15) && line < (1u << 24) &&
@@ -247,6 +385,14 @@ Iron_DeclText *iron_decl_text_note(Iron_Arena *arena, const Iron_Token *tokens, 
     t->members = keep(arena, members, &t->member_count);
     t->adds_to = keep(arena, adds, &t->adds_to_count);
     t->uses = keep(arena, u.uses, &t->use_count);
+    Iron_Node **kept = decl_count > 0
+        ? (Iron_Node **)iron_arena_alloc(arena, sizeof(Iron_Node *) * (size_t)decl_count,
+                                         _Alignof(Iron_Node *)) : NULL;
+    if (decl_count > 0 && !kept) iron_oom_abort("decl_text.c:decls");
+    for (int i = 0; i < decl_count; i++) kept[i] = decls[i];
+    t->decls = kept;
+    t->decl_count = decl_count;
+    if (!is_instance) note_cuts(arena, t, tokens, count);
     for (int i = 0; i < decl_count; i++) {
         if (!decls[i]) continue;
         if (decls[i]->kind == IRON_NODE_FUNC_DECL) {
