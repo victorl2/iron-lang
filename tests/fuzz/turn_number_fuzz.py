@@ -12,6 +12,10 @@ A second stream has loops of `main` that call functions which write a global,
 also from within a string, an index and an argument. What the global comes to
 decides which element the turns write.
 
+A third stream has objects and lists of numbers beside the variables (#3937):
+fields, methods that change them, two handles to one object, objects that are
+lent, and lists that are written, pushed to and gone over.
+
 Usage: turn_number_fuzz.py IRONC WORKDIR [--seed N] [--count N] [--jobs N]
 """
 import argparse
@@ -162,6 +166,80 @@ class Function:
         return "func %s(%s) -> Int {\n%s\n}\n" % (self.name, ", ".join("p%d: Int" % k for k in range(self.params)), "\n".join(self.lines))
 
 
+BOXES = """object Tray { var a: Int
+    var b: Int
+    var on: Bool
+    init(a: Int) { self.a = a
+        self.b = 1
+        self.on = false }
+    func add(k: Int) { self.a = (self.a * 3 + k) % 100003 }
+    func bump(k: Int) -> Int { self.b += k & 7
+        if self.on { self.add(self.b) }
+        return self.b }
+    readonly func sum() -> Int { return self.a + self.b } }
+object Pair { var x: Tray
+    val h: shared Tray
+    init(h: shared Tray) { self.x = Tray(5)
+        self.h = h }
+    func go(k: Int) { self.x.add(k)
+        self.h.add(self.x.a)
+        self.h.on = not self.h.on } }
+func lent(b: Tray, k: Int) -> Int { return b.sum() ^ k }
+func held(b: shared Tray, k: Int) -> Int { b.a ^= k & 255
+    return b.bump(k) }
+func into(var b: Tray, var n: Int, k: Int) { b.b += k & 3
+    n = (n + b.sum()) % 1009 }
+func most(xs: [Int], k: Int) -> Int { return max(xs[(k & 1023) % xs.len()], k) }
+"""
+
+
+class Boxes(Function):
+    """A function whose loops change objects and lists."""
+
+    boxes, lists = ["o1", "o2", "h1", "h2", "p.x", "p.h"], ["l1", "l2"]
+
+    def number(self, depth=0):
+        r = self.rnd
+        if r.random() < 0.3:
+            box, xs = r.choice(self.boxes), r.choice(self.lists)
+            return r.choice(["%s.a" % box, "%s.b" % box, "%s.sum()" % box, "lent(%s, %d)" % (r.choice(["o1", "o2", "p.x"]), r.randrange(9)), "%s.len()" % xs,
+                             "%s[(%s & 1023) %% %s.len()]" % (xs, Function.number(self, 2), xs), "most(%s, %d)" % (xs, r.randrange(99))])
+        return Function.number(self, depth)
+
+    def statement(self, depth, loops):
+        r = self.rnd
+        if r.random() > 0.5:
+            return Function.statement(self, depth, loops)
+        box, xs, n = r.choice(self.boxes), r.choice(self.lists), self.number(2)
+        name = self.fresh("w")
+        self.put(depth, r.choice([
+            "%s.%s %s %s" % (box, r.choice("ab"), r.choice(["=", "+=", "^=", "-="]), n), "%s.add(%s)" % (box, n), "%s.bump(%s)" % (box, n),
+            "%s.on = %s" % (box, self.truth()), "if %s.on { %s.add(1) }" % (box, r.choice(self.boxes)), "p.go(%s)" % n,
+            "val %s = %s.bump(%s)" % (name, box, n), "val %s = held(%s, %s)" % (name, r.choice(["h1", "h2", "p.h"]), n),
+            "into(%s, v1, %s)" % (r.choice(["o1", "o2", "p.x"]), n), "into(o1, o2.a, %s)" % n,
+            "%s[(%s & 1023) %% %s.len()] %s %s" % (xs, self.number(2), xs, r.choice(["=", "+=", "^="]), n),
+            "l2.push(%s)" % n, "for x%d in %s { %s.b ^= x%d }" % (self.count, xs, box, self.count)]))
+
+    def text(self):
+        for line in ("var o1 = Tray(3)", "var o2 = Tray(4)", "val h1 = shared Tray(5)", "val h2 = %s" % self.rnd.choice(["h1", "shared Tray(6)"]),
+                     "var p = Pair(%s)" % self.rnd.choice(["h1", "h2", "shared Tray(7)"]), "var l1 = [1, 2, 3, 4, 5]", "var l2: [Int] = [7]"):
+            self.put(0, line)
+        out = Function.text(self)
+        end = "".join(" ^ %s.a ^ (%s.b * 3)" % (b, b) for b in self.boxes) + " ^ l1[0] ^ l1[1] ^ l1[4] ^ l2[l2.len() - 1] ^ l2.len()"
+        at = out.rindex("\n}")
+        return out[:at] + end + out[at:]
+
+
+def boxes(seed):
+    """The same for the third stream."""
+    rnd = random.Random("boxes%d" % seed)
+    head, shapes = [BOXES], []
+    for k in range(PER_PROGRAM):
+        head.append(Boxes(rnd, "sum%d" % k, 0, [], True).text())
+        shapes.append("c.add(sum%d() %% 1000)" % k)
+    return "".join(head), shapes
+
+
 def program(seed):
     """The declarations, and the shapes for turn_end_matrix.py."""
     rnd = random.Random(seed)
@@ -229,22 +307,22 @@ def in_main(args):
 
 
 def judge(args):
-    ironc, workdir, seed = args
-    head, shapes = program(seed)
-    name = "numbers%d" % seed
+    ironc, workdir, seed, make = args
+    head, shapes = make(seed)
+    name = "%s%d" % ("numbers" if make is program else "boxes", seed)
     got, why = ends.numbers(ironc, workdir, shapes, name, ends.HEAD + head)
     if got is None:
-        return seed, 0, 0, ["seed %d: does not run: %s" % (seed, why[:1500])]
+        return seed, 0, 0, ["%s: does not run: %s" % (name, why[:1500])]
     own, why = ends.refused(ironc, workdir, shapes, got, False, name, ends.HEAD + head)
     race, why2 = ends.refused(ironc, workdir, shapes, got, True, name, ends.HEAD + head)
     if own is None or race is None:
-        return seed, 0, 0, ["seed %d: %s" % (seed, why or why2)]
+        return seed, 0, 0, ["%s: %s" % (name, why or why2)]
     if not own:
         for end in ("", ".iron", "_own.iron", "_race.iron"):
             path = os.path.join(workdir, name + end)
             if os.path.exists(path):
                 os.remove(path)
-    return seed, len(shapes), len(race), ["seed %d: sum%d has another number in the pass" % (seed, k) for k in sorted(own)]
+    return seed, len(shapes), len(race), ["%s: sum%d has another number in the pass" % (name, k) for k in sorted(own)]
 
 
 def main():
@@ -258,7 +336,7 @@ def main():
     os.makedirs(a.workdir, exist_ok=True)
     work = [(os.path.abspath(a.ironc), a.workdir, seed) for seed in range(a.seed, a.seed + a.count)]
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-        got = list(pool.map(judge, work)) + list(pool.map(in_main, work))
+        got = list(pool.map(judge, [w + (make,) for w in work for make in (program, boxes)])) + list(pool.map(in_main, work))
     bad = [b for _, _, _, x in got for b in x]
     for b in bad:
         print(b)
