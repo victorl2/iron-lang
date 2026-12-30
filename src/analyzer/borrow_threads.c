@@ -3858,6 +3858,8 @@ static void item_accesses(const Ctx *c, const Iron_Node *call, const Iron_Node *
 static void global_item_accesses(const Ctx *c, const Iron_Node *call, CallAccess **out);
 static void block_item_accesses(const Ctx *c, const Iron_Node *run, CallAccess **out);
 
+static void received_accesses(Ctx *c, const Iron_Node *n, CallAccess **out);
+
 static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
     ptrdiff_t from = arrlen(*out);
     if (iron_borrow_run_block(n)) {
@@ -3965,6 +3967,7 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
     replaced_only((Ctx *)c, n, iron_borrow_call_target(c->summaries, n), args, argc, *out + from, arrlen(*out) - from);
     beside_accesses((Ctx *)c, n, out, from);
     global_function_accesses(c, n, out);
+    received_accesses((Ctx *)c, n, out);
 }
 
 static bool rebound(Ctx *c, const Iron_Node *decl);
@@ -14161,6 +14164,73 @@ static bool channel_stays_here(Ctx *c, const Iron_Node *v) {
     iron_ast_walk(scope, &w);
     arrfree(s.fine);
     return !s.leaves;
+}
+
+/* The objects that the items of the channels in a value of the type lead to. */
+static void sent_types(const Iron_Type *t, Reached **out, int depth) {
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC))
+        t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+    if (!t || t->kind != IRON_TYPE_OBJECT || depth > 8) return;
+    if (is_named_object(t, "Channel")) {
+        const void *own = object_of_type(t->object.elem);
+        if (own) arrput(*out, ((Reached){ .type = own }));
+        reached_of(t->object.elem, LOCKS_CLOSED, out);
+        return;
+    }
+    const Iron_ObjectDecl *od = t->object.decl;
+    for (int i = 0; od && i < od->field_count; i++)
+        if (od->fields[i]) sent_types(((const Iron_Field *)od->fields[i])->resolved_type, out, depth + 1);
+}
+
+/* Is all that the function sends on the channel, or on one in it, new? */
+typedef struct { Ctx *c; const Iron_Symbol *sym; bool other; } FedNew;
+
+static bool fed_new_visit(Iron_Visitor *v, Iron_Node *n) {
+    FedNew *k = v->ctx;
+    const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    if (mc && mc->method && iron_channel_sends(mc->method) && mc->arg_count && is_named_object(node_type(mc->object), "Channel") &&
+        root_symbol(mc->object) == k->sym)
+        k->other |= !fresh_in(k->c, mc->args[0], 0, true);
+    CallSend *sends = NULL;
+    call_sends(k->c, n, &sends);
+    for (ptrdiff_t i = 0; !k->other && i < arrlen(sends); i++)
+        k->other = root_symbol(sends[i].channel) == k->sym && !fresh_in(k->c, sends[i].value, 0, true);
+    arrfree(sends);
+    return !k->other;
+}
+
+static bool channel_fed_new(Ctx *c, const Iron_Node *ch) {
+    FedNew k = { c, root_symbol(ch), false };
+    Iron_Visitor v = { &k, fed_new_visit, NULL };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    return !k.other;
+}
+
+/* `work(ch)`, where `work` uses what it takes out of `ch`: on a channel that
+ * stays here that is an object this function sent, under its own name. A
+ * channel that something else can fill, or empty, is not asked about: the pool
+ * and its workers share it so that each object has one user. */
+static void received_accesses(Ctx *c, const Iron_Node *n, CallAccess **out) {
+    const Iron_Node *d = call_node(n) ? iron_borrow_call_target(c->summaries, n) : NULL;
+    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
+    for (int slot = 0; s && s->received_count && slot < s->param_count; slot++) {
+        bool uses = false;
+        for (int i = 0; i < s->received_count; i++) uses |= s->received[i].slot == slot;
+        const Iron_Node *ch = uses ? arg_of_slot(c, n, slot) : NULL;
+        if (!ch || !channel_stays_here(c, ch) || channel_fed_new(c, ch)) continue;
+        Reached *types = NULL;
+        sent_types(node_type(ch), &types, 0);
+        for (ptrdiff_t k = 0; k < arrlen(types); k++) {
+            bool any = false, writes = false;
+            for (int i = 0; i < s->received_count; i++) {
+                if (s->received[i].slot != slot || !names_meet(s->received[i].name, type_name_of(types[k].type))) continue;
+                any = true;
+                writes |= s->received[i].write;
+            }
+            if (any) arrput(*out, ((CallAccess){ .type = types[k].type, .table = types[k].table, .root = ch, .reads = !writes }));
+        }
+        arrfree(types);
+    }
 }
 
 /* A value sent on a channel is received by another thread. A pointer or a
