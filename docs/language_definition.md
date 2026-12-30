@@ -2385,6 +2385,10 @@ Patterns:
 - For an interface subject, `Type(name)` matches when the value holds a
   `Type` and binds it as `name`, giving access to the object's fields. The
   arm takes a single name; a nested pattern in its place is an error (`E0202`).
+<!-- unreleased -->
+  To match without binding, write `Type` or `Type(_)`. Empty parentheses
+  (`Type()`) are an error (`E0225`).
+<!-- /unreleased -->
 
 A binding of an arm is immutable. Whether it is a copy of the payload or a
 view of it inside the subject depends on the payload's type, and an arm
@@ -2544,6 +2548,30 @@ val name = match subject {
 An arm that ends in anything else (a declaration, an assignment, an `if`,
 a loop), an empty arm, and a match of which no arm gives a value are
 errors (`E0397`). A call that returns nothing is not a value (`E0388`).
+<!-- unreleased -->
+
+Even `OS.exit(1)` gives the arm no value. To leave the function when
+conversion fails, use `return` in that arm. If failure should stop the
+program, the whole match can be written `text.to_int().expect("an integer")`.
+
+```iron
+func show(text: String) {
+    val n = match text.to_int() {
+        Ok(v) -> v
+        Err(_) -> return
+    }
+    println("{n}")
+}
+
+func main() {
+    show("12")
+    show("bad")
+}
+```
+```output
+12
+```
+<!-- /unreleased -->
 
 **Type.** When the match initializes a binding with a declared type, is
 assigned to a place, or is returned, that type is the one every arm must
