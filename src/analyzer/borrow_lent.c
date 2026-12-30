@@ -1232,7 +1232,11 @@ static void read_on(Doing *d, const Iron_Type *t, const char *way, Place at) {
         p.root = ROOT_SHARED;
         p.type = objects[k];
         p.id = objects[k]->kind == IRON_TYPE_OBJECT ? objects[k]->object.decl : NULL;
-        p.open = p.by_pointer = p.by_handle = true;
+        p.open = p.by_pointer = true;
+        /* (The rest of the rule compares handles, and has no name for one that
+         * a callee gets from a global: same_binding.) */
+        p.by_handle = !p.by_global;
+        p.renamed |= p.by_global;
         add_use(d, p, false, false);
     }
     arrfree(objects);
@@ -1272,11 +1276,24 @@ static bool global_objects(Lent *c, const Iron_BorrowGlobal *g, Iron_SharedObjec
     return !iron_borrow_stub_held_unsaid(c->program);
 }
 
+/* Does the summary of `decl` say all that is read through the globals it
+ * names? One that was inferred from the whole body does, here or in a stub
+ * that has the items. */
+static bool reads_are_told(const Iron_BorrowSummary *s, const Iron_Node *decl) {
+    if (s->incomplete || s->runs_any || s->runs_unknown || s->unfollowed_call || s->calls_field) return false;
+    if (decl->span.filename && iron_borrow_is_library_stub(decl->span.filename))
+        return iron_stub_borrow_version(decl->span.filename) >= IRON_STUB_READS_FORMAT;
+    if (s->declared || iron_borrow_decl_is_foreign(decl)) return false;
+    return decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body != NULL
+                                             : decl->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)decl)->body;
+}
+
 /* The global `g`, and what the handles it holds share: the callee may reach
  * the object by the global when the code beside it has it by another name
  * (#3856). */
-static void use_changed_global(Doing *d, const Iron_BorrowGlobal *g, bool write) {
+static void use_changed_global(Doing *d, const Iron_BorrowGlobal *g, bool write, bool only_itself) {
     if (g->decl) add_use(d, (Place){ .root = ROOT_GLOBAL, .id = g->decl, .name = g->name, .open = true }, write, false);
+    if (only_itself) return;
     Iron_SharedObject *objects = NULL;
     if (!global_objects(d->c, g, &objects))
         add_use(d, (Place){ .root = ROOT_OBJECTS, .name = g->name, .open = true, .renamed = true, .by_pointer = true },
@@ -1288,14 +1305,17 @@ static void use_changed_global(Doing *d, const Iron_BorrowGlobal *g, bool write)
     arrfree(objects);
 }
 
-static void use_own_globals(Doing *d, const Iron_BorrowSummary *s) {
+static void use_own_globals(Doing *d, const Iron_BorrowSummary *s, const Iron_Node *decl) {
+    /* The summary says which objects are read through a global (#3852), and
+     * a getter leaves them alone. */
+    bool told = decl && reads_are_told(s, decl);
     for (int pass = 0; pass < 3; pass++) {
         const Iron_BorrowGlobal *g = pass == 0 ? s->written_globals : pass == 1 ? s->changed_globals
                                                                                 : s->read_globals;
         int n = pass == 0 ? s->written_global_count : pass == 1 ? s->changed_global_count
                                                                 : s->read_global_count;
         for (int i = 0; i < n; i++) {
-            use_changed_global(d, &g[i], pass < 2);
+            use_changed_global(d, &g[i], pass < 2, pass == 2 && g[i].decl && told);
         }
     }
     /* The object a global shares has other names. */
@@ -1311,17 +1331,19 @@ static void use_own_globals(Doing *d, const Iron_BorrowSummary *s) {
 
 /* What the summary `s` says of globals, and what the functions held by the
  * globals it reads do: whoever reads such a global may call them (#3673). */
-static void use_globals(Doing *d, const Iron_BorrowSummary *s) {
-    const Iron_BorrowSummary **all = NULL;
-    if (s) arrput(all, s);
+static void use_globals(Doing *d, const Iron_BorrowSummary *s, const Iron_Node *decl) {
+    struct { const Iron_BorrowSummary *s; const Iron_Node *decl; } *all = NULL, first = { s, decl };
+    if (s) arrput(all, first);
     for (ptrdiff_t i = 0; i < arrlen(all); i++) {
-        use_own_globals(d, all[i]);
-        for (int k = 0; k < all[i]->read_global_count; k++) {
-            const Iron_Node *code = iron_borrow_code_of_global(d->c->summaries, all[i]->read_globals[k].decl);
+        use_own_globals(d, all[i].s, all[i].decl);
+        for (int k = 0; k < all[i].s->read_global_count; k++) {
+            const Iron_Node *code = iron_borrow_code_of_global(d->c->summaries, all[i].s->read_globals[k].decl);
             const Iron_BorrowSummary *held = code ? iron_borrow_summary_of(d->c->summaries, code) : NULL;
             bool had = !held;
-            for (ptrdiff_t j = 0; !had && j < arrlen(all); j++) had = all[j] == held;
-            if (!had) arrput(all, held);
+            for (ptrdiff_t j = 0; !had && j < arrlen(all); j++) had = all[j].s == held;
+            first.s = held;
+            first.decl = code;
+            if (!had) arrput(all, first);
         }
     }
     arrfree(all);
@@ -1337,7 +1359,7 @@ static void use_function_value(Doing *d, const Iron_Node *f) {
     if (held && held->kind == IRON_NODE_LAMBDA) return;
     if (!held) held = iron_borrow_global_callee(d->c->summaries, f);
     if (held && held->kind == IRON_NODE_FUNC_DECL) {
-        use_globals(d, iron_borrow_summary_of(d->c->summaries, held));
+        use_globals(d, iron_borrow_summary_of(d->c->summaries, held), held);
     } else if (held && held->kind == IRON_NODE_PARAM) {
         const char *name = ((const Iron_Param *)held)->name;
         add_use(d, (Place){ .root = ROOT_CALLS, .id = held, .name = name ? name : "?" }, true, false);
@@ -1543,7 +1565,8 @@ static void use_call(Doing *d, const Iron_Node *n) {
     bool value = !target && iron_borrow_value_call(c->summaries, n, &held);
     if (value && n->kind == IRON_NODE_CALL) use_function_value(d, ((const Iron_CallExpr *)n)->callee);
     else if (value) add_use(d, (Place){ .root = ROOT_ANY, .name = "a function value", .by_value = true }, true, false);
-    use_globals(d, s);
+    /* (A method of an interface may be that of any type that has one.) */
+    use_globals(d, s, n->kind == IRON_NODE_METHOD_CALL && target && target->kind == IRON_NODE_FUNC_DECL ? NULL : target);
     /* (a function value the code shows to be one function) */
     const Iron_Node *named = held && held->kind == IRON_NODE_FUNC_DECL && value ? held : target;
     Iron_Node **params = NULL;
@@ -1584,7 +1607,7 @@ static void use_call(Doing *d, const Iron_Node *n) {
         for (int g = 0; s && t && t->kind == IRON_TYPE_FUNC && g < s->handed_global_count; g++)
             if (s->handed_globals[g].decl && iron_borrow_global_given_to(&s->handed_globals[g], slot) &&
                 iron_borrow_function_writes_given(c->summaries, args[i]))
-                use_changed_global(d, &s->handed_globals[g], true);
+                use_changed_global(d, &s->handed_globals[g], true, false);
     }
 }
 
@@ -1641,7 +1664,7 @@ static void shared_uses(Lent *c, const Iron_Node *n, Use **out);
  * the value it runs on holds, and through the handles in it. */
 static void run_uses(Lent *c, const Iron_Node *run, Use **out) {
     Doing d = { c, run, out, NULL };
-    use_globals(&d, iron_borrow_summary_of(c->summaries, iron_borrow_run_block(run)));
+    use_globals(&d, iron_borrow_summary_of(c->summaries, iron_borrow_run_block(run)), iron_borrow_run_block(run));
     use_held(&d, ((const Iron_MethodCallExpr *)run)->object);
     shared_uses(c, run, out);
 }
@@ -1701,7 +1724,7 @@ static void uses_of(Lent *c, Iron_Node *n, Use **out) {
     const Iron_Node **blocks = NULL;
     iron_borrow_blocks_at(n, c->block_reads, &blocks);
     iron_borrow_blocks_replaced(c->fn->decl, n, &blocks);
-    for (ptrdiff_t i = 0; i < arrlen(blocks); i++) use_globals(&d, iron_borrow_summary_of(c->summaries, blocks[i]));
+    for (ptrdiff_t i = 0; i < arrlen(blocks); i++) use_globals(&d, iron_borrow_summary_of(c->summaries, blocks[i]), blocks[i]);
     arrfree(blocks);
 }
 

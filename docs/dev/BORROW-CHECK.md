@@ -1412,6 +1412,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 53 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type whose method a generic function of the library calls or that has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
 | `tests/integration/stub_clashes/` (`test_stub_clashes`, `test_stub_clashes_split`) | `//iron:clashes` (#1770): what a library function holds, calls and changes, with one verdict against the stub and against the library's source |
 | `tests/integration/unnamed_global_matrix.py` (`test_unnamed_global_matrix`) | an object that a call reaches through a global (#3856, #3855): 6 kinds of global, 16 ways to it, read and written beside a task, as a race and with an object of its own, from source and against a stub, with the checker off, `on` and `strict`; 20 ways a local object gets to a global unseen, when it is put there, where it comes from, and the correct programs beside them |
+| `tests/integration/held_object_matrix.py` (`test_held_object_matrix_1`, `_2`) | an object that a task's callee uses through a field, beside a call that uses a global's (#3872), and which of them are the function's own (#3873): 1,891 programs, by how it is held, how it gets to the global or does not, what the task does and what the call does, in every mode |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -4596,14 +4597,59 @@ to it, each as a race and with an object of the program's own that must pass,
 from source and against the stub, and the ways a local object gets to a global
 without `add(c)`.
 
-Refused though correct (#3873): a new object behind a field of a new object, or put
-in a list or an object of the function before the task started; one that a library
-function returned; one that a function handed back (`val s = tune(s0)`), gave to a
-function value or has a weak handle to; and two libraries with a private global of one name, since a
-stub names a private global without its library.
+Refused though correct (#3873): a new object that a library function returned or
+that the function gave to a function value, and two libraries with a private
+global of one name, since a stub names a private global without its library.
 
-Accepted though racy: a task whose callee writes the object through a field of
-what it is given (#3872), or reads it there (#3852).
+### An object that a task's callee uses through a field (#3872, #3873)
+
+`c.run()` in a task writes `self.a.v`, and beside it `peek()` reads `cur.v`. The
+two are one object after `cur = c.a`. Neither side names it.
+
+**The task's side.** The code beside a task was asked what its calls write
+through the handles in what they are given (`shared_uses`); the task was not. It
+is now (`far` in `check_task`), for each call whose summary does not say that it
+writes nothing there (`iron_borrow_call_leaves_shared`), and compared with what a
+call beside the task reaches through a global. What the callee only reads is the
+`use_reads` of the section on #3852. With the rest of what is beside the task
+the object is compared as before. A program in which no global leads to an object
+is not asked.
+
+**Is it the function's own?** By the type alone every worker with an `Acc` of
+its own would be refused beside a service that keeps one in a global.
+`iron_borrow_object_stays` follows one object by its names, and an object behind
+a field has none. A place now says which local it is reached from (`Place.from`),
+and `iron_borrow_reach_stays` asks of that local that everything it leads to,
+of the type in question, is the function's own:
+
+- *what it was given* (`own_value`) is new, or comes from another local of which
+  the same is true: `shared T(..)` around such values, a list or an enum of
+  them, an `init` whose body puts nothing else in the object, a function in view
+  each `return` of which is such a value;
+- *what is done with it* (`own_use`) puts what it reaches nowhere but in one more
+  such name: another local, a loop variable, a parameter or the `self` of a
+  callee, a container that is itself such a name. A value put into what it
+  reaches (`c.a = x`, `c.set(x)`, `l.push(x)`) must be one too.
+
+Both are asked of every name met on the way. A parameter has the values that the
+calls met on the way give it (`Given`), and one that no such call gives is the
+caller's: the answer is no. The `drop` and `copy` blocks of the types that are
+built have the value as their `self`. A value whose type cannot lead to such an
+object is left alone. A name in a lambda, a value handed back by a task, a
+`match` payload, a `var` argument, a destructuring, a function value, and any
+call with no body in view that may keep something, end it with no.
+
+A use made after the task is over is left out as for one object (`after_task`),
+but only while every name on the way is declared inside the loops around the
+`spawn`: with `val w` outside the loop, `cur = w.a` after the `await` comes
+before the task of the next turn.
+
+This question is asked only when the one about a single object says no, so it
+refuses nothing.
+
+`tests/integration/held_object_matrix.py` crosses 5 ways to hold the object with
+26 ways for it to be the global's and 14 for it to stay the function's own, by what
+the task does and by the call beside it.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 

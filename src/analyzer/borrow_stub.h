@@ -149,6 +149,8 @@
 #define IRON_STUB_SHARED_WRITES_FORMAT 13
 /* The first format that states what a `drop` or `copy` block touches. */
 #define IRON_STUB_BLOCKS_FORMAT 16
+/* The first format that states what a function reads behind them. */
+#define IRON_STUB_READS_FORMAT 17
 /* The first format that states what the library's closures capture. */
 #define IRON_STUB_CLOSURES_FORMAT 18
 /* The first format that states what every private global leads to. */
