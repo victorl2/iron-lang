@@ -24,8 +24,7 @@ analysis' output, which 1 and 2 check. Then:
 
   3. the standard library checked whole (every module imported, and
      raylib) prints nothing: an error or warning in a body that no
-     program reaches is still caught here. (Only that the two programs do
-     not use what they import, W0611, is not about the library.)
+     program reaches is still caught here;
   4. IRON_STDLIB_ELIDE_ALL=1 (every body left out) on a program that
      calls into json falls back, prints what the whole analysis does, and
      the borrow check's statistics (IRON_BORROW_TRACE) count one fall-back;
@@ -48,7 +47,6 @@ import sys
 import tempfile
 
 TIMEOUT = 600
-UNUSED_IMPORT = re.compile(rb"^warning\[W0611\]: unused import '\w+'\n(?:.+\n)+", re.M)
 
 # MlLinear.forward is called only through an MlLayer value.
 DISPATCH = """import ml
@@ -207,8 +205,7 @@ def main():
                     "tests/integration/borrow_stdlib/raylib.iron"):
             rc, out, err = run(ironc, [], os.path.join(a.src, rel),
                                {"IRON_STDLIB_WHOLE": "1", "IRON_ML_NO_PRUNE": "1"}, cwd)
-            err = UNUSED_IMPORT.sub(b"", err)
-            if rc != 0 or out or err.strip():
+            if rc != 0 or out or err:
                 print("FAIL the standard library checked whole (%s) is not clean:\n%s" %
                       (rel, (out + err)[-2000:].decode(errors="replace")))
                 fails += 1
