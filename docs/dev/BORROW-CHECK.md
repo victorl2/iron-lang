@@ -4844,6 +4844,9 @@ lock that others have (#3866).
 
 The handle facts are inferred for a program where a function other than `main` sends on a
 channel (`iron_borrow_channel_sends_matter`), also when it has no global.
+A send in the standard library counts whether or not the program reaches it, so a library
+body that sends on a channel is never left out of the analysis (`always_read` in
+`stdlib_reach.c`): the facts are the same with the unreached bodies and without them.
 
 **Left**: a function value that is not a `val` (#4022). An object that a loop sends on
 every turn, and a stage that sends on what it received, have a section below (#4005).
