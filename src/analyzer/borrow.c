@@ -78,7 +78,7 @@ bool iron_borrow_decl_is_library_block(const Iron_Node *d) {
     if (!d || d->kind != IRON_NODE_METHOD_DECL) return false;
     const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
     return (md->is_drop || md->is_copy) && empty_block(md->body) &&
-           iron_borrow_is_library_stub(md->span.filename);
+           iron_origin_is_other_library(md->span.filename);
 }
 
 static bool decl_is_unit(const Iron_Node *d) {

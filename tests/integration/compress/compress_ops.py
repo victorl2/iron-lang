@@ -857,6 +857,28 @@ def lz4_buffers(ironc, work, env, extra_env, quick):
               "lz4_buffers %s: status %d, %s" % (args[0], run.returncode, said[-2000:]))
 
 
+def zlib_buffers(ironc, work, env, extra_env, quick, paths):
+    """Zlib on the program's own buffers, written in Iron, beside the zlib
+    behind Zlib.compress and Zlib.decompress (zlib_buffers.iron)."""
+    binary = os.path.join(work, "zlib_buffers")
+    built = subprocess.run([ironc, "build", os.path.join(HERE, "zlib_buffers.iron"), "-o", binary],
+                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+    if built.returncode != 0 or not os.path.exists(binary):
+        check(False, "zlib_buffers builds: " + built.stdout.decode("utf-8", "replace"))
+        return
+    rounds = "3000" if quick else "30000"
+    for args, expected in (
+            (["edges"], "edges OK 1960"),
+            (["malformed"], "malformed OK"),
+            (["fuzz", rounds, "1"], "fuzz OK " + rounds),
+            (["files", *(paths[name] for name in sorted(paths))], "files OK")):
+        run = subprocess.run([binary, *args], env=dict(os.environ, **extra_env), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, timeout=3000)
+        said = run.stdout.decode("utf-8", "replace")
+        check(run.returncode == 0 and said.rstrip("\n").split("\n")[-1].startswith(expected),
+              "zlib_buffers %s: status %d, %s" % (args[0], run.returncode, said[-2000:]))
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     flags = {a for a in sys.argv[1:] if a.startswith("--")}
@@ -931,6 +953,7 @@ def main():
             ("closed and panics", lambda: closed_and_panics(tool, work, paths)),
             ("tasks and embedded", lambda: tasks_and_embedded(tool, work, sets, paths)),
             ("lz4 buffers", lambda: windows or lz4_buffers(ironc, work, env, extra_env, quick)),
+            ("zlib buffers", lambda: windows or zlib_buffers(ironc, work, env, extra_env, quick, paths)),
             ("web target", lambda: web_refusal(ironc, work)),
         ]
         for label, stage in stages:

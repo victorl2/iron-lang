@@ -11,7 +11,7 @@ func frame(shade: Color) {
 -- Everything on the main thread.
 //iron:borrow
 func main_thread_only() {
-    Window.init(Int32(320), Int32(200), "near misses")
+    Window.init(Int32(320), Int32(200), "near misses").expect("Window.init")
     while not Window.should_close() {
         if Keyboard.is_down(KeyboardKey.SPACE) {
             frame(RED)
@@ -26,13 +26,13 @@ func main_thread_only() {
 -- uploads the result.
 //iron:borrow
 func worker_decodes() {
-    Window.init(Int32(320), Int32(200), "near misses")
+    Window.init(Int32(320), Int32(200), "near misses").expect("Window.init")
     val t = spawn("decoder") {
-        val img = Image.load("assets/hero.png")
+        val img = Image.load("assets/hero.png").expect("Image.load")
         return img.resize(Int32(64), Int32(64)).color_invert()
     }
     val img = await t
-    val tex = img.to_texture()
+    val tex = img.to_texture().expect("to_texture")
     println("{tex.width}")
     Window.close()
 }
