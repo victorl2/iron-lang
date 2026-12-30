@@ -14486,6 +14486,9 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             if (md->is_init && obj_id->resolved_sym &&
                                 obj_id->resolved_sym->sym_kind == IRON_SYM_TYPE) {
                                 result = obj_id->resolved_sym->type;
+                                /* The freshly constructed value is the receiver.
+                                 * The first argument belongs to the init. */
+                                break;
                             } else if (md->resolved_return_type) {
                                 result = md->resolved_return_type;
                             }
