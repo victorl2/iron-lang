@@ -221,7 +221,7 @@ EXTRA = {
     "inner_parallel_own": ["var m = Map[Int, [[Acc]]]()", "var g: [[Acc]] = []",
                            "for q in range(8) { g.push(row()) }", "m.put(0, g.take())", FOR,
                            "for j in range(8) parallel {", "m.get(0)[i][j].add(1)", "}", "}"],
-    "variable_assigned": [INT, FOR, "m.get(0)[i].add(1) // E", "i = 2", "}"],
+    "variable_copied": [INT, FOR, "var j = i", "j = 2", "m.get(0)[j].add(1) // E", "}"],
     "interface_values": [METERS, "m.put(0, meters())", "var out = [0, 0, 0, 0, 0, 0, 0, 0]", FOR, "m.get(0)[i].hit()",
                "out[i] = m.get(0)[i].count()", "out[i] = m.get(0)[0].count() // E",
                "out[i] = m.values().len() // E", "val c = m.copy() // E", "show(c.len())", "}"],

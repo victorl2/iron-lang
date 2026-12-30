@@ -1,0 +1,24 @@
+-- #3868: an error in every build, with the checker off too. The `drop` block of a value the turn made writes a page by the number it was made with.
+object Page {
+    var s: String
+    init() { self.s = "" }
+    func set(i: Int) { self.s = "a string long enough to be on the heap {i}" }
+}
+object D {
+    val k: Int
+    init(k: Int) { self.k = k }
+    drop { put(pages[self.k], 7) }
+}
+val pages: [shared Page] = [shared Page(), shared Page(), shared Page(), shared Page()]
+func put(p: shared Page, i: Int) { p.set(i) }
+
+func turn(i: Int) {
+    val d = D(i % 2)
+}
+
+func main() {
+    for i in range(4) parallel {
+        for r in range(100000) { turn(i) }
+    }
+    println("{pages[0].s.len()}")
+}
