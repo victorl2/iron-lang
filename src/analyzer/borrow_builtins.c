@@ -88,7 +88,7 @@ static const Iron_BorrowBuiltin BUILTINS[] = {
 static const char *const LIST_READS[] = { "len", "get", "get_unchecked", "contains",
                                           "copy", "view", NULL };
 static const char *const LIST_CHANGES[] = { "push", "pop", "set", "set_unchecked", "insert",
-                                            "remove", "clear", "reverse", "sort", "take",
+                                            "remove", "clear", "reverse", "sort", "sort_by", "take",
                                             "view_mut", "spare", "commit", "free", NULL };
 
 bool iron_list_method_changes(const char *method) {
