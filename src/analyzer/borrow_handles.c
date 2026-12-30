@@ -44,6 +44,7 @@
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_receiver.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/list_ownership.h"
 #include "analyzer/scope.h"
 #include "analyzer/thread_safety.h"
@@ -1509,6 +1510,26 @@ void iron_borrow_call_reads(const Iron_BorrowSummaries *table, const Iron_Node *
     }
     if (!value && !c.told && !signature) given_function_reads(table, arena, &c, out);
     arrfree(c.args);
+}
+
+bool iron_borrow_call_leaves_shared(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    Handles h;
+    memset(&h, 0, sizeof(h));
+    h.table = table;
+    Call c;
+    call_of(&h, n, &c);
+    bool stub = c.decl && iron_origin_is_library_stub(c.decl->span.filename);
+    bool leaves = c.s && !c.s->incomplete && !c.s->runs_any && !c.s->runs_unknown && !c.s->unfollowed_call &&
+                  !c.s->calls_field &&
+                  (is_signature(&c, n) ? c.s->all_in_view : c.told && (stub || !c.s->declared)) &&
+                  (!stub || iron_stub_borrow_version(c.decl->span.filename) >= IRON_STUB_SHARED_WRITES_FORMAT);
+    for (int k = 0; leaves && k < c.s->param_count; k++) leaves = !c.s->params[k].shared_writes && !c.s->params[k].calls;
+    for (ptrdiff_t i = 0; leaves && i < arrlen(c.args); i++) {
+        const Iron_Type *t = bare(type_of(c.args[i].expr));
+        leaves = t && t->kind != IRON_TYPE_FUNC;
+    }
+    arrfree(c.args);
+    return leaves;
 }
 
 /* `h.weak()` and `w.shared()` make another handle and leave the object. */

@@ -144,6 +144,9 @@
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
 #define IRON_STUB_BORROW_VERSION 19
+/* The first format that states what a function writes behind the handles it is
+ * given. */
+#define IRON_STUB_SHARED_WRITES_FORMAT 13
 /* The first format that states what a `drop` or `copy` block touches. */
 #define IRON_STUB_BLOCKS_FORMAT 16
 /* The first format that states what the library's closures capture. */

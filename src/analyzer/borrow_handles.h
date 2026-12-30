@@ -46,6 +46,9 @@ typedef struct {
 /* (stb_ds, added to `*out`; the ways are the summaries' or in `arena`) */
 void iron_borrow_call_reads(const Iron_BorrowSummaries *table, const Iron_Node *call, Iron_Arena *arena,
                             Iron_BorrowCallRead **out);
+/* Is it known that the call writes no object through a handle in what it is
+ * given, beyond the handle that an argument is (#3872)? */
+bool iron_borrow_call_leaves_shared(const Iron_BorrowSummaries *table, const Iron_Node *call);
 /* The type at the end of a way that names each step; NULL when the types
  * do not show it. */
 const Iron_Type *iron_borrow_way_type(const Iron_Type *t, const char *way);

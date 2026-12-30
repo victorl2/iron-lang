@@ -5799,6 +5799,501 @@ bool iron_borrow_makes_object(Iron_Program *program, const Iron_BorrowSummaries 
     return is;
 }
 
+/* ── Is everything a local reaches the function's own? (#3872, #3873) ─────
+ *
+ * iron_borrow_object_stays follows one object by its names. An object behind
+ * a field of a new object, in a list of the function, or handed back by a
+ * callee has no name of its own, and is one no global leads to when
+ *
+ *   - whatever the local was given is new, or comes from another local of
+ *     which this is true, in the callees that made it too (`own_value`), and
+ *   - no use of such a name puts what it reaches anywhere else than in one
+ *     more such name (`own_use`).
+ *
+ * Both are asked of every name found on the way: a local, a loop variable, a
+ * parameter of a callee, the `self` of a method. A parameter has the values
+ * the calls met on the way give it (`Given`). A value whose type cannot lead
+ * to an object of the type asked about (`want`) is left alone. What is not
+ * understood is an answer of no. */
+typedef struct {
+    const Iron_Node *decl;
+    const Iron_Node *body;
+    bool             own;      /* in the function the question is about */
+    bool             read;
+} OwnName;
+
+/* A parameter, or a `self`, and one value it is given; `made`: the `self` of
+ * an `init`, a new object. */
+typedef struct {
+    const Iron_Node *param;
+    const Iron_Node *value;
+    OwnName          in;       /* where the value is written */
+    bool             made;
+} Given;
+
+typedef struct {
+    Ctx              *c;
+    Stay             *time;       /* the task asked about (after_task) */
+    const char       *want;       /* the type of the object; NULL: any */
+    OwnName          *names;      /* stb_ds */
+    OwnName           at;
+    Given            *given;      /* stb_ds */
+    const Iron_Node **results;    /* stb_ds: functions whose result must be new */
+    const Iron_Node **blocks;     /* stb_ds: `drop` and `copy` blocks met */
+    const Iron_Node **parents;    /* stb_ds */
+    int               closures;
+    int               lambdas;
+    int               steps;
+    bool              again;      /* a name lives longer than a turn of the loop around the task */
+    bool              bad;
+} Own;
+
+enum { OWN_STEPS = 4000 };
+
+static const Iron_Type *own_type(const Iron_Node *n) { return ((const Iron_ExprNode *)n)->resolved_type; }
+
+/* A value of the type cannot lead to an object asked about. */
+static bool own_plain(const Own *k, const Iron_Type *t) {
+    while (t && (t->kind == IRON_TYPE_VIEW || t->kind == IRON_TYPE_NULLABLE))
+        t = t->kind == IRON_TYPE_VIEW ? t->view.elem : t->nullable.inner;
+    return t && (k->want ? !type_brings(t, k->want) : type_inert(t));
+}
+
+static bool own_name(Own *k, const Iron_Node *decl, OwnName in);
+
+/* The blocks that a value of the type runs when it ends or is copied have it
+ * as their `self`. */
+static bool own_blocks(Own *k, const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!iron_borrow_runs_any(k->c->summaries)) return true;
+    const Iron_Node **blocks = iron_borrow_operand_blocks_of(t);
+    for (ptrdiff_t i = 0; i < arrlen(blocks); i++) {
+        if (in_types((const void *const *)k->blocks, blocks[i])) continue;
+        arrput(k->blocks, blocks[i]);
+        const Iron_MethodDecl *md = blocks[i]->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)blocks[i] : NULL;
+        if (!md || !md->body || iron_borrow_decl_is_foreign(blocks[i])) return false;
+        OwnName in = { .body = blocks[i] };
+        for (int p = 0; p < md->param_count; p++) {
+            arrput(k->given, ((Given){ .param = md->params[p], .made = true }));
+            if (!own_name(k, md->params[p], in)) return false;
+        }
+        arrput(k->given, ((Given){ .param = blocks[i], .made = true }));
+        if (!own_name(k, blocks[i], in)) return false;
+    }
+    return true;
+}
+
+/* `decl` is a name of what is followed. */
+static bool own_name(Own *k, const Iron_Node *decl, OwnName in) {
+    for (ptrdiff_t i = 0; i < arrlen(k->names); i++)
+        if (k->names[i].decl == decl && k->names[i].body == in.body) return true;
+    if (arrlen(k->names) >= 256) return false;
+    if (in.own && k->time->spawn && k->time->fresh_turn) {
+        Stay turn = { .spawn = k->time->spawn, .at = { .decl = decl } };
+        Iron_Visitor v = { &turn, turn_visit, turn_post };
+        iron_ast_walk((Iron_Node *)in.body, &v);
+        arrfree(turn.loops);
+        if (!turn.fresh_turn) k->again = true;
+    }
+    arrput(k->names, ((OwnName){ .decl = decl, .body = in.body, .own = in.own }));
+    return true;
+}
+
+static void own_given(Own *k, const Iron_Node *param, const Iron_Node *value, OwnName in, bool made) {
+    for (ptrdiff_t i = 0; i < arrlen(k->given); i++)
+        if (k->given[i].param == param && k->given[i].value == value && k->given[i].made == made) return;
+    arrput(k->given, ((Given){ param, value, in, made }));
+}
+
+/* The arguments of a call as its callee `d` counts them, and its receiver. */
+typedef struct {
+    const Iron_Node *recv;
+    Iron_Node      **args;
+    int              argc;
+} OwnArgs;
+
+static OwnArgs own_args(const Iron_Node *call, const Iron_Node *d) {
+    OwnArgs a = {0};
+    if (call->kind == IRON_NODE_CALL) {
+        a.args = ((const Iron_CallExpr *)call)->args;
+        a.argc = ((const Iron_CallExpr *)call)->arg_count;
+    } else if (call->kind == IRON_NODE_CONSTRUCT) {
+        a.args = ((const Iron_ConstructExpr *)call)->args;
+        a.argc = ((const Iron_ConstructExpr *)call)->arg_count;
+    } else {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+        a.args = mc->args;
+        a.argc = mc->arg_count;
+        a.recv = iron_call_receiver(call, d);
+        if (a.recv && a.recv != mc->object) {   /* `T.m(x, a)` */
+            a.args++;
+            a.argc--;
+        }
+    }
+    return a;
+}
+
+/* The call runs `d`: each parameter has what the call gives it. False when an
+ * argument that matters goes to a parameter that is written back. */
+static bool own_enter(Own *k, const Iron_Node *call, const Iron_Node *d) {
+    const Iron_MethodDecl *md = d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
+    bool init = md && md->is_init;
+    OwnArgs a = own_args(call, d);
+    if (md && !md->is_static && !init && !a.recv) return false;
+    int first = md ? iron_method_recv_count(md) : 0;
+    Iron_Node **params = md ? md->params : ((const Iron_FuncDecl *)d)->params;
+    int count = md ? md->param_count : ((const Iron_FuncDecl *)d)->param_count;
+    if (md && !md->is_static) {
+        for (int i = 0; i < first && i < count; i++) own_given(k, params[i], a.recv, k->at, init);
+        own_given(k, d, a.recv, k->at, init);
+    }
+    for (int i = 0; first + i < count || i < a.argc; i++) {
+        const Iron_Param *p = first + i < count ? (const Iron_Param *)params[first + i] : NULL;
+        const Iron_Node *value = i < a.argc ? a.args[i] : NULL;
+        if (!p) return false;
+        if (p->is_var && !own_plain(k, value ? own_type(value) : NULL)) return false;
+        own_given(k, (const Iron_Node *)p, value, k->at, false);
+    }
+    return true;
+}
+
+/* The parameter of `d` that the call gives `child`. */
+static bool own_passed(Own *k, const Iron_Node *call, const Iron_Node *d, const Iron_Node *child) {
+    const Iron_MethodDecl *md = d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
+    OwnArgs a = own_args(call, d);
+    OwnName in = { .body = d };
+    int first = md ? iron_method_recv_count(md) : 0;
+    Iron_Node **params = md ? md->params : ((const Iron_FuncDecl *)d)->params;
+    bool found = false;
+    if (a.recv && (a.recv == child || lent_place(a.recv) == child)) {
+        if (!md || md->is_static) return false;
+        for (int i = 0; i < first && i < md->param_count; i++)
+            if (!own_name(k, params[i], in)) return false;
+        if (!own_name(k, d, in)) return false;
+        found = true;
+    }
+    for (int i = 0; i < a.argc; i++) {
+        if (a.args[i] != child && lent_place(a.args[i]) != child) continue;
+        if (!own_name(k, params[first + i], in)) return false;
+        found = true;
+    }
+    return found;
+}
+
+/* `d` makes its result, or takes it from what it was given. */
+static void own_result(Own *k, const Iron_Node *d) {
+    if (!in_types((const void *const *)k->results, d)) arrput(k->results, d);
+}
+
+/* Does the call make a value of the type it names: `T(..)`? */
+static bool own_construct(const Iron_Node *n) {
+    if (n->kind == IRON_NODE_CONSTRUCT) return !((const Iron_ConstructExpr *)n)->desugared;
+    if (n->kind != IRON_NODE_CALL) return false;
+    const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+    const Iron_Symbol *f = !ce->desugared && !ce->is_primitive_cast && ce->callee && ce->callee->kind == IRON_NODE_IDENT
+                               ? ((const Iron_Ident *)ce->callee)->resolved_sym : NULL;
+    return f && f->sym_kind == IRON_SYM_TYPE;
+}
+
+/* A type the runtime writes in C, or one with a body to read. */
+static bool own_made_type(const Iron_Type *t) {
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC))
+        t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    return od && !(od->span.filename && iron_borrow_is_library_stub(od->span.filename));
+}
+
+/* A method the language has for a list, a map, a set, a handle or a channel.
+ * It keeps what it is given in what it is called on, hands out what that
+ * holds, and does nothing else with either. */
+static bool own_builtin(Own *k, const Iron_Node *call) {
+    if (call->kind != IRON_NODE_METHOD_CALL || iron_borrow_call_target(k->c->summaries, call)) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    const Iron_Type *t = mc->object ? own_type(mc->object) : NULL;
+    if (!t || !mc->method) return false;
+    /* (A function it is given is run on what the receiver holds.) */
+    for (int i = 0; i < mc->arg_count; i++) {
+        const Iron_Type *at = mc->args[i] ? own_type(mc->args[i]) : NULL;
+        if (!at || at->kind == IRON_TYPE_FUNC) return false;
+    }
+    if (is_handle(t) && mc->arg_count == 0 && (!strcmp(mc->method, "weak") || !strcmp(mc->method, "shared"))) return true;
+    const Iron_Type *in = iron_receiver_type(t);
+    if (is_named_object(in, "Channel"))
+        return iron_channel_sends(mc->method) || iron_channel_receives(mc->method) ||
+               !strcmp(mc->method, "close") || !strcmp(mc->method, "len");
+    /* (These may run a method of what the receiver holds.) */
+    if (!strncmp(mc->method, "sort", 4) || !strcmp(mc->method, "contains") || !strcmp(mc->method, "index_of") ||
+        ((is_named_object(in, "Map") || is_named_object(in, "Set")) && !own_plain(k, in->object.elem)))
+        return false;
+    return iron_builtin_receiver_use(t, mc->method) != IRON_RECEIVER_UNKNOWN;
+}
+
+/* The value `n`, written in `k->at`, leads to nothing but new objects and what
+ * the names followed reach. */
+static bool own_value(Own *k, const Iron_Node *n) {
+    if (!n || ++k->steps > OWN_STEPS) return false;
+    if (n->kind == IRON_NODE_NULL_LIT) return true;
+    if (n->kind == IRON_NODE_SPAWN) return false;
+    if (own_plain(k, own_type(n))) return true;
+    switch ((int)n->kind) {
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+            const Iron_Node *d = sym ? sym->decl_node : NULL;
+            if (!d || (sym->sym_kind != IRON_SYM_VARIABLE && sym->sym_kind != IRON_SYM_PARAM &&
+                       d->kind != IRON_NODE_METHOD_DECL))
+                return false;
+            if (d->kind != IRON_NODE_PARAM && d->kind != IRON_NODE_METHOD_DECL && d->kind != IRON_NODE_FOR && !local_value(d))
+                return false;
+            return own_name(k, d, k->at);
+        }
+        case IRON_NODE_UNARY:        return lent_place(n) != n && own_value(k, lent_place(n));
+        case IRON_NODE_FIELD_ACCESS: return own_value(k, ((const Iron_FieldAccess *)n)->object);
+        case IRON_NODE_INDEX:        return own_value(k, ((const Iron_IndexExpr *)n)->object);
+        case IRON_NODE_SLICE:        return own_value(k, ((const Iron_SliceExpr *)n)->object);
+        case IRON_NODE_RC:           return own_value(k, ((const Iron_RcExpr *)n)->inner);
+        case IRON_NODE_ARRAY_LIT: {
+            const Iron_ArrayLit *a = (const Iron_ArrayLit *)n;
+            for (int i = 0; i < a->element_count; i++)
+                if (!own_value(k, a->elements[i])) return false;
+            return true;
+        }
+        case IRON_NODE_ENUM_CONSTRUCT: {
+            const Iron_EnumConstruct *e = (const Iron_EnumConstruct *)n;
+            for (int i = 0; i < e->arg_count; i++)
+                if (!own_value(k, e->args[i])) return false;
+            return own_blocks(k, own_type(n));
+        }
+        case IRON_NODE_CONSTRUCT: case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: break;
+        default: return false;
+    }
+    if (own_builtin(k, n)) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        for (int i = 0; i < mc->arg_count; i++)
+            if (!own_value(k, mc->args[i])) return false;
+        return own_value(k, mc->object);
+    }
+    const Iron_Node *d = iron_borrow_call_target(k->c->summaries, n);
+    if (own_construct(n) && (!d || d->kind != IRON_NODE_METHOD_DECL)) {
+        /* Its fields are the arguments. */
+        if (d || !own_made_type(own_type(n))) return false;
+        OwnArgs a = own_args(n, NULL);
+        for (int i = 0; i < a.argc; i++)
+            if (!own_value(k, a.args[i])) return false;
+        return own_blocks(k, own_type(n));
+    }
+    const Iron_Node **run = NULL;
+    Stay in = { .c = k->c };
+    bool ok = call_bodies(&in, n, &run);
+    for (ptrdiff_t i = 0; ok && i < arrlen(run); i++) {
+        const Iron_MethodDecl *md = run[i]->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)run[i] : NULL;
+        ok = own_enter(k, n, run[i]);
+        if (!md || !md->is_init) {
+            own_result(k, run[i]);
+            continue;
+        }
+        /* What the `init` puts in the new object. */
+        OwnName self = { .body = run[i] };
+        for (int p = 0; ok && p < iron_method_recv_count(md) && p < md->param_count; p++) ok = own_name(k, md->params[p], self);
+        ok = ok && own_name(k, run[i], self) && own_blocks(k, own_type(n));
+    }
+    arrfree(run);
+    return ok;
+}
+
+/* The place `target` belongs to a name that is followed, or can be. */
+static bool own_store(Own *k, const Iron_Node *target) { return place_root(target) && own_value(k, (const Iron_Node *)place_root(target)); }
+
+/* What is done with the value at the top of the parent stack, which leads to
+ * something that is followed. */
+static bool own_use(Own *k) {
+    bool place = false;
+    for (ptrdiff_t i = arrlen(k->parents) - 1;; i--) {
+        const Iron_Node *e = k->parents[i], *p = i > 0 ? k->parents[i - 1] : NULL;
+        if (!p) return false;
+        bool target = p->kind == IRON_NODE_ASSIGN && ((const Iron_AssignStmt *)p)->target == e;
+        /* `a.f = x`, `a = x`: what the name leads to from there on. */
+        if (target) return own_value(k, ((const Iron_AssignStmt *)p)->value);
+        if (is_var_argument(e) && !own_plain(k, own_type(e))) return false;
+        if (own_plain(k, own_type(e))) return true;
+        switch ((int)p->kind) {
+            case IRON_NODE_FIELD_ACCESS: place = true; continue;
+            case IRON_NODE_INDEX:
+                if (((const Iron_IndexExpr *)p)->object != e) return false;
+                place = true;
+                continue;
+            case IRON_NODE_SLICE: case IRON_NODE_RC: case IRON_NODE_ARRAY_LIT: continue;
+            case IRON_NODE_UNARY:
+                if (lent_place(p) != e) return false;
+                continue;
+            case IRON_NODE_ENUM_CONSTRUCT:
+                if (!own_blocks(k, own_type(p))) return false;
+                continue;
+            case IRON_NODE_BINARY: {
+                const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)p;
+                const Iron_Node *other = b->left == e ? b->right : b->left;
+                return (b->op == (int)IRON_TOK_EQUALS || b->op == (int)IRON_TOK_NOT_EQUALS) &&
+                       (is_handle(own_type(e)) || (other && other->kind == IRON_NODE_NULL_LIT));
+            }
+            case IRON_NODE_BLOCK: return true;   /* (a statement: the value is dropped) */
+            case IRON_NODE_RETURN: return !k->closures;   /* (own_call follows the result) */
+            case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL:
+                return local_value(p) == e && own_name(k, p, k->at);
+            case IRON_NODE_FOR:
+                return ((const Iron_ForStmt *)p)->iterable == e && own_name(k, p, k->at);
+            case IRON_NODE_ASSIGN: return own_store(k, ((const Iron_AssignStmt *)p)->target);
+            case IRON_NODE_CONSTRUCT: case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: break;
+            default: return false;
+        }
+        if (own_builtin(k, p)) {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)p;
+            for (int a = 0; a < mc->arg_count; a++)
+                if (mc->args[a] != e && !own_value(k, mc->args[a])) return false;
+            if (mc->object != e && !own_store(k, mc->object)) return false;
+            continue;
+        }
+        if (own_construct(p)) {
+            if (!own_value(k, p)) return false;
+            continue;
+        }
+        const Iron_Node **run = NULL;
+        Stay in = { .c = k->c };
+        bool ok = call_bodies(&in, p, &run);
+        for (ptrdiff_t r = 0; ok && r < arrlen(run); r++) ok = own_enter(k, p, run[r]) && own_passed(k, p, run[r], e);
+        arrfree(run);
+        if (!ok) {
+            /* A function of a library that keeps nothing of what it is given. */
+            const Iron_BorrowSummary *s = iron_borrow_summary_of(k->c->summaries, iron_borrow_call_target(k->c->summaries, p));
+            const Iron_Node *d = iron_borrow_call_target(k->c->summaries, p);
+            if (place || !k->want || !s || (!iron_borrow_decl_is_foreign(d) && !s->declared) || !own_plain(k, own_type(p)) ||
+                !iron_loan_rc_handed_nowhere(k->c->summaries, p, e) || library_keeps(s, k->want))
+                return false;
+            OwnArgs a = own_args(p, d);
+            for (int i = 0; i < a.argc; i++)
+                if (a.args[i] != e && !own_value(k, a.args[i])) return false;
+            return !a.recv || a.recv == e || own_value(k, a.recv);
+        }
+    }
+}
+
+static bool own_visit(Iron_Visitor *v, Iron_Node *n) {
+    Own *k = v->ctx;
+    if (k->bad) return false;
+    arrput(k->parents, (const Iron_Node *)n);
+    if (n == k->at.decl && n->kind != IRON_NODE_FOR && local_value(n) && !own_value(k, local_value(n))) k->bad = true;
+    if (n == k->at.decl && n->kind == IRON_NODE_FOR && !own_value(k, ((const Iron_ForStmt *)n)->iterable)) k->bad = true;
+    if (n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == k->at.decl) {
+        Stay *t = k->time;
+        t->parents = k->parents;
+        t->closures = k->closures;
+        t->at.own = k->at.own;
+        /* (A lambda may be run at any time, by whoever has it.) */
+        if (!after_task(t) && (k->lambdas || !own_use(k))) k->bad = true;
+        t->parents = NULL;
+    }
+    if (stay_closes(n)) k->closures++;
+    if (n->kind == IRON_NODE_LAMBDA) k->lambdas++;
+    return !k->bad;
+}
+
+static void own_post(Iron_Visitor *v, Iron_Node *n) {
+    Own *k = v->ctx;
+    if (!arrlen(k->parents) || arrlast(k->parents) != n) return;
+    (void)arrpop(k->parents);
+    if (stay_closes(n)) k->closures--;
+    if (n->kind == IRON_NODE_LAMBDA) k->lambdas--;
+}
+
+typedef struct { Own *k; int closures, returns; } OwnReturns;
+
+static bool own_returns_visit(Iron_Visitor *v, Iron_Node *n) {
+    OwnReturns *r = v->ctx;
+    if (is_closure_node(n)) r->closures++;
+    if (n->kind == IRON_NODE_RETURN && !r->closures) {
+        r->returns++;
+        if (!own_value(r->k, ((const Iron_ReturnStmt *)n)->value)) r->k->bad = true;
+    }
+    return !r->k->bad;
+}
+
+static void own_returns_post(Iron_Visitor *v, Iron_Node *n) {
+    if (is_closure_node(n)) ((OwnReturns *)v->ctx)->closures--;
+}
+
+/* Reads the names, and what they lead to, until none is left. */
+static bool own_all(Own *k) {
+    ptrdiff_t given = 0, results = 0;
+    for (bool more = true; more && !k->bad;) {
+        more = false;
+        for (ptrdiff_t i = 0; !k->bad && i < arrlen(k->names); i++) {
+            const Iron_Node *d = k->names[i].decl;
+            if (k->names[i].read) continue;
+            more = true;
+            k->names[i].read = true;
+            k->at = k->names[i];
+            /* A parameter the calls on the way do not give is the caller's. */
+            if (d->kind == IRON_NODE_PARAM || d->kind == IRON_NODE_METHOD_DECL) {
+                bool known = false;
+                for (ptrdiff_t g = 0; g < arrlen(k->given); g++) known |= k->given[g].param == d;
+                if (!known) k->bad = true;
+            }
+            k->closures = k->lambdas = 0;
+            arrsetlen(k->parents, 0);
+            Iron_Visitor v = { k, own_visit, own_post };
+            if (!k->bad) iron_ast_walk((Iron_Node *)k->at.body, &v);
+        }
+        for (; !k->bad && results < arrlen(k->results); results++) {
+            more = true;
+            k->at = (OwnName){ .body = k->results[results] };
+            OwnReturns r = { .k = k };
+            Iron_Visitor v = { &r, own_returns_visit, own_returns_post };
+            iron_ast_walk((Iron_Node *)k->at.body, &v);
+            if (!r.returns) k->bad = true;
+        }
+        /* The values of the parameters that are names, in the end. */
+        for (given = 0; !k->bad && given < arrlen(k->given); given++) {
+            Given g = k->given[given];
+            bool named = false;
+            for (ptrdiff_t i = 0; !named && i < arrlen(k->names); i++) named = k->names[i].decl == g.param;
+            if (!named || g.made) continue;
+            k->at = g.in;
+            ptrdiff_t before = arrlen(k->names) + arrlen(k->given) + arrlen(k->results);
+            if (!own_value(k, g.value)) k->bad = true;
+            more |= before != arrlen(k->names) + arrlen(k->given) + arrlen(k->results);
+        }
+    }
+    return !k->bad;
+}
+
+bool iron_borrow_reach_stays(Iron_BorrowFunc *fn, Iron_Program *program,
+                             const Iron_BorrowSummaries *summaries, Iron_Arena *arena, const Iron_Symbol *sym,
+                             const void *object, const Iron_Node *spawn, Iron_Node *const *beside) {
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!fn || !fn->decl || !d || (d->kind != IRON_NODE_FOR && !local_value(d))) return false;
+    Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena };
+    Stay time = { .c = &c, .spawn = spawn };
+    for (ptrdiff_t i = 0; i < arrlen(beside); i++) hmput(time.beside, (const Iron_Node *)beside[i], 1);
+    bool stays = false;
+    /* A name that outlives the turn that starts the task: a use after the
+     * task is one before the next. */
+    for (int turn = spawn ? 1 : 0; turn >= 0; turn--) {
+        time.fresh_turn = turn;
+        Own k = { .c = &c, .time = &time, .want = object ? type_name_of(object) : NULL };
+        k.at = (OwnName){ .body = fn->decl, .own = true };
+        stays = own_name(&k, d, k.at) && own_all(&k);
+        bool again = k.again;
+        arrfree(k.names);
+        arrfree(k.given);
+        arrfree(k.results);
+        arrfree(k.blocks);
+        arrfree(k.parents);
+        if (!again) break;
+        stays = false;
+    }
+    hmfree(time.beside);
+    ctx_release(&c);
+    return stays;
+}
+
 static bool block_leaves_task(const Ctx *c, const Iron_Node *block) {
     const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, block);
     return !s || s->detaches;
@@ -6919,7 +7414,7 @@ void iron_borrow_call_shared_writes(Iron_Program *program, Iron_BorrowFunc *fn,
     call_accesses(&c, call, &acc);
     for (ptrdiff_t i = 0; i < arrlen(acc); i++)
         if (!acc[i].x && !acc[i].reads && acc[i].type)
-            arrput(*objects, ((Iron_SharedObject){ acc[i].type, acc[i].table }));
+            arrput(*objects, ((Iron_SharedObject){ acc[i].type, acc[i].table, acc[i].root }));
     arrfree(acc);
     ctx_release(&c);
 }
@@ -6928,7 +7423,7 @@ void iron_borrow_type_shared_objects(const Iron_Type *t, Iron_SharedObject **obj
     Reached *found = NULL;
     reached_of(t, false, &found);
     for (ptrdiff_t i = 0; i < arrlen(found); i++)
-        arrput(*objects, ((Iron_SharedObject){ found[i].type, found[i].table }));
+        arrput(*objects, ((Iron_SharedObject){ found[i].type, found[i].table, NULL }));
     arrfree(found);
 }
 
