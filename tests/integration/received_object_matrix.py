@@ -253,18 +253,6 @@ def cells():
     return out
 
 
-# Refused though correct (#3873): the proof that an object is the function's own
-# does not follow what a function value returns. The same programs with a field
-# in place of the channel are refused as well. A cell that is accepted is to be
-# taken off.
-UNPROVEN = ('function_returns_it.*.named.*', 'function_returns_it_there.*.named.*')
-
-
-def refused_though_correct(name):
-    # (Two reads need no proof.)
-    return any(fnmatch.fnmatch(name, p) for p in UNPROVEN) and not name.endswith('.reads.named.peek')
-
-
 def tsan(iron, path, races):
     exe = path[:-5]
     env = dict(os.environ, IRON_CFLAGS='-fsanitize=thread -g -O0', TSAN_OPTIONS='exitcode=66')
@@ -322,7 +310,7 @@ def main():
                 r = subprocess.run([ironc, 'check', f'--borrow-check={mode}', path], capture_output=True, text=True,
                                    timeout=120)
                 said = r.stdout + r.stderr
-                must = (races or refused_though_correct(name)) and mode != 'off'
+                must = races and mode != 'off'
                 if not (('error[E0379]' in said or 'error[E0380]' in said) if must else r.returncode == 0):
                     wrong.append(f'{name} ({mode}): expected {"E0379" if must else "accepted"}, '
                                  f'exit {r.returncode}\n{said[:600]}')

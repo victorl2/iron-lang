@@ -784,7 +784,7 @@ static void given_to_function(Handles *h, const Iron_Node *n, const Call *c) {
                 add_value(h, to, (Value){ .how = VALUE_INTO, .shared = true, .expr = c->args[i].expr, .received = true });
         if (f >= 0 && says_received(c) && (c->s->global_receives & slot_bit(c->args[f].slot)))
             add_value(h, to, (Value){ .how = VALUE_INTO, .shared = true, .received_global = true });
-        for (int g = 0; f >= 0 && c->told && g < c->s->handed_global_count; g++)
+        for (int g = 0; f >= 0 && says_received(c) && g < c->s->handed_global_count; g++)
             if (iron_borrow_global_given_to(&c->s->handed_globals[g], c->args[f].slot))
                 add_value(h, to, (Value){ .how = VALUE_INTO, .shared = true, .global = &c->s->handed_globals[g] });
     }
@@ -888,7 +888,7 @@ static void call_values(Handles *h, const Iron_Node *n) {
             if (says_received(&c) && (c.s->global_receives & slot_bit(c.args[f].slot)))
                 add_value(h, l->params[p], (Value){ .how = VALUE_PART, .received_global = true });
             /* And the handles of globals the callee gives it. */
-            for (int g = 0; c.told && g < c.s->handed_global_count; g++)
+            for (int g = 0; says_received(&c) && g < c.s->handed_global_count; g++)
                 if (iron_borrow_global_given_to(&c.s->handed_globals[g], c.args[f].slot))
                     add_value(h, l->params[p], (Value){ .how = VALUE_PART, .shared = true, .global = &c.s->handed_globals[g] });
         }
@@ -1682,12 +1682,18 @@ static bool function_slot(const Handles *h, int slot) {
     return p && given_back(p->resolved_type);
 }
 
+/* A call that is given a function uses what that one took out of a channel. */
+static void report_received(Handles *h, const Origin *o, const char *name, bool write) {
+    h->uses->received(h->write_ctx, h->at, o->slot < 0 ? NULL : (const Iron_Node *)param_of_slot(h, o->slot), name, write);
+}
+
 /* What was found is written. */
 static void written(Handles *h) {
     for (ptrdiff_t i = 0; i < arrlen(h->found); i++) {
         const Origin *o = &h->found[i];
         if (o->received) {
             const Iron_ObjectDecl *od = h->object;
+            if (h->uses) report_received(h, o, od && od->kind == IRON_NODE_OBJECT_DECL && od->name ? od->name : "", true);
             if (h->own && iron_borrow_add_received(h->own, o->slot, od && od->kind == IRON_NODE_OBJECT_DECL && od->name ? od->name : "",
                                                    true, h->arena))
                 h->changed = true;
@@ -1813,7 +1819,7 @@ static void call_writes(Handles *h, const Iron_Node *n) {
             if (i != f && !orders(type_of(c.args[i].expr)) && result_given(&c, i, f))
                 write_shared(h, c.args[i].expr, IRON_BORROW_SHARED_WITHIN);
         /* And with the handles of globals the callee gives it. */
-        for (int g = 0; c.told && g < c.s->handed_global_count; g++) {
+        for (int g = 0; says_received(&c) && g < c.s->handed_global_count; g++) {
             if (!iron_borrow_global_given_to(&c.s->handed_globals[g], c.args[f].slot)) continue;
             begin(h, NULL);
             found(h, (Origin){ .slot = -1, .global = &c.s->handed_globals[g] });
@@ -1905,7 +1911,8 @@ static void read_way(Handles *h, const Iron_Node *e, const char *way) {
     for (ptrdiff_t i = 0; i < arrlen(h->found); i++) {
         const Origin *o = &h->found[i];
         if (!h->own) {
-            if (!o->received && o->slot < 0 && o->global->decl)
+            if (o->received) report_received(h, o, h->object_name, false);
+            else if (o->slot < 0 && o->global->decl)
                 h->uses->read(h->write_ctx, h->at, o->global->decl, o->global->name, o->way);
             continue;
         }

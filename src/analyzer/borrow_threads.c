@@ -6725,18 +6725,15 @@ static void own_returns_post(Iron_Visitor *v, Iron_Node *n) {
  * parameter of it has the argument. */
 static bool own_run_given(Own *k, const OwnRan *ran, const Iron_Node *value, OwnName in) {
     if (!value) return false;
-    if (value->kind == IRON_NODE_IDENT) {
-        const Iron_Symbol *sym = ((const Iron_Ident *)value)->resolved_sym;
+    const Iron_Node *fn = iron_borrow_function_value(value);   /* (`val k = func() ..`, `val k = f` too) */
+    if (fn && fn->kind == IRON_NODE_PARAM) {
         /* One more parameter: the calls that give it are met too. */
-        if (sym && sym->decl_node && sym->decl_node->kind == IRON_NODE_PARAM) {
-            bool known = false;
-            if (own_callers(k, sym->decl_node)) return false;
-            for (ptrdiff_t g = 0; g < arrlen(k->given); g++) known |= k->given[g].param == sym->decl_node;
-            return known && own_ran(k, (OwnRan){ sym->decl_node, ran->call, ran->at, ran->result });
-        }
+        bool known = false;
+        if (own_callers(k, fn)) return false;
+        for (ptrdiff_t g = 0; g < arrlen(k->given); g++) known |= k->given[g].param == fn;
+        return known && own_ran(k, (OwnRan){ fn, ran->call, ran->at, ran->result });
     }
     const Iron_FuncDecl *named = own_named_function(k, value);
-    const Iron_Node *fn = iron_borrow_function_value(value);   /* (`val k = func() ..` too) */
     const Iron_LambdaExpr *le = fn && fn->kind == IRON_NODE_LAMBDA ? (const Iron_LambdaExpr *)fn : NULL;
     if (!named && !le) return false;
     Iron_Node **params = le ? le->params : named->params;

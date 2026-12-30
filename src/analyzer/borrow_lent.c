@@ -146,6 +146,8 @@ typedef struct {
 typedef struct {
     Iron_BorrowGlobal  global;
     const char        *way;
+    const char        *received;   /* the object came out of a channel (of `param`, or of a global) */
+    bool               write;
     const Iron_Node   *param;
     bool               within;
 } GivenUse;
@@ -1331,6 +1333,24 @@ static void objects_received(Lent *c, const Iron_Type *t, const char *name, cons
     arrfree(all);
 }
 
+/* The same of the channels of every global. */
+static void objects_of_channels(Lent *c, const char *name, const Iron_Type ***out) {
+    int total = c->program->decl_count + c->program->prelude_decl_count;
+    for (int g = 0; g < total; g++) {
+        const Iron_Node *decl = c->program->decls[g];
+        if (!is_global(decl)) continue;
+        const Iron_ValDecl *vd = decl->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)decl : NULL;
+        for (int b = 0; b < (vd && vd->binding_count ? vd->binding_count : 1); b++)
+            objects_received(c, iron_borrow_global_type(decl, !vd ? ((const Iron_VarDecl *)decl)->name
+                                                              : vd->binding_count ? vd->binding_names[b] : vd->name),
+                             name, out);
+    }
+}
+
+static bool given_function(const Iron_Node *n);
+static int param_index(const Iron_Node *owner, const void *id);
+static const GivenUse *given_of(Lent *c, const Iron_Node *n);
+
 /* What the call at `n` does to the objects it takes out of a channel it is
  * given, or out of a global one (#3898): whoever sent them may have put them
  * in a global too. */
@@ -1344,16 +1364,7 @@ static void received_uses(Lent *c, const Iron_Node *n, Use **out) {
         if (u->value) {
             objects_received(c, type_of(u->value), u->name, &objects);
         } else {
-            int total = c->program->decl_count + c->program->prelude_decl_count;
-            for (int g = 0; g < total; g++) {
-                const Iron_Node *decl = c->program->decls[g];
-                if (!is_global(decl)) continue;
-                const Iron_ValDecl *vd = decl->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)decl : NULL;
-                for (int b = 0; b < (vd && vd->binding_count ? vd->binding_count : 1); b++)
-                    objects_received(c, iron_borrow_global_type(decl, !vd ? ((const Iron_VarDecl *)decl)->name
-                                                                      : vd->binding_count ? vd->binding_names[b] : vd->name),
-                                     u->name, &objects);
-            }
+            objects_of_channels(c, u->name, &objects);
         }
         const Iron_Ident *id = u->value ? root_ident(u->value) : NULL;
         /* `cur` is written while the task, which writes it as `ch.recv()`, .. */
@@ -1373,6 +1384,21 @@ static void received_uses(Lent *c, const Iron_Node *n, Use **out) {
         arrfree(objects);
     }
     arrfree(uses);
+    const GivenUse *given = n->kind != IRON_NODE_METHOD_CALL || !iron_borrow_run_block(n)
+                                ? (given_function(n) ? given_of(c, n) : NULL) : NULL;
+    for (ptrdiff_t i = 0; i < arrlen(given); i++) {
+        const GivenUse *w = &given[i];
+        const Iron_Type **objects = NULL;
+        if (!w->received) continue;
+        if (w->param) objects_received(c, ((const Iron_Param *)w->param)->resolved_type, w->received, &objects);
+        else objects_of_channels(c, w->received, &objects);
+        d.text = "a channel";
+        for (ptrdiff_t k = 0; k < arrlen(objects); k++)
+            add_use(&d, (Place){ .root = ROOT_SHARED, .id = shared_decl(objects[k]), .type = objects[k], .name = d.text,
+                                 .open = true, .renamed = true, .by_pointer = true, .by_handle = true, .fresh_in = c->fn },
+                    w->write, false);
+        arrfree(objects);
+    }
 }
 
 /* The objects the global leads to (stb_ds). One that a stub names and does not
@@ -1488,8 +1514,10 @@ static void use_result(Doing *d, const Iron_Node *param, bool within, bool write
 static void use_function_value(Doing *d, const Iron_Node *f, bool given) {
     const Iron_Type *t = bare(type_of(f));
     const Iron_Node *held = iron_borrow_function_value(f);
-    /* (whoever runs it reads what it returns, whatever it was held to) */
-    if (given && held && held->kind == IRON_NODE_PARAM) use_result(d, held, false, false);
+    /* (whoever runs it reads what it returns, whatever it was held to; what a
+     * parameter of a lambda is given is followed: use_given) */
+    if (given && held && held->kind == IRON_NODE_PARAM && param_index(d->c->fn->decl, held) >= 0)
+        use_result(d, held, false, false);
     if (t && t->kind == IRON_TYPE_FUNC && t->func.is_threadsafe) return;
     if (held && held->kind == IRON_NODE_LAMBDA) return;
     if (!held) held = iron_borrow_global_callee(d->c->summaries, f);
@@ -1680,24 +1708,48 @@ static void add_given_read(void *ctx, const Iron_Node *at, const Iron_Node *glob
                                    .way = iron_arena_strdup(((Lent *)ctx)->arena, way, strlen(way)) });
 }
 
+static void add_given_received(void *ctx, const Iron_Node *at, const Iron_Node *param, const char *name, bool write) {
+    put_given(ctx, at, (GivenUse){ .param = param, .write = write,
+                                   .received = iron_arena_strdup(((Lent *)ctx)->arena, name, strlen(name)) });
+}
+
 static void add_result(void *ctx, const Iron_Node *at, const Iron_Node *param, bool within) {
     put_given(ctx, at, (GivenUse){ .param = param, .within = within });
+}
+
+/* Is the call given a function, or a value that holds one? */
+static bool given_function(const Iron_Node *n) {
+    Iron_Node *const *args = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->args
+                           : n->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)n)->args
+                                                              : ((const Iron_ConstructExpr *)n)->args;
+    int argc = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->arg_count
+             : n->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)n)->arg_count
+                                                : ((const Iron_ConstructExpr *)n)->arg_count;
+    bool yes = n->kind == IRON_NODE_METHOD_CALL &&
+               iron_borrow_type_holds_function(type_of(((const Iron_MethodCallExpr *)n)->object));
+    for (int i = 0; !yes && i < argc; i++) yes = args[i] && iron_borrow_type_holds_function(type_of(args[i]));
+    return yes;
 }
 
 /* `ap(poke)` and `ap(get)`: what the call does with the global whose handle
  * `ap` gives to the one, or gets from the other. No argument names it, so
  * borrow_handles.c says which it is. Asked of a call that is
  * given a function, or a value that holds one. */
-static void use_given(Doing *d, const Iron_Node *n) {
-    Lent *c = d->c;
+static const GivenUse *given_of(Lent *c, const Iron_Node *n) {
     if (!c->given_built) {
         c->given_built = true;
         iron_borrow_given_uses(c->fn->decl, c->summaries, c->arena,
-                               &(Iron_BorrowGivenUses){ add_given, add_result, add_given_read, c });
+                               &(Iron_BorrowGivenUses){ add_given, add_result, add_given_read, add_given_received, c });
     }
     ptrdiff_t i = hmgeti(c->given, n);
-    for (ptrdiff_t k = 0; i >= 0 && k < arrlen(c->given[i].value); k++) {
-        const GivenUse *w = &c->given[i].value[k];
+    return i < 0 ? NULL : c->given[i].value;
+}
+
+static void use_given(Doing *d, const Iron_Node *n) {
+    const GivenUse *given = given_of(d->c, n);
+    for (ptrdiff_t k = 0; k < arrlen(given); k++) {
+        const GivenUse *w = &given[k];
+        if (w->received) continue;   /* (received_uses) */
         if (w->param) use_result(d, w->param, w->within, true);
         else if (!w->way) use_changed_global(d, &w->global, true, false);
         else
@@ -1752,11 +1804,7 @@ static void use_call(Doing *d, const Iron_Node *n) {
     if (iron_borrow_key_methods(c->summaries, n, keys))
         for (int i = 0; i < 2; i++)
             if (keys[i]) use_globals(d, iron_borrow_summary_of(c->summaries, keys[i]), keys[i]);
-    bool functions = n->kind == IRON_NODE_METHOD_CALL &&
-                     iron_borrow_type_holds_function(type_of(((const Iron_MethodCallExpr *)n)->object));
-    for (int i = 0; !functions && i < argc; i++)
-        functions = args[i] && iron_borrow_type_holds_function(type_of(args[i]));
-    if (functions) use_given(d, n);
+    if (given_function(n)) use_given(d, n);
     /* (a function value the code shows to be one function) */
     const Iron_Node *named = held && held->kind == IRON_NODE_FUNC_DECL && value ? held : target;
     Iron_Node **params = NULL;

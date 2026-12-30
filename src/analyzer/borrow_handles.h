@@ -31,11 +31,14 @@ void iron_borrow_handle_writes(const Iron_Node *decl, const Iron_BorrowSummaries
  * `ap(k)`, where `k` is, or holds, the function and `param` the parameter it
  * came in. `within`: the write may be of any object reached from the result,
  * not only of the one it is a handle to. `read`: a call that is given a
- * function reads what that one hands out of the global, on the way `way`. */
+ * function reads what that one hands out of the global, on the way `way`.
+ * `received`: it uses an object of that name ("": any) that came out of a
+ * channel of `param`, or of a global (NULL). */
 typedef struct {
     Iron_BorrowHandleWrite write;
     void (*result)(void *ctx, const Iron_Node *at, const Iron_Node *param, bool within);
     void (*read)(void *ctx, const Iron_Node *at, const Iron_Node *global, const char *name, const char *way);
+    void (*received)(void *ctx, const Iron_Node *at, const Iron_Node *param, const char *name, bool write);
     void *ctx;
 } Iron_BorrowGivenUses;
 void iron_borrow_given_uses(const Iron_Node *decl, const Iron_BorrowSummaries *table, Iron_Arena *arena,

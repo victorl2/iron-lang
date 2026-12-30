@@ -95,6 +95,42 @@ def refused(kind, way, place, other, beside):
     return kind != 'race' and way == 'made' and (not beside or kind == 'own' and other == 'peek') or kind == 'own' and other == 'stmt' and place != 'callee'
 
 
+# Other ways to come to it: (declarations, the statement beside a task that
+# uses `z`). `cur` and `b` are the object of `z` in the race, and others in the
+# twin.
+GET = 'func get() -> shared Acc { return cur }\nfunc ap(f: func() -> shared Acc) { bump(f()) }\nfunc rd(f: func() -> shared Acc) { see(f()) }\n'
+CPS = GET + 'func cps(f: func() -> shared Acc, c: func(func() -> shared Acc) -> Void) { c(f) }\n'
+IFACE = GET + ('interface Runs { func go(g: func(shared Acc) -> Void) }\nobject One impl Runs {\n    var n: Int\n    init() { self.n = 0 }\n'
+               '    func go(g: func(shared Acc) -> Void) {\n        self.n += 1\n        g(get())\n    }\n}\n')
+CHAN = GET + ('val SENT = Channel[shared Acc](2)\nfunc took() -> shared Acc {\n    val x = SENT.recv()\n    if x != null { return x }\n'
+              '    return shared Acc(1)\n}\n')
+NAMED = GET + ('object Made {\n    val n: Int\n    init of(g: func(shared Acc) -> Void) {\n        self.n = 1\n        g(get())\n    }\n}\n')
+LAMBDA = 'func(k: func() -> shared Acc) { %s(k) }'
+MORE = {
+    'iface':          (IFACE, 'var r: Runs = One()\nr.go(bump)'),
+    'iface_reads':    (IFACE, 'var r: Runs = One()\nr.go(see)'),
+    'iface_param':    (IFACE + 'func hand(var r: Runs, g: func(shared Acc) -> Void) { r.go(g) }\n', 'var r: Runs = One()\nhand(r, bump)'),
+    'named_init':     (NAMED, 'val m = Made.of(bump)\nprintln("{m.n}")'),
+    'channel':        (CHAN, 'SENT.send(cur)\nap(func() -> shared Acc { return took() })'),
+    'channel_reads':  (CHAN, 'SENT.send(cur)\nrd(func() -> shared Acc { return took() })'),
+    'lambda_param':   (CPS, 'cps(get, ' + LAMBDA % 'ap' + ')'),
+    'lambda_param_reads': (CPS, 'cps(get, ' + LAMBDA % 'rd' + ')'),
+    'lambda_local':   (CPS, 'val l = ' + LAMBDA % 'rd' + '\nl(get)'),
+    'lambda_each':    (CPS, 'val l = [get]\nl.forEach(' + LAMBDA % 'rd' + ')'),
+    'lambda_captured': (CPS, 'cps(func() -> shared Acc { return b }, ' + LAMBDA % 'rd' + ')'),
+    'renamed':        (GET + 'func ren(f: func() -> shared Acc) {\n    val k = f\n    ap(k)\n}\nfunc go(b: shared Hold) { ren(func() -> shared Acc { return b.a }) }\n',
+                       'val h = shared Hold(b)\ngo(h)'),
+}
+
+
+def more():
+    for name, (decls, code) in MORE.items():
+        for kind in ('race', 'own'):
+            body = ('val z = shared Acc(0)\nval b = ' + ('z' if kind == 'race' else 'shared Acc(1)') + '\ncur = b\n'
+                    'val t = spawn("t") {\n    bump(z)\n    return 0\n}\n' + code + '\nawait t')
+            yield kind, 'more.' + name, PRELUDE + decls + 'func main() {\n' + pad(body) + '\n}\n'
+
+
 def pad(text, n=4):
     return '\n'.join(' ' * n + l for l in text.strip('\n').split('\n'))
 
@@ -148,7 +184,7 @@ def main():
     ap.add_argument('--names', help='a file with the names of the programs to take')
     a = ap.parse_args()
     ironc = os.path.abspath(a.ironc)
-    cells = [c for c in cells_of() if a.k in f'{c[0]}.{c[1]}']
+    cells = [c for c in [*more(), *cells_of()] if a.k in f'{c[0]}.{c[1]}']
     if a.names:
         names = set(open(a.names).read().split())
         cells = [c for c in cells if f'{c[0]}.{c[1]}' in names]
@@ -183,7 +219,7 @@ def main():
             cmd = [ironc, 'check', path] + ([] if mode == 'default' else [f'--borrow-check={mode}'])
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             codes = sorted({l[6:11] for l in (r.stdout + r.stderr).split('\n') if l.startswith('error[')})
-            way, _, place, other, *beside = cell.split('.')
+            way, _, place, other, *beside = cell.split('.') + ([''] * 2 if cell.startswith('more.') else [])
             if kind == 'race' or refused(kind, way, place, other, beside):
                 ok = r.returncode != 0 and bool(codes) and set(codes) <= {'E0379', 'E0380'}
             else:
