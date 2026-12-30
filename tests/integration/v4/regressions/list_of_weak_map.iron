@@ -53,10 +53,10 @@ func main() {
     nested.put(1, lit.take())
     println("{nested.len()}")
 
-    // Optional and list values of weak handles inside the map.
-    var os: [Map[String, weak P2?]] = []
-    var om = Map[String, weak P2?]()
-    om.put("x", null)
+    // Empty weak handles and lists of weak handles inside the map.
+    var os: [Map[String, weak P2]] = []
+    var om = Map[String, weak P2]()
+    om.put("x", weak null)
     os.push(om.take())
     println("{os.len()} {os[0].len()}")
     var ls: [Map[String, [weak P2]]] = []

@@ -1103,6 +1103,8 @@ typedef struct {
      * (`self.x`) or a method is called on it (`self.m()`): not a use of the
      * object as a whole (E0249 in an `init`, #3241). */
     bool                names_part;
+    /* Receiver written by inference for B.of(v) or B.init(v). */
+    bool                inferred_init;
 } Iron_Ident;
 
 typedef struct {
@@ -1270,6 +1272,8 @@ typedef struct {
     /* Parsed from compiler-generated source (see Iron_MethodCallExpr):
      * may assign a `val` field of a local being built (#455). */
     bool               is_generated;
+    /* A reflected field read x.(f), distinct from x.name in a copied default. */
+    bool               via_reflection;
     /* The parser cannot distinguish `Enum.lowercase_variant` from a static
      * member access. The resolver uses this bit to reinterpret the node once
      * it knows that the receiver names an enum. */
