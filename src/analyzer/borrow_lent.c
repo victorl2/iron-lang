@@ -1463,8 +1463,8 @@ typedef struct {
 } Copies;
 
 /* Every use of a global's name but one that reaches into what it holds may
- * give its handle another name: `g.f`, and `g.m()` of a method written for
- * the object, which has no handle to it. */
+ * give its handle another name: `g.f`, and `g.m()` of a method of the
+ * object, written or built in, which has no handle to it. */
 static bool copies_visit(Iron_Visitor *v, Iron_Node *n) {
     Copies *k = v->ctx;
     const Iron_Node *parent = arrlen(k->parents) ? arrlast(k->parents) : NULL;
@@ -1477,6 +1477,7 @@ static bool copies_visit(Iron_Visitor *v, Iron_Node *n) {
     if (parent && parent->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)parent)->object == n) {
         const Iron_Node *target = iron_borrow_call_target(k->c->summaries, parent);
         if (target && target->kind == IRON_NODE_METHOD_DECL) return true;
+        if (iron_loan_rc_table_call(parent, n)) return true;
     }
     hmput(k->c->copied, iron_borrow_global_key(sym->decl_node, sym->name), 1);
     return true;

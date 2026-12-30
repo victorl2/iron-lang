@@ -1,0 +1,39 @@
+-- #3835: an error in every build, with the checker off too. The method behind
+-- the interface writes one string, under a lock that is not the same for all.
+object Page {
+    var s: String
+    init() { self.s = "" }
+    func set(i: Int) { self.s = "a string long enough to be on the heap {i}" }
+}
+
+interface Loud { readonly func shout(i: Int) }
+object Horn impl Loud {
+    val volume: Int
+    init(v: Int) { self.volume = v }
+    readonly func shout(i: Int) { write(i + self.volume) }
+}
+
+val A = Mutex(0)
+val B = Mutex(0)
+val page = shared Page()
+
+func write(i: Int) { page.set(i) }
+
+val horn: Loud = Horn(1)
+
+func turn(i: Int) {
+    if i % 2 == 0 {
+        val g = A.lock()
+        horn.shout(i)
+    } else {
+        val g = B.lock()
+        horn.shout(i)
+    }
+}
+
+func main() {
+    for i in range(8) parallel {
+        for r in range(200000) { turn(i) }
+    }
+    println("{page.s.len()}")
+}
