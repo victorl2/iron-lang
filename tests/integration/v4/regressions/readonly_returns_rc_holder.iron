@@ -9,15 +9,15 @@ object Data {
     }
 }
 
-object View {
+object CellView {
     val data: shared Data
     val label: String
 }
 
 object Doc {
     val data: shared Data
-    readonly func view() -> View {
-        return View(self.data, "view")
+    readonly func view() -> CellView {
+        return CellView(self.data, "view")
     }
     readonly func handle() -> shared Data {
         return self.data

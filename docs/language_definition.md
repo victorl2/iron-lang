@@ -165,6 +165,17 @@ also significant in one place: in `X.Y(args)` and `X.Y`, an uppercase `X`
 makes the expression a possible enum variant construction; the resolver
 distinguishes it from a method call or field access (section 3.6).
 
+<!-- unreleased -->
+A top-level declaration cannot use a built-in type name (E0201). This
+applies to objects, interfaces, enums, functions and global bindings,
+including private declarations and individual names in a destructuring
+`val`. The names are `Int`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt`,
+`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float`, `Float32`, `Float64`,
+`Bool`, `String`, `Void`, `Simd`, `Mask`, `Task`, `View`, `ViewMut`, `Bytes`
+and `Self`. For example, rename `object View` to `object CellView`.
+Local bindings, fields and enum variants can still use these names.
+<!-- /unreleased -->
+
 The following words are keywords and cannot be used as identifiers:
 
 ```text
@@ -3115,6 +3126,13 @@ whatever the callee does with it. An object reached through a `shared` or
 part of the parameter. A function writes a global, so that a `pure` method
 may not call it (`E0242`), when it or a function it calls does one of
 these to a global `var`.
+<!-- unreleased -->
+A `pure` method can call a static function under the same rule as a
+top-level function. Neither the function nor what it calls may perform
+I/O or write a global (`E0242`). For a function implemented by the runtime
+the compiler uses its declared capabilities (5.11). Calling an instance
+method as `T.m(x)` still requires a `pure` method.
+<!-- /unreleased -->
 The modifiers are only valid inside object, patch
 and interface bodies (`E0245`), and `init` takes none.
 <!-- unreleased -->
@@ -3970,7 +3988,8 @@ Everything else in section 9 (strings, lists, `Result`, `ParseError`,
 `RangeError`, `IOError`, `Box`,
 `Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `Ptr`)
 and the vector types of section 2.10 are available without an import.
-`import simd` is still accepted and makes nothing available.
+<!-- unreleased -->There is no standard module named `simd`. Remove `import simd` (E0209).
+Use `Simd[T, N]` and `Mask[T, N]` directly.<!-- /unreleased --><!-- released: `import simd` is still accepted and makes nothing available. -->
 
 A standard library import is per package, not per file: a module imported
 by one file of a package is usable in every file of it, and the other
@@ -3989,7 +4008,12 @@ Functions, extern functions, objects, patches, interfaces, enums and global
 bindings are private to their file unless marked `pub`; global bindings use
 `pub val` and `pub var`. Using a private declaration from another file of
 the package is an error (`E0320`); for an interface that is naming it in a
-type, an `impl` list or the bound of a generic parameter. Object members are private to the declaring
+type, an `impl` list or the bound of a generic parameter.<!-- unreleased -->
+Naming a private object, enum or interface in a type, an `is` test or a
+patch also counts as a use. A caller can hold a value returned by a public
+function and pass it back without naming its type. An interface default
+may use the private members of its own implementor. For other types the
+rules of the file containing the default apply.<!-- /unreleased --> Object members are private to the declaring
 file unless marked `pub` (section 5.3). The word `private` is not accepted
 (`E0101`). Visibility does not make names local: all files of a package
 share one namespace, so two files may not declare the same top-level name,
@@ -5095,11 +5119,17 @@ that is copied implicitly (a number, a `Bool`, a string, an enum, a fixed
 array or bounded vector, a function value, a `shared` or weak handle, an
 optional of one of these) it gives the value, as naming it does, so a
 `shared` handle's `copy()` is another reference to the same object; an
-optional list gives `null` or a copy of the list. A generic body can
+optional list gives `null` or a copy of the list. <!-- unreleased -->A generic body can store a copy of a parameter `v: T` as another `T` when
+`v.copy()` returns `T`. An object's own method named `copy` still runs,
+including through a `shared` handle to it. On a `shared [T]`, `shared Map`
+or `shared Set`, `copy()` copies the collection. For example, if `h` is
+a `shared [Int]`, `h.copy()` gives a separate `[Int]`. Use `h` itself
+for another handle to the same list. To store the handle in a generic
+container that calls `v.copy()`, wrap it in an object.<!-- /unreleased --><!-- released: A generic body can
 therefore store a parameter of any type with `v.copy()`. Three receivers
 keep a `copy` of their own: an object that declares a method named `copy`
 (also through a `shared` handle to it), and a `shared [T]`, `shared Map` or
-`shared Set`, whose `copy()` copies the collection. An enum, a fixed
+`shared Set`, whose `copy()` copies the collection. --> An enum, a fixed
 array or a bounded vector that holds an interface value is not copied by
 naming it (6.8): its `copy()` copies each part, as an object's does. An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
@@ -9051,6 +9081,60 @@ The checker reports none of these: the programs are accepted with and
 without borrow checking.
 
 <!-- unreleased -->
+What the match is lent is the value as it was matched. A method that
+changes the value where it lies, called on the place while an arm runs, is
+not seen through the binding, and a `nocopy` object is one object: the
+binding would show a connection as open that the arm has closed. So an arm
+may not read its binding after such a change:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+
+func main() {
+    var links: [Link] = [Tcp()]
+    match links[0] {
+        Tcp(t) -> {
+            links[0].close()
+            println("{t.usable()}")
+        }
+    }
+}
+```
+
+Read the binding first, or read the place (`links[0].usable()`) after the
+change. The rule is the one for a variable, above: the change may be made by
+a function or a method the arm calls, "after" follows the order of
+evaluation, an index is not compared unless both are numbers and no element
+was moved, and the error is one of every build when the change names the same variable. A change
+through another handle to the object that holds the place is `E0377` where
+borrow checking is on. Giving the place another value is not such a change,
+as said above, nor is anything done to the place after the arm itself
+assigned it. An implementor of numbers and Strings alone is the value that
+was matched, as a copy would be, and is not reported. A change that the
+checker cannot follow, by a function value whose body is not known or by a
+function of a library, is not reported, and the binding then shows the value
+as it was.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A subject read through a view (`match v[0]`, `match v[i].shape`,
 `match d.shapes.view()[0]`) is lent in the same way, where the array or the
 list keeps it. The view does not pin the list it is of.
@@ -11667,8 +11751,13 @@ with a capacity above 2147483647", which names the line of the call and
 the capacity given.
 `ch.send(v)` blocks while the channel is full and `ch.recv()` blocks while
 it is empty. Channels are `nocopy` and <!-- unreleased -->are released<!-- /unreleased --><!-- released: are closed --> when their
-owner goes out of scope; there is <!-- unreleased -->no<!-- /unreleased --><!-- released: no explicit close and no --> non-blocking
-receive.<!-- unreleased --> In a task that can be asked to stop, `ch.recv_or_stop()` and
+owner goes out of scope; there is <!-- unreleased -->a<!-- /unreleased --><!-- released: no explicit close and no --> non-blocking
+receive.<!-- unreleased --> `ch.recv_timeout(ms: Int) -> T?` takes the oldest item,
+waiting up to `ms` milliseconds. Zero or less checks the queue without waiting.
+It gives `null` on timeout or when the channel is closed and empty. To send
+an optional value, wrap it in an object or an enum so that a timeout and a
+message are distinct (`E0220`).
+In a task that can be asked to stop, `ch.recv_or_stop()` and
 `ch.send_or_stop(v)` end the wait when it is (section 7.6).<!-- /unreleased --> A channel owns the items it holds as a map owns its values
 (section 9.10): `send` takes its argument like `put` (a list, map or set
 binding, or an object holding one, is `E0328`: send `xs.copy()` or
@@ -11713,6 +11802,7 @@ func main() {
 |---|---|
 | `ch.send(v)` | stops the program: `send on a closed channel`, with the line of the call. So does a `send` that is waiting for room when the channel is closed: its value would be lost |
 | `ch.recv()` | gives the items still queued, in order. With none left, also when it is waiting for one, it stops the program: `recv on a closed channel that is empty` |
+| `ch.recv_timeout(ms) -> T?` | takes an item if one remains, otherwise gives `null` immediately |
 | `ch.next() -> T?` | gives the items still queued, in order, and then `null` |
 | `ch.recv_or_stop() -> T?` | the same, and `null` at once in a task that was asked to stop (7.6); `Tasks.cancelled()` tells which it was |
 | `ch.send_or_stop(v) -> Bool` | gives `false`, also when it is waiting for room, and the value is dropped |
@@ -12209,7 +12299,7 @@ sees the last write to the same place that happens before it. The edges:
 |------|-----------|
 | `spawn` | everything before the `spawn` (or the parallel `for`) happens before the first statement of the task's body; for a spawn statement on a pool (7.1) as for a bound spawn |
 | `await` | everything the task's body did happens before `await` returns; every iteration of a parallel `for` happens before the statement after the loop |
-| `Channel` | a `send` happens before the `recv` that takes its value; the values of one sender arrive in the order it sent them; when the channel is full, the `recv` that makes room happens before the waiting `send` returns<!-- unreleased -->. The `close` that closes the channel happens before a `next` or a `recv_or_stop` that gives `null` because no more items come<!-- /unreleased --> |
+| `Channel` | a `send` happens before the `recv` that takes its value; the values of one sender arrive in the order it sent them; when the channel is full, the `recv` that makes room happens before the waiting `send` returns<!-- unreleased -->. A `recv_timeout` that takes an item orders the same operations as `recv`. A timeout orders nothing. The `close` that closes the channel happens before a `next`, `recv_timeout` or `recv_or_stop` that gives `null` because no more items come<!-- /unreleased --> |
 | `Mutex` | releasing a guard (when it leaves scope, 7.3) happens before the next `lock()` of the same mutex returns |
 | `RWLock` | releasing a write guard happens before every later `read()` or `write()` returns; releasing a read guard happens before a later `write()` returns |
 | `AtomicInt`, `AtomicBool` | every operation is sequentially consistent: all of them take place in one order that every thread sees, and a store happens before each load that reads its value, so what the storing thread did before it is seen after the load |
