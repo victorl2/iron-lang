@@ -706,10 +706,10 @@ func hbs(m: shared Mutex[shared Bs]) { for i in range(10000) { m.lock().get().s.
     pair = 'for i in range(5) { use(k) }', 'for i in range(5) { use(k) }'
     for name, body in (('kept', 'val s = m.lock().get()\n    for i in range(10000) { s.up() }'),
                        ('gives_out', 'val c = m.lock().get().cell()\n    val own = Mutex(0)\n    for i in range(10000) {\n        own.lock().set(i)\n        c.v += 1\n    }')):
-        GAPS['many.interface_' + name] = (3871, program(CELL + kept % body, 'c.v = 1\nval k = shared Mutex(ms())', beside(*pair)))
-    GAPS['many.interface_linked_where_made'] = (3871, program(
+        two('interface_' + name, 'val k = shared Mutex(ms())', kept % body, sides=pair)
+    REJECT['many.interface_linked_where_made'] = program(
         CELL + ish + 'func make() -> shared Ei {\n    val x = shared Cell(0)\n    val e = shared Ei(Mutex(ms()), Mutex(ms()))\n    e.a.lock().get().link(x)\n    e.b.lock().get().link(x)\n    return e\n}\n',
-        'c.v = 1\nval e = make()', beside(*both)))
+        'c.v = 1\nval e = make()', beside(*both))
 
     # What a private value is made of is asked of the code that makes it: a
     # lock that other code makes changes nothing.

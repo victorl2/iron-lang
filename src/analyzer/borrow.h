@@ -396,8 +396,11 @@ bool iron_borrow_type_inert(const struct Iron_Type *t);
 /* May a value of the type lead to an object of the declaration `object`
  * through a handle? True for whatever does not show what it holds. */
 bool iron_borrow_type_may_hold(const struct Iron_Type *t, const void *object);
+/* Is it what `lock()`, `read()` or `write()` of a lock gives? */
+bool iron_borrow_is_guard(const struct Iron_Type *t);
 /* What interface values and closures of the program reach, as one number:
- * the result cache keys every function with a task or a send on it. */
+ * the result cache keys every function with a task, a send or a lock's
+ * guard on it. */
 uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program, const struct Iron_BorrowSummaries *summaries);
 /* Which interfaces only have values without a lock in them, as one number:
  * the turns of a parallel for are read by it (type_lock_free). */

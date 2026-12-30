@@ -1237,11 +1237,10 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
             const Iron_Type *rt = mc->object && is_typed_expr(mc->object->kind)
                                       ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-            /* What a read guard hands out may hold an interface value, and
-             * whether a method of it can write is for its implementors to
-             * say (guard_use_writes). */
-            if (rt && rt->kind == IRON_TYPE_OBJECT && rt->object.decl && rt->object.decl->name &&
-                strcmp(rt->object.decl->name, "RWReadGuard") == 0)
+            /* What a guard hands out may hold an interface value, and what
+             * that reaches, and may write, is for its implementors to say
+             * (guard_scan_visit). */
+            if (mc->method && strcmp(mc->method, "get") == 0 && iron_borrow_is_guard(rt))
                 k->cur_has_task = true;
             name_method(k, rt, mc->method);
             /* What the rules read at this call: for an interface receiver
