@@ -598,12 +598,23 @@ static const char *names_help(TypeCtx *ctx, const char *what, const char *owner,
     return r;
 }
 
+/* A constructor or static call written for the rejected declaration
+ * cannot tell us the type of its result. Keep checking its arguments. */
+static bool rejected_object_call(TypeCtx *ctx, Iron_Node *recv) {
+    if (!ctx->program || !ctx->program->rejected_objects ||
+        !recv || recv->kind != IRON_NODE_IDENT) return false;
+    Iron_Ident *id = (Iron_Ident *)recv;
+    return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE &&
+           iron_object_rejected(ctx->program, id->name) && iron_stdlib_origin_classify(id->span.filename) == 0;
+}
+
 /* A type name declared twice, typically a user type named like a standard
  * library one (`object Box`): E0201 already reports it, and every use then
  * resolved to the other declaration, so "no field 'n' on type 'Box'"
  * followed at each use (#322). */
 static bool type_name_declared_twice(TypeCtx *ctx, const char *name) {
     if (!ctx->program || !name) return false;
+    if (iron_object_rejected(ctx->program, name)) return true;
     /* Called for every field access, so the declarations are counted once
      * rather than walked per call (#1592). */
     int count = ctx->program->decl_count;
@@ -11771,6 +11782,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_CALL: {
             Iron_CallExpr *ce = (Iron_CallExpr *)node;
+            if (rejected_object_call(ctx, ce->callee)) {
+                for (int i = 0; i < ce->arg_count; i++) (void)check_expr(ctx, ce->args[i]);
+                result = ce->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             /* `p.take()` written as the call of the prelude's function
              * (check_value_take): the place is given as the optional it
              * is declared as, and what a null test found there does not
@@ -12704,7 +12720,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 ((Iron_Ident *)mc->object)->names_part = true;
                 check_partial_self(ctx, mc->object, mc->span, "method call on");
             }
-            if (narrow_refused_member_use(ctx, mc->object, mc->method, mc->span)) {
+            if (rejected_object_call(ctx, mc->object) ||
+                narrow_refused_member_use(ctx, mc->object, mc->method, mc->span)) {
                 for (int ai = 0; ai < mc->arg_count; ai++) (void)check_expr(ctx, mc->args[ai]);
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
                 mc->resolved_type = result;

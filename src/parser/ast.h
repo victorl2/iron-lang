@@ -285,6 +285,9 @@ typedef struct {
     /* Set by the type checker when some `x.take()` moves a local binding
      * (Iron_MethodCallExpr.moves_binding): the flow check of take_check.c has work to do. */
     bool          has_binding_take;
+    /* Names kept for error recovery after removing an object that
+     * redeclares one from a library (#1903). */
+    struct Iron_RejectedObject *rejected_objects;
     /* The text of each top-level declaration, those of generic instances
      * after the others (parser/decl_text.h). NULL unless the parser was
      * asked (Iron_Parser.want_text). */
