@@ -680,8 +680,8 @@ static void emit_stdlib(IronLsp_CompletionCandidate **out_arr,
      * introduce a true iteration API if the list grows. */
     static const char *const stdlib_modules[] = {
         "testing",
-        "math", "io", "time", "log", "hint", "simd", "os", "atomic", "net", "http",
-        "websocket", "url", "json", "crypto", "encoding", "mysql", "ml", "string", "list", "raylib", "decimal", "compress", "binary", "regex",
+        "math", "io", "time", "log", "hint", "os", "atomic", "net", "http",
+        "websocket", "url", "json", "crypto", "encoding", "mysql", "ml", "string", "list", "raylib", "decimal", "compress", "binary", "csv", "regex", "image", "sqlite",
     };
     size_t n = sizeof(stdlib_modules) / sizeof(stdlib_modules[0]);
     for (size_t i = 0; i < n; i++) {

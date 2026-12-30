@@ -86,7 +86,6 @@ bool iron_cc_build_key_passed(const char *key_dir, const char *key) {
 #else
 
 #include "cli/toolchain.h"
-#include "cli/version.h"
 #include "lsp/store/sha256.h"
 #include "vendor/stb_ds.h"
 
@@ -241,7 +240,6 @@ static bool flags_key(const char *clang, const char *const *flags, int nflags, c
     IlspSha256Ctx c;
     ilsp_sha256_init(&c);
     h_str(&c, CC_MANIFEST_MAGIC);
-    h_str(&c, IRON_VERSION_STRING);
     h_str(&c, IRON_TOOLCHAIN_VERSION);
     h_str(&c, iron_toolchain_host());
     h_str(&c, clang);

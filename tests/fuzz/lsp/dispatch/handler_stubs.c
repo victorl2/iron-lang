@@ -10,9 +10,8 @@
  * -- any invocation would indicate the harness accidentally started
  * routing, which is a bug in the harness itself (not the target).
  *
- * Stub surface mirrors the `extern` forward-decl block in dispatch.c
- * lines 34-98. If a plan adds a new handler to the dispatch table, the
- * linker will fail here and the maintainer must add a matching stub.
+ * test_lsp_dispatch_stubs checks this list against the handler table
+ * even when the fuzz targets are not built.
  */
 
 #include <stdatomic.h>
@@ -48,14 +47,19 @@ ILSP_FUZZ_HANDLER_STUB(ilsp_handle_didClose)
 ILSP_FUZZ_HANDLER_STUB(ilsp_handle_didSave)
 ILSP_FUZZ_HANDLER_STUB(ilsp_handle_didChangeWatchedFiles)
 ILSP_FUZZ_HANDLER_STUB(ilsp_handle_workspace_did_change_configuration)
+ILSP_FUZZ_HANDLER_STUB(ilsp_handle_workspace_folders)
 ILSP_FUZZ_HANDLER_STUB(ilsp_handle_text_document_diagnostic)
 
 /* Navigation (dispatch.c:51-68) */
+ILSP_FUZZ_HANDLER_STUB(ilsp_handle_call_hierarchy)
+ILSP_FUZZ_HANDLER_STUB(ilsp_handle_code_lens)
+ILSP_FUZZ_HANDLER_STUB(ilsp_handle_document_link)
 ILSP_FUZZ_HANDLER_STUB(ilsp_handle_text_document_declaration)
 ILSP_FUZZ_HANDLER_STUB(ilsp_handle_text_document_definition)
 ILSP_FUZZ_HANDLER_STUB(ilsp_handle_text_document_document_symbol)
 ILSP_FUZZ_HANDLER_STUB(ilsp_handle_text_document_type_definition)
 ILSP_FUZZ_HANDLER_STUB(ilsp_handle_workspace_symbol)
+ILSP_FUZZ_HANDLER_STUB(ilsp_handle_workspace_execute_command)
 ILSP_FUZZ_HANDLER_STUB(ilsp_handle_text_document_hover)
 ILSP_FUZZ_HANDLER_STUB(ilsp_handle_text_document_inlay_hint)
 ILSP_FUZZ_HANDLER_STUB(ilsp_handle_text_document_semantic_tokens_full)

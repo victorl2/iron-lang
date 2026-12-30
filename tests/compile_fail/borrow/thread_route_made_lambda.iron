@@ -1,0 +1,28 @@
+-- The lambda `make` returns starts a task with what it is given (#2557).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+func make() -> func(shared Cell) -> Void {
+    return func(c: shared Cell) {
+        spawn("t") {
+            println("task {c.v}")
+            return 0
+        }
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val f = make()
+    f(cell)
+    cell.bump()
+    println("{cell.v}")
+}

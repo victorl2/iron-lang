@@ -119,6 +119,16 @@ done
 
 none='#define IRON_OPT_PIN_CHECK() ((void)0)'
 grep -qF "${none}" "${work}/.iron-build/cost.c" && fail "cost.iron pins places and asks no pins"
+# The result of an inlined call is private, even when the program pins
+# other places. Check both exits of a Result and an optional (#3405).
+for fn in total_of total_even; do
+    b="$(body "${fn}")"
+    [ "$(grep -c 'goto inline_merge' <<< "${b}")" -ge 2 ] || fail "${fn} did not inline both returns"
+    if grep -qF 'IRON_OPT_PIN_CHECK();' <<< "${b}"; then
+        echo "${b}"
+        fail "${fn} checks the pins after returning a value"
+    fi
+done
 (cd "${work}" && cp "${dir}/nothing_pinned.iron" . && "${IRONC}" build nothing_pinned.iron --emit-c > none.log 2>&1) ||
     { cat "${work}/none.log"; fail "does not build: nothing_pinned.iron"; }
 grep -qF "${none}" "${work}/.iron-build/nothing_pinned.c" || fail "nothing_pinned.iron has pins, or asks for them"

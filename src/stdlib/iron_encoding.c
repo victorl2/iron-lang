@@ -14,7 +14,13 @@
  * 2 truncated, 3 invalid padding, and the byte offset that goes with it.
  * Every decode sets both, so a value read right after a decode is that
  * decode's. */
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct { int64_t kind; int64_t at; } EncLast;
+static IronTaskSlot enc_last_slot;
+#define enc_last (*(EncLast *)iron_task_slot(&enc_last_slot, sizeof(EncLast)))
+#else
 static _Thread_local struct { int64_t kind; int64_t at; } enc_last;
+#endif
 
 static Iron_String enc_fail(int64_t code, size_t at) {
     switch (code) {

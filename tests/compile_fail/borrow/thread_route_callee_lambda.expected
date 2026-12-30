@@ -1,0 +1,1 @@
+error[E0379]: `go`, called here, may leave a task running that reads a `shared Cell`, so the checker cannot tell it from the `Cell` used here while the task may run

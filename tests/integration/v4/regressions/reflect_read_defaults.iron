@@ -1,0 +1,99 @@
+-- What Json.decode (#3565) needs of the compiler, without the json module:
+-- `Self` inside a Result in an interface, type arguments written on a static
+-- method, a builder that starts enum and Map fields, a private type as a type
+-- argument, a nullable type argument, and `try` on an error that holds an enum
+-- inside an object.
+
+interface Readable {
+    static func read(var from: Source) -> Result[Self, Failed] {
+        var b = Fields[Self]()
+        comptime for f in fields(Self) {
+            if from.next() == f.name {
+                comptime match f.type {
+                    Int -> { b.(f) = from.at * 10 }
+                    String -> { b.(f) = "text {from.at}" }
+                    Side -> { b.(f) = Side.Buy(from.at) }
+                    Map[String, Int] -> { b.(f) = Map[String, Int]() }
+                    else -> {}
+                }
+            }
+        }
+        val gone = b.missing()
+        if gone != null { return Result.Err(Failed(gone, Why.Missing(from.at))) }
+        return Result.Ok(b.build().take())
+    }
+}
+
+enum Why { Missing(Int), Other(String) }
+
+object Failed {
+    val field: String
+    val why: Why
+}
+
+object Source {
+    var names: [String]
+    var at: Int
+
+    init(names: [String]) {
+        self.names = names.copy()
+        self.at = 0
+    }
+
+    func next() -> String {
+        self.at += 1
+        if self.at > self.names.len() { return "" }
+        return self.names[self.at - 1]
+    }
+}
+
+object Read {
+    static func one[T: Readable](names: [String]) -> Result[T, Failed] {
+        var from = Source(names)
+        return T.read(from)
+    }
+
+    static func empty[T]() -> [T] {
+        return []
+    }
+
+    static func count[T](xs: [T]) -> Int { return xs.len() }
+}
+
+enum Side { Buy(Int), Sell, Hold }
+
+object Plain impl Readable {
+    val id: Int
+    val name: String
+    val side: Side
+    val counts: Map[String, Int]
+    val list: [Side]?
+}
+
+func both(a: [String], b: [String]) -> Result[Int, Failed] {
+    val x = try Read.one[Plain](a)
+    val y = try Read.one[Plain](b)
+    return Result.Ok(x.id + y.id)
+}
+
+func say(r: Result[Int, Failed]) {
+    match r {
+        Result.Ok(n) -> println("ok {n}")
+        Result.Err(e) -> {
+            match e.why {
+                Why.Missing(at) -> println("{e.field} missing at {at}")
+                Why.Other(s) -> println(s)
+            }
+        }
+    }
+}
+
+func main() {
+    val all = ["id", "name", "side", "counts"]
+    say(both(all, all))
+    say(both(all, ["id", "nom"]))
+    say(both(all, ["id", "name", "", "counts"]))
+    say(both(all, ["id", "name", "side"]))
+    say(both(["name"], []))
+    println("{Read.empty[Plain]().len()} {Read.empty[Int?]().len()} {Read.count[Int?]([1, null])} {Read.count([1, 2, 3])}")
+}

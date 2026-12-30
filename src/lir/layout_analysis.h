@@ -16,12 +16,8 @@
 #include "lir.h"
 #include "analyzer/iface_collect.h"
 
-/* ── Split collection ID map entry (stb_ds hash map: ValueId -> iface name) */
-
-typedef struct {
-    IronLIR_ValueId key;
-    const char *value;
-} Iron_SplitCollectionId;
+/* The interface name of a split list literal, or NULL for other values. */
+const char *iron_layout_literal_interface(const IronLIR_Instr *in);
 
 /* ── SoA/AoS layout selection ────────────────────────────────────────────── */
 
@@ -89,7 +85,6 @@ bool iron_layout_is_field_used(LayoutAnalysis *la,
  */
 void iron_layout_select(LayoutAnalysis *la,
                         IronLIR_Module *module,
-                        Iron_SplitCollectionId *split_collection_ids,
                         Iron_IfaceRegistry *iface_reg);
 
 /* Get layout kind for a specific (interface, type).

@@ -6493,6 +6493,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     hmfree(ctx->lent_param_scans);
     shfree(ctx->lent_range_types);
     hmfree(ctx->capture_alias_map);
+    hmfree(ctx->assert_texts);
     hmfree(ctx->fusion_dead);
     shfree(ctx->mono_registry);
     hmfree(ctx->param_alias_ids);
@@ -6501,7 +6502,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     shfree(ctx->indirect_variants);
     shfree(ctx->emitted_unions);
     shfree(ctx->emitted_structs);
-    hmfree(ctx->layout_overrides);
+    shfree(ctx->layout_overrides);
     shfree(ctx->iface_unordered_lit);
     shfree(ctx->iface_ordered_lit);
     shfree(ctx->iface_order_used);
