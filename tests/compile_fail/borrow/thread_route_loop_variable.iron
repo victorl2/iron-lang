@@ -1,0 +1,23 @@
+-- The task captures the variable of a loop over a list of handles (#2553).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    for x in [cell] {
+        spawn("t") {
+            println("task {x.v}")
+            return 0
+        }
+    }
+    cell.bump()
+    println("{cell.v}")
+}
