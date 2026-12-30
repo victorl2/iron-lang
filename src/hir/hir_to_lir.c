@@ -7985,10 +7985,11 @@ typedef struct {
  *
  * Returns where `place` holds the expression of the temporary, or NULL: a
  * place that starts at a binding, one behind a pointer, a view or a handle,
- * an element of a temporary list (its elements are not in the bytes of the
- * list), a temporary that owns nothing (a copy of its part is the part),
+ * an element of a temporary list unless the call borrows it, a temporary
+ * that owns nothing (a copy of its part is the part),
  * and a part of a tuple that is being taken apart, which moves. */
-static IronHIR_Expr **place_temp_root(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place) {
+static IronHIR_Expr **place_temp_root(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place,
+                                      bool lending) {
     if (!place || iron_hir_expr_is_place(place)) return NULL;
     IronHIR_Expr *e = place;
     IronHIR_Expr **at = NULL;
@@ -8006,16 +8007,18 @@ static IronHIR_Expr **place_temp_root(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place) 
         if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS && ck == IRON_TYPE_TUPLE &&
             iron_hir_tuple_temp_moves(c))
             return NULL;
-        /* Whether this step stays in the bytes of what it is taken from. */
-        bool in_bytes = e->kind == IRON_HIR_EXPR_FIELD_ACCESS
+        /* A list keeps its elements in its buffer. A call that borrows
+         * one can keep the list as it keeps an inline array (#2201).
+         * Moving a value out still requires the inline slot. */
+        bool kept = e->kind == IRON_HIR_EXPR_FIELD_ACCESS
             ? ck == IRON_TYPE_OBJECT || ck == IRON_TYPE_TUPLE
             : e->kind == IRON_HIR_EXPR_INDEX
-            ? ck == IRON_TYPE_ARRAY && !type_is_owned_list(c->type)
+            ? ck == IRON_TYPE_ARRAY && (lending || !type_is_owned_list(c->type))
             : false;
-        at = in_bytes ? child : NULL;
+        at = kept ? child : NULL;
         e = c;
     }
-    if (!at || *at != e) return NULL;   /* the step above the temporary leaves its bytes */
+    if (!at || *at != e) return NULL;
     if (e->kind == IRON_HIR_EXPR_STRING_LIT || e->kind == IRON_HIR_EXPR_IDENT ||
         e->kind == IRON_HIR_EXPR_DEREF || iron_hir_expr_is_borrowed_elem(e))
         return NULL;
@@ -8061,7 +8064,7 @@ static PlaceHandle place_root_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bo
     if (at && place_part_waits(ctx, place, *at)) return ph;
     bool in_temp = false;
     if (!at && temporaries != PLACE_TEMP_NONE) {
-        at = place_temp_root(ctx, place);
+        at = place_temp_root(ctx, place, temporaries == PLACE_TEMP_STATEMENT);
         if (at && place_part_waits(ctx, place, *at)) at = NULL;
         in_temp = at != NULL;
     }
@@ -12505,15 +12508,17 @@ static bool try_stable(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth) {
     return stable;
 }
 
-static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, bool as_place);
+static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole,
+                             bool as_place, bool call_part);
 
 static void try_walk(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole) {
-    try_walk_operand(ctx, e, whole, false);
+    try_walk_operand(ctx, e, whole, false, false);
 }
 
 /* `as_place`: the expression is a receiver, an indexed list or the object
  * of a field read, which is a place, read when the call or the read runs. */
-static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, bool as_place) {
+static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole,
+                             bool as_place, bool call_part) {
     if (!e || !ctx->current_block || block_is_terminated(ctx->current_block)) return;
     bool has = expr_has_try(e);
     if (!has && !whole) return;
@@ -12533,8 +12538,8 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, b
      * field read are such places, as they are without a `try`, and so is a
      * value that has one owner, which could only wait as a second one: its
      * `drop` block ran twice (#2819). */
-    bool in_temp = !place && (as_place || type_is_never_copied(e->type)) &&
-                   place_temp_root(ctx, e) != NULL;
+    bool in_temp = !place && (call_part || as_place || type_is_never_copied(e->type)) &&
+                   place_temp_root(ctx, e, call_part) != NULL;
     /* A part of the object behind a handle a call made is a place once the
      * handle waits (#2579): where a place is read when the operation runs
      * (a receiver, an indexed list), only the handle is evaluated now.
@@ -12587,7 +12592,12 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, b
                           (e->kind == IRON_HIR_EXPR_METHOD_CALL || e->kind == IRON_HIR_EXPR_FIELD_ACCESS ||
                            e->kind == IRON_HIR_EXPR_INDEX || e->kind == IRON_HIR_EXPR_SLICE ||
                            (e->kind == IRON_HIR_EXPR_CALL && e->call.callee == ops[0]));
-            try_walk_operand(ctx, ops[i], whole || i < last, object);
+            /* A call lends the part even if it has to evaluate a later
+             * argument first. Keep the owner across the try (#2201). */
+            bool call_part = (e->kind == IRON_HIR_EXPR_CALL && e->call.callee != ops[i]) ||
+                             (e->kind == IRON_HIR_EXPR_METHOD_CALL && e->method_call.method &&
+                              e->method_call.method[0] != '$');
+            try_walk_operand(ctx, ops[i], whole || i < last, object, call_part);
         }
         if (whole && has && !place && !in_temp && !(behind && as_place) && ctx->current_block &&
             !block_is_terminated(ctx->current_block)) {
