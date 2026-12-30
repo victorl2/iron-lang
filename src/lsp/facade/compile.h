@@ -59,6 +59,9 @@ typedef struct IronLsp_CompileRequest {
      * (analyzer/borrow.h; owned by the arena, NULL when the pass did not
      * run). Hover reads a function's stamp and summary from it. */
     struct Iron_BorrowResult **borrow_out;
+    /* Navigation on an open buffer may share the server's checked files.
+     * Leave NULL for private analyses (workspace index, proposed edits). */
+    struct IronLsp_Server *server;
 } IronLsp_CompileRequest;
 
 /* Borrow the checked source for navigation. The caller's arena pins
@@ -103,7 +106,9 @@ void ilsp_facade_compile_pure(struct IronLsp_Document      *doc,
 
 /* Phase 3 Plan 03 Task 02 -- NAV seam. Same contract as
  * ilsp_facade_compile_pure but also returns the Iron_Program root so
- * nav handlers can walk the resulting AST. Preserves CORE-22: still
+ * nav handlers can walk the resulting AST. With req->server the program
+ * and borrow result are immutable and pinned until arena is freed. The
+ * caller still owns its diagnostic list. Preserves CORE-22: still
  * the single iron_analyze_buffer call site (both entries route through
  * a private static helper inside compile.c). */
 Iron_Program *ilsp_facade_compile_for_nav(

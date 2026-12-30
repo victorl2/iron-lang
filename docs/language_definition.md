@@ -655,6 +655,13 @@ func main() {
 true
 ```
 
+<!-- unreleased -->
+In a generic declaration, `T?` makes the whole type argument optional.
+When `T` is a function, check the value for `null` before calling it.
+The function's return type stays the same. If `T` is already optional,
+the call or type annotation that supplies it is an error (`E0202`).
+<!-- /unreleased -->
+
 A nullable type may also be the element type of a list, fixed array or
 bounded vector (`[String?]`, `[Int?; 3]`), the value type of a map
 (`Map[String, Int?]`) and the element type of a channel
@@ -3782,6 +3789,17 @@ func main() {
 ```output
 5000000000 true true
 ```
+
+<!-- unreleased -->
+An Iron `object` of scalar fields has the layout of a naturally aligned
+C struct with the corresponding field types in declaration order. This
+includes padding between fields and at the end of the record. The same
+rule applies recursively to a field that is itself such an object. On
+the target's C ABI the record can cross an `extern func` boundary by
+value or through a `*unchecked` pointer. For a packed record or an
+unaligned field, read the data in the C adapter and pass the values to
+Iron. Iron has no packed record declaration.
+<!-- /unreleased -->
 
 `ironc check --extern-header=FILE main.iron` (`iron check
 --extern-header=FILE` in a package) writes a C header for the program's
@@ -8596,12 +8614,50 @@ keeps an operand that is in use by value, in every mode:
   channel closed) that a message of the task
   lets go on, when the operation is still running there. The order may
   pass through other tasks. A task that is waited for after the operation
-  is done stops nothing, whenever it wrote. Not seen: a write that only a
-  lock or an atomic number puts before what the operation reads. What a `Mutex` or an `RWLock` in the value guards is shared by
-  everybody who holds the lock, the operation included: setting it while
-  the operation runs is not stopped, and the operation reads what the
-  lock guards as it is then. Nor is a write through a pointer that was
-  cast to another type with `Ptr.cast`.
+  is done stops nothing, whenever it wrote. What a `Mutex` or an
+  `RWLock` in the value guards is shared by everybody who holds the lock,
+  the operation included: setting it while the operation runs is not
+  stopped, and the operation reads what the lock guards as it is then. Nor
+  is a write through a pointer that was cast to another type with
+  `Ptr.cast`.
+- An operation that may be ordered after a write of another task by a
+  lock or an atomic number is given a copy of what the value owns, and
+  nothing written where the value is kept stops it or is seen by it.
+  That is an operation that takes a `Mutex` or an `RWLock` or loads an
+  atomic number while it runs, itself, in anything it calls or in a
+  later operand of the same call. In a program that asks tasks to stop
+  (section 7.6), `Tasks.cancelled()` and the waits that end early for a
+  request count as such a load. A call of a function value, of a
+  method of an interface and of an `extern` function counts as one that
+  may, in a program that has a lock, an atomic number or an `extern`
+  function; so does waiting for a task or a message in a program that
+  has a lock or an atomic number, because the task that is waited for
+  may have gone on from one. With `func go(v: Wide) -> Int` that starts
+  a task which writes `w.xs[0]` and then sets a flag under a `Mutex`,
+  waits until the flag is set and returns `v.xs[0] + v.r`, `go(w)`
+  returns the sum as it was at the call. The copy is made when the
+  operand is evaluated, before the callee takes the lock: a value that
+  another task writes under that lock is read outside it, so take the
+  lock before the call, or give the callee the place with `var`. The
+  copy runs no `copy` and no `drop` block. A `String`, a `shared`
+  handle, a function value, a lock and a channel in the value are named
+  by the copy and not copied. A program that starts no task copies
+  nothing, unless it is a compiled library or uses one: what the other
+  side does is not known. A list, a map and a set that are given on
+  their own are lent and not read by value (section 6.4): the operation
+  sees what is written in them. Still shared, so that the bullets above
+  hold and a write that a lock orders is seen: a list, a map or a `Box`
+  whose elements are or hold a file, an object with a `drop` block or
+  one declared `nocopy` (such a part that lies in the value itself is
+  copied, and releasing it where the value is kept while the operation
+  runs stops the program, as above); a value that a parameter borrows
+  because the only thing it owns is a `nocopy` part (section 6.7); the
+  value given to an operation
+  that returns a pointer or a view, or leaves one in a `var` argument;
+  a value that the operation, or what it calls, writes inside through the
+  pointer `unwrap()` or `Ptr.of` gives, or keeps such a pointer into;
+  the subject of a `match` and the variable of a `for` loop during its
+  round.
 - An object of a concrete type given to a parameter of interface type is
   converted to the interface where the call is written, and the callee
   reads the interface value that was made: a copy of the object as it was
@@ -13322,6 +13378,16 @@ Methods on `[T]` (and, where noted, on fixed arrays, bounded vectors and
 | `sum() -> T` | sum of an `[Int]` or `[Float]` |
 | `view() -> View[T]`, `view_mut() -> ViewMut[T]` | borrow the elements; the mutable form needs a `var` list |
 | `spare(n) -> ViewMut[T]`, `commit(k)` | reserve and zero `n` scalar elements, then append the first `k` written elements (`k <= n`) |
+<!-- unreleased -->
+
+`xs.sort_by(key)` sorts a dynamic list in place. It calls `key` once per
+element in list order. The function takes an element and returns an `Int`,
+`Float` or `String`. The keys are ordered as for `sort()`, and the sort is
+stable. Equal keys keep their original order, including equal timestamps,
+positive and negative zero, and NaNs. For example,
+`bars.sort_by(func(b: Bar) -> Int { return b.ts })` puts the earliest bars
+first, keeping file order within a timestamp.
+<!-- /unreleased -->
 
 A slice `xs[a..b]` must lie within the list with `a <= b`; anything else
 is an index out of bounds panic, like `xs[i]`. `contains` compares with
@@ -14437,7 +14503,9 @@ the first mapping; every other `SIGBUS` goes to the handler that was there
 before. C code that installs a handler of its own later comes first, and the
 program then stops by that one. What was printed and is still in the buffer of
 standard output is lost. A program that must go on when a file is cut reads it
-with a `FileHandle`.
+with a `FileHandle`. On macOS the mapping can keep the bytes the file had before
+it was cut: the program then reads those to the end and does not stop, so do not
+count on the message there.
 
 `open` on Windows is `PermissionDenied(path)` while another program has the
 file open to write. A program there that mapped the file to write it before

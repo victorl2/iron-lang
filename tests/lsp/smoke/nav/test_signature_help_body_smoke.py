@@ -21,7 +21,7 @@ CASES = [
     (AREA + 'func main() {\n    val a = area(1, |\n    println("x")\n}\n',
      "func area(w: Int, h: Int) -> Int", 1),
     ('func main() {\n    val s = "abc"\n    val t = s.replace(|\n}\n',
-     "readonly func String.replace(old: String, new: String) -> String", 0),
+     "pure func String.replace(old: String, new: String) -> String", 0),
     (AREA + G + "func main() {\n    val a = area(g(|), 2)\n}\n", "func g(k: Int) -> Int", 0),
     (AREA + G + "func main() {\n    val a = area(g(1), |)\n}\n", "func area(w: Int, h: Int) -> Int", 1),
     (G + "func main() {\n    val xs = [1]\n    val ys = xs.map(func(x: Int) -> Int { return g(|) })\n}\n",
