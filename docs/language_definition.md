@@ -5081,15 +5081,17 @@ that is copied implicitly (a number, a `Bool`, a string, an enum, a fixed
 array or bounded vector, a function value, a `shared` or weak handle, an
 optional of one of these) it gives the value, as naming it does, so a
 `shared` handle's `copy()` is another reference to the same object; an
-optional list gives `null` or a copy of the list.<!-- unreleased -->
-A generic body can store a copy of a parameter `v: T` as another `T` when
+optional list gives `null` or a copy of the list. <!-- unreleased -->A generic body can store a copy of a parameter `v: T` as another `T` when
 `v.copy()` returns `T`. An object's own method named `copy` still runs,
 including through a `shared` handle to it. On a `shared [T]`, `shared Map`
 or `shared Set`, `copy()` copies the collection. For example, if `h` is
 a `shared [Int]`, `h.copy()` gives a separate `[Int]`. Use `h` itself
 for another handle to the same list. To store the handle in a generic
-container that calls `v.copy()`, wrap it in an object.
-<!-- /unreleased --> An enum, a fixed
+container that calls `v.copy()`, wrap it in an object.<!-- /unreleased --><!-- released: A generic body can
+therefore store a parameter of any type with `v.copy()`. Three receivers
+keep a `copy` of their own: an object that declares a method named `copy`
+(also through a `shared` handle to it), and a `shared [T]`, `shared Map` or
+`shared Set`, whose `copy()` copies the collection. --> An enum, a fixed
 array or a bounded vector that holds an interface value is not copied by
 naming it (6.8): its `copy()` copies each part, as an object's does. An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
