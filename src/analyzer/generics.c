@@ -646,6 +646,10 @@ static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena
         if (d->kind == IRON_NODE_FUNC_DECL) ((Iron_FuncDecl *)d)->is_generic_instance = true;
         if (d->kind == IRON_NODE_METHOD_DECL) ((Iron_MethodDecl *)d)->is_generic_instance = true;
         Iron_Node *t = template_of(program, gi, d);
+        /* Printing the object folds its interface defaults into methods.
+         * The instance keeps their access to its own private members. */
+        if (t && t->kind == IRON_NODE_METHOD_DECL && d->kind == IRON_NODE_METHOD_DECL)
+            ((Iron_MethodDecl *)d)->is_iface_default = ((Iron_MethodDecl *)t)->is_iface_default;
         if (t) copy_spans(d, t);
         else set_spans(d, gi->decl->span);
         if (d->kind == IRON_NODE_OBJECT_DECL && !((Iron_ObjectDecl *)d)->is_patch &&
