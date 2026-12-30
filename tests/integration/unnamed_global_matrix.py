@@ -712,6 +712,58 @@ for _n, (_w, _r) in INNER_WAYS.items():
         MORE[f'inner.{_n}.{_t}'] = (None, INNER.replace('MADE', 'fresh()' if _n == 'factory' else 'shared Node(0)')
                                     .replace('WAY', _w).replace('TASK', _t), _r)
 
+# What a call writes that its signature does not show: the object of a `weak`
+# handle, of a `shared` one given to a `var` parameter, or, by a `readonly`
+# method, one that the receiver leads to; and an `init` that puts an inner
+# object in a lock or a channel. (what the task runs, how `leaf` gets the object)
+SAID = '''object Leaf {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Case {
+    val a: shared Leaf
+    readonly func go() { bump(self.a) }
+}
+object Pub {
+    var p: shared Leaf
+    init(v: Int) {
+        self.p = shared Leaf(v)
+        KEPT
+    }
+}
+var leaf = shared Leaf(1)
+val slot = Mutex[Case](Case(shared Leaf(1)))
+val line = Channel[shared Leaf](4)
+func bump(l: shared Leaf) { l.v += 1 }
+func by_weak(w: weak Leaf) {
+    val s = w.shared()
+    if s != null { s.v += 1 }
+}
+func by_var(var h: shared Leaf) { h.v += 1 }
+func bump_in(c: shared Pub) { c.p.v += 1 }
+func keep(l: shared Leaf) { leaf = l }
+func look() -> Int { return leaf.v }
+func main() {
+    val l = shared Leaf(0)
+    val w = l.weak()
+    val b = shared Case(l)
+    val c = shared Pub(1)
+    PUT
+    val t = spawn("t") { TASK }
+    println("{look()}")
+    await t
+}
+'''
+for _n, _t, _k, _p in (('readonly', 'b.go()', '', 'keep(l)'), ('weak', 'by_weak(w)', '', 'keep(l)'),
+                       ('var', 'var h = l\n        by_var(h)', '', 'keep(l)'),
+                       ('init_lock', 'bump_in(c)', 'slot.lock().set(Case(self.p))', 'keep(slot.lock().get().a)'),
+                       ('init_channel', 'bump_in(c)', 'line.send(self.p)', 'keep(line.recv())')):
+    MORE[f'said.{_n}.racing'] = (None, SAID.replace('PUT', _p).replace('TASK', _t).replace('KEPT', _k), True)
+MORE['said.init_lock.private'] = (None, SAID.replace('PUT', 'println("x")').replace('TASK', 'bump_in(c)').replace('KEPT', ''), False)
+# A `weak` handle that the code beside a task writes by: the task reads the object itself.
+MORE['said.weak.beside'] = (None, SAID.replace('PUT', 'println("x")').replace('KEPT', '').replace('TASK', 'println("{l.v}")')
+                            .replace('println("{look()}")', 'by_weak(w)'), True)
+
 # Two libraries with a private global of one name: (one, other, program, race).
 # (With `tick()` in the loop the program is refused and need not be: a stub
 # names a private global without its library.)

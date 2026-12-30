@@ -1717,6 +1717,24 @@ static void use_given(Doing *d, const Iron_Node *n) {
  * write nothing, and its body shows it. */
 typedef enum { GIVEN_READ, GIVEN_ITSELF, GIVEN_ANY } GivenUse;
 
+/* Is what the call is given for the slot a `shared` handle, so that its object
+ * is a use of the call by itself? Not that of a `weak` one, nor of the
+ * variable that a `var` parameter names. */
+static bool slot_is_handle(const Iron_BorrowSummary *s, const Iron_Node *target, int slot) {
+    if (slot == iron_borrow_summary_self_slot(s)) return true;
+    Iron_Node **params = target->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)target)->params
+                                                             : ((const Iron_MethodDecl *)target)->params;
+    int count = target->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)target)->param_count
+                                                    : ((const Iron_MethodDecl *)target)->param_count;
+    for (int i = 0; i < count; i++) {
+        const Iron_Param *pm = (const Iron_Param *)params[i];
+        if (iron_borrow_summary_slot(s, target, i) == slot)
+            return pm && pm->kind == IRON_NODE_PARAM && !pm->is_var && bare(pm->resolved_type) &&
+                   bare(pm->resolved_type)->kind == IRON_TYPE_RC;
+    }
+    return false;
+}
+
 static GivenUse given_use(Lent *c, const Iron_BorrowSummary *s, const Iron_Node *target, int slot) {
     const Iron_BorrowParamSummary *p = s && slot >= 0 ? iron_borrow_summary_param(s, slot) : NULL;
     const Iron_Node *body = !target ? NULL
@@ -1737,6 +1755,7 @@ static GivenUse given_use(Lent *c, const Iron_BorrowSummary *s, const Iron_Node 
     uint64_t gives = IRON_BORROW_HANDS_RESULT | IRON_BORROW_HANDS_OUT_OF;
     if (p->hands & gives) gives |= IRON_BORROW_HANDS_IN_RESULT;
     if ((p->hands & ~gives) || !writes_shown(c, target)) return GIVEN_ANY;
+    if (p->shared_writes && !slot_is_handle(s, target, slot)) return GIVEN_ANY;
     return p->writes || p->changes || p->shared_writes ? GIVEN_ITSELF : GIVEN_READ;
 }
 
@@ -1768,18 +1787,9 @@ static bool all_its_own(Lent *c, const Iron_Node *e) {
     return c->deep[at].value == 1;
 }
 
-/* A write of the object `e` by a call that is given it. */
-static void use_given_object(Doing *d, const Iron_Node *e, GivenUse use) {
-    ptrdiff_t first = arrlen(*d->out);
-    use_value(d, e, true, false);
-    for (ptrdiff_t i = first; i < arrlen(*d->out); i++) {
-        Use *u = &(*d->out)[i];
-        u->by_tier = use == GIVEN_READ;
-        if (use == GIVEN_ANY) u->at.itself = false;
-    }
-    if (use != GIVEN_ANY || all_its_own(d->c, e)) return;
-    /* `put(c.b)` may write `c.b.p.v`, which a global may lead to by another
-     * way. */
+/* `put(c.b)` may write `c.b.p.v`, which a global may lead to by another way. */
+static void use_beyond(Doing *d, const Iron_Node *e) {
+    if (all_its_own(d->c, e)) return;
     Iron_SharedObject *objects = NULL;
     hidden_on(d->c);
     iron_borrow_type_shared_objects(behind(type_of(e)), &objects);
@@ -1791,6 +1801,18 @@ static void use_given_object(Doing *d, const Iron_Node *e, GivenUse use) {
         arrlast(*d->out).beyond = true;
     }
     arrfree(objects);
+}
+
+/* A write of the object `e` by a call that is given it. */
+static void use_given_object(Doing *d, const Iron_Node *e, GivenUse use) {
+    ptrdiff_t first = arrlen(*d->out);
+    use_value(d, e, true, false);
+    for (ptrdiff_t i = first; i < arrlen(*d->out); i++) {
+        Use *u = &(*d->out)[i];
+        u->by_tier = use == GIVEN_READ;
+        if (use == GIVEN_ANY) u->at.itself = false;
+    }
+    if (use == GIVEN_ANY) use_beyond(d, e);
 }
 
 static void use_call(Doing *d, const Iron_Node *n) {
@@ -1817,6 +1839,10 @@ static void use_call(Doing *d, const Iron_Node *n) {
             bool own = target && target->kind == IRON_NODE_METHOD_DECL && rt && rt->kind == IRON_TYPE_OBJECT;
             use_given_object(d, recv, own ? given_use(c, s, target, s ? iron_borrow_summary_self_slot(s) : -1) : GIVEN_ANY);
         }
+        /* (`readonly` is said of the receiver, not of what it leads to) */
+        const Iron_BorrowParamSummary *self = recv && !may_change && s && iron_borrow_summary_self_slot(s) >= 0
+                                                  ? iron_borrow_summary_param(s, iron_borrow_summary_self_slot(s)) : NULL;
+        if (self && (self->shared_writes & IRON_BORROW_SHARED_WITHIN)) use_beyond(d, recv);
         if (recv && target) use_held(d, recv);
         if (type_receiver(mc->object) && recv && argc > 0 && recv == args[0]) {
             args++;
@@ -1858,6 +1884,12 @@ static void use_call(Doing *d, const Iron_Node *n) {
             Place *ps = NULL;
             places_of(c, args[i], 0, &ps);
             add_places(d, args[i], ps, true, false);
+            /* The object of the handle in the variable. */
+            const Iron_Node *var = args[i]->kind == IRON_NODE_UNARY ? ((const Iron_UnaryExpr *)args[i])->operand : args[i];
+            int at = s ? iron_borrow_summary_slot(s, target, skip + i) : -1;
+            const Iron_BorrowParamSummary *p = at >= 0 ? iron_borrow_summary_param(s, at) : NULL;
+            if (p && is_shared(type_of(var)) && p->shared_writes)
+                use_given_object(d, var, p->shared_writes == IRON_BORROW_SHARED_OWN && !p->writes ? GIVEN_ITSELF : GIVEN_ANY);
             continue;
         }
         if (view_lent(c, n, args[i], i, named, named == target ? pm : param_of_argument(named, i), value)) {

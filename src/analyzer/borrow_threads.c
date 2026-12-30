@@ -5129,7 +5129,7 @@ static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep) {
             /* A constructor may keep a handle it reaches some other way. */
             const Iron_Node *d = iron_borrow_call_target(summaries, n);
             const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(summaries, d) : NULL;
-            return !d || (s && !s->incomplete && !s->detaches && reads_plain_globals(s) &&
+            return !d || (s && !s->incomplete && !s->detaches && !(deep && s->touches_guarded) && reads_plain_globals(s) &&
                           !s->writes_globals && !s->written_global_count &&
                           !s->changed_global_count);
         }
@@ -5150,7 +5150,7 @@ static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep) {
                     if (!fresh_in(c, ce->args[i], depth + 1, deep)) return false;
                 const Iron_Node *d = iron_borrow_call_target(summaries, n);
                 const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(summaries, d) : NULL;
-                return !d || (s && !s->incomplete && !s->detaches && reads_plain_globals(s) &&
+                return !d || (s && !s->incomplete && !s->detaches && !(deep && s->touches_guarded) && reads_plain_globals(s) &&
                               !s->writes_globals && !s->written_global_count &&
                               !s->changed_global_count);
             }

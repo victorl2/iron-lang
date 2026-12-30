@@ -5157,6 +5157,15 @@ answered here at first, and a task that used `G` was refused beside a function
 that read another global. A stub too old to state the ways is still answered by
 the type.
 
+The ways are those that the code shows. `summary_lacks` looks for what hides a
+read in the function or in anything that it calls: a handle that comes out of a
+lock, a channel or a task (what was put there is not followed), the result of a
+function value that is not in view, an unchecked pointer. For such a function
+the type does answer (`by_type`). The stub of a library says the same by the way
+`*`: `globals(t: cur cur.*)` (`iron_borrow_reads_unshown`). A key of a `Map` or a
+`Set` is read by its `hash` and `equals`, and the blocks that run at the end or
+at a copy of a value read what it holds; both are on the ways.
+
 **Who writes it.** `G.num()` may change its receiver for all its declaration
 says, because `num` is not `readonly`. That is what the rule about captured
 objects goes by (#1829) and it has not changed. Compared with what a callee reads
@@ -5171,7 +5180,23 @@ means that there is none only where every write would show:
   is not in view or calls a method of an interface value (`writes_shown`);
 - a function of a stub is `verified full`, and its `//iron:changes` line has no
   item for something unknown (`runs`, `all`, `calls`, `blocks`): code that a
-  library vouches for with `//iron:noborrow` counts as verified otherwise.
+  library vouches for with `//iron:noborrow` counts as verified otherwise;
+- the handle is given to nothing but the result;
+- what is given is a `shared` handle. The object of a `weak` one, and of the
+  variable that a `var` parameter names, is no use of its own there.
+
+A call that is not known to keep to the object (`GIVEN_ANY`) may write what that
+object leads to: `add_b(c.b)` writes `c.b.p.v`. Those writes are stated by the
+type (`Use.beyond`) and compared with what is reached through a global alone.
+They are left out for a local whose every inner object was made for it and has
+no other name (`iron_borrow_object_deep`). The rule about captured objects asks
+the same proof before it reports a call beside a task that only reads
+(`iron_borrow_call_keeps_beyond`).
+A `readonly` method that writes what its receiver leads to is such a call too.
+
+The argument of `T.of(x)`, an `init` with a name, is an argument.
+`iron_call_receiver` took it for the receiver, and what the `init` does to it was
+lost.
 
 **Two globals, or a global and a new local, are two objects** when each is given
 one that was made for it (`made_global`): `shared T(..)`, or a call of a function
@@ -5213,18 +5238,23 @@ there (`iron_loan_rc_local_call`).
 to it, each as a race and with an object of the program's own that must pass,
 from source and against the stub, and the ways a local object gets to a global
 without `add(c)`. Its `given.*` programs have 29 ways to write an object, or what
-it leads to, that no `readonly` tells apart from the five that only read it.
+it leads to, that no `readonly` tells apart from the five that only read it, its
+`hidden.*` programs the reads and writes that no name shows, and its `inner.*`
+programs the ways an object inside a local gets to a global.
 `lent_names_fuzz.py --renamed`, `--callees` and `--tables` hold the rule to
-refusing no more than comparing the names in place does.
+refusing no more than comparing the names in place does. Over seeds 1 to 3000 of
+`--renamed` no correct program is refused that was accepted before the rule.
 
 Refused though correct (#3873): a new object behind a field of a new object, or put
 in a list or an object of the function before the task started; one that a library
 function returned; one that a function handed back (`val s = tune(s0)`), gave to a
 function value or has a weak handle to; and two libraries with a private global of one name, since a
-stub names a private global without its library.
+stub names a private global without its library; an object that a callee puts in a
+lock, a channel or a value with a `drop` block that it makes for itself; and one
+given to an `init` of a compiled library.
 
-Accepted though racy: a task whose callee writes the object through a field of
-what it is given (#3872), or reads it there (#3852).
+Accepted though racy (#3872): a task whose callee writes the object through a
+value that is no handle, `add_v(Bx(c.p))` or `put([c])`.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 
