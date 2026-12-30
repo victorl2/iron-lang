@@ -933,7 +933,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     }
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *fact = &s->task_facts[i];
-        h = mix_str(mix(h, (uint64_t)fact->kind), fact->name);
+        h = mix_str(mix(h, (uint64_t)fact->kind | (fact->alone ? 256u : 0u)), fact->name);
         h = mix_str(mix(h, fact->at.line), fact->at.filename);
     }
     h = mix(h, (uint64_t)s->shared_type_count);

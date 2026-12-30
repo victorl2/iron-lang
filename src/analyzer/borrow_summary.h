@@ -212,7 +212,14 @@ typedef struct Iron_BorrowGlobal {
  * given, or one it hands back (#2555, #2557). LOCKED: it does so, reading
  * or writing, under a lock the caller gave it or a global one. The RESULT forms say the same
  * of the one task whose handle is the function's result: an `await` of the
- * result ends it. */
+ * result ends it.
+ *
+ * `alone`: each access the fact stands for is made with the lock held that
+ * holds the object, whichever lock that is, also when no caller can name it
+ * (#3702). Two such accesses are ordered when no object of the type is in
+ * two locks, which only the whole program shows (lone_object in
+ * borrow_threads.c). The text of a summary leaves it out: who reads a stub
+ * has the plain fact, which refuses more. */
 typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE, IRON_TASK_READS,
                IRON_TASK_WRITES, IRON_TASK_LOCKED,
                IRON_TASK_RESULT_READS, IRON_TASK_RESULT_WRITES, IRON_TASK_RESULT_LOCKED } Iron_TaskFactKind;
@@ -222,6 +229,7 @@ typedef struct {
     Iron_TaskFactKind kind;
     const char *name;
     Iron_Span at;
+    bool alone;
 } Iron_TaskFact;
 
 /* A task handle the function ends, on every way out, in a place the
@@ -455,7 +463,7 @@ Iron_BorrowSummary *iron_borrow_summary_default(const Iron_Node *decl, Iron_Aren
 bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary *src,
                               Iron_Arena *arena);
 
-bool iron_borrow_add_task_fact(Iron_BorrowSummary *s, Iron_TaskFactKind kind, const char *name,
+bool iron_borrow_add_task_fact(Iron_BorrowSummary *s, Iron_TaskFactKind kind, const char *name, bool alone,
                                Iron_Span at, Iron_Arena *arena);
 
 /* Adds an element type to the shared lists the function may structurally
