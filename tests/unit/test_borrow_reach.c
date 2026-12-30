@@ -510,8 +510,86 @@ void test_strict_follows_a_primitive_instance_method(void) {
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_BORROW_STRICT_CALL));
 }
 
+static const Iron_BorrowHeld *held(const Iron_BorrowResult *res, const char *name) {
+    for (int i = 0; i < res->held_count; i++) {
+        const Iron_Node *d = res->held[i].decl;
+        const char *own = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->name
+                                                        : ((const Iron_VarDecl *)d)->name;
+        if (own && strcmp(own, name) == 0) return &res->held[i];
+    }
+    return NULL;
+}
+
+/* What the stub of a library states of its globals (#3420). */
+void test_what_a_global_holds(void) {
+    Iron_BorrowResult *res = analyze_mode(
+        "func fine(n: Int) -> Int { return n }\n"
+        "func pair(a: Int, b: Int) -> Int { return a + b }\n"
+        "val bad: func(Int) -> Int = bad_step\n"
+        "val ok: func(Int) -> Int = fine\n"
+        "val list: [func(Int) -> Int] = [fine, bad_step]\n"
+        "var changed: func(Int) -> Int = fine\n"
+        "var kept: func(Int, Int) -> Int = pair\n"
+        "val number: Int = 1\n"
+        "func turn() { changed = bad_step }\n"
+        "func gives() -> func(Int) -> Int { return bad }\n"
+        "func gives_ok() -> func(Int) -> Int { return ok }\n",
+        IRON_BORROW_OFF);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_FALSE(held(res, "bad")->full);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_VERIFIED, held(res, "bad")->stamp);
+    TEST_ASSERT_TRUE(held(res, "ok")->full);
+    TEST_ASSERT_FALSE(held(res, "list")->full);
+    TEST_ASSERT_FALSE(held(res, "changed")->full);
+    TEST_ASSERT_TRUE(held(res, "kept")->full);
+    TEST_ASSERT_NULL(held(res, "number"));
+    TEST_ASSERT_FALSE(find(res, "gives")->full);
+    TEST_ASSERT_TRUE(find(res, "gives_ok")->full);
+}
+
+static void library_global(const char *version, const char *stamp, bool strict_error,
+                           const char *message) {
+    char src[1024];
+    snprintf(src, sizeof(src),
+             "-- @file: lib/held.iron-stub\n"
+             "-- iron-stub: auto-generated from src/lib.iron of held v0.1.0. Do not edit.\n"
+             "%s%spub val g: func(Int) -> Int\n"
+             "-- @file: src/main.iron\n"
+             "func main() { println(\"{g(1)}\") }\n", version, stamp);
+    Iron_BorrowResult *res = analyze_mode(src, IRON_BORROW_STRICT);
+    TEST_ASSERT_EQUAL_INT(strict_error ? 1 : 0, count_code(IRON_ERR_BORROW_STRICT_CALL));
+    TEST_ASSERT_EQUAL_INT(strict_error ? 1 : 0, diags.error_count);
+    TEST_ASSERT_EQUAL(!strict_error, find(res, "main")->fully_verified);
+    if (message) TEST_ASSERT_EQUAL_STRING(message, first_code(IRON_ERR_BORROW_STRICT_CALL)->message);
+}
+
+void test_a_global_of_a_stub_that_holds_verified_functions(void) {
+    library_global("-- iron-stub-borrow: 15\n", "//iron:stamp verified full\n", false, NULL);
+}
+
+void test_a_global_of_a_stub_that_may_hold_another(void) {
+    library_global("-- iron-stub-borrow: 15\n", "//iron:stamp verified\n", true,
+                   "the function value called here may be one the library's global `g` holds, which "
+                   "can reach code that is not verified");
+}
+
+void test_a_global_of_a_stub_that_does_not_say(void) {
+    library_global("-- iron-stub-borrow: 14\n", "", true,
+                   "the function value called here may be one the library's global `g` holds, whose "
+                   "stub does not say whether it is verified");
+}
+
+void test_a_global_of_a_stub_without_stamps(void) {
+    library_global("", "", false, NULL);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_what_a_global_holds);
+    RUN_TEST(test_a_global_of_a_stub_that_holds_verified_functions);
+    RUN_TEST(test_a_global_of_a_stub_that_may_hold_another);
+    RUN_TEST(test_a_global_of_a_stub_that_does_not_say);
+    RUN_TEST(test_a_global_of_a_stub_without_stamps);
     RUN_TEST(test_strict_follows_a_primitive_instance_method);
     RUN_TEST(test_direct_chain);
     RUN_TEST(test_interface_counts_every_implementor);
