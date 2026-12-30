@@ -491,8 +491,7 @@ endif()
 
 # MySQL client against a live server: tests/mysql/run.sh skips (exit 77)
 # unless IRON_MYSQL_URL names one. scripts/ci/local_ci.sh and ci.yml start a
-# server for the Linux legs (a container, or scripts/ci/mysql_server.sh on the
-# self-hosted runners: a server of the job's own without disk syncs, #1726).
+# server in a container for each Linux leg (#1726).
 # The tests use fixed table and user names, so one run per server at a time.
 if(NOT WIN32)
     add_test(NAME test_mysql_integration

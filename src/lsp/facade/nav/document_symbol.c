@@ -379,7 +379,7 @@ void ilsp_facade_nav_document_symbol(IronLsp_Server       *server,
 
     Iron_Arena    walk_arena = iron_arena_create(64 * 1024);
     Iron_DiagList walk_diags = iron_diaglist_create();
-    IronLsp_CompileRequest req = { .version = doc->version, .cancel_flag = cancel };
+    IronLsp_CompileRequest req = { .server = server, .version = doc->version, .cancel_flag = cancel };
     Iron_Program *program = ilsp_facade_compile_for_nav(
         doc, &req, &walk_arena, &walk_diags);
     if (!program) goto done;

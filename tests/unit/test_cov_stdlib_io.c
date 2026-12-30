@@ -102,9 +102,9 @@ void setUp(void) {
      * directory that is already there, which is success. */
     rmdir(s_sandbox);  /* left by a run that crashed */
     Iron_String dir = iron_string_from_literal(s_sandbox, s_sandbox_len);
-    TEST_ASSERT_EQUAL_INT64(0, Iron_io__create_dir(dir));
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__make_dir(dir, false));
     expect_no_error();
-    TEST_ASSERT_EQUAL_INT64(0, Iron_io__create_dir(dir));
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__make_dir(dir, false));
     expect_no_error();
 }
 
@@ -214,44 +214,46 @@ void test_io_append_file(void) {
 
 /* ── list ────────────────────────────────────────────────────────────────── */
 
-void test_io_list_files_happy_path(void) {
+void test_io_list_dir_happy_path(void) {
     Iron_io__write(mkpath("a.txt"), make_str("alpha"));
     Iron_io__write(mkpath("b.txt"), make_str("bravo"));
     Iron_io__write(mkpath("c.txt"), make_str("charlie"));
 
     Iron_String dir = iron_string_from_literal(s_sandbox, s_sandbox_len);
-    Iron_String listing = Iron_io__list(dir);
+    Iron_List_Iron_String listing = Iron_io__list(dir);
     expect_no_error();
 
-    /* One name per line, in the order the file system gives them, without
-     * "." and "..". */
-    const char *out = iron_string_cstr(&listing);
-    TEST_ASSERT_NOT_NULL(strstr(out, "a.txt\n"));
-    TEST_ASSERT_NOT_NULL(strstr(out, "b.txt\n"));
-    TEST_ASSERT_NOT_NULL(strstr(out, "c.txt\n"));
-    TEST_ASSERT_EQUAL_size_t(18, iron_string_byte_len(&listing));
-    iron_string_release(&listing);
+    /* The wrapper sorts. Here each entry must appear exactly once. */
+    TEST_ASSERT_EQUAL_INT64(3, listing.count);
+    unsigned mask = 0;
+    for (int i = 0; i < 3; i++) {
+        const char *name = iron_string_cstr(&listing.items[i]);
+        if (strcmp(name, "a.txt") == 0) mask |= 1;
+        if (strcmp(name, "b.txt") == 0) mask |= 2;
+        if (strcmp(name, "c.txt") == 0) mask |= 4;
+    }
+    TEST_ASSERT_EQUAL_UINT(7, mask);
+    Iron_List_Iron_String_free(&listing);
 }
 
-void test_io_list_files_nonexistent(void) {
+void test_io_list_dir_nonexistent(void) {
     Iron_String bad = make_str(IRON_TEST_TMP "/iron_cov_io_totally_nonexistent_dir");
-    Iron_String listing = Iron_io__list(bad);
-    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&listing));
+    Iron_List_Iron_String listing = Iron_io__list(bad);
+    TEST_ASSERT_EQUAL_size_t(0, (size_t)listing.count);
     expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
-    iron_string_release(&listing);
+    Iron_List_Iron_String_free(&listing);
 
     /* A file is not a directory. */
     Iron_String file = mkpath("a.txt");
     TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(file, make_str("alpha")));
     listing = Iron_io__list(file);
-    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&listing));
+    TEST_ASSERT_EQUAL_size_t(0, (size_t)listing.count);
     expect_error(IRON_ERR_IO_NOT_DIRECTORY, ENOTDIR, 0);
-    iron_string_release(&listing);
+    Iron_List_Iron_String_free(&listing);
 }
 
-void test_io_list_files_buffer_growth(void) {
-    /* Enough files that the 1024-byte first buffer has to grow: 80 names
-     * of 12 bytes and a newline each. */
+void test_io_list_dir_buffer_growth(void) {
+    /* Grow the list several times. */
     char rel[32];
     for (int i = 0; i < 80; i++) {
         snprintf(rel, sizeof(rel), "grow_%03d.txt", i);
@@ -259,13 +261,12 @@ void test_io_list_files_buffer_growth(void) {
     }
 
     Iron_String dir = iron_string_from_literal(s_sandbox, s_sandbox_len);
-    Iron_String listing = Iron_io__list(dir);
+    Iron_List_Iron_String listing = Iron_io__list(dir);
     expect_no_error();
-    const char *out = iron_string_cstr(&listing);
-    TEST_ASSERT_NOT_NULL(strstr(out, "grow_000.txt"));
-    TEST_ASSERT_NOT_NULL(strstr(out, "grow_079.txt"));
-    TEST_ASSERT_EQUAL_size_t(80 * 13, iron_string_byte_len(&listing));
-    iron_string_release(&listing);
+    TEST_ASSERT_EQUAL_INT64(80, listing.count);
+    for (int i = 0; i < 80; i++)
+        TEST_ASSERT_EQUAL_size_t(12, iron_string_byte_len(&listing.items[i]));
+    Iron_List_Iron_String_free(&listing);
 
     /* Remove the extra files so sandbox_nuke can remove the directory. */
     char full[512];
@@ -275,31 +276,31 @@ void test_io_list_files_buffer_growth(void) {
     }
 }
 
-/* ── create_dir, delete ──────────────────────────────────────────────────── */
+/* ── make_dir, delete ──────────────────────────────────────────────────── */
 
-void test_io_create_dir_on_file(void) {
+void test_io_make_dir_on_file(void) {
     /* A directory that is already there is success (setUp checks it); a
      * file of that name is ALREADY_EXISTS. */
     Iron_String file = mkpath("a.txt");
     TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(file, make_str("a file")));
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_ALREADY_EXISTS, Iron_io__create_dir(file));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_ALREADY_EXISTS, Iron_io__make_dir(file, false));
     expect_error(IRON_ERR_IO_ALREADY_EXISTS, EEXIST, 0);
     TEST_ASSERT_FALSE(Iron_io_is_dir(file));
 
     /* Parents are not created. */
     Iron_String deep = mkpath("missing/child");
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, Iron_io__create_dir(deep));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, Iron_io__make_dir(deep, false));
     expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
 }
 
 void test_io_delete(void) {
     Iron_String file = mkpath("a.txt");
     TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(file, make_str("to be deleted")));
-    TEST_ASSERT_EQUAL_INT64(0, Iron_io__delete(file));
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__remove(file));
     expect_no_error();
     TEST_ASSERT_FALSE(Iron_io_file_exists(file));
 
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, Iron_io__delete(file));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, Iron_io__remove(file));
     expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
 }
 
@@ -772,10 +773,10 @@ int main(void) {
     RUN_TEST(test_io_write_disk_full);
 #endif
     RUN_TEST(test_io_append_file);
-    RUN_TEST(test_io_list_files_happy_path);
-    RUN_TEST(test_io_list_files_nonexistent);
-    RUN_TEST(test_io_list_files_buffer_growth);
-    RUN_TEST(test_io_create_dir_on_file);
+    RUN_TEST(test_io_list_dir_happy_path);
+    RUN_TEST(test_io_list_dir_nonexistent);
+    RUN_TEST(test_io_list_dir_buffer_growth);
+    RUN_TEST(test_io_make_dir_on_file);
     RUN_TEST(test_io_delete);
     RUN_TEST(test_io_basename);
     RUN_TEST(test_io_dirname);

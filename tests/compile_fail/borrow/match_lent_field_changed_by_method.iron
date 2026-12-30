@@ -1,0 +1,36 @@
+-- #2584: the change is made by a method the arm calls, two calls away from
+-- the method of the interface.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+func shut(var l: Link) { l.close() }
+object Farm {
+    var one: Link
+    init() { self.one = Tcp() }
+    func stop() { shut(self.one) }
+    func tick() {
+        match self.one {
+            Tcp(t) -> {
+                self.stop()
+                println("{t.usable()} {self.one.usable()}")
+            }
+        }
+    }
+}
+func main() {
+    var f = Farm()
+    f.tick()
+}
