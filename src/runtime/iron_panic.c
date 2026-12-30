@@ -589,27 +589,30 @@ void iron_panic_no_window(const char *call) {
     abort();
 }
 
-/* A FilePathList read or unloaded after Files.unload_list or
- * Files.unload_dropped freed its paths (#1945).
- * JSON channel:  {"panic":"unloaded_list","call":"FilePathList.get"}
- * Text channel:  iron: FilePathList.get on a list of paths that was unloaded
- *                  hint: ... */
-void iron_panic_unloaded_list(const char *call) {
+/* A format of Text.format_* that does not take the value (#1888): the
+ * program wrote it, and printf would read an argument that is not there.
+ * JSON channel:  {"panic":"text_format","call":"Text.format_i","format":"%s"}
+ * Text channel:  iron: Text.format_i with a format that does not take an Int32
+ *                  format: %s */
+void iron_panic_text_format(const char *call, const char *takes, const char *format) {
     fflush(stdout);  /* the program's earlier output comes first */
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     const char *name = call ? call : "<unknown>";
     if (iron_in_destructor) {
-        iron_destructor_panic("a use of a list of paths that was unloaded", name, 0);
+        iron_destructor_panic("a format that does not take the value", name, 0);
         /* noreturn: abort() inside */
     }
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"unloaded_list\",\"call\":", stderr);
+        fputs("{\"panic\":\"text_format\",\"call\":", stderr);
         write_json_string(name);
+        fputs(",\"format\":", stderr);
+        write_json_string(format);
         fputs("}\n", stderr);
     } else {
-        fprintf(stderr, "iron: %s on a list of paths that was unloaded\n", name);
-        fputs("  hint: unload the list once, after its last use; "
-              "a path that get() returned stays valid\n", stderr);
+        fprintf(stderr, "iron: %s with a format that does not take %s\n", name, takes);
+        fprintf(stderr, "  format: %s\n", format);
+        fputs("  hint: a format has at most one conversion, of the value's type; "
+              "%% is the percent sign\n", stderr);
     }
     fflush(stdout);
     fflush(stderr);
@@ -829,26 +832,28 @@ void iron_panic_read_range(const char *what, int64_t value) {
 
 /* A raylib call that is given a list of bytes shorter than what raylib
  * reads from it (#1942): raylib takes a pointer and computes the size from
- * the texture, so the shim compares the two before the call.
+ * the texture, so the shim compares the two before the call. `pixels` is
+ * false for the bytes of a uniform (#1888; "panic":"short_list").
  * JSON channel:  {"panic":"short_pixels","call":"Texture.update","need":N,"have":M}
  * Text channel:  iron: Texture.update needs N bytes of pixels, and the list has M
  *                  hint: ... */
-void iron_panic_short_pixels(const char *call, int64_t need, int64_t have) {
+void iron_panic_short_pixels(const char *call, bool pixels, int64_t need, int64_t have) {
     fflush(stdout);  /* the program's earlier output comes first */
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     const char *name = call ? call : "<unknown>";
     if (iron_in_destructor) {
-        iron_destructor_panic("a list of pixels shorter than the texture needs", name, 0);
+        iron_destructor_panic("a list shorter than what is read from it", name, 0);
         /* noreturn: abort() inside */
     }
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"short_pixels\",\"call\":", stderr);
+        fprintf(stderr, "{\"panic\":\"%s\",\"call\":", pixels ? "short_pixels" : "short_list");
         write_json_string(name);
         fprintf(stderr, ",\"need\":%lld,\"have\":%lld}\n", (long long)need, (long long)have);
     } else {
-        fprintf(stderr, "iron: %s needs %lld bytes of pixels, and the list has %lld\n",
-                name, (long long)need, (long long)have);
-        fputs("  hint: the list holds width x height pixels in the texture's format; "
+        fprintf(stderr, "iron: %s needs %lld bytes%s, and the list has %lld\n",
+                name, (long long)need, pixels ? " of pixels" : "", (long long)have);
+        if (pixels)
+            fputs("  hint: the list holds width x height pixels in the texture's format; "
               "Color.pixel_data_size(width, height, format) is that number of bytes\n", stderr);
     }
     fflush(stdout);
@@ -898,6 +903,68 @@ void iron_panic_rectangle_outside(const char *call, bool whole, int64_t x, int64
         }
         fputs("  hint: x and y are from 0, and x + width and y + height are at most "
               "the texture's width and height\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* An index, an offset or a count given to a raylib call, outside the range
+ * it must lie in (#1888). `high` below `low` is a range with nothing in it.
+ * JSON channel:  {"panic":"argument_range","call":"Touch.get_position","argument":"index","value":N,"low":0,"high":7}
+ * Text channel:  iron: Touch.get_position with index outside 0 to 7
+ *                  index: <N> */
+void iron_panic_argument_range(const char *call, const char *what, int64_t value, int64_t low, int64_t high) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *name = call ? call : "<unknown>";
+    const char *argument = what ? what : "argument";
+    if (iron_in_destructor) {
+        iron_destructor_panic("a call with an argument out of range", name, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"argument_range\",\"call\":", stderr);
+        write_json_string(name);
+        fputs(",\"argument\":", stderr);
+        write_json_string(argument);
+        fprintf(stderr, ",\"value\":%lld,\"low\":%lld,\"high\":%lld}\n",
+                (long long)value, (long long)low, (long long)high);
+    } else {
+        if (high >= low)
+            fprintf(stderr, "iron: %s with %s outside %lld to %lld\n", name, argument,
+                    (long long)low, (long long)high);
+        else
+            fprintf(stderr, "iron: %s with %s, where there is nothing to choose from\n", name, argument);
+        fprintf(stderr, "  %s: %lld\n", argument, (long long)value);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* A rectangle that has no pixel on the image it is taken from (#1888).
+ * JSON channel:  {"panic":"rectangle_beside","call":"Image.crop","rectangle":"9,9 4x4","size":[8,8]}
+ * Text channel:  iron: Image.crop: the rectangle 9,9 4x4 has no pixel on the image (8x8) */
+void iron_panic_rectangle_beside(const char *call, double x, double y, double width, double height,
+                                 int64_t in_width, int64_t in_height) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *name = call ? call : "<unknown>";
+    char rectangle[128];
+    snprintf(rectangle, sizeof rectangle, "%g,%g %gx%g", x, y, width, height);
+    if (iron_in_destructor) {
+        iron_destructor_panic("a rectangle that has no pixel on the image", name, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"rectangle_beside\",\"call\":", stderr);
+        write_json_string(name);
+        fprintf(stderr, ",\"rectangle\":\"%s\",\"size\":[%lld,%lld]}\n", rectangle,
+                (long long)in_width, (long long)in_height);
+    } else {
+        fprintf(stderr, "iron: %s: the rectangle %s has no pixel on the image (%lldx%lld)\n",
+                name, rectangle, (long long)in_width, (long long)in_height);
     }
     fflush(stdout);
     fflush(stderr);

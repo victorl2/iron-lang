@@ -182,7 +182,19 @@ typedef struct Iron_BorrowResult {
     /* What one entry point reaches (borrow_entry.h): only when a report
      * asked for it and the program has the function, else NULL. */
     struct Iron_BorrowEntry *entry;
+    /* The globals that hold a function, themselves or inside their value,
+     * as borrow_reach.c finds them: what the stub of a library states. */
+    struct Iron_BorrowHeld *held;
+    int              held_count;
 } Iron_BorrowResult;
+
+/* A global that holds a function. `full`: every function it may hold is
+ * verified and reaches only such functions. */
+typedef struct Iron_BorrowHeld {
+    const Iron_Node *decl;    /* Iron_ValDecl or Iron_VarDecl */
+    Iron_BorrowStamp stamp;   /* of its initializer */
+    bool             full;
+} Iron_BorrowHeld;
 
 /* One function without an Iron body that the package's code can reach. */
 typedef struct Iron_BorrowForeign {
@@ -298,6 +310,13 @@ void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program,
  * another thread (borrow_threads.c). */
 void iron_borrow_task_calls(Iron_BorrowFunc *fn, const struct Iron_BorrowSummaries *summaries,
                             Iron_Arena *arena, Iron_DiagList *diags);
+bool iron_borrow_task_arg_refused(const struct Iron_BorrowSummaries *summaries, const Iron_Node *call);
+/* Adds to the summary of `decl` what the tasks it leaves running reach
+ * that its caller may hold (IRON_TASK_READS and the kinds after it). True
+ * when a fact is new. */
+bool iron_borrow_task_objects_infer(const Iron_Node *decl, Iron_Program *program,
+                                    struct Iron_BorrowSummaries *table, Iron_Arena *arena,
+                                    const _Atomic bool *cancel_flag);
 void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
                               const struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               Iron_DiagList *diags, const _Atomic bool *cancel_flag);

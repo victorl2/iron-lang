@@ -1168,6 +1168,13 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
             Iron_MethodCallExpr *n = (Iron_MethodCallExpr *)node;
             print_receiver(ctx, n->object);
             iron_strbuf_appendf(ctx->sb, ".%s", n->method);
+            /* `x.m[T](...)`: a generic body is printed and parsed again for
+             * each instance, and the call has to keep what was written. */
+            for (int i = 0; i < n->generic_arg_count; i++) {
+                iron_strbuf_appendf(ctx->sb, i ? ", " : "[");
+                print_node(ctx, n->generic_args[i]);
+            }
+            if (n->generic_arg_count > 0) iron_strbuf_appendf(ctx->sb, "]");
             print_args(ctx, n->args, n->arg_count);
             break;
         }
@@ -1632,6 +1639,7 @@ typedef struct {
     Iron_Node  *decl;   /* Iron_ValDecl or Iron_VarDecl */
     const char *name;
     int         index;  /* of the name in a destructuring; -1 otherwise */
+    bool        is_private;
 } StubGlobal;
 
 static int stub_cmp_global(const void *a, const void *b) {
@@ -1658,8 +1666,8 @@ static bool stub_emit_global(FILE *out, const StubGlobal *g) {
     } else {
         stub_emit_leading(out, "", vd->doc_comment, vd->directives, vd->directive_count);
     }
-    if (is_var ? ((Iron_VarDecl *)g->decl)->is_pub : vd->is_pub) fputs("pub ", out);
-    fprintf(out, "%s %s: ", is_var ? "var" : "val", g->name);
+    stub_emit_borrow(out, "", g->decl);
+    fprintf(out, "%s%s %s: ", g->is_private ? "" : "pub ", is_var ? "var" : "val", g->name);
     if (ann && ann->kind == IRON_NODE_TYPE_ANNOTATION) {
         stub_emit_type_ann(out, ann);
     } else {
@@ -1674,6 +1682,20 @@ static bool stub_emit_global(FILE *out, const StubGlobal *g) {
         fprintf(out, " = %lld", value);
     fprintf(out, "\n\n");
     return true;
+}
+
+bool iron_print_stub_global(FILE *out, Iron_Node *global, bool is_pub) {
+    const Iron_ValDecl *vd = (const Iron_ValDecl *)global;
+    if (global->kind != IRON_NODE_VAL_DECL || vd->binding_count == 0) {
+        StubGlobal g = { global, vd->name, -1, !is_pub };
+        return vd->name && stub_emit_global(out, &g);
+    }
+    bool all = true;
+    for (int b = 0; b < vd->binding_count; b++) {
+        StubGlobal g = { global, vd->binding_names[b], b, !is_pub };
+        if (vd->binding_names[b]) all = stub_emit_global(out, &g) && all;
+    }
+    return all;
 }
 
 /* Emit a method nested inside an object stub. Indented four spaces.
@@ -2250,7 +2272,9 @@ static void stub_emit_private(FILE *out, StubPrivate *p, Iron_Program *prog) {
         case 1: stub_emit_interface(out, (Iron_InterfaceDecl *)p->decl); break;
         case 2: stub_emit_object(out, (Iron_ObjectDecl *)p->decl, prog); break;
         case 4: {
-            StubGlobal g = { p->decl, p->name, p->index };
+            bool is_pub = p->decl->kind == IRON_NODE_VAR_DECL ? ((Iron_VarDecl *)p->decl)->is_pub
+                                                              : ((Iron_ValDecl *)p->decl)->is_pub;
+            StubGlobal g = { p->decl, p->name, p->index, !is_pub };
             stub_emit_global(out, &g);
             break;
         }
@@ -2586,11 +2610,11 @@ static int stub_print_public(Iron_Program *prog, FILE *out) {
                  * global of its own, declared by itself. */
                 for (int b = 0; b < vd->binding_count; b++) {
                     if (!vd->binding_names[b]) continue;
-                    StubGlobal g = { d, vd->binding_names[b], b };
+                    StubGlobal g = { d, vd->binding_names[b], b, false };
                     arrput(pub_globals, g);
                 }
                 if (vd->binding_count == 0 && vd->name) {
-                    StubGlobal g = { d, vd->name, -1 };
+                    StubGlobal g = { d, vd->name, -1, false };
                     arrput(pub_globals, g);
                 }
                 break;
@@ -2598,7 +2622,7 @@ static int stub_print_public(Iron_Program *prog, FILE *out) {
             case IRON_NODE_VAR_DECL: {
                 Iron_VarDecl *vd = (Iron_VarDecl *)d;
                 if (vd->is_pub && vd->name) {
-                    StubGlobal g = { d, vd->name, -1 };
+                    StubGlobal g = { d, vd->name, -1, false };
                     arrput(pub_globals, g);
                 }
                 break;

@@ -1489,6 +1489,78 @@ void test_callback_order_includes_scope_exit(void) {
     TEST_ASSERT_EQUAL_STRING("calls(f: p)", find(res, "late")->summary);
 }
 
+/* The objects a task left running reaches (#2555, #2557): declared on a
+ * stub, and inferred for a function by how the task has them. */
+void test_task_objects_are_read_and_printed(void) {
+    static const char text[] = "task-reads(A), task-writes(B), task-locked(C), result-reads(D), "
+                               "result-writes(E), result-locked(F)";
+    char source[400];
+    snprintf(source, sizeof(source),
+             "//iron:summary %s\n"
+             "extern func go(a: Int)\n"
+             "//iron:summary task-reads()\n"
+             "extern func bad(a: Int)\n"
+             "func main() {}\n", text);
+    Iron_BorrowResult *res = analyze(source, STDLIB_FILE);
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+    TEST_ASSERT_TRUE(has_message("invalid task fact `task-reads()`"));
+    TEST_ASSERT_EQUAL_STRING(text, iron_borrow_summary_text(summary(res, "go"), &arena));
+}
+
+void test_task_objects_are_inferred(void) {
+    Iron_BorrowResult *res = infer(
+        "object Cell {\n    var v: Int\n    init() {\n        self.v = 0\n    }\n}\n"
+        "object H {\n    val c: shared Cell\n}\n"
+        "func reads(h: H) {\n"
+        "    val c = h.c\n"
+        "    spawn(\"a\") {\n        return c.v\n    }\n"
+        "}\n"
+        "func writes(h: H) {\n"
+        "    val c = h.c\n"
+        "    spawn(\"b\") {\n        c.v = 1\n        return 0\n    }\n"
+        "}\n"
+        "func relays(h: H) {\n    writes(h)\n}\n"
+        "func hands(h: H) -> Task[Int] {\n"
+        "    val c = h.c\n"
+        "    val t = spawn(\"c\") {\n        return c.v\n    }\n"
+        "    return t.take()\n"
+        "}\n"
+        "func waits(h: H) {\n"
+        "    val c = h.c\n"
+        "    val t = spawn(\"d\") {\n        return c.v\n    }\n"
+        "    val v = await t\n"
+        "}\n"
+        "func hands_and_waits(h: H) {\n"
+        "    val t = hands(h)\n"
+        "    val v = await t\n"
+        "}\n"
+        "func hands_and_leaves(h: H) {\n"
+        "    val t = hands(h)\n"
+        "}\n"
+        "func own() {\n"
+        "    val c = shared Cell()\n"
+        "    spawn(\"e\") {\n        c.v = 1\n        return 0\n    }\n"
+        "}\n"
+        "func relays_own() {\n    writes(H(shared Cell()))\n}\n"
+        "func main() {}\n");
+    static const struct { const char *name; Iron_TaskFactKind kind; bool has; } want[] = {
+        { "reads", IRON_TASK_READS, true },          { "reads", IRON_TASK_WRITES, false },
+        { "writes", IRON_TASK_WRITES, true },        { "relays", IRON_TASK_WRITES, true },
+        { "hands", IRON_TASK_RESULT_READS, true },   { "hands", IRON_TASK_READS, false },
+        { "waits", IRON_TASK_READS, false },         { "waits", IRON_TASK_RESULT_READS, false },
+        { "hands_and_waits", IRON_TASK_READS, false },
+        { "hands_and_leaves", IRON_TASK_READS, true },
+        { "own", IRON_TASK_WRITES, false },          { "relays_own", IRON_TASK_WRITES, false },
+    };
+    for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+        const Iron_BorrowSummary *s = summary(res, want[i].name);
+        bool has = false;
+        for (int k = 0; k < s->task_fact_count; k++)
+            has |= s->task_facts[k].kind == want[i].kind && strcmp(s->task_facts[k].name, "Cell") == 0;
+        TEST_ASSERT_EQUAL_MESSAGE(want[i].has, has, want[i].name);
+    }
+}
+
 /* `detaches` (6.9.9): a task the function does not await on every way out
  * (#1140). The await must run in the body the spawn is written in. */
 void test_detaches_needs_a_task_not_awaited_on_some_way_out(void) {
@@ -1562,6 +1634,8 @@ void test_detaches_needs_a_task_not_awaited_on_some_way_out(void) {
 
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_task_objects_are_read_and_printed);
+    RUN_TEST(test_task_objects_are_inferred);
     RUN_TEST(test_detaches_needs_a_task_not_awaited_on_some_way_out);
     RUN_TEST(test_literal_short_circuit_callback);
     RUN_TEST(test_high_callback_preserves_uses_of_slot_zero);
