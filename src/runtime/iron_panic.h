@@ -224,8 +224,17 @@ void iron_init_cleanup_run_and_clear(void);
 
 /* Phase 24 DROP-04/05 (Plan 24-03): TLS state for panic-trap + cleanup.
  * Definitions in iron_panic.c; extern declarations also in iron_runtime.h. */
+#ifdef IRON_TASKS_VIRTUAL
+#include "runtime/iron_task_locals.h"
+#ifndef iron_init_cleanup_top
+#define iron_init_cleanup_top      (iron_tl()->init_cleanup_top)
+#define iron_in_destructor         (iron_tl()->in_destructor)
+#define iron_current_dropping_type (iron_tl()->current_dropping_type)
+#endif
+#else
 extern _Thread_local IronInitCleanupEntry *iron_init_cleanup_top;
 extern _Thread_local bool iron_in_destructor;
 extern _Thread_local const char *iron_current_dropping_type;
+#endif
 
 #endif /* IRON_PANIC_H */
