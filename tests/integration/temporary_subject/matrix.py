@@ -376,12 +376,14 @@ def held(kind, way, consumer):
     # a temporary object that is tested, read or is a statement is used where
     # it lies (#2819), as a part of the object behind a `shared` handle an
     # expression made is (#2579). What is left: an element of a list that is
-    # itself the temporary, read by anything but a `match`, is copied out of
+    # itself the temporary, unless matched or lent to a call (#2201),
+    # is copied out of
     # the list, and the copy and the list both drop the object (#2550). A
     # part only tested with `is` keeps the copy undropped instead (a leak).
     if kind not in NOCOPY_KINDS or way not in ('literal_index', 'call_index'):
         return None
-    if consumer in ('match', 'match_value', 'type_match'):
+    if consumer in ('match', 'match_value', 'type_match', 'method', 'method_try',
+                    'iface_method', 'argument', 'argument_try'):
         return None
     return ('#2550', ('leak',) if consumer == 'is' else ('drops',))
 

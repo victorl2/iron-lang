@@ -3686,6 +3686,8 @@ Iron_String (Iron_float_to_fixed)(double f, int64_t decimals,
  * Float32.  out must hold IRON_FMT_FLOAT_BUF bytes; returns out. */
 #define IRON_FMT_FLOAT_BUF 40
 const char *iron_fmt_float(double v, bool is_f32, char *out);
+/* Finite, nonzero magnitude. The mantissa excludes the leading bit. */
+uint64_t iron_ryu_digits(uint64_t mantissa, int exponent, bool is_f32, bool nearest, int *decimal);
 /* Decimal form of an integer for interpolation of nullable integers (the
  * plain ones go through the format string). out must hold
  * IRON_FMT_INT_BUF bytes; returns out. */
@@ -3948,6 +3950,7 @@ Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
 #define Iron_channel_create_of(...) (Iron_channel_create_of)(__VA_ARGS__, IRON_SITE)
 bool          Iron_channel_put(Iron_Channel *ch, const void *item);
 bool          Iron_channel_take(Iron_Channel *ch, void *out);
+bool          Iron_channel_recv_timeout(Iron_Channel *ch, void *out, int64_t ms);
 bool          Iron_channel_next(Iron_Channel *ch, void *out);   /* take, for `ch.next()` */
 /* No item goes in any more, and those that wait are woken (#3611). put then
  * answers false, its item still the caller's; take does once the items that

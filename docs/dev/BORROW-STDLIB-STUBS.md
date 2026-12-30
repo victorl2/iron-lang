@@ -27,7 +27,7 @@ apply to; the rest were checked by signature.
 | `os`, `time`, `log`, `encoding` | 33 | 5 | 0 | #969, 2026-12-06 | `Log.set_level` writes a level kept in C as an atomic, not an Iron global |
 | `url` | 0 | 0 | 0 | #969, 2026-12-06 | all Iron |
 | `json` | 39 | 10 | 4 | #969, 2026-12-06; `small_object`, `take_object`, `number_pair` 2026-12-06 after #978 | `own_array`, `own_object`, `take_object` take the elements of the lists they are given; `small_object` takes its four arguments. `ascii_string`, `copy_string`, `decoded_string` copy the bytes. The writer (`w_*`) is an `Int` handle |
-| `channel` | 8 | 7 | 5 | #969, 2026-12-06; #3348 and #3611, 2026-12-28 | `close` keeps nothing; `next` is `recv`. `send`, `recv`, and the two that a request to stop ends, `send_or_stop` and `recv_or_stop`: a value that was sent stays in the channel, one that was not is dropped |
+| `channel` | 9 | 8 | 6 | #969, 2026-12-06; #3348 and #3611, 2026-12-28 | `close` keeps nothing; `next` and `recv_timeout` (#1401) carry what they receive. `send`, `recv`, and the two that a request to stop ends, `send_or_stop` and `recv_or_stop`: a value that was sent stays in the channel, one that was not is dropped |
 | `mutex` | 6 | 4 | 4 | #969, 2026-12-06 | `new`, `lock`, guard `get` and `set` |
 | `rwlock` | 9 | 6 | 6 | #969, 2026-12-06 | `new`, `read`, `write`, the guards' `get` and `set` |
 | `atomic` | 8 | 0 | 0 | #969, 2026-12-06 | `Int` handles to atomics; every operation synchronizes |
@@ -96,6 +96,7 @@ check (or the memory error) the declaration stands for.
 | `Channel.send` `value>self` | `channel_send` |
 | `Channel.recv` `self>result` | `channel_recv` |
 | `Channel.next` `self>result` | `channel_next` |
+| `Channel.recv_timeout` `self>result` | `channel_recv_timeout` |
 | `Channel.send_or_stop` `value>self` | `channel_send_or_stop` |
 | `Channel.recv_or_stop` `self>result` | `channel_recv_or_stop` |
 | `Mutex.new` `value>result` | `mutex_new` |

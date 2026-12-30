@@ -122,7 +122,7 @@ patch object IO {
     -- One call replaces one file: a program whose checkpoint names other
     -- files makes those durable first.
     static func replace_file(path: String, content: String) -> Result[ReplaceSync, ReplaceError] {
-        return match IO._replace(path, content) {
+        return match IO._replace(path, content, true) {
             0 -> Result.Ok(ReplaceSync.Complete)
             1 -> Result.Ok(ReplaceSync.ContentsOnly)
             2 -> Result.Err(ReplaceError.NotReplaced(__io_error(path)))
@@ -143,25 +143,38 @@ patch object IO {
         return Result.Ok(info)
     }
 
-    -- Makes the directory. One that is already there is success; its
-    -- parent must exist.
-    static func create_dir(path: String) -> Result[Void, IOError] {
-        if IO._create_dir(path) != 0 { return Result.Err(__io_error(path)) }
+    -- Make a directory. With parents, make missing ancestors too.
+    static func make_dir(path: String, parents: Bool) -> Result[Void, IOError] {
+        if IO._make_dir(path, parents) != 0 { return Result.Err(__io_error(path)) }
         return Result.Ok()
     }
 
-    -- Removes the file, or the empty directory.
-    static func delete_file(path: String) -> Result[Void, IOError] {
-        if IO._delete(path) != 0 { return Result.Err(__io_error(path)) }
+    -- Remove a file or an empty directory.
+    static func remove(path: String) -> Result[Void, IOError] {
+        if IO._remove(path) != 0 { return Result.Err(__io_error(path)) }
         return Result.Ok()
     }
 
-    -- The entries of the directory, one per line, in the order the
-    -- system gives them.
-    static func list_files(dir_path: String) -> Result[String, IOError] {
-        val names = IO._list(dir_path)
-        if FileHandle._error_code() != 0 { return Result.Err(__io_error(dir_path)) }
-        return Result.Ok(names)
+    -- Remove a directory and everything in it. Links inside it are
+    -- removed without visiting their targets.
+    static func remove_dir_all(path: String) -> Result[Void, IOError] {
+        if IO._remove_dir_all(path) != 0 { return Result.Err(__io_error(path)) }
+        return Result.Ok()
+    }
+
+    -- One entry per String, in byte order, without "." and "..".
+    static func list_dir(path: String) -> Result[[String], IOError] {
+        var names = IO._list(path)
+        if FileHandle._error_code() != 0 { return Result.Err(__io_error(path)) }
+        names.sort()
+        return Result.Ok(names.take())
+    }
+
+    -- Sync the new contents before renaming the file into place.
+    -- For a sync of the directory entry as well, use replace_file.
+    static func write_atomic(path: String, content: String) -> Result[Void, IOError] {
+        if IO._replace(path, content, false) >= 2 { return Result.Err(__io_error(path)) }
+        return Result.Ok()
     }
 
     //iron:caps none
@@ -205,11 +218,12 @@ patch object IO {
     static func _copy(source: String, destination: String, overwrite: Bool) -> Int {}
     static func _move(source: String, destination: String, overwrite: Bool) -> Int {}
     static func _error_on_destination() -> Bool {}
-    static func _replace(path: String, content: String) -> Int {}
+    static func _replace(path: String, content: String, durable: Bool) -> Int {}
     static func _info(path: String) -> FileInfo {}
-    static func _create_dir(path: String) -> Int {}
-    static func _delete(path: String) -> Int {}
-    static func _list(dir_path: String) -> String {}
+    static func _make_dir(path: String, parents: Bool) -> Int {}
+    static func _remove(path: String) -> Int {}
+    static func _remove_dir_all(path: String) -> Int {}
+    static func _list(path: String) -> [String] {}
     static func _read_line() -> String {}
     static func _input_ended() -> Bool {}
     static func _write_stdout(s: String) -> Int {}
