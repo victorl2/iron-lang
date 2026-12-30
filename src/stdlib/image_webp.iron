@@ -1,0 +1,3993 @@
+-- image_webp.iron -- WebP files (part of the module image; see image.iron).
+--
+-- Reads still pictures: VP8L, the lossless kind, VP8, the lossy one, and the
+-- alpha that a VP8 picture may have beside it (RFC 9649 and RFC 6386). The
+-- enlarging of the colours and their conversion are those of libwebp with
+-- its settings unchanged, to the bit.
+
+//iron:caps none
+object Webp {}
+
+patch object Webp {
+    -- What the headers of the WebP file `data` say. The data may end where
+    -- the pixels start; an orientation that stands behind them is found only
+    -- when it is there.
+    static func info(data: Bytes) -> Result[ImageInfo, ImageError] {
+        var file = __WebpFile()
+        try __webp_headers(file, data, false)
+        return Result.Ok(file.info())
+    }
+
+    -- The picture in the WebP file `data`: Rgba8 when it has an alpha, or
+    -- else Rgb8.
+    static func decode(data: Bytes) -> Result[Bitmap, ImageError] {
+        var file = __WebpFile()
+        try __webp_headers(file, data, true)
+        return __webp_picture(file, data, file.layout(), ImageLimits.standard())
+    }
+
+    -- The same in the layout `layout`, by the rules of Bitmap.convert, for a
+    -- picture within `limits`.
+    static func decode_as(data: Bytes, layout: PixelLayout, limits: ImageLimits) -> Result[Bitmap, ImageError] {
+        var file = __WebpFile()
+        try __webp_headers(file, data, true)
+        return __webp_picture(file, data, layout, limits)
+    }
+
+    -- Writes the pixels into the first bytes of `out`, as the pixels of a
+    -- Bitmap in the layout `layout` are. When `out` is too short, the error
+    -- is ImageError.NoRoom with the bytes it needs. After any error the
+    -- bytes of `out` are not kept.
+    static func decode_into(data: Bytes, layout: PixelLayout, limits: ImageLimits, out: ViewMut[UInt8]) -> Result[ImageInfo, ImageError] {
+        var file = __WebpFile()
+        try __webp_headers(file, data, true)
+        if not __image_allowed(file.width, file.height, limits) { return Result.Err(ImageError.TooLarge(file.width, file.height)) }
+        val bytes = file.width * file.height * __image_pixel_bytes(layout)
+        if out.len() < bytes { return Result.Err(ImageError.NoRoom(bytes)) }
+        try __webp_pixels(file, data, layout, out.slice(0, bytes))
+        return Result.Ok(file.info())
+    }
+
+    -- The picture as a WebP file that gives back each pixel as it is, the
+    -- colours of transparent ones too. 16 bits become 8, as Bitmap.convert
+    -- does it. ImageError.TooLarge when a side is over 16384.
+    static func encode_lossless(image: Bitmap) -> Result[String, ImageError] {
+        image._check()
+        return __webp_write_lossless(image)
+    }
+}
+
+-- ---- the container ---------------------------------------------------------
+
+object __WebpFile {
+    var width: Int
+    var height: Int
+    var lossless: Bool
+    var alpha: Bool
+    var orientation: Int
+    var at: Int          -- the data of the VP8 or VP8L chunk
+    var end: Int
+    var alpha_at: Int    -- that of the ALPH chunk
+    var alpha_end: Int
+
+    init() {
+        self.width = 0
+        self.height = 0
+        self.lossless = false
+        self.alpha = false
+        self.orientation = 1
+        self.at = 0
+        self.end = 0
+        self.alpha_at = 0
+        self.alpha_end = 0
+    }
+
+    readonly func layout() -> PixelLayout {
+        if self.alpha { return PixelLayout.Rgba8 }
+        return PixelLayout.Rgb8
+    }
+
+    readonly func info() -> ImageInfo {
+        return ImageInfo(ImageFormat.Webp, self.width, self.height, self.layout(), self.orientation)
+    }
+}
+
+func __webp_corrupt(what: String) -> Result[Void, ImageError] {
+    return Result.Err(ImageError.Corrupt(what))
+}
+
+-- `size` bytes, the low one first.
+func __webp_number(data: Bytes, at: Int, size: Int) -> Int {
+    return __image_tiff(data, at, size, true)
+}
+
+-- Reads the chunks up to the pixels, and those after them for the
+-- orientation. With `whole` the file has to be there to its end.
+func __webp_headers(var file: __WebpFile, data: Bytes, whole: Bool) -> Result[Void, ImageError] {
+    val riff = "RIFF".bytes()
+    val webp = "WEBP".bytes()
+    for i in range(4) {
+        if i >= data.len() { return Result.Err(ImageError.Truncated) }
+        if data[i] != riff[i] { return Result.Err(ImageError.NotThisFormat) }
+    }
+    for i in range(4) {
+        if 8 + i >= data.len() { return Result.Err(ImageError.Truncated) }
+        if data[8 + i] != webp[i] { return Result.Err(ImageError.NotThisFormat) }
+    }
+    val end = 8 + __webp_number(data, 4, 4)
+    if end < 20 { return __webp_corrupt("the size of the file") }
+    if whole and end > data.len() { return Result.Err(ImageError.Truncated) }
+    var at = 12
+    var extended = false
+    var width = 0
+    var height = 0
+    while true {
+        if at + 8 > end { return __webp_corrupt("there are no pixels") }
+        if at + 8 > data.len() { return Result.Err(ImageError.Truncated) }
+        val kind = data.slice(at, at + 4)
+        val size = __webp_number(data, at + 4, 4)
+        val body = at + 8
+        val next = body + size + (size & 1)
+        if body + size > end { return __webp_corrupt("a chunk is longer than the file") }
+        if kind.equals("VP8 ") or kind.equals("VP8L") {
+            file.lossless = kind[3] == 76
+            file.at = body
+            file.end = body + size
+            try __webp_size(file, data)
+            if extended and (width != file.width or height != file.height) { return __webp_corrupt("the size of the canvas") }
+            at = next
+            break
+        }
+        if at == 12 {
+            if not kind.equals("VP8X") { return __webp_corrupt("the first chunk") }
+            if size != 10 { return __webp_corrupt("the length of the VP8X chunk") }
+            if next > data.len() { return Result.Err(ImageError.Truncated) }
+            if (data[body] & 2) != 0 { return Result.Err(ImageError.Unsupported("an animation")) }
+            extended = true
+            width = __webp_number(data, body + 4, 3) + 1
+            height = __webp_number(data, body + 7, 3) + 1
+        }
+        if next > data.len() { return Result.Err(ImageError.Truncated) }
+        if kind.equals("ALPH") {
+            file.alpha_at = body
+            file.alpha_end = body + size
+        }
+        if kind.equals("EXIF") { file.orientation = __webp_orientation(data.slice(body, body + size)) }
+        at = next
+    }
+    if not file.lossless { file.alpha = file.alpha_end > 0 }
+    -- Damage behind the pixels does not matter to them.
+    while extended and at + 8 <= min(end, data.len()) {
+        val body = at + 8
+        val size = __webp_number(data, at + 4, 4)
+        if body + size > min(end, data.len()) { break }
+        if data.slice(at, at + 4).equals("EXIF") { file.orientation = __webp_orientation(data.slice(body, body + size)) }
+        at = body + size + (size & 1)
+    }
+    return Result.Ok()
+}
+
+-- Some programs write the first bytes that the data has in a JPEG.
+func __webp_orientation(exif: Bytes) -> Int {
+    if exif.starts_with("Exif\0\0") { return __image_orientation(exif.slice(6, exif.len())) }
+    return __image_orientation(exif)
+}
+
+-- The size, which stands at the start of the data of both kinds.
+func __webp_size(var file: __WebpFile, data: Bytes) -> Result[Void, ImageError] {
+    val at = file.at
+    var need = 10
+    if file.lossless { need = 5 }
+    if file.end - at < need { return __webp_corrupt("the pixels are too short") }
+    if at + need > data.len() { return Result.Err(ImageError.Truncated) }
+    if file.lossless {
+        if data[at] != 0x2f { return __webp_corrupt("the start of the pixels") }
+        val size = __webp_number(data, at + 1, 4)
+        if size >> 29 != 0 { return __webp_corrupt("the version of the pixels") }
+        file.width = (size & 0x3fff) + 1
+        file.height = ((size >> 14) & 0x3fff) + 1
+        file.alpha = ((size >> 28) & 1) == 1
+        return Result.Ok()
+    }
+    val tag = __webp_number(data, at, 3)
+    -- A picture on its own is a key frame that is shown.
+    if (tag & 1) != 0 or ((tag >> 1) & 7) > 3 or ((tag >> 4) & 1) == 0 { return __webp_corrupt("the kind of the frame") }
+    if data[at + 3] != 0x9d or data[at + 4] != 1 or data[at + 5] != 0x2a { return __webp_corrupt("the start of the pixels") }
+    file.width = __webp_number(data, at + 6, 2) & 0x3fff
+    file.height = __webp_number(data, at + 8, 2) & 0x3fff
+    if file.width == 0 or file.height == 0 { return __webp_corrupt("a side is 0") }
+    if (tag >> 5) >= file.end - at { return __webp_corrupt("the length of the first part") }
+    return Result.Ok()
+}
+
+func __webp_picture(file: __WebpFile, data: Bytes, layout: PixelLayout, limits: ImageLimits) -> Result[Bitmap, ImageError] {
+    if not __image_allowed(file.width, file.height, limits) { return Result.Err(ImageError.TooLarge(file.width, file.height)) }
+    var made = Bitmap(file.width, file.height, layout)
+    try __webp_pixels(file, data, layout, made.pixels.view_mut())
+    return Result.Ok(made.take())
+}
+
+func __webp_pixels(file: __WebpFile, data: Bytes, layout: PixelLayout, out: ViewMut[UInt8]) -> Result[Void, ImageError] {
+    val pixels = data.slice(file.at, file.end)
+    if not file.lossless {
+        val alpha = try __webp_alpha(data.slice(file.alpha_at, file.alpha_end), file.width, file.height)
+        return __vp8_pixels(pixels, file.width, file.height, alpha, layout, out)
+    }
+    return __webp_lossless(pixels, 5, file.width, file.height, layout, out)
+}
+
+-- ---- the alpha beside a VP8 picture ----------------------------------------
+
+-- The data of an ALPH chunk as one byte for each pixel; none when it is
+-- empty.
+func __webp_alpha(data: Bytes, width: Int, height: Int) -> Result[[UInt8], ImageError] {
+    if data.len() == 0 { return Result.Ok([]) }
+    val how = Int(data[0])
+    val filter = (how >> 2) & 3
+    if (how & 3) > 1 or (how >> 4) > 1 { return Result.Err(ImageError.Corrupt("the kind of the alpha")) }
+    val body = data.slice(1, data.len())
+    var alpha = fill(width * height, UInt8(0))
+    if (how & 3) == 0 {
+        if body.len() < alpha.len() { return Result.Err(ImageError.Corrupt("the alpha is too short")) }
+        alpha.view_mut().copy_from(body.slice(0, alpha.len()))
+    } else {
+        -- A picture of the lossless kind without its header; green is alpha.
+        var words = fill(4 * width * height, UInt8(0))
+        try __webp_lossless(body, 0, width, height, PixelLayout.Rgba8, words.view_mut())
+        for i in range(alpha.len()) { alpha[i] = words[4 * i + 1] }
+    }
+    if filter > 0 { __webp_unfilter(alpha.view_mut(), width, height, filter) }
+    return Result.Ok(alpha.take())
+}
+
+-- Each byte is the difference from the one to the left (1), the one above
+-- (2) or the slope of both (3).
+func __webp_unfilter(alpha: ViewMut[UInt8], width: Int, height: Int, filter: Int) {
+    for y in range(height) {
+        for x in range(width) {
+            val i = y * width + x
+            var guess = 0
+            if y == 0 {
+                if x > 0 { guess = Int(alpha[i - 1]) }
+            } elif x == 0 or filter == 2 {
+                guess = Int(alpha[i - width])
+            } elif filter == 1 {
+                guess = Int(alpha[i - 1])
+            } else {
+                guess = max(0, min(255, Int(alpha[i - 1]) + Int(alpha[i - width]) - Int(alpha[i - width - 1])))
+            }
+            alpha[i] = UInt8((Int(alpha[i]) + guess) & 255)
+        }
+    }
+}
+
+-- ---- VP8L: the bits --------------------------------------------------------
+
+object __WebpBits {
+    var pos: Int       -- the next byte of the data
+    var word: UInt64   -- the next bits, the first of them at the bottom
+    var count: Int     -- how many of `word` are valid
+
+    init(pos: Int) {
+        self.pos = pos
+        self.word = 0
+        self.count = 0
+    }
+
+    -- At least 56 bits; past the end they are zeros.
+    //iron:inline
+    func refill(data: Bytes) {
+        self.word |= __webp_next_word(data, self.pos) << (UInt64(self.count) & 63)
+        self.pos += (63 - self.count) >> 3
+        self.count |= 56
+    }
+
+    -- At most 32 bits.
+    func take(data: Bytes, n: Int) -> Int {
+        if self.count < 32 { self.refill(data) }
+        return self.next(n)
+    }
+
+    -- The same where it is known that they are there.
+    //iron:inline
+    func next(n: Int) -> Int {
+        val v = Int(self.word & ((UInt64(1) << (UInt64(n) & 63)) - 1))
+        self.word >>= UInt64(n) & 63
+        self.count -= n
+        return v
+    }
+
+    -- The next symbol by the table that begins at `table`: at most 15 bits.
+    //iron:inline
+    func symbol(tables: View[UInt32], table: Int) -> Int {
+        var entry = tables[table + Int(self.word & 255)]
+        if Hint.unlikely((entry >> 16) > 8) {
+            self.word >>= 8
+            self.count -= 8
+            val mask = (UInt64(1) << (UInt64((entry >> 16) - 8) & 63)) - 1
+            entry = tables[table + Int(entry & 0xffff) + Int(self.word & 255 & mask)]
+        }
+        self.word >>= UInt64(entry >> 16) & 63
+        self.count -= Int(entry >> 16)
+        return Int(entry & 0xffff)
+    }
+
+    -- More bits were taken than there are.
+    readonly func overrun(data: Bytes) -> Bool {
+        return self.pos * 8 - self.count > data.len() * 8
+    }
+}
+
+//iron:inline
+func __webp_next_word(data: Bytes, pos: Int) -> UInt64 {
+    if pos >= data.len() { return 0 }
+    return data.load_u64_le_or(pos, 0)
+}
+
+-- ---- VP8L: the codes -------------------------------------------------------
+
+-- A table has 256 entries for the next 8 bits, and behind them one part for
+-- each beginning of the codes that are longer. An entry is the symbol and
+-- above it (from bit 16) the bits it takes; in front of a longer code it is
+-- the place of the part and 8 more than the bits the part looks at.
+val __WEBP_ROOM = 4096
+
+-- Green with the lengths and the places of the colour cache, red, blue,
+-- alpha, distance.
+val __WEBP_ALPHABET: [Int; 5] = [280, 256, 256, 256, 40]
+
+object __WebpCodes {
+    var tables: [UInt32]
+    var used: Int
+    -- For each group the places of its five tables, and what red, blue and
+    -- alpha are when they are the same for all its pixels; -1 when not.
+    var groups: [Int]
+    -- The group of each square of the picture.
+    var tiles: [Int]
+    var tile_bits: Int
+    var tiles_across: Int
+
+    init() {
+        self.tables = []
+        self.used = 0
+        self.groups = []
+        self.tiles = [0]
+        self.tile_bits = 30
+        self.tiles_across = 1
+    }
+
+    readonly func rest_of(group: Int) -> Int {
+        val red = self.tables[self.groups[6 * group + 1]]
+        val blue = self.tables[self.groups[6 * group + 2]]
+        val alpha = self.tables[self.groups[6 * group + 3]]
+        if (red | blue | alpha) >> 16 != 0 { return -1 }
+        return Int(alpha) << 24 | Int(red) << 16 | Int(blue)
+    }
+
+    func make_room() {
+        val need = self.used + __WEBP_ROOM
+        if need <= self.tables.len() { return }
+        var larger = fill(max(need, 2 * self.tables.len()), UInt32(0))
+        larger.view_mut().copy_from(self.tables.view())
+        self.tables = larger.take()
+    }
+}
+
+-- Makes the table for the lengths of a code and gives its size, or 0 when
+-- they are not those of a code. One symbol alone takes no bits.
+func __webp_table(lengths: Bytes, table: ViewMut[UInt32]) -> Int {
+    var counts = fill(16, 0)
+    var last = 0
+    for i in range(lengths.len()) {
+        counts[Int(lengths[i])] += 1
+        if lengths[i] != 0 { last = i }
+    }
+    val symbols = lengths.len() - counts[0]
+    if symbols == 0 { return 0 }
+    if symbols == 1 {
+        table.slice(0, 256).fill(UInt32(last & 0xffff))
+        return 256
+    }
+    var next = fill(17, 0)
+    var code = 0
+    for n in range(15) {
+        next[n + 1] = code
+        code += counts[n + 1]
+        if code > 1 << (n + 1) { return 0 }
+        code <<= 1
+    }
+    if code != 1 << 16 { return 0 }
+    var longest = 15
+    while counts[longest] == 0 { longest -= 1 }
+    -- The bits that each part has to look at.
+    var parts = fill(256, 0)
+    var size = 256
+    if longest > 8 {
+        var first = next.copy()
+        for i in range(lengths.len()) {
+            val n = Int(lengths[i])
+            if n == 0 { continue }
+            if n > 8 {
+                val start = __webp_reversed(first[n], n) & 255
+                parts[start] = max(parts[start], n - 8)
+            }
+            first[n] += 1
+        }
+        for i in range(256) {
+            if parts[i] == 0 { continue }
+            table[i] = UInt32(size & 0xffff) | UInt32((parts[i] + 8) & 15) << 16
+            size += 1 << parts[i]
+        }
+    }
+    for i in range(lengths.len()) {
+        val n = Int(lengths[i])
+        if n == 0 { continue }
+        val bits = __webp_reversed(next[n], n)
+        next[n] += 1
+        var at = bits
+        var end = 256
+        var step = 1 << n
+        var entry = UInt32(i & 0xffff) | UInt32(n & 15) << 16
+        if n > 8 {
+            val part = Int(table[bits & 255] & 0xffff)
+            at = part + (bits >> 8)
+            end = part + (1 << parts[bits & 255])
+            step = 1 << (n - 8)
+            entry = UInt32(i & 0xffff) | UInt32((n - 8) & 15) << 16
+        }
+        while at < end {
+            table[at] = entry
+            at += step
+        }
+    }
+    return size
+}
+
+-- The `n` bits of `code` in the opposite order.
+func __webp_reversed(code: Int, n: Int) -> Int {
+    var v = UInt32(code & 0xffff)
+    v = (v & 0x5555) << 1 | ((v >> 1) & 0x5555)
+    v = (v & 0x3333) << 2 | ((v >> 2) & 0x3333)
+    v = (v & 0x0f0f) << 4 | ((v >> 4) & 0x0f0f)
+    v = (v & 0x00ff) << 8 | ((v >> 8) & 0x00ff)
+    return Int(v) >> (16 - n)
+}
+
+val __WEBP_LENGTH_ORDER: [Int; 19] = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+
+-- Reads the lengths of a code of `lengths.len()` symbols. False when they
+-- are not allowed.
+func __webp_lengths(data: Bytes, var bits: __WebpBits, lengths: ViewMut[UInt8], small: ViewMut[UInt32]) -> Bool {
+    lengths.fill(0)
+    if bits.take(data, 1) == 1 {
+        val two = bits.take(data, 1) == 1
+        val wide = bits.take(data, 1) == 1
+        var size = 1
+        if wide { size = 8 }
+        val first = bits.take(data, size)
+        if first >= lengths.len() { return false }
+        lengths[first] = 1
+        if two {
+            val second = bits.take(data, 8)
+            if second >= lengths.len() { return false }
+            lengths[second] = 1
+        }
+        return true
+    }
+    var own = fill(19, UInt8(0))
+    for i in range(bits.take(data, 4) + 4) { own[__WEBP_LENGTH_ORDER[i]] = UInt8(bits.take(data, 3) & 7) }
+    if __webp_table(own, small) == 0 { return false }
+    var left = lengths.len()
+    if bits.take(data, 1) == 1 {
+        val n = 2 + 2 * bits.take(data, 3)
+        left = 2 + bits.take(data, n)
+        if left > lengths.len() { return false }
+    }
+    var before: UInt8 = 8
+    var i = 0
+    while i < lengths.len() and left > 0 {
+        left -= 1
+        if bits.count < 32 { bits.refill(data) }
+        val entry = small[Int(bits.word & 255)]
+        bits.word >>= UInt64(entry >> 16) & 63
+        bits.count -= Int(entry >> 16)
+        val symbol = Int(entry & 255)
+        if symbol < 16 {
+            lengths[i] = UInt8(symbol)
+            i += 1
+            if symbol != 0 { before = UInt8(symbol) }
+            continue
+        }
+        var again = 0
+        var value: UInt8 = 0
+        if symbol == 16 {
+            again = 3 + bits.take(data, 2)
+            value = before
+        } elif symbol == 17 {
+            again = 3 + bits.take(data, 3)
+        } else {
+            again = 11 + bits.take(data, 7)
+        }
+        if i + again > lengths.len() { return false }
+        lengths.slice(i, i + again).fill(value)
+        i += again
+    }
+    return true
+}
+
+func __webp_bad_code(data: Bytes, bits: __WebpBits) -> ImageError {
+    if bits.overrun(data) { return ImageError.Truncated }
+    return ImageError.Corrupt("a Huffman code")
+}
+
+-- Reads the codes of a picture. `nested` is false for the pictures inside
+-- the picture, which have one group.
+func __webp_codes(data: Bytes, var bits: __WebpBits, width: Int, height: Int, cache_bits: Int, nested: Bool) -> Result[__WebpCodes, ImageError] {
+    var codes = __WebpCodes()
+    var count = 1
+    var wanted = [true]
+    if nested and bits.take(data, 1) == 1 {
+        codes.tile_bits = bits.take(data, 3) + 2
+        codes.tiles_across = __webp_tiles(width, codes.tile_bits)
+        val down = __webp_tiles(height, codes.tile_bits)
+        val map = try __webp_words(data, bits, codes.tiles_across, down)
+        codes.tiles = fill(codes.tiles_across * down, 0)
+        for i in range(codes.tiles.len()) {
+            val group = Int((map[i] >> 8) & 0xffff)
+            codes.tiles[i] = group
+            count = max(count, group + 1)
+        }
+        wanted = fill(count, false)
+        for group in codes.tiles { wanted[group] = true }
+    }
+    codes.groups = fill(6 * count, 0)
+    var small = fill(__WEBP_ROOM, UInt32(0))
+    var lengths = fill(280 + (1 << cache_bits), UInt8(0))
+    for group in range(count) {
+        for k in range(5) {
+            var symbols = __WEBP_ALPHABET[k]
+            if k == 0 and cache_bits > 0 { symbols += 1 << cache_bits }
+            val own = lengths.view_mut().slice(0, symbols)
+            if not __webp_lengths(data, bits, own, small.view_mut()) { return Result.Err(__webp_bad_code(data, bits)) }
+            codes.make_room()
+            val size = __webp_table(own.as_view(), codes.tables.view_mut().slice(codes.used, codes.used + __WEBP_ROOM))
+            if size == 0 or bits.overrun(data) { return Result.Err(__webp_bad_code(data, bits)) }
+            if wanted[group] {
+                codes.groups[6 * group + k] = codes.used
+                codes.used += size
+            }
+        }
+        if wanted[group] { codes.groups[6 * group + 5] = codes.rest_of(group) }
+    }
+    return Result.Ok(codes.take())
+}
+
+-- How many squares with sides of 2^bits cover `size` pixels.
+func __webp_tiles(size: Int, bits: Int) -> Int {
+    return (size + (1 << bits) - 1) >> bits
+}
+
+-- ---- VP8L: the pixels ------------------------------------------------------
+
+-- A picture inside the picture: 4 bytes for each of its pixels, and 64 more.
+func __webp_words(data: Bytes, var bits: __WebpBits, width: Int, height: Int) -> Result[[UInt32], ImageError] {
+    val cache_bits = try __webp_cache_bits(data, bits)
+    val codes = try __webp_codes(data, bits, width, height, cache_bits, false)
+    var words = fill(width * height, UInt32(0))
+    val good = __webp_decode(data, bits, codes.tables.view(), codes.groups.view(), codes.tiles.view(), codes.tile_bits, codes.tiles_across, width, cache_bits, words.view_mut())
+    try __webp_judge(data, bits, good)
+    return Result.Ok(words.take())
+}
+
+func __webp_cache_bits(data: Bytes, var bits: __WebpBits) -> Result[Int, ImageError] {
+    if bits.take(data, 1) == 0 { return Result.Ok(0) }
+    val cache_bits = bits.take(data, 4)
+    if cache_bits < 1 or cache_bits > 11 { return Result.Err(ImageError.Corrupt("the size of the colour cache")) }
+    return Result.Ok(cache_bits)
+}
+
+func __webp_judge(data: Bytes, bits: __WebpBits, good: Bool) -> Result[Void, ImageError] {
+    if bits.overrun(data) { return Result.Err(ImageError.Truncated) }
+    if not good { return Result.Err(ImageError.Corrupt("the pixels")) }
+    return Result.Ok()
+}
+
+-- The places near a pixel that the small distances mean: 16 times the lines
+-- up and 8 less the pixels to the left.
+val __WEBP_NEAR: [UInt8; 120] = [
+    0x18, 0x07, 0x17, 0x19, 0x28, 0x06, 0x27, 0x29, 0x16, 0x1a, 0x26, 0x2a, 0x38, 0x05, 0x37, 0x39, 0x15, 0x1b, 0x36, 0x3a,
+    0x25, 0x2b, 0x48, 0x04, 0x47, 0x49, 0x14, 0x1c, 0x35, 0x3b, 0x46, 0x4a, 0x24, 0x2c, 0x58, 0x45, 0x4b, 0x34, 0x3c, 0x03,
+    0x57, 0x59, 0x13, 0x1d, 0x56, 0x5a, 0x23, 0x2d, 0x44, 0x4c, 0x55, 0x5b, 0x33, 0x3d, 0x68, 0x02, 0x67, 0x69, 0x12, 0x1e,
+    0x66, 0x6a, 0x22, 0x2e, 0x54, 0x5c, 0x43, 0x4d, 0x65, 0x6b, 0x32, 0x3e, 0x78, 0x01, 0x77, 0x79, 0x53, 0x5d, 0x11, 0x1f,
+    0x64, 0x6c, 0x42, 0x4e, 0x76, 0x7a, 0x21, 0x2f, 0x75, 0x7b, 0x31, 0x3f, 0x63, 0x6d, 0x52, 0x5e, 0x00, 0x74, 0x7c, 0x41,
+    0x4f, 0x10, 0x20, 0x62, 0x6e, 0x30, 0x73, 0x7d, 0x51, 0x5f, 0x40, 0x72, 0x7e, 0x61, 0x6f, 0x50, 0x71, 0x7f, 0x60, 0x70,
+]
+
+-- The number that a symbol of a length or a distance and the bits behind it
+-- mean.
+//iron:inline
+func __webp_measure(var bits: __WebpBits, symbol: Int) -> Int {
+    if symbol < 4 { return symbol + 1 }
+    val more = (symbol - 2) >> 1
+    return ((2 + (symbol & 1)) << more) + bits.next(more) + 1
+}
+
+-- How far back a copy begins, for the number in the file.
+//iron:inline
+func __webp_back(number: Int, width: Int) -> Int {
+    if number > 120 { return number - 120 }
+    val near = Int(__WEBP_NEAR[number - 1])
+    return max(1, (near >> 4) * width + 8 - (near & 15))
+}
+
+-- The place of a pixel in the colour cache. Its entries are its last values.
+//iron:inline
+func __webp_slot(word: UInt32, cache_bits: Int) -> Int {
+    return Int((word * 0x1e35a7bd) >> UInt32((32 - cache_bits) & 31))
+}
+
+-- Reads all pixels, each as 0xAARRGGBB. False when they are damaged.
+func __webp_decode(data: Bytes, var from: __WebpBits, tables: View[UInt32], groups: View[Int], tiles: View[Int], tile_bits: Int, tiles_across: Int, width: Int, cache_bits: Int, words: ViewMut[UInt32]) -> Bool {
+    val total = words.len()
+    var cache = fill(1 << cache_bits, UInt32(0))
+    var bits = from
+    var at = 0
+    var x = 0
+    var y = 0
+    -- The pixels before this one are in the cache.
+    var cached = 0
+    -- Where the square ends that this pixel is in: there the codes change.
+    var square_end = 0
+    var group = 0
+    while at < total {
+        if x >= square_end {
+            group = 6 * tiles[(y >> tile_bits) * tiles_across + (x >> tile_bits)]
+            square_end = min(width, ((x >> tile_bits) + 1) << tile_bits)
+        }
+        bits.refill(data)
+        val symbol = bits.symbol(tables, groups[group])
+        if symbol < 256 {
+            var word = UInt32(symbol & 255) << 8
+            val rest = groups[group + 5]
+            if rest >= 0 {
+                word = word | UInt32(rest & 0xffffffff)
+            } else {
+                word = word | UInt32(bits.symbol(tables, groups[group + 1]) & 255) << 16
+                word = word | UInt32(bits.symbol(tables, groups[group + 2]) & 255)
+                if bits.count < 15 { bits.refill(data) }
+                word = word | UInt32(bits.symbol(tables, groups[group + 3]) & 255) << 24
+            }
+            words[at] = word
+            at += 1
+            x += 1
+        } elif symbol < 280 {
+            val length = __webp_measure(bits, symbol - 256)
+            bits.refill(data)
+            val back = __webp_back(__webp_measure(bits, bits.symbol(tables, groups[group + 4])), width)
+            if back > at or length > total - at { break }
+            __webp_copy(words, at, back, length)
+            at += length
+            x += length
+            if x < width { square_end = x }
+        } else {
+            if cache_bits == 0 { break }
+            while cached < at {
+                val word = words[cached]
+                cache[__webp_slot(word, cache_bits)] = word
+                cached += 1
+            }
+            words[at] = cache[symbol - 280]
+            at += 1
+            x += 1
+        }
+        if x >= width {
+            y += x / width
+            x = x % width
+            square_end = x
+            if bits.overrun(data) { break }
+        }
+    }
+    from = bits
+    return at == total
+}
+
+-- Copies `length` pixels from `back` before `at`; they may be some that it
+-- writes.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_copy(words: ViewMut[UInt32], at: Int, back: Int, length: Int) {
+    val end = at + length
+    var to = at
+    var far = back
+    if back < 8 {
+        -- What is copied repeats, so more of it can be stepped over.
+        while far < 8 { far += back }
+        val first = min(end, at + far - back)
+        while to < first {
+            words[to] = words[to - back]
+            to += 1
+        }
+    }
+    while to < end and to <= words.len() - 8 {
+        Simd[UInt32, 8].load(words, to - far).store(words, to)
+        to += 8
+    }
+    while to < end {
+        words[to] = words[to - far]
+        to += 1
+    }
+}
+
+-- ---- VP8L: pictures of a palette -------------------------------------------
+
+-- Where all that a pixel says is its index in the palette, one byte is kept
+-- of it.
+
+-- What red, blue and alpha are; -1 when a group reads them for each pixel.
+-- Groups may say different things: an index does not need them, and where the
+-- colour cache does, __webp_decode_indexes looks.
+func __webp_rest(codes: __WebpCodes) -> Int {
+    var rest = 0
+    for group in codes.tiles {
+        val own = codes.groups[6 * group + 5]
+        if own < 0 { return -1 }
+        rest = max(rest, own)
+    }
+    return rest
+}
+
+-- As __webp_decode, for the green of the pixels alone, of which `rest` is
+-- the other part. That one matters for the cache only: where it is, the
+-- result is 2 when a pixel has another. 1 when all is well, 0 when it is
+-- damaged.
+func __webp_decode_indexes(data: Bytes, var from: __WebpBits, tables: View[UInt32], groups: View[Int], tiles: View[Int], tile_bits: Int, tiles_across: Int, width: Int, cache_bits: Int, rest: UInt32, indexes: ViewMut[UInt8]) -> Int {
+    val total = indexes.len()
+    var cache = fill(1 << cache_bits, UInt32(0))
+    var bits = from
+    var at = 0
+    var x = 0
+    var y = 0
+    var cached = 0
+    var square_end = 0
+    var group = 0
+    var good = 1
+    while at < total {
+        if x >= square_end {
+            group = 6 * tiles[(y >> tile_bits) * tiles_across + (x >> tile_bits)]
+            square_end = min(width, ((x >> tile_bits) + 1) << tile_bits)
+        }
+        bits.refill(data)
+        val symbol = bits.symbol(tables, groups[group])
+        if symbol < 256 {
+            if cache_bits > 0 and groups[group + 5] != Int(rest) {
+                good = 2
+                break
+            }
+            indexes[at] = UInt8(symbol & 255)
+            at += 1
+            x += 1
+        } elif symbol < 280 {
+            val length = __webp_measure(bits, symbol - 256)
+            bits.refill(data)
+            val back = __webp_back(__webp_measure(bits, bits.symbol(tables, groups[group + 4])), width)
+            if back > at or length > total - at { break }
+            __webp_copy_indexes(indexes, at, back, length)
+            at += length
+            x += length
+            if x < width { square_end = x }
+        } else {
+            if cache_bits == 0 { break }
+            while cached < at {
+                val word = rest | UInt32(indexes[cached]) << 8
+                cache[__webp_slot(word, cache_bits)] = word
+                cached += 1
+            }
+            val word = cache[symbol - 280]
+            if (word & 0xffff00ff) != rest {
+                good = 2
+                break
+            }
+            indexes[at] = UInt8((word >> 8) & 255)
+            at += 1
+            x += 1
+        }
+        if x >= width {
+            y += x / width
+            x = x % width
+            square_end = x
+            if bits.overrun(data) { break }
+        }
+    }
+    from = bits
+    if at < total and good == 1 { return 0 }
+    return good
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_copy_indexes(indexes: ViewMut[UInt8], at: Int, back: Int, length: Int) {
+    val end = at + length
+    var to = at
+    var far = back
+    if back < 32 {
+        while far < 32 { far += back }
+        val first = min(end, at + far - back)
+        while to < first {
+            indexes[to] = indexes[to - back]
+            to += 1
+        }
+    }
+    while to < end and to <= indexes.len() - 32 {
+        Simd[UInt8, 32].load(indexes, to - far).store(indexes, to)
+        to += 32
+    }
+    while to < end {
+        indexes[to] = indexes[to - far]
+        to += 1
+    }
+}
+
+-- The pixels, as RGBA, that each value of a byte of indexes stands for: 1, 2,
+-- 4 or 8 of them.
+func __webp_expansion(palette: View[UInt32], pack: Int) -> [UInt32] {
+    val each = 8 >> pack
+    var all = fill(256 << pack, UInt32(0))
+    for i in range(all.len()) {
+        val index = ((i >> pack) >> (each * (i & ((1 << pack) - 1)))) & ((1 << each) - 1)
+        all[i] = __webp_turned(palette[index])
+    }
+    return all.take()
+}
+
+-- 0xAARRGGBB as the bytes red, green, blue, alpha of a number.
+func __webp_turned(word: UInt32) -> UInt32 {
+    return (word & 0xff00ff00) | ((word >> 16) & 255) | ((word & 255) << 16)
+}
+
+-- A row of pixels as RGBA from the bytes of its indexes.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_expand(indexes: Bytes, all: View[UInt32], pack: Int, out: ViewMut[UInt8]) {
+    val width = out.len() / 4
+    -- How many bytes stand for pixels that are all in the row.
+    val whole = width >> pack
+    if pack == 3 {
+        for i in range(whole) { Simd[UInt32, 8].load(all, 8 * Int(indexes[i])).bitcast[Simd[UInt8, 32]]().store(out, 32 * i) }
+    } elif pack == 2 {
+        for i in range(whole) { Simd[UInt32, 4].load(all, 4 * Int(indexes[i])).bitcast[Simd[UInt8, 16]]().store(out, 16 * i) }
+    } elif pack == 1 {
+        for i in range(whole) { Simd[UInt32, 2].load(all, 2 * Int(indexes[i])).bitcast[Simd[UInt8, 8]]().store(out, 8 * i) }
+    } else {
+        for i in range(whole / 2) { Simd[UInt32, 2](all[Int(indexes[2 * i])], all[Int(indexes[2 * i + 1])]).bitcast[Simd[UInt8, 8]]().store(out, 8 * i) }
+    }
+    var x = whole << pack
+    if pack == 0 { x = width & -2 }
+    while x < width {
+        val pixel = all[(Int(indexes[x >> pack]) << pack) + (x & ((1 << pack) - 1))]
+        for c in range(4) { out[4 * x + c] = UInt8((pixel >> UInt32(8 * c)) & 255) }
+        x += 1
+    }
+}
+
+-- ---- VP8L: the transforms --------------------------------------------------
+
+val __WEBP_PREDICT = 0
+val __WEBP_COLOUR = 1
+val __WEBP_GREEN = 2
+val __WEBP_INDEX = 3
+
+object __WebpTransform {
+    val kind: Int
+    val bits: Int      -- the sides of its squares, or how the indexes are packed
+    val width: Int     -- the pixels of a row after it is undone
+    val data: [UInt32]
+}
+
+-- The pixels with the alpha they have, also when the header says that there
+-- is none: that is a hint (RFC 9649, section 3.4).
+func __webp_lossless(data: Bytes, start: Int, width: Int, height: Int, layout: PixelLayout, out: ViewMut[UInt8]) -> Result[Void, ImageError] {
+    var bits = __WebpBits(start)
+    var steps: [__WebpTransform] = []
+    var packed = width
+    var seen = 0
+    while bits.take(data, 1) == 1 {
+        val kind = bits.take(data, 2)
+        if (seen >> kind & 1) == 1 { return Result.Err(ImageError.Corrupt("a transform comes twice")) }
+        seen |= 1 << kind
+        if kind == __WEBP_GREEN {
+            steps.push(__WebpTransform(kind, 0, packed, []))
+        } elif kind == __WEBP_INDEX {
+            val colours = bits.take(data, 8) + 1
+            var pack = 0
+            if colours <= 2 { pack = 3 } elif colours <= 4 { pack = 2 } elif colours <= 16 { pack = 1 }
+            val words = try __webp_words(data, bits, colours, 1)
+            steps.push(__WebpTransform(kind, pack, packed, __webp_palette(words.view())))
+            packed = __webp_tiles(packed, pack)
+        } else {
+            val side = bits.take(data, 3) + 2
+            var words = try __webp_words(data, bits, __webp_tiles(packed, side), __webp_tiles(height, side))
+            steps.push(__WebpTransform(kind, side, packed, words.take()))
+        }
+    }
+    if bits.overrun(data) { return Result.Err(ImageError.Truncated) }
+    val cache_bits = try __webp_cache_bits(data, bits)
+    val codes = try __webp_codes(data, bits, packed, height, cache_bits, true)
+    val stride = width * __image_pixel_bytes(layout)
+    val rest = __webp_rest(codes)
+    if steps.len() == 1 and steps[0].kind == __WEBP_INDEX and rest >= 0 {
+        var after = bits
+        val size = packed * height
+        val all = __webp_expansion(steps[0].data.view(), steps[0].bits)
+        if layout == PixelLayout.Rgba8 {
+            -- The indexes go to the end of `out`: the rows that are finished
+            -- never reach those that are not.
+            val first = out.len() - size
+            val good = __webp_decode_indexes(data, after, codes.tables.view(), codes.groups.view(), codes.tiles.view(), codes.tile_bits, codes.tiles_across, packed, cache_bits, UInt32(rest & 0xffffffff), out.slice(first, out.len()))
+            if good < 2 {
+                try __webp_judge(data, after, good == 1)
+                var row = fill(packed, UInt8(0))
+                for y in range(height) {
+                    row.view_mut().copy_from(out.as_view().slice(first + packed * y, first + packed * (y + 1)))
+                    __webp_expand(row.view(), all.view(), steps[0].bits, out.slice(stride * y, stride * (y + 1)))
+                }
+                return Result.Ok()
+            }
+        } else {
+            var indexes = fill(size, UInt8(0))
+            val good = __webp_decode_indexes(data, after, codes.tables.view(), codes.groups.view(), codes.tiles.view(), codes.tile_bits, codes.tiles_across, packed, cache_bits, UInt32(rest & 0xffffffff), indexes.view_mut())
+            if good < 2 {
+                try __webp_judge(data, after, good == 1)
+                var line = fill(4 * width, UInt8(0))
+                for y in range(height) {
+                    __webp_expand(indexes.view().slice(packed * y, packed * (y + 1)), all.view(), steps[0].bits, line.view_mut())
+                    __image_convert(line.view(), PixelLayout.Rgba8, out.slice(stride * y, stride * (y + 1)), layout, width)
+                }
+                return Result.Ok()
+            }
+        }
+    }
+    var words = fill(packed * height, UInt32(0))
+    val good = __webp_decode(data, bits, codes.tables.view(), codes.groups.view(), codes.tiles.view(), codes.tile_bits, codes.tiles_across, packed, cache_bits, words.view_mut())
+    try __webp_judge(data, bits, good)
+    -- (one more pixel, for the one above and to the right of the last)
+    var row = fill(width + 1, UInt32(0))
+    var above = fill(width + 1, UInt32(0))
+    var line: [UInt8] = []
+    if layout != PixelLayout.Rgba8 { line = fill(4 * width, UInt8(0)) }
+    for y in range(height) {
+        row.view_mut().slice(0, packed).copy_from(words.view().slice(packed * y, packed * (y + 1)))
+        __webp_undo(steps, y, packed, row.view_mut(), above.view_mut())
+        val to = out.slice(stride * y, stride * (y + 1))
+        if layout == PixelLayout.Rgba8 {
+            __webp_order(row.view(), to)
+        } else {
+            __webp_order(row.view(), line.view_mut())
+            __image_convert(line.view(), PixelLayout.Rgba8, to, layout, width)
+        }
+    }
+    return Result.Ok()
+}
+
+-- The pixels as RGBA bytes.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_order(row: View[UInt32], out: ViewMut[UInt8]) {
+    val width = out.len() / 4
+    var x = 0
+    while x <= width - 8 {
+        val words = Simd[UInt32, 8].load(row, x)
+        val turned = (words & 0xff00ff00) | ((words >> 16) & 255) | ((words & 255) << 16)
+        turned.bitcast[Simd[UInt8, 32]]().store(out, 4 * x)
+        x += 8
+    }
+    while x < width {
+        val pixel = __webp_turned(row[x])
+        for c in range(4) { out[4 * x + c] = UInt8((pixel >> UInt32(8 * c)) & 255) }
+        x += 1
+    }
+}
+
+-- The colours of the file are differences; those that are not there are
+-- transparent black.
+func __webp_palette(words: View[UInt32]) -> [UInt32] {
+    var palette = fill(256, UInt32(0))
+    var last = UInt32(0)
+    for i in range(words.len()) {
+        last = __webp_sum(last, words[i])
+        palette[i] = last
+    }
+    return palette.take()
+}
+
+-- Undoes the transforms for row `y`, the last of the file first. `above` is
+-- the row that the prediction gave before.
+func __webp_undo(steps: [__WebpTransform], y: Int, packed: Int, row: ViewMut[UInt32], above: ViewMut[UInt32]) {
+    for i in range(steps.len()) {
+        val k = steps.len() - 1 - i
+        val kind = steps[k].kind
+        val bits = steps[k].bits
+        val width = steps[k].width
+        val across = __webp_tiles(width, bits)
+        val own = row.slice(0, width)
+        if kind == __WEBP_GREEN {
+            __webp_add_green(own)
+        } elif kind == __WEBP_COLOUR {
+            __webp_colours(steps[k].data.view().slice(across * (y >> bits), across * ((y >> bits) + 1)), bits, own)
+        } elif kind == __WEBP_PREDICT {
+            __webp_predict(steps[k].data.view().slice(across * (y >> bits), across * ((y >> bits) + 1)), bits, y, above.slice(0, width + 1), own)
+            above.slice(0, width).copy_from(own.as_view())
+        } else {
+            __webp_look_up(steps[k].data.view(), bits, own)
+        }
+    }
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_add_green(row: ViewMut[UInt32]) {
+    var x = 0
+    while x <= row.len() - 8 {
+        val words = Simd[UInt32, 8].load(row, x)
+        val green = (words >> 8) & 255
+        val sum = words.bitcast[Simd[UInt8, 32]]() + (green | (green << 16)).bitcast[Simd[UInt8, 32]]()
+        sum.bitcast[Simd[UInt32, 8]]().store(row, x)
+        x += 8
+    }
+    while x < row.len() {
+        val green = (row[x] >> 8) & 255
+        row[x] = __webp_sum(row[x], green | green << 16)
+        x += 1
+    }
+}
+
+-- A byte as a number from -128 to 127.
+//iron:inline
+func __webp_signed(v: UInt32) -> Int {
+    return Int((v & 255) ^ 128) - 128
+}
+
+func __webp_colours(tiles: View[UInt32], bits: Int, row: ViewMut[UInt32]) {
+    var x = 0
+    while x < row.len() {
+        val tile = tiles[x >> bits]
+        val end = min(row.len(), ((x >> bits) + 1) << bits)
+        val red_by_green = __webp_signed(tile)
+        val blue_by_green = __webp_signed(tile >> 8)
+        val blue_by_red = __webp_signed(tile >> 16)
+        while x < end {
+            val word = row[x]
+            val green = __webp_signed(word >> 8)
+            val red = UInt32((Int(word >> 16) + ((red_by_green * green) >> 5)) & 255)
+            val blue = Int(word & 255) + ((blue_by_green * green) >> 5) + ((blue_by_red * __webp_signed(red)) >> 5)
+            row[x] = (word & 0xff00ff00) | red << 16 | UInt32(blue & 255)
+            x += 1
+        }
+    }
+}
+
+-- The indexes are packed at the start of the row: the last goes first.
+func __webp_look_up(palette: View[UInt32], pack: Int, row: ViewMut[UInt32]) {
+    val each = 8 >> pack
+    val mask = (1 << each) - 1
+    for i in range(row.len()) {
+        val x = row.len() - 1 - i
+        val index = (Int((row[x >> pack] >> 8) & 255) >> (each * (x & ((1 << pack) - 1)))) & mask
+        row[x] = palette[index]
+    }
+}
+
+-- Four bytes added to four others, each for itself.
+//iron:inline
+func __webp_sum(a: UInt32, b: UInt32) -> UInt32 {
+    return (((a & 0xff00ff00) + (b & 0xff00ff00)) & 0xff00ff00) | (((a & 0x00ff00ff) + (b & 0x00ff00ff)) & 0x00ff00ff)
+}
+
+-- The means of four bytes and four others, rounded down.
+//iron:inline
+func __webp_mean(a: UInt32, b: UInt32) -> UInt32 {
+    return (((a ^ b) & 0xfefefefe) >> 1) + (a & b)
+}
+
+-- Adds to each pixel of `row` what is expected from its neighbours. `above`
+-- has one more pixel than the row: what is above and to the right of the
+-- last one is the first of the row itself.
+func __webp_predict(tiles: View[UInt32], bits: Int, y: Int, above: ViewMut[UInt32], row: ViewMut[UInt32]) {
+    val width = row.len()
+    if y == 0 {
+        row[0] = __webp_sum(row[0], 0xff000000)
+        __webp_guess_left(row, 1, width)
+        return
+    }
+    row[0] = __webp_sum(row[0], above[0])
+    above[width] = row[0]
+    var x = 1
+    while x < width {
+        val mode = Int((tiles[x >> bits] >> 8) & 15)
+        val end = min(width, ((x >> bits) + 1) << bits)
+        if mode == 1 {
+            __webp_guess_left(row, x, end)
+        } elif mode == 0 or mode > 13 {
+            __webp_add_fixed(row, x, end)
+        } elif mode == 2 or mode == 3 or mode == 4 or mode == 8 or mode == 9 {
+            __webp_guess_above(above.as_view(), row, x, end, mode)
+        } elif mode == 5 { __webp_guess(above.as_view(), row, x, end, 5) }
+        elif mode == 6 { __webp_guess(above.as_view(), row, x, end, 6) }
+        elif mode == 7 { __webp_guess(above.as_view(), row, x, end, 7) }
+        elif mode == 10 { __webp_guess(above.as_view(), row, x, end, 10) }
+        elif mode == 11 { __webp_guess(above.as_view(), row, x, end, 11) }
+        elif mode == 12 { __webp_guess(above.as_view(), row, x, end, 12) }
+        else { __webp_guess(above.as_view(), row, x, end, 13) }
+        x = end
+    }
+}
+
+func __webp_add_fixed(row: ViewMut[UInt32], from: Int, end: Int) {
+    for i in range(end - from) { row[from + i] = __webp_sum(row[from + i], 0xff000000) }
+}
+
+-- The pixel to the left is expected.
+func __webp_guess_left(row: ViewMut[UInt32], from: Int, end: Int) {
+    var left = row[from - 1]
+    for i in range(end - from) {
+        left = __webp_sum(left, row[from + i])
+        row[from + i] = left
+    }
+}
+
+-- What is expected is made of the row above alone.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_guess_above(above: View[UInt32], row: ViewMut[UInt32], from: Int, end: Int, mode: Int) {
+    var first = 0
+    var second = 0
+    if mode == 3 { first = 1 } elif mode == 4 or mode == 8 { first = -1 }
+    second = first
+    if mode == 8 { second = 0 } elif mode == 9 { second = 1 }
+    var x = from
+    while x <= end - 8 {
+        val a = Simd[UInt32, 8].load(above, x + first)
+        val b = Simd[UInt32, 8].load(above, x + second)
+        val guess = (((a ^ b) & 0xfefefefe) >> 1) + (a & b)
+        val sum = Simd[UInt32, 8].load(row, x).bitcast[Simd[UInt8, 32]]() + guess.bitcast[Simd[UInt8, 32]]()
+        sum.bitcast[Simd[UInt32, 8]]().store(row, x)
+        x += 8
+    }
+    while x < end {
+        row[x] = __webp_sum(row[x], __webp_mean(above[x + first], above[x + second]))
+        x += 1
+    }
+}
+
+-- The pixel to the left is a part of what is expected.
+//iron:inline
+func __webp_guess(above: View[UInt32], row: ViewMut[UInt32], from: Int, end: Int, mode: Int) {
+    var left = row[from - 1]
+    var corner = above[from - 1]
+    for i in range(end - from) {
+        val x = from + i
+        val top = above[x]
+        var guess = left
+        if mode == 5 { guess = __webp_mean(__webp_mean(left, above[x + 1]), top) }
+        elif mode == 6 { guess = __webp_mean(left, corner) }
+        elif mode == 7 { guess = __webp_mean(left, top) }
+        elif mode == 10 { guess = __webp_mean(__webp_mean(left, corner), __webp_mean(top, above[x + 1])) }
+        elif mode == 11 { if __webp_apart(top, corner) >= __webp_apart(left, corner) { guess = top } }
+        elif mode == 12 { guess = __webp_slope(left, top, corner) }
+        elif mode == 13 { guess = __webp_half_slope(__webp_mean(left, top), corner) }
+        left = __webp_sum(row[x], guess)
+        row[x] = left
+        corner = top
+    }
+}
+
+-- The sum of the differences of the four bytes.
+//iron:inline
+func __webp_apart(a: UInt32, b: UInt32) -> Int {
+    var sum = 0
+    for c in range(4) { sum += abs(Int((a >> UInt32(8 * c)) & 255) - Int((b >> UInt32(8 * c)) & 255)) }
+    return sum
+}
+
+-- left + top - corner for each byte, limited to 0 and 255.
+//iron:inline
+func __webp_slope(left: UInt32, top: UInt32, corner: UInt32) -> UInt32 {
+    var all = UInt32(0)
+    for c in range(4) {
+        val by = UInt32(8 * c)
+        val v = Int((left >> by) & 255) + Int((top >> by) & 255) - Int((corner >> by) & 255)
+        all = all | UInt32(max(0, min(255, v)) & 255) << by
+    }
+    return all
+}
+
+-- middle + (middle - corner) / 2 for each byte, limited to 0 and 255.
+//iron:inline
+func __webp_half_slope(middle: UInt32, corner: UInt32) -> UInt32 {
+    var all = UInt32(0)
+    for c in range(4) {
+        val by = UInt32(8 * c)
+        val m = Int((middle >> by) & 255)
+        val v = m + (m - Int((corner >> by) & 255)) / 2
+        all = all | UInt32(max(0, min(255, v)) & 255) << by
+    }
+    return all
+}
+
+-- ---- writing: the file -----------------------------------------------------
+
+val __WEBP_WINDOW = 1048456
+val __WEBP_LONGEST = 4096
+
+object __WebpWriter {
+    var raw: [UInt8]
+    var at: Int
+    var word: UInt64
+    var valid: Int
+
+    init(at: Int) {
+        self.raw = fill(4096, UInt8(0))
+        self.at = at
+        self.word = 0
+        self.valid = 0
+    }
+
+    -- Room for `bytes` more.
+    func reserve(bytes: Int) {
+        val need = self.at + bytes + 16
+        if need <= self.raw.len() { return }
+        var larger = fill(max(need, 2 * self.raw.len()), UInt8(0))
+        larger.view_mut().slice(0, self.at + 8).copy_from(self.raw.view().slice(0, self.at + 8))
+        self.raw = larger.take()
+    }
+
+    -- `n` bits, at most 56, for which there is room.
+    //iron:inline
+    func add(bits: UInt64, n: Int) {
+        self.word |= bits << UInt64(self.valid & 63)
+        self.valid += n
+        __webp_store_word(self.raw.view_mut(), self.at, self.word)
+        val whole = self.valid >> 3
+        self.at += whole
+        self.word = __webp_past(self.word, self.valid)
+        self.valid &= 7
+    }
+}
+
+func __webp_put_u32(out: ViewMut[UInt8], at: Int, v: Int) {
+    for i in range(4) { out[at + i] = UInt8((v >> (8 * i)) & 255) }
+}
+
+func __webp_write_lossless(image: Bitmap) -> Result[String, ImageError] {
+    val width = image.width
+    val height = image.height
+    if width > 16384 or height > 16384 { return Result.Err(ImageError.TooLarge(width, height)) }
+    var writer = __WebpWriter(20)
+    var indexed = __webp_index(image)
+    writer.add(0x2f, 8)
+    writer.add(UInt64(width - 1), 14)
+    writer.add(UInt64(height - 1), 14)
+    if indexed.alpha { writer.add(1, 1) } else { writer.add(0, 1) }
+    writer.add(0, 3)
+    if indexed.colours.len() <= 256 {
+        __webp_write_indexed(writer, indexed, width, height)
+    } else {
+        indexed.rows = []
+        __webp_write_pixels(writer, image)
+    }
+    writer.reserve(16)
+    if writer.valid > 0 { writer.add(0, 8 - writer.valid) }
+    val size = writer.at - 20
+    if (size & 1) == 1 { writer.add(0, 8) }
+    val out = writer.raw.view_mut()
+    val names = "RIFFWEBPVP8L".bytes()
+    out.slice(0, 4).copy_from(names.slice(0, 4))
+    out.slice(8, 16).copy_from(names.slice(4, 12))
+    __webp_put_u32(out, 4, writer.at - 8)
+    __webp_put_u32(out, 16, size)
+    var file = StringBuilder.with_capacity(writer.at)
+    file.push_bytes(writer.raw.view().slice(0, writer.at))
+    return Result.Ok(file.finish())
+}
+
+-- Row `y` as RGBA: a part of the picture itself, or in `line`.
+func __webp_rgba_row(image: Bitmap, y: Int, line: ViewMut[UInt8]) {
+    val stride = image.width * __image_pixel_bytes(image.layout)
+    __image_convert(image.pixels.view().slice(stride * y, stride * (y + 1)), image.layout, line, PixelLayout.Rgba8, image.width)
+}
+
+-- ---- writing: pictures of few colours --------------------------------------
+
+object __WebpIndexed {
+    -- In the order in which they are met, as the bytes red, green, blue,
+    -- alpha of a number. More than 256 when there are too many.
+    var colours: [UInt32]
+    -- For each row of the picture the row of `rows` that is the same; `rows`
+    -- has a byte for each pixel, its place in `colours`.
+    var row_of: [Int]
+    var rows: [UInt8]
+    var alpha: Bool
+
+    init() {
+        self.colours = []
+        self.row_of = []
+        self.rows = []
+        self.alpha = false
+    }
+}
+
+func __webp_index(image: Bitmap) -> __WebpIndexed {
+    val width = image.width
+    var found = __WebpIndexed()
+    var keys = fill(1024, UInt32(0))
+    var places = fill(1024, -1)
+    var used = 0
+    val plain = image.layout == PixelLayout.Rgba8
+    var line: [UInt8] = []
+    var before: [UInt8] = []
+    if not plain {
+        line = fill(4 * width, UInt8(0))
+        before = fill(4 * width, UInt8(0))
+    }
+    for y in range(image.height) {
+        var row = line.view()
+        var above = before.view()
+        if plain {
+            row = image.pixels.view().slice(4 * width * y, 4 * width * (y + 1))
+            if y > 0 { above = image.pixels.view().slice(4 * width * (y - 1), 4 * width * y) }
+        } else {
+            before.view_mut().copy_from(line.view())
+            __webp_rgba_row(image, y, line.view_mut())
+        }
+        if y == 0 or not __webp_same(row, above) {
+            if found.colours.len() <= 256 {
+                val need = (used + 1) * width
+                if need > found.rows.len() {
+                    var larger = fill(min(image.height * width, 2 * need + 65536), UInt8(0))
+                    larger.view_mut().slice(0, used * width).copy_from(found.rows.view().slice(0, used * width))
+                    found.rows = larger.take()
+                }
+                __webp_index_row(row, found.colours, keys.view_mut(), places.view_mut(), found.rows.view_mut().slice(used * width, need))
+                used += 1
+            }
+            if found.colours.len() > 256 {
+                if found.alpha or not __webp_opaque(row) {
+                    found.alpha = true
+                    return found.take()
+                }
+            }
+        }
+        found.row_of.push(used - 1)
+    }
+    if found.colours.len() <= 256 {
+        for colour in found.colours { if colour >> 24 != 255 { found.alpha = true } }
+    }
+    return found.take()
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_same(a: Bytes, b: Bytes) -> Bool {
+    var i = 0
+    while i <= a.len() - 128 {
+        val x0 = Simd[UInt8, 32].load(a, i) ^ Simd[UInt8, 32].load(b, i)
+        val x1 = Simd[UInt8, 32].load(a, i + 32) ^ Simd[UInt8, 32].load(b, i + 32)
+        val x2 = Simd[UInt8, 32].load(a, i + 64) ^ Simd[UInt8, 32].load(b, i + 64)
+        val x3 = Simd[UInt8, 32].load(a, i + 96) ^ Simd[UInt8, 32].load(b, i + 96)
+        if ((x0 | x1 | x2 | x3) != 0).any() { return false }
+        i += 128
+    }
+    while i < a.len() {
+        if a[i] != b[i] { return false }
+        i += 1
+    }
+    return true
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_opaque(row: Bytes) -> Bool {
+    var i = 0
+    while i <= row.len() - 32 {
+        if ((Simd[UInt8, 32].load(row, i).bitcast[Simd[UInt32, 8]]() >> 24) != 255).any() { return false }
+        i += 32
+    }
+    while i < row.len() {
+        if row[i + 3] != 255 { return false }
+        i += 4
+    }
+    return true
+}
+
+//iron:inline
+func __webp_pixel(row: Bytes, x: Int) -> UInt32 {
+    return UInt32(row[4 * x]) | UInt32(row[4 * x + 1]) << 8 | UInt32(row[4 * x + 2]) << 16 | UInt32(row[4 * x + 3]) << 24
+}
+
+-- Puts the places of the row's colours into `out` and new ones into
+-- `colours`; ends when there are too many.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_index_row(row: Bytes, var colours: [UInt32], keys: ViewMut[UInt32], places: ViewMut[Int], out: ViewMut[UInt8]) {
+    val width = out.len()
+    var x = 0
+    while x < width {
+        val pixel = __webp_pixel(row, x)
+        var slot = Int((pixel * 0x9e3779b1) >> 22)
+        while places[slot] >= 0 and keys[slot] != pixel { slot = (slot + 1) & 1023 }
+        if places[slot] < 0 {
+            keys[slot] = pixel
+            places[slot] = colours.len()
+            colours.push(pixel)
+            if colours.len() > 256 { return }
+        }
+        val place = UInt8(places[slot] & 255)
+        -- The pixels that are the same as this one.
+        var going = true
+        while going and x <= width - 8 {
+            val marks = (Simd[UInt8, 32].load(row, 4 * x).bitcast[Simd[UInt32, 8]]() == Simd[UInt32, 8].splat(pixel)).bits()
+            Simd[UInt8, 8].splat(place).store(out, x)
+            if Int(marks) == 255 {
+                x += 8
+            } else {
+                x += (Int(marks) ^ 255).trailing_zeros()
+                going = false
+            }
+        }
+        while going and x < width and __webp_pixel(row, x) == pixel {
+            out[x] = place
+            x += 1
+        }
+    }
+}
+
+func __webp_write_indexed(var writer: __WebpWriter, indexed: __WebpIndexed, width: Int, height: Int) {
+    val count = indexed.colours.len()
+    var pack = 0
+    if count <= 2 { pack = 3 } elif count <= 4 { pack = 2 } elif count <= 16 { pack = 1 }
+    -- In order the differences are small. Few colours stay as they are.
+    var order: [UInt64] = []
+    for i in range(count) { order.push(UInt64(__webp_turned(indexed.colours[i])) << 32 | UInt64(i)) }
+    if pack == 0 { order.sort() }
+    var place = fill(256, UInt8(0))
+    var tokens: [UInt64] = []
+    var last = UInt32(0)
+    for i in range(count) {
+        place[Int(order[i] & 255)] = UInt8(i & 255)
+        val word = UInt32(order[i] >> 32)
+        tokens.push(UInt64(__webp_difference(word, last)))
+        last = word
+    }
+    writer.reserve(4096)
+    writer.add(1, 1)
+    writer.add(UInt64(__WEBP_INDEX), 2)
+    writer.add(UInt64(count - 1), 8)
+    __webp_write_tokens(writer, tokens.view(), 0, false)
+    writer.add(0, 1)
+
+    val packed = __webp_tiles(width, pack)
+    var all = fill(packed * height, UInt8(0))
+    var line = fill(width + 8, UInt8(0))
+    for y in range(height) {
+        val out = all.view_mut().slice(packed * y, packed * (y + 1))
+        val own = indexed.row_of[y]
+        if y > 0 and indexed.row_of[y - 1] == own {
+            __webp_copy_indexes(all.view_mut(), packed * y, packed, packed)
+        } else {
+            line.view_mut().slice(0, width).copy_from(indexed.rows.view().slice(own * width, (own + 1) * width))
+            if pack > 0 {
+                __webp_pack(line.view(), pack, out)
+            } else {
+                for x in range(width) { out[x] = place[Int(line[x])] }
+            }
+        }
+    }
+    val found = __webp_find_indexes(all.view(), packed)
+    __webp_write_tokens(writer, found.view(), 0, true)
+}
+
+-- Several indexes in each byte. `line` has 8 more than there are, all 0.
+func __webp_pack(line: Bytes, pack: Int, out: ViewMut[UInt8]) {
+    for i in range(out.len()) {
+        val eight = line.load_u64_le_or(i << pack, 0)
+        if pack == 3 {
+            out[i] = UInt8((eight * 0x0102040810204080) >> 56)
+        } elif pack == 2 {
+            val pairs = eight | (eight >> 6)
+            out[i] = UInt8((pairs | (pairs >> 12)) & 255)
+        } else {
+            out[i] = UInt8((eight | (eight >> 4)) & 255)
+        }
+    }
+}
+
+-- ---- writing: what comes again ---------------------------------------------
+
+-- What is written, one number for each: a pixel as it is, a place in the
+-- colour cache with bit 62, or with bit 63 a copy, its length from bit 32 on
+-- and below it the number of its distance.
+
+//iron:inline
+func __webp_copy_token(length: Int, number: Int) -> UInt64 {
+    return UInt64(1) << 63 | UInt64(length) << 32 | UInt64(number)
+}
+
+-- About what a copy from `back` pixels before costs in bits.
+//iron:inline
+func __webp_copy_cost(back: Int, width: Int) -> Int {
+    if back <= width { return 13 }
+    return 75 - (back + 119).leading_zeros()
+}
+
+-- Whether `length` pixels for `cost` bits are more for each bit than `best`
+-- pixels for `best_cost`.
+//iron:inline
+func __webp_is_better(length: Int, cost: Int, best: Int, best_cost: Int) -> Bool {
+    return length > 3 and length * best_cost > best * cost
+}
+
+-- The number in the file for a copy from `back` pixels before.
+func __webp_distance_number(back: Int, width: Int, near: View[Int]) -> Int {
+    val rows = back / width
+    val rest = back - rows * width
+    if rows < 8 and rest <= 8 and near[rows << 4 | (8 - rest)] > 0 { return near[rows << 4 | (8 - rest)] }
+    if rows < 7 and width - rest < 8 and near[(rows + 1) << 4 | (8 + width - rest)] > 0 { return near[(rows + 1) << 4 | (8 + width - rest)] }
+    return back + 120
+}
+
+func __webp_near_numbers() -> [Int] {
+    var near = fill(128, 0)
+    for i in range(120) { near[Int(__WEBP_NEAR[i])] = i + 1 }
+    return near.take()
+}
+
+-- How many bytes from `a` and from `b` on are the same, for one copy.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_match_indexes(data: Bytes, a: Int, b: Int) -> Int {
+    val end = min(data.len(), b + __WEBP_LONGEST)
+    var n = 0
+    while b + n <= end - 32 {
+        val marks = (Simd[UInt8, 32].load(data, a + n) == Simd[UInt8, 32].load(data, b + n)).bits()
+        val other = Int(marks) ^ 0xffffffff
+        if other != 0 { return n + other.trailing_zeros() }
+        n += 32
+    }
+    while b + n < end and data[a + n] == data[b + n] { n += 1 }
+    return n
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_match_words(data: View[UInt32], a: Int, b: Int) -> Int {
+    val end = min(data.len(), b + __WEBP_LONGEST)
+    var n = 0
+    while b + n <= end - 8 {
+        val marks = (Simd[UInt32, 8].load(data, a + n) == Simd[UInt32, 8].load(data, b + n)).bits()
+        val other = Int(marks) ^ 255
+        if other != 0 { return n + other.trailing_zeros() }
+        n += 8
+    }
+    while b + n < end and data[a + n] == data[b + n] { n += 1 }
+    return n
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_find_indexes(data: Bytes, width: Int) -> [UInt64] {
+    val near = __webp_near_numbers()
+    var tokens: [UInt64] = []
+    var last = fill(1 << 14, -1)
+    val black = UInt64(0xff000000)
+    -- Where the last copy ended.
+    var copied = 0
+    -- The last distances of more than one row.
+    var recent: [Int; 4] = [0, 0, 0, 0]
+    var i = 0
+    while i < data.len() {
+        var best = 0
+        var back = 0
+        var cost = 13
+        var run = 0
+        var tried = 4
+        if i - copied > 16 { tried = 0 }
+        if i >= width {
+            best = __webp_match_indexes(data, i - width, i)
+            back = width
+        }
+        if i > 0 and best < 32 {
+            run = __webp_match_indexes(data, i - 1, i)
+            if run > best {
+                best = run
+                back = 1
+            }
+        }
+        if best < 1024 {
+            -- The distances of the last copies may be right again soon after.
+            for n in range(tried) {
+                val before = recent[n]
+                if before > 0 {
+                    val far = __webp_match_indexes(data, i - before, i)
+                    val far_cost = __webp_copy_cost(before, width)
+                    if __webp_is_better(far, far_cost, best, cost) {
+                        best = far
+                        back = before
+                        cost = far_cost
+                    }
+                }
+            }
+            val slot = Int(((data.load_u64_le_or(i, 0) & 0xffffffff) * 0x9e3779b97f4a7c15) >> 50)
+            val from = last[slot]
+            -- Of a run only the start is kept: there another one begins too.
+            if run < 4 { last[slot] = i }
+            if from >= 0 and i - from <= __WEBP_WINDOW {
+                val far = __webp_match_indexes(data, from, i)
+                if __webp_is_better(far, __webp_copy_cost(i - from, width), best, cost) {
+                    best = far
+                    back = i - from
+                }
+            }
+            if back > width and best > 3 and back != recent[0] {
+                var n = 1
+                while n < 3 and recent[n] != back { n += 1 }
+                while n > 0 {
+                    recent[n] = recent[n - 1]
+                    n -= 1
+                }
+                recent[0] = back
+            }
+        }
+        if best < 3 {
+            tokens.push(black | UInt64(data[i]) << 8)
+            i += 1
+            continue
+        }
+        tokens.push(__webp_copy_token(best, __webp_distance_number(back, width, near.view())))
+        var before = -1
+        for k in range(min(best, 32) - 1) {
+            val slot = Int(((data.load_u64_le_or(i + k + 1, 0) & 0xffffffff) * 0x9e3779b97f4a7c15) >> 50)
+            if slot != before and back > 1 { last[slot] = i + k + 1 }
+            before = slot
+        }
+        i += best
+        copied = i
+    }
+    return tokens.take()
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_find_words(data: View[UInt32], width: Int) -> [UInt64] {
+    val near = __webp_near_numbers()
+    var tokens: [UInt64] = []
+    var last = fill(1 << 16, -1)
+    -- Where the last copy ended.
+    var copied = 0
+    -- The last distances of more than one row.
+    var recent: [Int; 4] = [0, 0, 0, 0]
+    var i = 0
+    while i < data.len() {
+        var best = 0
+        var back = 0
+        var cost = 13
+        var run = 0
+        var tried = 4
+        if i - copied > 16 { tried = 0 }
+        if i >= width {
+            best = __webp_match_words(data, i - width, i)
+            back = width
+        }
+        if i > 0 and best < 32 {
+            run = __webp_match_words(data, i - 1, i)
+            if run > best {
+                best = run
+                back = 1
+            }
+        }
+        if best < 1024 and i + 1 < data.len() {
+            -- The distances of the last copies may be right again soon after.
+            for n in range(tried) {
+                val before = recent[n]
+                if before > 0 {
+                    val far = __webp_match_words(data, i - before, i)
+                    val far_cost = __webp_copy_cost(before, width)
+                    if __webp_is_better(far, far_cost, best, cost) {
+                        best = far
+                        back = before
+                        cost = far_cost
+                    }
+                }
+            }
+            val slot = __webp_pair_slot(data[i], data[i + 1])
+            val from = last[slot]
+            -- Of a run only the start is kept: there another one begins too.
+            if run < 2 { last[slot] = i }
+            if from >= 0 and i - from <= __WEBP_WINDOW {
+                val far = __webp_match_words(data, from, i)
+                if __webp_is_better(far, __webp_copy_cost(i - from, width), best, cost) {
+                    best = far
+                    back = i - from
+                }
+            }
+            if back > width and best > 3 and back != recent[0] {
+                var n = 1
+                while n < 3 and recent[n] != back { n += 1 }
+                while n > 0 {
+                    recent[n] = recent[n - 1]
+                    n -= 1
+                }
+                recent[0] = back
+            }
+        }
+        if best < 2 {
+            tokens.push(UInt64(data[i]))
+            i += 1
+            continue
+        }
+        tokens.push(__webp_copy_token(best, __webp_distance_number(back, width, near.view())))
+        var before = -1
+        for k in range(min(best, 32) - 1) {
+            if i + k + 2 >= data.len() { break }
+            val slot = __webp_pair_slot(data[i + k + 1], data[i + k + 2])
+            if slot != before and back > 1 { last[slot] = i + k + 1 }
+            before = slot
+        }
+        i += best
+        copied = i
+    }
+    return tokens.take()
+}
+
+//iron:inline
+func __webp_pair_slot(a: UInt32, b: UInt32) -> Int {
+    return Int(((UInt64(a) << 32 | UInt64(b)) * 0x9e3779b97f4a7c15) >> 48)
+}
+
+-- Pixels that are in the colour cache become its places.
+func __webp_use_cache(tokens: View[UInt64], data: View[UInt32], cache_bits: Int) -> [UInt64] {
+    var out: [UInt64] = []
+    var cache = fill(1 << cache_bits, UInt32(0))
+    var at = 0
+    for token in tokens {
+        if token >> 63 == 1 {
+            for k in range(Int((token >> 32) & 0xffff)) {
+                val word = data[at + k]
+                cache[__webp_slot(word, cache_bits)] = word
+            }
+            at += Int((token >> 32) & 0xffff)
+            out.push(token)
+        } else {
+            val word = data[at]
+            val slot = __webp_slot(word, cache_bits)
+            if cache[slot] == word {
+                out.push(UInt64(1) << 62 | UInt64(slot))
+            } else {
+                out.push(token)
+                cache[slot] = word
+            }
+            at += 1
+        }
+    }
+    return out.take()
+}
+
+-- ---- writing: the codes ----------------------------------------------------
+
+object __WebpCounts {
+    -- For the green with the lengths and the places of the cache, red, blue,
+    -- alpha and the distances.
+    var starts: [Int]
+    var count: [UInt32]
+    var lens: [UInt8]
+
+    init(cache_bits: Int) {
+        var green = 280
+        if cache_bits > 0 { green += 1 << cache_bits }
+        self.starts = [0, green, green + 256, green + 512, green + 768, green + 808]
+        self.count = fill(green + 808, UInt32(0))
+        self.lens = fill(green + 808, UInt8(0))
+    }
+
+    func add(tokens: View[UInt64]) {
+        val green = self.starts[1]
+        for token in tokens {
+            if token >> 63 == 1 {
+                self.count[256 + __webp_symbol_of(Int((token >> 32) & 0xffff))] += 1
+                self.count[green + 768 + __webp_symbol_of(Int(token & 0xffffffff))] += 1
+            } elif token >> 62 == 1 {
+                self.count[280 + Int(token & 0xffff)] += 1
+            } else {
+                self.count[Int((token >> 8) & 255)] += 1
+                self.count[green + Int((token >> 16) & 255)] += 1
+                self.count[green + 256 + Int(token & 255)] += 1
+                self.count[green + 512 + Int((token >> 24) & 255)] += 1
+            }
+        }
+    }
+
+    -- Makes the lengths of the codes; gives the bits that all symbols take,
+    -- without those behind the lengths and distances.
+    func settle() -> Int {
+        var bits = 0
+        for k in range(5) {
+            val count = self.count.view().slice(self.starts[k], self.starts[k + 1])
+            __webp_code_lengths(count, 15, self.lens.view_mut().slice(self.starts[k], self.starts[k + 1]))
+            val lens = self.lens.view().slice(self.starts[k], self.starts[k + 1])
+            for i in range(count.len()) { bits += Int(count[i]) * Int(lens[i]) }
+        }
+        return bits
+    }
+}
+
+-- Lengths for the counts. A lone symbol gets one bit, but takes none.
+func __webp_code_lengths(count: View[UInt32], limit: Int, lens: ViewMut[UInt8]) {
+    var used = 0
+    var only = 0
+    for i in range(count.len()) {
+        if count[i] > 0 {
+            used += 1
+            only = i
+        }
+    }
+    if used < 2 {
+        lens.fill(0)
+        lens[only] = 1
+        return
+    }
+    var sorted = fill(used, UInt64(0))
+    var other = fill(used, UInt64(0))
+    __flate_huffman(sorted, other, count, limit, lens)
+}
+
+-- The symbol of a length or of the number of a distance.
+//iron:inline
+func __webp_symbol_of(v: Int) -> Int {
+    val u = v - 1
+    if u < 4 { return u }
+    val high = 63 - u.leading_zeros()
+    return 2 * high + ((u >> (high - 1)) & 1)
+}
+
+-- The bits that stand behind it: how many, and above bit 8 what they are.
+//iron:inline
+func __webp_behind(v: Int) -> Int {
+    val u = v - 1
+    if u < 4 { return 0 }
+    val n = 62 - u.leading_zeros()
+    return n | (u & ((1 << n) - 1)) << 8
+}
+
+-- One picture: its cache, its codes and its pixels. `outer` is true for the
+-- picture itself, that could have several groups of codes and has one.
+func __webp_write_tokens(var writer: __WebpWriter, tokens: View[UInt64], cache_bits: Int, outer: Bool) {
+    var counts = __WebpCounts(cache_bits)
+    counts.add(tokens)
+    val _ = counts.settle()
+    writer.reserve(8192)
+    if cache_bits > 0 {
+        writer.add(1, 1)
+        writer.add(UInt64(cache_bits), 4)
+    } else {
+        writer.add(0, 1)
+    }
+    if outer { writer.add(0, 1) }
+    -- Each code with its length above bit 16.
+    var codes = fill(counts.count.len(), UInt32(0))
+    for k in range(5) {
+        val from = counts.starts[k]
+        val end = counts.starts[k + 1]
+        val lens = counts.lens.view().slice(from, end)
+        if __webp_write_code(writer, lens) {
+            val own = codes.view_mut().slice(from, end)
+            __flate_make_codes(lens, own)
+            for i in range(own.len()) { own[i] = own[i] | UInt32(lens[i]) << 16 }
+        }
+    }
+    val green = counts.starts[1]
+    var done = 0
+    while done < tokens.len() {
+        val end = min(tokens.len(), done + 4096)
+        writer.reserve(8 * 4096)
+        __webp_write_symbols(writer, tokens.slice(done, end), codes.view().slice(0, green), codes.view().slice(green, green + 808))
+        done = end
+    }
+}
+
+func __webp_write_symbols(var writer: __WebpWriter, tokens: View[UInt64], first: View[UInt32], rest: View[UInt32]) {
+    var word = writer.word
+    var valid = writer.valid
+    var at = writer.at
+    val out = writer.raw.view_mut()
+    for token in tokens {
+        if token >> 63 == 1 {
+            val length = Int((token >> 32) & 0xffff)
+            val number = Int(token & 0xffffffff)
+            val a = first[256 + __webp_symbol_of(length)]
+            word |= UInt64(a & 0xffff) << UInt64(valid & 63)
+            valid += Int(a >> 16)
+            val more = __webp_behind(length)
+            word |= UInt64(more >> 8) << UInt64(valid & 63)
+            valid += more & 255
+            __webp_store_word(out, at, word)
+            at += valid >> 3
+            word = __webp_past(word, valid)
+            valid &= 7
+            val b = rest[768 + __webp_symbol_of(number)]
+            word |= UInt64(b & 0xffff) << UInt64(valid & 63)
+            valid += Int(b >> 16)
+            val far = __webp_behind(number)
+            word |= UInt64(far >> 8) << UInt64(valid & 63)
+            valid += far & 255
+        } elif token >> 62 == 1 {
+            val a = first[280 + Int(token & 0xffff)]
+            word |= UInt64(a & 0xffff) << UInt64(valid & 63)
+            valid += Int(a >> 16)
+        } else {
+            val g = first[Int((token >> 8) & 255)]
+            val r = rest[Int((token >> 16) & 255)]
+            word |= UInt64(g & 0xffff) << UInt64(valid & 63)
+            valid += Int(g >> 16)
+            word |= UInt64(r & 0xffff) << UInt64(valid & 63)
+            valid += Int(r >> 16)
+            __webp_store_word(out, at, word)
+            at += valid >> 3
+            word = __webp_past(word, valid)
+            valid &= 7
+            val b = rest[256 + Int(token & 255)]
+            val a = rest[512 + Int((token >> 24) & 255)]
+            word |= UInt64(b & 0xffff) << UInt64(valid & 63)
+            valid += Int(b >> 16)
+            word |= UInt64(a & 0xffff) << UInt64(valid & 63)
+            valid += Int(a >> 16)
+        }
+        __webp_store_word(out, at, word)
+        at += valid >> 3
+        word = __webp_past(word, valid)
+        valid &= 7
+    }
+    writer.word = word
+    writer.valid = valid
+    writer.at = at
+}
+
+-- What is left of `word` after its whole bytes, for fewer than 64 bits.
+//iron:inline
+func __webp_past(word: UInt64, valid: Int) -> UInt64 {
+    return word >> (UInt64(valid & 56) & 63)
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_store_word(out: ViewMut[UInt8], at: Int, word: UInt64) {
+    Simd[UInt64, 1].splat(word).bitcast[Simd[UInt8, 8]]().store(out, at)
+}
+
+-- Writes the lengths of a code. False when it has one symbol, for which no
+-- bits are written.
+func __webp_write_code(var writer: __WebpWriter, lens: Bytes) -> Bool {
+    var used = 0
+    var first = 0
+    var second = 0
+    for i in range(lens.len()) {
+        if lens[i] != 0 {
+            if used == 0 { first = i } else { second = i }
+            used += 1
+        }
+    }
+    if used <= 2 and first < 256 and second < 256 {
+        writer.add(1, 1)
+        writer.add(UInt64(used - 1), 1)
+        if first < 2 {
+            writer.add(0, 1)
+            writer.add(UInt64(first), 1)
+        } else {
+            writer.add(1, 1)
+            writer.add(UInt64(first), 8)
+        }
+        if used == 2 { writer.add(UInt64(second), 8) }
+        return used == 2
+    }
+    -- The lengths themselves, with 16 to 18 for those that come again.
+    var steps: [Int] = []
+    var count = fill(19, UInt32(0))
+    var before = 8
+    var i = 0
+    while i < lens.len() {
+        val v = Int(lens[i])
+        var same = 1
+        while i + same < lens.len() and Int(lens[i + same]) == v { same += 1 }
+        i += same
+        if v != 0 and v != before {
+            steps.push(v)
+            count[v] += 1
+            before = v
+            same -= 1
+        }
+        while same > 0 {
+            var step = v
+            var part = 1
+            if v == 0 and same >= 11 {
+                part = min(same, 138)
+                step = 18 | (part - 11) << 8
+            } elif v == 0 and same >= 3 {
+                part = same
+                step = 17 | (part - 3) << 8
+            } elif v != 0 and same >= 3 {
+                part = min(same, 6)
+                step = 16 | (part - 3) << 8
+            }
+            steps.push(step)
+            count[step & 255] += 1
+            same -= part
+        }
+    }
+    var own = fill(19, UInt8(0))
+    __webp_code_lengths(count.view(), 7, own.view_mut())
+    var codes = fill(19, UInt32(0))
+    __flate_make_codes(own.view(), codes.view_mut())
+    var shown = 19
+    while shown > 4 and own[__WEBP_LENGTH_ORDER[shown - 1]] == 0 { shown -= 1 }
+    writer.add(0, 1)
+    writer.add(UInt64(shown - 4), 4)
+    for k in range(shown) { writer.add(UInt64(own[__WEBP_LENGTH_ORDER[k]]), 3) }
+    writer.add(0, 1)
+    var kinds = 0
+    for v in own { if v != 0 { kinds += 1 } }
+    for step in steps {
+        val symbol = step & 255
+        if kinds > 1 { writer.add(UInt64(codes[symbol]), Int(own[symbol])) }
+        if symbol == 16 { writer.add(UInt64(step >> 8), 2) }
+        elif symbol == 17 { writer.add(UInt64(step >> 8), 3) }
+        elif symbol == 18 { writer.add(UInt64(step >> 8), 7) }
+    }
+    return used > 1
+}
+
+-- ---- writing: pictures of many colours -------------------------------------
+
+-- The sides of the squares for which a prediction is chosen: 2^4 pixels.
+val __WEBP_SIDE = 4
+
+func __webp_write_pixels(var writer: __WebpWriter, image: Bitmap) {
+    val width = image.width
+    val height = image.height
+    var words = fill(width * height, UInt32(0))
+    var line = fill(4 * width, UInt8(0))
+    for y in range(height) {
+        __webp_rgba_row(image, y, line.view_mut())
+        __webp_words_of(line.view(), words.view_mut().slice(width * y, width * (y + 1)))
+    }
+    -- The pixels as they are; red and blue without the green; and of that
+    -- what a prediction leaves.
+    val direct = __webp_estimate(words.view(), width)
+    __webp_take_green(words.view_mut(), false)
+    val flat = __webp_estimate(words.view(), width)
+    val across = __webp_tiles(width, __WEBP_SIDE)
+    var modes = fill(across * __webp_tiles(height, __WEBP_SIDE), UInt32(0))
+    var rest = __webp_predicted(words.view(), width, height, modes.view_mut())
+    val guessed = __webp_estimate(rest.view(), width) + 4 * modes.len()
+    writer.reserve(64)
+    if guessed < flat and guessed < direct {
+        words = rest.take()
+        writer.add(1, 1)
+        writer.add(UInt64(__WEBP_GREEN), 2)
+        writer.add(1, 1)
+        writer.add(UInt64(__WEBP_PREDICT), 2)
+        writer.add(UInt64(__WEBP_SIDE - 2), 3)
+        val tokens = __webp_find_words(modes.view(), across)
+        __webp_write_tokens(writer, tokens.view(), 0, false)
+    } else {
+        rest = []
+        if flat < direct {
+            writer.add(1, 1)
+            writer.add(UInt64(__WEBP_GREEN), 2)
+        } else {
+            __webp_take_green(words.view_mut(), true)
+        }
+    }
+    writer.reserve(64)
+    writer.add(0, 1)
+    val tokens = __webp_find_words(words.view(), width)
+    var plain = __WebpCounts(0)
+    plain.add(tokens.view())
+    val small = __webp_use_cache(tokens.view(), words.view(), 7)
+    var with_small = __WebpCounts(7)
+    with_small.add(small.view())
+    val large = __webp_use_cache(tokens.view(), words.view(), 10)
+    var with_large = __WebpCounts(10)
+    with_large.add(large.view())
+    -- (the codes with a cache are longer to write)
+    val size = plain.settle()
+    val size_small = with_small.settle() + 400
+    val size_large = with_large.settle() + 3000
+    if size_large < size and size_large < size_small { __webp_write_tokens(writer, large.view(), 10, true) }
+    elif size_small < size { __webp_write_tokens(writer, small.view(), 7, true) }
+    else { __webp_write_tokens(writer, tokens.view(), 0, true) }
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_words_of(line: Bytes, out: ViewMut[UInt32]) {
+    var x = 0
+    while x <= out.len() - 8 {
+        val words = Simd[UInt8, 32].load(line, 4 * x).bitcast[Simd[UInt32, 8]]()
+        val turned = (words & 0xff00ff00) | ((words >> 16) & 255) | ((words & 255) << 16)
+        turned.store(out, x)
+        x += 8
+    }
+    while x < out.len() {
+        out[x] = __webp_turned(__webp_pixel(line, x))
+        x += 1
+    }
+}
+
+-- Takes the green from red and blue, or adds it again.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_take_green(words: ViewMut[UInt32], back: Bool) {
+    if back {
+        __webp_add_green(words)
+        return
+    }
+    var x = 0
+    while x <= words.len() - 8 {
+        val own = Simd[UInt32, 8].load(words, x)
+        val green = (own >> 8) & 255
+        val rest = own.bitcast[Simd[UInt8, 32]]() - (green | (green << 16)).bitcast[Simd[UInt8, 32]]()
+        rest.bitcast[Simd[UInt32, 8]]().store(words, x)
+        x += 8
+    }
+    while x < words.len() {
+        val green = (words[x] >> 8) & 255
+        words[x] = __webp_difference(words[x], green | green << 16)
+        x += 1
+    }
+}
+
+-- About how many bits the pixels take that are neither the one to the left
+-- nor the one above.
+func __webp_estimate(words: View[UInt32], width: Int) -> Int {
+    var counts = __WebpCounts(0)
+    val green = counts.starts[1]
+    var left = UInt32(0)
+    for i in range(words.len()) {
+        val word = words[i]
+        if word != left and (i < width or words[i - width] != word) {
+            counts.count[Int((word >> 8) & 255)] += 1
+            counts.count[green + Int((word >> 16) & 255)] += 1
+            counts.count[green + 256 + Int(word & 255)] += 1
+            counts.count[green + 512 + Int(word >> 24)] += 1
+        }
+        left = word
+    }
+    return counts.settle()
+}
+
+//iron:inline
+func __webp_difference(a: UInt32, b: UInt32) -> UInt32 {
+    return (((a | 0x00ff00ff) - (b & 0xff00ff00)) & 0xff00ff00) | (((a | 0xff00ff00) - (b & 0x00ff00ff)) & 0x00ff00ff)
+}
+
+-- Chooses a prediction for each square, puts it into `modes` as the file has
+-- it, and gives what it leaves of the pixels.
+func __webp_predicted(words: View[UInt32], width: Int, height: Int, modes: ViewMut[UInt32]) -> [UInt32] {
+    val side = 1 << __WEBP_SIDE
+    val across = __webp_tiles(width, __WEBP_SIDE)
+    -- The rows of the squares and the one above them, with 8 more pixels on
+    -- both sides. The one behind the last is the first of the next row.
+    val stride = (across << __WEBP_SIDE) + 16
+    var block = fill((side + 1) * stride, UInt32(0))
+    var out = fill(width * height, UInt32(0))
+    var line = fill(stride, UInt32(0))
+    var top = 0
+    while top < height {
+        val rows = min(side, height - top)
+        if top > 0 {
+            block.view_mut().slice(8, 8 + width).copy_from(words.slice((top - 1) * width, top * width))
+            block[8 + width] = words[top * width]
+        }
+        for r in range(rows) {
+            val from = (top + r) * width
+            val at = (r + 1) * stride + 8
+            block.view_mut().slice(at, at + width).copy_from(words.slice(from, from + width))
+            block[at - stride + width] = words[from]
+        }
+        val tiles = modes.slice(across * (top >> __WEBP_SIDE), across * ((top >> __WEBP_SIDE) + 1))
+        var first = 0
+        if top == 0 { first = 1 }
+        var last = 1
+        for t in range(across) {
+            if rows > first {
+                last = __webp_best_mode(block.view(), stride, 8 + (t << __WEBP_SIDE), first, rows, last)
+            }
+            tiles[t] = 0xff000000 | UInt32(last & 15) << 8
+        }
+        for r in range(rows) {
+            val own = block.view().slice((r + 1) * stride, (r + 2) * stride)
+            val above = block.view().slice(r * stride, (r + 1) * stride)
+            if top + r == 0 {
+                __webp_leave(above, own, 8, 8 + width, 1, line.view_mut())
+                line[8] = __webp_difference(own[8], 0xff000000)
+            } else {
+                for t in range(across) {
+                    val x = 8 + (t << __WEBP_SIDE)
+                    __webp_leave(above, own, x, x + side, Int((tiles[t] >> 8) & 15), line.view_mut())
+                }
+                line[8] = __webp_difference(own[8], above[8])
+            }
+            val to = (top + r) * width
+            out.view_mut().slice(to, to + width).copy_from(line.view().slice(8, 8 + width))
+        }
+        top += side
+    }
+    return out.take()
+}
+
+-- The means of the bytes, rounded down.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_means(a: Simd[UInt32, 8], b: Simd[UInt32, 8]) -> Simd[UInt32, 8] {
+    return (((a ^ b) & 0xfefefefe) >> 1) + (a & b)
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_guesses(above: View[UInt32], own: View[UInt32], x: Int, mode: Int) -> Simd[UInt32, 8] {
+    val left = Simd[UInt32, 8].load(own, x - 1)
+    val top = Simd[UInt32, 8].load(above, x)
+    val corner = Simd[UInt32, 8].load(above, x - 1)
+    val right = Simd[UInt32, 8].load(above, x + 1)
+    if mode == 1 { return left }
+    if mode == 2 { return top }
+    if mode == 3 { return right }
+    if mode == 4 { return corner }
+    if mode == 5 { return __webp_means(__webp_means(left, right), top) }
+    if mode == 6 { return __webp_means(left, corner) }
+    if mode == 7 { return __webp_means(left, top) }
+    if mode == 8 { return __webp_means(corner, top) }
+    if mode == 9 { return __webp_means(top, right) }
+    if mode == 10 { return __webp_means(__webp_means(left, corner), __webp_means(top, right)) }
+    val l = left.bitcast[Simd[UInt8, 32]]()
+    val t = top.bitcast[Simd[UInt8, 32]]()
+    val c = corner.bitcast[Simd[UInt8, 32]]()
+    if mode == 11 {
+        val by_left = __webp_four((t.max(c) - t.min(c)).bitcast[Simd[UInt32, 8]]())
+        val by_top = __webp_four((l.max(c) - l.min(c)).bitcast[Simd[UInt32, 8]]())
+        return (by_left < by_top).select(left, top)
+    }
+    -- With 16 bits for each byte: the even ones and the odd ones.
+    val low = Simd[UInt32, 8].splat(0x00ff00ff)
+    val none = Simd[Int16, 16].splat(0)
+    val full = Simd[Int16, 16].splat(255)
+    if mode == 12 {
+        val even = (left & low).bitcast[Simd[Int16, 16]]() + (top & low).bitcast[Simd[Int16, 16]]() - (corner & low).bitcast[Simd[Int16, 16]]()
+        val odd = ((left >> 8) & low).bitcast[Simd[Int16, 16]]() + ((top >> 8) & low).bitcast[Simd[Int16, 16]]() - ((corner >> 8) & low).bitcast[Simd[Int16, 16]]()
+        return even.max(none).min(full).bitcast[Simd[UInt32, 8]]() | (odd.max(none).min(full).bitcast[Simd[UInt32, 8]]() << 8)
+    }
+    val middle = __webp_means(left, top)
+    return __webp_half_slopes((middle & low).bitcast[Simd[Int16, 16]](), (corner & low).bitcast[Simd[Int16, 16]]()) | (__webp_half_slopes(((middle >> 8) & low).bitcast[Simd[Int16, 16]](), ((corner >> 8) & low).bitcast[Simd[Int16, 16]]()) << 8)
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_half_slopes(middle: Simd[Int16, 16], corner: Simd[Int16, 16]) -> Simd[UInt32, 8] {
+    -- (the half goes towards 0)
+    val none = Simd[Int16, 16].splat(0)
+    val full = Simd[Int16, 16].splat(255)
+    val by = middle - corner
+    val half = (by - (by >> 15)) >> 1
+    return (middle + half).max(none).min(full).bitcast[Simd[UInt32, 8]]()
+}
+
+-- The sums of the four bytes of each number.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_four(v: Simd[UInt32, 8]) -> Simd[UInt32, 8] {
+    val pairs = (v & 0x00ff00ff) + ((v >> 8) & 0x00ff00ff)
+    return (pairs + (pairs >> 16)) & 0xffff
+}
+
+-- What the prediction `mode` leaves of the pixels from `x` to `end`.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_leave(above: View[UInt32], own: View[UInt32], x: Int, end: Int, mode: Int, out: ViewMut[UInt32]) {
+    if mode == 1 { __webp_leave_by(above, own, x, end, 1, out) }
+    elif mode == 2 { __webp_leave_by(above, own, x, end, 2, out) }
+    elif mode == 3 { __webp_leave_by(above, own, x, end, 3, out) }
+    elif mode == 4 { __webp_leave_by(above, own, x, end, 4, out) }
+    elif mode == 5 { __webp_leave_by(above, own, x, end, 5, out) }
+    elif mode == 6 { __webp_leave_by(above, own, x, end, 6, out) }
+    elif mode == 7 { __webp_leave_by(above, own, x, end, 7, out) }
+    elif mode == 8 { __webp_leave_by(above, own, x, end, 8, out) }
+    elif mode == 9 { __webp_leave_by(above, own, x, end, 9, out) }
+    elif mode == 10 { __webp_leave_by(above, own, x, end, 10, out) }
+    elif mode == 11 { __webp_leave_by(above, own, x, end, 11, out) }
+    elif mode == 12 { __webp_leave_by(above, own, x, end, 12, out) }
+    else { __webp_leave_by(above, own, x, end, 13, out) }
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_leave_by(above: View[UInt32], own: View[UInt32], x: Int, end: Int, mode: Int, out: ViewMut[UInt32]) {
+    var at = x
+    while at < end {
+        val rest = Simd[UInt32, 8].load(own, at).bitcast[Simd[UInt8, 32]]() - __webp_guesses(above, own, at, mode).bitcast[Simd[UInt8, 32]]()
+        rest.bitcast[Simd[UInt32, 8]]().store(out, at)
+        at += 8
+    }
+}
+
+-- The mode that leaves the least of the square at `x`; `last` is that of the
+-- square before it, which costs less to say.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_best_mode(block: View[UInt32], stride: Int, x: Int, first: Int, rows: Int, last: Int) -> Int {
+    var best = last
+    var least = 1 << 40
+    for m in range(13) {
+        val mode = m + 1
+        var cost = 0
+        if mode == 1 { cost = __webp_cost_by(block, stride, x, first, rows, 1) }
+        elif mode == 2 { cost = __webp_cost_by(block, stride, x, first, rows, 2) }
+        elif mode == 3 { cost = __webp_cost_by(block, stride, x, first, rows, 3) }
+        elif mode == 4 { cost = __webp_cost_by(block, stride, x, first, rows, 4) }
+        elif mode == 5 { cost = __webp_cost_by(block, stride, x, first, rows, 5) }
+        elif mode == 6 { cost = __webp_cost_by(block, stride, x, first, rows, 6) }
+        elif mode == 7 { cost = __webp_cost_by(block, stride, x, first, rows, 7) }
+        elif mode == 8 { cost = __webp_cost_by(block, stride, x, first, rows, 8) }
+        elif mode == 9 { cost = __webp_cost_by(block, stride, x, first, rows, 9) }
+        elif mode == 10 { cost = __webp_cost_by(block, stride, x, first, rows, 10) }
+        elif mode == 11 { cost = __webp_cost_by(block, stride, x, first, rows, 11) }
+        elif mode == 12 { cost = __webp_cost_by(block, stride, x, first, rows, 12) }
+        else { cost = __webp_cost_by(block, stride, x, first, rows, 13) }
+        if mode != last { cost += 16 }
+        if cost < least {
+            least = cost
+            best = mode
+        }
+    }
+    return best
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __webp_cost_by(block: View[UInt32], stride: Int, x: Int, first: Int, rows: Int, mode: Int) -> Int {
+    var sum = Simd[UInt32, 8].splat(0)
+    var r = first
+    while r < rows {
+        val own = block.slice((r + 1) * stride, (r + 2) * stride)
+        val above = block.slice(r * stride, (r + 1) * stride)
+        for k in range(2) {
+            val at = x + 8 * k
+            val rest = Simd[UInt32, 8].load(own, at).bitcast[Simd[UInt8, 32]]() - __webp_guesses(above, own, at, mode).bitcast[Simd[UInt8, 32]]()
+            val none = Simd[UInt8, 32].splat(0)
+            sum = sum + __webp_four(rest.min(none - rest).bitcast[Simd[UInt32, 8]]())
+        }
+        r += 1
+    }
+    return Int(sum.reduce_add())
+}
+
+-- ---- VP8: the bits ---------------------------------------------------------
+
+-- One part of the file. Each bit is read with the chance out of 256 that it
+-- is 0 (RFC 6386, section 7).
+object __Vp8Bits {
+    var pos: Int       -- the next byte
+    var end: Int       -- where the part ends
+    var value: UInt64  -- what is compared, at the top, and the bits after it
+    var count: Int     -- how many bits of `value` are there
+    var range: UInt64  -- 128 to 255, from bit 48 on
+
+    init(pos: Int, end: Int) {
+        self.pos = pos
+        self.end = end
+        self.value = 0
+        self.count = 0
+        self.range = 255 << 48
+    }
+
+    -- Makes sure that at least 56 bits are there. A bit that is read takes 7
+    -- of them at most and has to find 8, so this is enough for 7 in a row.
+    //iron:inline
+    func fill(data: Bytes) {
+        self.value |= __vp8_next(data, self.pos, self.end) >> (UInt64(self.count) & 63)
+        self.pos += (63 - self.count) >> 3
+        self.count |= 56
+    }
+
+    -- The next bit, which is 0 with a chance of `chance` in 256.
+    //iron:inline
+    func next(chance: UInt8) -> Bool {
+        val split = __vp8_split(self.range, chance)
+        val found = self.value >= split
+        var rest = split
+        if found {
+            self.value -= split
+            rest = (self.range << 8) - split
+        }
+        val shift = UInt64(rest.leading_zeros())
+        self.range = (rest << (shift & 63)) >> 8
+        self.value <<= shift & 63
+        self.count -= Int(shift)
+        return found
+    }
+
+    func bit(data: Bytes, chance: UInt8) -> Bool {
+        if self.count < 16 { self.fill(data) }
+        return self.next(chance)
+    }
+
+    func flag(data: Bytes) -> Bool {
+        return self.bit(data, 128)
+    }
+
+    -- A number of `n` bits, the high one first.
+    func number(data: Bytes, n: Int) -> Int {
+        var v = 0
+        for i_ in range(n) {
+            v <<= 1
+            if self.bit(data, 128) { v |= 1 }
+        }
+        return v
+    }
+
+    -- The same with its sign behind it.
+    func signed(data: Bytes, n: Int) -> Int {
+        val v = self.number(data, n)
+        if self.flag(data) { return -v }
+        return v
+    }
+
+    -- The same, or 0 when the bit in front says that there is none.
+    func maybe(data: Bytes, n: Int) -> Int {
+        if self.flag(data) { return self.signed(data, n) }
+        return 0
+    }
+
+    readonly func overrun() -> Bool {
+        return self.pos * 8 - self.count > self.end * 8
+    }
+}
+
+val __VP8_TOP: UInt64 = 0xff00000000000000
+
+-- Where the range is parted for a bit that is 0 with a chance of `chance`
+-- in 256: 1 + (range - 1) * chance / 256, in the high 8 bits.
+//iron:inline
+func __vp8_split(range: UInt64, chance: UInt8) -> UInt64 {
+    return (range * UInt64(chance) + ((256 - UInt64(chance)) << 48)) & __VP8_TOP
+}
+
+-- The same with the chance of a 1.
+//iron:inline
+func __vp8_part(range: UInt64, one: UInt16) -> UInt64 {
+    return (range * (256 - UInt64(one)) + (UInt64(one) << 48)) & __VP8_TOP
+}
+
+-- Eight bytes of a part, the first at the top; behind its end they are 0.
+//iron:inline
+func __vp8_next(data: Bytes, pos: Int, end: Int) -> UInt64 {
+    if Hint.unlikely(pos > end - 8) { return __vp8_last(data, pos, end) }
+    return data.load_u64_le_or(pos, 0).byte_swap()
+}
+
+func __vp8_last(data: Bytes, pos: Int, end: Int) -> UInt64 {
+    if pos >= end { return 0 }
+    return data.slice(0, end).load_u64_le_or(pos, 0).byte_swap()
+}
+
+-- ---- VP8: the header of the frame ------------------------------------------
+
+object __Vp8Frame {
+    var width: Int
+    var height: Int
+    var across: Int         -- blocks of 16 by 16
+    var down: Int
+    var modes: __Vp8Bits    -- the first part: the header and the modes
+    var parts: [__Vp8Bits]  -- the numbers, one row of blocks in each in turn
+    -- For each of four segments, the steps of the first number and of the
+    -- others: of the brightness, of the numbers that stand for 16 first
+    -- ones, of the colours.
+    var steps: [Int]
+    -- And the filter, for blocks that are predicted whole and for those in
+    -- parts: the limit of the differences inside, that at the edge, and the
+    -- one above which an edge is taken for a line of the picture.
+    var limits: [Int]
+    var mapped: Bool        -- each block says which segment it is of
+    var map: [Int; 3]
+    var simple: Bool
+    var skipping: Bool      -- each block says whether it has numbers
+    var skip: UInt8
+    -- The chances of the numbers: 16 for each of up to 3 neighbours, of 16
+    -- places, of 4 kinds of blocks. They are kept as those of a 1, out of
+    -- 256: that is what __vp8_part multiplies least with.
+    var chances: [UInt16]
+
+    init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+        self.across = (width + 15) >> 4
+        self.down = (height + 15) >> 4
+        self.modes = __Vp8Bits(0, 0)
+        self.parts = []
+        self.steps = fill(24, 0)
+        self.limits = fill(24, 0)
+        self.mapped = false
+        self.map = [255, 255, 255]
+        self.simple = false
+        self.skipping = false
+        self.skip = 0
+        self.chances = fill(4096, UInt16(256))
+    }
+}
+
+val __VP8_BANDS: [Int; 16] = [0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7]
+
+func __vp8_limited(v: Int, top: Int) -> Int {
+    return max(0, min(top, v))
+}
+
+-- Reads the header of the frame in `data`, which __webp_size has looked at.
+func __vp8_header(data: Bytes, width: Int, height: Int) -> Result[__Vp8Frame, ImageError] {
+    var frame = __Vp8Frame(width, height)
+    val first = 10 + (__webp_number(data, 0, 3) >> 5)
+    if first == 10 or first > data.len() { return Result.Err(ImageError.Corrupt("the length of the first part")) }
+    -- (arithmetic data never begins like this: it would be out of the range)
+    if data[10] == 255 { return Result.Err(ImageError.Corrupt("the header of the frame")) }
+    var bits = __Vp8Bits(10, first)
+    -- (the space of the colours, and whether the pixels have to be limited)
+    val ignored_ = bits.number(data, 2)
+    val segmented = bits.flag(data)
+    var absolute = true
+    var steps = [0, 0, 0, 0]
+    var levels = [0, 0, 0, 0]
+    if segmented {
+        frame.mapped = bits.flag(data)
+        if bits.flag(data) {
+            absolute = bits.flag(data)
+            for i in range(4) { steps[i] = bits.maybe(data, 7) }
+            for i in range(4) { levels[i] = bits.maybe(data, 6) }
+        }
+        if frame.mapped {
+            for i in range(3) { if bits.flag(data) { frame.map[i] = bits.number(data, 8) } }
+        }
+    }
+    frame.simple = bits.flag(data)
+    val level = bits.number(data, 6)
+    val sharpness = bits.number(data, 3)
+    var changes = [0, 0]
+    if bits.flag(data) and bits.flag(data) {
+        -- One for each frame a block may be predicted from, and one for each
+        -- way to do it. A picture has only the first of both.
+        for i in range(8) {
+            val change = bits.maybe(data, 6)
+            if (i & 3) == 0 { changes[i >> 2] = change }
+        }
+    }
+    val parts = 1 << bits.number(data, 2)
+    var at = first + 3 * (parts - 1)
+    if at > data.len() { return Result.Err(ImageError.Corrupt("the lengths of the parts")) }
+    for i in range(parts) {
+        var size = data.len() - at
+        if i < parts - 1 { size = __webp_number(data, first + 3 * i, 3) }
+        if size > data.len() - at { return Result.Err(ImageError.Corrupt("the lengths of the parts")) }
+        if size > 0 and data[at] == 255 { return Result.Err(ImageError.Corrupt("the start of a part")) }
+        frame.parts.push(__Vp8Bits(at, at + size))
+        at += size
+    }
+    val base = bits.number(data, 7)
+    var more = fill(5, 0)
+    for i in range(5) { more[i] = bits.maybe(data, 4) }
+    for i in range(4) {
+        var q = base
+        var strength = level
+        if segmented {
+            q = steps[i]
+            strength = levels[i]
+            if not absolute {
+                q += base
+                strength += level
+            }
+        }
+        frame.steps[6 * i] = Int(__VP8_DC[__vp8_limited(q + more[0], 127)])
+        frame.steps[6 * i + 1] = Int(__VP8_AC[__vp8_limited(q, 127)])
+        frame.steps[6 * i + 2] = 2 * Int(__VP8_DC[__vp8_limited(q + more[1], 127)])
+        frame.steps[6 * i + 3] = max(8, Int(__VP8_AC[__vp8_limited(q + more[2], 127)]) * 155 / 100)
+        frame.steps[6 * i + 4] = Int(__VP8_DC[__vp8_limited(q + more[3], 117)])
+        frame.steps[6 * i + 5] = Int(__VP8_AC[__vp8_limited(q + more[4], 127)])
+        for whole in range(2) {
+            val own = __vp8_limited(strength + changes[0] + whole * changes[1], 63)
+            if own == 0 or level == 0 { continue }
+            var inner = own
+            if sharpness > 4 { inner = own >> 2 } elif sharpness > 0 { inner = own >> 1 }
+            if sharpness > 0 { inner = min(inner, 9 - sharpness) }
+            inner = max(1, inner)
+            val set = 6 * i + 3 * whole
+            frame.limits[set] = inner
+            frame.limits[set + 1] = 2 * own + inner
+            if own >= 40 { frame.limits[set + 2] = 2 } elif own >= 15 { frame.limits[set + 2] = 1 }
+        }
+    }
+    -- (whether the chances are kept for the next frame)
+    val kept_ = bits.flag(data)
+    var chances = fill(1056, UInt8(0))
+    for i in range(1056) {
+        chances[i] = __VP8_CHANCES[i]
+        if bits.bit(data, __VP8_CHANGES[i]) { chances[i] = UInt8(bits.number(data, 8) & 255) }
+    }
+    for i in range(256) {
+        val near = i & 3
+        if near == 3 { continue }
+        val from = 33 * (8 * (i >> 6) + __VP8_BANDS[(i >> 2) & 15]) + 11 * near
+        for k in range(11) { frame.chances[16 * i + k] = 256 - UInt16(chances[from + k]) }
+    }
+    frame.skipping = bits.flag(data)
+    if frame.skipping { frame.skip = UInt8(bits.number(data, 8) & 255) }
+    if bits.overrun() { return Result.Err(ImageError.Corrupt("the header of the frame")) }
+    frame.modes = bits
+    return Result.Ok(frame.take())
+}
+
+-- ---- VP8: the modes --------------------------------------------------------
+
+-- How a block is predicted. The first four are for whole blocks as well.
+val __VP8_FLAT = 0
+val __VP8_SLOPE = 1
+val __VP8_DOWN = 2
+val __VP8_ACROSS = 3
+
+-- 20 bytes for each block of a row: the modes of its 16 parts (or that of
+-- the whole in the first), that of the colours, the segment, whether it has
+-- parts, and whether it has no numbers.
+val __VP8_ABOUT = 20
+
+func __vp8_read_modes(data: Bytes, var from: __Vp8Bits, frame: __Vp8Frame, above: ViewMut[UInt8], about: ViewMut[UInt8]) {
+    var bits = from
+    var left: [Int; 4] = [0, 0, 0, 0]
+    for x in range(frame.across) {
+        val own = about.slice(__VP8_ABOUT * x, __VP8_ABOUT * (x + 1))
+        val top = above.slice(4 * x, 4 * x + 4)
+        bits.fill(data)
+        own[17] = 0
+        if frame.mapped {
+            if bits.next(UInt8(frame.map[0] & 255)) {
+                own[17] = 2
+                if bits.next(UInt8(frame.map[2] & 255)) { own[17] = 3 }
+            } elif bits.next(UInt8(frame.map[1] & 255)) {
+                own[17] = 1
+            }
+        }
+        own[19] = 0
+        if frame.skipping and bits.next(frame.skip) { own[19] = 1 }
+        if bits.next(145) {
+            var mode = __VP8_FLAT
+            if bits.next(156) {
+                mode = __VP8_ACROSS
+                if bits.next(128) { mode = __VP8_SLOPE }
+            } elif bits.next(163) {
+                mode = __VP8_DOWN
+            }
+            own[18] = 0
+            own[0] = UInt8(mode & 15)
+            top.fill(UInt8(mode & 15))
+            for i in range(4) { left[i] = mode }
+        } else {
+            own[18] = 1
+            for i in range(16) {
+                bits.fill(data)
+                val mode = __vp8_small_mode(bits, 9 * (10 * Int(top[i & 3]) + left[i >> 2]))
+                own[i] = UInt8(mode & 15)
+                top[i & 3] = UInt8(mode & 15)
+                left[i >> 2] = mode
+            }
+        }
+        bits.fill(data)
+        own[16] = UInt8(__VP8_FLAT)
+        if bits.next(142) {
+            own[16] = UInt8(__VP8_DOWN)
+            if bits.next(114) {
+                own[16] = UInt8(__VP8_ACROSS)
+                if bits.next(183) { own[16] = UInt8(__VP8_SLOPE) }
+            }
+        }
+    }
+    from = bits
+}
+
+-- The tree of the modes of a part: where a 0 and where a 1 leads, or a mode
+-- as 16 and more.
+val __VP8_TREE: [UInt8; 18] = [16, 1, 17, 2, 18, 3, 4, 6, 19, 5, 20, 21, 22, 7, 23, 8, 24, 25]
+
+//iron:inline
+func __vp8_small_mode(var bits: __Vp8Bits, chances: Int) -> Int {
+    var at = 0
+    while at < 16 {
+        var next = 2 * at
+        if bits.next(__VP8_MODES[chances + at]) { next += 1 }
+        at = Int(__VP8_TREE[next])
+    }
+    return at - 16
+}
+
+-- ---- VP8: the numbers ------------------------------------------------------
+
+-- The numbers of the picture's blocks are kept as the pixels lie: 16 to a
+-- row, four rows for each row of parts, and the parts of both colours, two
+-- by two, side by side in the last eight rows. This is where the numbers of
+-- a part of 4 by 4 go, in the order in which the file has them.
+val __VP8_ORDER: [UInt8; 16] = [0, 1, 16, 32, 17, 2, 3, 18, 33, 48, 49, 34, 19, 35, 50, 51]
+
+-- Where the first number of each part is.
+val __VP8_PLACES: [UInt16; 24] = [
+    0, 4, 8, 12, 64, 68, 72, 76, 128, 132, 136, 140, 192, 196, 200, 204,
+    256, 260, 320, 324, 264, 268, 328, 332,
+]
+
+-- The parts beside each: their bits above (4 of the brightness, 2 of each
+-- colour) and to the left.
+val __VP8_ABOVE: [UInt8; 24] = [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 4, 5, 6, 7, 6, 7]
+val __VP8_LEFT: [UInt8; 24] = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7]
+
+-- The chances of the bits of the large numbers, by the four kinds.
+val __VP8_LARGE: [UInt8; 48] = [
+    173, 148, 140, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    176, 155, 140, 135, 0, 0, 0, 0, 0, 0, 0, 0,
+    180, 157, 141, 134, 130, 0, 0, 0, 0, 0, 0, 0,
+    254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129, 0,
+]
+
+-- Reads the numbers of the parts `from` to `end` and multiplies them with
+-- `step_first` and `step`. Of `near`, the low 9 bits say which parts above
+-- have numbers and the 9 bits from bit 16 on which to the left. It gives
+-- those bits for the next blocks and, from bit 32 on, one bit for each part
+-- that needs to be transformed. Part 24 stands for the first numbers of 16
+-- others.
+func __vp8_numbers(data: Bytes, var bits: __Vp8Bits, table: View[UInt16], from: Int, end: Int, first: Int, step_first: Int, step: Int, near: UInt64, numbers: ViewMut[Int16]) -> UInt64 {
+    val chances = table.slice(0, 1024)
+    val out = numbers.slice(0, 448)
+    -- (what `bits` says, in registers)
+    var value = bits.value
+    var count = bits.count
+    var range = bits.range
+    var pos = bits.pos
+    val stop = bits.end
+    var state = near
+    var i = from
+    while i < end {
+        var above = UInt64(8)
+        var left = UInt64(24)
+        var place = 384
+        if i < 24 {
+            above = UInt64(__VP8_ABOVE[i])
+            left = UInt64(__VP8_LEFT[i]) + 16
+            place = Int(__VP8_PLACES[i])
+        }
+        -- The chances of place n are at 64 * n; at 1024 all are read.
+        var at = 64 * first + 16 * Int(((state >> (above & 63)) & 1) + ((state >> (left & 63)) & 1))
+        while at < 1024 {
+            -- There is enough for the end, a zero, the size and the sign.
+            value |= __vp8_next(data, pos, stop) >> (UInt64(count) & 63)
+            pos += (63 - count) >> 3
+            count |= 56
+            -- Is this the end?
+            var split = __vp8_part(range, chances[at & 1023])
+            if Hint.unlikely(value < split) {
+                val s = UInt64(split.leading_zeros())
+                range = (split >> 8) << (s & 63)
+                value <<= s & 63
+                count -= Int(s)
+                break
+            }
+            var rest = (range << 8) - split
+            var s = UInt64(rest.leading_zeros())
+            range = (rest << (s & 63)) >> 8
+            value = (value - split) << (s & 63)
+            count -= Int(s)
+            -- Is it 0?
+            split = __vp8_part(range, chances[(at + 1) & 1023])
+            while Hint.likely(value < split) {
+                s = UInt64(split.leading_zeros())
+                range = (split >> 8) << (s & 63)
+                value <<= s & 63
+                count -= Int(s)
+                at = (at & 960) + 64
+                if at == 1024 { break }
+                if Hint.unlikely(count < 32) {
+                    value |= __vp8_next(data, pos, stop) >> (UInt64(count) & 63)
+                    pos += (63 - count) >> 3
+                    count |= 56
+                }
+                split = __vp8_part(range, chances[(at + 1) & 1023])
+            }
+            if at == 1024 { break }
+            rest = (range << 8) - split
+            s = UInt64(rest.leading_zeros())
+            range = (rest << (s & 63)) >> 8
+            value = (value - split) << (s & 63)
+            count -= Int(s)
+            -- Is it 1?
+            split = __vp8_part(range, chances[(at + 2) & 1023])
+            val n = at >> 6
+            var next = (at & 960) + 80
+            var v = step
+            if n == 0 { v = step_first }
+            if Hint.likely(value < split) {
+                s = UInt64(split.leading_zeros())
+                range = (split >> 8) << (s & 63)
+                value <<= s & 63
+                count -= Int(s)
+            } else {
+                bits.value = value
+                bits.count = count
+                bits.range = range
+                bits.pos = pos
+                v *= __vp8_more(data, bits, chances, at)
+                value = bits.value
+                count = bits.count
+                range = bits.range
+                pos = bits.pos
+                next += 16
+            }
+            -- The sign, which is as likely as not. What is left of the range
+            -- is half of it, so it is known by how much it grows.
+            var sign = 0
+            if Hint.unlikely(range == 255 << 48) {
+                split = 128 << 56
+                if value >= split {
+                    sign = 1
+                    value = (value - split) << 1
+                    range = 254 << 48
+                    count -= 1
+                } else {
+                    range = 128 << 48
+                }
+            } else {
+                split = ((range + (1 << 48)) << 7) & __VP8_TOP
+                var part = UInt64(0)
+                var grown = range + (1 << 48)
+                if value >= split {
+                    sign = 1
+                    part = split
+                    grown = range
+                }
+                value = (value - part) << 1
+                range = grown & (254 << 48)
+                count -= 1
+            }
+            out[place + Int(__VP8_ORDER[n & 15])] = __vp8_number((v ^ -sign) + sign)
+            at = next
+        }
+        var some = UInt64(0)
+        if at >= 64 * first + 64 { some = 1 }
+        var needed = UInt64(0)
+        if at >= 128 { needed = 1 }
+        if out[place] != 0 { needed = 1 }
+        state = (state & ~((UInt64(1) << (above & 63)) | (UInt64(1) << (left & 63)))) | (some << (above & 63)) | (some << (left & 63)) | (needed << (UInt64(i + 32) & 63))
+        i += 1
+    }
+    bits.value = value
+    bits.count = count
+    bits.range = range
+    bits.pos = pos
+    return state
+}
+
+//iron:inline
+func __vp8_number(v: Int) -> Int16 {
+    return Int16(((v + 32768) & 0xffff) - 32768)
+}
+
+-- A number of 2 or more, from the bit on that says so; its chances begin at
+-- `at`.
+func __vp8_more(data: Bytes, var b: __Vp8Bits, chances: View[UInt16], at: Int) -> Int {
+    b.fill(data)
+    val large_ = b.next(__vp8_chance(chances[(at + 2) & 1023]))
+    if not b.next(__vp8_chance(chances[(at + 3) & 1023])) {
+        if not b.next(__vp8_chance(chances[(at + 4) & 1023])) { return 2 }
+        if b.next(__vp8_chance(chances[(at + 5) & 1023])) { return 4 }
+        return 3
+    }
+    b.fill(data)
+    if not b.next(__vp8_chance(chances[(at + 6) & 1023])) {
+        if not b.next(__vp8_chance(chances[(at + 7) & 1023])) {
+            if b.next(159) { return 6 }
+            return 5
+        }
+        var v = 7
+        if b.next(165) { v += 2 }
+        if b.next(145) { v += 1 }
+        return v
+    }
+    var kind = 0
+    if b.next(__vp8_chance(chances[(at + 8) & 1023])) { kind = 2 }
+    if b.next(__vp8_chance(chances[(at + 9 + (kind >> 1)) & 1023])) { kind += 1 }
+    var v = 0
+    for i in range(11) {
+        val chance = __VP8_LARGE[12 * kind + i]
+        if chance == 0 { break }
+        if b.count < 16 { b.fill(data) }
+        v <<= 1
+        if b.next(chance) { v |= 1 }
+    }
+    return v + 3 + (8 << kind)
+}
+
+//iron:inline
+func __vp8_chance(one: UInt16) -> UInt8 {
+    return UInt8((256 - one) & 255)
+}
+
+-- Reads all numbers of a block; `steps` are the six of its segment. `near`
+-- and the result are those of __vp8_numbers.
+func __vp8_read_block(data: Bytes, var bits: __Vp8Bits, chances: View[UInt16], steps: View[Int], parted: Bool, near: UInt64, numbers: ViewMut[Int16]) -> UInt64 {
+    var state = near
+    var kind = 3
+    var first = 0
+    if not parted {
+        numbers.slice(384, 448).fill(0)
+        state = __vp8_numbers(data, bits, chances.slice(1024, 2048), 24, 25, 0, steps[2], steps[3], state, numbers)
+        __vp8_spread(numbers)
+        state &= 0xffffffff
+        first = 1
+        kind = 0
+    }
+    state = __vp8_numbers(data, bits, chances.slice(1024 * kind, 1024 * kind + 1024), 0, 16, first, steps[0], steps[1], state, numbers)
+    return __vp8_numbers(data, bits, chances.slice(2048, 3072), 16, 24, 0, steps[4], steps[5], state, numbers)
+}
+
+-- The first numbers of 16 parts out of the part that stands for them.
+func __vp8_spread(numbers: ViewMut[Int16]) {
+    val from = numbers.slice(384, 448)
+    val to = numbers.slice(0, 256)
+    var t: [Int; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in range(4) {
+        val a0 = Int(from[i]) + Int(from[48 + i])
+        val a1 = Int(from[16 + i]) + Int(from[32 + i])
+        val a2 = Int(from[16 + i]) - Int(from[32 + i])
+        val a3 = Int(from[i]) - Int(from[48 + i])
+        t[i] = a0 + a1
+        t[8 + i] = a0 - a1
+        t[4 + i] = a3 + a2
+        t[12 + i] = a3 - a2
+    }
+    for i in range(4) {
+        val dc = t[4 * i] + 3
+        val a0 = dc + t[4 * i + 3]
+        val a1 = t[4 * i + 1] + t[4 * i + 2]
+        val a2 = t[4 * i + 1] - t[4 * i + 2]
+        val a3 = dc - t[4 * i + 3]
+        to[64 * i] = __vp8_number((a0 + a1) >> 3)
+        to[64 * i + 4] = __vp8_number((a3 + a2) >> 3)
+        to[64 * i + 8] = __vp8_number((a0 - a1) >> 3)
+        to[64 * i + 12] = __vp8_number((a3 - a2) >> 3)
+    }
+}
+
+-- ---- VP8: the pixels of a block --------------------------------------------
+
+-- A block is made in a room of its own of lines of 32 bytes: the brightness
+-- from line 1 and column 8 on, the two colours from line 18 and the columns
+-- 8 and 24 on. Above and to the left of each are the pixels beside it.
+val __VP8_Y = 40
+val __VP8_U = 584
+val __VP8_V = 600
+val __VP8_ROOM = 864
+
+//iron:inline
+func __vp8_byte(v: Int) -> UInt8 {
+    return UInt8(max(0, min(255, v)) & 255)
+}
+
+-- Predicts the 16 by 16 of the brightness.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_predict(whole: ViewMut[UInt8], mode: Int, has_left: Bool, has_above: Bool) {
+    val room = whole.slice(0, __VP8_ROOM)
+    val above = Simd[UInt8, 16].load(room, __VP8_Y - 32)
+    if mode == __VP8_DOWN {
+        for y in range(16) { above.store(room, __VP8_Y + 32 * y) }
+        return
+    }
+    if mode == __VP8_ACROSS {
+        for y in range(16) { Simd[UInt8, 16].splat(room[__VP8_Y + 32 * y - 1]).store(room, __VP8_Y + 32 * y) }
+        return
+    }
+    if mode == __VP8_SLOPE {
+        val slope = above.convert[Simd[Int16, 16]]() - Simd[Int16, 16].splat(Int16(room[__VP8_Y - 33]))
+        for y in range(16) { (slope + Simd[Int16, 16].splat(Int16(room[__VP8_Y + 32 * y - 1]))).narrow_sat[Simd[UInt8, 16]]().store(room, __VP8_Y + 32 * y) }
+        return
+    }
+    var sum = 0
+    var shift = 3
+    if has_above {
+        sum += Int(above.convert[Simd[UInt16, 16]]().reduce_add())
+        shift += 1
+    }
+    if has_left {
+        for y in range(16) { sum += Int(room[__VP8_Y + 32 * y - 1]) }
+        shift += 1
+    }
+    var flat = 128
+    if shift > 3 { flat = (sum + (1 << (shift - 1))) >> shift }
+    val all = Simd[UInt8, 16].splat(__vp8_byte(flat))
+    for y in range(16) { all.store(room, __VP8_Y + 32 * y) }
+}
+
+-- Predicts the 8 by 8 of a colour at `at`.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_predict_colour(whole: ViewMut[UInt8], at: Int, mode: Int, has_left: Bool, has_above: Bool) {
+    val room = whole.slice(at - 33, at + 232)
+    val above = Simd[UInt8, 8].load(room, 1)
+    if mode == __VP8_DOWN {
+        for y in range(8) { above.store(room, 33 + 32 * y) }
+        return
+    }
+    if mode == __VP8_ACROSS {
+        for y in range(8) { Simd[UInt8, 8].splat(room[32 + 32 * y]).store(room, 33 + 32 * y) }
+        return
+    }
+    if mode == __VP8_SLOPE {
+        val slope = above.convert[Simd[Int16, 8]]() - Simd[Int16, 8].splat(Int16(room[0]))
+        for y in range(8) { (slope + Simd[Int16, 8].splat(Int16(room[32 + 32 * y]))).narrow_sat[Simd[UInt8, 8]]().store(room, 33 + 32 * y) }
+        return
+    }
+    var sum = 0
+    var shift = 2
+    if has_above {
+        sum += Int(above.convert[Simd[UInt16, 8]]().reduce_add())
+        shift += 1
+    }
+    if has_left {
+        for y in range(8) { sum += Int(room[32 + 32 * y]) }
+        shift += 1
+    }
+    var flat = 128
+    if shift > 2 { flat = (sum + (1 << (shift - 1))) >> shift }
+    val all = Simd[UInt8, 8].splat(__vp8_byte(flat))
+    for y in range(8) { all.store(room, 33 + 32 * y) }
+}
+
+-- The modes of a part, as what each of its 16 pixels is: 0 to 13 are three
+-- of the pixels around it smoothed, 16 to 29 the mean
+-- of two, and 31 that of the eight beside the part.
+val __VP8_PARTS: [UInt8; 160] = [
+    31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    6, 7, 8, 9, 6, 7, 8, 9, 6, 7, 8, 9, 6, 7, 8, 9,
+    4, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1,
+    5, 6, 7, 8, 4, 5, 6, 7, 3, 4, 5, 6, 2, 3, 4, 5,
+    22, 23, 24, 25, 5, 6, 7, 8, 4, 22, 23, 24, 3, 5, 6, 7,
+    7, 8, 9, 10, 8, 9, 10, 11, 9, 10, 11, 12, 10, 11, 12, 13,
+    23, 24, 25, 26, 7, 8, 9, 10, 24, 25, 26, 11, 8, 9, 10, 12,
+    21, 5, 6, 7, 20, 4, 21, 5, 19, 3, 20, 4, 18, 2, 19, 3,
+    20, 3, 19, 2, 19, 2, 18, 1, 18, 1, 0, 0, 0, 0, 0, 0,
+]
+
+-- Predicts the 4 by 4 pixels at `at`.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_predict_part(whole: ViewMut[UInt8], at: Int, mode: Int) -> Simd[UInt8, 16] {
+    val room = whole.slice(0, __VP8_ROOM)
+    val above = Simd[UInt8, 8].load(room, at - 32).bitcast[Simd[UInt64, 1]]()[0]
+    val corner = UInt64(room[at - 33])
+    val a = UInt64(room[at - 1])
+    val b = UInt64(room[at + 31])
+    val c = UInt64(room[at + 63])
+    val d = UInt64(room[at + 95])
+    if mode == __VP8_SLOPE {
+        val slope = Simd[UInt64, 2].splat(above).bitcast[Simd[UInt8, 16]]()
+        val across = Simd.shuffle(slope, slope, [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3]).convert[Simd[Int16, 16]]()
+        val rows = Simd[UInt64, 4].from_array([a * 0x0001000100010001, b * 0x0001000100010001, c * 0x0001000100010001, d * 0x0001000100010001]).bitcast[Simd[Int16, 16]]()
+        return (across + rows - Simd[Int16, 16].splat(Int16(corner & 255))).narrow_sat[Simd[UInt8, 16]]()
+    }
+    -- The 13 pixels around the part, from the lowest on the left to the last
+    -- above on the right, with the first three times and the last twice.
+    val low = d * 0x010101 | c << 24 | b << 32 | a << 40 | corner << 48 | above << 56
+    val high = above >> 8 | (above & 0xff00000000000000)
+    val e = Simd[UInt64, 2].from_array([low, high]).bitcast[Simd[UInt8, 16]]()
+    val next = Simd.shuffle(e, e, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15])
+    val after = Simd.shuffle(e, e, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15, 15])
+    val x = e.convert[Simd[UInt16, 16]]()
+    val y = next.convert[Simd[UInt16, 16]]()
+    val three = ((x + y + y + after.convert[Simd[UInt16, 16]]() + 2) >> 2).convert[Simd[UInt8, 16]]()
+    val sum = (above & 0x00ff00ff) + ((above >> 8) & 0x00ff00ff) + (a | b << 16) + (c | d << 16)
+    val flat = ((sum & 0xffff) + (sum >> 16) + 4) >> 3
+    val two = ((x + y + 1) >> 1).convert[Simd[UInt8, 16]]().bitcast[Simd[UInt64, 2]]()
+    val pick = Simd[UInt8, 16].load(__VP8_PARTS.view().slice(0, 160), 16 * mode)
+    val means = Simd[UInt64, 2].from_array([two[0], (two[1] & 0x00ffffffffffffff) | flat << 56]).bitcast[Simd[UInt8, 16]]()
+    return (pick < 16).select(three.lookup(pick), means.lookup(pick))
+}
+
+-- ---- VP8: from the numbers to the pixels -----------------------------------
+
+-- a * sqrt(2) * cos(pi / 8) and a * sqrt(2) * sin(pi / 8). The numbers have
+-- 16 bits and wrap, as those of libwebp do.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_cosine(a: Simd[Int16, 16]) -> Simd[Int16, 16] {
+    return a + ((a.convert[Simd[Int32, 16]]() * 20091) >> 16).convert[Simd[Int16, 16]]()
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_sine(a: Simd[Int16, 16]) -> Simd[Int16, 16] {
+    return a + ((a.convert[Simd[Int32, 16]]() * -30068) >> 16).convert[Simd[Int16, 16]]()
+}
+
+-- One pass of the transform, for the columns of four parts side by side.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_pass(r: [Simd[Int16, 16]; 4]) -> [Simd[Int16, 16]; 4] {
+    val a = r[0] + r[2]
+    val b = r[0] - r[2]
+    val c = __vp8_sine(r[1]) - __vp8_cosine(r[3])
+    val d = __vp8_cosine(r[1]) + __vp8_sine(r[3])
+    return [a + d, b + c, b - c, a - d]
+}
+
+-- The rows of each of the four parts become its columns.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_turn(r: [Simd[Int16, 16]; 4]) -> [Simd[Int16, 16]; 4] {
+    val a = Simd.shuffle(r[0], r[1], [0, 16, 1, 17, 4, 20, 5, 21, 8, 24, 9, 25, 12, 28, 13, 29]).bitcast[Simd[Int32, 8]]()
+    val b = Simd.shuffle(r[0], r[1], [2, 18, 3, 19, 6, 22, 7, 23, 10, 26, 11, 27, 14, 30, 15, 31]).bitcast[Simd[Int32, 8]]()
+    val c = Simd.shuffle(r[2], r[3], [0, 16, 1, 17, 4, 20, 5, 21, 8, 24, 9, 25, 12, 28, 13, 29]).bitcast[Simd[Int32, 8]]()
+    val d = Simd.shuffle(r[2], r[3], [2, 18, 3, 19, 6, 22, 7, 23, 10, 26, 11, 27, 14, 30, 15, 31]).bitcast[Simd[Int32, 8]]()
+    val r0 = Simd.shuffle(a, c, [0, 8, 2, 10, 4, 12, 6, 14]).bitcast[Simd[Int16, 16]]()
+    val r1 = Simd.shuffle(a, c, [1, 9, 3, 11, 5, 13, 7, 15]).bitcast[Simd[Int16, 16]]()
+    val r2 = Simd.shuffle(b, d, [0, 8, 2, 10, 4, 12, 6, 14]).bitcast[Simd[Int16, 16]]()
+    val r3 = Simd.shuffle(b, d, [1, 9, 3, 11, 5, 13, 7, 15]).bitcast[Simd[Int16, 16]]()
+    return [r0, r1, r2, r3]
+}
+
+-- What the numbers of four parts side by side stand for, by rows.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_transform(numbers: ViewMut[Int16], row: Int) -> [Simd[Int16, 16]; 4] {
+    val from = numbers.slice(64 * row, 64 * row + 64)
+    val a = Simd[Int16, 16].load(from, 0)
+    val b = Simd[Int16, 16].load(from, 16)
+    val c = Simd[Int16, 16].load(from, 32)
+    val d = Simd[Int16, 16].load(from, 48)
+    val first = __vp8_turn(__vp8_pass([a, b, c, d]))
+    val second = __vp8_turn(__vp8_pass([first[0] + 4, first[1], first[2], first[3]]))
+    return [second[0] >> 3, second[1] >> 3, second[2] >> 3, second[3] >> 3]
+}
+
+-- The same for the part whose numbers begin at `at`, as its 16 pixels.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_transform_part(numbers: ViewMut[Int16], at: Int) -> Simd[Int16, 16] {
+    val from = numbers.slice(0, 448)
+    val a = Simd[Int16, 8].load(from, at)
+    val b = Simd[Int16, 8].load(from, at + 16)
+    val c = Simd[Int16, 8].load(from, at + 32)
+    val d = Simd[Int16, 8].load(from, at + 48)
+    val first = __vp8_turn_part(__vp8_pass_part([a, b, c, d]))
+    val r = __vp8_pass_part([first[0] + 4, first[1], first[2], first[3]])
+    val ab = Simd.shuffle(r[0], r[1], [0, 8, 1, 9, 2, 10, 3, 11]).bitcast[Simd[Int32, 4]]()
+    val cd = Simd.shuffle(r[2], r[3], [0, 8, 1, 9, 2, 10, 3, 11]).bitcast[Simd[Int32, 4]]()
+    return Simd.concat(Simd.shuffle(ab, cd, [0, 4, 1, 5]).bitcast[Simd[Int16, 8]](), Simd.shuffle(ab, cd, [2, 6, 3, 7]).bitcast[Simd[Int16, 8]]()) >> 3
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_pass_part(r: [Simd[Int16, 8]; 4]) -> [Simd[Int16, 8]; 4] {
+    val a = r[0] + r[2]
+    val b = r[0] - r[2]
+    val by_cosine = ((Simd.concat(r[1], r[3]).convert[Simd[Int32, 16]]() * 20091) >> 16).convert[Simd[Int16, 16]]()
+    val by_sine = ((Simd.concat(r[1], r[3]).convert[Simd[Int32, 16]]() * -30068) >> 16).convert[Simd[Int16, 16]]()
+    val c = r[1] + by_sine.low() - r[3] - by_cosine.high()
+    val d = r[1] + by_cosine.low() + r[3] + by_sine.high()
+    return [a + d, b + c, b - c, a - d]
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_turn_part(r: [Simd[Int16, 8]; 4]) -> [Simd[Int16, 8]; 4] {
+    val ab = Simd.shuffle(r[0], r[1], [0, 8, 1, 9, 2, 10, 3, 11]).bitcast[Simd[Int32, 4]]()
+    val cd = Simd.shuffle(r[2], r[3], [0, 8, 1, 9, 2, 10, 3, 11]).bitcast[Simd[Int32, 4]]()
+    val low = Simd.shuffle(ab, cd, [0, 4, 1, 5])
+    val high = Simd.shuffle(ab, cd, [2, 6, 3, 7])
+    val r0 = low.bitcast[Simd[Int16, 8]]()
+    val r1 = Simd.shuffle(low, low, [2, 3, 2, 3]).bitcast[Simd[Int16, 8]]()
+    val r2 = high.bitcast[Simd[Int16, 8]]()
+    val r3 = Simd.shuffle(high, high, [2, 3, 2, 3]).bitcast[Simd[Int16, 8]]()
+    return [r0, r1, r2, r3]
+}
+
+-- What stands to the left of the first block of a row.
+func __vp8_left_edge(room: ViewMut[UInt8], top: Bool) {
+    var corner: UInt8 = 129
+    if top { corner = 127 }
+    for y in range(26) {
+        room[8 + 32 * y - 1] = 129
+        room[8 + 32 * y + 15] = 129
+    }
+    room[__VP8_Y - 33] = corner
+    room[__VP8_U - 33] = corner
+    room[__VP8_V - 33] = corner
+}
+
+-- Predicts a block and adds what its numbers stand for. `needed` has a bit
+-- for each part with numbers. `above` has the last lines of the row before,
+-- 16 pixels of the brightness and 8 of each colour for each block; the lines
+-- of this block take their place.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_make_block(whole: ViewMut[UInt8], numbers: ViewMut[Int16], needed: UInt64, about: View[UInt8], above: ViewMut[UInt8], x: Int, y: Int, last: Bool) {
+    val room = whole.slice(0, __VP8_ROOM)
+    val own = about.slice(0, __VP8_ABOUT)
+    if x > 0 {
+        -- The last column of the block before is the one to the left.
+        for i in range(17) { room[7 + 32 * i] = room[23 + 32 * i] }
+        for i in range(9) {
+            room[__VP8_U - 33 + 32 * i] = room[__VP8_U - 25 + 32 * i]
+            room[__VP8_V - 33 + 32 * i] = room[__VP8_V - 25 + 32 * i]
+        }
+    }
+    val line = above.slice(32 * x, 32 * x + 64)
+    Simd[UInt8, 16].load(line, 0).store(room, __VP8_Y - 32)
+    Simd[UInt8, 8].load(line, 16).store(room, __VP8_U - 32)
+    Simd[UInt8, 8].load(line, 24).store(room, __VP8_V - 32)
+    if own[18] == 1 {
+        -- The four pixels above and to the right are those of the block
+        -- there, for all lines of parts.
+        var beside = Simd[UInt8, 8].load(line, 32)
+        if last and y > 0 { beside = Simd[UInt8, 8].splat(line[15]) }
+        for i in range(16) {
+            if (i & 3) == 0 { beside.store(room, __VP8_Y - 16 + 32 * i) }
+            val at = __VP8_Y + 128 * (i >> 2) + 4 * (i & 3)
+            var made = __vp8_predict_part(room, at, Int(own[i]))
+            if ((needed >> (UInt64(i) & 63)) & 1) != 0 {
+                made = (made.convert[Simd[Int16, 16]]() + __vp8_transform_part(numbers, 64 * (i >> 2) + 4 * (i & 3))).narrow_sat[Simd[UInt8, 16]]()
+            }
+            -- (what goes to the right of the part is written over later)
+            Simd.shuffle(made, made, [0, 1, 2, 3, 0, 1, 2, 3]).store(room, at)
+            Simd.shuffle(made, made, [4, 5, 6, 7, 4, 5, 6, 7]).store(room, at + 32)
+            Simd.shuffle(made, made, [8, 9, 10, 11, 8, 9, 10, 11]).store(room, at + 64)
+            Simd.shuffle(made, made, [12, 13, 14, 15, 12, 13, 14, 15]).store(room, at + 96)
+        }
+    } else {
+        __vp8_predict(room, Int(own[0]), x > 0, y > 0)
+        for i in range(4) {
+            if ((needed >> (UInt64(4 * i) & 63)) & 15) == 0 { continue }
+            val more = __vp8_transform(numbers, i)
+            for k in range(4) {
+                val at = __VP8_Y + 128 * i + 32 * k
+                val made = Simd[UInt8, 16].load(room, at).convert[Simd[Int16, 16]]() + more[k]
+                made.narrow_sat[Simd[UInt8, 16]]().store(room, at)
+            }
+        }
+    }
+    __vp8_predict_colour(room, __VP8_U, Int(own[16]), x > 0, y > 0)
+    __vp8_predict_colour(room, __VP8_V, Int(own[16]), x > 0, y > 0)
+    if (needed >> 16) != 0 {
+        for i in range(2) {
+            val more = __vp8_transform(numbers, 4 + i)
+            for k in range(4) {
+                val at = __VP8_U + 128 * i + 32 * k
+                val both = Simd.concat(Simd[UInt8, 8].load(room, at), Simd[UInt8, 8].load(room, at + 16))
+                val made = (both.convert[Simd[Int16, 16]]() + more[k]).narrow_sat[Simd[UInt8, 16]]()
+                made.low().store(room, at)
+                made.high().store(room, at + 16)
+            }
+        }
+    }
+    Simd[UInt8, 16].load(room, __VP8_Y + 480).store(line, 0)
+    Simd[UInt8, 8].load(room, __VP8_U + 224).store(line, 16)
+    Simd[UInt8, 8].load(room, __VP8_V + 224).store(line, 24)
+}
+
+-- ---- VP8: the filter -------------------------------------------------------
+
+-- The filter works on 16 places of an edge at once: on rows of 16 pixels,
+-- of which the first four (two) are before the edge and the others behind
+-- it. `edge` is the limit of the difference over the edge, `inner` that of
+-- the others, `line` the one above which an edge is one of the picture.
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_apart(a: Simd[UInt8, 16], b: Simd[UInt8, 16]) -> Simd[UInt8, 16] {
+    return a.sub_sat(b) | b.sub_sat(a)
+}
+
+-- All bits of the places that are to be changed.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_rough(p1: Simd[UInt8, 16], p0: Simd[UInt8, 16], q0: Simd[UInt8, 16], q1: Simd[UInt8, 16], edge: Int) -> Simd[UInt8, 16] {
+    -- 4 * |p0 - q0| + |p1 - q1| <= 2 * edge + 1
+    val over = __vp8_apart(p0, q0)
+    val half = (__vp8_apart(p1, q1) >> 1) & 127
+    return over.add_sat(over).add_sat(half).sub_sat(Simd[UInt8, 16].splat(UInt8(edge & 255)))
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_signed(a: Simd[UInt8, 16]) -> Simd[Int8, 16] {
+    return (a ^ 128).bitcast[Simd[Int8, 16]]()
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_unsigned(a: Simd[Int8, 16]) -> Simd[UInt8, 16] {
+    return a.bitcast[Simd[UInt8, 16]]() ^ 128
+}
+
+-- All bits of the places that are 0.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_none(a: Simd[UInt8, 16]) -> Simd[Int8, 16] {
+    return (a == 0).select(Simd[UInt8, 16].splat(255), Simd[UInt8, 16].zero()).bitcast[Simd[Int8, 16]]()
+}
+
+-- clip(clip(p1 - q1) + 3 * (q0 - p0)); `side` is clip(p1 - q1).
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_step(side: Simd[Int8, 16], p0: Simd[Int8, 16], q0: Simd[Int8, 16]) -> Simd[Int8, 16] {
+    val over = q0.sub_sat(p0)
+    return side.add_sat(over).add_sat(over).add_sat(over)
+}
+
+-- The two pixels at an edge, changed by the simple filter.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_simple(p1: Simd[UInt8, 16], p0: Simd[UInt8, 16], q0: Simd[UInt8, 16], q1: Simd[UInt8, 16], edge: Int) -> [Simd[UInt8, 16]; 2] {
+    val here = __vp8_none(__vp8_rough(p1, p0, q0, q1, edge))
+    val a = __vp8_step(__vp8_signed(p1).sub_sat(__vp8_signed(q1)), __vp8_signed(p0), __vp8_signed(q0)) & here
+    return [__vp8_unsigned(__vp8_signed(p0).add_sat(a.add_sat(Simd[Int8, 16].splat(3)) >> 3)),
+        __vp8_unsigned(__vp8_signed(q0).sub_sat(a.add_sat(Simd[Int8, 16].splat(4)) >> 3))]
+}
+
+-- The places that the other filters change, and those of them that are on a
+-- line of the picture.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_places(r: [Simd[UInt8, 16]; 8], edge: Int, inner: Int, line: Int) -> [Simd[Int8, 16]; 2] {
+    val beside = __vp8_apart(r[2], r[3]).max(__vp8_apart(r[5], r[4]))
+    val most = beside.max(__vp8_apart(r[0], r[1])).max(__vp8_apart(r[1], r[2])).max(__vp8_apart(r[7], r[6])).max(__vp8_apart(r[6], r[5]))
+    val not_here = __vp8_rough(r[2], r[3], r[4], r[5], edge) | most.sub_sat(Simd[UInt8, 16].splat(UInt8(inner & 255)))
+    val here = __vp8_none(not_here)
+    val flat = __vp8_none(beside.sub_sat(Simd[UInt8, 16].splat(UInt8(line & 255))))
+    return [here, here & ~flat]
+}
+
+-- An edge inside a block: the two pixels on each side.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_inside(r: [Simd[UInt8, 16]; 8], edge: Int, inner: Int, line: Int) -> [Simd[UInt8, 16]; 4] {
+    val places = __vp8_places(r, edge, inner, line)
+    val p1 = __vp8_signed(r[2])
+    val p0 = __vp8_signed(r[3])
+    val q0 = __vp8_signed(r[4])
+    val q1 = __vp8_signed(r[5])
+    val a = __vp8_step(p1.sub_sat(q1) & places[1], p0, q0) & places[0]
+    val a1 = a.add_sat(Simd[Int8, 16].splat(4)) >> 3
+    val a2 = a.add_sat(Simd[Int8, 16].splat(3)) >> 3
+    val a3 = ((a1 + 1) >> 1) & ~places[1]
+    return [__vp8_unsigned(p1.add_sat(a3)), __vp8_unsigned(p0.add_sat(a2)), __vp8_unsigned(q0.sub_sat(a1)), __vp8_unsigned(q1.sub_sat(a3))]
+}
+
+-- An edge between two blocks: the three pixels on each side.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_between(r: [Simd[UInt8, 16]; 8], edge: Int, inner: Int, line: Int) -> [Simd[UInt8, 16]; 6] {
+    val places = __vp8_places(r, edge, inner, line)
+    val p2 = __vp8_signed(r[1])
+    val p1 = __vp8_signed(r[2])
+    val p0 = __vp8_signed(r[3])
+    val q0 = __vp8_signed(r[4])
+    val q1 = __vp8_signed(r[5])
+    val q2 = __vp8_signed(r[6])
+    val a = __vp8_step(p1.sub_sat(q1), p0, q0) & places[0]
+    val sharp = a & places[1]
+    val wide = (a & ~places[1]).convert[Simd[Int16, 16]]() * 9
+    val a3 = ((wide + 63) >> 7).convert[Simd[Int8, 16]]()
+    val a2 = ((wide + wide + 63) >> 7).convert[Simd[Int8, 16]]()
+    val a1 = ((wide + wide + wide + 63) >> 7).narrow_sat[Simd[Int8, 16]]()
+    val s1 = sharp.add_sat(Simd[Int8, 16].splat(4)) >> 3
+    val s2 = sharp.add_sat(Simd[Int8, 16].splat(3)) >> 3
+    return [__vp8_unsigned(p2.add_sat(a3)), __vp8_unsigned(p1.add_sat(a2)), __vp8_unsigned(p0.add_sat(a1 | s2)),
+        __vp8_unsigned(q0.sub_sat(a1 | s1)), __vp8_unsigned(q1.sub_sat(a2)), __vp8_unsigned(q2.sub_sat(a3))]
+}
+
+-- What the filter leaves of the 8 pixels around an edge: by the simple one,
+-- by that for an edge between two blocks (`wide`) or that for one inside.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_smoothed(r: [Simd[UInt8, 16]; 8], limits: [Int; 3], simple: Bool, wide: Bool) -> [Simd[UInt8, 16]; 8] {
+    var edge = limits[1]
+    if wide { edge += 4 }
+    if simple {
+        val s = __vp8_simple(r[2], r[3], r[4], r[5], edge)
+        return [r[0], r[1], r[2], s[0], s[1], r[5], r[6], r[7]]
+    }
+    if wide {
+        val s = __vp8_between(r, edge, limits[0], limits[2])
+        return [r[0], s[0], s[1], s[2], s[3], s[4], s[5], r[7]]
+    }
+    val s = __vp8_inside(r, edge, limits[0], limits[2])
+    return [r[0], r[1], s[0], s[1], s[2], s[3], r[6], r[7]]
+}
+
+-- The three edges inside 16 rows (or columns) of the brightness.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_smoothed_inside(r: [Simd[UInt8, 16]; 16], limits: [Int; 3], simple: Bool) -> [Simd[UInt8, 16]; 16] {
+    val a = __vp8_smoothed([r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]], limits, simple, false)
+    val b = __vp8_smoothed([a[4], a[5], a[6], a[7], r[8], r[9], r[10], r[11]], limits, simple, false)
+    val c = __vp8_smoothed([b[4], b[5], b[6], b[7], r[12], r[13], r[14], r[15]], limits, simple, false)
+    return [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]
+}
+
+-- 16 rows of 16 pixels as their columns. Rows i and i + 8 are turned
+-- together, in the halves of one vector.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_turn_all(r: [Simd[UInt8, 16]; 16]) -> [Simd[UInt8, 16]; 16] {
+    val a = __vp8_turn_some(r[0], r[1], r[2], r[3], r[8], r[9], r[10], r[11])
+    val b = __vp8_turn_some(r[4], r[5], r[6], r[7], r[12], r[13], r[14], r[15])
+    val p0 = Simd.shuffle(a[0], b[0], [0, 8, 1, 9, 4, 12, 5, 13]).bitcast[Simd[UInt64, 4]]()
+    val q0 = Simd.shuffle(a[0], b[0], [2, 10, 3, 11, 6, 14, 7, 15]).bitcast[Simd[UInt64, 4]]()
+    val p1 = Simd.shuffle(a[1], b[1], [0, 8, 1, 9, 4, 12, 5, 13]).bitcast[Simd[UInt64, 4]]()
+    val q1 = Simd.shuffle(a[1], b[1], [2, 10, 3, 11, 6, 14, 7, 15]).bitcast[Simd[UInt64, 4]]()
+    val p2 = Simd.shuffle(a[2], b[2], [0, 8, 1, 9, 4, 12, 5, 13]).bitcast[Simd[UInt64, 4]]()
+    val q2 = Simd.shuffle(a[2], b[2], [2, 10, 3, 11, 6, 14, 7, 15]).bitcast[Simd[UInt64, 4]]()
+    val p3 = Simd.shuffle(a[3], b[3], [0, 8, 1, 9, 4, 12, 5, 13]).bitcast[Simd[UInt64, 4]]()
+    val q3 = Simd.shuffle(a[3], b[3], [2, 10, 3, 11, 6, 14, 7, 15]).bitcast[Simd[UInt64, 4]]()
+    return [__vp8_columns_of(p0, false), __vp8_columns_of(p0, true), __vp8_columns_of(q0, false), __vp8_columns_of(q0, true),
+        __vp8_columns_of(p1, false), __vp8_columns_of(p1, true), __vp8_columns_of(q1, false), __vp8_columns_of(q1, true),
+        __vp8_columns_of(p2, false), __vp8_columns_of(p2, true), __vp8_columns_of(q2, false), __vp8_columns_of(q2, true),
+        __vp8_columns_of(p3, false), __vp8_columns_of(p3, true), __vp8_columns_of(q3, false), __vp8_columns_of(q3, true)]
+}
+
+-- Two columns are in the halves of the halves of `a`: the first or the last.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_columns_of(a: Simd[UInt64, 4], last: Bool) -> Simd[UInt8, 16] {
+    if last { return Simd.shuffle(a, a, [1, 3]).bitcast[Simd[UInt8, 16]]() }
+    return Simd.shuffle(a, a, [0, 2]).bitcast[Simd[UInt8, 16]]()
+}
+
+-- The first two steps for four rows, and for the four that are 8 behind.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_turn_some(a: Simd[UInt8, 16], b: Simd[UInt8, 16], c: Simd[UInt8, 16], d: Simd[UInt8, 16], e: Simd[UInt8, 16], f: Simd[UInt8, 16], g: Simd[UInt8, 16], h: Simd[UInt8, 16]) -> [Simd[UInt32, 8]; 4] {
+    val ae = Simd.concat(a, e)
+    val bf = Simd.concat(b, f)
+    val cg = Simd.concat(c, g)
+    val dh = Simd.concat(d, h)
+    val low_ab = Simd.shuffle(ae, bf, [0, 32, 1, 33, 2, 34, 3, 35, 4, 36, 5, 37, 6, 38, 7, 39, 16, 48, 17, 49, 18, 50, 19, 51, 20, 52, 21, 53, 22, 54, 23, 55]).bitcast[Simd[UInt16, 16]]()
+    val low_cd = Simd.shuffle(cg, dh, [0, 32, 1, 33, 2, 34, 3, 35, 4, 36, 5, 37, 6, 38, 7, 39, 16, 48, 17, 49, 18, 50, 19, 51, 20, 52, 21, 53, 22, 54, 23, 55]).bitcast[Simd[UInt16, 16]]()
+    val high_ab = Simd.shuffle(ae, bf, [8, 40, 9, 41, 10, 42, 11, 43, 12, 44, 13, 45, 14, 46, 15, 47, 24, 56, 25, 57, 26, 58, 27, 59, 28, 60, 29, 61, 30, 62, 31, 63]).bitcast[Simd[UInt16, 16]]()
+    val high_cd = Simd.shuffle(cg, dh, [8, 40, 9, 41, 10, 42, 11, 43, 12, 44, 13, 45, 14, 46, 15, 47, 24, 56, 25, 57, 26, 58, 27, 59, 28, 60, 29, 61, 30, 62, 31, 63]).bitcast[Simd[UInt16, 16]]()
+    val r0 = Simd.shuffle(low_ab, low_cd, [0, 16, 1, 17, 2, 18, 3, 19, 8, 24, 9, 25, 10, 26, 11, 27]).bitcast[Simd[UInt32, 8]]()
+    val r1 = Simd.shuffle(low_ab, low_cd, [4, 20, 5, 21, 6, 22, 7, 23, 12, 28, 13, 29, 14, 30, 15, 31]).bitcast[Simd[UInt32, 8]]()
+    val r2 = Simd.shuffle(high_ab, high_cd, [0, 16, 1, 17, 2, 18, 3, 19, 8, 24, 9, 25, 10, 26, 11, 27]).bitcast[Simd[UInt32, 8]]()
+    val r3 = Simd.shuffle(high_ab, high_cd, [4, 20, 5, 21, 6, 22, 7, 23, 12, 28, 13, 29, 14, 30, 15, 31]).bitcast[Simd[UInt32, 8]]()
+    return [r0, r1, r2, r3]
+}
+
+-- Rows of 8 pixels in twos, eight and the eight `other` behind them.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_load_rows(p: ViewMut[UInt8], at: Int, stride: Int, other: Int) -> [Simd[UInt8, 16]; 8] {
+    return [__vp8_two_rows(p, at + 0 * stride, other), __vp8_two_rows(p, at + 1 * stride, other), __vp8_two_rows(p, at + 2 * stride, other), __vp8_two_rows(p, at + 3 * stride, other),
+        __vp8_two_rows(p, at + 4 * stride, other), __vp8_two_rows(p, at + 5 * stride, other), __vp8_two_rows(p, at + 6 * stride, other), __vp8_two_rows(p, at + 7 * stride, other)]
+}
+
+-- 8 bytes at two places.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_two_rows(p: ViewMut[UInt8], at: Int, other: Int) -> Simd[UInt8, 16] {
+    return Simd.concat(Simd[UInt8, 8].load(p, at), Simd[UInt8, 8].load(p, at + other))
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_put_rows(r: [Simd[UInt8, 16]; 8], p: ViewMut[UInt8], at: Int, stride: Int, other: Int) {
+    for i in range(8) {
+        r[i].low().store(p, at + i * stride)
+        r[i].high().store(p, at + i * stride + other)
+    }
+}
+
+-- The 8 by 8 bytes of the first halves turned, and those of the last.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_turn_bytes(r: [Simd[UInt8, 16]; 8]) -> [Simd[UInt8, 16]; 8] {
+    -- As two vectors of 32 the rows need half the steps.
+    val ab = Simd.shuffle(Simd.concat(r[0], r[2]), Simd.concat(r[1], r[3]), [0, 32, 1, 33, 2, 34, 3, 35, 4, 36, 5, 37, 6, 38, 7, 39, 16, 48, 17, 49, 18, 50, 19, 51, 20, 52, 21, 53, 22, 54, 23, 55])
+    val more_ab = Simd.shuffle(Simd.concat(r[0], r[2]), Simd.concat(r[1], r[3]), [8, 40, 9, 41, 10, 42, 11, 43, 12, 44, 13, 45, 14, 46, 15, 47, 24, 56, 25, 57, 26, 58, 27, 59, 28, 60, 29, 61, 30, 62, 31, 63])
+    val cd = Simd.shuffle(Simd.concat(r[4], r[6]), Simd.concat(r[5], r[7]), [0, 32, 1, 33, 2, 34, 3, 35, 4, 36, 5, 37, 6, 38, 7, 39, 16, 48, 17, 49, 18, 50, 19, 51, 20, 52, 21, 53, 22, 54, 23, 55])
+    val more_cd = Simd.shuffle(Simd.concat(r[4], r[6]), Simd.concat(r[5], r[7]), [8, 40, 9, 41, 10, 42, 11, 43, 12, 44, 13, 45, 14, 46, 15, 47, 24, 56, 25, 57, 26, 58, 27, 59, 28, 60, 29, 61, 30, 62, 31, 63])
+    val low = __vp8_turn_pairs(ab, cd)
+    val high = __vp8_turn_pairs(more_ab, more_cd)
+    val a = Simd.concat(low[0].low(), high[0].low()).bitcast[Simd[UInt64, 4]]()
+    val b = Simd.concat(low[0].high(), high[0].high()).bitcast[Simd[UInt64, 4]]()
+    val c = Simd.concat(low[1].low(), high[1].low()).bitcast[Simd[UInt64, 4]]()
+    val d = Simd.concat(low[1].high(), high[1].high()).bitcast[Simd[UInt64, 4]]()
+    val r0 = Simd.shuffle(a, a, [0, 2]).bitcast[Simd[UInt8, 16]]()
+    val r1 = Simd.shuffle(a, a, [1, 3]).bitcast[Simd[UInt8, 16]]()
+    val r2 = Simd.shuffle(b, b, [0, 2]).bitcast[Simd[UInt8, 16]]()
+    val r3 = Simd.shuffle(b, b, [1, 3]).bitcast[Simd[UInt8, 16]]()
+    val r4 = Simd.shuffle(c, c, [0, 2]).bitcast[Simd[UInt8, 16]]()
+    val r5 = Simd.shuffle(c, c, [1, 3]).bitcast[Simd[UInt8, 16]]()
+    val r6 = Simd.shuffle(d, d, [0, 2]).bitcast[Simd[UInt8, 16]]()
+    val r7 = Simd.shuffle(d, d, [1, 3]).bitcast[Simd[UInt8, 16]]()
+    return [r0, r1, r2, r3, r4, r5, r6, r7]
+}
+
+-- `x` has the first four of 8 rows in pairs of bytes, `y` the others: the
+-- eight columns, four in each vector.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_turn_pairs(x: Simd[UInt8, 32], y: Simd[UInt8, 32]) -> [Simd[UInt8, 32]; 2] {
+    val a = x.bitcast[Simd[UInt16, 16]]()
+    val b = y.bitcast[Simd[UInt16, 16]]()
+    val first = Simd.shuffle(Simd.concat(a.low(), b.low()), Simd.concat(a.high(), b.high()), [0, 16, 1, 17, 2, 18, 3, 19, 8, 24, 9, 25, 10, 26, 11, 27]).bitcast[Simd[UInt32, 8]]()
+    val last = Simd.shuffle(Simd.concat(a.low(), b.low()), Simd.concat(a.high(), b.high()), [4, 20, 5, 21, 6, 22, 7, 23, 12, 28, 13, 29, 14, 30, 15, 31]).bitcast[Simd[UInt32, 8]]()
+    val r0 = Simd.shuffle(first, first, [0, 4, 1, 5, 2, 6, 3, 7]).bitcast[Simd[UInt8, 32]]()
+    val r1 = Simd.shuffle(last, last, [0, 4, 1, 5, 2, 6, 3, 7]).bitcast[Simd[UInt8, 32]]()
+    return [r0, r1]
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_line_of(from: ViewMut[UInt8], at: Int) -> Simd[UInt8, 16] {
+    return Simd[UInt8, 16].load(from, at)
+}
+
+-- Filters the brightness of the block in the room and writes it to `at` of
+-- the strip. The 8 columns to its left and the 3 rows above it change with
+-- it there. It all stays in registers between the edges: what one edge
+-- writes the next one reads.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_put_light(whole: ViewMut[UInt8], p: ViewMut[UInt8], at: Int, stride: Int, limits: [Int; 3], simple: Bool, inside: Bool, has_left: Bool, has_above: Bool) {
+    val room = whole.slice(0, __VP8_ROOM)
+    var r: [Simd[UInt8, 16]; 16] = [__vp8_line_of(room, __VP8_Y + 0), __vp8_line_of(room, __VP8_Y + 32), __vp8_line_of(room, __VP8_Y + 64), __vp8_line_of(room, __VP8_Y + 96),
+        __vp8_line_of(room, __VP8_Y + 128), __vp8_line_of(room, __VP8_Y + 160), __vp8_line_of(room, __VP8_Y + 192), __vp8_line_of(room, __VP8_Y + 224),
+        __vp8_line_of(room, __VP8_Y + 256), __vp8_line_of(room, __VP8_Y + 288), __vp8_line_of(room, __VP8_Y + 320), __vp8_line_of(room, __VP8_Y + 352),
+        __vp8_line_of(room, __VP8_Y + 384), __vp8_line_of(room, __VP8_Y + 416), __vp8_line_of(room, __VP8_Y + 448), __vp8_line_of(room, __VP8_Y + 480)]
+    var c = __vp8_turn_all(r)
+    if has_left {
+        val before = __vp8_turn_bytes(__vp8_load_rows(p, at - 8, stride, 8 * stride))
+        val s = __vp8_smoothed([before[4], before[5], before[6], before[7], c[0], c[1], c[2], c[3]], limits, simple, true)
+        __vp8_put_rows(__vp8_turn_bytes([before[0], before[1], before[2], before[3], s[0], s[1], s[2], s[3]]), p, at - 8, stride, 8 * stride)
+        c = [s[4], s[5], s[6], s[7], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15]]
+    }
+    if inside { c = __vp8_smoothed_inside(c, limits, simple) }
+    r = __vp8_turn_all(c)
+    if has_above {
+        val s = __vp8_smoothed([__vp8_line_of(p, at - 4 * stride), __vp8_line_of(p, at - 3 * stride), __vp8_line_of(p, at - 2 * stride), __vp8_line_of(p, at - stride), r[0], r[1], r[2], r[3]], limits, simple, true)
+        s[1].store(p, at - 3 * stride)
+        s[2].store(p, at - 2 * stride)
+        s[3].store(p, at - stride)
+        r = [s[4], s[5], s[6], s[7], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13], r[14], r[15]]
+    }
+    if inside { r = __vp8_smoothed_inside(r, limits, simple) }
+    for i in range(16) { r[i].store(p, at + i * stride) }
+}
+
+-- The same for both colours, whose lines are `half` apart.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_put_colours(whole: ViewMut[UInt8], p: ViewMut[UInt8], at: Int, stride: Int, half: Int, limits: [Int; 3], inside: Bool, has_left: Bool, has_above: Bool) {
+    val room = whole.slice(0, __VP8_ROOM)
+    var c = __vp8_turn_bytes(__vp8_load_rows(room, __VP8_U, 32, 16))
+    if has_left {
+        val before = __vp8_turn_bytes(__vp8_load_rows(p, at - 8, stride, half))
+        val s = __vp8_smoothed([before[4], before[5], before[6], before[7], c[0], c[1], c[2], c[3]], limits, false, true)
+        __vp8_put_rows(__vp8_turn_bytes([before[0], before[1], before[2], before[3], s[0], s[1], s[2], s[3]]), p, at - 8, stride, half)
+        c = [s[4], s[5], s[6], s[7], c[4], c[5], c[6], c[7]]
+    }
+    if inside { c = __vp8_smoothed(c, limits, false, false) }
+    var r = __vp8_turn_bytes(c)
+    if has_above {
+        val s = __vp8_smoothed([__vp8_two_rows(p, at - 4 * stride, half), __vp8_two_rows(p, at - 3 * stride, half), __vp8_two_rows(p, at - 2 * stride, half), __vp8_two_rows(p, at - stride, half), r[0], r[1], r[2], r[3]], limits, false, true)
+        for i in range(3) {
+            s[1 + i].low().store(p, at - (3 - i) * stride)
+            s[1 + i].high().store(p, at - (3 - i) * stride + half)
+        }
+        r = [s[4], s[5], s[6], s[7], r[4], r[5], r[6], r[7]]
+    }
+    if inside { r = __vp8_smoothed(r, limits, false, false) }
+    __vp8_put_rows(r, p, at, stride, half)
+}
+
+-- Puts the block that is in the room into the strip, filtered. `limits` are
+-- the `inner`, `edge` and `line` of the block; `edge` is 0 for no filter.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_put_block(whole: ViewMut[UInt8], strip: ViewMut[UInt8], stride: Int, x: Int, own_limits: View[Int], simple: Bool, inside: Bool, has_above: Bool) {
+    val room = whole.slice(0, __VP8_ROOM)
+    val limits: [Int; 3] = [own_limits[0], own_limits[1], own_limits[2]]
+    val at = 8 * stride + 16 + 16 * x
+    val to = 28 * stride + 8 + 8 * x
+    if limits[1] == 0 {
+        for i in range(16) { Simd[UInt8, 16].load(room, __VP8_Y + 32 * i).store(strip, at + i * stride) }
+    } elif simple {
+        __vp8_put_light(room, strip, at, stride, limits, true, inside, x > 0, has_above)
+    } else {
+        __vp8_put_light(room, strip, at, stride, limits, false, inside, x > 0, has_above)
+        __vp8_put_colours(room, strip, to, stride, stride / 2, limits, inside, x > 0, has_above)
+        return
+    }
+    __vp8_put_rows(__vp8_load_rows(room, __VP8_U, 32, 16), strip, to, stride, stride / 2)
+}
+
+-- ---- VP8: the picture ------------------------------------------------------
+
+func __vp8_pixels(data: Bytes, width: Int, height: Int, alpha: Bytes, layout: PixelLayout, out: ViewMut[UInt8]) -> Result[Void, ImageError] {
+    val frame = try __vp8_header(data, width, height)
+    var modes = frame.modes
+    var parts = frame.parts.copy()
+    val across = frame.across
+    -- One row of blocks and above it what is still needed of the row before:
+    -- 8 and 16 lines of the brightness, which begin at column 16, then 4 and
+    -- 8 lines of both colours, which begin at column 8 of each half.
+    val stride = 16 * across + 48
+    var strip = fill(36 * stride, UInt8(0))
+    var room = fill(__VP8_ROOM, UInt8(0))
+    var numbers = fill(448, Int16(0))
+    -- The last lines of the row before, as they were before the filter.
+    var above = fill(32 * across + 64, UInt8(127))
+    var above_modes = fill(4 * across, UInt8(0))
+    var above_some = fill(across, 0)
+    var about = fill(__VP8_ABOUT * across, UInt8(0))
+    for y in range(frame.down) {
+        __vp8_read_modes(data, modes, frame, above_modes.view_mut(), about.view_mut())
+        if modes.overrun() { return Result.Err(ImageError.Truncated) }
+        val part = y & (parts.len() - 1)
+        var bits = parts[part]
+        __vp8_make_row(data, bits, frame.chances.view(), frame.steps.view(), about.view_mut(), above_some.view_mut(), room.view_mut(), numbers.view_mut(), above.view_mut(), frame.simple, frame.limits.view(), strip.view_mut(), stride, y)
+        if bits.overrun() { return Result.Err(ImageError.Truncated) }
+        parts[part] = bits
+        __vp8_write_rows(strip.view(), stride, y, frame.down, width, height, alpha, layout, out)
+        __vp8_turn_strip(strip.view_mut(), stride)
+    }
+    return Result.Ok()
+}
+
+-- Keeps the end of the row for the next. (`stride` is a multiple of 16.)
+func __vp8_turn_strip(strip: ViewMut[UInt8], stride: Int) {
+    for i in range(8 * stride / 16) { Simd[UInt8, 16].load(strip, 16 * stride + 16 * i).store(strip, 16 * i) }
+    for i in range(4 * stride / 16) { Simd[UInt8, 16].load(strip, 32 * stride + 16 * i).store(strip, 24 * stride + 16 * i) }
+}
+
+-- Reads the numbers of a row of blocks and makes the blocks.
+func __vp8_make_row(data: Bytes, var bits: __Vp8Bits, chances: View[UInt16], steps: View[Int], about: ViewMut[UInt8], above_some: ViewMut[Int], room: ViewMut[UInt8], numbers: ViewMut[Int16], above: ViewMut[UInt8], simple: Bool, limits: View[Int], strip: ViewMut[UInt8], stride: Int, y: Int) {
+    val across = above_some.len()
+    var left = 0
+    var clean = false
+    __vp8_left_edge(room, y == 0)
+    for x in range(across) {
+        val own = about.slice(__VP8_ABOUT * x, __VP8_ABOUT * (x + 1))
+        val parted = own[18] == 1
+        var needed = UInt64(0)
+        if own[19] == 1 {
+            -- A block in parts has nothing to say about the first numbers.
+            if parted {
+                left &= 256
+                above_some[x] &= 256
+            } else {
+                left = 0
+                above_some[x] = 0
+            }
+        } else {
+            if not clean { numbers.fill(0) }
+            val segment = 6 * Int(own[17] & 3)
+            val state = __vp8_read_block(data, bits, chances, steps.slice(segment, segment + 6), parted, UInt64(above_some[x] | left << 16), numbers)
+            above_some[x] = Int(state & 511)
+            left = Int((state >> 16) & 511)
+            needed = state >> 32
+            clean = false
+        }
+        __vp8_make_block(room, numbers, needed, own.as_view(), above, x, y, x == across - 1)
+        val set = 6 * Int(own[17] & 3) + 3 * Int(own[18] & 1)
+        __vp8_put_block(room, strip, stride, x, limits.slice(set, set + 3), simple, parted or needed != 0, y > 0)
+    }
+}
+
+-- Writes the rows of the picture that no filter changes any more: all up to
+-- the ninth of the row of blocks, or up to the end after the last.
+func __vp8_write_rows(strip: View[UInt8], stride: Int, y: Int, down: Int, width: Int, height: Int, alpha: Bytes, layout: PixelLayout, out: ViewMut[UInt8]) {
+    var row = max(0, 16 * y - 7)
+    var end = min(16 * y + 9, height)
+    if y == down - 1 { end = height }
+    var line: [UInt8] = []
+    if layout != PixelLayout.Rgba8 { line = fill(4 * width, UInt8(0)) }
+    val half = (width + 1) / 2
+    val lines = (height + 1) / 2
+    val row_bytes = width * __image_pixel_bytes(layout)
+    while row < end {
+        -- The colours of a row are 3 parts of the nearest line and 1 of the
+        -- next.
+        val near = row / 2
+        var far = near + 1
+        if (row & 1) == 0 { far = near - 1 }
+        far = max(0, min(lines - 1, far))
+        val light = (row - 16 * y + 8) * stride + 16
+        val a = (near - 8 * y + 28) * stride + 8
+        val b = (far - 8 * y + 28) * stride + 8
+        val red = stride / 2
+        val to = out.slice(row_bytes * row, row_bytes * (row + 1))
+        var opacity = alpha
+        if alpha.len() > 0 { opacity = alpha.slice(width * row, width * (row + 1)) }
+        val from = strip
+        if layout == PixelLayout.Rgba8 {
+            __vp8_colours(from.slice(light, light + width), from.slice(a, a + half), from.slice(b, b + half), from.slice(a + red, a + red + half), from.slice(b + red, b + red + half), to)
+            __vp8_put_alpha(opacity, to)
+        } else {
+            __vp8_colours(from.slice(light, light + width), from.slice(a, a + half), from.slice(b, b + half), from.slice(a + red, a + red + half), from.slice(b + red, b + red + half), line.view_mut())
+            __vp8_put_alpha(opacity, line.view_mut())
+            __image_convert(line.view(), PixelLayout.Rgba8, to, layout, width)
+        }
+        row += 1
+    }
+}
+
+func __vp8_put_alpha(alpha: Bytes, pixels: ViewMut[UInt8]) {
+    val to = pixels.slice(0, 4 * alpha.len())
+    for x in range(alpha.len()) { to[4 * x + 3] = alpha[x] }
+}
+
+-- A row of pixels as RGBA. The colours have half the width: each pixel gets
+-- 9 parts of the nearest of four, 3 of the two beside it and 1 of the last.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_colours(light: Bytes, blue: Bytes, blue_far: Bytes, red: Bytes, red_far: Bytes, out: ViewMut[UInt8]) {
+    val width = light.len()
+    val half = blue.len()
+    __vp8_colour(light, blue, blue_far, red, red_far, 0, out)
+    var x = 1
+    var k = 0
+    while k <= half - 17 and x <= width - 32 {
+        val u = __vp8_double(blue, blue_far, k)
+        val v = __vp8_double(red, red_far, k)
+        __vp8_sixteen(Simd[UInt8, 16].load(light, x), u.low(), v.low(), out, 4 * x)
+        __vp8_sixteen(Simd[UInt8, 16].load(light, x + 16), u.high(), v.high(), out, 4 * x + 64)
+        x += 32
+        k += 16
+        -- The last step goes back to where a whole one still fits.
+        if k > half - 17 and k < half - 1 {
+            k = half - 17
+            x = 2 * k + 1
+        }
+    }
+    while x < width {
+        __vp8_colour(light, blue, blue_far, red, red_far, x, out)
+        x += 1
+    }
+}
+
+-- One pixel.
+func __vp8_colour(light: Bytes, blue: Bytes, blue_far: Bytes, red: Bytes, red_far: Bytes, x: Int, out: ViewMut[UInt8]) {
+    val k = x / 2
+    var other = k + 1
+    if (x & 1) == 0 { other = k - 1 }
+    other = max(0, min(blue.len() - 1, other))
+    val u = __vp8_mix(Int(blue[k]), Int(blue[other]), Int(blue_far[k]), Int(blue_far[other]))
+    val v = __vp8_mix(Int(red[k]), Int(red[other]), Int(red_far[k]), Int(red_far[other]))
+    val y = (Int(light[x]) * 19077) >> 8
+    out[4 * x] = __vp8_byte((y + ((v * 26149) >> 8) - 14234) >> 6)
+    out[4 * x + 1] = __vp8_byte((y - ((u * 6419) >> 8) - ((v * 13320) >> 8) + 8708) >> 6)
+    out[4 * x + 2] = __vp8_byte((y + ((u * 33050) >> 8) - 17685) >> 6)
+    out[4 * x + 3] = 255
+}
+
+-- Rounded in two steps, as libwebp does it.
+func __vp8_mix(near: Int, beside: Int, far: Int, last: Int) -> Int {
+    return (((near + beside + far + last + 8 + 2 * (beside + far)) >> 3) + near) >> 1
+}
+
+-- The 32 pixels from pixel 2 * k + 1 on of a colour.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_double(near: Bytes, far: Bytes, k: Int) -> Simd[UInt8, 32] {
+    val a = Simd[UInt8, 16].load(near, k).convert[Simd[UInt16, 16]]()
+    val b = Simd[UInt8, 16].load(near, k + 1).convert[Simd[UInt16, 16]]()
+    val c = Simd[UInt8, 16].load(far, k).convert[Simd[UInt16, 16]]()
+    val d = Simd[UInt8, 16].load(far, k + 1).convert[Simd[UInt16, 16]]()
+    val bc = b + c
+    val ad = a + d
+    val sum = bc + ad + 8
+    val first = (((sum + bc + bc) >> 3) + a) >> 1
+    val second = (((sum + ad + ad) >> 3) + b) >> 1
+    -- (both are bytes)
+    return (first | (second << 8)).bitcast[Simd[UInt8, 32]]()
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_scaled(a: Simd[UInt16, 16], by: UInt32) -> Simd[UInt16, 16] {
+    return ((a.convert[Simd[UInt32, 16]]() * Simd[UInt32, 16].splat(by)) >> 16).convert[Simd[UInt16, 16]]()
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __vp8_sixteen(light: Simd[UInt8, 16], blue: Simd[UInt8, 16], red: Simd[UInt8, 16], out: ViewMut[UInt8], at: Int) {
+    val y = __vp8_scaled(light.convert[Simd[UInt16, 16]]() << 8, 19077)
+    val u = blue.convert[Simd[UInt16, 16]]() << 8
+    val v = red.convert[Simd[UInt16, 16]]() << 8
+    val zero = Simd[Int16, 16].zero()
+    val top = Simd[Int16, 16].splat(255)
+    val r = ((y + __vp8_scaled(v, 26149) - 14234).bitcast[Simd[Int16, 16]]() >> 6).max(zero).min(top)
+    val g = ((y + 8708 - __vp8_scaled(u, 6419) - __vp8_scaled(v, 13320)).bitcast[Simd[Int16, 16]]() >> 6).max(zero).min(top)
+    val b = ((y + __vp8_scaled(u, 33050)).sub_sat(Simd[UInt16, 16].splat(17685)) >> 6).bitcast[Simd[Int16, 16]]().min(top)
+    val rg = r | (g << 8)
+    val ba = b | -256
+    val p = Simd.shuffle(rg, ba, [0, 16, 1, 17, 2, 18, 3, 19, 8, 24, 9, 25, 10, 26, 11, 27]).bitcast[Simd[Int64, 4]]()
+    val q = Simd.shuffle(rg, ba, [4, 20, 5, 21, 6, 22, 7, 23, 12, 28, 13, 29, 14, 30, 15, 31]).bitcast[Simd[Int64, 4]]()
+    Simd.shuffle(p, q, [0, 1, 4, 5]).bitcast[Simd[UInt8, 32]]().store(out, at)
+    Simd.shuffle(p, q, [2, 3, 6, 7]).bitcast[Simd[UInt8, 32]]().store(out, at + 32)
+}
+
+-- ---- VP8: the tables of RFC 6386 ---------------------------------------------
+
+-- The steps of the first numbers (section 14.1).
+val __VP8_DC: [UInt8; 128] = [
+    4, 5, 6, 7, 8, 9, 10, 10, 11, 12, 13, 14, 15, 16, 17, 17,
+    18, 19, 20, 20, 21, 21, 22, 22, 23, 23, 24, 25, 25, 26, 27, 28,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 37, 38, 39, 40, 41, 42, 43,
+    44, 45, 46, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58,
+    59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74,
+    75, 76, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+    91, 93, 95, 96, 98, 100, 101, 102, 104, 106, 108, 110, 112, 114, 116, 118,
+    122, 124, 126, 128, 130, 132, 134, 136, 138, 140, 143, 145, 148, 151, 154, 157,
+]
+
+-- The steps of the others.
+val __VP8_AC: [UInt16; 128] = [
+    4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+    20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+    36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
+    52, 53, 54, 55, 56, 57, 58, 60, 62, 64, 66, 68, 70, 72, 74, 76,
+    78, 80, 82, 84, 86, 88, 90, 92, 94, 96, 98, 100, 102, 104, 106, 108,
+    110, 112, 114, 116, 119, 122, 125, 128, 131, 134, 137, 140, 143, 146, 149, 152,
+    155, 158, 161, 164, 167, 170, 173, 177, 181, 185, 189, 193, 197, 201, 205, 209,
+    213, 217, 221, 225, 229, 234, 239, 245, 249, 254, 259, 264, 269, 274, 279, 284,
+]
+
+-- The chances of the modes of a part, by those above it and to its left (section
+-- 11.5, in the order of the modes here).
+val __VP8_MODES: [UInt8; 900] = [
+    231, 120, 48, 89, 115, 113, 120, 152, 112, 152, 179, 64, 126, 170, 118, 46, 70, 95,
+    175, 69, 143, 80, 85, 82, 72, 155, 103, 56, 58, 10, 171, 218, 189, 17, 13, 152,
+    114, 26, 17, 163, 44, 195, 21, 10, 173, 121, 24, 80, 195, 26, 62, 44, 64, 85,
+    144, 71, 10, 38, 171, 213, 144, 34, 26, 170, 46, 55, 19, 136, 160, 33, 206, 71,
+    63, 20, 8, 114, 114, 208, 12, 9, 226, 81, 40, 11, 96, 182, 84, 29, 16, 36,
+    134, 183, 89, 137, 98, 101, 106, 165, 148, 72, 187, 100, 130, 157, 111, 32, 75, 80,
+    66, 102, 167, 99, 74, 62, 40, 234, 128, 41, 53, 9, 178, 241, 141, 26, 8, 107,
+    74, 43, 26, 146, 73, 166, 49, 23, 157, 65, 38, 105, 160, 51, 52, 31, 115, 128,
+    104, 79, 12, 27, 217, 255, 87, 17, 7, 87, 68, 71, 44, 114, 51, 15, 186, 23,
+    47, 41, 14, 110, 182, 183, 21, 17, 194, 66, 45, 25, 102, 197, 189, 23, 18, 22,
+    88, 88, 147, 150, 42, 46, 45, 196, 205, 43, 97, 183, 117, 85, 38, 35, 179, 61,
+    39, 53, 200, 87, 26, 21, 43, 232, 171, 56, 34, 51, 104, 114, 102, 29, 93, 77,
+    39, 28, 85, 171, 58, 165, 90, 98, 64, 34, 22, 116, 206, 23, 34, 43, 166, 73,
+    107, 54, 32, 26, 51, 1, 81, 43, 31, 68, 25, 106, 22, 64, 171, 36, 225, 114,
+    34, 19, 21, 102, 132, 188, 16, 76, 124, 62, 18, 78, 95, 85, 57, 50, 48, 51,
+    193, 101, 35, 159, 215, 111, 89, 46, 111, 60, 148, 31, 172, 219, 228, 21, 18, 111,
+    112, 113, 77, 85, 179, 255, 38, 120, 114, 40, 42, 1, 196, 245, 209, 10, 25, 109,
+    88, 43, 29, 140, 166, 213, 37, 43, 154, 61, 63, 30, 155, 67, 45, 68, 1, 209,
+    100, 80, 8, 43, 154, 1, 51, 26, 71, 142, 78, 78, 16, 255, 128, 34, 197, 171,
+    41, 40, 5, 102, 211, 183, 4, 1, 221, 51, 50, 17, 168, 209, 192, 23, 25, 82,
+    138, 31, 36, 171, 27, 166, 38, 44, 229, 67, 87, 58, 169, 82, 115, 26, 59, 179,
+    63, 59, 90, 180, 59, 166, 93, 73, 154, 40, 40, 21, 116, 143, 209, 34, 39, 175,
+    47, 15, 16, 183, 34, 223, 49, 45, 183, 46, 17, 33, 183, 6, 98, 15, 32, 183,
+    57, 46, 22, 24, 128, 1, 54, 17, 37, 65, 32, 73, 115, 28, 128, 23, 128, 205,
+    40, 3, 9, 115, 51, 192, 18, 6, 223, 87, 37, 9, 115, 59, 77, 64, 21, 47,
+    104, 55, 44, 218, 9, 54, 53, 130, 226, 64, 90, 70, 205, 40, 41, 23, 26, 57,
+    54, 57, 112, 184, 5, 41, 38, 166, 213, 30, 34, 26, 133, 152, 116, 10, 32, 134,
+    39, 19, 53, 221, 26, 114, 32, 73, 255, 31, 9, 65, 234, 2, 15, 1, 118, 73,
+    75, 32, 12, 51, 192, 255, 160, 43, 51, 88, 31, 35, 67, 102, 85, 55, 186, 85,
+    56, 21, 23, 111, 59, 205, 45, 37, 192, 55, 38, 70, 124, 73, 102, 1, 34, 98,
+    125, 98, 42, 88, 104, 85, 117, 175, 82, 95, 84, 53, 89, 128, 100, 113, 101, 45,
+    75, 79, 123, 47, 51, 128, 81, 171, 1, 57, 17, 5, 71, 102, 57, 53, 41, 49,
+    38, 33, 13, 121, 57, 73, 26, 1, 85, 41, 10, 67, 138, 77, 110, 90, 47, 114,
+    115, 21, 2, 10, 102, 255, 166, 23, 6, 101, 29, 16, 10, 85, 128, 101, 196, 26,
+    57, 18, 10, 102, 102, 213, 34, 20, 43, 117, 20, 15, 36, 163, 128, 68, 1, 26,
+    102, 61, 71, 37, 34, 53, 31, 243, 192, 69, 60, 71, 38, 73, 119, 28, 222, 37,
+    68, 45, 128, 34, 1, 47, 11, 245, 171, 62, 17, 19, 70, 146, 85, 55, 62, 70,
+    37, 43, 37, 154, 100, 163, 85, 160, 1, 63, 9, 92, 136, 28, 64, 32, 201, 85,
+    75, 15, 9, 9, 64, 255, 184, 119, 16, 86, 6, 28, 5, 64, 255, 25, 248, 1,
+    56, 8, 17, 132, 137, 255, 55, 116, 128, 58, 15, 20, 82, 135, 57, 26, 121, 40,
+    164, 50, 31, 137, 154, 133, 25, 35, 218, 51, 103, 44, 131, 131, 123, 31, 6, 158,
+    86, 40, 64, 135, 148, 224, 45, 183, 128, 22, 26, 17, 131, 240, 154, 14, 1, 209,
+    45, 16, 21, 91, 64, 222, 7, 1, 197, 56, 21, 39, 155, 60, 138, 23, 102, 213,
+    83, 12, 13, 54, 192, 255, 68, 47, 28, 85, 26, 85, 85, 128, 128, 32, 146, 171,
+    18, 11, 7, 63, 144, 171, 4, 4, 246, 35, 27, 10, 146, 174, 171, 12, 26, 128,
+    190, 80, 35, 99, 180, 80, 126, 54, 45, 85, 126, 47, 87, 176, 51, 41, 20, 32,
+    101, 75, 128, 139, 118, 146, 116, 128, 85, 56, 41, 15, 176, 236, 85, 37, 9, 62,
+    71, 30, 17, 119, 118, 255, 17, 18, 138, 101, 38, 60, 138, 55, 70, 43, 26, 142,
+    146, 36, 19, 30, 171, 255, 97, 27, 20, 138, 45, 61, 62, 219, 1, 81, 188, 64,
+    32, 41, 20, 117, 151, 142, 20, 21, 163, 112, 19, 12, 61, 195, 128, 48, 4, 24,
+]
+
+-- The chances of the numbers at the start (section 13.5).
+val __VP8_CHANCES: [UInt8; 1056] = [
+    128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+    128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 253, 136, 254, 255, 228, 219, 128, 128, 128, 128, 128,
+    189, 129, 242, 255, 227, 213, 255, 219, 128, 128, 128, 106, 126, 227, 252, 214, 209, 255, 255, 128, 128, 128,
+    1, 98, 248, 255, 236, 226, 255, 255, 128, 128, 128, 181, 133, 238, 254, 221, 234, 255, 154, 128, 128, 128,
+    78, 134, 202, 247, 198, 180, 255, 219, 128, 128, 128, 1, 185, 249, 255, 243, 255, 128, 128, 128, 128, 128,
+    184, 150, 247, 255, 236, 224, 128, 128, 128, 128, 128, 77, 110, 216, 255, 236, 230, 128, 128, 128, 128, 128,
+    1, 101, 251, 255, 241, 255, 128, 128, 128, 128, 128, 170, 139, 241, 252, 236, 209, 255, 255, 128, 128, 128,
+    37, 116, 196, 243, 228, 255, 255, 255, 128, 128, 128, 1, 204, 254, 255, 245, 255, 128, 128, 128, 128, 128,
+    207, 160, 250, 255, 238, 128, 128, 128, 128, 128, 128, 102, 103, 231, 255, 211, 171, 128, 128, 128, 128, 128,
+    1, 152, 252, 255, 240, 255, 128, 128, 128, 128, 128, 177, 135, 243, 255, 234, 225, 128, 128, 128, 128, 128,
+    80, 129, 211, 255, 194, 224, 128, 128, 128, 128, 128, 1, 1, 255, 128, 128, 128, 128, 128, 128, 128, 128,
+    246, 1, 255, 128, 128, 128, 128, 128, 128, 128, 128, 255, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+    198, 35, 237, 223, 193, 187, 162, 160, 145, 155, 62, 131, 45, 198, 221, 172, 176, 220, 157, 252, 221, 1,
+    68, 47, 146, 208, 149, 167, 221, 162, 255, 223, 128, 1, 149, 241, 255, 221, 224, 255, 255, 128, 128, 128,
+    184, 141, 234, 253, 222, 220, 255, 199, 128, 128, 128, 81, 99, 181, 242, 176, 190, 249, 202, 255, 255, 128,
+    1, 129, 232, 253, 214, 197, 242, 196, 255, 255, 128, 99, 121, 210, 250, 201, 198, 255, 202, 128, 128, 128,
+    23, 91, 163, 242, 170, 187, 247, 210, 255, 255, 128, 1, 200, 246, 255, 234, 255, 128, 128, 128, 128, 128,
+    109, 178, 241, 255, 231, 245, 255, 255, 128, 128, 128, 44, 130, 201, 253, 205, 192, 255, 255, 128, 128, 128,
+    1, 132, 239, 251, 219, 209, 255, 165, 128, 128, 128, 94, 136, 225, 251, 218, 190, 255, 255, 128, 128, 128,
+    22, 100, 174, 245, 186, 161, 255, 199, 128, 128, 128, 1, 182, 249, 255, 232, 235, 128, 128, 128, 128, 128,
+    124, 143, 241, 255, 227, 234, 128, 128, 128, 128, 128, 35, 77, 181, 251, 193, 211, 255, 205, 128, 128, 128,
+    1, 157, 247, 255, 236, 231, 255, 255, 128, 128, 128, 121, 141, 235, 255, 225, 227, 255, 255, 128, 128, 128,
+    45, 99, 188, 251, 195, 217, 255, 224, 128, 128, 128, 1, 1, 251, 255, 213, 255, 128, 128, 128, 128, 128,
+    203, 1, 248, 255, 255, 128, 128, 128, 128, 128, 128, 137, 1, 177, 255, 224, 255, 128, 128, 128, 128, 128,
+    253, 9, 248, 251, 207, 208, 255, 192, 128, 128, 128, 175, 13, 224, 243, 193, 185, 249, 198, 255, 255, 128,
+    73, 17, 171, 221, 161, 179, 236, 167, 255, 234, 128, 1, 95, 247, 253, 212, 183, 255, 255, 128, 128, 128,
+    239, 90, 244, 250, 211, 209, 255, 255, 128, 128, 128, 155, 77, 195, 248, 188, 195, 255, 255, 128, 128, 128,
+    1, 24, 239, 251, 218, 219, 255, 205, 128, 128, 128, 201, 51, 219, 255, 196, 186, 128, 128, 128, 128, 128,
+    69, 46, 190, 239, 201, 218, 255, 228, 128, 128, 128, 1, 191, 251, 255, 255, 128, 128, 128, 128, 128, 128,
+    223, 165, 249, 255, 213, 255, 128, 128, 128, 128, 128, 141, 124, 248, 255, 255, 128, 128, 128, 128, 128, 128,
+    1, 16, 248, 255, 255, 128, 128, 128, 128, 128, 128, 190, 36, 230, 255, 236, 255, 128, 128, 128, 128, 128,
+    149, 1, 255, 128, 128, 128, 128, 128, 128, 128, 128, 1, 226, 255, 128, 128, 128, 128, 128, 128, 128, 128,
+    247, 192, 255, 128, 128, 128, 128, 128, 128, 128, 128, 240, 128, 255, 128, 128, 128, 128, 128, 128, 128, 128,
+    1, 134, 252, 255, 255, 128, 128, 128, 128, 128, 128, 213, 62, 250, 255, 255, 128, 128, 128, 128, 128, 128,
+    55, 93, 255, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+    128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+    202, 24, 213, 235, 186, 191, 220, 160, 240, 175, 255, 126, 38, 182, 232, 169, 184, 228, 174, 255, 187, 128,
+    61, 46, 138, 219, 151, 178, 240, 170, 255, 216, 128, 1, 112, 230, 250, 199, 191, 247, 159, 255, 255, 128,
+    166, 109, 228, 252, 211, 215, 255, 174, 128, 128, 128, 39, 77, 162, 232, 172, 180, 245, 178, 255, 255, 128,
+    1, 52, 220, 246, 198, 199, 249, 220, 255, 255, 128, 124, 74, 191, 243, 183, 193, 250, 221, 255, 255, 128,
+    24, 71, 130, 219, 154, 170, 243, 182, 255, 255, 128, 1, 182, 225, 249, 219, 240, 255, 224, 128, 128, 128,
+    149, 150, 226, 252, 216, 205, 255, 171, 128, 128, 128, 28, 108, 170, 242, 183, 194, 254, 223, 255, 255, 128,
+    1, 81, 230, 252, 204, 203, 255, 192, 128, 128, 128, 123, 102, 209, 247, 188, 196, 255, 233, 128, 128, 128,
+    20, 95, 153, 243, 164, 173, 255, 203, 128, 128, 128, 1, 222, 248, 255, 216, 213, 128, 128, 128, 128, 128,
+    168, 175, 246, 252, 235, 205, 255, 255, 128, 128, 128, 47, 116, 215, 255, 211, 212, 255, 255, 128, 128, 128,
+    1, 121, 236, 253, 212, 214, 255, 255, 128, 128, 128, 141, 84, 213, 252, 201, 202, 255, 219, 128, 128, 128,
+    42, 80, 160, 240, 162, 185, 255, 205, 128, 128, 128, 1, 1, 255, 128, 128, 128, 128, 128, 128, 128, 128,
+    244, 1, 255, 128, 128, 128, 128, 128, 128, 128, 128, 238, 1, 255, 128, 128, 128, 128, 128, 128, 128, 128,
+]
+
+-- The chances that each of them is kept (section 13.4).
+val __VP8_CHANGES: [UInt8; 1056] = [
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 176, 246, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    223, 241, 252, 255, 255, 255, 255, 255, 255, 255, 255, 249, 253, 253, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 244, 252, 255, 255, 255, 255, 255, 255, 255, 255, 234, 254, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    253, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 246, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    239, 253, 254, 255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 248, 254, 255, 255, 255, 255, 255, 255, 255, 255, 251, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 253, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    251, 254, 254, 255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 254, 253, 255, 254, 255, 255, 255, 255, 255, 255, 250, 255, 254, 255, 254, 255, 255, 255, 255, 255, 255,
+    254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    217, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 225, 252, 241, 253, 255, 255, 254, 255, 255, 255, 255,
+    234, 250, 241, 250, 253, 255, 253, 254, 255, 255, 255, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    223, 254, 254, 255, 255, 255, 255, 255, 255, 255, 255, 238, 253, 254, 254, 255, 255, 255, 255, 255, 255, 255,
+    255, 248, 254, 255, 255, 255, 255, 255, 255, 255, 255, 249, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 253, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    247, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 253, 254, 255, 255, 255, 255, 255, 255, 255, 255, 252, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    253, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 254, 253, 255, 255, 255, 255, 255, 255, 255, 255, 250, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    186, 251, 250, 255, 255, 255, 255, 255, 255, 255, 255, 234, 251, 244, 254, 255, 255, 255, 255, 255, 255, 255,
+    251, 251, 243, 253, 254, 255, 254, 255, 255, 255, 255, 255, 253, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    236, 253, 254, 255, 255, 255, 255, 255, 255, 255, 255, 251, 253, 253, 254, 254, 255, 255, 255, 255, 255, 255,
+    255, 254, 254, 255, 255, 255, 255, 255, 255, 255, 255, 254, 254, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    254, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    248, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 250, 254, 252, 254, 255, 255, 255, 255, 255, 255, 255,
+    248, 254, 249, 253, 255, 255, 255, 255, 255, 255, 255, 255, 253, 253, 255, 255, 255, 255, 255, 255, 255, 255,
+    246, 253, 253, 255, 255, 255, 255, 255, 255, 255, 255, 252, 254, 251, 254, 254, 255, 255, 255, 255, 255, 255,
+    255, 254, 252, 255, 255, 255, 255, 255, 255, 255, 255, 248, 254, 253, 255, 255, 255, 255, 255, 255, 255, 255,
+    253, 255, 254, 254, 255, 255, 255, 255, 255, 255, 255, 255, 251, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    245, 251, 254, 255, 255, 255, 255, 255, 255, 255, 255, 253, 253, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 251, 253, 255, 255, 255, 255, 255, 255, 255, 255, 252, 253, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 252, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    249, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 253, 255, 255, 255, 255, 255, 255, 255, 255, 250, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+]

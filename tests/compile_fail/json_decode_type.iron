@@ -1,0 +1,11 @@
+-- Decoding is opted into, by each type (#3565). The error is kept when the
+-- same round of the analysis makes other generic instances.
+import json
+
+object Order {
+    val id: Int
+}
+
+func main() {
+    println("{Json.decode[Order]("").is_ok()} {Json.decode[[Order]]("").is_ok()}")
+}

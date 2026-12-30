@@ -1,0 +1,52 @@
+// #3663. A bracketed type argument can still be an expression in the parser.
+func zero[T](x: T) -> T { return x }
+func count_one[T](x: T) -> Int { return 1 }
+func count_two[T, U](x: T, y: U) -> Int { return 2 }
+
+interface Same {
+    readonly func same() -> Int {
+        var n = 0
+        comptime for f in fields(Self) {
+            val v = zero[f.type](self.(f))
+            n += count_two[f.type, String](v, f.name)
+            n += count_two[Int, f.type](f.index, v)
+            n += count_one[[f.type]]([v])
+            n += count_one[(Int, f.type)]((f.index, v))
+            n += [1, 2][f.index]
+        }
+        return n
+    }
+}
+object Pair impl Same {
+    val id: Int
+    val name: String
+}
+
+interface Fresh {
+    static func fresh() -> Self {
+        var b = Fields[Self]()
+        comptime for f in fields(Self) {
+            comptime match f.type {
+                Map[String, V] -> { b.(f) = Map[String, V]() }
+                Map[K, V] -> { b.(f) = Map[K, V]() }
+                else -> { }
+            }
+        }
+        return b.build()
+    }
+}
+object Row impl Fresh {
+    val by_name: Map[String, Int]
+    val by_id: Map[Int, String]
+    init() {
+        self.by_name = Map[String, Int]()
+        self.by_id = Map[Int, String]()
+    }
+}
+
+func main() {
+    val p = Pair(3, "A")
+    println("{p.same()}")
+    val r = Row.fresh()
+    println("{r.by_name.len()} {r.by_id.len()}")
+}
