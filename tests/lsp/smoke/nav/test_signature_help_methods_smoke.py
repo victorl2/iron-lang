@@ -11,7 +11,7 @@ from request_timeout import REQUEST_TIMEOUT_SECONDS
 
 CASES = [
     ('func main() {\n    val s = "abc"\n    val t = s.replace(|)\n}\n',
-     "readonly func String.replace(old: String, new: String) -> String", 0),
+     "pure func String.replace(old: String, new: String) -> String", 0),
     ('import math\nfunc main() {\n    val r = Math.pow(2.0, |)\n}\n',
      "readonly func Math.pow(base: Float, exp: Float) -> Float", 1),
     ('object P {\n    val x: Int\n    func moved(dx: Int, dy: Int) -> P { return P(self.x + dx) }\n}\n'

@@ -4227,6 +4227,32 @@ static inline int iron_sort_cmp_Iron_String(const void *pa, const void *pb) {
     return iron_string_compare((const Iron_String *)pa, (const Iron_String *)pb);
 }
 
+/* A block a lent value owns, copied for the operation that is given the
+ * value (#3098, emit_lent_copy in emit_helpers.c): `p` names the copy
+ * afterwards. A block of no bytes is no block. */
+#define IRON_LENT_COPY_BLOCK(p, bytes) do { \
+        size_t _lb = (bytes); \
+        const void *_lf = (const void *)(p); \
+        (p) = NULL; \
+        if (_lf && _lb) { \
+            (p) = iron_mem_alloc(_lb); \
+            if (!(p)) iron_oom_abort("copy of a lent value"); \
+            iron_mem_copy((p), _lf, _lb); \
+        } \
+    } while (0)
+/* The same for the block of a list of `n` elements of `row` bytes. */
+#define IRON_LENT_COPY_LIST(l, T, n, row) do { \
+        size_t _lb = (l).items && (n) > 0 ? (size_t)(n) * (row) : 0; \
+        const void *_lf = (const void *)(l).items; \
+        (l).storage_align = iron_list_copy_alignment((l).storage_align); \
+        (l).items = NULL; \
+        if (_lb) { \
+            (l).items = (T *)IRON_LIST_ALLOC(T, (l).storage_align, _lb); \
+            if (!(l).items) iron_oom_abort("copy of a lent list"); \
+            iron_mem_copy((l).items, _lf, _lb); \
+        } \
+    } while (0)
+
 #define IRON_ARCHIVE_LOCAL
 #define IRON_LIST_DECL(T, suffix) \
     IRON_ARCHIVE_LOCAL Iron_List_##suffix Iron_List_##suffix##_create(void); \
