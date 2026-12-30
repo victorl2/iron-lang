@@ -4055,7 +4055,11 @@ program. An argument is read when its own turn comes: `f(G, g())` has `G` as it 
 before `g()` changed it. A list and a `nocopy` value are lent as they are. A
 round of a loop over a list, and of a stage, reads the element that the list has
 then, and `filter` keeps the one it has after the call; an array of a fixed
-length is gone over as it was. All of this is the same with and without
+length is gone over as it was. An element of that one may be written by another
+name: by a `var` number that it was given to (so a write of such a number counts
+as one of a list, and the list gets its length as soon as a type says it), or in
+an object or a row that lies in it (`has_parts`: the loop goes over a copy, also of a
+global). All of this is the same with and without
 `--release` and `--debug`, and with the checker `off` and `on` (213 programs of
 container, loop and write).
 

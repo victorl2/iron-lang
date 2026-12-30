@@ -1243,7 +1243,7 @@ static int set(Iron_TurnNumbers *t, const Iron_Node *target, int value, int befo
     if (t->writes != within || (p.picked && t->writes != before)) return -1;
     bool list = p.last_picked;
     if (list && p.sym) p.steps--;
-    writes(t, &p, list);
+    writes(t, &p, list || (lent && !p.steps));   /* (it may be an element of a list) */
     return op_of(t, OP_STORE, cell, value, type_of(target));
 }
 
@@ -1708,7 +1708,12 @@ static bool ask_entries(Iron_TurnNumbers *t, Node *n);
 
 static Number node_of(Iron_TurnNumbers *t, int obj, const Iron_Type *type) {
     ptrdiff_t i = hmgeti(t->node_at, obj);
-    if (i >= 0) return (Number){ .n = t->node_at[i].value, .is = IS_NODE };
+    if (i >= 0) {
+        /* (what a `var` number or a view led to first did not say how long it is) */
+        Node *was = &t->nodes[t->node_at[i].value];
+        if (type && was->list && elem_of(type) && is_fixed(type)) was->type = is_handle(type) ? type->rc.inner : type;
+        return (Number){ .n = t->node_at[i].value, .is = IS_NODE };
+    }
     Node n = { .obj = obj, .list = elem_of(type) != NULL, .table = is_table(type), .type = is_handle(type) ? type->rc.inner : type };
     if (n.table) {
         n.known = ask_entries(t, &n);

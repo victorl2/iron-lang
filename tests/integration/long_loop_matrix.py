@@ -515,6 +515,46 @@ object Fn { var f: func(Int) -> Int
 func dbl(k: Int) -> Int { return k * 2 }
 """
 
+LENT_ELEMENT = r"""
+object Ob { var n: Int
+    init(n: Int) { self.n = n } }
+object Oh { var o: [Ob; 3]
+    init() { self.o = [Ob(1), Ob(2), Ob(3)] } }
+var FA: [Int; 4] = [1, 2, 3, 4]
+var OB: [Ob; 3] = [Ob(1), Ob(2), Ob(3)]
+var RW: [[Int; 2]; 2] = [[1, 2], [3, 4]]
+var OH = Oh()
+val HS = shared Oh()
+func by_name(var s: Int) -> Int {
+    var q = 0
+    for k in range(3000) {
+        q = 0
+        s = k % 1009
+        for x in FA { s = (s + x) % 1009
+            q = (q * 2 + x) % 1009 }
+    }
+    return q + s }
+func by_name_each(var s: Int) -> Int {
+    var q = 0
+    for k in range(3000) {
+        q = 0
+        s = k % 1009
+        FA.forEach(func(x: Int) { s = (s + x) % 1009
+            q = (q * 2 + x) % 1009 })
+    }
+    return q + s }
+func both(var s: Int, var ys: [Int; 4]) -> Int {
+    var q = 0
+    for k in range(3000) {
+        val f = func(x: Int) -> Int { return x + 1 }
+        s = (s + k) % 1009
+        q = f(q + ys[2]) % 1009
+        for x in ys { s = (s + x) % 1009
+            q = (q * 2 + x + ys[2]) % 1009 }
+    }
+    return q + s }
+"""
+
 # name: (declarations, what `main` does, the number, what it comes to)
 SHAPES = {
     "600 entries, string keys": ("", 'var s: Map[String, Int] = Map()\nfor k in range(600) { s.put("k{k}", k) }',
@@ -1003,6 +1043,16 @@ SHAPES = {
         "n", 21253400),
     "#4030 own local": (COUNTED, "var t = 0\nvar xs = [0, 0, 0, 0]\nfor k in range(3000) { xs[own(1)] += 1\n    t = (t * 3 + own(k)) % 1000 }",
         "t * 10 + xs[3]", 3000),
+    # An element of a fixed-length array is written by another name while a
+    # loop goes over the array, which has it as it was.
+    "#4030 fixed: var number is an element": (LENT_ELEMENT, "val z = by_name(FA[2])", "z", 1933),
+    "#4030 fixed: var number is an element, forEach": (LENT_ELEMENT, "val z = by_name_each(FA[2])", "z", 1933),
+    "#4030 fixed: var number and var array": (LENT_ELEMENT, "val z = both(FA[2], FA)", "z", 525),
+    "#4030 fixed: var number and var array of main": (LENT_ELEMENT, "var a: [Int; 4] = [1, 2, 3, 4]\nval z = both(a[2], a)", "z", 525),
+    "#4030 fixed: field of an element of a global": (LENT_ELEMENT, "var q = 0\nfor x in OB { OB[2].n = 50\n    q = q * 7 + x.n }", "q", 66),
+    "#4030 fixed: field of an element of an object": (LENT_ELEMENT, "var q = 0\nfor x in OH.o { OH.o[2].n = 50\n    q = q * 7 + x.n }", "q", 66),
+    "#4030 fixed: field of an element behind a handle": (LENT_ELEMENT, "var q = 0\nfor x in HS.o { HS.o[2].n = 50\n    q = q * 7 + x.n }", "q", 66),
+    "#4030 fixed: row of a global": (LENT_ELEMENT, "var q = 0\nfor x in RW { RW[1][0] = 50\n    q = q * 7 + x[0] }", "q", 10),
     "#4030 own local two": (COUNTED, "var t = 0\nfor k in range(3000) { t = (t * 3 + own(k)) % 1000 }",
         "t", 0),
 }

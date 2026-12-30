@@ -192,8 +192,65 @@ def narrow(rnd):
     return decls, code + "    val q = %s(a ^ b)\n" % to, "q"
 
 
+FIXED = """
+object Ob { var n: Int
+    init(n: Int) { self.n = n } }
+object Has { var a: [Int; 4]
+    var o: [Ob; 3]
+    var r: [[Int; 2]; 2]
+    var ys: [Int]
+    init() { self.a = [1, 2, 3, 4]
+        self.o = [Ob(1), Ob(2), Ob(3)]
+        self.r = [[1, 2], [3, 4]]
+        self.ys = [1, 2, 3, 4] } }
+var FA: [Int; 4] = [1, 2, 3, 4]
+var OB: [Ob; 3] = [Ob(1), Ob(2), Ob(3)]
+var RW: [[Int; 2]; 2] = [[1, 2], [3, 4]]
+var YS = [1, 2, 3, 4]
+var HG = Has()
+val HS = shared Has()
+"""
+
+
+def fixed(rnd):
+    """Lists of a fixed length are gone over as they were, by whatever name an
+    element is written: by its own, by a `var` number, or in an object of it."""
+    at = rnd.choice(["", "HG.", "HS."])
+    name = {k: at + (k.lower() if k != "FA" and k != "OB" and k != "RW" else {"FA": "a", "OB": "o", "RW": "r"}[k]) if at else k for k in ("FA", "OB", "RW", "YS")}
+    lent = rnd.choice(["%s[%d]" % (name["FA"], rnd.randrange(4)), "%s[%d].n" % (name["OB"], rnd.randrange(3)), "%s[%d][%d]" % (name["RW"], rnd.randrange(2), rnd.randrange(2)),
+                       "%s[%d]" % (name["YS"], rnd.randrange(4))])
+
+    def number():
+        return rnd.choice(["k", "s", "q", "%s[k & 3]" % name["FA"], "%s[k %% 3].n" % name["OB"], "%s[k & 1][1]" % name["RW"], "%s[k & 3]" % name["YS"], str(rnd.randrange(60))])
+
+    def write():
+        to = rnd.choice(["s", "s", "%s[%d]" % (name["FA"], rnd.randrange(4)), "%s[%d].n" % (name["OB"], rnd.randrange(3)), "%s[%d][0]" % (name["RW"], rnd.randrange(2)),
+                         "%s[%d]" % (name["YS"], rnd.randrange(4))])
+        return rnd.choice(["%s = (%s + %s) %% 101" % (to, number(), number()), "%s = (%s * 3 + %s) %% 97" % (to, to, number())])
+
+    def goes_over():
+        over, x = rnd.choice([(name["FA"], "x"), (name["FA"], "x"), (name["OB"], "x.n"), (name["RW"], "x[%d]" % rnd.randrange(2)), (name["YS"], "x"), ("ys", "x")])
+        lines = [write() for _ in range(rnd.randrange(1, 3))] + ["q = (q * 7 + %s) %% 1009" % x]
+        rnd.shuffle(lines)
+        if x == "x" and rnd.random() < 0.4:
+            return ["%s.forEach(func(x: Int) { %s" % (over, lines[0])] + ["    " + l for l in lines[1:]] + ["})"]
+        return ["for x in %s { %s" % (over, lines[0])] + ["    " + l for l in lines[1:]] + ["}"]
+
+    lines = []
+    for _ in range(rnd.randrange(1, 4)):
+        lines += goes_over() if rnd.random() < 0.7 else [write()]
+    by = rnd.choice(["ys", "var ys"])
+    body = "".join("        %s\n" % l for l in lines)
+    decls = FIXED + "func go(var s: Int, %s: [Int; 4]) -> Int {\n    var q = 0\n    for k in range(%d) {\n%s    }\n    return q * 3 + s + ys[3] }\n" % (by, rnd.choice([1, 2, 5, 3001]), body)
+    end = "(z + %s)" % " + ".join("%s * %d" % (x, 3 + 2 * i) for i, x in enumerate([
+        "%s[%d]" % (name["FA"], i) for i in range(4)] + ["%s[%d].n" % (name["OB"], i) for i in range(3)] + ["%s[%d][0]" % (name["RW"], i) for i in range(2)] + ["%s[%d]" % (name["YS"], i) for i in range(4)]))
+    return decls, "    val z = go(%s, %s)\n" % (lent, name["FA"]), end
+
+
 def program(seed):
     rnd = random.Random("carry%d" % seed)
+    if seed % 8 == 5:
+        return fixed(rnd)
     if seed % 4 == 0:
         return narrow(rnd)
     rounds = rnd.choice([1500, 2003, 3001]) if rnd.random() < 0.9 else rnd.randrange(1, 40)

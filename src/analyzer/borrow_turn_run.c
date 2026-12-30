@@ -4313,6 +4313,12 @@ static const Iron_Node *builtin_range(const Iron_Node *e) {
                    (c->arg_count == 1 || c->arg_count == 2) ? e : NULL;
 }
 
+/* Is an element changed in its place, by `xs[i].n = v`? Then the list is not
+ * told that it changed (Run.redone). */
+static bool has_parts(const Iron_Type *elem) {
+    return !is_scalar(bare(elem)) && !(elem && elem->kind == IRON_TYPE_RC);
+}
+
 static bool rounds_of(Run *r, const Iron_ForStmt *f, Rounds *q) {
     memset(q, 0, sizeof(*q));
     q->table = -1;
@@ -4344,7 +4350,7 @@ static bool rounds_of(Run *r, const Iron_ForStmt *f, Rounds *q) {
     q->lent = t->kind == IRON_TYPE_VIEW;
     if (q->list.kind >= V_REF && !same_at_any_time(r, q->list.obj, "[0]", q->elem)) (void)stop(r);
     /* It goes over one of a fixed length as it was. */
-    if (!r->left && !q->lent && q->list.kind == V_OBJ && r->objs[q->list.obj].fixed && !r->objs[q->list.obj].shared)
+    if (!r->left && !q->lent && q->list.kind == V_OBJ && r->objs[q->list.obj].fixed && (!r->objs[q->list.obj].shared || has_parts(q->elem)))
         q->list = copied(r, q->list, false);
     return !r->left && (q->list.kind == V_OBJ || q->list.kind == V_REF || q->list.kind == V_VIEW);
 }
