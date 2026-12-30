@@ -3257,6 +3257,10 @@ bool iron_borrow_handles_matter(const Iron_Program *program) {
         if (d->kind == IRON_NODE_FUNC_DECL) {
             const char *name = ((const Iron_FuncDecl *)d)->name;
             has_main = has_main || (name && strcmp(name, "main") == 0);
+            /* (a private global of a library, which the stub does not declare) */
+            if (name && strncmp(name, IRON_STUB_HELD, sizeof(IRON_STUB_HELD) - 1) == 0 && d->span.filename &&
+                iron_origin_is_stub_changes_types(d->span.filename, name))
+                return true;
         } else if (d->kind == IRON_NODE_VAR_DECL) {
             if (global_matters(d, ((const Iron_VarDecl *)d)->name, true)) return true;
         } else if (d->kind == IRON_NODE_VAL_DECL) {

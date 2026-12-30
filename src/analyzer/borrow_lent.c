@@ -44,6 +44,7 @@
 #include "analyzer/borrow_handles.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_operands.h"
+#include "analyzer/borrow_receiver.h"
 #include "analyzer/borrow_runs.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/intrinsics.h"
@@ -98,6 +99,7 @@ typedef struct {
     bool             unnamed;  /* ROOT_SHARED: whose handle it is was not followed */
     bool             by_value;  /* ROOT_ANY: a function value */
     bool             by_handle; /* ROOT_SHARED: written with a handle, not a pointer into the object */
+    bool             itself;   /* ROOT_SHARED: the object of the handle, not one that it leads to */
     Step             step[PLACE_MAX];
     int              n;
     bool             open;     /* anything under the steps, not the place itself */
@@ -114,6 +116,7 @@ typedef struct {
     bool             write;
     bool             exact;    /* reads the value alone, and nothing under it (`xs.len()`) */
     bool             lends;    /* a writable view given to a call that may write through it */
+    bool             by_tier;  /* a write only because nothing promises that it is none */
     Iron_Span        span;
     const char      *text;     /* the binding as the source names it */
     const Iron_Symbol **locks; /* stb_ds, never freed before the run ends */
@@ -185,9 +188,11 @@ typedef struct {
     NodeSet                    *staying;     /* the local of a new object -> 1: no global leads to it, 2: one may */
     const Iron_Node            *spawn;       /* the task whose pairs are placed, or NULL */
     Iron_Node                 **window;      /* stb_ds: what runs while it may */
-    NodeSet                    *made;        /* `val a = f()` -> 1: `f` returns a new object, 2: it may not */
+    NodeSet                    *made;        /* `val a = f()`, or `f()` -> 1: `f` returns a new object, 2: it may not */
     NodeSet                    *copied;      /* globals whose handle gets another name */
     bool                        copied_built;
+    NodeSet                    *shown;       /* a function -> 1: all it runs is code whose writes show, 2: not */
+    int                         handles;     /* 1: what is written behind handles was asked of every function, 2: not */
     bool                        hidden;
     const Iron_Symbol        ***lock_lists;  /* stb_ds: every `Use.locks`, to free */
 } Lent;
@@ -554,7 +559,8 @@ static bool same_place(const Place *a, const Place *b) {
     if (a->root != b->root || a->id != b->id || a->n != b->n || a->open != b->open || a->fresh != b->fresh || a->local != b->local)
         return false;
     if (a->root == ROOT_SHARED && a->type != b->type && !same_type(a->type, b->type)) return false;
-    if (a->unnamed != b->unnamed || a->by_global != b->by_global || global_of(a) != global_of(b)) return false;
+    if (a->unnamed != b->unnamed || a->by_global != b->by_global || a->itself != b->itself || global_of(a) != global_of(b))
+        return false;
     for (int i = 0; i < a->n; i++) {
         const Step *x = &a->step[i], *y = &b->step[i];
         if (x->kind != y->kind || x->lit != y->lit || x->index != y->index || x->to != y->to) return false;
@@ -734,7 +740,7 @@ static void through(Lent *c, Place p, const Iron_Type *t, int depth, Place **out
                     .fresh = fresh_local(c, sym), .local = sym, .fresh_in = c->fn,
                     .global = p.root == ROOT_GLOBAL && p.n == 0 ? p.id : NULL,
                     .renamed = p.renamed, .base = p.base, .by_pointer = true,
-                    .by_handle = true };
+                    .by_handle = true, .itself = true };
         arrput(*out, q);
         return;
     }
@@ -1245,7 +1251,8 @@ static void read_on(Doing *d, const Iron_Type *t, const char *way, Place at) {
         p.root = ROOT_SHARED;
         p.type = objects[k];
         p.id = objects[k]->kind == IRON_TYPE_OBJECT ? objects[k]->object.decl : NULL;
-        p.open = p.by_pointer = p.by_handle = true;
+        p.open = p.by_pointer = true;
+        p.by_handle = !p.by_global;
         add_use(d, p, false, false);
     }
     arrfree(objects);
@@ -1289,6 +1296,9 @@ static bool global_objects(Lent *c, const Iron_BorrowGlobal *g, Iron_SharedObjec
  * (#3856). */
 static void use_changed_global(Doing *d, const Iron_BorrowGlobal *g, bool write) {
     if (g->decl) add_use(d, (Place){ .root = ROOT_GLOBAL, .id = g->decl, .name = g->name, .open = true }, write, false);
+    /* A read of the global alone may only hand its handle on: what is read
+     * through it is stated apart (read_through). */
+    if (!write && (g->decl || !iron_borrow_stub_held_unsaid(d->c->program))) return;
     Iron_SharedObject *objects = NULL;
     if (!global_objects(d->c, g, &objects))
         add_use(d, (Place){ .root = ROOT_OBJECTS, .name = g->name, .open = true, .renamed = true, .by_pointer = true },
@@ -1300,23 +1310,29 @@ static void use_changed_global(Doing *d, const Iron_BorrowGlobal *g, bool write)
     arrfree(objects);
 }
 
+/* What is read through the handles of the global `g`: the objects on the ways
+ * the summary states, and no other that its type leads to. */
+static void read_through(Doing *d, const Iron_BorrowGlobal *g) {
+    const Iron_Type *t = g->decl ? iron_borrow_global_type(g->decl, g->name) : NULL;
+    for (int at = 0; g->decl || (at = iron_borrow_stub_held(d->c->program, g->name, at, &t)) >= 0;) {
+        for (int k = 0; t && k < g->reads.count; k++)
+            read_on(d, t, g->reads.list[k],
+                    (Place){ .name = g->name, .global = *g->reads.list[k] ? NULL : g->decl, .by_global = true,
+                             .itself = g->decl && !*g->reads.list[k], .renamed = true });
+        if (g->decl) return;
+    }
+}
+
 static void use_own_globals(Doing *d, const Iron_BorrowSummary *s) {
     for (int pass = 0; pass < 3; pass++) {
         const Iron_BorrowGlobal *g = pass == 0 ? s->written_globals : pass == 1 ? s->changed_globals
                                                                                 : s->read_globals;
         int n = pass == 0 ? s->written_global_count : pass == 1 ? s->changed_global_count
                                                                 : s->read_global_count;
-        for (int i = 0; i < n; i++) {
-            use_changed_global(d, &g[i], pass < 2);
-        }
+        for (int i = 0; i < n; i++) use_changed_global(d, &g[i], pass < 2);
     }
     /* The object a global shares has other names. */
-    for (int i = 0; i < s->through_global_count; i++) {
-        const Iron_BorrowGlobal *g = &s->through_globals[i];
-        for (int k = 0; g->decl && k < g->reads.count; k++)
-            read_on(d, iron_borrow_global_type(g->decl, g->name), g->reads.list[k],
-                    (Place){ .name = g->name, .global = *g->reads.list[k] ? NULL : g->decl });
-    }
+    for (int i = 0; i < s->through_global_count; i++) read_through(d, &s->through_globals[i]);
     if (s->writes_globals) add_use(d, (Place){ .root = ROOT_ANY, .name = "a global" }, true, false);
     if (s->runs_any) add_use(d, (Place){ .root = ROOT_ANY, .name = "a function value", .by_value = true }, true, false);
 }
@@ -1572,6 +1588,145 @@ static void use_given(Doing *d, const Iron_Node *n) {
     }
 }
 
+/* What the call writes of the object it is given for the slot: nothing, that
+ * object alone, or it is not said. A method that is not `readonly` may still
+ * write nothing, and its body shows it. */
+typedef enum { GIVEN_READ, GIVEN_ITSELF, GIVEN_ANY } GivenUse;
+
+/* The functions a call of one may run, for the question whether something in
+ * them writes where no summary sees it: through an unchecked pointer. */
+typedef struct {
+    Lent             *c;
+    const Iron_Node **run;    /* stb_ds */
+    NodeSet          *had;
+    bool              bad;
+} Shown;
+
+static void shown_add(Shown *w, const Iron_Node *d) {
+    if (!d || w->bad || hmgeti(w->had, d) >= 0) return;
+    hmput(w->had, d, 1);
+    ptrdiff_t at = hmgeti(w->c->shown, d);
+    if (at >= 0) w->bad = w->c->shown[at].value == 2;
+    else arrput(w->run, d);
+}
+
+static bool shown_visit(Iron_Visitor *v, Iron_Node *n) {
+    Shown *w = v->ctx;
+    if (w->bad) return false;
+    const Iron_BorrowSummaries *table = w->c->summaries;
+    /* (a type that names a pointer is no expression) */
+    bool value = n->kind == IRON_NODE_IDENT || n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+                 n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_INDEX || n->kind == IRON_NODE_UNARY;
+    const Iron_Type *t = value ? bare(type_of(n)) : NULL;
+    if (t && t->kind == IRON_TYPE_PTR && t->ptr.is_unchecked) w->bad = true;
+    if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+        if (sym && sym->sym_kind == IRON_SYM_FUNCTION) shown_add(w, sym->decl_node);
+    }
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT) {
+        const Iron_Node *held = NULL, *target = iron_borrow_call_target(table, n);
+        const Iron_Node *recv = iron_call_receiver(n, target);
+        const Iron_Type *rt = recv ? iron_receiver_type(type_of(recv)) : NULL;
+        if (target) shown_add(w, target);
+        else if (iron_borrow_value_call(table, n, &held) && !(held && held->kind == IRON_NODE_LAMBDA)) w->bad = true;
+        /* (which method runs is not in the call) */
+        if (rt && (rt->kind == IRON_TYPE_INTERFACE || rt->kind == IRON_TYPE_GENERIC_PARAM)) w->bad = true;
+    }
+    const Iron_BlockRun *runs = w->c->blocks ? iron_borrow_runs_of(n) : NULL;
+    for (ptrdiff_t i = 0; i < arrlen(runs); i++) shown_add(w, iron_borrow_run_block(runs[i].run));
+    return !w->bad;
+}
+
+/* The same of a function of a library: its own build verified it and all that
+ * it reaches, and lists what it changes with nothing unknown in the list (an
+ * unchecked pointer in what it runs is). */
+static bool stub_writes_shown(Lent *c, const Iron_Node *f) {
+    Iron_BorrowStamp stamp = IRON_BORROW_STAMP_UNVERIFIED;
+    bool full = false;
+    if (iron_stub_borrow_version(f->span.filename) != IRON_STUB_BORROW_VERSION ||
+        !iron_borrow_stub_stamp(f, &stamp, &full) || stamp != IRON_BORROW_STAMP_VERIFIED || !full)
+        return false;
+    Iron_OperandWrite *list = NULL;
+    iron_borrow_operand_write_summary(c->summaries, f, &list);
+    bool shown = true;
+    for (ptrdiff_t i = 0; i < arrlen(list); i++)
+        shown = shown && list[i].kind != IRON_OPW_UNKNOWN && list[i].kind != IRON_OPW_ALL &&
+                list[i].kind != IRON_OPW_CALLS && list[i].kind != IRON_OPW_BLOCKS;
+    arrfree(list);
+    return shown;
+}
+
+/* Does the summary of the function show every write it makes? */
+static bool writes_shown(Lent *c, const Iron_Node *d) {
+    ptrdiff_t at = hmgeti(c->shown, d);
+    if (at >= 0) return c->shown[at].value == 1;
+    Shown w = { .c = c };
+    shown_add(&w, d);
+    for (ptrdiff_t i = 0; !w.bad && i < arrlen(w.run); i++) {
+        Iron_Node *f = (Iron_Node *)w.run[i];
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, f);
+        if (f->span.filename && iron_borrow_is_library_stub(f->span.filename)) {
+            w.bad = !stub_writes_shown(c, f);
+            continue;
+        }
+        if (!s || s->incomplete) w.bad = true;
+        /* (what is declared for code that is not Iron is all there is) */
+        if (w.bad || s->declared || iron_borrow_decl_is_foreign(f)) continue;
+        if (c->blocks) iron_borrow_runs_read(c->summaries, f);
+        Iron_Visitor v = { &w, shown_visit, NULL };
+        iron_ast_walk(f, &v);
+    }
+    for (ptrdiff_t i = 0; !w.bad && i < arrlen(w.run); i++) hmput(c->shown, w.run[i], 1);
+    if (w.bad) hmput(c->shown, d, 2);
+    arrfree(w.run);
+    hmfree(w.had);
+    return !w.bad;
+}
+
+static GivenUse given_use(Lent *c, const Iron_BorrowSummary *s, const Iron_Node *target, int slot) {
+    const Iron_BorrowParamSummary *p = s && slot >= 0 ? iron_borrow_summary_param(s, slot) : NULL;
+    const Iron_Node *body = !target ? NULL
+                            : target->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)target)->body
+                            : target->kind == IRON_NODE_FUNC_DECL   ? ((const Iron_FuncDecl *)target)->body : NULL;
+    bool stub = target && target->span.filename && iron_borrow_is_library_stub(target->span.filename);
+    if (s && (s->incomplete || s->detaches || s->runs_unknown || s->runs_any || s->unfollowed_call)) return GIVEN_ANY;
+    /* (a stub has no summary for a function of which there is nothing to say) */
+    if (stub && (!s || !s->declared)) return writes_shown(c, target) ? GIVEN_READ : GIVEN_ANY;
+    if (!p) return GIVEN_ANY;
+    if (!stub && (!body || s->declared || s->calls_foreign || iron_borrow_decl_is_foreign(target))) return GIVEN_ANY;
+    if (!c->handles) c->handles = iron_borrow_handles_matter(c->program) ? 1 : 2;
+    if (c->handles == 2) return GIVEN_ANY;
+    if ((p->shared_writes & IRON_BORROW_SHARED_WITHIN) || p->restructures || p->resets || p->releases || p->consumes)
+        return GIVEN_ANY;
+    if (!writes_shown(c, target)) return GIVEN_ANY;
+    return p->writes || p->changes || p->shared_writes ? GIVEN_ITSELF : GIVEN_READ;
+}
+
+/* Does the call write nothing that the handles in what it is given lead to?
+ * (The object a handle itself is given for is a use of its own.) */
+static bool writes_nothing_beyond(Lent *c, const Iron_Node *call) {
+    const Iron_Node *target = iron_borrow_call_target(c->summaries, call);
+    const Iron_BorrowSummary *s = target ? iron_borrow_summary_of(c->summaries, target) : NULL;
+    const Iron_Node *recv = target ? iron_call_receiver(call, target) : NULL;
+    const Iron_Type *rt = recv ? iron_receiver_type(type_of(recv)) : NULL;
+    if (!target || (recv && (!rt || rt->kind != IRON_TYPE_OBJECT))) return false;
+    if (!s || !s->param_count) return given_use(c, s, target, -1) == GIVEN_READ;
+    for (int i = 0; i < s->param_count; i++)
+        if (given_use(c, s, target, i) == GIVEN_ANY) return false;
+    return true;
+}
+
+/* A write of the object `e` by a call that is given it. */
+static void use_given_object(Doing *d, const Iron_Node *e, GivenUse use) {
+    ptrdiff_t first = arrlen(*d->out);
+    use_value(d, e, true, false);
+    for (ptrdiff_t i = first; i < arrlen(*d->out); i++) {
+        Use *u = &(*d->out)[i];
+        u->by_tier = use == GIVEN_READ;
+        if (use == GIVEN_ANY) u->at.itself = false;
+    }
+}
+
 static void use_call(Doing *d, const Iron_Node *n) {
     Lent *c = d->c;
     Iron_Node **args;
@@ -1592,7 +1747,9 @@ static void use_call(Doing *d, const Iron_Node *n) {
         } else if (!target && view_method_writes(type_of(mc->object), mc->method)) {
             use_value(d, mc->object, true, false);
         } else if (recv && may_change && !iron_sync_type(behind(type_of(recv)))) {
-            use_value(d, recv, true, false);
+            const Iron_Type *rt = iron_receiver_type(type_of(recv));
+            bool own = target && target->kind == IRON_NODE_METHOD_DECL && rt && rt->kind == IRON_TYPE_OBJECT;
+            use_given_object(d, recv, own ? given_use(c, s, target, s ? iron_borrow_summary_self_slot(s) : -1) : GIVEN_ANY);
         }
         if (recv && target) use_held(d, recv);
         if (type_receiver(mc->object) && recv && argc > 0 && recv == args[0]) {
@@ -1649,7 +1806,7 @@ static void use_call(Doing *d, const Iron_Node *n) {
         if (is_pointer(t)) use_value(d, args[i], false, false);
         else if (is_shared(t) && !iron_sync_type(behind(t)) &&
                  (value || (pm && !iron_borrow_param_only_read(c->summaries, target, (const Iron_Node *)pm))))
-            use_value(d, args[i], true, false);
+            use_given_object(d, args[i], value ? GIVEN_ANY : given_use(c, s, target, slot));
         else if (is_shared(t) && !iron_sync_type(behind(t))) use_value(d, args[i], false, false);
         else if (t && t->kind == IRON_TYPE_FUNC && (value || (slot >= 0 && iron_borrow_summary_param(s, slot)->calls)))
             use_function_value(d, args[i], true);
@@ -1780,11 +1937,13 @@ static void shared_uses(Lent *c, const Iron_Node *n, Use **out) {
     hidden_on(c);
     iron_borrow_call_shared_writes(c->program, c->fn, c->summaries, c->arena, n, &objects);
     Doing d = { c, n, out, NULL };
+    bool nothing = arrlen(objects) > 0 && writes_nothing_beyond(c, n);
     for (ptrdiff_t i = 0; i < arrlen(objects); i++) {
         add_use(&d, (Place){ .root = ROOT_SHARED, .id = objects[i].decl, .type = objects[i].table,
                                  .name = "a `shared` object", .open = true, .unnamed = true, .renamed = true,
                                  .by_pointer = true, .by_handle = true },
                 true, false);
+        arrlast(*out).by_tier = nothing;
     }
     arrfree(objects);
 }
@@ -1974,16 +2133,34 @@ static bool fields_lead_to_handle(Lent *c, const Iron_ObjectDecl *od, bool funct
     return false;
 }
 
-/* Is the object of the global of `p` one that its declaration makes, and
- * the only one the global reaches? `val g = shared T(..)`, where nothing in
- * a `T` leads to a handle. */
-static bool makes_its_object(Lent *c, const Place *p, bool functions) {
+/* Is the expression a new object, that nothing else has yet: `shared T(..)`,
+ * or a call of a function that returns one it made? */
+static bool makes_object(Lent *c, const Iron_Node *init) {
+    if (init->kind == IRON_NODE_RC) return true;
+    if (init->kind != IRON_NODE_CALL && init->kind != IRON_NODE_METHOD_CALL) return false;
+    ptrdiff_t at = hmgeti(c->made, init);
+    if (at < 0) {
+        hmput(c->made, init, iron_borrow_makes_object(c->program, c->summaries, init) ? 1 : 2);
+        at = hmgeti(c->made, init);
+    }
+    return c->made[at].value == 1;
+}
+
+/* Is the handle of the global of `p`, for good, that of an object which its
+ * declaration makes? */
+static bool made_global(Lent *c, const Place *p) {
     const Iron_ValDecl *vd = (const Iron_ValDecl *)p->global;
     if (!vd || vd->kind != IRON_NODE_VAL_DECL) return false;
     if (vd->span.filename && iron_borrow_is_library_stub(vd->span.filename)) return false;
     const Iron_Node *init = global_init(vd, p->name);
+    return init && is_shared(iron_borrow_global_type(p->global, p->name)) && makes_object(c, init);
+}
+
+/* ... and the only one the global reaches: nothing in a `T` leads to a
+ * handle. */
+static bool makes_its_object(Lent *c, const Place *p, bool functions) {
+    if (!made_global(c, p)) return false;
     const Iron_Type *t = iron_borrow_global_type(p->global, p->name);
-    if (!init || init->kind != IRON_NODE_RC || !is_shared(t)) return false;
     Iron_SharedObject *inner = NULL;
     hidden_on(c);
     iron_borrow_type_shared_objects(behind(t), &inner);
@@ -2014,17 +2191,20 @@ static bool sole_handle(Lent *c, const Place *p) {
 
 /* `b` is a handle that was followed, and not to the global `a` is of:
  * another object when nothing copies that global, or when each of the two
- * was declared with an object it makes. */
+ * was declared with an object it makes (and is not one the other leads to). */
 static bool other_object(Lent *c, const Place *a, const Place *b) {
     if (!a->global || !b->by_handle || b->unnamed || global_of(b) == global_of(a)) return false;
+    if (b->fresh && a->itself && b->itself && made_global(c, a)) return true;
     return (b->fresh && makes_its_object(c, a, false)) || sole_handle(c, a);
 }
 
 /* Two globals, each declared with an object it makes: two objects, under
- * whatever names. */
+ * whatever names. Where one may lead on to the other's, the two are told apart
+ * only as the objects themselves (`G.next` may be `H`, and `G` is not). */
 static bool two_made(Lent *c, const Place *a, const Place *b) {
-    return a->global && b->global && global_of(a) != global_of(b) && makes_its_object(c, a, false) &&
-           makes_its_object(c, b, false);
+    if (!a->global || !b->global || global_of(a) == global_of(b)) return false;
+    return ((a->itself && b->itself) || (makes_its_object(c, a, false) && makes_its_object(c, b, false))) &&
+           made_global(c, a) && made_global(c, b);
 }
 
 /* May the two handles share one object? A handle to an interface value may
@@ -2187,6 +2367,9 @@ static bool steps_apart(const Step *a, const Step *b) {
  * them a write? */
 static bool uses_meet(Lent *c, const Use *a, const Use *b) {
     if (!a->write && !b->write) return false;
+    /* What a callee reads through a global is compared with what is written,
+     * not with what may be for all a declaration says. */
+    if ((a->by_tier && b->at.by_global && !b->write) || (b->by_tier && a->at.by_global && !a->write)) return false;
     if (!one_root(c, &a->at, &b->at, b->write, a->write)) return false;
     int n = a->at.n < b->at.n ? a->at.n : b->at.n;
     for (int k = 0; k < n; k++)
@@ -2261,6 +2444,7 @@ static bool add_pair(Lent *c, const Iron_Node *owner, const Pair *given) {
     for (ptrdiff_t i = 0; i < arrlen(list); i++)
         if (list[i].task.write == p.task.write && list[i].code.write == p.code.write &&
             list[i].task.exact == p.task.exact && list[i].code.exact == p.code.exact &&
+            list[i].task.by_tier == p.task.by_tier && list[i].code.by_tier == p.code.by_tier &&
             same_place(&list[i].task.at, &p.task.at) && same_place(&list[i].code.at, &p.code.at))
             return false;
     arrput(list, p);
@@ -2620,7 +2804,7 @@ static void use_at_call(Lent *c, const Use *u, const Iron_Node *callee, const Ir
         Use v = *u;
         v.at = at[i];
         v.at.renamed = true;
-        v.at.by_handle = false;
+        v.at.by_handle = v.at.itself = false;
         if (u->at.open) v.at.open = true;
         arrput(*out, v);
     }
@@ -2753,6 +2937,7 @@ void iron_borrow_lent_check(Iron_Program *program, Iron_BorrowResult *result, Ir
     arrfree(c.by_values);
     hmfree(c.staying);
     hmfree(c.made);
+    hmfree(c.shown);
     arrfree(c.written_names);
     hmfree(c.copied);
     arrfree(c.following);

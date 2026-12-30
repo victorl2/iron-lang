@@ -417,6 +417,182 @@ WHOLE.update({
 for _n, (_t, _r) in WHOLE.items():
     MORE[_n] = (None, KEPT + SEE + _t, _r)
 
+# What a call beside the task does with an object that a function reads through a
+# global (#3856): a method that is not `readonly` may write nothing, may write
+# the object, or what it leads to. The task has `c`, which the global has too
+# (`shared`), or an object of its own.
+GIVEN = ACC + '''pub object Node {
+    pub var v: Int
+    pub var xs: [Int]
+    pub var p: shared Acc
+    pub var next: shared Node?
+    pub init(v: Int) {
+        self.v = v
+        self.xs = [1]
+        self.p = shared Acc(1)
+        self.next = null
+    }
+    pub func num() -> Int { return self.v }
+    pub func part() -> shared Acc { return self.p }
+    pub func child() -> shared Node {
+        val n = self.next
+        if n != null { return n }
+        return shared Node(0)
+    }
+    //iron:noborrow
+    pub func by_raw() {
+        val q = Ptr.cast[Acc](Ptr.of(self.v))
+        q.v = 5
+    }
+    pub func by_raw_inside() { self.by_raw() }
+    //iron:noborrow
+    pub func by_address() {
+        val q = Ptr.of(self.v)
+        write_int(q)
+    }
+    pub func by_address_inside() { self.by_address() }
+    pub func total() -> Int {
+        var s = 0
+        for x in self.xs { s += x }
+        return s + self.num() + self.p.v
+    }
+    pub func bump() { self.v = self.v + 1 }
+    pub func by_other() { self.bump() }
+    pub func by_item() { self.xs[0] = 5 }
+    pub func by_push() { self.xs.push(5) }
+    pub func by_loop() { for i in range(3) { self.v += i } }
+    pub func by_defer() { defer { self.v = 3 } }
+    pub func by_view() { put(self.xs.view_mut()) }
+    pub func by_var() { set_var(self) }
+    pub func by_part() { self.p.v += 1 }
+    pub func by_part_given() { add_to(self.p) }
+    pub func by_part_named() {
+        val q = self.p
+        q.v += 1
+    }
+    pub func by_lambda() {
+        val q = self.p
+        val f = func() { q.v += 1 }
+        f()
+    }
+    pub func by_task() {
+        val q = self.p
+        val t = spawn("in") { q.v += 1 }
+        await t
+    }
+    pub func by_next() {
+        val n = self.next
+        if n != null { n.v = 4 }
+    }
+}
+interface Act { func go(n: shared Node) }
+object Adder impl Act {
+    val k: Int
+    func go(n: shared Node) { n.v += self.k }
+}
+object Ends {
+    val q: shared Acc
+    drop { self.q.v += 1 }
+}
+//iron:noborrow
+func write_int(q: *unchecked Int) {
+    val r = Ptr.cast[Acc](q)
+    r.v = 5
+}
+func put(s: ViewMut[Int]) { s[0] = 3 }
+func set_var(var n: Node) { n.v = 4 }
+func add_to(a: shared Acc) { a.v += 1 }
+pub func only_num(n: shared Node) -> Int { return n.num() }
+pub func write(n: shared Node) { n.v += 1 }
+pub func write_twice(n: shared Node) { write(n) }
+pub func write_part(n: shared Node) {
+    val m = n
+    m.p.v += 1
+}
+pub func write_in_lambda(n: shared Node) {
+    run_it(func(x: Int) { n.v += x })
+}
+func run_it(f: func(Int) -> Void) { f(1) }
+pub func write_at_end(n: shared Node) { val e = Ends(n.p) }
+pub func write_by_interface(n: shared Node) {
+    var a: Act = Adder(1)
+    a.go(n)
+}
+pub func write_again(n: shared Node, k: Int) { if k > 0 { write_again(n, k - 1) } else { n.v = 1 } }
+pub func make() -> shared Node {
+    val n = shared Node(1)
+    n.next = shared Node(2)
+    return n
+}
+var cur = make()
+val apart = make()
+pub func keep(n: shared Node) { cur = n }
+pub func look() -> Int { return cur.v + cur.xs[0] }
+pub func look_part() -> Int { return cur.p.v }
+pub func look_next() -> Int {
+    val n = cur.next
+    if n != null { return n.v }
+    return 0
+}
+pub func look_apart() -> Int { return apart.v }
+pub func only_name() -> Bool {
+    val n = cur
+    return n == apart
+}
+'''
+GIVEN_WRITES = {  # what the task does: what reads it
+    'c.by_raw()': 'look', 'c.by_raw_inside()': 'look', 'c.by_address()': 'look',
+    'c.by_address_inside()': 'look',
+    'c.bump()': 'look', 'c.by_other()': 'look', 'c.by_item()': 'look', 'c.by_push()': 'look', 'c.by_loop()': 'look',
+    'c.by_defer()': 'look', 'c.by_view()': 'look', 'c.by_var()': 'look', 'c.by_part()': 'look_part',
+    'c.by_part_given()': 'look_part', 'c.by_part_named()': 'look_part', 'c.by_lambda()': 'look_part',
+    'c.by_task()': 'look_part', 'c.by_next()': 'look_next', 'c.part().v = 3': 'look_part', 'c.child().v = 3': 'look_next',
+    'c.v = 1': 'look', 'c.p.v = 1': 'look_part', 'write(c)': 'look', 'write_twice(c)': 'look', 'write_part(c)': 'look_part',
+    'write_in_lambda(c)': 'look', 'write_at_end(c)': 'look_part', 'write_by_interface(c)': 'look', 'write_again(c, 2)': 'look',
+}
+GIVEN_READS = ('println("{c.num()}")', 'println("{c.total()}")', 'println("{c.child().v}")', 'println("{c.part().v}")',
+               'println("{only_num(c)}")')
+
+
+def given(task, call, put='keep(c)'):
+    return ('func main() {\n    val c = shared Node(0)\n    %s\n    val t = spawn("t") { %s }\n    println("{%s()}")\n'
+            '    await t\n}\n' % (put, task, call))
+
+
+for _t, _call in GIVEN_WRITES.items():
+    MORE[f'given.{_t}'.replace(' ', '')] = (GIVEN, given(_t, _call), True)
+for _t in GIVEN_READS:
+    for _call in ('look', 'look_part', 'look_next', 'look_apart'):
+        MORE[f'given.only_reads.{GIVEN_READS.index(_t)}.{_call}'] = (GIVEN, given(_t, _call), False)
+# `c` is where the global leads, and what is read is another object; the last
+# one puts it under that one.
+for _t in ('c.bump()', 'c.v = 1', 'write(c)', 'c.by_item()'):
+    MORE[f'given.apart.{_t}'.replace(' ', '')] = (None, GIVEN + SEE + given(_t, 'look_apart'), False)
+    MORE[f'given.only_named.{_t}'.replace(' ', '')] = (GIVEN, given(_t, 'only_name'), False)
+MORE['given.linked'] = (None, GIVEN + SEE + 'pub func link(n: shared Node) { n.next = apart }\n'
+                        + given('c.by_next()', 'look_apart', 'link(c)'), 'E0380')
+# Two globals, each with an object of its own (the program of the pull request).
+TWO_GLOBALS = '''object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+    func num() -> Int { return self.v }
+}
+func chain() -> shared Cell { return shared Cell(1) }
+val G = chain()
+val H = chain()
+func look_g() -> Int { return G.v }
+func look_h() -> Int { return H.v }
+func main() {
+    val t = spawn("t") { TASK }
+    println("{CALL}")
+    await t
+}
+'''
+for _n, _t, _call, _r in (('reads_other', 'println("{G.num()}")', 'look_h()', False),
+                          ('reads_same', 'println("{G.num()}")', 'look_g()', False),
+                          ('writes_same', 'G.v = 2', 'look_g()', 'E0380')):
+    MORE['two_globals.' + _n] = (None, TWO_GLOBALS.replace('TASK', _t).replace('CALL', _call), _r)
+
 # Two libraries with a private global of one name: (one, other, program, race).
 # (With `tick()` in the loop the program is refused and need not be: a stub
 # names a private global without its library.)
@@ -495,7 +671,10 @@ def main():
         sources = {g: library_of(g, [w for w in WAYS if w != 'drop']) for g in kinds}
         sources.update({g + '-drop': library_of(g, ['drop']) for g in kinds})
         sources.update({n: MORE[n][0] for n in more if MORE[n][0]})
-        stubs = {n: pool.submit(stub_of, a.build, work, n, s) for n, s in sources.items()}
+        # The programs of one library share its stub.
+        built = {s: pool.submit(stub_of, a.build, work, re.sub(r'\W', '_', n), s) for s, n in
+                 {s: n for n, s in sources.items()}.items()}
+        stubs = {n: built[s] for n, s in sources.items()}
         for n in two:
             for k, package in enumerate(('svc', 'aux')):
                 stubs[f'{n}-{package}'] = pool.submit(stub_of, a.build, work, f'{n}-{package}', TWO[n][k], package)
