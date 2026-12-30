@@ -11,7 +11,7 @@ object P {
     }
 }
 
-object View {
+object CellView {
     val p: *P
 }
 
@@ -37,10 +37,10 @@ func show(p: *Int) -> String {
     return "{p}"
 }
 
-func global_view() -> View {
+func global_view() -> CellView {
     var tmp = P(1)
     val t: *P = tmp
-    return View(G)
+    return CellView(G)
 }
 
 func main() {

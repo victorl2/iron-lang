@@ -11,18 +11,18 @@ object Pair {
     val c: Cell
 }
 
-object View {
+object CellView {
     val p: *Cell
 }
 
 //iron:borrow
 func main() {
     var s = shared Pair(Cell(42))
-    var view = View(s.c)
+    var view = CellView(s.c)
     {
         val saved = [s]
         s = shared Pair(Cell(0))
-        view = View(saved[0].c)
+        view = CellView(saved[0].c)
     }
     println("{view.p.v}")
 }

@@ -125,6 +125,7 @@ test_borrow_stdlib_summaries
 test_borrow_strict
 test_borrow_structural
 test_borrow_stub
+test_borrow_stub_smoke
 test_borrow_summary
 test_borrow_switches_smoke
 test_borrow_threads
