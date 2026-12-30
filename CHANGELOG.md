@@ -64,7 +64,7 @@ write instead, are in [docs/release/v10.0.0-alpha.md](docs/release/v10.0.0-alpha
   return `T?`, numbers out of range stop the program, and the functions
   of `Files` and `Text` that repeat the standard library are removed;
   `IOError` has two new cases (E0224); `ml` needs a backend package of
-  bridge ABI 26.
+  bridge ABI 27.
 - **Added since then, new:** `csv`, `image`, `sqlite` (reads only,
   experimental), `Json.decode`, `JsonReader.stream`, `MappedFile`,
   `Net.poller`, zlib and LZ4 on the program's own buffers, floats with an
