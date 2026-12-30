@@ -14,6 +14,8 @@ Here is every other way to a send:
   tasks    the same send made by a task that is awaited: the receiver goes on;
   turns    a value made of the object and the channel sends it, once or in every
            turn of a loop, with new objects and with one that has another name;
+  twice    one object is given to two values whose blocks send it, so two threads
+           take it (reject); each value has its own (accept);
   apart    correct: another object of the type is used;
   gap      a race that is accepted, with the issue that holds it.
 
@@ -36,7 +38,7 @@ object Nd {{
     var a: shared Acc
     init(a: shared Acc) {{ self.a = a }}
 }}
-func use(a: shared Acc) {{ for i in range(100000) {{ a.v += 1 }} }}
+func use(a: shared Acc) {{ for i in range(100000) {{ a.v = (a.v * 31 + i) % 1000003 }} }}
 func work(ch: {CH}) -> Int {{
     val a: shared Acc = ch.recv()
     use(a)
@@ -113,6 +115,8 @@ def ways():
     way('drop_shared', END, 'if true { val z = shared End(o, c) }')
     way('drop_of_a_temporary', END + 'func nop(k: End) { }\n', 'nop(End(o, c))')
     way('drop_calls', PUT + END.replace('self.q.send(self.a)', 'put(self.q, self.a)'), 'if true { val k = End(o, c) }')
+    # Slots from 60 on have one bit of the summary together.
+    way('many_parameters', 'func put(' + ''.join(f'p{i}: Int, ' for i in range(70)) + f'ch: {CH}, a: shared Acc) {{ ch.send(a) }}\n', 'put(' + '1, ' * 70 + 'c, o)')
     # A function given by its name.
     way('given', PUT + RUN, 'run(put, c, o)')
     way('given_twice', PUT + RUN + RUN.replace('func run', 'func run2').replace('{ f(ch, a)', '{ run(f, ch, a)'), 'run2(put, c, o)')
@@ -128,6 +132,7 @@ def ways():
     way('global_object_deep', CUR + GC + f'func p0(ch: {CH}) {{ ch.send(cur) }}\nfunc put() {{ p0(gc) }}\n', 'put()', 'cur = o', work='gwork()')
     way('global_object_by_a_method', CUR + f'object H {{\n    val qs: [{CH}]\n    readonly func go() {{ self.qs[0].send(cur) }}\n}}\n', 'h.go()', 'cur = o\nval h = H([c])')
     way('global_object_by_a_block', CUR + f'object K {{\n    val q: {CH}\n    drop {{ self.q.send(cur) }}\n}}\n', 'if true { val k = K(c) }', 'cur = o')
+    way('global_object_by_a_given_function', CUR + f'func ps(ch: {CH}) {{ ch.send(cur) }}\nfunc r1(f: func({CH}) -> Void, ch: {CH}) {{ f(ch) }}\n', 'r1(ps, c)', 'cur = o')
     # Which function it is is not known here.
     way('held_by_a_field', PUT + f'object F {{ val f: func({CH}, shared Acc) -> Void }}\n', 'h.f(c, o)', 'val h = F(put)', gap=4004)
     way('held_by_a_list', PUT, 'fs[0](c, o)', 'val fs = [put]', gap=4004)
@@ -171,6 +176,38 @@ def turns():
     REJECT['turns.method.used_through_it'] = program(HUB + eat, start, 'for i in range(4) {\n    var k = Hub(shared Acc(i), c)\n    k.go()\n    k.a.v += 1\n    use(k.a)\n}', end)
 
 
+def twice():
+    """`%s` is `o` twice, or two objects."""
+    two = END + 'object Two {\n    val a: End\n    val b: End\n}\n'
+    boxes = END + 'object Two {\n    val a: shared End\n    val b: shared End\n}\n'
+    types = END + pair('Eof', 'drop') + 'object Two {\n    val a: End\n    val b: Eof\n}\n'
+    both = pair('Q2', 'drop').replace('var a: shared Acc', 'var a: shared Acc\n    val b: shared Acc').replace('init(a: shared Acc', 'init(a: shared Acc, b: shared Acc') \
+        .replace('self.a = a', 'self.a = a\n        self.b = b').replace('{ self.q.send(self.a) }', '{\n        self.q.send(self.a)\n        self.q.send(self.b)\n    }')
+    start = (f'val c = {CH}(4)', 'val o = shared Acc(0)', 'val p = shared Acc(1)', 'val t = spawn("t") { return work(c) }', 'val u = spawn("u") { return work(c) }')
+    for name, decls, body in (
+            ('two_values', END, 'val k = End(%s, c)\nval j = End(%s, c)'),
+            ('fields', two, 'val z = Two(End(%s, c), End(%s, c))'),
+            ('fields_behind_handles', boxes, 'val z = Two(shared End(%s, c), shared End(%s, c))'),
+            ('two_types', types, 'val z = Two(End(%s, c), Eof(%s, c))'),
+            ('list', END, 'val xs = [End(%s, c), End(%s, c)]'),
+            ('pushed', END, 'var xs: [End] = []\nxs.push(End(%s, c))\nxs.push(End(%s, c))'),
+            ('map', END, 'var m = Map[String, End]()\nm.put("a", End(%s, c))\nm.put("b", End(%s, c))'),
+            ('reassigned', END, 'var k = End(%s, c)\nk = End(%s, c)'),
+            ('temporaries', END + 'func nop(a: End, b: End) { }\n', 'nop(End(%s, c), End(%s, c))'),
+            ('one_block', both, 'val z = Q2(%s, %s, c)'),
+            ('callee', END + f'func pp(a: shared Acc, b: shared Acc, ch: {CH}) {{ val z = [End(a, ch), End(b, ch)] }}\n', 'pp(%s, %s, c)')):
+        # (Refused as in place, `ch.send(a)` and `ch.send(b)` of two parameters, or because what the
+        # block of the value that was there first has is not followed.)
+        over = name in ('callee', 'map', 'reassigned', 'temporaries', 'one_block')
+        for into, args in ((REJECT, ('o', 'o')), (OVER if over else ACCEPT, ('o', 'p'))):
+            into['twice.' + name] = program(decls, *start, 'if true {\n' + ''.join('    ' + l + '\n' for l in (body % args).split('\n')) + '}', 'println("{await t} {await u}")')
+    REJECT['twice.second_name'] = program(END, *start, 'val q = o', 'if true { val xs = [End(o, c), End(q, c)] }', 'println("{await t} {await u}")')
+    REJECT['twice.in_a_box'] = program(END + 'object Enb {\n    val n: shared Nd\n    val q: ' + CH + '\n    drop { self.q.send(self.n.a) }\n}\n', *start,
+                                       'val n = shared Nd(o)', 'if true { val z = [Enb(n, c)]\n    val xs = [End(o, c)] }', 'println("{await t} {await u}")')
+    for into, arg in ((REJECT, 'o'), (ACCEPT, 'shared Acc(i)')):
+        into['twice.pushed_in_a_loop'] = program(END, *start, 'if true {\n    var xs: [End] = []\n    for i in range(2) { xs.push(End(%s, c)) }\n}' % arg, 'println("{await t} {await u}")')
+
+
 def apart():
     def A(name, decls, *body, into=ACCEPT, one_thread=False):
         t = () if one_thread else ('val t = spawn("t") { return work(c) }',)
@@ -187,6 +224,16 @@ def apart():
     A('given_beside', PUT + RUN.replace('a: shared Acc) { f(ch, a) }', 'a: shared Acc, b: shared Acc) {\n    f(ch, a)\n    b.v += 1\n}'), o, 'run(put, c, shared Acc(3), o)', 'use(o)')
     A('one_thread', PUT, o, 'put(c, o)', 'use(o)', one_thread=True)
     A('one_thread_channel_given_back', SAME + f'func put(ch: {CH}, a: shared Acc) {{ same(ch).send(a) }}\n', o, 'put(c, o)', 'use(o)', one_thread=True)
+    # New objects in a container, and a new one of every turn.
+    A('drop_map', END, o, 'if true {\n    var m = Map[String, End]()\n    m.put("a", End(shared Acc(1), c))\n    m.put("b", End(shared Acc(2), c))\n}', 'use(o)')
+    A('drop_pushed_and_cleared', END, o, 'var xs: [End] = []\nfor i in range(3) {\n    xs.push(End(shared Acc(i), c))\n    xs.clear()\n}', 'use(o)')
+    A('drop_var_of_a_turn', END, o, 'for i in range(3) {\n    var r = shared Acc(i)\n    use(r)\n    val k = End(r, c)\n}', 'use(o)')
+    # `b` is kept and not sent; the summary says of a block only that it sends of what it has.
+    kept = END.replace('var a: shared Acc', 'var a: shared Acc\n    val b: shared Acc').replace('init(a: shared Acc', 'init(a: shared Acc, b: shared Acc').replace('self.a = a', 'self.a = a\n        self.b = b')
+    A('drop_beside_what_it_keeps', kept, o, 'if true { val k = End(shared Acc(1), o, c) }', 'use(o)', into=OVER)
+    chain = END.replace('object End {', 'object End {\n    var next: shared End?').replace(f'q: {CH}) {{', f'q: {CH}, next: shared End?) {{\n        self.next = next')
+    A('drop_chain', chain, o, 'use(o)', 'if true { val k = shared End(o, c, shared End(shared Acc(1), c, null)) }', '', into=OVER)
+    A('drop_boxed_of_a_turn', END, 'for i in range(3) {\n    val n = shared Nd(shared Acc(i))\n    use(n.a)\n    val k = End(n.a, c)\n}', '', into=OVER)
     # The channel is in a value that has the object too: it is not followed.
     A('one_thread_drop', END, o, 'if true { val k = End(o, c) }', 'use(o)', into=OVER, one_thread=True)
     A('one_thread_method', HUB, o, 'var g = Hub(o, c)', 'g.go()', 'use(o)', into=OVER, one_thread=True)
@@ -197,7 +244,7 @@ def apart():
 def cells():
     for group in (REJECT, ACCEPT, OVER, GAP):
         group.clear()
-    for part in (ways, tasks, turns, apart):
+    for part in (ways, tasks, turns, twice, apart):
         part()
     runner.GAPS.clear()
     runner.GAPS.update(GAP)

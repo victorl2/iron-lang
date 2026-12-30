@@ -797,7 +797,7 @@ static void keep_ended(Handles *h, const Call *c) {
 }
 
 Iron_BorrowGivenSends iron_borrow_given_sends(const Iron_BorrowSummaries *table, const Iron_Node *e) {
-    Iron_BorrowGivenSends g = { NULL, false, false };
+    Iron_BorrowGivenSends g = { 0 };
     const Iron_Type *t = bare(type_of(e));
     if (!t || t->kind != IRON_TYPE_FUNC) return g;
     const Iron_Node *f = iron_borrow_function_value(e);
@@ -807,7 +807,9 @@ Iron_BorrowGivenSends iron_borrow_given_sends(const Iron_BorrowSummaries *table,
         if (s->params[i].sends & IRON_BORROW_SENDS_GLOBAL) g.globally = true;
         if (s->params[i].sends & ~IRON_BORROW_SENDS_GLOBAL) g.on_a_channel = true;
     }
-    if (g.globally || g.on_a_channel) g.callee = f;
+    g.global_globally = s && (s->global_sends & IRON_BORROW_SENDS_GLOBAL);
+    g.global_on_a_channel = s && (s->global_sends & ~IRON_BORROW_SENDS_GLOBAL);
+    if (g.globally || g.on_a_channel || g.global_globally || g.global_on_a_channel) g.callee = f;
     return g;
 }
 
@@ -818,8 +820,12 @@ static void given_function_sends(Handles *h, const Call *c) {
     ptrdiff_t count = arrlen(c->args);
     for (ptrdiff_t f = 0; h->own && f < count; f++) {
         Iron_BorrowGivenSends g = iron_borrow_given_sends(h->table, c->args[f].expr);
-        if (!g.globally && !g.on_a_channel) continue;
+        if (!g.callee) continue;
         uint64_t to = slot_bit(c->args[f].slot);
+        if (g.global_globally) sends_a_global(h, IRON_BORROW_SENDS_GLOBAL);
+        for (ptrdiff_t at = 0; g.global_on_a_channel && at < count; at++)
+            if (at != f && leads_to_channel(type_of(c->args[at].expr)))
+                store_into(h, c->args[at].expr, (Value){ .how = VALUE_INTO, .shared = true, .sent_global = true }, false);
         for (ptrdiff_t from = 0; from < count; from++) {
             const Iron_BorrowParamSummary *p = c->told ? iron_borrow_summary_param(c->s, c->args[from].slot) : NULL;
             const Iron_Node *x = c->args[from].expr;

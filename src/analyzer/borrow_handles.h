@@ -46,6 +46,7 @@ bool iron_borrow_global_given_to(const Iron_BorrowGlobal *g, int slot);
 typedef struct {
     const Iron_Node *callee;     /* NULL: nothing */
     bool             globally, on_a_channel;
+    bool             global_globally, global_on_a_channel;   /* the same of an object of a global */
 } Iron_BorrowGivenSends;
 Iron_BorrowGivenSends iron_borrow_given_sends(const Iron_BorrowSummaries *table, const Iron_Node *e);
 /* Is a value of the type a channel of what threads may share, or does it lead
