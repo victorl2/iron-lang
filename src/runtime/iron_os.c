@@ -196,7 +196,6 @@ void iron_allocator_init(void) {
 void iron_out_write(const char *bytes, size_t n) { fwrite(bytes, 1, n, stdout); }
 void iron_err_write(const char *bytes, size_t n) { fwrite(bytes, 1, n, stderr); }
 void iron_out_flush(void)                        { fflush(stdout); }
-void iron_exit(int code)                         { exit(code); }
 void iron_abort(void)                            { fflush(stdout); fflush(stderr); abort(); }
 void iron_panic_null_box(void) {
     fflush(stdout);
