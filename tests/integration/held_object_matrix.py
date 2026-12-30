@@ -421,6 +421,7 @@ ROUTES = {
     'channel': ('', 'val m = Channel[shared Holder](2)\nm.send(c)\nval h: shared Holder = m.recv()\nPUT'),
     'channel_shared': ('', 'val m = shared Channel[shared Holder](2)\nm.send(c)\nval h: shared Holder = m.recv()\nPUT'),
     'lock': ('', 'val m = Mutex[shared Holder](c)\nval g = m.lock()\nval h = g.get()\nPUT'),
+    'lock_set': ('', 'val m = Mutex[shared Holder](shared Holder(shared Acc(2)))\nm.lock().set(c)\nval g = m.lock()\nval h = g.get()\nPUT'),
     'generic': ('object Bx[T] {\n    var x: T\n    init(x: T) { self.x = x }\n}\n', 'val b = Bx[shared Holder](c)\nval h = b.x\nPUT'),
     'tuple': ('', 'val (h, n) = (c, 1)\nprintln("{n}")\nPUT'),
     'enum': ('enum Has {\n    One(shared Holder),\n    Two\n}\n', 'val e = Has.One(c)\nmatch e {\n    Has.One(h) -> { PUT }\n    else -> { }\n}'),

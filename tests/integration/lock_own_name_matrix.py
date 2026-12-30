@@ -936,20 +936,26 @@ def not_seen():
     """Races that are still accepted (#3890)."""
     P(GAPS, 'through_a_channel', F('val ch = Channel[shared Cell](2)\n' + C + S + 'ch.send(c)\nval d: shared Cell = ch.recv()\nbump(d)'))
     P(GAPS, 'under_another_lock', F(C + 'val l = Mutex(shared Cell(0))\n' + S + 'val g = l.lock()\ng.set(c)\nbump(g.get())'))
+    runner.GAPS.update({name: (3890, text) for name, text in GAPS.items()})
+
+
+def back_from_a_global():
+    """What a callee fetches from a global is what was put there (#3872)."""
     # (The task may not write the global: `put` is called beside it.)
-    P(GAPS, 'back_from_a_global', '''object Hg {
+    keeper = '''object Hg {
     var c: shared Cell
     init() { self.c = shared Cell(0) }
 }
 val H = shared Hg()
 func keep(c: shared Cell) { H.c = c }
 func recall() -> shared Cell { return H.c }
-''' + F(C + 'keep(c)\n' + S + 'val y = recall()\nbump(y)'), put='see(b)', see='put(b)')
-    runner.GAPS.update({name: (3890, text) for name, text in GAPS.items()})
+'''
+    P(REJECT, 'back_from_a_global', keeper + F(C + 'keep(c)\n' + S + 'val y = recall()\nbump(y)'), put='see(b)', see='put(b)')
+    P(ACCEPT, 'global_has_another', keeper + F(C + S + 'val y = recall()\nbump(y)'), put='see(b)', see='put(b)')
 
 
 def cells():
-    for part in (races, correct, refused_for_another_reason, given_back, another_object, no_use, not_another_object, one_container, not_seen):
+    for part in (races, correct, refused_for_another_reason, given_back, another_object, no_use, not_another_object, one_container, back_from_a_global, not_seen):
         part()
     groups = (('reject', REJECT), ('accept', ACCEPT), ('over', OVER), ('gap', GAPS))
     return [(want, name, text) for want, group in groups for name, text in group.items()]

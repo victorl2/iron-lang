@@ -6313,8 +6313,12 @@ static bool own_value(Own *k, const Iron_Node *n) {
     return ok;
 }
 
-/* The place `target` belongs to a name that is followed, or can be. */
-static bool own_store(Own *k, const Iron_Node *target) { return place_root(target) && own_value(k, (const Iron_Node *)place_root(target)); }
+/* What `target` is a part of is followed, or can be. (`b.m.lock().set(x)`: the
+ * guard belongs to what `b` leads to.) */
+static bool own_store(Own *k, const Iron_Node *target) {
+    const Iron_Node *root = place_root(target) ? (const Iron_Node *)place_root(target) : target;
+    return own_value(k, root);
+}
 
 /* The names a pattern gives the parts of what is matched. */
 static bool own_pattern(Own *k, const Iron_Node *n) {
