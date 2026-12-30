@@ -1,3 +1,4 @@
+== accepted
 Collision.circles: true false
 Collision.point_circle: true false
 Collision.circle_line: true false
@@ -7,13 +8,28 @@ Collision.spheres: true false
 format_i: [0042] [ff] [50%] [plain]
 format_f: [2.50] [   3.142]
 format_s: [<ok>] [ab  |]
-format_i, not an integer format: [] [] []
-format_f, not a float format: [] []
-format_s, not a string format: [] []
-two conversions: [] []
-width from an argument: [] []
-write through an argument: [] []
-unfinished: [] [] []
-too wide: [] []
-FilePathList.get: true true [] [] []
-Gamepad.get_name: [] [] []
+exit 0
+== format_i
+iron: Text.format_i with a format that does not take an Int32
+exit 134
+== format_f
+iron: Text.format_f with a format that does not take a Float32
+exit 134
+== format_s
+iron: Text.format_s with a format that does not take a String
+exit 134
+== two_conversions
+iron: Text.format_s with a format that does not take a String
+exit 134
+== width_argument
+iron: Text.format_f with a format that does not take a Float32
+exit 134
+== write
+iron: Text.format_i with a format that does not take an Int32
+exit 134
+== unfinished
+iron: Text.format_i with a format that does not take an Int32
+exit 134
+== too_wide
+iron: Text.format_s with a format that does not take a String
+exit 134

@@ -53,8 +53,44 @@ iron_atomic_u64 iron_alloc_id_counter;
 _Atomic(iron_atomic_u64 *) iron_gen_chunks[IRON_GEN_CHUNKS];
 
 #define IRON_GEN_TCACHE 64
+#ifdef IRON_TASKS_VIRTUAL
+/* What this file keeps for each task (iron_task_locals.h). */
+struct GuardShelf;
+typedef struct { uintptr_t at, from; size_t size; const void *slot; } LeftValue;
+typedef struct {
+    struct GuardShelf *shelf;
+    IronOptPin *opt_more;
+    LeftValue *left;
+    size_t left_cap;
+    uintptr_t gap_lo, gap_span;
+    uint32_t opt_more_cap;
+    bool recv_hit_narrowed, opt_hit_element, opt_hit_moved, guard_hit_round;
+    _Alignas(16) char epin_thread;      /* its address names the task */
+} HeapTl;
+#define HEAP_TL ((HeapTl *)(void *)&iron_tl()->heap)
+#define t_shelf             (HEAP_TL->shelf)
+#define s_opt_more          (HEAP_TL->opt_more)
+#define s_opt_more_cap      (HEAP_TL->opt_more_cap)
+#define s_opt_hit_element   (HEAP_TL->opt_hit_element)
+#define s_opt_hit_moved     (HEAP_TL->opt_hit_moved)
+#define s_recv_hit_narrowed (HEAP_TL->recv_hit_narrowed)
+#define s_guard_hit_round   (HEAP_TL->guard_hit_round)
+#define s_epin_thread       (HEAP_TL->epin_thread)
+#define s_left              (HEAP_TL->left)
+#define s_leftcap           (HEAP_TL->left_cap)
+#define s_gap_lo            (HEAP_TL->gap_lo)
+#define s_gap_span          (HEAP_TL->gap_span)
+/* The free slots stay with the OS thread. */
+typedef struct { uint32_t slot[IRON_GEN_TCACHE]; int n; } GenTl;
+_Static_assert(sizeof(GenTl) <= sizeof(IronTlGens), "fits");
+#define GEN_TL ((GenTl *)(void *)&iron_tl_os()->gens)
+#define t_gen_free  (GEN_TL->slot)
+#define t_gen_nfree (GEN_TL->n)
+#endif
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local uint32_t t_gen_free[IRON_GEN_TCACHE];
 static _Thread_local int      t_gen_nfree;
+#endif
 static iron_spin_t            s_gen_lock = IRON_SPIN_INIT;
 static uint32_t              *s_gen_free;        /* global free stack */
 static size_t                 s_gen_nfree, s_gen_cap;
@@ -86,7 +122,12 @@ static iron_atomic_u64 *gen_entry(uint32_t slot) {
     return &c[slot & ((1u << IRON_GEN_CHUNK_BITS) - 1)];
 }
 
-static uint32_t gen_take_slot(void) {
+#ifndef IRON_UNSEEN      /* iron_task_locals.h */
+#define IRON_UNSEEN
+#endif
+/* (The slots an OS thread keeps pass from one task on it to the next, which
+ * orders nothing: the thread sanitizer must not look.) */
+IRON_UNSEEN static uint32_t gen_take_slot(void) {
     if (t_gen_nfree > 0) return t_gen_free[--t_gen_nfree];
     gen_lock();
     while (s_gen_nfree > 0 && t_gen_nfree < IRON_GEN_TCACHE / 2)
@@ -99,7 +140,7 @@ static uint32_t gen_take_slot(void) {
     return s;
 }
 
-static void gen_give_slot(uint32_t s) {
+IRON_UNSEEN static void gen_give_slot(uint32_t s) {
     if (t_gen_nfree == IRON_GEN_TCACHE) {
         gen_lock();
         if (s_gen_nfree + IRON_GEN_TCACHE / 2 > s_gen_cap) {
@@ -199,6 +240,9 @@ bool iron_gen_end(uint64_t gen) {
 static void guard_shelf_thread_exit(void);
 void iron_gen_thread_exit(void) {
     guard_shelf_thread_exit();
+#ifdef IRON_TASKS_VIRTUAL
+    if (iron_tl()->vt) return;          /* a task ends, not the thread under it */
+#endif
     if (t_gen_nfree == 0) return;
     gen_lock();
     if (s_gen_nfree + (size_t)t_gen_nfree > s_gen_cap) {
@@ -305,7 +349,9 @@ static void addr_unpin(const void *buf, int kind) { addr_unpin_row(buf, kind, 0)
 /* Whether the last pinned interface value a check of this thread found
  * was one a call uses as an implementor (kind 3), for the text of the
  * panic. */
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local bool s_recv_hit_narrowed;
+#endif
 bool iron_recv_pinned_was_narrowed(void) { return s_recv_hit_narrowed; }
 
 /* An interface value at `buf` that a method is running on (kind 1) or a
@@ -336,12 +382,14 @@ static bool addr_is_pinned(const void *buf, int kind) {
  * of calls moves to the heap and gives the memory back when the nest is
  * that shallow again. */
 /* (`need` of an entry: iron_runtime.h.) */
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local uint32_t iron_opt_pin_count;
 _Thread_local IronOptPin iron_opt_pins_first[IRON_OPT_PINS_INLINE];
 static _Thread_local IronOptPin *s_opt_more;
 static _Thread_local uint32_t s_opt_more_cap;
 static _Thread_local bool s_opt_hit_element;
 static _Thread_local bool s_opt_hit_moved;   /* with s_opt_hit_element */
+#endif
 
 /* The elements of bounded vectors pinned by a thread that has started work
  * on another one since (iron_elem_pins_share), under the pin lock. The
@@ -651,7 +699,9 @@ bool iron_list_row_moves(const void *buf, int64_t count, bool reversed) {
  * says nothing: a list that grew may lie where another one was pinned. */
 static struct { const void *buf; const void *orig; const void *owner; bool moving; } *s_epins;
 static size_t s_nepins, s_epincap;
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local char s_epin_thread;
+#endif
 
 void iron_list_grow_pin(const void *buf) {
     if (!buf) return;
@@ -1224,7 +1274,9 @@ typedef struct GuardShelf {
 static GuardShelf s_first_shelves[GUARD_SHELVES_FIRST];
 static size_t s_nfirst_shelves;                 /* under the pin lock */
 static GuardShelf *s_shelves, *s_free_shelves;  /* under the pin lock */
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local GuardShelf *t_shelf;
+#endif
 
 static void shelf_counted(bool in) {
     if (in) {
@@ -1740,7 +1792,9 @@ static bool guard_armed(size_t g) { return key_armed(s_guards[g].key); }
  * a `drop` block (`drops`): the round keeps the locks and the objects
  * without one in the element by what they own. Called with the pin lock
  * held. */
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local bool s_guard_hit_round;
+#endif
 
 /* Are the `size` bytes at `lo` no concern of the guard at `g`, because
  * its own round holds them by their place? Its holds are those whose keys
@@ -1767,9 +1821,11 @@ static bool guard_round_holds(size_t g, uintptr_t lo, size_t size, bool parks) {
 }
 /* Values that left their place to be released elsewhere (IRON_REPLACED)
  * while a guard was in force: the `size` bytes at `at` lay at `from`. */
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local size_t iron_lent_left_count;
 static _Thread_local struct { uintptr_t at, from; size_t size; const void *slot; } *s_left;
 static _Thread_local size_t s_leftcap;
+#endif
 
 /* The value waiting at `lo`, or -1. */
 static ptrdiff_t left_at(uintptr_t lo) {
@@ -2565,10 +2621,12 @@ bool iron_lent_copy_holds(const void *place, size_t size) {
  * recorded it. The entries of a thread are its own. The bounds of all of
  * them are kept for the test written at each store: an address outside
  * them asks nothing more. */
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local const void *iron_lent_walk_key;
 _Thread_local uint32_t  iron_lent_range_count;
 _Thread_local uintptr_t iron_lent_range_lo;
 _Thread_local uintptr_t iron_lent_range_span;
+#endif
 /* The entries of one keep, as other threads are told of them (#3029,
  * #3088): made when a task is started or a message is sent while they are
  * in force, and never changed. Who knows of the group holds a reference, so
@@ -2589,9 +2647,21 @@ typedef struct {
     IronLentGroup *group;                   /* NULL until another thread is told */
 } IronLentRange;
 #define IRON_LENT_RANGES_INLINE 8
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct {
+    IronLentRange first[IRON_LENT_RANGES_INLINE];
+    IronLentRange *more;
+    uint32_t more_cap;
+} RangesTl;
+#define RANGES_TL ((RangesTl *)(void *)(iron_tl()->heap.bytes + sizeof(HeapTl)))
+#define s_ranges_first    (RANGES_TL->first)
+#define s_ranges_more     (RANGES_TL->more)
+#define s_ranges_more_cap (RANGES_TL->more_cap)
+#else
 static _Thread_local IronLentRange s_ranges_first[IRON_LENT_RANGES_INLINE];
 static _Thread_local IronLentRange *s_ranges_more;
 static _Thread_local uint32_t s_ranges_more_cap;
+#endif
 
 static IronLentRange *lent_range_slot(uint32_t i) {
     return i < IRON_LENT_RANGES_INLINE ? &s_ranges_first[i] : &s_ranges_more[i - IRON_LENT_RANGES_INLINE];
@@ -2619,20 +2689,32 @@ typedef struct {
 /* What the code that runs on this thread was given and has learned since.
  * The entries below `base` are of code that waits for the task this thread
  * runs meanwhile (iron_lent_task_begin): not the task's. */
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct {
+#else
 static _Thread_local struct {
+#endif
     IronLentFact *facts;
     uint32_t n, cap, base;
     bool news;                              /* something was noted since the start */
     uint64_t self;                          /* iron_lent_self, or 0 */
     IronLentSnap *snap;                     /* of what is known now, once one was made */
     IronLentSnap *seen;                     /* the last one learned from: it adds nothing */
+#ifdef IRON_TASKS_VIRTUAL
+} LentKnown;
+_Static_assert(sizeof(HeapTl) + sizeof(RangesTl) + sizeof(LentKnown) <= sizeof(IronTlHeapTrack), "fits");
+#define s_known (*(LentKnown *)(void *)(iron_tl()->heap.bytes + sizeof(HeapTl) + sizeof(RangesTl)))
+#else
 } s_known;
+#endif
 /* The bytes between two neighbours where the last write that met none of
  * them went: the next one is likely to go there too. An entry that ends
  * leaves them free; one that comes, and another task, clear this. */
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local uintptr_t s_gap_lo, s_gap_span;
 _Thread_local bool iron_lent_task_awaited;
 _Thread_local const char *iron_lent_written_by;
+#endif
 
 uint64_t iron_lent_self(void) {
     static _Atomic uint64_t last;
@@ -3619,7 +3701,9 @@ bool iron_match_park_value_slow(void *place, const void *value, size_t size, siz
  * opened under it may still be open) and is never given out again. Other
  * threads read a registered block only under the registry lock, which the
  * exit takes before the block disappears with its thread. */
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local IronStackTLS iron_stk = { .gen = IRON_STACK_GEN_INIT };
+#endif
 static iron_spin_t s_stack_lock = IRON_SPIN_INIT;
 static struct {
     IronStackTLS *tls;        /* NULL when the number is free or retired */
