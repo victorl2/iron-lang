@@ -1,9 +1,7 @@
 #!/bin/bash
 # Fails when a program or directory the Wine tests need is missing from the
-# runner image, or Wine cannot run a Windows program there (#1797). The
-# image build runs it as its last step, and the workflows run it before
-# they set IRON_WINDOWS_TESTS_REQUIRED=1, so a runner without them fails at
-# once instead of in the middle of a test.
+# pre-merge image, or Wine cannot run a Windows program there (#1797).
+# Run it at image build time before using the image for the suite.
 #
 #   IRON_WINSDK=DIR IRON_WINDOWS_BUILTINS=DIR scripts/ci/self-hosted/check-image.sh
 #
@@ -16,7 +14,6 @@ programs=(
     wine                    # tests/windows/*, scripts/rt/build_windows_bundle.sh
     wineserver              # the same: starts and stops Wine's server around each run
     x86_64-w64-mingw32-gcc  # tests/windows/broker and callbacks build their stand-in DLLs with it
-    xvfb-run                # the VS Code e2e job runs the editor under a virtual display
     python3                 # the Wine tests are Python scripts
 )
 

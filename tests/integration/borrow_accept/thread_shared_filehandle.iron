@@ -57,5 +57,5 @@ func main() {
     }
     await closer
     println("{wrong} {seen} {h.fd >= 0} {h.size().is_err()}")
-    IO.delete_file(path).expect("the file is removed")
+    IO.remove(path).expect("the file is removed")
 }

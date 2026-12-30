@@ -880,6 +880,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_WARN_BORROW_CONTRACT_STALE 625  /* `iron.borrow` is out of date (an error under `check`, E0391) */
 #define IRON_WARN_SIMD_EMULATED         630   /* lookup has only a scalar implementation for this target */
 #define IRON_WARN_INLINE_NOT_HONORED   631   /* `//iron:inline` on a function that calls itself: clang cannot inline it everywhere */
+#define IRON_WARN_LAYOUT_OVERRIDE      632   /* An explicit list layout changes the choice for an implementor. */
 
 /* Phase 28 ARENA-09 (Plan 28-03): arena-allocated type with a transitive
  * non-trivial destructor. A type warns if it (or a field whose type

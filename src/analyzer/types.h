@@ -318,6 +318,9 @@ bool iron_type_same_value(const Iron_Type *a, const Iron_Type *b);
 /* Stable spelling used in generated C identifiers. */
 const char *iron_type_for_mangling(const Iron_Type *t, Iron_Arena *a);
 const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a);
+/* For parsing a specialized template only. Includes the internal spelling
+ * of an optional function (#1643). */
+const char *iron_type_for_instance(const Iron_Type *t, Iron_Arena *a);
 
 /* Type category predicates */
 bool iron_type_is_void_pointer(const Iron_Type *t);

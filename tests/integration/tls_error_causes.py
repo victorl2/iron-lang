@@ -117,7 +117,7 @@ func main() {
         }
     }
     println("certificate not PEM: Certificate names the file: {same_file}, code and text set: {set}")
-    IO.delete_file(not_pem).expect("the file can be deleted")
+    IO.remove(not_pem).expect("the file can be deleted")
 
     println("certificate name empty: {cause(Http.listen_tls("127.0.0.1", 0, "", "/iron-no-such-dir/key.pem"))}")
     println("key name empty: {cause(Http.listen_tls("127.0.0.1", 0, "/iron-no-such-dir/cert.pem", ""))}")

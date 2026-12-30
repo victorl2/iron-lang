@@ -101,10 +101,8 @@ start)
     trap 'rc=$?; [ "$failed" -eq 0 ] || cleanup; exit "$rc"' EXIT
     podman network create "$network" >/dev/null
 
-    # The durability flags spare the commits most of their syncs; they do
-    # not remove those of initialisation and DDL, which only a preloaded
-    # libeatmydata does (scripts/ci/mysql_server.sh, #1726). The official
-    # image has no such library; on a slow disk use mysql_server.sh.
+    # Spare most commit syncs in these disposable databases (#1726).
+    # Initialisation and DDL still sync to disk.
     for leg in "${legs[@]}"; do
         podman run -d --name "$prefix-mysql-$leg" --network "$network" \
             --memory="$mysql_memory" \
