@@ -307,6 +307,17 @@ static bool is_type_name(const Iron_Node *e) {
     return sym && sym->sym_kind == IRON_SYM_TYPE;
 }
 
+static bool is_init(const Iron_Node *d) {
+    return d && d->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)d)->is_init;
+}
+
+/* `T(x)`, or `T.of(x)` with an `init of`: the call makes a new object. */
+static bool makes_object(const Handles *h, const Iron_Node *n) {
+    return n->kind == IRON_NODE_CONSTRUCT ||
+           (n->kind == IRON_NODE_CALL && is_type_name(((const Iron_CallExpr *)n)->callee)) ||
+           (n->kind == IRON_NODE_METHOD_CALL && is_init(iron_borrow_call_target(h->table, n)));
+}
+
 static void call_of(const Handles *h, const Iron_Node *n, Call *c) {
     memset(c, 0, sizeof(*c));
     c->decl = iron_borrow_call_target(h->table, n);
@@ -330,10 +341,10 @@ static void call_of(const Handles *h, const Iron_Node *n, Call *c) {
         args = mc->args;
         argc = mc->arg_count;
         /* `T.m(x, a)`: the first argument is the receiver, unless the
-         * method is static. */
+         * method is static or an `init`, whose receiver is the new object. */
         if (!is_type_name(mc->object)) {
             c->recv = mc->object;
-        } else if (argc > 0 && c->decl && c->decl->kind == IRON_NODE_METHOD_DECL &&
+        } else if (argc > 0 && c->decl && c->decl->kind == IRON_NODE_METHOD_DECL && !is_init(c->decl) &&
                    !((const Iron_MethodDecl *)c->decl)->is_static && iron_borrow_summary_self_slot(c->s) >= 0) {
             c->recv = args[0];
             skip = 1;
@@ -433,8 +444,8 @@ static void add_value(Handles *h, const Iron_Node *decl, Value v) {
     arrput(h->values[at].value, v);
 }
 
-/* The local or the parameter a place starts at; NULL for a global. */
-static const Iron_Symbol *root_of(const Iron_Node *e) {
+/* The expression a place starts at. */
+static const Iron_Node *root_expr(const Iron_Node *e) {
     while (e) {
         if (e->kind == IRON_NODE_FIELD_ACCESS) e = ((const Iron_FieldAccess *)e)->object;
         else if (e->kind == IRON_NODE_INDEX) e = ((const Iron_IndexExpr *)e)->object;
@@ -443,6 +454,12 @@ static const Iron_Symbol *root_of(const Iron_Node *e) {
             e = ((const Iron_MethodCallExpr *)e)->object;
         else break;
     }
+    return e;
+}
+
+/* The binding a place starts at; NULL when it starts at the result of a call. */
+static const Iron_Symbol *root_of(const Iron_Node *e) {
+    e = root_expr(e);
     return e && e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
 }
 
@@ -502,10 +519,38 @@ static const Iron_Node *lock_place(const Iron_Node *e) {
     return e;
 }
 
+static void store_into(Handles *h, const Iron_Node *place, Value v, bool whole);
+
+/* `same(q).h = x`, `m.get(1).put(x)`: a store into what the call `n` gives.
+ * It is in the result, and in whatever the result came out of. */
+static void store_into_result(Handles *h, const Iron_Node *n, Value v) {
+    if (!n || (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL)) return;
+    v.how = VALUE_INTO;
+    v.name = v.field = NULL;
+    v.shared = true;
+    h->ended = v.kept;
+    if (v.global || carries(h, type_of(v.expr))) add_value(h, n, v);
+    h->ended = false;
+    Call c;
+    call_of(h, n, &c);
+    bool lock = c.recv && orders(type_of(c.recv)) && !c.told;
+    for (ptrdiff_t i = 0; !makes_object(h, n) && i < arrlen(c.args); i++) {
+        const Iron_BorrowParamSummary *p = c.told ? iron_borrow_summary_param(c.s, c.args[i].slot) : NULL;
+        if (p && !p->to_result &&
+            !(p->hands & (IRON_BORROW_HANDS_RESULT | IRON_BORROW_HANDS_IN_RESULT | IRON_BORROW_HANDS_OUT_OF)))
+            continue;
+        Value in = v;
+        in.kept = v.kept || lock;
+        store_into(h, c.args[i].expr, in, false);
+    }
+    arrfree(c.args);
+}
+
 /* `whole`: the place may be the binding itself, given to a `var` parameter. */
 static void store_into(Handles *h, const Iron_Node *place, Value v, bool whole) {
     if (v.kept) place = lock_place(place);
     const Iron_Symbol *sym = root_of(place);
+    if (!sym) store_into_result(h, root_expr(place), v);
     if (!sym || is_global(sym->decl_node)) return;
     while (whole && place->kind == IRON_NODE_UNARY) place = ((const Iron_UnaryExpr *)place)->operand;
     v.how = whole && place->kind == IRON_NODE_IDENT ? VALUE_PART : VALUE_INTO;
@@ -947,9 +992,7 @@ static void ask_field(Handles *h, const Iron_Node *object, const char *field, As
             return;
         }
     }
-    bool makes = e && (e->kind == IRON_NODE_CONSTRUCT ||
-                       (e->kind == IRON_NODE_CALL && is_type_name(((const Iron_CallExpr *)e)->callee)));
-    if (makes) {
+    if (e && makes_object(h, e)) {
         /* The `init` says under which field it stored what it was given. */
         Call c;
         call_of(h, e, &c);
@@ -1096,8 +1139,7 @@ static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
         arrfree(c.args);
         return;
     }
-    bool makes = n->kind == IRON_NODE_CONSTRUCT ||
-                 (n->kind == IRON_NODE_CALL && is_type_name(((const Iron_CallExpr *)n)->callee));
+    bool makes = makes_object(h, n);
     const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
     if (makes && what != ASK_WITHIN) {
         /* A new object. */
@@ -1217,6 +1259,7 @@ static void ask_value(Handles *h, const Iron_Node *e, Ask what) {
             return;
         case IRON_NODE_CALL: {
             const Iron_CallExpr *ce = (const Iron_CallExpr *)e;
+            ask_values(h, e, NULL, NULL, what);
             if (ce->desugared) ask(h, ce->desugared, what);
             else ask_call(h, e, what);
             return;
@@ -1227,7 +1270,10 @@ static void ask_value(Handles *h, const Iron_Node *e, Ask what) {
             else ask_call(h, e, what);
             return;
         }
-        case IRON_NODE_METHOD_CALL: ask_call(h, e, what); return;
+        case IRON_NODE_METHOD_CALL:
+            ask_values(h, e, NULL, NULL, what);   /* what is stored into the result */
+            ask_call(h, e, what);
+            return;
         case IRON_NODE_AWAIT: {
             /* The value the task returned. */
             const Iron_Symbol *sym = root_of(((const Iron_AwaitExpr *)e)->handle);

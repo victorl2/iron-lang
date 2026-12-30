@@ -9,7 +9,8 @@ reads or writes it. In `task` cells a task calls `g` through a method and the
 program beside it reads or writes the object through a global; in `global` cells
 `g` gets the object from the global and is called beside a task that writes it.
 Each cell is written once with the object that the global has, and once with one
-of its own. MORE has the ways that fit no table.
+of its own. MORE has the ways that fit no table, in `task` cells and in `each`
+cells, where the task gives `g` by name to a method of a list.
 
 Where the two are one object and one side writes, the program must be E0379 (or
 E0380) in `on` and `strict`. Every other program must be accepted, but for the
@@ -97,16 +98,17 @@ COPIES = {
     'task': 'val t = spawn("i") {\n    val q = y\n    return 1\n}\nval r = await t',
     'ret': 'val z = same(y)',
 }
+# The set or map has an element first: an empty one is answered without a hash.
 HASHES = {
     'add': 'var s = Set[Key]()\ns.add(Key(a))',
-    'has': 'val s = Set[Key]()\nval q = s.has(Key(a))',
-    'has_local': 'val s = Set[Key]()\nval k = Key(a)\nval q = s.has(k)',
-    'remove': 'var s = Set[Key]()\nval q = s.remove(Key(a))',
+    'has': 'var s = Set[Key]()\ns.add(Key(shared Acc(5)))\nval q = s.has(Key(a))',
+    'has_local': 'var s = Set[Key]()\ns.add(Key(shared Acc(5)))\nval k = Key(a)\nval q = s.has(k)',
+    'remove': 'var s = Set[Key]()\ns.add(Key(shared Acc(5)))\nval q = s.remove(Key(a))',
     'put': 'var m = Map[Key, Int]()\nm.put(Key(a), 1)',
-    'get': 'var m = Map[Key, Int]()\nval q = m.get_or(Key(a), 1)',
-    'find': 'val m = Map[Key, Int]()\nval q = m.find(Key(a))',
-    'mhas': 'val m = Map[Key, Int]()\nval q = m.has(Key(a))',
-    'mremove': 'var m = Map[Key, Int]()\nval q = m.remove(Key(a))',
+    'get': 'var m = Map[Key, Int]()\nm.put(Key(shared Acc(5)), 1)\nval q = m.get_or(Key(a), 1)',
+    'find': 'var m = Map[Key, Int]()\nm.put(Key(shared Acc(5)), 1)\nval q = m.find(Key(a))',
+    'mhas': 'var m = Map[Key, Int]()\nm.put(Key(shared Acc(5)), 1)\nval q = m.has(Key(a))',
+    'mremove': 'var m = Map[Key, Int]()\nm.put(Key(shared Acc(5)), 1)\nval q = m.remove(Key(a))',
     'iface': 'var s = Set[Hashable]()\ns.add(Key(a))',
     'generic': 'addto(Key(a))',
     'field': 'var h = Hs()\nh.s.add(Key(a))',
@@ -214,6 +216,45 @@ MORE = {
     'recursive': (True, DROP_R,
         'val z = Has(a)\n    if a.weak().shared() == null { g(a) }'),
 }
+# Values that come out of a call: made by an `init` with a name, and stored into
+# what a call returns. Some have no block or hash: the call itself was not seen.
+OF = 'object Has {\n    val a: shared Acc\n    init of(a: shared Acc) { self.a = a }\n    BLOCK\n}\n'
+OF_W = OF.replace('BLOCK', 'drop ' + WRITES)
+BX = 'object Bx {\n    var h: Has?\n    init() { self.h = null }\n}\n'
+SAME = 'func same[T](q: shared T) -> shared T { return q }\n'
+QU = 'object Q {\n    val c: Channel[Has]\n    init() { self.c = Channel[Has](4) }\n    func put(a: shared Acc) { self.c.send(Has(a)) }\n}\n'
+AB = 'object B1 {\n    var h: shared Acc\n    init(h: shared Acc) { self.h = h }\n}\n'
+MORE.update({
+    'of_drop': (True, OF_W, 'val z = Has.of(a)'),
+    'of_field': (True, OF.replace('    BLOCK\n', ''), 'val z = Has.of(a)\n    z.a.v += 1'),
+    'of_none': (False, OF.replace('    BLOCK\n', ''), 'val z = Has.of(a)'),
+    'of_copy': (True, OF.replace('BLOCK', 'copy ' + WRITES), 'val z = Has.of(a)\n    val y = z'),
+    'of_list': (True, OF_W, 'val z = [Has.of(a)]'),
+    'of_shared': (True, OF_W, 'val z = shared Has.of(a)'),
+    'of_chan': (True, OF_W, 'val c = Channel[Has](1)\n    c.send(Has.of(a))'),
+    'of_returned': (True, OF_W + 'func mk(a: shared Acc) -> Has { return Has.of(a) }\n', 'val z = mk(a)'),
+    'of_key': (True, KEY_R.replace('init(', 'init of('), 'var s = Set[Key]()\n    s.add(Key.of(a))'),
+    'of_body': (True, 'object Has {\n    val n: Int\n    init of(a: shared Acc) {\n        a.v += 1\n        self.n = 1\n    }\n}\n',
+        'val z = Has.of(a)'),
+    'of_body_local': (True, DROP_W + 'object Wr {\n    val n: Int\n    init of(a: shared Acc) {\n        val h = Has(a)\n        self.n = 1\n    }\n}\n',
+        'val z = Wr.of(a)'),
+    'result_field': (True, DROP_W + BX + SAME, 'val q = shared Bx()\n    same(q).h = Has(a)'),
+    'result_plain': (True, AB + SAME, 'val q = shared B1(shared Acc(1))\n    same(q).h = a\n    q.h.v += 1'),
+    'result_other': (False, AB + SAME, 'val q = shared B1(shared Acc(1))\n    val r = shared B1(shared Acc(1))\n    same(r).h = a\n    q.h.v += 1'),
+    'result_map': (True, AB, 'var m = Map[Int, shared B1]()\n    m.put(1, shared B1(shared Acc(1)))\n    m.get(1).h = a\n    m.get(1).h.v += 1'),
+    'result_put': (True, DROP_W + QU + SAME, 'val q = shared Q()\n    same(q).put(a)'),
+    'result_map_put': (True, DROP_W + QU, 'var m = Map[Int, shared Q]()\n    m.put(1, shared Q())\n    m.get(1).put(a)'),
+    'result_lock': (True, DROP_W + SAME, 'val m = shared Mutex[Has](Has(shared Acc(1)))\n    same(m).lock().set(Has(a))'),
+    'result_list': (True, DROP_W + SAME, 'val l = shared [Has(shared Acc(1))]\n    same(l).push(Has(a))'),
+    'result_fresh': (True, DROP_W + BX + 'func mk() -> shared Bx { return shared Bx() }\n', 'mk().h = Has(a)'),
+    'result_recv': (True, DROP_W + BX, 'val m = Channel[shared Bx](1)\n    val b = shared Bx()\n    m.send(b)\n    m.recv().h = Has(a)'),
+    'result_given': (True, DROP_W + QU + 'func fl(q: shared Q, a: shared Acc) { q.put(a) }\n',
+        'val l = [shared Q()]\n    fl(l.get(0), a)'),
+    'result_getter': (True, DROP_W + 'object H2 {\n    val c: shared Channel[Has]\n    init() { self.c = shared Channel[Has](1) }\n    readonly func ch() -> shared Channel[Has] { return self.c }\n}\nfunc fl(c: shared Channel[Has], a: shared Acc) { c.send(Has(a)) }\n',
+        'val h = H2()\n    fl(h.ch(), a)'),
+    'closure_put': (True, DROP_W + QU, 'val l = [shared Q()]\n    l.forEach(func(q: shared Q) { q.put(a) })'),
+    'closure_key': (True, KEY_R, 'var s = Set[Key]()\n    s.add(Key(shared Acc(1)))\n    val f = func(k: Key) { s.add(k) }\n    f(Key(a))'),
+})
 HOLDER = '''object W {
     val a: shared Acc
     init(a: shared Acc) { self.a = a }
@@ -277,6 +318,29 @@ def global_program(decls, body, same):
             GLOBAL.replace('ADD', 'add(o)' if same else ''))
 
 
+# `g` is given by name to a method of a list in the task.
+EACH = '''object L {
+    val l: [shared Acc]
+    init(o: shared Acc) { self.l = [o] }
+}
+func main() {
+    val o = shared Acc(1)
+    val b = shared L(ELEM)
+    val t = spawn("t") {
+        for i in range(3000) { b.l.forEach(g) }
+        return 1
+    }
+    for i in range(200000) { o.v += 1 }
+    println("{await t} {o.v}")
+}
+'''
+
+
+def each_program(decls, body, same):
+    return (HEAD + decls + 'func g(a: shared Acc) {\n    ' + indent(body) + '\n}\n' +
+            EACH.replace('ELEM', 'o' if same else 'shared Acc(1)'))
+
+
 # A global that the block of a value or a `hash` reads by its name: `val cur`.
 NAMED = '''func main() {
     val o = shared Acc(1)
@@ -296,14 +360,18 @@ BY_NAME = {
     'map_hash': (KEY_R, HASHES['put']),
 }
 
-# Refused though correct. `box`: what a `Box` holds is not followed.
-# `chan_in_obj`, `guard_get`, `channel_recv`: what comes out of a lock or a channel of
-# the function is taken to be written.  `lambda_send`, `task_send`: an object sent by a closure or a task.
+# Refused though correct. `box`: what a `Box` holds is not followed. `chan_in_obj`,
+# `guard_get`, `channel_recv`: what comes out of a lock or a channel of the function
+# is taken to be written. `lambda_send`, `task_send`, `closure_*`: an object a
+# closure or a task sends or keeps. `each.*.same`: a walk of a list uses its elements,
+# as `for a in b.l { g(a) }` does.
 OVER = [
     'task.drop.box.read.writes.own', 'task.drop.box.write.*.own', 'task.drop.channel_recv.read.reads.same',
     '*.drop.chan_in_obj.*.own', 'task.drop.chan_in_obj.read.reads.same',
     '*.copy.guard_get.*.own', 'task.copy.guard_get.read.reads.same', 'global.copy.task.write.writes.own',
-    'more.lambda_send.own', 'more.task_send.own',
+    '*.lambda_send.own', '*.task_send.own', 'more.closure_put.own', 'more.closure_key.own',
+    'each.hash_none.same', 'each.drop_[!f]*.same', 'each.chan_fresh.same', 'each.set_fresh.same',
+    'each.of_none.same', 'each.result_other.same',
 ]
 
 
@@ -326,6 +394,8 @@ def cells():
         body = body.replace('\n    ', '\n')
         out['more.' + name + '.same'] = (task_program(decls, body, 'bump()', True), race)
         out['more.' + name + '.own'] = (task_program(decls, body, 'bump()', False), False)
+        out['each.' + name + '.same'] = (each_program(decls, body, True), race)
+        out['each.' + name + '.own'] = (each_program(decls, body, False), False)
     named = HEAD.replace('var cur', 'val cur').replace('func add(a: shared Acc) { cur = a }\n', '')
     for name, (decls, body) in BY_NAME.items():
         g = 'func g(a: shared Acc) {\n    ' + indent(body) + '\n}\n'
