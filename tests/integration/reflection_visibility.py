@@ -552,6 +552,18 @@ pub object Container[T] { pub val x: T }
         if not want:
             expect(top + stmt + " accepted", (rc, errors), (0, []))
 
+    # The resolver rejects the declaration. The other file still names
+    # the built-in type, including when it has no symbol (#1729).
+    for decl, annotation in [
+        ("object Simd { val n: Int }", "Simd[UInt8, 16]"),
+        ("enum Mask { A }", "Mask[UInt8, 16]"),
+        ("interface View { func f() }", "View[Int]"),
+        ("object Int { val n: Bool }", "Int"),
+    ]:
+        main = f"func read(x: {annotation}) {{}}\nfunc main() {{}}\n"
+        rc, errors, _, _ = check({"other.iron": decl + "\n", "main.iron": main})
+        expect(decl, (rc, [code for code, _ in errors]), (1, ["E0201"]))
+
 
 def default_members():
     # Defaults keep their own implementor, even after specialization

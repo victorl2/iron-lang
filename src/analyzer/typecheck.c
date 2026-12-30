@@ -2056,6 +2056,8 @@ static bool visit_type_names(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+static bool is_builtin_type_name(const char *name);
+
 void iron_check_private_type_names(Iron_Program *program, Iron_Arena *arena,
                                    Iron_DiagList *diags) {
     TypeCtx ctx = { .program = program, .arena = arena, .diags = diags };
@@ -2079,9 +2081,10 @@ void iron_check_private_type_names(Iron_Program *program, Iron_Arena *arena,
             Iron_InterfaceDecl *id = (Iron_InterfaceDecl *)d;
             if (!id->is_pub) name = id->name;
         }
-        /* A duplicate declaration has its own error. Neither file
-         * should be told that it named the other file's type. */
-        if (name) {
+        /* A duplicate declaration has its own error. A declaration
+         * rejected for using a built-in name cannot make that type
+         * private to its file either (#1595, #1729). */
+        if (name && !is_builtin_type_name(name)) {
             bool duplicate = shgeti(w.types, name) >= 0;
             shput(w.types, name, duplicate ? NULL : d);
         }
