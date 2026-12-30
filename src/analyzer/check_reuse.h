@@ -72,6 +72,9 @@ void iron_check_reuse_end(const Iron_DiagList *diags);
  * a verifying check found a key that was wrong. */
 bool iron_check_reuse_close(const Iron_DiagList *diags);
 
+/* The identity of this compiler. False when it has none to tell. */
+bool iron_check_reuse_compiler(Iron_Digest *compiler);
+
 /* The programs analyzed from here on are slices (check_ifaces.h): their texts
  * are noted, the table is not used and nothing of them is kept. */
 void iron_check_reuse_slices(bool on);

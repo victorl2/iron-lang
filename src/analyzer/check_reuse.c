@@ -128,6 +128,19 @@ static bool digest_compiler(Iron_Digest *d) {
 }
 #endif
 
+bool iron_check_reuse_compiler(Iron_Digest *compiler) {
+#ifdef _WIN32
+    (void)compiler;
+    return false;
+#else
+    Iron_Digest d = iron_digest_start(REUSE_FORMAT);
+    iron_digest_str(&d, IRON_VERSION_STRING);
+    if (!digest_compiler(&d)) return false;
+    *compiler = iron_digest_end(d);
+    return true;
+#endif
+}
+
 /* False when something the key has to name cannot be named. */
 static bool make_config(const char *source_path, const char *library, size_t library_len) {
 #ifdef _WIN32

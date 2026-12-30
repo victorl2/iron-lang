@@ -546,6 +546,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     char *original = (json || witness) ? strdup(source) : NULL;
 
     /* The stdlib prelude, shared with the language server */
+    iron_check_ifaces_expect();
     int stdlib_prepended_lines = iron_stdlib_prepend(&source, source_path, base_dir);
 
     /* 2. Set up arena and diagnostics */

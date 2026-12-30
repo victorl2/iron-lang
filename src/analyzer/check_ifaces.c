@@ -7,6 +7,7 @@
 #include "analyzer/global_order.h"
 #include "analyzer/resolve.h"
 #include "hir/stdlib_origin.h"
+#include "lexer/lexer.h"
 #include "parser/decl_text.h"
 #include "parser/printer.h"
 #include "vendor/stb_ds.h"
@@ -25,7 +26,7 @@
 
 #define IFACES_FORMAT 1u
 #define IFACES_FILE   "ifaces-v1.bin"
-static const char k_magic[8] = { 'I', 'R', 'I', 'F', 'A', 'C', 'E', '1' };
+static const char k_magic[8] = { 'I', 'R', 'I', 'F', 'A', 'C', 'E', '2' };
 
 /* What an entry or a file is. */
 enum {
@@ -38,7 +39,7 @@ enum {
 typedef struct {
     char        magic[8];
     uint64_t    sum;            /* of all that follows */
-    Iron_Digest config;
+    Iron_Digest compiler, config;
     uint32_t    files, entries, words, bytes;
 } Header;
 typedef struct {
@@ -47,6 +48,7 @@ typedef struct {
     uint32_t    entry, entry_count;
     uint32_t    word, word_count;     /* every word of the file */
     uint32_t    flags, size;
+    uint32_t    import, import_len;   /* the names it imports, a space after each */
 } File;
 typedef struct {
     uint32_t    file, flags;
@@ -85,8 +87,9 @@ typedef struct { uint64_t key; int value; } NameAt;
 
 static _Thread_local struct {
     bool         open, sliced, clean, verify, trace;
+    bool         expected, found;     /* the imports are asked for; `now` is known */
     char         path[PATH_MAX], dir[PATH_MAX];
-    Iron_Digest  config;
+    Iron_Digest  compiler, config;
     const char  *source;
     size_t       len, library;
     Now         *now;                 /* stb_ds */
@@ -128,6 +131,31 @@ static Iron_Digest digest_of(const char *s, size_t n) {
     Iron_Digest d = iron_digest_start(IFACES_FORMAT);
     iron_digest_bytes(&d, s, n);
     return iron_digest_end(d);
+}
+
+/* The names a file imports, each with a space after it, into `out` (stb_ds).
+ * False when the lexer has something to say: a string that does not end in
+ * the file goes on in the next. */
+static bool imports_of(const Now *now, char **out) {
+    size_t n = (size_t)(now->end - now->text);
+    char *text = (char *)grown(NULL, n + 1);
+    memcpy(text, now->text, n);
+    text[n] = '\0';
+    Iron_Arena arena = iron_arena_create(4096);
+    Iron_DiagList diags = iron_diaglist_create();
+    Iron_Lexer lexer = iron_lexer_create(text, "", &arena, &diags);
+    const char **names = iron_lex_imports(&lexer);
+    bool ok = diags.count == 0 && strlen(text) == n;
+    for (ptrdiff_t i = 0; ok && i < arrlen(names); i++) {
+        size_t len = strlen(names[i]);
+        memcpy(arraddnptr(*out, len), names[i], len);
+        arrput(*out, ' ');
+    }
+    arrfree(names);
+    iron_diaglist_free(&diags);
+    iron_arena_free(&arena);
+    free(text);
+    return ok;
 }
 
 /* What `iron` packed: a marker with the length of the file under it, the
@@ -182,7 +210,7 @@ static const Now *file_of(const char *path, int *last) {
 
 static uint64_t sum_of(const Header *h, const void *rest, size_t n) {
     Iron_Digest d = iron_digest_start(IFACES_FORMAT);
-    iron_digest_bytes(&d, &h->config, sizeof(*h) - offsetof(Header, config));
+    iron_digest_bytes(&d, &h->compiler, sizeof(*h) - offsetof(Header, compiler));
     iron_digest_bytes(&d, rest, n);
     return iron_digest_end(d).a;
 }
@@ -207,8 +235,8 @@ static bool store_load(void) {
     fclose(f);
     const Header *h = (const Header *)(const void *)all;
     size_t at = sizeof(Header);
-    bool ok = size > 0 && memcmp(h->magic, k_magic, 8) == 0 && (!ON("command") ||
-              (h->config.a == S.config.a && h->config.b == S.config.b));
+    bool ok = size > 0 && memcmp(h->magic, k_magic, 8) == 0 &&
+              h->compiler.a == S.compiler.a && h->compiler.b == S.compiler.b;
     if (ok) {
         S.old.h = h;
         S.old.files = (const File *)(const void *)(all + at);
@@ -253,6 +281,7 @@ static void add_file(Maker *m, const File *files, const Entry *entries, const ui
     uint32_t first = f.entry;
     f.path = add_bytes(m, bytes + f.path, f.path_len);
     f.word = add_words(m, words + f.word, f.word_count);
+    f.import = add_bytes(m, bytes + f.import, f.import_len);
     f.entry = (uint32_t)arrlen(m->entries);
     for (uint32_t i = 0; i < f.entry_count; i++) {
         Entry e = entries[first + i];
@@ -271,6 +300,7 @@ static void store_save(const Maker *m) {
     Header h;
     memset(&h, 0, sizeof(h));
     memcpy(h.magic, k_magic, 8);
+    h.compiler = S.compiler;
     h.config = S.config;
     h.files = (uint32_t)arrlen(m->files);
     h.entries = (uint32_t)arrlen(m->entries);
@@ -545,6 +575,11 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
         f->word_count = (uint32_t)arrlen(words);
         f->word = add_words(&S.made, words, f->word_count);
         arrfree(words);
+        char *imports = NULL;
+        if (!imports_of(now, &imports)) why = "a file does not end where its text does";
+        f->import_len = (uint32_t)arrlen(imports);
+        f->import = add_bytes(&S.made, imports, f->import_len);
+        arrfree(imports);
     }
 
     /* What the initializers of the globals run and read. */
@@ -872,7 +907,7 @@ static void forget(void) {
     maker_free(&S.made);
     store_free();
     if (S.open) iron_effects_note_closures(false);
-    S.open = S.sliced = S.clean = false;
+    S.open = S.sliced = S.clean = S.expected = S.found = false;
     S.rounds = 0;
 }
 
@@ -920,28 +955,102 @@ static const char *find_changes(void) {
     return why;
 }
 
-bool iron_check_ifaces_begin(const char *source, size_t len, size_t library_len) {
-    forget();
-    S.wrong = 0;
-    const char *mode = getenv("IRON_CHECK_IFACES");
-    if (mode && strcmp(mode, "off") == 0) return false;
+/* What does not depend on the library or the command: where the store is, the
+ * files of the source from `skip` on, and what is kept of them. */
+static bool look(const char *source, size_t len, size_t skip) {
+    const char *dir = iron_borrow_cache_config_dir(), *mode = getenv("IRON_CHECK_IFACES");
+    if (!dir || (mode && strcmp(mode, "off") == 0) || !iron_file_markers_packed_source() ||
+        !iron_check_reuse_compiler(&S.compiler) ||
+        snprintf(S.dir, sizeof(S.dir), "%s", dir) >= (int)sizeof(S.dir) ||
+        snprintf(S.path, sizeof(S.path), "%s/%s", dir, IFACES_FILE) >= (int)sizeof(S.path))
+        return false;
     S.trace = getenv("IRON_CHECK_IFACES_TRACE") != NULL;
     S.verify = mode && strcmp(mode, "verify") == 0;
+    S.source = source;
+    S.len = len;
+    S.library = skip;
+    if (!find_files()) return whole("the source is not files of a package");
+    (void)store_load();
+    return true;
+}
+
+void iron_check_ifaces_expect(void) {
+    forget();
+    S.expected = true;
+}
+
+bool iron_check_ifaces_imports(const char *source, size_t skip, Iron_Arena *arena,
+                               const char ***names) {
+    if (!S.expected || S.found || !look(source, strlen(source), skip)) return false;
+    S.found = true;
+    if (!S.old.h) return false;
+    typedef struct { uint64_t key; int value; } FileAt;
+    FileAt *at = NULL;
+    for (uint32_t i = 0; i < S.old.h->files; i++) hmput(at, S.old.files[i].text.a, (int)i);
+    NameAt *seen = NULL;
+    size_t before = (size_t)arrlen(*names);
+    bool ok = true;
+    for (ptrdiff_t i = 0; ok && i < arrlen(S.now); i++) {
+        const Now *now = &S.now[i];
+        ptrdiff_t h = hmgeti(at, now->digest.a);
+        const File *f = h >= 0 ? &S.old.files[at[h].value] : NULL;
+        char *mine = NULL;
+        const char *s = f ? S.old.bytes + f->import : NULL, *stop = f ? s + f->import_len : NULL;
+        if (!f || f->text.b != now->digest.b) {
+            if (ON("kept imports")) ok = imports_of(now, &mine);
+            s = mine;
+            stop = mine + arrlen(mine);
+        }
+        while (ok && s < stop) {
+            const char *e = memchr(s, ' ', (size_t)(stop - s));
+            if (!e) break;
+            uint64_t name = iron_name_hash(s, (size_t)(e - s));
+            if (hmgeti(seen, name) < 0) {
+                hmput(seen, name, 1);
+                const char *copy = iron_arena_strdup(arena, s, (size_t)(e - s));
+                if (copy) arrput(*names, copy);
+            }
+            s = e + 1;
+        }
+        arrfree(mine);
+    }
+    hmfree(seen);
+    hmfree(at);
+    if (!ok) arrsetlen(*names, before);
+    return ok;
+}
+
+bool iron_check_ifaces_begin(const char *source, size_t len, size_t library_len) {
+    /* The library has been put in front of the files looked at already. */
+    bool found = S.found && len - library_len == S.len - S.library;
+    if (found) {
+        ptrdiff_t by = (ptrdiff_t)((uintptr_t)(source + library_len) - (uintptr_t)(S.source + S.library));
+        for (ptrdiff_t i = 0; i < arrlen(S.now); i++) {
+            Now *now = &S.now[i];
+            now->path = (const char *)((uintptr_t)now->path + (uintptr_t)by);
+            now->marker = (const char *)((uintptr_t)now->marker + (uintptr_t)by);
+            now->text = (const char *)((uintptr_t)now->text + (uintptr_t)by);
+            now->end = (const char *)((uintptr_t)now->end + (uintptr_t)by);
+        }
+        S.source = source;
+        S.len = len;
+        S.library = library_len;
+    } else {
+        forget();
+    }
+    S.wrong = 0;
     const char *dir;
     int argc;
     char **argv;
-    if (!iron_check_reuse_config(&S.config, &dir, &argc, &argv)) return false;
-    if (!iron_file_markers_packed_source() || !usable_command(argc, argv)) return false;
-    if (snprintf(S.dir, sizeof(S.dir), "%s", dir) >= (int)sizeof(S.dir) ||
-        snprintf(S.path, sizeof(S.path), "%s/%s", dir, IFACES_FILE) >= (int)sizeof(S.path))
+    if (!iron_check_reuse_config(&S.config, &dir, &argc, &argv) || !usable_command(argc, argv) ||
+        (!found && !look(source, len, library_len)))
         return false;
-    S.source = source;
-    S.len = len;
-    S.library = library_len;
-    if (!find_files()) return whole("the source is not files of a package");
     S.open = true;
     iron_effects_note_closures(true);
-    if (!store_load()) return whole("no interfaces are kept");
+    if (S.old.h && ON("command") &&
+        (S.old.h->config.a != S.config.a || S.old.h->config.b != S.config.b))
+        store_free();
+    if (!S.old.h) return whole("no interfaces are kept");
     const char *why = find_changes();
     if (why) return whole(why);
     if (!make_slice()) return false;
@@ -1198,5 +1307,11 @@ void iron_check_ifaces_whole(Iron_Program *program, const Iron_BorrowResult *bor
 }
 bool iron_check_ifaces_end(void) { return true; }
 bool iron_check_ifaces_verifying(void) { return false; }
+void iron_check_ifaces_expect(void) {}
+bool iron_check_ifaces_imports(const char *source, size_t skip, Iron_Arena *arena,
+                               const char ***names) {
+    (void)source; (void)skip; (void)arena; (void)names;
+    return false;
+}
 
 #endif
