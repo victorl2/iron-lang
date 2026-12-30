@@ -1306,6 +1306,9 @@ typedef struct Window {
      * each use, and what the window around this one knows of them. */
     const struct Renewal *renewals;   /* stb_ds */
     const unsigned char *renewed_in;
+    /* (With `beside` and `renewals`.) Where which of those locks may be another
+     * one than when the task started. */
+    Iron_LockRenewed **renewed_at;    /* stb_ds */
     /* (With `again`.) The place that the start sends: the window ends where
      * another object may be put there. */
     struct SentPlace *place;
@@ -4447,6 +4450,8 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
         if (w->emptied && n != w->start && lock_emptied(w->names, w->emptied, n)) s->active = false;
         if (!s->active || !iron_flow_final(f)) return;
         arrput(*w->beside, n);
+        for (ptrdiff_t i = 0; w->renewed_at && i < arrlen(w->renewals); i++)
+            if (window_renewed(w, s)[i]) arrput(*w->renewed_at, ((Iron_LockRenewed){ n, w->renewals[i].decl, w->renewals[i].name }));
         if (iron_borrow_run_block(n)) return;
         CallArgs called = call_args(w->c->summaries, n);
         callback_access(w, s, n, &called);
@@ -9495,14 +9500,24 @@ static Window window(Ctx *c, Iron_Node *root, const Iron_Node *start,
     return run_window(w, root);
 }
 
+/* The locks of the function (stb_ds) whose names may name another one later. */
+static const Renewal *renewals_of_locks(const Iron_Symbol *const *locks) {
+    Renewal *out = NULL;
+    for (ptrdiff_t i = 0; i < arrlen(locks); i++)
+        if (locks[i]->decl_node) arrput(out, ((Renewal){ locks[i]->decl_node, locks[i]->name }));
+    return out;
+}
+
 void iron_borrow_spawn_window(Iron_BorrowFunc *fn, Iron_Program *program,
                               const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               const _Atomic bool *cancel_flag, Iron_Node *root, Iron_Node *spawn,
-                              Iron_Node ***beside) {
+                              Iron_Node ***beside, const Iron_Symbol *const *locks, Iron_LockRenewed **renewed) {
     Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena,
               .cancel = cancel_flag };
-    Window w = { .c = &c, .start = spawn, .beside = beside };
+    const Renewal *renewals = renewals_of_locks(locks);
+    Window w = { .c = &c, .start = spawn, .beside = beside, .renewals = renewals, .renewed_at = renewed };
     (void)run_window(w, root);
+    arrfree(renewals);
     ctx_release(&c);
 }
 
@@ -9521,16 +9536,19 @@ static bool left_running(Ctx *c, const Iron_Node *start, bool by_result, bool *h
 bool iron_borrow_start_window(Iron_BorrowFunc *fn, Iron_Program *program,
                               const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               const _Atomic bool *cancel_flag, Iron_Node *const *around, const Iron_Node *start,
-                              bool by_result, bool *handed, Iron_Node ***beside) {
+                              bool by_result, bool *handed, Iron_Node ***beside, const Iron_Symbol *const *locks,
+                              Iron_LockRenewed **renewed) {
     Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena, .cancel = cancel_flag };
     for (ptrdiff_t i = 1; i < arrlen(around); i++) arrput(c.scopes, around[i]);
     bool left = left_running(&c, start, by_result, handed);
     if (beside) {
+        const Renewal *renewals = renewals_of_locks(locks);
         Window w = { .c = &c, .start = start, .beside = beside, .callee = start->kind != IRON_NODE_SPAWN,
-                     .ends_by_result = by_result };
+                     .ends_by_result = by_result, .renewals = renewals, .renewed_at = renewed };
         /* (The caller of a lambda has the handle that it returns.) */
         Iron_Node *in = arrlast(around);
         (void)run_window(w, *handed && in->kind == IRON_NODE_LAMBDA ? in : NULL);
+        arrfree(renewals);
     }
     ctx_release(&c);
     return left;
