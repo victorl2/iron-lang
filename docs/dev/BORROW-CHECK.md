@@ -4407,6 +4407,25 @@ A read is followed the same way (#3970): `k().v` is
 `reads-within(k.*Cell)`. A lambda that returns `b.a` for a captured `b` hands
 out what `b` leads to, so the facts reach the parameter `b` of the function
 around it.
+A store into the result is one into what the function returned (#4024):
+`k().a = v`, `k().list.push(v)` and `st(k, v)`, where `st` does
+`g().a = a`, put `v` in `h` when `k` returns `h`. `store_into_result` records
+it under the function value, with the field below the call, and `spread`
+carries it from there to the locals that the lambda returns, as from `q` to
+`h` after `val q = h`. It is not read back from the function value itself
+(`Value.result`): a lambda that makes a new object each time has it in none of
+the later ones, and neither has a local of the lambda when it is asked about as
+the result of another call (`Value.returned`). A store into a new object that
+has no name (`keep(xs, shared Hold(a)).a = v`) is kept under the expression that
+makes it. In a callee it is `hands-part(a>g)` of the function
+parameter `g`, the item that `g(a)` has too: for a function that has
+parameters the caller cannot tell the two apart, so what `g` returns may have
+`a` in it when its type can, and the field is not kept. A call through an
+interface (`s.st(h, a)`, where an implementor does `h.a = a`) stores what the
+joined summary says, one argument in another too, and any argument that fits
+when an implementor may be out of view; before, only the receiver was taken to
+keep what the call is given. `tests/integration/result_store_matrix.py`
+crosses the ways to come to the object with the ways to store into it.
 
 An object a value in a lock reaches and the code outside names too is followed
 since #3700 (below).

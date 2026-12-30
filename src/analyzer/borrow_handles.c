@@ -39,7 +39,9 @@
  * (#3699). `k().v = 3` and `f(k())`, for a parameter `k`, are facts of that
  * parameter, `writes-shared(k)` and `hands-part(k>f)`: the caller, who knows
  * the function it gave, reads them as facts of what that one returns
- * (`ask_function`). What a function value captured is not asked about: the
+ * (`ask_function`). A store into the result, `k().a = v`, is one into
+ * what the function returned (#4024): it is kept under the function value and
+ * goes from there to the locals that a lambda returns (`spread`). What a function value captured is not asked about: the
  * body of a lambda is read where it is written.
  *
  * A lock, a channel or an atomic orders its users: what comes out of one is
@@ -93,6 +95,8 @@ typedef struct {
     bool                     received_global;   /* what came out of one of a global; `expr` is NULL */
     bool                     sent_global;       /* a callee sent an object of a global there; `expr` is NULL */
     bool                     kept;     /* VALUE_INTO: in a lock or a channel there (Handles.ended) */
+    bool                     result;   /* VALUE_INTO, of a function value: in what it returned (is_result_store) */
+    const Iron_Node         *returned; /* VALUE_INTO, of a local of this lambda: in what a call of it returned */
     int                      seq;      /* where it is given, in the order of the walk */
 } Value;
 
@@ -110,6 +114,7 @@ typedef struct {
     const char      *name, *field;
     const char      *way;
     int              ask, seq;
+    const Iron_Node *returning;
     const void      *object;        /* of READ_ALL: whose reads the question is for */
     const char      *object_name;
 } SeenKey;
@@ -126,6 +131,7 @@ typedef struct {
 
 typedef struct { char *key; int value; } WayMap;
 typedef struct { const Iron_Node *key; int value; } DeclSet;
+typedef struct { const Iron_Node *key; const Iron_Node *value; } BodyMap;
 
 typedef struct {
     const Iron_Node            *decl;
@@ -139,6 +145,8 @@ typedef struct {
     const Iron_Node           **returns; /* stb_ds */
     int                        *return_seqs; /* stb_ds, beside `returns` */
     const Iron_Node           **bodies;  /* stb_ds: closures around the node */
+    BodyMap                    *body_of; /* stb_ds: of a local, the closure it is declared in */
+    const Iron_Node            *returning; /* the lambda whose result is asked about */
     Scope                      *scopes;  /* stb_ds, in the order they start */
     int                         scope;   /* the one around the node, or -1 */
     int                         seq;     /* the number of the node met */
@@ -549,6 +557,16 @@ static bool holds_at(const Handles *h, const Value *values, const char *name, in
     return true;
 }
 
+/* `k().h = x` is kept under `k`, or under the lambda, for `spread` alone, which
+ * takes it to what the function returns: `func() -> shared Hold { return
+ * shared Hold(a) }` returns another object each time, and `x` is in none of
+ * the later ones. A parameter keeps it, since what the function returns is not
+ * known there. */
+static bool is_result_store(const Iron_Node *decl, const Iron_Type *t) {
+    return decl->kind == IRON_NODE_LAMBDA ||
+           ((decl->kind == IRON_NODE_VAL_DECL || decl->kind == IRON_NODE_VAR_DECL) && given_back(t));
+}
+
 static void add_value(Handles *h, const Iron_Node *decl, Value v) {
     if (!decl || (!v.expr && !v.global && !v.received_global && !v.sent_global)) return;
     v.seq = h->seq;
@@ -585,8 +603,8 @@ static bool is_global(const Iron_Node *d) {
     return d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global;
 }
 
-/* The first field below the local a place starts at; NULL when the first
- * step is not one. */
+/* The first field below the local, or the call, a place starts at; NULL when
+ * the first step is not one. */
 static const char *first_field(const Iron_Node *e) {
     const char *field = NULL;
     while (e) {
@@ -600,7 +618,7 @@ static const char *first_field(const Iron_Node *e) {
                    ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
             e = ((const Iron_UnaryExpr *)e)->operand;
         } else {
-            return e->kind == IRON_NODE_IDENT ? field : NULL;
+            return e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_CALL ? field : NULL;
         }
     }
     return NULL;
@@ -650,13 +668,54 @@ static bool storable(Handles *h, const Value *v) {
     return yes;
 }
 
+static bool holds_lock(const Iron_Type *t, int depth);
+
+/* Can `v` be stored in what a function of the type returns? */
+static bool result_may_hold(const Iron_Type *function, const Value *v) {
+    const Iron_Type *t = given_back(function);
+    while (given_back(t)) t = given_back(t);
+    if (!t || (iron_borrow_type_inert(t) && !holds_lock(t, 0))) return false;
+    const void *object = v->expr && !v->received && !v->channel ? object_behind(type_of(v->expr)) : NULL;
+    return !object || iron_borrow_type_may_hold(t, object);
+}
+
+/* A new value, written where it is used. (One made by a call has the call.) */
+static bool is_made_here(const Iron_Node *n) {
+    return n->kind == IRON_NODE_RC || n->kind == IRON_NODE_HEAP || n->kind == IRON_NODE_CONSTRUCT ||
+           n->kind == IRON_NODE_ARRAY_LIT;
+}
+
 /* `same(q).h = x`, `m.get(1).put(x)`: a store into what the call `n` gives.
  * It is in the result, and in whatever the result came out of. */
 static void store_into_result(Handles *h, const Iron_Node *n, Value v) {
+    if (n && n->kind == IRON_NODE_LAMBDA) {
+        /* A callee stores into what the function it is given returns. */
+        v.how = VALUE_INTO;
+        v.name = v.field = NULL;
+        v.shared = true;
+        v.result = true;
+        if (result_may_hold(type_of(n), &v) && storable(h, &v)) add_value(h, n, v);
+        return;
+    }
+    if (n && is_made_here(n)) {
+        /* `keep(xs, shared Hold(a)).h = x`: the new object has no name yet. */
+        v.how = VALUE_INTO;
+        v.name = v.field = NULL;
+        v.shared = true;
+        v.result = false;
+        if (storable(h, &v)) add_value(h, n, v);
+        return;
+    }
     if (!n || (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL)) return;
     v.how = VALUE_INTO;
-    v.name = v.field = NULL;
+    v.name = NULL;
     v.shared = true;
+    /* `k().h = x`: in what the function `k` returns, under that field (#4024).
+     * (A function value has no fields: one under its name is of its result.) */
+    if (n->kind == IRON_NODE_CALL && given_back(type_of(((const Iron_CallExpr *)n)->callee)))
+        store_into(h, ((const Iron_CallExpr *)n)->callee, v, false);
+    v.field = NULL;
+    v.result = false;
     if (storable(h, &v)) add_value(h, n, v);
     Call c;
     call_of(h, n, &c);
@@ -678,8 +737,14 @@ static void store_into_result(Handles *h, const Iron_Node *n, Value v) {
 static void store_into(Handles *h, const Iron_Node *place, Value v, bool whole) {
     if (v.kept) place = lock_place(place);
     const Iron_Symbol *sym = root_of(place);
-    if (!sym) store_into_result(h, root_expr(place), v);
-    if (!sym || is_global(sym->decl_node)) return;
+    if (!sym) {
+        const Iron_Node *from = root_expr(place);
+        const char *below = place == from ? v.field : first_field(place);
+        v.field = below && *below != '*' ? below : NULL;
+        store_into_result(h, from, v);
+        return;
+    }
+    if (is_global(sym->decl_node)) return;
     while (whole && place->kind == IRON_NODE_UNARY) place = ((const Iron_UnaryExpr *)place)->operand;
     v.how = whole && place->kind == IRON_NODE_IDENT ? VALUE_PART : VALUE_INTO;
     v.name = sym->name;
@@ -688,6 +753,7 @@ static void store_into(Handles *h, const Iron_Node *place, Value v, bool whole) 
     const char *field = v.field && *v.field != '*' ? v.field : NULL;
     while (place->kind == IRON_NODE_UNARY) place = ((const Iron_UnaryExpr *)place)->operand;
     v.field = place->kind == IRON_NODE_IDENT ? field : first_field(place);
+    v.result = place->kind == IRON_NODE_IDENT && is_result_store(sym->decl_node, type_of(place));
     if (storable(h, &v)) add_value(h, sym->decl_node, v);
 }
 
@@ -848,6 +914,23 @@ static void call_values(Handles *h, const Iron_Node *n) {
                 if (from != to && may_keep(&c, c.args[from].slot) &&
                     holds_lock(type_of(c.args[to].expr), 0))
                     store_into(h, c.args[to].expr, (Value){ .how = VALUE_INTO, .shared = true, .kept = true, .expr = c.args[from].expr }, false);
+        } else if (c.joined && c.args[to].expr != c.recv) {
+            /* `s.st(h, a)`, where an implementor does `h.a = a` (#4024): what
+             * they do together. One that is not in view may do it as well.
+             * (The receiver may keep every argument: below.) */
+            const Iron_Type *there = type_of(c.args[to].expr);
+            for (ptrdiff_t from = 0; from < count; from++) {
+                const Iron_Node *x = c.args[from].expr;
+                bool hands = (iron_borrow_summary_param(c.s, c.args[from].slot)->hands & slot_bit(c.args[to].slot)) != 0;
+                const void *object = object_behind(type_of(x));
+                if (!hands && !c.s->all_in_view && x != c.recv && object)
+                    hands = through_handle(c.args[to].expr) && iron_borrow_type_may_hold(there, object) && object_behind(there) != object;
+                if (from != to && hands)
+                    store_into(h, c.args[to].expr, (Value){ .how = VALUE_INTO, .shared = true, .expr = x }, whole);
+            }
+            for (int g = 0; g < c.s->handed_global_count; g++)
+                if (c.s->handed_globals[g].hands & slot_bit(c.args[to].slot))
+                    store_into(h, c.args[to].expr, (Value){ .how = VALUE_INTO, .shared = true, .global = &c.s->handed_globals[g] }, whole);
         } else if (c.recv && c.args[to].expr == c.recv && is_channel(type_of(c.recv))) {
             if (n->kind == IRON_NODE_METHOD_CALL && iron_channel_sends(((const Iron_MethodCallExpr *)n)->method) && count > 1)
                 store_into(h, c.recv, (Value){ .how = VALUE_INTO, .shared = true, .expr = c.args[1].expr, .sent = true }, false);
@@ -915,6 +998,8 @@ static void leave(Handles *h, const Iron_Node *n) {
 static bool values_visit(Iron_Visitor *v, Iron_Node *n) {
     Handles *h = v->ctx;
     enter(h, n);
+    if ((n->kind == IRON_NODE_VAL_DECL || n->kind == IRON_NODE_VAR_DECL) && arrlen(h->bodies))
+        hmput(h->body_of, n, arrlast(h->bodies));
     switch ((int)n->kind) {
         case IRON_NODE_VAL_DECL: {
             const Iron_ValDecl *d = (const Iron_ValDecl *)n;
@@ -1002,28 +1087,86 @@ static void values_post(Iron_Visitor *v, Iron_Node *n) {
     leave(h, n);
 }
 
-typedef struct { const Iron_Symbol **out; } Named;
+/* The locals an expression names, the new values its calls are given, and the
+ * functions written in it: a store under what the expression gives may be one
+ * into each of these, or into what the function returns. */
+typedef struct { const Iron_Node *decl; const char *name; const Iron_Type *type; } NamedDecl;
+typedef struct { const Handles *h; NamedDecl *out; } Named;
+
+static void add_made(Named *s, const Iron_Node *e) {
+    if (e && is_made_here(e)) arrput(s->out, ((NamedDecl){ e, NULL, type_of(e) }));
+}
 
 static bool named_visit(Iron_Visitor *v, Iron_Node *n) {
     Named *s = v->ctx;
+    if (n->kind == IRON_NODE_LAMBDA) arrput(s->out, ((NamedDecl){ n, NULL, type_of(n) }));
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) return false;
+    /* `k(shared Hold(a))`: the result may be the new object, which has no name. */
+    if (n->kind == IRON_NODE_CALL && !makes_object(s->h, n)) {
+        const Iron_CallExpr *c = (const Iron_CallExpr *)n;
+        for (int i = 0; i < c->arg_count; i++) add_made(s, c->args[i]);
+    } else if (n->kind == IRON_NODE_METHOD_CALL && !makes_object(s->h, n)) {
+        const Iron_MethodCallExpr *c = (const Iron_MethodCallExpr *)n;
+        add_made(s, c->object);
+        for (int i = 0; i < c->arg_count; i++) add_made(s, c->args[i]);
+    }
     if (n->kind != IRON_NODE_IDENT) return true;
     const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
     if (sym && sym->decl_node && sym->name && sym->sym_kind != IRON_SYM_TYPE && !is_global(sym->decl_node) &&
         sym->decl_node->kind != IRON_NODE_FUNC_DECL)
-        arrput(s->out, sym);
+        arrput(s->out, ((NamedDecl){ sym->decl_node, sym->name, type_of(n) }));
     return true;
 }
 
 static bool has_value(const Value *values, const Value *v) {
     for (ptrdiff_t i = 0; i < arrlen(values); i++)
         if (values[i].how == VALUE_INTO && values[i].expr == v->expr && values[i].global == v->global &&
-            values[i].seq == v->seq && values[i].kept == v->kept && values[i].sent == v->sent && values[i].held == v->held && values[i].channel == v->channel && values[i].received == v->received &&
+            values[i].seq == v->seq && values[i].kept == v->kept && values[i].result == v->result && values[i].returned == v->returned && values[i].sent == v->sent && values[i].held == v->held && values[i].channel == v->channel && values[i].received == v->received &&
             values[i].received_global == v->received_global && values[i].sent_global == v->sent_global &&
             (!values[i].name || (v->name && strcmp(values[i].name, v->name) == 0)) &&
             (!values[i].field || (v->field && strcmp(values[i].field, v->field) == 0)))
             return true;
     return false;
+}
+
+/* Is `decl` a parameter of the lambda? */
+static bool is_param_of(const Iron_Node *lambda, const Iron_Node *decl) {
+    if (lambda->kind != IRON_NODE_LAMBDA) return false;
+    const Iron_LambdaExpr *l = (const Iron_LambdaExpr *)lambda;
+    for (int i = 0; i < l->param_count; i++)
+        if (l->params[i] == decl) return true;
+    return false;
+}
+
+/* `k()`: the function value called, when nothing else is named. */
+static const Iron_Node *called_alone(const Iron_Node *e) {
+    if (e->kind != IRON_NODE_CALL || ((const Iron_CallExpr *)e)->arg_count) return NULL;
+    const Iron_Node *f = ((const Iron_CallExpr *)e)->callee;
+    if (!f || !given_back(type_of(f))) return NULL;
+    return f->kind == IRON_NODE_IDENT || f->kind == IRON_NODE_LAMBDA ? f : NULL;
+}
+
+/* `o.c = x` for a value `o` of type `t`, where a function that returns
+ * `result` is met in what `o` was made of: is it certain that the store is not
+ * in what the function returns? When `o` is no object that it can lead to and
+ * the place can only be the field itself, or an item of a list there: what is
+ * behind the field has no room for another `x`. */
+static bool is_own_field(const Iron_Type *t, const char *field, const Iron_Type *result, const Value *v) {
+    const void *stored = v->expr && !v->received && !v->channel ? object_behind(type_of(v->expr)) : NULL;
+    t = behind(t);
+    if (!field || *field == '*' || !stored || !t || t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
+    while (given_back(result)) result = given_back(result);
+    if (!result || iron_borrow_type_may_hold(result, t->object.decl)) return false;
+    const Iron_Type *in = bare(iron_borrow_way_type(t, field));
+    if (in && in->kind == IRON_TYPE_ARRAY) in = in->array.elem;
+    if (!in || object_behind(in) != stored) return false;
+    const Iron_ObjectDecl *od = stored;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+        if (!ft || iron_borrow_type_may_hold(ft, stored)) return false;
+    }
+    return true;
 }
 
 /* After `val q = p`, what is stored behind a handle under `q` is under `p`
@@ -1039,10 +1182,10 @@ static void spread(Handles *h) {
     while (arrlen(work)) {
         Item it = arrpop(work);
         ptrdiff_t at = hmgeti(h->values, it.decl);
-        Named s = { NULL };
+        Named s = { h, NULL };
         for (ptrdiff_t k = 0; at >= 0 && k < arrlen(h->values[at].value); k++) {
             const Value *from = &h->values[at].value[k];
-            if (!from->expr || from->expr == it.v.expr ||
+            if (!from->expr || from->expr == it.v.expr || (from->how == VALUE_INTO && from->result) ||
                 (from->name && it.v.name && strcmp(from->name, it.v.name) != 0) ||
                 !(from->expr->kind == IRON_NODE_SPAWN ||
                   (it.v.sent || it.v.held || it.v.channel || orders(type_of(it.v.expr))
@@ -1050,14 +1193,26 @@ static void spread(Handles *h) {
                              : carries(h, type_of(from->expr))) ||
                   (it.v.kept && orders(type_of(from->expr)))))
                 continue;
-            bool same = from->how == VALUE_WHOLE && from->expr->kind == IRON_NODE_IDENT;
+            bool same = from->how == VALUE_WHOLE &&
+                        (from->expr->kind == IRON_NODE_IDENT || from->expr->kind == IRON_NODE_LAMBDA);
+            const Iron_Node *alone = from->how == VALUE_WHOLE ? called_alone(from->expr) : NULL;
+            if (alone) same = true;
             Iron_Visitor v = { &s, named_visit, NULL };
             iron_ast_walk((Iron_Node *)from->expr, &v);
             for (ptrdiff_t i = 0; i < arrlen(s.out); i++) {
                 Value to = it.v;
-                to.name = s.out[i]->name;
+                to.name = s.out[i].name;
                 if (!same) to.field = NULL;
-                const Iron_Node *decl = s.out[i]->decl_node;
+                const Iron_Node *decl = s.out[i].decl;
+                to.result = is_result_store(decl, s.out[i].type);
+                /* (What the call gave it for the parameter has it already.) */
+                if (it.v.result && is_param_of(it.decl, decl)) continue;
+                /* `val z = shared Hold(a)` and `return z`: the next call has another `z`. */
+                const Iron_Node *of = it.decl->kind == IRON_NODE_LAMBDA ? it.decl : it.v.returned;
+                ptrdiff_t in = of ? hmgeti(h->body_of, decl) : -1;
+                to.returned = in >= 0 && h->body_of[in].value == of ? of : NULL;
+                if (decl->kind == IRON_NODE_LAMBDA && is_own_field(type_of(from->expr), it.v.field, s.out[i].type, &it.v)) continue;
+                if (decl->kind == IRON_NODE_LAMBDA && !result_may_hold(type_of(decl), &to)) continue;
                 ptrdiff_t have = hmgeti(h->values, decl);
                 if (have >= 0 && has_value(h->values[have].value, &to)) continue;
                 int seq = h->seq;
@@ -1138,6 +1293,7 @@ static bool first_time(Handles *h, const Iron_Node *decl, const char *name, cons
     k.field = field;
     k.way = h->way;
     k.ask = (int)what + (h->received ? 32 : 0) + (h->only_received ? 64 : 0) + (h->ended ? 128 : 0);
+    k.returning = h->returning;
     k.seq = h->asked;
     if (h->way && h->read_steps >= READ_STEPS_MAX) {
         k.object = h->object;
@@ -1160,6 +1316,8 @@ static void ask_only_received(Handles *h, const Iron_Node *e);
 static void ask_values(Handles *h, const Iron_Node *decl, const char *name, const char *field, Ask what) {
     if (!first_time(h, decl, name, field, what)) return;
     ptrdiff_t at = hmgeti(h->values, decl);
+    const Iron_Node *returning = h->returning;
+    if (decl->kind == IRON_NODE_LAMBDA) h->returning = decl;
     for (ptrdiff_t i = 0; at >= 0 && i < arrlen(h->values[at].value); i++) {
         Value v = h->values[at].value[i];
         if (v.name && name && strcmp(v.name, name) != 0) continue;
@@ -1169,6 +1327,7 @@ static void ask_values(Handles *h, const Iron_Node *decl, const char *name, cons
             /* The object may have been given it after this name was read. */
             if (!before(h, v.seq, h->now)) continue;
             if (v.kept && !h->ended) continue;
+            if (v.result || (v.returned && v.returned == h->returning)) continue;
         } else if (!holds_at(h, h->values[at].value, name, v.seq, h->asked)) {
             continue;
         }
@@ -1202,11 +1361,13 @@ static void ask_values(Handles *h, const Iron_Node *decl, const char *name, cons
         h->asked = asked;
         h->way = way;
     }
+    h->returning = returning;
 }
 
 /* The field `field` of the value `object`. */
 static void ask_field(Handles *h, const Iron_Node *object, const char *field, Ask what) {
     const Iron_Node *e = object;
+    if (e && is_made_here(e)) ask_values(h, e, NULL, NULL, ASK_WITHIN);
     while (e && (e->kind == IRON_NODE_RC || e->kind == IRON_NODE_HEAP))
         e = e->kind == IRON_NODE_RC ? ((const Iron_RcExpr *)e)->inner : ((const Iron_HeapExpr *)e)->inner;
     if (e && e->kind == IRON_NODE_CONSTRUCT && ((const Iron_ConstructExpr *)e)->desugared)
@@ -1554,6 +1715,7 @@ static void ask_part(Handles *h, const Iron_Node *e, Ask what) {
         return;
     }
     if (what != ASK_STORAGE && e->kind != IRON_NODE_UNARY && !carries(h, type_of(e))) return;
+    if (what == ASK_WITHIN && is_made_here(e)) ask_values(h, e, NULL, NULL, what);
     switch ((int)e->kind) {
         case IRON_NODE_IDENT: {
             const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
@@ -1650,6 +1812,7 @@ static void ask_part(Handles *h, const Iron_Node *e, Ask what) {
 static void begin(Handles *h, const void *object) {
     h->object = object;
     h->now = h->asked = h->seq;
+    h->returning = NULL;
     hmfree(h->seen);
     h->seen = NULL;
     arrsetlen(h->found, 0);
@@ -2500,6 +2663,7 @@ static void run(Handles *h) {
     hmfree(h->seen_all);
     shfree(h->ways);
     hmfree(h->given);
+    hmfree(h->body_of);
     arrfree(h->found);
 }
 
