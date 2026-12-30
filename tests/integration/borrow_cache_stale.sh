@@ -70,6 +70,47 @@ grep -q 'E0376' plain.txt || { cat plain.txt; fail "uncached: no E0376"; }
 "${IRON}" check > warm.txt 2>&1 && fail "a warm cache accepted a call that reaches Keep.get"
 cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "warm and uncached differ"; }
 
+# ── Another function puts an object in two locks (#3700) ──────────────────
+# `main` names no lock: its two calls are ordered while every value the
+# program puts in a lock is new. `other` is called by nobody `main` calls.
+locks_with() {   # $1: what `other` puts in the second lock
+    cat > src/main.iron <<IRON
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object En {
+    val a: Mutex[shared Cell]
+    val b: Mutex[shared Cell]
+    readonly func hit(k: Int) {
+        if k == 0 { self.a.lock().get().v += 1 } else { self.b.lock().get().v += 1 }
+    }
+}
+func other() -> Int {
+    val c = shared Cell(0)
+    val e = shared En(Mutex(c), Mutex($1))
+    e.hit(0)
+    return 1
+}
+func main() {
+    val e = shared En(Mutex(shared Cell(0)), Mutex(shared Cell(0)))
+    val t = spawn("t") {
+        e.hit(0)
+        return 1
+    }
+    e.hit(1)
+    println("{await t}")
+}
+IRON
+}
+locks_with "shared Cell(1)"
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "locks: the first program was rejected"; }
+locks_with "c"
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "locks, uncached: one object in two locks was accepted"
+grep -q 'E0379' plain.txt || { cat plain.txt; fail "locks, uncached: no E0379"; }
+"${IRON}" check > warm.txt 2>&1 && fail "locks: a warm cache kept the answer of before"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "locks: warm and uncached differ"; }
+
 # ── A function reached through a `val` changes what it does (#1763) ───────
 # `walk` and `main` are not edited. `walk` calls `helper` through a `val`
 # in a loop over `items`; `each` runs what it is given through a `val`
@@ -522,6 +563,197 @@ grep -q 'E0377' plain.txt || { cat plain.txt; fail "ended: uncached, no E0377"; 
 "${IRON}" check > warm.txt 2>&1 && fail "ended: a warm cache accepted"
 cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "ended: warm and uncached differ"; }
 
+# ── A callee uses what it put in a lock (#3866) ─────────────────────────────
+# `main` is what it was. What its call does beside the lock is said by the
+# function two calls away.
+kept_with() {   # $1, $2: the last two statements of `put`
+    cat > src/main.iron <<IRON
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Bx { val m: Mutex[shared Cell] }
+func put(b: shared Bx) {
+    val c = shared Cell(0)
+    $1
+    $2
+}
+func outer(b: shared Bx) { put(b) }
+func main() {
+    val b = shared Bx(Mutex(shared Cell(0)))
+    val t = spawn("t") {
+        outer(b)
+        return 1
+    }
+    b.m.lock().get().v += 1
+    println("{await t}")
+}
+IRON
+}
+kept_with "c.v += 1" "b.m.lock().set(c)"
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "kept: the first program was rejected"; }
+kept_with "b.m.lock().set(c)" "c.v += 1"
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "kept: uncached, accepted"
+grep -q 'E0379' plain.txt || { cat plain.txt; fail "kept: uncached, no E0379"; }
+"${IRON}" check > warm.txt 2>&1 && fail "kept: a warm cache accepted"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "kept: warm and uncached differ"; }
+kept_with "c.v += 1" "b.m.lock().set(c)"
+"${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "kept: a warm cache rejected the first program"; }
+
+# ── A function given by name to a method of a list (#3897) ─────────────────
+# `main` and `work` are what they were: what `work` does with an element is said
+# by the function it calls. In the second round a `drop` block makes the call.
+staged_with() {   # $1: the body of `deep`, $2: what the task runs
+    cat > src/main.iron <<IRON
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Ends {
+    val l: [shared Cell]
+    init(l: [shared Cell]) { self.l = l.copy() }
+    drop { self.l.forEach(work) }
+}
+var cur = shared Cell(0)
+func peek() -> Int { return cur.v }
+func deep(c: shared Cell) { $1 }
+func work(c: shared Cell) { deep(c) }
+func main() {
+    val c = shared Cell(0)
+    $3
+    val xs = [c]
+    val t = spawn("t") {
+        $2
+        return 1
+    }
+    println("{peek()}")
+    println("{await t}")
+}
+IRON
+}
+for run in 'xs.forEach(work)' 'val e = Ends(xs.copy())'; do
+    for way in 'val x = c.v|c.v += 1|cur = c' 'c.v += 1|cur = c|'; do
+        IFS='|' read -r fine wrong before <<< "${way}"
+        staged_with "${fine}" "${run}" "${before}"
+        "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "staged: the first program was rejected"; }
+        staged_with "${wrong}" "${run}" "${before}"
+        "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "staged: uncached, accepted"
+        grep -qE 'E0379|E0380' plain.txt || { cat plain.txt; fail "staged: uncached, no E0379"; }
+        "${IRON}" check > warm.txt 2>&1 && fail "staged: a warm cache accepted"
+        cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "staged: warm and uncached differ"; }
+        staged_with "${fine}" "${run}" "${before}"
+        "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "staged: a warm cache rejected the first program"; }
+    done
+done
+
+# ── What is on the channels that functions take from (#3707) ───────────────
+# `main` and what it calls by name are not edited: `on` still calls `go`. Then
+# `go` takes a job and uses it; or it sends one that is not new to a pool; or
+# nothing it does changes and a global channel is declared, whose items a
+# function that takes from some global channel may use.
+items_with() {   # $1: the body of `go`; $2: a declaration
+    cat > src/main.iron <<IRON
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Job {
+    val m: Mutex[shared Cell]
+    init(c: shared Cell) { self.m = Mutex(c) }
+    readonly func run() { self.m.lock().get().v += 1 }
+}
+object Other {
+    val m: Mutex[[Int]]
+    val n: shared Mutex[shared Far]
+}
+object Far {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+val kept = shared Job(shared Cell(1))
+val others = Channel[shared Other](4)
+$2
+func rd(c: shared Cell) -> Int { return c.v }
+func go(q: Channel[shared Job]) { $1 }
+func on(q: Channel[shared Job]) { go(q) }
+func other() { println("{others.recv().n.lock().get().v}") }
+func work(q: Channel[shared Job]) {
+    val x = q.recv()
+    x.run()
+}
+func beside() {
+    val c = shared Cell(0)
+    val q = Channel[shared Job](4)
+    q.send(shared Job(c))
+    val t = spawn("t") { return rd(c) }
+    on(q)
+    val never = 1
+    if never > 2 { other() }
+    println("{await t}")
+}
+func workers() {
+    val q = Channel[shared Job](4)
+    for i in range(2) { spawn("w") { work(q) } }
+    on(q)
+    on(q)
+}
+func main() {
+    beside()
+    workers()
+}
+IRON
+}
+first="q.send(shared Job(shared Cell(1)))"
+for edit in "q.recv().run()|" "q.send(kept)|" "${first}|val more = Channel[shared Job](4)"; do
+    items_with "${first}" ""
+    "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "items (${edit}): the first program was rejected"; }
+    items_with "${edit%|*}" "${edit#*|}"
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "items (${edit}): uncached, accepted"
+    grep -q 'E0379' plain.txt || { cat plain.txt; fail "items (${edit}): uncached, no E0379"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "items (${edit}): a warm cache accepted"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "items (${edit}): warm and uncached differ"; }
+    items_with "${first}" ""
+    "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "items (${edit}): a warm cache rejected the first program"; }
+done
+
+# `main` runs a function out of a list and does not name it. One function of that
+# type takes a job from a global channel, or only prints.
+hooks_with() {   # $1: the body of `go`
+    cat > src/main.iron <<IRON
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Job {
+    val m: Mutex[shared Cell]
+    init(c: shared Cell) { self.m = Mutex(c) }
+    readonly func run() { self.m.lock().get().v += 1 }
+}
+val jobs = Channel[shared Job](4)
+func rd(c: shared Cell) -> Int { return c.v }
+func go() { $1 }
+func hooks() -> [threadsafe func() -> Void] { return [go] }
+func fire(fs: [threadsafe func() -> Void]) {
+    for f in fs { f() }
+}
+func beside(fs: [threadsafe func() -> Void]) {
+    val c = shared Cell(0)
+    jobs.send(shared Job(c))
+    val t = spawn("t") { return rd(c) }
+    fire(fs)
+    println("{await t}")
+}
+func main() { beside(hooks()) }
+IRON
+}
+hooks_with 'println("go")'
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "hooks: the first program was rejected"; }
+hooks_with 'jobs.recv().run()'
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "hooks: uncached, accepted"
+grep -q 'E0379' plain.txt || { cat plain.txt; fail "hooks: uncached, no E0379"; }
+"${IRON}" check > warm.txt 2>&1 && fail "hooks: a warm cache accepted"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "hooks: warm and uncached differ"; }
+
 # ── Only the command line changes ─────────────────────────────────────────
 # The program is accepted with the checker off, and has an error with it on.
 ended_with "impl Step "
@@ -531,5 +763,57 @@ moded() {   # $1: the flag
 moded --no-borrow-check > cold.txt 2>&1 || { cat cold.txt; fail "mode: rejected with the checker off"; }
 moded --borrow-check=on > warm.txt 2>&1 && fail "mode: a table filled with the checker off hid an error"
 grep -q 'E0377' warm.txt || { cat warm.txt; fail "mode: no E0377"; }
+
+# ── What a call runs or keeps without a name for it (#3934) ───────────────
+# `main` is not edited, and its task makes the calls beside a write of the object.
+# First the hash of a key starts to read it; then `pour` starts to keep it in the
+# channel of the task, whose end runs a block that reads it.
+unnamed_with() {   # $1: what `hash` returns; $2: what `pour` sends
+    cat > src/main.iron <<IRON
+object Acc {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Key impl Hashable {
+    val n: Int
+    init(n: Int) { self.n = n }
+    pure func hash() -> Int { return $1 }
+    pure func equals(other: Hashable) -> Bool { return false }
+}
+object Has {
+    val a: shared Acc
+    init(a: shared Acc) { self.a = a }
+    drop { if self.a.v == -1 { println("x") } }
+}
+val cur = shared Acc(1)
+object W {
+    val a: shared Acc
+    init(a: shared Acc) { self.a = a }
+    func pour(c: shared Channel[Has]) { c.send(Has($2)) }
+}
+func bump() { cur.v += 1 }
+func main() {
+    val w = shared W(cur)
+    val t = spawn("t") {
+        var s = Set[Key]()
+        s.add(Key(1))
+        val c = shared Channel[Has](1)
+        w.pour(c)
+        return 1
+    }
+    bump()
+    println("{await t}")
+}
+IRON
+}
+for edit in "cur.v|shared Acc(2)" "1|self.a"; do
+    unnamed_with 1 "shared Acc(2)"
+    "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "unnamed (${edit}): the first program was rejected"; }
+    unnamed_with "${edit%|*}" "${edit#*|}"
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "unnamed (${edit}): uncached, accepted"
+    grep -q 'E0379' plain.txt || { cat plain.txt; fail "unnamed (${edit}): uncached, no E0379"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "unnamed (${edit}): a warm cache accepted"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "unnamed (${edit}): warm and uncached differ"; }
+done
 
 echo "borrow_cache_stale OK"

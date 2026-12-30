@@ -19,6 +19,8 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/scope.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/borrow_stub.h"
+#include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 
 #include <string.h>
@@ -77,6 +79,8 @@ static bool edge_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_IDENT) {
         const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
         if (sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node) add_edge(x, sym->decl_node);
+        /* And a global that holds functions: the function may run them. */
+        add_edge(x, iron_borrow_global_code(x->table, n));
     }
     if (x->blocks) {
         const Iron_Node **blocks = NULL;
@@ -95,6 +99,10 @@ static bool edge_visit(Iron_Visitor *v, Iron_Node *n) {
             }
         }
         add_edge(x, callee);
+        /* `s.add(k)`: the `hash` and `equals` of the key. */
+        const Iron_Node *keys[2];
+        if (iron_borrow_key_methods(x->table, n, keys))
+            for (int i = 0; i < 2; i++) add_edge(x, keys[i]);
     } else if (n->kind == IRON_NODE_CONSTRUCT) {
         const Iron_ConstructExpr *ce = (const Iron_ConstructExpr *)n;
         if (!ce->desugared && ce->type_name)
@@ -179,6 +187,9 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         }
     }
 
+    int codes = 0;
+    const Iron_Node *const *code = iron_borrow_global_codes(table, &codes);
+    for (int i = 0; i < codes; i++) add_node(&x, code[i], ((const Iron_FuncDecl *)code[i])->body);
     for (int i = 0; i < program->generic_template_count; i++) {
         Iron_Node *d = program->generic_templates[i];
         const Iron_BorrowSummary *s = iron_borrow_summary_of(table, d);
@@ -188,7 +199,21 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         add_node(&x, d, s->declared ? NULL : body);
         x.nodes[arrlen(x.nodes) - 1].symbolic = true;
     }
-    /* Which signatures each method implements. */
+    /* Which signatures each method implements, and whether those are all the
+     * methods a call of the signature can run. */
+    bool whole = iron_borrow_whole_program(program);
+    for (int i = 0; whole && i < program->decl_count; i++) {
+        const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)program->decls[i];
+        if (!id || id->kind != IRON_NODE_INTERFACE_DECL || !id->name ||
+            iron_stdlib_origin_classify(id->span.filename) != 0 ||
+            iron_borrow_is_library_stub(id->span.filename))
+            continue;
+        for (int m = 0; m < id->method_count; m++) {
+            Iron_BorrowSummary *s = id->method_sigs[m]
+                                        ? iron_borrow_summary_mut(table, id->method_sigs[m]) : NULL;
+            if (s && !s->declared) s->all_in_view = true;
+        }
+    }
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
         if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
@@ -207,6 +232,9 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
                     int impl = name ? node_of(&x, iron_borrow_method_decl(table, od->name, name))
                                     : -1;
                     if (impl >= 0 && node_of(&x, sig) >= 0) arrput(x.nodes[impl].sigs, sig);
+                    if (impl >= 0 && x.nodes[impl].body && !od->is_patch) continue;
+                    Iron_BorrowSummary *s = sig ? iron_borrow_summary_mut(table, sig) : NULL;
+                    if (s) s->all_in_view = false;
                 }
             }
         }
@@ -283,7 +311,8 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     /* Pop callees first on the initial walk. Only pending nodes occupy
      * the worklist. Each revisit follows growth in a finite set of facts. */
     for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
-    bool handles = iron_borrow_handles_matter(program);
+    bool handles = iron_borrow_handles_matter(program) || iron_borrow_channel_sends_matter(program);
+    bool items = iron_borrow_items_matter(program);
     while (arrlen(queue) > 0) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
         int at = arrpop(queue);
@@ -295,12 +324,25 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         if (handles && !x.nodes[at].symbolic)
             changed |= iron_borrow_handles_infer(x.nodes[at].decl, table,
                                                  iron_borrow_summary_mut(table, x.nodes[at].decl), arena);
+        if (items && !x.nodes[at].symbolic) {
+            Iron_BorrowSummary *own = iron_borrow_summary_mut(table, x.nodes[at].decl);
+            bool took = !own || own->takes_items;
+            changed |= iron_borrow_items_infer(x.nodes[at].decl, program, table, own, arena);
+            /* It may be the function that a value nothing names is: no edge
+             * leads to those that run one. */
+            for (int k = 0; !took && own->takes_items && k < (int)arrlen(x.nodes); k++) {
+                const Iron_BorrowSummary *s = iron_borrow_summary_of(table, x.nodes[k].decl);
+                if (s && s->asks_items) enqueue(&x, &queue, k);
+            }
+        }
         if (x.nodes[at].template)
             changed |= iron_borrow_summary_join(iron_borrow_summary_mut(table, x.nodes[at].decl),
                                                 iron_borrow_summary_of(table, x.nodes[at].template), arena);
         changed |= iron_borrow_task_infer(x.nodes[at].decl, x.nodes[at].body, table, arena, x.nodes[at].symbolic);
-        if (!x.nodes[at].symbolic)
+        if (!x.nodes[at].symbolic) {
             changed |= iron_borrow_task_objects_infer(x.nodes[at].decl, program, table, arena, cancel_flag);
+            changed |= iron_borrow_beside_infer(x.nodes[at].decl, program, table, arena, cancel_flag);
+        }
         iron_arena_free(&scratch);
         iron_borrow_summaries_set_caller(table, NULL);
         if (!changed) continue;
@@ -308,6 +350,8 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         for (int k = 0; k < (int)arrlen(x.nodes[at].callers); k++)
             enqueue(&x, &queue, x.nodes[at].callers[k]);
     }
+
+    iron_borrow_threads_forget();
 
     /* A function whose turn never came (a cancelled run) has a
      * summary that may lack facts, and so has every function that reads

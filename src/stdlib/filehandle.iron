@@ -127,7 +127,9 @@ patch object FileHandle {
 
     -- Closes the file now. The drop then does nothing, and a second close
     -- does nothing.
+    -- (the runtime closes under its own lock, by the stamp)
     //iron:caps io
+    //iron:summary none
     func close() {}
 
     -- The next bytes of the file, at most `max_bytes` of them (and at

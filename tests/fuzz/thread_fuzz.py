@@ -2,13 +2,13 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden]
     thread_fuzz.py suite IRONC OUTDIR [--part K/N]
                                              fixed seeds and the stored cases; with --part,
                                              part K of them (0 the stored cases, 1 to N the
                                              seeds of SUITE, at most PART_SEEDS each)
     thread_fuzz.py parts [N]                 list the parts; fails unless there are N
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -113,6 +113,14 @@ parallel `for` use hold such objects, and each element is reached through
 `get`: the turn's own is `xs.get(q)`. With `--mapped` too (#2575) each of
 those lists is the value of a map, `xs.get(0).get(q)`; the trees and the
 documented verdicts are the ones without it.
+
+With `--receivers` (#2453) every cell is a map behind a `shared` handle,
+written by `put` and read by `get_or`, and the globals that are cells are
+such maps, interface values and StringBuilders, changed and read by their
+methods: what changes the object is a call, which the rule must know to be
+one. The same trees, the same races and the same documented verdict; a
+setting of the whole run, as `--takes` is. `suite` runs it plain, with
+`--globals`, with `--parallel`, with `--turns` and in a default build.
 
 With `--objects` every `var` of a program holds an object, or an
 interface value, instead of an `Int` (#1829), and is written and read the
@@ -240,6 +248,14 @@ and with `--turns` a loop whose turns a lock could order),
 and a rejection is `ok` when the turns race or the documented rule
 rejects the marked program. `suite` runs it with `--parallel`, plain,
 with `--handles` and with `--wrapped`.
+
+With `--boxed` every lock that is made around a cell, or around an object
+that holds one, is the field of an object behind a `shared` handle (#3700),
+and a function that is given the lock is given that handle, or a guard of
+the lock. The trees, the races and the documented verdict are those of the
+program without it. `suite` runs it plain and with `--objects`. With
+`--hidden` the function is given a `threadsafe func` that captured the
+handle instead, in place, by a `val` or in a field (#3702).
 
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
@@ -2406,7 +2422,7 @@ def classify(ironc, outdir, name, prog):
             res['status'] = 'ok' if racy or said == 'reject' else 'strict'
         return res
     single = None
-    if prog.globals and prog.split and got in ('accept', 'reject'):
+    if prog.globals and prog.split and not tm.receivers() and got in ('accept', 'reject'):
         # the same program, each global declared on its own
         other = os.path.join(outdir, name + '_single.iron')
         with open(other, 'w') as f:
@@ -2468,7 +2484,7 @@ def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=Fa
         ('q' if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') + \
         ('y' if os.environ.get('THREAD_FUZZ_OWNED') == '1' else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + ('l' if tm.started() else '') + \
         ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
-        ('e' if tm.lent() else '') + \
+        ('e' if tm.lent() else '') + ('c' if tm.receivers() else '') + \
         ('s' if os.environ.get('THREAD_FUZZ_PROMISED') == '1' else '') + \
         ('f' if parallel else '') + ('p' if places else '') + ('u' if unfollowed else '') + ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
         ('h' if handles else 't')
@@ -2546,6 +2562,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
           (', lists that a map holds' if tm.mapped() else '') +
           (', cells made by a function' if tm.made() else '') +
           (', tasks started by a lambda' if tm.started() else '') +
+          (', cells that are maps' if tm.receivers() else '') +
           (', no marker and --borrow-check=off' if DEFAULT_BUILD() else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
@@ -2560,7 +2577,8 @@ NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '
            '1324_lock_holds_holder', '1343_lock_twice', '1722_destructured_sibling',
            '1829_awaited_then_read', '1763_threadsafe_field_under_lock',
            '1763_unfollowed_first_thread', '2168_awaited_then_written', '1830_turn_readers',
-           '1830_turn_own_object', '1830_turn_one_lock', '2175_reads_unwritten'}
+           '1830_turn_own_object', '1830_turn_one_lock',
+           '2175_reads_unwritten'}
 GAPS = {}
 
 
@@ -2599,11 +2617,13 @@ def cases(ironc, outdir, handles=False):
 # fails the group. `plain`: a MISSED, ELIDE or loose program, or more than 20
 # `other`; `split`: those and a SPLIT; `unmarked` (no marker and
 # `--borrow-check=off`, #2216): those of `plain` but loose, which a build
-# without the checker is allowed. A new group goes at the end of this list; when
+# without the checker is allowed; `private`: the same, for programs the checker follows
+# further than the model's statement of the rule (a box that holds new
+# objects and keeps them is a private object, 6.9.8). A new group goes at the end of this list; when
 # `thread_fuzz.py parts` then reports more parts, the count in
 # CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
 SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
-             'TURNS', 'POINTERS', 'STARTED', 'LENT', 'OWNED')
+             'TURNS', 'POINTERS', 'STARTED', 'LENT', 'RECEIVERS', 'BOXED', 'HIDDEN', 'OWNED')
 SUITE = [
     ((), {}, 400, 'plain'),
     ((), {'handles': True}, 400, 'plain'),
@@ -2677,6 +2697,19 @@ SUITE = [
     # and the turn's own element of a list that lends its elements
     (('LENT', 'ELEMENTS'), {'parallel': True}, 300, 'plain'),
     (('LENT', 'ELEMENTS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
+    # #2453: what changes the object is a call of a method.
+    (('RECEIVERS',), {}, 300, 'plain'),
+    (('RECEIVERS',), {'handles': True, 'globals_': True}, 300, 'plain'),
+    (('RECEIVERS',), {'globals_': True, 'blocks': True}, 200, 'plain'),
+    (('RECEIVERS',), {'parallel': True}, 300, 'plain'),
+    (('RECEIVERS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
+    (('RECEIVERS', 'TURNS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
+    # #3700: a lock reached through a `shared` handle to the object it is in.
+    (('BOXED',), {}, 250, 'private'),
+    (('BOXED',), {'objects': True}, 250, 'private'),
+    # #3702: the same, given as a `threadsafe func` that captured the handle.
+    (('BOXED', 'HIDDEN'), {}, 250, 'private'),
+    (('BOXED', 'HIDDEN'), {'objects': True}, 250, 'private'),
     # #3284: a turn's own element of a list global, beside every other use.
     (('OWNED',), {}, 400, 'plain'),
     (('OWNED', 'TURNS'), {'parallel': True}, 300, 'plain'),
@@ -2700,7 +2733,7 @@ def group_name(group):
 def group_failed(pred, tot):
     if tot.get('MISSED') or tot.get('ELIDE') or tot.get('NARROW') or tot.get('other', 0) > 20:
         return True
-    if pred != 'unmarked' and tot.get('loose'):
+    if pred not in ('unmarked', 'private') and tot.get('loose'):
         return True
     return pred == 'split' and bool(tot.get('SPLIT'))
 
@@ -2787,6 +2820,12 @@ def suite(ironc, outdir, jobs, which):
 def main(argv):
     if '--takes' in argv:
         os.environ['THREAD_FUZZ_TAKES'] = '1'
+    if '--receivers' in argv:
+        os.environ['THREAD_FUZZ_RECEIVERS'] = '1'
+    if '--boxed' in argv:
+        os.environ['THREAD_FUZZ_BOXED'] = '1'
+    if '--hidden' in argv:
+        os.environ['THREAD_FUZZ_BOXED'] = os.environ['THREAD_FUZZ_HIDDEN'] = '1'
     if '--lent' in argv:
         os.environ['THREAD_FUZZ_LENT'] = '1'
     if '--mapped' in argv:

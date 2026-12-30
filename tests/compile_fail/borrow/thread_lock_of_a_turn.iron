@@ -1,0 +1,26 @@
+-- B7: `m` is another lock on the second turn, and the task of the first may still
+-- run (#3703). The write is under `ms[1]`, the read of that task under `ms[0]`.
+object Cell {
+    var s: String
+    init(s: String) { self.s = s }
+}
+
+func name(i: Int) -> String { return "a string long enough to be on the heap {i}" }
+
+//iron:borrow
+func main() {
+    val c = shared Cell(name(0))
+    val ms = [shared Mutex(c), shared Mutex(c)]
+    for i in range(2) {
+        val m = ms[i]
+        for k in range(200000) { m.lock().get().s = name(k) }
+        spawn("t") {
+            var bad = 0
+            for k in range(200000) {
+                val x = m.lock().get().s
+                if not x.starts_with("a string long enough") { bad += 1 }
+            }
+            println("bad reads {bad}")
+        }
+    }
+}

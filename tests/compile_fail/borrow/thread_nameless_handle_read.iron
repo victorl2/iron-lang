@@ -1,0 +1,27 @@
+-- B7: a handle no binding names is read like any other: `pick().n` is a
+-- read of the cell `change` writes (#3706).
+object Cell {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func bump() { self.n += 1 }
+}
+
+val M = shared Cell(0)
+
+func pick() -> shared Cell { return M }
+
+func change() {
+    val h = M
+    for i in range(1000) { h.bump() }
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("t") {
+        var s = 0
+        for i in range(1000) { s += pick().n }
+        return s
+    }
+    change()
+    println("{await t >= 0}")
+}
