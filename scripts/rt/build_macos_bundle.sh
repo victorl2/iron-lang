@@ -39,6 +39,7 @@
 #   IRON_COMMIT      the short commit hash recorded in the manifest
 #                    (default: git rev-parse --short=8 HEAD)
 #   OPENSSL_VERSION  OpenSSL release for TLS (default 3.5.9)
+#   OPENSSL_SHA256   required for a different OpenSSL release
 #   OPENSSL_NO_ASM   1 builds OpenSSL's C fallbacks instead of its assembly
 #                    (several times slower, and their table-based AES is
 #                    not constant time; the default uses the assembly)
@@ -76,17 +77,16 @@ rm -rf "$dest" "$work"
 mkdir -p "$dest/lib" "$work/objs"
 
 # 1. OpenSSL, static, built once into a cache next to the output.
-openssl=${OPENSSL_VERSION:-3.5.9}
+. "$here/scripts/rt/openssl_source.sh"
 jobs=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}
 cache="$out/cache-$target"
 if [ "${OPENSSL_NO_ASM:-0}" = 1 ]; then asm_flag=no-asm asm_tag=noasm; else asm_flag="" asm_tag=asm; fi
 ossl_prefix="$cache/openssl-$openssl-$asm_tag-install"
-if [ ! -f "$ossl_prefix/lib/libssl.a" ]; then
+if ! openssl_cached "$ossl_prefix" || [ ! -f "$ossl_prefix/lib/libssl.a" ]; then
     echo "== openssl $openssl"
     mkdir -p "$cache"
-    rm -rf "$cache/openssl-$openssl"
-    curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-$openssl/openssl-$openssl.tar.gz" \
-        | tar -xz -C "$cache"
+    unpack_openssl "$cache"
+    rm -rf "$ossl_prefix"
     case "$arch" in arm64) ossl_target=darwin64-arm64-cc;; x86_64) ossl_target=darwin64-x86_64-cc;; esac
     ( cd "$cache/openssl-$openssl" &&
       CC="$clang --target=$triple -isysroot $sdk" AR="$tc/bin/llvm-ar" RANLIB="$tc/bin/llvm-ranlib" \
@@ -94,6 +94,7 @@ if [ ! -f "$ossl_prefix/lib/libssl.a" ]; then
           --prefix="$ossl_prefix" --openssldir=/etc/ssl > "$cache/configure.log" &&
       make -j "$jobs" build_libs > "$cache/build.log" && make install_dev > "$cache/install.log" ) \
         || { tail -30 "$cache/configure.log" "$cache/build.log" 2>/dev/null; exit 1; }
+    record_openssl_source "$ossl_prefix"
 fi
 
 # 2. The Iron runtime and stdlib. The same list as the other bundles and as

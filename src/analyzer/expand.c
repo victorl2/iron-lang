@@ -710,6 +710,7 @@ static Iron_Node *expand_expr_part(ExpandCtx *ctx, Iron_Node *node, bool type_ar
                 fa->field = ctx->field->name;
                 fa->reflected_field = NULL;
                 fa->is_generated = true;
+                fa->via_reflection = true;
                 ctx->changed++;
             }
             return node;
@@ -1110,7 +1111,9 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
             inner.field = field;
             inner.field_index = i;
             expand_block(&inner, copy);
-            ctx->changed += inner.changed + 1;
+            /* `inner` went on from the count of this one: it is the suffix of
+             * a generated name too. */
+            ctx->changed = inner.changed + 1;
             /* Each iteration owns its locals and runs its defers on exit. */
             arrput(*out, copy);
         }
