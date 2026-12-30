@@ -3860,6 +3860,29 @@ pass only adds findings, and what it does not follow it leaves:
   hashed into the key of a function with tasks, since they depend on bodies
   that its summary key does not have.
 
+**What is followed (#3849).** The turn is left at an expression the pass does
+not know, so what it knows decides which races a build without the checker
+sees. Beside calls, operators and the methods that change a list:
+
+- A slice, `to_list()`, `filter`, `keys()`, `values()` and `copy()` give a new
+  list with a copy of each element. A view does not: `v.slice(a, b)` is the
+  list with a start and a count (`V_VIEW`), and `v[i]`, `fill` and `copy_from`
+  reach the element of the list itself. So does the variable of a loop over a
+  view, and an element that `forEach`, `map`, `filter` or `reduce` lends its
+  function: what else changes it meanwhile makes it unknown (`Obj.either`).
+- A stage runs its function once for each element in the order of the list. The
+  optimizer fuses stages only where no program can tell.
+- A map or a set that the turn made has all its entries known (`Obj.whole`)
+  while every key is a number or a string as it is written. So `has`, `len`,
+  `remove` and a `find` that finds nothing are known. The order of the entries
+  is not said by the language: a loop over more than one of them runs as often
+  as there are entries, each with an unknown key and value. A loop over an
+  `unordered` list ends what is followed of the turn.
+- `x is T` and an arm of a `match` on an interface value ask which object is
+  behind it, as a method call does.
+- `try` on an `Err` ends the function there: `defer`s run and its guards end.
+  `take()` moves what a list or a map holds and leaves it empty.
+
 **With the locks they hold (#3829).** `borrow_turn_locks.c` says where *a*
 lock may be held, not which one. So a turn is followed through its guards,
 which last as section 7.3 of the manual says (to the end of the block, or of
@@ -3948,9 +3971,12 @@ are correct, which are run.
 Still accepted by a build without the checker though the turns race: what needs
 an order that is not tried (three turns that each stop half way), a lock that
 other code changes and that the turns count with, a fifth turn, and what lies
-behind a task, code out of view or the end of a value with a `drop` block.
+behind a task, code out of view or the end of a value with a `drop` block. #3868
+has more of them, each with a program.
 `turn_value_fuzz.py` holds the numbers against the program itself: random
 functions that calculate which element to write, run one turn after the other.
+Each is checked again with the numbers it came to written into it, so that one
+number that is followed wrongly is a refusal.
 A `nocopy` value is lent in place and any other is copied, for a parameter
 and for the receiver of a `readonly` or `pure` method, and the pass must do as
 the compiler does there.

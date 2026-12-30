@@ -153,6 +153,102 @@ func put_second(var xs: [Int], k: Int) { xs[1] = k }
 func apply(f: func(Int) -> Int, k: Int) -> Int { return f(k) }
 func num(k: Int) -> Int { return k }
 '''
+# What #3849 taught the pass: slices, views, the stages of a list, maps and
+# sets, `is` and `match` on an interface value, `try`. Written by functions of
+# their own, with random numbers of their own.
+MORE_FUNCTIONS = 30
+MORE_HEAD = '''
+interface Kind { readonly func size() -> Int }
+object Small impl Kind {
+    val n: Int
+    readonly func size() -> Int { return self.n }
+}
+object Large impl Kind {
+    val n: Int
+    readonly func size() -> Int { return self.n + 1 }
+}
+object Tiny impl Kind {
+    readonly func size() -> Int { return 0 }
+}
+enum Bad { No(Int) }
+func kind(k: Int, n: Int) -> Kind {
+    if k % 3 == 0 { return Small(n) }
+    if k % 3 == 1 { return Large(n) }
+    return Tiny()
+}
+func size_of(k: Kind) -> Int {
+    match k {
+        Small(a) -> { return a.n }
+        Large(b) -> { return b.n + 5 }
+        else -> { return 9 }
+    }
+}
+func odd(k: Int) -> Result[Int, Bad] {
+    if k % 2 == 0 { return Result.Err(Bad.No(k)) }
+    return Result.Ok(k + 1)
+}
+func both(a: Int, b: Int, var seen: Int) -> Result[Int, Bad] {
+    defer seen += 1
+    val x = try odd(a)
+    seen += 2
+    for k in range(3) {
+        val y = try odd(b + k * 2)
+        seen += y
+    }
+    return Result.Ok(x + try odd(b))
+}
+func number(r: Result[Int, Bad]) -> Int {
+    match r {
+        Result.Ok(k) -> { return k }
+        Result.Err(e) -> {
+            match e { Bad.No(k) -> { return k * 2 } }
+        }
+    }
+}
+func total(v: View[Int]) -> Int {
+    var t = v.len()
+    for x in v { t = t * 2 + x }
+    return t
+}
+func write_at(v: ViewMut[Int], k: Int, n: Int) { v[k] = n }
+func dent(var x: Num, k: Int) -> Int {
+    x.n = k
+    return k
+}
+'''
+MORE_STATEMENTS = [
+    'val Z = xs[0..2]\nxs[0] = S\nV = Z[0] + Z.len()', 'val Z = ys[1..]\nys[1] = S\nL = Z[S & 1]', 'xs = ys[0..3]', 'val Z = fx[0..2]\nfx[1] = S\nV = Z[1]',
+    'val Z = rs[0..2]\nrs[0].o.n = S\nL = Z[0].o.n + Z[1].m', 'val Z = h.rows[0..1]\nL = Z[0].n + Z[0].m',
+    'V = xs.view()[D]', 'V = xs.view().slice(1, 3)[S & 1]', 'V = ys.view().slice(0, 3).slice(1, 3).len()',
+    'V = total(xs)', 'V = total(ys.view().slice(D, 3))', 'V = total(gx.view())', 'write_at(xs.view_mut(), D, S)', 'write_at(ys.view_mut(), D, S)',
+    'write_at(xs.view_mut().slice(1, 3), S & 1, S)', 'write_at(fx.view_mut(), S & 1, S)', 'xs.view_mut().slice(0, 2).fill(S)',
+    'ys.view_mut().copy_from(xs.view().slice(1, 3))', 'xs.view_mut().slice(1, 3).copy_from(xs.view().slice(0, 2))',
+    'val Z = ys.view().index_of(S)\nif Z != null { L = Z }', 'xs = ys.view().slice(0, 3).to_list()',
+    'for Z in xs.view() {\n    V += Z\n}', 'for Z in ys.view().slice(1, 3) {\n    V = V * 2 + Z\n}', 'for Z in fx.view() {\n    V += Z\n}',
+    'for Z in fo.view() {\n    V += Z.a.n\n}', 'for Z in s.xs[0..2] {\n    V += Z\n}',
+    'for Z in rs.view() {\n    V += Z.n + Z.m\n}',
+    'xs.forEach(func(Z: Int) { V = V * 2 + Z })', 'xs.forEach(func(Z: Int) { s.n += Z })', 'gx.forEach(func(Z: Int) { V += Z })',
+    'xs = ys.map(func(Z: Int) -> Int { return Z + S })', 'V = ys.map(num)[D]', 'fo.forEach(func(Z: Outer) {\n    fo[1].k = S\n    V += Z.k\n})',
+    'val Z = rs.map(func(q: Renewed) -> Int { return q.n + q.m })\nV = Z[S & 1]', 'val Z = xs.map(func(q: Int) -> Num { return Num(q) })\nL = Z[D].n',
+    'val Z = ys.filter(func(q: Int) -> Bool { return q > S })\nV = Z.len()\nif Z.len() > 1 { L = Z[1] }',
+    'val Z = rs.filter(func(q: Renewed) -> Bool { return q.n > S })\nif Z.len() > 0 { L = Z[0].n + Z[0].m }',
+    'V = ys.reduce(S, func(q: Int, Zb: Int) -> Int { return q * 2 + Zb })',
+    'V = xs.map(func(q: Int) -> Int { return q + 1 }).filter(func(q: Int) -> Bool { return q > 1 }).sum()',
+    'val Z = [Num(S), Num(S)]\nval Zb = Z.reduce(Num(S), func(q: Num, p: Num) -> Num { return Num(q.n + p.n) })\nL = Zb.n', 'V = xs.sum()',
+    'if ys.contains(S) { L = S }',
+    'var Z: Map[Int, Int] = Map()\nZ.put(1, S)\nZ.put(S, S)\nval Zb = Z.remove(S)\nL = Z.len()\nif Zb and not Z.has(1) { V = S }\nV += Z.get_or(1, S)',
+    'var Z: Map[Int, Int] = Map()\nZ.put(S, S)\nfor Zb in Z.keys() { V += Zb }\nfor Zc in Z.values() { V = V * 2 + Zc }',
+    'var Z: Map[Int, Int] = Map()\nZ.put(S, S)\nfor (Zb, Zc) in Z { V = Zb * 2 + Zc }\nval Zd = Z.copy()\nZ.put(1, S)\nZ.remove(S)\nV += Zd.len() * 2 + Z.len()\nif Zd.has(1) { L = S }',
+    'var Z: Map[String, Num] = Map()\nZ.put("a", o)\no.n = S\nZ.put("b", p)\nZ.remove("a")\nif not Z.has("a") { L = Z.get("b").n }\nZ.clear()\nV = Z.len()',
+    'var Z: Set[Int] = Set()\nif Z.add(S) { V = S }\nif Z.add(S) { L = S }\nZ.remove(S)\nV += Z.len()\nif Z.has(S) { V += 1 }',
+    'var Z: Set[Int] = Set()\nZ.add(S)\nfor Zb in Z { V += Zb }\nval Zc = Z.values()\nL = Zc[0]',
+    'val Z = kind(S, S)\nif Z is Small { V = Z.n } elif Z is Large { L = Z.n }', 'V = size_of(kind(S, S))',
+    'var Z = kind(S, S)\nmatch Z {\n    Small(Zb) -> {\n        L = Zb.n\n        Z = kind(1, S)\n    }\n    Large -> { L = S }\n    else -> { Z = kind(0, S) }\n}\nV = Z.size()',
+    'val Z = [kind(0, S), kind(S, S), kind(1, S)]\nfor Zb in Z {\n    if not (Zb is Tiny) { V = V * 2 + Zb.size() }\n}\nif Z[1] is Tiny { L = S }',
+    'var Z = [S, S]\nval Zb = Z.take()\nZ.push(S)\nL = Zb[S & 1] + Z[0] + Z.len()', 'var Z = xs.copy()\nval Zb = Z.take()\nxs[0] = S\nV = Zb[D] + Z.len()',
+    'var Z: Map[Int, Num] = Map()\nZ.put(1, o)\no.n = S\nval Zb = Z.take()\nZ.put(2, p)\nL = Zb.get(1).n + Z.len()\nif Z.has(1) { V = S }',
+    'V = number(both(S, S, a))', 'L = number(odd(S))', 'val Z = both(S, S, b)\nif Z.is_ok() { L = S }',
+]
 LOCALS = '''    var a = 0|i
     var b = i
     var c = 0|i|1
@@ -212,8 +308,8 @@ RESULTS = ['a', 'b', 'i', 'i + b', 'a + b', 'o.n', 's.n', 't.xs[1]', 'xs[0]', 'h
 
 
 class Writer:
-    def __init__(self, r):
-        self.r, self.names = r, 0
+    def __init__(self, r, statements=STATEMENTS):
+        self.r, self.names, self.statements = r, 0, statements
 
     def fill(self, text, depth, looped):
         """The text with its capitals replaced: each by something new, `Z` by one name."""
@@ -255,7 +351,7 @@ class Writer:
             elif looped and x < 0.27:
                 text = self.fill('if C { %s }' % self.r.choice(['break', 'continue']), depth, looped)
             else:
-                text = self.fill(self.r.choice(STATEMENTS), depth, looped)
+                text = self.fill(self.r.choice(self.statements), depth, looped)
             out += ['    ' + line for line in text.split('\n')]
         return '\n'.join(out)
 
@@ -274,14 +370,17 @@ def run(args):
 def one(ironc, work, seed):
     r = random.Random(seed * 7919 + 3818)
     functions = [Writer(r).text(k) for k in range(FUNCTIONS)]
+    more = random.Random(seed * 7919 + 3849)
+    functions += [Writer(more, STATEMENTS + 2 * MORE_STATEMENTS).text(FUNCTIONS + k) for k in range(MORE_FUNCTIONS)]
+    count = len(functions)
     beside, after = os.path.join(work, f'beside{seed}.iron'), os.path.join(work, f'after{seed}.iron')
     with open(beside, 'w', encoding='utf-8') as f:
-        f.write(HEAD + ''.join(functions).replace('    SAY\n', '') + 'func main() {\n' +
-                ''.join(f'    for i in range(4) parallel {{ f{k}(i) }}\n' for k in range(FUNCTIONS)) + '}\n')
+        f.write(HEAD + MORE_HEAD + ''.join(functions).replace('    SAY\n', '') + 'func main() {\n' +
+                ''.join(f'    for i in range(4) parallel {{ f{k}(i) }}\n' for k in range(count)) + '}\n')
     with open(after, 'w', encoding='utf-8') as f:
-        f.write(HEAD + ''.join(functions).replace('SAY', 'println("w {at}")') + 'func main() {\n' +
+        f.write(HEAD + MORE_HEAD + ''.join(functions).replace('SAY', 'println("w {at}")') + 'func main() {\n' +
                 ''.join(f'    for i in range(4) {{\n        println("t {k}")\n        f{k}(i)\n    }}\n'
-                        for k in range(FUNCTIONS)) + '}\n')
+                        for k in range(count)) + '}\n')
     code, out = run([ironc, 'check', '--no-borrow-cache', '--borrow-check=off', beside])
     errors = [x for x in out.split('\n') if x.startswith('error')]
     refused = {int(k) for k in re.findall(r'calls `f(\d+)`, which writes', out)}
@@ -295,15 +394,32 @@ def one(ironc, work, seed):
     os.remove(exe)
     if code:
         return [f'seed {seed}: the program failed: {out[-300:]}'], (0, 0, 0)
-    came_to, k = {}, None
+    came_to, exact, k = {}, {}, None
     for word in (line.split() for line in out.split('\n')):
         if word and word[0] == 't':
             k = int(word[1])
-        elif word and 0 <= int(word[1]) < 8:
-            came_to.setdefault(k, []).append(int(word[1]))
+        elif word:
+            exact.setdefault(k, []).append(int(word[1]))
+            if 0 <= int(word[1]) < 8:
+                came_to.setdefault(k, []).append(int(word[1]))
     race = {k for k, at in came_to.items() if len(set(at)) < len(at)}
     bad = [f'seed {seed}: refused, and no two turns write one element:\n{functions[k]}' for k in sorted(refused - race)]
-    return bad, (len(refused & race), len(race - refused), FUNCTIONS - len(refused | race))
+    # The same functions, where each turn writes an element of its own if it
+    # comes to the number that it came to, and the element of another turn if
+    # not. So one number that is followed wrongly is a refusal.
+    for k, at in exact.items():
+        other = ' and '.join(f'not (i == {i} and at == {n if n > -2 ** 63 else f"({n + 1} - 1)"})' for i, n in enumerate(at))
+        functions[k] = re.sub(r'    SAY\n    if at >= 0.*\n', lambda _: f'    var to = i\n    if {other} {{ to = (i + 1) % 4 }}\n    poke(pages{k}[to])\n',
+                              functions[k])
+    with open(beside, 'w', encoding='utf-8') as f:
+        f.write(HEAD + MORE_HEAD + ''.join(functions) + 'func main() {\n' +
+                ''.join(f'    for i in range(4) parallel {{ f{k}(i) }}\n' for k in range(count)) + '}\n')
+    code, out = run([ironc, 'check', '--no-borrow-cache', '--borrow-check=off', beside])
+    wrong = {int(k) for k in re.findall(r'calls `f(\d+)`, which writes', out)}
+    if code and not wrong:
+        bad.append(f'seed {seed}: the exact program does not check: {out[:300]}')
+    bad += [f'seed {seed}: a turn is followed to another number than it comes to:\n{functions[k]}' for k in sorted(wrong)]
+    return bad, (len(refused & race), len(race - refused), count - len(refused | race))
 
 
 def main():

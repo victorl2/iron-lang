@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The matrix of #3835: what a turn of a parallel `for` writes is up to a
+"""The matrix of #3835 and #3849: what a turn of a parallel `for` writes is up to a
 value that it reads: from a lock, an atomic, a channel, a global or an
 object behind an interface.
 
@@ -144,6 +144,42 @@ RACES = {
     "reverse": ("", "var xs = [i, 9, i % 2]\nxs.reverse()\nput(pages[xs[0]])"),
     "map of names": ("", 'var m: Map[String, Int] = Map()\nm.put("a", i % 2)\nm.put("b", i)\nval v = m.get("a")\nif v != null { put(pages[v]) }'),
     "view": ("func step(v: View[shared Page], i: Int) { put(v[i % 2]) }", "step(pages.view(), i)"),
+    # Through a slice, a view, the stages of a list, a table, a type test or a
+    # `try` (#3849).
+    "slice": ("", "val two = pages[0..2]\nput(two[i % 2])"),
+    "slice to the end": ("", "val rest = pages[6..]\nput(rest[i % 2])"),
+    "slice of a slice": ("", "put(pages[1..7][2..4][i % 2])"),
+    "slice declared": ("val FEW = pages[0..2]", "put(FEW[i % 2])"),
+    "slice of a view": ("", "put(pages.view().slice(0, 2)[i % 2])"),
+    "slice of a view given": ("func step(v: View[shared Page], i: Int) { put(v.slice(1, 3)[i % 2]) }", "step(pages.view().slice(2, 6), i)"),
+    "loop over a view": ("", "for p in pages.view() { put(p) }"),
+    "loop over a part of a view": ("", "for p in pages.view().slice(i % 4, 5) { put(p) }"),
+    "number of a view": ("", "var ks = [0, 0, 0]\nks.view_mut().slice(1, 3).fill(i % 2)\nput(pages[ks[2]])"),
+    "loop over a view, by a lock": ("", "for p in pages.view() { if M.lock().get() == 0 { put(p) } }\nM.lock().set(1)"),
+    "forEach": ("", "val ks = [i % 2]\nks.forEach(func(k: Int) { put(pages[k]) })"),
+    "forEach of a global": ("", "pages.forEach(func(p: shared Page) { put(p) })"),
+    "forEach of a function": ("", "pages.forEach(put)"),
+    "forEach after a lock": ("", "val ks = [i % 2]\nks.forEach(func(k: Int) {\n    if true { val g = A.lock() }\n    put(pages[k])\n})"),
+    "map of a list": ("", "val ks = [i, i + 2].map(func(k: Int) -> Int { return k % 2 })\nput(pages[ks[1]])"),
+    "filter": ("", "val ks = [i + 5, i % 2].filter(func(k: Int) -> Bool { return k < 2 })\nput(pages[ks[0]])"),
+    "filter of handles": ("", "pages.filter(func(p: shared Page) -> Bool { return p.id < 2 }).forEach(func(p: shared Page) { put(p) })"),
+    "reduce": ("", "put(pages[[i, 1 - i].reduce(0, func(a: Int, k: Int) -> Int { return a + k })])"),
+    "sum and contains": ("", "if [i, 9].contains(9) { put(pages[[i, 1 - i].sum()]) }"),
+    "taken out of a map": ("", "var m: Map[Int, Int] = Map()\nm.put(1, i)\nm.put(2, i % 2)\nm.remove(1)\nput(pages[m.get(2)])"),
+    "taken as a whole": ("", "var xs = [i % 2]\nval ys = xs.take()\nvar m: Map[Int, Int] = Map()\nm.put(1, ys[xs.len()])\nval n = m.take()\nput(pages[n.get(1)])"),
+    "found in a map": ("", "var m: Map[Int, Int] = Map()\nm.put(1, i)\nif not m.has(2) and m.len() == 1 { put(pages[m.get_or(2, i % 2)]) }"),
+    "keys": ("", "var m: Map[Int, Int] = Map()\nm.put(i % 2, i)\nfor k in m.keys() { put(pages[k]) }"),
+    "entries": ("", "var m: Map[Int, Int] = Map()\nm.put(i, i % 2)\nfor (k, v) in m { put(pages[v]) }"),
+    "set": ("", "var s: Set[Int] = Set()\ns.add(1)\nif not s.add(1) {\n    for k in s { put(pages[k]) }\n}"),
+    "type test": ("", "if horn is Horn { put(pages[i % 2]) }"),
+    "type test, a field of it": ("", "if horn is Horn { put(pages[(i % 2) * horn.k]) }"),
+    "type test of the turn": ("", "val h: Loud = Horn(i)\nif not (h is Calm) { put(pages[i % 2]) }"),
+    "match on an interface": ("", "match calm {\n    Horn(h) -> { put(pages[i]) }\n    Calm(c) -> { put(pages[(i % 2) * c.k]) }\n}"),
+    "match on a changed interface": ("var LOUD: Loud = Horn(1)", "match LOUD {\n    Horn -> { put(pages[i % 2]) }\n    Calm -> { put(pages[i / 2]) }\n}", "LOUD = Calm(2)"),
+    "number of a string": ("", 'put(pages["abc"[1..3].len() - 2 + i % 2])'),
+    "beside a heap object": ("", "val p = heap Page(0)\nput(pages[i % 2])\nfree p"),
+    "try": ("enum Bad { No }\nfunc odd(i: Int) -> Result[Int, Bad] { return Result.Ok(i % 2) }\nfunc step(i: Int) -> Result[Int, Bad] {\n    val k = try odd(i)\n    put(pages[k])\n    return Result.Ok(k)\n}", "val r = step(i)"),
+    "try that returns": ("enum Bad { No }\nfunc odd(i: Int) -> Result[Int, Bad] { return Result.Err(Bad.No) }\nfunc step(i: Int) -> Result[Int, Bad] {\n    defer put(pages[i % 2])\n    return Result.Ok(try odd(i))\n}", "val r = step(i)"),
 }
 
 # ... and the count of the writes.
@@ -181,6 +217,44 @@ OWN = {
     "map of names": ("", 'var m: Map[String, Int] = Map()\nm.put("a", i % 2)\nm.put("b", i)\nval v = m.get("b")\nif v != null { put(pages[v]) }', 8),
     "view": ("func step(v: View[shared Page], i: Int) { put(v[i]) }", "step(pages.view(), i)", 8),
     "free places that main sets": ("val LATER = Mutex(0)", "if enter(LATER) {\n    bump()\n    leave(LATER)\n}", None, "", "LATER.lock().set(1)"),
+
+    # As in RACES, each with what is its own (#3849).
+    "slice": ("", "val rest = pages[0..8]\nput(rest[i])", 8),
+    "slice of a slice": ("", "put(pages[i..][0..1][0])", 8),
+    "slice declared": ("val FEW = pages[0..4]", "if i < 4 { put(FEW[i]) } else { put(pages[4..8][i - 4]) }", 8),
+    "slice is a copy": ("", "var xs = [i, 0]\nval ys = xs[0..2]\nxs[0] = i % 2\nput(pages[ys[0]])", 8),
+    "slice of a view": ("", "put(pages.view().slice(i, i + 1)[0])", 8),
+    "loop over a part of a view": ("", "for p in pages.view().slice(i, i + 1) { put(p) }", 8),
+    "written through a view": ("", "var ks = [0, 0, 0]\nks.view_mut().slice(1, 3)[1] = i\nput(pages[ks[2]])", 8),
+    "copied through a view": ("", "var ks = [i, 0, 0]\nks.view_mut().slice(1, 3).copy_from(ks.view().slice(0, 1))\nput(pages[ks[1]])", 8),
+    "loop over a view under a lock": ("", "for p in pages.view() {\n    val g = A.lock()\n    put(p)\n}", 64),
+    "forEach": ("", "val ks = [i]\nks.forEach(func(k: Int) { put(pages[k]) })", 8),
+    "forEach under a lock": ("", "pages.forEach(func(p: shared Page) {\n    val g = A.lock()\n    put(p)\n})", 64),
+    "forEach, by an atomic": ("", "[1].forEach(func(k: Int) { if COUNT.add(k) == 1 { bump() } })", 1),
+    "map and filter": ("", "val ks = [i + 1, i + 90].map(func(k: Int) -> Int { return k - 1 }).filter(func(k: Int) -> Bool { return k < 8 })\nput(pages[ks[0]])", 8),
+    "filter of handles": ("", "pages.filter(func(p: shared Page) -> Bool { return p.id == i }).forEach(put)", 8),
+    "forEach that changes what it reads": ("object Ctr {\n    var c: Int\n    init(c: Int) { self.c = c }\n}", "var cs = [Ctr(0)]\ncs.forEach(func(c: Ctr) {\n    cs[0].c = 1\n    if c.c == 0 { put(pages[i % 2]) } else { put(pages[i]) }\n})", 8),
+    "taken out of a map": ("", "var m: Map[Int, Int] = Map()\nm.put(1, i % 2)\nval gone = m.remove(1)\nif gone and not m.has(1) { put(pages[m.get_or(1, i)]) }", 8),
+    "map that is a copy": ("", "var m: Map[Int, Int] = Map()\nm.put(1, i)\nval n = m.copy()\nm.remove(1)\nm.put(1, i % 2)\nput(pages[n.get(1)])", 8),
+    "map changed in a call": ("func fill_up(var m: Map[Int, Int], i: Int) {\n    m.remove(1)\n    m.put(2, i)\n}", "var m: Map[Int, Int] = Map()\nm.put(1, 0)\nfill_up(m, i)\nif m.has(1) { put(pages[0]) }\nput(pages[m.get(2)])", 8),
+    "taken as a whole": ("", "var xs = [i]\nval ys = xs.take()\nxs.push(i % 2)\nvar m: Map[Int, Int] = Map()\nm.put(1, ys[0])\nval n = m.take()\nm.put(1, 0)\nif m.len() == 1 and xs.len() == 1 { put(pages[n.get(1)]) } else { put(pages[0]) }", 8),
+    "map asked in a call": ("func ask(m: Map[Int, Int]) { val f = m.find(5) }", "var m: Map[Int, Int] = Map()\nm.put(1, i)\nask(m)\nif m.len() == 1 { put(pages[i]) } else { put(pages[0]) }", 8),
+    "taken out of a copy of a map": ("", "var m: Map[Int, Int] = Map()\nm.put(1, i)\nvar c = m.copy()\nc.remove(1)\nif c.find(1) == null { put(pages[i]) } else { put(pages[0]) }", 8),
+    "view of a part of `self` that is replaced": ("object In {\n    var fx: [Int; 2]\n    init(n: Int) { self.fx = [n, n] }\n}\nobject Out {\n    var a: In\n    init(n: Int) { self.a = In(n) }\n    func go(v: View[Int], i: Int) -> Int {\n        self.a.fx = [i, i]\n        return v[0]\n    }\n}\nfunc sum(v: View[Int], o: shared Out, i: Int) -> Int {\n    var t = 0\n    for z in v {\n        o.a = In(i)\n        t = z\n    }\n    return t\n}\nfunc now(o: shared Out, i: Int) -> Int {\n    o.a.fx = [i, i]\n    return 1\n}", "val o = shared Out(0)\nput(pages[o.go(o.a.fx.view().slice(0, 1), i)])\nput(pages[sum(o.a.fx.view().slice(0, 2), o, i)])\nput(pages[o.a.fx.view()[now(o, i)]])", 24),
+    "vector": ("", "var v: [Int; <= 4] = [0]\nv.push(i)\nval w = v.view().slice(1, 2)\nput(pages[w[0]])\nput(pages[v.view().slice(0, 2)[1]])\nv.forEach(func(k: Int) { if k == i and k > 0 { put(pages[k]) } })", 23),
+    "view of an array that is replaced": ("object Row {\n    var fx: [Int; 2]\n    init(n: Int) { self.fx = [n, 1] }\n}\nobject Rows {\n    var r: Row\n    init(n: Int) { self.r = Row(n) }\n}\nfunc first(v: View[Int], r: shared Row, i: Int) -> Int {\n    r.fx = [i, i]\n    return v[0]\n}\nfunc second(v: View[Int], r: shared Rows, i: Int) -> Int {\n    r.r = Row(i)\n    return v[0]\n}", "val r = shared Row(0)\nval q = shared Rows(0)\nput(pages[first(r.fx.view().slice(0, 1), r, i)])\nput(pages[first(r.fx.view(), r, i)])\nput(pages[second(q.r.fx.view(), q, i)])\nput(pages[second(q.r.fx.view().slice(0, 1), q, i)])", 32),
+    "keys": ("", "var m: Map[Int, Int] = Map()\nm.put(i, i % 2)\nfor k in m.keys() { put(pages[k]) }", 8),
+    "first of two keys": ("", "var m: Map[Int, Int] = Map()\nm.put(i, 0)\nm.put(i + 100, 0)\nfor k in m.keys() { if k < 8 { put(pages[k]) } }", 8),
+    "set": ("", "var s: Set[Int] = Set()\ns.add(i)\ns.remove(i % 2 + 50)\nfor k in s { put(pages[k]) }", 8),
+    "type test that fails": ("", "if horn is Calm { put(pages[i % 2]) }\nput(pages[i])", 8),
+    "type that is never there": ("object Mute impl Loud {\n    val k: Int\n    readonly func shout() {}\n}\nvar LOUD: Loud = Horn(1)", "if LOUD is Mute { put(pages[i % 2]) } else { put(pages[i]) }", 8, "", "LOUD = Calm(2)"),
+    "match on an interface": ("", "match horn {\n    Horn(h) -> { put(pages[i * h.k]) }\n    Calm -> { put(pages[i % 2]) }\n}", 8),
+    "match on an interface that is replaced": ("", "var h: Loud = Horn(i)\nmatch h {\n    Horn(a) -> {\n        put(pages[a.k])\n        h = Calm(0)\n    }\n    Calm -> { put(pages[0]) }\n}\nif h is Horn { put(pages[0]) }", 8),
+    "number of a string": ("", 'put(pages["abcdefgh"[0..i].len()])', 8),
+    "number in a heap object": ("", "var p = heap Page(i)\np.id = i % 2\np.id = i\nput(pages[p.id])\nfree p", 8),
+    "try": ("enum Bad { No }\nfunc odd(i: Int) -> Result[Int, Bad] {\n    if i > 90 { return Result.Err(Bad.No) }\n    return Result.Ok(i)\n}\nfunc step(i: Int) -> Result[Int, Bad] {\n    val k = try odd(i)\n    put(pages[k])\n    return Result.Ok(k)\n}", "val r = step(i)", 8),
+    "try that returns": ("enum Bad { No }\nfunc odd(i: Int) -> Result[Int, Bad] { return Result.Err(Bad.No) }\nfunc step(i: Int) -> Result[Int, Bad] {\n    val k = try odd(i)\n    put(pages[i % 2])\n    return Result.Ok(k)\n}", "val r = step(i)", 0),
+    "try under a lock": ("enum Bad { No }\nfunc odd(i: Int) -> Result[Int, Bad] {\n    if i % 2 == 0 { return Result.Err(Bad.No) }\n    return Result.Ok(i)\n}\nfunc step(i: Int) -> Result[Int, Bad] {\n    val g = A.lock()\n    defer bump()\n    return Result.Ok(try odd(i))\n}", "val r = step(i)\nval h = A.lock()\nbump()", 16),
 
     # What a declaration says is read out of its turn, so all that it reads
     # must be the same at any time.
