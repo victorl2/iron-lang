@@ -9403,7 +9403,10 @@ the program has ("Values that hide state" below).
   constructor is a function given its arguments. Not counted as calls
   that write: methods of lists, maps and sets and of the synchronization
   types (they move handles and write none of the objects the handles
-  share; a list the object itself holds is a place of it, as above), built-in
+  share; a list the object itself holds is a place of it, as above<!-- unreleased -->,
+  and a map or a set behind a handle is itself the object the handle
+  shares: `h.put(k, v)`, `add`, `remove`, `clear` and `take` write it, and
+  its other methods, and a `for` over it, read it<!-- /unreleased -->), built-in
   functions, built-in methods (`copy()`, `to_string()`, `weak()`,
   `shared()`), and a function called on a type name. A function that
   uses a global `Mutex` or `RWLock` holding a handle, itself or through
@@ -9535,11 +9538,48 @@ the program has ("Values that hide state" below).
   by a statement of the body is `E0208` (7.4). A turn may not run a
   function that writes a global either: a function it calls or names, at
   any depth of calls, a `drop` or `copy` block of a value it copies or
-  ends, a lambda bound outside the loop that it calls. And where a turn
+  ends, a lambda bound outside the loop that it calls. <!-- unreleased -->It
+  writes the global under another name too: `val h = page` and then
+  `h.n += 1`, `poke(page)` where `poke` writes through its parameter, a
+  handle that a function returns, and one read from a field of the global,
+  because every turn then has the same object. So it has where nothing the
+  function is given decides which element it is: `val h = pages[0]`, and
+  each `h` of `for h in pages { h.n += 1 }`; the same where a call gives the
+  element, or a part of its result, and is given the same by every turn:
+  `at(pages, 0)`, or `val (a, b) = both(page)` where `both` returns
+  `(h, shared Page())` and the function writes `a`. An object read from an element
+  that the turn may choose (`pages[i]`, or `if k == i { h.n += 1 }` in such a
+  loop), and such an element of an object (`h.rows[i] = v`), may be the
+  turn's own, and is left to the checked modes, unless two turns are seen
+  to write one object with the numbers they have: `pages[i % 2]` is one
+  for turns 0 and 2, and so is the element of a list that a function
+  filled from a global. The message names the two turns. Where nothing
+  says how many turns there are, there may be enough of them.
+  <!-- /unreleased -->And where a turn
   writes its own element of a global list (`G[i] = ...`, 7.4), it may not
   run a function that reads that global: the element read may be the one
   another turn is writing. Both are `E0380` in every build, unless a lock
-  could order the turns. A function that is not borrow-checked does not
+  could order the turns. <!-- unreleased -->A lock could order them
+  where a turn may hold it, and nowhere else: from the statement that takes
+  a guard of a `Mutex`, or the `write()` guard of an `RWLock`, to the end of
+  the block of the `val` that keeps the guard, or of the statement when
+  nothing keeps it. `bump()` is an error before `val g = m.lock()` and
+  accepted after it; a lock that was let go, one that is only named and a
+  `read()` guard change nothing. A `Channel`, an atomic, an `extern func`, a
+  function of a library's stub, and a `Mutex` that a loop asks until it finds
+  what it waits for, may be a lock made by hand: what comes after its first
+  use is left to the checked modes, and so is a write that only some turns
+  come to (`if i == 0 { bump() }`) in a loop that has one. A function value
+  is no lock, whatever it hides: with one that is, keep the global in a
+  `Mutex`. A method called through an interface of the program does what its
+  implementations do. A function that takes the lock
+  itself, one that is given to a function that takes it, a `defer` and a
+  `drop` block are left to the checked modes when the turn uses any lock.
+  Unless two turns are seen, with the numbers and the locks they have, to
+  write the global at once: turn 0 under a guard of `a` and turn 1 under one
+  of `b`, both under locks of their own, or both behind
+  `for k in range(m.lock().get())`, whose guard has ended when the body runs.
+  The message names the turns, and the locks when they hold different ones.<!-- /unreleased --><!-- released: A function that is not borrow-checked does not
   say which lock is held where, so the loop is left to the checked modes
   when there is any way to a lock: the body, or a function a turn runs,
   names a global that is or may hold a `Mutex`, an `RWLock`, a `Channel`
@@ -9547,7 +9587,7 @@ the program has ("Values that hide state" below).
   what it holds; the loop captures a value that may hold one, or goes
   over a list of them; or a turn runs code that is not in view (a
   function value that nothing shows the function of, an `extern func`, a
-  function of a library's stub). A lock a turn makes orders nothing
+  function of a library's stub). --> A lock a turn makes orders nothing
   between two turns. This is less than a task of a borrow-checked
   function is held to, which may not write a global, or read one that
   some function writes, whatever lock is held: a global written under a

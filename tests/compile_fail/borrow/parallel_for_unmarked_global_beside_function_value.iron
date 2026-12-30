@@ -1,0 +1,24 @@
+-- #3811: an error in every build, with the checker off too. A function value
+-- that a turn calls is no lock, and `bump` runs in every turn at once.
+var hits = 0
+
+func three() -> Int {
+    return 3
+}
+
+func bump() {
+    hits += 1
+}
+
+func main() {
+    val fs = [three]
+    var out = [0, 0, 0, 0, 0, 0, 0, 0]
+    for i in range(8) parallel {
+        for r in range(100000) {
+            val q = fs[0]
+            out[i] = q()
+            bump()
+        }
+    }
+    println("{hits}")
+}
