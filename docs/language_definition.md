@@ -9394,7 +9394,9 @@ the program has ("Values that hide state" below).
   is given there: a value of a type parameter reaches what a value of
   that type reaches. A lock
   held in a field, an element or a part of the value is reached too, with
-  what it holds. A `readonly` or `pure`
+  what it holds<!-- unreleased -->, also when the value is a handle, or holds one, to an
+  object that threads may share as it is (`shared Slot`, where `Slot` has a
+  `val m: Mutex[T]`), and a guard reaches what its lock holds<!-- /unreleased -->. A `readonly` or `pure`
   method reads the object it is called on, and so does a function whose
   `shared T` parameter is only read through: fields that hold no handle,
   `readonly` and `pure` methods, and functions it hands the parameter to
@@ -9403,7 +9405,10 @@ the program has ("Values that hide state" below).
   constructor is a function given its arguments. Not counted as calls
   that write: methods of lists, maps and sets and of the synchronization
   types (they move handles and write none of the objects the handles
-  share; a list the object itself holds is a place of it, as above), built-in
+  share; a list the object itself holds is a place of it, as above<!-- unreleased -->,
+  and a map or a set behind a handle is itself the object the handle
+  shares: `h.put(k, v)`, `add`, `remove`, `clear` and `take` write it, and
+  its other methods, and a `for` over it, read it<!-- /unreleased -->), built-in
   functions, built-in methods (`copy()`, `to_string()`, `weak()`,
   `shared()`), and a function called on a type name. A function that
   uses a global `Mutex` or `RWLock` holding a handle, itself or through
@@ -9491,6 +9496,28 @@ the program has ("Values that hide state" below).
   twice does. And a task that reaches its object under a lock the function
   was given, or under a global one, is ordered with every access under
   that lock.
+  **What runs without its name being written.** A call of a function value
+  does what the functions it may hold do. For a global (`val F = body`, a
+  `var`, a list or an object of functions) these are every function the
+  program puts in it, anywhere; for a parameter, the functions given to it
+  at the call. What a function does with the result of such a parameter it
+  does with what the function given returns: with
+  `func ap(k: func() -> shared Cell) { k().v += 1 }`, the call `ap(get)`
+  writes the object `get` returns. Any other function value may be any function or lambda the
+  program uses as a value: it reaches the globals those reach, and is taken
+  to write an object it is given a handle to. The `drop` block of a value is
+  code of the function in which the value ends: at the end of its scope, at
+  the end of the statement for a value no name holds, where it is assigned
+  over, replaced through a guard (`g.set(v)`) or removed from a list or a
+  map, and in the task for a value the task
+  captures. The `copy` block runs where the value is copied, by a slice, a
+  `filter` or a `send` too. So a block that
+  starts a task has started it there, and one that reads or writes a shared
+  object or a global does so beside every task that may still run there:
+  `await` the task before the value ends.
+  **A handle to an interface value** (`shared Shape`) is a handle like any
+  other: two of them may be the same object unless both hold a new one. A
+  handle to an implementor is never the same object as one to the interface.
   <!-- /unreleased -->
   **The turns of a parallel `for`.** The iterations of a parallel `for`
   run the same body at the same time, so each is code around the others,
@@ -9544,7 +9571,8 @@ the program has ("Values that hide state" below).
   when there is any way to a lock: the body, or a function a turn runs,
   names a global that is or may hold a `Mutex`, an `RWLock`, a `Channel`
   or an atomic, or a function or interface value, which does not show
-  what it holds; the loop captures a value that may hold one, or goes
+  what it holds<!-- unreleased --> (an interface of the program shows it when no type that
+  implements it holds a lock)<!-- /unreleased -->; the loop captures a value that may hold one, or goes
   over a list of them; or a turn runs code that is not in view (a
   function value that nothing shows the function of, an `extern func`, a
   function of a library's stub). A lock a turn makes orders nothing
@@ -9576,7 +9604,10 @@ the program has ("Values that hide state" below).
   the loop captures whose type hides what it holds, and a `ViewMut` the
   loop captures. In a function that is not borrow-checked a turn that
   races in one of these ways is accepted: mark the function
-  `//iron:borrow`.
+  `//iron:borrow`.<!-- unreleased --> Two turns that each reach an object under a lock behind
+  a `shared` handle, or through a guard they are given, are also left to the
+  checked modes; a turn that uses the object outside any lock beside one that
+  has the lock is an error in every build.<!-- /unreleased -->
   **Locks.** An access through what a guard's `get()` hands out, made
   while the guard is held, is ordered by the lock against every other
   access made under a guard of the same lock: `l.lock().get().v` used in
@@ -9585,7 +9616,45 @@ the program has ("Values that hide state" below).
   `l.write()` or `l.read()` and used only by `get()` and `set()`, and `x`
   is only reached through, never copied, stored, passed on to be kept or
   captured. The lock `l` must be named the same way at both accesses: by
-  a `val`, a parameter or a chain of `val` fields of one. A write through
+  a `val`, a parameter or a chain of `val` fields of one.<!-- unreleased --> The chain may go
+  through a `shared` handle (`app.slot.m`), and a copy of a handle names what
+  the handle names: `val same = slot`, `slot.weak()`, the field of an object
+  made by `App(slot)` when `App` has no `init` of its own. A method called on
+  a value, or a function given one, takes the lock the value holds when its
+  type has one `val` path to a lock of that type. An access under a lock is
+  not ordered against a use of the object by a name outside the lock, or
+  under another lock: beside a task that reads `cell`, `slot.put()` is
+  `E0379` when what `slot.m` holds may have a handle to `cell`. Nor is it ordered
+  against a function that puts an object in the lock and goes on using it by its
+  own name: after `val c = shared Cell(0)` and `slot.m.lock().set(c)`, whoever takes
+  the lock has `c` too, so a call of a function that then writes `c.v` is `E0379`
+  beside a task that takes the lock. Use the object before it is put there, or while the guard it is
+  put in with, or another guard of that lock, is held. A name that is given a new object after
+  the store (`self.cur = shared Cell(0)`) may be used. The same holds when the object is
+  used under another lock that has it too (`val l = Mutex(c)`, then `l.lock().get().v = 1`), or by the name
+  it is received under after it was sent on a channel of the function. A lock inside what
+  another lock holds is another lock: `val m = pool.lock().get()[i]`, then
+  `m.lock()`, is ordered by the inner lock only, and an element has no name.
+  An interface value or a function value may have the lock inside
+  it, in the object or in what the closure captured: calling it uses what that lock
+  holds, under that lock. Two calls of one such value (`sink.put()` in four
+  tasks, `hook.f()` in two) are ordered when every type that implements the
+  interface, or every closure of the function type, has one lock for that
+  object.
+  **Many locks.** A lock needs no name when no object is in two of them: an
+  engine with a cache behind each of eight locks may be used by any number
+  of tasks, and so may the elements of a list of locks. Two accesses, each made
+  with the lock of its object held, are then ordered whichever lock that is. The
+  program shows it by what it puts in its locks (`Mutex(x)`, `RWLock(x)`,
+  `g.set(x)`): each value from which an object of that type is reached is new and has no
+  other name. It is made there (`Mutex(shared Cache())`, or by a function that
+  makes all it returns), or is a local `val` that is named nowhere else, only
+  before it is put there, or only while the guard it is put in with is held. A parameter that an `init` puts in
+  a lock is asked about where the `init` is called. One value of the type put in a
+  lock in any other way, anywhere in the program, and each lock needs its name again.
+  A function that only puts another value in a lock (`g.set([])`), takes no
+  handle out of one and does not go on using what it put there uses none of the
+  objects in it.<!-- /unreleased --> A write through
   what a read guard hands out is not ordered against the other readers.
   Between the tasks of one spawn in a loop the name must also stand for
   one lock on every turn: a lock declared in the loop, in a closure
@@ -9637,7 +9706,11 @@ the program has ("Values that hide state" below).
   comes from a parameter, a list element, a field of another object, a
   tuple part, a weak upgrade, a channel, a loop variable or a lock that
   holds another object, or calls a method on an object that holds a
-  handle to an unrelated `T`.
+  handle to an unrelated `T`<!-- unreleased -->; or both sides take one lock that is not
+  named the same way on both, because its handle, or the interface or
+  function value it is in, comes from a list, a channel, a `copy()` or a
+  field that an `init` sets, and an object of that type may be in two
+  locks<!-- /unreleased -->.
 - **Tasks a task leaves running.** `await t` orders what `t` did, and
   starting another task is one of those things, but what that task does
   is not. An `await` ends the window of a task only when the task's body,
@@ -9690,9 +9763,13 @@ the program has ("Values that hide state" below).
   function writes a global too when it writes the object the global shares
   under another name: through a local (`val n = g`, then `n.v = 3`), a
   field, an element or a result that holds the handle, or by a function it
-  gives the handle to (`poke(g)`). A part
+  gives the handle to (`poke(g)`). A field,
+  an element, a method that only reads (`m.len()`, `m.has(k)`) and a `for`
+  read the object of a handle, also one that no binding names
+  (`pick().len()`); `h.weak()` and `w.shared()` do not. A part
   of a `shared` object may be that part of any object of the type, unless
-  both are new objects held by locals. Uses under one lock (`val g =
+  both are new objects held by locals, or one is and the other is that of
+  a global `val` declared with a new object. Uses under one lock (`val g =
   m.lock()` before each, on the same `m`) are ordered.
 
   A view is a part of what it was taken of, anywhere in it, so a use of a
@@ -10291,11 +10368,15 @@ given, and the caller is checked against that:
 | `task-field(O.f)`, `task-interface(I)` | a value read from this field or of this interface type reaches a task |
 | <!-- unreleased -->`task-reads(T)`, `task-writes(T)`, `task-locked(T)` | a task the function leaves running reads, writes, or uses under a lock of the caller or a global one, an object `T` that the caller may hold too (6.9.8)<!-- /unreleased --> |
 | <!-- unreleased -->`result-reads(T)`, `result-writes(T)`, `result-locked(T)` | the same of the task whose handle is the result: an `await` of the result ends it<!-- /unreleased --> |
+| <!-- unreleased -->`touches(r)`, `touches(w)` | of a `drop` or a `copy` block of a library: it reads, or writes, an object its value reaches through a handle (6.9.8)<!-- /unreleased --> |
 | `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
 <!-- unreleased -->
 | `writes-shared(a)`, `writes-within(a)` | it may write the object the `shared` or `weak` handle `a` shares, or one that is reached from `a` through a handle in it. Given the handle of a global, it writes the global (6.9.8) |
+| `reads-shared(a)`, `reads-within(a.m)` | it may read the object the handle `a` shares, or the one of the handle found in `a` on the way `m`: fields and `[]`, `*` for any beneath, `*Cell` for any beneath to a `Cell` (6.9.8) |
 | `hands(a>result)`, `hands(a.part>result)` | the handle it returns may be `a`, or one found in `a` |
 | `hands-part(a>result)`, `hands-part(a>b)`, `hands-part(a>self.f)` | a handle that is `a`, or is found in `a`, may be found in what it returns, in `b`, or under the field `f` of the receiver, when it is done |
+| `globals(t: g g.m)` | it may read the object a handle in the global `g` leads to, on the ways named, as for `reads-within` |
+| `writes-shared(k)`, `reads-within(k.*Cell)`, `hands(k>result)`, `hands-part(k>f)` and the like, where `k` is a function | the same of what `k` returns when it is called: `k().v = 1`, `k().v`, `return k()`, `f(k())` |
 | `globals(c: g)`, `globals(o: g)`, `globals(h: g)` | it may write what the global `g` holds or shares without assigning `g` by name; the handle it returns may be the one of `g`; a handle of `g` may be found in what it returns or in a parameter |
 <!-- /unreleased -->
 | `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |
