@@ -1,5 +1,6 @@
-# Random loops that only calculate with numbers (#3901), held against what
-# each of them comes to when it runs.
+# Random loops that only calculate with numbers (#3901), in variables, fields
+# and lists (#3937), held against what each of them
+# comes to when it runs.
 add_test(NAME turn_number_fuzz
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_number_fuzz.py
         $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_number_fuzz --seed 1 --count 24 --jobs 2)

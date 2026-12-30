@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The matrix of #3835, #3849, #3868, #3879 and #3901: what a turn of a parallel `for` writes is up to a
+"""The matrix of #3835, #3849, #3868, #3879, #3901 and #3937: what a turn of a parallel `for` writes is up to a
 value that it reads: from a lock, an atomic, a channel, a global or an
 object behind an interface.
 
@@ -131,6 +131,34 @@ SETS = "var MODE = 0\nobject Sets {\n    val k: Int\n    init(k: Int) { self.k =
 ENDS = "object Ends {\n    val k: Int\n    init(k: Int) { self.k = k }\n    readonly func n() -> Int { return self.k }\n    drop { put(pages[self.k]) }\n}\nfunc see(d: Ends) -> Int { return d.k }"
 KINDS = "interface Kind { readonly func id() -> Int }\n" + "\n".join("object K%d impl Kind {\n    val k: Int\n    readonly func id() -> Int { return self.k }\n    drop { put(pages[self.k]) }\n}" % n for n in (1, 2))
 WHERE = "func where(v: View[Float], x: Float) -> Int {\n    val at = v.index_of(x)\n    if at == null { return 9 }\n    return at\n}"
+ACC = """object Acc {
+    var t: Int
+    var c: Int
+    init() {
+        self.t = 0
+        self.c = 0
+    }
+    func add(k: Int) { self.t = (self.t + k) % 1000 }
+    func twice(k: Int) {
+        self.add(k)
+        self.add(k + 1)
+    }
+    func run() { for k in range(30011) { self.add(k) } }
+    readonly func sum() -> Int { return self.t + self.c }
+}
+"""
+TWO = """object Two {
+    var a: Acc
+    val b: shared Acc
+    init() {
+        self.a = Acc()
+        self.b = shared Acc()
+    }
+    func go(k: Int) {
+        self.a.add(k)
+        self.b.add(self.a.t)
+    }
+}"""
 # What `main` does before the loop, longer than what is followed step by step
 # (#3901): declarations and statements, after which COUNT is 1.
 LONG = {
@@ -145,6 +173,27 @@ LONG = {
     "a long loop that writes from within a string": ("var T = 0\nfunc tick() -> Int {\n    T += 1\n    return T\n}", "for k in range(30000) { val s = \"{tick()}\" }\nif T == 30000 { COUNT.set(1) }"),
     "a long loop that writes from within an index": ("var T = 0\nval THREE = [1, 2, 3]\nfunc tick() -> Int {\n    T += 1\n    return T\n}", "for k in range(30000) { val s = THREE[tick() % 3] }\nif T == 30000 { COUNT.set(1) }"),
     "a loop of a hundred million": ("var T = 0", "var t = 0\nfor k in range(100000000) { t = (t * 3 + k) % 1000 }\nT = t\nCOUNT.set(1)"),
+    # An object or a list that changes (#3937).
+    "a long loop that calls a method": (ACC, 'var a = Acc()\nfor k in range(30011) { a.add(k) }\nif a.t == 55 { COUNT.set(1) }'),
+    "a long loop that calls a method that calls one": (ACC, 'var a = Acc()\nfor k in range(30011) { a.twice(k) }\nif a.t == 121 { COUNT.set(1) }'),
+    "a long loop that writes a field": (ACC, 'var a = Acc()\nfor k in range(30011) { a.c += 1 }\nif a.sum() == 30011 { COUNT.set(1) }'),
+    "a long loop in a method": (ACC, 'var a = Acc()\na.run()\nif a.t == 55 { COUNT.set(1) }'),
+    "a long `while` over a field": (ACC, 'var a = Acc()\nwhile a.c < 30011 {\n    a.add(a.c)\n    a.c += 1\n}\nif a.t == 55 { COUNT.set(1) }'),
+    "a long loop over an object with two names": (ACC, 'val a = shared Acc()\nval b = a\nfor k in range(30011) {\n    a.add(k)\n    b.t += a.t % 7\n}\nif b.t == 105 { COUNT.set(1) }'),
+    "a long loop over a global object": (ACC + "val G = shared Acc()", 'for k in range(30011) { G.add(k) }\nif G.t == 55 { COUNT.set(1) }'),
+    "a long loop over a global value": (ACC + "var G = Acc()", 'for k in range(30011) { G.add(k) }\nif G.t == 55 { COUNT.set(1) }'),
+    "a long loop over an object in an object": (ACC + TWO, 'var w = Two()\nfor k in range(30011) { w.go(k) }\nif w.b.t * 3 + w.a.t == 715 { COUNT.set(1) }'),
+    "a long loop that lends an object to a `var`": (ACC + "func into(var a: Acc, k: Int) { a.t = (a.t + k * 2) % 1000 }", 'var a = Acc()\nfor k in range(30011) { into(a, k) }\nif a.t == 110 { COUNT.set(1) }'),
+    "a long loop that lends a number to a `var`": ("func inc(var n: Int, k: Int) { n = (n + k) % 1000 }", 'var z = 0\nfor k in range(30011) { inc(z, k) }\nif z == 55 { COUNT.set(1) }'),
+    "a long loop that gives a handle": (ACC + "func into(a: shared Acc, k: Int) { a.t = (a.t + k * 2) % 1000 }", 'val a = shared Acc()\nfor k in range(30011) { into(a, k) }\nif a.t == 110 { COUNT.set(1) }'),
+    "a long loop that lends an object": (ACC + "func of(a: Acc, k: Int) -> Int { return (a.sum() + k) % 1000 }", 'var a = Acc()\nfor k in range(30011) { a.t = of(a, k) }\nif a.t == 55 { COUNT.set(1) }'),
+    "a long loop beside a copy": (ACC, 'var a = Acc()\nval b = a\nfor k in range(30011) { a.t += b.t + 1 }\nif a.t + b.t == 30011 { COUNT.set(1) }'),
+    "a long loop that reads a list": ("", 'val xs = [4, 5, 6]\nvar z = 0\nfor k in range(30011) { z = (z * 3 + xs[k % 3]) % 1000 }\nif z == 358 { COUNT.set(1) }'),
+    "a long loop that writes a list": ("", 'var xs = [0, 0, 0]\nfor k in range(30011) { xs[k % 3] += k }\nif xs[1] == 150115022 { COUNT.set(1) }'),
+    "a long list that is asked": ("", 'var xs: [Int] = []\nfor k in range(30011) { xs.push(k) }\nvar t = 0\nfor x in xs { t += x }\nif t == 450315055 and xs[30010] == 30010 { COUNT.set(1) }'),
+    "a long global list": ("var XS: [Int] = []", 'for k in range(30011) { XS.push(k) }\nvar t = 0\nfor k in range(XS.len()) { t += XS[k] }\nXS.push(7)\nif t == 450315055 and XS[30011] == 7 { COUNT.set(1) }'),
+    "a map of values that is cleared": (ENDS + "\nfunc wipe(p: shared Page) { p.n = 0 }", 'var h: Map[Int, Ends] = Map()\nfor k in range(5) { h.put(k, Ends(0)) }\nh.clear()\nwipe(pages[0])\nif true { COUNT.set(1) }'),
+    "a loop over a map": ("", 'var h: Map[Int, Int] = Map()\nfor k in range(5) { h.put(k, 0) }\nfor v in h.values() { page.id = v }\nif true { COUNT.set(1) }'),
 }
 # Where values end (#3879): the races, each with %s for the element. With `i`
 # there the turns keep apart.
@@ -168,6 +217,15 @@ MEET = {
     "drop of the entries of a cleared map": (ENDS, "var m: Map[String, Ends] = Map()\nfor k in range(5) { m.put(\"{k}\", Ends(%s)) }\nm.clear()", 40),
     "drop of the lists in a map": (ENDS, "var m: Map[Int, [Ends]] = Map()\nfor k in range(3) { m.put(k, [Ends(%s), Ends(%s)]) }", 48),
     "put in a loop over a map of values": (ENDS, "var m: Map[Int, Ends] = Map()\nfor k in range(3) { m.put(k, Ends(i)) }\nfor (k, v) in m { put(pages[%s]) }", None),
+    # An atomic, a lock or a channel beside values that end in any order (#3937).
+    "put after an atomic after a cleared map": (ENDS, "var h: Map[Int, Ends] = Map()\nfor k in range(5) { h.put(k, Ends(i)) }\nh.clear()\nif COUNT.get() == 0 { put(pages[%s]) }", 48),
+    "put after a lock after a cleared map": (ENDS, "var h: Map[Int, Ends] = Map()\nfor k in range(5) { h.put(k, Ends(i)) }\nh.clear()\nif M.lock().get() == 0 { put(pages[%s]) }", 48),
+    "put after a channel after a cleared map": (ENDS, "var h: Map[Int, Ends] = Map()\nfor k in range(5) { h.put(k, Ends(i)) }\nh.clear()\nWIDE.send(1)\nif WIDE.recv() == 1 { put(pages[%s]) }", 48),
+    "cleared map after an atomic": (ENDS, "val n = COUNT.get()\n" + "var h: Map[Int, Ends] = Map()\nfor k in range(5) { h.put(k, Ends(%s)) }\nh.clear()", 40),
+    "cleared map after a count": (ENDS, "var h: Map[Int, Ends] = Map()\nfor k in range(5) { h.put(k, Ends(%s)) }\nif COUNT.add(1) > 0 { h.clear() }", 40),
+    "cleared map after a count, and an element of its own": (ENDS, "var h: Map[Int, Ends] = Map()\nfor k in range(5) { h.put(k, Ends(%s)) }\nif COUNT.add(1) > 0 { h.clear() }\nput(pages[i])", 48),
+    "put in a loop over a map after an atomic": (ENDS, "val n = COUNT.get()\n" + "var h: Map[Int, Ends] = Map()\nfor k in range(5) { h.put(k, Ends(i)) }\nfor (k, v) in h { put(pages[%s]) }", None),
+    "put after an atomic after a loop over a map": ("", FOUR % "i" + "for k in m.keys() { put(pages[i]) }\nif COUNT.get() == 0 { put(pages[%s]) }", 40),
     "drop of a list of an interface": (KINDS, "val ks: [Kind] = [K1(%s), K2(%s), K1(%s)]", 24),
     "drop of a list of an interface, reversed": (KINDS, "var ks: [Kind] = [K1(%s), K2(%s)]\nks.reverse()", 16),
     "drop of a list of an interface, one removed": (KINDS, "var ks: [Kind] = [K1(%s), K1(%s), K2(%s)]\nks.remove(0)", 24),
@@ -177,6 +235,11 @@ MEET = {
     "index_of on a view": (WHERE, "val xs = [1.5, 2.5, 3.5]\nif where(xs, 2.5) == 1 { put(pages[%s]) }", 8),
     "index_of on a view, not there": (WHERE, "val xs = [0.1, 0.2]\nif where(xs, 0.3) == 9 { put(pages[%s]) }", 8),
 }
+LASTS = "object Lasts {\n    val k: Int\n    init(k: Int) { self.k = k }\n    drop { page.id = self.k + 100 }\n}"
+FIRSTS = "object Lasts {\n    val k: Int\n    init(k: Int) { self.k = k }\n    drop {\n        if page.id == 0 and self.k == 0 { M.lock().set(1) }\n        page.id = 1\n    }\n}"
+SEEN = "object Num {\n    var n: Int\n    init() { self.n = 0 }\n}\nobject Seen {\n    var seen: Map[Int, Int]\n    var v: Num\n    init() {\n        self.seen = Map()\n        self.v = Num()\n    }\n}\nval SEENS: [shared Seen] = [%s]" % ", ".join(["shared Seen()"] * 8)
+SIX = "var m: Map[Int, Int] = Map()\nfor k in range(6) { m.put(k * 8 + 3, k) }\nval s = SEENS[i]\nfor v in m.values() {\n    "
+LASTLY = "var h: Map[Int, Lasts] = Map()\nfor k in range(5) { h.put(k, Lasts(k)) }\n"
 OUTER = STEP % "" + "\nobject Outer {\n    val c: shared Page\n    val k: Int\n    drop { %s }\n}"
 RACES = {
     # What a lock holds, and a turn changes.
@@ -483,6 +546,19 @@ OWN = {
     "drop block with a value of its own": (OUTER % "val s = Step(self.c, self.k)", "val c = shared Page(0)\nif true { val o = Outer(c, i) }\nput(pages[c.id])", 8),
     "drop block with a list of its own": (OUTER % "val s = [Step(self.c, self.k)]", "val c = shared Page(0)\nif true { val o = Outer(c, i) }\nput(pages[c.id])", 8),
     "drop block with a value without a name": (OUTER % "Step(self.c, self.k)", "val c = shared Page(0)\nif true { val o = Outer(c, i) }\nput(pages[c.id])", 8),
+    # What the rounds of a loop without an order tell each other (#3937).
+    "map of values cleared by one turn": (ENDS, "if COUNT.add(1) == 1 {\n    var h: Map[Int, Ends] = Map()\n    for k in range(5) { h.put(k, Ends(0)) }\n}", 5),
+    "map of values that ends under a lock": (ENDS, "val g = A.lock()\nval n = COUNT.get()\nvar h: Map[Int, Ends] = Map()\nfor k in range(5) { h.put(k, Ends(k % 2)) }\nh.clear()", 40),
+    "last of a map under a lock": (LASTS, LASTLY + "val g = A.lock()\nh.clear()\nif page.id == 104 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
+    "first of a map under a lock": (FIRSTS, "val n = COUNT.get()\n" + LASTLY + "val g = A.lock()\npage.id = 0\nh.clear()\nif M.lock().get() == 1 { put(pages[i % 2]) } else { put(pages[i]) }", None),
+    # (the key 0 is not the first one of these six, and the pass begins with it)
+    "map that the rounds fill, its length": (SEEN, SIX + "if v == 0 and s.seen.len() == 0 { put(pages[i % 2]) } else { put(pages[i]) }\n    s.seen.put(9, 1)\n}", 48),
+    "map that the rounds fill, a key": (SEEN, SIX + "if v == 0 and not s.seen.has(9) { put(pages[i % 2]) } else { put(pages[i]) }\n    s.seen.put(9, 1)\n}", 48),
+    "map that the rounds fill, its values": (SEEN, SIX + "var n = 0\n    for x in s.seen.values() { n += x }\n    if v == 0 and n == 0 { put(pages[i % 2]) } else { put(pages[i]) }\n    s.seen.put(9, 1)\n}", 48),
+    "map that the ends fill": (SEEN + "\nobject Fills {\n    val s: shared Seen\n    val k: Int\n    val i: Int\n    drop {\n        if self.k == 0 and self.s.seen.len() == 0 { put(pages[self.i % 2]) } else { put(pages[self.i]) }\n        self.s.seen.put(9, 1)\n    }\n}", "var h: Map[Int, Fills] = Map()\nfor k in range(6) { h.put(k * 8 + 3, Fills(SEENS[i], k, i)) }\nh.clear()", 48),
+    "copy of an object that the rounds change": (SEEN, "val was = SEENS[i].v.n\n" + SIX + "val c = s.v\n    if v == 0 and c.n == was { put(pages[i % 2]) } else { put(pages[i]) }\n    s.v.n = 1\n}", 48),
+    "copy of an object that the rounds change, after an atomic": (SEEN, "val was = SEENS[i].v.n + COUNT.get()\n" + SIX + "val c = s.v\n    if v == 0 and c.n == was { put(pages[i % 2]) } else { put(pages[i]) }\n    s.v.n = 1\n}", 48),
+    "atomic that the ends count": ("object Tick {\n    val k: Int\n    init(k: Int) { self.k = k }\n    drop { COUNT.add(1) }\n}", "var h: Map[Int, Tick] = Map()\nfor k in range(5) { h.put(k, Tick(k)) }\nh.clear()\nif COUNT.get() < 5 { put(pages[i % 2]) }\nput(pages[i])", 8),
     "drop block behind a function": (OUTER % "val s = Step(self.c, self.k)" + "\nfunc go(c: shared Page, i: Int) { val o = Outer(c, i) }", "val c = shared Page(0)\ngo(c, i)\nput(pages[c.id])", 8),
 }
 # With the body written in the loop. The checked modes report `d` there

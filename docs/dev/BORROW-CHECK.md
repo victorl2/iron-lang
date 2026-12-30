@@ -3945,8 +3945,17 @@ does. The order below was measured on compiled programs, and
   (`Obj.stirred`: `sort`, `reverse`, an `insert` or `remove` in the middle, an
   element replaced by one of another type). Where the order can be asked, the
   turn is followed in each; where it cannot, only what holds in any order is
-  said (`end_in_any_order`, #3901). An atomic, a lock or a channel after more
-  than three such values is not followed.
+  said (`end_in_any_order`, #3901).
+
+  An atomic, a lock or a channel may come before or after such values (#3937):
+  where the turns run in one state against each other, a turn that writes the
+  place in one of the rounds waits, or is met, at the end of them, when all were
+  followed (`rounds_end`). So that this holds in every order, no round is told a
+  number of a global that the turns change (`up_to_order`), what the rounds
+  wrote is lost afterwards, and a round that uses a lock, an atomic or a channel
+  itself, or changes a list or a handle that others have, ends the turn
+  (`clash_of_events`, `changed`). The same goes for a map that `main` clears or
+  goes over before the loop.
 
 A compound assignment ends what its index was read out of with the block: the
 turn is left there. It is left too at a `copy` block of an unnamed value, a
@@ -3960,15 +3969,30 @@ with two captured values that have a block.
 for the same bits, and an answer that differs between `Float` and `Float32` is
 unknown.
 
-*Loops that only calculate* (`borrow_turn_numbers.c`, #3901). `for k in
+*Loops that only calculate* (`borrow_turn_numbers.c`, #3901, #3937). `for k in
 range(30000) { t = (t * 3 + k) % 1000 }` uses up every budget node by node. A
-loop whose body only reads and sets numbers in variables, with `if`, `break`,
-`continue`, loops and calls of functions that do no more, is turned into a list
+loop whose body only reads and sets numbers, with `if`, `break`, `continue`,
+loops and calls of functions and methods that do no more, is turned into a list
 of operations and run from that (at most 2000000 of them before the loop of
-`main`, 1000000 in all turns). When that is not enough the variables it sets
-are unknown afterwards, and the rest is followed. An operation that would stop
-the program ends the reading. `turn_number_fuzz.py` holds the results against
-compiled programs.
+`main`, 1000000 in all turns). When that is not enough what it sets is unknown
+afterwards, and the rest is followed. An operation that would stop the program
+ends the reading.
+
+A number lies in a variable, in a field that a name leads to (`a.sums.t`), or in
+a list of whole numbers or `Bool`s that a name leads to (`xs[k]`, `push`, `len`,
+`for x in xs`). Such a loop changes no handle and replaces no object, so each
+name leads to one place for as long as it runs. The places are looked up once,
+before it runs. Two names of one place are one number (`same`), and where two
+handles may lead to one object and it is not known whether they do, the loop is
+not run. A function that is given an object is read for that object. One that is
+given the object by value, or a `readonly` method, may have the object or a copy
+of it, so nothing may be written while it runs. A list of more than 64 numbers
+is kept beside the slots of its object (`Obj.many`), until something else than
+an element or a `push` changes it.
+
+`turn_number_fuzz.py` holds the results against compiled programs, in three
+streams: numbers in variables, globals that `main` changes, and objects and
+lists.
 
 *What `main` did before the loop* (`run_main`). When `main` has the loop, its
 statements up to there are run first (at most 20000 nodes, and the loops that
@@ -4069,7 +4093,11 @@ are correct, which are run.
 Still accepted by a build without the checker though the turns race: what needs
 an order that is not tried (three turns that each stop half way), a lock that
 other code changes and that the turns count with, a fifth turn, and what lies
-behind code out of view. #3937 has more of them, each with a program.
+behind code out of view. So is what is up to the result of a calculation that is
+longer than the limits above, or of a long loop that picks an object by a number
+(`xs[k % 2].add(k)`), or that lends an object by value to a function which
+changes that object. `turn_end_shapes.py` has more of them, in the third part
+of each group, each with a program.
 `turn_end_fuzz.py` writes random functions that make, lend, move, replace and
 drop values. Each writes what happens into one number, and is checked with the
 number that a run came to.
