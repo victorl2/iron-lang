@@ -3941,7 +3941,8 @@ does. The order below was measured on compiled programs, and
   What a task returns ends with its handle, or belongs to who awaits it.
 
 - `D(1).copy()` hands on the value it was called on, and one end is left. What
-  a *part* is copied out of (`K(D(1)).d.copy()`) ends right at the copy.
+  a *part* is copied out of (`K(D(1)).d.copy()`) ends right at the copy, and
+  what was lent to make that with the whole expression.
 - Values of an interface lie in a list by type, so they end by type, in the
   alphabetical order of the names, and by place within one (`end_by_type`).
 - The values of a map end in an order that the language does not say, and so do

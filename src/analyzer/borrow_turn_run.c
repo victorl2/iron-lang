@@ -1082,6 +1082,7 @@ static Val eval_as(Run *r, const Iron_Node *e, Use use) {
 }
 static Val given(Run *r, const Iron_Node *e);
 static bool lent_in_list(const Iron_Node *e);
+static bool by_number(const Iron_Node *e);
 
 /* ── Locks ───────────────────────────────────────────────────────────────── */
 
@@ -3080,8 +3081,10 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     if (mc->is_builtin_copy && !seen) {
         if (recv.kind != V_OBJ) return stop(r);
         Val own = copied(r, recv, true);
-        /* What a part was copied out of ends there, the last one first. */
-        while (arrlen(r->temps) > temps && !r->left) {
+        /* What a part was copied out of ends there. It was made last, and what
+         * was lent to make it lasts as long as the whole expression. */
+        if (arrlen(r->temps) > temps + 1 && by_number(object)) return stop(r);
+        if (arrlen(r->temps) > temps) {
             Temp t = arrpop(r->temps);
             if (!t.late || t.odd || t.guard || iron_type_nocopy_part(t.type)) return stop(r);
             arrput(r->temps, ((Temp){ .v = own, .guard = true }));
@@ -3322,6 +3325,13 @@ static void way_to(const Iron_Node *e, bool *handle, bool *element, int *deep) {
         *deep += !*element;
         e = in;
     }
+}
+
+/* Is there an element on the way to the place? Its number is worked out after
+ * what it lies in was made. */
+static bool by_number(const Iron_Node *e) {
+    for (e = without_address(e); e && e->kind == IRON_NODE_FIELD_ACCESS;) e = without_address(((const Iron_FieldAccess *)e)->object);
+    return e && e->kind == IRON_NODE_INDEX;
 }
 
 /* Is it a part of a list with no name that a call is lent where it lies? A
