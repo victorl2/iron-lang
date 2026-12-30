@@ -5,16 +5,17 @@
  * and what it sets then can be up to the result. borrow_turn_run.c looks at a
  * few thousand nodes of it. A loop that does nothing else than to calculate
  * with numbers in locals is read once into a short list of operations (Op)
- * and run from that, some twenty times as fast.
+ * and run from that.
  *
- * Read are `for` over a range, `while`, `if`, `break`, `continue`, locals and
- * their assignment, and calls of functions that are made of the same and
- * return a number. What is no whole number or `Bool` (a `Float`, a string, a
- * field, an element, a global) is not known, and what is calculated from it
- * is neither. When a condition asks such a value, or the loop is longer than
- * what may be looked at, nothing that it writes is known after it
- * (IRON_NUMBERS_LOST), as long as it surely ends. Anything else, a write of a
- * field above all, and the loop is not read. */
+ * Read are `for` over a range, `while`, `if`, `break`, `continue`, variables
+ * with a number, those of globals too, their assignment, and calls of
+ * functions that are made of the same and return a number. What is no whole
+ * number or `Bool` (a `Float`, a string, a field, an element) is not known,
+ * and what is calculated from it is neither. What such a value is made of is
+ * run all the same, for what it writes: `"{bump()}"`. When a condition asks
+ * one, or the loop is longer than what may be looked at, nothing that it
+ * writes is known after it (IRON_NUMBERS_LOST), as long as it surely ends.
+ * Anything else, a write of a field above all, and the loop is not read. */
 #include "analyzer/borrow_turn_numbers.h"
 
 #include "analyzer/borrow.h"

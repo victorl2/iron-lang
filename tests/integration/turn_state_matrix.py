@@ -142,6 +142,8 @@ LONG = {
     "a long loop over a global": ("var T = 0", "for k in range(30000) { T = (T * 3 + k) % 1000 }\nif T >= 0 { COUNT.set(1) }"),
     "a long loop that breaks": ("", "var t = 0\nfor k in range(30000) {\n    t += 1\n    if t == 25000 { break }\n}\nif t == 25000 { COUNT.set(1) }"),
     "a long loop over a list": ("var T = 0", "var xs: [Int] = []\nfor k in range(30000) { xs.push(k) }\nvar t = 0\nfor k in range(30000) { t += xs[k] }\nT = t\nCOUNT.set(1)"),
+    "a long loop that writes from within a string": ("var T = 0\nfunc tick() -> Int {\n    T += 1\n    return T\n}", "for k in range(30000) { val s = \"{tick()}\" }\nif T == 30000 { COUNT.set(1) }"),
+    "a long loop that writes from within an index": ("var T = 0\nval THREE = [1, 2, 3]\nfunc tick() -> Int {\n    T += 1\n    return T\n}", "for k in range(30000) { val s = THREE[tick() % 3] }\nif T == 30000 { COUNT.set(1) }"),
     "a loop of a hundred million": ("var T = 0", "var t = 0\nfor k in range(100000000) { t = (t * 3 + k) % 1000 }\nT = t\nCOUNT.set(1)"),
 }
 # Where values end (#3879): the races, each with %s for the element. With `i`

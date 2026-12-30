@@ -4069,7 +4069,7 @@ are correct, which are run.
 Still accepted by a build without the checker though the turns race: what needs
 an order that is not tried (three turns that each stop half way), a lock that
 other code changes and that the turns count with, a fifth turn, and what lies
-behind code out of view. #3901 has more of them, each with a program.
+behind code out of view. #3937 has more of them, each with a program.
 `turn_end_fuzz.py` writes random functions that make, lend, move, replace and
 drop values. Each writes what happens into one number, and is checked with the
 number that a run came to.
