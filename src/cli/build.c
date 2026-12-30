@@ -724,9 +724,6 @@ static const char *const k_sl_compress_rel[IRON_COMPRESS_SRC_COUNT] = {
 };
 static char *s_sl_compress[IRON_COMPRESS_SRC_COUNT];
 static bool s_imports_compress = false;
-/* stdlib/iron_regex.c (#3291), only for programs that import regex. */
-static char *s_sl_regex = NULL;
-static bool s_imports_regex = false;
 /* The generated input of tests (#3262), compiled only into programs that
  * import testing. */
 static char *s_sl_testing = NULL;
@@ -950,9 +947,6 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     s_sl_mysql      = make_path(base_dir, "stdlib/iron_mysql.c");
     free(s_sl_ml);
     s_sl_ml         = make_path(base_dir, "stdlib/iron_ml.c");
-    free(s_sl_regex);
-    s_sl_regex      = make_path(base_dir, "stdlib/iron_regex.c");
-    if (!s_sl_regex) return 1;
     free(s_sl_testing);
     s_sl_testing = make_path(base_dir, "stdlib/iron_testing.c");
     if (!s_sl_testing) return 1;
@@ -1057,7 +1051,6 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
-    if (s_imports_regex) argv_buf[ai++] = s_sl_regex;
     if (s_imports_testing) argv_buf[ai++] = s_sl_testing;
     if (opts.count_allocations) argv_buf[ai++] = s_rt_alloc_count;
     if (s_imports_compress)
@@ -1250,7 +1243,6 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
-    if (s_imports_regex) argv_buf[ai++] = s_sl_regex;
     if (s_imports_testing) argv_buf[ai++] = s_sl_testing;
     if (opts.count_allocations) argv_buf[ai++] = s_rt_alloc_count;
     if (s_imports_compress)
@@ -1418,7 +1410,6 @@ static void free_src_list(char *base_dir,
     free(s_sl_json); s_sl_json = NULL;
     free(s_sl_mysql); s_sl_mysql = NULL;
     free(s_sl_ml); s_sl_ml = NULL;
-    free(s_sl_regex); s_sl_regex = NULL;
     free(s_sl_testing);
     s_sl_testing = NULL;
     for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) {
@@ -2734,8 +2725,10 @@ static int build_program(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
-    /* 1e. Detect "import io" and prepend io.iron */
-    if (iron_detect_import(source, source_path, "io", &detect_arena)) {
+    /* 1e. Detect "import io" and prepend io.iron; csv.iron reads a
+     * MappedFile, so `import csv` seats it too. */
+    bool imports_csv = iron_detect_import(source, source_path, "csv", &detect_arena);
+    if (imports_csv || iron_detect_import(source, source_path, "io", &detect_arena)) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/io.iron",
                                 line_markers);
@@ -2899,21 +2892,55 @@ static int build_program(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
+    /* csv.iron is pure Iron (#3377), with no C module. */
+    if (imports_csv) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/csv.iron",
+                                line_markers);
+    }
+
     /* `import compress` prepends compress.iron and links iron_compress.c
      * with the vendored zstd, lz4 and zlib (#2694). The libraries build
      * with Emscripten, but the module has never been run there, so it is
      * not offered for the web target yet. */
-    s_imports_compress = iron_detect_import(source, source_path, "compress", &detect_arena);
+    bool imports_image = iron_detect_import(source, source_path, "image", &detect_arena);
+    s_imports_compress = imports_image || iron_detect_import(source, source_path, "compress", &detect_arena);
     if (s_imports_compress) {
+        if (imports_image && opts.target == IRON_TARGET_WEB) {
+            fprintf(stderr, "error: the image module is not available for the web target\n");
+            iron_arena_free(&detect_arena);
+            free(source);
+            free(base_dir);
+            return 1;
+        }
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/compress.iron",
                                 line_markers);
     }
 
-    /* `import regex` prepends regex.iron and links its engine in C (#3291),
-     * and prepends the engine written in Iron (#3396). */
-    s_imports_regex = iron_detect_import(source, source_path, "regex", &detect_arena);
-    if (s_imports_regex) {
+    /* `import image` prepends its files, which are pure Iron (#3374), over
+     * the deflate of compress.iron. */
+    if (imports_image) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image_png.iron",
+                                line_markers);
+    }
+
+    /* sqlite.iron and sqlite_sql.iron are pure Iron (#3381), with no C module. */
+    if (iron_detect_import(source, source_path, "sqlite", &detect_arena)) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/sqlite.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/sqlite_sql.iron",
+                                line_markers);
+    }
+
+    /* `import regex` prepends regex.iron (#3291) and its engine (#3396). */
+    if (iron_detect_import(source, source_path, "regex", &detect_arena)) {
         static const char *const files[] = {
             "stdlib/regex_unicode.iron", "stdlib/regex_parse.iron", "stdlib/regex_program.iron",
             "stdlib/regex_search.iron", "stdlib/regex_engine.iron", "stdlib/regex.iron",
