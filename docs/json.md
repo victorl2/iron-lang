@@ -932,6 +932,7 @@ The parsing and quoting kernels take bounded byte views. Their callers in
   targets a large object or array of containers can use 32 KiB pages. While
   any page of that batch survives, later documents on that thread use the
   ordinary 8 KiB pages.
+<!-- unreleased -->
 - The eager record reader uses `iron_rc_reserve_payload` to reserve space
   on the builder's page. `iron_rc_init_page_cell` initializes a cell there.
   `iron_rc_inline_items` locates the keys and values stored with it.
@@ -950,6 +951,7 @@ The parsing and quoting kernels take bounded byte views. Their callers in
   `json_drop_record_pair` finishes the two lists with
   `iron_rc_finish_inline_lists`. Other pairs use `json_drop_packed_object`
   to release the contents too.
+<!-- /unreleased -->
 - `json_compact_walk` visits each live node and controls a stack of up to 32
   frames. The native entry point owns that scratch space and output buffer.
   Deeper trees use the general iterative serializer.
