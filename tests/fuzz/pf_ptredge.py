@@ -21,7 +21,7 @@ DECLS = '''object P {
     }
 }
 
-object View {
+object CellView {
     val p: *P
 }
 
@@ -43,7 +43,7 @@ object Maybe {
     }
 }
 
-func read_view(v: View) -> Int {
+func read_view(v: CellView) -> Int {
     return v.p.hp
 }
 
@@ -59,8 +59,8 @@ func peek_int(p: *Int) -> String {
     return "{p}"
 }
 
-func wrap(p: *P) -> View {
-    return View(p)
+func wrap(p: *P) -> CellView {
+    return CellView(p)
 }
 
 func own_frame(var p: P, n: Int) -> Int {
@@ -87,10 +87,10 @@ func call_with(f: func() -> Int) -> Int {
 
 var G = P(100)
 
-func global_view() -> View {
+func global_view() -> CellView {
     var tmp = P(1)
     heal(tmp, 1)
-    return View(G)
+    return CellView(G)
 }'''
 
 ESCAPES = '''func esc_closure() -> func() -> Int {
@@ -101,14 +101,14 @@ ESCAPES = '''func esc_closure() -> func() -> Int {
     }
 }
 
-func esc_view() -> View {
+func esc_view() -> CellView {
     val local = P(42)
     return wrap(local)
 }
 
-func esc_method_view() -> View {
+func esc_method_view() -> CellView {
     var local = P(43)
-    return View(local)
+    return CellView(local)
 }'''
 
 
@@ -128,7 +128,7 @@ class PtrEdgeGen(ProbeGen):
         pb = f'{owner}.point'
         code += [f'var {pa} = P({a})', f'val {owner} = shared MutablePoint(P({b}))']
         v, e, m = self.fresh('v'), self.fresh('e'), self.fresh('m')
-        code += [f'val {v} = View({pa})', f'var {e} = Editor({owner})']
+        code += [f'val {v} = CellView({pa})', f'var {e} = Editor({owner})']
         tag = self.fresh('f')
         for _ in range(r.randint(1, 5)):
             k = r.choice(['hit', 'write', 'heal', 'read', 'passview', 'maybe', 'wrap'])
@@ -148,7 +148,7 @@ class PtrEdgeGen(ProbeGen):
                 code.append(f'println("{tag} {{{v}.p.hp}} {{{e}.owner.point.hp}} {{peek({pb})}}")')
                 out.append(f'{tag} {a} {b} {b}')
             elif k == 'passview':
-                code.append(f'println("{tag}v {{read_view({v})}} {{read_view(View({pb}))}}")')
+                code.append(f'println("{tag}v {{read_view({v})}} {{read_view(CellView({pb}))}}")')
                 out.append(f'{tag}v {a} {b}')
             elif k == 'wrap':
                 w = self.fresh('w')

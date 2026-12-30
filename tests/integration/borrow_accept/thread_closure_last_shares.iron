@@ -1,0 +1,39 @@
+-- A `threadsafe` function value is held by several tasks at once, and
+-- each gives up its share of the captured environment when it ends. The
+-- last two may do so at the same moment: neither may read anything of the
+-- environment after its own share is gone, because the other one frees it
+-- (issue 3870). Every round is a new environment and a new race of the
+-- last releases.
+--
+-- What the closure reads is never written, so nothing else orders the tasks.
+-- (With a `Mutex[shared Total]` in it the thread rule refuses `round_left`,
+-- whose task it does not know the lock of: issue 3975.)
+object Board { val n: Int }
+
+object Hook { val f: threadsafe func() -> Int }
+
+func hook_of(b: shared Board) -> threadsafe func() -> Int {
+    return func() -> Int { return b.n }
+}
+
+func round_of(b: shared Board) {
+    val h = Hook(hook_of(b))
+    val one = spawn("one") { return h.f() }
+    val two = spawn("two") { return h.f() }
+    if h.f() != 7 { println("wrong") }
+    await one
+    await two
+}
+
+func round_left(b: shared Board) {
+    val h = Hook(hook_of(b))
+    spawn("left") { return h.f() }
+    if h.f() != 7 { println("wrong") }
+}
+
+func main() {
+    val b = shared Board(7)
+    for i in range(300) { round_of(b) }
+    for i in range(300) { round_left(b) }
+    println("done")
+}
