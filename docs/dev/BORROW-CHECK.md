@@ -3840,9 +3840,10 @@ one place are `E0380` in every build, with both numbers in the message. This
 pass only adds findings, and what it does not follow it leaves:
 
 - A turn is followed until it does what is not modelled: uses a channel or an
-  atomic (but see "Values that the turns hand on"), starts a task, calls code
-  that is not in view, writes through an unknown value, or ends a value whose
-  `drop` block changes what others hold. What it wrote before stands: nothing later can
+  atomic (but see "Values that the turns hand on"), calls code that is not in
+  view, writes through an unknown value, or ends a value with a `drop` block
+  where it is not known which value ends, or when (but see "To the end of the
+  turn"). What it wrote before stands: nothing later can
   order that, and the locks it held then are kept with it (below). A function that names a global with a lock and does not take it
   is followed to its end, for loops that the rules above leave to the
   checked modes too.
@@ -3853,7 +3854,7 @@ pass only adds findings, and what it does not follow it leaves:
   was assumed decides whether it happens and not which object it is: a search
   down a chain of unknown length says nothing.
 - A copy has the numbers and handles of the moment it was made, with the
-  objects in it. One that a `copy` block changes is unknown.
+  objects in it. A field that a `copy` block assigns is unknown in it.
 - A loop whose number of turns nothing says counts as having enough of them,
   and the message says so. For at most four turns `i % 4` is `i`.
 - 4000 nodes for a turn and 60000 for a loop, then it stops. The findings are
@@ -3873,15 +3874,60 @@ sees. Beside calls, operators and the methods that change a list:
 - A stage runs its function once for each element in the order of the list. The
   optimizer fuses stages only where no program can tell.
 - A map or a set that the turn made has all its entries known (`Obj.whole`)
-  while every key is a number or a string as it is written. So `has`, `len`,
-  `remove` and a `find` that finds nothing are known. The order of the entries
-  is not said by the language: a loop over more than one of them runs as often
-  as there are entries, each with an unknown key and value. A loop over an
-  `unordered` list ends what is followed of the turn.
+  while every key is a number, a `Bool` or a string whose text is known. So
+  `has`, `len`, `remove` and a `find` that finds nothing are known. The order
+  of the entries is not said by the language: see "To the end of the turn".
 - `x is T` and an arm of a `match` on an interface value ask which object is
   behind it, as a method call does.
 - `try` on an `Err` ends the function there: `defer`s run and its guards end.
   `take()` moves what a list or a map holds and leaves it empty.
+
+**To the end of the turn (#3868).** What a turn does after the first thing
+that is not followed is not seen, so these are followed too:
+
+- *A string that the turn makes* has its text (`Run.texts`, up to 256 bytes):
+  a literal, an interpolation of known values, `+`, `to_string()`, a slice,
+  `len()` and `bytes()`. So `m.get("k{i}")` finds its entry.
+- *An order that nothing says*: the entries of a map or a set, an `unordered`
+  list. For two or three entries each order is an answer (`order_of`), one for
+  each turn. For more, the rounds are read apart (`Apart`): each starts from
+  what stood before the loop, what one of them changes is unknown to the
+  others and after the loop, and a write counts when its round does it
+  whichever round came first. `sort()` gives a list of known values its order
+  back, and a sum or `contains` has none.
+- *A list that a loop changes while it runs over it* is read again each round.
+- *A closure* keeps the frame it was written in after the function returned
+  (`Env`), so a returned counter counts. A captured name that is bound anew
+  leaves the turn.
+- *A task that the turn starts* is run where it starts (`run_task`), and so
+  are the turns of a nested parallel `for`, one after the other. The scheduler
+  may do that, so a write found this way is one that a run can do.
+- *The end of a value* runs its `drop` block (`end_value`): at the end of the
+  block that has its name, in reverse order, when it is replaced, and for a
+  handle that the turn made at the last of its names. A value that is moved,
+  by `return` or `take()`, ends where it went (`moved_on`). One that has no
+  name ends with its statement, and in a header before the body
+  (`header_ends`), when nothing else in the expression could tell
+  (`ends_alone`: `D(k).n > 0`, and not `D(k).n + total.n`). A handle with a
+  second name, and any other value that nothing names, leave the turn.
+- *Which blocks count* is said by `reaches_out`: one that writes a global,
+  through a handle, or uses a lock, an atomic or a channel, itself or through
+  the functions it calls and the values it ends. The others end what is their
+  own. A `copy` block that reaches out leaves the turn, since how often a value
+  is copied is not told.
+- *A round that changes nothing* is counted and not run again (`trace_round`),
+  and so is the rest of a long loop that only puts one value into a list or a
+  channel (`fills`, after 64 rounds).
+
+*What `main` did before the loop* (`run_main`). When `main` has the loop, its
+statements up to there are run first (at most 20000 nodes), and the turns that
+are run against each other start from what they left: `ON.set(1)`, a list that
+`main` filled, a flag. Where `main` does something that is not followed, or has
+the loop where it may not come to it, the turns start from the declared values
+as before.
+
+The ways of one turn are walked as a tree (`other_way`), since an answer can
+bring up a question that the first way does not have.
 
 **With the locks they hold (#3829).** `borrow_turn_locks.c` says where *a*
 lock may be held, not which one. So a turn is followed through its guards,
@@ -3971,12 +4017,13 @@ are correct, which are run.
 Still accepted by a build without the checker though the turns race: what needs
 an order that is not tried (three turns that each stop half way), a lock that
 other code changes and that the turns count with, a fifth turn, and what lies
-behind a task, code out of view or the end of a value with a `drop` block. #3868
-has more of them, each with a program.
+behind code out of view or the end of a value in an expression. #3879 has
+more of them, each with a program.
 `turn_value_fuzz.py` holds the numbers against the program itself: random
 functions that calculate which element to write, run one turn after the other.
 Each is checked again with the numbers it came to written into it, so that one
-number that is followed wrongly is a refusal.
+number that is followed wrongly is a refusal. A second and a third stream of it
+write what #3868 added and what `main` sets before the loop.
 A `nocopy` value is lent in place and any other is copied, for a parameter
 and for the receiver of a `readonly` or `pure` method, and the pass must do as
 the compiler does there.

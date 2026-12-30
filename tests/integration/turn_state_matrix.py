@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The matrix of #3835 and #3849: what a turn of a parallel `for` writes is up to a
+"""The matrix of #3835, #3849 and #3868: what a turn of a parallel `for` writes is up to a
 value that it reads: from a lock, an atomic, a channel, a global or an
 object behind an interface.
 
@@ -97,7 +97,37 @@ func total() -> Int {
 }
 """
 
+# What ends, what is copied, and what returns a closure (#3868).
+LAST = """object Last {
+    val k: Int
+    init(k: Int) { self.k = k }
+    drop { put(pages[self.k]) }
+}
+"""
+CP = """object Cp {
+    val k: Int
+    var c: Int
+    init(k: Int) {
+        self.k = k
+        self.c = 0
+    }
+    copy { self.c += 1 }
+}"""
+ADDER = "func adder(k: Int) -> func(Int) -> Int { return func(x: Int) -> Int { return x + k } }"
+COUNTER = """func counter(k: Int) -> func() -> Int {
+    var n = k
+    return func() -> Int {
+        n += 1
+        return n - 1
+    }
+}"""
+FOUR = "var m: Map[Int, Int] = Map()\nfor k in range(4) { m.put(k * 8, %s) }\n"
+FILL = "for k in range(100000) { FULL.send(0) }"
+FULL = "val FULL: Channel[Int] = Channel[Int](1000000)"
+
 # name -> (declarations, body of the turn, statements of `main` before the loop)
+STEP = "%sobject Step {\n    val c: shared Page\n    val k: Int\n    init(c: shared Page, k: Int) {\n        self.c = c\n        self.k = k\n    }\n    drop { self.c.id = self.c.id * 2 + self.k }\n}"
+SETS = "var MODE = 0\nobject Sets {\n    val k: Int\n    init(k: Int) { self.k = k }\n    %s { MODE = 1 }\n}"
 RACES = {
     # What a lock holds, and a turn changes.
     "lock equal": ("", "if M.lock().get() == 0 { bump() }\nM.lock().set(1)"),
@@ -180,6 +210,73 @@ RACES = {
     "beside a heap object": ("", "val p = heap Page(0)\nput(pages[i % 2])\nfree p"),
     "try": ("enum Bad { No }\nfunc odd(i: Int) -> Result[Int, Bad] { return Result.Ok(i % 2) }\nfunc step(i: Int) -> Result[Int, Bad] {\n    val k = try odd(i)\n    put(pages[k])\n    return Result.Ok(k)\n}", "val r = step(i)"),
     "try that returns": ("enum Bad { No }\nfunc odd(i: Int) -> Result[Int, Bad] { return Result.Err(Bad.No) }\nfunc step(i: Int) -> Result[Int, Bad] {\n    defer put(pages[i % 2])\n    return Result.Ok(try odd(i))\n}", "val r = step(i)"),
+    # A table of several entries, in any order (#3868).
+    "two keys": ("", "var m: Map[Int, Int] = Map()\nm.put(0, i)\nm.put(1, i)\nfor k in m.keys() { put(pages[k]) }"),
+    "two entries": ("", "var m: Map[Int, Int] = Map()\nm.put(i, i % 2)\nm.put(i + 9, 1)\nfor (k, v) in m { put(pages[v]) }"),
+    "four entries": ("", FOUR % "k + i % 2" + "for (k, v) in m { put(pages[v]) }"),
+    "four values": ("", FOUR % "k + i % 2" + "m.values().forEach(func(v: Int) { put(pages[v]) })"),
+    "four keys in order": ("", FOUR % "0" + "m.put(i % 2, 0)\nvar ks = m.keys()\nks.sort()\nput(pages[ks[1] % 8])"),
+    "the sum of four": ("", FOUR % "i % 2" + "var t = 0\nfor v in m.values() { t += v }\nput(pages[i % 2])\nif m.values().sum() < 0 { put(pages[t]) }"),
+    "set of three": ("", "var s: Set[Int] = Set()\ns.add(i % 2)\ns.add(3)\ns.add(4)\nfor k in s { put(pages[k]) }"),
+    "either of two keys": ("", "var m: Map[Int, Int] = Map()\nm.put(i, i % 2)\nm.put(i + 9, i % 2)\nput(pages[m.get(m.keys()[0])])"),
+    # A key, or a string, that is computed.
+    "computed key": ("", 'var m: Map[String, Int] = Map()\nm.put("k{i}", i % 2)\nput(pages[m.get("k{i}")])'),
+    "joined key": ("", 'var m: Map[String, Int] = Map()\nm.put("k" + i.to_string(), i % 2)\nput(pages[m.get_or("k{i}", i)])'),
+    "`Bool` key": ("", "var m: Map[Bool, Int] = Map()\nm.put(i > 90, i)\nm.put(true, i % 2)\nput(pages[m.get(i < 90)])"),
+    "bytes of a string": ("", 'for b in "ab".bytes() { put(pages[Int(b) - 97]) }'),
+    "digit of a string": ("", 'val s = "{i % 2}"\nput(pages[Int(s.bytes()[0]) - 48])'),
+    "length of a string": ("", 'put(pages["{i % 2 * 10}".len()])'),
+    "strings that are equal": ("", 'if "a{i % 2}" == "a1" { put(pages[0]) }'),
+    # A closure that a function returned.
+    "returned closure": (ADDER, "val f = adder(i % 2)\nput(pages[f(0)])"),
+    "returned closure, called there": (ADDER, "put(pages[adder(i % 2)(0)])"),
+    "returned closure that counts": (COUNTER, "val f = counter(i % 2)\nval k = f()\nput(pages[f() - 1])"),
+    "returned closure of a closure": (ADDER + "\nfunc twice(f: func(Int) -> Int) -> func(Int) -> Int { return func(x: Int) -> Int { return f(f(x)) } }", "val f = twice(adder(i % 2))\nput(pages[f(0)])"),
+    # A list that its loop changes.
+    "stage that changes its list": ("", "var xs = [i % 2, 0]\nxs.forEach(func(k: Int) {\n    xs[1] = k\n    put(pages[k])\n})"),
+    "loop that changes its list": ("", "var xs = [i % 2, 0]\nfor k in xs {\n    xs[1] = 7\n    put(pages[k])\n}"),
+    # A task.
+    "task": ("", 'val h = spawn("t") { put(pages[i % 2]) }\nawait h'),
+    "task that nothing waits for": ("func hit(k: Int) { put(pages[k]) }", 'spawn("t") { hit(i % 2) }'),
+    "result of a task": ("", 'val h = spawn("t") { return i % 2 }\nput(pages[await h])'),
+    "`var` that a task sets": ("", 'var k = i\nval h = spawn("t") { k = i % 2 }\nawait h\nput(pages[k])'),
+    "after a task": ("", 'val h = spawn("t") { val k = i }\nawait h\nput(pages[i % 2])'),
+    "loop in the loop": ("func hit(k: Int) { put(pages[k]) }", "for k in range(2) parallel { hit(k) }"),
+    # The end of a value.
+    "end of a value": (LAST, "val d = Last(i % 2)"),
+    "end in a function": (LAST + "func step(i: Int) {\n    val d = Last(i % 2)\n    if i > 3 { return }\n    val e = Last(i)\n}", "step(i)"),
+    "end of a value that was returned": (LAST + "func make(i: Int) -> Last {\n    val d = Last(i % 2)\n    return d\n}", "val d = make(i)"),
+    "end of a value with no name": (LAST, "Last(i % 2)"),
+    "end of a value that is replaced": (LAST, "var d = Last(i % 2)\nd = Last(i)"),
+    "end of a field": (LAST + "object Two {\n    val a: Last\n    val b: Last\n    init(i: Int) {\n        self.a = Last(i % 2)\n        self.b = Last(i)\n    }\n}", "val d = Two(i)"),
+    "end of a handle": (LAST, "val d = shared Last(i % 2)"),
+    "end past its lock": (LAST, "val d = Last(i % 2)\nval g = A.lock()"),
+    "after the end of a value": (LAST, "if true { val d = Last(i) }\nput(pages[i % 2])"),
+    "end behind an interface": (LAST.replace("object Last {", "object Last impl Loud {\n    readonly func shout() {}"), "val d: Loud = Last(i % 2)"),
+    # A `copy` block changes one field.
+    "beside what `copy` changes": (CP, "val ds = [Cp(i % 2)].map(func(x: Cp) -> Cp { return x })\nput(pages[ds[0].k])"),
+    "copied with a `copy` block": (CP, "val a = Cp(i % 2)\nval b = a\nput(pages[b.k])"),
+    # What `main` did before the loop.
+    "atomic that main sets": ("", "if COUNT.get() == 1 { put(pages[i % 2]) }", "COUNT.set(1)"),
+    "lock that main sets": ("", "if M.lock().get() == 1 { put(pages[i % 2]) }", "if true { M.lock().set(1) }"),
+    "channel that main fills": ("", "put(pages[WIDE.recv()])", "for k in range(90) { WIDE.send(0) }"),
+    "channel that main fills for long": (FULL, "put(pages[FULL.recv()])", FILL),
+    "list that main fills": ("var IDX: [Int] = []", "put(pages[IDX[i]])", "for k in range(8) { IDX.push(k % 2) }"),
+    "objects that main makes": ("var NEW: [shared Page] = []\nvar AT: [Int] = []", "put(NEW[AT[i]])", "for k in range(8) {\n    NEW.push(shared Page(k))\n    AT.push(k / 2)\n}"),
+    "one object twice": ("var NEW: [shared Page] = []", "put(NEW[i])", "for k in range(4) {\n    val p = shared Page(k)\n    NEW.push(p)\n    NEW.push(p)\n}"),
+    "map that main fills": ("var AT: Map[Int, Int] = Map()", "put(pages[AT.get_or(i, i)])", "for k in range(8) { AT.put(k, k % 2) }"),
+    "through a local of main": ("", "put(pages[i % 2])", "val h = pages[0]\nCOUNT.set(h.id)"),
+    "set by a function": ("func setup(k: Int) {\n    COUNT.set(k)\n    page.id = 5\n}", "if COUNT.get() == 3 and page.id == 5 { put(pages[i % 2]) }", "setup(3)"),
+    "set by a task": ("", "if COUNT.get() == 1 { put(pages[i % 2]) }", 'val h = spawn("t") { COUNT.set(1) }\nawait h'),
+    # A loop whose rounds are all alike.
+    "condition in a long loop": ("", "for r in range(100000) { if page.n < 9 { put(pages[i % 2]) } }"),
+    "after a long loop": ("", "for r in range(100000) { val k = r0() }\nput(pages[i % 2])".replace("r0()", "i0()")),
+    # The second answer brings a question of its own.
+    # A value that is moved ends where it went, one with no name in its header.
+    "end of a value that was taken": (STEP % "nocopy ", "val c = shared Page(0)\nif true {\n    val a = Step(c, i % 2)\n    if true { val b = a.take() }\n    put(pages[c.id])\n}"),
+    "end in a condition": (STEP % "", "val c = shared Page(0)\nif Step(c, i % 2).k < 9 { put(pages[c.id]) }"),
+    "end of a value of main": (SETS % "drop", "if MODE == 1 { put(pages[i % 2]) }", "if true { val d = Sets(1) }"),
+    "two questions": ("", "if page.n < 9 { put(pages[i]) } elif page.id < 9 { put(pages[i % 2 + 4]) } else { put(pages[i]) }\nput(pages[i % 2])"),
 }
 
 # ... and the count of the writes.
@@ -233,7 +330,7 @@ OWN = {
     "forEach, by an atomic": ("", "[1].forEach(func(k: Int) { if COUNT.add(k) == 1 { bump() } })", 1),
     "map and filter": ("", "val ks = [i + 1, i + 90].map(func(k: Int) -> Int { return k - 1 }).filter(func(k: Int) -> Bool { return k < 8 })\nput(pages[ks[0]])", 8),
     "filter of handles": ("", "pages.filter(func(p: shared Page) -> Bool { return p.id == i }).forEach(put)", 8),
-    "forEach that changes what it reads": ("object Ctr {\n    var c: Int\n    init(c: Int) { self.c = c }\n}", "var cs = [Ctr(0)]\ncs.forEach(func(c: Ctr) {\n    cs[0].c = 1\n    if c.c == 0 { put(pages[i % 2]) } else { put(pages[i]) }\n})", 8),
+    "forEach that changes what it reads": ("object Ctr {\n    var c: Int\n    init(c: Int) { self.c = c }\n}", "var cs = [Ctr(0)]\ncs.forEach(func(c: Ctr) {\n    cs[0].c = 1\n    if c.c == 0 { put(pages[i]) } else { put(pages[i % 2]) }\n})", 8),
     "taken out of a map": ("", "var m: Map[Int, Int] = Map()\nm.put(1, i % 2)\nval gone = m.remove(1)\nif gone and not m.has(1) { put(pages[m.get_or(1, i)]) }", 8),
     "map that is a copy": ("", "var m: Map[Int, Int] = Map()\nm.put(1, i)\nval n = m.copy()\nm.remove(1)\nm.put(1, i % 2)\nput(pages[n.get(1)])", 8),
     "map changed in a call": ("func fill_up(var m: Map[Int, Int], i: Int) {\n    m.remove(1)\n    m.put(2, i)\n}", "var m: Map[Int, Int] = Map()\nm.put(1, 0)\nfill_up(m, i)\nif m.has(1) { put(pages[0]) }\nput(pages[m.get(2)])", 8),
@@ -276,6 +373,62 @@ OWN = {
     "pointer in an object": ("object Ctr {\n    var c: Int\n    init() { self.c = 0 }\n}\nobject Hp { val p: *Ctr }", "var v = Ctr()\nval h = Hp(v)\nv.c = 5\nif h.p.c == 0 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
     "pointer to what is replaced": ("object Ctr {\n    var c: Int\n    init(c: Int) { self.c = c }\n}", "var v = Ctr(0)\nval p: *Ctr = v\nv = Ctr(5)\nif p.c == 0 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
     "only one, replaced in a call": ("nocopy object One { val c: Int }\nfunc both(n: One, var m: One) -> Int {\n    m = One(9)\n    return n.c\n}", "var n = One(1)\nif both(n, n) == 1 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
+    # As in RACES, each with what is its own (#3868).
+    "two keys": ("", "var m: Map[Int, Int] = Map()\nm.put(i, i)\nm.put(i + 90, i)\nfor k in m.keys() { if k < 8 { put(pages[k]) } }", 8),
+    "four entries": ("", FOUR % "k * 90 + i" + "for (k, v) in m { if v < 8 { put(pages[v]) } }", 8),
+    "one of two that is last": ("", "var m: Map[Int, Int] = Map()\nm.put(i, 0)\nm.put(i + 8, 0)\nvar last = 0\nfor k in m.keys() { last = k }\nput(pages[last % 8])", 8),
+    "one of four that is last": ("", FOUR % "k" + "m.put(i + 40, 0)\nvar last = i\nfor k in m.keys() { if k >= 40 { last = k - 40 } }\nput(pages[last])", 8),
+    "first of four": ("", FOUR % "k" + "var seen = false\nfor k in m.keys() {\n    if not seen { put(pages[i]) }\n    seen = true\n}", 8),
+    "order of a copy": ("", "var m: Map[Int, Int] = Map()\nm.put(i, 0)\nm.put(i + 8, 0)\nval a = m.keys()\nval b = m.keys()\nif a[0] != b[0] { put(pages[0]) }\nput(pages[a[0] % 8])", 8),
+    "sum of four": ("", FOUR % "0" + "m.put(1, i)\nvar t = 0\nfor v in m.values() { t += v }\nput(pages[t])", 8),
+    "four, stopped early": ("", FOUR % "k" + "var n = 0\nfor k in m.keys() {\n    n += 1\n    if n == 2 { break }\n}\nput(pages[(n - 2) + i])", 8),
+    "a count beside four": ("", FOUR % "k" + "val c = shared Page(0)\nfor k in m.keys() {\n    if c.n == 1 { put(pages[i]) }\n    c.hit()\n}", 8),
+    "computed key": ("", 'var m: Map[String, Int] = Map()\nm.put("k{i}", i)\nm.put("k{i + 90}", 0)\nput(pages[m.get("k{i}")])', 8),
+    "`Bool` key": ("", "var m: Map[Bool, Int] = Map()\nm.put(true, i)\nm.put(false, 0)\nput(pages[m.get(i < 90)])", 8),
+    "bytes of a string": ("", 'val s = "{i}"\nfor b in s.bytes() { put(pages[Int(b) - 48]) }', 8),
+    "length of a string that is not ASCII": ("", 'put(pages["\u00e9".bytes().len() - 2 + i])', 8),
+    "strings that differ": ("", 'if "a{i}" == "a{i + 1}" { put(pages[0]) }\nput(pages[i])', 8),
+    "returned closure": (ADDER, "val f = adder(i)\nval g = adder(1)\nput(pages[f(g(0) - 1)])", 8),
+    "returned closure that counts": (COUNTER, "val f = counter(i)\nval g = counter(0)\nval k = g() + g()\nput(pages[f()])\nif f() == i { put(pages[0]) }", 8),
+    "closures of a loop": (ADDER, "var fs: [func(Int) -> Int] = []\nfor k in range(3) { fs.push(adder(k)) }\nput(pages[fs[2](i) - 2])", 8),
+    "closure of a value that changes": ("", "var k = 0\nval f = func() -> Int { return k }\nk = i\nput(pages[f()])", 8),
+    "stage that changes its list": ("", "var xs = [i, i]\nxs.forEach(func(k: Int) {\n    xs[1] = 90\n    if k < 8 { put(pages[k]) }\n})", None),
+    "task": ("", 'val h = spawn("t") { put(pages[i]) }\nawait h', 8),
+    "task under a lock": ("", 'val h = spawn("t") {\n    val g = A.lock()\n    bump()\n}\nawait h', 8),
+    "task that is waited for under a lock": ("", 'val g = A.lock()\nval h = spawn("t") { bump() }\nawait h', 8),
+    "result of a task": ("", 'val h = spawn("t") { return i }\nval k = spawn("u") { return 0 }\nput(pages[await h + await k])', 8),
+    "loop in the loop": ("func hit(k: Int) { put(pages[k]) }", "if i == 3 { for k in range(8) parallel { hit(k) } }", 8),
+    "end of a value": (LAST, "val d = Last(i)", 8),
+    "end under a lock": (LAST, "val g = A.lock()\nval d = Last(i % 2)", 8),
+    "ends one after the other": ("object Step {\n    val c: shared Page\n    val k: Int\n    drop { self.c.id = self.c.id * 2 + self.k }\n}", "val c = shared Page(0)\nif true {\n    val a = Step(c, i)\n    val b = Step(c, 0)\n}\nput(pages[c.id])", 8),
+    "end of a value that was handed on": (LAST + "func make(i: Int) -> Last {\n    val d = Last(i)\n    return d\n}", "val d = make(i)", 8),
+    "handle that is still there": (LAST + "object Box2 { val h: shared Last }", "var keep: [shared Last] = []\nif true {\n    val d = shared Last(i)\n    keep.push(d)\n}\nif i > 90 { keep.clear() }", 8),
+    "end that a lock orders": (LAST, "val g = A.lock()\nif true { val d = Last(0) }", 8),
+    "end of a value that was taken": (STEP % "nocopy ", "val c = shared Page(0)\nif true {\n    val a = Step(c, i)\n    if true { val b = a.take() }\n    c.id = c.id * 2\n}\nput(pages[c.id / 2])", 8),
+    "end of a value that was returned by `take`": (STEP % "nocopy " + "\nfunc make(c: shared Page, i: Int) -> Step {\n    val a = Step(c, i)\n    c.id = 1\n    return a.take()\n}", "val c = shared Page(0)\nif true { val d = make(c, i) }\nput(pages[c.id - 2])", 8),
+    "end in a condition": (STEP % "", "val c = shared Page(0)\nif Step(c, i).k < 9 { put(pages[c.id]) }", 8),
+    "end in a `while`": (STEP % "", "val c = shared Page(0)\nvar n = 0\nwhile Step(c, i).k >= n * 90 {\n    n += 1\n    if n == 1 { put(pages[c.id]) }\n    if n > 1 { break }\n}", 8),
+    "end in a declaration": (STEP % "", "val c = shared Page(0)\nval k = Step(c, i).k\nput(pages[c.id])", 8),
+    "end within a result": (STEP % "" + "\nfunc last(c: shared Page, i: Int) -> Int { return Step(c, i).k * 0 + c.id }", "val c = shared Page(0)\nput(pages[last(c, i)])", 8),
+    "end of what a task returned": ("object Tick {\n    val k: Int\n    drop { COUNT.add(1) }\n}", 'val h = spawn("t") { return Tick(i) }\nval k = (await h).k\nif COUNT.get() == 0 { put(pages[i % 2]) }\nput(pages[k])', 8),
+    "end within a `drop` block": (STEP % "" + "\nobject Outer {\n    val c: shared Page\n    val k: Int\n    drop { val s = Step(self.c, self.k) }\n}", "val c = shared Page(0)\nif true { val o = Outer(c, i) }\nput(pages[c.id + i - i])", 8),
+    "copy of an object in an object": ("object In {\n    var k: Int\n    init(k: Int) { self.k = k }\n    copy { COUNT.add(1) }\n}\nobject Out {\n    var a: In\n    init(k: Int) { self.a = In(k) }\n}\nval GO: Out = Out(2)", "val b = GO\nif COUNT.get() == 0 { put(pages[i % 2]) }\nput(pages[i])", 8),
+    "end of a value of main": (SETS % "drop", "put(pages[i * MODE])", 8, "", "if true { val d = Sets(1) }"),
+    "value that main replaces": (SETS % "drop", "put(pages[i * MODE])", 8, "", "var d = Sets(1)\nd = Sets(2)"),
+    "value that main copies": (SETS % "copy", "put(pages[i * MODE])", 8, "", "val d = Sets(1)\nval e = d\nMODE = MODE * e.k"),
+    "what `copy` changes": (CP, "val a = Cp(i % 2)\nval b = a\nif b.c == 0 { put(pages[b.k]) } else { put(pages[i]) }", 8),
+    "`copy` that changes another field": ("object Cq {\n    var k: Int\n    var c: Cr\n    init(k: Int) {\n        self.k = k\n        self.c = Cr(0)\n    }\n    copy { self.c.n += 1 }\n}\nobject Cr {\n    var n: Int\n    init(n: Int) { self.n = n }\n}", "val a = Cq(i)\nval b = a\nif b.c.n == 0 { put(pages[0]) } else { put(pages[b.k]) }", 8),
+    "list that main fills": ("var IDX: [Int] = [0, 0]", "put(pages[IDX[i]])", 8, "", "IDX.clear()\nfor k in range(8) { IDX.push(7 - k) }"),
+    "channel that main fills": ("", "put(pages[WIDE.recv()])", 8, "", "for k in range(8) { WIDE.send(k) }"),
+    "channel that main empties": ("", "put(pages[WIDE.recv()])", 8, "", "WIDE.send(0)\nWIDE.send(0)\nval a = WIDE.recv() + WIDE.recv()\nfor k in range(8) { WIDE.send(k) }"),
+    "objects that main makes": ("var NEW: [shared Page] = [page, page]", "put(NEW[i])\nput(pages[i])", 8, "", "NEW.clear()\nfor k in range(8) { NEW.push(shared Page(k)) }"),
+    "object that main replaces": ("var NEW: [shared Page] = [page, page]", "if i < 2 { put(NEW[i]) }", 2, "", "NEW[1] = pages[1]"),
+    "map that main fills": ("var AT: Map[Int, Int] = Map()", "put(pages[AT.get_or(i, 0)])", 8, "", "for k in range(9) { AT.put(k, k) }\nval gone = AT.remove(8)"),
+    "set by a function": ("var MODE = 0\nfunc setup() { MODE = 1 }", "put(pages[i * MODE])", 8, "", "setup()"),
+    "set by an initializer": ("func setup() -> Int {\n    COUNT.set(1)\n    return 1\n}\nval DONE = setup()", "if COUNT.get() == 0 { put(pages[i % 2]) } else { put(pages[i]) }", 8, "", "M.lock().set(0)"),
+    "first by an atomic that main sets": ("", "if COUNT.add(1) == 6 { bump() }", 1, "", "COUNT.set(5)"),
+    "long loop": ("", "for r in range(100000) { if page.id == 1 { put(pages[i % 2]) } }\nput(pages[i])", 8),
+    "two questions": ("", "var at = page.id + 1\nif page.id == 5 { at = 0 }\nif not (at < 0) { put(pages[i * at % 8]) }", 8, "", "page.id = i0()"),
     "copy block of a map": ("object Cp {\n    var c: Int\n    init(c: Int) { self.c = c }\n    copy { self.c += 100 }\n}", "var m: Map[Int, Cp] = Map()\nm.put(1, Cp(1))\nif m.get(1).c == 1 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
 }
 
