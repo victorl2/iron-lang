@@ -61,6 +61,6 @@ func main() {
 
     -- Cleaning up: a file an earlier step failed to create is not there to
     -- delete, and that is not worth reporting.
-    val _ = IO.delete_file(path)
-    val _ = IO.delete_file(moved)
+    val _ = IO.remove(path)
+    val _ = IO.remove(moved)
 }
