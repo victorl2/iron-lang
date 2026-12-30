@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Random functions that put objects in locks and use them by name (#3866).
 
-    lock_name_fuzz.py run IRONC FIRST COUNT [-jN] [--mode on|strict] [--keep DIR] [--tsan]
-    lock_name_fuzz.py show SEED
+    lock_name_fuzz.py run IRONC FIRST COUNT [-jN] [--mode on|strict] [--keep DIR] [--tsan] [--ways]
+    lock_name_fuzz.py show SEED [--ways]
 
 Each program has two threads. One calls a generated function that makes
 objects, puts them in locks (itself, through a callee, in a wrapper), takes a
@@ -18,7 +18,10 @@ again under it is ordered: who used it had the lock before.
 
 An accepted program with a race fails the run. A refused program without one
 is counted, and fails the run unless what it does is in `KNOWN`: there the rule
-says that it does not follow the program that far. `--tsan` builds each
+says that it does not follow the program that far. `--ways` writes the same
+functions with two more ways to an object (#3890): a channel of the function
+it is sent on and received from, and a lock of the function that has it too.
+The queue and that lock are run with their real contents. `--tsan` builds each
 program without the check and compares `races` with ThreadSanitizer.
 """
 import argparse
@@ -91,6 +94,8 @@ KNOWN = {
     'given': 'the caller hands the object to the function by a name of its own',
     'joined': 'the name was given an object that is in a lock at another time, or stands in a list with one',
     'reads': 'both threads only read: a use under a lock counts as a write',
+    'mixed': 'the channel or the lock of the function had an object that is in a lock, and gives another one here',
+    'takes': 'both threads call the function, and what it takes out of its own channel or lock counts as taken out of the other',
     'value': 'both threads call one function value, which is not known to leave what is in the lock alone',
 }
 
@@ -99,8 +104,9 @@ class Gen:
     """A function as a list of statements. The names are numbered; what each
     one holds is found by `Run`."""
 
-    def __init__(self, seed):
+    def __init__(self, seed, ways=False):
         self.r = random.Random(seed)
+        self.seed, self.channel, self.private = seed, False, None
         self.n = 0
         self.tags = set()
         r = self.r
@@ -119,6 +125,8 @@ class Gen:
         if r.random() < 0.15:
             k = r.choice(sorted(LOCKS))
             self.other.append(r.choice(OTHER[k]) + (k,))
+        if ways:
+            self.weave()
 
     def name(self):
         self.n += 1
@@ -179,6 +187,51 @@ class Gen:
             return [('defer', x)]
         return [('use', x, 'bump(%s)', True)]
 
+    def weave(self):
+        """Puts steps through a channel and through a lock of the function
+        between the statements. (Another random stream: the function around
+        them is the one the seed has without `--ways`.)"""
+        r = random.Random(self.seed * 7919 + 13)
+        self.channel = r.random() < 0.65
+        self.private = None if self.channel and r.random() < 0.6 else r.choice(('mutex', 'object'))
+        self.queued = 0
+
+        def step(names, depth):
+            cells = [x for x in names if x[0] in 'xp']
+            kinds = (['send', 'recv', 'recv'] if self.channel else []) + (['lset', 'luse', 'luse'] if self.private else [])
+            kind = r.choice(kinds)
+            if kind == 'recv':
+                y = self.name()
+                names.append(y)
+                # (Never one more than was sent, or the function waits for ever.)
+                full = depth == 0 and self.queued > 0
+                if full:
+                    self.queued -= 1
+                out = [('recv', y, full)]
+                return out + ([('use', y, 'bump(%s)', True)] if r.random() < 0.6 else [])
+            if kind == 'luse':
+                return [('luse', r.choice(('direct', 'guard', 'field') if self.private == 'mutex' else ('call', 'field')))]
+            if not cells:
+                return []
+            if kind == 'send' and depth == 0:
+                self.queued += 1
+            return [(kind, r.choice(cells)) + ((r.choice(('set', 'call')),) if kind == 'lset' else ())]
+
+        def walk(b, names, depth):
+            out, names = [], list(names)
+            for s in b:
+                if r.random() < 0.4:
+                    out += step(names, depth)
+                if s[0] in ('loop', 'if', 'under'):
+                    s = s[:-1] + (walk(s[-1], names, depth + 1),)
+                elif s[0] in ('new', 'alias', 'wrap', 'list'):
+                    names.append(s[1])
+                out.append(s)
+            for _ in range(r.randint(1, 3)):
+                out += step(names, depth)
+            return out
+        self.body = walk(self.body, ['p'] if self.given else [], 0)
+
     # The program as text.
     def text(self):
         again = set()
@@ -215,6 +268,16 @@ class Gen:
                     line = [f'defer bump({s[1]})']
                 elif k == 'via':
                     line = [s[2]]
+                elif k == 'send':
+                    line = [f'ch.send({s[1]})']
+                elif k == 'recv':
+                    line = ([] if s[2] else ['ch.send(shared Cell(2))']) + [f'{let(s[1])}{s[1]}: shared Cell = ch.recv()']
+                elif k == 'lset':
+                    line = [f'store(l, {s[1]})' if s[2] == 'call' and self.private == 'object' else f'{mine_at}.lock().set({s[1]})']
+                elif k == 'luse':
+                    line = {'direct': [f'bump({mine_at}.lock().get())'], 'field': [f'for i in range(300) {{ {mine_at}.lock().get().v += 1 }}'],
+                            'guard': ['if true {', f'    val g = {mine_at}.lock()', '    val x = g.get()', '    bump(x)', '}'],
+                            'call': ['see(l)']}[s[1]]
                 elif k == 'store':
                     m = LOCKS[s[2]]
                     line = {'set': [f'{m}.lock().set({s[1]})'],
@@ -232,6 +295,11 @@ class Gen:
                     emit(s[-1], pad + '    ')
                     line = ['}']
                 out.extend(pad + a for a in line)
+        mine_at = 'l' if self.private == 'mutex' else 'l.m'
+        if self.channel:
+            out.append('    val ch = Channel[shared Cell](256)')
+        if self.private:
+            out.append('    val l = ' + ('Mutex(shared Cell(0))' if self.private == 'mutex' else 'shared Bx(Mutex(shared Cell(0)))'))
         emit(self.body, '    ')
         if self.gives:
             out.append(f'    return {self.gives}')
@@ -290,7 +358,7 @@ class Gen:
 
         def walk(b):
             for s in b:
-                if s[0] in ('new', 'alias', 'wrap', 'list'):
+                if s[0] in ('new', 'alias', 'wrap', 'list', 'recv'):
                     root(s[1])
                 if s[0] in ('alias', 'wrap', 'list'):
                     of[root(s[2])] = root(s[1])
@@ -311,6 +379,16 @@ class Gen:
         family = self.families()
         stored = set()              # the families of what is in a lock, or was
 
+        # What was put in the channel and in the lock of the function, by name.
+        queue, own, through = [], [None], {'ch': set(), 'l': set()}
+        names = {}
+
+        def mixed(ob, way):
+            """Another object than one of those that are in a lock."""
+            of = through[way] | (through['ch'] if way == 'l' and through['l'] & {family.get(x) for x in names} else set())
+            if of & stored and ob not in [v for v in lock.values()]:
+                tags.add('mixed')
+
         def new():
             serial[0] += 1
             return serial[0]
@@ -318,6 +396,8 @@ class Gen:
         def access(ob, w, held, name=None):
             if family.get(name) in stored and not held:
                 tags.add('joined')
+            if name in names or (through['ch'] and family.get(name) in through['ch'] | {family.get(x) for x in names}):
+                mixed(ob, 'ch')
             inside = frozenset(k for k, v in lock.items() if v == ob and k not in held)
             if inside:
                 seen.append((inside, w))
@@ -344,6 +424,20 @@ class Gen:
                     access(env[s[1]], s[3], held, s[1])
                 elif k == 'defer':
                     late.append((env[s[1]], s[1]))
+                elif k == 'send':
+                    queue.append(env[s[1]])
+                    through['ch'].add(family[s[1]])
+                elif k == 'recv':
+                    if not s[2]:
+                        queue.append(new())
+                    env[s[1]] = queue.pop(0)
+                    names[s[1]] = True
+                elif k == 'lset':
+                    own[0] = env[s[1]]
+                    through['l'].add(family[s[1]])
+                elif k == 'luse':
+                    mixed(own[0], 'l')
+                    access(own[0], True, held)
                 elif k == 'store':
                     put(s[2], env[s[1]], s[1])
                     if s[3] == 'guard_use':
@@ -362,6 +456,8 @@ class Gen:
                     go(s[1], env, held, late)
         for _ in range(2):
             env, late = ({'p': new()} if self.given else {}), []
+            queue.clear()
+            own[0] = new()
             go(self.body, env, frozenset(), late)
             for ob, name in reversed(late):
                 access(ob, True, frozenset(), name)
@@ -376,6 +472,8 @@ class Gen:
         theirs = via if self.twice else [(k, w) for _, w, k in self.other]
         if self.twice and self.form in ('lambda', 'fnval'):
             tags.add('value')
+        if self.twice and (self.channel or self.private):
+            tags.add('takes')
         if any(k in inside for inside, _ in seen for k, _ in theirs):
             tags.add('reads')
         return any(k in inside and (w or mine) for inside, mine in seen for k, w in theirs), tags
@@ -411,9 +509,10 @@ def main():
     ap.add_argument('--mode', default='on')
     ap.add_argument('--keep')
     ap.add_argument('--tsan', action='store_true')
+    ap.add_argument('--ways', action='store_true')
     a = ap.parse_args()
     if a.what == 'show':
-        g = Gen(int(a.rest[0]))
+        g = Gen(int(a.rest[0]), a.ways)
         print(g.text())
         print('--', g.races())
         return 0
@@ -423,7 +522,7 @@ def main():
         os.makedirs(work, exist_ok=True)
 
         def one(seed):
-            g = Gen(seed)
+            g = Gen(seed, a.ways)
             racy, tags = g.races()
             path = os.path.join(work, f's{seed}.iron')
             with open(path, 'w') as f:

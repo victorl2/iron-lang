@@ -130,6 +130,10 @@
  * type, and a global without the line leads to none. In a stub of an older
  * format it leads to any object.
  *
+ * Format 21 states what a function goes on using after it gave it to a
+ * function value (`beside-writes(T)` in its summary, #3890): that may put it
+ * in a lock. In a stub of an older format nothing says so.
+ *
  * These lines may name a private type that nothing else of the stub names.
  * It is declared as `__iron_changes_own_<n>_<package>_<type>`, <n> being the
  * length of the package's word, so that a program or another library may
@@ -146,7 +150,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 20
+#define IRON_STUB_BORROW_VERSION 21
 /* The first format that states what a function writes behind the handles it is
  * given. */
 #define IRON_STUB_SHARED_WRITES_FORMAT 13

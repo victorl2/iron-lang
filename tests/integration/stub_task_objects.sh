@@ -85,6 +85,23 @@ pub object Twin {
     pub init(c: shared Cell) { self.c = c }
     copy { self.c.v += 1 }
 }
+-- A function value may put in a lock what it is given (#3890).
+pub func give(f: func(shared Cell) -> Void) {
+    val c = shared Cell(0)
+    f(c)
+    c.v += 1
+}
+pub func give_read(f: func(shared Cell) -> Void) -> Int {
+    val c = shared Cell(0)
+    f(c)
+    return c.v
+}
+pub func relay(f: func(shared Cell) -> Void) { give(f) }
+pub func give_last(f: func(shared Cell) -> Void) {
+    val c = shared Cell(0)
+    c.v += 1
+    f(c)
+}
 -- A block that writes a global, of a type no consumer uses.
 pub val LAST = shared Cell(0)
 pub object Note {
@@ -303,4 +320,21 @@ both block_elsewhere ok 'func total(c: shared Cell) -> Int {
     return a
 }
 ' <<< '    println("{total(cell)}")'
+# What the library goes on using after the program's function put it in a lock.
+SLOT='object Slot { val m: Mutex[shared Cell] }
+func put(s: shared Slot) { CALL(func(c: shared Cell) { KEEP }) }
+'
+slot() {
+    local text="${SLOT/CALL/$3}"
+    both "$1" "$2" "${text/KEEP/$4}" <<< '    val s = shared Slot(Mutex(shared Cell(0)))
+    val t = spawn("t") { for i in range(9) { s.m.lock().get().v += 1 } }
+    put(s)
+    await t
+    println("{f.now()}")'
+}
+slot give_locks E0379 give 's.m.lock().set(c)'
+slot relay_locks E0379 relay 's.m.lock().set(c)'
+slot read_locks E0379 'val n = give_read' 's.m.lock().set(c)'
+slot give_last_locks ok give_last 's.m.lock().set(c)'
+slot give_other ok give 's.m.lock().set(shared Cell(c.v))'
 echo "stub_task_objects OK: ${COUNT} checks"
