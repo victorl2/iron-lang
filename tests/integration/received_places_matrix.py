@@ -86,6 +86,21 @@ PLACES = {
                        'var p = pick()\nval t = p.start(c)\nprintln("{GLOBAL} {await t}")'),
     'function_value_task': (START + 'func run(f: func(shared Channel[shared Acc]) -> Task[Int], ch: shared Channel[shared Acc]) {\n    val t = f(ch)\n    println("{GLOBAL} {await t}")\n}\n', 'run(start, c)'),
     'bound_function_task': (START, 'val f = start\nval t = f(c)\nprintln("{GLOBAL} {await t}")'),
+    'callee_takes_it_by_name': (f'func start({CH}) -> Task[Int] {{\n    val w = spawn("w") {{\n        val a: shared Acc = ch.recv()\n        return TAKEN(a)\n    }}\n    return w.take()\n}}\n',
+                                'val t = start(c)\nprintln("{GLOBAL} {await t}")'),
+    'callee_takes_it_before': (f'func start({CH}) -> Task[Int] {{\n    val a = take_one(ch)\n    val w = spawn("w") {{ return TAKEN(a) }}\n    return w.take()\n}}\n',
+                               'val t = start(c)\nprintln("{GLOBAL} {await t}")'),
+    'caller_takes_it_by_name': ('func start() -> Task[Int] {\n    val w = spawn("w") { return GLOBAL }\n    return w.take()\n}\n',
+                                'val t = start()\nval a = take_one(c)\nprintln("{TAKEN(a)} {await t}")'),
+    'turns_of_callers_channel': (f'func run({CH}) {{\n    for k in range(2) parallel {{\n        if k == 0 {{ println("{{go(ch)}}") }} else {{ println("{{GLOBAL}}") }}\n    }}\n}}\n', 'run(c)'),
+    'task_of_callers_channel': (START + f'func run({CH}) {{\n    val t = start(ch)\n    println("{{GLOBAL}} {{await t}}")\n}}\nfunc run2({CH}) {{ run(ch) }}\n', 'run2(c)'),
+    'task_of_callers_service': ('object Srv {\n    val ch: shared Channel[shared Acc]\n    init(ch: shared Channel[shared Acc]) { self.ch = ch }\n    func start() -> Task[Int] {\n        val q = self.ch\n        val w = spawn("w") { return go(q) }\n        return w.take()\n    }\n}\nfunc run(s: shared Srv) {\n    val t = s.start()\n    println("{GLOBAL} {await t}")\n}\n', 'run(shared Srv(c))'),
+    'function_in_a_field': (START + f'object Fh {{\n    val f: func(shared Channel[shared Acc]) -> Task[Int]\n    init(f: func(shared Channel[shared Acc]) -> Task[Int]) {{ self.f = f }}\n}}\n', 'val h = Fh(start)\nval t = h.f(c)\nprintln("{GLOBAL} {await t}")'),
+    'param_function': (f'func use_cur() -> Int {{ return GLOBAL }}\nfunc both({CH}, f: func() -> Int) {{\n    val t = spawn("t") {{ return go(ch) }}\n    println("{{f()}} {{await t}}")\n}}\n', 'both(c, use_cur)'),
+    'param_lambda': (f'func both({CH}, f: func() -> Int) {{\n    val t = spawn("t") {{ return go(ch) }}\n    println("{{f()}} {{await t}}")\n}}\n', 'val h = cur\nboth(c, func() -> Int { return OBJ(h) })'),
+    'param_put_in_another': (f'func both({CH}, m: shared Msg, g: shared Acc) {{\n    m.a = g\n    val t = spawn("t") {{ return go(ch) }}\n    println("{{OBJ(m.a)}} {{await t}}")\n}}\n', 'both(c, shared Msg(shared Acc(1)), cur)'),
+    'param_put_by_a_callee': (f'func setm(m: shared Msg, g: shared Acc) {{ m.a = g }}\nfunc both({CH}, m: shared Msg) {{\n    val t = spawn("t") {{ return go(ch) }}\n    println("{{OBJ(m.a)}} {{await t}}")\n}}\nfunc top({CH}, m: shared Msg, g: shared Acc) {{\n    setm(m, g)\n    both(ch, m)\n}}\n', 'top(c, shared Msg(shared Acc(1)), cur)'),
+    'param_of_an_outer_lambda': ('', 'val outer = func(g: shared Acc) {\n    val inner = func() {\n        val t = spawn("t") { return go(c) }\n        println("{OBJ(g)} {await t}")\n    }\n    inner()\n}\nouter(cur)'),
     'callee_task_param': (START + f'func both({CH}, g: shared Acc) {{\n    val t = start(ch)\n    println("{{OBJ(g)}} {{await t}}")\n}}\n', 'both(c, cur)'),
     'param': (f'func both({CH}, g: shared Acc) {{\n    val t = spawn("t") {{ return go(ch) }}\n    println("{{OBJ(g)}} {{await t}}")\n}}\n', 'both(c, cur)'),
     'param_in_place': (f'func both({CH}, g: shared Acc) {{\n    val t = spawn("t") {{ return go(ch) }}\n    var s = 0\n    for i in range({N}) {{ PLACE(g) }}\n    println("{{await t}} {{s}}")\n}}\n', 'both(c, cur)'),
@@ -101,6 +116,8 @@ PLACES = {
     'param_of_a_lambda': ('', 'val both = func(g: shared Acc) {\n    val t = spawn("t") { return go(c) }\n    println("{OBJ(g)} {await t}")\n}\nboth(cur)'),
     'service': (f'object Srv {{\n    val ch: shared Channel[shared Acc]\n    val g: shared Acc\n    init({CH}, g: shared Acc) {{\n        self.ch = ch\n        self.g = g\n    }}\n    func both() {{\n        val q = self.ch\n        val t = spawn("t") {{ return go(q) }}\n        println("{{OBJ(self.g)}} {{await t}}")\n    }}\n}}\n', 'val s = shared Srv(c, cur)\ns.both()'),
 }
+# Their task takes the object itself, and calls nothing of TAKES.
+BY_NAME = ('callee_takes_it_by_name', 'callee_takes_it_before', 'caller_takes_it_by_name')
 # (Those whose call is `go(c)`; the others make their own service.)
 WAYS = [t for t, (_, call) in TAKES.items() if call == 'go(c)']
 FEW = ('recv', 'handed_out', 'next')
@@ -118,6 +135,7 @@ def fill(text, writes):
 def program_of(place, take, who, sent):
     taker, other = WHO[who]
     decls, body = PLACES[place]
+    decls, body = (x.replace('TAKEN(', 'work(' if taker else 'look(') for x in (decls, body))
     use = 'return work(a)' if taker else 'return look(a)'
     # (`put` sends it, or the rule for a send has a say.)
     send = SEND[sent].replace('c.send(', 'put(c, ')
@@ -141,6 +159,16 @@ MORE = {
     'pool_of_turns': (GO + main_of(NEW + 'for i in range(4) { c.send(shared Acc(i)) }\nfor k in range(4) parallel { println("{go(c)}") }'), False),
     'turns_under_one_lock': (GO + main_of(NEW + 'c.send(cur)\nval m = shared Mutex(0)\nfor k in range(2) parallel {\n    val g = m.lock()\n    if k == 0 { println("{go(c)}") } else { println("{peek()}") }\n}'), False),
     'turns_under_a_lock_of_each': (GO + main_of(NEW + 'c.send(cur)\nfor k in range(2) parallel {\n    val m = shared Mutex(0)\n    val g = m.lock()\n    if k == 0 { println("{go(c)}") } else { println("{peek()}") }\n}'), True),
+    'turns_under_a_lock_of_a_list': (GO + main_of(NEW + 'c.send(cur)\nval ms = [shared Mutex(0), shared Mutex(1)]\nfor m in ms parallel {\n    val g = m.lock()\n    if g.get() == 0 { println("{go(c)}") } else { println("{peek()}") }\n}'), True),
+    'turns_under_a_lock_a_lambda_is_given': (GO + main_of(NEW + 'c.send(cur)\nval ms = [shared Mutex(0), shared Mutex(1)]\nval f: threadsafe func(shared Mutex[Int], Int) = func(m: shared Mutex[Int], k: Int) {\n    val g = m.lock()\n    if k == 0 { println("{go(c)}") } else { println("{peek()}") }\n}\nfor k in range(2) parallel { f(ms[k], k) }'), True),
+    'left_with_and_without_the_lock': (GO + 'val GL = shared Mutex(0)\n' + f'func start({CH}, var jobs: [Task[Int]]) {{\n    val a = spawn("a") {{\n        val k = GL.lock()\n        return go(ch)\n    }}\n    jobs.push(a.take())\n    val b = spawn("b") {{ return go(ch) }}\n    jobs.push(b.take())\n}}\n'
+                                       + main_of(NEW + 'put(c, shared Acc(1))\nput(c, cur)\nvar jobs: [Task[Int]] = []\nstart(c, jobs)\nif true {\n    val k = GL.lock()\n    println("{peek()}")\n}\nprintln("{await jobs[0]} {await jobs[1]}")'), True),
+    'left_with_the_lock': (GO + 'val GL = shared Mutex(0)\n' + f'func start({CH}) -> Task[Int] {{\n    val a = spawn("a") {{\n        val k = GL.lock()\n        return go(ch)\n    }}\n    return a.take()\n}}\n'
+                           + main_of(NEW + 'put(c, cur)\nval t = start(c)\nif true {\n    val k = GL.lock()\n    println("{peek()}")\n}\nprintln("{await t}")'), False),
+    'lock_of_another_run': (GO + f'func start({CH}, n: Int) -> Task[Int] {{\n    val m = shared Mutex(0)\n    if n > 0 {{\n        val t = start(ch, n - 1)\n        if true {{\n            val k = m.lock()\n            println("{{peek()}}")\n        }}\n        println("{{await t}}")\n    }}\n    val w = spawn("w") {{\n        val k = m.lock()\n        return go(ch)\n    }}\n    return w.take()\n}}\n'
+                            + main_of(NEW + 'put(c, cur)\nput(c, shared Acc(1))\nval t = start(c, 1)\nprintln("{await t}")'), True),
+    'workers_that_take_by_name': (f'func start({CH}) -> Task[Int] {{\n    val w = spawn("w") {{\n        val a: shared Acc = ch.recv()\n        return work(a)\n    }}\n    return w.take()\n}}\n'
+                                  + main_of(NEW + 'put(c, shared Acc(1))\nput(c, shared Acc(2))\nval t = start(c)\nval u = start(c)\nprintln("{await t} {await u} {peek()}")'), False),
     'after_the_turns': (GO + main_of(NEW + 'c.send(cur)\nfor k in range(2) parallel {\n    if k == 0 { println("{go(c)}") }\n}\nprintln("{peek()}")'), False),
     'sent_to_a_global_after_the_turns': (GO + 'func add(a: shared Acc) { cur = a }\n' + main_of(NEW + 'c.send(shared Acc(1))\nc.send(shared Acc(2))\nval t = spawn("t") { return go(c) }\nprintln("{await t}")\nval q: shared Acc = c.recv()\nadd(q)\nprintln("{peek()}")'), False),
     'channel_of_the_turn': (GO + main_of('for k in range(2) parallel {\n    val c = shared Channel[shared Acc](1)\n    c.send(shared Acc(1))\n    if k == 0 { println("{go(c)}") } else { println("{peek()}") }\n}'), False),
@@ -169,6 +197,8 @@ def cells():
         for t in WAYS:
             for w in WHO:
                 for s in SEND:
+                    if p in BY_NAME and t != 'recv':
+                        continue
                     if t not in FEW and (p not in EVERY or w in ('none', 'other_writes')):
                         continue
                     if t in FEW[1:] and w == 'none':
@@ -186,12 +216,12 @@ def cells():
 UNPROVEN = (
     # What a function value returns out of a channel is not followed (#3873).
     '*.function_returns_it.*.new', '*.function_returns_it_there.*.new',
-    # The channel is the caller's: only the caller knows what it carries (#3873).
-    'param_handed_on.*write*.new', 'function_value_task.*write*.new',
+    # Nor is what a function in a field does with the channel.
+    'function_in_a_field.*write*.new',
     # A task counts as left where its handle ends, though that end waits for it.
     'ends_with_the_callee',
     # A lambda that has the channel is called with an object of that type.
-    'param_of_a_lambda.*write*.new',
+    'param_of_a_lambda.*write*.new', 'param_of_an_outer_lambda.*write*.new',
     # One value holds the channel and an object of a global.
     'service.*write*.new',
     # A handle that a function gives to a task is refused, whatever else is done
@@ -199,6 +229,7 @@ UNPROVEN = (
     'turns_param.*.new', 'turns_param.*.none.same', 'param_in_the_task.*.new', 'param_in_the_task.*.none.same',
     'param_in_a_callee_task.*.new', 'param_in_a_callee_task.*.none.same',
     # Nor may a task call a function that writes a global, whatever is beside it.
+    'caller_takes_it_by_name.*.both_write.new', 'caller_takes_it_by_name.*.other_writes.new',
     'global_in_a_callee_task.*.both_write.new', 'global_in_a_callee_task.*.other_writes.new',
 )
 

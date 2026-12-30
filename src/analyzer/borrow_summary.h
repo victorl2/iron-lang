@@ -689,6 +689,8 @@ bool iron_borrow_unfollowed_value(const Iron_Node *e, const Iron_Node *owner);
  * a parameter), NULL when nothing does. */
 bool iron_borrow_value_call(const Iron_BorrowSummaries *table, const Iron_Node *call,
                             const Iron_Node **held);
+/* The function type of the field that `h.f()` calls; NULL for another call. */
+const struct Iron_Type *iron_borrow_field_call_type(const Iron_BorrowSummaries *table, const Iron_Node *call);
 /* Does the call run a function value that the function `owner` does not
  * show the function of: iron_borrow_value_call with nothing held, or a
  * parameter that is not one of `owner` (of a lambda)? A parameter of
