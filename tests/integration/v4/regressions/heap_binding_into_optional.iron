@@ -1,5 +1,6 @@
 // A `heap` or an arena binding given to a `T?`: the optional holds a copy of the
 // object, not the handle of its cell (#3880).
+// An arena binding that owns a `String` is in arena_binding_into_optional.iron.
 object Plain {
     var k: Int
     init(k: Int) { self.k = k }
@@ -57,10 +58,6 @@ func text() {
     if c != null { println("assigned {c.show()}") }
     val r = text_result(4)
     if r != null { println("result {r.show()}") }
-    val space = Arena(1024)
-    val n = heap(in: space) Text(6)
-    val d: Text? = n
-    if d != null { println("arena {d.show()}") }
 }
 func main() {
     plain()
