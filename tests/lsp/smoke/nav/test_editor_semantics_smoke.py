@@ -92,7 +92,7 @@ async def test_hover_inside_bodies(client, tmp_path):
     cases = [
         (_pos(21, "dist"), "func dist(p: Point, q: Point) -> Float"),
         (_pos(12, "sqrt"), "readonly func Math.sqrt(x: Float) -> Float"),
-        (_pos(20, "upper"), "readonly func String.upper() -> String"),
+        (_pos(20, "upper"), "pure func String.upper() -> String"),
         (_pos(11, "p.x"), "p: Point"),
         (_pos(19, "Circle"), "Circle"),
     ]

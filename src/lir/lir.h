@@ -477,6 +477,13 @@ struct IronLIR_Instr {
              * (iron_list_row_pin, #2884, #3153), and its second operand is
              * the index of the element. False on every other call. */
             bool            pin_row;
+            /* The hold (`$match_hold`, by the slot of its key) such a pin
+             * was taken for: it goes with a hold that gives the operation
+             * a copy (#3098). The same for the pins and the `$lent_guard`
+             * of an object converted at the call (the slot of its
+             * `$lent_pin`), and for the pin of a map a getter lends a value
+             * of (the call of the getter). 0 on every other call. */
+            IronLIR_ValueId pin_for_key;
             /* A `$loop_unpin_at` or `$loop_unpin_rest` of a loop that also
              * holds the places of the parts of its elements (#2136,
              * LOOP_COPY_HOLDS in hir_to_lir.c): the holds of the same
@@ -504,6 +511,15 @@ struct IronLIR_Instr {
              * False on every other call; a pass that drops it leaves the
              * record, which stops more. */
             bool            subject_hold;
+            /* A `$lent_pin` or a `$match_hold` whose operation is given a
+             * copy of what the lent value owns, and the call that ends it
+             * (#3098): a write of another task that a lock or an atomic
+             * orders may come before what the operation reads next, and the
+             * record of a lent value does not follow that order. Set by
+             * copy_lent_where_ordered (lir_optimize.c). The copy is made
+             * block by block, runs no `copy` block, and is let go by the
+             * end without a `drop` block. */
+            bool            lent_copies;
             /* A `$lent_guard` of an operand that is an object of a
              * concrete type given to a parameter of interface type
              * (#2572): the call is given a copy of the object's bytes in
