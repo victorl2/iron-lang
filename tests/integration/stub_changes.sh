@@ -9,7 +9,9 @@
 # With MAIN_IRONC (a compiler from before the fix) the programs the stub
 # build newly rejects are built with it and run under valgrind, which must
 # report the read of freed memory.
-set -uo pipefail
+# The verdicts at the ends of pipelines run in subshells. Propagate a
+# failure on either side before printing the final success line.
+set -euo pipefail
 IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 BIN="$(dirname "${IRON}")"
 IRONC="${BIN}/ironc"
@@ -495,12 +497,12 @@ both() {
     cat lib/src/lib.iron "${name}.iron" > vendored.iron
     for mode in "--borrow-check=off" --borrow-check=on --borrow-check=strict; do
         for side in stub source; do
+            local rc=0
             if [ "${side}" = stub ]; then
-                "${IRONC}" check ${mode} --packed-source package.iron > check.log 2>&1
+                "${IRONC}" check ${mode} --packed-source package.iron > check.log 2>&1 || rc=$?
             else
-                "${IRONC}" check ${mode} vendored.iron > check.log 2>&1
+                "${IRONC}" check ${mode} vendored.iron > check.log 2>&1 || rc=$?
             fi
-            local rc=$?
             if [ "${want}" = ok ]; then
                 # Strict mode has reports of its own; the operand rule has none here.
                 grep -q '^error\[E0377\]' check.log && { cat check.log; fail "${name} ${side} ${mode}: E0377"; }
@@ -524,14 +526,15 @@ both() {
         if [ "${kind}" = pinned ]; then
             # The list is pinned for the call since #2011: the change stops
             # the program instead of freeing what the callee reads.
-            valgrind -q --error-exitcode=9 "./${name}-old" > vg.log 2>&1
+            valgrind -q --error-exitcode=9 "./${name}-old" > vg.log 2>&1 || true
             grep -q 'list changed while a pointer to one of its elements is in use' vg.log ||
                 { cat vg.log; fail "${name}: accepted before, and the pin does not stop it"; }
             PROVEN="${PROVEN} ${name}"
             return 0
         fi
-        valgrind -q --error-exitcode=9 "./${name}-old" > vg.log 2>&1
-        [ $? = 9 ] || { cat vg.log; fail "${name}: accepted before, and valgrind reports nothing"; }
+        rc=0
+        valgrind -q --error-exitcode=9 "./${name}-old" > vg.log 2>&1 || rc=$?
+        [ "${rc}" = 9 ] || { cat vg.log; fail "${name}: accepted before, and valgrind reports nothing"; }
         grep -q 'Invalid read' vg.log || { cat vg.log; fail "${name}: no invalid read"; }
         PROVEN="${PROVEN} ${name}"
     fi
@@ -550,7 +553,7 @@ both issue E0377 <<'IRON'
     println("{width(c.s, wipe(c))}")
 IRON
 pack "${STUB}" issue
-"${IRONC}" check --packed-source package.iron > check.log 2>&1
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 && fail "issue: accepted"
 grep -q '`wipe` changes a value of this type through a pointer or a handle' check.log ||
     { cat check.log; fail "issue: the report does not name wipe"; }
 # Its second form: a list in the field.
@@ -1090,8 +1093,25 @@ passes_line() {   # $1: what replaces the passes item of `relay`
 passes_line 'passes(0:0)' | relayed_verdict "a passes item with no function" E0377
 passes_line 'passes(x:0)param(1)' | relayed_verdict "a passes item with no index" E0377
 passes_line 'passes(0:0)param(1' | relayed_verdict "a passes item cut short" E0377
-passes_line 'passes(0:0)any' | relayed_verdict "passes(0:0)any" ok
+# Without param(1) the checker no longer knows which function receives
+# the views. It conservatively rejects the two globals (#3218).
+passes_line 'passes(0:0)any' | relayed_verdict "passes(0:0)any with globals" E0377
 passes_line 'passes(_)any' | relayed_verdict "passes(_)any" E0377
+
+# The same item still identifies the giver and slot. With two private
+# local lists the views are disjoint even for an unknown recipient.
+sed 's/relay(give_two, /relay(give_local, /' relayed.iron > local.iron
+cat >> local.iron <<'IRON'
+func give_local(g: func(View[Row], ViewMut[Row]) -> Int) -> Int {
+    var a: [Row] = [Row(name(1))]
+    var b: [Row] = [Row(name(2))]
+    return g(a.view(), b.view_mut())
+}
+IRON
+mv local.iron relayed.iron
+relayed_verdict "local lists: the stub as written" ok < "${STUB}"
+passes_line 'passes(0:0)any' | relayed_verdict "passes(0:0)any with local lists" ok
+passes_line 'passes(_)any' | relayed_verdict "passes(_)any with local lists" E0377
 
 # An item that is cut short does not hide the ones after it.
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "calls(Poker handle{Cell}{shared Cell}.s calls(Poker.poke)", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a call item cut short"
