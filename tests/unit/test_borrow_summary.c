@@ -1390,6 +1390,36 @@ void test_interface_call_joins_the_implementors(void) {
     expect_summary(res, "through", "&s>result, x>result");
 }
 
+/* An object that is in a lock and is used by another name (#3866). */
+void test_an_object_kept_beside_its_lock(void) {
+    Iron_BorrowResult *res = infer("func one(a: Int) -> Int { return a }\nfunc main() {}\n");
+    const Iron_Node *decl = find(res, "one")->decl;
+    Iron_BorrowSummary *a = iron_borrow_summary_default(decl, &arena), *b = iron_borrow_summary_default(decl, &arena);
+    TEST_ASSERT_TRUE(iron_borrow_add_beside(a, "Cell", false, false, &arena));
+    TEST_ASSERT_FALSE(iron_borrow_add_beside(a, "Cell", false, false, &arena));
+    TEST_ASSERT_TRUE(iron_borrow_add_beside(b, "Node", false, false, &arena));
+    TEST_ASSERT_TRUE(iron_borrow_add_beside(b, "Cell", true, false, &arena));
+    TEST_ASSERT_TRUE(iron_borrow_add_beside(b, "Cell", false, true, &arena));
+    b->result_locked = b->lambda_locks = b->params[0].locked = true;
+    /* The union of the two: a write is more than a read, and what depends on
+     * the function given is a fact of its own. */
+    TEST_ASSERT_TRUE(iron_borrow_summary_join(a, b, &arena));
+    TEST_ASSERT_FALSE(iron_borrow_summary_join(a, b, &arena));
+    TEST_ASSERT_EQUAL_INT(3, a->beside_count);
+    TEST_ASSERT_EQUAL_STRING("Cell", a->beside[0].name);
+    TEST_ASSERT_TRUE(a->beside[0].write);
+    TEST_ASSERT_FALSE(a->beside[0].given);
+    TEST_ASSERT_EQUAL_STRING("Cell", a->beside[1].name);
+    TEST_ASSERT_FALSE(a->beside[1].write);
+    TEST_ASSERT_TRUE(a->beside[1].given);
+    TEST_ASSERT_EQUAL_STRING("Node", a->beside[2].name);
+    TEST_ASSERT_TRUE(a->result_locked);
+    TEST_ASSERT_TRUE(a->lambda_locks);
+    TEST_ASSERT_TRUE(a->params[0].locked);
+    /* Not a fact a stub states: a library has no lock to put it in. */
+    TEST_ASSERT_EQUAL_STRING("none", iron_borrow_summary_text(a, &arena));
+}
+
 void test_a_declared_summary_is_not_inferred_over(void) {
     Iron_BorrowResult *res = analyze(
         "//iron:summary p>result\n"
@@ -1699,6 +1729,7 @@ int main(void) {
     RUN_TEST(test_calls_unfollowed_is_read_printed_and_inferred);
     RUN_TEST(test_function_values_are_pessimistic);
     RUN_TEST(test_interface_call_joins_the_implementors);
+    RUN_TEST(test_an_object_kept_beside_its_lock);
     RUN_TEST(test_a_declared_summary_is_not_inferred_over);
     return UNITY_END();
 }

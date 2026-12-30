@@ -174,6 +174,26 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
 
 /* ── Join ────────────────────────────────────────────────────────────────── */
 
+bool iron_borrow_add_beside(Iron_BorrowSummary *s, const char *name, bool write, bool given, Iron_Arena *arena) {
+    int i = 0;
+    for (; i < s->beside_count; i++) {
+        int cmp = strcmp(name, s->beside[i].name);
+        if (!cmp) cmp = (int)given - (int)s->beside[i].given;
+        if (!cmp) {
+            if (!write || s->beside[i].write) return false;
+            return s->beside[i].write = true;
+        }
+        if (cmp < 0) break;
+    }
+    Iron_BesideUse *uses = BORROW_ARRAY(arena, Iron_BesideUse, (size_t)s->beside_count + 1);
+    if (i) memcpy(uses, s->beside, (size_t)i * sizeof(*uses));
+    uses[i] = (Iron_BesideUse){ summary_string(arena, name, strlen(name)), write, given };
+    if (i < s->beside_count) memcpy(uses + i + 1, s->beside + i, (size_t)(s->beside_count - i) * sizeof(*uses));
+    s->beside = uses;
+    s->beside_count++;
+    return true;
+}
+
 bool iron_borrow_add_task_fact(Iron_BorrowSummary *s, Iron_TaskFactKind kind, const char *name,
                                Iron_Span at, Iron_Arena *arena) {
     int i = 0;
@@ -433,6 +453,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->calls && !d->calls) { d->calls = true; changed = true; }
         if (p->writes && !d->writes) { d->writes = true; changed = true; }
         if (p->changes && !d->changes) { d->changes = true; changed = true; }
+        if (p->locked && !d->locked) d->locked = changed = true;
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->hands_field) changed |= iron_borrow_summary_hand_field(d, p->hands_field);
@@ -450,6 +471,10 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         const Iron_TaskFact *f = &src->task_facts[i];
         changed |= iron_borrow_add_task_fact(dst, f->kind, f->name, f->at, arena);
     }
+    for (int i = 0; i < src->beside_count; i++)
+        changed |= iron_borrow_add_beside(dst, src->beside[i].name, src->beside[i].write, src->beside[i].given, arena);
+    if (src->result_locked && !dst->result_locked) dst->result_locked = changed = true;
+    if (src->lambda_locks && !dst->lambda_locks) dst->lambda_locks = changed = true;
     for (int i = 0; i < src->shared_type_count; i++)
         changed |= add_shared_type(dst, src->shared_types[i], arena);
     changed |= iron_borrow_summary_join_globals(dst, src, arena);

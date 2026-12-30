@@ -101,6 +101,10 @@ typedef struct Iron_BorrowParamSummary {
      * `hands-part(a>self.f)`. */
     uint8_t     shared_writes;
     uint64_t    hands;
+    /* An object it is a handle to, or leads to, may be in a lock when the
+     * call returns: the function put it there (#3866). Inferred only; the
+     * thread rule's alone. */
+    bool        locked;
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */
     const char *hands_field;
@@ -175,9 +179,29 @@ typedef struct Iron_BorrowTake {
     bool             awaited;      /* by `await`; else moved out by `take()` */
 } Iron_BorrowTake;
 
+/* The function uses an object of the type `name` by a name of its own, with
+ * no lock held, while the object may be in a lock that its caller has too: it
+ * put the object there, or a function it calls did (#3866). */
+typedef struct {
+    const char *name;
+    bool        write;
+    /* Only if a function value it is given puts there what it is given
+     * (`f(c)`, then `c`): the caller knows the function. */
+    bool        given;
+} Iron_BesideUse;
+
 typedef struct Iron_BorrowSummary {
     Iron_TaskFact *task_facts;
     int task_fact_count;
+    /* Sorted by name. Inferred only: a library has no lock around an object
+     * of its own. */
+    Iron_BesideUse *beside;
+    int beside_count;
+    /* The result is, or leads to, an object that may be in a lock. */
+    bool result_locked;
+    /* A lambda in its body puts in a lock an object it is given, or gives one
+     * back that is in a lock. */
+    bool lambda_locks;
     /* One slot per parameter. Slot 0 is the receiver when has_self; the
      * declared parameters follow in order. The receiver is a slot whether
      * the method writes it (receiver form, a method in an object body) or
@@ -379,6 +403,8 @@ Iron_BorrowSummary *iron_borrow_summary_default(const Iron_Node *decl, Iron_Aren
 bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary *src,
                               Iron_Arena *arena);
 
+/* Adds a use beside a lock (Iron_BesideUse); true when it says more. */
+bool iron_borrow_add_beside(Iron_BorrowSummary *s, const char *name, bool write, bool given, Iron_Arena *arena);
 bool iron_borrow_add_task_fact(Iron_BorrowSummary *s, Iron_TaskFactKind kind, const char *name,
                                Iron_Span at, Iron_Arena *arena);
 
