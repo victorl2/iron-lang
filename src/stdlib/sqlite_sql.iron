@@ -6009,7 +6009,7 @@ patch object SqliteMachine {
         val old = __sqlite_cell_string(y)
         val text = __sqlite_cell_string(x)
         if old.byte_len() == 0 or old.byte_at(0) == 0 {
-            if x.kind < __SQLITE_TEXT { self.set(n, x) } else { self._set_text(n, text) }
+            self._set_text(n, text)     -- a number too, as SQLite does since 3.46
             return
         }
         val z = self._argument(n, 2)
