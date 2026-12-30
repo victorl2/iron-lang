@@ -16,8 +16,15 @@
  *   click N            press and release mouse button N (1 left, 2 middle, 3 right)
  *   buttondown N / buttonup N
  *   wheel N            N wheel steps up (negative: down)
- * Between a press and its release, and after each action, it waits HOLD_MS
- * (default 150) so that each lands in a frame of its own.
+ *   by-frames          from here on wait for frames of the program, not for
+ *                      a time (below)
+ * Between a press and its release, and after each action, it waits so that
+ * each lands in a frame of its own: HOLD_MS milliseconds (default 150), or,
+ * after by-frames, until the program has drawn three more frames, however
+ * long they take. The program keeps their number in the file that
+ * IRON_RAYLIB_FRAME_COUNT names. A time is a guess: on a busy machine a
+ * frame outlasts it, and the program sees a press and its release at once,
+ * which is no press (#4011).
  */
 #include <X11/Xlib.h>
 #include <X11/Xlibint.h>
@@ -37,6 +44,56 @@ static Window target;
 static int hold_ms = 150;
 
 static void pause_ms(int ms) { usleep((useconds_t)ms * 1000); }
+
+static int by_frames;
+
+/* Frames the program has drawn, -1 before its window is open. */
+static long frames_drawn(void) {
+    const char *path = getenv("IRON_RAYLIB_FRAME_COUNT");
+    long n = -1;
+    FILE *f = path ? fopen(path, "r") : NULL;
+    if (!f) return -1;
+    if (fscanf(f, "%ld", &n) != 1) n = -1;
+    fclose(f);
+    return n;
+}
+
+static int window_gone(void) {
+    XWindowAttributes a;
+    return target != None && !XGetWindowAttributes(dpy, target, &a);
+}
+
+/* The window of a program that has ended is no error. */
+static int on_error(Display *d, XErrorEvent *e) {
+    if (e->error_code == BadWindow || e->error_code == BadDrawable) return 0;
+    char text[128];
+    XGetErrorText(d, e->error_code, text, sizeof(text));
+    fprintf(stderr, "xinject: X error: %s\n", text);
+    exit(1);
+}
+
+/* Until the program has drawn `more` frames than now, or is gone. Raylib
+ * reads the input at the end of a frame. The frame in progress may have read
+ * it before the event was sent; the next one reads it, and the one after
+ * that acts on it. */
+static void wait_frames(long more) {
+    long start = frames_drawn();
+    if (start < 0) start = 0;
+    /* Fifteen minutes, the time limit of the program under run.sh: it ends
+     * a hang, a busy machine is not one. */
+    for (int i = 0; i < 450000; i++) {
+        if (frames_drawn() >= start + more || window_gone()) return;
+        pause_ms(2);
+    }
+    fprintf(stderr, "xinject: the program draws no frames\n");
+    exit(1);
+}
+
+/* Between a press and its release, and after an action. */
+static void settle(void) {
+    if (by_frames) wait_frames(3);
+    else pause_ms(hold_ms);
+}
 
 static void fake(int type, int detail, int x, int y) {
     xXTestFakeInputReq *req;
@@ -119,7 +176,7 @@ static void key_event(KeySym sym, int down, int up) {
         if (shift) fake(KeyPress, shift_code, 0, 0);
         fake(KeyPress, code, 0, 0);
     }
-    if (down && up) pause_ms(hold_ms);
+    if (down && up) settle();
     if (up) {
         fake(KeyRelease, code, 0, 0);
         if (shift) fake(KeyRelease, shift_code, 0, 0);
@@ -149,13 +206,14 @@ static void type_text(const char *text) {
         /* Latin-1 keysyms are the code points; the rest are 0x01000000 + cp. */
         KeySym sym = cp < 0x100 ? (KeySym)cp : (KeySym)(0x01000000u + cp);
         key_event(sym, 1, 1);
-        pause_ms(hold_ms);
+        settle();
     }
 }
 
 int main(int argc, char **argv) {
     dpy = XOpenDisplay(NULL);
     if (!dpy) { fprintf(stderr, "xinject: no display\n"); return 1; }
+    XSetErrorHandler(on_error);
     int ev, err;
     if (!XQueryExtension(dpy, XTestExtensionName, &xtest_opcode, &ev, &err)) {
         fprintf(stderr, "xinject: the X server has no XTEST extension\n");
@@ -165,8 +223,20 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         int left = argc - i - 1;
+        if (by_frames && window_gone()) {
+            fprintf(stderr, "xinject: the program ended before '%s'\n", a);
+            return 1;
+        }
         if (!strcmp(a, "wait-window")) {
             if (wait_window()) return 1;
+            continue;
+        } else if (!strcmp(a, "by-frames")) {
+            if (!getenv("IRON_RAYLIB_FRAME_COUNT")) {
+                fprintf(stderr, "xinject: by-frames needs IRON_RAYLIB_FRAME_COUNT\n");
+                return 2;
+            }
+            by_frames = 1;
+            settle();
             continue;
         } else if (!strcmp(a, "sleep") && left >= 1) {
             pause_ms(atoi(argv[++i]));
@@ -192,7 +262,7 @@ int main(int argc, char **argv) {
         } else if (!strcmp(a, "click") && left >= 1) {
             int b = atoi(argv[++i]);
             fake(ButtonPress, b, 0, 0);
-            pause_ms(hold_ms);
+            settle();
             fake(ButtonRelease, b, 0, 0);
         } else if (!strcmp(a, "buttondown") && left >= 1) {
             fake(ButtonPress, atoi(argv[++i]), 0, 0);
@@ -209,7 +279,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "xinject: unknown action '%s'\n", a);
             return 2;
         }
-        pause_ms(hold_ms);
+        settle();
     }
     XCloseDisplay(dpy);
     return 0;

@@ -1,6 +1,5 @@
 -- B7: a spawn in a loop sends on the channel once per turn: a `recv` may
 -- take the value of another turn's task.
-import atomic
 
 object Cell {
     var v: Int
