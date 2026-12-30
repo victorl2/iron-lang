@@ -1419,7 +1419,8 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/callee_channel_matrix.py` (`test_callee_channel_matrix`) | a channel that callees use (#3962, #3969): 224 programs, each cell of `lock_own_name_matrix.py` that goes through a channel with the send, the receive or both made by a function, one behind it, a generic one or a method; what a callee does with what it received; what may be used after a call that sends; locks that are filled after they were sent |
 | `tests/integration/sent_by_callee_matrix.py` (`test_sent_by_callee_matrix`) | every other way to a send (#3969): 155 programs, by how the function, the `drop` block or the value that sends gets the object and the channel, in a task, on every turn of a loop, and one object given to two values whose blocks send it; correct twins of each, the correct ones that are still refused, and the four ways that are still accepted (#4022); `--tsan` runs each |
 | `tests/integration/received_places_matrix.py` (`test_received_places_matrix_1`, `_2`) | an object that a callee takes out of a channel (#3968), where the other side is another turn of a parallel `for`, a task that a callee starts, or code that has the object as a parameter: 1122 programs, by where the two meet, how it is taken, which side writes and whether the object is the same, in every mode, with the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
-| `tests/integration/sent_every_turn_matrix.py` (`test_sent_every_turn_matrix`) | one object that every turn of a loop sends (#4005): 180 programs, by the place that is sent, the way it is sent and the loop; the correct twins, where the turn, a method or a callee puts another object there; stages that receive an object and send it on; a channel in a value with no name; the correct ones that are still refused and the ways that are still accepted (#4026); `--tsan` runs each |
+| `tests/integration/sent_every_turn_matrix.py` (`test_sent_every_turn_matrix`) | one object that every turn of a loop sends (#4005, #4026): 299 programs, by the place that is sent, the way it is sent and the loop; the correct twins, where the turn, a method or a callee puts another object there; stages that receive an object and send it on; a channel in a value with no name; numbers that come back, lists that have one object twice, objects that are put back, and sends that one turn alone makes; the correct ones that are still refused and the way that is still accepted (#4026); `--tsan` runs each |
+| `tests/fuzz/sent_turns_fuzz.py` (`test_sent_turns_fuzz`) | random loops that send elements, fields and locals (#4026), run in the generator with a number for each object: one that sends an object twice is refused, and the correct ones that are refused are counted |
 | `tests/integration/global_lock_matrix.py` (`test_global_lock_matrix_1`, `_2`) | an object that a global leads to and that is in a lock too (#3972), a lock that the function made or one of a global: 2,633 programs, by how the object gets into the lock, how the lock is reached, what is done with the object and where the two sides stand (a task and the code beside it, two tasks, turns, a task that a callee leaves running, gives back or waits for), with the ways an object could get out of a lock global; correct twins of each and the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
@@ -5017,9 +5018,8 @@ one did (`check_sent_every_turn`):
 - *The place* that is sent is followed by its names (`SentPlace`): identifiers, fields, and
   elements at an index that is a number, a `val` or a sum of them, or `get(i)`. `val d = b.a`
   is `b.a` where it is read again, and stays what it was where it is not (`source`). A place
-  with any other part in it is not followed, and is accepted as it was. So is an index that
-  is a `var`, a field or an element (`xs[r.i]`): a method, a callee or a closure may count
-  it up, and no summary tells of a number.
+  with any other part in it is not followed by its names (its numbers are, see the next
+  section).
 - *The way back to the send* is walked over the flow graph (`Window.place`). It is over
   where something may put another value in the place or around it
   (`iron_borrow_operand_may_replace`, borrow_operands.c, from the same lists of changes that
@@ -5045,13 +5045,66 @@ to, so the function was not known to send. `note_sent` is told of it now.
 Compiled libraries need nothing yet: a library cannot name `Channel` (#2540), so it sends
 only through a function it is given, and the stub says that it calls that one.
 
-Left (#4026): an element whose number comes back (`xs[i % 2]`), one from the end
-(`xs[xs.len() - 1]`), a list that has one object several times, and an object that is put
-back where it was (`b.a = b.a`) are accepted. A stage behind such a sender is accepted with
-it. Refused though correct: a send or a replacement that a condition decides about, since the
-ways of the flow graph are not told apart by it, as with a local; `for c in xs { ch.send(c) }`;
-an object that a method or a callee puts in the field after the send; `proc(ch, a.recv())`
-where `proc` uses it and sends it on.
+### What the turns of a loop send (#4026)
+
+    for i in range(4) { ch.send(xs[i % 2]) }     // two objects, four sends
+    val xs = [o, o, o, o]
+    for i in range(4) { ch.send(xs[i]) }         // one object, four sends
+
+`xs[i]` has another name on each turn, so names do not tell whether it is another object.
+The numbers and the list do. `iron_borrow_sent_turns` (borrow_sent_turns.c) runs the
+function up to the send, with the numbers, the conditions and the local lists of handles
+that it knows, and gives the rule three facts about the turns:
+
+- *`same_object`*: two of them send one object, whatever names it: the list has it twice, or
+  a field was given it again (`b.a = o`). That is reported as it is. For `f(ch, xs)` the
+  elements of `xs` are known where the call is, so the body of `f` is run with them and with
+  the numbers of the call (`check_given_list`), one call deep. There it has to be certain
+  (`surely`).
+- *`same_place`*: two of them read one place, with the same numbers. The place is followed
+  around the loop as in the section above, and its numbers are not asked about
+  (`SentPlace.counted`).
+- *`apart`*: no two of them send one object. One turn alone sends, or each sends a new one.
+  The send, reached again, is then no use of what it sent (`apart_send` in `window_step`).
+  Every other use is still one.
+
+What is not known is taken so that `apart` is never said of it. A condition that is not known
+lets the send run, as for any place, but one that may say another thing on each turn
+(`if own(i, g) { ch.send(xs[i]) }`) is no reason to say that two turns send one object. A branch
+that is not known and leaves the turn, the loop or the function takes `apart` away, for what
+comes after it may not be done. A new object counts as one of its own only when it leads to no
+other, since two new ones may be given one part. A range that is not known is long, and a number that is
+not known and divides another is short, so `xs[i % xs.len()]` comes back in `range(n)` and
+not in `range(xs.len())`. A global, a `var` parameter, a list in a list, and a local
+that a closure or a task changes or that is given to a `var` parameter are not known. A loop of
+more than 600 turns is not run to its end, and the questions of one function have a limit
+together (`SENT_STEPS`).
+`apart` also has two proofs that need no run (`one_turn`): `if i == k`, where `k` is the same
+on every turn, and `if not sent { ..; sent = true }`, where nothing in the loop sets it back.
+
+Beside the numbers:
+
+- `b.a = b.a`, and `val z = b.a` with `b.a = z`, put nothing new there, when nothing else in
+  the function changes the place (`puts_back`, `only_puts_back`);
+- `xs.push(new)` leaves the elements that are there, unless they are counted from the end;
+  `e.a = new` leaves `b.a`, when one of the two locals alone has its object (`changes_another`);
+- `xs[xs.len() - 1]`, a `var` that is assigned nowhere and a number in a field (`xs[r.i]`) are
+  names of a number. A field is one when it is a `val`, or when neither the function nor what
+  it calls assigns to a field of that name (`field_fixed`);
+- `ch.send(o)`, `o = shared Cell(i)`: what the `var` has afterwards was not sent, when it is
+  given new objects only and keeps each to itself (`sent_is_refilled`);
+- `proc(ch, a.recv())`, where `proc` uses the object and sends it on, is
+  `val c = a.recv()` with no name (`received_and_sent`).
+
+Left (#4026): `xs.forEach(func(c: shared Acc) { ch.send(c) })` in a loop is accepted, and so is
+a stage behind such a sender. `xs[i]` is accepted when one object is in the list twice by a way
+that the run does not follow: `set`, `insert`, a callee, a task, a condition that is not known, or
+two calls between the list and the send. So are two objects that were given one part
+(`ns[1].a = ns[0].a`). Refused though correct: `xs[i % n]` in a range that is no longer than an
+`n` which is not known there;
+`for c in xs { ch.send(c) }` over a parameter; a new object that is put there under a condition
+the program always meets, unless it is known by its numbers; an object that a method or a callee
+puts in the field after the send.
 
 ### A function given by name to a method of a list (#3897)
 

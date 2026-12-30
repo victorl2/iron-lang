@@ -9788,6 +9788,8 @@ the program has ("Values that hide state" below).
   (`apply(submit, jobs, order)`). One object may not be given to two values whose blocks
   send it, and a loop may not send one object on every turn, whether it is a local, a
   parameter, a field or an element: each turn sends another one, or puts another one there.
+  `xs[i % 2]` is one object again on the third turn, and so is `xs[i]` when the list has it
+  twice. A send that one turn alone makes (`if i == 2 { jobs.send(order) }`) is one send.
   A turn may send on what it received (`val c = jobs.recv()`, `done.send(c)`). When the
   function sends only a part of it (`ch.send(order.fill)`), the caller may use the rest.
   A method that sends a field and puts a new object there in the next statement

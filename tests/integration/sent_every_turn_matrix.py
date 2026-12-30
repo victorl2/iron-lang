@@ -13,12 +13,15 @@ and the question is whether the next turn sends the same object:
             there: the turn, a method, a callee, another name (accept);
   stage     a turn that receives an object, uses it and sends it on: correct,
             unless the object was sent twice or is kept (reject);
+  twice, apart  what the numbers and the lists say (#4026): `xs[i % 2]`, a list
+            that has one object twice, an object that is put back (reject);
+            another number, another object, one turn that sends (accept);
   unnamed   the channel is in a value that no name has: `Pipe(ch).put(x)`;
   gap       a race that is accepted, with the issue that holds it.
 
   reject, accept: E0379 or nothing, with `on` and `strict`. ThreadSanitizer
-  reports every `reject` and `gap` and no `accept` (--tsan), but `OVER`: correct,
-  and refused, as the same send of a local is.
+  reports every `reject` and `gap` and no `accept` (--tsan). `OVER`: correct, and
+  refused.
 The options and the runner are those of inner_lock_matrix.py.
 """
 import sys
@@ -174,19 +177,9 @@ def other():
                                              f'func dr(x: {CH}) -> Int {{\n    val c = x.recv()\n    return 1\n}}\n'))
         # The way around the loop that does not replace it is never taken.
         A('replaced_in_an_inner_loop', program(turns(s('b.a') + '\nvar d = false\nwhile not d {\n    b.a = shared Acc(i)\n    d = true\n}'), BOX), OVER)
-        for name, body in (('own_field', 'b.a = b.a'), ('put_back', 'val z = b.a\nb.a = z')):
-            GAP[f'{by}.replaced_by_its_{name}'] = (4026, program(turns(s('b.a') + '\n' + body), BOX))
-        GAP[f'{by}.element_counted_from_the_end'] = (4026, program(turns(s('xs[xs.len() - 1]')), 'val xs = [shared Acc(0)]'))
         # Refused before #4005 too: what a method or a callee is given may be what was sent.
         for name, call in (('method', 'b.renew(i)'), ('callee', 'ren(b, i)')):
             A('replaced_by_a_' + name, program(turns(s('b.a') + '\n' + call), 'var b = Nd(shared Acc(0))', 'func ren(var b: Nd, i: Int) { b.renew(i) }\n'), OVER)
-        # The way to the send is not followed by the value of a condition: as for a local.
-        A('on_one_turn', function(param, turns('if i == 2 { ' + s('a') + ' }'), 'ch, o', rest=REST), OVER)
-        A('local_on_one_turn', program(turns('if i == 2 { ' + s('o') + ' }') + REST, OBJ), OVER)
-        # Two elements may be one object.
-        A('each_element', program('for c in xs { ' + s('c') + ' }', four), OVER)
-        GAP[f'{by}.element_of_two'] = (4026, program(turns(s('xs[i % 2]')), 'val xs = [shared Acc(0), shared Acc(1)]'))
-        GAP[f'{by}.element_there_twice'] = (4026, program(turns(s('xs[i]')), OBJ + '\nval xs = [o, o, o, o]'))
     for kind, param, arg, setup in (('var', 'var q: Q', 'q', f'{OBJ}\nvar q = Q(o, ch)'), ('handle', 'q: shared Q', 'shared Q(o, ch)', OBJ)):
         REJECT[f'same.method.{kind}'] = function(param, turns('q.go()'), arg, setup, SENDER)
         ACCEPT[f'other.method.{kind}'] = function(param, turns('q.next()'), arg, setup, SENDER)
@@ -213,8 +206,7 @@ def stage():
             REJECT[f'stage.{by}.in_one_function{name}'] = program(turns(f'val c = {frm}.recv()\n' + send % 'c'), f'{up}\n{OBJ}\n{one}\n{decl}')
     S(ACCEPT, 'fans_out', take + 'if i % 2 == 0 { ch.send(c) } else { snd(ch, c) }')
     S(ACCEPT, 'or_stop', 'val c = a.recv_or_stop()\nif c != null {\n    use(c)\n    ch.send(c)\n}')
-    # What a call receives and gives on has no name to follow: `val c = a.recv()` has.
-    S(OVER, 'used_by_the_sender', 'proc(ch, a.recv())', decls=f'func proc(ch: {CH}, c: shared Acc) {{\n    use(c)\n    ch.send(c)\n}}\n')
+    S(ACCEPT, 'used_by_the_sender', 'proc(ch, a.recv())', decls=f'func proc(ch: {CH}, c: shared Acc) {{\n    use(c)\n    ch.send(c)\n}}\n')
     S(ACCEPT, 'named_then_used_by_the_sender', 'val c = a.recv()\nproc(ch, c)', decls=f'func proc(ch: {CH}, c: shared Acc) {{\n    use(c)\n    ch.send(c)\n}}\n')
     boxes = f'func f(a: shared Channel[shared Nd], ch: {CH}) {{\n    for i in range(4) {{\n        val n = a.recv()\n        ch.send(n.a)\n    }}\n}}\n'
     for into, what in ((ACCEPT, 'shared Acc(i)'), (REJECT, 'o')):
@@ -235,10 +227,124 @@ func feed(s: Sink, a: shared Acc) {{ s.put(a) }}
         ACCEPT['unnamed.' + name] = program('use(o)\nw(ch, o)' + REST, OBJ, d)
 
 
+def numbers():
+    """What the turns send, by the numbers and the lists they have (#4026)."""
+    two, four = ('val xs = [' + ', '.join(f'shared Acc({i})' for i in range(n)) + ']' for n in (2, 4))
+    more, pair = two.replace('val', 'var'), OBJ + '\nval xs = [o, o, o, o]'
+    rg = 'object Rg {\n    %s i: Int\n    init(i: Int) { self.i = i }\n}\n'
+    xs, one = f'ch: {CH}, xs: [shared Acc]', f'ch: {CH}, a: shared Acc'
+    other_box = '\nval e = shared Nd(shared Acc(1))'
+    for by, send in SENDS.items():
+        s = lambda x: send % x
+
+        def put(into, kind):
+            def add(name, text):
+                into[f'{kind}.{by}.{name}'] = text
+            return add
+        R, A, O = put(REJECT, 'twice'), put(ACCEPT, 'apart'), put(OVER, 'apart')
+        # The number comes back.
+        R('element_of_two', program(turns(s('xs[i % 2]')), two))
+        R('half', program(turns(s('xs[i / 2]')), two))
+        R('number_with_a_name', program(turns('val j = i % 2\n' + s('xs[j]')), two))
+        R('two_branches', program(turns('if i < 2 { ' + s('xs[i]') + ' } else { ' + s('xs[i - 2]') + ' }'), two))
+        R('ring', program('var k = 0\n' + turns(s('xs[k]') + '\nk = (k + 1) % 2'), two))
+        R('while_ring', program('var k = 0\nvar n = 0\nwhile n < 4 {\n    ' + s('xs[k]') + '\n    k += 1\n    if k == 2 { k = 0 }\n    n += 1\n}', two))
+        R('outer_turn', program('for k in range(2) {\n    for i in range(2) { ' + s('xs[i]') + ' }\n}', two))
+        R('of_a_parameter', function(xs, turns(s('xs[i % 2]')), 'ch, xs', two))
+        R('of_a_length', function(xs + ', n: Int', 'for i in range(n) { ' + s('xs[i % xs.len()]') + ' }', 'ch, xs, 4', two))
+        R('of_a_number', function(xs + ', n: Int, m: Int', 'for i in range(n) { ' + s('xs[i % m]') + ' }', 'ch, xs, 4, 2', two))
+        R('beside_a_condition', function(xs + ', b: Bool', turns('if b { ' + s('xs[i % 2]') + ' }'), 'ch, xs, true', two))
+        R('from_the_end', program(turns(s('xs[xs.len() - 1]')), two))
+        for name, how in (('val', 'val'), ('var', 'var')):
+            R(f'number_in_a_{name}_field', program(turns(s('xs[r.i]')), two + '\nval r = shared Rg(1)', rg % how))
+        R('number_in_a_var', program('var k = 0\n' + turns(s('xs[k]')), two))
+        A('element_of_four', program(turns(s('xs[i % 4]')), four))
+        A('guarded', program(turns('if i < 2 { ' + s('xs[i % 2]') + ' }') + REST, two))
+        A('every_other_turn', program('for i in range(8) {\n    if i % 2 == 0 { ' + s('xs[i / 2]') + ' }\n}', four))
+        A('as_long_as_the_list', function(xs, 'for i in range(xs.len()) { ' + s('xs[i % xs.len()]') + ' }', 'ch, xs', four))
+        A('replaced_by_its_number', program(turns(s('xs[i % 2]') + '\nxs[i % 2] = shared Acc(i)'), more))
+        A('pushed_then_the_last', program(turns(s('xs[xs.len() - 1]') + '\nxs.push(shared Acc(i))'), more))
+        A('last_taken_off', program('while xs.len() > 0 {\n    ' + s('xs[xs.len() - 1]') + '\n    val z = xs.pop()\n}', four.replace('val', 'var')))
+        # One object is in the list more than once.
+        R('listed', program(turns(s('xs[i]')), pair))
+        R('listed_by_another_name', program(turns(s('xs[i]')), OBJ + '\nval p = o\nval xs = [o, p, shared Acc(1), shared Acc(2)]'))
+        R('pushed', program(turns(s('xs[i]')), OBJ + '\nvar xs: [shared Acc] = []\nfor i in range(4) { xs.push(o) }'))
+        R('each_listed', program('for c in xs { ' + s('c') + ' }', pair))
+        R('listed_by_the_turn', function(one, turns('val q = [a]\n' + s('q[0]')), 'ch, o'))
+        R('listed_for_a_callee', function(xs, turns(s('xs[i]')), 'ch, xs', pair))
+        R('listed_at_the_call', function(xs, turns(s('xs[i]')), 'ch, [o, o, o, o]'))
+        A('first_of_the_listed', function(xs, s('xs[0]'), 'ch, xs', pair, rest=REST))
+        A('each_element', program('for c in xs { ' + s('c') + ' }', four))
+        A('each_pushed', program('for c in xs { ' + s('c') + ' }', 'var xs: [shared Acc] = []\nfor i in range(4) { xs.push(shared Acc(i)) }'))
+        # The object is put back, or another place is changed.
+        R('own_field', program(turns(s('b.a') + '\nb.a = b.a'), BOX))
+        R('put_back', program(turns(s('b.a') + '\nval z = b.a\nb.a = z'), BOX))
+        R('put_there_each_time', program(turns('b.a = o\n' + s('b.a')), OBJ + '\n' + BOX))
+        R('another_pushed', program(turns(s('xs[0]') + '\nxs.push(shared Acc(i))'), more))
+        R('another_object_changed', program(turns(s('b.a') + '\ne.a = shared Acc(i)'), BOX + other_box))
+        A('new_put_there', program(turns(s('b.a') + '\nval z = shared Acc(i)\nb.a = z'), BOX))
+        A('old_put_back', program(turns('val z = b.a\nb.a = shared Acc(i)\n' + s('b.a') + '\nb.a = z'), BOX))
+        A('var_given_a_new_one', program(turns(s('o') + '\no = shared Acc(i)'), 'var o = shared Acc(9)'))
+        R('var_given_a_new_one_once', program(turns(s('o') + '\nif i == 2 { o = shared Acc(i) }'), 'var o = shared Acc(9)'))
+        R('var_with_another_name', program(turns('val p = o\n' + s('o') + '\no = shared Acc(i)\nuse(p)'), 'var o = shared Acc(9)'))
+        # One turn alone sends.
+        for name, what, setup in (('local', 'o', OBJ), ('field', 'b.a', BOX)):
+            A(f'on_one_turn_{name}', program(turns('if i == 2 { ' + s(what) + ' }') + REST, setup))
+            A(f'by_a_flag_{name}', program('var sent = false\n' + turns('if not sent {\n    ' + s(what) + '\n    sent = true\n}') + REST, setup))
+            R(f'on_two_turns_{name}', program(turns('if i > 1 { ' + s(what) + ' }') + REST, setup))
+            R(f'on_one_turn_and_used_{name}', program(turns('if i == 2 { ' + s(what) + ' }\nuse(' + what + ')') + REST, setup))
+            R(f'by_a_flag_set_back_{name}', program('var sent = false\n' + turns('if not sent {\n    ' + s(what) + '\n    sent = true\n}\nif i == 1 { sent = false }') + REST, setup))
+        A('on_the_turn_it_is_given', function(one + ', n: Int, k: Int', 'for i in range(n) { if i == k { ' + s('a') + ' } }', 'ch, o, 4, 2', rest=REST))
+        A('by_a_flag_in_a_long_loop', function(one + ', n: Int', 'var sent = false\nfor i in range(n) {\n    if not sent {\n        ' + s('a') + '\n        sent = true\n    }\n}', 'ch, o, 4', rest=REST))
+        R('on_one_turn_of_the_inner_loop', function(one, 'for k in range(2) {\n    for i in range(4) { if i == 2 { ' + s('a') + ' } }\n}', 'ch, o', rest=REST))
+        # The elements of a list that the function was given may be one object.
+        O('each_of_a_parameter', function(xs, 'for c in xs { ' + s('c') + ' }', 'ch, xs', four))
+    # What the run does not know (found in review: each was once believed).
+    odd = 'func odd(i: Int) -> Bool { return i < 3 }\n'
+    var, more = 'var o = shared Acc(9)', 'var xs = [shared Acc(0), shared Acc(1)]'
+    nested = 'var xss = [[shared Acc(0), shared Acc(1)]]'
+
+    def R(name, *parts):
+        REJECT['twice.unknown.' + name] = program(*parts)
+
+    def A(name, *parts):
+        ACCEPT['apart.unknown.' + name] = program(*parts)
+    R('turn_left_before_the_new_one', turns('ch.send(o)\nif odd(i) { continue }\no = shared Acc(i)'), var, odd)
+    R('turn_left_with_the_send', turns('if odd(i) {\n    ch.send(o)\n    continue\n}\no = shared Acc(i)') + REST, var, odd)
+    R('turn_left_in_a_match', turns('ch.send(o)\nmatch i {\n    0 -> { continue }\n    else -> { }\n}\no = shared Acc(i)'), var)
+    R('turn_left_before_the_flag', 'var s = false\n' + turns('if not s {\n    ch.send(o)\n    if odd(i) { continue }\n    s = true\n}'), OBJ, odd)
+    R('list_not_filled', 'for i in range(1) {\n    xs[1] = xs[0]\n    if odd(i) { break }\n    xs[1] = shared Acc(8)\n}\nfor c in xs { ch.send(c) }' + REST, more, odd)
+    R('global_counted_by_a_callee', 'gk = 0\n' + turns('if i == gk { ch.send(o) }\nnx()'), OBJ, 'var gk = 0\nfunc nx() { gk += 1 }\n')
+    R('global_flag_set_back', 'gs = false\n' + turns('if not gs {\n    ch.send(o)\n    gs = true\n}\nnx()'), OBJ, 'var gs = false\nfunc nx() { gs = false }\n')
+    A('global_that_counts', 'gk = 0\n' + turns('ch.send(xs[gk])\nnx()'), four, 'var gk = 0\nfunc nx() { gk += 1 }\n')
+    R('list_in_a_list', 'xss[0][1] = xss[0][0]\nfor c in xss[0] { ch.send(c) }' + REST, nested)
+    R('pushed_to_a_list_in_a_list', 'xss[0].push(o)\nxss[0].push(o)\nfor c in xss[0] { ch.send(c) }', OBJ + '\nvar xss = [[shared Acc(0), shared Acc(1)]]')
+    A('replaced_in_a_list_in_a_list', turns('ch.send(xss[0][0])\nxss[0][0] = shared Acc(i)'), nested)
+    A('number_of_another_object', turns('ch.send(xs[r.i])\nr = Rg(i + 1)'), 'var r = Rg(0)\n' + four, rg % 'var')
+    A('number_counted_up_by_an_init', turns('ch.send(xs[r.i])\nval z = Up(r)'), 'val r = shared Rg(0)\n' + four,
+      rg % 'var' + 'object Up {\n    val n: Int\n    init(r: shared Rg) {\n        self.n = 0\n        r.i += 1\n    }\n}\n')
+    A('sent_by_who_owns_it', 'for g in range(2) {\n    for i in range(4) { if own(i, g) { ch.send(xs[i]) } }\n}', four, 'func own(i: Int, g: Int) -> Bool { return i % 2 == g }\n')
+    into = 'object Tw {\n    var n: shared Nd\n    init(n: shared Nd) { self.n = n }\n}\n'
+    A('changed_through_another_object', 'b.n = x\n' + turns('ch.send(x.a)\nb.n.a = shared Acc(i)'), 'val x = shared Nd(shared Acc(0))\nval b = shared Tw(shared Nd(shared Acc(1)))', into)
+    twice = OBJ + '\nval xs = [o, o]'
+    for name, params, body, args in (('one_is_asked_for', ', n: Int', 'for i in range(n) { ch.send(xs[i]) }', ', 1'),
+                                     ('the_first_in_a_match', '', 'for i in range(2) {\n    match i {\n        0 -> { ch.send(xs[i]) }\n        else -> { }\n    }\n}', ''),
+                                     ('it_leaves', '', 'for i in range(2) {\n    ch.send(xs[i])\n    if odd(i) { return }\n}', ''),
+                                     ('on_its_own_channel', '', f'val q = {CH}(4)\nfor i in range(2) {{ q.send(xs[i]) }}\nch.send(q.recv())', '')):
+        ACCEPT['apart.unknown.listed_and_' + name] = function(xs + params, body, 'ch, xs' + args, twice, odd, REST)
+    REJECT['twice.unknown.listed_and_two_are_asked_for'] = function(xs + ', n: Int', 'for i in range(n) { ch.send(xs[i]) }', 'ch, xs, 2', twice, rest=REST)
+    # Two objects that are new, and lead to one.
+    nds = HEAD.replace('use(ch.recv())', 'use(ch.recv().a)').replace('func work(ch: shared Channel[shared Acc])', 'func work(ch: shared Channel[shared Nd])')
+    for into, name, more in ((REJECT, 'twice.unknown.part_of_two', 'b.a = a.a\n'), (OVER, 'apart.unknown.parts_of_their_own', '')):
+        into[name] = nds + 'func main() {\n' + ind('val ch = shared Channel[shared Nd](8)\nval a = shared Nd(shared Acc(0))\nval b = shared Nd(shared Acc(1))\n' + more + 'val ns = [a, b]\nval t = spawn("t") { return work(ch) }\n'
+            'val u = spawn("u") { return work(ch) }\nfor n in ns { ch.send(n) }\nfor i in range(2) { ch.send(shared Nd(shared Acc(i))) }\nprintln("{await t} {await u}")') + '}\n'
+    GAP['gap.each_by_a_method'] = (4026, program('for k in range(2) { xs.forEach(func(c: shared Acc) { ch.send(c) }) }', two))
+
+
 def cells():
     for group in (REJECT, ACCEPT, OVER, GAP):
         group.clear()
-    for part in (same, other, stage, unnamed):
+    for part in (same, other, stage, unnamed, numbers):
         part()
     runner.GAPS.clear()
     runner.GAPS.update(GAP)
