@@ -64,6 +64,7 @@
 #   IRON_COMMIT      the short commit hash recorded in the manifest
 #                    (default: git rev-parse --short=8 HEAD)
 #   OPENSSL_VERSION  OpenSSL release for TLS (default 3.5.9)
+#   OPENSSL_SHA256   required for a different OpenSSL release
 #   PERL             a native Windows perl for OpenSSL's Configure
 #                    (default: Strawberry Perl in C:\Strawberry)
 #   NASM             OpenSSL's assembler (default: nasm on PATH, or
@@ -160,7 +161,6 @@ fi
 #    drops the stack cookie helpers vcruntime would provide. Its Configure
 #    needs a native Windows perl and nmake (from the Developer prompt).
 #    Not built on a Linux host: Configure writes an nmake file.
-openssl=${OPENSSL_VERSION:-3.5.9}
 perl=${PERL:-/c/Strawberry/perl/bin/perl.exe}
 cache="$out/cache-$target"
 if [ "$host" = linux ]; then
@@ -175,17 +175,17 @@ else
     export PATH="$(dirname "$nasm_bin"):$PATH"
 fi
 if [ "$host" = windows ]; then
+    . "$here/scripts/rt/openssl_source.sh"
     tls_line="openssl $openssl $asm_tag"
     ossl_prefix="$cache/openssl-$openssl-$asm_tag-install"
 fi
-if [ "$host" = windows ] && [ ! -f "$ossl_prefix/lib/libssl.lib" ]; then
+if [ "$host" = windows ] && { ! openssl_cached "$ossl_prefix" || [ ! -f "$ossl_prefix/lib/libssl.lib" ]; }; then
     echo "== openssl $openssl"
     src="$cache/openssl-$openssl-$asm_tag"
-    if [ ! -f "$src/libssl.lib" ]; then
+    if ! openssl_cached "$src" || [ ! -f "$src/libssl.lib" ]; then
         mkdir -p "$cache"
-        rm -rf "$src" "$cache/openssl-$openssl"
-        curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-$openssl/openssl-$openssl.tar.gz" \
-            | tar -xz -C "$cache"
+        unpack_openssl "$cache"
+        rm -rf "$src"
         mv "$cache/openssl-$openssl" "$src"
         ( cd "$src" &&
           MSYS2_ARG_CONV_EXCL='*' "$perl" Configure VC-WIN64A no-shared $asm_flag no-tests no-docs no-apps \
@@ -193,12 +193,15 @@ if [ "$host" = windows ] && [ ! -f "$ossl_prefix/lib/libssl.lib" ]; then
               "--prefix=$(w "$ossl_prefix")" "--openssldir=$(w "$ossl_prefix/ssl")" > "$cache/configure.log" &&
           MSYS2_ARG_CONV_EXCL='*' nmake -nologo build_libs > "$cache/build.log" ) \
             || { tail -30 "$cache/configure.log" "$cache/build.log" 2>/dev/null; exit 1; }
+        record_openssl_source "$src"
     fi
     # clang-cl keeps the debug info in the objects, so the ossl_static.pdb
     # that install_dev copies is never written; an empty one satisfies it.
     [ -f "$src/ossl_static.pdb" ] || : > "$src/ossl_static.pdb"
+    rm -rf "$ossl_prefix"
     ( cd "$src" && MSYS2_ARG_CONV_EXCL='*' nmake -nologo install_dev > "$cache/install.log" ) \
         || { tail -30 "$cache/install.log"; exit 1; }
+    record_openssl_source "$ossl_prefix"
 fi
 
 # 2. The Iron runtime and stdlib. The same list as the Linux bundle and as

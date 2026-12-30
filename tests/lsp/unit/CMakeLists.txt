@@ -62,6 +62,10 @@ if(IRON_BUILD_LSP)
     target_compile_definitions(test_lsp_writer_queue PRIVATE _GNU_SOURCE)
     target_link_libraries(test_lsp_writer_queue
         iron_compiler iron_runtime iron_stdlib unity pthread m)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_compile_definitions(test_lsp_writer_queue PRIVATE TEST_REFUSE_THREAD)
+        target_link_options(test_lsp_writer_queue PRIVATE -Wl,--wrap=iron_thread_create)
+    endif()
     add_test(NAME test_lsp_writer_queue COMMAND test_lsp_writer_queue)
     set_tests_properties(test_lsp_writer_queue PROPERTIES
         LABELS "unit;phase-m1-invariant")
