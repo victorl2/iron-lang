@@ -33,6 +33,7 @@ typedef struct {
     const Iron_Node **sigs;      /* stb_ds: interface signatures the method implements */
     const Iron_Node  *template;
     bool              symbolic;
+    bool              lambda;    /* the code of a lambda: read for borrow_handles.c alone */
     bool              queued;
     bool              visited;
 } InferNode;
@@ -43,6 +44,9 @@ typedef struct {
     struct { const Iron_Node *key; int value; } *index;
     int                   cur;
     bool                  blocks;  /* the program has `drop` or `copy` blocks */
+    bool                  functions;   /* iron_borrow_functions_read was asked */
+    struct { const Iron_Type *key; const Iron_Node **value; } *by_type;   /* stb_ds */
+    struct { const Iron_Type *key; int value; } *typed;                   /* stb_ds: the last node that met it */
 } Infer;
 
 static int node_of(Infer *x, const Iron_Node *decl) {
@@ -69,6 +73,21 @@ static void add_edge(Infer *x, const Iron_Node *callee) {
     arrput(x->nodes[to].callers, x->cur);
 }
 
+static void function_edges(Infer *x, const Iron_Type *t) {
+    if (!t || !x->functions) return;
+    ptrdiff_t at = hmgeti(x->typed, t);
+    if (at >= 0 && x->typed[at].value == x->cur) return;
+    hmput(x->typed, t, x->cur);
+    ptrdiff_t had = hmgeti(x->by_type, t);
+    if (had < 0) {
+        const Iron_Node **fns = NULL;
+        (void)iron_borrow_functions_of_type(x->table, t, &fns);
+        hmput(x->by_type, t, fns);
+        had = hmgeti(x->by_type, t);
+    }
+    for (ptrdiff_t i = 0; i < arrlen(x->by_type[had].value); i++) add_edge(x, x->by_type[had].value[i]);
+}
+
 static bool edge_visit(Iron_Visitor *v, Iron_Node *n) {
     Infer *x = (Infer *)v->ctx;
     /* A function named as a value, and the `drop` and `copy` blocks a
@@ -82,6 +101,8 @@ static bool edge_visit(Iron_Visitor *v, Iron_Node *n) {
         /* And a global that holds functions: the function may run them. */
         add_edge(x, iron_borrow_global_code(x->table, n));
     }
+    /* A value that may be any function of its type (#4022). */
+    if (n->kind >= IRON_NODE_INT_LIT && n->kind <= IRON_NODE_AWAIT) function_edges(x, ((const Iron_ExprNode *)n)->resolved_type);
     if (x->blocks) {
         const Iron_Node **blocks = NULL;
         iron_borrow_blocks_at(n, NULL, &blocks);
@@ -169,6 +190,9 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     x.table = table;
     x.blocks = iron_borrow_operand_any_blocks();
     int total = program->decl_count + program->prelude_decl_count;
+    bool handles = iron_borrow_handles_matter(program) || iron_borrow_channel_sends_matter(program);
+    if (handles) iron_borrow_functions_read(table, program, arena);
+    x.functions = handles;
 
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
@@ -190,6 +214,12 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     int codes = 0;
     const Iron_Node *const *code = iron_borrow_global_codes(table, &codes);
     for (int i = 0; i < codes; i++) add_node(&x, code[i], ((const Iron_FuncDecl *)code[i])->body);
+    int lambdas = 0;
+    const Iron_Node *const *lambda = iron_borrow_lambda_codes(table, &lambdas);
+    for (int i = 0; i < lambdas; i++) {
+        add_node(&x, lambda[i], ((const Iron_FuncDecl *)lambda[i])->body);
+        x.nodes[arrlen(x.nodes) - 1].symbolic = x.nodes[arrlen(x.nodes) - 1].lambda = true;
+    }
     for (int i = 0; i < program->generic_template_count; i++) {
         Iron_Node *d = program->generic_templates[i];
         const Iron_BorrowSummary *s = iron_borrow_summary_of(table, d);
@@ -311,7 +341,6 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     /* Pop callees first on the initial walk. Only pending nodes occupy
      * the worklist. Each revisit follows growth in a finite set of facts. */
     for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
-    bool handles = iron_borrow_handles_matter(program) || iron_borrow_channel_sends_matter(program);
     bool items = iron_borrow_items_matter(program);
     while (arrlen(queue) > 0) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
@@ -321,7 +350,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         iron_borrow_summaries_set_caller(table, x.nodes[at].decl);
         bool changed = !x.nodes[at].symbolic && iron_borrow_loans_infer(x.nodes[at].decl, program, table, arena, &scratch,
                                                cancel_flag);
-        if (handles && !x.nodes[at].symbolic)
+        if (handles && (!x.nodes[at].symbolic || x.nodes[at].lambda))
             changed |= iron_borrow_handles_infer(x.nodes[at].decl, table,
                                                  iron_borrow_summary_mut(table, x.nodes[at].decl), arena);
         if (items && !x.nodes[at].symbolic) {
@@ -338,7 +367,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         if (x.nodes[at].template)
             changed |= iron_borrow_summary_join(iron_borrow_summary_mut(table, x.nodes[at].decl),
                                                 iron_borrow_summary_of(table, x.nodes[at].template), arena);
-        changed |= iron_borrow_task_infer(x.nodes[at].decl, x.nodes[at].body, table, arena, x.nodes[at].symbolic);
+        if (!x.nodes[at].lambda) changed |= iron_borrow_task_infer(x.nodes[at].decl, x.nodes[at].body, table, arena, x.nodes[at].symbolic);
         if (!x.nodes[at].symbolic) {
             changed |= iron_borrow_task_objects_infer(x.nodes[at].decl, program, table, arena, cancel_flag);
             changed |= iron_borrow_beside_infer(x.nodes[at].decl, program, table, arena, cancel_flag);
@@ -406,5 +435,8 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         arrfree(x.nodes[i].sigs);
     }
     arrfree(x.nodes);
+    for (ptrdiff_t i = 0; i < hmlen(x.by_type); i++) arrfree(x.by_type[i].value);
+    hmfree(x.by_type);
+    hmfree(x.typed);
     hmfree(x.index);
 }

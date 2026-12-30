@@ -1347,7 +1347,7 @@ static void objects_of_channels(Lent *c, const char *name, const Iron_Type ***ou
     }
 }
 
-static bool given_function(const Iron_Node *n);
+static bool given_function(const Lent *c, const Iron_Node *n);
 static int param_index(const Iron_Node *owner, const void *id);
 static const GivenUse *given_of(Lent *c, const Iron_Node *n);
 
@@ -1385,7 +1385,7 @@ static void received_uses(Lent *c, const Iron_Node *n, Use **out) {
     }
     arrfree(uses);
     const GivenUse *given = n->kind != IRON_NODE_METHOD_CALL || !iron_borrow_run_block(n)
-                                ? (given_function(n) ? given_of(c, n) : NULL) : NULL;
+                                ? (given_function(c, n) ? given_of(c, n) : NULL) : NULL;
     for (ptrdiff_t i = 0; i < arrlen(given); i++) {
         const GivenUse *w = &given[i];
         const Iron_Type **objects = NULL;
@@ -1718,7 +1718,7 @@ static void add_result(void *ctx, const Iron_Node *at, const Iron_Node *param, b
 }
 
 /* Is the call given a function, or a value that holds one? */
-static bool given_function(const Iron_Node *n) {
+static bool given_function(const Lent *c, const Iron_Node *n) {
     Iron_Node *const *args = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->args
                            : n->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)n)->args
                                                               : ((const Iron_ConstructExpr *)n)->args;
@@ -1726,8 +1726,8 @@ static bool given_function(const Iron_Node *n) {
              : n->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)n)->arg_count
                                                 : ((const Iron_ConstructExpr *)n)->arg_count;
     bool yes = n->kind == IRON_NODE_METHOD_CALL &&
-               iron_borrow_type_holds_function(type_of(((const Iron_MethodCallExpr *)n)->object));
-    for (int i = 0; !yes && i < argc; i++) yes = args[i] && iron_borrow_type_holds_function(type_of(args[i]));
+               iron_borrow_type_may_run(c->summaries, type_of(((const Iron_MethodCallExpr *)n)->object));
+    for (int i = 0; !yes && i < argc; i++) yes = args[i] && iron_borrow_type_may_run(c->summaries, type_of(args[i]));
     return yes;
 }
 
@@ -1804,7 +1804,7 @@ static void use_call(Doing *d, const Iron_Node *n) {
     if (iron_borrow_key_methods(c->summaries, n, keys))
         for (int i = 0; i < 2; i++)
             if (keys[i]) use_globals(d, iron_borrow_summary_of(c->summaries, keys[i]), keys[i]);
-    if (given_function(n)) use_given(d, n);
+    if (given_function(d->c, n)) use_given(d, n);
     /* (a function value the code shows to be one function) */
     const Iron_Node *named = held && held->kind == IRON_NODE_FUNC_DECL && value ? held : target;
     Iron_Node **params = NULL;

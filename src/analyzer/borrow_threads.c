@@ -198,6 +198,8 @@ typedef struct {
      * (borrow_handles.c), built when a task's own body is read. */
     struct { const Iron_Node *key; RenamedWrite *value; } *renamed;
     bool       renamed_built;
+    /* What the function values of the function may be; NULL: not asked yet. */
+    Iron_BorrowFnValues *held;
     /* The parallel `for` whose turns are being read for what they do to
      * globals in every build, NULL outside that reading (#2325). */
     TurnPass  *turn;
@@ -245,6 +247,8 @@ static const Iron_BlockRun *runs_of(Ctx *c, const Iron_Node *n) {
 
 /* Everything a context may have built, lazily or not. */
 static void ctx_release(Ctx *c) {
+    iron_borrow_fn_values_free(c->held);
+    c->held = NULL;
     for (ptrdiff_t i = 0; i < hmlen(c->renamed); i++) arrfree(c->renamed[i].value);
     hmfree(c->renamed);
     hmfree(c->block_reads);
@@ -1957,47 +1961,6 @@ typedef struct {
 static void fn_scan_decl(FnScan *k, const Iron_Node *d);
 static bool sends_handle(const Iron_Type *t, Iron_ThreadPart *part);
 
-static bool type_is_open(const Iron_Type *t, int depth) {
-    if (!t || depth > 32) return true;
-    switch ((int)t->kind) {
-        case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_ERROR: return true;
-        case IRON_TYPE_NULLABLE: return type_is_open(t->nullable.inner, depth + 1);
-        case IRON_TYPE_RC:       return type_is_open(t->rc.inner, depth + 1);
-        case IRON_TYPE_WEAK_RC:  return type_is_open(t->weak_rc.inner, depth + 1);
-        case IRON_TYPE_PTR:      return type_is_open(t->ptr.pointee, depth + 1);
-        case IRON_TYPE_ARRAY:    return type_is_open(t->array.elem, depth + 1);
-        case IRON_TYPE_TUPLE:
-            for (int i = 0; i < t->tuple.elem_count; i++)
-                if (type_is_open(t->tuple.elem_types[i], depth + 1)) return true;
-            return false;
-        case IRON_TYPE_FUNC:
-            for (int i = 0; i < t->func.param_count; i++)
-                if (type_is_open(t->func.param_types[i], depth + 1)) return true;
-            return t->func.return_type && type_is_open(t->func.return_type, depth + 1);
-        case IRON_TYPE_INT: case IRON_TYPE_FLOAT: case IRON_TYPE_BOOL: case IRON_TYPE_STRING:
-        case IRON_TYPE_VOID: case IRON_TYPE_INTERFACE:
-            return false;
-        case IRON_TYPE_OBJECT:
-            /* (Of a generic object: an element type that is one.) */
-            return (t->object.elem && type_is_open(t->object.elem, depth + 1)) ||
-                   (t->object.elem2 && type_is_open(t->object.elem2, depth + 1)) ||
-                   (t->object.decl && t->object.decl->generic_param_count > 0 && !t->object.elem);
-        case IRON_TYPE_ENUM:
-            return t->enu.decl && t->enu.decl->generic_param_count > 0;
-        default:
-            return iron_type_is_numeric(t) ? false : true;
-    }
-}
-
-/* May a value of type `value` be what a call through one of type `called`
- * runs? Of one type, or of as many parameters when a type parameter in one
- * of them hides what it is. */
-static bool may_be_called_as(const Iron_Type *value, const Iron_Type *called) {
-    if (!value || !called || value->kind != IRON_TYPE_FUNC) return true;
-    if (value->func.param_count != called->func.param_count) return false;
-    return iron_type_same_value(value, called) || type_is_open(value, 0) || type_is_open(called, 0);
-}
-
 static const char *sig_name(const Iron_Node *sig) {
     return !sig ? NULL
         : sig->kind == IRON_NODE_FUNC_DECL   ? ((const Iron_FuncDecl *)sig)->name
@@ -2040,7 +2003,7 @@ static void fn_scan_methods(FnScan *k, const char *name, bool init_of) {
                 const Iron_Type *t = fd && fd->name && strcmp(fd->name, name) == 0 ? fd->resolved_type : NULL;
                 while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
                 if (t && t->kind == IRON_TYPE_FUNC) arrput(k->types, t);
-                else if (t && type_is_open(t, 0)) k->may = true;
+                else if (t && iron_borrow_type_is_open(t, 0)) k->may = true;
             }
         }
     }
@@ -2187,7 +2150,7 @@ static bool fn_leaves(const Iron_Program *program, const Iron_BorrowSummaries *s
         if (again) continue;
         for (ptrdiff_t i = 0; i < arrlen(g_fn_values) && !k.may; i++) {
             const Iron_Node *f = g_fn_values[i];
-            if (!may_be_called_as(((const Iron_ExprNode *)f)->resolved_type, k.types[at])) continue;
+            if (!iron_borrow_may_be_called_as(((const Iron_ExprNode *)f)->resolved_type, k.types[at])) continue;
             any = true;
             fn_scan_decl(&k, f->kind == IRON_NODE_LAMBDA ? f : ((const Iron_Ident *)f)->resolved_sym->decl_node);
         }
@@ -9007,7 +8970,7 @@ static bool function_takes_global(const Ctx *c, const Iron_Node *f, const Iron_T
     bool takes = false;
     for (ptrdiff_t i = 0; !takes && i < arrlen(g_fn_values); i++) {
         const Iron_Node *g = g_fn_values[i];
-        if (!may_be_called_as(((const Iron_ExprNode *)g)->resolved_type, t)) continue;
+        if (!iron_borrow_may_be_called_as(((const Iron_ExprNode *)g)->resolved_type, t)) continue;
         takes = function_takes_global(c, g->kind == IRON_NODE_LAMBDA ? g : ((const Iron_Ident *)g)->resolved_sym->decl_node,
                                       NULL, NULL, depth + 1);
     }
@@ -14012,7 +13975,7 @@ static bool channel_stays_local(Ctx *c, const Iron_Node *receiver) {
  * back what they received (channel_stays_here). What is sent on such a channel
  * comes out again in the same thread, and is followed there one way at a time
  * (store_hops). */
-static void given_sends(const Ctx *c, const Iron_Node *n, CallSend **out);
+static void sends_by_value(const Ctx *c, const Iron_Node *n, bool globals, CallSend **out);
 
 /* The function that `f` calls through a `val`, of the function or a global. */
 static const Iron_Node *named_function(const Ctx *c, const Iron_Node *callee) {
@@ -14032,7 +13995,7 @@ static void call_sends(const Ctx *c, const Iron_Node *n, CallSend **out) {
         if (sends & iron_borrow_hands_bit(self)) arrput(*out, ((CallSend){ value, value, block, false, self }));
         return;
     }
-    given_sends(c, n, out);
+    sends_by_value(c, n, false, out);
     const Iron_Node *d = call_node(n) ? iron_borrow_call_target(c->summaries, n) : NULL;
     /* (`val f = snd`, and `f(ch, x)`.) */
     const Iron_CallExpr *by_name = !d && n->kind == IRON_NODE_CALL ? (const Iron_CallExpr *)n : NULL;
@@ -14074,42 +14037,17 @@ static void callee_sent_accesses(Ctx *c, const Iron_Node *n, CallAccess **out) {
     arrfree(sends);
 }
 
-/* `run(put, ch, x)`: a function given by its name sends what the callee gives
- * it. Which argument goes to which of its parameters is not said. */
-static void given_sends(const Ctx *c, const Iron_Node *n, CallSend **out) {
-    if (!call_node(n)) return;
-    CallArgs ca = call_args(c->summaries, n);
-    if (!ca.decl) {
-        /* (`xs.map(put)`: a built-in method gives it what it is called on.) */
-        StartArgs a = start_args(n);
-        ca.args = (Iron_Node **)a.args;
-        ca.count = a.count;
-    }
-    /* (A declaration whose body is not Iron says nothing of what it gives.) */
-    const Iron_BorrowSummary *s = ca.decl && !iron_borrow_decl_is_foreign(ca.decl) ? iron_borrow_summary_of(c->summaries, ca.decl) : NULL;
-    const Iron_Node *recv = iron_call_receiver(n, ca.decl);
-    if (!ca.decl && !recv && n->kind == IRON_NODE_METHOD_CALL) recv = ((const Iron_MethodCallExpr *)n)->object;
-    for (int f = 0; f < ca.count; f++) {
-        Iron_BorrowGivenSends g = iron_borrow_given_sends(c->summaries, ca.args[f]);
-        if (!g.callee) continue;
-        uint64_t to = s ? iron_borrow_hands_bit(iron_borrow_summary_slot(s, ca.decl, ca.first + f)) : 0;
-        for (int i = recv ? -1 : 0; i < ca.count; i++) {
-            const Iron_Node *x = i < 0 ? recv : ca.args[i];
-            const Iron_BorrowParamSummary *p = !s ? NULL : iron_borrow_summary_param(
-                s, i < 0 ? iron_borrow_summary_self_slot(s) : iron_borrow_summary_slot(s, ca.decl, ca.first + i));
-            if (i == f || !x || type_inert(node_type(x)) || (p && !(p->hands & to))) continue;
-            if (g.globally) arrput(*out, ((CallSend){ x, NULL, g.callee, false, -2 }));
-            for (int j = recv ? -1 : 0; g.on_a_channel && j < ca.count; j++) {
-                const Iron_Node *at = j < 0 ? recv : ca.args[j];
-                const Iron_BorrowParamSummary *q = !s ? NULL : iron_borrow_summary_param(
-                    s, j < 0 ? iron_borrow_summary_self_slot(s) : iron_borrow_summary_slot(s, ca.decl, ca.first + j));
-                if (j == f || !at || (q && !((q->hands | q->hands_channel) & to)) ||
-                    !iron_borrow_type_has_channel(node_type(at)))
-                    continue;
-                arrput(*out, ((CallSend){ x, at, g.callee, false, -2 }));
-            }
-        }
-    }
+/* `h.f(ch, x)`, `run(put, ch, x)`: what a function value sends, wherever it is
+ * held (#4022). `globals`: the objects of globals, else those the call is given. */
+static void sends_by_value(const Ctx *c, const Iron_Node *n, bool globals, CallSend **out) {
+    if (!call_node(n) || !iron_borrow_may_send_by_value(c->summaries, n)) return;
+    Ctx *w = (Ctx *)c;
+    if (!w->held && c->fn && c->fn->decl) w->held = iron_borrow_fn_values_read(c->fn->decl, c->summaries);
+    Iron_BorrowValueSend *sends = NULL;
+    iron_borrow_value_sends(w->held, c->summaries, n, &sends);
+    for (ptrdiff_t i = 0; i < arrlen(sends); i++)
+        if (!sends[i].value == globals) arrput(*out, ((CallSend){ sends[i].value, sends[i].channel, sends[i].callee, false, -2 }));
+    arrfree(sends);
 }
 
 /* What the call or the block `n` finds in a global and sends: `cur = o`, then
@@ -14120,18 +14058,7 @@ static void global_sends_of(const Ctx *c, const Iron_Node *n, CallSend **out) {
     const Iron_CallExpr *by_name = !d && n->kind == IRON_NODE_CALL ? (const Iron_CallExpr *)n : NULL;
     if (by_name) d = named_function(c, by_name->callee);
     const Iron_BorrowSummary *s = d && (!by_name || d->kind == IRON_NODE_FUNC_DECL) ? iron_borrow_summary_of(c->summaries, d) : NULL;
-    if (!block && call_node(n)) {
-        /* `run(put, ch)`: on whichever channel it is given. */
-        StartArgs a = start_args(n);
-        for (int f = 0; f < a.count; f++) {
-            Iron_BorrowGivenSends g = iron_borrow_given_sends(c->summaries, a.args[f]);
-            if (g.global_globally) arrput(*out, ((CallSend){ NULL, NULL, g.callee, false, -2 }));
-            for (int i = a.recv ? -1 : 0; g.global_on_a_channel && i < a.count; i++) {
-                const Iron_Node *x = i < 0 ? a.recv : a.args[i];
-                if (i != f && x && iron_borrow_type_has_channel(node_type(x))) arrput(*out, ((CallSend){ NULL, x, g.callee, false, -2 }));
-            }
-        }
-    }
+    if (!block) sends_by_value(c, n, true, out);
     if (!s || !s->global_sends) return;
     if (s->global_sends & IRON_BORROW_SENDS_GLOBAL) arrput(*out, ((CallSend){ NULL, NULL, d, false, -2 }));
     for (int j = 0; j < s->param_count; j++) {
@@ -14482,6 +14409,7 @@ static bool names_value_visit(Iron_Visitor *v, Iron_Node *n) {
 
 static bool replaces_sent(const Ctx *c, const CallSend *by, bool after) {
     const Iron_Node *d = by->callee;
+    if (!d) return false;
     const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, d);
     const Iron_Node *body = d->kind == IRON_NODE_FUNC_DECL     ? ((const Iron_FuncDecl *)d)->body
                             : d->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)d)->body : NULL;
@@ -15329,6 +15257,10 @@ static void check_send_call(Ctx *c, const Iron_Node *n) {
 
 /* "`Type.method`" or "`func`", for a message. */
 static const char *callee_label(const Iron_Node *d, char *buf, size_t n) {
+    if (!d) {
+        snprintf(buf, n, "a function value");
+        return buf;
+    }
     if (d->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)d)->type_name)
         snprintf(buf, n, "%s.%s", ((const Iron_MethodDecl *)d)->type_name,
                  decl_name(d) ? decl_name(d) : "?");
@@ -16867,7 +16799,12 @@ static bool relevant_visit(Iron_Visitor *v, Iron_Node *node) {
         const Iron_Node *g = node->kind == IRON_NODE_CALL ? iron_borrow_global_callee(r->summaries, ((const Iron_CallExpr *)node)->callee) : NULL;
         if (g) *found = true;
     }
-    for (int i = 0; !*found && i < given.count; i++) *found = iron_borrow_given_sends(r->summaries, given.args[i]).callee != NULL;
+    if (!*found && call_node(node) && iron_borrow_may_send_by_value(r->summaries, node)) {
+        Iron_BorrowValueSend *by = NULL;
+        iron_borrow_value_sends(NULL, r->summaries, node, &by);
+        *found = arrlen(by) > 0;
+        arrfree(by);
+    }
     return !*found;
 }
 

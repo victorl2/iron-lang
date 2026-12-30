@@ -131,6 +131,15 @@ typedef struct Iron_BorrowParamSummary {
      * `k().v = 1`, `hands-part(k>f)` for `f(k())` (#3699). */
     uint8_t     shared_writes;
     uint64_t    hands;
+    /* Bit j: the function gives what this one is or leads to, a channel too, to
+     * a function that is somewhere in parameter j (`h.g(x)`), or a function
+     * that is in this one (`k(f)`). Where parameter j is itself a function
+     * `hands` and `hands_channel` say it of objects and channels. Inferred only;
+     * a declared summary has it in `hands` (#4022). */
+    uint64_t    given;
+    /* A function in it is given a function that does this with what it is
+     * given in turn: `k(bump)` (IRON_BORROW_FN_*). Inferred only (#4022). */
+    uint8_t     given_fn;
     /* An object it is a handle to, or leads to, may be in a lock when the
      * call returns: the function put it there (#3866). Inferred only; the
      * thread rule's alone. */
@@ -209,6 +218,8 @@ typedef struct Iron_BorrowGlobal {
     bool             renamed;
     /* In `handed_globals`: where the handle goes (IRON_BORROW_HANDS_*). */
     uint64_t         hands;
+    /* The same: `given` of a parameter. */
+    uint64_t         given;
     /* In `through_globals`: the objects read through its handles. */
     Iron_BorrowWays  reads;
 } Iron_BorrowGlobal;
@@ -276,6 +287,8 @@ typedef struct Iron_BorrowSummary {
     uint64_t global_receives;
     /* As `sends`, for the objects of globals. */
     uint64_t global_sends;
+    /* As `given` of a parameter, for the channels of globals. */
+    uint64_t global_channel_given;
     /* Sorted by name. A library has no lock around an object of its own, so
      * its stub states the `given` ones: `beside-reads(T)`, `beside-writes(T)`. */
     Iron_BesideUse *beside;
@@ -582,6 +595,40 @@ void iron_borrow_summaries_set_contract(Iron_BorrowSummaries *table, const Iron_
 /* The contract of `decl`, or NULL when it has none. */
 const Iron_BorrowSummary *iron_borrow_summary_contract_of(const Iron_BorrowSummaries *table,
                                                           const Iron_Node *decl);
+
+/* ── What a function value may be (#4022) ────────────────────────────────── */
+
+/* What a function does with an object it is given. */
+#define IRON_BORROW_FN_WRITES         1u
+#define IRON_BORROW_FN_SENDS          2u   /* on a channel of a global */
+#define IRON_BORROW_FN_SENDS_ON_GIVEN 4u   /* on one it is given too */
+
+/* The functions that a value whose code does not show it may be, or hold:
+ * those of its types that the program uses as values anywhere (stb_ds, added to
+ * `*out`; each has a summary). A lambda is one, by the code that stands for it.
+ * True when there may be others: the program has compiled libraries, or is one.
+ * Nothing before iron_borrow_functions_read, which the inference calls. */
+bool iron_borrow_functions_of_type(const Iron_BorrowSummaries *table, const struct Iron_Type *t,
+                                   const Iron_Node ***out);
+void iron_borrow_functions_read(Iron_BorrowSummaries *table, const Iron_Program *program, Iron_Arena *arena);
+/* The code of every lambda the program has that is or makes a value of
+ * interest here: it is inferred for borrow_handles.c alone. */
+const Iron_Node *const *iron_borrow_lambda_codes(const Iron_BorrowSummaries *table, int *count);
+/* The code of the lambda; NULL when it has none. */
+const Iron_Node *iron_borrow_lambda_code(const Iron_BorrowSummaries *table, const Iron_Node *lambda);
+bool iron_borrow_is_lambda_code(const Iron_BorrowSummaries *table, const Iron_Node *decl);
+/* What iron_borrow_functions_of_type answers for a type that has functions. */
+bool iron_borrow_functions_open(const Iron_BorrowSummaries *table);
+/* May a value of the type be a function, or lead to one? An interface value
+ * may be of any type that implements it. */
+bool iron_borrow_type_may_run(const Iron_BorrowSummaries *table, const struct Iron_Type *t);
+/* Does a type parameter, or nothing at all, stand for part of the type?
+ * (`depth` is 0.) */
+bool iron_borrow_type_is_open(const struct Iron_Type *t, int depth);
+/* May a value of type `value` be what a call through one of type `called`
+ * runs? Of one type, or of as many parameters when a type parameter in one
+ * of them hides what it is. */
+bool iron_borrow_may_be_called_as(const struct Iron_Type *value, const struct Iron_Type *called);
 
 /* The function whose body is read next, by a rule or by inference: a call
  * in it reads the callee's contract when the call is made from outside it.

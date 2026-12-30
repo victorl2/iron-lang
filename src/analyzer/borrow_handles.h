@@ -48,25 +48,27 @@ typedef struct {
 void iron_borrow_given_uses(const Iron_Node *decl, const Iron_BorrowSummaries *table, Iron_Arena *arena,
                             const Iron_BorrowGivenUses *uses);
 
-/* May the function value `f` write an object behind a handle it is given?
- * What the code shows it to be answers (a function by its summary, for a
- * global `val` the one it is bound to); any other may. For a lambda of the
- * function and for a parameter the answer is no: the body of the first is
- * read where it is written, and the second is the caller's to say (#3673). */
-bool iron_borrow_function_writes_given(const Iron_BorrowSummaries *table, const Iron_Node *f);
-
 /* Does the callee of summary `s` give a handle of its global `g` to the
  * function it is given in `slot`? */
 bool iron_borrow_global_given_to(const Iron_BorrowGlobal *g, int slot);
-/* What the function `e`, given by its name, sends of what it is given: on the
- * channel of a global, or on one that it is given too (#3969). A lambda is read
- * where it is written. */
-typedef struct {
-    const Iron_Node *callee;     /* NULL: nothing */
-    bool             globally, on_a_channel;
-    bool             global_globally, global_on_a_channel;   /* the same of an object of a global */
-} Iron_BorrowGivenSends;
-Iron_BorrowGivenSends iron_borrow_given_sends(const Iron_BorrowSummaries *table, const Iron_Node *e);
+/* What a call sends by the function values it runs, or that its callee runs
+ * for it (#3969, #4022): the function called is a value (`h.f(ch, x)`), or one
+ * it is given is or holds it (`run(put, ch, x)`, `run(Hook(put), ch, x)`).
+ * `value`: what goes, NULL for an object of a global. `channel`: the one it goes
+ * on, NULL for that of a global. `callee`: the function that sends, NULL when it
+ * is not known. A lambda of the function around the call that the call names is
+ * read where it is written. */
+typedef struct { const Iron_Node *value, *channel, *callee; } Iron_BorrowValueSend;
+/* What the function values in the body of `decl` may be. NULL without one: every
+ * value that does not show its function may then be any of its type. */
+typedef struct Iron_BorrowFnValues Iron_BorrowFnValues;
+Iron_BorrowFnValues *iron_borrow_fn_values_read(const Iron_Node *decl, const Iron_BorrowSummaries *table);
+void iron_borrow_fn_values_free(Iron_BorrowFnValues *held);
+/* (stb_ds, added to `*out`) */
+void iron_borrow_value_sends(Iron_BorrowFnValues *held, const Iron_BorrowSummaries *table,
+                             const Iron_Node *call, Iron_BorrowValueSend **out);
+/* Can it send anything? A quick answer that needs no walk: yes when not sure. */
+bool iron_borrow_may_send_by_value(const Iron_BorrowSummaries *table, const Iron_Node *call);
 /* Is a value of the type a channel of what threads may share, or does it lead
  * to one? */
 bool iron_borrow_type_has_channel(const Iron_Type *t);

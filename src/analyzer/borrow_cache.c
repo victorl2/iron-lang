@@ -658,6 +658,7 @@ struct Iron_BorrowKeys {
      * naming them, so every key has it (#1635). */
     uint64_t    library_blocks;
     MemoSlot   *type_memo;    /* Iron_Type -> its hash */
+    struct { const Iron_Type *key; uint64_t value; } *functions;   /* functions_sig */
     MemoSlot   *decl_memo;    /* object, enum, function declaration -> its hash */
 
     /* Declarations whose hash is being computed, innermost last, and the
@@ -925,6 +926,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->items);
         h = mix(h, p->items_from);
         h = mix(h, p->hands);
+        h = mix(mix(h, p->given), p->given_fn);
         h = mix(mix(mix(h, p->receives), p->hands_channel), p->sends);
         h = mix(h, (p->locked ? 0x6c6f636b6564ull : 0u) + (p->kept ? 1u : 0u));
         h = mix(h, p->twins);
@@ -942,6 +944,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     for (int i = 0; i < s->beside_count; i++) h = mix(mix_str(h, s->beside[i].name), (s->beside[i].write ? 2u : 1u) | (s->beside[i].given ? 4u : 0u));
     h = mix(mix(h, (uint64_t)s->received_count), s->global_receives);
     h = mix(h, s->global_sends);
+    h = mix(h, s->global_channel_given);
     for (int i = 0; i < s->received_count; i++)
         h = mix(mix_str(h, s->received[i].name), ((uint64_t)(s->received[i].slot + 1) << 1) | (s->received[i].write ? 1u : 0u));
     h = mix(h, (uint64_t)s->shared_type_count);
@@ -971,6 +974,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(h, s->handed_globals[i].name);
         h = mix(h, s->handed_globals[i].decl ? 1u : 0u);
         h = mix(h, s->handed_globals[i].hands);
+        h = mix(h, s->handed_globals[i].given);
     }
     h = mix(h, (uint64_t)s->through_global_count);
     for (int i = 0; i < s->through_global_count; i++) {
@@ -1162,10 +1166,26 @@ static bool callee_gives_to_task(const Iron_BorrowKeys *k, const Iron_Node *call
     return false;
 }
 
+/* What the functions do that a value of the type may be. */
+static uint64_t functions_sig(Iron_BorrowKeys *k, const Iron_Type *t) {
+    if (!t) return 0;
+    ptrdiff_t at = hmgeti(k->functions, t);
+    if (at >= 0) return k->functions[at].value;
+    const Iron_Node **fns = NULL;
+    uint64_t h = iron_borrow_functions_of_type(k->summaries, t, &fns) ? 1 : 0;
+    for (ptrdiff_t i = 0; i < arrlen(fns); i++) h = mix(h, callee_sig(k, fns[i]));
+    arrfree(fns);
+    hmput(k->functions, t, h);
+    return h;
+}
+
 static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
     Iron_BorrowKeys *k = (Iron_BorrowKeys *)v->ctx;
     if (is_typed_expr(node->kind))
         k->h = mix(k->h, type_sig(k, ((const Iron_ExprNode *)node)->resolved_type, 0));
+    /* A value that may be any function of its type (#4022). */
+    if (node->kind >= IRON_NODE_INT_LIT && node->kind <= IRON_NODE_AWAIT)
+        k->h = mix(k->h, functions_sig(k, ((const Iron_ExprNode *)node)->resolved_type));
     /* The `drop` and `copy` blocks its value may run are calls made here:
      * B3 and the thread rule read what they change and touch. */
     if (node->kind >= IRON_NODE_INT_LIT && node->kind <= IRON_NODE_AWAIT) {
@@ -1551,6 +1571,7 @@ void iron_borrow_keys_free(Iron_BorrowKeys *k) {
     free(k->same_method);
     hmfree(k->type_memo);
     hmfree(k->decl_memo);
+    hmfree(k->functions);
     arrfree(k->open);
     free(k->local); free(k->cacheable); free(k->edges);
     free(k->group_of); free(k->group_start); free(k->order);
