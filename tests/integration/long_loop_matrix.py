@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The matrix of #4012: a long loop of `main` makes objects, lists, tuples,
-maps or views, or lends values, before a parallel `for` whose turns do
+"""The matrix of #4012 and #4030: a long loop of `main` makes objects, lists,
+tuples, maps or views, or lends values, before a parallel `for` whose turns do
 different things for what the loop came to.
 
 Each shape has the number that it comes to when it runs. With
@@ -458,6 +458,21 @@ var NG = Ncc(1)
 func seen(a: Ncc, k: Int) -> Int { NG.n = k % 50
     return a.n }
 func mkn(k: Int) -> Ncc { return Ncc(k) }
+"""
+
+COUNTED = DEEP + r"""
+func uf(k: Int) -> Int { return Int(Float(k) * 0.0 + 3.7) }
+object Pr { val h: shared Acc
+    var n: Int
+    init(h: shared Acc, n: Int) { self.h = h
+        self.n = n } }
+var MP: Map[Int, Pr] = Map()
+val GA = shared Acc()
+val GB2 = shared Acc()
+func own(k: Int) -> Int { var n = 0
+    val f = func() -> Int { n += 1
+        return n }
+    return f() + f() * k }
 """
 
 KINDS = r"""
@@ -986,6 +1001,10 @@ SHAPES = {
         "N", 252),
     "#4030 top: top long": (DEEP, "for k in range(400) { GM.put(k, k) }\nvar n = 0\nfor (a, b) in GM { n += a * b }",
         "n", 21253400),
+    "#4030 own local": (COUNTED, "var t = 0\nvar xs = [0, 0, 0, 0]\nfor k in range(3000) { xs[own(1)] += 1\n    t = (t * 3 + own(k)) % 1000 }",
+        "t * 10 + xs[3]", 3000),
+    "#4030 own local two": (COUNTED, "var t = 0\nfor k in range(3000) { t = (t * 3 + own(k)) % 1000 }",
+        "t", 0),
 }
 
 # Not followed (see docs/dev/BORROW-CHECK.md).
@@ -1030,6 +1049,28 @@ GAPS = {
         "G.t", 7),
     "#4030 top: top last": (DEEP, "for k in range(40) { GM.put(k % 7, k) }\nvar n = 0\nfor (a, b) in GM { n = b }",
         "n", 35),
+    "#4030 lost handle": (COUNTED, "MH.put(1, GA)\nfor k in range(9000) { MH.get(1).t += 1\n    if k > 8000 { if uf(k) == 3 { MH.put(1, GB2) } } }",
+        "GB2.t", 998),
+    "#4030 lost handle in object": (COUNTED, "MP.put(1, Pr(GA, 2))\nfor k in range(9000) { MP.get(1).h.t += 1\n    if k > 8000 { if uf(k) == 3 { MP.put(1, Pr(GB2, 2)) } } }",
+        "GB2.t", 998),
+    "#4030 index once": (COUNTED, "var xs = [0, 0, 0, 0]\nfor k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    xs[f()] += 1 }",
+        "xs[1] + xs[2] * 10000", 3000),
+    "#4030 index once, field": (COUNTED, "for k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    AL[f()].t += 1 }",
+        "AL[1].t + AL[2].t * 10000", 3000),
+    "#4030 index once, stage": (COUNTED, "var xs = [0, 0, 0, 0]\nfor k in range(3000) { var n = 0\n    xs[[1].map(func(x: Int) -> Int { n += x\n        return n }).sum()] += 1 }",
+        "xs[1] + xs[2] * 10000", 3000),
+    "#4030 row then value": (COUNTED, "var xs = [[0], [0]]\nfor k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    xs[n].push(f()) }",
+        "xs[0].len() + xs[1].len() * 10000", 13001),
+    "#4030 row then value, global": (COUNTED, "var xs = [[0], [0]]\nfor k in range(3000) { N = 0\n    xs[N].push(bump() % 2) }",
+        "xs[0].len() + xs[1].len() * 10000", 13001),
+    "#4030 row contains": (COUNTED, "var c = 0\nvar xs = [[1], [0]]\nfor k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    if xs[n].contains(f()) { c += 1 } }",
+        "c", 3000),
+    "#4030 map then key": (COUNTED, "for k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    MS[n % 2].put(f(), k) }",
+        "MS[0].len() + MS[1].len() * 100", 1),
+    "#4030 map then has": (COUNTED, "MS[0].put(1, 1)\nvar c = 0\nfor k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    if MS[n % 2].has(f()) { c += 1 } }",
+        "c", 3000),
+    "#4030 slice": (COUNTED, "var c = 0\nvar xs = [[1, 2], [5, 6]]\nfor k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    c += xs[n][0..f()].sum() }",
+        "c", 3000),
 }
 
 # Nor are these, in which a number that was there before must not be believed.

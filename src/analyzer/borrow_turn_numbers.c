@@ -291,7 +291,8 @@ struct Iron_TurnNumbers {
     int              level;                 /* calls around it */
     int              made_writes[LEVELS_MAX], made_lists[LEVELS_MAX];   /* those of what a function that deep made */
     int              around;                /* loops around the statement, in this function */
-    int              in_stage;              /* functions of a stage around it */
+    int              in_stage;              /* functions around it that are read where they stand */
+    int              own_names;             /* the first name of the innermost of them */
     /* While it runs. */
     const Iron_NumberSource *from;
     Node            *nodes, *copies;
@@ -748,6 +749,18 @@ static const Iron_LambdaExpr *written_here(const Iron_TurnNumbers *t, const Iron
     return v && !v->is_global && !v->binding_count && v->init && v->init->kind == IRON_NODE_LAMBDA && local_of(t, sym) >= 0 ? (const Iron_LambdaExpr *)v->init : NULL;
 }
 
+/* The body, read where the function stands; its parameters have the names from
+ * `names` on. */
+static int body_here(Iron_TurnNumbers *t, const Iron_LambdaExpr *l, int names, int depth) {
+    const int own_names = t->own_names;
+    t->own_names = names;
+    t->around++, t->in_stage++;
+    const int body = statements(t, l->body, depth + 1);
+    t->around--, t->in_stage--;
+    t->own_names = own_names;
+    return body;
+}
+
 static int inlined(Iron_TurnNumbers *t, const Iron_LambdaExpr *l, const Iron_CallExpr *c, int depth) {
     if (!l->body || l->param_count != c->arg_count || arrlen(t->ops) > OPS_MAX) return -1;
     const int names = (int)arrlen(t->locals);
@@ -762,9 +775,7 @@ static int inlined(Iron_TurnNumbers *t, const Iron_LambdaExpr *l, const Iron_Cal
         if (!q || q->kind != IRON_NODE_PARAM || !q->name || q->is_var || !is_scalar(q->resolved_type)) return -1;
         (void)new_local(t, (const Iron_Node *)q, q->name);
     }
-    t->around++, t->in_stage++;
-    const int body = statements(t, l->body, depth + 1);
-    t->around--, t->in_stage--;
+    const int body = body_here(t, l, names, depth);
     arrsetlen(t->locals, names);
     return body == -2 ? -1 : add(t, (Op){ .kind = OP_INLINE, .a = names, .b = given.first, .c = -1, .n = body });
 }
@@ -829,6 +840,17 @@ static int key_of(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
 /* May it go where it lasts longer than the round? (settled) */
 static bool can_settle(const Iron_Type *t) { return is_handle(t) ? is_object(t) : is_object(t) && plain_copy(t, 0); }
 
+static bool has_handle(const Iron_Type *t, int depth) {
+    if (!t || is_scalar(t)) return false;
+    const Iron_ObjectDecl *od = t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    if (!od || depth > PATH_MAX_STEPS) return true;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (has_handle(f->resolved_type ? f->resolved_type : f->field_type_cached, depth + 1)) return true;
+    }
+    return false;
+}
+
 /* A method of a map or a set. What it puts there is a number, a handle or an
  * object of its own. */
 static int table_method(Iron_TurnNumbers *t, const Iron_MethodCallExpr *m, Path *p, int depth) {
@@ -848,6 +870,7 @@ static int table_method(Iron_TurnNumbers *t, const Iron_MethodCallExpr *m, Path 
     int within = t->writes, of = place_of(t, m->object, p, depth);
     if (of < 0 || (m->arg_count && t->writes > within) || (p->picked && within > before)) return -1;   /* (which element is asked first) */
     if (TABLE_METHODS[is].writes) writes(t, p, true);
+    if (TABLE_METHODS[is].is == TABLE_PUT && has_handle(in, 0)) t->untold = true;   /* a way through the map leads there from now on */
     return add(t, (Op){ .kind = OP_TABLE, .a = of, .b = given[0], .c = given[1], .n = TABLE_METHODS[is].is, .type = type });
 }
 
@@ -941,9 +964,7 @@ static int stage(Iron_TurnNumbers *t, const Iron_MethodCallExpr *m, int depth) {
     int body = -2;
     if (l) {
         arrfree(given);
-        t->around++, t->in_stage++;
-        body = statements(t, l->body, depth + 1);
-        t->around--, t->in_stage--;
+        body = body_here(t, l, names, depth);
     } else {
         int at = function_of(t, fn, f->body, given, depth + 1);
         Parts in = NO_PARTS;
@@ -1121,7 +1142,7 @@ static int method(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
             if (given[i] < 0) return -1;
         }
         int within = t->writes, of = within > before && is != IRON_LIST_PUSH ? -1 : place_of(t, m->object, &p, depth);   /* (`push` is given its number first) */
-        if (of >= 0 && m->arg_count && t->writes > within) return -1;
+        if (of >= 0 && m->arg_count && (t->writes > within || (p.picked && within > before))) return -1;   /* (which list is asked first) */
         if (of >= 0) {
             if (write) writes(t, &p, true);
             return add(t, (Op){ .kind = OP_LIST, .a = of, .b = given[0], .c = given[1], .n = is, .type = elem_of(type) });
@@ -1212,7 +1233,10 @@ static int set(Iron_TurnNumbers *t, const Iron_Node *target, int value, int befo
     int at = sym ? local_of(t, sym) : -1;
     bool lent = sym && sym->decl_node->kind == IRON_NODE_PARAM && ((const Iron_Param *)sym->decl_node)->is_var;   /* to the function that has the loop */
     if (sym && sym->decl_node->kind != IRON_NODE_VAR_DECL && !lent && !(at >= 0 && t->locals[at].leads)) return -1;
-    if (at >= 0 && !t->locals[at].leads) return op_of(t, OP_SET, at, value, NULL);
+    if (at >= 0 && !t->locals[at].leads) {
+        if (t->in_stage && at < t->own_names) t->writes++, t->made_writes[t->level]++;   /* an expression does it: `xs[f()] += 1` */
+        return op_of(t, OP_SET, at, value, NULL);
+    }
     Path p;
     int within = t->writes, cell = cell_of(t, target, &p, depth + 1);
     if (cell < 0) return -1;
