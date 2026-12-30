@@ -23,7 +23,8 @@
 # form `-- key: value` in the first comment block of a test set:
 #   -- requires-file: PATH   skip the test when PATH does not exist
 #   -- inject: ACTION...     run tests/raylib/xinject with these actions
-#                            while the program runs (keyboard, mouse)
+#                            while the program runs (keyboard, mouse). Its
+#                            standard input ends when xinject finishes.
 #   -- exit: N               the exit status the program must end with
 #   -- stderr: TEXT          text the program's standard error must contain
 #   -- audio: null           play to a device that discards the sound
@@ -147,17 +148,19 @@ run_program() {  # run_program MODE SRC
         for c in ${cases}; do
             status=0
             if [ "${mode}" = "window" ]; then
+                # Some versions of xvfb-run send the program's standard error
+                # to its standard output and some do not: here it always goes.
+                : > "${err}.case"
                 (cd "${ROOT}" && IRON_RAYLIB_CASE="${c}" timeout "${TIMEOUT_S}" xvfb-run -a -s "${SCREEN}" \
-                    "${bin}" >"${out}.case" 2>"${err}.case") 2>/dev/null || status=$?
+                    "${bin}" >"${out}.case" 2>&1) 2>/dev/null || status=$?
             else
                 (cd "${ROOT}" && IRON_RAYLIB_CASE="${c}" env -u DISPLAY -u WAYLAND_DISPLAY \
                     timeout "${TIMEOUT_S}" "${bin}" >"${out}.case" 2>"${err}.case") 2>/dev/null || status=$?
             fi
             {
                 echo "== ${c}"
-                # xvfb-run sends the program's standard error to its standard
-                # output; the hint of a panic and the shell's note about the
-                # abort are not part of the transcript.
+                # The hint of a panic and the shell's note about the abort are
+                # not part of the transcript.
                 grep -v -E '^(INFO|WARNING|DEBUG|TRACE): |^    > |^  hint: |^Aborted|^ALSA lib ' "${out}.case" || true
                 grep -E '^iron: ' "${err}.case" || true
                 echo "exit ${status}"
@@ -172,8 +175,7 @@ run_program() {  # run_program MODE SRC
         if [ -n "${inject}" ]; then
             cat > "${WORK}/${name}/with_input.sh" <<EOF
 #!/bin/sh
-"${WORK}/xinject" ${inject} &
-exec "\$@"
+"${WORK}/xinject" ${inject} | "\$@"
 EOF
             chmod +x "${WORK}/${name}/with_input.sh"
             (cd "${ROOT}" && IRON_RAYLIB_EXIT_AFTER_FRAMES=3000 timeout "${TIMEOUT_S}" \

@@ -20,6 +20,69 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The test target supplies the clock and timed wait. All clock access
+ * from concurrent posters happens under the same mailbox lock. */
+static uint64_t clock_ms;
+static int wake_early_ms;
+
+uint64_t mailbox_test_now_ms(void) { return clock_ms; }
+
+int mailbox_test_wait(iron_cond_t *cv, iron_mutex_t *lock, int ms) {
+    (void)cv;
+    (void)lock;
+    if (wake_early_ms > 0 && wake_early_ms < ms) {
+        clock_ms += (uint64_t)wake_early_ms;
+        wake_early_ms = 0;
+        return IRON_TIMEDWAIT_OK;
+    }
+    clock_ms += (uint64_t)ms;
+    return IRON_TIMEDWAIT_EXPIRED;
+}
+
+static void test_spurious_wake_keeps_remaining_time(void) {
+    IronLsp_Mailbox *m = ilsp_mailbox_create();
+    clock_ms = 1000;
+    ilsp_mailbox_post_compile(m, 1, NULL);
+    wake_early_ms = 75;
+    IronLsp_MailboxMsg msg = ilsp_mailbox_dequeue(m);
+    TEST_ASSERT_EQUAL_INT(ILSP_MSG_COMPILE, msg.kind);
+    TEST_ASSERT_EQUAL_INT(1150, (int)clock_ms);
+    ilsp_mailbox_destroy(m);
+}
+
+static void test_edits_and_pulls_cannot_starve_compile(void) {
+    IronLsp_Mailbox *m = ilsp_mailbox_create();
+    clock_ms = 1000;
+    for (int v = 1; v <= 7; v++) {
+        ilsp_mailbox_post_compile(m, v, NULL);
+        TEST_ASSERT_NULL(ilsp_mailbox_post_pull(m, v, "id"));
+        if (v == 7) break;
+        IronLsp_MailboxMsg pull = ilsp_mailbox_dequeue(m);
+        TEST_ASSERT_EQUAL_INT(ILSP_MSG_PULL_DIAGNOSTIC, pull.kind);
+        free(pull.pull_request_id);
+        clock_ms += 100;
+    }
+    IronLsp_MailboxMsg msg = ilsp_mailbox_dequeue(m);
+    TEST_ASSERT_EQUAL_INT(ILSP_MSG_COMPILE, msg.kind);
+    TEST_ASSERT_EQUAL_INT(7, msg.version);
+    TEST_ASSERT_EQUAL_INT(1600, (int)clock_ms);
+    IronLsp_MailboxMsg pull = ilsp_mailbox_dequeue(m);
+    TEST_ASSERT_EQUAL_INT(ILSP_MSG_PULL_DIAGNOSTIC, pull.kind);
+    free(pull.pull_request_id);
+
+    /* A new burst gets a fresh window. Pulls do not extend it. */
+    ilsp_mailbox_post_compile(m, 8, NULL);
+    clock_ms += 100;
+    TEST_ASSERT_NULL(ilsp_mailbox_post_pull(m, 8, "another"));
+    pull = ilsp_mailbox_dequeue(m);
+    TEST_ASSERT_EQUAL_INT(ILSP_MSG_PULL_DIAGNOSTIC, pull.kind);
+    free(pull.pull_request_id);
+    msg = ilsp_mailbox_dequeue(m);
+    TEST_ASSERT_EQUAL_INT(8, msg.version);
+    TEST_ASSERT_EQUAL_INT(1750, (int)clock_ms);
+    ilsp_mailbox_destroy(m);
+}
+
 void setUp(void)    {}
 void tearDown(void) {}
 
@@ -163,5 +226,7 @@ int main(void) {
     RUN_TEST(test_shutdown_priority_over_compile);
     RUN_TEST(test_multi_producer_coalesce);
     RUN_TEST(test_shutdown_pending_visibility);
+    RUN_TEST(test_spurious_wake_keeps_remaining_time);
+    RUN_TEST(test_edits_and_pulls_cannot_starve_compile);
     return UNITY_END();
 }

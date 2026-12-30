@@ -13,11 +13,11 @@
 -- All priority values below are in [1..9], all other fields in [0..50], which
 -- fits cleanly in uint8_t -> VRC narrows them in _Stor.
 
-interface Task {
+interface WorkItem {
   func get_priority() -> Int
 }
 
-object Job impl Task {
+object Job impl WorkItem {
   var priority: Int
   var owner_id: Int
   var kind: Int
@@ -31,7 +31,7 @@ object Job impl Task {
     }
 }
 
-object Chore impl Task {
+object Chore impl WorkItem {
   var priority: Int
   var room: Int
   var day: Int
@@ -68,7 +68,7 @@ func main() {
   -- Job priorities: 3 + 7 + 9 = 19
   -- Chore priorities: 5 + 2   = 7
   -- Total:                     26
-  val total = tasks.map(func(t: Task) -> Int { return t.get_priority() }).sum()
+  val total = tasks.map(func(t: WorkItem) -> Int { return t.get_priority() }).sum()
   println("{total}")
   println("compressed_done")
 }
