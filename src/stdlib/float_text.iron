@@ -21,7 +21,7 @@
 //iron:caps none
 patch object String {
     //iron:inline
-    readonly func to_float() -> Result[Float, ParseError] {
+    pure func to_float() -> Result[Float, ParseError] {
         val text = self.bytes()
         val quick = __float_quick(text)
         if quick != __FLOAT_NOT_QUICK { return Result.Ok(Float.from_bits(quick)) }
@@ -31,7 +31,7 @@ patch object String {
         return Result.Err(__parse_error(status))
     }
     //iron:inline
-    readonly func to_float_or(default: Float) -> Float {
+    pure func to_float_or(default: Float) -> Float {
         val text = self.bytes()
         val quick = __float_quick(text)
         if quick != __FLOAT_NOT_QUICK { return Float.from_bits(quick) }

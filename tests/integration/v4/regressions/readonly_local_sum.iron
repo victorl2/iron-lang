@@ -1,0 +1,14 @@
+object Meter {
+    val scale: Int
+
+    readonly func total(xs: [Int]) -> Int {
+        var sum = 0
+        xs.forEach(func(x) { sum += x * self.scale })
+        return sum
+    }
+}
+
+func main() {
+    val m = Meter(2)
+    println("{m.total([1, 2, 3])}")
+}

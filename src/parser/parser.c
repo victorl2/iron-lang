@@ -6390,6 +6390,7 @@ static Iron_Node *iron_parse_object_decl(Iron_Parser *p, bool is_private, bool i
                 synth->is_readonly          = false;
                 synth->is_pure              = false;
                 synth->is_init              = true;
+                synth->is_implicit_init     = true;
                 synth->init_name            = NULL;  /* anonymous */
                 synth->is_patch_member      = false;  /* Phase 94 LIB-02 */
                 arrput(*extra_decls_out, (Iron_Node *)synth);
@@ -7866,45 +7867,14 @@ Iron_Node *iron_parse(Iron_Parser *p) {
     }
     arrfree(extra_decls);
 
-    /* Phase 85 INIT-13 post-parse cleanup: drop any field-less auto-synth
-     * init that collides with a user-declared classic-form method
-     * `func Type.init(...)`. This keeps pure-superset alive for stdlib
-     * raylib bindings that define `func Window.init(...)` AND declare
-     * `object Window {}` in the same module. The auto-synth fires at
-     * object-body finalization time (before the user classic init is
-     * visible to the loop) so this post-parse scan is the cleanest place
-     * to reconcile. Identification markers for the synth:
-     *   - is_init == true
-     *   - body is an empty Iron_Block (stmt_count == 0) with span equal
-     *     to the ObjectDecl's name-token span (matches what INIT-13
-     *     writes; user-written empty `init() {}` is distinguishable
-     *     because its span covers the `init` keyword, not the object
-     *     name). A classic-form user init has is_init=false because it
-     *     comes through iron_parse_func_or_method, not the object-body
-     *     init branch.
-     *
-     * Collision rule: same type_name + method_name=="init" + one side
-     * has is_init=true (the synth) and the other has is_init=false (the
-     * classic user decl). The synth yields. */
+    /* A fieldless object's implicit constructor yields to a method named
+     * init. An explicit init, even with an empty body, must survive for
+     * the duplicate-name check. */
     for (int i = 0; i < decl_count; i++) {
         Iron_Node *n = decls[i];
         if (!n || n->kind != IRON_NODE_METHOD_DECL) continue;
         Iron_MethodDecl *synth = (Iron_MethodDecl *)n;
-        if (!synth->is_init) continue;
-        if (synth->init_name != NULL) continue;  /* only anonymous synth */
-        /* A user-written anonymous init has the SAME shape as the synth;
-         * we must only drop the synth when a CLASSIC user init
-         * (is_init=false) collides. Check the synth's body is empty:
-         * the INIT-13 auto-synth always emits an empty block. A user
-         * init with non-empty body cannot have fired INIT-13 (has_user_init
-         * would have been true). A user init with empty body `init() {}`
-         * is indistinguishable at the AST level - but in that case the
-         * duplicate-scan in iron_parse_object_decl already rejected any
-         * true duplicate, so we rely on the classic-form collision being
-         * the only residual case to clean up here. */
-        if (!synth->body || synth->body->kind != IRON_NODE_BLOCK) continue;
-        Iron_Block *b = (Iron_Block *)synth->body;
-        if (b->stmt_count != 0) continue;
+        if (!synth->is_implicit_init) continue;
 
         /* Look for a classic-form user init on the same type. */
         bool classic_exists = false;

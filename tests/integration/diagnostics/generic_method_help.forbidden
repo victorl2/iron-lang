@@ -1,3 +1,4 @@
 readonly func pick[
 choose__
 pick__
+readonly method 'Picker.choose[func(Int) -> Int]' return type
