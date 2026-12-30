@@ -5572,7 +5572,22 @@ static bool emit_list_contains_or_sort(Iron_StrBuf *sb, IronLIR_Instr *instr,
     iron_strbuf_appendf(sb, "%s *_ls = ", list_c);
     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
     iron_strbuf_appendf(sb, ";\n");
-    if (is_sort) {
+    if (is_sort && instr->call.arg_count == 2) {
+        IronLIR_ValueId keys = instr->call.args[1];
+        Iron_Type *kt = emit_get_value_type(fn, keys);
+        bool split = et->kind == IRON_TYPE_INTERFACE;
+        const char *rows = split ? "_order" : "items";
+        const char *count = split ? "_order_count" : "count";
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "%s _keys = ", emit_type_to_c(kt, ctx));
+        emit_expr_to_buf(sb, keys, fn, ctx, ctx->current_block_id, 0);
+        iron_strbuf_appendf(sb, ";\n");
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb,
+            "iron_sort_by(_ls->%s, _ls->%s, sizeof(*_ls->%s), _ls->%s, "
+            "_keys.items, _keys.count, sizeof(*_keys.items), iron_sort_cmp_%s);\n",
+            rows, count, rows, split ? "_tracked" : "items", emit_type_to_c(kt->array.elem, ctx));
+    } else if (is_sort) {
         if (is_str) {
             emit_indent(sb, ind + 1);
             iron_strbuf_appendf(sb, "IRON_VIEW_SORT_CHECK(_ls->items, _ls->count, iron_sort_cmp_%s);\n",

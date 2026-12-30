@@ -6949,6 +6949,19 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
             }
             check_array_ext_args(ctx, mc, ext, elem_type, self_off, bind);
         }
+        if (strcmp(method, "sort_by") == 0) {
+            check_array_mutable(ctx, mc->object, mc->span, "sort");
+            if (arr_type->array.size >= 0 || arr_type->array.is_bounded)
+                emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span,
+                           "sort_by needs a dynamic list", "use a list [T]");
+            const Iron_Type *f = ((Iron_ExprNode *)mc->args[0])->resolved_type;
+            const Iron_Type *k = f && f->kind == IRON_TYPE_FUNC ? f->func.return_type : NULL;
+            if (!k || (k->kind != IRON_TYPE_INT && k->kind != IRON_TYPE_FLOAT &&
+                       k->kind != IRON_TYPE_STRING && k->kind != IRON_TYPE_ERROR))
+                emit_error(ctx, IRON_ERR_ARG_TYPE, mc->args[0]->span,
+                           "the key of sort_by must return Int, Float or String", NULL);
+            return iron_type_make_primitive(IRON_TYPE_VOID);
+        }
         /* reduce copies its initial value into the accumulator (a
          * temporary is moved in, #2616) and ends each accumulator the
          * next one replaces (#1841). A nocopy value
