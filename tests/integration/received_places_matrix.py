@@ -287,6 +287,64 @@ def crossed(n):
     lines += [f'f{i} = func() -> Int {{ return ' + ' + '.join(f'f{k}()' for k in range(n)) + ' }' for i in range(n)]
     return (GO + 'func one() -> Int { return 1 }\n' + main_of(NEW + 'val t = spawn("t") { return peek() }\n' + '\n'.join(lines) + '\nif one() > 5 { println("{f0()}") }\nprintln("{await t}")'))
 
+# Turns that have an order (#4029): (what is declared, the body of main after the
+# channel, does it race). BOTH(a, b): turn 0 does `a` and turn 1 does `b`.
+GO = f'func go({CH}) -> Int {{\n    val a: shared Acc = ch.recv()\n    return work(a)\n}}\n'
+GIVE = f'func give({CH}) {{ ch.send(cur) }}\n'
+USE, PEEK = 'println("{go(c)}")', 'println("{peek()}")'
+FULL, FRESH, SIGNAL = 'put(c, cur)', 'put(c, shared Acc(1))', 'val d = shared Channel[Int](4)'
+WAIT = 'val x = d.recv()'
+
+
+def both(first, second, turns=2, last=None):
+    out = [f'for k in range({turns}) parallel {{', '    if k == 0 {'] + [indent(x, 2).rstrip('\n') for x in first]
+    out += ['    } elif k == 1 {' if last else '    } else {'] + [indent(x, 2).rstrip('\n') for x in second]
+    if last:
+        out += ['    } else {'] + [indent(x, 2).rstrip('\n') for x in last]
+    return '\n'.join(out + ['    }', '}'])
+
+
+ORDER = {
+    # Both uses are made by one turn.
+    'one_turn': ('', [FULL, 'for k in range(2) parallel {\n    if k == 0 { println("{go(c)} {peek()}") }\n}'], False),
+    'one_turn_of_four': ('', [FULL, 'for k in range(4) parallel {\n    if k > 1 and k < 3 { println("{go(c)} {peek()}") }\n}'], False),
+    'one_turn_by_elif': ('', [FULL, both(['println("a")'], [USE, PEEK], 4, ['println("b")'])], False),
+    'two_turns_by_or': ('', [FULL, 'for k in range(3) parallel {\n    if k == 0 or k == 1 {\n        if k == 0 { println("{go(c)}") } else { println("{peek()}") }\n    }\n}'], True),
+    'two_turns_of_the_rest': ('', [FULL, 'for k in range(3) parallel {\n    if k >= 1 {\n        if k == 2 { println("{go(c)}") } else { println("{peek()}") }\n    }\n}'], True),
+    'two_turns_of_a_list': ('', [FULL, FULL, 'val xs = [8, 8]\nfor x in xs parallel {\n    if x == 8 { println("{go(c)} {peek()}") }\n}'], True),
+    'turns_in_one_turn': ('', [FULL, 'for k in range(2) parallel {\n    if k == 0 {\n        for j in range(2) parallel {\n            if j == 0 { println("{go(c)}") } else { println("{peek()}") }\n        }\n    }\n}'], True),
+    'task_in_one_turn': ('', [FULL, 'for k in range(2) parallel {\n    if k == 0 {\n        val t = spawn("t") { println("{go(c)}") }\n        println("{peek()}")\n        await t\n    }\n}'], True),
+    # One turn waits for the other.
+    'turn_reads_when_told': ('', [FULL, SIGNAL, both([USE, 'd.send(1)'], [WAIT, PEEK])], False),
+    'turn_takes_when_told': ('', [FULL, SIGNAL, both([WAIT, USE], [PEEK, 'd.send(1)'])], False),
+    'turn_told_too_early': ('', [FULL, SIGNAL, both(['d.send(1)', USE], [WAIT, PEEK])], True),
+    'turn_told_before_the_loop': ('', [FULL, SIGNAL, 'd.send(1)', both([USE, 'd.send(1)'], [WAIT, PEEK])], True),
+    'turn_told_by_a_second_name': ('', [FULL, SIGNAL, 'val e = d', 'e.send(1)', both([USE, 'd.send(1)'], [WAIT, PEEK])], True),
+    'turn_told_by_a_third_turn': ('', [FULL, SIGNAL, both([USE, 'd.send(1)'], [WAIT, PEEK], 3, ['d.send(2)'])], True),
+    'turn_told_by_a_shared_channel': ('val DD = shared Channel[Int](4)\n', [FULL, 'val mk = func() -> shared Channel[Int] { return DD }', 'val d = mk()', 'DD.send(1)', both([USE, 'd.send(1)'], [WAIT, PEEK])], True),
+    'turn_told_on_each_round': ('', [FULL, FULL, SIGNAL, both(['for j in range(2) {\n    println("{go(c)}")\n    d.send(1)\n}'], [WAIT, PEEK])], True),
+    'turn_told_after_a_closed_channel': ('', [FULL, SIGNAL, 'd.close()', both([USE], ['val x = d.next()', PEEK])], True),
+    'turn_waits_under_a_condition': ('', [FULL, SIGNAL, both([USE, 'd.send(1)'], ['if k == 5 { val x = d.recv() }', PEEK])], True),
+    'turn_told_before_a_defer': ('', [FULL, SIGNAL, both(['val a = c.recv()', 'defer work(a)', 'd.send(1)'], [WAIT, PEEK])], True),
+    'turn_told_before_a_drop': (f'object Late {{\n    val a: shared Acc\n    init(a: shared Acc) {{ self.a = a }}\n    drop {{ for i in range({N}) {{ self.a.v += 1 }} }}\n}}\n', [FULL, SIGNAL, both(['val h = Late(c.recv())', 'd.send(1)'], [WAIT, PEEK])], True),
+    'turn_told_before_a_lambda_runs': ('', [FULL, SIGNAL, both(['val a = c.recv()', 'val f = func() { println("{work(a)}") }', 'd.send(1)', 'f()'], [WAIT, PEEK])], True),
+    # The object itself is sent when the other use is over.
+    'turn_gives_it_when_done': (GIVE, [both([USE], [PEEK, 'give(c)'])], False),
+    'turn_gives_it_and_reads': (GIVE, [both([USE], [PEEK, 'give(c)', PEEK])], True),
+    'turns_give_it_on_each_round': (GIVE, [both([USE], ['for j in range(2) {\n    println("{peek()}")\n    give(c)\n}'])], True),
+    'turn_gives_it_in_a_callee_that_reads': (f'func give({CH}) {{\n    ch.send(cur)\n    println("{{peek()}}")\n}}\n', [both([USE], ['give(c)'])], True),
+    # What is on the channel was made for it.
+    'turns_after_it_was_taken_out': ('', [FULL, 'val b: shared Acc = c.recv()', FRESH, both([USE], [PEEK])], False),
+    'turns_after_a_callee_took_it_out': ('', [FULL, 'val b = take_one(c)', FRESH, both([USE], [PEEK])], False),
+    'turns_before_it_is_sent': ('', [FRESH, both([USE], [PEEK]), FULL, USE], False),
+    'turns_with_it_behind_another_one': ('', [FRESH, FULL, both([USE], [PEEK])], False),
+    'turns_that_reach_it_behind_another_one': ('', [FRESH, FULL, both([USE, USE], [PEEK])], True),
+    'turns_after_another_one_was_taken_out': ('', [FRESH, 'val b: shared Acc = c.recv()', FULL, both([USE], [PEEK])], True),
+}
+MORE.update({f'order_{n}': (GO + extra + 'func main() {\n    val c = shared Channel[shared Acc](4)\n'
+                            + ''.join(indent(x) for x in body) + '}\n', races)
+             for n, (extra, body, races) in ORDER.items()})
+
 
 def cells():
     out = {}
@@ -362,8 +420,12 @@ CHECKED_ONLY = (
 )
 
 
+# Of those, the ones that are accepted: all that is on the channel was made for it (#4029).
+PROVEN = ('turns.function_returns_it.*.new', 'turns.function_returns_it_there.*.new')
+
+
 def refused_though_correct(name):
-    return any(fnmatch.fnmatch(name, p) for p in UNPROVEN)
+    return not any(fnmatch.fnmatch(name, p) for p in PROVEN) and any(fnmatch.fnmatch(name, p) for p in UNPROVEN)
 
 
 def every_build(name):
@@ -429,6 +491,8 @@ def main():
                 must = races or refused_though_correct(name)
                 if mode == 'off':
                     must = must and every_build(name) and (races or not name.startswith('turns_param'))
+                if mode == 'off' and races and not every_build(name):
+                    continue   # (borrow_turn_run.c refuses those it can follow, #4029)
                 if not (('error[E0379]' in said or 'error[E0380]' in said) if must else r.returncode == 0):
                     wrong.append(f'{name} ({mode}): expected {"E0379" if must else "accepted"}, '
                                  f'exit {r.returncode}\n{said[:600]}')

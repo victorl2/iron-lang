@@ -4860,9 +4860,30 @@ task that it left for the one before (`Meeting.each`). `val ts = cs.map(start)` 
 tasks: a loop that awaits every one ends them (`awaits_all`), when it is not left early, the
 `await` is not under a condition and nothing else uses `ts`.
 
+**Turns that have an order** (#4029, `borrow_turn_order.c`). The pairs above are found by type
+and name, so two uses that are never at once were refused, with the checker off too. When the
+turns leave no task, three orders are read off the function that has the loop, and only from
+what stands there: a use in a lambda, a `spawn` or a `defer`, and a channel with a second name,
+have none.
+- *One turn makes both uses* (`turns_at`): the `if` conditions around them that compare the
+  loop variable of `range(..)` with a number leave the same single turn. The elements of a list
+  do not count, since it may have the same one twice.
+- *One turn waits for the other* (`told`): the use is over when its turn, one alone, sends on a
+  local channel, and the other use stands behind a `recv()` of it. Every other mention of the
+  channel receives. The object itself may be the message
+  (`iron_turn_order_sent_after`): `peek()  give(c)`.
+- *What is on the channel was made for it* (`iron_turn_order_own_messages`): the statements
+  between the channel and the loop are run as a queue, the turns put nothing on it, and as many
+  messages as they may take are `shared T(..)`, made where they are sent. An object that was
+  taken out again before the loop is none of them. What a turn does with such an object
+  afterwards, as putting it where a global leads to, is left to the rules for a write there.
+
+A second global that has another object (`put(c, spare)`) is not told from the first, and a
+direct `c.send(cur)` in a turn is still refused, by the rule for what is sent and used again.
+
 **Left:** a function value in a field, a list, a tuple or a result, and one that a callee puts
 in a `var` it is given (#4022); the turns that only the checked modes refuse, for the reasons
-above, and correct turns that every build refuses (#4029); a lock that is held only while a
+above, and correct turns whose order is not one of the three below (#4029); a lock that is held only while a
 task is started, or made on each round (#4028).
 
 **Refused though correct**, each a line of `UNPROVEN` in the matrix: a function value that

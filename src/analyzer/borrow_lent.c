@@ -46,6 +46,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_runs.h"
 #include "analyzer/borrow_stub.h"
+#include "analyzer/borrow_turn_order.h"
 #include "analyzer/channel_methods.h"
 #include "analyzer/concurrency.h"
 #include "analyzer/intrinsics.h"
@@ -3092,6 +3093,7 @@ typedef struct {
     bool             turns;
     bool             locks_seen;
     const Iron_Node *each;       /* the start is `cs.forEach(each)`, which runs it again beside its tasks */
+    Iron_TurnOrder  *order;      /* of two turns that leave no task; NULL: not known */
 } Meeting;
 
 /* Is something of a global put on the channel that `got` came out of, by the
@@ -3253,6 +3255,9 @@ static void meet_function(Lent *c, const Meeting *m, const Use *got, const Use *
 /* `got` came out of a channel on one side, `other` is used on the other. */
 static void meet(Lent *c, const Meeting *m, const Use *got, const Use *other, bool task_got) {
     if (!may_be_given(c, got, other)) return;
+    if (m->order && iron_turn_order_apart(m->order, got->span, other->span)) return;
+    const Iron_Symbol *channel = m->order && got->at.root != ROOT_CALLS ? reached_from(got) : NULL;
+    if (channel && iron_turn_order_sent_after(m->order, channel->decl_node, other->span)) return;
     if (got->at.root == ROOT_CALLS) {
         meet_function(c, m, got, other, task_got);
         return;
@@ -3457,11 +3462,17 @@ static void check_turns(Tasks *t, Iron_ForStmt *loop) {
         locks_of_every_turn(c, (const Iron_Node *)loop, uses);
         locks_of_every_turn(c, (const Iron_Node *)loop, far);
         locks_of_every_turn(c, (const Iron_Node *)loop, got);
-        Meeting m = { (const Iron_Node *)loop, owner, NULL, owner_name(c, owner), true, locks_are_seen(c, loop->body), NULL };
+        Meeting m = { (const Iron_Node *)loop, owner, NULL, owner_name(c, owner), true, locks_are_seen(c, loop->body), NULL, NULL };
         arrfree(c->staying);
         c->spawn = leaves_no_task(c, loop->body) ? (const Iron_Node *)loop : NULL;
+        if (c->spawn) m.order = iron_turn_order_new(c->summaries, c->fn->decl, loop);
+        for (ptrdiff_t i = arrlen(got) - 1; m.order && i >= 0; i--) {
+            const Iron_Symbol *channel = got[i].at.root == ROOT_CALLS ? NULL : reached_from(&got[i]);
+            if (channel && iron_turn_order_own_messages(m.order, channel->decl_node)) arrdel(got, i);
+        }
         meet_all(c, &m, got, uses, true);
         meet_all(c, &m, got, far, true);
+        iron_turn_order_free(m.order);
         arrfree(c->staying);
         c->spawn = NULL;
     }
@@ -3530,7 +3541,7 @@ static void check_task(Tasks *t, Iron_SpawnStmt *sp) {
     c->spawn = NULL;
     arrfree(c->window);
     if (lead && some_receives(c)) {
-        Meeting m = { (const Iron_Node *)sp, owner, sp->name ? sp->name : "task", owner_name(c, owner), false, false, NULL };
+        Meeting m = { (const Iron_Node *)sp, owner, sp->name ? sp->name : "task", owner_name(c, owner), false, false, NULL, NULL };
         for (ptrdiff_t i = 0; i < arrlen(far); i++) arrput(mine, far[i]);
         received_beside(c, &m, t->around, false, got, mine);
     }
@@ -3982,7 +3993,7 @@ static void place_meets(Lent *c, const CallSite *site, const Iron_Node *callee) 
         for (ptrdiff_t x = 0; x < arrlen(got); x++)
             for (ptrdiff_t y = 0; y < arrlen(other); y++) {
                 if (!may_be_given(c, &got[x], &other[y])) continue;
-                Meeting in = { site->call, site->owner, m.task_name, m.origin, m.turns, m.locks_seen, NULL };
+                Meeting in = { site->call, site->owner, m.task_name, m.origin, m.turns, m.locks_seen, NULL, NULL };
                 if (got[x].at.root != ROOT_CALLS && other[y].at.root != ROOT_CALLS && received_meets(c, &got[x], &other[y])) {
                     const Place *given = m.param ? &other[y].at : &got[x].at;
                     if (!channel_of_caller(c, &in, &got[x], &other[y], m.task_got))
@@ -4020,7 +4031,7 @@ static void place_left(Lent *c, const CallSite *site, const Iron_Node *callee) {
     for (int by_result = 0; by_result < 2; by_result++) {
         Use *got = NULL, *mine = NULL;
         Meeting m = { site->call, site->owner, NULL, NULL, false, false,
-                      site->host == site->call && iron_borrow_element_call(site->call) ? callee : NULL };
+                      site->host == site->call && iron_borrow_element_call(site->call) ? callee : NULL, NULL };
         for (ptrdiff_t i = 0; i < count; i++) {
             Left l = c->left[hmgeti(c->left, callee)].value[i];
             if (l.by_result != (by_result == 1)) continue;
