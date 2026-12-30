@@ -15,9 +15,6 @@ accept/generated/closures_func.iron rejected:on:E0377 #2648
 accept/generated/closures_func.iron rejected:strict:E0377 #2648
 accept/objects/try_feed_session.iron rejected:on:E0376 #2062
 accept/objects/try_feed_session.iron rejected:strict:E0376 #2062
-accept/closures/pub_callback_field.iron rejected:off:E0280 #1835
-accept/closures/pub_callback_field.iron rejected:on:E0280 #1835
-accept/closures/pub_callback_field.iron rejected:strict:E0280 #1835
 accept/objects/signal_factory.iron rejected:off:E0280 #1834
 accept/objects/signal_factory.iron rejected:on:E0280 #1834
 accept/objects/signal_factory.iron rejected:strict:E0280 #1834
