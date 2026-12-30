@@ -1856,6 +1856,11 @@ like a disagreement with the run time, and the counts are in
 - A global handed to a `var` parameter counts as written. A named
   function passed as a value contributes its globals, shared list types
   and tasks to the summary of the function that passes it.
+- A native method of the library that is neither `readonly` nor `pure` and
+  declares no summary changes its object (#2453). Of those, the programs
+  the model reads call one: `free()` of a `Box`. (`is_null()` is
+  `readonly`, `unwrap()` declares a summary.) A function that calls it on a
+  parameter, or passes the parameter to one that does, `changes` it.
 - `detaches`: a task handle is `running` from its spawn until an
   `await` of it in the same body (the function's, a lambda's or a task's)
   and `lost` when its spawn runs again while it may still be running.
@@ -3472,8 +3477,8 @@ say `value>self`: `push`, `insert`, `set`, `set_unchecked`).
 | loans, checked modes | a pointer given to `set` or `set_unchecked` of a list and read there after what it points to ended (stopped at run time) | `E0376`, `E0378`, as for `push` and `xs[i] = p` |
 | loans, checked modes | a function whose only store of its pointer parameter is `set`, `set_unchecked`, `put` or `add` on a global or behind a handle: `scan_call` saw no reason to follow the parameter, so its summary had no `escapes(p)` | `E0378` at the caller |
 
-`test_view_change_matrix` writes every method of `LIST_CHANGES` under a
-view, by how the list is reached, and reads the names out of
+`test_view_change_matrix` writes every method of `METHODS` that changes a
+list under a view, by how the list is reached, and reads the names out of
 borrow_builtins.c: a method that is added there fails it until it has a
 column or a reason. `pf_borrow.py` draws the two `set` spellings in its
 `life` family, `pf_borrow_areas.py` draws `free` and `set_unchecked` under
@@ -4308,7 +4313,8 @@ x)` in a callee was a read of `G` (rejected in the checked modes through
 the program-wide list of written globals, missed by the rule above), and
 a method that did `self.m.put(x, x)`, called on a global by a function a
 task runs, was accepted in every mode with a race. Both lists are now
-one (`iron_borrow_collection_method_changes`), and `scan_call` records
+one (`METHODS` in `borrow_builtins.c`, see "Does this call change its
+receiver?" below), and `scan_call` records
 `changes` for the parameter the receiver is rooted at, or the global among
 the summary's `changed_globals` (`thread_global_map_in_method`,
 `thread_global_list_sorted_in_method`, `parallel_for_unmarked_global_map`;
@@ -4328,6 +4334,75 @@ callee was reported as a reader of a global written elsewhere. They are
 inferred only: a library stub does not carry them, so a function of a
 library that changes a collection of a global of the library in place
 is not seen through its stub, as before.
+
+**Does this call change its receiver? (#2453).** The question was asked in
+seven places with lists of their own (the summaries, `written_place`, the
+receiver rules of `borrow_threads.c`, `borrow_handles.c`, E0208, the purity
+tiers, the type checker), and each lacked something: a `Map` or a `Set`
+reached through a second name of its handle (#2439), a method called
+through an interface (#2445), one that hands its object to native code
+(#2446), a StringBuilder (#2586). `borrow_receiver.c` is now the one place,
+and it answers two questions.
+
+- *Does* it change (`iron_call_changes_receiver`): asked for a global and by
+  the summary of a function. A built-in method of a list, a map, a set or a
+  StringBuilder is answered by `METHODS` in `borrow_builtins.c`; any other by
+  the summary of the target, `writes` or `changes` of `self`. For a call
+  through an interface the target is the signature, whose summary is the
+  join of its implementations.
+- *May* it change (`iron_call_may_change_receiver`): asked for a `var` that a
+  task captures, for E0208 and for the tiers. The same table, then the tier
+  of the method: neither `readonly` nor `pure`.
+
+A method of a map or a set called on a *handle* is not a write of the place
+that holds the handle: `call_accesses` records it as an access of the table
+the handle shares, a read or a write by the same table. All maps are one
+declaration, so such an access also carries the type of the table
+(`table_of_handle`): a `Map[Int, Int]` is not a `Map[String, Int]`.
+
+What a call reaches beyond the handle it is given carries that type too
+(`reached_of`). The declaration alone lost three things, each an accepted
+race: a map inside a map was taken for the outer one, what the inner map
+holds was not followed, and an object that reaches another of its own type
+(a list of nodes) was taken for that one. A built-in method keeps a handle
+where it is only when its result holds no handle (`iron_loan_rc_table_call`):
+`get(k)` and `values()` of a map of handles lead to what it holds, so a
+function that calls them does not only read.
+
+A `for` over a table that is shared is a read of it, when the loop starts
+and until it is left (`window_loop_over`; `call_accesses` for the task).
+
+Two lists of nodes, or two trees, are of one type, so an access beyond the
+handle would refuse two threads that each change their own. `private_root`
+tells them apart: it now also follows a built-in method of a list, a map or
+a set the object holds (`deep_table_call_ok`), and a function that links
+what it is given to more of the same (`deep_argument_ok`). Two lists that
+end in one node stay `E0379`.
+
+The type checker asks the table too, so a method of these types that is not
+in it is E0220; `test_borrow_builtins` holds the intrinsics to it, and
+`receiver_writes_matrix.py` runs every method, compares what its receiver
+holds before and after with the table, and has the thread rule judge it by
+eight ways to name the value.
+
+*Native code.* A method of the standard library that is neither `readonly`
+nor `pure` and hands a part of `self` to a native function that declares
+nothing is taken to change `self` (`Hasher.update`): the state is behind a
+handle no Iron code writes. A native function that has a lock of its own, or
+changes nothing, says `//iron:summary none` (the MySQL pool, the close of a
+`FileHandle`). This holds for the standard library only. A program's method
+that wraps an `extern func` cannot be `readonly`, so the same rule would
+refuse wrappers that only read; such a method is still not seen to change
+its object. In a checked program it is under `//iron:noborrow` (`E0374`
+otherwise), so its author answers for it.
+
+*The turns of a parallel `for` in a default build.* A StringBuilder holds
+bytes, so it is no way to a lock. Nor is an interface value when the program
+has a `main`, the interface is its own, and none of the types that implement
+it is or holds a lock (`iface_lock_free`; the cache key of a function with a
+task has the answer for every interface). A call through a signature whose
+every implementation is in view (`all_in_view`) is not a call of foreign
+code.
 
 **The cache.** The result of a function with a parallel `for` now also
 depends on whether a global its callees name may hold a lock and on

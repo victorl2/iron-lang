@@ -1,0 +1,15 @@
+-- B7: a method of the library that hands a part of its object to native code
+-- changes what that part names (#2446).
+import crypto
+
+var digest = Hasher.new(HashAlgorithm.Sha256)
+
+func add(s: String) { digest.update(s) }
+
+//iron:borrow
+func main() {
+    val t = spawn("t") { add("a") }
+    add("b")
+    await t
+    println("{digest.finish().len()}")
+}

@@ -9403,7 +9403,10 @@ the program has ("Values that hide state" below).
   constructor is a function given its arguments. Not counted as calls
   that write: methods of lists, maps and sets and of the synchronization
   types (they move handles and write none of the objects the handles
-  share; a list the object itself holds is a place of it, as above), built-in
+  share; a list the object itself holds is a place of it, as above<!-- unreleased -->,
+  and a map or a set behind a handle is itself the object the handle
+  shares: `h.put(k, v)`, `add`, `remove`, `clear` and `take` write it, and
+  its other methods, and a `for` over it, read it<!-- /unreleased -->), built-in
   functions, built-in methods (`copy()`, `to_string()`, `weak()`,
   `shared()`), and a function called on a type name. A function that
   uses a global `Mutex` or `RWLock` holding a handle, itself or through
@@ -9544,7 +9547,8 @@ the program has ("Values that hide state" below).
   when there is any way to a lock: the body, or a function a turn runs,
   names a global that is or may hold a `Mutex`, an `RWLock`, a `Channel`
   or an atomic, or a function or interface value, which does not show
-  what it holds; the loop captures a value that may hold one, or goes
+  what it holds<!-- unreleased --> (an interface of the program shows it when no type that
+  implements it holds a lock)<!-- /unreleased -->; the loop captures a value that may hold one, or goes
   over a list of them; or a turn runs code that is not in view (a
   function value that nothing shows the function of, an `extern func`, a
   function of a library's stub). A lock a turn makes orders nothing

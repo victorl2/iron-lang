@@ -239,6 +239,12 @@ typedef struct Iron_BorrowSummary {
      * of a parallel `for` in a default build reads it: such a function
      * may take a lock that orders the turns (#2325). */
     bool                     calls_foreign;
+    /* The signature of an interface method, when every method it can run is
+     * in view: the program has a `main`, the interface and the types that
+     * implement it are its own, and each of their methods has a body here.
+     * The summary is then what those methods do, and the call is not one
+     * of code that is not shown (#2445). */
+    bool                     all_in_view;
     /* It must run on the main thread, itself or through what it calls
      * outside a closure or a task of its own: the label of the function
      * that says so (`Window.init`), NULL when it runs anywhere. A library
@@ -559,16 +565,14 @@ const Iron_Node *iron_borrow_called_lambda(const Iron_Node *callee);
  * call that names its function itself. */
 const Iron_Node *iron_borrow_bound_callee(const Iron_Node *call);
 const Iron_Node *iron_borrow_call_target(const Iron_BorrowSummaries *table, const Iron_Node *n);
-/* Does the method change the list, the map or the set it is called on:
- * its elements or entries, in place or by adding and removing them? One
- * list for the thread rule's writes and for what a summary records as a
- * write of the receiver (#2325). */
-bool iron_borrow_collection_method_changes(const struct Iron_Type *t, const char *method);
 /* Is the declaration code that is not in view and may take a lock: code
  * that is not Iron and not the standard library's runtime (an `extern
  * func`, a function or method of a library's `.iron-stub`), or one of the
  * standard library's atomic operations on a bare handle (#2325)? */
-bool iron_borrow_callee_foreign(const Iron_Node *decl);
+bool iron_borrow_callee_foreign(const Iron_BorrowSummary *s, const Iron_Node *decl);
+/* Has the program a `main`? Then every type of it is in view; a library's
+ * interface may be implemented by the program that uses it. */
+bool iron_borrow_whole_program(const Iron_Program *program);
 
 /* The method `type_name.method_name`, or the signature of that name in the
  * interface `type_name`; NULL when there is none. */

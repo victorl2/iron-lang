@@ -1,6 +1,7 @@
 /* borrow_summary.c — function summaries: the declared ones of bodyless
  * functions (`//iron:summary`) and their validation (#964). */
 #include "analyzer/borrow_summary.h"
+#include "analyzer/borrow_receiver.h"
 #include "analyzer/generics.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_builtins.h"
@@ -873,23 +874,17 @@ void iron_borrow_guard_setter(const Iron_Node *decl, Iron_BorrowSummary *s,
     s->params[from].direct |= (uint8_t)(1u << IRON_BORROW_FACT_TO_PARAM);
 }
 
-bool iron_borrow_collection_method_changes(const Iron_Type *t, const char *method) {
-    if (!t || !method) return false;
-    const char *const *names = NULL;
-    static const char *const map[] = { "put", "remove", "clear", "take", NULL };
-    static const char *const set[] = { "add", "remove", "clear", "take", NULL };
-    if (t->kind == IRON_TYPE_ARRAY) {
-        return iron_list_method_changes(method);
-    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name) {
-        if (strcmp(t->object.decl->name, "Map") == 0) names = map;
-        else if (strcmp(t->object.decl->name, "Set") == 0) names = set;
+bool iron_borrow_whole_program(const Iron_Program *program) {
+    for (int i = 0; program && i < program->decl_count; i++) {
+        const Iron_FuncDecl *f = (const Iron_FuncDecl *)program->decls[i];
+        if (f && f->kind == IRON_NODE_FUNC_DECL && f->name && strcmp(f->name, "main") == 0)
+            return true;
     }
-    for (int i = 0; names && names[i]; i++)
-        if (strcmp(method, names[i]) == 0) return true;
     return false;
 }
 
-bool iron_borrow_callee_foreign(const Iron_Node *decl) {
+bool iron_borrow_callee_foreign(const Iron_BorrowSummary *s, const Iron_Node *decl) {
+    if (s && s->all_in_view) return false;
     if (!decl || (decl->kind != IRON_NODE_FUNC_DECL && decl->kind != IRON_NODE_METHOD_DECL))
         return false;
     if (!iron_borrow_decl_is_foreign(decl)) return false;
@@ -2332,6 +2327,8 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
             read_decl_hints(d, s, iron_borrow_decl_is_foreign(d) ? HINT_ACCEPTED
                                                                  : HINT_ON_IRON_BODY,
                             program, arena, diags);
+            int self = s && !s->declared ? iron_borrow_summary_self_slot(s) : -1;
+            if (self >= 0 && iron_native_method_changes_self(d)) s->params[self].changes = true;
             hmput(table->entries, d, s);
             if (d->kind == IRON_NODE_METHOD_DECL) {
                 const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;

@@ -19,6 +19,8 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/scope.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/borrow_stub.h"
+#include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 
 #include <string.h>
@@ -188,7 +190,21 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         add_node(&x, d, s->declared ? NULL : body);
         x.nodes[arrlen(x.nodes) - 1].symbolic = true;
     }
-    /* Which signatures each method implements. */
+    /* Which signatures each method implements, and whether those are all the
+     * methods a call of the signature can run. */
+    bool whole = iron_borrow_whole_program(program);
+    for (int i = 0; whole && i < program->decl_count; i++) {
+        const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)program->decls[i];
+        if (!id || id->kind != IRON_NODE_INTERFACE_DECL || !id->name ||
+            iron_stdlib_origin_classify(id->span.filename) != 0 ||
+            iron_borrow_is_library_stub(id->span.filename))
+            continue;
+        for (int m = 0; m < id->method_count; m++) {
+            Iron_BorrowSummary *s = id->method_sigs[m]
+                                        ? iron_borrow_summary_mut(table, id->method_sigs[m]) : NULL;
+            if (s && !s->declared) s->all_in_view = true;
+        }
+    }
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
         if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
@@ -207,6 +223,9 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
                     int impl = name ? node_of(&x, iron_borrow_method_decl(table, od->name, name))
                                     : -1;
                     if (impl >= 0 && node_of(&x, sig) >= 0) arrput(x.nodes[impl].sigs, sig);
+                    if (impl >= 0 && x.nodes[impl].body && !od->is_patch) continue;
+                    Iron_BorrowSummary *s = sig ? iron_borrow_summary_mut(table, sig) : NULL;
+                    if (s) s->all_in_view = false;
                 }
             }
         }
