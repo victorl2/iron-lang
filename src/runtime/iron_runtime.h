@@ -1545,6 +1545,9 @@ int    iron_mem_cmp(const void *a, const void *b, size_t n);
 unsigned iron_simd_cpu_features(void);
 size_t iron_cstr_len(const char *s);
 int    iron_cstr_cmp(const char *a, const char *b);
+void   iron_sort_by(void *rows, int64_t count, size_t stride, const void *tracked,
+                    const void *keys, int64_t key_count, size_t width,
+                    int (*compare)(const void *, const void *));
 void   iron_sort(void *base, size_t count, size_t size,
                  int (*cmp)(const void *, const void *));
 /* Allocation failure in a runtime container (iron_oom.c): reports `where`

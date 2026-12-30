@@ -8703,7 +8703,8 @@ static IronLIR_ValueId lower_list_stage_start(HIR_to_LIR_Ctx *ctx, IronHIR_Expr 
 static int list_stage_function_arg(const IronHIR_Expr *expr) {
     const char *m = expr->method_call.method;
     if (!m) return 0;
-    if ((strcmp(m, "forEach") == 0 || strcmp(m, "map") == 0 || strcmp(m, "filter") == 0) &&
+    if ((strcmp(m, "forEach") == 0 || strcmp(m, "map") == 0 || strcmp(m, "filter") == 0 ||
+         strcmp(m, "sort_by") == 0) &&
         expr->method_call.arg_count == 1)
         return 1;
     if (strcmp(m, "reduce") == 0 && expr->method_call.arg_count == 2) return 2;
@@ -8730,7 +8731,7 @@ static bool list_stage_needs_loop(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *expr)
         return false;
     IronHIR_Expr *fe = expr->method_call.args[fa - 1];
     if (!fe || !type_gives_function(fe->type) || fe->type->kind != IRON_TYPE_FUNC) return false;
-    if (stage_is_only_a_loop(expr)) return true;
+    if (stage_is_only_a_loop(expr) || strcmp(expr->method_call.method, "sort_by") == 0) return true;
     if (!stage_element_is_kept_by_caller(ctx, ro->type->array.elem) &&
         !stage_array_kept_whole(ctx, ro->type))
         return false;
@@ -8747,7 +8748,8 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
     IronHIR_Module *hir = ctx->hir;
     Iron_Span span = expr->span;
     const char *m = expr->method_call.method;
-    bool is_each = strcmp(m, "forEach") == 0, is_map = strcmp(m, "map") == 0;
+    bool by_key = strcmp(m, "sort_by") == 0;
+    bool is_each = strcmp(m, "forEach") == 0, is_map = by_key || strcmp(m, "map") == 0;
     bool is_filter = strcmp(m, "filter") == 0, is_reduce = strcmp(m, "reduce") == 0;
     IronHIR_Expr *ro = expr->method_call.object;
     IronHIR_Expr *fn_e = expr->method_call.args[is_reduce ? 1 : 0];
@@ -8756,6 +8758,12 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
     Iron_Type *void_t = iron_type_make_primitive(IRON_TYPE_VOID);
     Iron_Type *fn_ret = fn_e->type->func.return_type ? fn_e->type->func.return_type : void_t;
     TempOwned *temps = NULL;
+
+    /* A sort_by is a map to a private list of keys followed by a
+     * permutation of the original buffer. Use the same operand and
+     * per-element keeps as map, including during the call of the key. */
+    IronLIR_ValueId to_sort = IRON_LIR_VALUE_INVALID;
+    if (by_key) rt = iron_type_make_array(ctx->lir_arena, fn_ret, -1, false);
 
     /* The operands in their order: the list, then the arguments.
      *
@@ -8845,6 +8853,7 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
             ctx->no_guarded_copy = outer_no_copy;
             lv = note_operand(ctx, &temps, ro, lv, hold, NULL, span);
         }
+        if (by_key) to_sort = lv;
         if (tracked && own_bytes) {
             loop_track_begin(ctx, tracked, tracked == ro, read, track_outer, &track, span);
             if (track != IRON_LIR_VALUE_INVALID) track_scope_depth = ctx->defer_depth;
@@ -8985,6 +8994,14 @@ static IronLIR_ValueId lower_list_stage_loop(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *
     if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
         if (!is_each)
             result = iron_lir_load(ctx->current_func, ctx->current_block, out_slot, rt, span)->id;
+        if (by_key) {
+            IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                                   "Iron_List_keyed_sort", NULL, span);
+            IronLIR_ValueId args[] = { to_sort, result };
+            iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, args, 2, void_t, span);
+            emit_lifecycle_glue_call(ctx, "$drop", out_slot, span);
+            result = IRON_LIR_VALUE_INVALID;
+        }
         release_owned_temps(ctx, &temps, span);
     }
     arrfree(temps);

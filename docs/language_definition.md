@@ -13207,6 +13207,16 @@ Methods on `[T]` (and, where noted, on fixed arrays, bounded vectors and
 | `sum() -> T` | sum of an `[Int]` or `[Float]` |
 | `view() -> View[T]`, `view_mut() -> ViewMut[T]` | borrow the elements; the mutable form needs a `var` list |
 | `spare(n) -> ViewMut[T]`, `commit(k)` | reserve and zero `n` scalar elements, then append the first `k` written elements (`k <= n`) |
+<!-- unreleased -->
+
+`xs.sort_by(key)` sorts a dynamic list in place. It calls `key` once per
+element in list order. The function takes an element and returns an `Int`,
+`Float` or `String`. The keys are ordered as for `sort()`, and the sort is
+stable. Equal keys keep their original order, including equal timestamps,
+positive and negative zero, and NaNs. For example,
+`bars.sort_by(func(b: Bar) -> Int { return b.ts })` puts the earliest bars
+first, keeping file order within a timestamp.
+<!-- /unreleased -->
 
 A slice `xs[a..b]` must lie within the list with `a <= b`; anything else
 is an index out of bounds panic, like `xs[i]`. `contains` compares with
