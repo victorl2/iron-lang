@@ -1,0 +1,15 @@
+-- B7: a loop over a shared map reads it on every round (#2453).
+//iron:borrow
+func main() {
+    val inner = shared Map[Int, Int]()
+    inner.put(1, 1)
+    val o = [inner]
+    val t = spawn("t") {
+        val z = o[0]
+        var s = 0
+        for i in range(1000) { for (k, v) in z { s += v } }
+        return s
+    }
+    for i in range(1000) { inner.put(i, i) }
+    println("{await t}")
+}

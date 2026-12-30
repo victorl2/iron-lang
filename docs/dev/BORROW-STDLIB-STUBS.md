@@ -71,6 +71,10 @@ a function is checked as a `spawn` (manual 6.9.8).
 `tests/integration/stub_task_objects.sh` compares the verdicts through a
 stub with those from source.
 
+Format 22 adds what a function goes on using after it gave it to a function
+value (#3890): `beside-reads(T)`, `beside-writes(T)`. The function may put the
+object in a lock, and only the caller knows it.
+
 ## Built-ins
 
 The methods of lists, maps, sets, views, `String` and `StringBuilder` have

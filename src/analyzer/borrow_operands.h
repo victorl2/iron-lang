@@ -148,6 +148,18 @@ void iron_borrow_operand_write_visit(const Iron_BorrowSummaries *table, const Ir
 bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Iron_Node *n,
                                            const Iron_Node *global);
 
+/* May the node `n` of a body (itself, not the nodes under it) put another value
+ * in `place`, or in a place around it: by an assignment, by what a call does to
+ * what it is given, through another handle to the object the place is in?
+ * With `under`, a change of what is stored in the place counts too, when that
+ * can hold a handle. What is only written inside the object that a handle in
+ * the place refers to is no change of the place. An answer that errs is true. */
+bool iron_borrow_operand_may_replace(const Iron_BorrowSummaries *table, Iron_Node *n,
+                                     const Iron_Node *place, bool under);
+
+/* `xs.reverse()`, `xs.sort()` of a list: each slot stays, with another element. */
+bool iron_borrow_reorders_list(const Iron_Node *n);
+
 /* Does the node `n` of the body of `decl` (itself, not the nodes under it)
  * run a function value of an origin the code does not show: one read out
  * of a field, an element, a `var` or a global, by the node or by what it
@@ -205,6 +217,17 @@ void iron_borrow_operand_stub_edges(const Iron_BorrowSummaries *table, const Iro
  * function, a type parameter). stb_ds, kept until the next program; NULL
  * when there is none. A pointer runs no block of its pointee. */
 const Iron_Node **iron_borrow_operand_blocks_of(const struct Iron_Type *t);
+/* The same question about one value. A function value ends what a lambda of
+ * the program captured (or what a library says its own hold), not any block;
+ * and one closure or one object runs its own blocks, so two blocks the type
+ * stands for need not both run. `ends`: may the end of a value of type `t`
+ * run `block`? `ends_then`: may the end of one value run `a` and then `b`?
+ * True when it cannot be told. */
+bool iron_borrow_operand_ends(const struct Iron_Type *t, const Iron_Node *block);
+bool iron_borrow_operand_ends_then(const struct Iron_Type *t, const Iron_Node *a, const Iron_Node *b);
+/* What those two answers rest on, for a unit's key: 0 for a type that runs
+ * no block. */
+uint64_t iron_borrow_operand_ways_hash(const struct Iron_Type *t);
 /* The expressions that only look into a value, which runs no block
  * (stb_ds map, the caller's). iron_borrow_blocks_note() is given every
  * node of a body, parents first, and marks them. */
@@ -272,6 +295,9 @@ typedef enum {
 } Iron_Temporaries;
 void iron_borrow_blocks_of_temporaries(const Iron_Node *n, Iron_Temporaries which,
                                        const Iron_Node ***out);
+/* Those of the value of `n` when it is a temporary, which nothing takes
+ * over: none for a place. */
+void iron_borrow_blocks_of_temporary(const Iron_Node *n, const Iron_Node ***out);
 /* Those of the temporaries a `match` on `subject` keeps to its end beside the
  * value it is on: what a view or a pointer without a name, which the subject
  * is read through, is of (#3142). */
@@ -296,6 +322,7 @@ void iron_borrow_kept_operands(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *
 bool iron_borrow_operand_any_blocks(void);
 /* Is `is_one` true of some `drop` or `copy` block of the program (those a
  * library's stub declares included)? */
+bool iron_borrow_operand_is_stub_blocks(const Iron_Node *d);   /* `__iron_changes_blocks_<package>` */
 bool iron_borrow_operand_some_block(bool (*is_one)(const Iron_Node *block, void *ctx), void *ctx);
 /* Forget what was read of a program (its `drop` and `copy` blocks). */
 void iron_borrow_operand_forget(void);
@@ -423,5 +450,11 @@ const char *iron_payload_watch_text(const Iron_PayloadWatch *w, int place);
  * the body of a task) may give another value. */
 void iron_payload_watch_node(Iron_PayloadWatch *w, Iron_Node *n, Iron_PayloadLambdaFn followed,
                              Iron_PayloadEndFn hit, void *ctx);
+
+/* The spelling of `t` in a stub, function types included, or NULL when a
+ * consumer may not be able to resolve it. */
+const char *iron_borrow_operand_type_text(const struct Iron_Type *t, Iron_Arena *arena);
+/* Does a value of `t` share nothing with another one? False when not known. */
+bool iron_borrow_operand_is_plain(const struct Iron_Type *t);
 
 #endif
