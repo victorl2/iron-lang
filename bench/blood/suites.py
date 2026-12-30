@@ -20,12 +20,14 @@ IRON_SAFE, IRON_UNCHECKED, RUNTIME_C = "iron-safe", "iron-unchecked", "runtime-c
 # Iron changes the entry here.
 _JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
 _GZIP_C = (RUNTIME_C, ["src/stdlib/iron_compress_zlib.c", "src/stdlib/iron_compress_inffast.c"])
+_LZ4 = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _SEARCH = (IRON_SAFE, ["bench/blood/log_search.iron"])
 _TO_FLOAT = (IRON_SAFE, ["src/stdlib/float_text.iron"])
 HOT_PATHS = {
     "log-regex": _SEARCH, "log-count": _SEARCH, "json-filter": _JSON_C, "floats-canada": _TO_FLOAT,
     "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON_C, "stream-gsoc-2018": _JSON_C,
     "decompress": _GZIP_C, "compress-1": _GZIP_C, "compress-6": _GZIP_C, "compress-9": _GZIP_C,
+    "lz4-block-decompress": _LZ4, "lz4-block-compress": _LZ4, "lz4-frame-decompress": _LZ4, "lz4-frame-compress": _LZ4,
 }
 
 
@@ -85,6 +87,15 @@ def zlib_workload(name, title, iters, level, mode):
         "blood": run("bin/zlib-blood", "archives"),
         "iron": [a if a != mode else mode[-1] for a in run("bin/iron_gzip_files", "archives")],
     }, iters, ["Iron reads and writes the gzip container (CRC-32), the others zlib (Adler-32); the deflate data is the same format"])
+
+
+def lz4_workload(name, title, iters, mode):
+    # The iterations are those of Blood's run.sh; decompression reads what
+    # liblz4 wrote.
+    archives = "lz4" if mode.endswith("d_pre") else "-"
+    return workload(name, title, SILESIA, {
+        p: [binary, mode, str(iters), archives, *SILESIA]
+        for p, binary in (("liblz4", "bin/lz4-c"), ("blood", "bin/lz4-blood"), ("iron", "bin/iron_lz4_files"))}, iters)
 
 
 SINGLE_PURPOSE = "Iron's program does this one job; the reference is a general tool that reads its pattern or filter when it starts"
@@ -165,6 +176,20 @@ SUITES = {
             zlib_workload("compress-1", "Compress the Silesia corpus, level 1", 1, 1, "zc"),
             zlib_workload("compress-6", "Compress the Silesia corpus, level 6", 1, 6, "zc"),
             zlib_workload("compress-9", "Compress the Silesia corpus, level 9", 1, 9, "zc"),
+        ],
+    },
+    "lz4": {
+        "title": "LZ4 on whole buffers",
+        "programs": {
+            "liblz4": c_library("liblz4", "lz4-c", "-O3 -DNDEBUG {march}"),
+            "blood": blood("Blood", "lz4-blood"),
+            "iron": iron("iron_lz4_files"),
+        },
+        "workloads": [
+            lz4_workload("lz4-block-decompress", "Decompress the Silesia corpus, blocks", 10, "bd_pre"),
+            lz4_workload("lz4-block-compress", "Compress the Silesia corpus to blocks", 3, "bc"),
+            lz4_workload("lz4-frame-decompress", "Decompress the Silesia corpus, frames", 5, "fd_pre"),
+            lz4_workload("lz4-frame-compress", "Compress the Silesia corpus to frames", 2, "fc"),
         ],
     },
 }

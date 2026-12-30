@@ -36,6 +36,7 @@ for Linux x86-64
 | json filter and json stream, other ways to read | the same | `json_filter_modes.iron`, `json_stream_modes.iron`: `lent` (`JsonReader.parse`, keys and strings lent), `stream` (`JsonReader.stream`), `stream-lent` (both), `doc` (`JsonDoc.vector` and its tree). No suite of `suites.py`: run by hand, `bin/iron_json_filter_modes MODE FILE` and `bin/iron_json_stream_modes MODE FILE PASSES` |
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
 | inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `gzip_files.iron`, `Gzip` |
+| lz4 | `benches/lz4`: the same files as blocks and as frames, 2 to 10 passes, against liblz4 1.10.0 | `lz4_files.iron`, `Lz4.compress_block` and its companions |
 
 Blood's programs are built from its sources, unchanged, with the flags of its
 own runs. Iron's are built with `ironc build --release` and written the plain
@@ -57,6 +58,12 @@ way, with the standard library where it has the piece.
   (67.51 MB) for the zlib rows.
 - **The output buffer.** Blood's driver decompresses into one buffer that it
   keeps; `Gzip.decompress` returns a new String each time.
+- **lz4.** The three programs do the same work into one buffer that they
+  keep, and all of Iron's is Iron (`src/stdlib/compress.iron`). Iron's blocks
+  and frames are byte for byte those of `LZ4_compress_default` and of
+  `LZ4F_compressFrame` with blocks of 4 MiB; `build.sh` compares them. The
+  blocks of the C program, which goes through `LZ4_compress_fast_continue`,
+  and of Blood are 176 bytes longer in all.
 - **Floats.** `to_float` works on a String, so Iron's program splits the file
   into Strings once and parses those in every pass. Blood's keeps one buffer
   and views of it. The time of both includes reading the file once.
