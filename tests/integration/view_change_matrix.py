@@ -2,8 +2,8 @@
 """The matrix of #2745: how a list is changed by how it is reached, while a
 view of it is in use.
 
-Columns, the change: every method in LIST_CHANGES of borrow_builtins.c, an
-element assigned (`xs[0] = v`) and the list assigned (`xs = [...]`).
+Columns, the change: every method METHODS of borrow_builtins.c says
+changes a list, an element assigned (`xs[0] = v`) and the list assigned (`xs = [...]`).
 Rows, how the list is reached: ROWS below. Three views: the bytes of a
 String element, a view of a list of Strings, a view of a list of numbers.
 
@@ -20,7 +20,7 @@ E0370 is an error of every build, so a `break` cell cannot be built to show
 that it reads freed memory; `set_unchecked` and `free` did in a default
 build before they were changes (#2745).
 
-A method added to LIST_CHANGES fails this test until it is a column here or
+A change of a list added to METHODS fails this test until it is a column here or
 is named in NOT_A_CHANGE with the reason.
 
 Usage: view_change_matrix.py IRONC REPOSITORY [--keep DIR]
@@ -33,7 +33,7 @@ import subprocess
 import sys
 import tempfile
 
-# In LIST_CHANGES, and not a change that ends a view when it is called.
+# A change in METHODS, and not a change that ends a view when it is called.
 NOT_A_CHANGE = {
     "view_mut": "a writable view alone does not end the other views (manual 2.3.1)",
     "spare": "takes a view of new room; borrow/view_list_spare_* hold it",
@@ -208,12 +208,11 @@ def check_program(ironc, work, row, view, group):
 
 
 def uncovered(repository):
-    """The methods of LIST_CHANGES that have no column and no reason."""
+    """The changes of a list that have no column and no reason."""
     with open(os.path.join(repository, "src", "analyzer", "borrow_builtins.c")) as f:
-        m = re.search(r"LIST_CHANGES\[\] = \{(.*?)\};", f.read(), re.S)
-    names = re.findall(r'"(\w+)"', m.group(1)) if m else []
+        names = re.findall(r'\{ L, "(\w+)", true \}', f.read())
     if len(names) < 10:
-        return ["LIST_CHANGES was not read out of borrow_builtins.c"]
+        return ["the changes of METHODS were not read out of borrow_builtins.c"]
     return [f"list method `{n}` changes a list and has no column in OPS and no reason in "
             "NOT_A_CHANGE" for n in names if n not in OPS and n not in NOT_A_CHANGE]
 

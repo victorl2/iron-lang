@@ -4,8 +4,7 @@
 // reach another element of `xs`: by an index that is not the loop
 // variable, by a loop over the list, by giving the list or what holds it
 // to a call (#2215). The loop variable is the loop's: a binding of the
-// same name declared in the body is not, and a body that assigns it has
-// no element of its own. A parallel `for` inside the body is run by every
+// same name declared in the body is not. A parallel `for` inside the body is run by every
 // turn, so its own element is the outer turn's only when the outer loop
 // variable is an index of it too.
 //
@@ -87,10 +86,11 @@ func main() {
         }
     }
 
-    // The loop variable assigned: no element is the turn's own.
+    // A mutable copy of the loop variable is not the turn's index.
     for i in range(4) parallel {
-        xs[i] = 1 // E0208
-        i = 2
+        var j = i
+        j = 2
+        xs[j] = 1 // E0208
     }
 
     // A parallel `for` in the body: every outer turn runs it.

@@ -67,4 +67,18 @@ void iron_lir_keep_used_implementors(const IronLIR_Module *module, Iron_IfaceReg
  * removed. */
 int iron_lir_prune_unused_types(IronLIR_Module *module, const Iron_IfaceRegistry *ifaces);
 
+/* The types some functions of a module use, collected as they are given,
+ * for a pass that runs before iron_lir_prune_unreachable and has to tell
+ * which functions the program can run (#3098). The implementors of an
+ * interface are not walked: the function that makes one uses its type. */
+typedef struct IronLIR_TypeUse IronLIR_TypeUse;
+IronLIR_TypeUse *iron_lir_type_use_new(void);
+void iron_lir_type_use_add(IronLIR_TypeUse *use, const IronLIR_Module *module, const IronLIR_Func *fn);
+/* Whether something may run `fn` without a call that names it, as the code
+ * of a value of a type in use: its hook (drop, copy, hash, equals,
+ * to_string), or a method an interface in use declares. True also for
+ * one with no declared type before it, a builtin type's. */
+bool iron_lir_type_use_runs(IronLIR_TypeUse *use, const IronLIR_Func *fn);
+void iron_lir_type_use_free(IronLIR_TypeUse *use);
+
 #endif /* IRON_LIR_REACH_H */
