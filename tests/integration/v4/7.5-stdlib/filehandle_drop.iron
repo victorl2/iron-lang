@@ -64,5 +64,5 @@ func main() {
         }
     }
     println("done")
-    IO.delete_file("iron_fh_drop.txt")
+    IO.remove("iron_fh_drop.txt")
 }
