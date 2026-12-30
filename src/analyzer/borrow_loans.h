@@ -64,6 +64,13 @@ typedef struct Iron_LoanCallEffect {
 /* A direct rc argument keeps its local identity across this call. */
 bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node *call,
                              const Iron_Node *id);
+/* The same, but a library function may use globals: the caller asks what they
+ * hold. (Not for what the table of results keeps: no key has their types.) */
+bool iron_loan_rc_handed_nowhere(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                                 const Iron_Node *id);
+/* The same of a built-in method of a map, a set or a StringBuilder called
+ * on the handle `id`, which has no summary to ask. */
+bool iron_loan_rc_table_call(const Iron_Node *call, const Iron_Node *id);
 
 /* A call from which B7 can receive a handle independently of the
  * caller's existing handles. It supplies identity only. */
