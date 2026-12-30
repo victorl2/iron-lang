@@ -683,8 +683,8 @@ match IO.move_file("asset-copy.bin", "archive.bin", false) {
 ```
 
 The operations are `read_file`, `read_file_max`, `read_lines`, `write_file`,
-`append_file`, `file_info`, `copy_file`, `move_file`, `create_dir`,
-`delete_file` and `list_files`. `read_file_max` refuses a file larger than
+`append_file`, `file_info`, `copy_file`, `move_file`, `<!-- unreleased -->make_dir<!-- /unreleased --><!-- released: create_dir -->`,
+`<!-- unreleased -->remove<!-- /unreleased --><!-- released: delete_file -->` and `<!-- unreleased -->list_dir`, `remove_dir_all`, `write_atomic<!-- /unreleased --><!-- released: list_files -->`. `read_file_max` refuses a file larger than
 the caller's limit before allocating (`IOError.TooLarge`, with the limit).
 Writes surface open, write, flush, and close errors; a full disk is
 `IOError.DiskFull` with the number of bytes that reached the file. `copy_file`
