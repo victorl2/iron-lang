@@ -14,8 +14,19 @@
 /* Room for any path the system accepts (PATH_MAX on Linux is 4096). */
 #define IRON_TLS_NAME_MAX 4097
 
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot tls_last_slot;
+#define tls_last (*(Iron_TlsError *)iron_task_slot(&tls_last_slot, sizeof(Iron_TlsError)))
+#else
 static _Thread_local Iron_TlsError tls_last;
+#endif
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct { char text[IRON_TLS_NAME_MAX]; } TlsLastName;
+static IronTaskSlot tls_last_name_slot;
+#define tls_last_name (((TlsLastName *)iron_task_slot(&tls_last_name_slot, sizeof(TlsLastName)))->text)
+#else
 static _Thread_local char tls_last_name[IRON_TLS_NAME_MAX];
+#endif
 
 Iron_TlsError iron_tls_error_of_kind(int kind) {
     Iron_TlsError error;

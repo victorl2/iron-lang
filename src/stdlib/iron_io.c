@@ -44,7 +44,12 @@ static char *io_path_cstr(Iron_String path) {
  * after the call and returns it as the IOError of the operation's Result.
  * For a copy or a move, io_on_destination says which of the two paths the
  * failure is about. */
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot io_on_destination_slot;
+#define io_on_destination (*(bool *)iron_task_slot(&io_on_destination_slot, sizeof(bool)))
+#else
 static _Thread_local bool io_on_destination = false;
+#endif
 
 static void io_begin(void) {
     iron_io_error_set(0, 0, 0);
@@ -210,7 +215,12 @@ Iron_String Iron_io__list(Iron_String dir_path) {
  * length and with its bytes as read (a zero byte included). At the end of
  * the input there is no line: Iron_io__input_ended() then says so, and
  * IO.read_line() is null. A last line without a line ending is a line. */
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot io_input_ended_slot;
+#define io_input_ended (*(bool *)iron_task_slot(&io_input_ended_slot, sizeof(bool)))
+#else
 static _Thread_local bool io_input_ended = false;
+#endif
 
 Iron_String Iron_io__read_line(void) {
     io_input_ended = false;

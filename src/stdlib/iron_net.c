@@ -168,7 +168,12 @@ typedef struct IronNetLast {
     char        endpoint[IRON_NET_ENDPOINT_CAP]; /* numeric address, "": not known */
 } IronNetLast;
 
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot net_last_slot;
+#define net_last (*(IronNetLast *)iron_task_slot(&net_last_slot, sizeof(IronNetLast)))
+#else
 static _Thread_local IronNetLast net_last;
+#endif
 
 static void net_last_begin(void) {
     net_last.code = 0;

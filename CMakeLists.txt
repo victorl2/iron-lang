@@ -3513,6 +3513,15 @@ if(NOT WIN32)
         set_tests_properties(test_schedule_seed PROPERTIES
             LABELS "integration" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "schedule_seed OK")
+        # IRON_TASKS=virtual: tasks that share a few OS threads (#3655).
+        add_test(
+            NAME test_virtual_tasks
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/virtual_tasks.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_virtual_tasks PROPERTIES
+            LABELS "integration" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "virtual_tasks OK")
         # The jobs of a pool that several threads submit, in 100 interleavings
         # (#3580).
         add_test(

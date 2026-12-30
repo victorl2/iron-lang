@@ -71,13 +71,28 @@ static int s_iron_panic_format = 0;
  *   the first store of a self.field in an init body pushes the entry the
  *   frame of the init has for it, and the init puts the head back on return;
  *   on panic, iron_init_cleanup_run_and_clear pops each and calls drop_fn. */
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct {
+    const char *cause, *file, *rule;
+    int line;
+} PanicTl;
+_Static_assert(sizeof(PanicTl) <= sizeof(IronTlPanic), "fits");
+#define PANIC_TL ((PanicTl *)(void *)&iron_tl()->panic)
+#define s_dtor_cause (PANIC_TL->cause)
+#define s_dtor_file  (PANIC_TL->file)
+#define s_dtor_rule  (PANIC_TL->rule)
+#define s_dtor_line  (PANIC_TL->line)
+#else
 _Thread_local IronInitCleanupEntry *iron_init_cleanup_top = NULL;
 _Thread_local bool iron_in_destructor = false;
+#endif
 
 /* A panic raised while a destructor runs is reported as "destructor
  * panicked" with the type being destroyed; the panic that caused it and
  * where it was raised go on the lines after it. */
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local const char *s_dtor_cause;
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
@@ -88,10 +103,12 @@ __attribute__((noreturn))
 #endif
 static void iron_destructor_panic_rule(const char *cause, const char *file, int line,
                                        const char *rule);
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local const char *s_dtor_file;
 static _Thread_local int s_dtor_line;
 static _Thread_local const char *s_dtor_rule;
 _Thread_local const char *iron_current_dropping_type = NULL;
+#endif
 
 /* ── Borrow audit (iron_runtime.h) ─────────────────────────────────────── */
 static const IronBorrowAudit *s_audit;
@@ -349,8 +366,10 @@ void iron_panic_index_oob_unchecked(const char *site_file, int site_line,
  * Text channel:  iron: index out of bounds
  *                  site: <file>:<line>
  *                  index: <I> bound: <B> */
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local const char *iron_list_call_file = NULL;
 _Thread_local int         iron_list_call_line = 0;
+#endif
 
 void iron_panic_index_oob(const char *site_file, int site_line,
                           int64_t index, int64_t bound) {
@@ -1760,7 +1779,9 @@ typedef struct {
     bool        done;     /* released: nothing in it may be assigned */
 } EndingValue;
 
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local bool iron_ending_on = false;
+#endif
 /* The values being ended, outermost first, and among them the parts that
  * have ended of the ones still open. One thread uses it. */
 static EndingValue *s_ending = NULL;
