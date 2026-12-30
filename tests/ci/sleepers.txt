@@ -54,7 +54,7 @@ tests/integration/virtual_tasks/sockets.iron 5
 tests/integration/virtual_tasks.py 5
 tests/leaks/leak_gen.py 2
 tests/leaks/leak_modules.py 12
-tests/lsp/invariant/test_crash_dump_written.sh 4
+tests/lsp/invariant/test_crash_dump_written.sh 1
 tests/lsp/invariant/test_parent_death_detection.sh 3
 tests/lsp/invariant/test_rss_cap_trips_exit_42.sh 1
 tests/lsp/smoke/test_cancel.py 1
