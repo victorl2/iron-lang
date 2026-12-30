@@ -8067,6 +8067,55 @@ static bool receiver_names_type(const Iron_Node *recv) {
     return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE;
 }
 
+/* Calling a callback field reads the function stored there.
+ * The synthesized getter has no parameters of its own. Resolve (o.f)(x)
+ * as a function call before looking for a method named f (#1835, #2644). */
+static Iron_CallExpr *as_field_call(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_Type *recv) {
+    if (!recv || !mc->method || mc->generic_arg_count || receiver_names_type(mc->object))
+        return NULL;
+    if (recv->kind == IRON_TYPE_RC) recv = recv->rc.inner;
+    else if (recv->kind == IRON_TYPE_PTR) recv = recv->ptr.pointee;
+    if (!recv || recv->kind != IRON_TYPE_OBJECT || !recv->object.decl) return NULL;
+    Iron_ObjectDecl *od = recv->object.decl;
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        if (!f || !f->name || strcmp(f->name, mc->method) != 0) continue;
+        Iron_Type *t = f->resolved_type ? f->resolved_type : declared_field_type(ctx, od, f);
+        bool optional = t && t->kind == IRON_TYPE_NULLABLE;
+        if (optional) t = t->nullable.inner;
+        if (!t || t->kind != IRON_TYPE_FUNC) return NULL;
+        /* Keep a method written by the user ahead of a field of the same
+         * name. An accessor synthesized for the field is not such a method. */
+        int count = 0;
+        Iron_MethodDecl **methods = iron_method_index_methods(
+            tc_methods(ctx), od->name, mc->method, &count);
+        for (int j = 0; j < count; j++)
+            if (!methods[j]->is_synth_accessor) return NULL;
+
+        Iron_FieldAccess *field = ARENA_ALLOC(ctx->arena, Iron_FieldAccess);
+        if (!field) iron_oom_abort("function field");
+        *field = (Iron_FieldAccess){ .kind = IRON_NODE_FIELD_ACCESS, .span = mc->span,
+                                    .object = mc->object, .field = mc->method,
+                                    .is_generated = mc->is_generated };
+        Iron_CallExpr call = { .kind = IRON_NODE_CALL, .span = mc->span,
+                               .callee = (Iron_Node *)field, .args = mc->args,
+                               .arg_count = mc->arg_count };
+        _Static_assert(sizeof(call) <= sizeof(*mc), "function call must fit in method call");
+        /* A private field call has its own representation in the
+         * borrow analysis and lowering. Keep it after checking the call.
+         * A getter and a narrowed optional need the field read too. */
+        if (!f->is_pub && !optional) {
+            Iron_CallExpr *tmp = ARENA_ALLOC(ctx->arena, Iron_CallExpr);
+            if (!tmp) iron_oom_abort("function field call");
+            *tmp = call;
+            return tmp;
+        }
+        memcpy(mc, &call, sizeof(call));
+        return (Iron_CallExpr *)mc;
+    }
+    return NULL;
+}
+
 static void report_private_method(TypeCtx *ctx, Iron_MethodDecl *md, Iron_Span at) {
     if (md->is_pub || method_implements_interface(ctx, md->type_name, md->method_name)) return;
     char what[256];
@@ -13671,6 +13720,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
                 break;
             }
+            Iron_CallExpr *fc = as_field_call(ctx, mc, obj_type_mc);
+            if (fc) {
+                result = check_expr_node(ctx, (Iron_Node *)fc);
+                if ((Iron_Node *)fc != node) mc->resolved_type = result;
+                return result;
+            }
             /* A method of the prelude's Result is a call of the function
              * that stands behind it. (Decided on the one check of the
              * receiver: checking it a second time doubled the cost of
@@ -14792,20 +14847,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             if (f && f->name &&
                                 strcmp(f->name, mc->method) == 0) {
                                 is_field_call = true;
-                                /* The call has the field's signature (#196). */
-                                Iron_Type *fty = f->resolved_type;
-                                if (fty && fty->kind == IRON_TYPE_FUNC) {
-                                    if (mc->arg_count != fty->func.param_count) {
-                                        char msg[256];
-                                        snprintf(msg, sizeof(msg),
-                                                 "expected %d argument(s), got %d",
-                                                 fty->func.param_count, mc->arg_count);
-                                        emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span, msg, NULL);
-                                    }
-                                    result = fty->func.return_type
-                                             ? fty->func.return_type
-                                             : iron_type_make_primitive(IRON_TYPE_VOID);
-                                }
                                 break;
                             }
                         }
@@ -14941,27 +14982,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 bool via_rc_ni = obj_type_mc->kind == IRON_TYPE_RC;
                 Iron_Type *obj_ni = via_rc_ni ? obj_type_mc->rc.inner : obj_type_mc;
                 const char *type_name_ni = obj_ni->object.decl->name;
-                /* A func typed field called through the receiver (#196). */
-                {
-                    Iron_ObjectDecl *od_ni = obj_ni->object.decl;
-                    for (int fi = 0; fi < od_ni->field_count; fi++) {
-                        Iron_Field *f = (Iron_Field *)od_ni->fields[fi];
-                        if (!f || !f->name || !mc->method || strcmp(f->name, mc->method) != 0)
-                            continue;
-                        Iron_Type *fty = f->resolved_type;
-                        if (!fty || fty->kind != IRON_TYPE_FUNC) break;
-                        if (mc->arg_count != fty->func.param_count) {
-                            char msg[256];
-                            snprintf(msg, sizeof(msg), "expected %d argument(s), got %d",
-                                     fty->func.param_count, mc->arg_count);
-                            emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span, msg, NULL);
-                        }
-                        result = fty->func.return_type
-                                 ? fty->func.return_type
-                                 : iron_type_make_primitive(IRON_TYPE_VOID);
-                        break;
-                    }
-                }
                 /* A generic method on such a receiver (`make().m(x)`): the
                  * instance, as for an identifier receiver; the template's
                  * own signature names its type parameters. */
@@ -21322,6 +21342,8 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
      * Skip init methods (their return type is Self, always compatible). */
     if (md->is_readonly && !md->is_init && ret_type &&
         ret_type->kind != IRON_TYPE_VOID &&
+        /* The getter reads the stored callback without invoking it. */
+        !(md->is_synth_accessor && ret_type->kind == IRON_TYPE_FUNC) &&
         !is_readonly_compatible_type(ret_type, ctx)) {
         const char *ts = iron_type_to_string(ret_type, ctx->arena);
         char msg[256];
