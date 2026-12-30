@@ -103,6 +103,7 @@ static const OpFact LIST_OPS[] = {
     { "spare",         true,  "the count may be negative", false },
     { "commit",        false, "the count may be outside the spare room", false },
     { "free",          false, NULL, false },
+    { "sort_by",       true,  NULL, false },
     { "map",           true,  NULL, false },
     { "filter",        true,  NULL, false },
     { "reduce",        false, NULL, false },

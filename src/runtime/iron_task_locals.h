@@ -62,6 +62,8 @@ typedef struct IronTaskLocals {
     const char *lent_written_by;
     const char *list_call_file;
     int         list_call_line;
+    const char *assert_file;
+    int         assert_line;
     uint32_t    lent_range_count;
     const char *current_dropping_type;
     struct IronInitCleanupEntry *init_cleanup_top;
