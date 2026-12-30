@@ -13,11 +13,11 @@ fail() { echo "FAIL: $*"; exit 1; }
 # Count the reviewed list and channel summaries as we check them below.
 # The rest are fixed per import set. An unreviewed addition or removal
 # still changes the count (docs/dev/BORROW-STDLIB-STUBS.md).
-# The report has 4 more, which declare nothing: a method of the library that
-# is native, neither `readonly` nor `pure`, changes its object (#2446).
-# raylib.iron sees `Box.free` and `Channel.close` alone.
-DECLARED_ALL=$((19 + 4))
-DECLARED_RAYLIB=$((348 + 2))
+# The report has 3 more beside `Channel.close`, which declare nothing: a method
+# of the library that is native, neither `readonly` nor `pure`, changes its
+# object (#2446). raylib.iron sees `Box.free` alone of them.
+DECLARED_ALL=$((19 + 3))
+DECLARED_RAYLIB=$((348 + 1))
 
 report() {
     local f="$1" out
