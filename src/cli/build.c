@@ -2150,6 +2150,7 @@ static int invoke_clang(const char *c_file, const char *output,
     const IronToolchain *tc = iron_toolchain_get(true);
     if (!tc) return 1;
 #ifdef _WIN32
+    (void)cut;   /* no program is cut into units here */
     const char *clang_path = iron_toolchain_tool(tc, "clang-cl");
 #else
     const char *clang_path = iron_toolchain_tool(tc, "clang");

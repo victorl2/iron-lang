@@ -1463,8 +1463,8 @@ static Iron_Result_String_NetError iron_net_read_string(Iron_TcpSocket s, int64_
     /* A read returns what one recv gives, never more than 1 MiB: the
      * buffer is not sized from a large max_bytes (#602). */
     int64_t cap = max_bytes < (int64_t)(1 << 20) ? max_bytes : (int64_t)(1 << 20);
-    uint8_t small[4096];
-    uint8_t *buffer = cap <= (int64_t)sizeof(small) ? small : (uint8_t *)malloc((size_t)cap);
+    uint8_t on_stack[4096];
+    uint8_t *buffer = cap <= (int64_t)sizeof(on_stack) ? on_stack : (uint8_t *)malloc((size_t)cap);
     if (!buffer) {
         out.v1 = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
         return out;
@@ -1476,7 +1476,7 @@ static Iron_Result_String_NetError iron_net_read_string(Iron_TcpSocket s, int64_
     }
     if (received.v1.code == 0 && received.v0 == 0) *ended = true;
     out.v1 = received.v1;
-    if (buffer != small) free(buffer);
+    if (buffer != on_stack) free(buffer);
     return out;
 }
 
