@@ -7,6 +7,7 @@
 #include "analyzer/borrow_summary.h"
 
 struct Iron_Type;
+struct Iron_Symbol;
 
 /* Is `n` a number of the type? One that is not is left unknown. */
 bool iron_turn_fits(const struct Iron_Type *t, long long n);
@@ -17,39 +18,39 @@ bool iron_turn_calculated(int op, long long x, long long y, const struct Iron_Ty
 /* `+` for `+=`, and so on; IRON_TOK_EOF for one that is not calculated. */
 int iron_turn_plain_operator(int op);
 
-/* Where a number lies: in a variable from outside the loop, or in a field of
- * the object it holds, `acc.sums.t` (#3937). Such a loop writes nothing but
- * numbers, so each leads to one place for as long as it runs. */
-enum { IRON_NUMBER_FIELDS = 6 };
-typedef struct {
-    const struct Iron_Symbol *sym;
-    const struct Iron_Type   *of;       /* what the variable is */
-    int                       fields;
-    const char               *field[IRON_NUMBER_FIELDS];
-    const struct Iron_Type   *type[IRON_NUMBER_FIELDS];   /* of the field */
-} Iron_NumberPlace;
+/* ── What the loop finds outside ─────────────────────────────────────────── */
 
-/* The caller says what it holds (`known`, `n`; a `Bool` is 0 or 1), and reads
- * there what the loop left in one it writes. */
-typedef struct {
-    Iron_NumberPlace   at;
-    int                same;      /* the first one that is this very place; the caller sets it */
-    bool               truth;     /* a `Bool` */
-    bool               written;
-    bool               known;
-    long long          n;
-} Iron_TurnNumber;
+/* Where a number lies: a variable (`local`, with the caller's number `at`), or
+ * the part `name` of the object `at`. */
+typedef struct { bool local; int at; const char *name; } Iron_NumberPlace;
 
-/* A list of numbers from outside the loop. The caller gives a copy of what is
- * in it (stb_ds), when that is known (`known`), and takes it back. */
+typedef enum {
+    IRON_NUMBER_UNKNOWN,
+    IRON_NUMBER_KNOWN,    /* `n`; a `Bool` is 0 or 1 */
+    IRON_NUMBER_OBJECT    /* the object or the list `obj`, or a handle to it */
+} Iron_NumberKind;
+typedef struct { Iron_NumberKind kind; long long n; int obj; } Iron_NumberValue;
+
+/* An element of a list of numbers. */
 typedef struct { long long n; bool known; } Iron_ListNumber;
+
+/* What the caller is asked for, once each. An object has one number, whatever
+ * way leads to it. The first two and `element` are false when what is there
+ * may be read (as `v` says) and not written. */
 typedef struct {
-    Iron_NumberPlace         at;
-    const struct Iron_Type  *type;      /* of the list */
-    int                      same;
-    bool                     written, known;
-    Iron_ListNumber         *in;
-} Iron_TurnList;
+    void *run;
+    bool (*variable)(void *run, const struct Iron_Symbol *sym, const struct Iron_Type *type, Iron_NumberPlace *p, Iron_NumberValue *v);
+    bool (*field)(void *run, int obj, const char *name, const struct Iron_Type *type, Iron_NumberValue *v);
+    /* An element of a list of objects or of lists, and how many it has (-1). */
+    bool (*element)(void *run, int obj, int k, const struct Iron_Type *type, Iron_NumberValue *v);
+    int  (*length)(void *run, int obj);
+    /* A copy of what is in a list of numbers (stb_ds); false: not known. */
+    bool (*numbers)(void *run, int obj, const struct Iron_Type *list, Iron_ListNumber **in);
+} Iron_NumberSource;
+
+/* What the loop named, and left there. */
+typedef struct { Iron_NumberPlace at; bool truth, written, known; long long n; } Iron_NumberLeft;
+typedef struct { int obj; const struct Iron_Type *type; bool written, known; const Iron_ListNumber *in; } Iron_ListLeft;
 
 typedef struct Iron_TurnNumbers Iron_TurnNumbers;
 
@@ -59,16 +60,40 @@ typedef enum {
     IRON_NUMBERS_LOST     /* it ends, and what it leaves is not known */
 } Iron_NumbersEnd;
 
-/* Reads a `for` over a range or over a list of numbers, or a `while`; NULL when it does anything else
- * than to calculate with numbers that lie in variables, in fields and in
- * lists. */
+/* Reads a `for` over a range or a list, or a `while`; NULL when it does
+ * anything else than to calculate with numbers that lie in variables, in
+ * objects and in lists. It is run once. */
 Iron_TurnNumbers *iron_turn_numbers(const Iron_BorrowSummaries *table, const Iron_Node *loop);
 void iron_turn_numbers_free(Iron_TurnNumbers *t);
-Iron_TurnNumber *iron_turn_numbers_names(Iron_TurnNumbers *t, int *count);
-Iron_TurnList *iron_turn_numbers_lists(Iron_TurnNumbers *t, int *count);
 
 /* Runs it: a `for` from the round `from` on (from that element on). `left`: how many nodes may still
  * be looked at. */
-Iron_NumbersEnd iron_turn_numbers_run(Iron_TurnNumbers *t, long long from, long long to, long long *left);
+Iron_NumbersEnd iron_turn_numbers_run(Iron_TurnNumbers *t, const Iron_NumberSource *source, long long from, long long to, long long *left);
+
+/* The numbers and the lists that it named (stb_ds; the lists have what is in
+ * them until `t` is freed). */
+void iron_turn_numbers_left(const Iron_TurnNumbers *t, Iron_NumberLeft **numbers, Iron_ListLeft **lists);
+
+/* The function that `map`, `filter`, `forEach` or `reduce` (`params`: 2) runs
+ * for each number of a list, read and run like a loop over the list `obj`,
+ * which the function does not write. `so_far`: that of `reduce`; else what each
+ * call returned is put into `gives`, and what it was given into `in` (stb_ds). */
+Iron_TurnNumbers *iron_turn_numbers_stage(const Iron_BorrowSummaries *table, const Iron_Node *fn, int params);
+Iron_NumbersEnd iron_turn_numbers_each(Iron_TurnNumbers *t, const Iron_NumberSource *source, int obj, const struct Iron_Type *list, Iron_ListNumber *so_far,
+                                       Iron_ListNumber **in, Iron_ListNumber **gives, long long *left);
+
+/* ── Methods of a list of numbers ────────────────────────────────────────── */
+
+typedef enum {
+    IRON_LIST_LEN, IRON_LIST_SUM, IRON_LIST_CONTAINS, IRON_LIST_PUSH, IRON_LIST_POP, IRON_LIST_INSERT, IRON_LIST_REMOVE, IRON_LIST_CLEAR,
+    IRON_LIST_SORT, IRON_LIST_REVERSE,
+    IRON_LIST_OTHER
+} Iron_ListMethod;
+
+/* The method with this name and so many arguments. */
+Iron_ListMethod iron_turn_list_method(const char *name, int args);
+/* Does to `in` (stb_ds) what the method does; false when that stops the
+ * program. `gives`: what it returns. */
+bool iron_turn_list_run(Iron_ListMethod is, Iron_ListNumber **in, const struct Iron_Type *elem, const Iron_ListNumber *args, Iron_ListNumber *gives, long long *left);
 
 #endif /* IRON_BORROW_TURN_NUMBERS_H */
