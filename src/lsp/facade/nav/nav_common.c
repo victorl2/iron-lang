@@ -213,6 +213,8 @@ bool ilsp_nav_same_file(const char *filename, const char *document_uri, Iron_Are
     if (!document_uri) return false;
     if (!filename || !*filename || strcmp(filename, document_uri) == 0) return true;
     if (strncmp(filename, "file://", 7) == 0) return false;
+    const char *path = ilsp_nav_uri_to_path(document_uri, arena);
+    if (path && !strcmp(filename, path)) return true;
     const char *uri = ilsp_nav_path_to_uri(filename, arena);
     return uri && strcmp(uri, document_uri) == 0;
 }

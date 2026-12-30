@@ -190,6 +190,7 @@ static void resolve(IronLsp_Server          *server,
 
     if (!target || !ident) goto done;
 
+    bool same = ilsp_nav_same_file(target->span.filename, doc->uri, arena);
     /* NEW Phase 10 VIS-03 (REQUIREMENTS.md:164): gate definition target
      * on cross-module visibility. When requester != decl module AND
      * symbol not visible, return empty result (definition request
@@ -198,7 +199,7 @@ static void resolve(IronLsp_Server          *server,
     {
         const char *decl_path = target->span.filename ? target->span.filename : "";
         const char *requester = (doc && doc->uri) ? doc->uri : "";
-        if (!ilsp_vis_can_see(decl_path, requester, target)) {
+        if (!same && !ilsp_vis_can_see(decl_path, requester, target)) {
             goto done;  /* leaves *out_n == 0 */
         }
         /* Nor what the standard library keeps to itself (E0320), outside
@@ -214,7 +215,7 @@ static void resolve(IronLsp_Server          *server,
         arena, sizeof(*arr), _Alignof(IronLsp_LocationLink));
     if (!arr) goto done;
 
-    if (ilsp_nav_same_file(target->span.filename, doc->uri, arena)) {
+    if (same) {
         arr[0] = link_same_file(doc, ident, target, enc, arena);
     } else {
         IronLsp_IndexEntry *entry = NULL;

@@ -628,6 +628,8 @@ typedef struct IronLsp_CheckedFile {
     char *path;
     char *text;
     size_t len;
+    char *source;  /* document with its package and prelude */
+    Iron_BorrowMode mode;
     size_t retained_bytes;
     Iron_Arena arena;
     Iron_DiagList diags;
@@ -644,6 +646,7 @@ static void release_checked(void *ptr) {
     iron_arena_free(&file->arena);
     free(file->path);
     free(file->text);
+    free(file->source);
     free(file);
 }
 
@@ -668,23 +671,39 @@ static bool checked_matches(const IronLsp_CheckedFile *file, const char *path,
 static IronLsp_CheckedFile *check_file(IronLsp_Server *server, const char *path,
                                        const char *text, size_t len,
                                        const IronLsp_CompileRequest *req, bool allow_hit) {
+    /* Prepare the same input even on a hit. This also establishes this
+     * thread's library origins and pruned declarations: a worker may have
+     * checked the file on another thread or since checked a different
+     * package. Never hold the cache mutex while reading files. */
+    IronLsp_Document input = { .uri = (char *)path, .text = (char *)text, .text_len = len };
+    int prepended = 0;
+    char *source = facade_source(&input, path, &prepended);
+    Iron_BorrowMode mode = facade_borrow_config(path);
     pthread_mutex_lock(&checked_lock);
     uint64_t revision = server->checked_revision;
     IronLsp_CheckedFile *file;
     for (size_t i = 0; allow_hit && i < ILSP_CHECKED_FILE_LIMIT; i++) {
         file = server->checked_files[i];
         if (!file) break;
-        if (!checked_matches(file, path, text, len)) continue;
+        if (!checked_matches(file, path, text, len) || mode != file->mode) continue;
+        if (source != file->source && (!source || !file->source || strcmp(source, file->source)))
+            continue;
         memmove(server->checked_files + 1, server->checked_files, i * sizeof(file));
         server->checked_files[0] = file;
         atomic_fetch_add(&file->refs, 1);
         pthread_mutex_unlock(&checked_lock);
+        free(source);
         return file;
     }
     pthread_mutex_unlock(&checked_lock);
 
     file = calloc(1, sizeof(*file));
-    if (!file) return NULL;
+    if (!file) {
+        free(source);
+        return NULL;
+    }
+    file->source = source;
+    file->mode = mode;
     atomic_init(&file->refs, 1);
     file->arena = iron_arena_create(64 * 1024);
     file->diags = iron_diaglist_create();
@@ -697,12 +716,16 @@ static IronLsp_CheckedFile *check_file(IronLsp_Server *server, const char *path,
     memcpy(file->text, text, len);
     file->text[len] = 0;
     file->len = len;
-    IronLsp_Document input = { .uri = file->path, .text = file->text, .text_len = len };
+    input.uri = file->path;
+    input.text = file->text;
     IronLsp_CompileRequest analysis = req ? *req : (IronLsp_CompileRequest){0};
     analysis.borrow_out = &file->borrow;
-    file->program = facade_analyze(&input, &analysis, &file->arena, &file->diags);
+    iron_stdlib_elide_request(true);
+    file->program = facade_analyze_source(&input, source, prepended, &analysis,
+                                          &file->arena, &file->diags);
+    iron_stdlib_elide_request(false);
 
-    file->retained_bytes = len;
+    file->retained_bytes = len + (source ? strlen(source) + 1 : 0);
     for (Iron_ArenaChunk *chunk = file->arena.first; chunk; chunk = chunk->next)
         file->retained_bytes += chunk->capacity;
     IronLsp_CheckedFile *evicted[ILSP_CHECKED_FILE_LIMIT];
