@@ -90,9 +90,9 @@ OTHERS = {'fire': (True, 'fire()'), 'stmt': (True, 'cur.v += 1'), 'peek': (False
 
 def refused(kind, way, place, other, beside):
     """Correct programs that are refused, by rules that were there before: a
-    closure that a callee made and a task uses is any of its type, and a write of the global's
+    closure that a callee made is any of its type, for a task or a global, and a write of the global's
     object in the statement itself is compared by the type of the object."""
-    return kind != 'race' and way == 'made' and not beside or kind == 'own' and other == 'stmt' and place != 'callee'
+    return kind != 'race' and way == 'made' and (not beside or kind == 'own' and other == 'peek') or kind == 'own' and other == 'stmt' and place != 'callee'
 
 
 def pad(text, n=4):
