@@ -1,0 +1,25 @@
+-- #3806: an error in every build, with the checker off too. A part of the tuple that a call
+-- made is the object of the global, the same one in every turn, and the
+-- builder is corrupted.
+object Page {
+    var v: StringBuilder
+    init() {
+        self.v = StringBuilder.new()
+    }
+}
+
+val pages: [shared Page] = [shared Page(), shared Page()]
+
+func both(h: shared Page) -> (shared Page, shared Page) { return (h, shared Page()) }
+
+func add(i: Int) {
+    val (a, b) = both(pages[0])
+    a.v.push_str("x")
+}
+
+func main() {
+    for i in range(200000) parallel {
+        add(i)
+    }
+    println("{pages[0].v.len()}")
+}

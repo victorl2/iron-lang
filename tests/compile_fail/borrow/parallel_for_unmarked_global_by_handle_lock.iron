@@ -1,0 +1,33 @@
+-- #3835: an error in every build, with the checker off too. The handles lead
+-- to two objects and so to two locks: turns 0 and 1 write one string at once.
+object Page {
+    var s: String
+    init() { self.s = "" }
+    func set(i: Int) { self.s = "a string long enough to be on the heap {i}" }
+}
+
+object Safe {
+    val m: Mutex[Int]
+    init() { self.m = Mutex(0) }
+}
+
+val left = shared Safe()
+val right = shared Safe()
+val page = shared Page()
+
+func turn(i: Int) {
+    if i % 2 == 0 {
+        val g = left.m.lock()
+        page.set(i)
+    } else {
+        val g = right.m.lock()
+        page.set(i)
+    }
+}
+
+func main() {
+    for i in range(8) parallel {
+        for r in range(200000) { turn(i) }
+    }
+    println("{page.s.len()}")
+}

@@ -1,0 +1,23 @@
+-- #3818: an error in every build, with the checker off too. Each turn picks one of
+-- two elements, so turns 0 and 2 write one string at once and the heap is
+-- corrupted.
+object Page {
+    var s: String
+    init() { self.s = "" }
+    func set(i: Int) { self.s = "a string long enough to be on the heap {i}" }
+}
+
+val pages: [shared Page] = [shared Page(), shared Page()]
+
+func poke(h: shared Page, i: Int) { h.set(i) }
+
+func add(i: Int) {
+    if i % 2 == 0 { poke(pages[0], i) } else { poke(pages[1], i) }
+}
+
+func main() {
+    for i in range(8) parallel {
+        for r in range(200000) { add(i) }
+    }
+    println("{pages[0].s.len()}")
+}
