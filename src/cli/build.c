@@ -2550,7 +2550,8 @@ static int invoke_clang(const char *c_file, const char *output,
 
 /* IRON_TASKS: what a task runs on. "threads" (or unset): an OS thread each.
  * "virtual": a stack of its own on one of a few OS threads
- * (docs/dev/virtual-threads.md, #3655), so far on Linux for x86-64 only. It
+ * (docs/dev/virtual-threads.md, #3655), so far on Linux for x86-64 only: the
+ * runtime also compiles for arm64, but has not been run there yet. It
  * is a define of the runtime and the program, so it is in the keys of the
  * caches like every flag. */
 static bool read_tasks_mode(IronBuildOpts opts) {

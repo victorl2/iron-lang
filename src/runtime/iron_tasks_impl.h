@@ -31,6 +31,7 @@
 #include <stddef.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
+#include "iron_tasks_switch.h"
 
 #if defined(__has_feature)
 #if __has_feature(thread_sanitizer)
@@ -303,7 +304,6 @@ static inline IronVt *vt_here(void) {
  * channel, its lock) is in its cache. Nothing is lost when it goes on
  * instead: a carrier that looks for work keeps looking until the time is
  * over, and takes the task then. */
-static uint64_t vt_ticks(void) { return __builtin_ia32_rdtsc(); }
 #define VT_HERS 50000
 
 static bool left_long(const VtQueue *q) {
@@ -337,57 +337,7 @@ static IronVt *queue_pop(VtQueue *q) { return queue_take(q, false); }
 
 /* ── The switch ──────────────────────────────────────────────────────────── */
 
-/* Saves what a call keeps (the control words of the floating point units
- * too) on the stack that is left and its pointer in *from. A debugger
- * unwinds through it: both stacks look the same at each instruction. */
-__attribute__((naked, noinline)) static void vt_switch(void **from, void *to) {
-    __asm__(
-        "pushq %rbp\n\t"
-        ".cfi_adjust_cfa_offset 8\n\t.cfi_rel_offset %rbp, 0\n\t"
-        "pushq %rbx\n\t"
-        ".cfi_adjust_cfa_offset 8\n\t.cfi_rel_offset %rbx, 0\n\t"
-        "pushq %r12\n\t"
-        ".cfi_adjust_cfa_offset 8\n\t.cfi_rel_offset %r12, 0\n\t"
-        "pushq %r13\n\t"
-        ".cfi_adjust_cfa_offset 8\n\t.cfi_rel_offset %r13, 0\n\t"
-        "pushq %r14\n\t"
-        ".cfi_adjust_cfa_offset 8\n\t.cfi_rel_offset %r14, 0\n\t"
-        "pushq %r15\n\t"
-        ".cfi_adjust_cfa_offset 8\n\t.cfi_rel_offset %r15, 0\n\t"
-        "subq $8, %rsp\n\t"
-        ".cfi_adjust_cfa_offset 8\n\t"
-        "stmxcsr (%rsp)\n\t"
-        "fnstcw 4(%rsp)\n\t"
-        "movq %rsp, (%rdi)\n\t"
-        "movq %rsi, %rsp\n\t"
-        "ldmxcsr (%rsp)\n\t"
-        "fldcw 4(%rsp)\n\t"
-        "addq $8, %rsp\n\t"
-        ".cfi_adjust_cfa_offset -8\n\t"
-        "popq %r15\n\t"
-        ".cfi_adjust_cfa_offset -8\n\t.cfi_restore %r15\n\t"
-        "popq %r14\n\t"
-        ".cfi_adjust_cfa_offset -8\n\t.cfi_restore %r14\n\t"
-        "popq %r13\n\t"
-        ".cfi_adjust_cfa_offset -8\n\t.cfi_restore %r13\n\t"
-        "popq %r12\n\t"
-        ".cfi_adjust_cfa_offset -8\n\t.cfi_restore %r12\n\t"
-        "popq %rbx\n\t"
-        ".cfi_adjust_cfa_offset -8\n\t.cfi_restore %rbx\n\t"
-        "popq %rbp\n\t"
-        ".cfi_adjust_cfa_offset -8\n\t.cfi_restore %rbp\n\t"
-        "retq\n\t");
-}
-
-__attribute__((noreturn, used)) static void vt_main(IronVt *v);
-
-/* The first frame of a task: nothing called it. */
-__attribute__((naked, noinline)) static void vt_entry(void) {
-    __asm__(".cfi_undefined %rip\n\t"
-            "movq %r12, %rdi\n\t"
-            "callq *%r13\n\t"
-            "ud2\n\t");
-}
+__attribute__((noreturn, used)) static void vt_main(void *task);
 
 static __attribute__((noinline, unused)) void *vt_carrier_mark(void) {
     __asm__ volatile("");
@@ -411,7 +361,8 @@ static __attribute__((noinline)) void vt_leave(IronVt *v, int why) {
 #endif
 }
 
-static void vt_main(IronVt *v) {
+static void vt_main(void *task) {
+    IronVt *v = task;
 #ifdef VT_ASAN
     __sanitizer_finish_switch_fiber(NULL, &v->carrier->bottom, &v->carrier->size);
 #endif
@@ -444,10 +395,20 @@ static void vt_main(IronVt *v) {
 static uint64_t vt_valgrind(uint64_t request, uint64_t a, uint64_t b) {
     volatile uint64_t args[6] = { request, a, b, 0, 0, 0 };
     uint64_t result = 0;
+#if defined(__x86_64__)
     __asm__ volatile("rolq $3, %%rdi; rolq $13, %%rdi\n\t"
                      "rolq $61, %%rdi; rolq $51, %%rdi\n\t"
                      "xchgq %%rbx, %%rbx"
                      : "=d"(result) : "a"(&args[0]), "0"(result) : "cc", "memory");
+#else
+    register uint64_t x3 __asm__("x3") = 0;
+    register volatile uint64_t *x4 __asm__("x4") = args;
+    __asm__ volatile("ror x12, x12, #3\n\tror x12, x12, #13\n\t"
+                     "ror x12, x12, #51\n\tror x12, x12, #61\n\t"
+                     "orr x10, x10, x10"
+                     : "+r"(x3) : "r"(x4) : "cc", "memory");
+    result = x3;
+#endif
     return result;
 }
 
@@ -510,19 +471,7 @@ static void stack_take(Carrier *c, IronVt *v) {
     l->id = v->id;
     v->locals = l;
 
-    uint64_t *sp = (uint64_t *)(void *)l;
-    *--sp = 0;                      /* (vt_entry starts on a multiple of 16) */
-    *--sp = 0;
-    *--sp = (uint64_t)(uintptr_t)vt_entry;
-    *--sp = 0;                                  /* rbp */
-    *--sp = 0;                                  /* rbx */
-    *--sp = (uint64_t)(uintptr_t)v;             /* r12 */
-    *--sp = (uint64_t)(uintptr_t)vt_main;       /* r13 */
-    *--sp = 0;                                  /* r14 */
-    *--sp = 0;                                  /* r15 */
-    --sp;
-    __asm__ volatile("stmxcsr (%0)\n\tfnstcw 4(%0)" : : "r"(sp) : "memory");
-    v->sp = sp;
+    v->sp = vt_first_frame(l, vt_main, v);
 }
 
 static void stack_give(Carrier *c, IronVt *v) {
@@ -1044,7 +993,7 @@ static void *carrier_main(void *arg) {
             }
             int rounds = c->searching && !iron_sched_on && !c->to_fd ? 40 : 0;
             for (int i = 0; i < rounds && !v; i++) {
-                for (int k = 0; k < 16; k++) __builtin_ia32_pause();
+                for (int k = 0; k < 16; k++) vt_pause();
                 if (!work_visible()) {
                     fds_look(false);
                     if (!work_visible()) continue;
@@ -1653,6 +1602,71 @@ static void vt_print_waits(void) {
     }
 }
 
+/* ── For a debugger ──────────────────────────────────────────────────────── */
+
+/* `call (void)iron_tasks_dump()` in a program that a debugger has stopped:
+ * every task, what it does, and where one that is not running goes on. It
+ * takes no lock, since the thread that has it is stopped too, so a list may
+ * be in the middle of a change: hence the limits. Not for a program to call. */
+#define DUMP_MOST 100000
+
+static void dump_task(const IronVt *v, const char *what, const void *addr) {
+    fprintf(stderr, "  task %llu '%s' %s", (unsigned long long)v->id, v->name.text, what);
+    if (addr) fprintf(stderr, " %p", addr);
+    if (v->locals && v->sp) {
+        void *pc, *frame, *stack;
+        vt_frame_at(v->sp, &pc, &frame, &stack);
+        fprintf(stderr, "  pc=%p sp=%p fp=%p", pc, stack, frame);
+    }
+    fputc('\n', stderr);
+}
+
+static int dump_queue(const VtQueue *q, const char *what) {
+    int n = 0;
+    for (const IronVt *v = q->head; v && n < DUMP_MOST; v = v->next, n++) dump_task(v, what, NULL);
+    return n;
+}
+
+#if defined(__has_attribute)
+#if __has_attribute(retain)
+__attribute__((retain))
+#endif
+#endif
+__attribute__((used, noinline)) void iron_tasks_dump(void);
+void iron_tasks_dump(void) {
+    int running = 0, ready = 0, waiting = 0;
+    fprintf(stderr, "iron: tasks\n");
+    for (int i = 0; i < atomic_load(&s_ncarriers) && i < VT_CARRIERS_MAX; i++) {
+        const Carrier *c = atomic_load(&s_carriers[i]);
+        if (!c) continue;
+        const IronVt *v = atomic_load(&c->current);
+        if (v) {
+            fprintf(stderr, "  task %llu '%s' runs on the thread %d%s\n", (unsigned long long)v->id, v->name.text,
+                    atomic_load(&c->clock_known) ? c->tid : 0, atomic_load(&c->in_call) ? ", in a call of C code" : "");
+            running++;
+        }
+        ready += dump_queue(&c->ready, "is ready");
+    }
+    ready += dump_queue(&s_woken, "is ready");
+    ready += dump_queue(&s_new, "has not started");
+    for (int i = 0; i < LOT_QUEUES; i++) {
+        int n = 0;
+        for (const Waiter *w = s_lot[i].head; w && n < DUMP_MOST; w = w->next, n++) {
+            if (!w->vt) continue;
+            dump_task(w->vt, "waits at", w->addr);
+            waiting++;
+        }
+    }
+    for (size_t i = 0; i < s_ntimers; i++) {
+        const Waiter *w = s_timers[i]->waiter;
+        if (!w || w->addr || !w->vt) continue;
+        dump_task(w->vt, "sleeps", NULL);
+        waiting++;
+    }
+    fprintf(stderr, "iron: %d running, %d ready, %d waiting; %llu alive\n", running, ready, waiting,
+            (unsigned long long)atomic_load(&s_live));
+}
+
 static bool waiter_sleep_for(Waiter *w, uint64_t deadline);
 
 /* The caller, in a queue already, sleeps. False: the deadline ended it. */
@@ -1805,7 +1819,7 @@ static __attribute__((noinline)) void mutex_lock_slow(VtMutex *m) {
             if (s == 0 && atomic_compare_exchange_strong_explicit(&m->state, &s, 1, memory_order_acquire,
                                                                   memory_order_relaxed)) return;
             if (s == 2) break;
-            __builtin_ia32_pause();
+            vt_pause();
         }
     }
     for (;;) {

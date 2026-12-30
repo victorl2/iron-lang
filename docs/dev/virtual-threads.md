@@ -118,5 +118,8 @@ in this mode with `IRON_TASKS=virtual` in its environment.
   their races. Races inside OpenSSL are not reported: it keeps state for each
   OS thread, which tasks share in turn.
 - valgrind and the address sanitizer know the stacks.
-- A debugger shows the tasks that run; one that waits is no thread and is not
-  in its list.
+- A debugger lists the tasks that run as threads. For all of them, in a
+  stopped program: `call (void)iron_tasks_dump()` in gdb. It prints each task
+  with what it does, and for one that is not running the registers it goes on
+  with. `set $sp=`, `set $rbp=` and `set $pc=` with these three, then `bt`,
+  shows where it waits; put the old values back before the program goes on.

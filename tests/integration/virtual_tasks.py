@@ -644,6 +644,81 @@ def files(under, flags, carriers, command=()):
             check(f"{exe} on {n}", got == (0, FILES_OUT, ""), str(got))
 
 
+# Tasks in each state, for the list that a debugger can ask for.
+STATES = """
+import time
+
+extern func usleep(us: Int32) -> Int32
+extern func raise(signal: Int32) -> Int32
+
+//iron:noborrow: it takes a number and keeps nothing
+func block(us: Int32) { usleep(us) }
+//iron:noborrow: it takes a number and keeps nothing
+func stop() { raise(5) }
+
+func main() {
+    val never = Channel[Int](1)
+    var tasks: [Task[Void]] = []
+    for i in range(3) {
+        val t = spawn("receives") { val got = never.recv() }
+        tasks.push(t.take())
+    }
+    val s = spawn("sleeper") { Time.sleep(600000) }
+    val c = spawn("in C") { block(600000000) }
+    while true {
+        stop()
+        Time.sleep(1)
+    }
+}
+"""
+
+
+def dumped():
+    if not shutil.which("gdb"):
+        return
+    ok, log = build("states", STATES, "virtual", "-g")
+    check("states builds", ok, log)
+    # The registers of a task that waits are known only after the first answer.
+    p = subprocess.Popen(["gdb", "-q", "-nx", "./states"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, errors="replace",
+                         env=dict(os.environ, IRON_CARRIERS="2", DEBUGINFOD_URLS=""))
+
+    def tell(*commands):
+        text = ""
+        p.stdin.write("".join(c + "\n" for c in commands) + "echo \\n-- that was it\\n\n")
+        p.stdin.flush()
+        for line in p.stdout:
+            text += line
+            if line.startswith("-- that was it"):
+                break
+        return text
+
+    # The program stops again and again: it is asked until each task has got
+    # to where it stays.
+    ready = "iron: 1 running, 0 ready, 4 waiting; 5 alive"
+    text = tell("set pagination off", "set confirm off", "run", "call (void)iron_tasks_dump()")
+    for i in range(10000):
+        if ready in text or "iron: " not in text:
+            break
+        text = tell("continue", "call (void)iron_tasks_dump()")
+    waits = re.findall(r"task \d+ 'receives' waits at 0x[0-9a-f]+  pc=(\S+) sp=(\S+) fp=(\S+)", text)
+    if waits:
+        pc, sp, fp = waits[0]
+        text += tell(f"set $sp={sp}", f"set $rbp={fp}", f"set $pc={pc}", "bt")
+    p.stdin.write("kill\nquit\n")
+    p.stdin.close()
+    p.wait()
+    if "ptrace" in text and "iron: tasks" not in text:
+        return                          # (not allowed here)
+    check("a debugger lists the tasks that wait", len(waits) == 3, text)
+    check("and the one that sleeps", re.search(r"'sleeper' sleeps  pc=0x", text), text)
+    check("and the one in a call of C code", re.search(r"'in C' runs on the thread [1-9]\d*, in a call of C code", text), text)
+    check("and counts them", ready in text, text)
+    check("and shows where one waits", "vt_main" in text and "vt_entry" in text, text)
+    if "-v" in sys.argv:
+        print(text)
+
+
 def switch():
     ok, log = build("odd", "func main() {}\n", "green")
     check("another value is refused", not ok and "'threads' (the default) or 'virtual'" in log, log)
@@ -710,6 +785,7 @@ with tempfile.TemporaryDirectory(prefix="iron-virtual-tasks-") as work:
     reads("as it is", "")
     sockets("as it is", "", ("1", "2", "16"), times=5)
     files("as it is", "", ("1", "2", "16"))
+    dumped()
     switch()
     schedules()
     sanitized()

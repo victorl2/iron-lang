@@ -23,8 +23,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#if !defined(__linux__) || !defined(__x86_64__)
-#error "IRON_TASKS=virtual: tasks as virtual threads are there on Linux x86-64 only (#3655)"
+#if !defined(__linux__) || !(defined(__x86_64__) || defined(__aarch64__))
+#error "IRON_TASKS=virtual: tasks as virtual threads are there on Linux only, for x86-64 and arm64 (#3655)"
 #endif
 
 struct IronVt;
@@ -84,6 +84,8 @@ typedef struct IronTaskLocals {
 extern _Thread_local IronTaskLocals iron_tl_own;
 extern _Thread_local intptr_t       iron_tl_delta;
 
+#if defined(__x86_64__)
+#define IRON_TL_WORK(t, u) "=&r"(t)
 #if defined(__PIC__) && !defined(__PIE__)
 #define IRON_TL_ADDRESS                                  \
     "movq iron_tl_own@gottpoff(%%rip), %0\n\t"           \
@@ -97,18 +99,44 @@ extern _Thread_local intptr_t       iron_tl_delta;
     "leaq iron_tl_own@tpoff(%0), %0"
 #define IRON_TL_DISTANCE "addq %%fs:iron_tl_delta@tpoff, %0"
 #endif
+#elif defined(__PIC__) && !defined(__PIE__)
+#define IRON_TL_WORK(t, u) "=&r"(t), "=&r"(u)
+#define IRON_TL_ADDRESS                                  \
+    "mrs %1, tpidr_el0\n\t"                              \
+    "adrp %0, :gottprel:iron_tl_own\n\t"                 \
+    "ldr %0, [%0, :gottprel_lo12:iron_tl_own]\n\t"       \
+    "add %0, %0, %1"
+#define IRON_TL_DISTANCE                                 \
+    "adrp %2, :gottprel:iron_tl_delta\n\t"               \
+    "ldr %2, [%2, :gottprel_lo12:iron_tl_delta]\n\t"     \
+    "ldr %1, [%1, %2]\n\t"                               \
+    "add %0, %0, %1"
+#else
+#define IRON_TL_WORK(t, u) "=&r"(t), "=&r"(u)
+#define IRON_TL_ADDRESS                                  \
+    "mrs %1, tpidr_el0\n\t"                              \
+    "add %0, %1, #:tprel_hi12:iron_tl_own, lsl #12\n\t"   \
+    "add %0, %0, :tprel_lo12_nc:iron_tl_own"
+#define IRON_TL_DISTANCE                                 \
+    "add %2, %1, #:tprel_hi12:iron_tl_delta, lsl #12\n\t" \
+    "ldr %2, [%2, :tprel_lo12_nc:iron_tl_delta]\n\t"     \
+    "add %0, %0, %2"
+#endif
 
 /* The block of whoever runs: a task or an OS thread. */
 static inline __attribute__((always_inline)) IronTaskLocals *iron_tl(void) {
-    IronTaskLocals *own, *t;
-    __asm__ volatile(IRON_TL_ADDRESS "\n\t" IRON_TL_DISTANCE : "=&r"(own), "=&r"(t) : : "cc");
+    IronTaskLocals *own;
+    uintptr_t t __attribute__((unused)), u __attribute__((unused));
+    __asm__ volatile(IRON_TL_ADDRESS "\n\t" IRON_TL_DISTANCE : "=&r"(own), IRON_TL_WORK(t, u) : : "cc");
     return own;
 }
 
 /* The block of the OS thread, also while it runs a task. */
 static inline __attribute__((always_inline)) IronTaskLocals *iron_tl_os(void) {
     IronTaskLocals *own;
-    __asm__ volatile(IRON_TL_ADDRESS : "=&r"(own) : : "cc");
+    uintptr_t t;
+    __asm__ volatile(IRON_TL_ADDRESS : "=&r"(own), "=&r"(t) : : "cc");
+    (void)t;
     return own;
 }
 
