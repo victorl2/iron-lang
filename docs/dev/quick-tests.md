@@ -506,8 +506,7 @@ How far the record itself moves with the machine that takes it is #2509.
 
 The job `quick` of `.github/workflows/quick.yml` runs `scripts/ci/quick.sh`
 on a GitHub-hosted Linux runner for every pull request, with a job limit of
-15 minutes. It does not use the self-hosted runners, whose queue can be an
-hour deep, and it has its own concurrency group, so only a newer push to
+15 minutes. It has its own concurrency group, so only a newer push to
 the same pull request cancels it. It keeps no
 record of passes between runs since #3776: hosted runners differ in
 processor and kernel, which are in the key, so it skipped fixtures in 1 of

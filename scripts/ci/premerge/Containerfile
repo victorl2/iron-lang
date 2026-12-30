@@ -1,0 +1,18 @@
+# Private Linux x86-64 pre-merge suite. Build from the repository root.
+# BASE_IMAGE supplies the Linux build tools, Wine and MinGW-w64.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+# Keep the SDK in this image only. The runtime builder checks the bundle
+# for files from it before it writes an archive (#1797).
+COPY scripts/toolchain/install_winsdk.sh scripts/toolchain/install_windows_builtins.sh /opt/iron-winsdk-install/scripts/toolchain/
+COPY scripts/rt/winsdk.py /opt/iron-winsdk-install/scripts/rt/
+COPY src/cli/toolchain_pins.h /opt/iron-winsdk-install/src/cli/
+RUN /opt/iron-winsdk-install/scripts/toolchain/install_winsdk.sh --accept-license /opt/iron-winsdk \
+    && /opt/iron-winsdk-install/scripts/toolchain/install_windows_builtins.sh /opt/iron-windows-builtins \
+    && rm -rf /opt/iron-winsdk-install
+ENV IRON_WINSDK=/opt/iron-winsdk \
+    IRON_WINDOWS_BUILTINS=/opt/iron-windows-builtins \
+    IRON_WINDOWS_TESTS_REQUIRED=1
+COPY scripts/ci/self-hosted/check-image.sh /usr/local/bin/iron-check-image
+RUN /usr/local/bin/iron-check-image
