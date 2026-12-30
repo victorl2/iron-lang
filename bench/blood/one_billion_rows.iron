@@ -4,17 +4,17 @@
 --
 --     one_billion_rows measurements.txt [tasks]
 --
--- Every task takes shares of the file until none is left, and reads each in
--- pieces into one buffer. A piece is cut into eight parts at the ends of
+-- The file is mapped, and every task takes shares of it until none is left. A
+-- share is taken in pieces. A piece is cut into eight parts at the ends of
 -- lines, and a line of each part is taken at a time, so the eight do not wait
 -- for each other. It is safe Iron and holds for every file of the challenge:
--- up to 10,000 names of 1 to 100 bytes. A file with any other line ends the
--- program with status 2.
+-- up to 10,000 names of 1 to 100 bytes. A file with any other line, and one
+-- that changes while it is read, end the program with status 2.
 import atomic
 import io
 import os
 
-val PIECE = 262144         -- bytes of the file read at a time
+val PIECE = 262144         -- bytes of the file in one piece
 val BUFFER = 262272        -- and what a load may reach past them
 val SHARE = 4194304        -- bytes of the file a task takes at a time
 val LONGEST = 107          -- the bytes of the longest line: `<100 bytes>;-12.3` and its end
@@ -397,73 +397,82 @@ func add_lines(text: Bytes, starts: [Int; 9], slots: ViewMut[Slot], masks: View[
     return (wrong == 0).all()
 }
 
--- Reads the lines that start in [from, to) of the file into `found`.
-func add_share(file: shared FileHandle, from: Int, to: Int, size: Int, var text: [UInt8],
-               slots: ViewMut[Slot], masks: View[UInt8], var found: Found) -> Result[Bool, IOError] {
+-- Takes the lines of the first `size` bytes of `text`, up to `room` bytes, into
+-- `found`: those that start before `room`. The bytes they take, or 0 when one
+-- of them is not a line of the challenge.
+func add_piece(text: Bytes, size: Int, room: Int, slots: ViewMut[Slot], masks: View[UInt8],
+               var found: Found) -> Int {
+    -- the lines that start at `room` or after it belong to the next share
+    var stop = size
+    if room < size {
+        val last = text.slice(room - 1, size).index_of(10)
+        if last != null { stop = room + last }
+    }
+    while stop > 0 and text[stop - 1] != 10 { stop -= 1 }
+    if stop == 0 { return 0 }
+    -- eight parts of about the same size, each from the start of a line
+    var starts: [Int; 9] = [0, 0, 0, 0, 0, 0, 0, 0, stop]
+    for k in range(7) {
+        val cut = stop * (k + 1) / 8
+        val end = text.slice(cut, stop).index_of(10)
+        starts[k + 1] = stop
+        if end != null { starts[k + 1] = cut + end + 1 }
+    }
+    if not add_lines(text, starts, slots, masks, found) { return 0 }
+    return stop
+}
+
+-- Takes the lines that start in [from, to) of the file into `found`. False
+-- when one of them is not a line of the challenge.
+func add_share(file: Bytes, from: Int, to: Int, var end: [UInt8], slots: ViewMut[Slot],
+               masks: View[UInt8], var found: Found) -> Bool {
     var at = from
     if from > 0 {
         -- the line that is under way at `from` belongs to the share before
-        at = from - 1
-        try file.seek(at)
-        val got = try file.read_into(text.view_mut().slice(0, PIECE))
-        val first = text.view().slice(0, got).index_of(10)
-        if first == null { return Result.Ok(at + got == size) }
-        at += first + 1
+        var stop = from - 1 + PIECE
+        if stop > file.len() { stop = file.len() }
+        val first = file.slice(from - 1, stop).index_of(10)
+        if first == null { return stop == file.len() }
+        at = from + first
     }
     while at < to {
-        try file.seek(at)
-        var got = try file.read_into(text.view_mut().slice(0, PIECE))
-        if got == 0 { return Result.Ok(false) }
-        -- a last line without an end is given one
-        if at + got == size and got < PIECE and text[got - 1] != 10 {
-            text[got] = 10
-            got += 1
+        var taken = 0
+        if at + BUFFER <= file.len() {
+            taken = add_piece(file.slice(at, at + BUFFER), PIECE, to - at, slots, masks, found)
+        } else {
+            -- the end of the file is copied to where a load may reach past it
+            -- and a last line without an end can be given one
+            var size = file.len() - at
+            if size > PIECE { size = PIECE }
+            end.view_mut().slice(0, size).copy_from(file.slice(at, at + size))
+            if at + size == file.len() and size < PIECE and end[size - 1] != 10 {
+                end[size] = 10
+                size += 1
+            }
+            taken = add_piece(end.view(), size, to - at, slots, masks, found)
         }
-        -- the lines that start at `to` or after it belong to the next share
-        var stop = got
-        if to - at < got {
-            val last = text.view().slice(to - at - 1, got).index_of(10)
-            if last != null { stop = to - at + last }
-        }
-        while stop > 0 and text[stop - 1] != 10 { stop -= 1 }
-        if stop == 0 { return Result.Ok(false) }
-        -- eight parts of about the same size, each from the start of a line
-        var starts: [Int; 9] = [0, 0, 0, 0, 0, 0, 0, 0, stop]
-        for k in range(7) {
-            val cut = stop * (k + 1) / 8
-            val end = text.view().slice(cut, stop).index_of(10)
-            starts[k + 1] = stop
-            if end != null { starts[k + 1] = cut + end + 1 }
-        }
-        if not add_lines(text.view(), starts, slots, masks, found) { return Result.Ok(false) }
-        at += stop
+        if taken == 0 { return false }
+        at += taken
     }
-    return Result.Ok(true)
+    return true
 }
 
 -- Takes shares of the file until none is left. False when a line is not one
--- of the challenge, or the file cannot be read.
-func add_all(path: String, next: AtomicInt, var found: Found) -> Bool {
-    var text = fill(BUFFER, UInt8(0))
+-- of the challenge.
+func add_all(file: shared MappedFile, next: AtomicInt, var found: Found) -> Bool {
+    var end = fill(BUFFER, UInt8(0))
     var slots = fill(SLOTS, Slot())
     var masks = fill(2 * WIDE, UInt8(0))
     for i in range(WIDE) { masks[i] = 255 }
-    match FileHandle.open(path, OpenMode.Read) {
-        Result.Err(_) -> return false
-        Result.Ok(file) -> {
-            val size = file.size().value_or(0)
-            while true {
-                val from = next.add(SHARE) - SHARE
-                if from >= size { break }
-                var to = from + SHARE
-                if to > size { to = size }
-                match add_share(file, from, to, size, text, slots.view_mut(), masks.view(), found) {
-                    Result.Err(_) -> return false
-                    Result.Ok(good) -> if not good { return false }
-                }
-                found.add_slots(slots.view_mut())
-            }
-        }
+    while true {
+        val from = next.add(SHARE) - SHARE
+        if from >= file.len() { break }
+        var to = from + SHARE
+        if to > file.len() { to = file.len() }
+        file.preload(from, to)
+        if not add_share(file.bytes(), from, to, end, slots.view_mut(), masks.view(), found) { return false }
+        file.unload(from, to)
+        found.add_slots(slots.view_mut())
     }
     return true
 }
@@ -514,7 +523,12 @@ func main(args: [String]) {
     var tasks = OS.cpu_count()
     if args.len() > 0 { path = args[0] }
     if args.len() > 1 { tasks = args[1].to_int_or(1) }
-    val file = path
+    val opened = MappedFile.open(path)
+    if opened.is_err() {
+        val _ = IO.write_stderr("one_billion_rows: {path} cannot be read\n")
+        OS.exit(2)
+    }
+    val file = opened.expect("it is mapped")
     val next = AtomicInt.new(0)
     var running: [Task[Found]] = []
     for i in range(tasks) {
@@ -531,8 +545,12 @@ func main(args: [String]) {
         if not found.good { all.good = false }
         for s in found.stations { val _ = all.add(s.name, s.count, s.sum, s.low, s.high) }
     }
+    if file.close().is_err() {
+        val _ = IO.write_stderr("one_billion_rows: {path} changed while it was read\n")
+        OS.exit(2)
+    }
     if not all.good {
-        val _ = IO.write_stderr("one_billion_rows: {path} cannot be read, or holds a line that is not `station;temperature`\n")
+        val _ = IO.write_stderr("one_billion_rows: {path} holds a line that is not `station;temperature`\n")
         OS.exit(2)
     }
     print_all(all)

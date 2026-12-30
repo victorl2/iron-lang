@@ -71,7 +71,7 @@ it, which was true then. The others are `runtime-c`:
 | Workload | Where the time goes |
 |---|---|
 | `json-filter`, `stream-*`, `typed-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
-| `1brc-*` | the program itself, which is safe Iron; the file is read by the kernel into its buffer |
+| `1brc-*` | the program itself, which is safe Iron; the file is mapped (`iron_io_map.h`) |
 | `sched-*` | starting, waking and awaiting tasks, channels and locks (`iron_threads.c`); the tasks themselves are Iron |
 
 The rows that are `runtime-c` say how fast a program of a user is. They are not evidence of what
