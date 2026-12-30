@@ -22678,6 +22678,9 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 if (same_n < 2) continue;
                 for (ptrdiff_t b = a + 1; b < arrlen(names); b++) {
                     if (strcmp(names[a].name, names[b].name) != 0) continue;
+                    /* A method and an initializer share the same name even
+                     * across patches. The object scan reports E0201. */
+                    if (names[a].md->is_init != names[b].md->is_init) continue;
                     char msg[256];
                     snprintf(msg, sizeof(msg),
                              "conflicting patch definitions for '%s.%s'",
@@ -22700,22 +22703,37 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
         if (!decl || decl->kind != IRON_NODE_OBJECT_DECL) continue;
-        if (iron_generics_is_template(tc_objects(&ctx), decl)) continue;
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)decl;
+        bool template_decl = iron_generics_is_template(tc_objects(&ctx), decl);
 
         /* Two methods (or static functions) of the same name in one object
-         * body reached lowering as two C functions of one name ("function
-         * body is NULL", #673). A type with patches is covered by the
-         * patch conflict scan above. */
+         * body reached lowering as two C functions of one name (#673).
+         * A written init occupies that name too, including on a template
+         * before its first instantiation and across patches (#2524). */
         if (!od->is_patch && od->name) {
             int pn = 0;
             iron_method_index_patches(tc_methods(&ctx), od->name, &pn);
             bool has_patch = pn > 0;
             int tmn = 0;
             Iron_MethodDecl **tms = iron_method_index_type_methods(tc_methods(&ctx), od->name, &tmn);
-            for (int ma = 0; ma < tmn && !has_patch; ma++) {
+            for (int ma = 0; ma < tmn; ma++) {
                 Iron_MethodDecl *a = tms[ma];
-                if (a->is_init || a->is_drop || a->is_copy || a->is_synth_accessor ||
+                if (a->is_init && !a->is_implicit_init) {
+                    for (int fi = 0; fi < od->field_count; fi++) {
+                        Iron_Field *f = (Iron_Field *)od->fields[fi];
+                        if (!f || !f->name || strcmp(f->name, a->method_name) ||
+                            !f->type_ann || f->type_ann->kind != IRON_NODE_TYPE_ANNOTATION ||
+                            !((Iron_TypeAnnotation *)f->type_ann)->is_func)
+                            continue;
+                        Iron_Span at = a->span;
+                        if (!a->is_patch_member && (f->span.line > at.line ||
+                            (f->span.line == at.line && f->span.col > at.col))) at = f->span;
+                        emit_error(&ctx, IRON_ERR_DUPLICATE_DECL, at,
+                                   "an initializer and a function field have the same name",
+                                   "rename the initializer or the field");
+                    }
+                }
+                if (a->is_implicit_init || a->is_drop || a->is_copy || a->is_synth_accessor ||
                     a->is_iface_default)
                     continue;
                 /* Later declarations of the same name come after a in
@@ -22727,19 +22745,24 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 while (at < sn && same[at] != a) at++;
                 for (int mb = at + 1; mb < sn; mb++) {
                     Iron_MethodDecl *b = same[mb];
-                    if (b->is_init || b->is_drop || b->is_copy || b->is_synth_accessor ||
+                    if (b->is_implicit_init || b->is_drop || b->is_copy || b->is_synth_accessor ||
                         b->is_iface_default)
+                        continue;
+                    if (a->is_init == b->is_init && (a->is_init || has_patch || template_decl))
                         continue;
                     char msg[256];
                     snprintf(msg, sizeof(msg), "'%s' declares '%s' twice", od->name,
                              a->method_name);
                     emit_error(&ctx, IRON_ERR_DUPLICATE_DECL, b->span, msg,
-                               "methods and static functions cannot be overloaded: "
-                               "rename one of them");
+                               a->is_init || b->is_init
+                                   ? "rename the initializer or the method"
+                                   : "methods and static functions cannot be overloaded: rename one of them");
                     break;
                 }
             }
         }
+
+        if (template_decl) continue;
 
         /* Duplicate drop/copy detection.
          * Methods are NOT stored on Iron_ObjectDecl (Plan 86 layout) — scan
