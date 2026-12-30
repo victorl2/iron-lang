@@ -3126,6 +3126,77 @@ bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Ir
     return s.found;
 }
 
+/* ── May a node put another value in a place? ────────────────────────────── */
+
+static const Iron_Type *end_type(const Path *p);
+
+typedef struct {
+    Path place;
+    bool under;
+    bool found;
+} ReplaceSink;
+
+/* The steps of the place from `i` on, and those of the change from `j` on: do
+ * they start at one value? */
+static bool replaces_from(const ReplaceSink *s, int i, const Path *q, int j) {
+    const Path *p = &s->place;
+    int pn = p->depth - i, qn = q->depth - j;
+    if (qn > pn && !s->under) return false;
+    for (int k = 0; k < pn && k < qn; k++)
+        if (!step_eq(p->steps[i + k], q->steps[j + k])) return false;
+    return true;
+}
+
+static void replace_sink(void *ctx, const Change *ch) {
+    ReplaceSink *s = ctx;
+    if (s->found || ch->kind == IRON_OPW_CALLS || ch->kind == IRON_OPW_BLOCKS) return;
+    const Path *p = &s->place, *q = &ch->path;
+    if (ch->kind != IRON_OPW_PARAM || p->cut || q->cut) {
+        /* Some global, anything, or a function value nothing is known of. */
+        s->found = true;
+        return;
+    }
+    const Iron_Type *replaced = end_type(q);
+    if (replaced && iron_borrow_type_inert(replaced)) return;
+    /* (What a channel is sent is not in a place under it.) */
+    const Iron_Type *in = referred(replaced);
+    if (q->opaque && in && in->kind == IRON_TYPE_OBJECT && in->object.decl && in->object.decl->name &&
+        strcmp(in->object.decl->name, "Channel") == 0)
+        return;
+    if ((p->self && q->self) ||
+        (p->decl && p->decl == q->decl &&
+         (!p->root || !q->root || p->root == q->root ||
+          (p->root->name && q->root->name && strcmp(p->root->name, q->root->name) == 0)))) {
+        if (replaces_from(s, 0, q, 0)) s->found = true;
+    }
+    if (p->alias < 0 || q->alias < 0) return;
+    for (int i = p->alias; !s->found && i <= p->depth; i++) {
+        const Iron_Type *pt = referred(i < p->depth ? p->types[i] : p->type);
+        for (int j = q->alias; !s->found && j <= q->depth; j++) {
+            /* (The object itself, by no step, is the variable that names it.) */
+            if (j == q->depth && !(s->under && i == p->depth)) continue;
+            const Iron_Type *qt = referred(j < q->depth ? q->types[j] : q->type);
+            if (!pt || !qt || iron_type_equals(pt, qt)) s->found = replaces_from(s, i, q, j);
+        }
+    }
+}
+
+bool iron_borrow_operand_may_replace(const Iron_BorrowSummaries *table, Iron_Node *n,
+                                     const Iron_Node *place, bool under) {
+    ReplaceSink s = { .under = under };
+    if (!n || !path_of(NULL, table, place, &s.place)) return true;
+    if (n->kind != IRON_NODE_ASSIGN && !is_expression(n)) return false;
+    if (n->kind == IRON_NODE_ASSIGN) {
+        /* (An assignment of a pointer or a number is no change for the rest of
+         * this file.) */
+        Path q;
+        if (path_of(NULL, table, ((const Iron_AssignStmt *)n)->target, &q))
+            replace_sink(&s, &(Change){ .kind = IRON_OPW_PARAM, .path = q });
+    }
+    node_changes(NULL, table, n, replace_sink, &s);
+    return s.found;
+}
+
 /* ── Does a node run a function value of an origin the code does not show? ─ */
 
 typedef struct {
