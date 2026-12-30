@@ -4858,11 +4858,11 @@ static bool type_is_rc_list(const Iron_Type *t) {
            strncmp(t->rc.inner->object.decl->name, "__RcList__", 10) == 0;
 }
 
-static Iron_Type *rc_list_type(TypeCtx *ctx, Iron_Type *elem) {
+static Iron_Type *rc_list_type(TypeCtx *ctx, Iron_Type *elem, Iron_Span site) {
     Iron_Symbol *tmpl = iron_scope_lookup(ctx->global_scope, "__RcList");
     if (!tmpl || !tmpl->decl_node || !elem) return iron_type_make_primitive(IRON_TYPE_ERROR);
     Iron_Type *args[1] = { elem };
-    const char *mangled = iron_generics_request(tmpl->decl_node, args, 1, ctx->arena);
+    const char *mangled = iron_generics_request(tmpl->decl_node, args, 1, site, ctx->arena);
     Iron_Symbol *isym = mangled ? iron_scope_lookup(ctx->global_scope, mangled) : NULL;
     if (!isym || !isym->type) return iron_type_make_primitive(IRON_TYPE_ERROR);
     return iron_type_make_rc(ctx->arena, isym->type);
@@ -5061,6 +5061,30 @@ static bool annotation_mentions(const Iron_Node *n, const char *name) {
            annotation_mentions(a->array_elem_ann, name);
 }
 
+/* A fixed payload gives its argument a context even when there is no
+ * expected instance of the enum. */
+static bool enum_payload_fixed(const Iron_EnumDecl *ed, const Iron_Node *ann) {
+    for (int i = 0; i < ed->generic_param_count; i++) {
+        const Iron_Ident *gp = (const Iron_Ident *)ed->generic_params[i];
+        if (gp && gp->name && annotation_mentions(ann, gp->name)) return false;
+    }
+    return true;
+}
+
+static bool enum_argument_fits(TypeCtx *ctx, Iron_EnumConstruct *ec, int j,
+                               Iron_Type *pt, Iron_Type *arg) {
+    if (!pt || !arg || arg->kind == IRON_TYPE_ERROR || pt->kind == IRON_TYPE_ERROR)
+        return false;
+    if (types_assignable(pt, arg) || is_int_literal_narrowing(pt, arg, ec->args[j]))
+        return true;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "argument %d to %s.%s: expected %s but got %s",
+             j + 1, ec->enum_name, ec->variant_name,
+             iron_type_to_string(pt, ctx->arena), iron_type_to_string(arg, ctx->arena));
+    emit_error(ctx, IRON_ERR_ARG_TYPE, ec->span, msg, NULL);
+    return false;
+}
+
 /* May the type parameter `gi` of enum `ed` be Void? Only when every
  * variant that uses it has it as its whole payload (`Ok(T)`): that variant
  * then carries nothing and is built as `Ok()`. A use such as `Pair(T, Int)`,
@@ -5210,7 +5234,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             if (nullable) lt = lt->nullable.inner;
             if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
                 lt->array.elem->kind != IRON_TYPE_ERROR) {
-                Iron_Type *rl = rc_list_type(ctx, lt->array.elem);
+                Iron_Type *rl = rc_list_type(ctx, lt->array.elem, ann_node->span);
                 if (rl && rl->kind == IRON_TYPE_RC && lt->array.is_unordered) {
                     /* Keep the attribute on this use of the wrapper. Changing
                      * the field in __RcList[T] would make every shared list
@@ -5549,7 +5573,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                 if (ctx->program &&
                     iron_generics_is_template(tc_objects(ctx), (Iron_Node *)od)) {
                     const char *mangled = (ac == gc)
-                        ? iron_generics_request((Iron_Node *)od, concrete, gc, ctx->arena)
+                        ? iron_generics_request((Iron_Node *)od, concrete, gc, ann_node->span, ctx->arena)
                         : NULL;
                     Iron_Symbol *isym = mangled
                         ? iron_scope_lookup(ctx->global_scope, mangled) : NULL;
@@ -6948,6 +6972,19 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
                 return iron_type_make_primitive(IRON_TYPE_ERROR);
             }
             check_array_ext_args(ctx, mc, ext, elem_type, self_off, bind);
+        }
+        if (strcmp(method, "sort_by") == 0) {
+            check_array_mutable(ctx, mc->object, mc->span, "sort");
+            if (arr_type->array.size >= 0 || arr_type->array.is_bounded)
+                emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span,
+                           "sort_by needs a dynamic list", "use a list [T]");
+            const Iron_Type *f = ((Iron_ExprNode *)mc->args[0])->resolved_type;
+            const Iron_Type *k = f && f->kind == IRON_TYPE_FUNC ? f->func.return_type : NULL;
+            if (!k || (k->kind != IRON_TYPE_INT && k->kind != IRON_TYPE_FLOAT &&
+                       k->kind != IRON_TYPE_STRING && k->kind != IRON_TYPE_ERROR))
+                emit_error(ctx, IRON_ERR_ARG_TYPE, mc->args[0]->span,
+                           "the key of sort_by must return Int, Float or String", NULL);
+            return iron_type_make_primitive(IRON_TYPE_VOID);
         }
         /* reduce copies its initial value into the accumulator (a
          * temporary is moved in, #2616) and ends each accumulator the
@@ -10909,7 +10946,7 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
     int errs_before = ctx->diags->error_count;
     check_generic_constraints(ctx, gps, ngp, bind, ngp, ce->span);
     if (ctx->diags->error_count != errs_before) return false;
-    const char *mangled = iron_generics_request(tmpl, bind, ngp, ctx->arena);
+    const char *mangled = iron_generics_request(tmpl, bind, ngp, ce->span, ctx->arena);
     if (!mangled) return false;
     Iron_Symbol *isym = iron_scope_lookup(ctx->global_scope, mangled);
     if (!isym) return false;   /* cloned after this round; the round is redone */
@@ -11347,7 +11384,7 @@ static int redirect_generic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     if (all) check_generic_constraints(ctx, gmd->generic_params, ngp, bind, ngp, mc->span);
     if (all && reject_void_binding(ctx, bind, ngp, mc->span)) return -1;
     const char *gm = all
-        ? iron_generics_request((Iron_Node *)gmd, bind, ngp, ctx->arena)
+        ? iron_generics_request((Iron_Node *)gmd, bind, ngp, mc->span, ctx->arena)
         : NULL;
     bool inst_exists = gm && iron_method_index_find(tc_methods(ctx), type_name_mc, gm, NULL);
     if (!all) {
@@ -11757,7 +11794,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_BINARY: {
             Iron_BinaryExpr *be = (Iron_BinaryExpr *)node;
-            Iron_Type *lt = check_expr(ctx, be->left);
+            /* A unit variant has no arguments to evaluate. Check its partner
+             * first so Opt.None gets the same context on either side of ==.
+             * The constructor still checks the variant and any Void payload. */
+            bool equality = be->op == IRON_TOK_EQUALS || be->op == IRON_TOK_NOT_EQUALS;
+            bool defer_left = equality && is_unit_variant(be->left);
+            Iron_Type *lt = defer_left ? NULL : check_expr(ctx, be->left);
             Iron_Type *rt = NULL;
             if ((int)be->op == (int)IRON_TOK_AND || (int)be->op == (int)IRON_TOK_OR) {
                 /* The right operand of `and` runs only when the left one is
@@ -11772,6 +11814,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 ctx->narrowed = saved;
                 ctx->range_facts = saved_ranges;
                 narrowing_reapply_kills(ctx, kill_mark);
+            } else if (defer_left) {
+                rt = check_expr(ctx, be->right);
+                lt = check_expected_value(ctx, be->left, rt);
+            } else if (equality && is_unit_variant(be->right)) {
+                rt = check_expected_value(ctx, be->right, lt);
             } else {
                 rt = check_expr(ctx, be->right);
             }
@@ -15449,7 +15496,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         int errs_before = ctx->diags->error_count;
                         check_generic_constraints(ctx, god->generic_params, gn, gargs, gn, ce->span);
                         if (ctx->diags->error_count == errs_before)
-                            mangled = iron_generics_request(sym->decl_node, gargs, gn, ctx->arena);
+                            mangled = iron_generics_request(sym->decl_node, gargs, gn, ce->span, ctx->arena);
                     }
                 }
                 Iron_Symbol *isym = mangled ? iron_scope_lookup(ctx->global_scope, mangled) : NULL;
@@ -15929,7 +15976,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 !inner->array.is_bounded && inner->array.elem &&
                 inner->array.elem->kind != IRON_TYPE_ERROR &&
                 !type_has_hole(inner->array.elem)) {
-                Iron_Type *rt = rc_list_type(ctx, inner->array.elem);
+                Iron_Type *rt = rc_list_type(ctx, inner->array.elem, re->span);
                 if (rt->kind == IRON_TYPE_RC) {
                     Iron_ConstructExpr *ce = ARENA_ALLOC(ctx->arena, Iron_ConstructExpr);
                     Iron_Node **cargs = (Iron_Node **)iron_arena_arr_new(
@@ -16552,8 +16599,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         iron_scope_define(gen_scope, ctx->arena, gsym);
                     }
                 }
-                ctx->global_scope = gen_scope;
-
                 Iron_Type *exp_inst = ctx->enum_construct_expected;
                 ctx->enum_construct_expected = NULL;
                 bool use_exp = exp_inst && exp_inst->kind == IRON_TYPE_ENUM &&
@@ -16564,14 +16609,18 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 bool exp_fits = use_exp;
                 /* Type-check args and infer generic type params */
                 for (int j = 0; j < ec->arg_count; j++) {
-                    Iron_Type *ept = use_exp ? exp_inst->enu.variant_payload_types[vi][j] : NULL;
+                    /* Only the payload annotation sees the enum parameters.
+                     * E in Result.Err(E.Code(9)) belongs to the caller. */
+                    ctx->global_scope = gen_scope;
+                    Iron_Node *ann = ev->payload_type_anns[j];
+                    Iron_Type *expected = resolve_type_annotation(ctx, ann);
+                    ctx->global_scope = saved_gen;
+                    Iron_Type *ept = use_exp ? exp_inst->enu.variant_payload_types[vi][j]
+                                           : enum_payload_fixed(ed, ann) ? expected : NULL;
                     Iron_Type *arg_t = ept ? check_expected(ctx, &ec->args[j], ept, "the element", false)
                                            : check_expr(ctx, ec->args[j]);
-                    if (use_exp && (!ept || !arg_t || arg_t->kind == IRON_TYPE_ERROR ||
-                                    !types_assignable(ept, arg_t)))
+                    if (ept && !enum_argument_fits(ctx, ec, j, ept, arg_t))
                         exp_fits = false;
-                    Iron_Type *expected = resolve_type_annotation(
-                        ctx, ev->payload_type_anns[j]);
                     /* If expected is GENERIC_PARAM, map it to arg_t */
                     if (expected && expected->kind == IRON_TYPE_GENERIC_PARAM) {
                         for (int gi = 0; gi < ed->generic_param_count; gi++) {
@@ -16617,7 +16666,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         }
                     }
                 }
-                ctx->global_scope = saved_gen;
                 /* Every argument fits the expected instance's payload: it is
                  * that instance (`Mb.So(null)` where an Mb[Int?] is expected,
                  * not an Mb[Null]). */
@@ -16792,20 +16840,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                  * lambda) and accepts what a parameter of that type would:
                  * an implementor for an interface payload (#261). */
                 Iron_Type *arg_t = check_expected(ctx, &ec->args[j], ptypes ? ptypes[j] : NULL, "the element", false);
-                if (ptypes && ptypes[j] && arg_t &&
-                    arg_t->kind != IRON_TYPE_ERROR && ptypes[j]->kind != IRON_TYPE_ERROR) {
-                    if (!iron_type_equals(arg_t, ptypes[j]) &&
-                        !types_assignable(ptypes[j], arg_t) &&
-                        !is_int_literal_narrowing(ptypes[j], arg_t, ec->args[j])) {
-                        char msg[256];
-                        snprintf(msg, sizeof(msg),
-                                 "argument %d to %s.%s: expected %s but got %s",
-                                 j + 1, ec->enum_name, ec->variant_name,
-                                 iron_type_to_string(ptypes[j], ctx->arena),
-                                 iron_type_to_string(arg_t, ctx->arena));
-                        emit_error(ctx, IRON_ERR_ARG_TYPE, ec->span, msg, NULL);
-                    }
-                }
+                if (ptypes) enum_argument_fits(ctx, ec, j, ptypes[j], arg_t);
             }
             ec->resolved_type = enum_type;
             result = enum_type;
@@ -21331,6 +21366,8 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
      * Skip init methods (their return type is Self, always compatible). */
     if (md->is_readonly && !md->is_init && ret_type &&
         ret_type->kind != IRON_TYPE_VOID &&
+        /* The getter reads the stored callback without invoking it. */
+        !(md->is_synth_accessor && ret_type->kind == IRON_TYPE_FUNC) &&
         !is_readonly_compatible_type(ret_type, ctx)) {
         const char *ts = iron_type_to_string(ret_type, ctx->arena);
         char msg[256];

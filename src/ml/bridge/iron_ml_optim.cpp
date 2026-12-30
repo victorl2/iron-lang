@@ -543,7 +543,23 @@ IronMlStatus iron_ml_optimizer_save(IronMlOptimizer *o, IronMlOutputArchive *a, 
         require(o);
         if (!a) throw ArgumentError{"the archive is not an archive"};
         refuse_empty_state(*o->optimizer);
-        o->optimizer->save(a->archive);
+        if (o->kind == IRON_ML_OPTIM_LBFGS) {
+            // LBFGS allocates history_size slots for the coefficients of
+            // its two-loop recursion. Only the first old_dirs.size() are
+            // defined, and the archive writer cannot store the rest.
+            // The next recursion writes every coefficient it reads. Omit
+            // this scratch vector on a copy, leaving the live step alone.
+            auto copy = same_optimizer(o->kind, *o->optimizer);
+            using State = torch::optim::LBFGSParamState;
+            for (const auto &[key, value] : o->optimizer->state()) {
+                auto state = std::make_unique<State>(static_cast<const State &>(*value));
+                state->al(std::nullopt);
+                copy->state()[key] = std::move(state);
+            }
+            copy->save(a->archive);
+        } else {
+            o->optimizer->save(a->archive);
+        }
         // LibTorch's archive does not say which optimizer wrote it, and
         // Adam's and AdamW's have the same keys. LibTorch's own load reads
         // the keys it knows and passes over this one.
