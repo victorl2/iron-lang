@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Where an object out of a channel meets another use of it (#3968).
+"""Where an object out of a channel meets another use of it (#3968, #4015).
 
 received_object_matrix.py has a task beside a use of a global's object, in one
 function. Here the two stand elsewhere: in two turns of a parallel `for`, in a
-task that a callee left running and beside its call, or in a function that has
-one of them from its caller. Every program is a place (PLACES), a way for the
+task that a callee left running and beside its call, in a function that has one
+of them from its caller, or in a function that is given to a callee or to a
+method of a list. Every program is a place (PLACES), a way for the
 function to take the object (TAKES of that file), and which side writes. Each
 is there with the object that is on the channel (`same`), where it must be
 E0379, and with another one on the channel (`new`), where it must be accepted.
@@ -64,6 +65,8 @@ FIRE = f'''func fire() -> Int {{
 '''
 CH = 'ch: shared Channel[shared Acc]'
 START = f'func start({CH}) -> Task[Int] {{\n    val w = spawn("w") {{ return go(ch) }}\n    return w.take()\n}}\n'
+GIVEN = 'func both(f: func() -> Int) {\n    val t = spawn("t") { return GLOBAL }\n    println("{f()} {await t}")\n}\n'
+EACH = f'func run({CH})'
 # name: (what is declared, the body of main after SEND). GLOBAL is the call that
 # uses the object of `cur`, OBJ(g) the use of the parameter `g`.
 PLACES = {
@@ -115,6 +118,26 @@ PLACES = {
     'global_in_a_callee_task': ('func start() -> Task[Int] {\n    val w = spawn("w") { return GLOBAL }\n    return w.take()\n}\n', 'val t = start()\nprintln("{go(c)} {await t}")'),
     'param_of_a_lambda': ('', 'val both = func(g: shared Acc) {\n    val t = spawn("t") { return go(c) }\n    println("{OBJ(g)} {await t}")\n}\nboth(cur)'),
     'service': (f'object Srv {{\n    val ch: shared Channel[shared Acc]\n    val g: shared Acc\n    init({CH}, g: shared Acc) {{\n        self.ch = ch\n        self.g = g\n    }}\n    func both() {{\n        val q = self.ch\n        val t = spawn("t") {{ return go(q) }}\n        println("{{OBJ(self.g)}} {{await t}}")\n    }}\n}}\n', 'val s = shared Srv(c, cur)\ns.both()'),
+    # A function that the caller gives takes the object (#4015).
+    'given': (GIVEN, 'both(func() -> Int { return go(c) })'),
+    'given_by_name': (GIVEN, 'val f = func() -> Int { return go(c) }\nboth(f)'),
+    'given_on': (GIVEN + 'func top(f: func() -> Int) { both(f) }\n', 'top(func() -> Int { return go(c) })'),
+    'given_to_a_callee': ('func ap(f: func() -> Int) -> Int { return f() }\n' + GIVEN.replace('f()}', 'ap(f)}'), 'both(func() -> Int { return go(c) })'),
+    'given_to_the_task': ('func both(f: threadsafe func() -> Int) {\n    val t = spawn("t") { return f() }\n    println("{GLOBAL} {await t}")\n}\n', 'both(func() -> Int { return go(c) })'),
+    'given_to_a_left_task': ('func begin(f: threadsafe func() -> Int) -> Task[Int] {\n    val w = spawn("w") { return f() }\n    return w.take()\n}\n', 'val t = begin(func() -> Int { return go(c) })\nprintln("{GLOBAL} {await t}")'),
+    'given_to_turns': ('func both(f: threadsafe func() -> Int) {\n    for k in range(2) parallel {\n        if k == 0 { println("{f()}") } else { println("{GLOBAL}") }\n    }\n}\n', 'both(func() -> Int { return go(c) })'),
+    'given_beside_a_param': ('func both(f: func() -> Int, g: shared Acc) {\n    val t = spawn("t") { return f2() }\n    println("{f()} {await t} {g.v * 0}")\n}\nfunc f2() -> Int { return GLOBAL }\n', 'both(func() -> Int { return go(c) }, shared Acc(3))'),
+    'given_the_object_too': (START + 'func both(f: threadsafe func() -> Int, g: shared Acc) {\n    val t = spawn("t") { return f() }\n    println("{OBJ(g)} {await t}")\n}\n', 'both(func() -> Int { return go(c) }, cur)'),
+    'given_beside_a_callee_task': ('func sp() -> Task[Int] {\n    val w = spawn("w") { return GLOBAL }\n    return w.take()\n}\nfunc both(f: func() -> Int) {\n    val t = sp()\n    println("{f()} {await t}")\n}\n', 'both(func() -> Int { return go(c) })'),
+    'given_to_a_method': ('object Rn {\n    var n: Int\n    init() { self.n = 0 }\n    func both(f: func() -> Int) {\n        val t = spawn("t") { return GLOBAL }\n        self.n = f()\n        println("{await t}")\n    }\n}\n', 'var r = Rn()\nr.both(func() -> Int { return go(c) })'),
+    # A function given by name to a method of a list takes it, or starts the task (#4015).
+    'each': (START + EACH + ' {\n    val t = start(ch)\n    println("{GLOBAL} {await t}")\n}\n', 'val l = [c]\nl.forEach(run)'),
+    'each_map': (START + EACH + ' -> Int {\n    val t = start(ch)\n    println("{GLOBAL} {await t}")\n    return 1\n}\n', 'val l = [c]\nval m = l.map(run)\nprintln("{m.len()}")'),
+    'each_filter': (START + EACH + ' -> Bool {\n    val t = start(ch)\n    println("{GLOBAL} {await t}")\n    return true\n}\n', 'val l = [c]\nval m = l.filter(run)\nprintln("{m.len()}")'),
+    'each_reduce': (START + EACH.replace('(', '(n: Int, ') + ' -> Int {\n    val t = start(ch)\n    println("{GLOBAL} {await t}")\n    return n\n}\n', 'val l = [c]\nprintln("{l.reduce(0, run)}")'),
+    'each_starts': (START, 'val l = [c]\nval ts = l.map(start)\nval z = GLOBAL\nfor t in ts { println("{z} {await t}") }'),
+    'each_of_a_param': (START + EACH + ' {\n    val t = start(ch)\n    println("{GLOBAL} {await t}")\n}\nfunc ev(l: [shared Channel[shared Acc]]) { l.forEach(run) }\n', 'ev([c])'),
+    'each_by_a_param': (START + EACH + ' {\n    val t = start(ch)\n    println("{GLOBAL} {await t}")\n}\nfunc ev(l: [shared Channel[shared Acc]], f: func(shared Channel[shared Acc]) -> Void) { l.forEach(f) }\n', 'ev([c], run)'),
 }
 # Their task takes the object itself, and calls nothing of TAKES.
 BY_NAME = ('callee_takes_it_by_name', 'callee_takes_it_before', 'caller_takes_it_by_name')
@@ -154,6 +177,10 @@ HIT = (f'patch object Acc {{\n    func hit({CH}) {{\n        val t = spawn("t") 
 INIT = (f'object Srv {{\n    var jobs: [Task[Int]]\n    init({CH}) {{\n        self.jobs = []\n        val w = spawn("w") {{ return go(ch) }}\n'
         '        self.jobs.push(w.take())\n    }\n    func stop() { println("{await self.jobs[0]}") }\n}\n')
 NEW = 'val c = shared Channel[shared Acc](4)\n'
+GIVEN2 = ('func both(f: func() -> Int, g: threadsafe func() -> Int) {\n    val t = spawn("t") { return g() }\n'
+          '    println("{f()} {await t}")\n}\n')
+LOCKED = 'func() -> Int {\n    val k = %s.lock()\n    return %s\n}'
+STARTED = NEW + 'put(c, cur)\nval l = [c]\nval ts = l.map(start)\n'
 # Programs outside the table. name: (after HEAD, does it race)
 MORE = {
     'pool_of_turns': (GO + main_of(NEW + 'for i in range(4) { c.send(shared Acc(i)) }\nfor k in range(4) parallel { println("{go(c)}") }'), False),
@@ -198,6 +225,25 @@ MORE = {
     'method_of_another_object': (GO + HIT + main_of(NEW + 'put(c, shared Acc(3))\ncur.hit(c)'), False),
     'left_by_an_init': (GO + INIT + main_of(NEW + 'put(c, cur)\nvar s = Srv(c)\nval z = peek()\ns.stop()\nprintln("{z}")'), True),
     'left_by_an_init_new': (GO + INIT + main_of(NEW + 'put(c, shared Acc(1))\nvar s = Srv(c)\nval z = peek()\ns.stop()\nprintln("{z}")'), False),
+    'given_and_used_later': (GO + 'func both(f: func() -> Int) {\n    val t = spawn("t") { return peek() }\n    println("{await t}")\n    println("{f()}")\n}\n' + main_of(NEW + 'put(c, cur)\nboth(func() -> Int { return go(c) })'), False),
+    'given_another': (GO + 'func both(f: func() -> Int) {\n    val t = spawn("t") { return peek() }\n    println("{f()} {await t}")\n}\n' + main_of(NEW + 'put(c, cur)\nboth(func() -> Int { return 3 })\nprintln("{go(c)}")'), False),
+    'given_two_that_take': (GO + GIVEN2 + main_of(NEW + 'put(c, shared Acc(1))\nput(c, shared Acc(2))\nboth(func() -> Int { return go(c) }, func() -> Int { return go(c) })'), False),
+    'given_two': (GO + GIVEN2 + main_of(NEW + 'put(c, cur)\nboth(func() -> Int { return go(c) }, peek)'), True),
+    'given_two_under_a_lock': (GO + GIVEN2 + main_of(NEW + 'put(c, cur)\nval m = shared Mutex(0)\nboth(' + LOCKED % ('m', 'go(c)') + ', ' + LOCKED % ('m', 'peek()') + ')'), False),
+    'given_two_under_two_locks': (GO + GIVEN2 + main_of(NEW + 'put(c, cur)\nval m = shared Mutex(0)\nval n = shared Mutex(0)\nboth(' + LOCKED % ('m', 'go(c)') + ', ' + LOCKED % ('n', 'peek()') + ')'), True),
+    'given_two_with_a_lock_around': (GO + GIVEN2 + main_of(NEW + 'put(c, cur)\nval m = shared Mutex(0)\nval k = m.lock()\nboth(func() -> Int { return go(c) }, func() -> Int { return peek() })'), True),
+    'given_two_under_the_lock_of_a_round': (GO + GIVEN2 + main_of(NEW + 'put(c, cur)\nfor i in range(1) {\n    val m = shared Mutex(0)\n' + indent('both(' + LOCKED % ('m', 'go(c)') + ', ' + LOCKED % ('m', 'peek()') + ')') + '}'), False),
+    'given_by_name_from_a_global': (GO + 'val CHAN = shared Channel[shared Acc](2)\nfunc serve() -> Int { return go(CHAN) }\n' + GIVEN2 + main_of('put(CHAN, cur)\nboth(serve, peek)'), True),
+    'given_takes_in_place': (GIVEN2 + main_of(NEW + 'put(c, cur)\nboth(func() -> Int {\n    val a: shared Acc = c.recv()\n    return work(a)\n}, peek)'), True),
+    'given_takes_in_place_new': (GIVEN2 + main_of(NEW + 'put(c, shared Acc(1))\nboth(func() -> Int {\n    val a: shared Acc = c.recv()\n    return work(a)\n}, peek)'), False),
+    'each_task_awaited': (GO + START + main_of(STARTED + 'for t in ts { println("{await t}") }\nprintln("{peek()}")'), False),
+    'each_task_awaited_by_index': (GO + START + main_of(STARTED + 'var s = 0\nfor i in range(ts.len()) { s += await ts[i] }\nprintln("{s} {peek()}")'), False),
+    'some_tasks_awaited': (GO + START + main_of(STARTED + 'for i in range(ts.len()) { if i > 0 { println("{await ts[i]}") } }\nprintln("{peek()}")'), True),
+    'tasks_awaited_to_a_break': (GO + START + main_of(STARTED + 'for i in range(ts.len()) {\n    if i == 0 { break }\n    println("{await ts[i]}")\n}\nprintln("{peek()}")'), True),
+    'all_tasks_but_one_awaited': (GO + START + main_of(STARTED + 'for i in range(ts.len() - 1) { println("{await ts[i]}") }\nprintln("{peek()}")'), True),
+    'task_taken_out_of_the_list': (GO + START + main_of(STARTED.replace('val ts', 'var ts') + 'val x = ts.pop()\nfor i in range(ts.len()) { println("{await ts[i]}") }\nprintln("{peek()} {await x}")'), True),
+    'each_task_beside_the_next_element': (GO + START + 'func step({c}) -> Task[Int] {{\n    println("{{peek()}}")\n    return start(ch)\n}}\n'.format(c=CH) + main_of(NEW + 'put(c, cur)\nput(c, cur)\nval l = [c, c]\nval ts = l.map(step)\nfor t in ts { println("{await t}") }'), True),
+    'each_task_beside_the_next_element_new': (GO + START + 'func step({c}) -> Task[Int] {{\n    println("{{peek()}}")\n    return start(ch)\n}}\n'.format(c=CH) + main_of(NEW + 'put(c, shared Acc(1))\nput(c, shared Acc(1))\nval l = [c, c]\nval ts = l.map(step)\nfor t in ts { println("{await t}") }'), False),
     'ends_with_the_callee': (GO + f'func start({CH}) {{\n    val w = spawn("w") {{ return go(ch) }}\n}}\n' + main_of(NEW + 'put(c, cur)\nstart(c)\nprintln("{peek()}")'), False),
 }
 
@@ -246,6 +292,13 @@ UNPROVEN = (
     # Nor may a task call a function that writes a global, whatever is beside it.
     'caller_takes_it_by_name.*.both_write.new', 'caller_takes_it_by_name.*.other_writes.new',
     'global_in_a_callee_task.*.both_write.new', 'global_in_a_callee_task.*.other_writes.new',
+    'given.*.both_write.new', 'given.*.other_writes.new',
+    'given_by_name.*.both_write.new', 'given_by_name.*.other_writes.new',
+    'given_on.*.both_write.new', 'given_on.*.other_writes.new',
+    'given_to_a_callee.*.both_write.new', 'given_to_a_callee.*.other_writes.new',
+    'given_beside_a_param.*.both_write.new', 'given_beside_a_param.*.other_writes.new',
+    'given_beside_a_callee_task.*.both_write.new', 'given_beside_a_callee_task.*.other_writes.new',
+    'given_to_a_method.*.both_write.new', 'given_to_a_method.*.other_writes.new',
 )
 
 
@@ -256,7 +309,7 @@ CHECKED_ONLY = (
     'turns.given_function.*', 'turns.given_lambda.*', 'turns.function_of_the_channel.*', 'turns.function_returns_it.*',
     'turns.function_returns_it_there.*', 'turns.own_lock_by_guard.*', 'turns.channel_put_in_a_lock.*',
     'turns_under_a_lock_a_lambda_is_given', 'turns_under_a_lock_of_a_callee', 'turns_of_a_global_service',
-    'global_channel_turns',
+    'global_channel_turns', 'given_to_turns.*',
 )
 
 

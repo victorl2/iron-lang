@@ -660,6 +660,10 @@ bool iron_borrow_type_holds_function(const struct Iron_Type *t);
 bool iron_borrow_call_runs_any(const Iron_BorrowSummaries *table, const Iron_Node *call,
                                const Iron_Node *owner);
 
+/* The function that a method of a list runs on its elements (`cs.forEach(f)`,
+ * `map`, `filter`, `reduce`): the argument `f`. NULL when the call is none. */
+const Iron_Node *iron_borrow_element_call(const Iron_Node *call);
+
 /* The function a value made a `threadsafe func` is (#2175): what
  * iron_borrow_function_value shows, and also the function or the lambda a
  * global `val` of a plain function type is bound to, itself or through

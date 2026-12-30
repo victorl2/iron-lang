@@ -4131,13 +4131,114 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
     if (via) iron_flow_call_lambda_once(f, state, via->lambda);
 }
 
+/* ── Every task of a list, awaited in a loop (#4015) ──────────────────────── */
+
+typedef struct {
+    const Iron_ForStmt *loop;
+    const Iron_Node *list;    /* the declaration of `ts` */
+    int  named, waits;        /* uses of the list; those that take its length or await one task */
+    bool other;               /* the loop is left early, or gives its variable something else */
+    bool in_loop;
+} AwaitsAll;
+
+static bool names_node(const Iron_Node *x, const Iron_Node *decl) { return x && decl && iron_flow_ident_binding(x).decl == decl; }
+
+/* `await t` for `for t in ts`, `await ts[i]` for `for i in range(ts.len())`. */
+static bool awaits_turn(const AwaitsAll *k, const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_AWAIT) return false;
+    const Iron_Node *h = ((const Iron_AwaitExpr *)n)->handle;
+    if (names_node(k->loop->iterable, k->list)) return names_node(h, (const Iron_Node *)k->loop);
+    return h && h->kind == IRON_NODE_INDEX && names_node(((const Iron_IndexExpr *)h)->object, k->list) &&
+           names_node(((const Iron_IndexExpr *)h)->index, (const Iron_Node *)k->loop);
+}
+
+static bool awaits_all_visit(Iron_Visitor *v, Iron_Node *n) {
+    AwaitsAll *k = v->ctx;
+    if (n == (const Iron_Node *)k->loop) k->in_loop = true;
+    if (names_node(n, k->list)) k->named++;
+    if (n == k->loop->iterable && names_node(n, k->list)) k->waits++;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        if (names_node(mc->object, k->list) && mc->method && strcmp(mc->method, "len") == 0) k->waits++;
+    }
+    if (awaits_turn(k, n) && ((const Iron_AwaitExpr *)n)->handle->kind == IRON_NODE_INDEX) k->waits++;
+    if (!k->in_loop) return true;
+    if (n->kind == IRON_NODE_RETURN || n->kind == IRON_NODE_BREAK || n->kind == IRON_NODE_CONTINUE ||
+        (n->kind == IRON_NODE_UNARY && (int)((const Iron_UnaryExpr *)n)->op == IRON_TOK_TRY))
+        k->other = true;
+    if (n->kind == IRON_NODE_ASSIGN && names_node(((const Iron_AssignStmt *)n)->target, (const Iron_Node *)k->loop)) k->other = true;
+    if (n->kind == IRON_NODE_IDENT && ((const Iron_Ident *)n)->is_var_arg && names_node(n, (const Iron_Node *)k->loop)) k->other = true;
+    return true;
+}
+
+static void awaits_all_post(Iron_Visitor *v, Iron_Node *n) {
+    AwaitsAll *k = v->ctx;
+    if (n == (const Iron_Node *)k->loop) k->in_loop = false;
+}
+
+/* Does the statement await the task of the turn, whatever it decides? */
+static bool always_awaits(const AwaitsAll *k, const Iron_Node *n) {
+    if (!n || awaits_turn(k, n)) return n != NULL;
+    if (n->kind == IRON_NODE_VAL_DECL) return always_awaits(k, ((const Iron_ValDecl *)n)->init);
+    if (n->kind == IRON_NODE_ASSIGN) return always_awaits(k, ((const Iron_AssignStmt *)n)->value);
+    Iron_Node *const *parts = NULL;
+    int count = 0;
+    if (n->kind == IRON_NODE_INTERP_STRING) {
+        parts = ((const Iron_InterpString *)n)->parts;
+        count = ((const Iron_InterpString *)n)->part_count;
+    } else if (n->kind == IRON_NODE_CALL) {
+        parts = ((const Iron_CallExpr *)n)->args;
+        count = ((const Iron_CallExpr *)n)->arg_count;
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        parts = ((const Iron_MethodCallExpr *)n)->args;
+        count = ((const Iron_MethodCallExpr *)n)->arg_count;
+    }
+    for (int i = 0; i < count; i++)
+        if (always_awaits(k, parts[i])) return true;
+    return false;
+}
+
+/* `val ts = cs.map(start)`, and the loop awaits every task of `ts`, which
+ * nothing else in the function has. */
+static bool awaits_all(const Window *w, const Iron_ForStmt *loop) {
+    if (!w->start || !iron_borrow_element_call(w->start) || strcmp(((const Iron_MethodCallExpr *)w->start)->method, "map") != 0) return false;
+    if (loop->is_parallel || loop->is_comptime || loop->var_name2 || !loop->body || loop->body->kind != IRON_NODE_BLOCK) return false;
+    const Iron_Node *of = loop->iterable;
+    if (of && of->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)of;
+        const Iron_Ident *id = ce->callee && ce->callee->kind == IRON_NODE_IDENT ? (const Iron_Ident *)ce->callee : NULL;
+        if (!id || !id->name || strcmp(id->name, "range") != 0 || (id->resolved_sym && id->resolved_sym->decl_node) ||
+            ce->arg_count != 1 || !ce->args[0] || ce->args[0]->kind != IRON_NODE_METHOD_CALL)
+            return false;
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)ce->args[0];
+        if (!mc->method || strcmp(mc->method, "len") != 0) return false;
+        of = mc->object;
+    }
+    const Iron_Node *d = of ? iron_flow_ident_binding(of).decl : NULL;
+    const Iron_Node *init = !d ? NULL : d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init
+                                      : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init : NULL;
+    if (init != w->start) return false;
+    AwaitsAll k = { .loop = loop, .list = d };
+    const Iron_Block *body = (const Iron_Block *)loop->body;
+    bool every = false;
+    for (int i = 0; !every && i < body->stmt_count; i++) every = always_awaits(&k, body->stmts[i]);
+    if (!every) return false;
+    Iron_Visitor v = { &k, awaits_all_visit, awaits_all_post };
+    iron_ast_walk((Iron_Node *)w->c->fn->decl, &v);
+    return !k.other && k.named == k.waits;
+}
+
 /* `for v in h` over a table that is shared: read when the loop starts, and
- * on every round to the last. */
+ * on every round to the last. A loop that awaits every task ends them. */
 static void window_loop_over(Iron_Flow *f, void *state, Iron_Node *stmt, Iron_Node *expr, bool left) {
     window_runs(f, state, expr, left ? IRON_RUN_LEFT : IRON_RUN_AFTER, NULL);
     const Window *w = iron_flow_ctx(f);
     if (stmt->kind == IRON_NODE_FOR && stmt != w->start && !w->measuring && table_of_handle(expr))
         window_step(f, state, stmt);
+    WindowState *s = state;
+    if (left && stmt->kind == IRON_NODE_FOR && !w->measuring && s->active && !s->lost && !w->unended && !w->stored &&
+        w->ends_by_result && awaits_all(w, (const Iron_ForStmt *)stmt))
+        s->active = false;
 }
 
 /* What a call reaches. A call of a lambda the spawn is written in is
@@ -5993,8 +6094,9 @@ typedef struct {
     bool             made;
 } Given;
 
-/* `f(x)`, where `f` is a parameter: the functions the calls on the way give for
- * it are run on `x`, an argument that leads to what is followed. */
+/* `f(x)`, or `xs.forEach(f)`, where `f` is a parameter: the functions the calls
+ * on the way give for it are run on `x`, or on what `xs` holds, which leads to
+ * what is followed. */
 typedef struct {
     const Iron_Node *param;
     const Iron_Node *call;
@@ -6314,13 +6416,22 @@ static bool own_builtin_args(Own *k, const Iron_Node *call, const Iron_Node *e) 
         }
         const Iron_FuncDecl *named = own_named_function(k, a);
         const Iron_LambdaExpr *le = a->kind == IRON_NODE_LAMBDA ? (const Iron_LambdaExpr *)a : NULL;
-        if ((!named && !le) || !own_runs_now(k, call, a)) return false;
-        Iron_Node **params = le ? le->params : named->params;
-        int count = le ? le->param_count : named->param_count;
+        if (!own_runs_now(k, call, a)) return false;
+        const Iron_Node *held = named || le ? NULL : iron_borrow_function_value(a);
+        if (!named && !le && (!held || held->kind != IRON_NODE_PARAM)) return false;
+        Iron_Node **params = le ? le->params : named ? named->params : NULL;
+        int count = le ? le->param_count : named ? named->param_count : 0;
         OwnName in = le ? k->at : (OwnName){ .body = (const Iron_Node *)named };
         /* (`reduce` gives the function what it returned for the element
          * before, which is not looked at.) */
         if (!strcmp(mc->method, "reduce") && !own_plain(k, own_type(call))) return false;
+        if (held) {
+            /* (the functions that the calls on the way give: own_run_given) */
+            bool had = false;
+            for (ptrdiff_t r = 0; !had && r < arrlen(k->ran); r++) had = k->ran[r].call == call;
+            if (!had) arrput(k->ran, ((OwnRan){ held, call, k->at }));
+            continue;
+        }
         for (int p = 0; p < count; p++) {
             own_given(k, params[p], mc->object, k->at, false);
             for (int o = 0; o < mc->arg_count; o++)
@@ -6711,8 +6822,19 @@ static bool own_run_given(Own *k, const OwnRan *ran, const Iron_Node *value, Own
     if (!named && !le) return false;
     Iron_Node **params = le ? le->params : named->params;
     int count = le ? le->param_count : named->param_count;
-    const Iron_CallExpr *ce = (const Iron_CallExpr *)ran->call;
     OwnName body = le ? in : (OwnName){ .body = (const Iron_Node *)named };
+    if (ran->call->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)ran->call;
+        for (int p = 0; p < count; p++) {
+            if (((const Iron_Param *)params[p])->is_var) return false;
+            own_given(k, params[p], mc->object, ran->at, false);
+            for (int o = 0; o < mc->arg_count; o++)
+                if (own_type(mc->args[o]) && own_type(mc->args[o])->kind != IRON_TYPE_FUNC) own_given(k, params[p], mc->args[o], ran->at, false);
+            if (!own_name(k, params[p], body)) return false;
+        }
+        return true;
+    }
+    const Iron_CallExpr *ce = (const Iron_CallExpr *)ran->call;
     if (count != ce->arg_count) return false;
     for (int p = 0; p < count; p++) {
         if (!ce->args[p] || own_plain(k, own_type(ce->args[p]))) continue;

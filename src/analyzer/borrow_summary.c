@@ -1344,6 +1344,22 @@ static const Iron_Field *called_field(const Iron_BorrowSummaries *table,
     return NULL;
 }
 
+const Iron_Node *iron_borrow_element_call(const Iron_Node *call) {
+    if (!call || call->kind != IRON_NODE_METHOD_CALL || iron_borrow_run_block(call)) return NULL;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    /* (list.iron declares them with no body: the runtime has it) */
+    if (iron_builtin_method_use(IRON_BORROW_BUILTIN_LIST, mc->method) == IRON_RECEIVER_UNKNOWN) return NULL;
+    const Iron_Type *t = mc->object ? value_type(mc->object) : NULL;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    if (!t || (t->kind != IRON_TYPE_ARRAY && t->kind != IRON_TYPE_VIEW)) return NULL;
+    for (int i = mc->arg_count - 1; i >= 0; i--) {
+        const Iron_Type *ft = mc->args[i] ? value_type(mc->args[i]) : NULL;
+        /* (`fs.push(f)` keeps it.) */
+        if (ft && ft->kind == IRON_TYPE_FUNC) return iron_list_method_stores(mc->method) ? NULL : mc->args[i];
+    }
+    return NULL;
+}
+
 bool iron_borrow_value_call(const Iron_BorrowSummaries *table, const Iron_Node *call,
                             const Iron_Node **held) {
     if (held) *held = NULL;
