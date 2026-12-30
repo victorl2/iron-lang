@@ -267,9 +267,10 @@ drop low" ] || fail "${mode} over: prints
 ${got}"
 
     # The upper stub describes a view of a global of the lower library
-    # with extern(NAME), even if the declaration in low is private.
+    # with extern(NAME) and the name of that library, even if the
+    # declaration in low is private or not in its stub (#3767).
     for g in kept hidden; do
-        grep -F 'iron:clashes ' high-out/high.iron-stub | grep -qF "extern(${g})" ||
+        grep -F 'iron:clashes ' high-out/high.iron-stub | grep -qF "extern(${g})in(low)" ||
             fail "${mode}: missing reference to ${g} in high"
     done
     for call in 'forward_kept(reset_kept)' 'show_hidden(reset_hidden)' 'forward(low_step)' 'forward(reset_hidden)'; do
@@ -280,18 +281,7 @@ ${got}"
         } > callbacks.iron
         for borrow in off on strict; do
             if "${IRONC}" check --borrow-check="${borrow}" --packed-source callbacks.iron > check.log 2>&1; then
-                # A private global with no declaration is still missed
-                # across two stubs (#3767). Check the run-time guard too.
-                if [ "${call}" = 'forward(reset_hidden)' ]; then
-                    if [ "${borrow}" = off ]; then
-                        "${IRONC}" build ${flag} --borrow-check=off --packed-source callbacks.iron \
-                            -Lhigh-out -lhigh -Llow/target -llow -o guarded > build.log 2>&1 ||
-                            { cat build.log; fail "${mode}: building callback"; }
-                        { (ulimit -c 0; ./guarded); } > guard.log 2>&1 && fail "${mode}: stale view was read"
-                        grep -qF 'value changed while a view of it is in use' guard.log ||
-                            { cat guard.log; fail "${mode}: missing view guard"; }
-                    fi
-                elif [ "${call}" != 'forward(low_step)' ]; then
+                if [ "${call}" != 'forward(low_step)' ]; then
                     fail "${mode} ${borrow}: accepted ${call}"
                 fi
             elif [ "${call}" = 'forward(low_step)' ] || ! grep -qF 'error[E0377]' check.log; then
