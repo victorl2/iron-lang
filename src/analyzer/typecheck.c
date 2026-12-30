@@ -21353,11 +21353,10 @@ static bool is_builtin_type_name(const char *name) {
     static const char *const names[] = {
         "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16",
         "UInt32", "UInt64", "Float", "Float32", "Float64", "Bool", "String",
-        "Void", "Simd", "Mask", "Task", "View", "ViewMut", "Bytes", "Self",
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         if (strcmp(name, names[i]) == 0) return true;
-    return false;
+    return iron_builtin_type_without_symbol(name);
 }
 
 /* `impl I` on a type of the program, or in a patch the program writes,
