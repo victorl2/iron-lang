@@ -121,7 +121,7 @@ func main() -> Int32 {
     val m_played = Music.get_time_played(m_loop)
     print("AUDIO-11: Music.seek / set_volume / pitch / pan / get_time_* exercised")
 
--- ── AUDIO-12: AudioStream (14 of 19 bound; 5 callbacks deferred) ─
+-- ── AUDIO-12: AudioStream (the callbacks are below) ─
     val astream = AudioStream.load(UInt32(22050), UInt32(16), UInt32(1)).expect("AudioStream.load")
     val astream_valid = AudioStream.is_valid(astream)
     if ready { AudioStream.play(astream) }
@@ -134,7 +134,7 @@ func main() -> Int32 {
     if ready { AudioStream.stop(astream) }
     val processed = AudioStream.is_processed(astream)
     AudioStream.set_buffer_size_default(Int32(4096))
-    print("AUDIO-12: AudioStream.load / is_valid / play / pause / stop / set_* exercised (14 of 19; 5 callbacks deferred)")
+    print("AUDIO-12: AudioStream.load / is_valid / play / pause / stop / set_* exercised")
 
 -- ── ABI-FLOAT32: [Float32] input + return paths ──────────────
     -- INPUT: Sound.update + AudioStream.update both take [Float32] data.
@@ -150,29 +150,15 @@ func main() -> Int32 {
     val m_mem_valid = Music.load_from_memory(".ogg", bytes).is_ok()
     print("ABI-UINT8: Wave/Music.load_from_memory exercised")
 
--- ── ABI-CALLBACK: Iron closure → trampoline (DEFERRED) ───────
-    -- The 5 callback-accepting AUDIO-12 entries are deferred pending
-    -- Iron lambda → Iron_Closure FFI. Runtime trampoline infrastructure
-    -- is shipped and ready (iron_raylib.c:4497-4599 — 16-slot pool with
-    -- audio_cb_alloc / audio_cb_free / g_audio_cb_fns dispatch table);
-    -- consumer Iron bindings land in a future cleanup plan.
-    --
-    -- Happy-path example (will compile once the FFI binding lands):
-    --   val cb: func(data: Int, frames: UInt32) = func(d, f) { }
-    --   AudioStream.set_callback(astream, cb)
-    --   AudioStream.detach_processor(astream, cb)
-    --
-    -- Until then, users generate audio via AudioStream.update() from
-    -- the main loop (already exercised above) — functionally equivalent
-    -- for non-threaded workloads, no trampoline needed.
-    --
-    -- Deferred entries (5 of 19 AUDIO-12 entries):
-    --   1. AudioStream.set_callback(stream, cb)        SetAudioStreamCallback
-    --   2. AudioStream.attach_processor(stream, cb)    AttachAudioStreamProcessor
-    --   3. AudioStream.detach_processor(stream, cb)    DetachAudioStreamProcessor
-    --   4. Audio.attach_mixed_processor(cb)            AttachAudioMixedProcessor
-    --   5. Audio.detach_mixed_processor(cb)            DetachAudioMixedProcessor
-    print("ABI-CALLBACK: trampoline registry available (5 AUDIO-12 callbacks deferred at Iron FFI boundary)")
+-- ── ABI-CALLBACK: a function of the program on the audio thread ──
+    -- tests/raylib/nowindow/audio_playback.iron and stream_callbacks.iron
+    -- check what the callbacks are given.
+    AudioStream.set_callback(astream, func(buffer: Int, frames: UInt32) {})
+    AudioStream.attach_processor(astream, func(buffer: Int, frames: UInt32) {})
+    AudioStream.detach_processor(astream)
+    Audio.attach_mixed_processor(func(buffer: Int, frames: UInt32) {})
+    Audio.detach_mixed_processor()
+    print("ABI-CALLBACK: set_callback / attach_processor / attach_mixed_processor exercised")
 
     -- Teardown
     Wave.unload(w)
