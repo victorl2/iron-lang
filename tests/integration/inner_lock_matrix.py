@@ -1048,6 +1048,25 @@ def told():
         REJECT[n + '.other_lock'] = program(base_, TWO, at(b='b1'), 'b2.put()')
         REJECT[n + '.other_value'] = program(base_, TWO + '\nval g = of(b2)', at(b='b1'), 'g()')
         REJECT[n + '.other_left'] = program(base_, TWO, at(b='b1'), at(b='b2'))
+    # An `init` that takes the object out of a global lock or channel, or out
+    # of a function that does, makes no new one: two locks have it.
+    pub = B.replace('object D {\n    val c: shared Cell\n    val n: Int\n}\n', '%s') + of + go
+    took = 'object D {\n    val c: shared Cell\n    val n: Int\n    init(n: Int) {\n        self.c = %s\n        self.n = n\n%s    }\n}\n'
+    fill = 'val b1 = shared Bx(D(1))\nval b2 = shared Bx(D(2))'
+    chan = 'val ch = Channel[shared Cell](4)\n'
+    out = {
+        'channel': (chan + took % ('ch.recv()', '        ch.send(self.c)\n'), 'ch.send(shared Cell(0))\n'),
+        'channel_handle': (chan.replace('= Channel', '= shared Channel') + took % ('ch.recv()', '        ch.send(self.c)\n'), 'ch.send(shared Cell(0))\n'),
+        'called': (chan + 'func one() -> shared Cell {\n    val c = ch.recv()\n    ch.send(c)\n    return c\n}\n' + took % ('one()', ''), 'ch.send(shared Cell(0))\n'),
+    }
+    for name, (decls, first) in out.items():
+        REJECT['told.init_from.' + name] = program(pub % decls, first + fill, 'go(b1)', 'b2.put()')
+        REJECT['init_from.' + name] = program(pub % decls, first + fill, beside('b1.put()', 'b2.put()'))
+    # One that uses a global lock or channel of numbers makes a new one.
+    for name, decls, use in (('counter', 'val made = Mutex(0)\n', '        made.lock().set(n)\n'),
+                             ('numbers', 'val made = Channel[Int](4)\n', '        made.send(n)\n'),
+                             ('counter_handle', 'val made = shared Mutex(0)\n', '        made.lock().set(n)\n')):
+        ACCEPT['told.init_with.' + name] = program(pub % (decls + took % ('shared Cell(0)', use)), fill, 'go(b1)', 'go(b2)', 'b1.put()\nb2.put()')
     # Behind an interface value.
     isv = CELL + SV.split('func sv(')[0] + BS + sv_of
     left = 'func go(m: shared Mutex[D]) {\n    spawn("left") {\n        val s = sv_of(m)\n        s.put()\n    }\n}\n'

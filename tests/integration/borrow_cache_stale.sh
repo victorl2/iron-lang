@@ -147,6 +147,75 @@ grep -q 'E0379' plain.txt || { cat plain.txt; fail "left, uncached: no E0379"; }
 "${IRON}" check > warm.txt 2>&1 && fail "left: a warm cache kept the answer of before"
 cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "left: warm and uncached differ"; }
 
+# ── The task is left by an `init` or a `drop` block (#3702) ───────────────
+# No call in `main` names what starts the task, and `deep`, which `main` does
+# not call itself, is the one function edited: it puts one object in two locks.
+# (With the report, which has the whole library checked: `main` was loaded then.)
+filled_with() {   # $1: the second object of `deep`; $2: the type; $3: its use
+    cat > src/main.iron <<IRON
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object D {
+    val c: shared Cell
+    val n: Int
+}
+object Bx {
+    val m: Mutex[D]
+    init(v: D) { self.m = Mutex(v) }
+    readonly func put() { self.m.lock().get().c.v += 1 }
+}
+func of(b: shared Bx) -> threadsafe func() -> Void {
+    return func() { b.put() }
+}
+func go(b: shared Bx) {
+    val h = of(b)
+    spawn("left") { h() }
+}
+func deep(a: shared Bx, b: shared Bx) {
+    val c = shared Cell(0)
+    a.m.lock().set(D(c, 1))
+    b.m.lock().set(D($1, 1))
+}
+func setup(a: shared Bx, b: shared Bx) { deep(a, b) }
+$2
+func main() {
+    val b1 = shared Bx(D(shared Cell(0), 1))
+    val b2 = shared Bx(D(shared Cell(0), 1))
+    setup(b1, b2)
+    val bs = [b1, b2]
+    $3
+    bs[1].put()
+}
+IRON
+}
+for by in init drop; do
+    if [ "${by}" = init ]; then
+        type='object Wk {
+    val n: Int
+    init(b: shared Bx) {
+        self.n = 1
+        go(b)
+    }
+}'
+        use='println("{Wk(bs[0]).n}")'
+    else
+        type='object Wk {
+    val b: shared Bx
+    drop { go(self.b) }
+}'
+        use='if true { val x = Wk(bs[0]) }'
+    fi
+    filled_with "shared Cell(1)" "${type}" "${use}"
+    "${IRON}" check --report-borrow=json > cold.txt 2>&1 || { cat cold.txt; fail "${by}: the first program was rejected"; }
+    filled_with "c" "${type}" "${use}"
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "${by}, uncached: one object in two locks was accepted"
+    grep -q 'E0379' plain.txt || { cat plain.txt; fail "${by}, uncached: no E0379"; }
+    "${IRON}" check --report-borrow=json > warm.txt 2>&1 && fail "${by}: a warm cache kept the answer of before"
+    grep -q 'E0379' warm.txt || { cat warm.txt; fail "${by}: no E0379 with a warm cache"; }
+done
+
 # ── A function reached through a `val` changes what it does (#1763) ───────
 # `walk` and `main` are not edited. `walk` calls `helper` through a `val`
 # in a loop over `items`; `each` runs what it is given through a `val`

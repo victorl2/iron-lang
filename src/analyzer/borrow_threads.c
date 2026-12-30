@@ -4940,6 +4940,37 @@ static bool reads_plain_globals(const Iron_BorrowSummary *s) {
     return plain;
 }
 
+/* May a lock or a channel that is a global hand out an object? */
+static bool guarded_globals_bring(const Ctx *c) {
+    if (!c->program) return true;
+    int total = c->program->decl_count + c->program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = c->program->decls[i];
+        const Iron_ValDecl *v = d && d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+        const Iron_VarDecl *r = d && d->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)d : NULL;
+        for (int k = 0; (v || r) && k < (v && v->binding_count ? v->binding_count : 1); k++) {
+            const char *name = r ? r->name : v->binding_count ? v->binding_names[k] : v->name;
+            if (!name || !iron_borrow_global_is_guarded(d, name)) continue;
+            const Iron_Type *t = through_sync_handle(global_type(d, name));
+            if (!t || t->kind != IRON_TYPE_OBJECT || !iron_sync_type(t) || (t->object.elem && !type_inert(t->object.elem)) ||
+                (t->object.elem2 && !type_inert(t->object.elem2)))
+                return true;
+        }
+    }
+    return false;
+}
+
+/* `T(...)` runs an `init`, or none: does that keep in the value no object it
+ * reaches some other way than by what it is given? One it takes out of a
+ * global lock or channel is no new object (`self.c = ch.recv()`, #3702). */
+static bool construction_new(const Ctx *c, const Iron_Node *n) {
+    const Iron_Node *d = iron_borrow_call_target(c->summaries, n);
+    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
+    return !d || (s && !s->incomplete && !s->detaches && reads_plain_globals(s) && !s->writes_globals &&
+                  !s->written_global_count && !s->changed_global_count &&
+                  !(s->touches_guarded && guarded_globals_bring(c)));
+}
+
 /* `T.f(...)` with `f` a `static func` of the type `T` named there, or
  * `f(...)` with `f` a function of the program: is everything the result
  * reaches made by the call (#2214)? Yes when the callee has an Iron body
@@ -5006,11 +5037,7 @@ static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep) {
             for (int i = 0; i < ce->arg_count; i++)
                 if (!fresh_in(c, ce->args[i], depth + 1, deep)) return false;
             /* A constructor may keep a handle it reaches some other way. */
-            const Iron_Node *d = iron_borrow_call_target(summaries, n);
-            const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(summaries, d) : NULL;
-            return !d || (s && !s->incomplete && !s->detaches && reads_plain_globals(s) &&
-                          !s->writes_globals && !s->written_global_count &&
-                          !s->changed_global_count);
+            return construction_new(c, n);
         }
         case IRON_NODE_ARRAY_LIT: {
             const Iron_ArrayLit *a = (const Iron_ArrayLit *)n;
@@ -5027,11 +5054,7 @@ static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep) {
                 /* `T(...)`: a construction, like IRON_NODE_CONSTRUCT. */
                 for (int i = 0; i < ce->arg_count; i++)
                     if (!fresh_in(c, ce->args[i], depth + 1, deep)) return false;
-                const Iron_Node *d = iron_borrow_call_target(summaries, n);
-                const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(summaries, d) : NULL;
-                return !d || (s && !s->incomplete && !s->detaches && reads_plain_globals(s) &&
-                              !s->writes_globals && !s->written_global_count &&
-                              !s->changed_global_count);
+                return construction_new(c, n);
             }
             if (call_makes_new(c, n)) return true;
             if (!iron_loan_rc_factory(summaries, n)) return false;

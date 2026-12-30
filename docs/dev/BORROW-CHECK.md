@@ -4883,7 +4883,8 @@ puts in a lock: each must be new at every depth with no other name (`fresh_in`),
 or be a local named only before it is put there (`named_before`: `val made = ..`,
 `made.v = 1`, `Mutex(made)`) or only while the guard is held (`named_while_held`). A
 parameter that an `init` puts in a lock is followed to the calls of the `init`
-(`only_param`). A value that is anything else marks every type it leads to
+(`only_param`). An `init` that takes an object out of a global lock or channel makes
+no new one (`construction_new`). A value that is anything else marks every type it leads to
 (`Ctx.mixed`). Two accesses that are both `alone`, each made with the lock that holds
 the object held and with nothing behind another lock in it (`each_lock_alone`,
 `guard_alone`), of a type that is not marked, are ordered (`lone_object`). What a
@@ -4965,6 +4966,9 @@ nothing else reaches (`HiddenRow.held`), then through how many locks
   text of a summary leaves `alone` out: the stub of a library states the plain fact, and
   its consumer refuses what it cannot show. (No library can use a lock today: `Mutex`
   is unknown in one, `E0202`.)
+  The verdict on such a caller hangs on the whole program, so the key of a function
+  that calls, constructs or ends anything that leaves a task has the hidden-reach hash
+  (`runs_sig` in `borrow_cache.c`).
 - Such an access is `shut`: the turns of a parallel `for` that both make one are left
   to the checked modes.
 
