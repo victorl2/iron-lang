@@ -60,7 +60,7 @@ HEAD = re.compile(r"^(?:pub )?(?:nocopy )?(?:threadsafe )?(?:func|object|patch|i
 
 
 def run(cmd, cwd, **extra):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("IRON_CHECK_REUSE")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("IRON_CHECK_REUSE", "IRON_CHECK_IFACES"))}
     env.update(extra, IRON_BORROW_CACHE_MIN_FUNCS="0")
     if LEAVE_OUT:
         env["IRON_CHECK_REUSE_LEAVE_OUT"] = LEAVE_OUT[0]

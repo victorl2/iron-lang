@@ -29,11 +29,13 @@ have and the Windows SDK of the real build does not (<strings.h> and
 strncasecmp stopped the Windows build of main for two days, #3054): it
 compiles every C file of the repository again with those headers and names
 (mingw_only_names.txt, measured against the SDK by mingw_only_names.py)
-taken away, so the compiler says who still uses one. What the check cannot
+taken away, so the compiler says who still uses one, and it refuses a
+parameter, a variable or a function that only the Windows branches leave
+unused. What the check cannot
 find: anything about linking or running, other warnings of the real build,
 a name MinGW-w64 has and the SDK lacks outside the C library headers, and a
 function both have with different parameters.
-Warnings are not looked at: the real build has its own.
+Other warnings are not looked at: the real build has its own.
 
 usage: windows_syntax.py REPO_ROOT WORK_DIR [--unity DIR] [--jobs N]
 
@@ -158,12 +160,17 @@ SDK_SUFFIX = "_is_not_in_the_Windows_SDK"
 # include) for its own functions.
 SDK_LATE = {"conio", "direct", "io", "process", "sys/stat", "fcntl"}
 
+# What -Wall -Wextra -Werror of the real build refuses and only the branches
+# Windows takes leave behind (`cut` of invoke_clang, #3513).
+UNUSED = ["-Werror=unused-parameter", "-Werror=unused-variable", "-Werror=unused-function"]
+
 # Each must be reported and the last must not, or the pass does not look.
 SDK_PROBES = {
     "header": "#include <strings.h>\nint a;\n",
     "macro": "#include <string.h>\nint a(const char *b) { return strncasecmp(b, b, 1); }\n",
     "function": "#include <string.h>\nchar *a(char *b, char **c) { return strtok_r(b, b, c); }\n",
     "type": "#include <sys/types.h>\nssize_t a;\n",
+    "unused": "int a(int b) {\n#ifndef _WIN32\n    return b;\n#endif\n    return 1;\n}\n",
     "quiet": """#include <string.h>
 #ifndef _WIN32
 #include <strings.h>
@@ -202,7 +209,7 @@ def sdk_headers(repo, work):
     prelude = work / "sdk-prelude.h"
     prelude.write_text("\n".join(lines) + "\n")
     return ["-isystem", str(overlay), "-include", str(prelude),
-            "-Werror=implicit-function-declaration"]
+            "-Werror=implicit-function-declaration"] + UNUSED
 
 
 def sdk_pass(repo, work, args, cc, entries):
@@ -231,7 +238,7 @@ def sdk_pass(repo, work, args, cc, entries):
             if status == 0:
                 continue
             failed += 1
-            print(f"{os.path.relpath(file, repo)}: uses what the Windows SDK does not have")
+            print(f"{os.path.relpath(file, repo)}: does not build with the Windows SDK")
             for line in errors[:8]:
                 print("    " + line.replace(str(repo) + os.sep, "").replace(SDK_SUFFIX, ""))
     return failed
