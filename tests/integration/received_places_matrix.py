@@ -268,8 +268,21 @@ MORE = {
     'tasks_awaited_after_a_continue': (GO + START + main_of(STARTED + 'for i in range(ts.len()) {\n    if i == 0 { continue }\n    println("{await ts[i]}")\n}\nprintln("{peek()}")'), True),
     'tasks_awaited_after_an_and': (GO + START + main_of(STARTED + 'for i in range(ts.len()) {\n    if i > 5 and (await ts[i]) > 0 { println("x") }\n}\nprintln("{peek()}")'), True),
     'each_task_awaited_with_no_list': (GO + START + main_of(NEW + 'put(c, cur)\nval l = [c]\nfor t in l.map(start) { println("{await t}") }\nprintln("{peek()}")'), False),
+    'var_called_under_the_lock': (GO + START + LOCKS + '' + main_of(NEW + 'put(c, cur)\nval t = spawn("t") {\n    val k = GL.lock()\n    return peek()\n}\nvar f = func() -> Int { return go(c) }\nif true {\n    val k = GL.lock()\n    println("{f()}")\n}\nprintln("{await t}")'), False),
+    'var_called_with_and_without_the_lock': (GO + START + LOCKS + '' + main_of(NEW + 'put(c, shared Acc(1))\nput(c, cur)\nval t = spawn("t") {\n    val k = GL.lock()\n    return peek()\n}\nvar f = func() -> Int { return go(c) }\nif true {\n    val k = GL.lock()\n    println("{f()}")\n}\nprintln("{f()} {await t}")'), True),
+    'var_run_by_another_with_and_without_the_lock': (GO + START + LOCKS + '' + main_of(NEW + 'put(c, shared Acc(1))\nput(c, cur)\nval t = spawn("t") {\n    val k = GL.lock()\n    return peek()\n}\nvar g = func() -> Int { return go(c) }\nvar f = func() -> Int {\n    var s = 0\n    if true {\n        val k = GL.lock()\n        s = g()\n    }\n    return s + g()\n}\nprintln("{f()} {await t}")'), True),
+    'var_leaves_a_task_under_the_lock': (GO + START + LOCKS + '' + main_of(NEW + 'put(c, cur)\nval t = spawn("t") {\n    val k = GL.lock()\n    return peek()\n}\nvar f = func() -> Int {\n    spawn("in") { println("{go(c)}") }\n    return 1\n}\nif true {\n    val k = GL.lock()\n    println("{f()}")\n}\nprintln("{await t}")'), True),
+    'var_parameter_given_another': (GO + START + LOCKS + 'func run(var p: func() -> Int, ch: shared Channel[shared Acc]) {\n    p = func() -> Int { return go(ch) }\n    val t = spawn("t") { return peek() }\n    println("{p()} {await t}")\n}\nfunc one() -> Int { return 1 }\n' + main_of(NEW + 'put(c, cur)\nvar x: func() -> Int = one\nrun(x, c)'), True),
+    'var_given_it_after_the_task': (GO + START + LOCKS + 'func one() -> Int { return 1 }\n' + main_of(NEW + 'put(c, cur)\nval t = spawn("t") { return peek() }\nvar f: func() -> Int = one\nprintln("{f()} {await t}")\nf = func() -> Int { return go(c) }\nprintln("{f()}")'), False),
     'ends_with_the_callee': (GO + f'func start({CH}) {{\n    val w = spawn("w") {{ return go(ch) }}\n}}\n' + main_of(NEW + 'put(c, cur)\nstart(c)\nprintln("{peek()}")'), False),
 }
+
+
+def crossed(n):
+    """Lambdas in a `var` that run every other: each is read once, not once for each way to it."""
+    lines = [f'var f{i}: func() -> Int = one' for i in range(n)]
+    lines += [f'f{i} = func() -> Int {{ return ' + ' + '.join(f'f{k}()' for k in range(n)) + ' }' for i in range(n)]
+    return (GO + 'func one() -> Int { return 1 }\n' + main_of(NEW + 'val t = spawn("t") { return peek() }\n' + '\n'.join(lines) + '\nif one() > 5 { println("{f0()}") }\nprintln("{await t}")'))
 
 
 def cells():
@@ -290,6 +303,7 @@ def cells():
                     out[f'{p}.{t}.{w}.{s}'] = (program_of(p, t, w, s), s == 'same' and w != 'none')
     for name, (text, races) in MORE.items():
         out[name] = (HEAD + text, races)
+    out['lambdas_that_run_one_another'] = (HEAD + crossed(12), False)
     return out
 
 
@@ -306,6 +320,8 @@ UNPROVEN = (
     'turns_under_a_lock_of_a_field', 'turns_under_a_lock_by_its_index', 'turns_with_a_lock_around_a_task',
     # A channel of a global may carry any object of its type.
     'turns_of_a_global_service',
+    # When a `var` is given which function is not followed.
+    'var_given_it_after_the_task',
     # A task counts as left where its handle ends, though that end waits for it.
     'ends_with_the_callee',
     # A lambda that has the channel is called with an object of that type.

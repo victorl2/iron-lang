@@ -1416,7 +1416,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/unnamed_code_matrix.py` (`test_unnamed_code_matrix`) | what a function or a task does through a `drop` block, a `copy` block or the `hash` and `equals` of a key (#3934): 1244 programs, each with a verdict, and the correct ones that are still refused |
 | `tests/integration/held_object_matrix.py` (`test_held_object_matrix_1`, `_2`) | an object that a task's callee uses through a field, beside a call that uses a global's (#3872), and which of them are the function's own (#3873): 1,947 programs, by how it is held, how it gets to the global or does not, what the task does and what the call does, in every mode |
 | `tests/integration/received_object_matrix.py` (`test_received_object_matrix`) | an object that a task's callee takes out of a channel it is given, beside a call that uses a global's (#3898): 592 programs, by how it is taken, what is done with it, where the object on the channel comes from and what the call beside does, in every mode; `--tsan` runs each and compares what ThreadSanitizer says |
-| `tests/integration/received_places_matrix.py` (`test_received_places_matrix_1` to `_3`) | an object that a callee (#3968), or a function given to one or to a method of a list (#4015), takes out of a channel, where the other side is another turn of a parallel `for`, a task that a callee starts, or code that has the object as a parameter: 1511 programs, by where the two meet, how it is taken, which side writes and whether the object is the same, in every mode, with the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
+| `tests/integration/received_places_matrix.py` (`test_received_places_matrix_1` to `_3`) | an object that a callee (#3968), or a function given to one or to a method of a list (#4015), takes out of a channel, where the other side is another turn of a parallel `for`, a task that a callee starts, or code that has the object as a parameter: 1518 programs, by where the two meet, how it is taken, which side writes and whether the object is the same, in every mode, with the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -4849,7 +4849,9 @@ that is a function takes out of a channel is a use of its own (`Place.takes` of 
 to any thread. `meet_function` makes a `Meet` of it with what the other side uses, and
 `given_function` reads, at the call, the body of the lambda or the summary of the function
 that is given. A lock that the lambda takes counts when it is one lock for that call. A local
-`var` is each function that it is given anywhere in the function (`function_values`).
+`var` is each function that it is given anywhere in the function, before or after the call
+(`function_values`). The lambdas that it leads to are read once for each call (`read_lambda`),
+under the locks held at the call when they leave no task.
 
 **A function given by name to a method of a list** (#4015) is a callee of that call
 (`iron_borrow_element_call`, `callees_of`): its facts are placed there, with the list where
@@ -4858,8 +4860,10 @@ task that it left for the one before (`Meeting.each`). `val ts = cs.map(start)` 
 tasks: a loop that awaits every one ends them (`awaits_all`), when it is not left early, the
 `await` is not under a condition and nothing else uses `ts`.
 
-**Left:** a function value in a field, a list or a result (#4022), and the turns that only the
-checked modes refuse, for the reasons above.
+**Left:** a function value in a field, a list, a tuple or a result, and one that a callee puts
+in a `var` it is given (#4022); the turns that only the checked modes refuse, for the reasons
+above, and correct turns that every build refuses (#4029); a lock that is held only while a
+task is started, or made on each round (#4028).
 
 **Refused though correct**, each a line of `UNPROVEN` in the matrix: a function value that
 returns what it received, or that is given the channel out of a field, a list or a result; a

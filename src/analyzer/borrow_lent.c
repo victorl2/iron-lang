@@ -219,7 +219,7 @@ typedef struct {
     NodeSet                    *copied;      /* globals whose handle gets another name */
     bool                        copied_built;
     bool                        hidden;
-    const Iron_Node           **lambdas_open; /* stb_ds: read by taken_by_lambda now */
+    const Iron_Node           **lambdas_read; /* stb_ds: by read_lambda, for the one asked about */
     bool                        carried;     /* objects_in lists what channels carry */
     const Iron_Symbol        ***lock_lists;  /* stb_ds: every `Use.locks`, to free */
 } Lent;
@@ -1394,7 +1394,15 @@ static const Iron_Node **function_values(Lent *c, const Iron_Node *f, bool *by_v
         if (held) {
             bool had = false;
             for (ptrdiff_t k = 0; !had && k < arrlen(out); k++) had = out[k] == held;
-            if (!had) arrput(out, held);
+            if (had) continue;
+            arrput(out, held);
+            if (held->kind != IRON_NODE_PARAM || !((const Iron_Param *)held)->is_var) continue;
+            /* (a `var` parameter is given others too) */
+            ptrdiff_t first = arrlen(from);
+            Given g = { held, &from };
+            Iron_Visitor v = { &g, given_visit, NULL };
+            iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+            *by_var |= arrlen(from) > first;
             continue;
         }
         const Iron_Symbol *sym = e && e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
@@ -1418,8 +1426,8 @@ static const Iron_Node **function_values(Lent *c, const Iron_Node *f, bool *by_v
     return out;
 }
 
-static void taken_by_lambda(Lent *c, const Iron_Node *lambda, Use **out);
-static void used_by_lambda(Lent *c, const Iron_Node *lambda, Use **out);
+static void read_lambda(Lent *c, const Iron_Node *lambda, Use **out);
+static bool leaves_no_task(Lent *c, Iron_Node *body);
 static void use_globals(Doing *d, const Iron_BorrowSummary *s, const Iron_Node *decl);
 
 static void taken_by_function(Doing *d, const Iron_Node *fn) {
@@ -1434,18 +1442,29 @@ static void taken_by_function(Doing *d, const Iron_Node *fn) {
 static void taken_by_value(Doing *d, const Iron_Node *f) {
     bool by_var = false;
     const Iron_Node **values = function_values(d->c, f, &by_var);
-    /* What a `threadsafe func` in a `var` uses is in no other list. */
-    const Iron_Type *t = bare(type_of(f));
-    ptrdiff_t from = arrlen(*d->out);
-    for (ptrdiff_t i = 0; by_var && t && t->kind == IRON_TYPE_FUNC && t->func.is_threadsafe && i < arrlen(values); i++) {
-        if (values[i]->kind == IRON_NODE_LAMBDA) used_by_lambda(d->c, values[i], d->out);
-        else if (values[i]->kind != IRON_NODE_PARAM) use_globals(d, iron_borrow_summary_of(d->c->summaries, values[i]), values[i]);
-    }
-    for (ptrdiff_t i = from; i < arrlen(*d->out); i++) (*d->out)[i].at.runs = true;
     for (ptrdiff_t i = 0; i < arrlen(values); i++) {
-        if (values[i]->kind == IRON_NODE_PARAM) taken_by_param(d, values[i]);
-        else if (by_var && values[i]->kind == IRON_NODE_LAMBDA) taken_by_lambda(d->c, values[i], d->out);
-        else if (by_var) taken_by_function(d, values[i]);
+        ptrdiff_t from = arrlen(*d->out);
+        if (values[i]->kind == IRON_NODE_PARAM) {
+            taken_by_param(d, values[i]);
+        } else if (by_var && values[i]->kind == IRON_NODE_LAMBDA && !iron_borrow_summary_of(d->c->summaries, values[i])) {
+            Iron_Node *body = ((const Iron_LambdaExpr *)values[i])->body;
+            /* It runs under the locks held at the call. (One that is run by
+             * another is read once, whatever each call of it holds.) */
+            const Iron_Symbol **held = arrlen(d->c->lambdas_read) ? NULL : locks_at(d->c, d->at, true);
+            read_lambda(d->c, values[i], d->out);
+            for (ptrdiff_t k = from; held && k < arrlen(*d->out) && leaves_no_task(d->c, body); k++) {
+                const Iron_Symbol **both = NULL;
+                for (ptrdiff_t l = 0; l < arrlen(held); l++) arrput(both, held[l]);
+                for (ptrdiff_t l = 0; l < arrlen((*d->out)[k].locks); l++) arrput(both, (*d->out)[k].locks[l]);
+                (*d->out)[k].locks = both;
+                arrput(d->c->lock_lists, both);
+            }
+        } else if (by_var) {
+            /* (What it uses, a `threadsafe func` too, is in no other list.) */
+            use_globals(d, iron_borrow_summary_of(d->c->summaries, values[i]), values[i]);
+            for (ptrdiff_t k = from; k < arrlen(*d->out); k++) (*d->out)[k].at.runs = true;
+            taken_by_function(d, values[i]);
+        }
     }
     arrfree(values);
 }
@@ -2956,32 +2975,25 @@ static void runs_too(Use **got, Use **out) {
     }
 }
 
-/* What the body of the lambda uses. */
-static void used_by_lambda(Lent *c, const Iron_Node *lambda, Use **out) {
-    for (ptrdiff_t i = 0; i < arrlen(c->lambdas_open); i++)
-        if (c->lambdas_open[i] == lambda) return;
-    arrput(c->lambdas_open, lambda);
-    Use *got = NULL;
-    body_uses(c, ((const Iron_LambdaExpr *)lambda)->body, out, out, &got);
-    runs_too(&got, out);
-    (void)arrpop(c->lambdas_open);
-    arrfree(got);
-}
-
-/* What the body of the lambda takes out of a channel, by a callee or by a name. */
-static void taken_by_lambda(Lent *c, const Iron_Node *lambda, Use **out) {
-    for (ptrdiff_t i = 0; i < arrlen(c->lambdas_open); i++)
-        if (c->lambdas_open[i] == lambda) return;   /* (it calls itself: being read) */
-    arrput(c->lambdas_open, lambda);
-    Use *does = NULL, *far = NULL, *got = NULL;
-    body_uses(c, ((const Iron_LambdaExpr *)lambda)->body, &does, &far, &got);
-    runs_too(&got, &does);
+/* What the body of the lambda takes out of a channel, by a callee or by a name,
+ * and what else it uses (`Place.runs`), with the lambdas it runs. Each is read
+ * once for the one that is asked about, so that lambdas which run one another
+ * are read in the time it takes to read them. */
+static void read_lambda(Lent *c, const Iron_Node *lambda, Use **out) {
+    for (ptrdiff_t i = 0; i < arrlen(c->lambdas_read); i++)
+        if (c->lambdas_read[i] == lambda) return;
+    bool first = !arrlen(c->lambdas_read);
+    arrput(c->lambdas_read, lambda);
+    Use *does = NULL, *got = NULL;
+    body_uses(c, ((const Iron_LambdaExpr *)lambda)->body, &does, &does, &got);
+    for (ptrdiff_t i = 0; i < arrlen(does); i++) {
+        if (is_received(c, &does[i])) arrput(got, does[i]);
+        does[i].at.runs = true;
+        arrput(got, does[i]);
+    }
     for (ptrdiff_t i = 0; i < arrlen(got); i++) arrput(*out, got[i]);
-    for (ptrdiff_t i = 0; i < arrlen(does); i++)
-        if (is_received(c, &does[i])) arrput(*out, does[i]);
-    (void)arrpop(c->lambdas_open);
+    if (first) arrsetlen(c->lambdas_read, 0);
     arrfree(does);
-    arrfree(far);
     arrfree(got);
 }
 
@@ -3401,6 +3413,13 @@ static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
     return !k->found;
 }
 
+static bool leaves_no_task(Lent *c, Iron_Node *body) {
+    LeavesTask k = { c, false };
+    Iron_Visitor v = { &k, leaves_visit, NULL };
+    iron_ast_walk(body, &v);
+    return !k.found;
+}
+
 /* A lock that each turn makes for itself orders no two of them. */
 static bool turns_share(Lent *c, const Iron_Node *loop, const Iron_Node *d) {
     if (!d || is_global(d)) return d != NULL;
@@ -3439,11 +3458,8 @@ static void check_turns(Tasks *t, Iron_ForStmt *loop) {
         locks_of_every_turn(c, (const Iron_Node *)loop, far);
         locks_of_every_turn(c, (const Iron_Node *)loop, got);
         Meeting m = { (const Iron_Node *)loop, owner, NULL, owner_name(c, owner), true, locks_are_seen(c, loop->body), NULL };
-        LeavesTask k = { c, false };
-        Iron_Visitor v = { &k, leaves_visit, NULL };
-        iron_ast_walk(loop->body, &v);
         arrfree(c->staying);
-        c->spawn = k.found ? NULL : (const Iron_Node *)loop;
+        c->spawn = leaves_no_task(c, loop->body) ? (const Iron_Node *)loop : NULL;
         meet_all(c, &m, got, uses, true);
         meet_all(c, &m, got, far, true);
         arrfree(c->staying);
@@ -3797,7 +3813,10 @@ static void given_function(Lent *c, const Use *u, const Iron_Node *arg, Use **ou
         for (ptrdiff_t k = 0; k < arrlen(values); k++) {
             /* (a lambda that a global holds has a summary) */
             if (values[k]->kind == IRON_NODE_LAMBDA && !iron_borrow_summary_of(c->summaries, values[k])) {
-                taken_by_lambda(c, values[k], out);
+                ptrdiff_t first = arrlen(*out);
+                read_lambda(c, values[k], out);
+                for (ptrdiff_t i = arrlen(*out) - 1; i >= first; i--)
+                    if ((*out)[i].at.runs) arrdel(*out, i);
                 continue;
             }
             ptrdiff_t first = arrlen(*out);
@@ -4159,7 +4178,7 @@ void iron_borrow_lent_check(Iron_Program *program, Iron_BorrowResult *result, Ir
     arrfree(c.written_names);
     hmfree(c.copied);
     arrfree(c.following);
-    arrfree(c.lambdas_open);
+    arrfree(c.lambdas_read);
     forget_followed(&c);
     iron_method_index_free(c.methods);
     for (ptrdiff_t i = 0; i < hmlen(c.pairs); i++) arrfree(c.pairs[i].value);
