@@ -570,6 +570,12 @@ function stamped `unverified`, or one without ` full`, is `E0381`. A stub
 from an older compiler has no such lines; its functions are `foreign` and
 calls into them are trusted.
 
+<!-- unreleased -->
+A public global that holds a function has the same line above it. Calling
+the function is `E0381` when one it may hold is not fully verified, and when
+the stub is from a compiler that did not record it (rebuild the library).
+<!-- /unreleased -->
+
 Because the stub carries them, a function's stamp and summary are part of a
 library's interface. A release that changes what a public function does
 with a pointer it is given can make a consumer's build fail.

@@ -56,6 +56,6 @@ same list made the same way; change the release and the hash here; run
 `ctest -R compress` (the fixtures written by the reference tools, both
 directions against the tools when they are installed, and the decoders on
 changed archives) and the long run of `docs/dev/fuzzing.md` under the
-sanitizers. `iron_compress.c` tells a wrong gzip checksum from other bad
+sanitizers. `iron_compress.c` tells a wrong gzip or zlib checksum from other bad
 data by zlib's message text: `test_compress_ops` fails if a release
 changes those texts.
