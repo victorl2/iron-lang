@@ -157,6 +157,9 @@ bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Ir
 bool iron_borrow_operand_may_replace(const Iron_BorrowSummaries *table, Iron_Node *n,
                                      const Iron_Node *place, bool under);
 
+/* `xs.reverse()`, `xs.sort()` of a list: each slot stays, with another element. */
+bool iron_borrow_reorders_list(const Iron_Node *n);
+
 /* Does the node `n` of the body of `decl` (itself, not the nodes under it)
  * run a function value of an origin the code does not show: one read out
  * of a field, an element, a `var` or a global, by the node or by what it

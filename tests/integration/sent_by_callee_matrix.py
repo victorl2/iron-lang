@@ -74,7 +74,7 @@ def program(decls, *parts):
     return HEAD + decls + 'func main() {\n' + ''.join('    ' + l + '\n' for p in parts if p for l in p.split('\n')) + '}\n'
 
 
-def way(name, decls, send, setup='', use='use(o)', work='work(c)', gap=None):
+def way(name, decls, send, setup='', use='use(o)', work='work(c)', gap=None, over=False):
     start = (f'val c = {CH}(1)', 'val o = shared Acc(0)', setup)
     task, end = f'val t = spawn("t") {{ return {work} }}', 'println("{await t}")'
     racy = program(decls, *start, send, task, use, end)
@@ -82,7 +82,7 @@ def way(name, decls, send, setup='', use='use(o)', work='work(c)', gap=None):
         GAP[name] = (gap, racy)
     else:
         REJECT['ways.' + name] = racy
-    ACCEPT['ways.' + name] = program(decls, *start, use, send, task, end)
+    (OVER if over else ACCEPT)['ways.' + name] = program(decls, *start, use, send, task, end)
 
 
 def ways():
@@ -92,7 +92,9 @@ def ways():
         'func put(q: Q, a: shared Acc) { q.ch().send(a) }\n', 'put(Q(c), o)')
     way('channel_renamed', f'func put(ch: {CH}, a: shared Acc) {{\n    val e = ch\n    val b = a\n    e.send(b)\n}}\n', 'put(c, o)')
     way('channel_of_a_field', f'object Q {{ val q: {CH} }}\nfunc put(h: Q, a: shared Acc) {{\n    val e = h.q\n    e.send(a)\n}}\n', 'put(Q(c), o)')
-    way('channel_in_a_list', f'func put(cs: [{CH}], a: shared Acc) {{ for x in cs {{ x.send(a) }} }}\n', 'put(cs, o)', 'val cs = [c]')
+    way('channel_in_a_list', f'func put(cs: [{CH}], a: shared Acc) {{ cs[0].send(a) }}\n', 'put(cs, o)', 'val cs = [c]')
+    # `put` sends one object on each channel of a list (#4005): correct for a list of one.
+    way('every_channel_of_a_list', f'func put(cs: [{CH}], a: shared Acc) {{ for x in cs {{ x.send(a) }} }}\n', 'put(cs, o)', 'val cs = [c]', over=True)
     way('channel_in_a_channel', f'func put(cs: shared Channel[{CH}], a: shared Acc) {{\n    val ch = cs.recv()\n    ch.send(a)\n}}\n',
         'put(cs, o)', f'val cs = shared Channel[{CH}](1)\ncs.send(c)')
     way('channel_weak', 'func put(ch: weak Channel[shared Acc], a: shared Acc) {\n    val s = ch.shared()\n    if s != null { s.send(a) }\n}\n',

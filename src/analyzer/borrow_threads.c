@@ -1323,7 +1323,13 @@ typedef struct SentPlace {
     /* What the place is named by. A binding that is declared again on the next
      * turn has another value, unless it is read (`from`) where nothing was
      * changed since. */
-    struct { const Iron_Node *decl; const char *name; const Iron_Node *from; } *names;   /* stb_ds */
+    struct {
+        const Iron_Node *decl;
+        const char *name;
+        const Iron_Node *from;
+        bool source;                 /* named by a `from`: another value of it matters when that is read again */
+    } *names;                        /* stb_ds */
+    const Iron_Type **lists;         /* stb_ds: the lists it takes an element of */
     struct { const Iron_Node *key; int value; } *changes;   /* what a node changes: 1 the place, 2 a `from` */
 } SentPlace;
 static int place_changes(SentPlace *p, Iron_Node *n);
@@ -4611,10 +4617,13 @@ static void window_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const 
      * not what the earlier task uses. A copy of an outer handle is. */
     if (w->start && w->sym && w->renews && b.decl == w->sym->decl_node) s->active = s->lost = false;
     if (w->received && b.decl == w->received->decl_node) s->moved = true;
-    for (ptrdiff_t i = 0; w->place && i < arrlen(w->place->names); i++)
-        if (w->place->names[i].decl == b.decl && (!b.name || !w->place->names[i].name || strcmp(b.name, w->place->names[i].name) == 0) &&
-            (!w->place->names[i].from || s->moved))
-            s->active = s->lost = false;
+    for (ptrdiff_t i = 0; w->place && i < arrlen(w->place->names); i++) {
+        if (w->place->names[i].decl != b.decl || (b.name && w->place->names[i].name && strcmp(b.name, w->place->names[i].name) != 0) ||
+            (w->place->names[i].from && !s->moved))
+            continue;
+        if (w->place->names[i].source) s->moved = true;
+        else s->active = s->lost = false;
+    }
     /* So is a new value whose own objects are all the callee's task has. */
     if (w->own && b.decl == w->own->decl_node) s->active = s->lost = false;
     for (ptrdiff_t i = 0; s->active && !s->waited && i < arrlen(w->renewals); i++) {
@@ -14946,7 +14955,7 @@ static bool runs_again(Ctx *c, const Iron_Node *n) {
 
 /* Does `e` name one place for as long as its names stand for one value?
  * `index`: it is the number of an element. */
-static bool place_names(SentPlace *p, const Iron_Node *e, bool index, int depth) {
+static bool place_names(SentPlace *p, const Iron_Node *e, bool index, bool source, int depth) {
     if (!e || depth > 16) return false;
     switch ((int)e->kind) {
         case IRON_NODE_METHOD_CALL: {
@@ -14954,9 +14963,10 @@ static bool place_names(SentPlace *p, const Iron_Node *e, bool index, int depth)
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
             const Iron_Type *t = node_type(mc->object);
             if (index || !mc->method || strcmp(mc->method, "get") != 0 || mc->arg_count != 1 || !t ||
-                (t->kind != IRON_TYPE_ARRAY && !is_named_object(t, "Map")) || !place_names(p, mc->object, false, depth + 1) ||
-                !place_names(p, mc->args[0], true, depth + 1))
+                (t->kind != IRON_TYPE_ARRAY && !is_named_object(t, "Map")) || !place_names(p, mc->object, false, source, depth + 1) ||
+                !place_names(p, mc->args[0], true, source, depth + 1))
                 return false;
+            arrput(p->lists, t);
             if (depth == p->at) {
                 p->value = mc->object;
                 p->part = true;
@@ -14964,42 +14974,108 @@ static bool place_names(SentPlace *p, const Iron_Node *e, bool index, int depth)
             return true;
         }
         case IRON_NODE_FIELD_ACCESS:
+            /* (A number in a field may be counted up by whoever has the object.) */
+            if (index) return false;
             if (depth == p->at) p->at++;
-            return place_names(p, ((const Iron_FieldAccess *)e)->object, index, depth + 1);
+            return place_names(p, ((const Iron_FieldAccess *)e)->object, index, source, depth + 1);
         case IRON_NODE_INDEX:
-            return place_names(p, ((const Iron_IndexExpr *)e)->object, index, depth + 1) &&
-                   place_names(p, ((const Iron_IndexExpr *)e)->index, true, depth + 1);
+            if (index) return false;
+            arrput(p->lists, node_type(((const Iron_IndexExpr *)e)->object));
+            return place_names(p, ((const Iron_IndexExpr *)e)->object, index, source, depth + 1) &&
+                   place_names(p, ((const Iron_IndexExpr *)e)->index, true, source, depth + 1);
         case IRON_NODE_INT_LIT:
         case IRON_NODE_STRING_LIT: return index;
-        case IRON_NODE_UNARY: return index && place_names(p, ((const Iron_UnaryExpr *)e)->operand, true, depth + 1);
+        case IRON_NODE_UNARY: return index && place_names(p, ((const Iron_UnaryExpr *)e)->operand, true, source, depth + 1);
         case IRON_NODE_BINARY:
-            return index && place_names(p, ((const Iron_BinaryExpr *)e)->left, true, depth + 1) &&
-                   place_names(p, ((const Iron_BinaryExpr *)e)->right, true, depth + 1);
+            return index && place_names(p, ((const Iron_BinaryExpr *)e)->left, true, source, depth + 1) &&
+                   place_names(p, ((const Iron_BinaryExpr *)e)->right, true, source, depth + 1);
         case IRON_NODE_IDENT: {
             const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
             const Iron_Node *d = sym ? sym->decl_node : NULL;
             if (!sym || sym->sym_kind == IRON_SYM_TYPE || sym->sym_kind == IRON_SYM_FUNCTION) return false;
+            /* (Nor is a `var` followed as a number: a callee or a closure may count it up.) */
+            if (index && (sym->is_mutable || (d && d->kind == IRON_NODE_VAR_DECL) ||
+                          (d && d->kind == IRON_NODE_PARAM && ((const Iron_Param *)d)->is_var)))
+                return false;
             if (global_of((const Iron_Ident *)e) || !d) return true;
             const Iron_ValDecl *vd = d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
             const Iron_Node *from = vd && !vd->binding_count ? vd->init : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init : NULL;
-            /* (A literal is itself, whatever is changed.) */
-            if (from && from->kind != IRON_NODE_INT_LIT && from->kind != IRON_NODE_STRING_LIT && !place_names(p, from, index, depth + 1)) from = NULL;
             ptrdiff_t at = arrlen(p->names);
+            /* (A literal is itself, whatever is changed.) */
+            if (from && from->kind != IRON_NODE_INT_LIT && from->kind != IRON_NODE_STRING_LIT && !place_names(p, from, index, true, depth + 1)) {
+                from = NULL;
+                if (arrlen(p->names) > at) arrsetlen(p->names, at);
+            }
+            at = arrlen(p->names);
             arrsetlen(p->names, at + 1);
             p->names[at].decl = d;
             p->names[at].name = sym->name;
             p->names[at].from = from;
+            p->names[at].source = source;
             return true;
         }
         default: return false;
     }
 }
 
-static bool place_named_by(const SentPlace *p, const Iron_Node *target) {
+/* What an assignment to `target` does to a name of the place: 1 the place has
+ * another object, 2 a `from` would be read to another one. */
+static int place_named_by(const SentPlace *p, const Iron_Node *target) {
     const Iron_Node *d = target && target->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(target).decl : NULL;
+    int is = 0;
     for (ptrdiff_t i = 0; d && i < arrlen(p->names); i++)
-        if (p->names[i].decl == d) return true;
-    return false;
+        if (p->names[i].decl == d) is |= p->names[i].source ? 2 : 1;
+    return is;
+}
+
+typedef struct {
+    SentPlace *p;
+    const Iron_Node **seen;          /* stb_ds: the functions that are open or done */
+    const Iron_Node *top;
+    bool called;                     /* in a callee: only the order of a list is asked about */
+    int  is;
+} PlaceWalk;
+
+static bool place_walk_visit(Iron_Visitor *v, Iron_Node *n);
+
+static const Iron_Type *referred_type(const Iron_Type *t) {
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_PTR))
+        t = t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t->kind == IRON_TYPE_RC ? t->rc.inner : t->ptr.pointee;
+    return t;
+}
+
+/* A callee, at any depth, may put the elements of such a list in another order
+ * (no summary says so). */
+static void place_walk_callee(PlaceWalk *w, const Iron_Node *call) {
+    const Iron_Node *d = arrlen(w->p->lists) && call_node(call) ? iron_borrow_call_target(w->p->c->summaries, call) : NULL;
+    if (!d || d->kind == IRON_NODE_LAMBDA || iron_borrow_decl_is_foreign(d)) return;
+    for (ptrdiff_t i = 0; i < arrlen(w->seen); i++)
+        if (w->seen[i] == d) return;
+    arrput(w->seen, d);
+    bool called = w->called;
+    w->called = true;
+    Iron_Visitor v = { w, place_walk_visit, NULL };
+    iron_ast_walk((Iron_Node *)d, &v);
+    w->called = called;
+}
+
+static bool place_walk_visit(Iron_Visitor *v, Iron_Node *n) {
+    PlaceWalk *w = v->ctx;
+    if (w->is & 1) return false;
+    if (n == w->top) return true;
+    if (!w->called) {
+        w->is |= place_changes(w->p, n);
+        return !(w->is & 1);
+    }
+    if (iron_borrow_reorders_list(n)) {
+        const Iron_Type *t = referred_type(node_type(((const Iron_MethodCallExpr *)n)->object));
+        for (ptrdiff_t i = 0; t && i < arrlen(w->p->lists); i++) {
+            const Iron_Type *of = referred_type(w->p->lists[i]);
+            if (!of || of->kind != IRON_TYPE_ARRAY || t->kind != IRON_TYPE_ARRAY || iron_type_equals(of->array.elem, t->array.elem)) w->is |= 1;
+        }
+    }
+    place_walk_callee(w, n);
+    return true;
 }
 
 static int place_changes(SentPlace *p, Iron_Node *n) {
@@ -15008,12 +15084,22 @@ static int place_changes(SentPlace *p, Iron_Node *n) {
     const Iron_BorrowSummaries *t = p->c->summaries;
     int is = iron_borrow_operand_may_replace(t, n, p->value, p->part) ? 1 : 0;
     /* A name of it, or of the number of an element, is given another value. */
-    if (n->kind == IRON_NODE_ASSIGN && place_named_by(p, ((const Iron_AssignStmt *)n)->target)) is |= 1;
-    for (ptrdiff_t i = 0; !(is & 2) && i < arrlen(p->names); i++) {
+    if (n->kind == IRON_NODE_ASSIGN) is |= place_named_by(p, ((const Iron_AssignStmt *)n)->target);
+    for (ptrdiff_t i = 0; !(is & 3) && i < arrlen(p->names); i++) {
         const Iron_Node *from = p->names[i].from;
         if (from && from->kind != IRON_NODE_INT_LIT && from->kind != IRON_NODE_STRING_LIT && iron_borrow_operand_may_replace(t, n, from, p->part))
             is |= 2;
     }
+    /* What a task does, or a closure once it is made, is done from here on. */
+    PlaceWalk w = { .p = p, .top = n };
+    if (!(is & 1) && (n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_LAMBDA)) {
+        Iron_Visitor v = { &w, place_walk_visit, NULL };
+        iron_ast_walk(n, &v);
+    } else if (!(is & 1)) {
+        place_walk_callee(&w, n);
+    }
+    arrfree(w.seen);
+    is |= w.is;
     hmput(p->changes, (const Iron_Node *)n, is);
     return is;
 }
@@ -15024,13 +15110,14 @@ static bool sent_every_turn(Ctx *c, const Iron_Node *send, const Iron_Node *arg,
     SentPlace p = { .c = c, .value = arg, .part = by && sends_a_part(c, arg, by->channel) };
     bool again = false;
     /* (The callee may put another one there itself.) */
-    if (place_names(&p, arg, false, 0) && !(place_changes(&p, (Iron_Node *)send) & 1)) {
+    if (place_names(&p, arg, false, false, 0) && !(place_changes(&p, (Iron_Node *)send) & 1)) {
         Iron_Node **after = NULL;
         Window w = { .c = c, .start = send, .beside = &after, .stored = true, .place = &p, .again = &again };
         (void)run_window(w, NULL);
         arrfree(after);
     }
     arrfree(p.names);
+    arrfree(p.lists);
     hmfree(p.changes);
     return again;
 }
@@ -15431,7 +15518,8 @@ static void check_sent(Ctx *c, const Iron_Node *send, const Iron_Node *arg, cons
         const Iron_Symbol *sym =
             arg->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)arg)->resolved_sym : NULL;
         if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || (by && (by->returned || sends_a_part(c, arg, by->channel)))) {
-            if (check_sent_every_turn(c, send, arg, by)) return;
+            const Iron_MethodCallExpr *in_place = by || send->kind != IRON_NODE_METHOD_CALL ? NULL : (const Iron_MethodCallExpr *)send;
+            if ((!in_place || !channel_stays_here(c, in_place->object)) && check_sent_every_turn(c, send, arg, by)) return;
             /* (What is left in it is its own, whatever else is of that type.) */
             const Iron_Node **names = NULL;
             bool known = sym && by && !by->returned && sent_by_names(c, send, arg, by->channel, &names);

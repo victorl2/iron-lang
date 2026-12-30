@@ -3181,6 +3181,12 @@ static void replace_sink(void *ctx, const Change *ch) {
     }
 }
 
+bool iron_borrow_reorders_list(const Iron_Node *n) {
+    const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    return mc && mc->method && mc->object && builtin_recv(expr_type(mc->object)) == IRON_BORROW_BUILTIN_LIST &&
+           (strcmp(mc->method, "reverse") == 0 || strncmp(mc->method, "sort", 4) == 0);
+}
+
 bool iron_borrow_operand_may_replace(const Iron_BorrowSummaries *table, Iron_Node *n,
                                      const Iron_Node *place, bool under) {
     ReplaceSink s = { .under = under };
@@ -3192,6 +3198,13 @@ bool iron_borrow_operand_may_replace(const Iron_BorrowSummaries *table, Iron_Nod
         Path q;
         if (path_of(NULL, table, ((const Iron_AssignStmt *)n)->target, &q))
             replace_sink(&s, &(Change){ .kind = IRON_OPW_PARAM, .path = q });
+    } else if (iron_borrow_reorders_list(n)) {
+        /* (Nor is this one, which keeps every slot.) */
+        Path q;
+        if (path_of(NULL, table, ((const Iron_MethodCallExpr *)n)->object, &q)) {
+            extend(&q, NULL, true, NULL);
+            replace_sink(&s, &(Change){ .kind = IRON_OPW_PARAM, .path = q });
+        }
     }
     node_changes(NULL, table, n, replace_sink, &s);
     return s.found;

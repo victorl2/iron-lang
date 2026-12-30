@@ -41,7 +41,7 @@ object Nd {{
     func tick() {{ self.n += 1 }}
     func renew(i: Int) {{ self.a = shared Acc(i) }}
 }}
-func use(a: shared Acc) {{ for i in range(50000) {{ a.v = (a.v * 31 + i) % 1000003 }} }}
+func use(a: shared Acc) {{ for i in range(400000) {{ a.v = (a.v * 31 + i) % 1000003 }} }}
 func work(ch: {CH}) -> Int {{
     for i in range(2) {{ use(ch.recv()) }}
     return 1
@@ -99,12 +99,20 @@ def same():
         R('element', program(turns(s('xs[0]')), 'val xs = [shared Acc(0)]'))
         R('element_by_a_name', program(turns(s('xs[k]')), 'val k = 0\nval xs = [shared Acc(0)]'))
         R('element_of_the_outer_turn', program('for k in range(1) {\n' + ind(turns(s('xs[k]'))) + '}', 'val xs = [shared Acc(0)]'))
+        # What `k` was read from may change: `k` does not.
+        R('element_by_a_name_read_before', program(turns(s('xs[k]') + '\nq += 1'), 'var q = 0\nval k = q\nval xs = [shared Acc(0)]'))
+        R('field_of_a_box_read_before', program(turns(s('k.a') + '\nb = shared Nd(shared Acc(i))'), 'var b = shared Nd(shared Acc(0))\nval k = b'))
+        R('field_beside_a_closure', program(turns(s('b.a') + '\nup()'), BOX + '\nvar n = 0\nval up = func() { n += 1 }'))
+        R('field_beside_a_task', program(turns(s('b.a') + '\nval p = spawn("p") { return 1 }\nprintln("{await p}")'), BOX))
         R('element_got', program(turns(s('xs.get(0)')), 'val xs = [shared Acc(0)]'))
         R('field_of_an_element', program(turns('val k = bs[0]\n' + s('k.a')), 'val bs = [shared Nd(shared Acc(0))]'))
         R('global', program(turns(s('g')), '', 'val g = shared Acc(0)\n'))
     nds = HEAD.replace('use(ch.recv())', 'use(ch.recv().a)').replace('func work(ch: shared Channel[shared Acc])', 'func work(ch: shared Channel[Nd])')
     REJECT['same.whole_value'] = nds + 'func f(ch: shared Channel[Nd], b: Nd) { for i in range(4) { ch.send(b) } }\nfunc main() {\n' + ind(
         'val ch = shared Channel[Nd](8)\nval t = spawn("t") { return work(ch) }\nval u = spawn("u") { return work(ch) }\nf(ch, Nd(shared Acc(0)))\nprintln("{await t} {await u}")') + '}\n'
+    # Each channel has a thread of its own: both take the one object.
+    REJECT['same.each_channel'] = HEAD + f'func f(cs: [{CH}], a: shared Acc) {{ for c in cs {{ c.send(a) }} }}\nfunc one(ch: {CH}) -> Int {{\n    use(ch.recv())\n    return 1\n}}\nfunc main() {{\n' + ind(
+        f'val a = {CH}(1)\nval b = {CH}(1)\nval t = spawn("t") {{ return one(a) }}\nval u = spawn("u") {{ return one(b) }}\nf([a, b], shared Acc(0))\nprintln("{{await t}} {{await u}}")') + '}\n'
     REJECT['same.or_stop'] = function(param, turns('val z = ch.send_or_stop(a)'), 'ch, o')
 
 
@@ -151,6 +159,24 @@ def other():
         A('box_replaced', program(turns(s('b.a') + '\nb = Nd(shared Acc(i))'), 'var b = Nd(shared Acc(0))'))
         A('next_of_a_chain', program('while n != null {\n    ' + s('n.a') + '\n    n = n.next\n}', 'var n: shared Ln? = null\nfor i in range(4) { n = shared Ln(shared Acc(i), n) }',
                                      'object Ln {\n    val a: shared Acc\n    val next: shared Ln?\n}\n'))
+        # The number of the element is counted up by someone else.
+        count = 'object Rg {\n    var i: Int\n    init(i: Int) { self.i = i }\n    func up() { self.i += 1 }\n}\n'
+        for name, decls, setup, num, up in (
+                ('field', count, 'var r = Rg(0)', 'r.i', 'r.i += 1'), ('field_of_a_handle', count, 'val r = shared Rg(0)', 'r.i', 'r.up()'),
+                ('ring', count, 'var r = Rg(0)', 'r.i', 'r.i = (r.i + 1) % 4'), ('callee', 'func bump(var k: Int) { k += 1 }\n', 'var k = 0', 'k', 'bump(k)'),
+                ('closure', '', 'var k = 0\nval up = func() { k += 1 }', 'k', 'up()'), ('element', '', 'var q = [0]', 'q[0]', 'q[0] = i + 1'),
+                ('global', 'var gk = 0\n', '', 'gk', 'gk += 1'), ('global_by_a_callee', 'var gk = 0\nfunc nx() { gk += 1 }\n', '', 'gk', 'nx()')):
+            A('counted_in_a_' + name, program(turns(s(f'xs[{num}]') + '\n' + up), four + '\n' + setup, decls))
+            A('read_from_a_' + name, program(turns(f'val j = {num}\n' + s('xs[j]') + '\n' + up), four + '\n' + setup, decls))
+        A('reversed', program('for i in range(2) {\n    ' + s('xs[0]') + '\n    xs.reverse()\n}\nfor i in range(2) { ch.send(shared Acc(i)) }', 'var xs = [shared Acc(0), shared Acc(1)]'))
+        A('replaced_by_a_task', program(turns(s('b.a') + '\nval p = spawn("p") {\n    b.a = shared Acc(i)\n    return 1\n}\nprintln("{await p}")'), BOX))
+        A('on_a_channel_of_its_own', program(turns((send % 'b.a').replace('ch', 'a') + '\nval z = dr(a)') + '\nfor i in range(4) { ch.send(shared Acc(i)) }', f'val a = {CH}(8)\n' + BOX,
+                                             f'func dr(x: {CH}) -> Int {{\n    val c = x.recv()\n    return 1\n}}\n'))
+        # The way around the loop that does not replace it is never taken.
+        A('replaced_in_an_inner_loop', program(turns(s('b.a') + '\nvar d = false\nwhile not d {\n    b.a = shared Acc(i)\n    d = true\n}'), BOX), OVER)
+        for name, body in (('own_field', 'b.a = b.a'), ('put_back', 'val z = b.a\nb.a = z')):
+            GAP[f'{by}.replaced_by_its_{name}'] = (4026, program(turns(s('b.a') + '\n' + body), BOX))
+        GAP[f'{by}.element_counted_from_the_end'] = (4026, program(turns(s('xs[xs.len() - 1]')), 'val xs = [shared Acc(0)]'))
         # Refused before #4005 too: what a method or a callee is given may be what was sent.
         for name, call in (('method', 'b.renew(i)'), ('callee', 'ren(b, i)')):
             A('replaced_by_a_' + name, program(turns(s('b.a') + '\n' + call), 'var b = Nd(shared Acc(0))', 'func ren(var b: Nd, i: Int) { b.renew(i) }\n'), OVER)
