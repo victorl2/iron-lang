@@ -59,7 +59,7 @@ returns_read: made_from_field.place made_from_named.place made_in_field.place ma
 returns_read: made_method.place map.place param.place param_val.place returned.place returned_direct.place
 returns_read: returned_global_assigned.callee returned_global_assigned.place returned_global_list.callee
 returns_read: returned_global_list.place returned_global_val.place returned_lambda.place tuple.place val.place
-returns_read: var.place var_branch.callee var_branch.place var_param.place
+returns_read: var.place var_branch.place var_param.place
 global: apart_field.callee apart_local.callee apart_two_hooks.callee
 takes: apart_field.callee apart_given.callee apart_two_hooks.callee by_value_field.callee by_value_field.place
 takes: by_value_lambda.callee by_value_lambda.place by_value_list.callee by_value_list.place

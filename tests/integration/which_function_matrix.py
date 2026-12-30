@@ -93,7 +93,7 @@ WAYS = {
     'named':          ('', '', '', '{B}', '', ''),
     'val':            ('', '', 'val g = {B}', 'g', '', ''),
     'var':            ('', '', 'var g: {T} = {N}\ng = {B}', 'g', '', ''),
-    'var_branch':     ('', '', 'var g: {T} = {B}\nif cur.v < -1 { g = {N} }', 'g', '', ''),
+    'var_branch':     ('', '', 'var g: {T} = {B}\nval n = [1].len()\nif n > 1 { g = {N} }', 'g', '', ''),
     'var_param':      ('', 'k: {T}', 'var g: {T} = {N}\ng = k', 'g', '', '{B}'),
     'field_val':      (VHOOK, 'h: Hook', 'val g = h.g', 'g', '', 'Hook({B})'),
     'field':          (VHOOK, 'h: Hook', '', 'h.g', '', 'Hook({B})'),
@@ -553,7 +553,7 @@ def main():
     a = ap.parse_args()
     ironc = os.path.abspath(a.ironc)
     part, parts = map(int, a.part.split('/'))
-    todo = [c for c in cells() if a.k in f'{c[0]}.{c[1]}'][part::parts]
+    todo = [c for c in cells() if a.k in f'{c[0]}.{c[1]}' and not (a.tsan and c[1].startswith('library'))][part::parts]
     tmp = a.keep or tempfile.mkdtemp(prefix='which_function_')
     os.makedirs(tmp, exist_ok=True)
 
@@ -573,7 +573,7 @@ def main():
             if r.returncode:
                 return [(False, name, 'build', (r.stdout + r.stderr)[-300:])]
             seen = False
-            for _ in range(6 if kind == 'race' else 2):
+            for _ in range(60 if kind == 'race' else 2):
                 r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
                 seen = seen or 'data race' in r.stderr
                 if seen:

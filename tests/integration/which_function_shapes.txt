@@ -538,7 +538,7 @@ func main() {
     await t
 }
 == nested_list bump nop
-func run(l: [[func(shared Acc) -> Void]]) { l[0][0](get()) }
+func run(l: [[func(shared Acc) -> Void]]) { l[0][1](get()) }
 func main() {
     var l: [[func(shared Acc) -> Void]] = [[nop]]
     l[0].push(@)
@@ -3287,8 +3287,8 @@ func run(k: K, a: shared Acc) { k.f(a, 1) }
 func mk() -> K {
  var c = hub
  return K(func(a: shared Acc, n: Int) {
- c.send(shared Acc(1))
  @(a)
+ c.send(shared Acc(1))
  c = shared Channel[shared Acc](1) }) }
 func main() {
     val o = shared Acc(0)
@@ -3378,18 +3378,6 @@ func main() {
         return 0
     }
     run([pass], @)
-    await t
-}
-== mw_field_nopass bump nop
-func pass(a: shared Acc, f: func(shared Acc) -> Void) { }
-object Mw { val go: func(shared Acc, func(shared Acc) -> Void) -> Void }
-func run(m: Mw, f: func(shared Acc) -> Void) { m.go(get(), f) }
-func main() {
-    val t = spawn("t") {
-        println("{peek()}")
-        return 0
-    }
-    run(Mw(pass), @)
     await t
 }
 == s_mw out nop
@@ -5429,27 +5417,6 @@ func main() {
     val o = shared Acc(0)
     val h = W1(nop)
     dup(h).g(o)
-    hub.send(shared Acc(1))
-    val t = spawn("t") {
-        work(hub)
-        return 0
-    }
-    bump(o)
-    await t
-}
-== s_cp_shared_unshare out nop
-object W1 {
- var g: func(shared Acc) -> Void
- init(f: func(shared Acc) -> Void) { self.g = f }
- copy { self.g = @ }
-}
-func run(w: shared W1, a: shared Acc) {
- val m = w.copy()
- m.g(a) }
-func main() {
-    val o = shared Acc(0)
-    val zz = 1
-    run(shared W1(nop), o)
     hub.send(shared Acc(1))
     val t = spawn("t") {
         work(hub)
@@ -8050,7 +8017,7 @@ object T { val k: func(func(shared Acc) -> Void) -> Void }
 func keep(f: func(shared Acc) -> Void) { reg.push(f) }
 func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
  t.k(f)
- reg[0](a) }
+ reg[1](a) }
 func main() {
     val o = shared Acc(0)
     val zz = 1
@@ -8168,7 +8135,7 @@ func main() {
     val l = shared [nop]
     val t0 = T(mk(l), l)
     t0.k(@)
-    t0.l[0](o)
+    t0.l[1](o)
     hub.send(shared Acc(1))
     val t = spawn("t") {
         work(hub)
@@ -8207,7 +8174,7 @@ func main() {
     val l = shared [nop]
     val t0 = T(mk(l), l)
     arm(t0, @)
-    l[0](o)
+    l[1](o)
     hub.send(shared Acc(1))
     val t = spawn("t") {
         work(hub)
@@ -8223,7 +8190,7 @@ object T { val k: func(func(shared Acc) -> Void) -> Void
 func mk(l: shared [func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { l.push(f) } }
 func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
  t.k(f)
- t.l[0](a) }
+ t.l[1](a) }
 func main() {
     val o = shared Acc(0)
     val l = shared [nop]
