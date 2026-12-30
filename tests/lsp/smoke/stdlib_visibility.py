@@ -339,6 +339,36 @@ def atomic_checks(s, check, rel, when):
           "`AtomicInt.` offers cell %s" % when)
 
 
+def private_calls(s, check):
+    def signature(rel, call):
+        pos = s.pos(rel, call, call.index("(") + 1)
+        result = s.c.request("textDocument/signatureHelp", pos)
+        return [sig["label"] for sig in (result or {}).get("signatures", [])]
+
+    rel = s.open("import json\nimport atomic\n"
+                 "func main() {\n"
+                 '    val ok = json_validate_blocks("[]", 8)\n'
+                 "    val a = AtomicInt.new(0)\n"
+                 "    val c = a.cell\n"
+                 "    val k = AtomicInt(c)\n"
+                 "    val bad = AtomicInt(0)\n"
+                 "}\n")
+    for call in ("json_validate_blocks(", "AtomicInt(c)", "AtomicInt(0)"):
+        check(not signature(rel, call), "signature for library-private call " + call)
+    check(signature(rel, "AtomicInt.new("), "missing public factory signature")
+    hints = s.c.request("textDocument/inlayHint", {
+        "textDocument": {"uri": s.c.uri(rel)},
+        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}}})
+    names = [hint["label"] for hint in hints or []]
+    check("v:" in names, "missing public factory hint")
+    for label in ("text:", "max_depth:", "cell:"):
+        check(label not in names, "library-private parameter hint " + label)
+
+    rel = s.open("func json_validate_blocks(x: Int) -> Int { return x }\n"
+                 "func main() { val own = json_validate_blocks(1) }\n")
+    check(signature(rel, "json_validate_blocks(1)"), "missing signature for a user function")
+
+
 def direct(s, check):
     # json: four private helpers start with json_val.
     rel = s.open("import json\n\nfunc main() {\n    val b = json_val\n}\n")
@@ -438,6 +468,7 @@ def main():
         s = Session(ironls, os.path.realpath(tmp))
         try:
             direct(s, check)
+            private_calls(s, check)
             second_document(s, check)
             library_document(s, check)
             unimported(s, check, totals)
