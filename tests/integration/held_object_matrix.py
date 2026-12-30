@@ -379,6 +379,13 @@ MORE = {
                     '    func run() -> Int { return work(self.a) }\n}\n'
                     + main_of('val c = shared Holder()\nval t = spawn("t") { return c.run() }\n'
                               'println("{peek()}")\nprintln("{await t}")'), True),
+    'reduce_hands_back_cur': (LOOP.split('func main')[0] + 'func fold(q: shared Acc, h: shared Holder) -> shared Acc {\n    h.a = q\n    return cur\n}\n'
+                              + main_of('val c = shared Holder(shared Acc(1))\nval l = [c, c]\nl.reduce(shared Acc(5), fold)\n'
+                                        'val t = spawn("t") { return c.run() }\nprintln("{peek()}")\nprintln("{await t}")'), True),
+    'reduce_lambda_hands_back_cur': (LOOP.split('func main')[0] + main_of(
+        'val c = shared Holder(shared Acc(1))\nval l = [c, c]\nval n = l.reduce(shared Acc(5), func(q: shared Acc, h: shared Holder) -> shared Acc {\n'
+        '    h.a = q\n    return cur\n}).v\nprintln("{n}")\n'
+        'val t = spawn("t") { return c.run() }\nprintln("{peek()}")\nprintln("{await t}")'), True),
     'given_by_the_caller': (LOOP.split('func main')[0] + '''func start(c: shared Holder) {
     val t = spawn("t") { return c.run() }
     println("{peek()}")
@@ -424,6 +431,7 @@ ROUTES = {
     'list_lambda': ('', 'val l = [c]\nl.forEach(func(h: shared Holder) { PUT })'),
     'list_lambda_map': ('', 'val l = [c]\nval n = l.map(func(h: shared Holder) -> Int {\n    PUT\n    return 1\n})\nprintln("{n.len()}")'),
     'list_function': ('func each(h: shared Holder) { PUT }\n', 'val l = [c]\nl.forEach(each)'),
+    'list_reduce_number': ('', 'val l = [c]\nval n = l.reduce(0, func(s: Int, h: shared Holder) -> Int {\n    PUT\n    return s + 1\n})\nprintln("{n}")'),
     'list_filter': ('', 'val l = [c]\nval k = l.filter(func(h: shared Holder) -> Bool { return true })\nfor h in k { PUT }'),
 }
 # Correct programs whose task or function works through one more of these.

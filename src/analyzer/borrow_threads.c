@@ -6110,6 +6110,9 @@ static bool own_builtin_args(Own *k, const Iron_Node *call, const Iron_Node *e) 
         Iron_Node **params = le ? le->params : named->params;
         int count = le ? le->param_count : named->param_count;
         OwnName in = le ? k->at : (OwnName){ .body = (const Iron_Node *)named };
+        /* (`reduce` gives the function what it returned for the element
+         * before, which is not looked at.) */
+        if (!strcmp(mc->method, "reduce") && !own_plain(k, own_type(call))) return false;
         for (int p = 0; p < count; p++) {
             own_given(k, params[p], mc->object, k->at, false);
             for (int o = 0; o < mc->arg_count; o++)
@@ -6287,6 +6290,7 @@ static bool own_use(Own *k, ptrdiff_t at) {
                 return (b->op == (int)IRON_TOK_EQUALS || b->op == (int)IRON_TOK_NOT_EQUALS) &&
                        (is_handle(own_type(e)) || (other && other->kind == IRON_NODE_NULL_LIT));
             }
+            case IRON_NODE_IS: return true;
             case IRON_NODE_BLOCK: return true;   /* (a statement: the value is dropped) */
             case IRON_NODE_RETURN: return !k->closures;   /* (own_call follows the result) */
             case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL:
