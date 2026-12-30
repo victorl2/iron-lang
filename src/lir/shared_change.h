@@ -230,13 +230,17 @@ bool iron_lir_only_numbers(IronLIR_Module *module, const Iron_Type *t);
  * itself. A request to stop a task (`cancel()` of a TaskGroup) counts as an
  * atomic, and what notices one as a load of it. In a program without a task, or without a lock, an atomic and a
  * foreign function, nothing counts: iron_lir_instr_may_order is false. A
- * library, and a program that uses one, is taken to have them all. */
+ * library, and a program that uses one, is taken to have them all. Only the
+ * functions the program can run are asked: one of the standard library that
+ * nothing calls, and the hooks of a type nothing uses, change nothing. */
 typedef struct {
     IronLIR_Func *fn;         /* writes, or hands on by a pointer, */
     const Iron_Type *block;   /* an element or a cell of this type in what it was lent */
 } IronLIR_LentWrite;
+typedef struct { IronLIR_Func *key; bool value; } IronLIR_ReachedFunc;
 typedef struct {
     IronLIR_SharedChangeEntry *map;
+    IronLIR_ReachedFunc *reached;   /* the functions the program can run */
     IronLIR_LentWrite *written;  /* what iron_lir_lent_written_inside looks for */
     bool any;      /* the program has a task, and a lock, an atomic or a foreign function */
     bool waits;    /* it has a lock or an atomic: a wait may be let on by one */

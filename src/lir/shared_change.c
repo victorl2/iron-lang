@@ -7,6 +7,7 @@
 
 #include "lir/shared_change.h"
 #include "lir/lir_optimize.h"
+#include "lir/lir_reach.h"
 #include "parser/ast.h"
 #include "vendor/stb_ds.h"
 
@@ -1129,7 +1130,7 @@ typedef enum { ORDER_NONE = 0, ORDER_FOLLOWED = 1, ORDER_UNSEEN = 2 } OrderKind;
 /* The code of a value that a release, a copy, a table or a text of it runs:
  * the blocks `drop` and `copy` and the methods `hash`, `equals` and
  * `to_string`. The function a type names is not looked for: where a value
- * may run one, any of the module that may be ordered after another task
+ * may run one, any the program can run that may be ordered after another task
  * (`values`) counts. */
 static bool name_is_code_of_values(const char *name) {
     static const char *const ends[] = { "_drop", IRON_COPY_BLOCK_SUFFIX, "_hash", "_equals", "_to_string", NULL };
@@ -1331,12 +1332,14 @@ static bool func_is_task_hook(const IronLIR_Func *fn) {
     return fn->name && (strcmp(fn->name, "pool_drop") == 0 || strcmp(fn->name, "taskgroup_drop") == 0);
 }
 
-/* What the program can come to of what orders its tasks. Every function of
- * the prelude and of an imported module is in the module, called or not
- * (lir_reach.c drops them later), so one of the standard library counts only
- * where a function that counts names it, or as the hook of a type. */
+/* The functions that count. Every function of the prelude and of an imported
+ * module is in the module, called or not (lir_reach.c drops them later), so
+ * one of the standard library counts only where a function that counts names
+ * it, or as the code of a value: the hook of a type, or a method called
+ * through an interface, where a function that counts uses the type. What the
+ * program does not use must not change what it is compiled to. */
 typedef struct {
-    struct { IronLIR_Func *key; bool value; } *in;
+    IronLIR_ReachedFunc *in;
     IronLIR_Func **work;
 } OrderReach;
 
@@ -1347,31 +1350,54 @@ static void order_reach(IronLIR_Module *module, OrderReach *r, const char *name)
     arrput(r->work, f);
 }
 
+/* The function `in` makes a task, a chunk or a function value of. */
+static const char *lifted_name(const IronLIR_Instr *in) {
+    return in->kind == IRON_LIR_SPAWN ? in->spawn.lifted_func_name
+         : in->kind == IRON_LIR_PARALLEL_FOR ? in->parallel_for.chunk_func_name
+         : in->kind == IRON_LIR_MAKE_CLOSURE ? in->make_closure.lifted_func_name : NULL;
+}
+
+/* The body of a task, of a chunk or of a function value (`__spawn_3`): it does
+ * not say whose it is and runs only where a function makes it, so it counts
+ * with that one. A second lowering (keep_move.c) can have the body and not
+ * the function, which nothing calls. */
+static bool func_is_lifted(const IronLIR_Func *fn) {
+    return !fn->is_user_func && !fn->is_user_method &&
+           (name_starts(fn->name, "__spawn_") || name_starts(fn->name, "__pfor_") ||
+            name_starts(fn->name, "__lambda_"));
+}
+
 /* Whether the program starts a task and holds something that may order one
  * after another unseen: a lock, an atomic or a request to stop (then a wait
  * counts as well, `waits`), or a foreign function. */
 static void program_orders_unseen(IronLIR_Module *module, IronLIR_OrderTable *table) {
     bool tasks = false, locks = false, foreign = false, pools = false, cancels = false, notices = false;
     OrderReach r = { NULL, NULL };
+    IronLIR_TypeUse *use = iron_lir_type_use_new();
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
-        if (fn && fn->name &&
-            (!fn->from_stdlib || (name_is_code_of_values(fn->name) && !func_is_task_hook(fn))))
-            order_reach(module, &r, fn->name);
+        if (fn && fn->name && !fn->from_stdlib && !func_is_lifted(fn)) order_reach(module, &r, fn->name);
     }
-    while (arrlen(r.work) > 0) {
+    for (;;) {
+        if (arrlen(r.work) == 0) {
+            /* The code of the values of the types in use so far. */
+            for (int fi = 0; fi < module->func_count; fi++) {
+                IronLIR_Func *fn = module->funcs[fi];
+                if (fn && fn->name && fn->from_stdlib && !func_is_task_hook(fn) && hmgeti(r.in, fn) < 0 &&
+                    (!use || iron_lir_type_use_runs(use, fn)))
+                    order_reach(module, &r, fn->name);
+            }
+            if (arrlen(r.work) == 0) break;
+        }
         IronLIR_Func *fn = arrpop(r.work);
+        if (use) iron_lir_type_use_add(use, module, fn);
         for (int bi = 0; bi < fn->block_count; bi++) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in = blk->instrs[ii];
-                if (in->kind == IRON_LIR_SPAWN || in->kind == IRON_LIR_PARALLEL_FOR) {
-                    tasks = true;
-                    order_reach(module, &r, in->kind == IRON_LIR_SPAWN ? in->spawn.lifted_func_name
-                                                                       : in->parallel_for.chunk_func_name);
-                }
+                if (in->kind == IRON_LIR_SPAWN || in->kind == IRON_LIR_PARALLEL_FOR) tasks = true;
+                order_reach(module, &r, lifted_name(in));
                 if (in->kind == IRON_LIR_FUNC_REF) order_reach(module, &r, in->func_ref.func_name);
-                if (in->kind == IRON_LIR_MAKE_CLOSURE) order_reach(module, &r, in->make_closure.lifted_func_name);
                 const char *name = in->kind == IRON_LIR_CALL ? order_callee(module, fn, in) : NULL;
                 if (!name || name[0] == '$') continue;
                 order_reach(module, &r, name);
@@ -1397,7 +1423,8 @@ static void program_orders_unseen(IronLIR_Module *module, IronLIR_OrderTable *ta
             }
         }
     }
-    hmfree(r.in);
+    iron_lir_type_use_free(use);
+    table->reached = r.in;
     arrfree(r.work);
     /* A library is linked into programs it does not see, and a program does
      * not see into the libraries it is linked with. */
@@ -1574,13 +1601,13 @@ static bool pointer_written(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Va
 
 /* The types of the elements and cells a function of the module writes, or
  * hands on by a pointer, inside a value it was lent. */
-static IronLIR_LentWrite *lent_blocks_written(IronLIR_Module *module) {
+static IronLIR_LentWrite *lent_blocks_written(IronLIR_Module *module, IronLIR_ReachedFunc *reached) {
     IronLIR_LentWrite *out = NULL;
     IronLIR_ValueId *seen = NULL;
     PointerUse *used = NULL;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
-        if (!fn) continue;
+        if (!fn || hmgeti(reached, fn) < 0) continue;
         for (int bi = 0; !fn->is_extern && bi < fn->block_count; bi++)
             for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
                 IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
@@ -1755,11 +1782,12 @@ bool iron_lir_lent_written_inside(IronLIR_Module *module, IronLIR_Func *fn, cons
 void iron_lir_order_free(IronLIR_OrderTable *table) {
     iron_lir_shared_change_free(table->map);
     arrfree(table->written);
+    hmfree(table->reached);
     table->map = NULL;
 }
 
 IronLIR_OrderTable iron_lir_order_compute(IronLIR_Module *module) {
-    IronLIR_OrderTable table = { NULL, NULL, false, false, false, false, false };
+    IronLIR_OrderTable table = { NULL, NULL, NULL, false, false, false, false, false };
     if (module) program_orders_unseen(module, &table);
     if (!table.any) return table;
     for (int fi = 0; fi < module->func_count; fi++) {
@@ -1781,10 +1809,10 @@ IronLIR_OrderTable iron_lir_order_compute(IronLIR_Module *module) {
                 for (int ii = 0; ii < blk->instr_count && !e->value; ii++)
                     if (instr_orders(module, fn, blk->instrs[ii], &table)) e->value = changed = true;
             }
-            if (e->value && name_is_code_of_values(fn->name)) table.values = true;
+            if (e->value && name_is_code_of_values(fn->name) && hmgeti(table.reached, fn) >= 0) table.values = true;
         }
     }
-    table.written = lent_blocks_written(module);
+    table.written = lent_blocks_written(module, table.reached);
     return table;
 }
 

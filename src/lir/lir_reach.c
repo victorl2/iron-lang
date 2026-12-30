@@ -70,6 +70,8 @@ typedef struct {
     struct { char *key; bool value; } *names;          /* type decl names in use */
     struct { const Iron_Type *key; bool value; } *seen; /* types walked */
     Iron_IfaceRegistry *ifaces;   /* (stb_ds lookups write a temporary) */
+    struct { char *key; bool value; } *methods; /* with `list_methods`: those the interfaces declare */
+    bool list_methods;
 } TypeReach;
 static void types_collect(TypeReach *tr, const IronLIR_Module *module, const bool *live);
 
@@ -224,7 +226,7 @@ int iron_lir_prune_unreachable(IronLIR_Module *module, const IronLIR_ReachOption
         }
         /* The hooks of the types the live functions use (#1287). */
         if (arrlen(deferred) == 0) break;
-        TypeReach tr = { NULL, NULL, opts ? opts->ifaces : NULL };
+        TypeReach tr = { NULL, NULL, opts ? opts->ifaces : NULL, NULL, false };
         sh_new_strdup(tr.names);
         types_collect(&tr, module, rc.live);
         struct { char *key; bool value; } *used = NULL;
@@ -311,6 +313,11 @@ static void types_visit(TypeReach *tr, const Iron_Type *t) {
             break;
         case IRON_TYPE_INTERFACE:
             if (t->interface.decl) types_visit_iface(tr, t->interface.decl->name);
+            for (int m = 0; tr->list_methods && t->interface.decl && m < t->interface.decl->method_count; m++) {
+                const Iron_FuncDecl *sig = (const Iron_FuncDecl *)t->interface.decl->method_sigs[m];
+                char buf[256];
+                if (sig && sig->name) shput(tr->methods, reach_key(sig->name, buf, sizeof(buf)), true);
+            }
             break;
         case IRON_TYPE_NULLABLE: types_visit(tr, t->nullable.inner); break;
         case IRON_TYPE_RC:       types_visit(tr, t->rc.inner); break;
@@ -426,7 +433,7 @@ static void types_collect(TypeReach *tr, const IronLIR_Module *module, const boo
 
 void iron_lir_keep_used_implementors(const IronLIR_Module *module, Iron_IfaceRegistry *ifaces) {
     if (!module || !ifaces || !ifaces->map) return;
-    TypeReach tr = { NULL, NULL, ifaces };
+    TypeReach tr = { NULL, NULL, ifaces, NULL, false };
     sh_new_strdup(tr.names);
     types_collect(&tr, module, NULL);
     /* (An implementor found here was walked with its fields already: keeping
@@ -446,7 +453,7 @@ void iron_lir_keep_used_implementors(const IronLIR_Module *module, Iron_IfaceReg
 
 int iron_lir_prune_unused_types(IronLIR_Module *module, const Iron_IfaceRegistry *ifaces) {
     if (!module || module->type_decl_count == 0) return 0;
-    TypeReach tr = { NULL, NULL, (Iron_IfaceRegistry *)ifaces };
+    TypeReach tr = { NULL, NULL, (Iron_IfaceRegistry *)ifaces, NULL, false };
     sh_new_strdup(tr.names);
     types_collect(&tr, module, NULL);
 
@@ -461,4 +468,67 @@ int iron_lir_prune_unused_types(IronLIR_Module *module, const Iron_IfaceRegistry
     shfree(tr.names);
     hmfree(tr.seen);
     return removed;
+}
+
+struct IronLIR_TypeUse {
+    TypeReach types;
+    ptrdiff_t keyed;                                  /* names of `types` that are in `used` */
+    struct { char *key; bool value; } *used;          /* the types in use, by their comparison key */
+    struct { char *key; bool value; } *declared;      /* every declared type */
+};
+
+IronLIR_TypeUse *iron_lir_type_use_new(void) {
+    IronLIR_TypeUse *use = (IronLIR_TypeUse *)calloc(1, sizeof(*use));
+    if (!use) return NULL;
+    use->types.list_methods = true;
+    sh_new_strdup(use->types.names);
+    sh_new_strdup(use->types.methods);
+    sh_new_strdup(use->used);
+    sh_new_strdup(use->declared);
+    return use;
+}
+
+void iron_lir_type_use_add(IronLIR_TypeUse *use, const IronLIR_Module *module, const IronLIR_Func *fn) {
+    char buf[512];
+    if (shlen(use->declared) == 0)
+        for (int ti = 0; ti < module->type_decl_count; ti++) {
+            const IronLIR_TypeDecl *td = module->type_decls[ti];
+            if (td && td->name) shput(use->declared, reach_key(td->name, buf, sizeof(buf)), true);
+        }
+    types_visit_func(&use->types, fn);
+    for (; use->keyed < shlen(use->types.names); use->keyed++)
+        shput(use->used, reach_key(use->types.names[use->keyed].key, buf, sizeof(buf)), true);
+}
+
+bool iron_lir_type_use_runs(IronLIR_TypeUse *use, const IronLIR_Func *fn) {
+    char key[512];
+    const char *name = fn->dispatch_of ? fn->dispatch_of : fn->name;
+    /* (a name that is cut is not compared) */
+    if (strlen(name) + 1 >= sizeof(key)) return true;
+    reach_key(name, key, sizeof(key));
+    size_t kl = strlen(key);
+    bool declared = false, hook = false;
+    for (size_t i = 1; i + 1 < kl; i++) {
+        if (key[i] != '_') continue;
+        const char *method = key + i + 1;
+        bool runs = shgeti(use->types.methods, method) >= 0;
+        for (size_t h = 0; h < sizeof(k_hook_methods) / sizeof(k_hook_methods[0]); h++)
+            if (strcmp(method, k_hook_methods[h]) == 0) runs = hook = true;
+        key[i] = '\0';
+        bool used = runs && shgeti(use->used, key) >= 0;
+        declared = declared || shgeti(use->declared, key) >= 0;
+        key[i] = '_';
+        if (used) return true;
+    }
+    return hook && !declared;
+}
+
+void iron_lir_type_use_free(IronLIR_TypeUse *use) {
+    if (!use) return;
+    shfree(use->types.names);
+    hmfree(use->types.seen);
+    shfree(use->types.methods);
+    shfree(use->used);
+    shfree(use->declared);
+    free(use);
 }

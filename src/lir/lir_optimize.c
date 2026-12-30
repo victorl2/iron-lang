@@ -9470,7 +9470,7 @@ static void lent_map_pin_ends(IronLIR_Func *fn, IronLIR_ValueId value, IronLIR_V
 }
 
 static void copy_lent_where_ordered(IronLIR_Module *module) {
-    IronLIR_OrderTable table = { NULL, NULL, false, false, false, false, false };
+    IronLIR_OrderTable table = { NULL, NULL, NULL, false, false, false, false, false };
     bool computed = false;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];

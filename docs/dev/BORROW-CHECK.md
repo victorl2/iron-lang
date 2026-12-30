@@ -11185,9 +11185,13 @@ the walk and the record above did not reach.
     notices it orders nothing by it. The prelude and the imported modules
     are in the module whether they are used or not, so a function of the
     standard library counts only where a function of the program reaches it
-    (`program_orders_unseen`). A release, a copy, a table and a text
+    (`program_orders_unseen`): by its name, as the body of a task or of a
+    function value one of them makes, or as a hook or an interface method
+    of a type one of them uses (`iron_lir_type_use_runs`). A lock in a
+    library that is imported and not used changes nothing
+    (`unused_code.py`, `test_ml_prune_parity`). A release, a copy, a table and a text
     that may run code of a value count where any `drop`, `copy`, `hash`,
-    `equals` or `to_string` of the module counts; so do the end of a `Box`,
+    `equals` or `to_string` the program can run counts; so do the end of a `Box`,
     a lock and a channel, `set` and `get` of a guard and an assignment in a
     list of interface values, by what they hold (`native_ends_element`). The table is empty for a
     program that starts no task, or has no lock, no atomic and no `extern`

@@ -19,6 +19,13 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "lent_list_changed_matrix OK")
     endif()
+    # What a program does not use does not decide it.
+    add_test(NAME test_lent_unused_code
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/unused_code.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_unused_code)
+    set_tests_properties(test_lent_unused_code PROPERTIES
+        LABELS "codegen;borrow" TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "lent_unused_code OK")
     # The same over values of random types.
     add_test(NAME lent_ordered_fuzz
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/lent_ordered_fuzz.py
