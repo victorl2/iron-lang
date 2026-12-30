@@ -13,6 +13,11 @@ target_link_libraries(test_diagnostics iron_compiler unity)
 add_test(NAME test_diagnostics COMMAND test_diagnostics)
 set_tests_properties(test_diagnostics PROPERTIES LABELS "unit")
 
+add_executable(test_digest test_digest.c)
+target_link_libraries(test_digest iron_compiler unity)
+add_test(NAME test_digest COMMAND test_digest)
+set_tests_properties(test_digest PROPERTIES LABELS "unit")
+
 add_executable(test_lexer test_lexer.c)
 target_link_libraries(test_lexer iron_compiler unity)
 add_test(NAME test_lexer COMMAND test_lexer)

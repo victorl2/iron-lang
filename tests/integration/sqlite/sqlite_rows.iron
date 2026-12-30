@@ -1,0 +1,111 @@
+-- sqlite_rows.iron -- rows read into objects (#3381): sqlite_rows.py makes
+-- the database and compares the output.
+import io
+import sqlite
+
+object Trade impl DbRow {
+    val id: Int
+    val symbol: String
+    //db:px
+    val price: Float
+    val note: String?
+    val open: Bool
+    //db:skip
+    val extra: Int?
+}
+
+object Total impl DbRow {
+    val symbol: String
+    val n: Int
+    val most: Float?
+    val any: DbValue
+}
+
+object Wrong impl DbRow {
+    val symbol: Int
+}
+
+object Absent impl DbRow {
+    val nothing: Int
+}
+
+func show(n: Int?) -> Int {
+    if n == null { return -1 }
+    return n
+}
+
+func text(s: String?) -> String {
+    if s == null { return "-" }
+    return s
+}
+
+func trades(db: shared Database) -> Result[Void, DbError] {
+    var find = try db.prepare("SELECT * FROM trades WHERE symbol = ?1 AND id < :most ORDER BY id")
+    println("{find.parameter_count()} {show(find.parameter(":most"))}")
+    for symbol in ["ABC", "XYZ", "none"] {
+        for t in try find.all[Trade]([DbValue.Text(symbol), DbValue.Int(100)]) {
+            println("{t.id} {t.symbol} {t.price} {text(t.note)} {t.open} {show(t.extra)}")
+        }
+    }
+    val one = try find.first[Trade]([DbValue.Text("XYZ"), DbValue.Int(100)])
+    if one != null { println("first {one.id}") }
+    val none = try find.first[Trade]([DbValue.Text("XYZ"), DbValue.Int(0)])
+    println("none {none == null}")
+    var totals = try db.prepare("SELECT symbol, count(*) AS n, max(px) AS most, note AS any FROM trades GROUP BY symbol ORDER BY symbol")
+    for t in try totals.all[Total]([]) { println("{t.symbol} {t.n} {t.most == null}") }
+    return Result.Ok()
+}
+
+func fails[T: DbRow](db: shared Database, sql: String) -> Result[Int, DbError] {
+    var s = try db.prepare(sql)
+    val rows = try s.all[T]([])
+    return Result.Ok(rows.len())
+}
+
+func say(r: Result[Int, DbError]) {
+    match r {
+        Result.Ok(n) -> println("{n} rows")
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}
+
+-- The columns change places between two runs, and an error or the first
+-- row alone gives the lock back: the other program writes.
+func changes(db: shared Database) -> Result[Void, DbError] {
+    var all = try db.prepare("SELECT * FROM trades ORDER BY id")
+    println("{(try all.all[Trade]([])).len()} trades")
+    ask("the table is made again, its columns in another order")
+    val again = try all.first[Trade]([])
+    if again != null { println("{again.id} {again.symbol} {again.price}") }
+    match all.all[Wrong]([]) {
+        Result.Ok(_) -> println("taken")
+        Result.Err(e) -> println(Database.describe(e))
+    }
+    ask("a row goes")
+    println("{(try all.all[Trade]([])).len()} trades")
+    return Result.Ok()
+}
+
+-- Lets the other program act.
+func ask(what: String) {
+    IO.write_stdout("{what}?\n").expect("the output")
+    val _ = IO.read_line()
+}
+
+func main(args: [String]) {
+    val db = Database.open(args[0]).expect("a database")
+    match trades(db) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> println(Database.describe(e))
+    }
+    say(fails[Wrong](db, "SELECT symbol FROM trades"))
+    say(fails[Absent](db, "SELECT symbol FROM trades"))
+    say(fails[Trade](db, "SELECT id, symbol, NULL AS px, note, open FROM trades"))
+    say(fails[Trade](db, "SELECT id, symbol, px, note, 2 AS open FROM trades"))
+    say(fails[Trade](db, "SELECT id, 5 AS symbol, px, note, open FROM trades WHERE 0"))
+    say(fails[Trade](db, "SELECT * FROM trade"))
+    match changes(db) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}

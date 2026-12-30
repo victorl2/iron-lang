@@ -133,7 +133,8 @@ def describe(program, build):
     elif program["language"] == "Blood":
         version, compiler = versions["blood"], versions["blood"]
     else:
-        version, compiler = versions[library], None if prebuilt else versions["c"]
+        built_by = versions["rust" if program["language"] == "Rust" else "c"]
+        version, compiler = versions[library], None if prebuilt else built_by
     cpu = build["iron_cpu"] if by_iron else build["cpu"]
     return {**program, "version": version, "compiler": compiler,
             "flags": program["flags"].format(cpu=cpu, march=build["march"]),
@@ -200,17 +201,23 @@ def run_with_bbench(commands, warmup, runs, pin, load_limit):
 def measure_threads(work, programs, options):
     """A workload of a suite with threads: the table's figures, no receipt."""
     commands = {p: argv for p, argv in work["commands"].items() if p in programs}
+    missing = [f for f in work["inputs"] if not os.path.exists(os.path.join(WORK, f))]
+    if missing:
+        print(f"\n{work['title']}: left out, there is no {', '.join(missing)} (build.sh)")
+        return
     load, agreed = os.getloadavg()[0], None
     samples = {p: {f: [] for f in threads.FIELDS} for p in commands}
     for r, order in rounds(list(commands), options.warmup, options.runs):
         for p in order:
             try:
-                fields, sample = threads.run(commands[p], ENVIRONMENT, WORK)
+                for f in work["inputs"]:        # in the page cache, whoever ran before
+                    digest(os.path.join(WORK, f))
+                same, sample = threads.run(commands[p], ENVIRONMENT, WORK, work.get("threads", threads.THREADS), work.get("answer", False))
             except (OSError, RuntimeError, ValueError) as e:
                 fail(f"{work['id']}, {p}: {e}")
-            agreed = agreed or threads.same_work(fields)
-            if threads.same_work(fields) != agreed:
-                fail(f"{work['id']}: {p} did other work: {threads.same_work(fields)}, not {agreed}")
+            agreed = agreed or same
+            if same != agreed:
+                fail(f"{work['id']}: {p} did other work: {same}, not {agreed}")
             if r >= 0:
                 for f in threads.FIELDS:
                     samples[p][f].append(sample[f])

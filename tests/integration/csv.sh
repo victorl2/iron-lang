@@ -6,13 +6,15 @@
 #   typed.iron     records read into objects: every type of a field, a column
 #                  too few, every wrong field of a record at once, and what
 #                  CsvWriter wrote of random values read back
+#   fold.iron      CsvReader.fold and count: the records and the errors of
+#                  next(), from a text, a file and a map
 #   refused.iron   a field read after the next record, and a writer that is
 #                  not finished, which the compiler refuses
 #
 # What the reader makes of every kind of input is the matter of
 # tests/fuzz/csv_fuzz.py.
 #
-# api.iron and typed.iron are checked with the borrow checker on and strict (no
+# The first three are checked with the borrow checker on and strict (no
 # diagnostic allowed) and run from four builds: debug and --release, with the checker
 # off and on. The debug builds also run under valgrind when it is installed.
 #
@@ -31,7 +33,7 @@ fail=0
 note() { echo "FAIL: $*"; fail=1; }
 
 for mode in on strict; do
-    for program in api typed; do
+    for program in api typed fold; do
         if ! "${IRONC}" check "--borrow-check=${mode}" "${SRC}/${program}.iron" > check.log 2>&1 || [ -s check.log ]; then
             note "${program}.iron: --borrow-check=${mode} reports"; head -20 check.log
         fi
@@ -44,7 +46,7 @@ for code in E0370 E0315; do
 done
 
 runs=0
-for program in api typed; do
+for program in api typed fold; do
     for build in debug release; do
         for mode in off on; do
             flag=""; if [ "${build}" = "release" ]; then flag="--release"; fi
@@ -64,7 +66,7 @@ for program in api typed; do
         done
     done
 done
-if [ "${runs}" != "8" ]; then note "only ${runs} of 8 builds ran"; fi
+if [ "${runs}" != "12" ]; then note "only ${runs} of 12 builds ran"; fi
 
 if [ "${fail}" != "0" ]; then exit 1; fi
 echo "csv OK (${runs} builds)"
