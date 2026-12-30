@@ -16,8 +16,7 @@ Each program calls such a function beside a task that uses what is in the lock:
   over     correct, and refused for another reason: the caller hands an
            object of that type to the function by name, two locks of a type
            that one name does not tell apart, or a list of such objects. The
-           cells of `one_container` are this rule's own (#3891);
-  gap      a race that is still accepted (#3890).
+           cells of `one_container` are this rule's own (#3891).
 
 The options and the runner are those of inner_lock_matrix.py.
 """
@@ -105,11 +104,12 @@ func serw(b: shared Rw) {
     }
 }
 '''
-REJECT, ACCEPT, OVER, GAPS = {}, {}, {}, {}
+REJECT, ACCEPT, OVER = {}, {}, {}
 
 
 def P(into, name, decls, put='put(b)', see='see(b)', mk='val b = shared Bx(Mutex(shared Cell(0)))', reps=20, main=None):
     """`put` runs in a task and `see` beside it, `reps` times each."""
+    assert name not in into, name
     into[name] = HEAD + decls + (main or '''func main() {
     %s
     val t = spawn("t") {
@@ -932,11 +932,1275 @@ func put(b: shared Bx) {
 ''')
 
 
-def not_seen():
-    """Races that are still accepted (#3890)."""
-    P(GAPS, 'through_a_channel', F('val ch = Channel[shared Cell](2)\n' + C + S + 'ch.send(c)\nval d: shared Cell = ch.recv()\nbump(d)'))
-    P(GAPS, 'under_another_lock', F(C + 'val l = Mutex(shared Cell(0))\n' + S + 'val g = l.lock()\ng.set(c)\nbump(g.get())'))
-    runner.GAPS.update({name: (3890, text) for name, text in GAPS.items()})
+def through_a_channel():
+    """What was stored goes through a channel of the function (#3890): the name
+    it is received under is another name of it, and so is the one it was sent
+    under when what was received is stored."""
+    ch = 'val ch = Channel[shared Cell](4)\n'
+    got = 'val d: shared Cell = ch.recv()\n'
+    P(REJECT, 'through_a_channel', F(ch + C + S + 'ch.send(c)\n' + got + 'bump(d)'))
+    P(ACCEPT, 'channel_has_another', F(ch + C + S + 'ch.send(shared Cell(1))\n' + got + 'bump(d)'))
+    P(REJECT, 'channel_sent_before', F(ch + C + 'ch.send(c)\n' + S + got + 'bump(d)'))
+    P(REJECT, 'channel_got_before', F(ch + C + 'ch.send(c)\n' + got + S + 'bump(d)'))
+    P(REJECT, 'channel_direct', F(ch + C + S + 'ch.send(c)\nbump(ch.recv())'))
+    P(REJECT, 'channel_next', F(ch + C + S + 'ch.send(c)\nch.close()\nval d = ch.next()\nif d != null { bump(d) }'))
+    P(REJECT, 'channel_or_stop', F(ch + C + S + 'val k = ch.send_or_stop(c)\nval d = ch.recv_or_stop()\nif d != null { bump(d) }'))
+    P(REJECT, 'channel_of_lists', F('val ch = Channel[[shared Cell]](4)\n' + C + S + 'ch.send([c])\nval d: [shared Cell] = ch.recv()\nbump(d[0])'))
+    P(REJECT, 'channel_of_nodes', F('val ch = Channel[Nd](4)\n' + C + S + 'ch.send(Nd(c))\nval d: Nd = ch.recv()\nbump(d.c)'))
+    P(REJECT, 'channel_store_callee', F(ch + C + 'store(b, c)\nch.send(c)\n' + got + 'bump(d)', pre=ST))
+    P(REJECT, 'channel_returned', '''func mk2(b: shared Bx) -> shared Cell {
+    val ch = Channel[shared Cell](4)
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    ch.send(c)
+    return ch.recv()
+}
+func put(b: shared Bx) { bump(mk2(b)) }
+''')
+    P(REJECT, 'channel_got_stored', F(ch + C + 'ch.send(c)\n' + got + 'b.m.lock().set(d)\nbump(c)'))
+    P(ACCEPT, 'channel_used_then_stored', F(ch + C + 'ch.send(c)\n' + got + 'bump(d)\nb.m.lock().set(d)'))
+    P(REJECT, 'channel_sent_twice', F(ch + C + 'ch.send(c)\nch.send(c)\n' + got + 'b.m.lock().set(d)\nval e: shared Cell = ch.recv()\nbump(e)'))
+    P(REJECT, 'channel_sent_again', F(ch + 'ch.send(shared Cell(0))\nfor i in range(3) {\n    ' + got + '    bump(d)\n    b.m.lock().set(d)\n    ch.send(d)\n}'))
+    P(REJECT, 'channel_next_turn', F(ch + 'for i in range(4) {\n    if i % 2 == 0 {\n        ' + C + '        ' + S + '        ch.send(c)\n    } else {\n        ' + got + '        bump(d)\n    }\n}'))
+    two = ch + 'val c2 = Channel[shared Cell](4)\n'
+    P(REJECT, 'two_channels', F(two + C + S + 'ch.send(c)\nc2.send(ch.recv())\nval e: shared Cell = c2.recv()\nbump(e)'))
+    P(REJECT, 'two_channels_back', F(two + C + 'ch.send(c)\nc2.send(ch.recv())\nval e: shared Cell = c2.recv()\nb.m.lock().set(e)\nbump(c)'))
+    P(ACCEPT, 'other_channel', F(two + 'c2.send(shared Cell(3))\n' + C + S + 'ch.send(c)\nval d: shared Cell = c2.recv()\nbump(d)'))
+    P(ACCEPT, 'channel_held', F(ch + C + 'ch.send(c)\nval g = b.m.lock()\ng.set(c)\n' + got + 'bump(d)'))
+    P(ACCEPT, 'channel_stored_again', F(ch + C + S + 'ch.send(c)\n' + got + 'b.m.lock().set(d)'))
+    # The name of a worker holds another object on each turn.
+    P(ACCEPT, 'channel_each_turn', F(ch + 'for i in range(3) {\n    val c = shared Cell(i)\n    bump(c)\n    ch.send(c)\n    ' + got + '    bump(d)\n    b.m.lock().set(d)\n}'))
+    P(ACCEPT, 'pipeline', F(two + 'for i in range(3) {\n    val c = shared Cell(i)\n    ch.send(c)\n    ' + got + '    bump(d)\n    c2.send(d)\n    val e: shared Cell = c2.recv()\n    bump(e)\n    b.m.lock().set(e)\n}'))
+    P(ACCEPT, 'worker', F('for i in range(3) {\n    val job: shared Cell = ch.recv()\n    bump(job)\n    b.m.lock().set(job)\n}', 'b: shared Bx, ch: shared Channel[shared Cell]'), put='val ch = shared Channel[shared Cell](4)\n            for i in range(3) { ch.send(shared Cell(i)) }\n            put(b, ch)')
+    P(ACCEPT, 'worker_task', F('''val ch = shared Channel[shared Cell](4)
+val u = spawn("u") {
+    for i in range(3) {
+        val job: shared Cell = ch.recv()
+        bump(job)
+        b.m.lock().set(job)
+    }
+    return 1
+}
+for i in range(3) {
+    val c = shared Cell(i)
+    c.v += 1
+    ch.send(c)
+}
+val k = await u'''))
+
+
+def through_a_second_lock():
+    """Used with a lock held, and not the one another thread takes (#3890)."""
+    m = 'val l = Mutex(c)\n'
+    P(REJECT, 'under_another_lock', F(C + 'val l = Mutex(shared Cell(0))\n' + S + 'val g = l.lock()\ng.set(c)\nbump(g.get())'))
+    P(ACCEPT, 'another_lock_has_another', F(C + 'val l = Mutex(shared Cell(0))\n' + S + 'val g = l.lock()\ng.set(shared Cell(3))\nbump(g.get())'))
+    P(REJECT, 'second_set_before', F(C + 'val l = Mutex(shared Cell(0))\nl.lock().set(c)\n' + S + 'val g = l.lock()\nbump(g.get())'))
+    P(REJECT, 'second_made', F(C + m + S + 'bump(l.lock().get())'))
+    P(REJECT, 'second_field', F(C + m + S + 'for i in range(20000) { l.lock().get().v += 1 }'))
+    P(REJECT, 'second_named', F(C + m + S + 'val g = l.lock()\nval x = g.get()\nbump(x)'))
+    P(REJECT, 'second_own_name', F(C + m + S + 'val g = l.lock()\nbump(c)'))
+    P(REJECT, 'second_callee', F(C + m + S + 'us(l)', pre='func us(l: Mutex[shared Cell]) {\n    for i in range(20000) { l.lock().get().v += 1 }\n}\n'))
+    P(REJECT, 'second_guard_callee', F(C + m + S + 'us(l.lock())', pre='func us(g: MutexGuard[shared Cell]) { bump(g.get()) }\n'))
+    P(REJECT, 'second_rw', F(C + 'val l = RWLock(c)\n' + S + 'val g = l.write()\nbump(g.get())'))
+    P(REJECT, 'second_handle', F(C + 'val l = shared Mutex(c)\nval e = l\n' + S + 'val g = e.lock()\nbump(g.get())'))
+    P(REJECT, 'second_object', F(C + 'val l = shared Bx(Mutex(shared Cell(0)))\nstore(b, c)\nstore(l, c)\nsee(l)', pre=ST))
+    P(REJECT, 'second_push', F(C + 'val l = shared Bl(Mutex(shared Nl(shared Cell(0))))\n' + S + 'l.m.lock().get().kids.push(c)\nsbl(l)'))
+    P(REJECT, 'second_task', F(C + 'val l = shared Mutex(c)\n' + S + 'val u = spawn("u") {\n    val g = l.lock()\n    bump(g.get())\n    return 1\n}\nval k = await u'))
+    P(ACCEPT, 'second_before', F(C + m + 'if true {\n    val g = l.lock()\n    bump(g.get())\n}\n' + S))
+    P(ACCEPT, 'second_with_the_first', F(C + m + 'val h = b.m.lock()\nh.set(c)\nval g = l.lock()\nbump(g.get())'))
+    P(ACCEPT, 'second_is_the_first', F(C + 'val l = b\n' + S + 'l.m.lock().set(c)\nval g = l.m.lock()\nbump(g.get())'))
+    P(ACCEPT, 'second_each_turn', F('for i in range(3) {\n    val c = shared Cell(i)\n    val l = Mutex(c)\n    if true {\n        val g = l.lock()\n        bump(g.get())\n    }\n    ' + S + '}'))
+    sv = '''object Sv {
+    val l: Mutex[shared Cell]
+    init(b: shared Bx) {
+        val c = shared Cell(0)
+        b.m.lock().set(c)
+        self.l = Mutex(%s)
+    }
+    func up() {
+        val g = self.l.lock()
+        bump(g.get())
+    }
+}
+func put(b: shared Bx) {
+    val s = shared Sv(b)
+    s.up()
+}
+'''
+    P(REJECT, 'second_of_an_init', sv % 'c')
+    P(ACCEPT, 'second_of_an_init_other', sv % 'shared Cell(1)')
+    both = 'func both(b: shared Bx, l: shared Bx) {\n    val c = shared Cell(0)\n    val e = %s\n    b.m.lock().set(c)\n    l.m.lock().set(e)\n}\n'
+    two = 'val l = shared Bx(Mutex(shared Cell(0)))\nboth(b, l)\nsee(l)'
+    P(REJECT, 'second_both_in_callee', F(two, pre=both % 'c'))
+    P(ACCEPT, 'second_both_in_callee_other', F(two, pre=both % 'shared Cell(1)'))
+    P(REJECT, 'second_both_deep', F(two.replace('both(b, l)', 'deep(l, b)'), pre=both % 'c' + 'func deep(x: shared Bx, y: shared Bx) { both(y, x) }\n'))
+    mkl = 'func mkl(b: shared Bx) -> shared Bx {\n    val c = shared Cell(0)\n    b.m.lock().set(c)\n    return shared Bx(Mutex(%s))\n}\n'
+    P(REJECT, 'second_of_the_result', F('val l = mkl(b)\nsee(l)', pre=mkl % 'c'))
+    P(ACCEPT, 'second_of_the_result_other', F('val l = mkl(b)\nsee(l)', pre=mkl % 'shared Cell(1)'))
+    P(ACCEPT, 'engine_with_a_lock_of_its_own', F(C + 'val e = shared En(b, Mutex(shared Cell(0)))\n' + S + 'e.run()', pre='''object En {
+    val b: shared Bx
+    val l: Mutex[shared Cell]
+    func run() {
+        val g = self.l.lock()
+        bump(g.get())
+    }
+}
+'''))
+
+
+def which_lock_and_when():
+    """Which locks an object is in, and when (#3890)."""
+    # Reject: the second lock is declared after the store.
+    P(REJECT, 'second_after', '''func put(b: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    val l = Mutex(c)
+    val g = l.lock()
+    bump(g.get())
+}
+''')
+    P(REJECT, 'second_after_set', '''func put(b: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    val l = Mutex(shared Cell(0))
+    l.lock().set(c)
+    val g = l.lock()
+    bump(g.get())
+}
+''')
+    P(REJECT, 'second_after_in_a_block', '''func put(b: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    if true {
+        val l = Mutex(c)
+        val g = l.lock()
+        bump(g.get())
+    }
+}
+''')
+    P(REJECT, 'second_after_callee', '''func us(l: Mutex[shared Cell]) { bump(l.lock().get()) }
+func put(b: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    us(Mutex(c))
+}
+''')
+    # Reject: a lock with two names, or a field of one.
+    P(REJECT, 'second_in_a_field', '''object Sa {
+    val b: shared Bx
+}
+object Sb {
+    val b: shared Bx
+    init(b: shared Bx) { self.b = b }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    var s = Sa(l)
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    s.b.m.lock().set(c)
+    see(l)
+}
+''')
+    P(REJECT, 'second_two_parameters', '''func ali(b: shared Bx, x: shared Bx, y: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    x.m.lock().set(c)
+    see(y)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    ali(b, l, l)
+}
+''')
+    # Reject: one line, or one parameter, that is two locks.
+    P(REJECT, 'one_line_two_locks', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    for i in range(2) {
+        val x = [b, l]
+        val g = x[i].m.lock()
+        g.set(c)
+    }
+    see(l)
+}
+''')
+    P(REJECT, 'locks_in_a_list', '''func both(ls: [shared Bx]) {
+    val c = shared Cell(0)
+    for x in ls { x.m.lock().set(c) }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    both([b, l])
+    see(l)
+}
+''')
+    P(REJECT, 'list_of_locks_given', '''func st2(ls: [shared Bx], c: shared Cell) { for x in ls { x.m.lock().set(c) } }
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    st2([b, l], c)
+    see(l)
+}
+''')
+    P(REJECT, 'pair_of_locks', '''object Pr {
+    val x: shared Bx
+    val y: shared Bx
+}
+func both(p: Pr) {
+    val c = shared Cell(0)
+    p.x.m.lock().set(c)
+    p.y.m.lock().set(c)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val p = Pr(b, l)
+    both(p)
+    see(l)
+}
+''')
+    P(REJECT, 'pair_of_locks_method', '''object Pr {
+    val x: shared Bx
+    val y: shared Bx
+    func both() {
+        val c = shared Cell(0)
+        self.x.m.lock().set(c)
+        self.y.m.lock().set(c)
+    }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val p = shared Pr(b, l)
+    p.both()
+    see(l)
+}
+''')
+    P(REJECT, 'pair_of_locks_self', '''object Hh {
+    val b: shared Bx
+    val l: shared Bx
+    func go() {
+        val c = shared Cell(0)
+        self.b.m.lock().set(c)
+        self.l.m.lock().set(c)
+    }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    var h = Hh(b, l)
+    h.go()
+    see(l)
+}
+''')
+    P(REJECT, 'one_guard_two_locks', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    var g = b.m.lock()
+    g.set(c)
+    g = l.m.lock()
+    g.set(c)
+    bump(g.get())
+}
+''')
+    # Reject: the lock goes through a channel.
+    P(REJECT, 'lock_in_a_channel', '''func put(b: shared Bx) {
+    val ch = Channel[shared Bx](4)
+    val c = shared Cell(0)
+    ch.send(shared Bx(Mutex(c)))
+    val x: shared Bx = ch.recv()
+    b.m.lock().set(c)
+    see(x)
+}
+''')
+    P(REJECT, 'lock_sent_then_stored', '''func put(b: shared Bx) {
+    val ch = Channel[shared Bx](4)
+    val c = shared Cell(0)
+    val l = shared Bx(Mutex(c))
+    ch.send(l)
+    b.m.lock().set(c)
+    val x: shared Bx = ch.recv()
+    see(x)
+}
+''')
+    P(REJECT, 'lock_sent_with_it', '''func put(b: shared Bx) {
+    val ch = Channel[shared Bx](4)
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    ch.send(shared Bx(Mutex(c)))
+    val x: shared Bx = ch.recv()
+    see(x)
+}
+''')
+    P(REJECT, 'lock_back_then_stored', '''func put(b: shared Bx) {
+    val ch = Channel[shared Bx](4)
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    ch.send(l)
+    val x: shared Bx = ch.recv()
+    b.m.lock().set(c)
+    x.m.lock().set(c)
+    see(l)
+}
+''')
+    P(REJECT, 'lock_of_an_init_in_a_channel', '''object Kp {
+    val m: Mutex[shared Cell]
+    init(b: shared Bx) {
+        val c = shared Cell(0)
+        b.m.lock().set(c)
+        self.m = Mutex(c)
+    }
+    func go() {
+        val g = self.m.lock()
+        bump(g.get())
+    }
+}
+func put(b: shared Bx) {
+    val ch = Channel[shared Kp](4)
+    ch.send(shared Kp(b))
+    val k: shared Kp = ch.recv()
+    k.go()
+}
+''')
+    # Reject: a function value fills both.
+    P(REJECT, 'lambda_fills_both', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val f = func(x: shared Bx, y: shared Bx) {
+        val c = shared Cell(0)
+        x.m.lock().set(c)
+        y.m.lock().set(c)
+    }
+    f(b, l)
+    see(l)
+}
+''')
+    P(REJECT, 'lambda_given_fills_both', '''func ap(f: func(shared Bx, shared Bx) -> Void, x: shared Bx, y: shared Bx) { f(x, y) }
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    ap(func(x: shared Bx, y: shared Bx) {
+        val c = shared Cell(0)
+        x.m.lock().set(c)
+        y.m.lock().set(c)
+    }, b, l)
+    see(l)
+}
+''')
+    # Accept: the second lock has another object by then.
+    P(ACCEPT, 'refilled_before', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    l.m.lock().set(c)
+    see(l)
+    l.m.lock().set(shared Cell(1))
+    b.m.lock().set(c)
+    see(l)
+}
+''')
+    P(ACCEPT, 'refilled_local', '''func put(b: shared Bx) {
+    val l = Mutex(shared Cell(0))
+    val c = shared Cell(0)
+    l.lock().set(c)
+    if true {
+        val g = l.lock()
+        bump(g.get())
+    }
+    l.lock().set(shared Cell(1))
+    b.m.lock().set(c)
+    val g = l.lock()
+    bump(g.get())
+}
+''')
+    P(ACCEPT, 'refilled_after_callee', '''func both(b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    both(b, l)
+    l.m.lock().set(shared Cell(1))
+    see(l)
+}
+''')
+    # Accept: only the lock the other thread takes is used.
+    P(ACCEPT, 'own_lock_of_the_result', '''func mk(b: shared Bx) -> shared Bx {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    return shared Bx(Mutex(c))
+}
+func put(b: shared Bx) {
+    val l = mk(b)
+    see(b)
+}
+''')
+    P(ACCEPT, 'own_lock_after_callee', '''func both(b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    both(b, l)
+    see(b)
+}
+''')
+    P(ACCEPT, 'own_guard_after_callee', '''func both(b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    both(b, l)
+    val g = b.m.lock()
+    bump(g.get())
+}
+''')
+    P(ACCEPT, 'both_are_one', '''func both(b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+func put(b: shared Bx) {
+    both(b, b)
+    see(b)
+}
+''')
+    P(ACCEPT, 'both_are_one_named', '''func both(b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+func put(b: shared Bx) {
+    val l = b
+    both(b, l)
+    see(l)
+}
+''')
+    # Accept: a job is sent back or stored, never both.
+    P(ACCEPT, 'retry_queue', '''func put(b: shared Bx) {
+    val ch = Channel[shared Cell](4)
+    for i in range(4) { ch.send(shared Cell(i)) }
+    for i in range(4) {
+        val d: shared Cell = ch.recv()
+        bump(d)
+        if d.v % 2 == 0 {
+            ch.send(d)
+        } else {
+            b.m.lock().set(d)
+        }
+    }
+}
+''')
+    # Over: which object, or which lock, is not told apart (#3891).
+    P(OVER, 'second_refilled_by_a_method', '''object Su {
+    val b: shared Bx
+    val own: Mutex[shared Cell]
+    func put(c: shared Cell) { self.b.m.lock().set(c) }
+    func keep(c: shared Cell) { self.own.lock().set(c) }
+    func go() {
+        val g = self.own.lock()
+        bump(g.get())
+    }
+}
+func put(b: shared Bx) {
+    val s = shared Su(b, Mutex(shared Cell(0)))
+    for i in range(3) {
+        val c = shared Cell(i)
+        s.keep(c)
+        s.go()
+        s.keep(shared Cell(0))
+        s.put(c)
+    }
+}
+''')
+    P(OVER, 'two_objects_one_channel', '''func put(b: shared Bx) {
+    val ch = Channel[shared Cell](4)
+    val c = shared Cell(0)
+    val e = shared Cell(1)
+    bump(c)
+    bump(e)
+    ch.send(c)
+    ch.send(e)
+    val d: shared Cell = ch.recv()
+    b.m.lock().set(d)
+    bump(e)
+}
+''')
+    P(OVER, 'same_lock_from_a_channel', '''func put(b: shared Bx) {
+    val ch = Channel[shared Bx](4)
+    val c = shared Cell(0)
+    ch.send(b)
+    val x: shared Bx = ch.recv()
+    b.m.lock().set(c)
+    x.m.lock().set(c)
+    see(x)
+}
+''')
+    P(OVER, 'same_lock_from_a_list', '''func put(b: shared Bx) {
+    val c = shared Cell(0)
+    val ls = [b]
+    b.m.lock().set(c)
+    for x in ls {
+        x.m.lock().set(c)
+        see(x)
+    }
+}
+''')
+
+    # Reject: the second lock comes back from a call.
+    P(REJECT, 'lock_given_back', '''func idb(l: shared Bx) -> shared Bx { return l }
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    val x = idb(l)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+    see(x)
+}
+''')
+    P(REJECT, 'lock_from_a_getter', '''object Hg {
+    val l: shared Bx
+    func lk() -> shared Bx { return self.l }
+}
+func put(b: shared Bx) {
+    val c = shared Cell(0)
+    val h = shared Hg(shared Bx(Mutex(shared Cell(0))))
+    h.l.m.lock().set(c)
+    b.m.lock().set(c)
+    see(h.lk())
+}
+''')
+    P(REJECT, 'lock_from_a_registry', '''func both(b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+object Rg {
+    val ls: [shared Bx]
+    func at(i: Int) -> shared Bx { return self.ls[i] }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val r = shared Rg([l])
+    both(b, l)
+    see(r.at(0))
+}
+''')
+    P(REJECT, 'lock_handle_given_back', '''func wr(l: shared Mutex[shared Cell]) -> shared Mutex[shared Cell] { return l }
+func put(b: shared Bx) {
+    val c = shared Cell(0)
+    val q = shared Mutex(shared Cell(0))
+    val x = wr(q)
+    b.m.lock().set(c)
+    q.lock().set(c)
+    val g = x.lock()
+    bump(g.get())
+}
+''')
+    # Reject: a call or a line gives one object the lock of another.
+    P(REJECT, 'lock_field_assigned_in_callee', '''object Vb {
+    var m: shared Bx
+    init(m: shared Bx) { self.m = m }
+}
+func lk(x: shared Vb, y: shared Vb) { x.m = y.m }
+func put(b: shared Bx) {
+    val c = shared Cell(0)
+    val x = shared Vb(shared Bx(Mutex(shared Cell(0))))
+    val y = shared Vb(shared Bx(Mutex(shared Cell(0))))
+    lk(x, y)
+    x.m.m.lock().set(c)
+    b.m.lock().set(c)
+    see(y.m)
+}
+''')
+    P(REJECT, 'lock_handle_assigned_in_callee', '''object Vm {
+    var m: shared Mutex[shared Cell]
+    init(m: shared Mutex[shared Cell]) { self.m = m }
+    func use() {
+        for i in range(200) {
+            val g = self.m.lock()
+            for k in range(200) { g.get().v += 1 }
+        }
+    }
+}
+func lk(x: shared Vm, y: shared Vm) { x.m = y.m }
+func put(b: shared Bx) {
+    val c = shared Cell(0)
+    val x = shared Vm(shared Mutex(shared Cell(0)))
+    val y = shared Vm(shared Mutex(shared Cell(0)))
+    lk(x, y)
+    x.m.lock().set(c)
+    b.m.lock().set(c)
+    y.use()
+}
+''')
+    # Reject: two parameters are one lock.
+    P(REJECT, 'second_parameter_wraps_it', '''object Wr {
+    val b: shared Bx
+}
+func ali(b: shared Bx, x: shared Bx, h: Wr) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    x.m.lock().set(c)
+    see(h.b)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val w = Wr(l)
+    ali(b, l, w)
+}
+''')
+    P(REJECT, 'second_parameter_is_self', '''object Wm {
+    val b: shared Bx
+    func ali(b: shared Bx, x: shared Bx) {
+        val c = shared Cell(0)
+    b.m.lock().set(c)
+        x.m.lock().set(c)
+        see(self.b)
+    }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val w = shared Wm(l)
+    w.ali(b, l)
+}
+''')
+    P(REJECT, 'second_parameter_hides_it', '''interface Us { readonly func use() }
+object Wi impl Us {
+    val b: shared Bx
+    readonly func use() { see(self.b) }
+}
+func ali(b: shared Bx, x: shared Bx, h: Us) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    x.m.lock().set(c)
+    h.use()
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    var w = Wi(l)
+    ali(b, l, w)
+}
+''')
+    # Reject: the lock goes through a channel of an object.
+    P(REJECT, 'lock_in_a_channel_field', '''object Ck {
+    val q: shared Channel[shared Bx]
+}
+func put(b: shared Bx) {
+    val c = shared Cell(0)
+    val x = shared Ck(shared Channel[shared Bx](2))
+    val l = shared Bx(Mutex(shared Cell(0)))
+    x.q.send(l)
+    l.m.lock().set(c)
+    b.m.lock().set(c)
+    val y: shared Bx = x.q.recv()
+    see(y)
+}
+''')
+    P(REJECT, 'lock_in_a_listed_channel', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    val qs = [shared Channel[shared Bx](2)]
+    qs[0].send(l)
+    l.m.lock().set(c)
+    b.m.lock().set(c)
+    val y: shared Bx = qs[0].recv()
+    see(y)
+}
+''')
+    # Reject: what has the second lock runs already, or runs at the end.
+    P(REJECT, 'task_of_the_second_first', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    l.m.lock().set(c)
+    val u = spawn("u") {
+        for r in range(10) { see(l) }
+        return 1
+    }
+    b.m.lock().set(c)
+    val k = await u
+}
+''')
+    P(REJECT, 'task_of_the_second_before_both', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    val u = spawn("u") {
+        see(l)
+        return 1
+    }
+    l.m.lock().set(c)
+    b.m.lock().set(c)
+    val k = await u
+}
+''')
+    P(REJECT, 'second_used_by_a_drop_block', '''object Dr {
+    val l: shared Bx
+    drop { see(self.l) }
+}
+func put(b: shared Bx) {
+    val c = shared Cell(0)
+    val o = Dr(shared Bx(Mutex(c)))
+    b.m.lock().set(c)
+}
+''')
+    P(REJECT, 'second_used_by_a_drop_block_callee', '''func both(b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+object Dr {
+    val l: shared Bx
+    drop { see(self.l) }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val o = Dr(l)
+    both(b, l)
+}
+''')
+    P(REJECT, 'second_used_by_a_drop_of_a_parameter', '''object Dz {
+    val l: shared Bx
+    drop { see(self.l) }
+}
+func dz(b: shared Bx, d: Dz) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    d.l.m.lock().set(c)
+}
+func put(b: shared Bx) {
+    dz(b, Dz(shared Bx(Mutex(shared Cell(0)))))
+}
+''')
+    # Reject: the channel has the object of the turn before.
+    P(REJECT, 'channel_carries_to_the_next_turn', '''func flag(i: Int) -> Bool { return i % 2 == 0 }
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val ch = Channel[shared Cell](4)
+    for i in range(4) {
+        val c = shared Cell(i)
+        if flag(i) {
+            l.m.lock().set(c)
+            ch.send(c)
+        } else {
+            val d: shared Cell = ch.recv()
+            b.m.lock().set(d)
+            see(l)
+        }
+    }
+}
+''')
+    # Reject: more parameters than bits.
+    P(REJECT, 'many_parameters', '''func bm(a0: Int, a1: Int, a2: Int, a3: Int, a4: Int, a5: Int, a6: Int, a7: Int, a8: Int, a9: Int, a10: Int, a11: Int, a12: Int, a13: Int, a14: Int, a15: Int, a16: Int, a17: Int, a18: Int, a19: Int, a20: Int, a21: Int, a22: Int, a23: Int, a24: Int, a25: Int, a26: Int, a27: Int, a28: Int, a29: Int, a30: Int, a31: Int, a32: Int, a33: Int, a34: Int, a35: Int, a36: Int, a37: Int, a38: Int, a39: Int, a40: Int, a41: Int, a42: Int, a43: Int, a44: Int, a45: Int, a46: Int, a47: Int, a48: Int, a49: Int, a50: Int, a51: Int, a52: Int, a53: Int, a54: Int, a55: Int, a56: Int, a57: Int, a58: Int, a59: Int, a60: Int, a61: Int, b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    bm(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, b, l)
+    see(l)
+}
+''')
+    # Accept: the callee puts it in one lock or in the other.
+    P(ACCEPT, 'one_or_the_other', '''func flag(i: Int) -> Bool { return i % 2 == 0 }
+func route(i: Int, b: shared Bx, l: shared Bx) {
+    val c = shared Cell(i)
+    if flag(i) { l.m.lock().set(c) } else { b.m.lock().set(c) }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    for i in range(4) { route(i, b, l) }
+    see(l)
+}
+''')
+    P(ACCEPT, 'one_or_the_other_return', '''func flag(i: Int) -> Bool { return i % 2 == 0 }
+func route(i: Int, b: shared Bx, l: shared Bx) {
+    val c = shared Cell(i)
+    if flag(i) {
+        l.m.lock().set(c)
+        return
+    }
+    b.m.lock().set(c)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    for i in range(4) { route(i, b, l) }
+    see(l)
+}
+''')
+    P(ACCEPT, 'one_or_the_other_method', '''func flag(i: Int) -> Bool { return i % 2 == 0 }
+object Sv {
+    val b: shared Bx
+    val own: Mutex[shared Cell]
+    func send(i: Int) {
+        val c = shared Cell(i)
+        if flag(i) { self.own.lock().set(c) } else { self.b.m.lock().set(c) }
+    }
+    func work() {
+        val g = self.own.lock()
+        bump(g.get())
+    }
+}
+func put(b: shared Bx) {
+    val s = shared Sv(b, Mutex(shared Cell(0)))
+    for i in range(3) {
+        s.send(i)
+        s.work()
+    }
+}
+''')
+    P(ACCEPT, 'one_or_the_other_worker', '''func flag(i: Int) -> Bool { return i % 2 == 0 }
+func rv(b: shared Bx, l: shared Bx) {
+    val ch = Channel[shared Cell](8)
+    for i in range(4) { ch.send(shared Cell(i)) }
+    for i in range(4) {
+        val d: shared Cell = ch.recv()
+        if flag(i) { l.m.lock().set(d) } else { b.m.lock().set(d) }
+    }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    rv(b, l)
+    see(l)
+}
+''')
+    P(ACCEPT, 'one_then_another_object', '''func rv(b: shared Bx, l: shared Bx) {
+    var c = shared Cell(0)
+    l.m.lock().set(c)
+    c = shared Cell(1)
+    b.m.lock().set(c)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    rv(b, l)
+    see(l)
+}
+''')
+    # Accept: the second lock has another object before the first has this one.
+    P(ACCEPT, 'handed_over_in_callee', '''func flag(i: Int) -> Bool { return i % 2 == 0 }
+func rv(b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    l.m.lock().set(c)
+    see(l)
+    l.m.lock().set(shared Cell(1))
+    b.m.lock().set(c)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    rv(b, l)
+    see(l)
+}
+''')
+    P(ACCEPT, 'handed_over_each_turn', '''func flag(i: Int) -> Bool { return i % 2 == 0 }
+func rv(b: shared Bx, l: shared Bx) {
+    for i in range(3) {
+        val c = shared Cell(i)
+        l.m.lock().set(c)
+        see(l)
+        l.m.lock().set(shared Cell(0))
+        b.m.lock().set(c)
+    }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    rv(b, l)
+    see(l)
+}
+''')
+    P(ACCEPT, 'handed_over_in_method', '''object Sv {
+    val b: shared Bx
+    val own: Mutex[shared Cell]
+    func turn(i: Int) {
+        val c = shared Cell(i)
+        self.own.lock().set(c)
+        self.work()
+        self.own.lock().set(shared Cell(0))
+        self.b.m.lock().set(c)
+    }
+    func work() {
+        val g = self.own.lock()
+        bump(g.get())
+    }
+}
+func put(b: shared Bx) {
+    val s = shared Sv(b, Mutex(shared Cell(0)))
+    for i in range(3) { s.turn(i)
+        s.work() }
+}
+''')
+    # Over: the same two (#3891).
+    P(OVER, 'one_or_the_other_two_ifs', '''func flag(i: Int) -> Bool { return i % 2 == 0 }
+func rv(b: shared Bx, l: shared Bx) {
+    for i in range(4) {
+        val c = shared Cell(i)
+        if flag(i) { l.m.lock().set(c) }
+        if not flag(i) { b.m.lock().set(c) }
+    }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    rv(b, l)
+    see(l)
+}
+''')
+    P(OVER, 'emptied_by_a_callee', '''func clr(l: shared Bx) { l.m.lock().set(shared Cell(1)) }
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    l.m.lock().set(c)
+    see(l)
+    clr(l)
+    b.m.lock().set(c)
+    see(l)
+}
+''')
+    P(OVER, 'lock_name_moved_on', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    l.m.lock().set(c)
+    see(l)
+    var x = l
+    x = shared Bx(Mutex(shared Cell(0)))
+    b.m.lock().set(c)
+    see(x)
+}
+''')
+    P(OVER, 'two_elements_two_locks', '''func flag(i: Int) -> Bool { return i % 2 == 0 }
+func rv(b: shared Bx, l: shared Bx) {
+    val cs = [shared Cell(1), shared Cell(2)]
+    l.m.lock().set(cs[0])
+    b.m.lock().set(cs[1])
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    rv(b, l)
+    see(l)
+}
+''')
+    P(OVER, 'two_parameters_two_locks', '''func ali(b: shared Bx, x: shared Bx, y: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    x.m.lock().set(c)
+    see(y)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val e = shared Bx(Mutex(shared Cell(0)))
+    ali(b, l, e)
+}
+''')
+
+    # Reject: a type is met twice, a `var` parameter, a link to itself.
+    P(REJECT, 'second_assigned_beside_a_val', '''func both(b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+object Two {
+    val p: shared Bx
+    var q: shared Bx
+    init(p: shared Bx, q: shared Bx) {
+        self.p = p
+        self.q = q
+    }
+}
+func lk(x: shared Two, y: shared Bx) { x.q = y }
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val e = shared Bx(Mutex(shared Cell(0)))
+    val t = shared Two(e, e)
+    lk(t, l)
+    both(b, l)
+    see(t.q)
+}
+''')
+    P(REJECT, 'second_through_a_weak_link', '''func both(b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+object Wk {
+    val s: shared Bx
+    var w: weak Bx
+    init(s: shared Bx, l: shared Bx) {
+        self.s = s
+        self.w = l.weak()
+    }
+    func use() {
+        val q = self.w.shared()
+        if q != null { see(q) }
+    }
+}
+func lk(x: shared Wk, l: shared Bx) { x.w = l.weak() }
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val e = shared Bx(Mutex(shared Cell(0)))
+    val w = shared Wk(e, e)
+    lk(w, l)
+    both(b, l)
+    w.use()
+}
+''')
+    P(REJECT, 'lock_given_by_a_var_parameter', '''func both(b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+func rb(var x: shared Bx, y: shared Bx) { x = y }
+func put(b: shared Bx) {
+    var x = shared Bx(Mutex(shared Cell(0)))
+    val l = shared Bx(Mutex(shared Cell(0)))
+    rb(x, l)
+    both(b, l)
+    see(x)
+}
+''')
+    # Reject: a task of the second lock runs already.
+    P(REJECT, 'task_first_one_line_two_locks', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    val u = spawn("u") {
+        see(l)
+        return 1
+    }
+    for x in [b, l] { x.m.lock().set(c) }
+    val k = await u
+}
+''')
+    P(REJECT, 'task_first_store_in_a_task', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    val v = spawn("v") {
+        l.m.lock().set(c)
+        return 1
+    }
+    val k2 = await v
+    val u = spawn("u") {
+        see(l)
+        return 1
+    }
+    b.m.lock().set(c)
+    val k = await u
+}
+''')
+    P(REJECT, 'two_tasks_one_awaited', '''func st(l: shared Bx) -> Task[Int] {
+        spawn("d") {
+            for i in range(100) { see(l) }
+            return 1
+        }
+    val u = spawn("u") {
+        return 1
+    }
+    return u.take()
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val u = st(l)
+    val k = await u
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+''')
+    P(REJECT, 'task_first_of_a_lambda', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val f = func() {
+        spawn("d") {
+            for i in range(100) { see(l) }
+            return 1
+        }
+    }
+    f()
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+''', put='for q in range(100) { see(b) }', see='put(b)', reps=3)
+    # Reject: a lambda runs twice.
+    P(REJECT, 'lambda_called_twice', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    val f = func(x: shared Bx) { x.m.lock().set(c) }
+    f(b)
+    f(l)
+    see(l)
+}
+''')
+    P(REJECT, 'lambda_given_and_called_twice', '''func ap(f: func(shared Bx) -> Void, x: shared Bx, y: shared Bx) {
+    f(x)
+    f(y)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val c = shared Cell(0)
+    ap(func(x: shared Bx) { x.m.lock().set(c) }, b, l)
+    see(l)
+}
+''')
+    P(REJECT, 'lambda_called_twice_in_callee', '''func flag(i: Int) -> Bool { return i % 2 == 0 }
+func rv(b: shared Bx, l: shared Bx) {
+    val c = shared Cell(0)
+    val f = func(x: shared Bx) { x.m.lock().set(c) }
+    f(b)
+    f(l)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    rv(b, l)
+    see(l)
+}
+''')
+    # Accept: taken out of the one lock before it is put in the other.
+    P(ACCEPT, 'queue_then_work', '''object Sv {
+    val out: shared Bx
+    val own: Mutex[shared Cell]
+    func turn(i: Int) {
+        val c = shared Cell(i)
+        self.own.lock().set(c)
+        self.own.lock().set(shared Cell(0))
+        self.out.m.lock().set(c)
+        val g = self.out.m.lock()
+        bump(g.get())
+    }
+}
+func put(b: shared Bx) {
+    val s = shared Sv(b, Mutex(shared Cell(0)))
+    s.turn(1)
+}
+''')
+    P(ACCEPT, 'pending_to_active', '''func act(b: shared Bx, x: shared Bx) {
+    val c = shared Cell(0)
+    x.m.lock().set(c)
+    see(x)
+    x.m.lock().set(shared Cell(0))
+    b.m.lock().set(c)
+    see(b)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    act(b, l)
+}
+''')
+    P(ACCEPT, 'active_to_pending', '''func act(b: shared Bx, x: shared Bx) {
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    b.m.lock().set(shared Cell(3))
+    x.m.lock().set(c)
+    see(x)
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    act(b, l)
+}
+''')
+    # Over: one more reason of #3891 each.
+    P(OVER, 'own_lock_beside_out_used', '''object Sv {
+    val out: shared Bx
+    val own: Mutex[shared Cell]
+    func turn(i: Int) {
+        val c = shared Cell(i)
+        self.own.lock().set(c)
+        self.out.m.lock().set(c)
+    }
+    func work() {
+        val g = self.out.m.lock()
+        bump(g.get())
+    }
+}
+func put(b: shared Bx) {
+    val s = shared Sv(b, Mutex(shared Cell(0)))
+    s.turn(1)
+    s.work()
+}
+''')
+    P(OVER, 'lock_name_given_a_new_lock', '''func put(b: shared Bx) {
+    var cur = shared Bx(Mutex(shared Cell(0)))
+    for i in range(3) {
+        val c = shared Cell(i)
+        cur.m.lock().set(c)
+        cur = shared Bx(Mutex(shared Cell(0)))
+        b.m.lock().set(c)
+    }
+    see(cur)
+}
+''')
+    P(OVER, 'third_lock_of_self', '''object Bs {
+    val m: Mutex[shared Cell]
+    val l: shared Bx
+    func go(b: shared Bx) {
+        val c = shared Cell(1)
+        self.m.lock().set(c)
+        b.m.lock().set(c)
+        see(self.l)
+    }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    val s = shared Bs(Mutex(shared Cell(0)), l)
+    s.go(b)
+}
+''')
+    P(OVER, 'tasks_in_a_list_awaited', '''func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    var us: [Task[Int]] = []
+    for i in range(2) {
+        val u = spawn("u") {
+            see(l)
+            return 1
+        }
+        us.push(u.take())
+    }
+    for u in us { println("{await u}") }
+    val c = shared Cell(0)
+    b.m.lock().set(c)
+    l.m.lock().set(c)
+}
+''')
+    P(OVER, 'the_one_of_the_turn_before', '''func flag(i: Int) -> Bool { return i % 2 == 0 }
+func rv(b: shared Bx, l: shared Bx) {
+    var p = shared Cell(0)
+    for i in range(3) {
+        val c = shared Cell(i)
+        l.m.lock().set(c)
+        b.m.lock().set(p)
+        p = c
+    }
+}
+func put(b: shared Bx) {
+    val l = shared Bx(Mutex(shared Cell(0)))
+    rv(b, l)
+    see(l)
+}
+''')
+
+
+def linked_when_made():
+    """The lock is made around an object that a global reaches as well: no line
+    puts it there afterwards (#3890)."""
+    text = '''object Bag {
+    var c: shared Cell
+    init() { self.c = shared Cell(0) }
+}
+val bag = shared Bag()
+object Lx {
+    var c: shared Cell
+    init(c: shared Cell) { self.c = c }
+    func up() { self.c.v += 1 }
+}
+func lx() -> shared Lx { return shared Lx(%s) }
+func use(m: shared Mutex[shared Lx]) {
+    val own = Mutex(0)
+    for i in range(20000) {
+        own.lock().set(i)
+        m.lock().get().up()
+        %s
+    }
+}
+'''
+    at = dict(mk='val m = shared Mutex(lx())', put='use(m)', see='use(m)')
+    P(REJECT, 'made_around_a_global', text % ('bag.c', 'if bag.c.v < 0 { return }'), **at)
+    # (By its type, what `bag` leads to may be what the lock holds.)
+    P(OVER, 'made_around_a_new_one', text % ('shared Cell(0)', 'if bag.c.v < 0 { return }'), **at)
+    P(ACCEPT, 'global_not_used', text % ('bag.c', 'if i < 0 { return }'), **at)
 
 
 def back_from_a_global():
@@ -955,9 +2219,11 @@ func recall() -> shared Cell { return H.c }
 
 
 def cells():
-    for part in (races, correct, refused_for_another_reason, given_back, another_object, no_use, not_another_object, one_container, back_from_a_global, not_seen):
+    for part in (races, correct, refused_for_another_reason, given_back, another_object, no_use, not_another_object, one_container, back_from_a_global,
+                 through_a_channel, through_a_second_lock, which_lock_and_when,
+                 linked_when_made):
         part()
-    groups = (('reject', REJECT), ('accept', ACCEPT), ('over', OVER), ('gap', GAPS))
+    groups = (('reject', REJECT), ('accept', ACCEPT), ('over', OVER))
     return [(want, name, text) for want, group in groups for name, text in group.items()]
 
 

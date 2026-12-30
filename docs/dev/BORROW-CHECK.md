@@ -4901,7 +4901,39 @@ written. `params[i].locked`: what the parameter leads to may be put in a lock.
 A `beside` use is `given` when it is one only if a function the callee is given stores what it is
 given (`f(c)`, then `c`); the caller knows the function. A call of such a function has, for
 each object it reaches under a lock, a second access with no lock (`beside_accesses`).
-The facts are not in a stub: a library cannot name a lock.
+A library cannot name a lock, so its stub states the `given` uses alone (`beside-writes(T)`,
+format 21, #3890). A function that hands the function value on has them too.
+
+**Through a channel** (#3890, `store_hops`). A channel that stays in the function
+(`channel_stays_local`: the receiver of calls of one thread, and nothing else) shows nothing of
+what was sent. A name joined with all that passes through it would refuse the usual worker,
+whose `val job = jobs.recv()` is another object on each turn, so the object is followed one way
+at a time: when what was stored came out of the channel, the name it was *sent* under is
+one of its names; when what was stored is *sent*, each `recv` of the channel gives back an
+object that is in a lock, as `result_locked` says of a call. A `send` hands an object over once: what came
+out is not received again unless another `send` has it, or the same one runs again with
+the same object. Any other channel is the send rule's: the sender may not use what it sent.
+
+**Through a second lock** (#3890, `store_lock_uses`). A use under a lock was no use beside one,
+whichever lock it was. It is one when the object is in two: every store of the function
+is listed first (`Names.puts`), and a use under a lock counts for the store `s` when another store
+of the same object put it in the lock of the use, and that is not the lock of `s` by its name.
+
+- *Which lock* a value leads to is found as the names of an object are, by a second walk over the
+  values that have a lock (`Names.locks`). A call joins its result with an argument when the result
+  may have a lock of it (`params[i].lock_out`, from the same walk of the callee), and two of its
+  arguments when what one leads to may be given another lock (`locks_mix`: a `var`, a list, what a
+  lock holds). Two parameters may be one lock when their types lead to one (`params_meet`,
+  `lock_sites`).
+- *When* it is in both: `while_in_both`. Either store may be first, and `g.set(x)` of another object
+  takes it out again (`lock_emptied`). The window is the lock's and not the name's: `c = shared
+  Cell(1)` leaves the old object in the lock, and so does a channel that has it (`put_binding`). A
+  task that was started before and still runs is in the window (`tasks_beside`), and a `drop` block at
+  the end of a scope takes the locks of its value. A line that a loop or a lambda runs again
+  puts one object in the lock of each turn (`store_repeats`).
+- `params[i].twins` and `result_twins` say the same to a caller: one object is in a lock of slot i and in
+  one of slot j, of the result or of a global when the call returns. A callee that puts it in the one
+  lock or in the other, or takes it out of the one first, has no such fact (`stores_overlap`).
 
 **Which names an object has** is found without the order of statements: `Names` joins a local
 with what it is given, what is stored in it and what a call may give back of its arguments.
@@ -4931,14 +4963,18 @@ the lock may have it.
 Refused though correct: two parts of one local value, one stored and the other used; a name
 that a list joined with another; a field that a method stores and refills, used by another method;
 two threads that only read, since a use under a lock counts as a write; two threads that call
-one function value (#3891). Not seen: an object that goes through a local channel or that is used under
-another lock nobody else has, and what a library does after it called a function value (#3890). One
-that a callee fetches from a global is refused since #3872.
+one function value (#3891); what comes out of a channel, or is under a second lock, that had the
+stored object and another one; two threads that call one function which stores an object and
+takes another out of a channel or a lock of its own (`takes_held` does not tell them apart); a second
+lock that a callee empties, that one name had before another, or that is the first one by way of a
+list or a channel; an object put in one of two locks by two `if`s that exclude
+each other; two locks of one `self` that a method called on it uses one of; a task whose handle is in
+a list. (All of them on #3891.)
 
 `tests/integration/lock_own_name_matrix.py` holds the shapes. `tests/fuzz/lock_name_fuzz.py` writes
 random functions and runs each with the real objects and the real contents of the locks: an
 accepted program must have no race, and a refused one without a race must have a reason that
-`KNOWN` lists.
+`KNOWN` lists. With `--ways` the functions have a channel and a lock of their own as well.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 

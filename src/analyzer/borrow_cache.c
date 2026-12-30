@@ -924,6 +924,8 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->hands);
         h = mix(mix(mix(h, p->receives), p->hands_channel), p->sends);
         h = mix(h, (p->locked ? 0x6c6f636b6564ull : 0u) + (p->kept ? 1u : 0u));
+        h = mix(h, p->twins);
+        h = mix(h, p->lock_out ? 0x6c6f636b6f7574ull : 0u);
         if (p->hands_field) h = mix_str(h, p->hands_field);
         h = ways_sig(h, &p->reads);
     }
@@ -932,6 +934,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(mix(h, (uint64_t)fact->kind), fact->name);
         h = mix_str(mix(h, fact->at.line), fact->at.filename);
     }
+    h = mix(h, s->result_twins);
     h = mix(h, ((uint64_t)s->beside_count << 2) | (s->result_locked ? 1u : 0u) | (s->lambda_locks ? 2u : 0u));
     for (int i = 0; i < s->beside_count; i++) h = mix(mix_str(h, s->beside[i].name), (s->beside[i].write ? 2u : 1u) | (s->beside[i].given ? 4u : 0u));
     h = mix(mix(h, (uint64_t)s->received_count), s->global_receives);

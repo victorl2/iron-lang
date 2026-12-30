@@ -9468,7 +9468,9 @@ the program has ("Values that hide state" below).
   the lock has `c` too, so a call of a function that then writes `c.v` is `E0379`
   beside a task that takes the lock. Use the object before it is put there, or while the guard it is
   put in with, or another guard of that lock, is held. A name that is given a new object after
-  the store (`self.cur = shared Cell(0)`) may be used. A lock inside what
+  the store (`self.cur = shared Cell(0)`) may be used. The same holds when the object is
+  used under another lock that has it too (`val l = Mutex(c)`, then `l.lock().get().v = 1`), or by the name
+  it is received under after it was sent on a channel of the function. A lock inside what
   another lock holds is another lock: `val m = pool.lock().get()[i]`, then
   `m.lock()`, is ordered by the inner lock only, and an element has no name.
   An interface value or a function value may have the lock inside

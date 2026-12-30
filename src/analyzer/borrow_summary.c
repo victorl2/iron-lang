@@ -528,6 +528,8 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->changes && !d->changes) { d->changes = true; changed = true; }
         if (p->locked && !d->locked) d->locked = changed = true;
         if (p->kept && !d->kept) d->kept = changed = true;
+        if (p->lock_out && !d->lock_out) d->lock_out = changed = true;
+        if (p->twins & ~d->twins) { d->twins |= p->twins; changed = true; }
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->receives & ~d->receives) { d->receives |= p->receives; changed = true; }
@@ -557,6 +559,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     if (src->global_receives & ~dst->global_receives) { dst->global_receives |= src->global_receives; changed = true; }
     if (src->global_sends & ~dst->global_sends) { dst->global_sends |= src->global_sends; changed = true; }
     if (src->result_locked && !dst->result_locked) dst->result_locked = changed = true;
+    if (src->result_twins & ~dst->result_twins) { dst->result_twins |= src->result_twins; changed = true; }
     if (src->lambda_locks && !dst->lambda_locks) dst->lambda_locks = changed = true;
     for (int i = 0; i < src->shared_type_count; i++)
         changed |= add_shared_type(dst, src->shared_types[i], arena);
@@ -781,6 +784,10 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
                                             "result-writes", "result-locked" };
         text_add(t, "%s(%s)", word[f->kind], f->name);
     }
+    /* (No library has a lock of its own: what is left depends on the function
+     * value it is given.) */
+    for (int i = 0; i < s->beside_count; i++)
+        if (s->beside[i].given) text_add(t, s->beside[i].write ? "beside-writes(%s)" : "beside-reads(%s)", s->beside[i].name);
     t->span = none;
     if (s->calls_field) text_add(t, "calls(self.%s)", s->calls_field);
     for (int i = 0; i < s->shared_type_count; i++)
@@ -1920,7 +1927,7 @@ static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), releases(a), "
     "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), reads-shared(a), reads-within(a.m), hands(a>result), hands(a.part>result), hands-part(a>b), hands-part(a>self.f), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(t: g h.m), globals(guarded), detaches, touches(r), touches(w), main-thread, task-reads(T), task-writes(T), task-locked(T), "
-    "result-reads(T), result-writes(T), result-locked(T), none";
+    "result-reads(T), result-writes(T), result-locked(T), beside-reads(T), beside-writes(T), none";
 
 typedef struct {
     Iron_Arena         *arena;
@@ -2341,6 +2348,11 @@ static void read_item(Hint *h, const char *s, size_t len) {
             }
             iron_borrow_add_task_fact(sum, objects[k].kind, summary_string(h->arena, arg, arg_len),
                                       h->span, h->arena);
+            return;
+        }
+        if (is_word(name, name_len, "beside-writes") || is_word(name, name_len, "beside-reads")) {
+            if (!arg_len) hint_error(h, ITEMS_HELP, "invalid use beside a lock `%.*s`", shown, s);
+            else iron_borrow_add_beside(sum, summary_string(h->arena, arg, arg_len), is_word(name, name_len, "beside-writes"), true, h->arena);
             return;
         }
         if (is_word(name, name_len, "releases")) {

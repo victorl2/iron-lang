@@ -135,6 +135,14 @@ typedef struct Iron_BorrowParamSummary {
      * block may then use it where that ends (#3934). Inferred only, and taken
      * to be so for a function of a library; the thread rule's alone. */
     bool        kept;
+    /* Bit j: the function puts one object in a lock of what this parameter is
+     * given and in a lock of slot j; bit 61 is every slot from 61 on, bit 62 its
+     * result, bit 63 a global
+     * (#3890). Inferred only; the thread rule's alone. */
+    uint64_t    twins;
+    /* The result may have a lock that it has (`return b`). Inferred only; the
+     * thread rule's alone (#3890). */
+    bool        lock_out;
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */
     const char *hands_field;
@@ -246,12 +254,14 @@ typedef struct Iron_BorrowSummary {
     uint64_t global_receives;
     /* As `sends`, for the objects of globals. */
     uint64_t global_sends;
-    /* Sorted by name. Inferred only: a library has no lock around an object
-     * of its own. */
+    /* Sorted by name. A library has no lock around an object of its own, so
+     * its stub states the `given` ones: `beside-reads(T)`, `beside-writes(T)`. */
     Iron_BesideUse *beside;
     int beside_count;
     /* The result is, or leads to, an object that may be in a lock. */
     bool result_locked;
+    /* One object is in a lock of the result and in another (Iron_BorrowParamSummary.twins). */
+    uint64_t result_twins;
     /* A lambda in its body puts in a lock an object it is given, or gives one
      * back that is in a lock. */
     bool lambda_locks;
