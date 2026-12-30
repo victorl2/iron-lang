@@ -3817,7 +3817,9 @@ that is not followed is not seen, so these are followed too:
   `len()` and `bytes()`. So `m.get("k{i}")` finds its entry.
 - *An order that nothing says*: the entries of a map or a set, an `unordered`
   list. For two or three entries each order is an answer (`order_of`), one for
-  each turn. For more, the rounds are read apart (`Apart`): each starts from
+  each turn. When the loop may stop on its way (`break`, `return`), each of
+  up to eight entries is taken as the first one (`may_leave`). For more, the
+  rounds are read apart (`Apart`): each starts from
   what stood before the loop, what one of them changes is unknown to the
   others and after the loop, and a write counts when its round does it
   whichever round came first. `sort()` gives a list of known values its order
@@ -3831,12 +3833,10 @@ that is not followed is not seen, so these are followed too:
   may do that, so a write found this way is one that a run can do.
 - *The end of a value* runs its `drop` block (`end_value`): at the end of the
   block that has its name, in reverse order, when it is replaced, and for a
-  handle that the turn made at the last of its names. A value that is moved,
-  by `return` or `take()`, ends where it went (`moved_on`). One that has no
-  name ends with its statement, and in a header before the body
-  (`header_ends`), when nothing else in the expression could tell
-  (`ends_alone`: `D(k).n > 0`, and not `D(k).n + total.n`). A handle with a
-  second name, and any other value that nothing names, leave the turn.
+  handle when nothing leads to the object any more (`kept_by`). A value that
+  is moved, by `return` or `take()`, ends where it went (`moved_on`). What a
+  list, a tuple, an enum, an optional, a map, a channel or a lock holds ends
+  with it. See "Where values end" below for one that has no name.
 - *Which blocks count* is said by `reaches_out`: one that writes a global,
   through a handle, or uses a lock, an atomic or a channel, itself or through
   the functions it calls and the values it ends. The others end what is their
@@ -3845,6 +3845,36 @@ that is not followed is not seen, so these are followed too:
 - *A round that changes nothing* is counted and not run again (`trace_round`),
   and so is the rest of a long loop that only puts one value into a list or a
   channel (`fills`, after 64 rounds).
+
+**Where values end (#3879).** A `drop` block that counts can change which
+element is written next, so when it runs has to be right, not only that it
+does. The order below was measured on compiled programs, and
+`turn_end_matrix.py` holds the pass against it:
+
+- A value with a `drop` block and no name (`Temp`) ends right after the call,
+  the method or the calculation that used it: in `see(D(1)) + see(D(2))` the
+  first one ends before the second one is made.
+- One of which a part was read as an argument or lent on, and any `nocopy`
+  one, lasts to the end of the whole expression (`late`), the last one first.
+  In the header of an `if`, a `while`, a `match` or a `for` that is before the
+  body (`header_ends`).
+- The elements of a list, a tuple or an enum end in their order; the fields of
+  an object in reverse order, after its own block.
+- What is read out of an unnamed list by number is a copy, and the list ends
+  there. So are what `get` returns, what an arm of a `match` binds and the
+  value in `for (k, v) in m`: they end with the use, the arm and the round.
+- A lambda has a copy of a `val` that it captured, which ends with the lambda.
+  So has a task, but a `var` and a value of an interface it reads where they
+  are.
+  What a task returns ends with its handle, or belongs to who awaits it.
+
+Values of an interface lie in a list by type and end in that order, and a
+compound assignment ends what its index was read out of with the block: the
+turn is left there. It is left too at a copy of an unnamed value
+(`D(1).copy()`), a `match` on an interface value in a list or an object, a
+`try` after an argument that was read out of an unnamed value, at an unnamed
+list that is lent to a view (#2705), at a `nocopy` element read out of one
+(#2543), and at a lambda with two captured values that have a block.
 
 *What `main` did before the loop* (`run_main`). When `main` has the loop, its
 statements up to there are run first (at most 20000 nodes), and the turns that
@@ -3944,8 +3974,12 @@ are correct, which are run.
 Still accepted by a build without the checker though the turns race: what needs
 an order that is not tried (three turns that each stop half way), a lock that
 other code changes and that the turns count with, a fifth turn, and what lies
-behind code out of view or the end of a value in an expression. #3879 has
-more of them, each with a program.
+behind code out of view. #3901 has more of them, each with a program.
+`turn_end_fuzz.py` writes random functions that make, lend, move, replace and
+drop values. Each writes what happens into one number, and is checked with the
+number that a run came to.
+`turn_end_shapes.py` has the shapes that two rounds of review wrote by hand,
+with those that are left.
 `turn_value_fuzz.py` holds the numbers against the program itself: random
 functions that calculate which element to write, run one turn after the other.
 Each is checked again with the numbers it came to written into it, so that one

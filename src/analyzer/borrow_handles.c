@@ -614,7 +614,8 @@ static Hidden hidden_by(const Handles *h, const Call *c) {
         /* A block that is not Iron ends what is its own. */
         const Iron_BorrowSummary *s = iron_borrow_decl_is_foreign(run[i]) ? NULL : iron_borrow_summary_of(h->table, run[i]);
         by.odd = by.odd || (s && !s->steady);
-        for (int k = 0; s && k < s->param_count; k++) by.changes = by.changes || s->params[k].shared_writes;
+        /* (`moves`: a value that the block makes has a block of its own) */
+        for (int k = 0; s && k < s->param_count; k++) by.changes = by.changes || s->params[k].shared_writes || s->params[k].moves;
     }
     arrsetlen(run, 0);
     for (ptrdiff_t i = 0; i < arrlen(c->args); i++) {
