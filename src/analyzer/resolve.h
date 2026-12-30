@@ -18,6 +18,8 @@ bool iron_stdlib_file_unimported(const Iron_Program *program, const char *file);
 
 /* The root of the lexical scope chain for this declaration. */
 Iron_Scope *iron_decl_scope(Iron_Scope *global, const Iron_Node *decl, Iron_Arena *arena);
+/* Built-in type names that do not have a symbol in the global scope. */
+bool iron_builtin_type_without_symbol(const char *name);
 bool iron_is_stdlib_module(const char *name);
 bool iron_file_matches_module(const char *filename, const char *module, const char *root);
 
