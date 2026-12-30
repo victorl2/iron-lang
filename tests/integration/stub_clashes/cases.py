@@ -344,6 +344,71 @@ def build_library(build, work, source, vendored=None):
         return f.read()
 
 
+def forwarding(ironc, work, bad):
+    """A callback changes a private list across library boundaries (#3767).
+    The two libraries have different lists with the same name. Derive the
+    verdict from which library owns each end, independent of file names."""
+    def pack(stubs, text):
+        parts = [f'-- @file: "part{i}.iron-stub" @line: 1 @lines: {stub.count(chr(10))}\n{stub}'
+                 for i, stub in enumerate(stubs)]
+        path = os.path.join(work, 'packed.iron')
+        with open(path, 'w') as f:
+            f.write(''.join(parts) + '-- @file: "app.iron" @line: 1\n' + text + '\n')
+        return path
+
+    def archive(name, source, *stubs):
+        p = run([ironc, 'build', '--packed-source', '--emit-archive', '--pkg-name', name,
+                 pack(stubs, source), '-o', f'lib{name}.a'], cwd=work)
+        if p.returncode:
+            sys.exit(f'FAIL: building {name}\n{p.stdout}')
+        with open(os.path.join(work, name + '.iron-stub')) as f:
+            stub = f.read()
+        # Only the forwarding functions and the archive's own markers.
+        # A writer before #3074 repeats its input declarations too.
+        imported = set(re.findall(r'pub func (\w+)', ''.join(stubs)))
+        return '\n\n'.join(block for block in stub.split('\n\n')
+                           if imported.isdisjoint(re.findall(r'pub func (\w+)', block)))
+
+    libs = [archive(name, f'''var hidden: [String] = ["before"]
+pub func reset_{name}() {{ hidden = ["after"] }}
+pub func show_{name}(f: func() -> Void) {{
+    val v = hidden.view()
+    f()
+    println(v[0])
+}}''') for name in ('left', 'right')]
+    # The stub cannot name Bag[Int], so the changes of `mixed` are not all
+    # listed (no `exact`). The list it replaces in `left` still counts.
+    high = archive('high', '''object Bag[T] {
+    var xs: [T]
+    init(x: T) { self.xs = [x] }
+}
+var bags: [shared Bag[Int]] = [shared Bag[Int](1)]
+pub func forward(f: func() -> Void) { show_left(f) }
+pub func replace() { reset_right() }
+pub func mixed() {
+    bags[0].xs = [2]
+    reset_left()
+}''', *libs)
+    line = re.search(r'//iron:clashes (.*)\n(?://.*\n)*pub func mixed', high)
+    if not line or 'exact;' in line[1]:
+        bad.append('mixed: the stub lists every change, so the case tests nothing')
+    # The next archive has only the intermediate stub at build time.
+    top = archive('top', '''pub func again(f: func() -> Void) { forward(f) }
+pub func mixed_again() { mixed() }''', high)
+    for show, reset, expected in (('again', 'reset_left', NO), ('again', 'reset_right', OK),
+                                  ('forward', 'reset_left', NO), ('forward', 'reset_right', OK),
+                                  ('show_left', 'replace', OK), ('show_right', 'replace', NO),
+                                  ('forward', 'mixed', NO), ('show_right', 'mixed', OK),
+                                  ('again', 'mixed_again', NO), ('show_right', 'mixed_again', OK)):
+        call = f'{show}({reset})'
+        for stubs in ([*libs, high, top], [top, high, *reversed(libs)]):
+            path = pack(stubs, f'func main() {{ {call} }}')
+            for mode in ('off', 'on', 'strict'):
+                got = verdict(run([ironc, 'check', '--borrow-check=' + mode, '--packed-source', path]))
+                if got != expected:
+                    bad.append(f'{call} {mode}: {got}, expected {expected}')
+
+
 def main():
     build = os.path.abspath(sys.argv[1])
     jobs = int(sys.argv[sys.argv.index('-j') + 1]) if '-j' in sys.argv else 4
@@ -352,6 +417,7 @@ def main():
     OFF = ['--borrow-check=off']
     bad = []
     with tempfile.TemporaryDirectory(prefix='iron-stub-clashes-') as work:
+        forwarding(ironc, work, bad)
         stub = build_library(build, os.path.join(work, 'books'), LIB)
 
         def pack(name, stub_text, text):
@@ -410,7 +476,7 @@ def main():
                 bad.append(f'malformed ({what}): {got}, expected E0382')
         # A stub of the format before has no such line: the answer is the old one.
         old = re.sub(r'(?m)^ *//iron:clashes .*\n', '', stub)
-        old = old.replace('-- iron-stub-borrow: 13\n', '-- iron-stub-borrow: 10\n')
+        old = old.replace('-- iron-stub-borrow: 17\n', '-- iron-stub-borrow: 10\n')
         got = check(OFF, '--packed-source', pack('older', old, text))
         if got != OK:
             bad.append(f'format 10: {got}, expected {OK}')

@@ -19,6 +19,7 @@ typedef enum {
     IRON_CVAL_STRING,
     IRON_CVAL_ARRAY,
     IRON_CVAL_STRUCT,
+    IRON_CVAL_ENUM,
     IRON_CVAL_NULL
 } Iron_ComptimeValKind;
 
@@ -44,6 +45,11 @@ typedef struct Iron_ComptimeVal {
             int                      field_count;
             const char              *type_name;
         } as_struct;
+        struct {
+            const char              *variant;
+            struct Iron_ComptimeVal **payload;
+            int                      count;
+        } as_enum;
     };
 } Iron_ComptimeVal;
 

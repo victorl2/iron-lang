@@ -1,0 +1,262 @@
+// csv_fuzz_driver.iron -- the Iron side of tests/fuzz/csv_fuzz.py.
+//
+// The first argument is a directory, with a file `cases` that holds one case
+// after the other: a line
+//   <name> <delimiter> <quote> <escape> <comment> <flags> <max field bytes>
+//   <max fields> <source> <length>
+// and that many bytes of input. A byte is a number, 256 for none. The flags
+// are 1 trim, 2 blank lines, 4 ragged, 8 lax quotes, 16 CR LF. The source is
+// 0 for a String, 1 for a file and 2 for a mapped file, both <name>.csv.
+//
+// For each case it prints what the reader gives:
+//   case <name>
+//   r <offset> <line> <column> <offset of field>:<field in hex> ...
+//   e <kind> <values> <offset> <line> <column>
+//   end <offset> <line> <column>
+// and for a case without an error it writes the records with CsvWriter and
+// reads them again; a difference is a line "roundtrip <what>". Every case is
+// also read with fold(), after some records with next(); a difference is a
+// line "fold <what>".
+import csv
+import io
+import os
+
+func hex(data: Bytes) -> String {
+    val digits = "0123456789abcdef".bytes()
+    var out = StringBuilder.with_capacity(2 * data.len())
+    for b in data {
+        out.push_byte(digits[Int(b >> 4)])
+        out.push_byte(digits[Int(b & 15)])
+    }
+    return out.finish()
+}
+
+func text_of(data: Bytes) -> String {
+    var out = StringBuilder.with_capacity(data.len())
+    out.push_bytes(data)
+    return out.finish()
+}
+
+func one(b: Int) -> String {
+    if b == 256 { return "" }
+    return String.from_byte(b)
+}
+
+func at(p: CsvPosition) -> String { return "{p.offset} {p.line} {p.column}" }
+
+func kind(e: CsvError) -> String {
+    match e {
+        CsvError.BareQuote(p) -> { return "BareQuote " + at(p) }
+        CsvError.AfterQuote(p) -> { return "AfterQuote " + at(p) }
+        CsvError.UnclosedQuote(p) -> { return "UnclosedQuote " + at(p) }
+        CsvError.FieldCount(expected, found, p) -> { return "FieldCount {expected} {found} " + at(p) }
+        CsvError.TooLarge(what, limit, p) -> { return "TooLarge {what} {limit} " + at(p) }
+        CsvError.Encoding(_, p) -> { return "Encoding " + at(p) }
+        else -> { return Csv.describe(e) }
+    }
+    return ""
+}
+
+// Prints every record of `r`, and gives them as text without their places, or
+// nothing after an error.
+func dump(var r: CsvReader, print_all: Bool) -> String? {
+    var plain = StringBuilder()
+    var failed = false
+    while true {
+        match r.next() {
+            Result.Ok(more) -> {
+                if not more {
+                    if print_all { println("end " + at(r.position())) }
+                    break
+                }
+                var line = StringBuilder()
+                line.push_str("r " + at(r.position()))
+                for i in range(r.len()) {
+                    val field = hex(r.field(i))
+                    line.push_str(" {r.place(i).offset}:")
+                    line.push_str(field)
+                    plain.push_str(field)
+                    plain.push_str(",")
+                }
+                plain.push_str(";")
+                if print_all { println(line.finish()) }
+            }
+            Result.Err(e) -> {
+                if print_all { println("e " + kind(e)) }
+                failed = true
+                match e {
+                    CsvError.FieldCount(_, _, _) -> {}
+                    else -> { break }
+                }
+            }
+        }
+    }
+    if failed { return null }
+    return plain.finish()
+}
+
+// What fold() gives, in the form of `story`.
+object Text impl CsvSink {
+    var out: [String]
+    init() { self.out = [] }
+}
+
+patch object Text {
+    func field(value: Bytes) { self.out.push(hex(value)) }
+    func end_record(fields: Int) { self.out.push("{fields};") }
+}
+
+// The errors of `r`, and the number of records after the last. With `counts`
+// it comes from count(), after `skip` records from next().
+func tally(var r: CsvReader, counts: Bool, skip: Int) -> String {
+    var out = ""
+    var left = skip
+    var records = 0
+    while true {
+        var failed: CsvError? = null
+        if counts and left == 0 {
+            match r.count() {
+                Result.Ok(n) -> { return out + "{n + records} end " + at(r.position()) }
+                Result.Err(e) -> { failed = e }
+            }
+        } else {
+            left -= 1
+            match r.next() {
+                Result.Ok(more) -> {
+                    if not more { return out + "{records} end " + at(r.position()) }
+                    records += 1
+                }
+                Result.Err(e) -> { failed = e }
+            }
+        }
+        if failed != null {
+            out = out + kind(failed) + "|"
+            records = 0
+            left = skip
+            match failed {
+                CsvError.FieldCount(_, _, _) -> {}
+                else -> { return out }
+            }
+        }
+    }
+    return out
+}
+
+// Every error of `r`, then the records after the last one and the place of
+// the end: a sink is gone with an error. With `folds`, `skip` records come
+// from next() and the others up to an error from fold(), again and again.
+func story(var r: CsvReader, folds: Bool, skip: Int) -> String {
+    var errors = ""
+    var text = Text()
+    var left = skip
+    while true {
+        var failed: CsvError? = null
+        if folds and left == 0 {
+            match r.fold(text) {
+                Result.Ok(all) -> { return errors + ",".join(all.out) + " end " + at(r.position()) }
+                Result.Err(e) -> { failed = e }
+            }
+        } else {
+            left -= 1
+            match r.next() {
+                Result.Ok(more) -> {
+                    if not more { return errors + ",".join(text.out) + " end " + at(r.position()) }
+                    for i in range(r.len()) { text.field(r.field(i)) }
+                    text.end_record(r.len())
+                }
+                Result.Err(e) -> { failed = e }
+            }
+        }
+        if failed != null {
+            errors = errors + kind(failed) + "|"
+            text = Text()
+            left = skip
+            match failed {
+                CsvError.FieldCount(_, _, _) -> {}
+                else -> { return errors }
+            }
+        }
+    }
+    return errors
+}
+
+func open(source: Int, path: String, text: String, options: CsvOptions) -> Result[CsvReader, CsvError] {
+    if source == 1 { return CsvReader.open_with(path, options) }
+    if source == 2 {
+        match MappedFile.open(path) {
+            Result.Ok(map) -> { return Result.Ok(CsvReader.mapped_with(map, options)) }
+            Result.Err(e) -> { return Result.Err(CsvError.Io(e)) }
+        }
+    }
+    return Result.Ok(CsvReader.of_with(text, options))
+}
+
+func rewritten(var r: CsvReader, options: CsvOptions) -> Result[String, CsvError] {
+    var w = CsvWriter.text_with(options)
+    while true {
+        match r.next() {
+            Result.Ok(more) -> { if not more { break } }
+            Result.Err(_) -> { break }
+        }
+        for i in range(r.len()) { w.bytes_field(r.field(i)) }
+        w.end_record()
+    }
+    return w.finish()
+}
+
+func main(args: [String]) {
+    val dir = args[0]
+    val all = IO.read_file(dir + "/cases").expect("the cases can be read")
+    val data = all.bytes()
+    var p = 0
+    while p < data.len() {
+        var end = p
+        while data[end] != 10 { end += 1 }
+        val head = text_of(data.slice(p, end)).split(" ")
+        var numbers: [Int] = []
+        for i in range(head.len() - 1) { numbers.push(head[i + 1].to_int().expect("a number")) }
+        val text = text_of(data.slice(end + 1, end + 1 + numbers[8]))
+        p = end + 1 + numbers[8]
+        var options = CsvOptions()
+        options.delimiter = one(numbers[0])
+        options.quote = one(numbers[1])
+        options.escape = one(numbers[2])
+        options.comment = one(numbers[3])
+        val flags = numbers[4]
+        options.trim = (flags & 1) != 0
+        options.blank_lines = (flags & 2) != 0
+        options.ragged = (flags & 4) != 0
+        options.lax_quotes = (flags & 8) != 0
+        options.crlf = (flags & 16) != 0
+        options.max_field_bytes = numbers[5]
+        options.max_fields = numbers[6]
+        val path = "{dir}/{head[0]}.csv"
+        println("case {head[0]}")
+        var r = open(numbers[7], path, text, options).expect("the file can be read")
+        val plain = dump(r, true)
+        var read = open(numbers[7], path, text, options).expect("the file can be read")
+        val by_next = story(read, false, 0)
+        var walked = open(numbers[7], path, text, options).expect("the file can be read")
+        val by_step = tally(walked, false, 0)
+        for skip in [0, 1, 7] {
+            var counted = open(numbers[7], path, text, options).expect("the file can be read")
+            val by_count = tally(counted, true, skip)
+            if by_count != by_step { println("count after {skip} differs: " + by_count + " and not " + by_step) }
+            var folded = open(numbers[7], path, text, options).expect("the file can be read")
+            val by_fold = story(folded, true, skip)
+            if by_fold != by_next { println("fold after {skip} differs: " + by_fold + " and not " + by_next) }
+        }
+        if plain == null { continue }
+        var again = open(numbers[7], path, text, options).expect("the file can be read")
+        match rewritten(again, options) {
+            Result.Ok(written) -> {
+                var back = CsvReader.of_with(written, options)
+                val second = dump(back, false)
+                if (second == null or second != plain) and not (options.trim and options.quote == "") {
+                    println("roundtrip differs: " + hex(written.bytes()))
+                }
+            }
+            Result.Err(e) -> { if options.quote != "" { println("roundtrip fails: " + Csv.describe(e)) } }
+        }
+    }
+}

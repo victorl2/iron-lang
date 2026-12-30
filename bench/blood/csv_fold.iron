@@ -1,0 +1,118 @@
+// csv_fold.iron -- reads every field of a CSV file and mixes it into one number.
+//
+// usage: csv_fold <file> parse|fnv|sum <passes>
+//          parse   the length of every field, its first and its last byte
+//          fnv     every byte of every field, FNV-1a
+//          sum     the sum of the bytes of every field
+import csv
+import io
+import os
+
+val FNV_OFFSET: UInt64 = 14695981039346656037
+val FNV_PRIME: UInt64 = 1099511628211
+val MIX_ROW: UInt64 = 0x9e3779b97f4a7c15
+val MIX_SUM_ROW: UInt64 = 0x517cc1b727220a95
+
+func mix(h: UInt64, x: UInt64) -> UInt64 { return (h ^ x) * FNV_PRIME }
+
+func fnv(start: UInt64, value: Bytes) -> UInt64 {
+    var h = start
+    for b in value { h = mix(h, UInt64(b)) }
+    return h
+}
+
+func total(value: Bytes) -> UInt64 {
+    var sum: UInt64 = 0
+    for b in value { sum += UInt64(b) }
+    return sum
+}
+
+object Totals {
+    var rows: Int
+    var fields: Int
+    var bytes: Int
+    var hash: UInt64
+
+    init(hash: UInt64) {
+        self.rows = 0
+        self.fields = 0
+        self.bytes = 0
+        self.hash = hash
+    }
+}
+
+object Ends impl CsvSink {
+    var t: Totals
+    init() { self.t = Totals(FNV_OFFSET) }
+
+    func field(value: Bytes) {
+        val n = value.len()
+        self.t.bytes += n
+        self.t.hash = mix(self.t.hash, UInt64(n))
+        if n > 0 { self.t.hash = mix(mix(self.t.hash, UInt64(value[0])), UInt64(value[n - 1])) }
+    }
+    func end_record(fields: Int) {
+        self.t.rows += 1
+        self.t.fields += fields
+        self.t.hash = mix(self.t.hash, UInt64(fields) ^ MIX_ROW)
+    }
+}
+
+object Hashes impl CsvSink {
+    var t: Totals
+    init() { self.t = Totals(FNV_OFFSET) }
+
+    func field(value: Bytes) {
+        self.t.bytes += value.len()
+        self.t.hash = mix(fnv(self.t.hash, value), 0xff)
+    }
+    func end_record(fields: Int) {
+        self.t.rows += 1
+        self.t.fields += fields
+        self.t.hash = mix(self.t.hash, 0xfe)
+    }
+}
+
+object Sums impl CsvSink {
+    var t: Totals
+    init() { self.t = Totals(0) }
+
+    func field(value: Bytes) {
+        self.t.bytes += value.len()
+        self.t.hash += total(value) + UInt64(value.len()) * MIX_ROW
+    }
+    func end_record(fields: Int) {
+        self.t.rows += 1
+        self.t.fields += fields
+        self.t.hash += UInt64(fields) * MIX_SUM_ROW
+    }
+}
+
+func fold(file: shared MappedFile, mode: String) -> Result[Totals, CsvError] {
+    // plain_ascii.csv has records of 10 and of 11 fields.
+    var options = CsvOptions()
+    options.ragged = true
+    var r = CsvReader.mapped_with(file, options)
+    if mode == "parse" { return Result.Ok((try r.fold(Ends())).t) }
+    if mode == "fnv" { return Result.Ok((try r.fold(Hashes())).t) }
+    return Result.Ok((try r.fold(Sums())).t)
+}
+
+func main(args: [String]) {
+    if args.len() != 3 {
+        println("usage: csv_fold <file> parse|fnv|sum <passes>")
+        OS.exit(2)
+    }
+    val file = MappedFile.open(args[0]).expect("the file can be read")
+    var line = ""
+    for pass in range(args[2].to_int_or(1)) {
+        match fold(file, args[1]) {
+            Result.Ok(t) -> { line = "RESULT bytes={file.len()} rows={t.rows} fields={t.fields} unesc={t.bytes} hash={t.hash}" }
+            Result.Err(e) -> {
+                println(Csv.describe(e))
+                OS.exit(2)
+            }
+        }
+    }
+    println(line)
+}
