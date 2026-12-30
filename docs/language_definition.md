@@ -1844,7 +1844,8 @@ Iron: 3 0.75 abc true true
 (`E0101` names named arguments as unsupported) and a trailing comma is
 allowed. `x.field` reads a field, `x.method(args)` calls a method,
 `Type.method(args)` calls a named init, a static function (section 5.3) or
-a standard library function, and
+a standard library function,<!-- unreleased --> `Type.method(x, args)` with an `x` of that type is the call
+`x.method(args)`, held to the same rules,<!-- /unreleased --> and
 `Type(args)` constructs an object (section 5.3). Arguments are evaluated
 from left to right, after the receiver of a method call (section 7.5.1).
 `xs[i]` indexes a list,
@@ -9291,6 +9292,44 @@ the program has ("Values that hide state" below).
   A local declared in the task is the task's own. The local itself is one
   binding: used on both sides while the task may run, it is the capture
   rule above.
+  <!-- unreleased -->
+  **What the task captures.** The object a capture holds is known, as for
+  the code around the task, when the binding was made from a new object or
+  copies one that was. A capture made from a field, an element, a call, a
+  channel, a parameter or a `var` given other values has no identity, and
+  neither has the variable of a loop: `val d = h.c`, a task that reads
+  `d`, and a write of `cell` beside it are `E0379` when `d` may be `cell`.
+  A `var` that holds a handle keeps the object of the turn or the block
+  that assigned it. A `shared Map` or a `shared Set` is an object like any
+  other: `put`, `add`, `remove`, `clear` and `take` write it, its other
+  methods read it. An object made for the access itself
+  (`Holder(shared Cell(1))`) is no object of the task. A value lent
+  through a checked pointer (`h: *Holder`) reaches what the value reaches.
+  The task is awaited through its handle under any name it was given once:
+  `val u = t.take()` and `await u`, or `await go(h)`.
+  **A function that leaves a task running** is a `spawn` for its caller.
+  When a function returns while a task it started may still run, the code
+  after the call is code beside that task, and any object of a type the
+  task reaches may be the task's, unless the function was given only new
+  values. The same holds for a function value that starts a task: a
+  function that makes such a lambda has started the task where it makes
+  it, as a lambda that is handed on has, and so has the code that names
+  such a function as a value. `val f = go`, with `f` only called, starts
+  it at those calls. When the function returns the handle of the task on
+  every way out on which it has not awaited it, an `await` of the result
+  ends it; a task that only some ways out return may run on after the
+  others. A function that waits for its task, by
+  `await` or by the one signal of the task (above), leaves nothing
+  running. Two rules keep ordinary code apart. A local that holds a new
+  value, used in place as a private object is but for methods that leave
+  tasks running and for what cannot hold an object of the type in question
+  (a channel of numbers, a lock around a counter), shares its objects of
+  that type with those tasks alone: two services
+  each started with `start()` do not conflict, and the same one started
+  twice does. And a task that reaches its object under a lock the function
+  was given, or under a global one, is ordered with every access under
+  that lock.
+  <!-- /unreleased -->
   **The turns of a parallel `for`.** The iterations of a parallel `for`
   run the same body at the same time, so each is code around the others,
   as the tasks of one spawn in a loop are. A `shared` or `weak` handle
@@ -10088,6 +10127,8 @@ given, and the caller is checked against that:
 | `stale(a)` | it may leave in `a` a pointer to an element of a growable list, which is stale when the call returns |
 | `task(a)`, `task(T)` | the parameter or a value of the type parameter reaches a task |
 | `task-field(O.f)`, `task-interface(I)` | a value read from this field or of this interface type reaches a task |
+| <!-- unreleased -->`task-reads(T)`, `task-writes(T)`, `task-locked(T)` | a task the function leaves running reads, writes, or uses under a lock of the caller or a global one, an object `T` that the caller may hold too (6.9.8)<!-- /unreleased --> |
+| <!-- unreleased -->`result-reads(T)`, `result-writes(T)`, `result-locked(T)` | the same of the task whose handle is the result: an `await` of the result ends it<!-- /unreleased --> |
 | `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
 <!-- unreleased -->
 | `writes-shared(a)`, `writes-within(a)` | it may write the object the `shared` or `weak` handle `a` shares, or one that is reached from `a` through a handle in it. Given the handle of a global, it writes the global (6.9.8) |
@@ -10261,7 +10302,22 @@ error[E0381]: `map` may call `bad_read`, which is given to it here and is not ve
 
 A function that takes the value of another one without calling it is not
 fully verified when that one is not, as if it had written the call in a
-lambda. That is no `E0381`: strict reports calls.
+lambda. That is no `E0381`: strict reports calls. A function that names a
+global which holds a function takes the value of every function the global
+may hold: those of its initializer and, when some function gives the global
+another value or its type leads through a handle or a pointer, any function
+whose value is taken, with the same number of parameters. A call through a
+global of a library that may hold a function that is not verified is
+`E0381`:
+
+```text
+error[E0381]: the function value called here may be one the library's global `G` holds, which can reach code that is not verified
+```
+
+The other way round, a function that names a global of a library which can
+change gives it every function whose value is taken, with the same number of
+parameters: the library may run what it finds there. When one of them is not
+verified, that is `E0381` too.
 <!-- /unreleased -->
 
 Calls the compiler inserts count as well: `to_string()` in an
@@ -10363,6 +10419,20 @@ holds in its fields; a type the object only points to is not held.
 //iron:stamp drop verified full
 pub object Res {
 ```
+
+<!-- unreleased -->
+Above a `pub` global that holds a function, itself or inside its value,
+stands the stamp of its initializer (borrow format 15), with ` full` when
+every function it may hold is fully verified (6.9.10):
+
+```text
+//iron:stamp verified full
+pub val scale: func(Int) -> Int
+```
+
+In a stub of an older format nothing says so. Under `"strict"` a call of a
+function such a global may hold is then `E0381`; rebuild the library.
+<!-- /unreleased -->
 
 An object of the stub declares, without bodies, each `init` of the
 library's object (named ones too) and its `drop` and `copy` blocks. A
@@ -10637,7 +10707,7 @@ it uses in turn. A library whose initialization needs no capability
 states `//iron:caps none`.<!-- /unreleased -->
 
 The compiler writes `//iron:stamp` and `//iron:changes`; `//iron:stamp`
-anywhere but above a function, a method or an object of a stub, or with
+anywhere but above a function, a method<!-- unreleased -->, a global<!-- /unreleased --> or an object of a stub, or with
 another value, and `//iron:changes` anywhere but above a function or a
 method of a stub, is an error (`E0382`).<!-- unreleased --> So is
 `//iron:clashes` anywhere else.<!-- /unreleased -->
@@ -10647,7 +10717,7 @@ the stub, so it is a change to the library's interface: code that the old
 stub let through may be rejected against the new one. A library that keeps
 `iron.borrow` (6.9.17) sees a change of stamp or summary in the diff of
 that file, which states the same stamps and summaries as its stub; it does
-not state the lists of changes.
+not state the lists of changes<!-- unreleased -->, nor the stamps of globals<!-- /unreleased -->.
 
 #### 6.9.12 What the checker does not follow
 
@@ -15262,7 +15332,7 @@ money: it cannot hold `0.1`.
 <!-- unreleased -->
 ### 9.15 `compress` (import)
 
-`import compress` gives `Zstd`, `Gzip` and `Lz4`: compression and
+`import compress` gives `Zstd`, `Gzip`, `Zlib` and `Lz4`: compression and
 decompression of whole buffers, and readers and writers that work on a
 file piece by piece, so that an archive larger than memory is read in the
 memory of one piece.
@@ -15271,7 +15341,7 @@ A program names the format it expects. Nothing looks at the name of a
 file or at its first bytes to choose one, and `FileHandle.open` keeps
 giving the bytes of the file as they are.
 
-The three objects have the same members:
+The four objects have the same members:
 
 | Member | Result |
 |--------|--------|
@@ -15286,21 +15356,23 @@ Binary data is a `String` (section 9.12): measure and cut it with
 `byte_len` and `byte_slice`.
 
 **Formats.** The formats are those of the reference tools: zstd frames
-(`.zst`), gzip members (`.gz`, RFC 1952; not zlib streams and not raw
-deflate) and lz4 frames (`.lz4`; not the legacy format of `lz4 -l`).
+(`.zst`), gzip members (`.gz`, RFC 1952), zlib streams (RFC 1950, the form
+in which PNG, git and PDF hold deflate; raw deflate is not read) and lz4
+frames (`.lz4`; not the legacy format of `lz4 -l`).
 Several frames one after the other are one stream, as the tools read them
 (`cat a.gz b.gz`), and zstd and lz4 skippable frames are skipped. After a
 complete frame, bytes that do not start another frame are an error, with
 one exception the gzip tool makes: zero bytes from the last gzip member
 to the end of the input, the padding of a file written in blocks, are
-passed over. An empty input holds no archive and is `Truncated`. What is written has a
+passed over. A zlib stream is always one: any byte after it is an error,
+also when it starts another stream. An empty input holds no archive and is `Truncated`. What is written has a
 checksum of the data (zstd and lz4 frames with the content checksum, as
-their tools write; gzip always has one), and a gzip header with no file
+their tools write; gzip always has a CRC-32 and zlib an Adler-32), and a gzip header with no file
 name and no time, so the same data at the same level gives the same
 bytes.
 
-**Levels.** `Zstd` takes levels 1 to 22, `Gzip` 1 to 9 and `Lz4` 1 to 12,
-as the tools number them; the tools' defaults are 3, 6 and 1. A level
+**Levels.** `Zstd` takes levels 1 to 22, `Gzip` and `Zlib` 1 to 9 and `Lz4`
+1 to 12, as the tools number them; the tools' defaults are 3, 6 and 1. A level
 outside the range stops the program (`iron: Zstd.compress with a level
 outside 1 to 22`), as a negative count given to a `FileHandle` does: it is
 a mistake of the program, not of the data.
@@ -15314,7 +15386,7 @@ returns a `Result` with a `CompressError`:
 | `Corrupt` | the bytes are not what the format allows |
 | `BadChecksum` | the data decoded and its checksum does not match |
 | `NotThisFormat` | the input does not start as this format does |
-| `Unsupported(String)` | a valid archive that the library does not read; the text says what: a zstd frame that needs a dictionary, a zstd window larger than 128 MiB, an lz4 frame that needs a dictionary |
+| `Unsupported(String)` | a valid archive that the library does not read; the text says what: a zstd frame or a zlib stream that needs a dictionary, a zstd window larger than 128 MiB, an lz4 frame that needs a dictionary |
 | `TooLarge(Int)` | the result of a whole-buffer operation, or a line, is longer than a `String` can be (the limit, 4294967294 bytes), or does not fit the buffer that `Lz4.compress_block` and its companions were given (its length) |
 | `OutOfMemory` | the system has no memory for the operation |
 | `Io(IOError)` | the file operation under a reader or a writer failed (section 9.5) |
@@ -15411,6 +15483,36 @@ reader each get whole pieces and whole lines, every byte once; which task
 gets which is not decided. A reader relies on the position of its file: a
 program that keeps its own reference to the file and reads or seeks
 through it moves the position under the reader.
+
+**zlib.** `Zlib` is for data that another format or protocol holds as a zlib
+stream. The program cuts the stream out and gives all of it to
+`decompress`, which compares the checksum:
+
+```iron
+import compress
+
+func main() {
+    val rows = "9:30,1050.25\n9:31,1050.50\n9:32,1050.25\n9:33,1050.50\n"
+    val packed = Zlib.compress(rows, 6).expect("compress")
+    val back = Zlib.decompress(packed).expect("decompress")
+    println("{back == rows}")
+
+    match Zlib.decompress(packed + "x") {
+        Result.Ok(_) -> println("read")
+        Result.Err(e) -> println(Compress.describe(e))
+    }
+    match Gzip.decompress(packed) {
+        Result.Ok(_) -> println("read")
+        Result.Err(e) -> println(Compress.describe(e))
+    }
+}
+```
+
+```output
+true
+the compressed data is corrupt
+the data is not in this compression format
+```
 
 **LZ4 on the program's own buffers.** `Lz4` has six more members. They
 read a `Bytes` and write into a `ViewMut[UInt8]` that the program

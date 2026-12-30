@@ -1,6 +1,7 @@
 -- scheduler.iron -- the eleven workloads of Blood's benches/scheduler: tasks
--- that compute run on a Pool of THREADS workers, tasks that sleep or wait on
--- a socket have a thread of their own (a bound spawn).
+-- that compute run on a Pool of THREADS workers, tasks that sleep have a
+-- thread of their own (a bound spawn), and one task waits for all the sockets
+-- of r1 with a NetPoller.
 --
 -- usage: scheduler <s1..s6|r1..r4|steady> <threads|auto> [arg]
 import atomic
@@ -296,21 +297,21 @@ func s3(threads: Int, arg: String) -> Metrics {
     return m
 }
 
--- s4: channels. `null` ends a stream whose readers do not know its length.
+-- s4: channels. Closing one ends a stream whose readers do not know its length.
 object Port {
-    val ch: Channel[UInt64?]
+    val ch: Channel[UInt64]
 }
 
 func pipe(threads: Int, depth: Int) -> Metrics {
     val total = 20000
     var ports: [shared Port] = []
-    for i in range(depth + 1) { ports.push(shared Port(Channel[UInt64?](64))) }
+    for i in range(depth + 1) { ports.push(shared Port(Channel[UInt64](64))) }
     var m = Metrics(total)
     val start = mark()
     val first = ports[0]
     val source = spawn("source") {
         for i in range(total) { first.ch.send(UInt64(i + 1)) }
-        first.ch.send(null)
+        first.ch.close()
     }
     var stages: [Task[Void]] = []
     for k in range(depth) {
@@ -318,18 +319,18 @@ func pipe(threads: Int, depth: Int) -> Metrics {
         val to = ports[k + 1]
         val t = spawn("stage") {
             while true {
-                val v: UInt64? = from.ch.recv()
+                val v: UInt64? = from.ch.next()
                 if v == null { break }
                 to.ch.send(mix(v ^ UInt64(k)))
             }
-            to.ch.send(null)
+            to.ch.close()
         }
         stages.push(t.take())
     }
     val last = ports[depth]
     var tally = Tally()
     while true {
-        val v: UInt64? = last.ch.recv()
+        val v: UInt64? = last.ch.next()
         if v == null { break }
         tally.add(v)
     }
@@ -342,7 +343,7 @@ func pipe(threads: Int, depth: Int) -> Metrics {
 
 func drain(capacity: Int, readers: Int) -> Metrics {
     val total = 40000
-    val ch = Channel[UInt64?](capacity)
+    val ch = Channel[UInt64](capacity)
     var m = Metrics(total)
     val start = mark()
     var tasks: [Task[Tally]] = []
@@ -350,7 +351,7 @@ func drain(capacity: Int, readers: Int) -> Metrics {
         val t = spawn("reader") {
             var tally = Tally()
             while true {
-                val v: UInt64? = ch.recv()
+                val v: UInt64? = ch.next()
                 if v == null { break }
                 tally.add(v)
             }
@@ -360,7 +361,7 @@ func drain(capacity: Int, readers: Int) -> Metrics {
     }
     val sender = spawn("sender") {
         for i in range(total) { ch.send(UInt64(i + 1)) }
-        for i in range(readers) { ch.send(null) }
+        ch.close()
     }
     await sender
     var all = Tally()
@@ -490,34 +491,11 @@ func s6(threads: Int, arg: String) -> Metrics {
     return m
 }
 
--- r1: a reader for every connection.
+-- r1: one poller for every connection.
 func token(v: Int) -> String {
     var out = StringBuilder.with_capacity(8)
     for shift in range(8) { out.push_byte(UInt8((v >> (shift * 8)) & 255)) }
     return out.finish()
-}
-
-func read_token(s: TcpSocket) -> UInt64 {
-    var got = ""
-    while got.byte_len() < 8 {
-        match TcpSocket.read(s, 8 - got.byte_len(), 5000) {
-            Result.Ok(piece) -> {
-                if piece == null {
-                    println("r1: closed")
-                    OS.exit(4)
-                } else {
-                    if got == "" { got = piece } else { got = got + piece }
-                }
-            }
-            Result.Err(e) -> {
-                println("r1: {e}")
-                OS.exit(4)
-            }
-        }
-    }
-    val low = Binary.read_u32_le(got, 0).expect("eight bytes")
-    val high = Binary.read_u32_le(got, 4).expect("eight bytes")
-    return UInt64(low) | (UInt64(high) << 32)
 }
 
 func listen() -> (TcpListener, Int) {
@@ -540,17 +518,16 @@ func r1(arg: String) -> Metrics {
     if n == 0 or rounds == 0 { usage() }
     val (listener, port) = listen()
     var ends: [TcpSocket] = []
-    val tokens = Channel[UInt64](n)
-    var readers: [Task[Void]] = []
+    -- The served ends, and the part of a token each has got so far: TCP may
+    -- split one, and nothing waits for the rest of it.
+    var served: [TcpSocket] = []
+    var parts = fill(n, "")
+    val poller = Net.poller().expect("a poller")
     for i in range(n) {
-        val out = Net.tcp_dial("127.0.0.1", port, 5000).expect("a loopback connection")
+        ends.push(Net.tcp_dial("127.0.0.1", port, 5000).expect("a loopback connection"))
         val into = TcpListener.accept(listener, 5000).expect("a loopback connection")
-        ends.push(out)
-        val t = spawn("reader") {
-            for r in range(rounds) { tokens.send(read_token(into)) }
-            TcpSocket.close(into)
-        }
-        readers.push(t.take())
+        poller.add(into, i, NetInterest.Read).expect("an open socket")
+        served.push(into)
     }
     TcpListener.close(listener)
     var m = Metrics(n * rounds)
@@ -560,15 +537,34 @@ func r1(arg: String) -> Metrics {
         for i in range(n) {
             TcpSocket.write(ends[i], token(r * n + i + 1), 5000).expect("a write of eight bytes")
         }
-        for i in range(n) {
-            val v: UInt64 = tokens.recv()
-            tally.add(v)
+        var left = n
+        while left > 0 {
+            for ready in poller.wait(5000).expect("a token on its way") {
+                val i = ready.token
+                val piece = TcpSocket.read(served[i], 8 - parts[i].byte_len(), 0).expect("bytes are there")
+                if piece == null {
+                    println("r1: closed")
+                    OS.exit(4)
+                } elif piece.byte_len() == 8 {
+                    tally.add(Binary.read_u64_le(piece, 0).expect("eight bytes"))
+                    left -= 1
+                } else {
+                    val whole = parts[i] + piece
+                    if whole.byte_len() == 8 {
+                        tally.add(Binary.read_u64_le(whole, 0).expect("eight bytes"))
+                        parts[i] = ""
+                        left -= 1
+                    } else {
+                        parts[i] = whole
+                    }
+                }
+            }
         }
     }
     m.checksum = tally.checksum()
     m.took(start)
     for i in range(n) {
-        await readers[i]
+        TcpSocket.close(served[i])
         TcpSocket.close(ends[i])
     }
     return m
