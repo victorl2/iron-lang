@@ -52,6 +52,12 @@ patch object Channel {
     //iron:summary self>result
     func next[T]() -> T? {}
 
+    -- Take the next item, waiting up to ms milliseconds. Zero or less
+    -- only checks the queue. Null on timeout or at the end of the channel.
+    //iron:caps none
+    //iron:summary self>result
+    func recv_timeout[T](ms: Int) -> T? {}
+
     -- ch.send_or_stop(value: T) -> Bool: send, for a task that may be asked to
     -- stop (manual 7.6). False when it would have to wait and the task was
     -- asked, and when the channel is closed: nothing was sent, and the value
