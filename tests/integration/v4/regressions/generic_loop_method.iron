@@ -1,0 +1,32 @@
+object V {
+    val n: Int
+
+    readonly func to_int() -> Result[Int, String] {
+        return Result.Ok(self.n)
+    }
+}
+
+func all[T](r: Result[[T], String]) -> [T] {
+    match r {
+        Result.Ok(v) -> return v.copy()
+        Result.Err(e) -> return []
+    }
+}
+
+func ok[T](r: Result[T, String]) -> T {
+    match r {
+        Result.Ok(v) -> return v
+        Result.Err(e) -> assert(false, e)
+    }
+    return ok(r)
+}
+
+func items() -> Result[[V], String] {
+    return Result.Ok([V(1), V(2)])
+}
+
+func main() {
+    for c in all(items()) {
+        println("{ok(c.to_int())}")
+    }
+}

@@ -1,0 +1,19 @@
+// The type argument in the callee changes shape in the specialization.
+// The value passed beside it keeps its own source position (#2943).
+func keep[T](t: T) -> Box[T] {
+    return Box[T](t) // E0328
+}
+
+object L[T] {
+    var m: Mutex[T]
+    init(t: T) {
+        self.m = Mutex[T](t) // E0328
+    }
+}
+
+func main() {
+    val xs = [1, 2, 3]
+    val b = keep[[Int]](xs)
+    val l = L[[Int]](xs)
+    println("{xs.len()}")
+}

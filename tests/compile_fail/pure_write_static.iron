@@ -1,0 +1,17 @@
+// Check the whole call chain of a receiverless function (#2244).
+var total = 0
+func bump() -> Int { total += 1  return total }
+object Counter {
+    val n: Int
+    static func write() -> Int { return bump() }
+    static func next() -> Int { return Counter.write() }
+    static func log(n: Int) { println("{n}") }
+    readonly func get() -> Int { return self.n }
+    pure func read() -> Int {
+        Counter.log(self.n) // E0242
+        val a = Counter.next() // E0242
+        val b = Counter.get(self) // E0242
+        return a + b
+    }
+}
+func main() { println("{Counter(4).read()}") }
