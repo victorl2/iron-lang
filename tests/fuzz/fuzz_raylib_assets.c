@@ -42,8 +42,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (!scratch[0]) {
         iron_runtime_init(0, NULL);
         SetTraceLogLevel(LOG_NONE);
-        Iron_window_init(16, 16, asset_text("assets"));
-        Iron_audio_init();
+        Iron_window__init(16, 16, asset_text("assets"));
+        Iron_audio__init();
         only = getenv("IRON_FUZZ_ASSET");
         snprintf(scratch, sizeof(scratch), "/tmp/iron_fuzz_asset_%ld", (long)getpid());
     }

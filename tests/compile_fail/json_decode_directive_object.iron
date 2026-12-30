@@ -1,0 +1,11 @@
+-- A //json: directive belongs to a field (#3565).
+import json
+
+//json:denyunknown
+object Order impl JsonDecodable {
+    val id: Int
+}
+
+func main() {
+    println("{Json.decode[Order]("").is_ok()}")
+}

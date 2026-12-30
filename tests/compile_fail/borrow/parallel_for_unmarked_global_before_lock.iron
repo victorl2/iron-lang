@@ -1,0 +1,21 @@
+-- #3811: an error in every build, with the checker off too. The turn takes
+-- the lock after the write, and lets the other one go before it.
+var hits = 0
+val GATE = Mutex(0)
+
+func bump() {
+    hits += 1
+}
+
+func main() {
+    for i in range(100000) parallel {
+        if i > 3 {
+            val h = GATE.lock()
+            h.set(i)
+        }
+        bump()
+        val g = GATE.lock()
+        g.set(i)
+    }
+    println("{hits}")
+}

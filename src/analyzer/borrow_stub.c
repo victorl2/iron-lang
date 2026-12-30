@@ -2,8 +2,10 @@
 #include "analyzer/borrow_stub.h"
 
 #include "analyzer/types.h"
+#include "analyzer/scope.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_operands.h"
+#include "analyzer/borrow_runs.h"
 #include "analyzer/caps.h"
 #include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
@@ -21,6 +23,115 @@ bool iron_borrow_stub_unreadable(const char *filename) {
            iron_stub_borrow_version(filename) > IRON_STUB_BORROW_VERSION;
 }
 
+/* ── The closures of a library (#3712) ──────────────────────────────────────── */
+
+static bool names_function(const Iron_Type *t, int depth) {
+    if (!t) return false;
+    if (depth > 16) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_FUNC:     return true;
+        case IRON_TYPE_NULLABLE: return names_function(t->nullable.inner, depth + 1);
+        case IRON_TYPE_RC:       return names_function(t->rc.inner, depth + 1);
+        case IRON_TYPE_WEAK_RC:  return names_function(t->weak_rc.inner, depth + 1);
+        case IRON_TYPE_PTR:      return names_function(t->ptr.pointee, depth + 1);
+        case IRON_TYPE_ARRAY:    return names_function(t->array.elem, depth + 1);
+        case IRON_TYPE_VIEW:     return names_function(t->view.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (names_function(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_OBJECT:
+            return names_function(t->object.elem, depth + 1) || names_function(t->object.elem2, depth + 1);
+        default: return false;
+    }
+}
+
+/* Does the declaration name a function type, in its signature or in what it
+ * holds? (The types it names are declared too.) */
+static bool decl_names_function(const Iron_Node *d) {
+    Iron_Node *const *params = NULL;
+    int count = 0;
+    switch ((int)d->kind) {
+        case IRON_NODE_FUNC_DECL: {
+            const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
+            if (names_function(fd->resolved_return_type, 0)) return true;
+            params = fd->params; count = fd->param_count;
+            break;
+        }
+        case IRON_NODE_METHOD_DECL: {
+            const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+            if (names_function(md->resolved_return_type, 0)) return true;
+            params = md->params; count = md->param_count;
+            break;
+        }
+        case IRON_NODE_INTERFACE_DECL: {
+            const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)d;
+            for (int i = 0; i < id->method_count; i++)
+                if (id->method_sigs[i] && decl_names_function(id->method_sigs[i])) return true;
+            return false;
+        }
+        case IRON_NODE_OBJECT_DECL: {
+            const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+            for (int i = 0; i < od->field_count; i++)
+                if (od->fields[i] && names_function(((const Iron_Field *)od->fields[i])->resolved_type, 0)) return true;
+            return false;
+        }
+        case IRON_NODE_ENUM_DECL: {
+            /* (A payload is known by its annotation: any may hold one.) */
+            const Iron_EnumDecl *ed = (const Iron_EnumDecl *)d;
+            for (int i = 0; i < ed->variant_count; i++)
+                if (ed->variants[i] && ((const Iron_EnumVariant *)ed->variants[i])->payload_count > 0) return true;
+            return false;
+        }
+        case IRON_NODE_VAL_DECL: return names_function(((const Iron_ValDecl *)d)->declared_type, 0);
+        case IRON_NODE_VAR_DECL: return names_function(((const Iron_VarDecl *)d)->declared_type, 0);
+        default: return false;
+    }
+    for (int i = 0; i < count; i++)
+        if (params[i] && names_function(((const Iron_Param *)params[i])->resolved_type, 0)) return true;
+    return false;
+}
+
+Iron_StubClosure iron_borrow_stub_closure(const Iron_Node *d) {
+    if (!d || !d->span.filename || !iron_borrow_is_library_stub(d->span.filename)) return IRON_STUB_NO_CLOSURE;
+    int version = iron_stub_borrow_version(d->span.filename);
+    if (version < IRON_STUB_CLOSURES_FORMAT || version > IRON_STUB_BORROW_VERSION)
+        return decl_names_function(d) ? IRON_STUB_ANY_CLOSURE : IRON_STUB_NO_CLOSURE;
+    const Iron_FuncDecl *fd = d->kind == IRON_NODE_FUNC_DECL ? (const Iron_FuncDecl *)d : NULL;
+    if (!fd || !fd->name || strncmp(fd->name, IRON_STUB_CLOSURE, sizeof(IRON_STUB_CLOSURE) - 1) != 0)
+        return IRON_STUB_NO_CLOSURE;
+    for (int i = 0; i < fd->param_count; i++) {
+        const Iron_Type *t = fd->params[i] ? ((const Iron_Param *)fd->params[i])->resolved_type : NULL;
+        if (!t || t->kind == IRON_TYPE_ERROR || (i == 0 && t->kind != IRON_TYPE_FUNC)) return IRON_STUB_ANY_CLOSURE;
+    }
+    return fd->param_count > 1 ? IRON_STUB_ONE_CLOSURE : IRON_STUB_ANY_CLOSURE;
+}
+
+const Iron_Type *iron_borrow_stub_capture(const Iron_Node *d, int i, bool *var, bool *heap) {
+    const Iron_Param *p = (const Iron_Param *)((const Iron_FuncDecl *)d)->params[i + 1];
+    *var = p->is_var;
+    *heap = p->name && strncmp(p->name, "heap", 4) == 0;
+    return p->resolved_type;
+}
+
+int iron_borrow_stub_held(const Iron_Program *program, const char *name, int at, const Iron_Type **out) {
+    static const size_t len = sizeof(IRON_STUB_HELD) - 1;
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = at; name && i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        const Iron_FuncDecl *fd = d && d->kind == IRON_NODE_FUNC_DECL ? (const Iron_FuncDecl *)d : NULL;
+        if (!fd || !fd->name || strncmp(fd->name, IRON_STUB_HELD, len) != 0 ||
+            !iron_origin_is_stub_changes_types(d->span.filename, fd->name))
+            continue;
+        const Iron_Param *p = fd->param_count > 0 ? (const Iron_Param *)fd->params[0] : NULL;
+        if (!p || !p->name || strcmp(p->name + 1, name) != 0) continue;
+        const Iron_Type *t = fd->param_count == 1 ? p->resolved_type : NULL;
+        *out = t && t->kind != IRON_TYPE_ERROR ? t : NULL;
+        return i + 1;
+    }
+    return -1;
+}
+
 /* ── Reading ─────────────────────────────────────────────────────────────── */
 
 static const Iron_Directive *decl_directives(const Iron_Node *d, int *count) {
@@ -35,6 +146,14 @@ static const Iron_Directive *decl_directives(const Iron_Node *d, int *count) {
     if (d && d->kind == IRON_NODE_OBJECT_DECL) {
         *count = ((const Iron_ObjectDecl *)d)->directive_count;
         return ((const Iron_ObjectDecl *)d)->directives;
+    }
+    if (d && d->kind == IRON_NODE_VAL_DECL) {
+        *count = ((const Iron_ValDecl *)d)->directive_count;
+        return ((const Iron_ValDecl *)d)->directives;
+    }
+    if (d && d->kind == IRON_NODE_VAR_DECL) {
+        *count = ((const Iron_VarDecl *)d)->directive_count;
+        return ((const Iron_VarDecl *)d)->directives;
     }
     *count = 0;
     return NULL;
@@ -143,6 +262,12 @@ bool iron_borrow_stub_stamp(const Iron_Node *decl, Iron_BorrowStamp *stamp, bool
     *stamp = found;
     *full = found_full;
     return true;
+}
+
+bool iron_borrow_stub_states(const Iron_Node *decl) {
+    return decl && iron_borrow_is_library_stub(decl->span.filename) &&
+           !iron_borrow_stub_unreadable(decl->span.filename) &&
+           iron_stub_borrow_version(decl->span.filename) >= 1;
 }
 
 static void stamp_error(Iron_Arena *arena, Iron_DiagList *diags, const Iron_Node *d,
@@ -392,11 +517,14 @@ static void caps_write(const Iron_Node *decl, const char *indent, FILE *out) {
 
 /* What the writer keeps while one stub is printed. */
 typedef struct { const Iron_Node *key; char value; } DeclSet;
+typedef struct { const Iron_Node *key; int value; } FuncAt;
 typedef struct {
     const Iron_BorrowResult *result;
     DeclSet                 *decls;    /* the declarations the check saw */
+    FuncAt                  *funcs;    /* and where a function is in `result` */
     const char             **types;    /* stb_ds: the types the lists name */
     Iron_Arena               arena;
+    bool                     no_stamps;
 } StubWriter;
 
 /* `//iron:clashes TEXT`, in parts of one line each when it is long: the
@@ -438,6 +566,64 @@ static void clashes_write(const char *text, const char *indent, FILE *out) {
     }
 }
 
+/* What a block does that the thread rule asks (format 18): nothing of what
+ * it does to the value it is run on, which is the value's holder's affair. */
+static void block_facts(const StubWriter *w, const Iron_Node *block, Iron_BorrowSummary *into,
+                        Iron_Arena *arena) {
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(w->result->summaries, block);
+    uint8_t touches = iron_borrow_block_touches(w->result->summaries, block);
+    if (!touches) return;
+    if (s) (void)iron_borrow_summary_join(into, s, arena);
+    if (touches > into->block_touches) into->block_touches = touches;
+}
+
+typedef struct {
+    const StubWriter   *w;
+    Iron_BorrowSummary *into;
+    Iron_Arena         *arena;
+} HiddenBlocks;
+
+static void hidden_type(HiddenBlocks *h, const Iron_Type *t) {
+    const Iron_Node **blocks = t ? iron_borrow_operand_blocks_of(t) : NULL;
+    for (ptrdiff_t i = 0; i < arrlen(blocks); i++) block_facts(h->w, blocks[i], h->into, h->arena);
+}
+
+static bool hidden_capture_visit(Iron_Visitor *v, Iron_Node *n) {
+    const Iron_LambdaExpr *l = n->kind == IRON_NODE_LAMBDA ? (const Iron_LambdaExpr *)n : NULL;
+    for (int i = 0; l && i < l->capture_count; i++) hidden_type(v->ctx, l->captures[i].type);
+    return true;
+}
+
+/* The blocks a consumer may run without seeing the type that has them: a
+ * value of an interface may be of a private type, and a function value may
+ * hold anything. Every other type is in the stub, with its blocks. */
+static void hidden_blocks(HiddenBlocks *h, const Iron_Program *program) {
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || (d->span.filename && iron_borrow_is_library_stub(d->span.filename))) continue;
+        Iron_Visitor v = { h, hidden_capture_visit, NULL };
+        iron_ast_walk(d, &v);
+        const Iron_ObjectDecl *od = d->kind == IRON_NODE_OBJECT_DECL ? (const Iron_ObjectDecl *)d : NULL;
+        if (!od || od->is_pub || !od->name) continue;
+        for (int k = 0; k < program->decl_count; k++) {
+            const Iron_Node *b = program->decls[k];
+            const Iron_MethodDecl *md = b && b->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)b : NULL;
+            if (md && (md->is_drop || md->is_copy) && md->body && md->type_name &&
+                strcmp(md->type_name, od->name) == 0)
+                block_facts(h->w, b, h->into, h->arena);
+        }
+        for (int k = 0; k < od->field_count; k++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[k];
+            if (f && f->kind == IRON_NODE_FIELD) hidden_type(h, f->resolved_type);
+        }
+    }
+}
+
+static void facts_write(const Iron_BorrowSummary *s, const char *indent, FILE *out, Iron_Arena *arena) {
+    if (!iron_borrow_summary_is_default(s))
+        fprintf(out, "%s//iron:summary %s\n", indent, iron_borrow_summary_text(s, arena));
+}
+
 /* `//iron:changes`: what the function changes, for the operand rule of a
  * consumer (borrow_operands.c). A generic template is not among the
  * declarations that were checked, and a consumer reads the body the stub
@@ -454,12 +640,11 @@ static void writer_emit_borrow(StubWriter *w, const Iron_Node *decl,
                                const char *indent, FILE *out) {
     const Iron_BorrowResult *result = w->result;
     if (decl->kind == IRON_NODE_OBJECT_DECL) {
-        writer_emit_object(result, (const Iron_ObjectDecl *)decl, indent, out);
+        if (!w->no_stamps) writer_emit_object(result, (const Iron_ObjectDecl *)decl, indent, out);
         return;
     }
-    const Iron_BorrowFunc *fn = NULL;
-    for (int i = 0; i < result->count; i++)
-        if (result->funcs[i].decl == decl) { fn = &result->funcs[i]; break; }
+    ptrdiff_t at = hmgeti(w->funcs, decl);
+    const Iron_BorrowFunc *fn = at >= 0 ? &result->funcs[w->funcs[at].value] : NULL;
     if (!fn) {
         const Iron_BorrowSummary *s = iron_borrow_summary_of(result->summaries, decl);
         if (s && !iron_borrow_summary_is_default(s)) {
@@ -471,7 +656,8 @@ static void writer_emit_borrow(StubWriter *w, const Iron_Node *decl,
         return;
     }
     if (fn->stamp != IRON_BORROW_STAMP_FOREIGN) {
-        fprintf(out, "%s//iron:stamp %s%s\n", indent, iron_borrow_stamp_name(fn->stamp),
+        if (w->no_stamps) fprintf(out, "%s//iron:stamp unverified\n", indent);
+        else fprintf(out, "%s//iron:stamp %s%s\n", indent, iron_borrow_stamp_name(fn->stamp),
                 fn->stamp != IRON_BORROW_STAMP_UNVERIFIED && stub_fully_verified(fn) ? " full" : "");
         if (fn->summary && strcmp(fn->summary, "none") != 0)
             fprintf(out, "%s//iron:summary %s\n", indent, fn->summary);
@@ -482,10 +668,24 @@ static void writer_emit_borrow(StubWriter *w, const Iron_Node *decl,
 static void writer_emit(void *ctx, const Iron_Node *decl, const char *indent, FILE *out) {
     StubWriter *w = (StubWriter *)ctx;
     if (!w || !w->result || !decl) return;
-    if (decl->kind == IRON_NODE_METHOD_DECL &&
+    if (!w->no_stamps && decl->kind == IRON_NODE_METHOD_DECL &&
         (((const Iron_MethodDecl *)decl)->is_drop || ((const Iron_MethodDecl *)decl)->is_copy)) {
         /* The stamp and capabilities of a block stand above its object. */
+        /* (A consumer reads the body the stub prints for a generic one.) */
+        Iron_BorrowSummary facts = { 0 };
+        if (hmgeti(w->decls, decl) >= 0) block_facts(w, decl, &facts, &w->arena);
+        facts_write(&facts, indent, out, &w->arena);
         changes_write(w, decl, indent, out);
+        return;
+    }
+    if (decl->kind == IRON_NODE_VAL_DECL || decl->kind == IRON_NODE_VAR_DECL) {
+        /* A global: what is known of the functions it holds, if any. */
+        for (int i = 0; i < w->result->held_count; i++) {
+            const Iron_BorrowHeld *h = &w->result->held[i];
+            if (h->decl == decl)
+                fprintf(out, "%s//iron:stamp %s%s\n", indent, iron_borrow_stamp_name(h->stamp),
+                        h->full && h->stamp != IRON_BORROW_STAMP_UNVERIFIED ? " full" : "");
+        }
         return;
     }
     caps_write(decl, indent, out);
@@ -498,6 +698,122 @@ static void package_word(FILE *out, const char *package) {
                   ? *c : '_', out);
 }
 
+typedef struct {
+    StubWriter  *w;
+    const char **seen;   /* stb_ds: the parameter lists written */
+    const char **held;   /* stb_ds: those of the private globals */
+    bool         any;
+} ClosureWriter;
+
+static void line_add(const char ***lines, const char *line, Iron_Arena *arena) {
+    for (ptrdiff_t i = 0; i < arrlen(*lines); i++)
+        if (strcmp((*lines)[i], line) == 0) return;
+    arrput(*lines, iron_arena_strdup(arena, line, strlen(line)));
+}
+
+/* What a closure captures. By the time a stub is written, lowering has taken
+ * the globals out of its list, and they are read off the body again. */
+typedef struct { const Iron_Type *type; bool var, heap; const Iron_Symbol *sym; } Captured;
+
+static void captured_add(Captured **out, const Iron_Symbol *sym, const Iron_Type *type, bool var) {
+    for (ptrdiff_t i = 0; sym && i < arrlen(*out); i++)
+        if ((*out)[i].sym == sym) return;
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    const Iron_Node *init = d && d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init
+                          : d && d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init : NULL;
+    arrput(*out, ((Captured){ type ? type : sym ? sym->type : NULL, var,
+                              init && init->kind == IRON_NODE_HEAP, sym }));
+}
+
+static bool captured_global(Iron_Visitor *v, Iron_Node *n) {
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (d && ((d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global) ||
+              (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global)))
+        captured_add(v->ctx, sym, sym->type, sym->is_mutable);
+    return true;
+}
+
+/* The line of a closure of type `fn` that captures `all`, which it frees. */
+static void closure_add(ClosureWriter *k, const Iron_Type *fn, Captured *all) {
+    const char *text = fn ? iron_borrow_operand_type_text(fn, &k->w->arena) : NULL;
+    Iron_StrBuf sb = iron_strbuf_create(128);
+    if (text) iron_strbuf_appendf(&sb, "_0: %s", text);
+    for (ptrdiff_t i = 0; text && i < arrlen(all); i++) {
+        text = all[i].type ? iron_borrow_operand_type_text(all[i].type, &k->w->arena) : NULL;
+        /* What shares nothing is one plain value like another. */
+        if (!text && all[i].type && iron_borrow_operand_is_plain(all[i].type)) text = "Int";
+        if (text)
+            iron_strbuf_appendf(&sb, ", %s%s_%d: %s", all[i].var ? "var " : "", all[i].heap ? "heap" : "",
+                                (int)i + 1, text);
+    }
+    if (text) line_add(&k->seen, iron_strbuf_get(&sb), &k->w->arena);
+    else k->any = true;
+    iron_strbuf_free(&sb);
+    arrfree(all);
+}
+
+static bool closure_visit(Iron_Visitor *v, Iron_Node *n) {
+    const Iron_LambdaExpr *l = n->kind == IRON_NODE_LAMBDA ? (const Iron_LambdaExpr *)n : NULL;
+    if (!l) return true;
+    Captured *all = NULL;
+    for (int i = 0; i < l->capture_count; i++)
+        captured_add(&all, l->captures[i].sym, l->captures[i].type, l->captures[i].is_mutable);
+    Iron_Visitor globals = { &all, captured_global, NULL };
+    if (l->body) iron_ast_walk(l->body, &globals);
+    if (arrlen(all)) closure_add(v->ctx, l->resolved_type, all);
+    return true;
+}
+
+/* A private global that holds a function, by its name and type (NULL: not
+ * known). */
+static void held_add(ClosureWriter *k, const char *name, const Iron_Type *t) {
+    const char *text = t ? iron_borrow_operand_type_text(t, &k->w->arena) : NULL;
+    Iron_StrBuf sb = iron_strbuf_create(128);
+    iron_strbuf_appendf(&sb, text ? "_%s: %s" : "_%s: Int, _: Int", name, text);
+    line_add(&k->held, iron_strbuf_get(&sb), &k->w->arena);
+    iron_strbuf_free(&sb);
+}
+
+static void lines_write(FILE *out, const char *prefix, const char *package, const char *const *lines, bool any) {
+    char word[256];
+    iron_origin_package_word(package, word, sizeof(word));
+    for (ptrdiff_t i = 0; i < arrlen(lines) + (any ? 1 : 0); i++)
+        fprintf(out, "func %s%s_%d(%s) {\n}\n\n", prefix, word, (int)i, i < arrlen(lines) ? lines[i] : "");
+}
+
+/* What each closure of the library captures, and the private globals that
+ * hold a function: a consumer has no other way to know what a function value
+ * it is given may reach. The body of a generic function or method is in the
+ * stub, with the lambdas in it; its instances are here, those of a library
+ * below too. (What else that one has is in its own stub, #3074.) */
+static void writer_late(void *ctx, FILE *out, const char *package) {
+    StubWriter *w = (StubWriter *)ctx;
+    const Iron_Program *program = iron_borrow_structural_program();
+    if (!w || !w->result || !program) return;
+    ClosureWriter k = { w, NULL, NULL, false };
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d) continue;
+        if (d->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)d)->generic_param_count > 0) continue;
+        Iron_Visitor v = { &k, closure_visit, NULL };
+        iron_ast_walk(d, &v);
+        const Iron_ValDecl *vd = d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+        const Iron_VarDecl *rd = d->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)d : NULL;
+        if ((!vd && !rd) || (vd ? vd->is_pub : rd->is_pub)) continue;
+        if (d->span.filename && iron_borrow_is_library_stub(d->span.filename)) continue;
+        for (int b = 0; b < (vd && vd->binding_count ? vd->binding_count : 1); b++) {
+            const char *name = rd ? rd->name : vd->binding_count ? vd->binding_names[b] : vd->name;
+            const Iron_Type *t = name ? iron_borrow_type_of_global(d, name) : NULL;
+            if (name && (!t || iron_borrow_type_holds_function(t))) held_add(&k, name, t);
+        }
+    }
+    lines_write(out, IRON_STUB_CLOSURE, package, k.seen, k.any);
+    lines_write(out, IRON_STUB_HELD, package, k.held, false);
+    arrfree(k.seen);
+    arrfree(k.held);
+}
+
 /* What the `drop` and `copy` blocks of the library change, as the line of
  * a function nothing calls: a consumer that ends a value of an interface,
  * a function type or a type parameter may run a block of a type the stub
@@ -506,11 +822,37 @@ static void package_word(FILE *out, const char *package) {
 static void writer_begin(void *ctx, FILE *out, const char *package) {
     StubWriter *w = (StubWriter *)ctx;
     if (!w || !out) return;
+    const Iron_Program *program = iron_borrow_structural_program();
     const char *text = iron_borrow_operand_blocks_text(&w->arena, &w->types);
-    if (!text) return;
-    fprintf(out, "//iron:changes %s\nfunc %s", text, IRON_STUB_CHANGES_BLOCKS);
-    package_word(out, package);
-    fprintf(out, "() {\n}\n\n");
+    Iron_BorrowSummary facts = { 0 };
+    HiddenBlocks hidden = { w, &facts, &w->arena };
+    if (w->result && program) hidden_blocks(&hidden, program);
+    if (text || !iron_borrow_summary_is_default(&facts)) {
+        facts_write(&facts, "", out, &w->arena);
+        /* (Without the line it would change anything.) */
+        fprintf(out, "//iron:changes %s\n", text ? text : "none");
+        fprintf(out, "func %s", IRON_STUB_CHANGES_BLOCKS);
+        package_word(out, package);
+        fprintf(out, "() {\n}\n\n");
+    }
+    /* The tasks that the functions of a public global start. */
+    for (int i = 0; w->result && program && i < program->decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        const Iron_ValDecl *vd = d && d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+        const Iron_VarDecl *rd = d && d->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)d : NULL;
+        const char *name = vd && vd->is_pub ? vd->name : rd && rd->is_pub ? rd->name : NULL;
+        const Iron_Node *code = name ? iron_borrow_code_of_global(w->result->summaries, d) : NULL;
+        if (!code || iron_borrow_is_library_stub(d->span.filename)) continue;
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(w->result->summaries, code);
+        if (!s || !s->task_fact_count) continue;
+        Iron_BorrowSummary tasks = { 0 };
+        for (int k = 0; k < s->task_fact_count; k++)
+            (void)iron_borrow_add_task_fact(&tasks, s->task_facts[k].kind, s->task_facts[k].name,
+                                            s->task_facts[k].at, &w->arena);
+        tasks.detaches = s->detaches;
+        facts_write(&tasks, "", out, &w->arena);
+        fprintf(out, "//iron:changes none\nfunc %s%s() {\n}\n\n", IRON_STUB_GLOBAL_CODE, name);
+    }
 }
 
 /* The types the lists of the stub name, as the parameters of a function
@@ -533,9 +875,21 @@ static void writer_finish(void *ctx, FILE *out, const char *package) {
     iron_borrow_operand_far_markers(false);
     iron_borrow_structural_end();
     hmfree(w->decls);
+    hmfree(w->funcs);
     arrfree(w->types);
     iron_arena_free(&w->arena);
     free(w);
+}
+
+void iron_borrow_stub_no_stamps(const Iron_StubBorrow *sb) {
+    if (sb->ctx) ((StubWriter *)sb->ctx)->no_stamps = true;
+}
+
+const char **iron_borrow_stub_types_taken(const Iron_StubBorrow *sb, int *count) {
+    StubWriter *w = (StubWriter *)sb->ctx;
+    *count = w ? (int)arrlen(w->types) : 0;
+    if (w) arrsetlen(w->types, 0);
+    return w ? w->types : NULL;
 }
 
 Iron_StubBorrow iron_borrow_stub_writer(const Iron_BorrowResult *result,
@@ -545,12 +899,14 @@ Iron_StubBorrow iron_borrow_stub_writer(const Iron_BorrowResult *result,
     sb.version = IRON_STUB_BORROW_VERSION;
     sb.emit = writer_emit;
     sb.begin = writer_begin;
+    sb.late = writer_late;
     sb.finish = writer_finish;
     if (!result || !program) return sb;
     StubWriter *w = (StubWriter *)calloc(1, sizeof(*w));
     if (!w) return sb;
     w->result = result;
     w->arena = iron_arena_create(4096);
+    for (int i = result->count - 1; i >= 0; i--) hmput(w->funcs, result->funcs[i].decl, i);
     int total = program->decl_count + program->prelude_decl_count;
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];

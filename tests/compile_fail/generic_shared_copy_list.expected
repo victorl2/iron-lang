@@ -1,0 +1,1 @@
+copy() on 'shared [Int]' copies the collection, but a shared handle is required

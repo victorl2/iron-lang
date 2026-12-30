@@ -101,6 +101,10 @@ for build in debug release; do
         if [ "$(cat out.txt)" != "before" ]; then
             note "${name} (${build}): stdout is not just 'before'"; head -5 out.txt
         fi
+        line="$(grep -nF -- "-- @case ${name} |" panics.iron | cut -d: -f1)"
+        if ! grep -qxF "  site: panics.iron:${line}" err.txt; then
+            note "${name} (${build}): wanted caller line ${line}"; head -5 err.txt
+        fi
         if ! grep -qF "${message}" err.txt; then
             note "${name} (${build}): wanted '${message}'"; head -5 err.txt
         fi

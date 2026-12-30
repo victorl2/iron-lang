@@ -378,6 +378,28 @@ class Files(unittest.TestCase):
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
         self.assertIn(str(bad), done.stderr)
 
+    def test_report_keeps_the_first_failure_on_retry(self):
+        tests = self.write_tests(["ok", "shard", "twice"])
+        (self.dir / "r-first.xml").write_text(
+            '<testsuite><testcase name="ok" time="1" status="run">'
+            '<system-out>passing output</system-out></testcase>'
+            '<testcase name="shard" time="1" status="fail"><failure/>'
+            '<system-out>case.iron [FAIL]\n-want &lt;1&gt;\n+got 2\n::warning::text</system-out>'
+            '</testcase><testcase name="twice" time="1" status="fail">'
+            '<failure>failed before running</failure></testcase></testsuite>')
+        self.write_junit("-retry.xml", [("shard", 1, "run"), ("twice", 1, "fail")])
+        self.write_retried(["shard", "twice"])
+        done = self.report(tests, 1000, {"ok": 1, "shard": 1, "twice": 1},
+                           env={"GITHUB_ACTIONS": "true"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("first failure of shard", done.stdout)
+        self.assertIn("case.iron [FAIL]\n    | -want <1>\n    | +got 2", done.stdout)
+        self.assertNotIn("passing output", done.stdout)
+        self.assertNotIn("\n::warning::text", done.stdout)
+        self.assertIn("failed before running", done.stdout)
+        self.assertIn("needed a second pass and passed it: shard.", done.stdout)
+        self.assertIn("failed: twice", done.stderr)
+
     def test_annotations_only_on_github_actions(self):
         tests = self.write_tests(["a", "flaky"])
         self.write_junit("-first.xml", [("a", 50.0, "run"), ("flaky", 1.0, "fail")])

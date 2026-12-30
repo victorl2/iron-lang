@@ -20,9 +20,10 @@ bool iron_borrow_handles_infer(const Iron_Node *decl, const Iron_BorrowSummaries
 
 /* Every write in the body of `decl` of an object a global holds or shares
  * whose place does not name the global: `at` is the assignment or the call
- * that makes it, `name` the global as the program names it. */
+ * that makes it, `name` the global as the program names it, `fixed` that
+ * the way there is by fields alone: one place, whoever writes it (#3788). */
 typedef void (*Iron_BorrowHandleWrite)(void *ctx, const Iron_Node *at, const Iron_Node *global,
-                                       const char *name);
+                                       const char *name, bool fixed);
 void iron_borrow_handle_writes(const Iron_Node *decl, const Iron_BorrowSummaries *table,
                                Iron_BorrowHandleWrite write, void *ctx);
 
@@ -42,5 +43,16 @@ const Iron_Type *iron_borrow_way_type(const Iron_Type *t, const char *way);
 /* What a way calls the object of a handle, in `m.*Cell`; "" when it has no
  * name there. */
 const char *iron_borrow_object_name(const Iron_Type *t);
+
+/* May the function value `f` write an object behind a handle it is given?
+ * What the code shows it to be answers (a function by its summary, for a
+ * global `val` the one it is bound to); any other may. For a lambda of the
+ * function and for a parameter the answer is no: the body of the first is
+ * read where it is written, and the second is the caller's to say (#3673). */
+bool iron_borrow_function_writes_given(const Iron_BorrowSummaries *table, const Iron_Node *f);
+
+/* Does the callee of summary `s` give a handle of its global `g` to the
+ * function it is given in `slot`? */
+bool iron_borrow_global_given_to(const Iron_BorrowGlobal *g, int slot);
 
 #endif /* IRON_BORROW_HANDLES_H */

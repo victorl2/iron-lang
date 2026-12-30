@@ -1431,14 +1431,14 @@ int InitPlatform(void)
     }
     else
     {
-        TRACELOG(LOG_FATAL, "PLATFORM: Failed to initialize graphics device");
+        TRACELOG(LOG_WARNING, "PLATFORM: Failed to initialize graphics device");  // Iron: Window.init returns the failure (#1888)
         return -1;
     }
 
     if (FLAG_IS_SET(CORE.Window.flags, FLAG_WINDOW_MINIMIZED)) MinimizeWindow();
 
     // If graphic device is no properly initialized, end program
-    if (!CORE.Window.ready) { TRACELOG(LOG_FATAL, "PLATFORM: Failed to initialize graphic device"); return -1; }
+    if (!CORE.Window.ready) { TRACELOG(LOG_WARNING, "PLATFORM: Failed to initialize graphic device"); return -1; }  // Iron: Window.init returns the failure (#1888)
 
     // Load OpenGL extensions
     // NOTE: GL procedures address loader is required to load extensions
@@ -1702,7 +1702,8 @@ static void MouseMoveCallback(GLFWwindow *window, double x, double y)
 // GLFW3: Called on mouse wheel scrolling
 static void MouseScrollCallback(GLFWwindow *window, double xoffset, double yoffset)
 {
-    CORE.Input.Mouse.currentWheelMove = (Vector2){ (float)xoffset, (float)yoffset };
+    CORE.Input.Mouse.currentWheelMove.x += (float)xoffset;
+    CORE.Input.Mouse.currentWheelMove.y += (float)yoffset;
 }
 
 // GLFW3: Called on mouse entering the window

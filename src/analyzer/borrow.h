@@ -182,7 +182,19 @@ typedef struct Iron_BorrowResult {
     /* What one entry point reaches (borrow_entry.h): only when a report
      * asked for it and the program has the function, else NULL. */
     struct Iron_BorrowEntry *entry;
+    /* The globals that hold a function, themselves or inside their value,
+     * as borrow_reach.c finds them: what the stub of a library states. */
+    struct Iron_BorrowHeld *held;
+    int              held_count;
 } Iron_BorrowResult;
+
+/* A global that holds a function. `full`: every function it may hold is
+ * verified and reaches only such functions. */
+typedef struct Iron_BorrowHeld {
+    const Iron_Node *decl;    /* Iron_ValDecl or Iron_VarDecl */
+    Iron_BorrowStamp stamp;   /* of its initializer */
+    bool             full;
+} Iron_BorrowHeld;
 
 /* One function without an Iron body that the package's code can reach. */
 typedef struct Iron_BorrowForeign {
@@ -221,6 +233,9 @@ void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList
 /* Has a rule recorded a violation with this code at this position of `fn`
  * during the check in progress? */
 bool iron_borrow_violation_at(const Iron_BorrowFunc *fn, int code, Iron_Span span);
+/* How many of the violations found so far are errors of every build. */
+int iron_borrow_violations_always(const Iron_BorrowFunc *fn);
+
 /* Takes back the violations recorded at `span`, for one that is an error of
  * every build in their place. False when one of them is that already. */
 bool iron_borrow_violation_yield(Iron_BorrowFunc *fn, int code, Iron_Span span);
@@ -298,6 +313,13 @@ void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program,
  * another thread (borrow_threads.c). */
 void iron_borrow_task_calls(Iron_BorrowFunc *fn, const struct Iron_BorrowSummaries *summaries,
                             Iron_Arena *arena, Iron_DiagList *diags);
+bool iron_borrow_task_arg_refused(const struct Iron_BorrowSummaries *summaries, const Iron_Node *call);
+/* Adds to the summary of `decl` what the tasks it leaves running reach
+ * that its caller may hold (IRON_TASK_READS and the kinds after it). True
+ * when a fact is new. */
+bool iron_borrow_task_objects_infer(const Iron_Node *decl, Iron_Program *program,
+                                    struct Iron_BorrowSummaries *table, Iron_Arena *arena,
+                                    const _Atomic bool *cancel_flag);
 void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
                               const struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               Iron_DiagList *diags, const _Atomic bool *cancel_flag);
@@ -379,13 +401,16 @@ bool iron_borrow_type_inert(const struct Iron_Type *t);
 bool iron_borrow_type_may_hold(const struct Iron_Type *t, const void *object);
 /* What interface values and closures of the program reach, as one number:
  * the result cache keys every function with a task or a send on it. */
-uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program);
+uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program, const struct Iron_BorrowSummaries *summaries);
 /* Which interfaces only have values without a lock in them, as one number:
  * the turns of a parallel for are read by it (type_lock_free). */
 uint64_t iron_borrow_interface_locks_hash(Iron_Program *program);
 /* A global `Mutex` or `RWLock` whose contents hold a `shared` or `weak`
  * handle to an object that can be written. */
 bool iron_borrow_global_holds_handle(const Iron_Node *global_decl, const char *name);
+/* Does `n` take a value with a handle in it out of a guard, a channel or a
+ * task (Iron_BorrowSummary.takes_held)? */
+bool iron_borrow_takes_held(const Iron_Node *n);
 
 /* What each function can reach, once every stamp is known: sets
  * fully_verified and unverified_path, counts the foreign boundary, and in a

@@ -69,10 +69,14 @@ WRITINGS = [
     # pointer to the object that holds it, a row of a list of lists in place.
     ['--pointers'], ['--parallel', '--pointers'],
     ['--handles', '--parallel', '--elements', '--pointers'],
+    # #2429: a pointer in a default build.
+    ['--default', '--parallel', '--pointers'],
     # #2301: the loop in a lambda or in a task.
     ['--wrapped', '--parallel'], ['--default', '--wrapped', '--parallel'],
     # #2305: the loop in a function given one list under two names.
     ['--twins'], ['--twins', '--parallel'], ['--default', '--twins', '--parallel'],
+    # #2429: the list in a `shared` object, given under a second handle.
+    ['--default', '--second', '--parallel'],
     # #2325: globals the turns of a parallel `for` use through functions.
     ['--turns', '--parallel'], ['--default', '--turns', '--parallel'],
     ['--default', '--turns', '--handles', '--parallel'],

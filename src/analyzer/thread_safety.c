@@ -2,6 +2,7 @@
 #include "analyzer/thread_safety.h"
 #include "vendor/stb_ds.h"
 #include "hir/stdlib_origin.h"
+#include "analyzer/borrow_stub.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -19,6 +20,8 @@ typedef struct {
      * looked through, and nothing behind one but hidden state counts. */
     bool flat;
     int behind_handle;
+    /* Only: does the type hold a checked pointer, behind a handle too? */
+    bool only_ptr;
     /* Only: does the type hold a function or interface value at all? */
     bool may_hide;
 } Ctx;
@@ -29,20 +32,27 @@ typedef struct {
     const Iron_Type *fn;      /* a function type; or */
     const char *iface;        /* an interface, by name */
     const char *why;
+    bool pointer;             /* what is hidden is a checked pointer */
 } HiddenPart;
 
 static _Thread_local HiddenPart *g_hidden_parts;   /* stb_ds */
 static _Thread_local bool g_hidden_parts_on;
+/* (For any `func` value: a library has closures its stub does not describe.) */
+static const HiddenPart g_hidden_any = { NULL, NULL, "a library's stub does not say what its closures capture", false };
+static _Thread_local bool g_hidden_any_on;
 /* The table is made when it is first asked: most functions never ask. */
 static _Thread_local const Iron_Program *g_hidden_program;
 static _Thread_local Iron_Arena *g_hidden_arena;
 static void hidden_parts_make(void);
 
-static const HiddenPart *hidden_part(const Iron_Type *t) {
+static const HiddenPart *hidden_find(const Iron_Type *t, bool pointer) {
     if (g_hidden_program && !g_hidden_parts_on) hidden_parts_make();
     if (!g_hidden_parts_on || !t) return NULL;
+    /* (It may be a pointer or not: that alone is no error of every build.) */
+    if (g_hidden_any_on && !pointer && t->kind == IRON_TYPE_FUNC) return &g_hidden_any;
     for (ptrdiff_t i = 0; i < arrlen(g_hidden_parts); i++) {
         const HiddenPart *h = &g_hidden_parts[i];
+        if (pointer && !h->pointer) continue;
         if (t->kind == IRON_TYPE_FUNC) {
             if (!h->fn) continue;
             /* The promise is not part of what the value is. */
@@ -55,6 +65,8 @@ static const HiddenPart *hidden_part(const Iron_Type *t) {
     }
     return NULL;
 }
+
+static const HiddenPart *hidden_part(const Iron_Type *t) { return hidden_find(t, false); }
 
 static bool is_named_object(const Iron_Type *t, const char *name) {
     return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
@@ -230,12 +242,13 @@ static bool part_of(Ctx *c, const Iron_Type *t, Iron_ThreadPart *out, int depth)
             if (c->flat && c->behind_handle) return false;
             return part_leaf(out, IRON_THREAD_PART_POINTER, t);
         case IRON_TYPE_VIEW:
+            if (c->only_ptr) return false;
             if (c->may_hide || (c->flat && c->behind_handle)) return false;
             return part_leaf(out, IRON_THREAD_PART_VIEW, t);
         case IRON_TYPE_RC:
         case IRON_TYPE_WEAK_RC: {
             const Iron_Type *in = t->kind == IRON_TYPE_RC ? t->rc.inner : t->weak_rc.inner;
-            if (c->in_lock || iron_sync_handle_target(in)) return part_of(c, in, out, depth + 1);
+            if (c->only_ptr || c->in_lock || iron_sync_handle_target(in)) return part_of(c, in, out, depth + 1);
             if (c->flat) {
                 c->behind_handle++;
                 bool bad = part_of(c, in, out, depth + 1);
@@ -265,7 +278,7 @@ static bool part_of(Ctx *c, const Iron_Type *t, Iron_ThreadPart *out, int depth)
         case IRON_TYPE_FUNC: {
             if (t->func.is_threadsafe) return false;
             if (c->proof || c->may_hide) return part_leaf(out, IRON_THREAD_PART_OPAQUE, t);
-            const HiddenPart *h = hidden_part(t);
+            const HiddenPart *h = hidden_find(t, c->only_ptr);
             if (!h) return false;
             out->hidden = h->why;
             return part_leaf(out, IRON_THREAD_PART_HIDDEN, t);
@@ -273,7 +286,7 @@ static bool part_of(Ctx *c, const Iron_Type *t, Iron_ThreadPart *out, int depth)
         case IRON_TYPE_INTERFACE: {
             if (t->interface.decl && t->interface.decl->is_threadsafe) return false;
             if (c->proof || c->may_hide) return part_leaf(out, IRON_THREAD_PART_OPAQUE, t);
-            const HiddenPart *h = hidden_part(t);
+            const HiddenPart *h = hidden_find(t, c->only_ptr);
             if (!h) return false;
             out->hidden = h->why;
             return part_leaf(out, IRON_THREAD_PART_HIDDEN, t);
@@ -298,6 +311,20 @@ static bool flat_part(const Iron_Type *t, Iron_ThreadPart *out) {
     return bad;
 }
 
+/* Does a value of `t` hold a checked pointer, anywhere the turns of a
+ * parallel `for` reach from it, behind a handle and in a closure or an
+ * interface value too (#2429)? */
+bool iron_thread_holds_pointer(const Iron_Type *t, Iron_ThreadPart *out) {
+    Ctx state = { .only_ptr = true };
+    memset(out, 0, sizeof(*out));
+    bool found = part_of(&state, t, out, 0) &&
+                 (out->kind == IRON_THREAD_PART_POINTER || out->kind == IRON_THREAD_PART_HIDDEN);
+    hmfree(state.frozen);
+    hmfree(state.sendable);
+    hmfree(state.sendable_locked);
+    return found;
+}
+
 /* Does a value of `t` hold a function or an interface value that is not
  * promised thread-safe, anywhere in it? What the type alone says, whatever
  * the program's closures are: the facts a function's summary keeps may ask
@@ -318,8 +345,8 @@ typedef struct {
     bool changed;
 } HiddenScan;
 
-static void hidden_add(HiddenScan *k, const Iron_Type *fn, const char *iface, const char *why) {
-    HiddenPart h = { fn, iface, k->arena && why ? iron_arena_strdup(k->arena, why, strlen(why)) : NULL };
+static void hidden_add(HiddenScan *k, const Iron_Type *fn, const char *iface, const char *why, bool pointer) {
+    HiddenPart h = { fn, iface, k->arena && why ? iron_arena_strdup(k->arena, why, strlen(why)) : NULL, pointer };
     arrput(g_hidden_parts, h);
     k->changed = true;
 }
@@ -329,9 +356,23 @@ static bool hidden_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind != IRON_NODE_LAMBDA) return true;
     const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)n;
     const Iron_Type *ft = le->resolved_type;
-    if (!ft || ft->kind != IRON_TYPE_FUNC || hidden_part(ft)) return true;
+    if (!ft || ft->kind != IRON_TYPE_FUNC || hidden_find(ft, true)) return true;
+    const bool known = hidden_part(ft) != NULL;
     char why[480], detail[320];
     for (int i = 0; i < le->capture_count; i++) {
+        const Iron_CaptureEntry *cap = &le->captures[i];
+        Iron_ThreadPart part;
+        const Iron_Type *ct = cap->type ? cap->type : cap->sym ? cap->sym->type : NULL;
+        if (iron_thread_holds_pointer(ct, &part)) {
+            detail[0] = '\0';
+            if (k->arena) iron_describe_thread_part(k->arena, &part, detail, sizeof(detail));
+            snprintf(why, sizeof(why), "a closure of that type captures `%s` (line %u): %s", cap->name,
+                     (unsigned)n->span.line, detail);
+            hidden_add(k, ft, NULL, why, true);
+            return true;
+        }
+    }
+    for (int i = 0; !known && i < le->capture_count; i++) {
         const Iron_CaptureEntry *cap = &le->captures[i];
         const Iron_Node *d = cap->sym ? cap->sym->decl_node : NULL;
         const Iron_Node *init = d && d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init
@@ -351,13 +392,38 @@ static bool hidden_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
                      (unsigned)n->span.line, detail);
         } else
             continue;
-        hidden_add(k, ft, NULL, why);
+        hidden_add(k, ft, NULL, why, false);
         break;
     }
     return true;
 }
 
+/* ... and a closure of a library, which its stub describes (#3712). */
+static void hidden_stub_closure(HiddenScan *k, const Iron_FuncDecl *fd) {
+    const Iron_Type *ft = ((const Iron_Param *)fd->params[0])->resolved_type;
+    char why[480], detail[320];
+    for (int i = 0; !hidden_find(ft, true) && i + 1 < fd->param_count; i++) {
+        bool var, heap;
+        const Iron_Type *t = iron_borrow_stub_capture((const Iron_Node *)fd, i, &var, &heap);
+        Iron_ThreadPart part;
+        const bool pointer = iron_thread_holds_pointer(t, &part);
+        if (!pointer && hidden_part(ft)) continue;
+        if (var || heap) {
+            snprintf(why, sizeof(why), "a closure of that type in a library captures a `%s`%s",
+                     var ? "var" : "heap", var ? "" : " value");
+        } else if (flat_part(t, &part)) {
+            detail[0] = '\0';
+            if (k->arena) iron_describe_thread_part(k->arena, &part, detail, sizeof(detail));
+            snprintf(why, sizeof(why), "a closure of that type in a library captures a value: %s", detail);
+        } else {
+            continue;
+        }
+        hidden_add(k, ft, NULL, why, pointer);
+    }
+}
+
 void iron_thread_hidden_free(void) {
+    g_hidden_any_on = false;
     arrfree(g_hidden_parts);
     g_hidden_parts = NULL;
     g_hidden_parts_on = false;
@@ -377,6 +443,8 @@ static void hidden_parts_make(void) {
     g_hidden_parts_on = true;
     HiddenScan k = { arena, false };
     int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total && !g_hidden_any_on; i++)
+        g_hidden_any_on = iron_borrow_stub_closure(program->decls[i]) == IRON_STUB_ANY_CLOSURE;
     /* A capture may itself be a closure, and a field an interface value:
      * until nothing is added. */
     for (int pass = 0; pass < 16; pass++) {
@@ -389,7 +457,8 @@ static void hidden_parts_make(void) {
                 if (od->implements_count <= 0 || od->is_threadsafe) continue;
                 Iron_Type self = { .kind = IRON_TYPE_OBJECT, .object.decl = (Iron_ObjectDecl *)d };
                 Iron_ThreadPart part;
-                if (!flat_part(&self, &part)) continue;
+                const bool pointer = iron_thread_holds_pointer(&self, &part);
+                if (!pointer && !flat_part(&self, &part)) continue;
                 char why[480], detail[320];
                 detail[0] = '\0';
                 if (arena) iron_describe_thread_part(arena, &part, detail, sizeof(detail));
@@ -398,9 +467,12 @@ static void hidden_parts_make(void) {
                     const char *name = od->implements_names[j];
                     bool had = false;
                     for (ptrdiff_t h = 0; name && h < arrlen(g_hidden_parts); h++)
-                        had |= g_hidden_parts[h].iface && strcmp(g_hidden_parts[h].iface, name) == 0;
-                    if (name && !had) hidden_add(&k, NULL, name, why);
+                        had |= g_hidden_parts[h].iface && strcmp(g_hidden_parts[h].iface, name) == 0 &&
+                               (g_hidden_parts[h].pointer || !pointer);
+                    if (name && !had) hidden_add(&k, NULL, name, why, pointer);
                 }
+            } else if (iron_borrow_stub_closure(d) == IRON_STUB_ONE_CLOSURE) {
+                hidden_stub_closure(&k, (const Iron_FuncDecl *)d);
             } else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) {
                 Iron_Visitor v = { &k, hidden_lambda_visit, NULL };
                 iron_ast_walk(d, &v);
@@ -445,6 +517,7 @@ static uint64_t hidden_hash_type(const Iron_Type *t, int depth) {
 uint64_t iron_thread_hidden_hash(void) {
     uint64_t h = 0x70617274;
     if (g_hidden_program && !g_hidden_parts_on) hidden_parts_make();
+    if (g_hidden_any_on) h = hidden_hash_mix(h, 0xa17);
     for (ptrdiff_t i = 0; i < arrlen(g_hidden_parts); i++) {
         const HiddenPart *p = &g_hidden_parts[i];
         if (p->fn) h = hidden_hash_mix(h, hidden_hash_type(p->fn, 0));

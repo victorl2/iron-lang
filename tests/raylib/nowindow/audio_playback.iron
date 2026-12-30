@@ -3,6 +3,7 @@
 -- the callbacks are given every frame.
 -- audio: null
 
+import io
 import raylib
 import atomic
 import time
@@ -20,7 +21,7 @@ func wait_for(done: func() -> Bool) -> Bool {
 }
 
 func play_sound() {
-    val sound = Sound.load("tests/assets/bounce.wav")
+    val sound = Sound.load("tests/assets/bounce.wav").expect("Sound.load")
     println("sound: valid {sound.is_valid()}, playing {sound.is_playing()}")
     -- Whether it is still playing here depends on the machine: it is 50 ms
     -- long. Its slot is counted until another play needs it.
@@ -33,9 +34,14 @@ func play_sound() {
     sound.unload()
 }
 
+func bytes_of(path: String) -> [UInt8] {
+    var data = IO.read_file(path).expect("IO.read_file")
+    return data.bytes().to_list()
+}
+
 func play_music() {
-    val bytes = Files.load_data("tests/assets/bounce.wav")
-    val loaded = Music.load_from_memory(".wav", bytes, Int32(bytes.len()))
+    val bytes = bytes_of("tests/assets/bounce.wav")
+    val loaded = Music.load_from_memory(".wav", bytes).expect("Music.load_from_memory")
     val music = loaded.set_looping(false)
     val length = music.get_time_length()
     println("music: valid {music.is_valid()}, has a length {length > Float32(0.0)}")
@@ -71,7 +77,7 @@ func play_music() {
 
 -- A music longer than raylib's buffers, whose place is told from them.
 func seek_music() {
-    val music = Music.load("tests/assets/loop.ogg")
+    val music = Music.load("tests/assets/loop.ogg").expect("Music.load")
     val half = music.get_time_length() / Float32(2.0)
     music.seek(half)
     val off = music.get_time_played() - half
@@ -80,7 +86,7 @@ func seek_music() {
 }
 
 func play_stream() {
-    val stream = AudioStream.load(UInt32(48000), UInt32(32), UInt32(2))
+    val stream = AudioStream.load(UInt32(48000), UInt32(32), UInt32(2)).expect("AudioStream.load")
     println("stream: valid {stream.is_valid()}")
     val asked = AtomicInt.new(0)
     val calls = AtomicInt.new(0)
@@ -110,7 +116,7 @@ func play_stream() {
 -- Samples the program writes itself, a buffer each time one has been played.
 func feed_stream() {
     AudioStream.set_buffer_size_default(Int32(1024))
-    val stream = AudioStream.load(UInt32(48000), UInt32(32), UInt32(1))
+    val stream = AudioStream.load(UInt32(48000), UInt32(32), UInt32(1)).expect("AudioStream.load")
     val heard = AtomicInt.new(0)
     AudioStream.attach_processor(stream, func(buffer: Int, frames: UInt32) {
         heard.add(Int(frames))
@@ -134,7 +140,7 @@ func feed_stream() {
 }
 
 func main() -> Int32 {
-    Audio.init()
+    Audio.init().expect("Audio.init")
     println("ready {Audio.is_ready()}")
     play_sound()
     play_music()

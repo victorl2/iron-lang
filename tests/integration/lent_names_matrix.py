@@ -568,7 +568,7 @@ def one(tool, work, name, entry, sanitize):
 # A library is known by its stub, which says what a function gives to a task
 # and what it writes.
 STUB = '''-- iron-stub: auto-generated from src/lib.iron of gen v0.1.0. Do not edit.
--- iron-stub-borrow: 17
+-- iron-stub-borrow: 20
 
 pub object Board {
     pub var xs: [Int]
@@ -592,7 +592,7 @@ pub func work(q: [Int], var b: Board) {
 
 # What a library's functions do with handles crosses in their stubs (#3664).
 HANDLES = '''-- iron-stub: auto-generated from src/lib.iron of gen v0.1.0. Do not edit.
--- iron-stub-borrow: 17
+-- iron-stub-borrow: 20
 
 pub object Cell {
     pub var v: Int
