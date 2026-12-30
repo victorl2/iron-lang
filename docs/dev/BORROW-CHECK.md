@@ -1418,6 +1418,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/received_object_matrix.py` (`test_received_object_matrix`) | an object that a task's callee takes out of a channel it is given, beside a call that uses a global's (#3898): 592 programs, by how it is taken, what is done with it, where the object on the channel comes from and what the call beside does, in every mode; `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/callee_channel_matrix.py` (`test_callee_channel_matrix`) | a channel that callees use (#3962, #3969): 224 programs, each cell of `lock_own_name_matrix.py` that goes through a channel with the send, the receive or both made by a function, one behind it, a generic one or a method; what a callee does with what it received; what may be used after a call that sends; locks that are filled after they were sent |
 | `tests/integration/sent_by_callee_matrix.py` (`test_sent_by_callee_matrix`) | every other way to a send (#3969): 153 programs, by how the function, the `drop` block or the value that sends gets the object and the channel, in a task, on every turn of a loop, and one object given to two values whose blocks send it; correct twins of each, the correct ones that are still refused, and the four ways that are still accepted (#4005); `--tsan` runs each |
+| `tests/integration/received_places_matrix.py` (`test_received_places_matrix_1`, `_2`) | an object that a callee takes out of a channel (#3968), where the other side is another turn of a parallel `for`, a task that a callee starts, or code that has the object as a parameter: 1122 programs, by where the two meet, how it is taken, which side writes and whether the object is the same, in every mode, with the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -4783,9 +4784,9 @@ it reads the functions that the calls on the way give (`own_run_given`).
 Two sides that both take an object out of a channel are not compared: each message
 goes to one of them, and a use of an object after it was sent is `check_send`'s.
 
-**Left:** the turns of a parallel `for`, a task that a callee starts, and a parameter that
-is the global's object, used by its name beside the task (#3968); an object that a function value
-returns out of a field (#3970).
+**Left:** an object that a function value returns out of a field (#3970). The turns of a
+parallel `for`, a task that a callee starts, and a parameter that is the global's object
+are a section of their own below (#3968).
 
 Refused though correct: a channel that the function got from its caller, that a
 global has, or that a function value kept in a local sends on, an object used under one
@@ -4894,6 +4895,60 @@ an object that a value keeps beside the one that its block sends (the summary sa
 of a block that it sends something of its `self`, not which field); values that replace
 one another in a map or a `var` and were given different locals; a list of handles
 whose blocks send; a channel of one thread that is in the value with the object.
+
+### The same object in two turns, in a task a callee starts, or as a parameter (#3968)
+
+    func work(ch: shared Channel[shared Acc]) { ch.recv().v += 1 }
+
+    for i in range(2) parallel { work(c)  s += peek() }     -- two turns
+    val t = begin(c)  peek()  await t                       -- `begin` returns the task
+    func beside(c: .., o: shared Acc) { val t = spawn("w") { work(c) }  o.v  await t }
+
+The section above compared a task written in the function with a global's object
+beside it. The facts are the same here; what is new is where the two sides stand, and
+that one of them may be known only to the caller. All of it is in borrow_lent.c.
+
+**Where the two sides meet** (`meet_all`):
+
+- *two turns* (`check_turns`): what a turn takes out of a channel against what another
+  turn uses of a global's object. A lock that every turn takes from one place around
+  both orders them; one that the loop, a turn or a call of a lambda declares does not.
+  Two turns that race are an error of every build (#2216), and a program that is
+  refused there by mistake has no way around it. So the report is one of every build only
+  when the function is seen to put something of a global on the channel and no callee takes
+  a lock (`in_every_build`). The checked modes refuse the others;
+- *a task and the code beside it* (`check_task`, `received_beside`), as before, with the
+  parameters added;
+- *an object with a name* that was received (`val a = ch.recv()` in the task a function
+  leaves, `val a = take_one(c)` beside the call) is one side as well (`is_received`): by its
+  type alone it is compared only beside a `spawn`;
+- *a call that leaves a task running* (`Left`, `place_left`): the summary fact of a function
+  that a task it started, itself or by a callee, may still run when it returns, with
+  what the task takes out of channels and what it uses of a global. The window at the call
+  is that of a `spawn` whose handle is the result (`iron_borrow_start_window`): to the
+  `await`, or to the end of the function when the handle is kept or dropped unseen.
+  A function that waits for its tasks itself (`ends_its_tasks`) leaves none.
+
+**An object of the caller's** (`Meet`). When one side has its object from a parameter,
+the function cannot tell whether the channel carries it. The pair (parameter, channel)
+is a fact of the function, placed at each call as the pairs of #3866 are: there the
+argument is a global's object, or the caller's own parameter, which hands the fact on, or
+an object nothing gave to a global or a channel, which is no race. `check_calls` repeats
+until neither the pairs nor these facts grow. A `drop` or a `copy` block that runs counts
+as a call. A parameter that is given to another (`m.a = g`) has its object
+(`params_behind`), a function that is a parameter does what the one given for it does, and a
+channel that is the caller's is judged where the caller gives it (`channel_of_caller`),
+except beside a `spawn`. Of the locks a side holds, the caller has those of globals and those it
+gave the callee under one name (`given_at_call`): the locals of another run are other locks.
+
+**Left:** what a function value takes out of a channel, a function given by name to a method
+of a list, and the turns that only the checked modes refuse (#4015).
+
+**Refused though correct**, each a line of `UNPROVEN` in the matrix: a function value that
+returns what it received, or that is given the channel out of a field, a list or a result; a
+lambda with the channel that is called with an object of that type; one value that has both
+the channel and a global's object; a channel of a global, whatever is sent on it; a lock that a
+callee takes; a task whose handle ends in the callee, which waits (#3873).
 
 ### A function given by name to a method of a list (#3897)
 

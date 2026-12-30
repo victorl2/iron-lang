@@ -1381,6 +1381,14 @@ bool iron_borrow_value_call(const Iron_BorrowSummaries *table, const Iron_Node *
     return t && t->kind == IRON_TYPE_FUNC;
 }
 
+const Iron_Type *iron_borrow_field_call_type(const Iron_BorrowSummaries *table, const Iron_Node *call) {
+    if (call->kind != IRON_NODE_METHOD_CALL || iron_borrow_call_target(table, call)) return NULL;
+    const Iron_Field *field = called_field(table, (const Iron_MethodCallExpr *)call);
+    const Iron_Type *t = field ? field->resolved_type : NULL;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && t->kind == IRON_TYPE_FUNC ? t : NULL;
+}
+
 bool iron_borrow_call_runs_unknown(const Iron_BorrowSummaries *table, const Iron_Node *call,
                                    const Iron_Node *owner) {
     const Iron_Node *held = NULL;
