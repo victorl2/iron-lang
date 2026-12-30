@@ -1,58 +1,91 @@
 -- A font, a picture or a sound that is short, damaged or not one at all
--- gives an invalid value, from a file and from a list, as a missing file
--- does (#1972, #3495). The decoders themselves are run over every file of
+-- is an error that says so, from a file and from a list (#1972, #3495,
+-- #1888). The decoders themselves are run over every file of
 -- tests/raylib/assets by tests/unit/test_raylib_assets.c.
 -- audio: null
 
+import io
 import raylib
 
+func image_size(loaded: Result[Image, RaylibError]) -> String {
+    return match loaded {
+        Result.Ok(image) -> {
+            val size = "{image.width}x{image.height}"
+            image.unload()
+            size
+        }
+        Result.Err(e) -> "{e}"
+    }
+}
+
+func music_frames(loaded: Result[Music, RaylibError]) -> String {
+    return match loaded {
+        Result.Ok(music) -> {
+            val frames = "{music.frameCount}"
+            music.unload()
+            frames
+        }
+        Result.Err(e) -> "{e}"
+    }
+}
+
+func glyph_count(loaded: Result[[GlyphInfo], RaylibError]) -> String {
+    return match loaded {
+        Result.Ok(glyphs) -> {
+            val count = "{glyphs.len()} glyphs"
+            Font.unload_data(glyphs)
+            count
+        }
+        Result.Err(e) -> "{e}"
+    }
+}
+
+func bytes_of(path: String) -> [UInt8] {
+    var data = IO.read_file(path).expect("IO.read_file")
+    return data.bytes().to_list()
+}
+
 func picture(name: String) {
-    val bytes = Files.load_data("tests/raylib/assets/{name}")
+    val bytes = bytes_of("tests/raylib/assets/{name}")
     val extension = name.substring(name.len() - 4, name.len())
-    val listed = Image.load_from_memory(extension, bytes, Int32(bytes.len()))
-    val read = Image.load("tests/raylib/assets/{name}")
-    println("{name}: {listed.is_valid()} {read.is_valid()} {read.width}x{read.height}")
-    listed.unload()
-    read.unload()
+    println("{name}: {image_size(Image.load_from_memory(extension, bytes))} {image_size(Image.load("tests/raylib/assets/{name}"))}")
 }
 
 func font(name: String) {
-    val bytes = Files.load_data("tests/raylib/assets/{name}")
+    val bytes = bytes_of("tests/raylib/assets/{name}")
     val none: [Int32] = []
-    val glyphs = Font.load_data(bytes, Int32(bytes.len()), Int32(32), none, Int32(0))
-    println("{name}: {glyphs.len()} glyphs")
-    Font.unload_data(glyphs)
+    println("{name}: {glyph_count(Font.load_data(bytes, Int32(32), none, Int32(0)))}")
 }
 
 func sound(name: String) {
-    val bytes = Files.load_data("tests/raylib/assets/{name}")
+    val bytes = bytes_of("tests/raylib/assets/{name}")
     val extension = name.substring(name.len() - 4, name.len())
-    val wave = Wave.load_from_memory(extension, bytes, Int32(bytes.len()))
-    val music = Music.load("tests/raylib/assets/{name}")
-    println("{name}: {wave.is_valid()} {wave.frameCount} {music.is_valid()} {music.frameCount}")
-    wave.unload()
-    music.unload()
+    val wave = match Wave.load_from_memory(extension, bytes) {
+        Result.Ok(wave) -> {
+            val frames = "{wave.frameCount}"
+            wave.unload()
+            frames
+        }
+        Result.Err(e) -> "{e}"
+    }
+    println("{name}: {wave} {music_frames(Music.load("tests/raylib/assets/{name}"))}")
 }
 
 func module(name: String) {
-    val bytes = Files.load_data("tests/raylib/assets/{name}")
+    val bytes = bytes_of("tests/raylib/assets/{name}")
     val parts = name.split(".")
-    val listed = Music.load_from_memory(".{parts[1]}", bytes, Int32(bytes.len()))
-    val read = Music.load("tests/raylib/assets/{name}")
-    println("{name}: {listed.is_valid()} {listed.frameCount} {read.is_valid()} {read.frameCount}")
-    listed.unload()
-    read.unload()
+    println("{name}: {music_frames(Music.load_from_memory(".{parts[1]}", bytes))} {music_frames(Music.load("tests/raylib/assets/{name}"))}")
 }
 
 func main() -> Int32 {
     -- The three programs of the issue.
     val four: [UInt8] = [UInt8(0), UInt8(1), UInt8(0), UInt8(0)]
     val none: [Int32] = []
-    println("{Font.load_data(four, Int32(4), Int32(32), none, Int32(0)).len()}")
+    println(glyph_count(Font.load_data(four, Int32(32), none, Int32(0))))
     val dds: [UInt8] = [UInt8(68), UInt8(68), UInt8(83), UInt8(32)]
-    println("{Image.load_from_memory(".dds", dds, Int32(4)).is_valid()}")
+    println(image_size(Image.load_from_memory(".dds", dds)))
     val q: [UInt8] = [UInt8(113)]
-    println("{Image.load_from_memory(".qoi", q, Int32(1)).is_valid()}")
+    println(image_size(Image.load_from_memory(".qoi", q)))
 
     for name in ["good/font.ttf", "good/font.otf", "bad/text.ttf", "bad/glyph_of_itself.ttf",
                  "bad/glyph_past_the_end.ttf", "bad/no_glyphs_asked_for.ttf", "bad/no_first_move.otf"] {
@@ -63,7 +96,7 @@ func main() -> Int32 {
                  "bad/product_leaves_int.dds", "bad/header_only.qoi", "bad/huge.qoi"] {
         picture(name)
     }
-    Audio.init()
+    Audio.init().expect("Audio.init")
     for name in ["good/sixteen_bits.wav", "good/sixty_four_bits.wav", "good/tone.qoa", "bad/no_frames.wav",
                  "bad/claims_more.wav", "bad/nine_channels.qoa", "bad/long_frame.qoa", "bad/no_frame.qoa",
                  "good/tone.ogg", "bad/comments_missing.ogg", "bad/many_comments.ogg", "good/adpcm.wav",

@@ -1769,11 +1769,6 @@ typedef struct {
     Iron_Arena        *arena;
 } ReplaceCtx;
 
-/* Replace COMPTIME nodes in an array of node pointers. */
-static void replace_in_node_array(Iron_Node **nodes, int count,
-                                   ReplaceCtx *rctx);
-static void replace_in_node(Iron_Node **slot, ReplaceCtx *rctx);
-
 /* FIX-03 / AUDIT-04 §15: SAFETY — `replace_in_node` overwrites the AST slot
  * pointer with a fresh arena-allocated literal node, leaving the PREVIOUS
  * node (the comptime expression that was just evaluated) unreachable but
@@ -1784,7 +1779,8 @@ static void replace_in_node(Iron_Node **slot, ReplaceCtx *rctx);
  * KB per compile) and is reclaimed wholesale when the compilation arena
  * is freed at iron_arena_free. Audit row 15 calls this "benign waste";
  * no code change needed. */
-static void replace_in_node(Iron_Node **slot, ReplaceCtx *rctx) {
+static void replace_in_node(Iron_Node **slot, void *ctx) {
+    ReplaceCtx *rctx = ctx;
     if (!slot || !*slot) return;
     Iron_Node *node = *slot;
 
@@ -1834,176 +1830,13 @@ static void replace_in_node(Iron_Node **slot, ReplaceCtx *rctx) {
         return;
     }
 
-    /* Recurse into children */
-    switch ((int)(node->kind)) {
+    /* Type checking evaluates array bounds with its own restrictions.
+     * Interface defaults are templates: only the methods synthesized for
+     * concrete types have had their reflection branches selected. */
+    if (node->kind == IRON_NODE_TYPE_ANNOTATION || node->kind == IRON_NODE_INTERFACE_DECL)
+        return;
 
-        case IRON_NODE_PROGRAM: {
-            Iron_Program *p = (Iron_Program *)node;
-            replace_in_node_array(p->decls, p->decl_count, rctx);
-            break;
-        }
-        case IRON_NODE_FUNC_DECL: {
-            Iron_FuncDecl *f = (Iron_FuncDecl *)node;
-            replace_in_node(&f->body, rctx);
-            break;
-        }
-        case IRON_NODE_METHOD_DECL: {
-            Iron_MethodDecl *m = (Iron_MethodDecl *)node;
-            replace_in_node(&m->body, rctx);
-            break;
-        }
-        case IRON_NODE_BLOCK: {
-            Iron_Block *b = (Iron_Block *)node;
-            replace_in_node_array(b->stmts, b->stmt_count, rctx);
-            break;
-        }
-        case IRON_NODE_VAL_DECL: {
-            Iron_ValDecl *vd = (Iron_ValDecl *)node;
-            replace_in_node(&vd->init, rctx);
-            break;
-        }
-        case IRON_NODE_VAR_DECL: {
-            Iron_VarDecl *vd = (Iron_VarDecl *)node;
-            replace_in_node(&vd->init, rctx);
-            break;
-        }
-        case IRON_NODE_ASSIGN: {
-            Iron_AssignStmt *as = (Iron_AssignStmt *)node;
-            replace_in_node(&as->value, rctx);
-            break;
-        }
-        case IRON_NODE_RETURN: {
-            Iron_ReturnStmt *rs = (Iron_ReturnStmt *)node;
-            replace_in_node(&rs->value, rctx);
-            break;
-        }
-        case IRON_NODE_IF: {
-            Iron_IfStmt *is = (Iron_IfStmt *)node;
-            replace_in_node(&is->condition, rctx);
-            replace_in_node(&is->body, rctx);
-            replace_in_node_array(is->elif_conds, is->elif_count, rctx);
-            replace_in_node_array(is->elif_bodies, is->elif_count, rctx);
-            replace_in_node(&is->else_body, rctx);
-            break;
-        }
-        case IRON_NODE_WHILE: {
-            Iron_WhileStmt *ws = (Iron_WhileStmt *)node;
-            replace_in_node(&ws->condition, rctx);
-            replace_in_node(&ws->body, rctx);
-            break;
-        }
-        case IRON_NODE_FOR: {
-            Iron_ForStmt *fs = (Iron_ForStmt *)node;
-            replace_in_node(&fs->iterable, rctx);
-            replace_in_node(&fs->body, rctx);
-            break;
-        }
-        case IRON_NODE_BINARY: {
-            Iron_BinaryExpr *bin = (Iron_BinaryExpr *)node;
-            replace_in_node(&bin->left, rctx);
-            replace_in_node(&bin->right, rctx);
-            break;
-        }
-        case IRON_NODE_UNARY: {
-            Iron_UnaryExpr *un = (Iron_UnaryExpr *)node;
-            replace_in_node(&un->operand, rctx);
-            break;
-        }
-        case IRON_NODE_CALL: {
-            Iron_CallExpr *c = (Iron_CallExpr *)node;
-            replace_in_node(&c->callee, rctx);
-            replace_in_node_array(c->args, c->arg_count, rctx);
-            break;
-        }
-        case IRON_NODE_METHOD_CALL: {
-            Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
-            replace_in_node(&mc->object, rctx);
-            replace_in_node_array(mc->args, mc->arg_count, rctx);
-            break;
-        }
-        case IRON_NODE_FIELD_ACCESS: {
-            Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
-            replace_in_node(&fa->object, rctx);
-            break;
-        }
-        case IRON_NODE_INDEX: {
-            Iron_IndexExpr *ie = (Iron_IndexExpr *)node;
-            replace_in_node(&ie->object, rctx);
-            replace_in_node(&ie->index, rctx);
-            break;
-        }
-        case IRON_NODE_ARRAY_LIT: {
-            Iron_ArrayLit *al = (Iron_ArrayLit *)node;
-            replace_in_node_array(al->elements, al->element_count, rctx);
-            break;
-        }
-        case IRON_NODE_HEAP: {
-            Iron_HeapExpr *he = (Iron_HeapExpr *)node;
-            replace_in_node(&he->arena_expr, rctx);
-            replace_in_node(&he->inner, rctx);
-            break;
-        }
-        case IRON_NODE_RC: {
-            Iron_RcExpr *re = (Iron_RcExpr *)node;
-            replace_in_node(&re->inner, rctx);
-            break;
-        }
-        case IRON_NODE_CONSTRUCT: {
-            Iron_ConstructExpr *ce = (Iron_ConstructExpr *)node;
-            replace_in_node_array(ce->args, ce->arg_count, rctx);
-            break;
-        }
-        case IRON_NODE_DEFER: {
-            Iron_DeferStmt *ds = (Iron_DeferStmt *)node;
-            replace_in_node(&ds->expr, rctx);
-            break;
-        }
-        case IRON_NODE_FREE: {
-            Iron_FreeStmt *fs = (Iron_FreeStmt *)node;
-            replace_in_node(&fs->expr, rctx);
-            break;
-        }
-        case IRON_NODE_SPAWN: {
-            Iron_SpawnStmt *ss = (Iron_SpawnStmt *)node;
-            replace_in_node(&ss->body, rctx);
-            break;
-        }
-        case IRON_NODE_MATCH: {
-            Iron_MatchStmt *ms = (Iron_MatchStmt *)node;
-            replace_in_node(&ms->subject, rctx);
-            replace_in_node_array(ms->cases, ms->case_count, rctx);
-            replace_in_node(&ms->else_body, rctx);
-            break;
-        }
-        case IRON_NODE_MATCH_CASE: {
-            Iron_MatchCase *mc = (Iron_MatchCase *)node;
-            replace_in_node(&mc->body, rctx);
-            break;
-        }
-        case IRON_NODE_AWAIT: {
-            Iron_AwaitExpr *ae = (Iron_AwaitExpr *)node;
-            replace_in_node(&ae->handle, rctx);
-            break;
-        }
-        case IRON_NODE_LAMBDA: {
-            Iron_LambdaExpr *le = (Iron_LambdaExpr *)node;
-            replace_in_node(&le->body, rctx);
-            break;
-        }
-        /* -Wswitch-enum opt-out: COMPTIME-node replacement walker only recurses
-         * into expression-bearing kinds; leaf nodes (literals, IDENT, etc.)
-         * have no child slot that can contain IRON_NODE_COMPTIME. */
-        default:
-            /* Leaf nodes: INT_LIT, FLOAT_LIT, BOOL_LIT, STRING_LIT, IDENT, etc. */
-            break;
-    }
-}
-
-static void replace_in_node_array(Iron_Node **nodes, int count,
-                                   ReplaceCtx *rctx) {
-    for (int i = 0; i < count; i++) {
-        replace_in_node(&nodes[i], rctx);
-    }
+    iron_ast_visit_children(node, replace_in_node, rctx);
 }
 
 /* ── Main entry point ────────────────────────────────────────────────────── */
