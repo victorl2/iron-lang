@@ -13,13 +13,13 @@
  *   `.git`, `build`, `.iron-build`, `node_modules`, and any
  *   dot-prefixed directory. For each `*.iron` file:
  *     1. realpath-normalise             -> canonical_path (heap-owned)
- *     2. read bytes, compute 64-bit SHA-256 prefix  -> content_hash
+ *     2. queue the path for the parse thread to read and hash
  *     3. fresh Iron_Arena (64 KB heap-allocated)
  *     4. iron_lexer_create + iron_lex_all + iron_parser_create + iron_parse
  *        (parse-only; the SINGLE iron_analyze_buffer call site invariant
  *         lives elsewhere, so parse-only never breaches it)
  *     5. ilsp_line_index_rebuild for span -> LSP Range conversion
- *     6. shput into the entries shmap under the coarse mutex.
+ *     6. publish the completed entry under the index mutex.
  *   Cancel flag polled between each file (D-16 iteration-boundary).
  *   Cap at 5000 files per folder (T-03-04 DoS mitigation).
  *
@@ -114,6 +114,7 @@ typedef struct IronLsp_WorkspaceIndex {
     iron_cond_t                 parse_changed;
     iron_thread_t               parse_thread;
     bool                        parse_started;
+    bool                        parse_busy;       /* one slot off the queue, guarded by lock */
     _Atomic bool                parse_stop;
     _Atomic int_least64_t       tick;             /* monotonic LRU counter */
     struct IronLsp_StdlibCache *stdlib;           /* process-lifetime singleton ptr */
@@ -152,9 +153,9 @@ typedef struct IronLsp_WorkspaceIndex {
 IronLsp_WorkspaceIndex *ilsp_workspace_index_create(const char *workspace_root);
 void                    ilsp_workspace_index_destroy(IronLsp_WorkspaceIndex *wi);
 
-/* Warm-seed: walk each folder, parse-only every .iron file. Polls
- * cancel between files (may be NULL). Idempotent -- re-invoking is safe
- * (duplicates are replaced). */
+/* Register paths in each folder and queue the disk reads and parses.
+ * Skip known paths, including open buffers. Poll cancel between paths
+ * during discovery only. The parse thread observes the index stop flag. */
 void                    ilsp_workspace_index_warm_seed(IronLsp_WorkspaceIndex *wi,
                                                         _Atomic bool          *cancel);
 
@@ -173,9 +174,8 @@ Iron_Program           *ilsp_workspace_index_parse_buffer(
 /* Lookup by canonical filesystem path or document file URI.
  * Returns pointer into the entries map (lifetime tied
  * to the index); caller MUST NOT free. Bumps last_used_tick. NULL on miss.
- * The mutex is held only for the shget + tick bump; subsequent reads of
- * the returned pointer are unlocked (entry itself is never mutated after
- * warm-seed except via invalidate). */
+ * Wait for a queued entry to finish or be replaced. Subsequent reads of
+ * the returned pointer are unlocked. */
 IronLsp_IndexEntry     *ilsp_workspace_index_lookup(IronLsp_WorkspaceIndex *wi,
                                                      const char *path_or_uri);
 

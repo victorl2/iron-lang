@@ -67,9 +67,11 @@ def check_arguments(compiler, directory):
     val Void = 0
     println("{View[Bytes]} {Task[Void]}")"""), "3 7")
     run(program("""
-    val a = size[Bytes](Bytes(9))
-    val b = size[View[Int]](View[Int](3))
-    println("{a} {b}")""", "object Bytes { val n: Int }\nobject View[T] { val x: T }"), "1 1")
+    val a = size[CellBytes](CellBytes(9))
+    val b = size[CellView[Int]](CellView[Int](3))
+    println("{a} {b}")""", "object CellBytes { val n: Int }\nobject CellView[T] { val x: T }"), "1 1")
+    # The built-in names themselves are reserved at top level (#1729).
+    reject(program("", "object Bytes { val n: Int }"), "E0201")
 
     for name in ("View", "ViewMut", "Bytes", "Task", "Void", "Task[Int]", "View[Int]"):
         reject(program(f"    val xs = [0]\n    val n = xs[{name}]"), "E0202")
