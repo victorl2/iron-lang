@@ -8786,10 +8786,22 @@ static bool takes_global_visit(Iron_Visitor *v, Iron_Node *n) {
     return !k->found;
 }
 
-/* The types being asked about, or already answered with no, in one question. */
+/* The types and the lambdas being asked about, or already answered with no, in
+ * one question: a lambda given to a call is reached as that value and as a part
+ * of what is around it, and lambdas nest. */
+typedef struct {
+    const Iron_Node *lambda, *owner;
+} TakingLambda;
 static _Thread_local const Iron_Type **g_taking;   /* stb_ds */
+static _Thread_local TakingLambda *g_taking_lambdas;   /* stb_ds */
 static _Thread_local int g_taking_depth;
 static _Thread_local bool g_taking_asked;
+
+static void taking_end(void) {
+    if (--g_taking_depth) return;
+    arrfree(g_taking);
+    arrfree(g_taking_lambdas);
+}
 
 static bool function_takes_global(const Ctx *c, const Iron_Node *f, const Iron_Type *t, const Iron_Node *owner,
                                   int depth) {
@@ -8799,9 +8811,14 @@ static bool function_takes_global(const Ctx *c, const Iron_Node *f, const Iron_T
         return !s || s->incomplete || s->takes_items;
     }
     if (f && f->kind == IRON_NODE_LAMBDA) {
+        for (ptrdiff_t i = 0; i < arrlen(g_taking_lambdas); i++)
+            if (g_taking_lambdas[i].lambda == f && g_taking_lambdas[i].owner == owner) return false;
+        arrput(g_taking_lambdas, ((TakingLambda){ f, owner }));
+        g_taking_depth++;
         TakesGlobal k = { c, owner, depth, false };
         Iron_Visitor v = { &k, takes_global_visit, NULL };
         if (((const Iron_LambdaExpr *)f)->body) iron_ast_walk(((const Iron_LambdaExpr *)f)->body, &v);
+        taking_end();
         return k.found;
     }
     while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
@@ -8819,7 +8836,7 @@ static bool function_takes_global(const Ctx *c, const Iron_Node *f, const Iron_T
         takes = function_takes_global(c, g->kind == IRON_NODE_LAMBDA ? g : ((const Iron_Ident *)g)->resolved_sym->decl_node,
                                       NULL, NULL, depth + 1);
     }
-    if (!--g_taking_depth) arrfree(g_taking);
+    taking_end();
     return takes;
 }
 
