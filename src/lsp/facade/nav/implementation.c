@@ -251,7 +251,7 @@ void ilsp_facade_nav_implementation(IronLsp_Server             *server,
     /* Analyze the doc via the single nav seam. */
     Iron_Arena    walk_arena = iron_arena_create(64 * 1024);
     Iron_DiagList walk_diags = iron_diaglist_create();
-    IronLsp_CompileRequest req = { .version = doc->version,
+    IronLsp_CompileRequest req = { .server = server, .version = doc->version,
                                     .cancel_flag = cancel };
     Iron_Program *program = ilsp_facade_compile_for_nav(
         doc, &req, &walk_arena, &walk_diags);
@@ -314,7 +314,7 @@ void ilsp_facade_nav_implementation(IronLsp_Server             *server,
                 if (!ilsp_patch_target_matches_interface(od, ifc, program)) continue;
                 const char *patch_decl_path =
                     (od->span.filename) ? od->span.filename : "";
-                const char *patch_requester = (doc && doc->uri) ? doc->uri : "";
+                const char *patch_requester = doc_key;
                 if (!ilsp_vis_can_see(patch_decl_path, patch_requester,
                                        (const Iron_Node *)od)) {
                     continue;
@@ -364,7 +364,7 @@ void ilsp_facade_nav_implementation(IronLsp_Server             *server,
              * implementors deterministically. */
             const char *od_decl_path =
                 (od->span.filename) ? od->span.filename : "";
-            const char *od_requester = (doc && doc->uri) ? doc->uri : "";
+            const char *od_requester = doc_key;
             if (!ilsp_vis_can_see(od_decl_path, od_requester,
                                    (const Iron_Node *)od)) {
                 continue; /* skip this implementor */
@@ -432,7 +432,7 @@ void ilsp_facade_nav_implementation(IronLsp_Server             *server,
                     };
                     ilsp_patch_for_each_method(
                         program, /*wi=*/NULL, od->target_type_name,
-                        (doc && doc->uri) ? doc->uri : "",
+                        doc_key,
                         ilsp_patch_emit_visit, &ectx, /*cancel=*/NULL);
                 }
                 continue;  /* don't fall through to implements_names match */
@@ -442,7 +442,7 @@ void ilsp_facade_nav_implementation(IronLsp_Server             *server,
              * pass agree on which implementors are kept. */
             const char *od_decl_path =
                 (od->span.filename) ? od->span.filename : "";
-            const char *od_requester = (doc && doc->uri) ? doc->uri : "";
+            const char *od_requester = doc_key;
             if (!ilsp_vis_can_see(od_decl_path, od_requester,
                                    (const Iron_Node *)od)) {
                 continue;

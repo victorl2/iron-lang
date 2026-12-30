@@ -619,13 +619,6 @@ void ilsp_facade_compile_pure(struct IronLsp_Document      *doc,
     (void)facade_analyze(doc, req, arena, diags);
 }
 
-Iron_Program *ilsp_facade_compile_for_nav(struct IronLsp_Document      *doc,
-                                            const IronLsp_CompileRequest *req,
-                                            Iron_Arena                   *arena,
-                                            Iron_DiagList                *diags) {
-    return facade_analyze(doc, req, arena, diags);
-}
-
 /* Navigation pins checked programs also used for diagnostics. Keep recently
  * used files so checking a second buffer does not evict the first. Apart
  * from the largest retained program, allow 64 MiB of arena chunks and
@@ -635,10 +628,13 @@ typedef struct IronLsp_CheckedFile {
     char *path;
     char *text;
     size_t len;
+    char *source;  /* document with its package and prelude */
+    Iron_BorrowMode mode;
     size_t retained_bytes;
     Iron_Arena arena;
     Iron_DiagList diags;
     Iron_Program *program;
+    struct Iron_BorrowResult *borrow;
 } IronLsp_CheckedFile;
 
 static pthread_mutex_t checked_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -650,6 +646,7 @@ static void release_checked(void *ptr) {
     iron_arena_free(&file->arena);
     free(file->path);
     free(file->text);
+    free(file->source);
     free(file);
 }
 
@@ -663,26 +660,50 @@ void ilsp_facade_invalidate_checked(IronLsp_Server *server) {
     for (size_t i = 0; i < ILSP_CHECKED_FILE_LIMIT; i++) release_checked(old[i]);
 }
 
+/* Member completion analyzes a copy with the unfinished member removed.
+ * Keep both texts in the same bounded LRU so that a completion does not
+ * replace the analysis used by hover and definition at the same path. */
+static bool checked_matches(const IronLsp_CheckedFile *file, const char *path,
+                            const char *text, size_t len) {
+    return file->len == len && !strcmp(file->path, path) && !memcmp(file->text, text, len);
+}
+
 static IronLsp_CheckedFile *check_file(IronLsp_Server *server, const char *path,
                                        const char *text, size_t len,
                                        const IronLsp_CompileRequest *req, bool allow_hit) {
+    /* Prepare the same input even on a hit. This also establishes this
+     * thread's library origins and pruned declarations: a worker may have
+     * checked the file on another thread or since checked a different
+     * package. Never hold the cache mutex while reading files. */
+    IronLsp_Document input = { .uri = (char *)path, .text = (char *)text, .text_len = len };
+    int prepended = 0;
+    char *source = facade_source(&input, path, &prepended);
+    Iron_BorrowMode mode = facade_borrow_config(path);
     pthread_mutex_lock(&checked_lock);
     uint64_t revision = server->checked_revision;
     IronLsp_CheckedFile *file;
     for (size_t i = 0; allow_hit && i < ILSP_CHECKED_FILE_LIMIT; i++) {
         file = server->checked_files[i];
         if (!file) break;
-        if (file->len != len || strcmp(file->path, path) || memcmp(file->text, text, len)) continue;
+        if (!checked_matches(file, path, text, len) || mode != file->mode) continue;
+        if (source != file->source && (!source || !file->source || strcmp(source, file->source)))
+            continue;
         memmove(server->checked_files + 1, server->checked_files, i * sizeof(file));
         server->checked_files[0] = file;
         atomic_fetch_add(&file->refs, 1);
         pthread_mutex_unlock(&checked_lock);
+        free(source);
         return file;
     }
     pthread_mutex_unlock(&checked_lock);
 
     file = calloc(1, sizeof(*file));
-    if (!file) return NULL;
+    if (!file) {
+        free(source);
+        return NULL;
+    }
+    file->source = source;
+    file->mode = mode;
     atomic_init(&file->refs, 1);
     file->arena = iron_arena_create(64 * 1024);
     file->diags = iron_diaglist_create();
@@ -695,10 +716,16 @@ static IronLsp_CheckedFile *check_file(IronLsp_Server *server, const char *path,
     memcpy(file->text, text, len);
     file->text[len] = 0;
     file->len = len;
-    IronLsp_Document input = { .uri = file->path, .text = file->text, .text_len = len };
-    file->program = facade_analyze(&input, req, &file->arena, &file->diags);
+    input.uri = file->path;
+    input.text = file->text;
+    IronLsp_CompileRequest analysis = req ? *req : (IronLsp_CompileRequest){0};
+    analysis.borrow_out = &file->borrow;
+    iron_stdlib_elide_request(true);
+    file->program = facade_analyze_source(&input, source, prepended, &analysis,
+                                          &file->arena, &file->diags);
+    iron_stdlib_elide_request(false);
 
-    file->retained_bytes = len;
+    file->retained_bytes = len + (source ? strlen(source) + 1 : 0);
     for (Iron_ArenaChunk *chunk = file->arena.first; chunk; chunk = chunk->next)
         file->retained_bytes += chunk->capacity;
     IronLsp_CheckedFile *evicted[ILSP_CHECKED_FILE_LIMIT];
@@ -712,7 +739,7 @@ static IronLsp_CheckedFile *check_file(IronLsp_Server *server, const char *path,
         for (size_t i = 0; i < ILSP_CHECKED_FILE_LIMIT && server->checked_files[i]; i++) {
             IronLsp_CheckedFile *old = server->checked_files[i];
             size_t smaller = old->retained_bytes < largest ? old->retained_bytes : largest;
-            if (count == ILSP_CHECKED_FILE_LIMIT || !strcmp(old->path, path) ||
+            if (count == ILSP_CHECKED_FILE_LIMIT || checked_matches(old, path, text, len) ||
                 extra + smaller > 64u * 1024u * 1024u) {
                 evicted[evicted_count++] = old;
                 continue;
@@ -741,12 +768,36 @@ Iron_Program *ilsp_facade_checked_program(IronLsp_Server *server, const char *pa
     return file->program;
 }
 
-static IronLsp_CheckedFile *check_for_diagnostics(IronLsp_Server *server, IronLsp_Document *doc,
-                                                   const IronLsp_CompileRequest *req) {
+static IronLsp_CheckedFile *check_document(IronLsp_Server *server, IronLsp_Document *doc,
+                                            const IronLsp_CompileRequest *req, bool allow_hit) {
     char path[PATH_MAX];
     const char *name = doc->uri ? doc->uri : "<buffer>";
     if (doc_fs_path(name, path, sizeof(path))) name = path;
-    return check_file(server, name, doc->text ? doc->text : "", doc->text_len, req, false);
+    return check_file(server, name, doc->text ? doc->text : "", doc->text_len, req, allow_hit);
+}
+
+Iron_Program *ilsp_facade_compile_for_nav(struct IronLsp_Document      *doc,
+                                            const IronLsp_CompileRequest *req,
+                                            Iron_Arena                   *arena,
+                                            Iron_DiagList                *diags) {
+    if (!req || !req->server) return facade_analyze(doc, req, arena, diags);
+    if (req->borrow_out) *req->borrow_out = NULL;
+    if (!doc || !arena || !diags || (req->cancel_flag && atomic_load(req->cancel_flag)))
+        return NULL;
+    IronLsp_CheckedFile *file = check_document(req->server, doc, req, true);
+    if (!file) return NULL;
+    if (!iron_arena_on_free(arena, release_checked, file)) {
+        release_checked(file);
+        return NULL;
+    }
+    /* Each caller frees its own array. The spans and messages in it live
+     * with the checked file, just like the nodes and the borrow result. */
+    for (int i = 0; i < file->diags.count; i++) arrput(diags->items, file->diags.items[i]);
+    diags->count += file->diags.count;
+    diags->error_count += file->diags.error_count;
+    diags->warning_count += file->diags.warning_count;
+    if (req->borrow_out) *req->borrow_out = file->borrow;
+    return file->program;
 }
 
 void ilsp_facade_compile(struct IronLsp_Server   *server,
@@ -759,7 +810,7 @@ void ilsp_facade_compile(struct IronLsp_Server   *server,
      * push, so skip it. */
     if (server->client_pulls_diagnostics) return;
 
-    IronLsp_CheckedFile *file = check_for_diagnostics(server, doc, req);
+    IronLsp_CheckedFile *file = check_document(server, doc, req, false);
     if (!file) return;
 
     /* Cancellation check: if the atomic was tripped (HARD-05), drop the
@@ -837,7 +888,7 @@ void ilsp_facade_pull_diagnostic(struct IronLsp_Server   *server,
     if (!atomic_load(&doc->quarantined)) {
         IronLsp_CompileRequest req = { .version = doc->version,
                                         .cancel_flag = NULL };
-        file = check_for_diagnostics(server, doc, &req);
+        file = check_document(server, doc, &req, false);
     }
 
     Iron_Arena build_arena = iron_arena_create(8 * 1024);
