@@ -89,7 +89,51 @@
  * global counts as holding one that is not verified.
  *
  * Format 16 names the archive in a clash on a global of another library,
- * `extern(NAME)in(PACKAGE)`, even when the global is private (#3767). */
+ * `extern(NAME)in(PACKAGE)`, even when the global is private (#3767).
+ *
+ * Format 17 adds a `//iron:summary` above a `drop` or a `copy` block and
+ * above `__iron_changes_blocks_<package>`, there for the blocks a consumer
+ * does not see (of a private type, of what a lambda captures): the tasks it starts, the globals
+ * it uses and, as `touches(r)` or `touches(w)`, whether it reads or writes
+ * an object its value reaches through a handle (#3684). A block without the
+ * line does none of that. It adds the function `__iron_changes_code_<name>`
+ * under the line of what the functions a public global holds start (#3673).
+ * In a stub of an older format a block may write what its value reaches,
+ * and starts nothing.
+ *
+ * Format 17 adds what a function reads through the handles it is given
+ * (#3852): `reads-shared(a)`, `reads-within(a.m)`, `globals(t: g g.m)`. In a
+ * stub of an older format it says nothing of that, and a call of it is
+ * accepted, as it was.
+ *
+ * Format 18 adds what the library's closures capture (#3712), which no
+ * declaration of the stub shows: for each lambda with captures the function
+ *
+ *     func __iron_changes_closure_<package>_<n>(_0: func(Int) -> Void, _1: shared Acc) {
+ *     }
+ *
+ * whose first parameter has the type of the closure and whose others have
+ * those of its captures; a captured `var` is a `var` parameter and a
+ * captured `heap` value has `heap` in its name. One without parameters
+ * stands for a closure whose types a consumer cannot name. That one, and a
+ * stub of an older format that names a function type, say that a function
+ * value may reach anything.
+ *
+ * A summary that says that a function runs what it does not name
+ * (`calls-unfollowed`) and reads a private global may run what the global
+ * holds: `func __iron_changes_held_<package>_<n>(_kept: [func(Int) -> Void])`
+ * gives the type of each such global that holds a function, here `kept`.
+ *
+ * Format 19 writes that line for every private global that leads to an object
+ * by a handle, a function or an interface value (#3855): a function whose
+ * summary names the global (`globals(rw: cur)`) reaches the objects of that
+ * type, and a global without the line leads to none. In a stub of an older
+ * format it leads to any object.
+ *
+ * These lines may name a private type that nothing else of the stub names.
+ * It is declared as `__iron_changes_own_<n>_<package>_<type>`, <n> being the
+ * length of the package's word, so that a program or another library may
+ * have a type of that name (IRON_STUB_OWN). An error names it `<type>`. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -102,8 +146,35 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 16
+#define IRON_STUB_BORROW_VERSION 20
+/* The first format that states what a function writes behind the handles it is
+ * given. */
+#define IRON_STUB_SHARED_WRITES_FORMAT 13
+/* The first format that states what a `drop` or `copy` block touches. */
+#define IRON_STUB_BLOCKS_FORMAT 17
+/* The first format that states what a function reads behind them. */
+#define IRON_STUB_READS_FORMAT 18
+/* The first format that states what the library's closures capture. */
+#define IRON_STUB_CLOSURES_FORMAT 19
+/* The first format that states what every private global leads to. */
+#define IRON_STUB_HELD_FORMAT 20
 
+/* What a declaration of a stub says of the library's closures: nothing, what
+ * one of them captures (`d` is the function above), or that a function value
+ * of any type may be one that reaches anything. */
+typedef enum { IRON_STUB_NO_CLOSURE, IRON_STUB_ONE_CLOSURE, IRON_STUB_ANY_CLOSURE } Iron_StubClosure;
+Iron_StubClosure iron_borrow_stub_closure(const Iron_Node *d);
+/* The type of capture `i` of such a function; `*var`: the closure captured a
+ * `var`, `*heap`: a `heap` value. */
+const struct Iron_Type *iron_borrow_stub_capture(const Iron_Node *d, int i, bool *var, bool *heap);
+/* What a private global `name` of a library may lead to an object by: the type
+ * into `*out` (one for each library that has such a global: `at` is where
+ * the search starts, and the next start is returned, -1 at the end). `*out`
+ * is NULL when the stub cannot say. */
+int iron_borrow_stub_held(const Iron_Program *program, const char *name, int at, const struct Iron_Type **out);
+/* A stub of an older format is in the program: what a private global of it
+ * holds is not said. */
+bool iron_borrow_stub_held_unsaid(const Iron_Program *program);
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
  * read (a newer format). */

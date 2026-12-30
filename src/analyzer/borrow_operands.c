@@ -61,6 +61,7 @@
 
 #include "analyzer/view_check.h"
 #include "analyzer/borrow_operands.h"
+#include "analyzer/borrow_runs.h"
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_stub.h"
@@ -284,6 +285,14 @@ static _Thread_local BlocksByType *g_type_owned;      /* owned_blocks_of() */
 static _Thread_local TypeFlag     *g_type_copies;     /* iron_borrow_copy_block_in() */
 static _Thread_local TypeFlag     *g_type_open;   /* any block of the program */
 static _Thread_local bool          g_blocks_read;
+/* What the lambdas of the program captured (captured_blocks). */
+typedef struct { const Iron_Node **blocks; bool open; } Captured;
+static _Thread_local Captured         *g_lambdas;
+static _Thread_local const Iron_Node **g_captured;
+static _Thread_local bool              g_captured_read;
+static _Thread_local BlocksByType     *g_type_ends;   /* ends_of() */
+static _Thread_local uint64_t          g_ways;        /* iron_borrow_operand_ways_hash() */
+static _Thread_local bool              g_ways_read;
 
 static void forget_signatures(void);
 static void forget_stub_changes(void);
@@ -309,6 +318,7 @@ static void forget_given(void);
 static void forget_tasks(void);
 
 void iron_borrow_operand_forget(void) {
+    iron_borrow_runs_forget();
     forget_stub_changes();
     forget_rounds();
     forget_during();
@@ -331,6 +341,13 @@ void iron_borrow_operand_forget(void) {
     g_type_owned = NULL;
     hmfree(g_type_open);
     g_type_open = NULL;
+    for (ptrdiff_t i = 0; i < arrlen(g_lambdas); i++) arrfree(g_lambdas[i].blocks);
+    arrfree(g_lambdas);
+    arrfree(g_captured);
+    for (ptrdiff_t i = 0; i < hmlen(g_type_ends); i++) arrfree(g_type_ends[i].value);
+    hmfree(g_type_ends);
+    g_captured_read = false;
+    g_ways_read = false;
     g_blocks = NULL;
     g_type_blocks = NULL;
     g_blocks_read = false;
@@ -345,6 +362,8 @@ static bool is_stub_blocks(const Iron_Node *d) {
     return name && strncmp(name, IRON_STUB_CHANGES_BLOCKS, sizeof(IRON_STUB_CHANGES_BLOCKS) - 1) == 0 &&
            d->span.filename && iron_borrow_is_library_stub(d->span.filename);
 }
+
+bool iron_borrow_operand_is_stub_blocks(const Iron_Node *d) { return is_stub_blocks(d); }
 
 static void read_blocks(void) {
     const Iron_Program *program = iron_borrow_structural_program();
@@ -420,8 +439,16 @@ static void implementor_blocks(const char *name, const Iron_Node ***out, const I
  * value, which other holders may keep.
  *
  * Without `open`: only the blocks the type itself shows. */
-static void collect_blocks(const Iron_Type *first, bool implementors, bool owned,
-                           const Iron_Node ***out, bool *open) {
+enum {
+    BLOCKS_IMPLEMENTORS = 1,   /* `implementors` above */
+    BLOCKS_OWNED        = 2,   /* `owned` */
+    BLOCKS_CAPTURED     = 4    /* a function value runs those of what the lambdas captured */
+};
+
+static const Iron_Node **captured_blocks(void);
+
+static void collect_blocks(const Iron_Type *first, int how, const Iron_Node ***out, bool *open) {
+    const bool implementors = how & BLOCKS_IMPLEMENTORS, owned = how & BLOCKS_OWNED;
     /* The set of types met: a short list, and past TYPES_LISTED of them a
      * table too. */
     enum { TYPES_LISTED = 24 };
@@ -489,6 +516,11 @@ static void collect_blocks(const Iron_Type *first, bool implementors, bool owned
                 /* fall through */
             case IRON_TYPE_FUNC: case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_ERROR:
                 if (!open || (owned && t->kind == IRON_TYPE_FUNC)) break;
+                if ((how & BLOCKS_CAPTURED) && t->kind == IRON_TYPE_FUNC) {
+                    const Iron_Node **held = captured_blocks();
+                    for (ptrdiff_t i = 0; i < arrlen(held); i++) arrput(*out, held[i]);
+                    break;
+                }
                 /* What an interface value is, what a closure captured and what
                  * a type parameter stands for are not known here: any block of
                  * the program. */
@@ -533,7 +565,7 @@ static bool blocks_open(const Iron_Type *t) {
         const Iron_Node **found = NULL;
         bool open = false;
         read_blocks();
-        collect_blocks(t, false, false, &found, &open);
+        collect_blocks(t, 0, &found, &open);
         arrfree(found);
         hmput(g_type_open, t, (char)open);
         at = hmgeti(g_type_open, t);
@@ -555,11 +587,212 @@ static const Iron_Node **blocks_of(const Iron_Type *t) {
     if (at < 0) {
         const Iron_Node **found = NULL;
         bool open = false;
-        collect_blocks(t, false, false, &found, &open);
+        collect_blocks(t, 0, &found, &open);
         hmput(g_type_blocks, t, found);
         at = hmgeti(g_type_blocks, t);
     }
     return g_type_blocks[at].value;
+}
+
+/* ── What one value ends ─────────────────────────────────────────────────── */
+
+/* A function value is one closure, and an interface value one object: the
+ * blocks its type stands for are alternatives, of which one value runs those
+ * of one closure or of one object. The rules above need only what may run;
+ * a rule that takes two blocks as run one after the other asks here (#3673). */
+
+static bool holds_function(const Iron_Type *t) {
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC))
+        t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+    return t && (t->kind == IRON_TYPE_FUNC || t->kind == IRON_TYPE_OBJECT || t->kind == IRON_TYPE_ENUM ||
+                 t->kind == IRON_TYPE_ARRAY || t->kind == IRON_TYPE_TUPLE);
+}
+
+static bool in_blocks(const Iron_Node *const *list, const Iron_Node *b) {
+    for (ptrdiff_t i = 0; i < arrlen(list); i++)
+        if (list[i] == b) return true;
+    return false;
+}
+
+static bool lambda_captures(Iron_Visitor *v, Iron_Node *n) {
+    (void)v;
+    if (n->kind != IRON_NODE_LAMBDA) return true;
+    const Iron_LambdaExpr *l = (const Iron_LambdaExpr *)n;
+    Captured one = { NULL, false };
+    for (int i = 0; i < l->capture_count; i++) {
+        const Iron_Type *t = l->captures[i].type;
+        if (!t) {
+            for (ptrdiff_t k = 0; k < shlen(g_blocks); k++)
+                for (ptrdiff_t b = 0; b < arrlen(g_blocks[k].value); b++) arrput(one.blocks, g_blocks[k].value[b]);
+            continue;
+        }
+        collect_blocks(t, BLOCKS_IMPLEMENTORS | BLOCKS_CAPTURED, &one.blocks, &one.open);
+        /* (A closure in a closure may be any of them.) */
+        if (holds_function(t) && blocks_open(t)) one.open = true;
+    }
+    if (!arrlen(one.blocks) && !one.open) return true;
+    for (ptrdiff_t i = 0; i < arrlen(one.blocks); i++)
+        if (!in_blocks(g_captured, one.blocks[i])) arrput(g_captured, one.blocks[i]);
+    arrput(g_lambdas, one);
+    return true;
+}
+
+/* The blocks of what some lambda of the program captured, and those a
+ * library says its own may run. */
+static const Iron_Node **captured_blocks(void) {
+    if (g_captured_read) return g_captured;
+    g_captured_read = true;
+    const Iron_Program *program = iron_borrow_structural_program();
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d) continue;
+        const Iron_MethodDecl *md = d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
+        /* (A stub of before format 17 does not say which its lambdas hold.) */
+        bool old = md && (md->is_drop || md->is_copy) && md->body && d->span.filename &&
+                   iron_borrow_is_library_stub(d->span.filename) &&
+                   iron_stub_borrow_version(d->span.filename) < IRON_STUB_BLOCKS_FORMAT;
+        if ((old || is_stub_blocks(d)) && !in_blocks(g_captured, d)) arrput(g_captured, d);
+        Iron_Visitor v = { NULL, lambda_captures, NULL };
+        iron_ast_walk(d, &v);
+    }
+    return g_captured;
+}
+
+/* The blocks the end of a value of type `t` may run (stb_ds array, kept). */
+static const Iron_Node **ends_of(const Iron_Type *t) {
+    if (!t || !arrlen(blocks_of(t))) return NULL;
+    ptrdiff_t at = hmgeti(g_type_ends, t);
+    if (at < 0) {
+        const Iron_Node **found = NULL;
+        bool open = false;
+        collect_blocks(t, BLOCKS_IMPLEMENTORS | BLOCKS_CAPTURED, &found, &open);
+        hmput(g_type_ends, t, found);
+        at = hmgeti(g_type_ends, t);
+    }
+    return g_type_ends[at].value;
+}
+
+bool iron_borrow_operand_ends(const Iron_Type *t, const Iron_Node *block) {
+    return in_blocks(ends_of(t), block);
+}
+
+static bool ends_then(const Iron_Type *t, const Iron_Node *a, const Iron_Node *b, int depth);
+
+static const Iron_Type *type_of_field(const Iron_ObjectDecl *od, int i) {
+    const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+    if (!fd || fd->kind != IRON_NODE_FIELD) return NULL;
+    return fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
+}
+
+/* An object runs its own `drop` block, and then those of its fields from
+ * the last to the first. (Of copies no order is taken.) */
+static bool object_ends_then(const Iron_ObjectDecl *od, const Iron_Node *a, const Iron_Node *b, int depth) {
+    const bool copies = a->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)a)->is_copy;
+    ptrdiff_t own = od->name ? shgeti(g_blocks, od->name) : -1;
+    bool before = own >= 0 && in_blocks(g_blocks[own].value, a);   /* `a` ran */
+    bool later = own >= 0 && in_blocks(g_blocks[own].value, b);    /* `b` ran */
+    if (copies && before && later) return true;
+    for (int i = od->field_count - 1; i >= 0; i--) {
+        const Iron_Type *ft = type_of_field(od, i);
+        const Iron_Node **held = ft ? ends_of(ft) : NULL;
+        bool has_a = in_blocks(held, a), has_b = in_blocks(held, b);
+        if (before && has_b) return true;
+        if (copies && later && has_a) return true;
+        if (has_a && has_b && ends_then(ft, a, b, depth + 1)) return true;
+        before = before || has_a;
+        later = later || has_b;
+    }
+    return false;
+}
+
+static bool ends_then(const Iron_Type *t, const Iron_Node *a, const Iron_Node *b, int depth) {
+    enum { DEPTH = 6 };   /* deeper is taken for true */
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC))
+        t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+    /* What a library hides may be of any of its types, in one value. */
+    if (!t || depth > DEPTH || is_stub_blocks(a) || is_stub_blocks(b)) return true;
+    if (t->kind == IRON_TYPE_OBJECT && t->object.decl && !t->object.elem && !t->object.elem2)
+        return object_ends_then(t->object.decl, a, b, depth);
+    if (t->kind == IRON_TYPE_FUNC) {
+        /* (In any order: the captures have none that is written down.) */
+        (void)captured_blocks();
+        for (ptrdiff_t i = 0; i < arrlen(g_lambdas); i++)
+            if (g_lambdas[i].open || (in_blocks(g_lambdas[i].blocks, a) && in_blocks(g_lambdas[i].blocks, b)))
+                return true;
+        /* (One of an old stub is in no lambda seen here.) */
+        for (int k = 0; k < 2; k++) {
+            const char *file = (k ? b : a)->span.filename;
+            if (file && iron_borrow_is_library_stub(file) &&
+                iron_stub_borrow_version(file) < IRON_STUB_BLOCKS_FORMAT)
+                return true;
+        }
+        return false;
+    }
+    if (t->kind != IRON_TYPE_INTERFACE || !t->interface.decl || !t->interface.decl->name) return true;
+    const Iron_Program *program = iron_borrow_structural_program();
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_ObjectDecl *od = program->decls[i] && program->decls[i]->kind == IRON_NODE_OBJECT_DECL
+                                        ? (const Iron_ObjectDecl *)program->decls[i] : NULL;
+        bool one = false;
+        for (int k = 0; od && !one && od->implements_names && k < od->implements_count; k++)
+            one = od->implements_names[k] && strcmp(od->implements_names[k], t->interface.decl->name) == 0;
+        if (one && object_ends_then(od, a, b, depth)) return true;
+    }
+    return false;
+}
+
+bool iron_borrow_operand_ends_then(const Iron_Type *t, const Iron_Node *a, const Iron_Node *b) {
+    return ends_then(t, a, b, 0);
+}
+
+static uint64_t ways_mix(uint64_t h, const void *data, size_t size) {
+    for (size_t i = 0; i < size; i++) h = (h ^ ((const unsigned char *)data)[i]) * 1099511628211ull;
+    return h;
+}
+
+static uint64_t ways_list(uint64_t h, const Iron_Node *const *blocks) {
+    for (ptrdiff_t i = 0; i < arrlen(blocks); i++) {
+        const Iron_MethodDecl *md =
+            blocks[i]->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)blocks[i] : NULL;
+        const char *name = md ? md->type_name : ((const Iron_FuncDecl *)blocks[i])->name;
+        h = ways_mix(h, name, strlen(name) + 1);
+        h = ways_mix(h, md && md->is_copy ? "c" : "d", 1);
+    }
+    return ways_mix(h, ";", 1);
+}
+
+uint64_t iron_borrow_operand_ways_hash(const Iron_Type *t) {
+    read_blocks();
+    if (!g_blocks || !arrlen(blocks_of(t))) return 0;
+    if (g_ways_read) return g_ways;
+    g_ways_read = true;
+    uint64_t h = 14695981039346656037ull;
+    (void)captured_blocks();
+    for (ptrdiff_t i = 0; i < arrlen(g_lambdas); i++) {
+        h = ways_mix(h, g_lambdas[i].open ? "o" : "l", 1);
+        h = ways_list(h, g_lambdas[i].blocks);
+    }
+    const Iron_Program *program = iron_borrow_structural_program();
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL || !((const Iron_ObjectDecl *)d)->name) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        bool named = false;
+        for (int k = 0; k < od->field_count; k++) {
+            const Iron_Type *ft = type_of_field(od, k);
+            const Iron_Node **held = ft ? ends_of(ft) : NULL;
+            if (!arrlen(held)) continue;
+            if (!named) h = ways_mix(h, od->name, strlen(od->name) + 1);
+            named = true;
+            h = ways_mix(h, &k, sizeof(k));
+            h = ways_list(h, held);
+        }
+    }
+    g_ways = h ? h : 1;
+    return g_ways;
 }
 
 /* The `drop` blocks that run when a place of type `t` loses its value to
@@ -571,7 +804,7 @@ static const Iron_Node **drops_of(const Iron_Type *t, bool owned, BlocksByType *
     if (at < 0) {
         const Iron_Node **found = NULL, **drops = NULL;
         bool open = false;
-        collect_blocks(t, true, owned, &found, &open);
+        collect_blocks(t, BLOCKS_IMPLEMENTORS | (owned ? BLOCKS_OWNED : 0), &found, &open);
         for (int i = 0; i < (int)arrlen(found); i++) {
             /* (The blocks of a library stand under one function for both.) */
             bool skip = found[i]->kind == IRON_NODE_METHOD_DECL &&
@@ -2021,7 +2254,7 @@ bool iron_borrow_block_shown(const Iron_Node *n, const Iron_Node *block) {
     const Iron_Node **found = NULL;
     bool shown = false;
     read_blocks();
-    collect_blocks(((const Iron_ExprNode *)n)->resolved_type, false, false, &found, NULL);
+    collect_blocks(((const Iron_ExprNode *)n)->resolved_type, 0, &found, NULL);
     for (int i = 0; !shown && i < (int)arrlen(found); i++) shown = found[i] == block;
     arrfree(found);
     return shown;
@@ -2276,7 +2509,7 @@ bool iron_borrow_copy_block_in(const Iron_Type *t) {
         /* (A handle and a function value are shared, not copied.) */
         const Iron_Node **found = NULL;
         bool open = false;
-        collect_blocks(t, true, true, &found, &open);
+        collect_blocks(t, BLOCKS_IMPLEMENTORS | BLOCKS_OWNED, &found, &open);
         int copies = 0;
         for (int i = 0; !copies && i < (int)arrlen(found); i++)
             copies = found[i]->kind != IRON_NODE_METHOD_DECL ||
@@ -2322,6 +2555,10 @@ static void add_temporary(const Iron_Node *n, bool copied_only, const Iron_Node 
         held_by_val(((const Iron_MethodCallExpr *)n)->object))
         return;
     add_blocks(blocks_of(t), out);
+}
+
+void iron_borrow_blocks_of_temporary(const Iron_Node *n, const Iron_Node ***out) {
+    add_temporary(n, false, out);
 }
 
 typedef struct { const Iron_Node *kept; const Iron_Node ***out; } Temporaries;
@@ -3122,14 +3359,14 @@ static void implementations_find(const Iron_BorrowSummaries *table, const Iron_N
 /* Can a consumer of the stub resolve the spelling of `t`? Only what the
  * stub is sure to declare: a type of the language, or a plain object, enum
  * or interface of the library's own source. */
-static bool type_in_stub(const Iron_Type *t, int depth) {
-    if (!t || depth > 12) return false;
+static bool type_in_stub(const Iron_Type *t, bool functions, int depth) {
+    if (!t || depth > (functions ? 64 : 12)) return false;
     switch ((int)t->kind) {
         case IRON_TYPE_BOOL: case IRON_TYPE_STRING:
             return true;
-        case IRON_TYPE_NULLABLE: return type_in_stub(t->nullable.inner, depth + 1);
-        case IRON_TYPE_WEAK_RC:  return type_in_stub(t->weak_rc.inner, depth + 1);
-        case IRON_TYPE_PTR:      return type_in_stub(t->ptr.pointee, depth + 1);
+        case IRON_TYPE_NULLABLE: return type_in_stub(t->nullable.inner, functions, depth + 1);
+        case IRON_TYPE_WEAK_RC:  return type_in_stub(t->weak_rc.inner, functions, depth + 1);
+        case IRON_TYPE_PTR:      return type_in_stub(t->ptr.pointee, functions, depth + 1);
         case IRON_TYPE_RC: {
             /* `shared [T]` is spelled as written, not as its wrapper. */
             const Iron_Type *in = t->rc.inner;
@@ -3138,20 +3375,27 @@ static bool type_in_stub(const Iron_Type *t, int depth) {
                 const Iron_ObjectDecl *od = in->object.decl;
                 const Iron_Field *f0 = od->field_count > 0 ? (const Iron_Field *)od->fields[0] : NULL;
                 const Iron_Type *lt = f0 ? f0->resolved_type : NULL;
-                return lt && lt->kind == IRON_TYPE_ARRAY && type_in_stub(lt, depth + 1);
+                return lt && lt->kind == IRON_TYPE_ARRAY && type_in_stub(lt, functions, depth + 1);
             }
-            return type_in_stub(in, depth + 1);
+            return type_in_stub(in, functions, depth + 1);
         }
         case IRON_TYPE_ARRAY:
-            return !t->array.storage_align && type_in_stub(t->array.elem, depth + 1);
+            return !t->array.storage_align && type_in_stub(t->array.elem, functions, depth + 1);
         /* A view parameter is the root of what a function holds or changes
          * in a list of its caller's (#2734). */
         case IRON_TYPE_VIEW:
-            return type_in_stub(t->view.elem, depth + 1);
+            return type_in_stub(t->view.elem, functions, depth + 1);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (!type_in_stub(t->tuple.elem_types[i], depth + 1)) return false;
+                if (!type_in_stub(t->tuple.elem_types[i], functions, depth + 1)) return false;
             return t->tuple.elem_count >= 2;
+        case IRON_TYPE_VOID:
+            return functions;
+        /* (`functions`: a line may name one, iron_borrow_operand_type_text.) */
+        case IRON_TYPE_FUNC:
+            for (int i = 0; functions && i < t->func.param_count; i++)
+                if (!type_in_stub(t->func.param_types[i], functions, depth + 1)) return false;
+            return functions && (!t->func.return_type || type_in_stub(t->func.return_type, functions, depth + 1));
         case IRON_TYPE_OBJECT: case IRON_TYPE_ENUM: case IRON_TYPE_INTERFACE: {
             const char *name = NULL, *file = NULL;
             int generic = 0;
@@ -3161,21 +3405,33 @@ static bool type_in_stub(const Iron_Type *t, int depth) {
                 name = od->name; file = od->span.filename; generic = od->generic_param_count;
             } else if (t->kind == IRON_TYPE_ENUM) {
                 const Iron_EnumDecl *ed = t->enu.decl;
-                if (!ed || t->enu.type_arg_count > 0) return false;
-                name = ed->name; file = ed->span.filename; generic = ed->generic_param_count;
+                if (!ed || (t->enu.type_arg_count > 0 && !functions)) return false;
+                for (int i = 0; i < t->enu.type_arg_count; i++)
+                    if (!t->enu.type_args || !type_in_stub(t->enu.type_args[i], functions, depth + 1)) return false;
+                name = ed->name; file = ed->span.filename;
+                generic = t->enu.type_arg_count > 0 ? 0 : ed->generic_param_count;
             } else {
                 const Iron_InterfaceDecl *id = t->interface.decl;
                 if (!id) return false;
                 name = id->name; file = id->span.filename;
             }
             int args = 0;
-            if (!name || !file || generic > 0 || iron_generics_argument_texts(name, &args)) return false;
+            if (!name || !file || generic > 0) return false;
+            if (iron_generics_argument_texts(name, &args)) {
+                Iron_Type **of = NULL;
+                int count = 0;
+                if (!functions || !iron_generics_instance_of(name, &of, &count) || !count) return false;
+                for (int i = 0; i < count; i++)
+                    if (!of || !type_in_stub(of[i], functions, depth + 1)) return false;
+            }
             /* Of the library's own source, a vendored package in it (the
              * stub declares its types as well, #1770): a type of another
              * library or of the standard library is one the consumer may
              * not have. */
-            if (iron_origin_is_other_library(file) || iron_origin_is_standard(file))
+            if ((iron_origin_is_other_library(file) && !functions) || iron_origin_is_standard(file))
                 return false;
+            /* (The late lines may name one of a library below, whose stub the
+             * consumer has.) */
             const Iron_Program *program = iron_borrow_structural_program();
             for (int i = 0; program && i < program->decl_count; i++)
                 if (program->decls[i] == (const Iron_Node *)(t->kind == IRON_TYPE_OBJECT
@@ -3190,6 +3446,46 @@ static bool type_in_stub(const Iron_Type *t, int depth) {
     }
 }
 
+/* How a stub spells `t` for a consumer, function types included. NULL when
+ * a consumer may not be able to resolve it. */
+const char *iron_borrow_operand_type_text(const Iron_Type *t, Iron_Arena *arena) {
+    const char *text = type_in_stub(t, true, 0) ? iron_type_to_string_as_checked(t, arena) : NULL;
+    const char *written = text ? iron_generics_prettify(text, arena) : NULL;
+    if (written) text = written;
+    return text && *text && !strpbrk(text, "{}\n") ? text : NULL;
+}
+
+/* Does a value of `t` share nothing with another one, whatever is done to it?
+ * False when that is not known. */
+static bool plain_type(const Iron_Type *t, int depth) {
+    if (!t || depth > 16) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_BOOL: case IRON_TYPE_STRING: return true;
+        case IRON_TYPE_NULLABLE: return plain_type(t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY: return plain_type(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (!plain_type(t->tuple.elem_types[i], depth + 1)) return false;
+            return true;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || t->object.elem || t->object.elem2 || od->is_threadsafe) return false;
+            for (int i = 0; i < od->field_count; i++)
+                if (!od->fields[i] || !plain_type(((const Iron_Field *)od->fields[i])->resolved_type, depth + 1)) return false;
+            return true;
+        }
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            for (int i = 0; ed && i < ed->variant_count; i++)
+                if (!ed->variants[i] || ((const Iron_EnumVariant *)ed->variants[i])->payload_count > 0) return false;
+            return ed != NULL;
+        }
+        default: return iron_type_is_numeric(t);
+    }
+}
+
+bool iron_borrow_operand_is_plain(const Iron_Type *t) { return plain_type(t, 0); }
+
 /* `{T}`; false when the type cannot be named in a stub. */
 static bool changes_type(Iron_StrBuf *sb, const Iron_Type *t, Iron_Arena *arena,
                          const char ***types) {
@@ -3197,7 +3493,7 @@ static bool changes_type(Iron_StrBuf *sb, const Iron_Type *t, Iron_Arena *arena,
         iron_strbuf_append(sb, "{}", 2);
         return true;
     }
-    if (!type_in_stub(t, 0)) return false;
+    if (!type_in_stub(t, false, 0)) return false;
     /* As the checker sees it: by now the backend holds `[T; N]` as `[T; <=N]`,
      * and a consumer's checker tells the two apart. */
     const char *text = iron_type_to_string_as_checked(t, arena);
@@ -3449,7 +3745,7 @@ static void far_text_stub(Iron_StrBuf *out, const Iron_OperandWrite *ws, Iron_Ar
                 memset(&it, 0, sizeof(it));
                 it.kind = IRON_TYPE_INTERFACE;
                 it.interface.decl = (Iron_InterfaceDecl *)id;
-                if (!id || !plain_word(id->name) || !plain_word(method) || !type_in_stub(&it, 0))
+                if (!id || !plain_word(id->name) || !plain_word(method) || !type_in_stub(&it, false, 0))
                     unlisted = true;
                 else
                     iron_strbuf_appendf(out, " calls(%s.%s)", id->name, method);
@@ -3531,7 +3827,7 @@ static const char *list_text(const Iron_OperandWrite *ws, Iron_Arena *arena, con
                 memset(&it, 0, sizeof(it));
                 it.kind = IRON_TYPE_INTERFACE;
                 it.interface.decl = (Iron_InterfaceDecl *)id;
-                if (!id || !plain_word(id->name) || !plain_word(method) || !type_in_stub(&it, 0)) {
+                if (!id || !plain_word(id->name) || !plain_word(method) || !type_in_stub(&it, false, 0)) {
                     ok = false;
                     continue;
                 }
