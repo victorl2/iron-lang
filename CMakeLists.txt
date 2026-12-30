@@ -2506,6 +2506,19 @@ if(NOT WIN32)
             LABELS "integration;codegen" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "capture_name_matrix OK")
     endif()
+    # A `shared` handle given to a function value whose lambda starts a task
+    # (#2557): ways the value is made, kept and called, by ways the handle
+    # gets to it. A race is E0379 in a marked function, with `on` and `strict`.
+    if(NOT WIN32)
+        add_test(
+            NAME test_function_value_task_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/function_value_task_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_function_value_task_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "function_value_task_matrix OK")
+    endif()
     # A heap or arena binding captured by a lambda, a task or a parallel for,
     # and again by a body inside that one (#2660, #2794): the binding, the
     # bodies, a read or a write. The computed output, no memory error and no
