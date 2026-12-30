@@ -1353,6 +1353,7 @@ typedef struct {
     const Iron_BorrowSummaries *table;
     const Iron_Type **types;
     const void      **seen;
+    const Iron_Type **enums;    /* seen too: `enum Tree { Leaf, Fork(Tree, Tree) }` */
     bool              open;
     bool              behind;   /* what is walked is behind a handle or a pointer */
     bool              walk_all; /* past what is open */
@@ -1367,13 +1368,30 @@ static bool run_seen(RunTypes *r, const void *decl) {
     return false;
 }
 
+static bool run_enum_seen(RunTypes *r, const Iron_Type *t) {
+    for (ptrdiff_t i = 0; i < arrlen(r->enums); i++)
+        if (r->enums[i] == t || (r->enums[i]->enu.decl == t->enu.decl && iron_type_same_value(r->enums[i], t))) return r->again = true;
+    arrput(r->enums, t);
+    return false;
+}
+
+static void run_free(RunTypes *r) {
+    arrfree(r->types);
+    arrfree(r->seen);
+    arrfree(r->enums);
+}
+
 static void run_types(RunTypes *r, const Iron_Type *t, int depth);
 
 static void run_behind(RunTypes *r, const Iron_Type *t, int depth) {
     /* (An object is another matter there: each way is walked once.) */
     const void **seen = r->seen;
+    const Iron_Type **enums = r->enums;
     bool was = r->behind;
-    if (!was) r->seen = NULL;
+    if (!was) {
+        r->seen = NULL;
+        r->enums = NULL;
+    }
     r->behind = true;
     /* `shared [F]`: `l.push(f)` by any of its names. */
     ptrdiff_t had = arrlen(r->types);
@@ -1384,7 +1402,9 @@ static void run_behind(RunTypes *r, const Iron_Type *t, int depth) {
     r->behind = was;
     if (was) return;
     arrfree(r->seen);
+    arrfree(r->enums);
     r->seen = seen;
+    r->enums = enums;
 }
 
 static void run_fields(RunTypes *r, const Iron_ObjectDecl *od, int depth) {
@@ -1430,6 +1450,7 @@ static void run_types(RunTypes *r, const Iron_Type *t, int depth) {
             for (int i = 0; i < t->tuple.elem_count; i++) run_types(r, t->tuple.elem_types[i], depth + 1);
             return;
         case IRON_TYPE_ENUM:
+            if (run_enum_seen(r, t)) return;
             for (int v = 0; t->enu.decl && t->enu.variant_payload_types && v < t->enu.decl->variant_count; v++) {
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
@@ -1451,8 +1472,7 @@ bool iron_borrow_type_may_run(const Iron_BorrowSummaries *table, const Iron_Type
     RunTypes r = { .table = table };
     run_types(&r, t, 0);
     bool may = r.open || arrlen(r.types) > 0;
-    arrfree(r.types);
-    arrfree(r.seen);
+    run_free(&r);
     return may;
 }
 
@@ -1546,8 +1566,7 @@ bool iron_borrow_functions_move(const Iron_BorrowSummaries *table, const Iron_Ty
     RunTypes r = { .table = table, .behind = behind, .walk_all = true };
     run_types(&r, t, 0);
     bool any = r.open || arrlen(r.types) > 0;
-    arrfree(r.types);
-    arrfree(r.seen);
+    run_free(&r);
     return any && r.moves;
 }
 
@@ -1659,8 +1678,7 @@ bool iron_borrow_functions_of_type(const Iron_BorrowSummaries *table, const Iron
         if (may) arrput(*out, table->fn_values[i].fn);
     }
     bool more = table->fn_open && (r.open || arrlen(r.types) > 0);
-    arrfree(r.types);
-    arrfree(r.seen);
+    run_free(&r);
     return more;
 }
 

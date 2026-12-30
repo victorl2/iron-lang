@@ -8738,3 +8738,38 @@ func main() {
     run()
     await t
 }
+== tree_of_functions bump nop
+enum Tree {
+    Leaf(func(shared Acc) -> Void),
+    Fork(Tree, Tree, Tree)
+}
+enum Plain {
+    Leaf(Int),
+    Fork(Plain, Plain, [Plain])
+}
+object H {
+    var t: Tree
+    var u: Plain
+    init(t: Tree) {
+        self.t = t
+        self.u = Plain.Leaf(1)
+    }
+}
+func go(t: Tree) {
+    match t {
+        Tree.Leaf(f) -> { f(get()) }
+        Tree.Fork(a, b, c) -> {
+            go(a)
+            go(b)
+        }
+    }
+}
+func main() {
+    val h = H(Tree.Fork(Tree.Leaf(nop), Tree.Leaf(@), Tree.Leaf(nop)))
+    val t = spawn("t") {
+        println("{peek()}")
+        return 0
+    }
+    go(h.t)
+    await t
+}
