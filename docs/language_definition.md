@@ -11737,8 +11737,13 @@ with a capacity above 2147483647", which names the line of the call and
 the capacity given.
 `ch.send(v)` blocks while the channel is full and `ch.recv()` blocks while
 it is empty. Channels are `nocopy` and <!-- unreleased -->are released<!-- /unreleased --><!-- released: are closed --> when their
-owner goes out of scope; there is <!-- unreleased -->no<!-- /unreleased --><!-- released: no explicit close and no --> non-blocking
-receive.<!-- unreleased --> In a task that can be asked to stop, `ch.recv_or_stop()` and
+owner goes out of scope; there is <!-- unreleased -->a<!-- /unreleased --><!-- released: no explicit close and no --> non-blocking
+receive.<!-- unreleased --> `ch.recv_timeout(ms: Int) -> T?` takes the oldest item,
+waiting up to `ms` milliseconds. Zero or less checks the queue without waiting.
+It gives `null` on timeout or when the channel is closed and empty. To send
+an optional value, wrap it in an object or an enum so that a timeout and a
+message are distinct (`E0220`).
+In a task that can be asked to stop, `ch.recv_or_stop()` and
 `ch.send_or_stop(v)` end the wait when it is (section 7.6).<!-- /unreleased --> A channel owns the items it holds as a map owns its values
 (section 9.10): `send` takes its argument like `put` (a list, map or set
 binding, or an object holding one, is `E0328`: send `xs.copy()` or
@@ -11783,6 +11788,7 @@ func main() {
 |---|---|
 | `ch.send(v)` | stops the program: `send on a closed channel`, with the line of the call. So does a `send` that is waiting for room when the channel is closed: its value would be lost |
 | `ch.recv()` | gives the items still queued, in order. With none left, also when it is waiting for one, it stops the program: `recv on a closed channel that is empty` |
+| `ch.recv_timeout(ms) -> T?` | takes an item if one remains, otherwise gives `null` immediately |
 | `ch.next() -> T?` | gives the items still queued, in order, and then `null` |
 | `ch.recv_or_stop() -> T?` | the same, and `null` at once in a task that was asked to stop (7.6); `Tasks.cancelled()` tells which it was |
 | `ch.send_or_stop(v) -> Bool` | gives `false`, also when it is waiting for room, and the value is dropped |
@@ -12279,7 +12285,7 @@ sees the last write to the same place that happens before it. The edges:
 |------|-----------|
 | `spawn` | everything before the `spawn` (or the parallel `for`) happens before the first statement of the task's body; for a spawn statement on a pool (7.1) as for a bound spawn |
 | `await` | everything the task's body did happens before `await` returns; every iteration of a parallel `for` happens before the statement after the loop |
-| `Channel` | a `send` happens before the `recv` that takes its value; the values of one sender arrive in the order it sent them; when the channel is full, the `recv` that makes room happens before the waiting `send` returns<!-- unreleased -->. The `close` that closes the channel happens before a `next` or a `recv_or_stop` that gives `null` because no more items come<!-- /unreleased --> |
+| `Channel` | a `send` happens before the `recv` that takes its value; the values of one sender arrive in the order it sent them; when the channel is full, the `recv` that makes room happens before the waiting `send` returns<!-- unreleased -->. A `recv_timeout` that takes an item orders the same operations as `recv`. A timeout orders nothing. The `close` that closes the channel happens before a `next`, `recv_timeout` or `recv_or_stop` that gives `null` because no more items come<!-- /unreleased --> |
 | `Mutex` | releasing a guard (when it leaves scope, 7.3) happens before the next `lock()` of the same mutex returns |
 | `RWLock` | releasing a write guard happens before every later `read()` or `write()` returns; releasing a read guard happens before a later `write()` returns |
 | `AtomicInt`, `AtomicBool` | every operation is sequentially consistent: all of them take place in one order that every thread sees, and a store happens before each load that reads its value, so what the storing thread did before it is seen after the load |

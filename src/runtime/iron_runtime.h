@@ -3945,6 +3945,7 @@ Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
 #define Iron_channel_create_of(...) (Iron_channel_create_of)(__VA_ARGS__, IRON_SITE)
 bool          Iron_channel_put(Iron_Channel *ch, const void *item);
 bool          Iron_channel_take(Iron_Channel *ch, void *out);
+bool          Iron_channel_recv_timeout(Iron_Channel *ch, void *out, int64_t ms);
 bool          Iron_channel_next(Iron_Channel *ch, void *out);   /* take, for `ch.next()` */
 /* No item goes in any more, and those that wait are woken (#3611). put then
  * answers false, its item still the caller's; take does once the items that

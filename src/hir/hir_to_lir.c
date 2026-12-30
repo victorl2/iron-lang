@@ -10246,6 +10246,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = strcmp(m, "send") == 0 ? "Iron_Channel_%s_send"
                       : strcmp(m, "recv") == 0 ? "Iron_Channel_%s_recv"
                       : strcmp(m, "next") == 0 ? "Iron_Channel_%s_next"
+                      : strcmp(m, "recv_timeout") == 0 ? "Iron_Channel_%s_recv_timeout"
                       : strcmp(m, "close") == 0 ? "Iron_Channel_%s_close"
                       : strcmp(m, "send_or_stop") == 0 ? "Iron_Channel_%s_send_or_stop"
                                                        : "Iron_Channel_%s_recv_or_stop";
