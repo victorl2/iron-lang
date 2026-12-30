@@ -5,3 +5,5 @@ empty lists: resizable true topmost true always run false
 one cleared: resizable true topmost false always run false
 a tap: false
 three patches wide: inside 230 outside 0
+three patches tall: inside 230 outside 0
+nine patches: inside 230 outside 0

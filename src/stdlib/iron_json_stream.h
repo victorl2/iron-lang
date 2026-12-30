@@ -467,6 +467,7 @@ static inline void js_text(const uint8_t *p, size_t from, size_t len, size_t n, 
         return;
     }
 #endif
+    (void)n;   /* without lanes nothing is read past the string */
     char *dst;
     jr_alloc(out, len, &dst);
     if (len) memcpy(dst, p + from, len);

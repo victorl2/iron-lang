@@ -8,6 +8,7 @@
 #include "analyzer/intrinsics.h"
 #include "analyzer/generics.h"
 #include "analyzer/method_index.h"
+#include "analyzer/typecheck.h"
 #include "analyzer/types.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_receiver.h"
@@ -621,6 +622,8 @@ static uint8_t stub_block_caps(EffCtx *c, const Iron_ObjectDecl *od, bool *has_b
     if (has_blocks) *has_blocks = true;
     if (iron_borrow_stub_unreadable(file) || iron_stub_borrow_version(file) < STUB_CAPS_FORMAT)
         return IRON_CAP_ALL;
+    /* (A slice has every block of the program, each with its own line.) */
+    if (iron_origin_in_slice()) return 0;
     uint8_t caps = 0;
     bool blocks = false;
     if (read_hint(c, (const Iron_Node *)od, &caps, NULL, &blocks) > 0 && blocks) return caps;
@@ -968,7 +971,7 @@ static bool visit_direct(Iron_Visitor *v, Iron_Node *n) {
 
 /* ── Purity tiers ───────────────────────────────────────────────────────── */
 
-static EffNode *node_of(EffCtx *c, Iron_Node *decl) {
+static EffNode *node_of(EffCtx *c, const Iron_Node *decl) {
     ptrdiff_t k = hmgeti(c->index, decl);
     return k >= 0 ? &c->nodes[c->index[k].value] : NULL;
 }
@@ -976,13 +979,20 @@ static EffNode *node_of(EffCtx *c, Iron_Node *decl) {
 static bool visit_report(Iron_Visitor *v, Iron_Node *n) {
     EffCtx *c = (EffCtx *)v->ctx;
     if (n->kind == IRON_NODE_COMPTIME) return false;
-    if (n->kind != IRON_NODE_CALL) return true;
-    Iron_CallExpr *ce = (Iron_CallExpr *)n;
-    if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT) return true;
-    Iron_Ident *id = (Iron_Ident *)ce->callee;
-    Iron_Node *d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
-    if (!d || d->kind != IRON_NODE_FUNC_DECL) return true;
-    Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
+    const Iron_Node *d;
+    if (n->kind == IRON_NODE_CALL) {
+        Iron_CallExpr *ce = (Iron_CallExpr *)n;
+        if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT) return true;
+        Iron_Ident *id = (Iron_Ident *)ce->callee;
+        d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+        if (!d || d->kind != IRON_NODE_FUNC_DECL) return true;
+    } else if (c->in_pure && n->kind == IRON_NODE_METHOD_CALL) {
+        /* Use the same target as the edge that propagated its effects. */
+        d = iron_borrow_call_target(c->table, n);
+        if (!d || d->kind != IRON_NODE_METHOD_DECL ||
+            !iron_call_without_receiver((Iron_MethodCallExpr *)n, (const Iron_MethodDecl *)d))
+            return true;
+    } else return true;
     EffNode *e = node_of(c, d);
     if (!e) return true;
     bool io = (e->caps & EFF_IO_LIKE) != 0, gw = (e->caps & EFF_GLOBAL_WRITE) != 0;
@@ -990,20 +1000,20 @@ static bool visit_report(Iron_Visitor *v, Iron_Node *n) {
     if (c->in_pure && (io || gw)) {
         snprintf(msg, sizeof(msg),
                  "cannot call '%s' from a pure method: it %s",
-                 fd->name ? fd->name : "?",
+                 e->label ? e->label : "?",
                  io && gw ? "performs I/O and writes global state"
                  : io ? "performs I/O" : "writes global state");
         iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR,
-                       IRON_ERR_PURE_NON_PURE_CALL, ce->span,
+                       IRON_ERR_PURE_NON_PURE_CALL, n->span,
                        iron_arena_strdup(c->arena, msg, strlen(msg)),
                        "pure methods may only call functions without I/O "
                        "or global writes");
     } else if (!c->in_pure && io) {
         snprintf(msg, sizeof(msg),
                  "cannot call '%s' from a readonly method: it performs I/O",
-                 fd->name ? fd->name : "?");
+                 e->label ? e->label : "?");
         iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR,
-                       IRON_ERR_READONLY_IO, ce->span,
+                       IRON_ERR_READONLY_IO, n->span,
                        iron_arena_strdup(c->arena, msg, strlen(msg)),
                        "readonly methods may not perform I/O, directly or "
                        "through the functions they call");
@@ -1293,6 +1303,20 @@ static int cmp_funcs(const void *a, const void *b) {
     return strcmp(x->name ? x->name : "", y->name ? y->name : "");
 }
 
+static _Thread_local bool         g_note_closures;
+static _Thread_local const char **g_closure_files;   /* stb_ds */
+
+void iron_effects_note_closures(bool on) {
+    g_note_closures = on;
+    arrfree(g_closure_files);
+    g_closure_files = NULL;
+}
+
+const char *const *iron_effects_closure_files(int *count) {
+    *count = (int)arrlen(g_closure_files);
+    return g_closure_files;
+}
+
 Iron_CapsResult *iron_effects_check(Iron_Program *program,
                                     Iron_Scope *global_scope,
                                     const struct Iron_BorrowResult *borrow,
@@ -1375,7 +1399,7 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
                 }
             }
         }
-        if (iron_origin_is_library_stub(d->span.filename)) c.has_stub = c.any_blocks = true;
+        if (iron_origin_is_other_library(d->span.filename)) c.has_stub = c.any_blocks = true;
     }
     if (shlen(c.blocks) > 0) c.any_blocks = true;
 
@@ -1452,6 +1476,19 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
         od->block_caps = c.any_blocks ? object_block_caps(&c, od) : 0;
         od->block_caps_known = true;
+    }
+    if (g_note_closures && c.any_blocks) {
+        const Closure *all = closures_of(&c);
+        for (int k = 0; k < (int)arrlen(all); k++) {
+            bool runs = false;
+            for (int i = 0; !runs && i < all[k].lam->capture_count; i++) {
+                if (!owns_capture(&all[k].lam->captures[i])) continue;
+                const TypeBlocks *b = blocks_of(&c, all[k].lam->captures[i].type);
+                runs = arrlen(b->nodes) > 0 || b->lib != 0;
+            }
+            if (runs && all[k].lam->span.filename)
+                arrput(g_closure_files, all[k].lam->span.filename);
+        }
     }
     result = (Iron_CapsResult *)iron_arena_alloc(arena, sizeof(Iron_CapsResult),
                                                  _Alignof(Iron_CapsResult));

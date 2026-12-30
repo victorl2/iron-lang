@@ -14,8 +14,8 @@
  *
  * Two checks read the result:
  *
- *   - the purity tiers (spec §6): a `pure` method that calls a free
- *     function that performs I/O or writes a global (E0242), and a
+ *   - the purity tiers (spec §6): a `pure` method that calls a function
+ *     without a receiver that performs I/O or writes a global (E0242), and a
  *     `readonly` method that calls one that performs I/O (E0278). The type
  *     checker enforces what a method body does directly; this carries it
  *     through calls. I/O here is `io`, `net` or `ffi`.
@@ -59,5 +59,11 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
                                     Iron_DiagList *diags,
                                     const _Atomic bool *cancel_flag,
                                     struct Iron_MayResult **may);
+
+/* For check_ifaces.c: which files write a closure that owns a value whose end
+ * runs a block. The end of any function value may be the end of one of them.
+ * Asked for before the check, and good until it is asked for again. */
+void iron_effects_note_closures(bool on);
+const char *const *iron_effects_closure_files(int *count);
 
 #endif /* IRON_EFFECTS_H */

@@ -29,6 +29,7 @@ typedef struct {
     Iron_Arena      *arena;
     Iron_DiagList   *diags;
     const char      *current_type;
+    const char      *instance;   /* the name of the function being expanded */
     const char      *field_var;
     Iron_Field      *field;
     int              field_index;
@@ -194,8 +195,17 @@ static Iron_Node *subst_type(ExpandCtx *ctx, Iron_Node *node) {
     Iron_Node *bound = a->name ? binding_type(ctx, a->name) : NULL;
     if (bound && !a->is_array && !a->is_pointer && !a->is_rc &&
         !a->is_weak_rc && !a->is_func && !a->is_tuple &&
-        a->generic_arg_count == 0 && !a->is_nullable)
-        return bound;
+        a->generic_arg_count == 0) {
+        if (!a->is_nullable || ann_nullable(bound)) return bound;
+        /* `E?`: the bound type, made optional. */
+        if (bound->kind == IRON_NODE_TYPE_ANNOTATION) {
+            Iron_TypeAnnotation *optional = ARENA_ALLOC(ctx->arena, Iron_TypeAnnotation);
+            if (!optional) return node;
+            *optional = *(Iron_TypeAnnotation *)bound;
+            optional->is_nullable = true;
+            return (Iron_Node *)optional;
+        }
+    }
     if (a->generic_args)
         for (int i = 0; i < a->generic_arg_count; i++)
             a->generic_args[i] = subst_type(ctx, a->generic_args[i]);
@@ -244,17 +254,34 @@ static bool has_zero_init(ExpandCtx *ctx, const char *type_name) {
 
 static Iron_Node *default_value(ExpandCtx *ctx, Iron_Node *ann, int depth);
 
-static Iron_Node *make_construct(ExpandCtx *ctx, Iron_Span span,
-                                 const char *name, Iron_Node **generic_args,
-                                 int generic_arg_count) {
-    Iron_ConstructExpr *c = ARENA_ALLOC(ctx->arena, Iron_ConstructExpr);
-    if (!c) return NULL;
+/* May the file that `at` is in name the type declared at `decl`? The value
+ * a field starts from is judged by the file that declares the field, not by
+ * the interface's, into whose body it is written (#1594). */
+static bool seen_from(Iron_Span at, bool is_pub, Iron_Span decl) {
+    return is_pub || !at.filename || !decl.filename || strcmp(at.filename, decl.filename) == 0;
+}
+
+/* `Map[String, Int]()`, as a program writes it: the type checker makes a map
+ * or a set of a call, not of a construct node. */
+static Iron_Node *make_generic_call(ExpandCtx *ctx, Iron_Span span, const char *name,
+                                    Iron_Node **args, int count) {
+    Iron_CallExpr *c = ARENA_ALLOC(ctx->arena, Iron_CallExpr);
+    Iron_IndexExpr *ix = ARENA_ALLOC(ctx->arena, Iron_IndexExpr);
+    if (!c || !ix) return NULL;
     memset(c, 0, sizeof(*c));
-    c->kind = IRON_NODE_CONSTRUCT;
+    memset(ix, 0, sizeof(*ix));
+    ix->kind = IRON_NODE_INDEX;
+    ix->span = span;
+    ix->object = make_ident(ctx, span, name);
+    if (ix->object) ((Iron_Ident *)ix->object)->stands_for_self = true;
+    ix->index = args[0];
+    if (count > 1) {
+        ix->type_args = args;
+        ix->type_arg_count = count;
+    }
+    c->kind = IRON_NODE_CALL;
     c->span = span;
-    c->type_name = name;
-    c->generic_args = generic_args;
-    c->generic_arg_count = generic_arg_count;
+    c->callee = (Iron_Node *)ix;
     return (Iron_Node *)c;
 }
 
@@ -266,7 +293,35 @@ static Iron_Node *make_type_call(ExpandCtx *ctx, Iron_Span span,
     c->kind = IRON_NODE_CALL;
     c->span = span;
     c->callee = make_ident(ctx, span, name);
+    const Iron_ObjectDecl *od = find_object(ctx->program, name);
+    if (c->callee && od)
+        ((Iron_Ident *)c->callee)->stands_for_self = seen_from(span, od->is_pub, od->span);
     return (Iron_Node *)c;
+}
+
+/* The value an enum field starts from: its first variant without a payload. */
+static Iron_Node *enum_default(ExpandCtx *ctx, Iron_Span span, const char *name) {
+    for (int i = 0; name && i < ctx->program->decl_count; i++) {
+        Iron_Node *d = ctx->program->decls[i];
+        if (!d || d->kind != IRON_NODE_ENUM_DECL) continue;
+        Iron_EnumDecl *ed = (Iron_EnumDecl *)d;
+        if (!ed->name || strcmp(ed->name, name) != 0) continue;
+        for (int v = 0; v < ed->variant_count; v++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[v];
+            if (!ev || ev->payload_count > 0) continue;
+            Iron_EnumConstruct *ec = ARENA_ALLOC(ctx->arena, Iron_EnumConstruct);
+            if (!ec) return NULL;
+            memset(ec, 0, sizeof(*ec));
+            ec->kind = IRON_NODE_ENUM_CONSTRUCT;
+            ec->span = span;
+            ec->enum_name = ed->name;
+            ec->variant_name = ev->name;
+            ec->stands_for_self = seen_from(span, ed->is_pub, ed->span);
+            return (Iron_Node *)ec;
+        }
+        return NULL;
+    }
+    return NULL;
 }
 
 static Iron_Node *memberwise_default(ExpandCtx *ctx, Iron_ObjectDecl *od,
@@ -278,6 +333,7 @@ static Iron_Node *memberwise_default(ExpandCtx *ctx, Iron_ObjectDecl *od,
     mc->kind = IRON_NODE_METHOD_CALL;
     mc->span = span;
     mc->object = make_ident(ctx, span, od->name);
+    if (mc->object) ((Iron_Ident *)mc->object)->stands_for_self = seen_from(span, od->is_pub, od->span);
     mc->method = "__fields";
     mc->is_generated = true;
     if (od->field_count > 0) {
@@ -299,6 +355,7 @@ static Iron_Node *default_value(ExpandCtx *ctx, Iron_Node *ann, int depth) {
     Iron_TypeAnnotation *a = (Iron_TypeAnnotation *)ann;
     Iron_Span span = ann->span;
     if (a->is_nullable) return make_null(ctx, span);
+    if (a->is_array && a->array_size) return NULL;
     if (a->is_array) {
         Iron_ArrayLit *list = ARENA_ALLOC(ctx->arena, Iron_ArrayLit);
         if (!list) return NULL;
@@ -326,12 +383,12 @@ static Iron_Node *default_value(ExpandCtx *ctx, Iron_Node *ann, int depth) {
                     strcmp(a->name, "Byte") == 0))
         return make_int(ctx, span, 0);
     if (a->generic_arg_count > 0)
-        return make_construct(ctx, span, a->name, a->generic_args,
-                              a->generic_arg_count);
+        return make_generic_call(ctx, span, a->name, a->generic_args,
+                                 a->generic_arg_count);
     const char *name = a->name;
     if (name && strcmp(name, "Self") == 0) name = ctx->current_type;
     Iron_ObjectDecl *od = find_object(ctx->program, name);
-    if (!od) return NULL;
+    if (!od) return enum_default(ctx, span, name);
     if (has_zero_init(ctx, name)) return make_type_call(ctx, span, name);
     return memberwise_default(ctx, od, span, depth);
 }
@@ -445,6 +502,7 @@ static void append_missing_check(ExpandCtx *ctx, Iron_Node ***out,
     result->name = result_name;
     result->type_ann = (Iron_Node *)string;
     result->init = make_null(ctx, decl->span);
+    result->requires_mutable = true;   /* an object may have nothing to miss */
     arrput(*out, (Iron_Node *)result);
 
     Iron_IfStmt *chain = NULL;
@@ -568,7 +626,12 @@ static Iron_Node *clone_block(ExpandCtx *ctx, Iron_Node *body,
     return out;
 }
 
-static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node);
+static Iron_Node *expand_expr_part(ExpandCtx *ctx, Iron_Node *node, bool type_arg);
+
+static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
+    return expand_expr_part(ctx, node, false);
+}
+
 static void expand_block(ExpandCtx *ctx, Iron_Node *node);
 
 static Iron_Node *metadata_value(ExpandCtx *ctx, Iron_FieldAccess *fa) {
@@ -603,9 +666,19 @@ static bool typeinfo_call(Iron_Node *node, const char **out_type) {
     return true;
 }
 
-static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
+/* The parser leaves many bracketed types as expressions (#3663).
+ * Recognize a reflected type before looking for a metadata value.
+ * Only the parts that can spell a type inherit this context. */
+static Iron_Node *expand_expr_part(ExpandCtx *ctx, Iron_Node *node, bool type_arg) {
     if (!node) return NULL;
     switch ((int)node->kind) {
+        case IRON_NODE_TYPE_ANNOTATION:
+            return type_arg ? subst_type(ctx, node) : node;
+        case IRON_NODE_IDENT: {
+            const char *name = ((Iron_Ident *)node)->name;
+            Iron_Node *bound = type_arg && name ? binding_type(ctx, name) : NULL;
+            return bound ? bound : node;
+        }
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)node;
             const char *tn = NULL;
@@ -618,6 +691,10 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
                            : make_null(ctx, fa->span);
             }
             fa->object = expand_expr(ctx, fa->object);
+            if (type_arg && ctx->field && ctx->field_var &&
+                ident_named(fa->object, ctx->field_var) &&
+                fa->field && strcmp(fa->field, "type") == 0)
+                return ctx->field->type_ann;
             Iron_Node *meta = metadata_value(ctx, fa);
             if (meta) return meta;
             if (ctx->field && ctx->field_var &&
@@ -633,6 +710,7 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
                 fa->field = ctx->field->name;
                 fa->reflected_field = NULL;
                 fa->is_generated = true;
+                fa->via_reflection = true;
                 ctx->changed++;
             }
             return node;
@@ -710,9 +788,21 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
                     return value ? value : make_int(ctx, c->span, 0);
                 }
                 if (!value) {
+                    /* The first field without a value to start from. */
+                    const char *which = "";
+                    for (int i = 0; i < builder->field_count; i++) {
+                        Iron_Field *bf = (Iron_Field *)builder->fields[i];
+                        if (!bf || !bf->name || default_value(ctx, bf->type_ann, 1)) continue;
+                        which = iron_arena_strdup(ctx->arena, bf->name, strlen(bf->name));
+                        break;
+                    }
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "Fields[T] cannot initialize every field before reflected writes: "
+                             "there is no value to start '%s.%s' from", builder->name, which);
                     iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
                                    IRON_ERR_FIELDS_DEFAULT, c->span,
-                                   "Fields[T] cannot initialize every field before reflected writes",
+                                   iron_arena_strdup(ctx->arena, msg, strlen(msg)),
                                    "add a zero-argument init or make recursive fields nullable");
                     return node;
                 }
@@ -756,17 +846,21 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
         case IRON_NODE_INDEX: {
             Iron_IndexExpr *i = (Iron_IndexExpr *)node;
             i->object = expand_expr(ctx, i->object);
-            if (i->type_arg_count == 0 && i->index &&
-                i->index->kind == IRON_NODE_IDENT) {
+            if (i->type_arg_count > 0) {
+                for (int k = 0; k < i->type_arg_count; k++)
+                    i->type_args[k] = expand_expr_part(ctx, i->type_args[k], true);
+                /* The resolver reads index, the type checker reads type_args. */
+                i->index = i->type_args[0];
+            } else if (i->index && i->index->kind == IRON_NODE_IDENT) {
                 Iron_Ident *id = (Iron_Ident *)i->index;
                 Iron_Node *bound = id->name
                     ? binding_type(ctx, id->name) : NULL;
                 i->index = bound ? bound : expand_expr(ctx, i->index);
+            } else if (i->index && i->index->kind == IRON_NODE_TYPE_ANNOTATION) {
+                i->index = subst_type(ctx, i->index);  /* `f[E?](x)` */
             } else {
-                i->index = expand_expr(ctx, i->index);
+                i->index = expand_expr_part(ctx, i->index, true);
             }
-            for (int k = 0; k < i->type_arg_count; k++)
-                i->type_args[k] = subst_type(ctx, i->type_args[k]);
             return node;
         }
         case IRON_NODE_SLICE: {
@@ -787,7 +881,7 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
             a->type_ann = subst_type(ctx, a->type_ann);
             a->size = expand_expr(ctx, a->size);
             for (int i = 0; i < a->element_count; i++)
-                a->elements[i] = expand_expr(ctx, a->elements[i]);
+                a->elements[i] = expand_expr_part(ctx, a->elements[i], type_arg);
             return node;
         }
         case IRON_NODE_CONSTRUCT: {
@@ -824,7 +918,13 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_RC: {
             Iron_RcExpr *rc = (Iron_RcExpr *)node;
-            rc->inner = expand_expr(ctx, rc->inner);
+            rc->inner = expand_expr_part(ctx, rc->inner, type_arg);
+            return node;
+        }
+        case IRON_NODE_WEAK_RC_NULL: {
+            Iron_WeakRcNullExpr *w = (Iron_WeakRcNullExpr *)node;
+            if (type_arg && w->is_alloc_form)
+                w->alloc_inner = expand_expr_part(ctx, w->alloc_inner, true);
             return node;
         }
         case IRON_NODE_SPAWN: {
@@ -960,10 +1060,28 @@ static bool comptime_error(ExpandCtx *ctx, Iron_Node *n) {
     const char *msg = "compile-time error";
     if (c->arg_count == 1 && c->args[0] && c->args[0]->kind == IRON_NODE_STRING_LIT)
         msg = ((Iron_StringLit *)c->args[0])->value;
+    /* Outside a loop over fields, a default body speaks of the object it was
+     * copied into, and an instance of the types it was made for. */
+    Iron_Span at = n->span;
+    if (ctx->field) {
+        at = ctx->field->span;
+    } else if (ctx->allow_fields_builder) {
+        Iron_ObjectDecl *od = find_object(ctx->program, ctx->current_type);
+        if (od) at = od->span;
+    }
+    const char *help = "this error was selected during compile-time reflection expansion";
+    int count = 0;
+    const char *const *args = iron_generics_argument_texts(ctx->instance, &count);
+    if (args && count > 0) {
+        Iron_StrBuf sb = iron_strbuf_create(160);
+        iron_strbuf_appendf(&sb, "%s, for the type%s ", help, count > 1 ? "s" : "");
+        for (int i = 0; i < count; i++)
+            iron_strbuf_appendf(&sb, "%s%s", i ? ", " : "", args[i]);
+        help = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb), sb.len);
+        iron_strbuf_free(&sb);
+    }
     iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
-                   IRON_ERR_COMPTIME_ERROR,
-                   ctx->field ? ctx->field->span : n->span, msg,
-                   "this error was selected during compile-time reflection expansion");
+                   IRON_ERR_COMPTIME_ERROR, at, msg, help);
     ctx->changed++;
     return true;
 }
@@ -993,7 +1111,9 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
             inner.field = field;
             inner.field_index = i;
             expand_block(&inner, copy);
-            ctx->changed += inner.changed + 1;
+            /* `inner` went on from the count of this one: it is the suffix of
+             * a generated name too. */
+            ctx->changed = inner.changed + 1;
             /* Each iteration owns its locals and runs its defers on exit. */
             arrput(*out, copy);
         }
@@ -1295,15 +1415,17 @@ int iron_expand_reflection(Iron_Program *program, Iron_Arena *arena,
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *d = program->decls[i];
         Iron_Node *body = NULL;
-        const char *current_type = NULL;
+        const char *current_type = NULL, *instance = NULL;
         if (d && d->kind == IRON_NODE_FUNC_DECL) {
             Iron_FuncDecl *f = (Iron_FuncDecl *)d;
             /* Interface templates containing Self wait for synthesis. */
             body = f->body;
+            instance = f->name;
         } else if (d && d->kind == IRON_NODE_METHOD_DECL) {
             Iron_MethodDecl *m = (Iron_MethodDecl *)d;
             body = m->body;
             current_type = m->type_name;
+            instance = m->method_name;
         }
         if (!body) continue;
         ExpandCtx ctx;
@@ -1312,6 +1434,7 @@ int iron_expand_reflection(Iron_Program *program, Iron_Arena *arena,
         ctx.arena = arena;
         ctx.diags = diags;
         ctx.current_type = current_type;
+        ctx.instance = instance;
         if (!index) index = iron_object_index_new(program->decls, program->decl_count);
         else iron_object_index_sync(index, program->decls, program->decl_count);
         ctx.defer_unresolved = iron_generics_is_template(index, d);

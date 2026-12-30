@@ -19,7 +19,7 @@ func resident_kb() -> Int {
 
 func main() -> Int32 {
     Window.set_trace_log_level(TraceLogLevel.ERROR)
-    Window.init(Int32(320), Int32(240), "resource_lifetimes")
+    Window.init(Int32(320), Int32(240), "resource_lifetimes").expect("Window.init")
     val loops = 400
     val warm_up = 100
     val fs = "#version 330\nin vec2 fragTexCoord;\nin vec4 fragColor;\nuniform sampler2D texture0;\nout vec4 finalColor;\nvoid main() \{ finalColor = texture(texture0, fragTexCoord) * fragColor; \}\n"
@@ -29,13 +29,13 @@ func main() -> Int32 {
     for i in range(loops) {
         if i == warm_up { before = resident_kb() }
         val img = Image.checked(Int32(128), Int32(128), Int32(8), Int32(8), RED, BLUE)
-        val tex = Image.to_texture(img)
-        val cols = img.load_colors()
+        val tex = Image.to_texture(img).expect("Image.to_texture")
+        val cols = img.load_colors().expect("load_colors")
         if cols.len() == 16384 and tex.is_valid() { checks = checks + 1 }
-        val rt = RenderTexture.load(Int32(128), Int32(128))
-        val sh = Shader.load_from_memory("", fs)
-        val font = Font.load_ex("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", Int32(24), cps)
-        val wave = Wave.load("tests/assets/bounce.wav")
+        val rt = RenderTexture.load(Int32(128), Int32(128)).expect("RenderTexture.load")
+        val sh = Shader.load_from_memory("", fs).expect("Shader.load_from_memory")
+        val font = Font.load_ex("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", Int32(24), cps).expect("Font.load_ex")
+        val wave = Wave.load("tests/assets/bounce.wav").expect("Wave.load")
         val mesh = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
         val model = Model.from_mesh(mesh)
         Draw.begin_texture_mode(rt)
@@ -45,7 +45,7 @@ func main() -> Int32 {
         Draw.end_shader_mode()
         font.draw_ex("Ação {i}", Vector2(Float32(2.0), Float32(2.0)), Float32(24.0), Float32(1.0), WHITE)
         Draw.end_texture_mode()
-        val label = Text.to_upper("row {i}")
+        val label = Text.to_pascal("row {i}")
         if label.len() > 0 and font.is_valid() and sh.is_valid() and wave.is_valid() { checks = checks + 1 }
         model.unload()
         wave.unload()
