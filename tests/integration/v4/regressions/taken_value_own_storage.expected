@@ -1,0 +1,13 @@
+send 0 10
+total 10
+send 1 10
+total 1010
+send 2 10
+total 2010
+send 3 0
+file 4 40
+file 5 50
+send 6 60
+send 7 70
+send 8 80
+send 9 90

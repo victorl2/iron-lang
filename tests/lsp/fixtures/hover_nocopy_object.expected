@@ -1,5 +1,5 @@
 ```iron
-val handle: FileHandle
+val handle: LocalHandle
 ```
 
 nocopy: yes

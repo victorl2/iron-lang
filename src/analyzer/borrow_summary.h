@@ -143,7 +143,18 @@ typedef struct Iron_BorrowGlobal {
     uint64_t         hands;
 } Iron_BorrowGlobal;
 
-typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE } Iron_TaskFactKind;
+/* READS and WRITES: a task the function may leave running, or that a
+ * function value it makes may start, reads (writes) an object of the named
+ * type which the caller may hold too: one it reached through what it was
+ * given, or one it hands back (#2555, #2557). LOCKED: it does so, reading
+ * or writing, under a lock the caller gave it or a global one. The RESULT forms say the same
+ * of the one task whose handle is the function's result: an `await` of the
+ * result ends it. */
+typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE, IRON_TASK_READS,
+               IRON_TASK_WRITES, IRON_TASK_LOCKED,
+               IRON_TASK_RESULT_READS, IRON_TASK_RESULT_WRITES, IRON_TASK_RESULT_LOCKED } Iron_TaskFactKind;
+static inline bool iron_task_fact_object(Iron_TaskFactKind k) { return k >= IRON_TASK_READS; }
+static inline bool iron_task_fact_result(Iron_TaskFactKind k) { return k >= IRON_TASK_RESULT_READS; }
 typedef struct {
     Iron_TaskFactKind kind;
     const char *name;

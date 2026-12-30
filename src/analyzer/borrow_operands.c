@@ -3174,7 +3174,7 @@ static bool type_in_stub(const Iron_Type *t, int depth) {
              * stub declares its types as well, #1770): a type of another
              * library or of the standard library is one the consumer may
              * not have. */
-            if (iron_borrow_is_library_stub(file) || iron_stdlib_origin_classify(file) == 1)
+            if (iron_origin_is_other_library(file) || iron_origin_is_standard(file))
                 return false;
             const Iron_Program *program = iron_borrow_structural_program();
             for (int i = 0; program && i < program->decl_count; i++)
@@ -3704,8 +3704,10 @@ static const Iron_Node *stub_global(const char *file, const char *name, size_t l
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
         const char *n = is_global_decl(d) ? global_name(d) : NULL;
+        /* (Two globals of one name in a program are an error, E0201.) */
         if (n && d->span.filename && strlen(n) == len && memcmp(n, name, len) == 0 &&
-            strcmp(d->span.filename, file) == 0)
+            (iron_origin_in_slice() ? !iron_origin_is_standard(d->span.filename)
+                                    : strcmp(d->span.filename, file) == 0))
             return d;
     }
     return NULL;
@@ -3740,7 +3742,7 @@ static const Iron_Node *stub_signature(const char *file, const char *iface, size
         if (!d || d->kind != IRON_NODE_INTERFACE_DECL || !d->span.filename) continue;
         const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)d;
         if (!id->name || strlen(id->name) != ilen || memcmp(id->name, iface, ilen) != 0 ||
-            strcmp(d->span.filename, file) != 0)
+            (!iron_origin_in_slice() && strcmp(d->span.filename, file) != 0))
             continue;
         for (int k = 0; k < id->method_count; k++) {
             const Iron_Node *sig = id->method_sigs[k];
@@ -4211,6 +4213,10 @@ static bool stub_changes(const Iron_Node *decl, Iron_OperandWrite **found) {
  * instance of a generic type of the library made for this program, the
  * copy of an interface's default method in a type of this program. */
 static bool stated_by(const Iron_Node *d, const char *file) {
+    /* In a slice, all of the program: what is not as it was when the list was
+     * written has made the list's own file one of those in full. */
+    if (iron_origin_in_slice())
+        return d->span.filename && !iron_origin_is_standard(d->span.filename);
     if (!d->span.filename || strcmp(d->span.filename, file) != 0) return false;
     return iron_borrow_decl_is_foreign(d) || is_stub_blocks(d);
 }

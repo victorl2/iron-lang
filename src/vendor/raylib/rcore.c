@@ -1875,9 +1875,17 @@ void SetConfigFlags(unsigned int flags)
 void SetTraceLogLevel(int logType) { logTypeLevel = logType; }
 
 // Show trace log messages (LOG_INFO, LOG_WARNING, LOG_ERROR, LOG_DEBUG)
+// Iron: the shim keeps the warnings of a call that can fail, whatever level the program shows (#1888)
+extern void iron_raylib_log(int logType, const char *text, va_list args);
+
 void TraceLog(int logType, const char *text, ...)
 {
 #if SUPPORT_TRACELOG
+    va_list heard;
+    va_start(heard, text);
+    iron_raylib_log(logType, text, heard);
+    va_end(heard);
+
     // Message has level below current threshold, don't emit
     if ((logType < logTypeLevel) || (text == NULL)) return;
 
