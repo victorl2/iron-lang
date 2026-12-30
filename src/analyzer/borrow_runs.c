@@ -116,6 +116,17 @@ static bool matters_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT) {
         const Iron_Node *callee = iron_borrow_call_target(m->table, n);
         if (callee && code_matters(m->table, callee, m->depth + 1)) m->found = true;
+        /* `self.l.forEach(up)`: the call may run what it is given (#3897). */
+        Iron_Node **args = n->kind == IRON_NODE_CALL          ? ((const Iron_CallExpr *)n)->args
+                           : n->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)n)->args
+                                                              : ((const Iron_ConstructExpr *)n)->args;
+        int argc = n->kind == IRON_NODE_CALL          ? ((const Iron_CallExpr *)n)->arg_count
+                   : n->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)n)->arg_count
+                                                      : ((const Iron_ConstructExpr *)n)->arg_count;
+        for (int i = 0; i < argc && !m->found; i++) {
+            const Iron_Node *f = args[i] && args[i]->kind == IRON_NODE_IDENT ? iron_borrow_function_value(args[i]) : NULL;
+            if (f && f->kind == IRON_NODE_FUNC_DECL && code_matters(m->table, f, m->depth + 1)) m->found = true;
+        }
     }
     /* A value it makes, copies or ends may run a block that does. */
     if (t && !m->found && !(sym && sym->name && strcmp(sym->name, "self") == 0)) {

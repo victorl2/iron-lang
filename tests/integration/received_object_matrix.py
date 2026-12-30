@@ -257,7 +257,7 @@ def cells():
 # does not follow what a function value returns. The same programs with a field
 # in place of the channel are refused as well. A cell that is accepted is to be
 # taken off.
-UNPROVEN = ('function_returns_it.*.named.*', 'function_returns_it_there.*.named.*', 'mapped.*.named.*')
+UNPROVEN = ('function_returns_it.*.named.*', 'function_returns_it_there.*.named.*')
 
 
 def refused_though_correct(name):

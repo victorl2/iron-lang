@@ -600,6 +600,52 @@ cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "kept: w
 kept_with "c.v += 1" "b.m.lock().set(c)"
 "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "kept: a warm cache rejected the first program"; }
 
+# ── A function given by name to a method of a list (#3897) ─────────────────
+# `main` and `work` are what they were: what `work` does with an element is said
+# by the function it calls. In the second round a `drop` block makes the call.
+staged_with() {   # $1: the body of `deep`, $2: what the task runs
+    cat > src/main.iron <<IRON
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Ends {
+    val l: [shared Cell]
+    init(l: [shared Cell]) { self.l = l.copy() }
+    drop { self.l.forEach(work) }
+}
+var cur = shared Cell(0)
+func peek() -> Int { return cur.v }
+func deep(c: shared Cell) { $1 }
+func work(c: shared Cell) { deep(c) }
+func main() {
+    val c = shared Cell(0)
+    $3
+    val xs = [c]
+    val t = spawn("t") {
+        $2
+        return 1
+    }
+    println("{peek()}")
+    println("{await t}")
+}
+IRON
+}
+for run in 'xs.forEach(work)' 'val e = Ends(xs.copy())'; do
+    for way in 'val x = c.v|c.v += 1|cur = c' 'c.v += 1|cur = c|'; do
+        IFS='|' read -r fine wrong before <<< "${way}"
+        staged_with "${fine}" "${run}" "${before}"
+        "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "staged: the first program was rejected"; }
+        staged_with "${wrong}" "${run}" "${before}"
+        "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "staged: uncached, accepted"
+        grep -qE 'E0379|E0380' plain.txt || { cat plain.txt; fail "staged: uncached, no E0379"; }
+        "${IRON}" check > warm.txt 2>&1 && fail "staged: a warm cache accepted"
+        cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "staged: warm and uncached differ"; }
+        staged_with "${fine}" "${run}" "${before}"
+        "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "staged: a warm cache rejected the first program"; }
+    done
+done
+
 # ── Only the command line changes ─────────────────────────────────────────
 # The program is accepted with the checker off, and has an error with it on.
 ended_with "impl Step "
