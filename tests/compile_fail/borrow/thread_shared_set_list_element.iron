@@ -1,0 +1,13 @@
+-- B7: a set changed through a list element may be the set the code beside the
+-- task changes (#2439).
+//iron:borrow
+func main() {
+    val s = shared Set[Int]()
+    val all = [s]
+    val t = spawn("t") {
+        val fresh = all[0].add(1)
+    }
+    val again = s.add(2)
+    await t
+    println("{s.len()}")
+}
