@@ -5160,7 +5160,11 @@ naming it (6.8): its `copy()` copies each part, as an object's does. An object d
 object` when it is public, in that order) cannot be
 copied. Giving a second owner an existing value by assignment, return or
 storage is an error (`E0286`), which is how `Box`, `Channel`, `Mutex`,
-`RWLock`, `FileHandle` and raylib resources (9.13) guarantee a single owner. A list of `nocopy`
+`RWLock`, `FileHandle` and raylib resources (9.13) guarantee a single owner.<!-- unreleased -->
+Returning a local the function owns moves it to the caller, including a
+`nocopy` local. A parameter, global, field, loop variable or captured
+binding stays with its owner. So does a local `var` named by a pending
+`defer`. Returning one of those by name would copy it.<!-- /unreleased --> A list of `nocopy`
 objects moves its elements (`take()`, `pop()`, `remove()`) and lends them
 (field reads, `for`, methods), but anything that would duplicate one is
 `E0286` too: `copy()`, a slice, `filter`, and binding an element or a
