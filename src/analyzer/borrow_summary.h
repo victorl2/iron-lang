@@ -55,6 +55,7 @@ typedef enum {
 #define IRON_BORROW_HANDS_OUT_OF    ((uint64_t)1 << 61)   /* the result is a handle found in it */
 #define IRON_BORROW_ANY_FIELD "*"
 #define IRON_BORROW_HANDS_SLOTS     61
+#define IRON_BORROW_SENDS_GLOBAL    ((uint64_t)1 << 63)
 /* The bit of a parameter in `hands`, `receives` and `sends`: the last one is
  * shared by every parameter past it. */
 static inline uint64_t iron_borrow_hands_bit(int slot) {
@@ -140,7 +141,8 @@ typedef struct Iron_BorrowParamSummary {
      * this one. */
     uint64_t    hands_channel;
     /* The parameters on a channel of which the function sends an object that
-     * this one is or leads to. */
+     * this one is or leads to; its own bit when the channel is reached from it
+     * too, and IRON_BORROW_SENDS_GLOBAL for the channel of a global. */
     uint64_t    sends;
     /* What it leads to may end with a lock or a channel that another
      * parameter or the result holds: the function put it there, and a `drop`
