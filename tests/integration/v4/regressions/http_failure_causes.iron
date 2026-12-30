@@ -44,6 +44,7 @@ func show(e: HttpError) -> String {
         HttpError.Send(n, message, sent) -> return "Send({errno_name(n)}, message {message != ""}, sent {sent >= 0})"
         HttpError.Receive(status, n, message) -> return "Receive({status}, {errno_name(n)}, message {message != ""})"
         HttpError.TimedOut(phase, status, timeout) -> return "TimedOut({phase}, {status}, {timeout})"
+        HttpError.Cancelled(phase, status) -> return "Cancelled({phase}, {status})"
         HttpError.Truncated(status, received) -> return "Truncated({status}, {received})"
         HttpError.Malformed(status, what) -> return "Malformed({status}, {what})"
         HttpError.UnsupportedTransfer(status) -> return "UnsupportedTransfer({status})"

@@ -24,7 +24,12 @@
 #endif
 
 #if defined(__linux__) && !defined(IRON_SCHED_PARK_COND)
-#include <linux/futex.h>
+/* Not <linux/futex.h>: musl, which the runtime bundles are compiled against,
+ * has no kernel headers. The numbers are the kernel's interface. */
+#ifndef FUTEX_WAIT_PRIVATE
+#define FUTEX_WAIT_PRIVATE 128
+#define FUTEX_WAKE_PRIVATE 129
+#endif
 #define SCHED_FUTEX 1
 #else
 #define SCHED_FUTEX 0
@@ -126,6 +131,16 @@ static const char *sched_name(const SchedThread *t, char *buf, size_t cap) {
     return buf;
 }
 
+#ifdef IRON_TASKS_VIRTUAL
+/* What a virtual thread waits for (iron_tasks_impl.h). */
+static const char SCHED_LOCK_OF[] = "a lock held by";
+static bool vt_waits_for(const char *what, const char *name);
+static void vt_print_waits(void);
+static void sched_print_why(const char *what, const char *name) {
+    fprintf(stderr, what == SCHED_LOCK_OF ? "%s %s\n" : name ? "%s \"%s\"\n" : "%s\n", what, name);
+}
+#endif
+
 __attribute__((cold)) static void sched_deadlock(void) {
     char a[32], b[32];
     fflush(stdout);
@@ -146,11 +161,18 @@ __attribute__((cold)) static void sched_deadlock(void) {
         } else if (t->on == SCHED_ON_THREAD) {
             fprintf(stderr, "%s to end\n", sched_name((const SchedThread *)t->addr, b, sizeof(b)));
         } else if (t->why) {
+#ifdef IRON_TASKS_VIRTUAL
+            sched_print_why(t->why, t->why_name);
+            continue;
+#endif
             fprintf(stderr, t->why_name ? "%s \"%s\"\n" : "%s\n", t->why, t->why_name);
         } else {
             fprintf(stderr, "a signal from another thread\n");
         }
     }
+#ifdef IRON_TASKS_VIRTUAL
+    vt_print_waits();
+#endif
     fflush(stderr);
     abort();
 }
@@ -378,10 +400,20 @@ static void sched_wake(SchedOn on, const void *addr, bool all) {
 }
 
 void iron_sched_why_slow(const char *what, const char *name) {
+#ifdef IRON_TASKS_VIRTUAL
+    if (vt_waits_for(what, name)) return;
+#endif
     if (!t_sched) return;
     t_sched->why = what;
     t_sched->why_name = name;
 }
+
+/* The locks of virtual threads are not the system's and need less of this. */
+#ifdef IRON_TASKS_VIRTUAL
+#define SCHED_SYSTEM_LOCKS __attribute__((unused))
+#else
+#define SCHED_SYSTEM_LOCKS
+#endif
 
 /* ── Locks ───────────────────────────────────────────────────────────────── */
 
@@ -441,7 +473,7 @@ static bool sched_mutex_unlock(pthread_mutex_t *m) {
 
 /* 1: took it, with *rc; 0: not scheduled. A lock this thread holds for
  * writing goes to the system, which reports it. */
-static bool sched_rwlock_lock(pthread_rwlock_t *l, bool write, int *rc) {
+SCHED_SYSTEM_LOCKS static bool sched_rwlock_lock(pthread_rwlock_t *l, bool write, int *rc) {
     SchedThread *self = iron_sched_on ? t_sched : NULL;
     if (!self) return false;
     sched_point(false);
@@ -463,7 +495,7 @@ static bool sched_rwlock_lock(pthread_rwlock_t *l, bool write, int *rc) {
     return true;
 }
 
-static bool sched_rwlock_unlock(pthread_rwlock_t *l, int *rc) {
+SCHED_SYSTEM_LOCKS static bool sched_rwlock_unlock(pthread_rwlock_t *l, int *rc) {
     if (!iron_sched_on || !t_sched) return false;
     *rc = pthread_rwlock_unlock(l);
     sched_let_go(t_sched, l);
@@ -473,14 +505,17 @@ static bool sched_rwlock_unlock(pthread_rwlock_t *l, int *rc) {
 
 /* ── Conditions and time ─────────────────────────────────────────────────── */
 
+static uint64_t sched_deadline_ns(int64_t ns) {
+    if (ns <= 0) return s_sched_now;
+    if ((uint64_t)ns > UINT64_MAX / 2 - s_sched_now) return UINT64_MAX / 2;
+    return s_sched_now + (uint64_t)ns;
+}
 static uint64_t sched_deadline(int64_t ms) {
-    if (ms <= 0) return s_sched_now;
-    if ((uint64_t)ms > (UINT64_MAX / 2 - s_sched_now) / 1000000u) return UINT64_MAX / 2;
-    return s_sched_now + (uint64_t)ms * 1000000u;
+    return sched_deadline_ns(ms > INT64_MAX / 1000000 ? INT64_MAX : ms * 1000000);
 }
 
 /* timeout_ms < 0: no limit. *expired when the limit ended the wait. */
-static bool sched_cond_wait(pthread_cond_t *c, pthread_mutex_t *m, int64_t timeout_ms,
+SCHED_SYSTEM_LOCKS static bool sched_cond_wait(pthread_cond_t *c, pthread_mutex_t *m, int64_t timeout_ms,
                             bool *expired) {
     SchedThread *self = iron_sched_on ? t_sched : NULL;
     if (!self) return false;
@@ -499,11 +534,11 @@ static void sched_cond_signal(pthread_cond_t *c, bool all) {
     if (iron_sched_on && t_sched) sched_wake(SCHED_ON_COND, c, all);
 }
 
-bool iron_sched_sleep_ms(int64_t ms) {
+bool iron_sched_sleep_ns(int64_t ns) {
     SchedThread *self = iron_sched_on ? t_sched : NULL;
     if (!self) return false;
-    if (ms <= 0) { sched_point(false); return true; }
-    sched_waits(self, SCHED_ON_TIME, NULL, sched_deadline(ms));
+    if (ns <= 0) { sched_point(false); return true; }
+    sched_waits(self, SCHED_ON_TIME, NULL, sched_deadline_ns(ns));
     sched_wait(self);
     return true;
 }

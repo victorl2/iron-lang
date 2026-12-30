@@ -1,6 +1,7 @@
 -- #1522: where the keep-alive of an operand costs something and where it
 -- does not. borrow_operands_memcheck.sh reads the generated C: a function
 -- named quiet_* has no retain and no pin, a function named kept_* has one.
+import atomic
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 func width(k: String, n: Int) -> Int { return k.len() + n }
 func total(xs: [String], n: Int) -> Int { return xs.len() + n }
@@ -176,6 +177,11 @@ func quiet_callee_reads(s: String, n: Int) -> Int {
     val u = s.upper()
     println("{u} {n}")
     return u.len() + s.count("n")
+}
+-- The built-in functions on numbers change nothing.
+func quiet_callee_limits(s: String, n: Int) -> Int {
+    val a = min(max(n, 1), 9) + abs(clamp(n, -3, 3))
+    return s.len() + a
 }
 func quiet_callee_counts(h: shared Shelf, s: String) -> Int {
     h.count = h.count + s.len()
@@ -856,6 +862,186 @@ func kept_guard_entry_put(v: shared Vault) -> Int { return case_puts(v.box, 3) }
 func kept_guard_implementor_stored(v: shared Vault) -> Int { return case_implementor(v.box, 3) }
 func kept_guard_handle_replaced(v: shared Vault) -> Int { return case_ends_handle(v.box) }
 func kept_guard_field_assigned(v: shared Vault, other: shared Vault) -> Int { return case_field(v.box, other, 3) }
+-- #3497: a function that changes a place of somebody else counts a handle it
+-- was lent only when it reads the handle, or something it read out of it, at
+-- the change or after it. A number counts too: a native may work at it.
+func quiet_param_read_before(h: shared Shelf) -> Int {
+    if h.count > 100 { return 0 }
+    g = name(1)
+    return 1
+}
+func quiet_param_one_branch(h: shared Shelf, n: Int) -> Int {
+    if n > 100 {
+        g = name(n)
+        return 1
+    }
+    return h.count
+}
+func kept_param_read_after(h: shared Shelf) -> Int {
+    g = name(1)
+    return h.count
+}
+func kept_param_number_after(h: shared Shelf) -> Int {
+    val n = h.count
+    g = name(1)
+    return n
+}
+func count_into(h: shared Shelf, var n: Int) { n = h.count }
+func kept_param_number_handed_back(h: shared Shelf) -> Int {
+    var n = 0
+    count_into(h, n)
+    g = name(1)
+    return n
+}
+func kept_param_given_on(h: shared Shelf) -> Int { return h.rename() }
+func kept_param_next_round(h: shared Shelf, n: Int) -> Int {
+    for i in range(n) {
+        if h.count > 100 { return 0 }
+        g = name(i)
+    }
+    return 1
+}
+-- #3526: a handle that every caller holds for the call is not counted again:
+-- a variable of the caller, a parameter the caller holds, a temporary, and a
+-- `val` field of the receiver, when nothing replaces such an object whole.
+func quiet_held_by_local(h: shared Shelf) -> Int {
+    g = name(1)
+    return h.count
+}
+func quiet_held_by_caller_of_caller(h: shared Shelf) -> Int {
+    g = name(1)
+    return quiet_held_by_local(h) + h.count
+}
+func quiet_held_field(h: shared Shelf) -> Int {
+    g = name(1)
+    return h.count
+}
+nocopy object Cabinet {
+    val shelf: shared Shelf
+    init(shelf: shared Shelf) { self.shelf = shelf }
+    readonly func quiet_receiver() -> Int { return quiet_held_field(self.shelf) }
+}
+-- One caller that lends what a place holds is enough to count it, and so is
+-- an object of the kind that is replaced where it lies.
+func kept_not_held(h: shared Shelf) -> Int {
+    g = name(1)
+    return h.count
+}
+nocopy object Cupboard {
+    val shelf: shared Shelf
+    init(shelf: shared Shelf) { self.shelf = shelf }
+    readonly func lend() -> Int { return kept_replaced_whole(self.shelf) }
+}
+var g_cupboard = Cupboard(shared Shelf())
+func kept_replaced_whole(h: shared Shelf) -> Int {
+    g_cupboard = Cupboard(shared Shelf())
+    return h.count
+}
+-- The guard of a lock that stays takes no count of it, and a handle read under
+-- the lock and let go under it none either.
+nocopy object Locker {
+    val shelf: Mutex[shared Shelf]
+    var spare: Mutex[shared Shelf]
+    init() {
+        self.shelf = Mutex(shared Shelf())
+        self.spare = Mutex(shared Shelf())
+    }
+    readonly func quiet_lock() -> Int {
+        val held = self.shelf.lock()
+        return held.get().next()
+    }
+    func kept_lock() -> Int {
+        val held = self.spare.lock()
+        val before = held.get()
+        held.set(shared Shelf())
+        return before.count
+    }
+}
+func param_places(s: shared Shelves) -> Int {
+    return kept_param_read_after(s.other) + kept_param_number_after(s.other) +
+           kept_param_number_handed_back(s.other) + kept_param_given_on(s.other) +
+           kept_param_next_round(s.other, 2) + kept_not_held(s.other)
+}
+-- A call through a `val` field of a value the function holds a copy of: the
+-- copy counts the handle. A field that may be written is counted again.
+object Shelves {
+    val fixed: shared Shelf
+    var other: shared Shelf
+    init(fixed: shared Shelf, other: shared Shelf) {
+        self.fixed = fixed
+        self.other = other
+    }
+}
+-- #3508: a view of bytes beside a parameter that may be the same place is
+-- pinned over what may free or move the bytes of a String or a list of
+-- them, and not over a change of other numbers.
+object Log {
+    var marks: [Int]
+    var seen: Float
+    init() {
+        self.marks = []
+        self.seen = 0.0
+    }
+    func note(n: Int) {
+        self.marks.push(n)
+        if self.marks.len() > 9 { self.marks = [n] }
+        self.seen += 1.0
+    }
+}
+object Page {
+    var title: String
+    init(i: Int) { self.title = name(i) }
+}
+func quiet_view_numbers(text: Bytes, var out: [Int]) -> Int {
+    out.push(1)
+    out = [2]
+    return Int(text[0])
+}
+func quiet_view_object(text: Bytes, var log: Log) -> Int {
+    log.note(3)
+    log = Log()
+    return Int(text[0])
+}
+func quiet_view_atomic(text: Bytes, hits: AtomicInt, var out: [Int]) -> Int {
+    out.push(hits.add(1))
+    return Int(text[0])
+}
+func quiet_view_lock(text: Bytes, m: Mutex[shared Log], var out: [Int]) -> Int {
+    val g = m.lock()
+    out.push(g.get().marks.len())
+    return Int(text[0])
+}
+func kept_view_byte_list(text: Bytes, var out: [UInt8]) -> Int {
+    out.push(1)
+    return Int(text[0])
+}
+func kept_view_text(text: Bytes, var page: Page) -> Int {
+    page.title = name(4)
+    return Int(text[0])
+}
+func kept_view_optional_text(text: Bytes, var note: String?) -> Int {
+    note = null
+    return Int(text[0])
+}
+func kept_view_object_with_text(text: Bytes, var pages: [Page]) -> Int {
+    pages.clear()
+    return Int(text[0])
+}
+func kept_view_handle(text: Bytes, var page: shared Page) -> Int {
+    page = shared Page(5)
+    return Int(text[0])
+}
+func kept_view_function_value(text: Bytes, f: func() -> Void) -> Int {
+    f()
+    return Int(text[0])
+}
+func kept_view_implementor(text: Bytes, var k: Kept) -> Int {
+    k = Unlined(4)
+    return Int(text[0])
+}
+func quiet_pin_val_field(s: Shelves) -> Int { return s.fixed.rename() }
+func kept_pin_var_field(s: Shelves) -> Int { return s.other.rename() }
+func kept_pin_behind_handle(s: shared Shelves) -> Int { return s.fixed.rename() }
 
 -- A list that is a parameter is one value wherever the function names it:
 -- a loop over it inside a loop over it, or an operand held inside a held
@@ -918,7 +1104,7 @@ func main() {
             kept_interface_element_get(bd, func() { bd.gauges[1] = Tank([8, 9]) }) +
             kept_interface_element_for_variable(bd, func() {})
     println("{e}")
-    val c = quiet_callee_reads(g, 1) + quiet_callee_counts(h, g) + quiet_callee_local_values(g, 3) +
+    val c = quiet_callee_reads(g, 1) + quiet_callee_limits(g, 1) + quiet_callee_counts(h, g) + quiet_callee_local_values(g, 3) +
             kept_callee_assigns_global(g) + kept_callee_assigns_field(h, h.label) +
             kept_callee_runs_function(g, func() {}) + quiet_list_to_reader(h) + kept_list_to_writer(h)
     val y = shared Yard()
@@ -975,5 +1161,34 @@ func main() {
             kept_guard_entry_put(vt) + kept_guard_implementor_stored(vt) + kept_guard_handle_replaced(vt) +
             kept_guard_field_assigned(vt, shared Vault())
     println("{gp} {spare_kept.worth()}")
+    val hits = AtomicInt.new(3)
+    val open = AtomicBool.new(false)
+    open.set(hits.add(2) == 5 and hits.compare_and_set(5, 6))
+    val ph = quiet_param_read_before(h) + quiet_param_one_branch(h, 1) + kept_param_read_after(h) +
+            kept_param_number_after(h) + kept_param_number_handed_back(h) + kept_param_given_on(h) + kept_param_next_round(h, 2)
+    val shelves = Shelves(h, shared Shelf())
+    val pf = quiet_pin_val_field(shelves) + kept_pin_var_field(shelves) + kept_pin_behind_handle(shared shelves.copy())
+    println("{ph} {pf} {hits.get()} {open.get()}")
+    val cabinet = Cabinet(h)
+    val hb = quiet_held_by_local(h) + quiet_held_by_local(shared Shelf()) + quiet_held_by_caller_of_caller(h) +
+            cabinet.quiet_receiver() + kept_not_held(h) + g_cupboard.lend() + param_places(shared Shelves(h, h))
+    println("{hb}")
+    var locker = Locker()
+    println("{locker.quiet_lock() + locker.kept_lock()}")
+    val words = name(7)
+    var log = Log()
+    var pages = [Page(1)]
+    var page = Page(2)
+    var held = shared Page(3)
+    var note: String? = name(8)
+    var bytes: [UInt8] = []
+    val locked = Mutex(shared Log())
+    val vw = quiet_view_numbers(words.bytes(), marks) + quiet_view_object(words.bytes(), log) +
+            quiet_view_atomic(words.bytes(), hits, marks) + quiet_view_lock(words.bytes(), locked, marks) +
+            kept_view_byte_list(words.bytes(), bytes) + kept_view_text(words.bytes(), page) +
+            kept_view_optional_text(words.bytes(), note) + kept_view_object_with_text(words.bytes(), pages) +
+            kept_view_handle(words.bytes(), held) + kept_view_function_value(words.bytes(), func() { }) +
+            kept_view_implementor(words.bytes(), spare_kept)
+    println("{vw}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }

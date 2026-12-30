@@ -32,7 +32,9 @@ count = body("count")
 for needle in ("Iron_Tree_eq(", "Iron_Tree_free(", "Iron_Tree_drop(", "iron_match_hold", "iron_match_unhold"):
     if needle in count:
         sys.exit(f"Iron_count still contains {needle}")
-if ".tag == " not in count or ".tag != " not in count:
+# (Tree is kept without a tag: its first child says which variant it is.)
+tag = r"\(\(_v\d+\)\.data\.Node\._0 \? Iron_Tree_TAG_Node : Iron_Tree_TAG_Empty\)"
+if not re.search(tag + " == " + tag, count) or not re.search(tag + " != " + tag, count):
     sys.exit("Iron_count no longer compares tags")
 if "Iron_Name_eq(" not in body("label"):
     sys.exit("Iron_label compares a value with a payload without Iron_Name_eq")

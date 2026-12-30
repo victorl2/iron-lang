@@ -14,8 +14,19 @@
 /* Room for any path the system accepts (PATH_MAX on Linux is 4096). */
 #define IRON_TLS_NAME_MAX 4097
 
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot tls_last_slot;
+#define tls_last (*(Iron_TlsError *)iron_task_slot(&tls_last_slot, sizeof(Iron_TlsError)))
+#else
 static _Thread_local Iron_TlsError tls_last;
+#endif
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct { char text[IRON_TLS_NAME_MAX]; } TlsLastName;
+static IronTaskSlot tls_last_name_slot;
+#define tls_last_name (((TlsLastName *)iron_task_slot(&tls_last_name_slot, sizeof(TlsLastName)))->text)
+#else
 static _Thread_local char tls_last_name[IRON_TLS_NAME_MAX];
+#endif
 
 Iron_TlsError iron_tls_error_of_kind(int kind) {
     Iron_TlsError error;
@@ -60,6 +71,7 @@ int64_t iron_tls_error_code(const Iron_TlsError *error) {
         case IRON_TLS_WRITE:            return IRON_ERR_TLS_IO;
         case IRON_TLS_CLOSED_BY_PEER:   return IRON_ERR_TLS_CLOSED;
         case IRON_TLS_TIMED_OUT:        return IRON_ERR_NET_TIMEOUT;
+        case IRON_TLS_CANCELLED:        return IRON_ERR_NET_CANCELLED;
         case IRON_TLS_OUT_OF_MEMORY:    return IRON_ERR_NET_NO_MEMORY;
         default:                        return IRON_ERR_TLS_IO;
     }
@@ -375,7 +387,7 @@ static int tls_queue_is_unexpected_eof(void) {
 #endif
 }
 
-enum { TLS_WAIT_READY = 0, TLS_WAIT_TIMEOUT = 1, TLS_WAIT_FAILED = 2 };
+enum { TLS_WAIT_READY = 0, TLS_WAIT_TIMEOUT = 1, TLS_WAIT_FAILED = 2, TLS_WAIT_CANCELLED = 3 };
 
 /* Waits until the socket can be read (or written). On TLS_WAIT_FAILED
  * *system_error is why poll failed. */
@@ -384,30 +396,40 @@ static int tls_wait(int64_t fd, int want_write, Iron_Deadline deadline,
     for (;;) {
         int remaining = Iron_deadline_remaining_ms(deadline);
         if (remaining <= 0) return TLS_WAIT_TIMEOUT;
+        if (iron_task_cancelled()) return TLS_WAIT_CANCELLED;
+        int slice = iron_task_wait_slice(remaining);
         iron_sched_refuse("a socket");
 #ifdef _WIN32
         WSAPOLLFD descriptor;
         descriptor.fd = (SOCKET)fd;
         descriptor.events = want_write ? POLLOUT : POLLIN;
         descriptor.revents = 0;
-        int result = WSAPoll(&descriptor, 1, remaining);
+        int result = WSAPoll(&descriptor, 1, slice);
         if (result == SOCKET_ERROR) {
             *system_error = tls_system_error();
             return TLS_WAIT_FAILED;
         }
 #else
+#ifdef IRON_TASKS_VIRTUAL
+        /* (what follows then finds it ready, or the time over, or goes on) */
+        if (iron_task_wait_fd((int)fd, want_write ? POLLOUT : POLLIN, remaining, NULL, NULL) != IRON_FD_SYSTEM)
+            slice = 0;
+#endif
         struct pollfd descriptor;
         descriptor.fd = (int)fd;
         descriptor.events = want_write ? POLLOUT : POLLIN;
         descriptor.revents = 0;
-        int result = poll(&descriptor, 1, remaining);
+        int result = poll(&descriptor, 1, slice);
         if (result < 0) {
             if (errno == EINTR) continue;
             *system_error = tls_system_error();
             return TLS_WAIT_FAILED;
         }
 #endif
-        if (result == 0) return TLS_WAIT_TIMEOUT;
+        if (result == 0) {
+            if (slice < remaining) continue;
+            return TLS_WAIT_TIMEOUT;
+        }
         return TLS_WAIT_READY;
     }
 }
@@ -417,6 +439,8 @@ static Iron_TlsError tls_wait_error(int waited, int kind, const char *phase,
                                     int64_t system_error) {
     if (waited == TLS_WAIT_TIMEOUT)
         return tls_error_detail(IRON_TLS_TIMED_OUT, phase);
+    if (waited == TLS_WAIT_CANCELLED)
+        return tls_error_detail(IRON_TLS_CANCELLED, phase);
     ERR_clear_error();
     return tls_error_take(kind, system_error, "waiting for the socket failed");
 }

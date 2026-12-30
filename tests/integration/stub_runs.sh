@@ -256,7 +256,7 @@ both() {
     { cat pre.iron; printf '%s\n' '//iron:borrow' 'func main() {'; cat; printf '%s\n' '}'; } > "${name}.iron"
     pack "${STUB}" "${name}"
     cat lib/src/lib.iron "${name}.iron" > vendored.iron
-    for mode in "" --borrow-check=on --borrow-check=strict; do
+    for mode in "--borrow-check=off" --borrow-check=on --borrow-check=strict; do
         for side in stub source; do
             if [ "${side}" = stub ]; then
                 "${IRONC}" check ${mode} --packed-source package.iron > check.log 2>&1
@@ -267,7 +267,7 @@ both() {
             if [ "${want}" = ok ]; then
                 # Strict mode has reports of its own; the rule on loops has none here.
                 grep -q '^error\[E0377\]' check.log && { cat check.log; fail "${name} ${side} ${mode}: E0377"; }
-                [ -n "${mode}" ] || [ "${rc}" = 0 ] || { cat check.log; fail "${name} ${side}: rejected"; }
+                [ "${mode}" != "--borrow-check=off" ] || [ "${rc}" = 0 ] || { cat check.log; fail "${name} ${side}: rejected"; }
             else
                 [ "${rc}" != 0 ] || fail "${name} ${side} ${mode}: accepted"
                 grep -q '^error\[E0377\]' check.log || { cat check.log; fail "${name} ${side} ${mode}: not E0377"; }
@@ -578,7 +578,7 @@ pack nostar.iron-stub more_than_the_list_keeps
 
 # A stub of format 8 has `all` alone, which does not say what the function
 # changes far from what it is given: anything (#2288).
-sed -e 's/^-- iron-stub-borrow: 12$/-- iron-stub-borrow: 8/' \
+sed -e 's/^-- iron-stub-borrow: 15$/-- iron-stub-borrow: 8/' \
     -e 's|^\( *//iron:changes all\) [^l].*$|\1|' "${STUB}" > format8.iron-stub
 pack format8.iron-stub kept_run_later
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 && fail "format 8, a kept function run later: accepted"

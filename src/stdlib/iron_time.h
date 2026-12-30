@@ -10,6 +10,7 @@ int64_t Iron_time_now_ms(void);      /* monotonic milliseconds */
 int64_t Iron_time_unix_ms(void);     /* wall-clock milliseconds since the Unix epoch */
 int64_t Iron_time_now_ns(void);      /* monotonic nanoseconds */
 void    Iron_time_sleep(int64_t ms); /* sleep for given milliseconds */
+void    Iron_time_sleep_ns(int64_t ns);
 double  Iron_time_since(double start); /* elapsed seconds since start */
 
 /* Reads the clock `clock_id` (CLOCK_REALTIME or CLOCK_MONOTONIC) into

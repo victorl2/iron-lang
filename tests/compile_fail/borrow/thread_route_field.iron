@@ -1,0 +1,30 @@
+-- The task captures a handle read out of a field (#2553).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    var c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val h = Holder(cell)
+    val d = h.c
+    spawn("t") {
+        println("task {d.v}")
+        return 0
+    }
+    cell.bump()
+    println("{cell.v}")
+}

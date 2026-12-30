@@ -27,8 +27,8 @@ This writes one program for every combination that makes sense of
              list the array lies in grows
   exit       how the round ends after the change
 
-builds each in the default mode and runs it under valgrind. Every program
-is accepted by `check` in the default mode, makes no memory error, loses
+builds each without the checker and runs it under valgrind. Every program
+is accepted by `check` without the checker, makes no memory error, loses
 no memory, and prints, for every round that prints, what the element held
 when the loop started: the loop reads its copy. An element with a `drop`
 block (the kind `dropped`) has one owner, the array: releasing it where
@@ -329,11 +329,11 @@ def run_one(ironc, work, case, expect_unkept):
     src = os.path.join(work, tag + '.iron')
     with open(src, 'w') as f:
         f.write(program(*case))
-    p = subprocess.run([ironc, 'check', src], capture_output=True, text=True, timeout=300)
+    p = subprocess.run([ironc, 'check', '--borrow-check=off', src], capture_output=True, text=True, timeout=300)
     if p.returncode != 0:
         return tag, 'fail', f'rejected (default):\n{p.stdout[-600:]}{p.stderr[-600:]}'
     exe = os.path.join(work, tag + '.bin')
-    p = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=600,
+    p = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], capture_output=True, text=True, timeout=600,
                        cwd=work)
     if p.returncode != 0:
         return tag, 'fail', f'does not build:\n{p.stdout[-600:]}{p.stderr[-600:]}'

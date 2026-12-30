@@ -1,0 +1,19 @@
+good/square.obj: 2 meshes, Unsupported
+good/square.glb: 1 meshes, 0 animations
+good/triangle.gltf: 1 meshes, 0 animations
+good/bones.glb: 1 meshes, 1 animations
+good/square.iqm: 1 meshes, 1 animations
+good/voxels.vox: 1 meshes, Unsupported
+bad/corner_9.obj: Decode, Unsupported
+bad/no_face.obj: Decode, Unsupported
+bad/index_9.glb: Decode, 0 animations
+bad/buffer_missing.gltf: File, File
+bad/node_of_itself.glb: Decode, Decode
+bad/index_9.iqm: Decode, 1 animations
+bad/magic_only.iqm: Decode, Decode
+bad/size_0.vox: Decode, Unsupported
+bad/magic_only.vox: Decode, Unsupported
+good/square.mtl: 2 materials
+good/forty_materials.mtl: 40 materials
+bad/no_material.mtl: 0 materials
+bad/zeros.mtl: 1 materials

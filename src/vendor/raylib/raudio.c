@@ -294,6 +294,11 @@ typedef struct tagBITMAPINFOHEADER {
     #define AUDIO_DEVICE_PERIOD_SIZE_IN_FRAMES 0    // Device latency. 0 defaults to 10ms
 #endif
 
+// Iron: the highest rate music has. A file can ask for 4 GHz, and mixing one period of that takes seconds
+#ifndef MAX_MUSIC_SAMPLE_RATE
+    #define MAX_MUSIC_SAMPLE_RATE         768000
+#endif
+
 #ifndef MAX_AUDIO_BUFFER_POOL_CHANNELS
     #define MAX_AUDIO_BUFFER_POOL_CHANNELS    16    // Audio pool channels
 #endif
@@ -475,6 +480,8 @@ static void FreeAudioProcessors(rAudioProcessor *processor);    // Iron
 // Module Functions Definition - Audio Device initialization and Closing
 //----------------------------------------------------------------------------------
 
+int iron_audio_result = 0;  // Iron: why InitAudioDevice() failed, a ma_result (#1888)
+
 // Initialize audio device
 void InitAudioDevice(void)
 {
@@ -492,6 +499,7 @@ void InitAudioDevice(void)
     ma_result result = ma_context_init(discard? &nullBackend : NULL, discard? 1 : 0, &ctxConfig, &AUDIO.System.context);
     if (result != MA_SUCCESS)
     {
+        iron_audio_result = result;
         TRACELOG(LOG_WARNING, "AUDIO: Failed to initialize context");
         return;
     }
@@ -512,6 +520,7 @@ void InitAudioDevice(void)
     result = ma_device_init(&AUDIO.System.context, &config, &AUDIO.System.device);
     if (result != MA_SUCCESS)
     {
+        iron_audio_result = result;
         TRACELOG(LOG_WARNING, "AUDIO: Failed to initialize playback device");
         ma_context_uninit(&AUDIO.System.context);
         return;
@@ -533,6 +542,7 @@ void InitAudioDevice(void)
     result = ma_device_start(&AUDIO.System.device);
     if (result != MA_SUCCESS)
     {
+        iron_audio_result = result;
         TRACELOG(LOG_WARNING, "AUDIO: Failed to start playback device");
         ma_device_uninit(&AUDIO.System.device);
         ma_context_uninit(&AUDIO.System.context);
@@ -1166,8 +1176,11 @@ bool ExportWave(Wave wave, const char *fileName)
             qoa.samplerate = wave.sampleRate;
             qoa.samples = wave.frameCount;
 
-            int bytesWritten = qoa_write(fileName, (const short *)wave.data, &qoa);
-            if (bytesWritten > 0) result = true;
+            // Iron: written as the other formats are, a disk that is full is a failure
+            unsigned int fileDataSize = 0;
+            void *fileData = qoa_encode((const short *)wave.data, &qoa, &fileDataSize);
+            if (fileData != NULL) result = SaveFileData(fileName, fileData, (int)fileDataSize);
+            QOA_FREE(fileData);
         }
         else TRACELOG(LOG_WARNING, "AUDIO: Wave data must be 16 bit per sample for QOA format export");
     }
@@ -1582,6 +1595,15 @@ Music LoadMusicStream(const char *fileName)
 #endif
     else TRACELOG(LOG_WARNING, "STREAM: [%s] File format not supported", fileName);
 
+    // Iron
+    if (musicLoaded && (music.stream.sampleRate > MAX_MUSIC_SAMPLE_RATE))
+    {
+        TRACELOG(LOG_WARNING, "STREAM: Sample rate not supported: %u Hz", music.stream.sampleRate);
+        UnloadMusicStream(music);
+        music = (Music){ 0 };
+        musicLoaded = false;
+    }
+
     if (!musicLoaded)
     {
         TRACELOG(LOG_WARNING, "FILEIO: [%s] Music file could not be opened", fileName);
@@ -1776,6 +1798,7 @@ Music LoadMusicStreamFromMemory(const char *fileType, const unsigned char *data,
             ctxMod->modfile = newData;
             if (jar_mod_load(ctxMod, (void *)ctxMod->modfile, dataSize)) result = dataSize;
         }
+        else RL_FREE(newData);      // Iron
 
         if (result > 0)
         {
@@ -1796,6 +1819,15 @@ Music LoadMusicStreamFromMemory(const char *fileType, const unsigned char *data,
     }
 #endif
     else TRACELOG(LOG_WARNING, "STREAM: Data format not supported");
+
+    // Iron
+    if (musicLoaded && (music.stream.sampleRate > MAX_MUSIC_SAMPLE_RATE))
+    {
+        TRACELOG(LOG_WARNING, "STREAM: Sample rate not supported: %u Hz", music.stream.sampleRate);
+        UnloadMusicStream(music);
+        music = (Music){ 0 };
+        musicLoaded = false;
+    }
 
     if (!musicLoaded)
     {

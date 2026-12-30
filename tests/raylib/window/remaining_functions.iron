@@ -19,10 +19,12 @@ func row(image: Image, y: Int32) -> String {
 func main() -> Int32 {
     println("before a window: '{Keyboard.get_name(KeyboardKey.A)}'")
     Window.set_trace_log_level(TraceLogLevel.ERROR)
-    Window.init(Int32(320), Int32(240), "remaining_functions")
+    -- Before a window the default font is empty.
+    val missing = Font.default()
+    Window.init(Int32(320), Int32(240), "remaining_functions").expect("Window.init")
     println("names '{Keyboard.get_name(KeyboardKey.A)}' '{Keyboard.get_name(KeyboardKey.ENTER)}' '{Keyboard.get_name(KeyboardKey.NULL)}'")
 
-    val target = RenderTexture.load(Int32(24), Int32(48))
+    val target = RenderTexture.load(Int32(24), Int32(48)).expect("RenderTexture.load")
     Draw.begin_texture_mode(target)
     Draw.clear(BLACK)
     Draw.line_dashed(at(0, 2), at(24, 2), Int32(4), Int32(2), WHITE)
@@ -37,7 +39,7 @@ func main() -> Int32 {
     Draw.ellipse_v(at(12, 24), Float32(10.0), Float32(5.0), WHITE)
     Draw.ellipse_lines_v(at(12, 40), Float32(10.0), Float32(5.0), WHITE)
     Draw.end_texture_mode()
-    val drawn = Image.from_texture(target.texture)
+    val drawn = Image.from_texture(target.texture).expect("Image.from_texture")
     val image = drawn.flip_vertical()
     for y in [2, 4, 6, 8, 12] {
         println("{y}: {row(image, Int32(y))}")
@@ -53,10 +55,9 @@ func main() -> Int32 {
     val none: [Int32] = []
     println("measured alike {whole.x == listed.x and whole.y == listed.y and listed.x > Float32(0.0)}")
     println("nothing {font.measure_codepoints(none, Float32(20.0), Float32(2.0)).x}")
-    val missing = Font.load("no/such/font.ttf")
     println("no font {missing.measure_codepoints(Text.load_codepoints(text), Float32(20.0), Float32(2.0)).x}")
 
-    val icons = [Image.color(Int32(16), Int32(16), RED), Image.load("no/such/icon.png"),
+    val icons = [Image.color(Int32(16), Int32(16), RED), Image.color(Int32(0), Int32(0), RED),
                  Image.color(Int32(32), Int32(32), RED)]
     Window.set_icons(icons)
     val no_icons: [Image] = []

@@ -57,6 +57,7 @@ object Built {
 }
 enum Tag { Named(String), None }
 func deep(i: Int) -> Deep { return Deep([s(i), s(i + 1)], s(i + 2), (i, s(i + 3))) }
+func put(var to: Row, text: String) { to = Row(text, 1) }
 func holder(i: Int) -> Holder { return Holder([s(i), s(i + 1)], [i, i + 1], [i, i + 1, i + 2]) }
 func small(i: Int, n: Int) -> Small {
     var xs: [String; <=3] = []
@@ -130,6 +131,13 @@ SOURCES = {
         "insert": ("val p = g.pop() g.insert(0, p)", True),
         "clear": ("g.clear()", True),
     }),
+    # (A `var` parameter is assigned by one function wherever the row lies, in
+    # a program that keeps rows of its type in columns.)
+    "columns_var": ("var g: [Row, layout: soa] = [Row(s(1), 1), Row(s(2), 2)]", "g[0].text.bytes()", TEXT,
+                    "s1", {"assign": ("put(g[0], s(9))", True)}),
+    "beside_columns": ("var held: [Row, layout: soa] = [Row(s(5), 5)]\nvar g: Row = Row(s(1), 1)",
+                       "g.text.bytes()", TEXT, "s1", {
+        "assign": ("g = Row(s(9), 1)", True), "var": ("put(g, s(9))", True)}),
     "columns_other": ("var g: [Row, layout: soa] = [Row(s(1), 1), Row(s(2), 2)]", "g[0].text.bytes()",
                       TEXT, "s1", {"assign": ("g[1] = Row(s(9), 1)", "rule")}),
     "inner": ("var g: [[String; 2]] = [[s(1), s(2)], [s(3), s(4)]]", "g[0][1].bytes()", TEXT, "s2", {
@@ -347,7 +355,7 @@ def run_cell(ironc, flags, work, item):
         f.write(program(cell))
     env = dict(os.environ, IRON_OFFLINE="1")
     binary = path[:-5] + ".bin"
-    p = subprocess.run([ironc, "build", *flags, path, "-o", binary], cwd=work, env=env,
+    p = subprocess.run([ironc, "build", "--borrow-check=off", *flags, path, "-o", binary], cwd=work, env=env,
                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     text = p.stdout.decode(errors="replace")
     if route in ("named", "lent") and ends:

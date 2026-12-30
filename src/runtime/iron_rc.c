@@ -639,7 +639,15 @@ static void ending_unlock(void) { iron_spin_unlock(&s_ending_lock); }
  * stays reachable by a name of the program. Not so one in a local of a
  * `drop` block, whose memory is used again: while the code of a block
  * runs, this is empty (<TypeName>_drop_code). */
+#ifdef IRON_TASKS_VIRTUAL
+/* (A task may wait in the block and go on on another thread.) */
+typedef struct { IronEndingRange now, global; } TaskEnding;
+_Static_assert(sizeof(TaskEnding) <= sizeof(IronTlEnding), "IronTlEnding is too small");
+#define s_ending        (((TaskEnding *)(void *)iron_tl()->ending.bytes)->now)
+#define s_ending_global (((TaskEnding *)(void *)iron_tl()->ending.bytes)->global)
+#else
 static _Thread_local IronEndingRange s_ending;
+#endif
 
 IronEndingRange iron_ending_range(IronEndingRange next) {
     IronEndingRange was = s_ending;
@@ -708,7 +716,9 @@ static void addr_free(AddrSet *set) {
     *set = (AddrSet){ NULL, 0, 0 };
 }
 
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local IronEndingRange s_ending_global;
+#endif
 
 void iron_ending_global(const void *place, size_t size) {
     iron_ending_begin();
@@ -841,7 +851,13 @@ static void rc_hold_ended(void *user_ptr, Iron_RcHeader *rch) {
  * can tell when each is emptied, so they end one after the other and not
  * one inside the other: a chain of any length needs no stack. */
 typedef struct { void *object; size_t size; void (*end)(void *); void (*left)(void *); } EndingObject;
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct { EndingObject *at; size_t len, cap; bool on; } TaskEndingTodo;
+_Static_assert(sizeof(TaskEndingTodo) <= sizeof(IronTlEndingTodo), "IronTlEndingTodo is too small");
+#define s_todo (*(TaskEndingTodo *)(void *)iron_tl()->ending_todo.bytes)
+#else
 static _Thread_local struct { EndingObject *at; size_t len, cap; bool on; } s_todo;
+#endif
 
 static IRON_COLD_FN void ending_later(void *object, void (*end)(void *), void (*left)(void *)) {
     if (s_todo.len == s_todo.cap) {
@@ -1024,6 +1040,8 @@ void iron_rc_release(void *user_ptr) {
             IRON_ATOMIC_U64_STORE_RELEASE(rch->refcount, 0);
         }
         IRON_LENT_HOME_GONE(user_ptr);
+        IRON_LENT_OBJECT_GONE(user_ptr, ((IronAllocHdr *)((char *)user_ptr - sizeof(IronAllocHdr)))->size &
+                                                ~IRON_ALLOC_PADDED);
 
         /* The object is gone: a checked pointer into it (`&r.field`) is
          * stale from here on, even while weak handles keep the block (#540). */

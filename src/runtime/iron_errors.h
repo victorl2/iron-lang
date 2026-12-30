@@ -49,7 +49,8 @@
 #define IRON_ERR_NET_NOT_CONNECTED     1022   /* ENOTCONN */
 #define IRON_ERR_NET_IN_PROGRESS       1023   /* should never leak to user — internal use */
 #define IRON_ERR_NET_INVALID_ARGUMENT  1024   /* negative/unsupported size or option */
-/* 1025..1099 reserved for future net additions */
+#define IRON_ERR_NET_CANCELLED         1025   /* the task was asked to stop (TaskGroup) */
+/* 1026..1099 reserved for future net additions */
 
 /* 2000..2999 was URL. The module is pure Iron and reports a UrlError
  * (src/stdlib/url.iron) that has no codes; the range is not reused. */
@@ -103,7 +104,11 @@
 #define IRON_ERR_IO_DISK_FULL              8012
 /* An operation on a FileHandle that was closed (IOError.Closed, #2209). */
 #define IRON_ERR_IO_CLOSED                 8013
-/* 8014..8099 reserved for future file additions */
+/* The file is not the one that was mapped any more (IOError.Changed). */
+#define IRON_ERR_IO_CHANGED                8014
+/* The file, or its file system, cannot do it (IOError.Unsupported). */
+#define IRON_ERR_IO_UNSUPPORTED            8015
+/* 8016..8099 reserved for future file additions */
 
 /* ── MySQL client (7000..7099) ──────────────────────────────────────────
  * Client-side failures of stdlib/mysql. Errors the server reports (ERR

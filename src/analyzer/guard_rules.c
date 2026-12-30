@@ -19,6 +19,7 @@
  * calls: a callee that takes a lock its caller holds is not seen. */
 
 #include "analyzer/guard_rules.h"
+#include "analyzer/check_reuse.h"
 
 #include "analyzer/thread_safety.h"
 #include "analyzer/types.h"
@@ -453,7 +454,7 @@ void iron_guard_rules_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagL
     }
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
-        if (!decl) continue;
+        if (!decl || iron_check_reuse_skip(decl, diags)) continue;
         switch ((int)decl->kind) {
             case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL: {
                 const Iron_Type *t = decl->kind == IRON_NODE_VAL_DECL
@@ -495,4 +496,5 @@ void iron_guard_rules_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagL
         }
     }
     arrfree(c.told);
+    (void)iron_check_reuse_skip(NULL, diags);
 }

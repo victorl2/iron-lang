@@ -657,6 +657,24 @@ void UnloadImage(Image image)
     RL_FREE(image.data);
 }
 
+// Iron: the bytes of a file that stb_image_write makes piece by piece
+typedef struct ImageBytes { unsigned char *data; int size; int room; } ImageBytes;
+static void AddImageBytes(void *context, void *data, int size)
+{
+    ImageBytes *bytes = (ImageBytes *)context;
+    if (size > INT_MAX/2 - bytes->size) { RL_FREE(bytes->data); bytes->data = NULL; bytes->size = INT_MAX/2; }
+    if ((bytes->size == INT_MAX/2) || (size <= 0)) return;
+    if (bytes->size + size > bytes->room)
+    {
+        bytes->room = (bytes->size + size)*2;
+        unsigned char *grown = (unsigned char *)RL_REALLOC(bytes->data, bytes->room);
+        if (grown == NULL) { RL_FREE(bytes->data); bytes->data = NULL; bytes->size = INT_MAX/2; return; }
+        bytes->data = grown;
+    }
+    memcpy(bytes->data + bytes->size, data, size);
+    bytes->size += size;
+}
+
 // Export image data to file
 // NOTE: File format depends on fileName extension
 bool ExportImage(Image image, const char *fileName)
@@ -692,7 +710,14 @@ bool ExportImage(Image image, const char *fileName)
     }
 #endif
 #if SUPPORT_FILEFORMAT_BMP
-    else if (IsFileExtension(fileName, ".bmp")) result = stbi_write_bmp(fileName, image.width, image.height, channels, imgData);
+    else if (IsFileExtension(fileName, ".bmp"))
+    {
+        // Iron: written as the other formats are, a disk that is full is a failure
+        ImageBytes bmp = { 0 };
+        stbi_write_bmp_to_func(AddImageBytes, &bmp, image.width, image.height, channels, imgData);
+        if (bmp.data != NULL) result = SaveFileData(fileName, bmp.data, bmp.size);
+        RL_FREE(bmp.data);
+    }
 #endif
 #if SUPPORT_FILEFORMAT_TGA
     else if (IsFileExtension(fileName, ".tga")) result = stbi_write_tga(fileName, image.width, image.height, channels, imgData);
@@ -717,7 +742,11 @@ bool ExportImage(Image image, const char *fileName)
             desc.channels = channels;
             desc.colorspace = QOI_SRGB;
 
-            result = qoi_write(fileName, imgData, &desc);
+            // Iron: as above
+            int dataSize = 0;
+            void *fileData = qoi_encode(imgData, &desc, &dataSize);
+            if (fileData != NULL) result = SaveFileData(fileName, fileData, dataSize);
+            QOI_FREE(fileData);
         }
     }
 #endif
@@ -5563,7 +5592,12 @@ static float HalfToFloat(unsigned short x)
     const unsigned int m = (x & 0x03ff) << 13; // Mantissa
     uni.fm = (float)m;
     const unsigned int v = uni.ui >> 23; // Evil log2 bit hack to count leading zeros in denormalized format
-    uni.ui = (x & 0x8000) << 16 | (e != 0)*((e + 112) << 23 | m) | ((e == 0)&(m != 0))*((v - 37) << 23 | ((m << (150 - v)) & 0x007fe000)); // sign : normalized : denormalized
+
+    // Iron: one branch is computed, not both: the shift of the other one may be out of range, which is undefined
+    unsigned int bits = 0;
+    if (e != 0) bits = (e + 112) << 23 | m;                                         // normalized
+    else if (m != 0) bits = (v - 37) << 23 | ((m << (150 - v)) & 0x007fe000);       // denormalized
+    uni.ui = (unsigned int)(x & 0x8000) << 16 | bits;
 
     result = uni.fm;
 
@@ -5585,7 +5619,12 @@ static unsigned short FloatToHalf(float x)
     const unsigned int e = (b & 0x7f800000) >> 23; // Exponent
     const unsigned int m = b & 0x007fffff; // Mantissa; in line below: 0x007ff000 = 0x00800000-0x00001000 = decimal indicator flag - initial rounding
 
-    result = (b & 0x80000000) >> 16 | (e > 112)*((((e - 112) << 10) & 0x7c00) | m >> 13) | ((e < 113) & (e > 101))*((((0x007ff000 + m) >> (125 - e)) + 1) >> 1) | (e > 143)*0x7fff; // sign : normalized : denormalized : saturate
+    // Iron: one branch is computed, not all: the shift of the others may be out of range, which is undefined
+    unsigned int bits = 0;
+    if (e > 143) bits = 0x7fff;                                                     // saturate
+    else if (e > 112) bits = (((e - 112) << 10) & 0x7c00) | m >> 13;                // normalized
+    else if (e > 101) bits = (((0x007ff000 + m) >> (125 - e)) + 1) >> 1;            // denormalized
+    result = (unsigned short)((b & 0x80000000) >> 16 | bits);
 
     return result;
 }

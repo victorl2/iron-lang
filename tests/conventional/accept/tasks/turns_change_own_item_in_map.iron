@@ -1,0 +1,33 @@
+// The accounts of each venue are a list in a map. Every turn of a parallel
+// loop changes its own account of a venue, and reads the table and the
+// accounts of a venue that no turn changes.
+nocopy object Account {
+    var total: Int
+    init(total: Int) { self.total = total }
+    func add(k: Int) { self.total += k }
+}
+
+func accounts(first: Int) -> [Account] {
+    var row: [Account] = []
+    for j in range(8) { row.push(Account(first + j)) }
+    return row.take()
+}
+
+func main() {
+    var venues = Map[String, [Account]]()
+    venues.put("main", accounts(0))
+    venues.put("dark", accounts(100))
+    for i in range(8) parallel {
+        for k in range(1000) {
+            venues.get("main")[i].add(venues.get("dark")[(i + 1) % 8].total)
+        }
+        if venues.has("main") { venues.get("main")[i].add(venues.len()) }
+        venues.get("main")[i].add(venues.get("main")[i].total + venues.get("main").len())
+    }
+    for name in venues.keys() {
+        for i in range(8) parallel { venues.get(name)[i].add(name.len()) }
+    }
+    var sum = 0
+    for i in range(8) { sum += venues.get("main")[i].total * (i + 1) }
+    println("{sum} {venues.get("dark")[7].total}")
+}

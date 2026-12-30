@@ -1,5 +1,6 @@
 #include "cli/borrow_audit.h"
 #include "cli/build.h"
+#include "cli/build_manifest.h"
 #include "cli/diag_report.h"
 #include "cli/debug_locations.h"
 #include "cli/toolchain.h"
@@ -8,8 +9,10 @@
 #include "cli/prereqs.h"
 #include "cli/toml.h"
 #include "cli/ml_backend.h"
+#include "cli/c_units.h"
 #include "cli/cc_cache.h"
 #include "hir/stdlib_origin.h"
+#include "analyzer/stdlib_prepend.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,13 +44,16 @@
 #include "parser/ast.h"
 #include "parser/printer.h"
 #include "analyzer/analyzer.h"
+#include "analyzer/library.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/int_convert.h"
 #include "analyzer/ml_prune.h"
+#include "analyzer/stdlib_prepend.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/capture.h"
 #include "hir/hir_lower.h"
 #include "hir/hir_to_lir.h"
+#include "comptime/comptime.h"
 #include "lir/lir_reach.h"
 #include "lir/emit_c.h"
 #include "lir/emit_web.h"
@@ -61,6 +67,8 @@
 #include <ctype.h>
 #include "cli/iron_import_detect.h"
 #include "cli/build_web.h"
+#include "cli/result_cache.h"
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #ifndef _WIN32
 extern char **environ;
@@ -68,12 +76,27 @@ extern char **environ;
 
 /* basename / dirname come from util/os.h on every platform. */
 
+/* The widest vector clang makes of scalar code (its SLP pass; vectorized
+ * loops and Simd values keep the processor's width). At x86-64-v3 it packed
+ * the ten pairs of nbody's loop into 256-bit vectors, whose halves only
+ * exchange values through instructions of three cycles, and the loop took
+ * 36% longer than with 128 bits (#3561). Passed after `-mllvm`. */
+#define IRON_SLP_WIDTH "-slp-max-reg-size=128"
+
 /* ── Runtime path resolution ─────────────────────────────────────────────── */
 
 /* --warnings-as-errors (#2078); see build.h. */
 static bool g_warnings_as_errors = false;
 
+static bool g_check_overflow_set = false, g_check_overflow = false;
+
+void iron_check_overflow_set(bool on) {
+    g_check_overflow_set = true;
+    g_check_overflow = on;
+}
+
 void iron_warnings_as_errors_set(bool on) { g_warnings_as_errors = on; }
+bool iron_warnings_as_errors(void) { return g_warnings_as_errors; }
 
 int iron_warnings_as_errors_count(const Iron_DiagList *diags) {
     if (!g_warnings_as_errors || !diags) return 0;
@@ -243,6 +266,16 @@ static void iron_run_tempfile_cleanup(void) {
 }
 
 /* ── Helper: derive output binary name from source path ──────────────────── */
+
+static Iron_FuncDecl *program_main(Iron_Program *prog) {
+    for (int i = 0; i < prog->decl_count; i++) {
+        Iron_Node *d = prog->decls[i];
+        if (!d || d->kind != IRON_NODE_FUNC_DECL) continue;
+        Iron_FuncDecl *f = (Iron_FuncDecl *)d;
+        if (!f->is_test && f->name && !strcmp(f->name, "main")) return f;
+    }
+    return NULL;
+}
 
 /* The name of the library an archive path holds: its file name without
  * the `lib` in front and the `.a` behind. A library with no package name
@@ -691,9 +724,6 @@ static const char *const k_sl_compress_rel[IRON_COMPRESS_SRC_COUNT] = {
 };
 static char *s_sl_compress[IRON_COMPRESS_SRC_COUNT];
 static bool s_imports_compress = false;
-/* stdlib/iron_regex.c (#3291), only for programs that import regex. */
-static char *s_sl_regex = NULL;
-static bool s_imports_regex = false;
 /* The generated input of tests (#3262), compiled only into programs that
  * import testing. */
 static char *s_sl_testing = NULL;
@@ -800,7 +830,27 @@ static bool write_debug_natvis(const char *c_file, char *out, size_t out_cap) {
 static char *windows_library_arg(Iron_Arena *arena, IronBuildOpts opts, const char *arg);
 /* Holds the library arguments of the one clang-cl command a build runs. */
 static Iron_Arena s_fallback_lib_args;
+#else
+enum { MAX_EXTRA_CFLAGS = 16 };
+
+/* The program, its runtime and library objects need the same flags
+ * (#1735). The arguments live through the spawn after build_src_list. */
+static int append_cflags(const char **out) {
+    static _Thread_local char copy[1024];
+    const char *flags = getenv("IRON_CFLAGS");
+    if (!flags || !*flags) return 0;
+    snprintf(copy, sizeof(copy), "%s", flags);
+    int count = 0;
+    char *next = NULL;
+    for (char *arg = strtok_r(copy, " \t", &next); arg && count < MAX_EXTRA_CFLAGS;
+         arg = strtok_r(NULL, " \t", &next))
+        out[count++] = arg;
+    return count;
+}
 #endif
+
+/* IRON_TASKS=virtual (read_tasks_mode below). */
+static bool s_virtual_tasks;
 
 static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
                            const char *clang_path,
@@ -900,9 +950,6 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     s_sl_mysql      = make_path(base_dir, "stdlib/iron_mysql.c");
     free(s_sl_ml);
     s_sl_ml         = make_path(base_dir, "stdlib/iron_ml.c");
-    free(s_sl_regex);
-    s_sl_regex      = make_path(base_dir, "stdlib/iron_regex.c");
-    if (!s_sl_regex) return 1;
     free(s_sl_testing);
     s_sl_testing = make_path(base_dir, "stdlib/iron_testing.c");
     if (!s_sl_testing) return 1;
@@ -966,10 +1013,13 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     argv_buf[ai++] = "/clang:-fwrapv";
     /* Float arithmetic is IEEE double, rounded after every operation:
      * no fused multiply-add (section 10.6). */
-    argv_buf[ai++] = "/clang:-ffp-contract=off";
+    argv_buf[ai++] = "/clang:-ffp-contract=" IRON_CC_FP_CONTRACT;
+    argv_buf[ai++] = "-mllvm";
+    argv_buf[ai++] = IRON_SLP_WIDTH;
     /* ...so clang's overflow warnings on the generated C are noise. */
     argv_buf[ai++] = "/clang:-Wno-integer-overflow";
     argv_buf[ai++] = "/clang:-Wno-tautological-compare";
+    argv_buf[ai++] = "/clang:-Wno-psabi";
     /* The runtime uses the standard C library by name; the UCRT's
      * "unsafe" deprecation notes are noise on every build. */
     argv_buf[ai++] = "/D_CRT_SECURE_NO_WARNINGS";
@@ -1004,7 +1054,6 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
-    if (s_imports_regex) argv_buf[ai++] = s_sl_regex;
     if (s_imports_testing) argv_buf[ai++] = s_sl_testing;
     if (opts.count_allocations) argv_buf[ai++] = s_rt_alloc_count;
     if (s_imports_compress)
@@ -1064,6 +1113,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     }
     /* --debug (#312): CodeView at /Od, the Windows form of the -g -O0
      * below; the PDB is requested at the end of the command line. */
+    if (opts.dev) argv_buf[ai++] = "/Od";
     if (opts.debug_info && !opts.release) {
         argv_buf[ai++] = "/Od";
         argv_buf[ai++] = "/Z7";
@@ -1085,11 +1135,18 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
      * itself) is written as such in the C; clang's warning about it names
      * the generated file, not the program. */
     argv_buf[ai++] = "-Wno-tautological-compare";
+    /* A vector in a signature is passed another way when the processor is
+     * another. The functions of a program are compiled together, and the
+     * analyzer keeps such signatures inside one copy of a multiversioned
+     * function. */
+    argv_buf[ai++] = "-Wno-psabi";
     argv_buf[ai++] = "-fno-strict-aliasing";
     /* Float arithmetic rounds after every operation (section 10.6): with
      * the default contraction `a * b + c` became one fused multiply-add on
      * arm64 and printed another value than on x86-64. */
-    argv_buf[ai++] = "-ffp-contract=off";
+    argv_buf[ai++] = "-ffp-contract=" IRON_CC_FP_CONTRACT;
+    argv_buf[ai++] = "-mllvm";
+    argv_buf[ai++] = IRON_SLP_WIDTH;
     if (iron_toolchain_sysroot()) {
         argv_buf[ai++] = "-isysroot";
         argv_buf[ai++] = iron_toolchain_sysroot();
@@ -1108,6 +1165,8 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
         argv_buf[ai++] = "-fno-eliminate-unused-debug-types";
         argv_buf[ai++] = "-fno-omit-frame-pointer";
     }
+    /* --dev (#3514): the same program, compiled faster. */
+    if (opts.dev) argv_buf[ai++] = "-O0";
     /* IRON_CC_FLAGS: extra C compiler flags, after the ones above (so an
      * -O level here wins). For the differential fuzzer (tests/fuzz/
      * cg_fuzz.py), which builds the same program at every -O level, with
@@ -1130,25 +1189,8 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.debug_build && !opts.release) {
         argv_buf[ai++] = "-DIRON_DEBUG_ALLOCATOR";
     }
-    /* IRON_CFLAGS: extra C compiler flags for the program and the runtime
-     * compiled into it, such as "-fsanitize=address,undefined -g" for a
-     * sanitizer build of a whole project. Split on spaces, at most 16. */
-    {
-        static char cflags_copy[1024];
-        const char *env_cflags = getenv("IRON_CFLAGS");
-        if (env_cflags && env_cflags[0]) {
-            snprintf(cflags_copy, sizeof(cflags_copy), "%s", env_cflags);
-            int added = 0;
-            char *p = cflags_copy;
-            while (*p && added < 16) {
-                while (*p == ' ' || *p == '\t') *p++ = 0;
-                if (!*p) break;
-                argv_buf[ai++] = p;
-                added++;
-                while (*p && *p != ' ' && *p != '\t') p++;
-            }
-        }
-    }
+    if (s_virtual_tasks) argv_buf[ai++] = "-DIRON_TASKS_VIRTUAL=1";
+    ai += append_cflags(argv_buf + ai);
     if (opts.use_tls) {
         argv_buf[ai++] = "-DIRON_HAVE_OPENSSL=1";
 #ifdef IRON_CLI_OPENSSL_INCLUDE_DIR
@@ -1205,7 +1247,6 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
-    if (s_imports_regex) argv_buf[ai++] = s_sl_regex;
     if (s_imports_testing) argv_buf[ai++] = s_sl_testing;
     if (opts.count_allocations) argv_buf[ai++] = s_rt_alloc_count;
     if (s_imports_compress)
@@ -1373,7 +1414,6 @@ static void free_src_list(char *base_dir,
     free(s_sl_json); s_sl_json = NULL;
     free(s_sl_mysql); s_sl_mysql = NULL;
     free(s_sl_ml); s_sl_ml = NULL;
-    free(s_sl_regex); s_sl_regex = NULL;
     free(s_sl_testing);
     s_sl_testing = NULL;
     for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) {
@@ -1429,7 +1469,7 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
     if (!stdlib_i_flag) { free(vendor_i_flag); free(src_i_flag); free(base_dir); return 1; }
     snprintf(stdlib_i_flag, stdlib_i_len, "-I%s/stdlib", base_dir);
 
-    const char *argv_buf[32];
+    const char *argv_buf[32 + MAX_EXTRA_CFLAGS];
     int ai = 0;
     argv_buf[ai++] = clang_path;
     argv_buf[ai++] = "-std=gnu17";
@@ -1443,11 +1483,14 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
      * itself) is written as such in the C; clang's warning about it names
      * the generated file, not the program. */
     argv_buf[ai++] = "-Wno-tautological-compare";
+    argv_buf[ai++] = "-Wno-psabi";
     argv_buf[ai++] = "-fno-strict-aliasing";
     /* Float arithmetic rounds after every operation (section 10.6): with
      * the default contraction `a * b + c` became one fused multiply-add on
      * arm64 and printed another value than on x86-64. */
-    argv_buf[ai++] = "-ffp-contract=off";
+    argv_buf[ai++] = "-ffp-contract=" IRON_CC_FP_CONTRACT;
+    argv_buf[ai++] = "-mllvm";
+    argv_buf[ai++] = IRON_SLP_WIDTH;
     if (iron_toolchain_sysroot()) {
         argv_buf[ai++] = "-isysroot";
         argv_buf[ai++] = iron_toolchain_sysroot();
@@ -1466,12 +1509,14 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
     if (opts.debug_build && !opts.release) {
         argv_buf[ai++] = "-DIRON_DEBUG_ALLOCATOR";
     }
+    if (s_virtual_tasks) argv_buf[ai++] = "-DIRON_TASKS_VIRTUAL=1";
     /* Phase 94: archive members must keep the AST-emitted symbols externally
      * visible so consumers can link them. -fvisibility=default is the clang
      * default, but pinned here for clarity and to forestall future global flag
      * changes. */
     argv_buf[ai++] = "-fvisibility=default";
     argv_buf[ai++] = "-DIRON_BUILDING_ARCHIVE";
+    ai += append_cflags(argv_buf + ai);
     argv_buf[ai++] = c_file;
     argv_buf[ai++] = "-o";
     argv_buf[ai++] = obj_path;
@@ -1763,12 +1808,76 @@ static bool bundle_native(IronBuildOpts *opts) {
 #endif
 }
 
+/* What became of a program that was cut into units (c_units.h). */
+typedef enum { CUT_NONE, CUT_BUILT, CUT_NOT_COMPILED, CUT_NOT_LINKED } CutResult;
+
+/* The C files of the units of a default build, or NULL when the program is
+ * compiled as one file: it is small, or the cut is off or not possible. */
+static char **cut_program(IronBuildOpts opts, int *n) {
+    *n = 0;
+    IronCUnitsMode mode = iron_c_units_mode();
+    if (!opts.program_c || opts.release || opts.debug_build || opts.debug_info ||
+        mode == IRON_C_UNITS_OFF || !iron_cc_cache_enabled()) return NULL;
+    const char *why = NULL;
+    int count = 0;
+    char **units = iron_c_units_cut(opts.program_c, mode == IRON_C_UNITS_FORCE, &count, &why);
+    if (!units) {
+        if (why && (opts.verbose || mode == IRON_C_UNITS_FORCE))
+            fprintf(stderr, "note: the generated C is compiled as one file: %s\n", why);
+        return NULL;
+    }
+    for (int i = 0; i < count; i++) {
+        char *path = *n == i ? write_temp_c(units[i], false, NULL) : NULL;
+        free(units[i]);
+        units[i] = path;
+        if (path) (*n)++;
+    }
+    if (*n == count && count > 0) {
+        if (opts.verbose) fprintf(stderr, "note: the program is cut into %d units\n", count);
+        return units;
+    }
+    for (int i = 0; i < *n; i++) { unlink(units[i]); free(units[i]); }
+    free(units);
+    *n = 0;
+    return NULL;
+}
+
+/* Removes the units' C, or says where it is when a forced cut failed. */
+static void cut_done(char **units, int n, CutResult result) {
+    bool keep = result > CUT_BUILT && iron_c_units_mode() == IRON_C_UNITS_FORCE;
+    if (n > 0 && keep) fprintf(stderr, "note: the units of the program:");
+    for (int i = 0; i < n; i++) {
+        if (keep) fprintf(stderr, " %s", units[i]);
+        else unlink(units[i]);
+        free(units[i]);
+    }
+    if (n > 0 && keep) fprintf(stderr, "\n");
+    free(units);
+}
+
+/* Writes the names of the units' objects, one on a line, for a linker's
+ * `@file`. */
+static bool write_object_list(const char *path, const IronCcUnit *units, int n) {
+    FILE *f = fopen(path, "w");
+    if (!f) return false;
+    for (int i = 0; i < n; i++) {
+        fputc('"', f);
+        for (const char *c = units[i].obj; *c; c++) {
+            if (*c == '"' || *c == '\\') fputc('\\', f);
+            fputc(*c, f);
+        }
+        fputs("\"\n", f);
+    }
+    return fclose(f) == 0;
+}
+
 /* Build for a cross target (target.h): the generated C is freestanding, so
  * it is compiled with the pinned clang for the target's triple against the
  * compiler's own headers only, then linked with lld against the target's
  * runtime bundle (rtbundle.h): the runtime precompiled for the target, its
  * static libc and the compiler builtins. No SDK, no system compiler. */
-static int invoke_cross(const char *c_file, const char *output, IronBuildOpts opts, char **debug_ir) {
+static int invoke_cross(const char *c_file, const char *output, IronBuildOpts opts, char **debug_ir,
+                        CutResult *cut) {
     const IronCrossTarget *t = opts.cross_target;
     if (!t) return 1;
     const IronToolchain *tc = iron_toolchain_get(true);
@@ -1811,8 +1920,11 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     cc[ci++] = "-fwrapv";
     cc[ci++] = "-Wno-integer-overflow";
     cc[ci++] = "-Wno-tautological-compare";
+    cc[ci++] = "-Wno-psabi";
     cc[ci++] = "-fno-strict-aliasing";
-    cc[ci++] = "-ffp-contract=off";
+    cc[ci++] = "-ffp-contract=" IRON_CC_FP_CONTRACT;
+    cc[ci++] = "-mllvm";
+    cc[ci++] = IRON_SLP_WIDTH;
     bool source_debug = opts.debug_info && !opts.release;
     if (source_debug) {
         cc[ci++] = "-O0";
@@ -1822,6 +1934,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     } else {
         cc[ci++] = "-O3";
     }
+    if (opts.dev) cc[ci++] = "-O0";
     cc[ci++] = "-nostdinc";
     cc[ci++] = "-isystem";
     cc[ci++] = resource_inc;
@@ -1844,6 +1957,12 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     /* The program's object comes from the object cache (cc_cache.h) when
      * it is not a debug build: an unchanged program only links. */
     bool cached = false;
+    /* The object of the program; for a program cut into units (c_units.h) a
+     * file that lists theirs, which every linker of the toolchain reads. */
+    char link_obj[4300], list[4300] = "";
+    IronCcUnit *cut_units = NULL;
+    int cut_n = 0;
+    snprintf(link_obj, sizeof(link_obj), "%s", obj);
     if (!source_debug && input == c_file && iron_cc_cache_enabled()) {
         bool g = false;
         for (int i = 1; i < ci; i++) g |= strncmp(cc[i], "-g", 2) == 0;
@@ -1852,8 +1971,26 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
         unit.src = input;
         unit.program = true;
         unit.key_path = opts.debug_build;
-        if (!g && iron_cc_cache_objects(clang_path, (const char *const *)cc + 1, ci - 1, &unit, 1,
-                                        opts.verbose) == 0) {
+        char **cut_c = !g ? cut_program(opts, &cut_n) : NULL;
+        if (cut_n > 0) {
+            snprintf(list, sizeof(list), "%s.objects", obj);
+            cut_units = (IronCcUnit *)calloc((size_t)cut_n, sizeof(*cut_units));
+            for (int i = 0; cut_units && i < cut_n; i++) {
+                cut_units[i].whole = c_file;
+                cut_units[i].src = cut_c[i];
+                cut_units[i].program = true;
+            }
+            cached = cut_units &&
+                     iron_cc_cache_objects(clang_path, (const char *const *)cc + 1, ci - 1, cut_units,
+                                           cut_n, opts.verbose) == 0 &&
+                     write_object_list(list, cut_units, cut_n);
+            *cut = cached ? CUT_BUILT : CUT_NOT_COMPILED;
+            cut_done(cut_c, cut_n, *cut);
+            if (cached) snprintf(link_obj, sizeof(link_obj), "@%s", list);
+        }
+        if (!cached && !g &&
+            iron_cc_cache_objects(clang_path, (const char *const *)cc + 1, ci - 1, &unit, 1,
+                                  opts.verbose) == 0) {
             unlink(obj);
             cached = copy_file(unit.obj, obj);
             iron_cc_cache_done(&unit, 1);
@@ -1878,8 +2015,12 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     }
 
     if (t->os == IRON_OS_WINDOWS || t->os == IRON_OS_MACOS) {
-        rc = t->os == IRON_OS_WINDOWS ? link_windows(tc, rt, obj, output, opts)
-                                      : link_macos(tc, rt, obj, output, opts);
+        rc = t->os == IRON_OS_WINDOWS ? link_windows(tc, rt, link_obj, output, opts)
+                                      : link_macos(tc, rt, link_obj, output, opts);
+        if (rc && *cut == CUT_BUILT) *cut = CUT_NOT_LINKED;
+        if (*cut >= CUT_BUILT) unlink(list);
+        iron_cc_cache_done(cut_units, cut_n);
+        free(cut_units);
         /* A temporary 'run --debug' executable only needs the debug map
          * until it exits. Keep the object with it instead of leaving a dSYM. */
         if (!rc && source_debug && t->os == IRON_OS_MACOS && output == iron_run_tempfile_path &&
@@ -1911,7 +2052,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     ld[li++] = (char *)output;
     ld[li++] = crt1;
     ld[li++] = crti;
-    ld[li++] = obj;
+    ld[li++] = link_obj;
     for (int i = 0; opts.extra_link_flags && i < opts.extra_link_flag_count && li < 56; i++)
         ld[li++] = (char *)opts.extra_link_flags[i];
     ld[li++] = librt;
@@ -1927,6 +2068,10 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
         fprintf(stderr, "\n");
     }
     rc = iron_toolchain_run(ld);
+    if (rc != 0 && *cut == CUT_BUILT) *cut = CUT_NOT_LINKED;
+    if (*cut >= CUT_BUILT) unlink(list);
+    iron_cc_cache_done(cut_units, cut_n);
+    free(cut_units);
     if (!opts.debug_build) unlink(obj);
     free(base_dir);
     if (rc != 0) {
@@ -1951,8 +2096,56 @@ static bool write_build_key(const char *path, const char *key, bool unlinked) {
 }
 #endif
 
+#ifndef _WIN32
+/* The link of a build whose result is kept (result_cache.h): the command
+ * `argv`, with the program under a name no other build writes and the
+ * linker's own list of the files it read. False when it does not work, with
+ * nothing said and nothing left behind: a linker without --dependency-file
+ * is one reason. The caller then links as always, and the result is not
+ * kept. */
+static bool link_recorded(const char *clang, const char *const *argv, int argc,
+                          const char *output, const IronCcUnit *units, int n) {
+    char made[4200], depfile[4200], dep_flag[4300];
+    const char **args = NULL;
+    if (snprintf(made, sizeof(made), "%s.%d.tmp", output, (int)getpid()) >= (int)sizeof(made) ||
+        snprintf(depfile, sizeof(depfile), "%s.%d.d", output, (int)getpid()) >= (int)sizeof(depfile) ||
+        strchr(depfile, ',')) return false;
+    snprintf(dep_flag, sizeof(dep_flag), "-Wl,--dependency-file=%s", depfile);
+    args = (const char **)malloc(sizeof(*args) * (size_t)(argc + 2));
+    if (!args) return false;
+    for (int i = 0; i < argc; i++) args[i] = i > 0 && strcmp(argv[i - 1], "-o") == 0 ? made : argv[i];
+    args[argc] = dep_flag;
+    args[argc + 1] = NULL;
+    IronCcCapture cap;
+    if (!iron_cc_capture_open(&cap)) { free(args); return false; }
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, cap.fd, STDERR_FILENO);
+    pid_t pid;
+    int status = -1;
+    /* What it reads is recorded below. */
+    bool ok = (posix_spawnp)(&pid, clang, &fa, NULL, (char *const *)args, environ) == 0;
+    free(args);
+    posix_spawn_file_actions_destroy(&fa);
+    ok = ok && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (ok) {
+        iron_result_cache_linked(clang, argv, argc, made, units, n, depfile);
+        ok = rename(made, output) == 0;
+    }
+    if (ok) {
+        iron_cc_capture_finish(&cap, false);
+    } else {
+        close(cap.fd);
+        unlink(cap.path);
+        unlink(made);
+    }
+    unlink(depfile);
+    return ok;
+}
+#endif
+
 static int invoke_clang(const char *c_file, const char *output,
-                         IronBuildOpts opts, char **debug_ir) {
+                        IronBuildOpts opts, char **debug_ir, CutResult *cut) {
 
     const IronToolchain *tc = iron_toolchain_get(true);
     if (!tc) return 1;
@@ -2174,6 +2367,9 @@ static int invoke_clang(const char *c_file, const char *output,
      * through it fails, the command compiles every source as before. */
     IronCcUnit *cc_units = NULL;
     int cc_n = 0;
+    char **cut_c = NULL;           /* the C of the program's units */
+    int cut_n = 0;
+    const char **cmd = argv_buf;   /* the command, with the units' objects */
     /* A key file of an earlier build never outlives a build without a key. */
     if (getenv("IRON_BUILD_KEY_FILE") && *getenv("IRON_BUILD_KEY_FILE"))
         unlink(getenv("IRON_BUILD_KEY_FILE"));
@@ -2187,8 +2383,10 @@ static int invoke_clang(const char *c_file, const char *output,
         for (int i = 1; i < o; i++)
             if (strncmp(argv_buf[i], "-g", 2) == 0) program_debug = true;
         int cc_idx[176];
-        if (o > 0 && ai + 1 < (int)(sizeof(argv_buf) / sizeof(argv_buf[0])))
-            cc_units = (IronCcUnit *)calloc((size_t)ai, sizeof(*cc_units));
+        if (o > 0 && ai + 1 < (int)(sizeof(argv_buf) / sizeof(argv_buf[0]))) {
+            if (!program_debug) cut_c = cut_program(opts, &cut_n);
+            cc_units = (IronCcUnit *)calloc((size_t)(ai + cut_n), sizeof(*cc_units));
+        }
         for (int i = o + 2; cc_units && i < ai; i++) {
             size_t len = strlen(argv_buf[i]);
             if (len < 3 || strcmp(argv_buf[i] + len - 2, ".c") != 0) continue;
@@ -2199,6 +2397,16 @@ static int invoke_clang(const char *c_file, const char *output,
             cc_units[cc_n].key_path = opts.debug_build;  /* .iron-build/<name>.c, not a fresh name */
             cc_idx[cc_n++] = i;
         }
+        /* The units: the first in the place of the program, the others
+         * after every source. */
+        for (int u = 0; cc_units && u < cut_n; u++) {
+            IronCcUnit *unit = &cc_units[u == 0 ? 0 : cc_n + u - 1];
+            unit->whole = c_file;
+            unit->src = cut_c[u];
+            unit->program = true;
+        }
+        int sources = cc_n;
+        if (cc_units && cut_n > 0) cc_n += cut_n - 1;
         /* IRON_BUILD_KEY_FILE and IRON_BUILD_KEY_DIR (cc_cache.h, "Build
          * key"): the test runners ask for the key of this build, and skip
          * a test that already passed with it. The key is of the command as
@@ -2223,6 +2431,7 @@ static int invoke_clang(const char *c_file, const char *output,
             /* A test passed with this very binary: nothing to compile or
              * link. A binary of an earlier build is not left in its place. */
             unlink(output);
+            cut_done(cut_c, cut_n, CUT_NONE);
             free(key_argv);
             free(cc_units);
             for (int k = 0; k < rl_obj_count; k++) { unlink(rl_objs[k]); free(rl_objs[k]); }
@@ -2248,12 +2457,24 @@ static int invoke_clang(const char *c_file, const char *output,
                 write_build_key(key_file, build_key, false);
             free(key_argv);
             key_argv = NULL;
-            for (int k = 0; k < cc_n; k++) argv_buf[cc_idx[k]] = cc_units[k].obj;
+            for (int k = 0; k < sources; k++) argv_buf[cc_idx[k]] = cc_units[k].obj;
             /* Compile flags on a command that only links are expected. */
             memmove(&argv_buf[o + 1], &argv_buf[o], sizeof(argv_buf[0]) * (size_t)(ai - o + 1));
             argv_buf[o] = "-Wno-unused-command-line-argument";
             ai++;
+            if (cut_n > 0) *cut = CUT_BUILT;
+            if (cut_n > 1) {
+                /* The other units' objects follow the first. */
+                int at = cc_idx[0] + 2, more = cut_n - 1;
+                cmd = (const char **)malloc(sizeof(*cmd) * (size_t)(ai + more + 1));
+                if (!cmd) iron_oom_abort("link command");
+                memcpy(cmd, argv_buf, sizeof(*cmd) * (size_t)at);
+                for (int u = 0; u < more; u++) cmd[at + u] = cc_units[sources + u].obj;
+                memcpy(cmd + at + more, argv_buf + at, sizeof(*cmd) * (size_t)(ai - at + 1));
+                ai += more;
+            }
         } else {
+            if (cut_n > 0) *cut = CUT_NOT_COMPILED;
             free(key_argv);
             free(cc_units);
             cc_units = NULL;
@@ -2261,17 +2482,21 @@ static int invoke_clang(const char *c_file, const char *output,
         }
     }
 
+    bool linked = cc_n > 0 && iron_result_cache_recording() &&
+                  link_recorded(clang_path, cmd, ai, output, cc_units, cc_n);
+
     /* The compiler's stderr is captured so a missing SDK or C library can
      * be recognized and explained (prereqs.c). */
     IronCcCapture cap;
-    bool captured = iron_cc_capture_open(&cap);
+    bool captured = !linked && iron_cc_capture_open(&cap);
     posix_spawn_file_actions_t cap_fa;
     posix_spawn_file_actions_init(&cap_fa);
     if (captured) posix_spawn_file_actions_adddup2(&cap_fa, cap.fd, STDERR_FILENO);
     pid_t pid;
-    int status = posix_spawnp(&pid, clang_path, &cap_fa, NULL,
-                               (char *const *)argv_buf, environ);
+    int status = linked ? 0 : posix_spawnp(&pid, clang_path, &cap_fa, NULL,
+                                           (char *const *)cmd, environ);
     posix_spawn_file_actions_destroy(&cap_fa);
+    if (cmd != argv_buf) free(cmd);
 
     free_src_list(base_dir, src_i_flag, vendor_i_flag, stdlib_i_flag,
                   rt_stb, rt_arena, rt_strbuf,
@@ -2291,11 +2516,15 @@ static int invoke_clang(const char *c_file, const char *output,
         fprintf(stderr, "error: failed to spawn clang: %s\n",
                 strerror(status));
         if (captured) iron_cc_capture_finish(&cap, false);
+        cut_done(cut_c, cut_n, *cut);
         iron_cc_cache_done(cc_units, cc_n);
         free(cc_units);
         return 1;
     }
-    int wait_rc = waitpid(pid, &status, 0);
+    int wait_rc = linked ? 0 : waitpid(pid, &status, 0);
+    bool cc_failed = wait_rc >= 0 && (!WIFEXITED(status) || WEXITSTATUS(status) != 0);
+    if (cc_failed && *cut == CUT_BUILT) *cut = CUT_NOT_LINKED;
+    cut_done(cut_c, cut_n, *cut);
     iron_cc_cache_done(cc_units, cc_n);
     free(cc_units);
     if (wait_rc < 0) {
@@ -2303,7 +2532,12 @@ static int invoke_clang(const char *c_file, const char *output,
         if (captured) iron_cc_capture_finish(&cap, false);
         return 1;
     }
-    bool cc_failed = !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+    if (*cut == CUT_NOT_LINKED && captured) {
+        /* The program is built again as one file, which says what is wrong. */
+        close(cap.fd);
+        unlink(cap.path);
+        return 1;
+    }
     if (captured) iron_cc_capture_finish(&cap, cc_failed);
     if (cc_failed) {
         int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
@@ -2314,15 +2548,106 @@ static int invoke_clang(const char *c_file, const char *output,
 #endif
 }
 
+/* IRON_TASKS: what a task runs on. "threads" (or unset): an OS thread each.
+ * "virtual": a stack of its own on one of a few OS threads
+ * (docs/dev/virtual-threads.md, #3655), so far on Linux for x86-64 only: the
+ * runtime also compiles for arm64, but has not been run there yet. It
+ * is a define of the runtime and the program, so it is in the keys of the
+ * caches like every flag. */
+static bool read_tasks_mode(IronBuildOpts opts) {
+    s_virtual_tasks = false;
+    const char *mode = getenv("IRON_TASKS");
+    if (!mode || !mode[0] || strcmp(mode, "threads") == 0) return true;
+    if (strcmp(mode, "virtual") != 0) {
+        fprintf(stderr, "error: IRON_TASKS is '%s'; it can be 'threads' (the default) or 'virtual'\n", mode);
+        return false;
+    }
+#if defined(__linux__) && defined(__x86_64__)
+    s_virtual_tasks = opts.target == IRON_TARGET_NATIVE;
+#else
+    (void)opts;
+#endif
+    if (!s_virtual_tasks)
+        fprintf(stderr, "error: IRON_TASKS=virtual is available only for a program built on Linux x86-64 "
+                "for that machine; build without it\n");
+    return s_virtual_tasks;
+}
+
+/* Compiles and links the program with `step`: as one file when cutting it
+ * into units did not work, which a forced cut reports. */
+static int build_native(int (*step)(const char *, const char *, IronBuildOpts, char **, CutResult *),
+                        const char *c_file, const char *output, IronBuildOpts opts, char **debug_ir) {
+    CutResult cut = CUT_NONE, again = CUT_NONE;
+    int rc = step(c_file, output, opts, debug_ir, &cut);
+    if (cut == CUT_NOT_LINKED) {
+        if (opts.verbose) fprintf(stderr, "note: the units do not link; compiling the program as one file\n");
+        opts.program_c = NULL;
+        rc = step(c_file, output, opts, debug_ir, &again);
+    }
+    if (rc == 0 && cut > CUT_BUILT && iron_c_units_mode() == IRON_C_UNITS_FORCE) {
+        fprintf(stderr, "error: IRON_C_UNITS=force: the program compiles as one file and not cut into units\n");
+        unlink(output);
+        return 1;
+    }
+    return rc;
+}
+
 /* ── Main build function ─────────────────────────────────────────────────── */
 
-int iron_build(const char *source_path, const char *output_path,
-               IronBuildOpts opts) {
+static const char *declared_type_name(const Iron_Node *decl) {
+    if (!decl) return NULL;
+    switch ((int)decl->kind) {
+        case IRON_NODE_OBJECT_DECL: {
+            const Iron_ObjectDecl *obj = (const Iron_ObjectDecl *)decl;
+            return obj->is_patch ? NULL : obj->name;
+        }
+        case IRON_NODE_ENUM_DECL: return ((const Iron_EnumDecl *)decl)->name;
+        case IRON_NODE_INTERFACE_DECL: return ((const Iron_InterfaceDecl *)decl)->name;
+        default: return NULL;
+    }
+}
+
+typedef struct { const char *key; bool value; } PreludeType;
+
+/* Every consumer has the prelude of an empty program. Collect its types
+ * before reading the archive's own file markers. The declarations must
+ * not enter the archive or its stub, and an optional import in some
+ * other program must not reserve a name here (#1718). */
+static PreludeType *archive_prelude_types(const char *base_dir, Iron_Arena *scratch) {
+    const char *file = "<prelude>";
+    char *source = strdup("");
+    if (!source) iron_oom_abort("archive prelude");
+    int lines = iron_stdlib_prepend_packed(&source, file, base_dir, false);
+    Iron_DiagList diags = iron_diaglist_create();
+    Iron_Lexer lexer = iron_lexer_create(source, file, scratch, &diags);
+    iron_lexer_set_user_start_line(&lexer, (uint32_t)lines + 1);
+    Iron_Token *tokens = iron_lex_all(&lexer);
+    Iron_Parser parser = iron_parser_create(tokens, (int)arrlen(tokens), source, file, scratch, &diags);
+    parser.user_source_start_line = lines + 1;
+    Iron_Program *prelude = (Iron_Program *)iron_parse(&parser);
+    PreludeType *types = NULL;
+    if (prelude && !diags.error_count) {
+        sh_new_arena(types);
+        for (int i = 0; i < prelude->decl_count; i++) {
+            const char *name = declared_type_name(prelude->decls[i]);
+            if (name) shput(types, name, true);
+        }
+    }
+    arrfree(tokens);
+    iron_diaglist_free(&diags);
+    free(source);
+    iron_stdlib_prelude_release();
+    return types;
+}
+
+static int build_program(const char *source_path, const char *output_path,
+                         IronBuildOpts opts) {
     if (opts.simd_mode && strcmp(opts.simd_mode, "dispatch") &&
         strcmp(opts.simd_mode, "off") && strcmp(opts.simd_mode, "baseline")) {
         fprintf(stderr, "error: invalid SIMD mode '%s' (choose dispatch, baseline, or off)\n", opts.simd_mode);
         return 1;
     }
+    if (!read_tasks_mode(opts)) return 1;
 #ifdef _WIN32
     char clang_cl_cpu[64];
 #endif
@@ -2343,6 +2668,11 @@ int iron_build(const char *source_path, const char *output_path,
             opts.clang_cl_cpu_flag = clang_cl_cpu;
         }
 #endif
+    }
+    bool manifest = opts.manifest || opts.manifest_check;
+    if (manifest && opts.target == IRON_TARGET_WEB) {
+        fprintf(stderr, "error: a build manifest is not available for the web target yet\n");
+        return 1;
     }
     /* Phase 6: on --target=web run the Phase 2 preflight (find_emcc + banner +
      * config validation + drift warning) BEFORE the main pipeline. The preflight
@@ -2366,6 +2696,8 @@ int iron_build(const char *source_path, const char *output_path,
     long src_size = 0;
     char *source = read_file(source_path, &src_size);
     if (!source) { free(base_dir); return 1; }
+    if (manifest)
+        iron_build_manifest_begin(source, source_path, iron_file_markers_packed_source());
     size_t original_len = strlen(source);
 
     /* 1c–1g. Detect stdlib imports and prepend .iron wrappers.
@@ -2395,6 +2727,7 @@ int iron_build(const char *source_path, const char *output_path,
      * surface in Phase 96+ alongside the broader STR-01 / Array generics work
      * and a dedicated weak-linkage / hidden-visibility revisit per Plan
      * 94-02's deferred architectural note. */
+    PreludeType *prelude_types = NULL;
     if (!opts.emit_archive) {
 
     /* 2026-07 diagnostics remediation: seat the user-file line-mapping marker
@@ -2423,8 +2756,10 @@ int iron_build(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
-    /* 1e. Detect "import io" and prepend io.iron */
-    if (iron_detect_import(source, source_path, "io", &detect_arena)) {
+    /* 1e. Detect "import io" and prepend io.iron; csv.iron reads a
+     * MappedFile, so `import csv` seats it too. */
+    bool imports_csv = iron_detect_import(source, source_path, "csv", &detect_arena);
+    if (imports_csv || iron_detect_import(source, source_path, "io", &detect_arena)) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/io.iron",
                                 line_markers);
@@ -2450,7 +2785,9 @@ int iron_build(const char *source_path, const char *output_path,
     }
 
     /* Detect "import atomic" and prepend atomic.iron (AtomicInt, AtomicBool). */
-    if (iron_detect_import(source, source_path, "atomic", &detect_arena)) {
+    /* regex_engine.iron names AtomicInt. */
+    if (iron_detect_import(source, source_path, "atomic", &detect_arena) ||
+        iron_detect_import(source, source_path, "regex", &detect_arena)) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/atomic.iron",
                                 line_markers);
@@ -2553,6 +2890,12 @@ int iron_build(const char *source_path, const char *output_path,
      * backend package (ml_backend.h), which is looked up below. */
     if (iron_detect_import(source, source_path, "ml", &detect_arena)) {
         opts.use_ml = true;
+        if (s_virtual_tasks) {
+            /* libtorch keeps the gradient mode and the like for each OS
+             * thread, and a task would leave them behind. */
+            fprintf(stderr, "error: a program that imports ml cannot be built with IRON_TASKS=virtual yet\n");
+            return 1;
+        }
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/ml.iron",
                                 line_markers);
@@ -2586,14 +2929,22 @@ int iron_build(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
+    /* csv.iron is pure Iron (#3377), with no C module. */
+    if (imports_csv) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/csv.iron",
+                                line_markers);
+    }
+
     /* `import compress` prepends compress.iron and links iron_compress.c
      * with the vendored zstd, lz4 and zlib (#2694). The libraries build
      * with Emscripten, but the module has never been run there, so it is
      * not offered for the web target yet. */
-    s_imports_compress = iron_detect_import(source, source_path, "compress", &detect_arena);
+    bool imports_image = iron_detect_import(source, source_path, "image", &detect_arena);
+    s_imports_compress = imports_image || iron_detect_import(source, source_path, "compress", &detect_arena);
     if (s_imports_compress) {
-        if (opts.target == IRON_TARGET_WEB) {
-            fprintf(stderr, "error: the compress module is not available for the web target\n");
+        if (imports_image && opts.target == IRON_TARGET_WEB) {
+            fprintf(stderr, "error: the image module is not available for the web target\n");
             iron_arena_free(&detect_arena);
             free(source);
             free(base_dir);
@@ -2604,20 +2955,42 @@ int iron_build(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
-    /* `import regex` prepends regex.iron and links its engine (#3291). */
-    s_imports_regex = iron_detect_import(source, source_path, "regex", &detect_arena);
-    if (s_imports_regex) {
-        /* Plain C, but never run there: not offered for the web yet. */
-        if (opts.target == IRON_TARGET_WEB) {
-            fprintf(stderr, "error: the regex module is not available for the web target\n");
-            iron_arena_free(&detect_arena);
-            free(source);
-            free(base_dir);
-            return 1;
-        }
+    /* `import image` prepends its files, which are pure Iron (#3374), over
+     * the deflate of compress.iron. */
+    if (imports_image) {
         stdlib_prepended_lines +=
-            prepend_marked_file(&source, base_dir, "stdlib/regex.iron",
+            prepend_marked_file(&source, base_dir, "stdlib/image.iron",
                                 line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image_png.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image_jpeg.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image_webp.iron",
+                                line_markers);
+    }
+
+    /* sqlite.iron and sqlite_sql.iron are pure Iron (#3381), with no C module. */
+    if (iron_detect_import(source, source_path, "sqlite", &detect_arena)) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/sqlite.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/sqlite_sql.iron",
+                                line_markers);
+    }
+
+    /* `import regex` prepends regex.iron (#3291) and its engine (#3396). */
+    if (iron_detect_import(source, source_path, "regex", &detect_arena)) {
+        static const char *const files[] = {
+            "stdlib/regex_unicode.iron", "stdlib/regex_parse.iron", "stdlib/regex_program.iron",
+            "stdlib/regex_search.iron", "stdlib/regex_engine.iron", "stdlib/regex.iron",
+        };
+        for (size_t i = 0; i < sizeof files / sizeof *files; i++)
+            stdlib_prepended_lines +=
+                prepend_marked_file(&source, base_dir, files[i], line_markers);
     }
 
     /* `import testing` prepends testing.iron and links iron_testing.c
@@ -2635,6 +3008,15 @@ int iron_build(const char *source_path, const char *output_path,
     stdlib_prepended_lines +=
         prepend_marked_file(&source, base_dir, "stdlib/string.iron",
                             line_markers);
+
+    /* String.to_float and to_float_or, in Iron (#3395). Mirror of
+     * stdlib_prepend.c. */
+    size_t float_len_before = strlen(source);
+    stdlib_prepended_lines +=
+        prepend_marked_file(&source, base_dir, "stdlib/float_text.iron",
+                            line_markers);
+    size_t float_tail = strlen(source);
+    size_t float_len = float_tail - float_len_before;
 
     /* Result[T, E] and the functions behind its methods are part of the
      * prelude (#1868). Mirror of stdlib_prepend.c. */
@@ -2737,8 +3119,25 @@ int iron_build(const char *source_path, const char *output_path,
         size_t kept = iron_int_convert_prune(seg, int_len, roots, root_lens, 2);
         if (kept < int_len) memmove(seg + kept, seg + int_len, int_tail - int_len + 1);
     }
+    /* The same for float_text.iron, for a program that reads no Float from
+     * a text. */
+    if (float_len > 0) {
+        char *seg = source + (strlen(source) - float_tail);
+        const char *roots[2] = { source, seg + float_len };
+        size_t root_lens[2] = { (size_t)(seg - source), float_tail - float_len };
+        size_t kept = iron_float_text_prune(seg, float_len, roots, root_lens, 2);
+        if (kept < float_len) memmove(seg + kept, seg + float_len, float_tail - float_len + 1);
+    }
 
     } else {
+        prelude_types = archive_prelude_types(base_dir, &detect_arena);
+        if (!prelude_types) {
+            fprintf(stderr, "error: cannot parse the standard library prelude for this archive\n");
+            iron_arena_free(&detect_arena);
+            free(source);
+            free(base_dir);
+            return 1;
+        }
         /* Task[T] and Pool are compiler-recognized, but their owning value
          * layouts live in the concurrency prelude. This conservative check
          * also picks up uses inside interpolations and packed package sources. */
@@ -2775,6 +3174,7 @@ int iron_build(const char *source_path, const char *output_path,
 #endif
         }
         if (ml_rc) {
+            shfree(prelude_types);
             free(source);
             free(base_dir);
             return 1;
@@ -2803,6 +3203,7 @@ int iron_build(const char *source_path, const char *output_path,
 
     if (diags.error_count > 0) {
         iron_diag_report(&report);
+        shfree(prelude_types);
         arrfree(tokens);
         iron_diaglist_free(&diags);
         iron_arena_free(&arena);
@@ -2831,6 +3232,8 @@ int iron_build(const char *source_path, const char *output_path,
     Iron_Node *ast = iron_parse(&parser);
     if (ast) {
         Iron_Program *program = (Iron_Program *)ast;
+        if (opts.emit_archive && !diags.error_count)
+            iron_check_library_signatures(program, &arena, &diags);
         program->simd_off = opts.simd_mode && !strcmp(opts.simd_mode, "off");
         program->target_cpu = opts.target_cpu;
         if (opts.target == IRON_TARGET_WEB) {
@@ -2843,6 +3246,32 @@ int iron_build(const char *source_path, const char *output_path,
         }
     }
     arrfree(tokens);
+    if (prelude_types && ast) {
+        Iron_Program *program = (Iron_Program *)ast;
+        for (int i = 0; i < program->decl_count; i++) {
+            Iron_Node *decl = program->decls[i];
+            const char *name = declared_type_name(decl);
+            if (!name || !shget(prelude_types, name) ||
+                iron_stdlib_origin_classify(decl->span.filename) == 1) continue;
+            char msg[256], help[256];
+            snprintf(msg, sizeof(msg), "duplicate type declaration '%s'", name);
+            snprintf(help, sizeof(help), "the standard library already declares '%s'; rename this one", name);
+            iron_diag_emit(&diags, &arena, IRON_DIAG_ERROR, IRON_ERR_DUPLICATE_DECL,
+                           decl->span, msg, help);
+        }
+    }
+    shfree(prelude_types);
+
+    /* An archive needs its initializer, not a second program entry
+     * point (#1757). Check the written declaration before analysis drops
+     * unused generic templates. An extern declares no body here. */
+    if (ast && opts.emit_archive) {
+        Iron_FuncDecl *entry = program_main((Iron_Program *)ast);
+        if (entry && !entry->is_extern)
+            iron_diag_emit(&diags, &arena, IRON_DIAG_ERROR, IRON_ERR_TYPE_MISMATCH,
+                           entry->span, "a library cannot define `func main`",
+                           "move `main` to a program that uses the library, or rename the function");
+    }
 
     /* HARD-03 WR-01: do NOT short-circuit on parse errors.
      * Previously the CLI build path bailed here, diverging from `iron check`
@@ -2868,6 +3297,11 @@ int iron_build(const char *source_path, const char *output_path,
                                                  : NULL;
     if (!elide_off) iron_borrow_cache_config_disable();
 
+    bool check_overflow = g_check_overflow_set ? g_check_overflow
+                                               : opts.debug_info && !opts.release;
+    iron_comptime_set_check_overflow(check_overflow);
+    iron_hir_to_lir_set_check_overflow(check_overflow);
+
     /* 5. Analyze */
     /* Derive source directory for comptime read_file() resolution */
     char *src_path_copy = strdup(source_path);
@@ -2887,6 +3321,8 @@ int iron_build(const char *source_path, const char *output_path,
                                                opts.force_comptime,
                                                opts.target);
     free(src_path_copy);
+    if (opts.emit_archive && !diags.error_count && !analysis.has_errors)
+        iron_check_library_globals((Iron_Program *)ast, &arena, &diags);
     /* What a library and its consumer both lay out follows from the
      * declarations, not from what this build's code does (#1684). */
     iron_iface_fix_library_abi(&analysis.iface_registry, opts.emit_archive);
@@ -2902,29 +3338,17 @@ int iron_build(const char *source_path, const char *output_path,
         return 1;
     }
 
-    /* A program starts at `main` (manual 5.1). Without one the C has no
-     * entry point and the link failed with "Undefined symbols: _main". A
-     * library archive and a test build bring their own. */
-    if (!opts.emit_archive && !opts.test_mode && !opts.emit_c) {
-        Iron_Program *prog = (Iron_Program *)ast;
-        bool has_main = false;
-        for (int i = 0; i < prog->decl_count && !has_main; i++) {
-            Iron_Node *d = prog->decls[i];
-            has_main = d && d->kind == IRON_NODE_FUNC_DECL &&
-                       ((Iron_FuncDecl *)d)->name &&
-                       strcmp(((Iron_FuncDecl *)d)->name, "main") == 0 &&
-                       !((Iron_FuncDecl *)d)->is_test;
-        }
-        if (!has_main) {
-            fprintf(stderr, "error: %s has no `func main()`: a program starts at main\n"
-                            "  = help: add `func main() { ... }`, or build a library package\n",
-                    source_path ? source_path : "the program");
-            iron_diaglist_free(&diags);
-            iron_arena_free(&arena);
-            free(source);
-            free(base_dir);
-            return 1;
-        }
+    /* A program starts at main (manual 5.1). A test build supplies its own. */
+    if (!opts.emit_archive && !opts.test_mode && !opts.emit_c &&
+        !program_main((Iron_Program *)ast)) {
+        fprintf(stderr, "error: %s has no `func main()`: a program starts at main\n"
+                        "  = help: add `func main() { ... }`, or build a library package\n",
+                source_path ? source_path : "the program");
+        iron_diaglist_free(&diags);
+        iron_arena_free(&arena);
+        free(source);
+        free(base_dir);
+        return 1;
     }
 
     /* 5b. `test "name" { ... }` functions were checked with the rest; a test
@@ -2957,12 +3381,45 @@ int iron_build(const char *source_path, const char *output_path,
     /* 6. Lower AST to HIR (module creates its own internal arena). From
      * here on a fixed-size array is its bounded-vector representation. */
     iron_type_fixed_arrays_as_bounded();
-    iron_hir_lower_set_archive(opts.emit_archive);
+    /* A library archive defines the initialization its stub declares,
+     * named after the package as the stub names it (#1612). */
+    char library_package[256];
+    library_package[0] = '\0';
+    if (opts.emit_archive) {
+        if (opts.pkg_name) {
+            snprintf(library_package, sizeof(library_package), "%s", opts.pkg_name);
+        } else {
+            char *derived = output_path ? NULL : derive_output_name(source_path);
+            archive_base_name(output_path ? output_path : derived ? derived : "",
+                              library_package, sizeof(library_package));
+            free(derived);
+        }
+    }
+    /* Plan the stub once, before lowering: the globals it declares for
+     * its generic bodies must be defined in the archive (#1614). Publish
+     * the text only if code generation succeeds. */
+    Iron_LibraryStub stub = {0};
+    if (opts.emit_archive) {
+        Iron_StubBorrow writer = iron_borrow_stub_writer(analysis.borrow, (const Iron_Program *)ast);
+        if (!iron_prepare_library_stub((Iron_Program *)ast, &arena, &stub, library_package,
+                                       opts.pkg_version ? opts.pkg_version : "0.0.0",
+                                       analysis.borrow ? &writer : NULL)) {
+            fprintf(stderr, "error: cannot prepare the library stub\n");
+            iron_diaglist_free(&diags);
+            iron_arena_free(&arena);
+            free(source);
+            free(base_dir);
+            return 1;
+        }
+    }
+    iron_hir_lower_set_archive(opts.emit_archive ? library_package : NULL, stub.private_globals);
+    arrfree(stub.private_globals);
     /* (read by the lowering already: iron_lir_prune_round_holds) */
     iron_lir_set_archive_abi(opts.emit_archive);
     IronHIR_Module *hir_module = iron_hir_lower((Iron_Program *)ast,
                                                analysis.global_scope,
                                                NULL, &diags);
+    iron_hir_lower_set_archive(NULL, NULL);
     if (!hir_module || diags.error_count > 0) {
         iron_diag_report(&report);
         iron_diaglist_free(&diags);
@@ -3012,6 +3469,10 @@ int iron_build(const char *source_path, const char *output_path,
     if (!ir_module || diags.error_count > 0) {
         iron_diag_report(&report);
         iron_diaglist_free(&diags);
+        iron_lir_module_destroy(ir_module);
+        arrfree(test_decls);
+        arrfree(test_names);
+        arrfree(test_funcs);
         iron_hir_module_destroy(hir_module);
         iron_arena_free(&ir_arena);
         iron_arena_free(&arena);
@@ -3042,6 +3503,7 @@ int iron_build(const char *source_path, const char *output_path,
         int pruned = iron_lir_prune_unreachable(ir_module, &reach);
         if (opts.verbose)
             fprintf(stderr, "note: %d unreachable functions not emitted\n", pruned);
+        iron_lir_keep_used_implementors(ir_module, &analysis.iface_registry);
     }
 
     /* 7a''. The frame loop of a web build becomes a function the browser
@@ -3100,22 +3562,9 @@ int iron_build(const char *source_path, const char *output_path,
                                 opts.report_compression);
     } else {
         iron_lir_emit_set_line_directives(opts.debug_info && !opts.release);
+        iron_lir_emit_set_virtual_tasks(s_virtual_tasks);
         iron_lir_emit_set_count_allocations(opts.count_allocations);
         reserve_runtime_symbols();
-        /* A library archive defines the initialization its stub declares,
-         * named after the package as the stub names it (#1612). */
-        char library_package[256];
-        library_package[0] = '\0';
-        if (opts.emit_archive) {
-            if (opts.pkg_name) {
-                snprintf(library_package, sizeof(library_package), "%s", opts.pkg_name);
-            } else {
-                char *derived = output_path ? NULL : derive_output_name(source_path);
-                archive_base_name(output_path ? output_path : derived ? derived : "",
-                                  library_package, sizeof(library_package));
-                free(derived);
-            }
-        }
         iron_lir_emit_set_library_package(opts.emit_archive ? library_package : NULL);
         c_src = iron_lir_emit_c(ir_module, &arena, &diags, &optimize_info,
                                 &analysis.iface_registry,
@@ -3192,6 +3641,31 @@ int iron_build(const char *source_path, const char *output_path,
         c_src = configured;
     }
 
+    /* The build manifest (build_manifest.h): everything that goes into the
+     * program is known now. */
+    if (manifest) {
+        IronBuildOpts probe = opts;
+        probe.verbose = false;
+        bool bundled = opts.target == IRON_TARGET_CROSS ||
+                       (opts.target == IRON_TARGET_NATIVE && !opts.emit_archive && bundle_native(&probe));
+        const IronRtBundle *rt = bundled ? iron_rt_bundle_get(probe.cross_target, true) : NULL;
+        const IronMlBackend *ml = NULL;
+#ifndef _WIN32
+        if (opts.use_ml) ml = &s_ml_backend;
+#endif
+        int rc = (!bundled || rt) && iron_build_manifest_collect(&opts, base_dir, rt, ml)
+                     ? 0 : 1;
+        if (rc == 0 && opts.manifest_check) rc = iron_build_manifest_check(opts.manifest_check);
+        if (rc != 0 || opts.manifest_check) {
+            if (diags.warning_count > 0) iron_diag_report(&report);
+            iron_diaglist_free(&diags);
+            iron_arena_free(&arena);
+            free(source);
+            free(base_dir);
+            return rc;
+        }
+    }
+
     /* 9. Verbose: print generated C */
     if (opts.verbose) {
         fprintf(stdout, "=== Generated C ===\n%s\n=== End Generated C ===\n",
@@ -3260,6 +3734,22 @@ int iron_build(const char *source_path, const char *output_path,
         binary_name = derived_output;
     }
 
+    /* A manifest describes the program beside it: the one of an earlier
+     * build goes before this build replaces the program. */
+    char manifest_path[4400];
+    snprintf(manifest_path, sizeof(manifest_path), "%s.manifest.json", binary_name);
+    if (!opts.emit_c) iron_build_manifest_remove(manifest_path, false);
+    if (opts.manifest_file)
+        snprintf(manifest_path, sizeof(manifest_path), "%s", opts.manifest_file);
+    if (opts.manifest && !iron_build_manifest_remove(manifest_path, true)) {
+        free(derived_output);
+        iron_diaglist_free(&diags);
+        iron_arena_free(&arena);
+        free(source);
+        free(base_dir);
+        return 1;
+    }
+
     /* 12. Write generated C to temp file */
     char *c_file_path = write_temp_c(c_src, opts.debug_build || opts.emit_c, binary_name);
     if (!c_file_path) {
@@ -3321,15 +3811,11 @@ int iron_build(const char *source_path, const char *output_path,
             snprintf(stub_path, sizeof(stub_path), "%s%s.iron-stub", outdir, base_buf);
         }
 
-        /* Phase 94 LIB-02: write the .iron-stub companion file. The pub-decl
-         * count drives the empty-pub-surface warning below. NULL fallbacks:
-         * pkg_name -> derived basename (base_buf), pkg_version -> "0.0.0". */
-        const char *stub_pkg_name    = opts.pkg_name    ? opts.pkg_name    : base_buf;
-        const char *stub_pkg_version = opts.pkg_version ? opts.pkg_version : "0.0.0";
         FILE *stub_f = fopen(stub_path, "w");
-        int pub_count = 0;
-        if (!stub_f) {
-            fprintf(stderr, "error: cannot create %s: %s\n", stub_path, strerror(errno));
+        bool written = stub_f && fwrite(stub.text, 1, stub.len, stub_f) == stub.len;
+        if (stub_f && fclose(stub_f) != 0) written = false;
+        if (!written) {
+            fprintf(stderr, "error: cannot write %s: %s\n", stub_path, strerror(errno));
             free(c_file_path);
             free(derived_output);
             iron_diaglist_free(&diags);
@@ -3338,16 +3824,7 @@ int iron_build(const char *source_path, const char *output_path,
             free(base_dir);
             return 1;
         }
-        /* The stub carries each function's borrow stamp and summary, so a
-         * consumer checks calls into the library like calls into its own
-         * code (analyzer/borrow_stub.h). */
-        Iron_StubBorrow stub_borrow = iron_borrow_stub_writer(analysis.borrow, (const Iron_Program *)ast);
-        pub_count = iron_print_pub_stubs_borrow((Iron_Program *)ast, stub_f,
-                                                stub_pkg_name, stub_pkg_version,
-                                                analysis.borrow ? &stub_borrow : NULL);
-        fclose(stub_f);
-
-        if (pub_count == 0) {
+        if (stub.public_count == 0) {
             fprintf(stderr,
                     "warning: no `pub` symbols in src/lib.iron — the archive will be empty.\n"
                     "  hint: add `pub` to declarations you want to expose.\n");
@@ -3435,10 +3912,11 @@ int iron_build(const char *source_path, const char *output_path,
         free(source);
         free(base_dir);
         free(derived_output);
-        return 0;
+        return opts.manifest && !iron_build_manifest_write(manifest_path) ? 1 : 0;
     }
 #endif
     char *debug_ir = NULL;
+    opts.program_c = c_src;
     char **var_locations = opts.debug_info && !opts.release &&
         strstr(c_src, "#ifdef IRON_VAR_LOCATION") ? &debug_ir : NULL;
     if (opts.target == IRON_TARGET_WEB) {
@@ -3476,11 +3954,11 @@ int iron_build(const char *source_path, const char *output_path,
         free(web_lib_dir);
         if (web_proj) iron_toml_free(web_proj);
     } else if (opts.target == IRON_TARGET_CROSS) {
-        ret = invoke_cross(c_file_path, binary_name, opts, var_locations);
+        ret = build_native(invoke_cross, c_file_path, binary_name, opts, var_locations);
     } else if (bundle_native(&opts)) {
-        ret = invoke_cross(c_file_path, binary_name, opts, var_locations);
+        ret = build_native(invoke_cross, c_file_path, binary_name, opts, var_locations);
     } else {
-        ret = invoke_clang(c_file_path, binary_name, opts, var_locations);
+        ret = build_native(invoke_clang, c_file_path, binary_name, opts, var_locations);
     }
 
     if (debug_ir) {
@@ -3510,6 +3988,11 @@ int iron_build(const char *source_path, const char *output_path,
     free(base_dir);
 
     if (ret != 0) {
+        free(derived_output);
+        return 1;
+    }
+
+    if (opts.manifest && !iron_build_manifest_write(manifest_path)) {
         free(derived_output);
         return 1;
     }
@@ -3660,4 +4143,13 @@ int iron_build(const char *source_path, const char *output_path,
         fprintf(stderr, "Built: %s\n", binary_name);
     free(derived_output);
     return 0;
+}
+
+int iron_build(const char *source_path, const char *output_path,
+               IronBuildOpts opts) {
+    int code = build_program(source_path, output_path, opts);
+    /* What the prelude registered for diagnostics is per thread and outlives
+     * the arenas: nothing reads it after a build, as after a check (#1642). */
+    iron_stdlib_prelude_release();
+    return code;
 }

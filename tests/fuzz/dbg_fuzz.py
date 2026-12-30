@@ -87,9 +87,11 @@ class Session:
             raise Fail("initialize: %s" % r.get("message"))
         return r.get("body") or {}
 
-    def launch(self, program, lines, extra=None):
+    def launch(self, program, lines, extra=None, binary=None):
+        """`binary`: what `program` was built to, for one that the launch
+        cannot build (the borrow checker refuses it)."""
         c = self.c
-        seq = c.send("launch", dict({"program": program}, **(extra or {})))
+        seq = c.send("launch", dict({"program": binary or program}, **(extra or {})))
         m = c.wait(lambda m: (m.get("type") == "event" and m.get("event") == "initialized") or
                    (m.get("type") == "response" and m.get("request_seq") == seq), 240,
                    "initialized")
@@ -207,7 +209,7 @@ def parse_output(stdout):
 
 
 def build(ironc, src, binary):
-    r = subprocess.run([ironc, "build", src, "--debug", "-o", binary], capture_output=True,
+    r = subprocess.run([ironc, "build", "--borrow-check=off", src, "--debug", "--no-check-overflow", "-o", binary], capture_output=True,
                        text=True, timeout=300)
     if r.returncode != 0:
         raise Fail("build failed:\n" + (r.stdout + r.stderr)[-3000:])
@@ -242,7 +244,8 @@ def values_check(g, src, binary, iron, adapter, problems, area):
     try:
         s.init()
         lines = sorted({p.line for p in g.probes})
-        bps = s.launch(src, lines)
+        # (built above: what the launch builds stops on an overflow)
+        bps = s.launch(src, lines, binary=binary)
         for b in bps:
             # gdb gets its breakpoints before the program (iron dap holds
             # its launch until the configuration is done): they are pending.
@@ -448,7 +451,7 @@ def run_step(area, seed, ironc, iron, outdir, adapter):
     with open(tsrc, "w") as f:
         f.write(twin)
     tbin = os.path.join(work, "twin")
-    r = subprocess.run([ironc, "build", tsrc, "-o", tbin], capture_output=True, text=True,
+    r = subprocess.run([ironc, "build", "--borrow-check=off", tsrc, "-o", tbin], capture_output=True, text=True,
                        timeout=300)
     if r.returncode != 0:
         raise Fail("twin build failed:\n" + (r.stdout + r.stderr)[-3000:])
@@ -577,7 +580,7 @@ def run_panic(area, seed, ironc, iron, outdir, adapter):
     s = Session(iron, adapter, None)
     try:
         s.init()
-        s.launch(src, [])
+        s.launch(src, [], binary=binary)
         stop = s.next_stop(90)
         if stop is None:
             problems.append("the program ended without stopping on the panic (%s)" % msg)
@@ -664,8 +667,9 @@ SESSION_PROGRAMS = {
     "output": ("func main() {\n    var x = 0\n    for i in range(200000) {\n"
                "        println(\"line {i} with some text to make it longer\")\n"
                "        x = x + 1\n    }\n    println(\"done {x}\")\n}\n", 5),
-    "fork": ("extern func fork() -> Int32\n\nfunc main() {\n    var x = 2\n"
-             "    val p = fork()\n    x = x + 1\n    println(\"forked {p >= 0} {x}\")\n}\n", 6),
+    "fork": ("extern func fork() -> Int32\n\n//iron:noborrow: calls a C function\nfunc main() {\n"
+             "    var x = 2\n    val p = fork()\n    x = x + 1\n"
+             "    println(\"forked {p >= 0} {x}\")\n}\n", 7),
     "crash": ("func main() {\n    val xs = [1, 2]\n    var i = 1\n    i = i + 4\n"
               "    println(\"{xs[i]}\")\n}\n", 4),
     "normal": ("object P {\n    val x: Int\n}\n\nfunc f(n: Int) -> Int {\n    val p = P(n)\n"

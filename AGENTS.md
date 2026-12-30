@@ -7,7 +7,7 @@ Iron is a native programming language that compiles to C. The compiler, the runt
 ## What the project values
 
 1. **Correct before fast or clever.** Iron is used for programs that must not be wrong. A fix that accepts a wrong program is worse than no fix.
-2. **A program is safe with the borrow checker off.** The checker is optional. A default build must still behave correctly or fail loudly: an accepted program never reads freed memory, runs a `drop` block twice, corrupts data or gives a wrong result in silence. "The checked modes reject it" is not a fix.
+2. **A program is safe with the borrow checker off.** The checker is on by default and can be turned off (`--borrow-check=off`, `borrow_check = "off"`). A build without it must still behave correctly or fail loudly: an accepted program never reads freed memory, runs a `drop` block twice, corrupts data or gives a wrong result in silence. "The checked modes reject it" is not a fix.
 3. **Solve it in the compiler before changing the language.** Inference, elision and better generated code come before new syntax, annotations or modes.
 4. **Breaking changes are allowed and come without compatibility code.** No migration tools, aliases or deprecated spellings. Convert every use in the repository in the same pull request.
 
@@ -39,7 +39,7 @@ ninja -C build
 build/ironc --version
 ```
 
-Keep one build directory per configuration and do not pass `-DIRON_SYSTEM_COMPILER=ON`. `ironc check FILE` type-checks a program, `ironc build FILE` compiles it, `--emit-c` prints the generated C, and `--borrow-check=on` or `strict` turns the checker on.
+Keep one build directory per configuration and do not pass `-DIRON_SYSTEM_COMPILER=ON`. `ironc check FILE` type-checks a program, `ironc build FILE` compiles it, `--emit-c` prints the generated C, and `--borrow-check=off` or `strict` replaces the borrow checker's default, `on`.
 
 ## Test
 
@@ -50,6 +50,9 @@ scripts/ci/quick.sh                       # the subset every pull request must p
 IRON_CURRENT_PHASE=37 scripts/ci/ctest_with_retry.sh build 4 "$PWD/build/ci-result" -E benchmark   # the full suite
 ```
 
+Register a new test in a file of its own next to its sources, `tests/<area>/<name>.test.cmake`, with the same `add_test()` and `set_tests_properties()` as elsewhere (`cmake/TestFiles.cmake` reads every such file; a build finds a new one by itself).
+Do not add it to the root `CMakeLists.txt`: every pull request that does meets the others at the same lines.
+
 A pull request runs one check, `quick` ([docs/dev/quick-tests.md](docs/dev/quick-tests.md)). The full suite on every platform runs by hand and before a release ([docs/dev/ci-gates.md](docs/dev/ci-gates.md)). So the proof that a change is right is what you ran yourself: say in the pull request what you ran, on which commit, with counts.
 
 Run these as well, by kind of change:
@@ -57,7 +60,7 @@ Run these as well, by kind of change:
 | You changed | Also run |
 |---|---|
 | Anything that can alter diagnostics or generated C | `scripts/compare_compiler_output.sh <main-clone> <your-clone> <your-clone> <out-dir>` over the corpus, with `IRON_OFFLINE=1`. Explain every difference. |
-| The borrow checker, the thread rule, drops or lifetimes in generated code | The comparison above in the default mode, `--borrow-check=on` and `strict`; the matrices and memcheck tests of the area under valgrind |
+| The borrow checker, the thread rule, drops or lifetimes in generated code | The comparison above with `--borrow-check=off`, `on` (the default) and `strict`; the matrices and memcheck tests of the area under valgrind |
 | Added or changed a `.iron` file | The tree-sitter gate, `tests/grammars/tree_sitter/parse_fixtures.sh`. New syntax means a grammar change in the same pull request. |
 | Memory handling in the compiler or runtime (C code) | The affected unit tests under ASan and UBSan |
 | Threads, tasks, channels, locks | The thread fixtures under ThreadSanitizer (`test_borrow_tsan`) |
@@ -104,7 +107,7 @@ Who decides:
 
 - File a bug you find without asking: a reduced program, what happens, what should happen, the output of `ironc --version`.
 - Search the open issues of the area first. If your program fails for the cause of an open issue, add it there as a line. A new issue is for a new cause.
-- Priority: `P0` when a default build of an accepted program reads freed memory, corrupts data or gives a wrong result; `P1` when the checker should reject a program and does not while the default build behaves correctly or stops; `P3` for polish, which goes as one line into the open issue `Minor findings: <area>`.
+- Priority: `P0` when a build of an accepted program, with the checker on or off, reads freed memory, corrupts data or gives a wrong result; `P1` when the checker should reject a program and does not while the build without it behaves correctly or stops, or refuses a correct program people would write; `P3` for polish, which goes as one line into the open issue `Minor findings: <area>`.
 - An issue labelled `tracking` is on hold or is a list: do not start work on it.
 
 ## Branches and pull requests
