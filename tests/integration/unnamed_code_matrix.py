@@ -435,10 +435,10 @@ OVER = [
     'task.drop.box.read.writes.own', 'task.drop.box.write.*.own', 'task.drop.channel_recv.read.reads.same',
     '*.drop.chan_in_obj.*.own', 'task.drop.chan_in_obj.read.reads.same',
     '*.copy.guard_get.*.own', 'task.copy.guard_get.read.reads.same', 'global.copy.task.write.writes.own',
-    '*.lambda_send.own', '*.task_send.own', 'more.closure_put.own', 'more.closure_key.own',
+    '*.lambda_send.own', '*.task_send.own', 'more.closure_key.own',
     'each.hash_none.same', 'each.drop_[!f]*.same', 'each.chan_fresh.same', 'each.set_fresh.same',
     'each.of_none.same', 'each.result_other.same',
-    'filled.*.list.*.own', 'filled.write.*mutex.[!r]*.own',
+    'filled.write.*mutex.[!r]*.own',
 ]
 
 

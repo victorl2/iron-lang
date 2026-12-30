@@ -4872,8 +4872,8 @@ result and in what the result came out of (`store_into_result`).
 (`own_blocks`, `own_keys`), so a function whose objects are its own stays accepted.
 
 **Refused though correct.** What a `Box` holds, what comes back out of a lock or a channel,
-an object that a closure or a task sends, a list given as `var`. `OVER` in the test has the
-list. The closures and the `var` list are refused too when the use is written with no block.
+an object that a closure or a task sends. `OVER` in the test has the list. The closures are
+refused too when the use is written with no block.
 
 **Not followed.** An object of a global that the function puts in a lock of its own and uses
 through it, in a block or not: #3890.
