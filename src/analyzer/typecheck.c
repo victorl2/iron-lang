@@ -11560,7 +11560,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_BINARY: {
             Iron_BinaryExpr *be = (Iron_BinaryExpr *)node;
-            Iron_Type *lt = check_expr(ctx, be->left);
+            /* A unit variant has no arguments to evaluate. Check its partner
+             * first so Opt.None gets the same context on either side of ==.
+             * The constructor still checks the variant and any Void payload. */
+            bool equality = be->op == IRON_TOK_EQUALS || be->op == IRON_TOK_NOT_EQUALS;
+            bool defer_left = equality && is_unit_variant(be->left);
+            Iron_Type *lt = defer_left ? NULL : check_expr(ctx, be->left);
             Iron_Type *rt = NULL;
             if ((int)be->op == (int)IRON_TOK_AND || (int)be->op == (int)IRON_TOK_OR) {
                 /* The right operand of `and` runs only when the left one is
@@ -11575,6 +11580,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 ctx->narrowed = saved;
                 ctx->range_facts = saved_ranges;
                 narrowing_reapply_kills(ctx, kill_mark);
+            } else if (defer_left) {
+                rt = check_expr(ctx, be->right);
+                lt = check_expected_value(ctx, be->left, rt);
+            } else if (equality && is_unit_variant(be->right)) {
+                rt = check_expected_value(ctx, be->right, lt);
             } else {
                 rt = check_expr(ctx, be->right);
             }
