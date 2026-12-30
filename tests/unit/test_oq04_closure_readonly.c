@@ -1,7 +1,7 @@
 /* Phase 22 Plan 02 Wave 0 RED -> GREEN: OQ-04 closure body-purity + capture-purity.
  * Guards that:
  *   - closure inside a readonly method inherits readonly context (body-purity)
- *   - var-binding captures inside readonly closures are rejected with E0277
+ *   - a captured var may be local to the method but may not be a parameter
  *   - val-binding and *T captures are accepted (not mutable)
  *
  * Iron syntax: closures use `func(params) -> RetType { body }` inside method bodies.
@@ -89,14 +89,11 @@ void test_non_readonly_closure_body_io_allowed(void) {
     TEST_ASSERT_EQUAL_INT(0, count_code(IRON_ERR_READONLY_IO));
 }
 
-/* OQ-04 case 3: readonly method with a lambda that captures a var binding
- * emits E0277 IRON_ERR_READONLY_PARAM_MUTATION from capture.c.
- * The var binding is mutable (is_mutable=true), so it is rejected. */
-void test_readonly_method_var_capture_rejected(void) {
+/* A mutable parameter belongs to the caller. */
+void test_readonly_method_var_parameter_capture_rejected(void) {
     analyze_src(
         "object X {\n"
-        "    readonly func f() -> Int {\n"
-        "        var x = 1\n"
+        "    readonly func f(var x: Int) -> Int {\n"
         "        val cb = func() -> Int { return x }\n"
         "        return 0\n"
         "    }\n"
@@ -134,28 +131,30 @@ void test_non_readonly_method_var_capture_allowed(void) {
     TEST_ASSERT_EQUAL_INT(0, count_code(IRON_ERR_READONLY_PARAM_MUTATION));
 }
 
-/* OQ-04 case 6: readonly method with nested lambda capturing a var from outer
- * method scope emits E0277. The outer readonly context propagates into nested
- * lambdas (inner-out walk order). */
-void test_readonly_method_nested_lambda_var_capture_rejected(void) {
+/* Both closures share the method's local counter. */
+void test_readonly_method_nested_lambda_var_capture_allowed(void) {
     analyze_src(
         "object X {\n"
         "    readonly func f() -> Int {\n"
         "        var counter = 0\n"
-        "        val cb = func() -> Int { return counter }\n"
-        "        return 0\n"
+        "        val cb = func() -> Int {\n"
+        "            val add = func() { counter += 1 }\n"
+        "            add()\n"
+        "            return counter\n"
+        "        }\n"
+        "        return cb()\n"
         "    }\n"
         "}\n");
-    TEST_ASSERT_EQUAL_INT(1, count_code(IRON_ERR_READONLY_PARAM_MUTATION));
+    TEST_ASSERT_EQUAL_INT(0, count_code(IRON_ERR_READONLY_PARAM_MUTATION));
 }
 
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_readonly_closure_body_io_rejected);
     RUN_TEST(test_non_readonly_closure_body_io_allowed);
-    RUN_TEST(test_readonly_method_var_capture_rejected);
+    RUN_TEST(test_readonly_method_var_parameter_capture_rejected);
     RUN_TEST(test_readonly_method_val_capture_accepted);
     RUN_TEST(test_non_readonly_method_var_capture_allowed);
-    RUN_TEST(test_readonly_method_nested_lambda_var_capture_rejected);
+    RUN_TEST(test_readonly_method_nested_lambda_var_capture_allowed);
     return UNITY_END();
 }
