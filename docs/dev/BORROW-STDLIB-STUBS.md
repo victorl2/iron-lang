@@ -20,14 +20,14 @@ apply to; the rest were checked by signature.
 | Module | Foreign | Read closely | Declared | Reviewed | Notes |
 |---|---|---|---|---|---|
 | `string` | 27 | 3 | 0 | #969, 2026-12-06 | `split`, `chars` and `join` build new values. The other methods are compiler built-ins (below) |
-| `list` | 5 | 5 | 4 | #969, 2026-12-06; #1763, 2026-12-17 | `map`, `filter`, `reduce`, and `forEach`: each calls its function during the call, which the summary now says (`calls(f)`); `sum` reads |
+| `list` | 6 | 6 | 5 | #969, 2026-12-06; #1763, 2026-12-17 | `map`, `filter`, `reduce`, `sort_by` (#1819) and `forEach`: each calls its function during the call, which the summary now says (`calls(f)`); `sum` reads |
 | `map`, `set`, `hashable` | 0 | 0 | 0 | #969, 2026-12-06 | no stubs: built-ins and an interface |
 | `int`, `float`, `math`, `hint` | 26 | 0 | 0 | #969, 2026-12-06 | numbers in, numbers out |
 | `io`, `filehandle` | 32 | 14 | 0 | #969, 2026-12-06 | results are new values; `FileHandle.close` leaves a handle that later calls reject (fd -1) |
 | `os`, `time`, `log`, `encoding` | 33 | 5 | 0 | #969, 2026-12-06 | `Log.set_level` writes a level kept in C as an atomic, not an Iron global |
 | `url` | 0 | 0 | 0 | #969, 2026-12-06 | all Iron |
 | `json` | 39 | 10 | 4 | #969, 2026-12-06; `small_object`, `take_object`, `number_pair` 2026-12-06 after #978 | `own_array`, `own_object`, `take_object` take the elements of the lists they are given; `small_object` takes its four arguments. `ascii_string`, `copy_string`, `decoded_string` copy the bytes. The writer (`w_*`) is an `Int` handle |
-| `channel` | 8 | 7 | 5 | #969, 2026-12-06; #3348 and #3611, 2026-12-28 | `close` keeps nothing; `next` is `recv`. `send`, `recv`, and the two that a request to stop ends, `send_or_stop` and `recv_or_stop`: a value that was sent stays in the channel, one that was not is dropped |
+| `channel` | 9 | 8 | 6 | #969, 2026-12-06; #3348 and #3611, 2026-12-28 | `close` keeps nothing; `next` and `recv_timeout` (#1401) carry what they receive. `send`, `recv`, and the two that a request to stop ends, `send_or_stop` and `recv_or_stop`: a value that was sent stays in the channel, one that was not is dropped |
 | `mutex` | 6 | 4 | 4 | #969, 2026-12-06 | `new`, `lock`, guard `get` and `set` |
 | `rwlock` | 9 | 6 | 6 | #969, 2026-12-06 | `new`, `read`, `write`, the guards' `get` and `set` |
 | `atomic` | 8 | 0 | 0 | #969, 2026-12-06 | `Int` handles to atomics; every operation synchronizes |
@@ -91,10 +91,12 @@ check (or the memory error) the declaration stands for.
 | `[T].map` `self>result, f>result, calls(f)` | `list_map`, `list_map_closure` |
 | `[T].filter` `self>result, calls(f)` | `list_filter` |
 | `[T].reduce` `self>result, init>result, f>result, calls(f)` | `list_reduce` |
+| `[T].sort_by` `calls(key)` | `list_sort_by_calls_key` |
 | `[T].forEach` `calls(f)`, and the `calls(f)` of the three above (#1763): the method runs the function it is given, so what that function changes is changed where the method is called, and a function that hands its parameter to the method calls it | `list_method_calls_function`; in a task, `../thread_unfollowed_list_method` |
 | `Channel.send` `value>self` | `channel_send` |
 | `Channel.recv` `self>result` | `channel_recv` |
 | `Channel.next` `self>result` | `channel_next` |
+| `Channel.recv_timeout` `self>result` | `channel_recv_timeout` |
 | `Channel.send_or_stop` `value>self` | `channel_send_or_stop` |
 | `Channel.recv_or_stop` `self>result` | `channel_recv_or_stop` |
 | `Mutex.new` `value>result` | `mutex_new` |
