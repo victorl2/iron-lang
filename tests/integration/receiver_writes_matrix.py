@@ -59,6 +59,7 @@ CALLS = {
         "push": "R.push(7)", "pop": "val q = R.pop()", "set": "R.set(0, 7)",
         "set_unchecked": "R.set_unchecked(0, 7)", "insert": "R.insert(0, 7)", "remove": "R.remove(0)",
         "clear": "R.clear()", "reverse": "R.reverse()", "sort": "R.sort()", "take": "val q = R.take()",
+        "sort_by": "R.sort_by(func(x: Int) -> Int { return x })",
         "view_mut": "val v = R.view_mut()\n    v[0] = 7", "spare": "val v = R.spare(4)\n    v[0] = 7",
         "commit": "val v = R.spare(4)\n    v[0] = 7\n    R.commit(1)", "free": "R.free()",
     },
