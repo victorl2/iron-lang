@@ -81,12 +81,16 @@ def case(name, body, want, top="", files=None, command="check", output=None):
 
 def rejected():
     for name, body, want in [
+        ("type annotations (#1595)",
+         "val c: Colour = pmk()\n    val l: [Colour] = [pmk()]\n"
+         "    val f = func(x: Colour) -> Bool { return same(x, x) }",
+         ["Colour"] * 3),
         ("unit variant", "val c = Colour.Red", ["Colour"]),
         ("payload variant", "val s = Shape.Circle(1)", ["Shape"]),
         ("lowercase unit variant", "val m = Mode.fast", ["Mode"]),
         ("lowercase payload variant", "val m = Mode.slow(1)", ["Mode"]),
         ("generic enum", "val s = Opt.Some(1)", ["Opt"]),
-        ("generic enum, annotated", "val s: Opt[Int] = Opt.None", ["Opt"]),
+        ("generic enum, annotated", "val s: Opt[Int] = Opt.None", ["Opt", "Opt"]),
         ("generic enum, as an argument", "val n = take(Opt.Some(1))", ["Opt"]),
         ("nested construction", "val q = Wrap.W(Shape.Circle(1))", ["Wrap", "Shape"]),
         ("list literal", "val l = [Colour.Red, Colour.Green]", ["Colour", "Colour"]),
@@ -161,12 +165,6 @@ def accepted():
         ("pub enum construction", "val a = PubE.A\n    val b = PubE.B(1)"),
         ("pub enum qualified arms", "match PubE.B(2) {\n PubE.A -> { }\n PubE.B(r) -> { }\n }"),
         ("pub enum bare arms", "match PubE.B(2) {\n A -> { }\n B(q) -> { }\n }"),
-        # #1595: a type annotation naming a private enum of another file is
-        # not decided yet, and accepted today. Pinned so that a change to it
-        # is seen here.
-        ("type annotations (#1595)",
-         "val c: Colour = pmk()\n    val l: [Colour] = [pmk()]\n"
-         "    val f = func(x: Colour) -> Bool { return same(x, x) }"),
     ]:
         case(name, "    " + body, [])
 
