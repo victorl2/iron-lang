@@ -88,6 +88,7 @@ typedef struct {
     /* The program's objects by name (resolve_is_template), so finding the
      * object of each method is not a scan of every declaration. */
     Iron_ObjectIndex *objects;
+    Iron_MethodIndex *methods; /* distinguish field-wise construction from a declared init */
     /* True while resolving a bare-identifier match arm pattern, the one
      * place an unqualified enum variant name is allowed. */
     bool in_match_pattern;
@@ -1473,6 +1474,34 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                 is_written_out_type_ident(mc->object)) {
                 resolve_node_list(ctx, mc->args, mc->arg_count);
                 break;
+            }
+            /* With no declaration named init, P.init(args) is the field-wise
+             * P(args). Rewrite before inference, so written and inferred type
+             * arguments, privacy and lowering all use the ordinary call.
+             * A value named P or a real method named init keeps its dispatch. */
+            if (ctx->program && mc->method && !strcmp(mc->method, "init") && !mc->generic_arg_count) {
+                Iron_Node *base = mc->object;
+                if (base && base->kind == IRON_NODE_INDEX)
+                    base = ((Iron_IndexExpr *)base)->object;
+                const char *name = base && base->kind == IRON_NODE_IDENT
+                    ? ((Iron_Ident *)base)->name : NULL;
+                Iron_Symbol *sym = name ? iron_scope_lookup(ctx->current_scope, name) : NULL;
+                if (sym && sym->sym_kind == IRON_SYM_TYPE && sym->decl_node &&
+                    sym->decl_node->kind == IRON_NODE_OBJECT_DECL) {
+                    if (!ctx->methods)
+                        ctx->methods = iron_method_index_new(ctx->program->decls,
+                                                             ctx->program->decl_count);
+                    if (!iron_method_index_find(ctx->methods, name, "init", NULL)) {
+                        _Static_assert(sizeof(Iron_CallExpr) <= sizeof(Iron_MethodCallExpr),
+                                       "field-wise construction must fit a method call");
+                        Iron_CallExpr call = {.span = mc->span, .kind = IRON_NODE_CALL,
+                                              .callee = mc->object, .args = mc->args,
+                                              .arg_count = mc->arg_count};
+                        memcpy(node, &call, sizeof(call));
+                        resolve_expr(ctx, node);
+                        break;
+                    }
+                }
             }
             /* `Enum.lowercase_variant(args)` is deliberately parsed as a
              * method call so syntax-only tooling keeps static calls in their
@@ -3095,6 +3124,7 @@ Iron_Scope *iron_resolve(Iron_Program *program, Iron_Arena *arena,
      * Iron_Ident has its resolved_sym set (or NULL for unresolved). */
     validate_imports(&ctx, program);
 
+    iron_method_index_free(ctx.methods);
     iron_object_index_free(ctx.objects);
     return ctx.global_scope;
 }

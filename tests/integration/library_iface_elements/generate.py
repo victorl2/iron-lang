@@ -165,8 +165,10 @@ func main() {
     held = ["var os: [Order] = " + ORDERS]
     calls = []
     # A method that writes inside the list of a value while a call reads
-    # the value by value stops the program (#2384, wares_stops_lent_list
-    # below), so the methods here change the value and leave its list.
+    # the value by value stops the program within one build (#2384), and
+    # across the boundary the call is given a copy (#3098,
+    # wares_lent_list_copied below), so the methods here change the value
+    # and leave its list.
     lent_changes = [(label, change.replace("bump(", "relabel(").replace("tweak(", "retweak("))
                     for label, change in ORDER_CHANGES[:5]]
     for n, (label, change) in enumerate(lent_changes):
@@ -203,8 +205,10 @@ func main() {
     }
 }
 """
-    p["wares_stops_lent_list"] = """-- A library's method writes inside the list of a value that a call of the
--- program reads by value: stopped, as it is within one build (#2384).
+    p["wares_lent_list_copied"] = """-- A library's method writes inside the list of a value that a call of the
+-- program reads by value. What a library does is not seen from the program,
+-- so the call is given a copy and reads the value as it was (#3098). Within
+-- one build, where nothing takes a lock, it is stopped (#2384).
 var os: [Order] = [Limit(name(1)), Market(name(2))]
 func lent(o: Order, at: Int) {
     println(o.label())
@@ -216,9 +220,9 @@ func main() {
     lent(os[1], 1)
 }
 """
-    p["walks_stops_lent_list"] = """-- A method run by a function of the program writes inside the list of a
--- value that a call of the library reads by value: stopped, as it is
--- within one build (#2384).
+    p["walks_lent_list_copied"] = """-- A method run by a function of the program writes inside the list of a
+-- value that a call of the library reads by value: the call is given a copy
+-- and reads the value as it was (#3098).
 var os: [Order] = [Limit(name(1)), Market(name(2))]
 func first() { os[0].grow(40) }
 func second() { os[1].grow(41) }
@@ -227,7 +231,7 @@ func main() {
     show(os[1], second)
 }
 """
-    p["walks_stops_lent_list_by_the_library"] = """-- The same where the library itself gives the element by value.
+    p["walks_lent_list_copied_by_the_library"] = """-- The same where the library itself gives the element by value.
 var os: [Order] = [Market(name(1)), Limit(name(2))]
 func first() { os[0].grow(40) }
 func main() {
@@ -279,7 +283,8 @@ def main():
         work = os.path.join(HERE, ".expected-work")
         os.makedirs(work, exist_ok=True)
         for name, text in progs.items():
-            if "stops" in name:
+            # (what one build stops and the boundary copies is written by hand)
+            if "stops" in name or "copied" in name:
                 continue
             lib = name.split("_")[0]
             src = open(os.path.join(HERE, lib, "src", "lib.iron")).read()
