@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The matrix of #3835, #3849, #3868 and #3879: what a turn of a parallel `for` writes is up to a
+"""The matrix of #3835, #3849, #3868, #3879 and #3901: what a turn of a parallel `for` writes is up to a
 value that it reads: from a lock, an atomic, a channel, a global or an
 object behind an interface.
 
@@ -129,6 +129,21 @@ FULL = "val FULL: Channel[Int] = Channel[Int](1000000)"
 STEP = "%sobject Step {\n    val c: shared Page\n    val k: Int\n    init(c: shared Page, k: Int) {\n        self.c = c\n        self.k = k\n    }\n    drop { self.c.id = self.c.id * 2 + self.k }\n}"
 SETS = "var MODE = 0\nobject Sets {\n    val k: Int\n    init(k: Int) { self.k = k }\n    %s { MODE = 1 }\n}"
 ENDS = "object Ends {\n    val k: Int\n    init(k: Int) { self.k = k }\n    readonly func n() -> Int { return self.k }\n    drop { put(pages[self.k]) }\n}\nfunc see(d: Ends) -> Int { return d.k }"
+KINDS = "interface Kind { readonly func id() -> Int }\n" + "\n".join("object K%d impl Kind {\n    val k: Int\n    readonly func id() -> Int { return self.k }\n    drop { put(pages[self.k]) }\n}" % n for n in (1, 2))
+WHERE = "func where(v: View[Float], x: Float) -> Int {\n    val at = v.index_of(x)\n    if at == null { return 9 }\n    return at\n}"
+# What `main` does before the loop, longer than what is followed step by step
+# (#3901): declarations and statements, after which COUNT is 1.
+LONG = {
+    "a long `for`": ("", "var t = 0\nfor k in range(30000) { t = (t * 3 + k) % 1000 }\nif t >= 0 { COUNT.set(1) }"),
+    "a long `while`": ("", "var t = 0\nvar k = 0\nwhile k < 30000 {\n    t = (t * 3 + k) % 1000\n    k += 1\n}\nif t >= 0 { COUNT.set(1) }"),
+    "nested loops": ("", "var t = 0\nfor k in range(200) { for j in range(200) { t = (t + k * j) % 1000 } }\nif t >= 0 { COUNT.set(1) }"),
+    "a long loop that calls": ("func mix(a: Int, b: Int) -> Int {\n    if a > b { return a - b }\n    return (a * 3 + b) % 1000\n}", "var t = 0\nfor k in range(30000) { t = mix(t, k) }\nif t >= 0 { COUNT.set(1) }"),
+    "a long loop in a function": ("func work() -> Int {\n    var t = 0\n    for k in range(30000) { t = (t * 3 + k) % 1000 }\n    return t\n}", "if work() >= 0 { COUNT.set(1) }"),
+    "a long loop over a global": ("var T = 0", "for k in range(30000) { T = (T * 3 + k) % 1000 }\nif T >= 0 { COUNT.set(1) }"),
+    "a long loop that breaks": ("", "var t = 0\nfor k in range(30000) {\n    t += 1\n    if t == 25000 { break }\n}\nif t == 25000 { COUNT.set(1) }"),
+    "a long loop over a list": ("var T = 0", "var xs: [Int] = []\nfor k in range(30000) { xs.push(k) }\nvar t = 0\nfor k in range(30000) { t += xs[k] }\nT = t\nCOUNT.set(1)"),
+    "a loop of a hundred million": ("var T = 0", "var t = 0\nfor k in range(100000000) { t = (t * 3 + k) % 1000 }\nT = t\nCOUNT.set(1)"),
+}
 # Where values end (#3879): the races, each with %s for the element. With `i`
 # there the turns keep apart.
 MEET = {
@@ -145,6 +160,20 @@ MEET = {
     "closure in a map": ("", "var m: Map[Int, func() -> Int] = Map()\nm.put(1, func() -> Int { return %s })\nval f = m.get(1)\nput(pages[f()])", 8),
     "closure in a list": ("", "val fs = [func() -> Int { return 0 }, func() -> Int { return %s }]\nput(pages[fs[1]()])", 8),
     "task with a channel of the turn": ("", 'val q: Channel[Int] = Channel[Int](1)\nval h = spawn("t") { q.send(%s) }\nawait h\nput(pages[q.recv()])', 8),
+    # What was left by #3879 (#3901).
+    "drop of the entries of a map": (ENDS, "var m: Map[Int, Ends] = Map()\nfor k in range(5) { m.put(k, Ends(%s)) }", 40),
+    "put after the entries of a map end": (ENDS, "if true {\n    var m: Map[Int, Ends] = Map()\n    for k in range(3) { m.put(k, Ends(i)) }\n}\nput(pages[%s])", 32),
+    "drop of the entries of a cleared map": (ENDS, "var m: Map[String, Ends] = Map()\nfor k in range(5) { m.put(\"{k}\", Ends(%s)) }\nm.clear()", 40),
+    "drop of the lists in a map": (ENDS, "var m: Map[Int, [Ends]] = Map()\nfor k in range(3) { m.put(k, [Ends(%s), Ends(%s)]) }", 48),
+    "put in a loop over a map of values": (ENDS, "var m: Map[Int, Ends] = Map()\nfor k in range(3) { m.put(k, Ends(i)) }\nfor (k, v) in m { put(pages[%s]) }", None),
+    "drop of a list of an interface": (KINDS, "val ks: [Kind] = [K1(%s), K2(%s), K1(%s)]", 24),
+    "drop of a list of an interface, reversed": (KINDS, "var ks: [Kind] = [K1(%s), K2(%s)]\nks.reverse()", 16),
+    "drop of a list of an interface, one removed": (KINDS, "var ks: [Kind] = [K1(%s), K1(%s), K2(%s)]\nks.remove(0)", 24),
+    "drop of a long list": (ENDS, "var ds: [Ends] = []\nfor k in range(300) { ds.push(Ends(%s)) }", 2400),
+    "drop of a copy of a value without a name": (ENDS, "val a = Ends(%s).copy()", None),
+    "put after a copy of a value without a name": (ENDS, "val n = see(Ends(i).copy())\nput(pages[%s])", None),
+    "index_of on a view": (WHERE, "val xs = [1.5, 2.5, 3.5]\nif where(xs, 2.5) == 1 { put(pages[%s]) }", 8),
+    "index_of on a view, not there": (WHERE, "val xs = [0.1, 0.2]\nif where(xs, 0.3) == 9 { put(pages[%s]) }", 8),
 }
 OUTER = STEP % "" + "\nobject Outer {\n    val c: shared Page\n    val k: Int\n    drop { %s }\n}"
 RACES = {
@@ -463,6 +492,9 @@ OWN["beside a value that only the checked modes report"] = (HELD % "i", INLINE, 
 for name, (decls, body, count) in MEET.items():
     RACES[name] = (decls, body.replace("%s", "i % 2"))
     OWN[name] = (decls, body.replace("%s", "i"), count)
+for name, (decls, before) in LONG.items():
+    RACES["after " + name] = (decls, "if COUNT.get() == 1 { put(pages[i % 2]) }", before)
+    OWN["after " + name] = (decls, "if COUNT.get() == 1 { put(pages[i]) } else { put(pages[i % 2]) }", 8, "", before)
 
 
 def indent(text, n):

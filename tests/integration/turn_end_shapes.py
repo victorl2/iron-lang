@@ -415,6 +415,7 @@ val x = mken(c, 1)|val y = mken(c, 2)|c.add(en_(x, c) + en_(y, c))
 c.add(en_(mken(c, 1), c) + en_(mken(c, 2), c) * en_(mken(c, 0), c))
 val n = match mken(c, 2) {| En.Has(d) -> d.k| En.Two(a, b) -> a.k + see(b)| En.No -> 0|}|c.add(n)
 var d = D(c, 1)|d = match num(c, 2) {| 1 -> D(c, 4)| else -> { val t = D(c, 5)| c.add(77)| D(c, t.k + 1) }|}|c.add(d.k)
+var xs: [Sh] = [S1(c, 1), S2(c, 2), S3(3)]|for x in xs { c.add(what(x, c)) }|c.add(715)
 ''',
      r'''
 val a = shared WN(c, 1)|c.add(715)
@@ -436,7 +437,6 @@ var x = shared CH(c, 1, shared CH(c, 2, shared CH(c, 3, null)))|x.next = null|c.
 var x: shared CH? = shared CH(c, 1, shared CH(c, 2, null))|while x != null { c.add(x.k)|x = x.next }|c.add(715)
 var x: shared CH? = shared CH(c, 1, shared CH(c, 2, null))|var n = 0|while x != null { n += x.k|val t = x.next|x = null|c.add(701)|x = t }|c.add(715 + n)
 val a = shared CH(c, 1, null)|a.next = a|c.add(715)
-var xs: [Sh] = [S1(c, 1), S2(c, 2), S3(3)]|for x in xs { c.add(what(x, c)) }|c.add(715)
 var xs: [Sh] = [S1(c, 1), S2(c, 2), S3(3)]|val x = xs.remove(1)|c.add(x.id())
 var xs: [Sh] = [S1(c, 1), S2(c, 2)]|xs[0] = mks(c, 5)|c.add(715)
 var a: Sh = S2(c, 1)|val b = a.take()|a = S1(c, 4)|c.add(715)
@@ -1618,6 +1618,7 @@ val n = p1s(c, 1).map(func(p: PA) -> D { return p.d })[0].k + num(c, 1)|c.add(n)
 val n = p1s(c, 1).filter(func(p: PA) -> Bool { return p.n > 1 }).len() + num(c, 1)|c.add(n)
 val n = p1s(c, 1).filter(func(p: PA) -> Bool { return see(p.d) > 1 }).len() + num(c, 1)|c.add(n)
 p1s(c, 1).forEach(func(p: PA) { c.add(p.n) })|c.add(715)
+val n = [mksh2(c, 2), mksh2(c, 3)].len() + num(c, 1)|c.add(n)
 ''',
      r'''
 val n = two(c, p1s(c, 1)[1].d.k, num(c, 1))|c.add(n)
@@ -1690,7 +1691,6 @@ val x = [p2(c, 1)][0].p.n|c.add(715)
 val x = [p2(c, 1)][0].p.s|c.add(715)
 val n = seel(XD(c, 1).xs[0..1]) + num(c, 1)|c.add(n)
 val n = seel(mkl(c, 1)[0..1]) + num(c, 1)|c.add(n)
-val n = [mksh2(c, 2), mksh2(c, 3)].len() + num(c, 1)|c.add(n)
 val (a, _) = mkto(c, 1)|c.add(a.k)
 val (_, b) = mkto(c, 1)|c.add(b.k)
 val t = mkto(c, 1)|val (a, _) = t|c.add(a.k)
@@ -1824,19 +1824,19 @@ var xs: [D] = []|for i in range(6) { if xs.len() > 2 { xs.remove(0) }|xs.push(D(
 var xs: [D] = []|for i in range(6) { xs.insert(0, D(c, i))|if i % 2 == 1 { xs.pop() } }|while xs.len() > 1 { val z = xs.pop()|c.add(z.k) }|c.add(715)
 var xs = [[D(c, 1)], [D(c, 2)]]|val y = xs[1].copy()|xs.remove(1)|c.add(y.len())
 var xs = [[D(c, 1)], [D(c, 2)]]|val y = xs.remove(1)|xs[0] = [D(c, 8)]|c.add(y.len())
+val xs: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|c.add(715)
+var xs: [Sh] = [S1(c, 1), S1(c, 2)]|val ys = xs.copy()|xs.clear()|c.add(ys.len())
+var xs: [Sh?] = [S1(c, 1), null]|xs[0] = null|c.add(715)
+val xs: [Sh] = [S1(c, 1), S1(c, 2)]|val n = xs.filter(func(s: Sh) -> Bool { return s.id() > 1 }).len()|c.add(n)
+var m: Map[Int, [Sh]] = Map()|m.put(1, [S1(c, 1), S1(c, 2)])|m.remove(1)|c.add(715)
 ''',
      r'''
 val x = IFD(c, 1)|c.add(715)
 var x = IFD(c, 1)|x = IFD(c, 3)|c.add(715)
 val ds = [D(c, 7), D(c, 8), D(c, 9)]|c.add(apply3(func(i: Int) -> D { return ds[i] }))
-val xs: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|c.add(715)
 var xs: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|xs.remove(1)|c.add(715)
 var xs: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|xs.insert(1, S1(c, 4))|xs.pop()|c.add(715)
 var xs: [Sh] = [S1(c, 1), S1(c, 2)]|xs[0] = S1(c, 5)|xs.reverse()|c.add(715)
-var xs: [Sh] = [S1(c, 1), S1(c, 2)]|val ys = xs.copy()|xs.clear()|c.add(ys.len())
-var xs: [Sh?] = [S1(c, 1), null]|xs[0] = null|c.add(715)
-val xs: [Sh] = [S1(c, 1), S1(c, 2)]|val n = xs.filter(func(s: Sh) -> Bool { return s.id() > 1 }).len()|c.add(n)
-var m: Map[Int, [Sh]] = Map()|m.put(1, [S1(c, 1), S1(c, 2)])|m.remove(1)|c.add(715)
 var xs = [[1, 2], [3, 4]]|xs[D(c, 1).k][D(c, 0).k] += 4|c.add(xs[1][0])
 var xs = [[1, 2], [3, 4]]|xs[idn(D(c, 1).k)][see(D(c, 0))] += 4|c.add(xs[1][0])
 if num(c, 1) > 0 { var xs = [1, 2]|xs[D(c, 1).k] += 4|c.add(701) }|c.add(715)
@@ -2040,5 +2040,254 @@ val v = [H(D(c, 1), D(c, 2))]|val t = spawn("t") { return v.len() }|val r = awai
 val v = [H(D(c, 1), D(c, 2))]|val t = spawn("t") { c.add(v.len())|c.add(8)|return 1 }|val r = await t|c.add(9)
 val v = [H(D(c, 1), D(c, 2))]|val t = spawn("t") { return v.len() }|val r = await t|val t2 = spawn("t") { return 3 + v.len() }|val r2 = await t2|c.add(9)
 val v = [H(D(c, 1), D(c, 2))]|c.add(call(func() -> Int { return v.len() }))|c.add(9)
+'''),
+    # Copies of values without a name (#3901).
+    (r'''
+''', r'''
+val v3 = D(c, 1)|c.add(5)|var v4 = [v3, mkl(c, 4)[0].copy()]|c.add(7)
+val v3 = D(c, 1)|c.add(5)|var v4 = [v3, mkl(c, 4)[0]]|c.add(7)
+val v3 = D(c, 1)|c.add(5)|var v4 = [v3, D(c, 4).copy()]|c.add(7)
+val v3 = K(D(c, 2)).d.copy()|c.add(7)
+val v3 = K(pass(D(c, 2))).d.copy()|c.add(7)
+val v3 = K(pass(H(D(c, 2), D(c, 8)).d)).d.copy()|c.add(7)
+val v3 = K(pass(H(D(c, 2), D(c, 8)).d)).d|c.add(7)
+val v3 = K(H(D(c, 2), D(c, 8)).d).d.copy()|c.add(7)
+val v3 = pass(H(D(c, 2), D(c, 8)).d)|c.add(7)
+val n = see(D(c, 1).copy()) + num(c, 3)|c.add(n)
+val a = D(c, 1).copy()|c.add(715)
+D(c, 1).copy()|c.add(715)
+val n = D(c, 1).copy().k + num(c, 3)|c.add(n)
+val n = D(c, 1).copy().n() + num(c, 3)|c.add(n)
+val n = two(c, D(c, 1).copy().k, num(c, 3))|c.add(n)
+val a = mk(c, 1).copy()|c.add(715)
+val n = see(mk(c, 1).copy()) + num(c, 3)|c.add(n)
+val a = D(c, 1).copy().copy()|c.add(715)
+val a = K(D(c, 1)).d.copy()|c.add(715)
+val n = see(K(D(c, 1)).d.copy()) + num(c, 3)|c.add(n)
+val a = mkl(c, 1).copy()|c.add(715)
+val a = mkl(c, 1)[0].copy()|c.add(715)
+val a = [D(c, 1), D(c, 2)].copy()|c.add(715)
+val a = H(D(c, 1), D(c, 2)).copy()|c.add(715)
+val a = H(D(c, 1), D(c, 2)).e.copy()|c.add(715)
+val a = mksh(c, 1).copy()|c.add(715)
+val a = (shared D(c, 1)).copy()|c.add(715)
+val a = mm(c).copy()|c.add(715)
+val a = En.Has(D(c, 1)).copy()|c.add(715)
+var xs: [D] = []|xs.push(D(c, 1).copy())|c.add(715)
+var a = D(c, 1)|a = D(c, 2).copy()|c.add(715)
+val xs = [D(c, 1).copy(), D(c, 2)]|c.add(715)
+val a = K(D(c, 1).copy())|c.add(715)
+if see(D(c, 1).copy()) > 0 { c.add(701) }|c.add(715)
+val a = D(c, 1)|val b = a.copy()|c.add(715)
+val a = (D(c, 1)).copy()|c.add(715)
+val a = shared D(c, 1).copy()|c.add(715)
+val o: D? = D(c, 1).copy()|c.add(715)
+val a = D(c, 1).me().copy()|c.add(715)
+var m: Map[Int, D] = Map()|m.put(1, D(c, 1).copy())|c.add(715)
+val h = spawn("t") { return D(c, 1).copy() }|val d = await h|c.add(715)
+val n = dd(D(c, 1).copy(), D(c, 2).copy()) + num(c, 3)|c.add(n)
+for d in mkl(c, 1).copy() { c.add(714 + d.k) }|c.add(715)
+match En.Has(D(c, 1)).copy() {| En.Has(d) -> { c.add(709 + d.k) }| else -> {}|}|c.add(715)
+var ds = [D(c, 1), D(c, 2)]|val x = ds.pop().copy()|c.add(715)
+var ds = [D(c, 1), D(c, 2)]|val x = ds[0].copy()|c.add(715)
+var ds = [D(c, 1), D(c, 2)]|val x = ds.get(0).copy()|c.add(715)
+var m: Map[Int, D] = Map()|m.put(1, D(c, 1))|val x = m.get(1).copy()|c.add(715)
+val x = K(D(c, 1))|val y = x.d.copy()|c.add(715)
+val x = shared K(D(c, 1))|val y = x.d.copy()|c.add(715)
+val i: Sh = S1(c, 1).copy()|c.add(715)
+val x = pass(D(c, 1)).copy()|c.add(715)
+val n = see(D(c, see(D(c, 1).copy())).copy()) + num(c, 3)|c.add(n)
+val x = K(D(c, 1))|c.add(5)|val y = x.d.copy()|c.add(7)
+val x = K(D(c, 1))|c.add(5)|val n = see(x.d.copy())|c.add(7)
+val x = K(D(c, 1))|c.add(5)|val n = x.d.copy().k|c.add(7)
+val x = shared K(D(c, 1))|c.add(5)|val y = x.d.copy()|c.add(7)
+val x = shared K(D(c, 1))|c.add(5)|val n = see(x.d.copy())|c.add(7)
+val x = [D(c, 1)]|c.add(5)|val y = x[0].copy()|c.add(7)
+val x = K(D(c, 1))|c.add(5)|val y = [x.d.copy()]|c.add(7)
+val x = K(D(c, 1))|c.add(5)|var y = D(c, 3)|y = x.d.copy()|c.add(7)
+val x = K(D(c, 1))|c.add(5)|val y = K(x.d.copy())|c.add(7)
+val x = C3(H(D(c, 1), D(c, 2)), 3)|c.add(5)|val y = x.h.e.copy()|c.add(7)
+val x = C3(H(D(c, 1), D(c, 2)), 3)|c.add(5)|val y = see(x.h.e.copy())|c.add(7)
+val x = C3(H(D(c, 1), D(c, 2)), 3)|c.add(5)|val y = x.h.copy()|c.add(7)
+val x = XD(c, 1)|c.add(5)|val y = x.xs.copy()|c.add(7)
+val x = XD(c, 1)|c.add(5)|val y = x.xs.copy().len()|c.add(7)
+val x = XD(c, 1)|c.add(5)|val y = x.xs[0].copy()|c.add(7)
+val x = XD(c, 1)|c.add(5)|val y = see(x.xs[0].copy())|c.add(7)
+var x = Q()|x.o = D(c, 1)|c.add(5)|val y = x.o.copy()|c.add(7)
+val x = K(D(c, 1))|c.add(5)|x.d.copy()|c.add(7)
+val x = D(c, 1)|c.add(5)|x.copy()|c.add(7)
+val x = XD(c, 1)|c.add(5)|x.xs.copy()|c.add(7)
+val x = XD(c, 1)|c.add(5)|x.xs[0].copy()|c.add(7)
+val x = K(D(c, 1))|val h = spawn("t") { return x.d.copy() }|val d = await h|c.add(7)
+val x = K(D(c, 1))|c.add(5)|if see(x.d.copy()) > 0 { c.add(6) }|c.add(7)
+val n = see(H(D(c, 1), D(c, 2)).e.copy()) + num(c, 3)|c.add(n)
+val n = K(D(c, 1)).d.copy().k + num(c, 3)|c.add(n)
+val n = two(c, K(D(c, 1)).d.copy().k, num(c, 3)) + num(c, 4)|c.add(n)
+val a = [K(D(c, 1)).d.copy(), D(c, 5)]|c.add(7)
+val a = K(K(D(c, 1)).d.copy())|c.add(7)
+K(D(c, 1)).d.copy()|c.add(7)
+val x = K(D(c, 1))|c.add(5)|val n = see(x.copy().d)|c.add(7)
+val x = K(D(c, 1))|c.add(5)|val n = x.copy().d.k + num(c, 3)|c.add(7)
+val x = D(c, 1)|c.add(5)|val n = x.copy().k + num(c, 3)|c.add(7)
+val ds = [D(c, 1), D(c, 2)]|val n = see(ds.copy()[0]) + num(c, 3)|c.add(7)
+''', r'''
+
+'''),
+    # Copies: `copy` blocks, parts of values without a name, tasks and lambdas that capture (#3901).
+    (r'''
+object NX { val u: U
+    val d: D }
+object C9 { val c: shared Log
+    var k: Int
+    init(c: shared Log, k: Int) { self.c = c
+        self.k = k }
+    copy { self.k += 10 } }
+object CD { val c: shared Log
+    var k: Int
+    init(c: shared Log, k: Int) { self.c = c
+        self.k = k }
+    drop { self.c.add(self.k + 200) }
+    copy { self.k += 10 } }
+object CC { val c: shared Log
+    var k: Int
+    init(c: shared Log, k: Int) { self.c = c
+        self.k = k }
+    drop { self.c.add(self.k + 200) }
+    copy { self.c.add(self.k + 700) } }
+func mc9(c: shared Log) -> C9 { return C9(c, 1) }
+object HC { val a: CD
+    val b: Int }
+object NMX { val c: shared Log
+    val k: Int
+    val s: String
+    init(c: shared Log, k: Int) { self.c = c
+        self.k = k
+        self.s = "ab{k}" }
+    drop { self.c.add(self.k + 200) } }
+func ts(c: shared Log, k: Int, s: String) -> Int { c.add(s.len() + 800)
+    return k }
+func gen[T](x: T) -> T { return x.copy() }
+''', r'''
+val a = CD(c, 1).copy()|c.add(a.k)
+val n = CD(c, 1).copy().k + num(c, 3)|c.add(n)
+val a = HC(CD(c, 1), 2).copy()|c.add(a.b)
+val a = CC(c, 1).copy()|c.add(a.k)
+val n = CC(c, 1).copy().k + num(c, 3)|c.add(n)
+val n = NX(U(c, 1), D(c, 2)).d.k + num(c, 3)|c.add(n)
+val a = gen(D(c, 1))|c.add(7)
+val a = gen(D(c, 1)).copy()|c.add(7)
+val n = see(gen(D(c, 1))) + num(c, 3)|c.add(7)
+val d = D(c, 1)|val a = gen(d)|c.add(7)
+val t = (D(c, 1), 2).copy()|c.add(7)
+val o = opt(c, 1).copy()|c.add(7)
+val i: Sh = S1(c, 1)|c.add(5)|val j = i.copy()|c.add(7)
+val a = mk(c, 1).me().copy()|c.add(7)
+val a = H(D(c, 1), D(c, 2)).e.copy().copy()|c.add(7)
+val a = XD(c, 1).xs.copy()|c.add(7)
+val a = XD(c, 1).xs[0].copy()|c.add(7)
+val n = see(XD(c, 1).xs[0].copy()) + num(c, 3)|c.add(n)
+val n = XD(c, 1).xs.copy().len() + num(c, 3)|c.add(n)
+val n = XD(c, 1).ks.copy().len() + num(c, 3)|c.add(n)
+val n = two(c, XD(c, 1).ks.copy().len(), num(c, 3)) + num(c, 4)|c.add(n)
+val n = C3(H(D(c, 1), D(c, 2)), 3).h.copy().e.k + num(c, 3)|c.add(n)
+val n = C3(H(D(c, 1), D(c, 2)), 3).h.e.copy().k + num(c, 3)|c.add(n)
+val n = C3(H(D(c, 1), D(c, 2)), 3).z.copy() + num(c, 3)|c.add(n)
+val n = two(c, C3(H(D(c, 1), D(c, 2)), 3).z.copy(), num(c, 3)) + num(c, 4)|c.add(n)
+val n = two(c, D(c, 1).k.copy(), num(c, 3)) + num(c, 4)|c.add(n)
+val n = seesh(W(shared D(c, 1)).h.copy()) + num(c, 3)|c.add(n)
+val a = W(shared D(c, 1)).h.copy()|c.add(7)
+val n = W(shared D(c, 1)).h.copy().k + num(c, 3)|c.add(n)
+val n = mksh(c, 1).copy().k + num(c, 3)|c.add(n)
+val n = two(c, mksh(c, 1).copy().k, num(c, 3))|c.add(n)
+for k in range(2) { val a = D(c, k).copy()|c.add(k) }|c.add(7)
+val h = spawn("t") { return D(c, 1) }|val a = (await h).copy()|c.add(7)
+val n = "{D(c, 1).copy().k}{num(c, 3)}".len()|c.add(n)
+val f = func() -> D { return D(c, 1).copy() }|val a = f().copy()|c.add(7)
+val g = K(D(c, 1).copy()).copy()|c.add(7)
+var x = [D(c, 1)]|x[0] = D(c, 2).copy()|c.add(7)
+var x = [D(c, 1)]|x[0] = x[0].copy()|c.add(7)
+val a = [D(c, 1).copy(), K(D(c, 2)).d.copy()].copy()|c.add(7)
+val s = NMX(c, 1).s.copy()|c.add(s.len())
+val n = ts(c, 1, NMX(c, 1).s.copy()) + num(c, 3)|c.add(n)
+val n = NMX(c, 1).s.copy().len() + num(c, 3)|c.add(n)
+val n = ts(c, 1, NMX(c, 1).s.copy() + "x") + num(c, 3)|c.add(n)
+val a = mksh(c, 1)|val b = a.copy()|c.add(7)
+val a = mksh(c, 1)|a.copy()|c.add(7)
+val a = mksh(c, 1)|val xs = [a.copy(), a]|c.add(7)
+var a = mksh(c, 1)|a = a.copy()|c.add(7)
+val a = mksh(c, 1)|val n = a.copy().n() + num(c, 3)|c.add(n)
+val a = mksh(c, 1).copy()|c.add(7)
+mksh(c, 1).copy()|c.add(7)
+val f = adder(D(c, 1)).copy()|c.add(f())
+val d = D(c, 1)|val f = func() -> Int { return d.k }|val g = f.copy()|c.add(g())
+val a = D(c, 1)|c.add(a.k.copy())|c.add(7)
+val o: shared D? = mksh(c, 1)|val p = o.copy()|c.add(7)
+''', r'''
+val a = C9(c, 1).copy()|c.add(a.k)
+val a = mc9(c).copy()|c.add(a.k)
+val n = C9(c, 1).copy().k|c.add(n)
+val a = [CD(c, 1)][0].copy()|c.add(a.k)
+val a = HC(CD(c, 1), 2).a.copy()|c.add(a.k)
+val a = HC(CD(c, 1), 2)|val b = a.copy()|c.add(a.b)
+val n = NX(U(c, 1), D(c, 2)).d.copy().k + num(c, 3)|c.add(n)
+val a = NX(U(c, 1), D(c, 2)).d.copy()|c.add(7)
+val a = K(D(c, 1)).d.me().copy()|c.add(7)
+val n = see(K(D(c, 1)).d.me().copy()) + num(c, 3)|c.add(n)
+val n = (shared K(D(c, 1))).d.copy().k + num(c, 3)|c.add(n)
+val n = two(c, (shared K(D(c, 1))).d.copy().k, num(c, 3)) + num(c, 4)|c.add(n)
+val n = see((shared K(D(c, 1))).d.copy()) + num(c, 3)|c.add(n)
+val n = [K(D(c, 1))][0].d.copy().k + num(c, 3)|c.add(n)
+val n = see([K(D(c, 1))][0].d.copy()) + num(c, 3)|c.add(n)
+'''),
+    # Lists of an interface (#3901).
+    (r'''
+object T2 impl Sh { val c: shared Log
+    val k: Int
+    readonly func id() -> Int { return self.k }
+    drop { self.c.add(self.k + 600) } }
+object T3 impl Sh { val k: Int
+    readonly func id() -> Int { return self.k } }
+object LI { val xs: [Sh]
+    val d: D }
+func sl(c: shared Log) -> [Sh] { return [T2(c, 1), S1(c, 2)] }
+func cnt(xs: [Sh]) -> Int { return xs.len() }
+''', r'''
+val i: [Sh] = [S1(c, 1), S1(c, 2)]|c.add(715)
+val i: [Sh] = [S1(c, 1), S1(c, 2)]|for x in i { c.add(714 + x.id()) }|c.add(715)
+val i: [Sh] = [T2(c, 1), S1(c, 2)]|c.add(715)
+val i: [Sh] = [T2(c, 1), S1(c, 2), T2(c, 3), S1(c, 4), T3(4)]|c.add(715)
+var i: [Sh] = []|i.push(T2(c, 1))|i.push(S1(c, 2))|i.push(T2(c, 3))|c.add(715)
+var i: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|i.pop()|c.add(715)
+var i: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|i.pop()|i.push(S1(c, 5))|c.add(715)
+var i: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|i[0] = S1(c, 5)|c.add(715)
+var i: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|i.set(1, S1(c, 5))|c.add(715)
+var i: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|i.clear()|c.add(715)
+var i: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|val j = i.take()|c.add(715)
+var i: [Sh] = [S1(c, 1), T2(c, 2), S1(c, 3)]|val j = i.copy()|c.add(715)
+val i: [Sh; 2] = [T2(c, 1), S1(c, 2)]|c.add(715)
+val i: [Sh; 2] = [T2(c, 1), S1(c, 2)]|for x in i { c.add(714 + x.id()) }|c.add(715)
+val i: [Sh?] = [T2(c, 1), null, S1(c, 2)]|c.add(715)
+var i: [Sh?] = [T2(c, 1), null, S1(c, 2)]|i[0] = null|c.add(715)
+val i: [Sh] = [S1(c, 1), S1(c, 2)]|val n = i.filter(func(s: Sh) -> Bool { return s.id() > 1 }).len()|c.add(n)
+val i: [Sh] = [S1(c, 1), T2(c, 2), S1(c, 3)]|val n = i.filter(func(s: Sh) -> Bool { return s.id() > 1 }).len()|c.add(n)
+val x = LI([T2(c, 1), S1(c, 2)], D(c, 3))|c.add(715)
+val i = sl(c)|c.add(715)
+sl(c)|c.add(715)
+val n = sl(c).len() + num(c, 3)|c.add(n)
+val n = cnt(sl(c)) + num(c, 3)|c.add(n)
+val n = cnt([T2(c, 1), S1(c, 2)]) + num(c, 3)|c.add(n)
+for x in sl(c) { c.add(x.id()) }|c.add(715)
+var m: Map[Int, [Sh]] = Map()|m.put(1, [T2(c, 1), S1(c, 2)])|m.remove(1)|c.add(715)
+val i: [[Sh]] = [[T2(c, 1), S1(c, 2)], [S1(c, 3)]]|c.add(715)
+val i = shared LI([T2(c, 1), S1(c, 2)], D(c, 3))|c.add(715)
+val t: ([Sh], Int) = ([T2(c, 1), S1(c, 2)], 1)|c.add(715)
+var i: [Sh] = [S1(c, 1), S1(c, 2)]|i = [S1(c, 3), S1(c, 4)]|c.add(715)
+''', r'''
+var i: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|i.remove(0)|c.add(715)
+var i: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|i.reverse()|c.add(715)
+var i: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|i.insert(0, S1(c, 5))|c.add(715)
+var i: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|i[0] = T2(c, 5)|c.add(715)
+var i: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|i.remove(0)|val j = i.copy()|c.add(715)
+var i: [Sh] = [S1(c, 1), S1(c, 2), S1(c, 3)]|i.reverse()|val j = i.copy()|i.clear()|c.add(715)
 '''),
 ]
