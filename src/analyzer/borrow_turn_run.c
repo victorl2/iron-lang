@@ -3037,8 +3037,9 @@ static bool in_table(Run *r, const Iron_MethodCallExpr *mc, int obj, const Val *
     } else if (map && !s && (is_method(mc, "get", 1) || is_method(mc, "find", 1))) {
         *v = strcmp(mc->method, "find") == 0 ? (Val){ .kind = V_NULL } : stop(r);   /* (it stops the program) */
     } else if (map && is_method(mc, "get_or", 2)) {
-        if (s) copy_made(r, (const Iron_Node *)mc, s->v, type->object.elem2);
-        *v = r->left || runs_blocks(r, type) ? stop(r) : s ? copied(r, s->v, true) : args[1];
+        *v = s ? s->v : args[1];
+        if (s) copy_made(r, (const Iron_Node *)mc, *v, type->object.elem2);
+        *v = r->left || runs_blocks(r, type) ? stop(r) : s ? copied(r, *v, true) : *v;
     } else if (is_method(mc, "remove", 1) || (!map && is_method(mc, "add", 1))) {
         bool add = strcmp(mc->method, "add") == 0;
         *v = truth_of(add ? !s : s != NULL);
@@ -3392,12 +3393,11 @@ static bool copy_parts(Run *r, const Iron_Node *call, Val v, const Iron_Type *t,
     return !r->left;
 }
 
-/* `v`, of the type `t`, is copied here. When its `copy` blocks are seen by
- * others the turn is not followed any further. */
+/* `v`, of the type `t`, is copied here. When a `copy` block of it did
+ * something the turn is not followed any further. */
 static void copy_made(Run *r, const Iron_Node *call, Val v, const Iron_Type *t) {
     if (r->left || !copies_out(r, t)) return;
-    (void)copy_parts(r, call, v, t, -1, 0);
-    (void)stop(r);
+    if (!copy_parts(r, call, v, t, -1, 0)) (void)stop(r);
 }
 
 /* What `e` gave is kept in another place. */
@@ -3411,8 +3411,7 @@ static void copy_kept(Run *r, const Iron_Node *e, Val v) {
 static void copy_span(Run *r, const Iron_Node *call, const Span *s) {
     if (r->left || !copies_out(r, s->elem) || s->count > INT_MAX) return;
     Rounds q = { .list = { .kind = V_VIEW, .obj = s->obj, .n = s->from, .count = (int)s->count }, .elem = s->elem, .table = -1 };
-    (void)copy_each(r, call, &q, 0);
-    (void)stop(r);
+    if (!copy_each(r, call, &q, 0)) (void)stop(r);
 }
 
 /* What a function that is not followed gives: nothing happens in it when it
