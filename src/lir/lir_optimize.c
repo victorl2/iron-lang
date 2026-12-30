@@ -7257,6 +7257,10 @@ static void inline_call_site(IronLIR_Func *fn,
         result_alloca->span              = call_instr->span;
         result_alloca->alloca.alloc_type = callee->return_type;
         result_alloca->alloca.name_hint  = NULL;
+        /* Pin analysis ran before inlining. Only the cloned returns
+         * store here and the merge loads the value. No code receives
+         * the address of this slot, so no call can pin it (#3405). */
+        result_alloca->alloca.opt_private = iron_type_stores_optional(callee->return_type);
         result_alloca->id = fn->next_value_id++;
         while (arrlen(fn->value_table) <= (ptrdiff_t)result_alloca->id)
             arrput(fn->value_table, NULL);
