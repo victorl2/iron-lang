@@ -134,10 +134,10 @@ def ways():
     way('global_object_by_a_block', CUR + f'object K {{\n    val q: {CH}\n    drop {{ self.q.send(cur) }}\n}}\n', 'if true { val k = K(c) }', 'cur = o')
     way('global_object_by_a_given_function', CUR + f'func ps(ch: {CH}) {{ ch.send(cur) }}\nfunc r1(f: func({CH}) -> Void, ch: {CH}) {{ f(ch) }}\n', 'r1(ps, c)', 'cur = o')
     # Which function it is is not known here.
-    way('held_by_a_field', PUT + f'object F {{ val f: func({CH}, shared Acc) -> Void }}\n', 'h.f(c, o)', 'val h = F(put)', gap=4005)
-    way('held_by_a_list', PUT, 'fs[0](c, o)', 'val fs = [put]', gap=4005)
-    way('held_by_a_var', PUT, 'f(c, o)', f'var f = put\nif o.v > 5 {{ f = func(a: {CH}, b: shared Acc) {{ }} }}', gap=4005)
-    way('made_by_a_function', f'func mk(ch: {CH}) -> func(shared Acc) -> Void {{\n    return func(a: shared Acc) {{ ch.send(a) }}\n}}\n', 'f(o)', 'val f = mk(c)', gap=4005)
+    way('held_by_a_field', PUT + f'object F {{ val f: func({CH}, shared Acc) -> Void }}\n', 'h.f(c, o)', 'val h = F(put)', gap=4022)
+    way('held_by_a_list', PUT, 'fs[0](c, o)', 'val fs = [put]', gap=4022)
+    way('held_by_a_var', PUT, 'f(c, o)', f'var f = put\nif o.v > 5 {{ f = func(a: {CH}, b: shared Acc) {{ }} }}', gap=4022)
+    way('made_by_a_function', f'func mk(ch: {CH}) -> func(shared Acc) -> Void {{\n    return func(a: shared Acc) {{ ch.send(a) }}\n}}\n', 'f(o)', 'val f = mk(c)', gap=4022)
 
 
 def tasks():
