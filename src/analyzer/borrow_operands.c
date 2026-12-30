@@ -1945,13 +1945,18 @@ static void mark_read_in_place(const Iron_Node *e, Iron_BlockReads **set) {
 
 static bool only_lent(const Iron_Type *t);
 
+/* A name, an element, or a field of one: what stays where it is. A field of
+ * a new object is moved out of it (`P(x).a`). */
+static bool is_place(const Iron_Node *e) {
+    while (e && e->kind == IRON_NODE_FIELD_ACCESS) e = ((const Iron_FieldAccess *)e)->object;
+    return e && (e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_INDEX);
+}
+
 /* `e` is kept by what it is written in: a name and a part of a value are
  * copied there, and any other value is moved. One that holds an interface
  * value or a `nocopy` part is never copied by its name. */
 static void mark_copied(const Iron_Node *e, Iron_BlockReads **set) {
-    if (!e || (e->kind != IRON_NODE_IDENT && e->kind != IRON_NODE_FIELD_ACCESS &&
-               e->kind != IRON_NODE_INDEX))
-        return;
+    if (!is_place(e)) return;
     const Iron_Type *t = ((const Iron_ExprNode *)e)->resolved_type;
     if (iron_borrow_copy_block_in(t) && !only_lent(t)) hmput(*set, e, BLOCK_COPIED);
 }
@@ -2004,9 +2009,11 @@ static void mark_kept(const Iron_Node *n, Iron_BlockReads **set) {
         case IRON_NODE_METHOD_CALL: {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
             const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-            if (!t || t->kind != IRON_TYPE_ARRAY || !mc->method ||
-                (strcmp(mc->method, "push") != 0 && strcmp(mc->method, "insert") != 0))
-                return;
+            if (!t || !mc->method) return;
+            bool list = t->kind == IRON_TYPE_ARRAY &&
+                        (strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0);
+            bool map = t->kind == IRON_TYPE_OBJECT && t->object.elem2 && strcmp(mc->method, "put") == 0;
+            if (!list && !map) return;
             kept = mc->args;
             count = mc->arg_count;
             break;
@@ -2241,11 +2248,6 @@ static bool always_holds(const Iron_Type *t, const Iron_Node *block, int depth) 
             return t->interface.decl && implementors_always_hold(t->interface.decl->name, block, depth);
         default: return false;
     }
-}
-
-/* A name or a part of a value; any other value is moved, not copied. */
-static bool is_place(const Iron_Node *e) {
-    return e && (e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX);
 }
 
 /* The call of a method of a list, a map or a set that gives a copy of what
