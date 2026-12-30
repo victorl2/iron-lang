@@ -253,6 +253,6 @@ func main() {
     poller_listener_number(server, port)
     upgraded_connection(server, port, p, q)
     HttpServer.close(server)
-    val _ = IO.delete_file(p)
-    val _ = IO.delete_file(q)
+    val _ = IO.remove(p)
+    val _ = IO.remove(q)
 }

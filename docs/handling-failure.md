@@ -124,7 +124,7 @@ error[E0202]: type mismatch: expected 'Int', got 'Result[Int, ParseError]'
 Nor is a `Result` dropped unnoticed. A call that returns one, written as
 a statement of its own, warns (`W0620`), because its `Err` would vanish
 there. Handle it, or say that it is ignored on purpose:
-`val _ = IO.delete_file(path)`.
+`val _ = IO.<!-- unreleased -->remove<!-- /unreleased --><!-- released: delete_file -->(path)`.
 
 <!-- unreleased -->
 The same warning finds the two other places where an `Err` can vanish.
@@ -666,7 +666,133 @@ The program below reads a file of orders, one `symbol, quantity, price`
 row per line, and prints their total value. Everything that can be wrong
 with the file is a different error, reported with its line.
 
+<!-- unreleased -->
 ```iron
+import io
+
+object Order {
+    val symbol: String
+    val quantity: Int
+    val price: Float
+}
+
+enum OrderError {
+    -- The file could not be read: why, as the io module reports it.
+    Unreadable(IOError),
+    -- A row that does not have three fields (line number, fields found).
+    WrongFieldCount(Int, Int),
+    -- A field that is not a number (line number, field name, its text, why).
+    BadNumber(Int, String, String, ParseError),
+    -- A number the desk does not accept (line number, what is required).
+    Refused(Int, String),
+}
+
+-- A ParseError becomes an OrderError here: the Err arm adds the line and
+-- the field, which only this function knows.
+func quantity(line: Int, text: String) -> Result[Int, OrderError] {
+    val n = match text.to_int() {
+        Result.Ok(n) -> n
+        Result.Err(why) -> return Result.Err(OrderError.BadNumber(line, "quantity", text, why))
+    }
+    if n <= 0 { return Result.Err(OrderError.Refused(line, "a quantity above 0")) }
+    return Result.Ok(n)
+}
+
+func price(line: Int, text: String) -> Result[Float, OrderError] {
+    val p = match text.to_float() {
+        Result.Ok(p) -> p
+        Result.Err(why) -> return Result.Err(OrderError.BadNumber(line, "price", text, why))
+    }
+    if p <= 0.0 { return Result.Err(OrderError.Refused(line, "a price above 0")) }
+    return Result.Ok(p)
+}
+
+-- The errors of quantity and price are already OrderErrors: try.
+func parse_row(line: Int, row: String) -> Result[Order, OrderError] {
+    val fields = row.split(",")
+    if fields.len() != 3 {
+        return Result.Err(OrderError.WrongFieldCount(line, fields.len()))
+    }
+    val q = try quantity(line, fields[1].trim())
+    val p = try price(line, fields[2].trim())
+    return Result.Ok(Order(fields[0].trim(), q, p))
+}
+
+-- The rows are a list, which is not copied: the Ok arm lends it and the
+-- loop runs inside the arm.
+func load(path: String) -> Result[[Order], OrderError] {
+    var orders: [Order] = []
+    match IO.read_lines(path) {
+        Result.Err(why) -> return Result.Err(OrderError.Unreadable(why))
+        Result.Ok(rows) -> {
+            var line = 0
+            for row in rows {
+                line += 1
+                if row.trim().len() == 0 { continue }
+                orders.push(try parse_row(line, row))
+            }
+        }
+    }
+    return Result.Ok(orders.take())
+}
+
+func total(path: String) -> Result[Float, OrderError] {
+    var sum = 0.0
+    for o in try load(path) {
+        sum += Float(o.quantity) * o.price
+    }
+    return Result.Ok(sum)
+}
+
+func why_not(e: ParseError) -> String {
+    return match e {
+        ParseError.Empty -> "is empty"
+        ParseError.Invalid(at) -> "is not a number at character {at + 1}"
+        ParseError.OutOfRange -> "is out of range"
+    }
+}
+
+func describe(e: OrderError) -> String {
+    return match e {
+        OrderError.Unreadable(why) -> match why {
+            IOError.NotFound(path) -> "{path}: no such file"
+            IOError.PermissionDenied(path) -> "{path}: permission denied"
+            else -> "the file cannot be read"
+        }
+        OrderError.WrongFieldCount(line, found) -> "line {line}: 3 fields expected, {found} found"
+        OrderError.BadNumber(line, name, text, why) -> "line {line}: {name} '{text}' {why_not(why)}"
+        OrderError.Refused(line, required) -> "line {line}: needs {required}"
+    }
+}
+
+-- The edge: the one place that decides what a failure means to the user.
+func report(path: String) {
+    match total(path) {
+        Result.Ok(sum) -> println("total {sum}")
+        Result.Err(e) -> println("orders rejected: {describe(e)}")
+    }
+}
+
+func main() {
+    val path = "orders_example.csv"
+    val files = [
+        "ES, 2, 5000.25\nNQ, 1, 17500.5\n",
+        "ES, 2, 5000.25\nNQ, 1\n",
+        "ES, 2, 5000.25\nNQ, 1o, 17500.5\n",
+        "ES, 0, 5000.25\n",
+        "ES, 2, \n",
+    ]
+    for content in files {
+        IO.write_file(path, content).expect("the example writes its own file")
+        report(path)
+    }
+    IO.remove(path).expect("the example deletes its own file")
+    report("no_such_orders.csv")
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import io
 
 object Order {
@@ -789,6 +915,7 @@ func main() {
     report("no_such_orders.csv")
 }
 ```
+-->
 
 ```output
 total 27501
