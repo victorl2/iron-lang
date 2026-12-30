@@ -377,8 +377,31 @@ NINE = r"""
 func nine(k: Int) -> (Int, Int, Int, Int, Int, Int, Int, Int, Int) { return (k, 1, 2, 3, 4, 5, 6, 7, 8) }
 """
 
+ROWS = r"""
+object P { var n: Int
+    init(k: Int) { self.n = k }
+    func add(k: Int) { self.n += k } }
+object Hs { var rows: [[Int]]
+    init() { self.rows = [[1, 2], [3], [4], [5, 6]] } }
+var GP = [P(1), P(2), P(3), P(4)]
+var GF: [P; 4] = [P(1), P(2), P(3), P(4)]
+var GR = [[1, 2], [3, 4], [5, 6], [7, 8]]
+val GH = shared Hs()
+func hundred(var p: P) { p.n = 100 }
+"""
+
 # name: (declarations, what `main` does, the number, what it comes to)
 SHAPES = {
+    "600 entries, string keys": ("", 'var s: Map[String, Int] = Map()\nfor k in range(600) { s.put("k{k}", k) }',
+        "s.len()", 600),
+    "900 entries, string keys": ("", 'var s: Map[String, Int] = Map()\nfor k in range(900) { s.put("k{k}", k) }',
+        "s.len()", 900),
+    "600 strings in a set": ("", 'var s: Set[String] = Set()\nfor k in range(600) { s.add("k{k}") }',
+        "s.len()", 600),
+    "600 entries, string values": ("", 'var s: Map[Int, String] = Map()\nfor k in range(600) { s.put(k, "k{k}") }',
+        "s.len()", 600),
+    "600 entries beside a string": ("", 'var s: Map[Int, Int] = Map()\nvar z = "a"\nfor k in range(600) {\n    s.put(k, k)\n    z = "b" }\nvar t = 0\nif z == "b" { t = s.len() }',
+        "t", 600),
     "object": ("", "var t = 0\nfor k in range(30011) {\n    var a = Acc()\n    a.add(k)\n    t = (t + a.t) % 1000\n}",
         "t", 55),
     "list": ("", "var t = 0\nfor k in range(30011) {\n    val ys = [k, 2]\n    t = (t * 3 + ys[0] + ys[1]) % 1000\n}",
@@ -645,6 +668,36 @@ GAPS = {
 
 # Nor are these, in which a number that was there before must not be believed.
 UNTOLD = {
+    "in an element of unknown index, a field": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGP[k].n = 100",
+        "GP[3].n", 100),
+    "in an element of unknown index, a field added to": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGP[k].n += 100",
+        "GP[3].n", 104),
+    "in an element of unknown index, a method": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGP[k].add(5)",
+        "GP[3].n", 9),
+    "in an element of unknown index, lent to a `var`": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nhundred(GP[k])",
+        "GP[3].n", 100),
+    "in an element of unknown index, a field, then a loop": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGP[k].n = 100\nvar t = 0\nfor p in GP { t += p.n }",
+        "t", 106),
+    "in an element of unknown index, a field, then a copy": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGP[k].n = 100\nval c = GP.copy()",
+        "c[3].n", 100),
+    "in an element of unknown index, a field after a long loop": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nfor j in range(9000) { GP[j % 4].n = j }\nGP[k].n = 100",
+        "GP[3].n", 100),
+    "in an element of unknown index, a row": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGR[k][0] = 100",
+        "GR[3][0]", 100),
+    "in an element of unknown index, a row pushed to": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGR[k].push(9)",
+        "GR[3].len()", 3),
+    "in an element of unknown index, a row summed": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGR[k][0] = 100",
+        "GR[3].sum()", 108),
+    "in an element of unknown index, a row cleared": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGR[k].clear()\nGR[3].push(1)",
+        "GR[k].len()", 1),
+    "in an element of unknown index, a row known, then not": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGR[3][1] = 6\nGR[k][1] = 5",
+        "GR[3][1]", 5),
+    "in an element of unknown index, a row not known, then known": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGR[k][1] = 6\nGR[3][1] = 5",
+        "GR[k][1]", 5),
+    "in an element of unknown index, a fixed array": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGF[k].n = 100",
+        "GF[3].n", 100),
+    "in an element of unknown index, a row in a shared object": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGH.rows[k].push(1)",
+        "GH.rows[3].len()", 3),
     "unknown index, read elem": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100",
         "l9[3]", 100),
     "unknown index, contains old": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nvar t = 0\nif l9.contains(4) { t = 1 }",
@@ -725,6 +778,21 @@ UNTOLD = {
         "t", 9011),
 }
 
+# What a turn does under the lock, and what it reads then: the same in every
+# turn, so that none meets another when it is another number.
+IN_TURN = {
+    "a number, not known": ("val v = -3\nval k = (v >> 4) & 3\nGN[k] = 5", "GN[3]", 5),
+    "a number, known and then not": ("val v = -3\nval k = (v >> 4) & 3\nGN[3] = 6\nGN[k] = 5", "GN[3]", 5),
+    "a number, not known and then known": ("val v = -3\nval k = (v >> 4) & 3\nGN[k] = 6\nGN[3] = 5", "GN[k]", 5),
+    "a sum": ("val v = -3\nval k = (v >> 4) & 3\nGN[0] = 1\nGN[1] = 1\nGN[2] = 1\nGN[3] = 1\nGN[k] = 5", "GN.sum()", 8),
+    "a field": ("val v = -3\nval k = (v >> 4) & 3\nGP[k].n = 5", "GP[3].n", 5),
+    "a field, known and then not": ("val v = -3\nval k = (v >> 4) & 3\nGP[3].n = 6\nGP[k].n = 5", "GP[3].n", 5),
+    "a field, not known and then known": ("val v = -3\nval k = (v >> 4) & 3\nGP[k].n = 6\nGP[3].n = 5", "GP[k].n", 5),
+    "a field, in a function": ("val v = -3\nval k = (v >> 4) & 3\nGP[3].n = 6\nhundred(GP[k])", "GP[3].n", 100),
+    "a row": ("val v = -3\nval k = (v >> 4) & 3\nGR[3][1] = 6\nGR[k][1] = 5", "GR[3][1]", 5),
+    "a row that is cleared": ("val v = -3\nval k = (v >> 4) & 3\nGR[k].clear()\nGR[3].push(1)", "GR[k].len()", 1),
+}
+
 
 def program(decls, turn, code):
     lines = "".join("    " + line + "\n" for line in code.split("\n"))
@@ -735,6 +803,20 @@ def twin(shape, race, equal="=="):
     decls, code, number, comes_to = shape
     turn = "    if COUNT.get() == 1 { put(pages[%s]) } else { put(pages[%s]) }\n" % (("i % 2", "i") if race else ("i", "i % 2"))
     return program(decls, turn, code + "\nif (%s) %s %s { COUNT.set(1) }" % (number, equal, comes_to))
+
+
+def in_turn(shape):
+    code, number, comes_to = shape
+    task = "func task() -> Int {\n    val g = LOCK.lock()\n" + "".join("    " + line + "\n" for line in code.split("\n")) + "    return %s\n}\n" % number
+    turn = "    if task() != %s { put(pages[i %% 2]) } else { put(pages[i]) }\n" % comes_to
+    return program(ROWS + "var GN = [1, 2, 3, 4]\nval LOCK = Mutex(0)\n" + task, turn, 'println("{task()}")')
+
+
+def turn_of(ironc, name, shape):
+    """Another number is not believed."""
+    with tempfile.TemporaryDirectory() as folder:
+        code, text = check(ironc, folder, "turn", in_turn(shape))
+    return ["%s, in a turn: another number is believed:\n%s" % (name, text[:1500])] if code != 0 else []
 
 
 def run(command, seconds=120):
@@ -793,13 +875,16 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         for found in pool.map(lambda s: shape_of(ironc, *s, args.run), shapes):
             wrong += found
+    turns = [(n, s) for n, s in IN_TURN.items() if re.search(args.only, n)]
+    for n, s in turns:
+        wrong += turn_of(ironc, n, s)
     for w in wrong:
         print(w)
     gaps = sum(1 for s in shapes if s[2])
-    if wrong or not shapes:
-        print("long_loop_matrix FAILED: %d wrong of %d shapes" % (len(wrong), len(shapes)))
+    if wrong or not (shapes or turns):
+        print("long_loop_matrix FAILED: %d wrong of %d shapes" % (len(wrong), len(shapes) + len(turns)))
         return 1
-    print("long_loop_matrix OK: %d shapes told, %d not" % (len(shapes) - gaps, gaps))
+    print("long_loop_matrix OK: %d shapes told, %d not, %d in a turn" % (len(shapes) - gaps, gaps, len(turns)))
     return 0
 
 

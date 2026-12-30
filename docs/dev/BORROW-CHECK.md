@@ -4036,6 +4036,13 @@ streams: numbers in variables, globals that `main` changes, objects and lists,
 what a number picks, in locals of the turns and in globals of `main`, and what a
 loop makes. `long_loop_matrix.py` has each shape with the number it comes to.
 
+*An element whose index is not known* (`is_vague`: its slot is named by the value,
+`[#..?]`). It may be any element, so writing it makes the others unknown, and
+writing one that is known makes those unknown that are named so
+(`others_unknown`, #4012). The same for what lies in an element: `rows[k].n = 1`
+may write `rows[3].n`, which is told from the two ways (`may_be_one`), when it is
+written (`stored`) and when one of them is first come to (`written_before`).
+
 *What `main` did before the loop* (`run_main`). When `main` has the loop, its
 statements up to there are run first (at most 20000 nodes, and the loops that
 only calculate apart from these; what a round made and nothing leads to any more
