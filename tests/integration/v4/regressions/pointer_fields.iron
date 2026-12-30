@@ -8,7 +8,7 @@ object P {
     }
 }
 
-object View {
+object CellView {
     val p: *P
 }
 
@@ -26,19 +26,19 @@ object Maybe {
     }
 }
 
-func total(v: View, w: View) -> Int {
+func total(v: CellView, w: CellView) -> Int {
     return v.p.hp + w.p.hp
 }
 
 func main() {
     var a = P(10)
     val b = shared P(20)
-    val v = View(a)
+    val v = CellView(a)
     var e = Editor(b)
     e.hit(5)
     a.hp = 11
     val snapshot = P(b.hp)
-    println("{v.p.hp} {b.hp} {total(v, View(snapshot))}")
+    println("{v.p.hp} {b.hp} {total(v, CellView(snapshot))}")
     var m = Maybe()
     println("{m.p == null}")
     m.p = a
