@@ -1454,6 +1454,16 @@ function that leads to a task, the whole program. The tests are
 `tests/integration/check_reuse_edits.py` and `check_reuse_parts.py`; the
 second wants a pair of programs (`check_reuse_probes.py`) for every part.
 
+Most checks of a package after an edit do not see the whole program: the
+changed files are checked against the interfaces of the others, which carry
+the hint lines of a library stub (`check_ifaces.h`). For a rule that means
+the callee's summary, stamp and changes come from those lines, and that a
+question about every function of the program has no answer there. A rule
+that reads something else of another function needs a line for it, or a
+reason in `check_ifaces.c` to check the whole program. The tests are
+`check_ifaces_edits.py` and `check_ifaces_parts.py`, which has a program for
+each thing the slices stand on.
+
 A type hashed for a key is followed 256 levels deep, well past what any
 rule follows; a program with a deeper one is not cached at all rather
 than keyed on part of a type.

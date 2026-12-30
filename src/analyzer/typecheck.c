@@ -1991,7 +1991,7 @@ static bool report_private_member(TypeCtx *ctx, bool is_pub, Iron_Span decl_span
  * their own, made with the instance. */
 static bool pub_fields_in_place(const Iron_ObjectDecl *od) {
     return od && od->generic_param_count == 0 && od->name &&
-           iron_origin_is_library_stub(od->span.filename) &&
+           iron_origin_is_other_library(od->span.filename) &&
            !iron_generics_instance_of(od->name, NULL, NULL);
 }
 
@@ -21109,7 +21109,7 @@ static bool is_builtin_type_name(const char *name) {
  * type's method on it, and the numbers of its own types would change here. */
 static void report_library_interface(TypeCtx *ctx, const Iron_ObjectDecl *od,
                                      const char *name, Iron_Span span) {
-    if (!name || iron_origin_is_library_stub(od->span.filename)) return;
+    if (!name || iron_origin_in_slice() || iron_origin_is_library_stub(od->span.filename)) return;
     Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
     if (!sym || sym->sym_kind != IRON_SYM_INTERFACE || !sym->decl_node ||
         !iron_origin_is_library_stub(sym->decl_node->span.filename)) return;

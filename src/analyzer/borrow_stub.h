@@ -141,4 +141,14 @@ int iron_borrow_stub_blocks(const Iron_Node *object_decl,
 Iron_StubBorrow iron_borrow_stub_writer(const Iron_BorrowResult *result,
                                         const Iron_Program *program);
 
+/* For check_ifaces.c, whose readers look at no stamp: each function is
+ * written `unverified`, an object with no stamp, and a `drop` or `copy` block
+ * with the lines of a function. */
+void iron_borrow_stub_no_stamps(const Iron_StubBorrow *sb);
+
+/* The types named by the lines written since the last call, which a reader
+ * of the lines wants as the parameters of a function called
+ * IRON_STUB_CHANGES_TYPES and something. Good until the next line. */
+const char **iron_borrow_stub_types_taken(const Iron_StubBorrow *sb, int *count);
+
 #endif /* IRON_BORROW_STUB_H */
