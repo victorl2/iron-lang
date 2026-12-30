@@ -1,0 +1,1 @@
+error[E0380]: the parallel `for` calls `add`, which writes the global `book` without a lock

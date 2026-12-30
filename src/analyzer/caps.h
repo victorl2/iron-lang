@@ -44,6 +44,10 @@ const char *iron_cap_name(int index);
  * names), with its length in `bad_len`. */
 bool iron_caps_parse(const char *text, uint8_t *out, const char **bad, size_t *bad_len);
 
+/* The list of the `//iron:caps` line above the declaration; false when it has
+ * none, or one that is malformed (which the effects pass reports). */
+bool iron_caps_stated(const Iron_Node *decl, uint8_t *caps);
+
 /* `none`, or the names in a fixed order separated by spaces. */
 const char *iron_caps_text(uint8_t caps, char *buf, size_t size);
 

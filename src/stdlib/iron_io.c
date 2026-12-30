@@ -11,6 +11,11 @@
 #include <errno.h>
 #include <stdatomic.h>
 #include "util/os.h"   /* dirent, mkdir, access on every platform */
+
+/* The functions of this file that go to the disk or wait for input. */
+#ifndef IRON_TASKS_VIRTUAL
+#define IRON_MAY_BLOCK
+#endif
 #ifndef _WIN32
   #include <fcntl.h>
 #endif
@@ -44,7 +49,12 @@ static char *io_path_cstr(Iron_String path) {
  * after the call and returns it as the IOError of the operation's Result.
  * For a copy or a move, io_on_destination says which of the two paths the
  * failure is about. */
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot io_on_destination_slot;
+#define io_on_destination (*(bool *)iron_task_slot(&io_on_destination_slot, sizeof(bool)))
+#else
 static _Thread_local bool io_on_destination = false;
+#endif
 
 static void io_begin(void) {
     iron_io_error_set(0, 0, 0);
@@ -82,6 +92,7 @@ static IoRead io_read_bounded(Iron_String path, int64_t max_bytes);
 /* ── File system ─────────────────────────────────────────────────────────── */
 
 bool Iron_io_file_exists(Iron_String path) {
+    IRON_MAY_BLOCK
     char *p = io_path_cstr(path);
     if (!p) return false;
     struct stat st;
@@ -90,38 +101,74 @@ bool Iron_io_file_exists(Iron_String path) {
     return exists;
 }
 
-/* Makes the directory. One that is already there is success; a file of
- * that name is ALREADY_EXISTS. Parents are not created. */
-int64_t Iron_io__create_dir(Iron_String path) {
+static bool io_slash(char c) {
+#ifdef _WIN32
+    if (c == '\\') return true;
+#endif
+    return c == '/';
+}
+
+static int io_mkdir(const char *path, bool parent) {
+    if (mkdir(path, 0755) == 0) return 0;
+    int error = errno;
+    if (error == EEXIST) {
+        struct stat st;
+        if (stat(path, &st) == 0) {
+            if (S_ISDIR(st.st_mode)) return 0;
+            if (parent) return ENOTDIR;
+        }
+    }
+    return error;
+}
+
+/* Try the path first. Creating a directory in a writable child does not
+ * need permission to create all of its ancestors. */
+int64_t Iron_io__make_dir(Iron_String path, bool parents) {
     io_begin();
+    IRON_MAY_BLOCK
     char *p = io_path_cstr(path);
     if (!p) return io_error_from_errno(errno);
-    /* WINDOWS-TODO: mkdir(path, mode) is POSIX. On Windows use _mkdir(path) from <direct.h> (no mode arg). */
-    int result = mkdir(p, 0755);
-    int saved = errno;
-    if (result != 0 && saved == EEXIST) {
-        struct stat st;
-        if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) result = 0;
+    int error = io_mkdir(p, false);
+    if (parents && error == ENOENT) {
+        char *start = p;
+#ifdef _WIN32
+        if (start[1] == ':') start += 2;
+        else if (io_slash(start[0]) && io_slash(start[1])) {
+            /* The server and share of a UNC path already exist. */
+            start += 2;
+            for (int i = 0; i < 2 && *start; i++) {
+                while (*start && !io_slash(*start)) start++;
+                if (*start) start++;
+            }
+        }
+#endif
+        error = 0;
+        for (char *s = start; *s; s++) {
+            if (!io_slash(*s) || s == start || io_slash(s[-1])) continue;
+            char sep = *s;
+            *s = 0;
+            error = io_mkdir(p, true);
+            *s = sep;
+            if (error) break;
+        }
+        if (!error) error = io_mkdir(p, false);
     }
-    if (result != 0) {
-        int64_t code = io_error_at(p, saved, false);
-        free(p);
-        return code;
-    }
+    int64_t code = error ? io_error_at(p, error, false) : 0;
     free(p);
-    return 0;
+    return code;
 }
 
 /* Removes the file, or the empty directory. */
-int64_t Iron_io__delete(Iron_String path) {
+int64_t Iron_io__remove(Iron_String path) {
     io_begin();
+    IRON_MAY_BLOCK
     char *p = io_path_cstr(path);
     if (!p) return io_error_from_errno(errno);
     int result = remove(p);
     int saved = errno;
 #ifdef _WIN32
     /* The CRT remove() only unlinks files. POSIX remove() also removes
-     * empty directories, which IO.delete_file has always supported. */
+     * empty directories, which IO.remove has always supported. */
     if (result != 0 && saved == EACCES) {
         struct stat st;
         if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) {
@@ -139,69 +186,175 @@ int64_t Iron_io__delete(Iron_String path) {
     return 0;
 }
 
-/* The entries of the directory, one per line, without "." and "..". */
-Iron_String Iron_io__list(Iron_String dir_path) {
+static bool io_dot(const char *name) {
+    return strcmp(name, ".") == 0 || strcmp(name, "..") == 0;
+}
+
+/* A name is one String, even when it includes a line break. Leave the
+ * directory error in place until the Iron wrapper has read it. */
+Iron_List_Iron_String Iron_io__list(Iron_String path) {
     io_begin();
-    char *p = io_path_cstr(dir_path);
+    IRON_MAY_BLOCK
+    Iron_List_Iron_String names = Iron_List_Iron_String_create();
+    char *p = io_path_cstr(path);
     if (!p) {
         io_error_from_errno(errno);
-        return iron_string_from_cstr("", 0);
+        return names;
     }
-    /* WINDOWS-TODO: opendir/readdir/closedir are POSIX. On Windows replace this block with
-     * FindFirstFileA/FindNextFileA/FindClose from <windows.h>. WIN32_FIND_DATAA carries
-     * the entry name in cFileName. */
     DIR *dir = opendir(p);
-    int saved = errno;
     if (!dir) {
-        io_error_at(p, saved, false);
-        free(p);
-        return iron_string_from_cstr("", 0);
+        io_error_at(p, errno, false);
+    } else {
+        int error;
+        for (;;) {
+            errno = 0;
+            struct dirent *entry = readdir(dir);
+            if (!entry) { error = errno; break; }
+            const char *name = entry->d_name;
+            if (!io_dot(name))
+                Iron_List_Iron_String_push(&names, iron_string_from_cstr(name, strlen(name)));
+        }
+        if (closedir(dir) != 0 && !error) error = errno;
+        if (error) io_error_at(p, error, false);
     }
     free(p);
+    return names;
+}
 
-    size_t buf_cap = 1024;
-    size_t buf_len = 0;
-    char *buf = (char *)malloc(buf_cap);
-    if (!buf) {
-        closedir(dir);
-        io_fail(IRON_ERR_IO_NO_MEMORY, 0);
-        return iron_string_from_cstr("", 0);
-    }
-    buf[0] = '\0';
+#ifndef _WIN32
+/* Keep each parent open. The child's name lives in the parent's readdir
+ * buffer until the next entry. Never follow a link during the walk, even
+ * if a directory is replaced between the lookup and the open. */
+typedef struct IoTree {
+    struct IoTree *parent;
+    DIR *dir;
+    const char *name;
+    struct stat info;
+} IoTree;
 
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL) {
-        /* Skip . and .. */
-        if (entry->d_name[0] == '.' &&
-            (entry->d_name[1] == '\0' ||
-             (entry->d_name[1] == '.' && entry->d_name[2] == '\0'))) {
+static int io_remove_tree(const char *path) {
+    IoTree *top = NULL;
+    const char *name = path;
+    int error = 0;
+    for (;;) {
+        if (name) {
+            int parent = top ? dirfd(top->dir) : AT_FDCWD;
+            struct stat info;
+            if (fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) != 0) { error = errno; break; }
+            if (!S_ISDIR(info.st_mode)) {
+                if (!top) return ENOTDIR;
+                if (unlinkat(parent, name, 0) != 0) { error = errno; break; }
+            } else {
+                int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+                if (fd < 0) { error = errno; break; }
+                struct stat actual;
+                if (fstat(fd, &actual) != 0) error = errno;
+                else if (info.st_dev != actual.st_dev || info.st_ino != actual.st_ino) error = EBUSY;
+                DIR *dir = error ? NULL : fdopendir(fd);
+                if (!dir) {
+                    if (!error) error = errno;
+                    close(fd);
+                    break;
+                }
+                IoTree *frame = malloc(sizeof(*frame));
+                if (!frame) { closedir(dir); error = ENOMEM; break; }
+                *frame = (IoTree){top, dir, name, info};
+                top = frame;
+            }
+            name = NULL;
+        }
+        errno = 0;
+        struct dirent *entry = readdir(top->dir);
+        if (entry) {
+            if (!io_dot(entry->d_name)) name = entry->d_name;
             continue;
         }
-
-        size_t name_len = strlen(entry->d_name);
-        size_t needed = buf_len + name_len + 2; /* name + newline + null */
-        if (needed > buf_cap) {
-            buf_cap = needed * 2;
-            char *new_buf = (char *)realloc(buf, buf_cap);
-            if (!new_buf) {
-                free(buf);
-                closedir(dir);
-                io_fail(IRON_ERR_IO_NO_MEMORY, 0);
-                return iron_string_from_cstr("", 0);
-            }
-            buf = new_buf;
-        }
-
-        memcpy(buf + buf_len, entry->d_name, name_len);
-        buf_len += name_len;
-        buf[buf_len++] = '\n';
-        buf[buf_len] = '\0';
+        if (errno) { error = errno; break; }
+        IoTree *done = top;
+        top = top->parent;
+        int parent = top ? dirfd(top->dir) : AT_FDCWD;
+        struct stat now;
+        if (fstatat(parent, done->name, &now, AT_SYMLINK_NOFOLLOW) != 0) error = errno;
+        else if (now.st_dev != done->info.st_dev || now.st_ino != done->info.st_ino) error = EBUSY;
+        if (closedir(done->dir) != 0 && !error) error = errno;
+        if (!error && unlinkat(parent, done->name, AT_REMOVEDIR) != 0) error = errno;
+        free(done);
+        if (!top || error) break;
     }
-    closedir(dir);
+    while (top) {
+        IoTree *parent = top->parent;
+        closedir(top->dir);
+        free(top);
+        top = parent;
+    }
+    return error;
+}
+#else
+/* Hold the directory without sharing deletion during enumeration. Open
+ * the reparse point itself. Junctions and directory links inside the tree
+ * are removed as links, never enumerated. */
+static int io_remove_tree(const char *path) {
+    size_t n = strlen(path);
+    if (n + 3 >= MAX_PATH) return ENAMETOOLONG;
+    HANDLE h = CreateFileA(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_ACCESS_DENIED ? EACCES : ENOENT;
+    BY_HANDLE_FILE_INFORMATION info;
+    int error = 0;
+    if (!GetFileInformationByHandle(h, &info)) error = EIO;
+    else if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+             (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) error = ENOTDIR;
+    DIR *dir = error ? NULL : opendir(path);
+    if (!dir && !error) error = errno;
+    while (!error) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) { error = errno; break; }
+        if (io_dot(entry->d_name)) continue;
+        char child[MAX_PATH];
+        if (snprintf(child, sizeof child, "%s\\%s", path, entry->d_name) >= MAX_PATH) {
+            error = ENAMETOOLONG;
+            break;
+        }
+        DWORD attrs = dir->data.dwFileAttributes;
+        if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+            if (remove(child) != 0) error = errno;
+        } else if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
+            if (rmdir(child) != 0) error = errno;
+        } else error = io_remove_tree(child);
+    }
+    if (dir) closedir(dir);
+    CloseHandle(h);
+    if (!error && rmdir(path) != 0) error = errno;
+    return error;
+}
+#endif
 
-    Iron_String result = iron_string_from_cstr(buf, buf_len);
-    free(buf);
-    return result;
+int64_t Iron_io__remove_dir_all(Iron_String path) {
+    io_begin();
+    IRON_MAY_BLOCK
+    char *p = io_path_cstr(path);
+    if (!p) return io_error_from_errno(errno);
+    /* A trailing slash must not turn a link into its target. A root, "."
+     * or ".." cannot itself be removed. Refuse it before visiting children. */
+    size_t n = strlen(p);
+    while (n && io_slash(p[n - 1])) p[--n] = 0;
+    const char *leaf = p + n;
+    while (leaf > p && !io_slash(leaf[-1])) leaf--;
+    bool invalid = !*leaf || io_dot(leaf);
+#ifdef _WIN32
+    if (n && (p[n - 1] == ':' || p[n - 1] == '.' || p[n - 1] == ' ')) invalid = true;
+    if (n >= 2 && io_slash(p[0]) && io_slash(p[1])) {
+        const char *s = p + 2;
+        while (*s && !io_slash(*s)) s++;
+        if (s >= leaf - 1) invalid = true;
+    }
+#endif
+    int error = invalid ? EINVAL : io_remove_tree(p);
+    int64_t code = error ? io_error_at(p, error, false) : 0;
+    free(p);
+    return code;
 }
 
 /* ── Phase 39 additions ──────────────────────────────────────────────────── */
@@ -210,7 +363,12 @@ Iron_String Iron_io__list(Iron_String dir_path) {
  * length and with its bytes as read (a zero byte included). At the end of
  * the input there is no line: Iron_io__input_ended() then says so, and
  * IO.read_line() is null. A last line without a line ending is a line. */
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot io_input_ended_slot;
+#define io_input_ended (*(bool *)iron_task_slot(&io_input_ended_slot, sizeof(bool)))
+#else
 static _Thread_local bool io_input_ended = false;
+#endif
 
 Iron_String Iron_io__read_line(void) {
     io_input_ended = false;
@@ -242,6 +400,7 @@ bool Iron_io__input_ended(void) { return io_input_ended; }
  * kind of the failure (a closed or broken stream). */
 static int64_t io_write_fd(int fd, Iron_String s) {
     io_begin();
+    IRON_MAY_BLOCK
     const char *data = iron_string_cstr(&s);
     size_t len = iron_string_byte_len(&s);
     fflush(stdout);
@@ -339,6 +498,7 @@ Iron_String Iron_io_extension(Iron_String path) {
 }
 
 bool Iron_io_is_dir(Iron_String path) {
+    IRON_MAY_BLOCK
     char *p = io_path_cstr(path);
     if (!p) return false;
     struct stat st;
@@ -351,6 +511,7 @@ bool Iron_io_is_dir(Iron_String path) {
  * empty list with a file error set when the file cannot be read. */
 Iron_List_Iron_String Iron_io__read_lines(Iron_String path) {
     io_begin();
+    IRON_MAY_BLOCK
     Iron_List_Iron_String lines = Iron_List_Iron_String_create();
     IoRead res = io_read_bounded(path, INT64_MAX);
     if (res.error != 0) {
@@ -605,6 +766,7 @@ static IoRead io_read_bounded(Iron_String path, int64_t max_bytes) {
  * (ESPIPE), kept with its number. */
 Iron_String Iron_io__read_range(Iron_String path, int64_t offset, int64_t max_bytes) {
     io_begin();
+    IRON_MAY_BLOCK
     if (offset < 0) iron_panic_read_range("offset", offset);
     if (max_bytes < 0) iron_panic_read_range("max_bytes", max_bytes);
     /* No file has a byte past the largest offset, and the system refuses
@@ -652,6 +814,7 @@ Iron_String Iron_io__read_range(Iron_String path, int64_t offset, int64_t max_by
  * cannot be read or holds more than max_bytes. */
 Iron_String Iron_io__read(Iron_String path, int64_t max_bytes) {
     io_begin();
+    IRON_MAY_BLOCK
     return io_read_bounded(path, max_bytes).data;
 }
 
@@ -694,11 +857,13 @@ static IoWrite io_write_string(Iron_String path, Iron_String content,
  * Returns 0, or the kind of the failure. */
 int64_t Iron_io__write(Iron_String path, Iron_String content) {
     io_begin();
+    IRON_MAY_BLOCK
     return io_write_string(path, content, "wb").error;
 }
 
 int64_t Iron_io__append(Iron_String path, Iron_String content) {
     io_begin();
+    IRON_MAY_BLOCK
     return io_write_string(path, content, "ab").error;
 }
 
@@ -706,6 +871,7 @@ int64_t Iron_io__append(Iron_String path, Iron_String content) {
  * a failure: `exists` is false. */
 Iron_FileInfo Iron_io__info(Iron_String path) {
     io_begin();
+    IRON_MAY_BLOCK
     Iron_FileInfo out;
     memset(&out, 0, sizeof(out));
     char *path_text = NULL;
@@ -865,6 +1031,7 @@ static IoWrite io_copy(Iron_String source, Iron_String destination, bool overwri
  * failure (the destination is then removed). */
 int64_t Iron_io__copy(Iron_String source, Iron_String destination, bool overwrite) {
     io_begin();
+    IRON_MAY_BLOCK
     return io_copy(source, destination, overwrite).bytes;
 }
 
@@ -1082,6 +1249,7 @@ static IoWrite io_move(Iron_String source, Iron_String destination, bool overwri
 /* Moves the file; returns 0, or the kind of the failure. */
 int64_t Iron_io__move(Iron_String source, Iron_String destination, bool overwrite) {
     io_begin();
+    IRON_MAY_BLOCK
     return io_move(source, destination, overwrite).error;
 }
 
@@ -1162,7 +1330,7 @@ static int io_replace_sync(int fd) {
 }
 
 /* `path` is a C string this function may cut. */
-static int64_t io_replace(char *path, const char *data, size_t length) {
+static int64_t io_replace(char *path, const char *data, size_t length, bool durable) {
     char *slash = strrchr(path, '/');
     char *name = slash ? slash + 1 : path;
     const char *directory = ".";
@@ -1244,6 +1412,7 @@ static int64_t io_replace(char *path, const char *data, size_t length) {
         return IO_NOT_REPLACED;
     }
 
+    if (!durable) { close(folder); return IO_REPLACED_ENTRY; }
     error = io_replace_sync(folder);
     close(folder);
     if (error == 0) return IO_REPLACED;
@@ -1262,7 +1431,8 @@ static int64_t io_replace(char *path, const char *data, size_t length) {
  * disk, but the documentation promises that only for a move done as a copy
  * and a delete, and there is no call that syncs a directory: the entry is
  * never reported as synced. */
-static int64_t io_replace(char *path, const char *data, size_t length) {
+static int64_t io_replace(char *path, const char *data, size_t length, bool durable) {
+    (void)durable;
     size_t prefix = strlen(path);
     while (prefix > 0 && path[prefix - 1] != '/' && path[prefix - 1] != '\\'
            && path[prefix - 1] != ':') prefix--;
@@ -1318,14 +1488,15 @@ static int64_t io_replace(char *path, const char *data, size_t length) {
 
 /* Replaces the file durably; what happened (the enum above), with a file
  * error set for the last two. */
-int64_t Iron_io__replace(Iron_String path, Iron_String content) {
+int64_t Iron_io__replace(Iron_String path, Iron_String content, bool durable) {
     io_begin();
+    IRON_MAY_BLOCK
     char *text = io_path_cstr(path);
     if (!text) {
         io_error_from_errno(errno);
         return IO_NOT_REPLACED;
     }
-    int64_t outcome = io_replace(text, iron_string_cstr(&content), iron_string_byte_len(&content));
+    int64_t outcome = io_replace(text, iron_string_cstr(&content), iron_string_byte_len(&content), durable);
     free(text);
     return outcome;
 }

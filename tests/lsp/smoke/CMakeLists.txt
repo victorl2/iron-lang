@@ -77,14 +77,19 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
     # private names and fields (E0320) and a module loaded only because
     # another depends on it (http under `import websocket`), generated from
     # src/analyzer/stdlib_private.c and the library sources.
-    add_test(
-        NAME lsp_stdlib_visibility
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/stdlib_visibility.py
-            $<TARGET_FILE:ironls>)
-    set_tests_properties(lsp_stdlib_visibility PROPERTIES
-        LABELS "smoke;lsp_smoke"
-        PASS_REGULAR_EXPRESSION "stdlib_visibility OK"
-        TIMEOUT 300)
+    # Three requests for each private name, and each analyses the document
+    # again (#3777): in six parts, since one took over half an hour with
+    # sanitizers.
+    foreach(part RANGE 1 6)
+        add_test(
+            NAME lsp_stdlib_visibility_${part}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/stdlib_visibility.py
+                $<TARGET_FILE:ironls> ${part} 6)
+        set_tests_properties(lsp_stdlib_visibility_${part} PROPERTIES
+            LABELS "smoke;lsp_smoke"
+            PASS_REGULAR_EXPRESSION "stdlib_visibility OK"
+            TIMEOUT 1800)
+    endforeach()
 
     # W0620 for a Result that is never read and a task that is never awaited
     # (#3274): the server publishes what the compiler prints.

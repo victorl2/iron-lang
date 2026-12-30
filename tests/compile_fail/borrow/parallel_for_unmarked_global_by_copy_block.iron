@@ -1,0 +1,29 @@
+-- #3868: an error in every build, with the checker off too. A `copy` block changes one field; the other one keeps its number.
+object Page {
+    var s: String
+    init() { self.s = "" }
+    func set(i: Int) { self.s = "a string long enough to be on the heap {i}" }
+}
+object C {
+    val k: Int
+    var c: Int
+    init(k: Int) {
+        self.k = k
+        self.c = 0
+    }
+    copy { self.c += 1 }
+}
+val pages: [shared Page] = [shared Page(), shared Page(), shared Page(), shared Page()]
+func put(p: shared Page, i: Int) { p.set(i) }
+
+func turn(i: Int) {
+    val ds = [C(i % 2)].map(func(x: C) -> C { return x })
+    put(pages[ds[0].k], i)
+}
+
+func main() {
+    for i in range(4) parallel {
+        for r in range(100000) { turn(i) }
+    }
+    println("{pages[0].s.len()}")
+}

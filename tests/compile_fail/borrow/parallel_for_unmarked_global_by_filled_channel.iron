@@ -1,0 +1,22 @@
+-- #3868: an error in every build, with the checker off too. `main` fills a channel before the loop.
+import channel
+object Page {
+    var s: String
+    init() { self.s = "" }
+    func set(i: Int) { self.s = "a string long enough to be on the heap {i}" }
+}
+val pages: [shared Page] = [shared Page(), shared Page(), shared Page(), shared Page()]
+val Q: Channel[Int] = Channel[Int](1000000)
+func put(p: shared Page, i: Int) { p.set(i) }
+
+func turn(i: Int) {
+    put(pages[Q.recv()], i)
+}
+
+func main() {
+    for k in range(1000000) { Q.send(0) }
+    for i in range(4) parallel {
+        for r in range(100000) { turn(i) }
+    }
+    println("{pages[0].s.len()}")
+}

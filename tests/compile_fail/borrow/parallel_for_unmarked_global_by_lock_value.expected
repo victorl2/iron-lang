@@ -1,0 +1,1 @@
+error[E0380]: the parallel `for` calls `turn`, which writes the global `page` without a lock: turns 0 and 1 both write `page.s`

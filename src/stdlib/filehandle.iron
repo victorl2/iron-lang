@@ -15,7 +15,7 @@ enum IOError {
     IsDirectory(String),
     -- A part of the path that must be a directory is a file.
     NotDirectory(String),
-    -- The destination exists (copy or move without overwrite, create_dir).
+    -- The destination exists (copy or move without overwrite, make_dir).
     AlreadyExists(String),
     -- The path names no file: it is empty, holds a zero byte or is too
     -- long; or the destination of a copy or move is its source.
@@ -166,6 +166,17 @@ patch object FileHandle {
         return Result.Ok(data)
     }
 
+    -- Reads into `out` from byte `offset` on and gives the number of
+    -- bytes: `out` is filled unless the file ends first, and 0 is at or
+    -- past its end. The position does not move, so tasks can read one
+    -- file at places of their own.
+    //iron:caps io
+    readonly func read_into_at(offset: Int, out: ViewMut[UInt8]) -> Result[Int, IOError] {
+        val count = FileHandle._read_into_at(self.fd, self.stamp, offset, out)
+        if FileHandle._error_code() != 0 { return Result.Err(FileHandle._error(self.fd, self.stamp)) }
+        return Result.Ok(count)
+    }
+
     -- Writes all of `data` at the position (at the end of the file for a
     -- handle opened with OpenMode.Append) and moves the position past
     -- it. When the device is full, IOError.DiskFull keeps the number of
@@ -231,6 +242,53 @@ patch object FileHandle {
         return Result.Ok(bytes)
     }
 
+    -- Takes a lock on `length` bytes from `offset` on that no other open
+    -- file can hold with it, or gives false when another one holds a lock
+    -- there. It does not wait. The bytes need not exist.
+    --
+    -- A lock is an agreement between programs that ask for it: on Linux
+    -- and macOS it keeps nobody from reading or writing. It belongs to the
+    -- open file: another FileHandle on the same path, in this program or
+    -- another, is kept out; every reference to this one holds it. It ends
+    -- with `unlock` or with the file. The file must be open for writing;
+    -- for `try_lock_shared`, for reading.
+    //iron:caps io
+    readonly func try_lock(offset: Int, length: Int) -> Result[Bool, IOError] {
+        return FileHandle._lock_result(self.fd, self.stamp, FileHandle._try_lock_range(self.fd, self.stamp, offset, length, false))
+    }
+
+    -- As `try_lock`, for a lock that other open files can hold as well,
+    -- and that keeps out only those that ask for the bytes alone. A lock
+    -- this file has on the bytes already becomes this one.
+    //iron:caps io
+    readonly func try_lock_shared(offset: Int, length: Int) -> Result[Bool, IOError] {
+        return FileHandle._lock_result(self.fd, self.stamp, FileHandle._try_lock_range(self.fd, self.stamp, offset, length, true))
+    }
+
+    -- Gives back the locks this open file has on `length` bytes from
+    -- `offset` on; without one it does nothing. On Windows the range has
+    -- to be one that was locked, not a part of it.
+    //iron:caps io
+    readonly func unlock(offset: Int, length: Int) -> Result[Void, IOError] {
+        if FileHandle._unlock_range(self.fd, self.stamp, offset, length) < 0 {
+            return Result.Err(FileHandle._error(self.fd, self.stamp))
+        }
+        return Result.Ok()
+    }
+
+    -- Whether another open file has a lock on any of `length` bytes from
+    -- `offset` on. The answer can be old when it is given.
+    //iron:caps io
+    readonly func is_locked(offset: Int, length: Int) -> Result[Bool, IOError] {
+        return FileHandle._lock_result(self.fd, self.stamp, FileHandle._range_is_locked(self.fd, self.stamp, offset, length))
+    }
+
+    //iron:caps io
+    static func _lock_result(fd: Int, stamp: Int, answer: Int) -> Result[Bool, IOError] {
+        if answer < 0 { return Result.Err(FileHandle._error(fd, stamp)) }
+        return Result.Ok(answer == 1)
+    }
+
     -- The IOError of the operation that just failed on the handle with
     -- this descriptor and stamp.
     //iron:caps io
@@ -244,6 +302,8 @@ patch object FileHandle {
     static func _read(fd: Int, stamp: Int, max_bytes: Int) -> String {}
     //iron:caps io
     static func _read_into(fd: Int, stamp: Int, out: ViewMut[UInt8]) -> Int {}
+    //iron:caps io
+    static func _read_into_at(fd: Int, stamp: Int, offset: Int, out: ViewMut[UInt8]) -> Int {}
     //iron:caps io
     static func _read_at(fd: Int, stamp: Int, offset: Int, max_bytes: Int) -> String {}
     //iron:caps io
@@ -260,6 +320,12 @@ patch object FileHandle {
     static func _position(fd: Int, stamp: Int) -> Int {}
     //iron:caps io
     static func _size(fd: Int, stamp: Int) -> Int {}
+    //iron:caps io
+    static func _try_lock_range(fd: Int, stamp: Int, offset: Int, length: Int, shared_lock: Bool) -> Int {}
+    //iron:caps io
+    static func _unlock_range(fd: Int, stamp: Int, offset: Int, length: Int) -> Int {}
+    //iron:caps io
+    static func _range_is_locked(fd: Int, stamp: Int, offset: Int, length: Int) -> Int {}
 
     //iron:caps none
     static func _error_code() -> Int {}

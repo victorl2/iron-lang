@@ -218,6 +218,59 @@ bool iron_borrow_summary_add_shared(Iron_BorrowSummary *s, const char *type, Iro
     return add_shared_type(s, summary_string(arena, type, strlen(type)), arena);
 }
 
+bool iron_borrow_summary_join_field(const char **have, const char *field) {
+    if (!field) field = IRON_BORROW_ANY_FIELD;
+    if (*have && (strcmp(*have, field) == 0 || strcmp(*have, IRON_BORROW_ANY_FIELD) == 0)) return false;
+    *have = *have ? IRON_BORROW_ANY_FIELD : field;
+    return true;
+}
+
+static bool same_part(const char *a, const char *b) { return a == b || (a && b && strcmp(a, b) == 0); }
+
+/* Does `a` say all that `b` says? The part `x` of a result that is the
+ * parameter itself is the part `x` of the parameter. */
+static bool fixed_covers(const Iron_BorrowFixed *a, const Iron_BorrowFixed *b) {
+    if (a->what != b->what || (a->by & ~b->by) || (a->when & ~b->when) ||
+        (a->element && !b->element) || a->inside > b->inside)
+        return false;
+    return (same_part(a->at, b->at) && same_part(a->field, b->field)) ||
+           (!a->at && !a->field && b->at && same_part(b->at, b->field));
+}
+
+/* More ways than this are not kept: what is left out is not refused for the
+ * turns of a loop in a build without the checker. */
+#define FIXED_MAX 24
+
+bool iron_borrow_fixed_add(Iron_BorrowFixedSet *set, const Iron_BorrowFixed *f, Iron_Arena *arena) {
+    int kept = 0;
+    for (int i = 0; i < set->count; i++) {
+        if (fixed_covers(&set->items[i], f)) return false;
+        if (!fixed_covers(f, &set->items[i])) kept++;
+    }
+    if (kept >= FIXED_MAX) return false;
+    Iron_BorrowFixed *items = BORROW_ARRAY(arena, Iron_BorrowFixed, (size_t)kept + 1);
+    int n = 0;
+    for (int i = 0; i < set->count; i++)
+        if (!fixed_covers(f, &set->items[i])) items[n++] = set->items[i];
+    items[n++] = *f;
+    set->items = items;
+    set->count = n;
+    return true;
+}
+
+static bool add_fixed_set(Iron_BorrowFixedSet *set, const Iron_BorrowFixedSet *from, Iron_Arena *arena) {
+    bool grew = false;
+    if (set->items == from->items) return false;
+    for (int i = 0; i < from->count; i++) grew |= iron_borrow_fixed_add(set, &from->items[i], arena);
+    return grew;
+}
+
+bool iron_borrow_global_is_one_place(const Iron_BorrowGlobal *g) {
+    for (int i = 0; i < g->fixed.count; i++)
+        if (!g->fixed.items[i].by) return true;
+    return false;
+}
+
 /* Adds a global to a sorted set. True when it was not there. */
 static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlobal g,
                        Iron_Arena *arena) {
@@ -233,6 +286,7 @@ static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlo
             Iron_BorrowGlobal *have = &((Iron_BorrowGlobal *)*set)[at];
             bool grew = (g.assigned && !have->assigned) || (g.hands & ~have->hands) ||
                         (have->renamed && !g.renamed);
+            grew |= add_fixed_set(&have->fixed, &g.fixed, arena);
             have->assigned |= g.assigned;
             have->hands |= g.hands;
             have->renamed &= g.renamed;
@@ -342,11 +396,14 @@ bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_No
 }
 
 bool iron_borrow_summary_add_renamed_write(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
-                                           const Iron_Node *writer, Iron_Arena *arena) {
+                                           const Iron_BorrowFixed *fixed, const Iron_Node *writer,
+                                           Iron_Arena *arena) {
     if (!s || (g->decl && iron_borrow_global_is_guarded(g->decl, g->name))) return false;
     Iron_BorrowGlobal far = *g;
     far.hands = 0;
     far.renamed = true;
+    memset(&far.fixed, 0, sizeof(far.fixed));
+    if (fixed) iron_borrow_fixed_add(&far.fixed, fixed, arena);
     DeclShape shape;
     if (!far.in && writer && decl_shape(writer, &shape) && shape.name) {
         char label[256];
@@ -383,18 +440,21 @@ bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_Borrow
     for (int i = 0; i < src->written_global_count; i++)
         changed |= add_global(&dst->written_globals, &dst->written_global_count,
                               src->written_globals[i], arena);
-    for (int i = 0; i < src->changed_global_count; i++)
-        changed |= add_global(&dst->changed_globals, &dst->changed_global_count,
-                              src->changed_globals[i], arena);
+    for (int i = 0; i < src->changed_global_count; i++) {
+        Iron_BorrowGlobal g = src->changed_globals[i];
+        /* Which place it is may be up to a parameter of `src`: what `dst`
+         * gives for it is looked at there (borrow_handles.c). */
+        static const Iron_BorrowFixed one = { .what = IRON_BORROW_FIXED_STORAGE };
+        bool fixed = iron_borrow_global_is_one_place(&g);
+        g.fixed.items = fixed ? &one : NULL;
+        g.fixed.count = fixed;
+        changed |= add_global(&dst->changed_globals, &dst->changed_global_count, g, arena);
+    }
     return changed;
 }
 
 bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field) {
-    if (!field) field = IRON_BORROW_ANY_FIELD;
-    if (p->hands_field && (strcmp(p->hands_field, field) == 0 || strcmp(p->hands_field, IRON_BORROW_ANY_FIELD) == 0))
-        return false;
-    p->hands_field = p->hands_field ? IRON_BORROW_ANY_FIELD : field;
-    return true;
+    return iron_borrow_summary_join_field(&p->hands_field, field);
 }
 
 static bool set_fact(bool *flag, Iron_Span *cause, Iron_Span from) {
@@ -434,8 +494,10 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->writes && !d->writes) { d->writes = true; changed = true; }
         if (p->changes && !d->changes) { d->changes = true; changed = true; }
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
+        if (p->moves && !d->moves) d->moves = changed = true;
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->hands_field) changed |= iron_borrow_summary_hand_field(d, p->hands_field);
+        changed |= add_fixed_set(&d->fixed, &p->fixed, arena);
         /* consumes requires a definite callee. */
         if (p->lent && !d->lent) { d->lent = true; changed = true; }
         if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }
@@ -997,7 +1059,7 @@ bool iron_borrow_type_holds_function(const Iron_Type *t) {
 }
 
 /* A global of a library has no initializer in the stub: the function named
- * after it carries the line of its code (borrow_stub.h, format 16). */
+ * after it carries the line of its code (borrow_stub.h, format 18). */
 static void stub_global_code(Iron_BorrowSummaries *table, const Iron_Program *program,
                              const Iron_Node *d, const char *name) {
     static const size_t len = sizeof(IRON_STUB_GLOBAL_CODE) - 1;
@@ -1879,6 +1941,16 @@ static const Iron_Node *program_global(Iron_Program *program, const char *name, 
     return NULL;
 }
 
+/* The global of that name in a slice that is not the standard library's. */
+static const Iron_Node *slice_global(Iron_Program *program, const char *name, size_t len) {
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (global_decl_names(d, name, len) && !iron_origin_is_standard(d->span.filename)) return d;
+    }
+    return NULL;
+}
+
 /* The global of that name declared in one file. */
 static const Iron_Node *file_global(Iron_Program *program, const char *name, size_t len,
                                     const char *filename) {
@@ -1935,14 +2007,19 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         names++;
         const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
         bool of_stub = h->decl && iron_origin_is_library_stub(h->decl->span.filename);
-        if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) decl = NULL;
+        if (decl && of_stub && iron_origin_in_slice()) {
+            const Iron_Node *own = slice_global(h->program, start, (size_t)(p - start));
+            if (own) decl = own;
+        } else if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) {
+            decl = NULL;
+        }
         /* A stub declares the `pub` globals of its library (#1612), so the
          * name may be one of this function's own stub. One that only the
          * stub of another library declares is that library's `pub` global
          * or a private one of this library with the same name, and the
          * stub does not say which: it is taken to be both. */
         bool either = false;
-        if (decl && of_stub && iron_origin_is_library_stub(decl->span.filename) &&
+        if (decl && of_stub && iron_origin_is_other_library(decl->span.filename) &&
             strcmp(decl->span.filename, h->decl->span.filename) != 0) {
             const Iron_Node *own = file_global(h->program, start, (size_t)(p - start),
                                                h->decl->span.filename);
@@ -1951,7 +2028,9 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         }
         /* A global the library's stub declares (#1612): the stub does not
          * say whether the function assigns it as a whole, so it may. */
-        bool library = decl && decl->span.filename && iron_borrow_is_library_stub(decl->span.filename);
+        bool library = decl && decl->span.filename &&
+                       (iron_borrow_is_library_stub(decl->span.filename) ||
+                        (of_stub && iron_origin_in_slice()));
         Iron_BorrowGlobal g = { .name = summary_string(h->arena, start, (size_t)(p - start)), .decl = decl,
                                 .assigned = write && library };
         if (decl && iron_borrow_global_is_guarded(decl, g.name)) {

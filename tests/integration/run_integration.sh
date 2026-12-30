@@ -45,6 +45,10 @@ echo ""
 # oracle"): a run-time check that fires in verified code is a checker bug.
 export IRON_BORROW_AUDIT="${IRON_BORROW_AUDIT:-1}"
 
+# A fixture the borrow checker refuses on purpose is built without it.
+# shellcheck source=tests/support/borrow_mode.sh
+. "${SCRIPT_DIR}/../support/borrow_mode.sh"
+
 # Create a per-run temp directory for compiled binaries
 WORK_DIR=$(mktemp -d /tmp/iron_integration_XXXXXX)
 trap 'rm -rf "${WORK_DIR}"' EXIT
@@ -74,6 +78,8 @@ for test_file in "${SCRIPT_DIR}"/*.iron; do
     mkdir -p "${build_dir}"
     build_stderr="${WORK_DIR}/${test_name}_build.err"
 
+    borrow=$(borrow_flag "${test_file}")
+
     # iron build derives the output name from the source file (without .iron)
     # and places it in the current directory, so we cd into build_dir first.
     #
@@ -85,7 +91,7 @@ for test_file in "${SCRIPT_DIR}"/*.iron; do
     # indicate a signal; treat those as a hard CI failure that cannot be
     # explained away as a per-fixture issue.
     set +e
-    (cd "${build_dir}" && "${IRON_BIN}" build "${test_file}") 2>"${build_stderr}"
+    (cd "${build_dir}" && "${IRON_BIN}" build ${borrow} "${test_file}") 2>"${build_stderr}"
     ironc_exit=$?
     set -e
 

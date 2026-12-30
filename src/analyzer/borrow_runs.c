@@ -129,7 +129,7 @@ static bool matters_visit(Iron_Visitor *v, Iron_Node *n) {
 /* May the code start a task, or touch an object another thread holds a
  * handle to or a global? By what it says, so that the answer is the same
  * before and after the summaries are inferred. */
-/* A block of a library whose stub says what it touches (format 16). */
+/* A block of a library whose stub says what it touches (format 18). */
 static bool block_is_stated(const Iron_Node *decl) {
     const char *file = decl->span.filename;
     if (!file || !iron_borrow_decl_is_foreign(decl) || !iron_borrow_is_library_stub(file) ||
@@ -555,6 +555,77 @@ static void ended_runs(Reader *r, const Iron_Node *n) {
     arrfree(blocks);
 }
 
+typedef struct {
+    const Iron_Node  *decl;
+    const char       *name;
+    const Iron_Node **parents;   /* stb_ds */
+    int               closures;  /* around the node that is visited */
+    int               home;      /* around the declaration */
+    bool              other;     /* a use that may give it another value */
+} Kept;
+
+static bool is_closure(const Iron_Node *n) {
+    return n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN ||
+           (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel);
+}
+
+static bool kept_visit(Iron_Visitor *v, Iron_Node *n) {
+    Kept *k = v->ctx;
+    const Iron_Node *up = arrlen(k->parents) ? arrlast(k->parents) : NULL;
+    if (n == k->decl) k->home = k->closures;
+    if (n->kind == IRON_NODE_IDENT && ((const Iron_Ident *)n)->name && strcmp(((const Iron_Ident *)n)->name, k->name) == 0) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+        bool reads = up && ((up->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)up)->object == n) ||
+                            (up->kind == IRON_NODE_FIELD_ACCESS && ((const Iron_FieldAccess *)up)->object == n));
+        if ((!sym || !sym->decl_node || sym->decl_node == k->decl) && (!reads || k->closures != k->home)) k->other = true;
+    }
+    if (is_closure(n)) k->closures++;
+    arrput(k->parents, (const Iron_Node *)n);
+    return true;
+}
+
+static void kept_post(Iron_Visitor *v, Iron_Node *n) {
+    Kept *k = v->ctx;
+    if (!arrlen(k->parents) || arrlast(k->parents) != n) return;
+    (void)arrpop(k->parents);
+    if (is_closure(n)) k->closures--;
+}
+
+/* `Own(c)`: a new object, of the type that is written there. */
+static bool is_construction(const Iron_Node *n) {
+    if (!n) return false;
+    if (n->kind == IRON_NODE_CONSTRUCT) return !((const Iron_ConstructExpr *)n)->desugared;
+    if (n->kind != IRON_NODE_CALL) return false;
+    const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+    const Iron_Symbol *f = !ce->desugared && !ce->is_primitive_cast && ce->callee && ce->callee->kind == IRON_NODE_IDENT
+                               ? ((const Iron_Ident *)ce->callee)->resolved_sym : NULL;
+    return f && f->sym_kind == IRON_SYM_TYPE;
+}
+
+/* The type of the value a local ends with. One declared with an interface
+ * type may hold an object of any implementor, those that a library hides
+ * among them. It is known to hold the object it was declared with, and to end
+ * that, when both hold:
+ *   - its initializer constructs the object in place (`var a: Runs = Own(c)`);
+ *   - every other use of its name, in the function that declares it, calls a
+ *     method of it or reads a field (`a.start()`, `a.n`), outside of closures,
+ *     tasks and the turns of a parallel `for` that do not declare it.
+ * Any other use (an assignment, an argument, a capture) leaves it the type it
+ * is declared with. */
+static const Iron_Type *held_type(const Reader *r, const Iron_Node *decl, const char *name,
+                                  const Iron_Type *declared, const Iron_Node *init) {
+    const Iron_Type *made = type_of(init);
+    if (!declared) return made;
+    if (declared->kind != IRON_TYPE_INTERFACE || !made || made->kind != IRON_TYPE_OBJECT || !name ||
+        !is_construction(init))
+        return declared;
+    Kept k = { .decl = decl, .name = name };
+    Iron_Visitor v = { &k, kept_visit, kept_post };
+    iron_ast_walk((Iron_Node *)r->decl, &v);
+    arrfree(k.parents);
+    return k.other ? declared : made;
+}
+
 static void binding_runs(Reader *r, const Iron_Node *n) {
     Iron_EndBlocks ends = { NULL, NULL };
     if (n->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)n)->is_global) {
@@ -568,12 +639,12 @@ static void binding_runs(Reader *r, const Iron_Node *n) {
         }
         if (d->binding_count == 0) {
             iron_borrow_blocks_of_local(n, 0, &ends);
-            file_binding(r, n, d->name, t, &ends);
+            file_binding(r, n, d->name, held_type(r, n, d->name, d->declared_type, d->init), &ends);
         }
     } else if (n->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)n)->is_global) {
         const Iron_VarDecl *d = (const Iron_VarDecl *)n;
         iron_borrow_blocks_of_local(n, 0, &ends);
-        file_binding(r, n, d->name, d->declared_type ? d->declared_type : type_of(d->init), &ends);
+        file_binding(r, n, d->name, held_type(r, n, d->name, d->declared_type, d->init), &ends);
     } else if (n->kind == IRON_NODE_FOR) {
         const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
         const Iron_Type *t = type_of(fs->iterable);

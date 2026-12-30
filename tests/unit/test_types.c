@@ -11,6 +11,7 @@
 #include "unity.h"
 #include "analyzer/types.h"
 #include "analyzer/scope.h"
+#include "parser/ast.h"
 #include "util/arena.h"
 #include <string.h>
 
@@ -223,6 +224,74 @@ void test_scope_lookup_local_does_not_walk_parent(void) {
     TEST_ASSERT_NULL(found);
 }
 
+/* Every parent names the preceding object twice. Even the last negative
+ * query must finish before reaching a nocopy field on the right (#3148). */
+void test_nocopy_shared_subgraphs(void) {
+    enum { DEPTH = 40 };
+    Iron_Type nodes[DEPTH] = {0};
+    Iron_ObjectDecl decls[DEPTH] = {0};
+    Iron_Field fields[DEPTH] = {0};
+    Iron_Node *children[DEPTH][2];
+    for (int i = 0; i < DEPTH; i++) {
+        nodes[i].kind = IRON_TYPE_OBJECT;
+        nodes[i].object.decl = &decls[i];
+        decls[i].name = "Layer";
+        if (!i) continue;
+        fields[i].resolved_type = &nodes[i - 1];
+        children[i][0] = children[i][1] = (Iron_Node *)&fields[i];
+        decls[i].fields = children[i];
+        decls[i].field_count = 2;
+    }
+    Iron_Type *root = &nodes[DEPTH - 1];
+    TEST_ASSERT_NULL(iron_type_nocopy_part(root));
+    TEST_ASSERT_NULL(iron_type_held_nocopy_part(root));
+    TEST_ASSERT_NULL(iron_type_kept_nocopy_part(root));
+    TEST_ASSERT_NULL(iron_type_lent_part(root));
+
+    Iron_ObjectDecl token = {.name = "Token", .is_nocopy = true};
+    Iron_Type resource = {.kind = IRON_TYPE_OBJECT, .object = {.decl = &token}};
+    Iron_Field last = {.resolved_type = &resource};
+    children[DEPTH - 1][1] = (Iron_Node *)&last;
+    TEST_ASSERT_EQUAL_PTR(&resource, iron_type_nocopy_part(root));
+    TEST_ASSERT_EQUAL_PTR(&resource, iron_type_lent_part(root));
+    Iron_Type list = {.kind = IRON_TYPE_ARRAY, .array = {.elem = &resource, .size = -1}};
+    last.resolved_type = &list;
+    TEST_ASSERT_NULL(iron_type_nocopy_part(root));
+    TEST_ASSERT_EQUAL_PTR(&resource, iron_type_held_nocopy_part(root));
+    TEST_ASSERT_EQUAL_PTR(&resource, iron_type_kept_nocopy_part(root));
+}
+
+/* A cycle through an implementor must not hide a later field from the
+ * interface cache. Only a kept value follows the implementor into a list. */
+void test_nocopy_recursive_implementor(void) {
+    Iron_InterfaceDecl iface = {.name = "Item"};
+    Iron_Type item = {.kind = IRON_TYPE_INTERFACE, .interface = {.decl = &iface}};
+    Iron_ObjectDecl token = {.name = "Token", .is_nocopy = true};
+    Iron_Type resource = {.kind = IRON_TYPE_OBJECT, .object = {.decl = &token}};
+    Iron_Type list = {.kind = IRON_TYPE_ARRAY, .array = {.elem = &resource, .size = -1}};
+    Iron_Field next = {.resolved_type = &item}, data = {.resolved_type = &list};
+    Iron_Node *fields[] = {(Iron_Node *)&next, (Iron_Node *)&data};
+    const char *names[] = {"Item"};
+    Iron_ObjectDecl impl = {.kind = IRON_NODE_OBJECT_DECL, .name = "Link",
+                            .fields = fields, .field_count = 2,
+                            .implements_names = names, .implements_count = 1};
+    Iron_Node *decls[] = {(Iron_Node *)&impl};
+    Iron_Program program = {.decls = decls, .decl_count = 1};
+    iron_type_set_program(&program);
+    TEST_ASSERT_EQUAL_PTR(&item, iron_type_kept_nocopy_part(&item));
+    TEST_ASSERT_NULL(iron_type_held_nocopy_part(&item));
+    TEST_ASSERT_NULL(iron_type_iface_nocopy_impl(&item));
+    TEST_ASSERT_EQUAL_PTR(&impl, iron_type_iface_keeping_impl(&item));
+
+    data.resolved_type = &resource;
+    iron_type_set_program(&program);
+    Iron_Type link = {.kind = IRON_TYPE_OBJECT, .object = {.decl = &impl}};
+    TEST_ASSERT_EQUAL_PTR(&item, iron_type_nocopy_part(&link));
+    TEST_ASSERT_EQUAL_PTR(&impl, iron_type_iface_nocopy_impl(&item));
+    TEST_ASSERT_NULL(iron_type_lent_part(&item));
+    iron_type_set_program(NULL);
+}
+
 /* ── main ─────────────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -244,6 +313,8 @@ int main(void) {
     RUN_TEST(test_type_to_string_float);
     RUN_TEST(test_type_to_string_bool);
     RUN_TEST(test_type_to_string_nullable);
+    RUN_TEST(test_nocopy_shared_subgraphs);
+    RUN_TEST(test_nocopy_recursive_implementor);
     RUN_TEST(test_scope_create);
     RUN_TEST(test_scope_create_with_parent);
     RUN_TEST(test_scope_define_and_lookup);
