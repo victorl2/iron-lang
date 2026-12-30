@@ -684,8 +684,11 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *a = (Iron_AssignStmt *)n;
             /* What the target is computed from is read; the target itself
-             * is written when the statement takes effect. */
+             * is written when the statement takes effect. A plain `=`
+             * computes the value first, and `+=` the target. */
             Iron_Node *t = a->target;
+            const bool plain = a->op == IRON_TOK_ASSIGN;
+            if (plain) flow_whole(f, n, a->value, s);
             if (t && t->kind == IRON_NODE_FIELD_ACCESS) {
                 flow_expr(f, ((Iron_FieldAccess *)t)->object, s);
             } else if (t && t->kind == IRON_NODE_INDEX) {
@@ -694,10 +697,12 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
             } else if (t && t->kind != IRON_NODE_IDENT) {
                 flow_expr(f, t, s);
             }
-            flow_whole(f, n, a->value, s);
+            if (!plain) flow_whole(f, n, a->value, s);
             stmt_event(f, s, n);
+            /* (What is made last ends first.) */
+            if (plain && t && t->kind != IRON_NODE_IDENT) full_expr(f, s, n, t);
             full_expr(f, s, n, a->value);
-            if (t && t->kind != IRON_NODE_IDENT) full_expr(f, s, n, t);
+            if (!plain && t && t->kind != IRON_NODE_IDENT) full_expr(f, s, n, t);
             break;
         }
         case IRON_NODE_RETURN:

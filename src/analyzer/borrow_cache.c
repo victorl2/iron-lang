@@ -884,11 +884,12 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->writes_globals ? 8u : 0u) | (s->detaches ? 16u : 0u) |
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
                    (s->handle_lock ? 4096u : 0u) | (s->runs_unknown ? 8192u : 0u) |
-                   (s->calls_foreign ? 16384u : 0u) |
+                   (s->calls_foreign ? 16384u : 0u) | (s->runs_any ? 65536u : 0u) | (s->takes_held ? 131072u : 0u) | (s->all_in_view ? 32768u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
                    (s->returns_pointer_arg ? 2048u : 0u));
     /* The label is in the text of the report. */
+    h = mix(h, s->block_touches);
     h = mix_str(h, s->calls_field);
     h = mix(h, (uint64_t)s->take_count);
     h = mix(h, s->takes_only);
@@ -914,6 +915,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->changes ? 0x6368616e676573ull : 0u);
         h = mix(h, p->shared_writes);
         h = mix(h, p->hands);
+        h = mix(h, p->locked ? 0x6c6f636b6564ull : 0u);
         if (p->hands_field) h = mix_str(h, p->hands_field);
     }
     for (int i = 0; i < s->task_fact_count; i++) {
@@ -921,6 +923,8 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(mix(h, (uint64_t)fact->kind), fact->name);
         h = mix_str(mix(h, fact->at.line), fact->at.filename);
     }
+    h = mix(h, ((uint64_t)s->beside_count << 2) | (s->result_locked ? 1u : 0u) | (s->lambda_locks ? 2u : 0u));
+    for (int i = 0; i < s->beside_count; i++) h = mix(mix_str(h, s->beside[i].name), (s->beside[i].write ? 2u : 1u) | (s->beside[i].given ? 4u : 0u));
     h = mix(h, (uint64_t)s->shared_type_count);
     for (int i = 0; i < s->shared_type_count; i++) h = mix_str(h, s->shared_types[i]);
     /* The thread rule names the global and the function that touches it. */
@@ -1144,6 +1148,9 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
             iron_borrow_operand_blocks_of(((const Iron_ExprNode *)node)->resolved_type);
         for (int i = 0; i < (int)arrlen(blocks); i++)
             if (blocks[i] != k->funcs[k->cur].decl) k->h = mix(k->h, callee_sig(k, blocks[i]));
+        /* (And which of them one value runs, #3673.) */
+        if (arrlen(blocks) > 0)
+            k->h = mix(k->h, iron_borrow_operand_ways_hash(((const Iron_ExprNode *)node)->resolved_type));
     }
     /* Those of the value an assignment or the end of a block ends: for an
      * interface value the blocks of its implementors, which another object
@@ -1217,6 +1224,12 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
                 else k->h = mix(k->h, callee_sig(k, sym->decl_node));
                 if (callee_gives_to_task(k, sym->decl_node)) k->cur_has_task = true;
             }
+            /* A global that holds functions: what they do. */
+            const Iron_Node *code = iron_borrow_global_code(k->summaries, node);
+            if (code) {
+                k->h = mix(k->h, callee_sig(k, code));
+                if (callee_gives_to_task(k, code)) k->cur_has_task = true;
+            }
             break;
         }
         case IRON_NODE_METHOD_CALL: {
@@ -1227,6 +1240,12 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
             const Iron_Type *rt = mc->object && is_typed_expr(mc->object->kind)
                                       ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+            /* What a read guard hands out may hold an interface value, and
+             * whether a method of it can write is for its implementors to
+             * say (guard_use_writes). */
+            if (rt && rt->kind == IRON_TYPE_OBJECT && rt->object.decl && rt->object.decl->name &&
+                strcmp(rt->object.decl->name, "RWReadGuard") == 0)
+                k->cur_has_task = true;
             name_method(k, rt, mc->method);
             /* What the rules read at this call: for an interface receiver
              * the signature in the interface, whose summary joins those
@@ -1317,7 +1336,8 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
         k->h = mix(k->h, k->global_writes);
         /* And what interface values and closures reach. */
         if (!k->hidden_reach_known) {
-            k->hidden_reach = iron_borrow_hidden_reach_hash(k->program);
+            k->hidden_reach = iron_borrow_hidden_reach_hash(k->program, k->summaries);
+            k->hidden_reach = mix(k->hidden_reach, iron_borrow_interface_locks_hash(k->program));
             k->hidden_reach_known = true;
         }
         k->h = mix(k->h, k->hidden_reach);
