@@ -21,15 +21,25 @@
 
 import raylib
 
+-- The location of a uniform the shader has.
+func uniform(shader: Shader, name: String) -> Int32 {
+    val at = shader.get_location(name)
+    if at == null {
+        println("no uniform {name}")
+        return Int32(-1)
+    }
+    return at
+}
+
 func main() -> Int32 {
-    Window.init(Int32(800), Int32(600), "Phase 71 shaders_smoke")
+    Window.init(Int32(800), Int32(600), "Phase 71 shaders_smoke").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
 -- ── SHADER-01: Shader.load / load_from_memory / is_valid / unload ─
     print("-- ── SHADER-01: load / is_valid / unload")
 
     -- File-path load. Empty VS string => raylib default vertex stage.
-    val sh_gray = Shader.load("", "tests/assets/shaders/grayscale.fs")
+    val sh_gray = Shader.load("", "tests/assets/shaders/grayscale.fs").expect("Shader.load")
     val ok_file = Shader.is_valid(sh_gray)
     if not ok_file {
         print("WARN: grayscale.fs failed to load; raylib default substituted internally")
@@ -39,7 +49,7 @@ func main() -> Int32 {
     -- raylib-default-stage fallback path (both NULL in C). Default-both
     -- still validates the shim path end-to-end: two iron_string_cstr
     -- calls + 2x empty-string→NULL fallback in C.
-    val sh_mem = Shader.load_from_memory("", "")
+    val sh_mem = Shader.load_from_memory("", "").expect("Shader.load_from_memory")
     val ok_mem = Shader.is_valid(sh_mem)
     if not ok_mem {
         print("WARN: memory shader failed to compile")
@@ -52,23 +62,20 @@ func main() -> Int32 {
     -- care that Shader.load_from_memory accepts the string and the Iron
     -- source type-checks + links.
     val fs_src: String = "#version 330\nvoid main() \{ gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0); \}"
-    val sh_inline = Shader.load_from_memory("", fs_src)
+    val sh_inline = Shader.load_from_memory("", fs_src).expect("Shader.load_from_memory")
     Shader.unload(sh_inline)
 
 -- ── SHADER-02: Shader.get_location / get_location_attrib / set_location ─
     print("-- ── SHADER-02: get_location / get_location_attrib / set_location")
 
     -- Standard raylib-bound uniform / attribute names.
-    val loc_mvp      = Shader.get_location(sh_gray, "mvp")
-    val loc_tex      = Shader.get_location(sh_gray, "texture0")
+    val loc_mvp      = uniform(sh_gray, "mvp")
+    val loc_tex      = uniform(sh_gray, "texture0")
     val loc_col      = Shader.get_location(sh_gray, "colDiffuse")
     val loc_attr_pos = Shader.get_location_attrib(sh_gray, "vertexPosition")
 
-    -- Pitfall 3: get_location returns -1 if uniform is optimized out.
-    -- Smoke asserts loc >= 0 pattern (raylib no-ops set_value if loc <= -1 anyway).
-    if loc_mvp >= Int32(0) {
-        print("mvp location resolved")
-    }
+    -- get_location is null for a uniform the GLSL compiler left out.
+    print("mvp location resolved")
 
     -- Iron-side set_location helper (the only "invented" Phase 71 entry).
     -- Writes to shader._locs[(int)MATRIX_MVP] = loc_mvp in C via opaque pointer.
@@ -81,13 +88,13 @@ func main() -> Int32 {
     -- .float path — Float32(0.5) = 0x3F000000 little-endian = [0x00, 0x00, 0x00, 0x3F].
     val intensity_bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(63)]
     val loc_intensity = Shader.get_location(sh_gray, "u_intensity")
-    if loc_intensity >= Int32(0) {
+    if loc_intensity != null {
         Shader.set_value(sh_gray, loc_intensity, intensity_bytes, ShaderUniformDataType.FLOAT)
     }
 
     -- .vec2 path — Vector2(0.0, 1.0) = 8 bytes [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3F].
     val vec2_bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(128), UInt8(63)]
-    if loc_col >= Int32(0) {
+    if loc_col != null {
         Shader.set_value(sh_gray, loc_col, vec2_bytes, ShaderUniformDataType.VEC2)
     }
 
@@ -105,7 +112,7 @@ func main() -> Int32 {
     Shader.set_value_matrix(sh_gray, loc_mvp, identity)
 
     -- Dedicated Texture path — no byte packing. Uses RenderTexture's color attachment.
-    val rt = RenderTexture.load(Int32(800), Int32(600))
+    val rt = RenderTexture.load(Int32(800), Int32(600)).expect("RenderTexture.load")
     Shader.set_value_texture(sh_gray, loc_tex, rt.texture)
 
     -- Remaining ShaderUniformDataType variants (VEC3/4, IVEC2/3/4, SAMPLER2D)

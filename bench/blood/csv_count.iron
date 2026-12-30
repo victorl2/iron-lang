@@ -1,0 +1,27 @@
+// csv_count.iron -- prints the number of records of a CSV file under its header,
+// and the number of its columns.
+import csv
+import io
+import os
+
+func count(path: String) -> Result[String, CsvError] {
+    var options = CsvOptions()
+    options.ragged = true
+    val file = MappedFile.open(path)
+    var r = match file {
+        Result.Ok(map) -> CsvReader.mapped_with(map, options)
+        Result.Err(e) -> { return Result.Err(CsvError.Io(e)) }
+    }
+    try r.read_header()
+    return Result.Ok("{try r.count()}\t{r.header().len()}")
+}
+
+func main(args: [String]) {
+    match count(args[0]) {
+        Result.Ok(line) -> println(line)
+        Result.Err(e) -> {
+            val _ = IO.write_stderr(Csv.describe(e) + "\n")
+            OS.exit(2)
+        }
+    }
+}

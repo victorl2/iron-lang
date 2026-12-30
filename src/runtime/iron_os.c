@@ -903,17 +903,32 @@ static Iron_String fh_read_open(int fd, int64_t offset, int64_t max_bytes) {
     return slot[cur];
 }
 
-/* read_into: the rules of read, into the program's own bytes. */
-int64_t Iron_filehandle__read_into(int64_t fd64, int64_t stamp, Iron_View_uint8_t out) {
+/* read_into and read_into_at (offset >= 0): the rules of read, into the
+ * program's own bytes. */
+static int64_t fh_read_into(int64_t fd64, int64_t stamp, int64_t offset, Iron_View_uint8_t out) {
     int fd;
     if (!fh_begin(fd64, stamp, FH_NEED_READ, &fd, NULL)) return 0;
+#ifndef _WIN32
+    if (offset >= 0 && (int64_t)(off_t)offset != offset) {
+        fh_fail(EOVERFLOW, 0);
+        fh_end(fd);
+        return 0;
+    }
+#endif
     uint64_t left = 0;
-    bool regular = fh_regular_left(fd, -1, &left);
+    bool regular = fh_regular_left(fd, offset, &left);
     int64_t length = 0;
     while (length < out.len) {
-        int64_t got = fh_read_some(fd, (char *)out.ptr + length, (size_t)(out.len - length), -1);
+        if (offset > INT64_MAX - length) break;   /* past the largest offset */
+        int64_t at = offset < 0 ? -1 : offset + length;
+        int64_t got = fh_read_some(fd, (char *)out.ptr + length, (size_t)(out.len - length), at);
         if (got < 0) {
-            fh_fail(errno, 0);
+            int saved = errno;
+            /* As read_at: an offset past what the file system can hold is
+             * past the end of every file there. */
+            if (regular && offset >= 0 && length == 0 &&
+                (saved == EINVAL || saved == EOVERFLOW || saved == EFBIG)) break;
+            fh_fail(saved, 0);
             length = 0;
             break;
         }
@@ -922,6 +937,16 @@ int64_t Iron_filehandle__read_into(int64_t fd64, int64_t stamp, Iron_View_uint8_
     }
     fh_end(fd);
     return length;
+}
+
+int64_t Iron_filehandle__read_into(int64_t fd, int64_t stamp, Iron_View_uint8_t out) {
+    return fh_read_into(fd, stamp, -1, out);
+}
+
+int64_t Iron_filehandle__read_into_at(int64_t fd, int64_t stamp, int64_t offset,
+                                      Iron_View_uint8_t out) {
+    if (offset < 0) iron_panic_filehandle_argument("read_into_at", "offset", offset);
+    return fh_read_into(fd, stamp, offset, out);
 }
 
 Iron_String Iron_filehandle__read(int64_t fd, int64_t stamp, int64_t max_bytes) {
@@ -1092,6 +1117,129 @@ int64_t Iron_filehandle__position(int64_t fd64, int64_t stamp) {
     if (at < 0) fh_fail(errno, 0);
     fh_end(fd);
     return at < 0 ? -1 : (int64_t)at;
+}
+
+/* Locks on a range of bytes (#3713). They belong to the open file, not to
+ * the process: the older fcntl locks of POSIX are dropped when the process
+ * closes any descriptor of the file, and do not exclude two handles of one
+ * program. Linux and macOS have open-file-description locks, which exclude
+ * the older kind as well; Windows has only locks of an open file. A lock
+ * ends with the file: the system drops it when the descriptor is closed. */
+#define FH_LOCK_SHARED    0
+#define FH_LOCK_EXCLUSIVE 1
+#define FH_LOCK_NONE      2
+
+#ifdef _WIN32
+/* 1: done, 0: another open file holds a lock there, -1: errno is set. */
+static int fh_lock_range(int fd, int64_t offset, int64_t length, int how) {
+    HANDLE file = (HANDLE)_get_osfhandle(fd);
+    if (file == INVALID_HANDLE_VALUE) { errno = EBADF; return -1; }
+    OVERLAPPED at;
+    memset(&at, 0, sizeof at);
+    at.Offset = (DWORD)((uint64_t)offset & 0xffffffffu);
+    at.OffsetHigh = (DWORD)((uint64_t)offset >> 32);
+    DWORD low = (DWORD)((uint64_t)length & 0xffffffffu);
+    DWORD high = (DWORD)((uint64_t)length >> 32);
+    if (how == FH_LOCK_NONE) {
+        if (UnlockFileEx(file, 0, low, high, &at)) return 1;
+        if (GetLastError() == ERROR_NOT_LOCKED) return 1;
+    } else {
+        DWORD flags = LOCKFILE_FAIL_IMMEDIATELY;
+        if (how == FH_LOCK_EXCLUSIVE) flags |= LOCKFILE_EXCLUSIVE_LOCK;
+        if (LockFileEx(file, flags, 0, low, high, &at)) return 1;
+        DWORD why = GetLastError();
+        if (why == ERROR_LOCK_VIOLATION || why == ERROR_IO_PENDING) return 0;
+    }
+    errno = GetLastError() == ERROR_ACCESS_DENIED ? EACCES : EIO;
+    return -1;
+}
+
+static int fh_range_is_locked(int fd, int64_t offset, int64_t length) {
+    int got = fh_lock_range(fd, offset, length, FH_LOCK_EXCLUSIVE);
+    if (got < 0) return -1;
+    if (got == 0) return 1;
+    return fh_lock_range(fd, offset, length, FH_LOCK_NONE) < 0 ? -1 : 0;
+}
+#elif defined(F_OFD_SETLK) && defined(F_OFD_GETLK)
+static bool fh_flock(struct flock *lock, int64_t offset, int64_t length, short type) {
+    memset(lock, 0, sizeof *lock);     /* l_pid has to be 0 */
+    lock->l_type = type;
+    lock->l_whence = SEEK_SET;
+    lock->l_start = (off_t)offset;
+    lock->l_len = (off_t)length;
+    if ((int64_t)lock->l_start == offset && (int64_t)lock->l_len == length) return true;
+    errno = EOVERFLOW;
+    return false;
+}
+
+static int fh_lock_range(int fd, int64_t offset, int64_t length, int how) {
+    struct flock lock;
+    short type = how == FH_LOCK_NONE ? F_UNLCK : how == FH_LOCK_SHARED ? F_RDLCK : F_WRLCK;
+    if (!fh_flock(&lock, offset, length, type)) return -1;
+    int result;
+    do { result = fcntl(fd, F_OFD_SETLK, &lock); } while (result < 0 && errno == EINTR);
+    if (result == 0) return 1;
+    if (how != FH_LOCK_NONE && (errno == EAGAIN || errno == EACCES)) return 0;
+    return -1;
+}
+
+static int fh_range_is_locked(int fd, int64_t offset, int64_t length) {
+    struct flock lock;
+    if (!fh_flock(&lock, offset, length, F_WRLCK)) return -1;
+    int result;
+    do { result = fcntl(fd, F_OFD_GETLK, &lock); } while (result < 0 && errno == EINTR);
+    if (result < 0) return -1;
+    return lock.l_type != F_UNLCK;
+}
+#else
+/* A system without them: an error, never a lock that does not hold. */
+static int fh_lock_range(int fd, int64_t offset, int64_t length, int how) {
+    (void)fd; (void)offset; (void)length; (void)how;
+    errno = ENOSYS;
+    return -1;
+}
+
+static int fh_range_is_locked(int fd, int64_t offset, int64_t length) {
+    return fh_lock_range(fd, offset, length, FH_LOCK_NONE);
+}
+#endif
+
+static void fh_check_range(const char *operation, int64_t offset, int64_t length) {
+    if (offset < 0) iron_panic_filehandle_argument(operation, "offset", offset);
+    if (length < 0) iron_panic_filehandle_argument(operation, "length", length);
+}
+
+static int64_t fh_lock_result(int fd, int result) {
+    if (result < 0) fh_fail(errno, 0);
+    fh_end(fd);
+    return result;
+}
+
+/* try_lock and try_lock_shared: 1 the lock is held, 0 another open file is
+ * in the way, -1 with the last file error set. No bytes: nothing to take. */
+int64_t Iron_filehandle__try_lock_range(int64_t fd64, int64_t stamp, int64_t offset,
+                                        int64_t length, bool shared) {
+    fh_check_range(shared ? "try_lock_shared" : "try_lock", offset, length);
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_NOTHING, &fd, NULL)) return -1;
+    int how = shared ? FH_LOCK_SHARED : FH_LOCK_EXCLUSIVE;
+    return fh_lock_result(fd, length == 0 ? 1 : fh_lock_range(fd, offset, length, how));
+}
+
+int64_t Iron_filehandle__unlock_range(int64_t fd64, int64_t stamp, int64_t offset,
+                                      int64_t length) {
+    fh_check_range("unlock", offset, length);
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_NOTHING, &fd, NULL)) return -1;
+    return fh_lock_result(fd, length == 0 ? 1 : fh_lock_range(fd, offset, length, FH_LOCK_NONE));
+}
+
+int64_t Iron_filehandle__range_is_locked(int64_t fd64, int64_t stamp, int64_t offset,
+                                         int64_t length) {
+    fh_check_range("is_locked", offset, length);
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_NOTHING, &fd, NULL)) return -1;
+    return fh_lock_result(fd, length == 0 ? 0 : fh_range_is_locked(fd, offset, length));
 }
 
 /* size: the size of the file now; -1 with the last file error set. */

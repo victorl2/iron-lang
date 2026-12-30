@@ -297,21 +297,21 @@ func s3(threads: Int, arg: String) -> Metrics {
     return m
 }
 
--- s4: channels. `null` ends a stream whose readers do not know its length.
+-- s4: channels. Closing one ends a stream whose readers do not know its length.
 object Port {
-    val ch: Channel[UInt64?]
+    val ch: Channel[UInt64]
 }
 
 func pipe(threads: Int, depth: Int) -> Metrics {
     val total = 20000
     var ports: [shared Port] = []
-    for i in range(depth + 1) { ports.push(shared Port(Channel[UInt64?](64))) }
+    for i in range(depth + 1) { ports.push(shared Port(Channel[UInt64](64))) }
     var m = Metrics(total)
     val start = mark()
     val first = ports[0]
     val source = spawn("source") {
         for i in range(total) { first.ch.send(UInt64(i + 1)) }
-        first.ch.send(null)
+        first.ch.close()
     }
     var stages: [Task[Void]] = []
     for k in range(depth) {
@@ -319,18 +319,18 @@ func pipe(threads: Int, depth: Int) -> Metrics {
         val to = ports[k + 1]
         val t = spawn("stage") {
             while true {
-                val v: UInt64? = from.ch.recv()
+                val v: UInt64? = from.ch.next()
                 if v == null { break }
                 to.ch.send(mix(v ^ UInt64(k)))
             }
-            to.ch.send(null)
+            to.ch.close()
         }
         stages.push(t.take())
     }
     val last = ports[depth]
     var tally = Tally()
     while true {
-        val v: UInt64? = last.ch.recv()
+        val v: UInt64? = last.ch.next()
         if v == null { break }
         tally.add(v)
     }
@@ -343,7 +343,7 @@ func pipe(threads: Int, depth: Int) -> Metrics {
 
 func drain(capacity: Int, readers: Int) -> Metrics {
     val total = 40000
-    val ch = Channel[UInt64?](capacity)
+    val ch = Channel[UInt64](capacity)
     var m = Metrics(total)
     val start = mark()
     var tasks: [Task[Tally]] = []
@@ -351,7 +351,7 @@ func drain(capacity: Int, readers: Int) -> Metrics {
         val t = spawn("reader") {
             var tally = Tally()
             while true {
-                val v: UInt64? = ch.recv()
+                val v: UInt64? = ch.next()
                 if v == null { break }
                 tally.add(v)
             }
@@ -361,7 +361,7 @@ func drain(capacity: Int, readers: Int) -> Metrics {
     }
     val sender = spawn("sender") {
         for i in range(total) { ch.send(UInt64(i + 1)) }
-        for i in range(readers) { ch.send(null) }
+        ch.close()
     }
     await sender
     var all = Tally()

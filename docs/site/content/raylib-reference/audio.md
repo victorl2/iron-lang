@@ -1,4 +1,4 @@
-<!-- doctest-imports: raylib -->
+<!-- doctest-imports: raylib io -->
 <!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Audio reference**
 >
@@ -10,13 +10,22 @@
 
 Category: [Device](#device) · raylib: `InitAudioDevice / CloseAudioDevice / IsAudioDeviceReady`
 
-Open/close the audio device. Required before any Sound/Music/Wave call.
+Open/close the audio device. Required before any Sound/Music/Wave call.<!-- unreleased --> `init` returns `Result[Void, RaylibError]`: `AudioDeviceInit(step, number)` when there is no device to open.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+Audio.init().expect("Audio.init")
+-- ... audio calls ...
+Audio.close()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 Audio.init()
 -- ... audio calls ...
 Audio.close()
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2907) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
@@ -51,11 +60,18 @@ val playing = Audio.active_slot_count()
 
 Category: [Wave](#wave) · raylib: `LoadWave`
 
-Load WAV/OGG/MP3/FLAC/QOA/XM/MOD from disk.
+Load WAV/OGG/MP3/FLAC/QOA/XM/MOD from disk.<!-- unreleased --> Returns `Result[Wave, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val w = Wave.load("tests/assets/bounce.wav").expect("Wave.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val w = Wave.load("tests/assets/bounce.wav")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2939) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -63,12 +79,21 @@ val w = Wave.load("tests/assets/bounce.wav")
 
 Category: [Wave](#wave) · raylib: `LoadWaveFromMemory`
 
-Load Wave from in-memory byte buffer (first live `[UInt8]` FFI consumer).
+Load Wave from in-memory byte buffer (first live `[UInt8]` FFI consumer).<!-- unreleased --> Returns `Result[Wave, RaylibError]`, and takes no `dataSize`: the list knows its length.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+var data = IO.read_file("assets/data.bin").expect("IO.read_file")
+val bytes = data.bytes().to_list()
+val w = Wave.load_from_memory(".wav", bytes).expect("Wave.load_from_memory")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bytes = Files.load_data("assets/data.bin")
 val w = Wave.load_from_memory(".wav", bytes, Int32(bytes.len()))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2940) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -78,10 +103,18 @@ Category: [Wave](#wave) · raylib: `IsWaveValid / UnloadWave`
 
 Validity guard + release sample buffer.
 
+<!-- unreleased -->
 ```iron
+val w = Wave.load("assets/bounce.wav").expect("Wave.load")
+if Wave.is_valid(w) { Wave.unload(w) }
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val w = Wave.load("assets/bounce.wav")
 if Wave.is_valid(w) { Wave.unload(w) }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2941) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -89,12 +122,20 @@ if Wave.is_valid(w) { Wave.unload(w) }
 
 Category: [Wave](#wave) · raylib: `WaveCopy / Crop / Format`
 
-Deep copy; frame-range crop; sample-rate / bit-depth / channel conversion.
+Deep copy; frame-range crop; sample-rate / bit-depth / channel conversion.<!-- unreleased --> `crop` stops the program for a range that is empty or leaves the wave.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val w = Wave.load("assets/bounce.wav").expect("Wave.load")
+val short = Wave.crop(w, Int32(0), Int32(22050))
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val w = Wave.load("assets/bounce.wav")
 val short = Wave.crop(w, Int32(0), Int32(22050))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2964) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -104,10 +145,18 @@ Category: [Wave](#wave) · raylib: `LoadWaveSamples`
 
 Read PCM samples into a Float32 array for inspection/DSP.
 
+<!-- unreleased -->
 ```iron
+val w = Wave.load("assets/bounce.wav").expect("Wave.load")
+val samples = Wave.load_samples(w)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val w = Wave.load("assets/bounce.wav")
 val samples = Wave.load_samples(w)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2969) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -115,12 +164,20 @@ val samples = Wave.load_samples(w)
 
 Category: [Wave](#wave) · raylib: `ExportWave / ExportWaveAsCode`
 
-Write Wave to disk as WAV; emit as C source.
+Write Wave to disk as WAV; emit as C source.<!-- unreleased --> Both return `Result[Void, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val w = Wave.load("assets/bounce.wav").expect("Wave.load")
+Wave.export(w, "bounce.wav").expect("Wave.export")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val w = Wave.load("assets/bounce.wav")
 Wave.export(w, "bounce.wav")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2944) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -128,12 +185,20 @@ Wave.export(w, "bounce.wav")
 
 Category: [Wave](#wave) · raylib: `LoadSoundFromWave`
 
-Upload Wave → GPU Sound for playback. The Wave itself is still owned by you.
+Upload Wave → GPU Sound for playback. The Wave itself is still owned by you.<!-- unreleased --> Returns `Result[Sound, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val w = Wave.load("assets/bounce.wav").expect("Wave.load")
+val s = Wave.to_sound(w).expect("Wave.to_sound")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val w = Wave.load("assets/bounce.wav")
 val s = Wave.to_sound(w)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2976) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -143,11 +208,18 @@ val s = Wave.to_sound(w)
 
 Category: [Sound](#sound) · raylib: `LoadSound`
 
-Load sound file directly (internally = `LoadWave` + `LoadSoundFromWave`).
+Load sound file directly (internally = `LoadWave` + `LoadSoundFromWave`).<!-- unreleased --> Returns `Result[Sound, RaylibError]`; the error is `AudioDeviceNotReady` before `Audio.init`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val bounce = Sound.load("tests/assets/bounce.wav").expect("Sound.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bounce = Sound.load("tests/assets/bounce.wav")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2995) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
@@ -155,14 +227,24 @@ val bounce = Sound.load("tests/assets/bounce.wav")
 
 Category: [Sound](#sound) · raylib: `LoadSoundFromWave / LoadSoundAlias / UnloadSoundAlias`
 
-Aliases share sample buffer — cheap way to play overlapping copies of the same one-shot.
+Aliases share sample buffer — cheap way to play overlapping copies of the same one-shot.<!-- unreleased --> `from_wave` and `alias` return `Result[Sound, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val bounce = Sound.load("assets/bounce.wav").expect("Sound.load")
+val echo = Sound.alias(bounce).expect("Sound.alias")
+Sound.play(echo)
+Sound.unload_alias(echo)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bounce = Sound.load("assets/bounce.wav")
 val echo = Sound.alias(bounce)
 val _ = Sound.play(echo)
 Sound.unload_alias(echo)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2996) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -172,10 +254,18 @@ Category: [Sound](#sound) · raylib: `IsSoundValid / UnloadSound`
 
 Guard + release.
 
+<!-- unreleased -->
 ```iron
+val bounce = Sound.load("assets/bounce.wav").expect("Sound.load")
+if Sound.is_valid(bounce) { Sound.unload(bounce) }
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bounce = Sound.load("assets/bounce.wav")
 if Sound.is_valid(bounce) { Sound.unload(bounce) }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2998) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
@@ -183,9 +273,20 @@ if Sound.is_valid(bounce) { Sound.unload(bounce) }
 
 Category: [Sound](#sound) · raylib: `PlaySound / StopSound / PauseSound / ResumeSound / IsSoundPlaying`
 
-Playback controls for one-shots. `play` returns `Result[Void, AudioError]`: `Err(AudioError.DeviceNotReady)` when the audio device is not open, `Err(AudioError.NoFreeSlot)` when all 16 play slots are in use.
+Playback controls for one-shots.<!-- released:  `play` returns `Result[Void, AudioError]`: `Err(AudioError.DeviceNotReady)` when the audio device is not open, `Err(AudioError.NoFreeSlot)` when all 16 play slots are in use.--><!-- unreleased --> `play` returns `Result[Void, RaylibError]`: `AudioDeviceNotReady` when the audio device is not open, `NoFreeSlot` when all 16 play slots are in use, `Empty` for a sound that holds nothing.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val paddle = Rectangle(Float32(0.0), Float32(250.0), Float32(10.0), Float32(100.0))
+val ball = Rectangle(Float32(5.0), Float32(295.0), Float32(10.0), Float32(10.0))
+val bounce = Sound.load("assets/bounce.wav").expect("Sound.load")
+if Rectangle.collides(paddle, ball) {
+    Sound.play(bounce)
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val paddle = Rectangle(Float32(0.0), Float32(250.0), Float32(10.0), Float32(100.0))
 val ball = Rectangle(Float32(5.0), Float32(295.0), Float32(10.0), Float32(10.0))
 val bounce = Sound.load("assets/bounce.wav")
@@ -193,6 +294,7 @@ if Rectangle.collides(paddle, ball) {
     val _ = Sound.play(bounce)
 }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3014) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
@@ -202,10 +304,18 @@ Category: [Sound](#sound) · raylib: `SetSoundVolume / Pitch / Pan`
 
 Per-sound volume \[0..1], pitch multiplier (1.0 = normal), pan \[0..1] (0.5 = center).
 
+<!-- unreleased -->
 ```iron
+val bounce = Sound.load("assets/bounce.wav").expect("Sound.load")
+Sound.set_volume(bounce, Float32(0.8))
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bounce = Sound.load("assets/bounce.wav")
 Sound.set_volume(bounce, Float32(0.8))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3022) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -217,11 +327,20 @@ Overwrite the sample buffer with new data. Useful for generated sounds.
 
 The buffer holds frames of two `Float32` (left, right), whatever the format of the wave the sound came from. The count is in frames and is held to what the list has (its length / 2) and to the sound's `frameCount`.
 
+<!-- unreleased -->
 ```iron
+val s = Sound.load("assets/bounce.wav").expect("Sound.load")
+val samples: [Float32] = [Float32(0.0), Float32(0.5), Float32(0.0), Float32(-0.5)]
+Sound.update(s, samples, Int32(samples.len()))
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val s = Sound.load("assets/bounce.wav")
 val samples: [Float32] = [Float32(0.0), Float32(0.5), Float32(0.0), Float32(-0.5)]
 Sound.update(s, samples, Int32(samples.len()))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3034) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -231,11 +350,18 @@ Sound.update(s, samples, Int32(samples.len()))
 
 Category: [Music](#music) · raylib: `LoadMusicStream / LoadMusicStreamFromMemory`
 
-Streaming long audio from file or memory.
+Streaming long audio from file or memory.<!-- unreleased --> Both return `Result[Music, RaylibError]`, and `load_from_memory` takes no `dataSize`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val bgm = Music.load("tests/assets/loop.ogg").expect("Music.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bgm = Music.load("tests/assets/loop.ogg")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3051) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -245,10 +371,18 @@ Category: [Music](#music) · raylib: `IsMusicValid / UnloadMusicStream`
 
 Guard + release.
 
+<!-- unreleased -->
 ```iron
+val bgm = Music.load("assets/theme.ogg").expect("Music.load")
+if Music.is_valid(bgm) { Music.unload(bgm) }
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bgm = Music.load("assets/theme.ogg")
 if Music.is_valid(bgm) { Music.unload(bgm) }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3053) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -256,15 +390,26 @@ if Music.is_valid(bgm) { Music.unload(bgm) }
 
 Category: [Music](#music) · raylib: `PlayMusicStream / IsMusicStreamPlaying / UpdateMusicStream / StopMusicStream / PauseMusicStream / ResumeMusicStream`
 
-**Call `Music.update(m)` every frame** to feed the decoder's circular buffer. `play` returns `Result[Void, AudioError]`, as `Sound.play` does.
+**Call `Music.update(m)` every frame** to feed the decoder's circular buffer. `play` returns<!-- released:  `Result[Void, AudioError]`,--><!-- unreleased --> `Result[Void, RaylibError]`,<!-- /unreleased --> as `Sound.play` does.
 
+<!-- unreleased -->
 ```iron
+val bgm = Music.load("assets/theme.ogg").expect("Music.load")
+Music.play(bgm)
+while not Window.should_close() {
+    Music.update(bgm)
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bgm = Music.load("assets/theme.ogg")
 val _ = Music.play(bgm)
 while not Window.should_close() {
     Music.update(bgm)
 }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3097) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -274,11 +419,20 @@ Category: [Music](#music) · raylib: `SeekMusicStream / GetMusicTimeLength / Get
 
 Seconds-based transport controls.
 
+<!-- unreleased -->
 ```iron
+val bgm = Music.load("assets/theme.ogg").expect("Music.load")
+val t = Music.get_time_played(bgm)
+Music.seek(bgm, Float32(30.0))
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bgm = Music.load("assets/theme.ogg")
 val t = Music.get_time_played(bgm)
 Music.seek(bgm, Float32(30.0))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3109) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -288,10 +442,18 @@ Category: [Music](#music) · raylib: `SetMusicVolume / Pitch / Pan + SetMusicStr
 
 Per-track mixer parameters plus loop flag. `set_looping` returns the updated `Music` value.
 
+<!-- unreleased -->
 ```iron
+val bgm = Music.load("assets/theme.ogg").expect("Music.load")
+var bgm2 = Music.set_looping(bgm, true)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bgm = Music.load("assets/theme.ogg")
 var bgm2 = Music.set_looping(bgm, true)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3110) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -301,11 +463,18 @@ var bgm2 = Music.set_looping(bgm, true)
 
 Category: [AudioStream](#audiostream) · raylib: `LoadAudioStream`
 
-Low-level PCM stream you feed manually. Used internally by Music and exposed for synthesis.
+Low-level PCM stream you feed manually. Used internally by Music and exposed for synthesis.<!-- unreleased --> Returns `Result[AudioStream, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val st = AudioStream.load(UInt32(44100), UInt32(16), UInt32(2)).expect("AudioStream.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val st = AudioStream.load(UInt32(44100), UInt32(16), UInt32(2))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3133) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -315,13 +484,24 @@ Category: [AudioStream](#audiostream) · raylib: `UpdateAudioStream / IsAudioStr
 
 Supply new PCM data when `is_processed` says the next buffer is free.
 
+<!-- unreleased -->
 ```iron
+val st = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1)).expect("AudioStream.load")
+val samples: [Float32] = [Float32(0.0), Float32(0.5), Float32(0.0), Float32(-0.5)]
+if AudioStream.is_processed(st) {
+    AudioStream.update(st, samples, Int32(samples.len()))
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val st = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1))
 val samples: [Float32] = [Float32(0.0), Float32(0.5), Float32(0.0), Float32(-0.5)]
 if AudioStream.is_processed(st) {
     AudioStream.update(st, samples, Int32(samples.len()))
 }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3137) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -331,10 +511,18 @@ Category: [AudioStream](#audiostream) · raylib: `IsAudioStreamValid / UnloadAud
 
 Guard + release.
 
+<!-- unreleased -->
 ```iron
+val st = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1)).expect("AudioStream.load")
+AudioStream.unload(st)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val st = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1))
 AudioStream.unload(st)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3134) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -344,10 +532,18 @@ Category: [AudioStream](#audiostream) · raylib: `PlayAudioStream / PauseAudioSt
 
 Playback transport.
 
+<!-- unreleased -->
 ```iron
+val st = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1)).expect("AudioStream.load")
+AudioStream.play(st)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val st = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1))
 AudioStream.play(st)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3139) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -357,10 +553,18 @@ Category: [AudioStream](#audiostream) · raylib: `SetAudioStream*`
 
 Per-stream mixer params.
 
+<!-- unreleased -->
 ```iron
+val st = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1)).expect("AudioStream.load")
+AudioStream.set_volume(st, Float32(0.7))
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val st = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1))
 AudioStream.set_volume(st, Float32(0.7))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L3144) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
