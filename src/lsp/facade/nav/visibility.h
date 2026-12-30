@@ -72,6 +72,10 @@ bool ilsp_vis_library_private(const Iron_Program    *program,
                               const Iron_Node       *decl,
                               const Iron_ObjectDecl *owner);
 
+/* For the field-wise constructor only, after checking explicit inits. */
+bool ilsp_vis_library_private_constructor(const Iron_Program *program,
+                                         const Iron_ObjectDecl *object);
+
 #ifdef __cplusplus
 }
 #endif
