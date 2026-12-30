@@ -2965,6 +2965,7 @@ void emit_settle_lent_holds(EmitCtx *ctx) {
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in = blk->instrs[ii];
                 if (!iron_lir_hold_yields(fn, in)) continue;
+                if (in->call.lent_copies) continue;    /* (#3098: the slot holds the copy) */
                 IronLIR_ValueId ka = iron_lir_hold_yield_key(fn, in);
                 IronLIR_Instr *kin = ka != IRON_LIR_VALUE_INVALID &&
                                      ka < (IronLIR_ValueId)arrlen(fn->value_table)
