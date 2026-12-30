@@ -1333,3 +1333,57 @@ desk 33
 shape 33
 dot 33
 """)
+PROGRAMS["order_receivers"] = ("""// A method an interface declares as changing its receiver changes the caller's
+// value whatever lock it takes; an implementor that declares it `readonly` reads
+// the receiver as it was at the call (#3098).
+interface Taker {
+    func take(f: func() -> Void) -> Int
+    func grow(i: Int)
+}
+object Many impl Taker {
+    var items: [Int]
+    init(k: Int) { self.items = [k, k + 1] }
+    readonly func take(f: func() -> Void) -> Int {
+        f()
+        return self.items[0]
+    }
+    func grow(i: Int) { self.items.push(i) }
+}
+object Two impl Taker {
+    var k: Int
+    var xs: [Int]
+    init(k: Int) { self.k = k
+        self.xs = [k] }
+    func take(f: func() -> Void) -> Int {
+        f()
+        self.k += 1
+        self.xs[0] += 1
+        self.xs.push(5)
+        return self.k
+    }
+    func grow(i: Int) { self.k += i }
+}
+val m = Mutex[Int](0)
+var ts: [Taker] = [Many(1), Two(2)]
+var one: Taker = Two(2)
+var arr: [Taker; 2] = [Many(1), Two(2)]
+object H { var t: Taker
+    init() { self.t = Two(2) } }
+var h = H()
+func locks() { m.lock().set(3) }
+func grow_all() { m.lock().set(1)
+    for i in range(64) { ts[0].grow(i) } }
+func show(t: Taker) -> Int { if t is Two { return t.k * 1000 + t.xs[0] * 10 + t.xs.len() }
+    return 0 }
+func via(var t: Taker) { t.take(locks) }
+func main() { spawn("o") { m.lock().set(2) }
+    ts[1].take(locks)
+    one.take(locks)
+    arr[1].take(locks)
+    h.t.take(locks)
+    via(one)
+    println("{show(ts[1])} {show(one)} {show(arr[1])} {show(h.t)}")
+    println("{ts[0].take(grow_all)}") }
+""", """3032 4043 3032 3032
+1
+""")
