@@ -7530,8 +7530,21 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     TempOwned *temps = NULL;
     if (!is_static) {
         IronLIR_ValueId self = lower_expr(ctx, want_handle(obj));
-        if (is_nocopy_object(recv_t) || id == IRON_INTR_KEY_HASH)
+        if (is_nocopy_object(recv_t) || id == IRON_INTR_KEY_HASH) {
             self = note_owned_temp(ctx, &temps, obj, self, span);
+        } else if (id == IRON_INTR_STRING_BYTES || id == IRON_INTR_LIST_VIEW ||
+                   id == IRON_INTR_LIST_VIEW_MUT) {
+            /* A list or a String made in the expression (`mk().view()`, a
+             * literal given to a view parameter, the copy an index took out
+             * of a list): the view is of the temporary, which is kept in a
+             * slot, where the view is taken, and dropped when the statement
+             * ends (#2705). */
+            note_owned_temp(ctx, &temps, obj, self, span);
+            if (arrlen(temps) == 1 && temps[0].is_slot && !temps[0].statement_lifetime)
+                self = iron_lir_load(ctx->current_func, ctx->current_block, temps[0].value,
+                                     obj->type, span)->id;
+            keep_getter_temps(ctx, temps, expr->method_call.scoped_loan, span);
+        }
         arrput(args, self);
     }
     for (int i = 0; i < expr->method_call.arg_count; i++) {
@@ -11707,6 +11720,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         IronLIR_ValueId sl = iron_lir_slice(ctx->current_func, ctx->current_block,
                                             arr, start, end, type, span)->id;
         if (hold_list) emit_hold_pin(ctx, "$hold_unpin", arr, span);
+        /* The slice has copies of the elements: a list made for it alone
+         * (`mk()[0..2]`) is dropped once it is made (#2705). */
+        TempOwned *made = NULL;
+        note_owned_temp(ctx, &made, expr->slice.array, arr, span);
+        release_owned_temps(ctx, &made, span);
         return sl;
     }
 
@@ -12701,6 +12719,29 @@ static IronLIR_ValueId lower_expr_region(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
     return v;
 }
 
+/* Whether a loan of `e` that iron_hir_scope_map_loans gave to the scope of a
+ * loop or a match would be made ahead of that scope, with the `try` in `e`:
+ * a table a map lends out of, and the view of a temporary when the `try` is
+ * evaluated after it (`rows().view()[try n()]`). In `(try load()).view()[0]`
+ * only the list is made ahead, and the view where the scope is. */
+static bool loan_before_try(const IronHIR_Expr *e) {
+    bool later_try = false;
+    while (e) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            if (e->index.index && expr_has_try(e->index.index)) later_try = true;
+            e = e->index.array;
+        } else if (e->kind == IRON_HIR_EXPR_METHOD_CALL) {
+            for (int i = 0; i < e->method_call.arg_count; i++)
+                if (e->method_call.args[i] && expr_has_try(e->method_call.args[i])) later_try = true;
+            if (e->method_call.scoped_loan && (later_try || !iron_hir_view_of_temporary(e)))
+                return true;
+            e = e->method_call.object;
+        } else break;
+    }
+    return false;
+}
+
 /* The expression of `stmt` that is evaluated once, first, when the
  * statement starts. */
 static IronHIR_Expr *try_stmt_root(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
@@ -12722,7 +12763,7 @@ static IronHIR_Expr *try_stmt_root(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         IronHIR_Expr *e = stmt->kind == IRON_HIR_STMT_MATCH ? stmt->match_stmt.scrutinee
                                                             : stmt->for_loop.iterable;
         /* A loan kept for the arms or the body belongs to their scope. */
-        if (expr_has_try(e) && iron_hir_scope_map_loans(e)) { try_unsupported(ctx, stmt->span); return NULL; }
+        if (expr_has_try(e) && iron_hir_scope_map_loans(e) && loan_before_try(e)) { try_unsupported(ctx, stmt->span); return NULL; }
         return e;
     }
     default: return NULL;
