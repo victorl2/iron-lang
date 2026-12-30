@@ -13838,7 +13838,9 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                      * by check_resource_value_arg below (#1213). */
                     int want = -1;
                     const char *mm = mc->method;
-                    if ((strcmp(rn, "Mutex") == 0 && strcmp(mm, "lock") == 0) ||
+                    if (strcmp(rn, "Channel") == 0 && strcmp(mm, "recv_timeout") == 0)
+                        want = 1;
+                    else if ((strcmp(rn, "Mutex") == 0 && strcmp(mm, "lock") == 0) ||
                         (strcmp(rn, "RWLock") == 0 &&
                          (strcmp(mm, "read") == 0 || strcmp(mm, "write") == 0)) ||
                         ((strcmp(rn, "MutexGuard") == 0 || strcmp(rn, "RWReadGuard") == 0 ||
@@ -13860,7 +13862,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     else if (strcmp(rn, "MutexGuard") == 0 ||
                              strcmp(rn, "RWWriteGuard") == 0) known = "get, set";
                     else if (strcmp(rn, "RWReadGuard") == 0) known = "get";
-                    else if (strcmp(rn, "Channel") == 0) known = "send, recv, next, close, send_or_stop, recv_or_stop";
+                    else if (strcmp(rn, "Channel") == 0) known = "send, recv, next, close, send_or_stop, recv_or_stop, recv_timeout";
                     if (known && want < 0) {
                         char msg[256], help[128];
                         snprintf(msg, sizeof(msg), "no method '%s' on type '%s'", mm, rn);
@@ -13939,15 +13941,19 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     mc->resolved_type = result;
                     break;
                 }
-                /* null: no more items come (#3611), or stop (#3348). */
-                if (strcmp(rn, "Channel") == 0 &&
-                    (strcmp(mc->method, "next") == 0 || strcmp(mc->method, "recv_or_stop") == 0)) {
+                /* null at the end, on a stop request or after a timeout. */
+                if (strcmp(rn, "Channel") == 0 && iron_channel_receives(mc->method) &&
+                    strcmp(mc->method, "recv") != 0) {
+                    bool timed = strcmp(mc->method, "recv_timeout") == 0;
+                    if (timed)
+                        check_resource_value_arg(ctx, mc, rn, iron_type_make_primitive(IRON_TYPE_INT));
                     if (elem && elem->kind == IRON_TYPE_NULLABLE) {
                         char msg[320];
                         snprintf(msg, sizeof(msg),
                                  "'%s' is not available on 'Channel[%s]': a null item and "
                                  "%s would both answer null",
                                  mc->method, iron_type_to_string(elem, ctx->arena),
+                                 timed ? "a timeout" :
                                  strcmp(mc->method, "next") == 0 ? "the end of the channel"
                                                                  : "a request to stop");
                         emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
