@@ -63,7 +63,7 @@ These rows are `iron-safe` today:
 | `floats-canada` | `String.to_float` (`float_text.iron`) |
 | `csv` | the reader (`csv.iron`); the file is mapped |
 | `lz4`, `zlib` | the codecs and the checksums (`compress.iron`) |
-| `image` | the filters and the CRC of PNG (`image_png.iron`, `image.iron`) |
+| `image` | the filters and the CRC of PNG (`image_png.iron`, `image.iron`), and JPEG (`image_jpeg.iron`) |
 
 The receipts of a version before one of these was in Iron say `runtime-c` for
 it, which was true then. The others are `runtime-c`:

@@ -252,6 +252,19 @@ for f in photo_4k ui_4k; do
         rm "$dir/image/$p.out"
     done
 done
+# JPEG: the pixels Iron reads are those of libjpeg-turbo, and so are the files
+# it writes, byte for byte.
+for s in 420 444; do
+    f=$dir/image/photo_4k_${s}_q85.jpg
+    "$bin/image-c" dec_lossy 1 "$dir/image/c.out" "$f" > /dev/null
+    "$bin/iron_image_files" jpeg 1 "$f" "$dir/image/iron.out" > /dev/null
+    cmp "$dir/image/c.out" "$dir/image/iron.out"
+    [ $s = 420 ] && mode=enc_jpg420_85 || mode=enc_jpg85
+    "$bin/image-c" $mode 1 "$dir/image/c.out" "$dir/image/photo_4k.rgba" > /dev/null 2>&1
+    "$bin/iron_image_files" jpeg-e-$s 1 "$dir/image/photo_4k.rgba" "$dir/image/iron.out" > /dev/null 2>&1
+    cmp "$dir/image/c.out" "$dir/image/iron.out"
+    rm "$dir/image/c.out" "$dir/image/iron.out"
+done
 
 iron_version=$("$IRONC" --version | sed -n '1s/^ironc //p')
 IRON_VERSION=$iron_version C_VERSION=$("$CC" --version | sed -n 1p) MARCH=$march CPU=$CPU IRON_CPU=$IRON_CPU \
@@ -261,7 +274,7 @@ e = os.environ
 c = re.search(r"version (\S+)", e["C_VERSION"])[1]
 json.dump({"iron_version": e["IRON_VERSION"].split()[0], "cpu": e["CPU"], "iron_cpu": e["IRON_CPU"], "march": e["MARCH"],
            "versions": {"iron": e["IRON_VERSION"], "blood": e["BLOOD_VERSION"].removeprefix("blood "), "c": f"clang {c}",
-                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "liblz4": "1.10.0", "libpng": "1.6.43 with zlib 1.3", "fast_float": "9.0.1", "simdjson": "5.4.1", "yyjson": "0.13.0",
+                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "liblz4": "1.10.0", "libpng": "1.6.43 with zlib 1.3", "libjpeg-turbo": "2.1.5.1", "fast_float": "9.0.1", "simdjson": "5.4.1", "yyjson": "0.13.0",
                         "ripgrep": "16.0.0", "jq": "1.8.2", "csv": "1.4.0", "csv-core": "0.1.13",
                         "rust": e["RUST_VERSION"]}}, open(sys.argv[1], "w"), indent=1)
 PY

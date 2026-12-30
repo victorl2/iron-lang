@@ -42,6 +42,7 @@ for Linux x86-64
 | lz4 | `benches/lz4`: the same files as blocks and as frames, 2 to 10 passes, against liblz4 1.10.0 | `lz4_files.iron`, `Lz4.compress_block` and its companions |
 | one billion rows | `benches/1brc`: the lowest, mean and highest temperature of each station of a file of lines, 10 million on one thread and on eight, and one billion on eight, against Blood's C program and the fastest C program | `one_billion_rows.iron`, `Simd`, `MappedFile`, `spawn` |
 | png | `benches/image`: a photo and a screenshot of 3840 x 2160, read into RGBA 5 times and written once, against libpng 1.6.43 with zlib 1.3 | `image_files.iron`, `Png.decode_into` and `Png.encode` |
+| jpeg | `benches/image`: the photo at quality 85 in 4:2:0 and 4:4:4, read into RGBA and written 10 times, against libjpeg-turbo 2.1.5.1 | `image_files.iron`, `Jpeg.decode_into` and `Jpeg.encode` |
 | connections | `benches/http-c10k`: 10,000 and 100,000 connections open at the same moment, HTTP/1.1 and WebSocket, server and client, against C with epoll, Rust and Go | `connections.iron`, `Net.poller` |
 | scheduler | `benches/scheduler`, `s1` to `s6`, `r1` to `r4` and `steady`: tasks, trees of tasks, locks, channels, sockets and timers on eight threads, against Go, C with pthreads and Rust | `scheduler.iron`, `spawn`, `Pool`, `Channel`, `Mutex` |
 | csv | `benches/csv`: five files of 48 MiB read 10 times, every field hashed (`fold_all`, without lines in its errors), and `bcsv count`, against csv-core 0.1.13 and the csv crate 1.4.0 | `csv_fold.iron`, `CsvReader.fold`; `csv_count.iron`, `CsvReader.count` |
@@ -81,6 +82,10 @@ way, with the standard library where it has the piece.
   at its default (level 6); `build.sh` reads the three files with libpng and
   compares the pixels, and the sizes are in the receipt. Blood has the
   screenshot as PNG only in its table of sizes, not of times.
+- **jpeg.** Iron reads the same pixels and writes the same files as
+  libjpeg-turbo, byte for byte; `build.sh` compares them. Blood's own check
+  allows its pixels and files to differ a little. It publishes times for 4:2:0
+  only; the rows of 4:4:4 run its program on the file it has for that.
 - **Floats.** `to_float` works on a String, so Iron's program splits the file
   into Strings once and parses those in every pass. Blood's keeps one buffer
   and views of it. The time of both includes reading the file once.
@@ -125,8 +130,8 @@ way, with the standard library where it has the piece.
   about the language; the others say what a program that uses the library
   gets. The mode `doc` is there for that: its scan is Iron.
 
-Blood's JPEG and WebP rows and the size of its WebAssembly output, two other
-published figures, are left out: Iron's standard library reads neither format yet,
+Blood's WebP rows and the size of its WebAssembly output, two other
+published figures, are left out: Iron's standard library does not read this format yet,
 and the two web targets do not produce the same kind of module.
 
 ## Files
