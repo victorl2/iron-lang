@@ -1,0 +1,24 @@
+-- #3818: an error in every build, with the checker off too. The object has a lock,
+-- which the function does not take.
+object Desk {
+    val gate: Mutex[Int]
+    var s: String
+    init() {
+        self.gate = Mutex(0)
+        self.s = ""
+    }
+}
+
+val desk = shared Desk()
+
+func add(i: Int) {
+    val d = desk
+    d.s = "a string long enough to be on the heap {i}"
+}
+
+func main() {
+    for i in range(8) parallel {
+        for r in range(200000) { add(i) }
+    }
+    println("{desk.s.len()}")
+}
