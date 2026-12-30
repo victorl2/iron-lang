@@ -1,0 +1,18 @@
+-- #3635: the receiver of `Note.show(o, n)` is used where it lives, so an
+-- argument after it may not give `o` to a function that ends what the test
+-- found, in every build.
+object Note {
+    var text: String
+    init(text: String) { self.text = text }
+    func show(n: Int) { println("{self.text} {n}") }
+}
+
+func clear(var o: Note?) -> Int {
+    o = null
+    return 1
+}
+
+func main() {
+    var o: Note? = Note("a")
+    if o != null { Note.show(o, clear(o)) }
+}
