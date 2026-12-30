@@ -3994,7 +3994,12 @@ Functions, extern functions, objects, patches, interfaces, enums and global
 bindings are private to their file unless marked `pub`; global bindings use
 `pub val` and `pub var`. Using a private declaration from another file of
 the package is an error (`E0320`); for an interface that is naming it in a
-type, an `impl` list or the bound of a generic parameter. Object members are private to the declaring
+type, an `impl` list or the bound of a generic parameter.<!-- unreleased -->
+Naming a private object, enum or interface in a type, an `is` test or a
+patch also counts as a use. A caller can hold a value returned by a public
+function and pass it back without naming its type. An interface default
+may use the private members of its own implementor. For other types the
+rules of the file containing the default apply.<!-- /unreleased --> Object members are private to the declaring
 file unless marked `pub` (section 5.3). The word `private` is not accepted
 (`E0101`). Visibility does not make names local: all files of a package
 share one namespace, so two files may not declare the same top-level name,
