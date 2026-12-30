@@ -1,0 +1,188 @@
+/* iron_task_locals.h: the state of a task in a build whose tasks are virtual
+ * threads (IRON_TASKS=virtual, #3655, docs/dev/virtual-threads.md).
+ *
+ * Such a task goes on on another OS thread after it has waited. What the
+ * runtime keeps for each thread in other builds is kept for each task here:
+ * one block for a task, and one for each OS thread, which `main`, the
+ * workers of pools and the threads of foreign libraries use.
+ *
+ * None of it may be a thread-local variable of C: the compiler may keep the
+ * address of one in a register over a call, and when that call waits, the
+ * address is of the thread the task has left. iron_tl() is therefore
+ * assembly the compiler neither moves nor remembers. A block is found as
+ * the thread's own one plus a distance, which is 0 on a thread that runs no
+ * task, so a thread nobody announced has a block too.
+ *
+ * Included by iron_runtime.h, before everything that uses it. A default
+ * build does not see this file. */
+#ifndef IRON_TASK_LOCALS_H
+#define IRON_TASK_LOCALS_H
+
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#if !defined(__linux__) || !defined(__x86_64__)
+#error "IRON_TASKS=virtual: tasks as virtual threads are there on Linux x86-64 only (#3655)"
+#endif
+
+struct IronVt;
+struct IronInitCleanupEntry;
+struct IronTaskGroup;
+struct Iron_Arena_RT;
+
+/* The parts that are private to one .c file, which gives them their type
+ * and checks that they fit. */
+typedef struct { _Alignas(16) unsigned char bytes[1024]; } IronTlHeapTrack;
+typedef struct { _Alignas(16) unsigned char bytes[1024]; } IronTlArena;
+typedef struct { _Alignas(16) unsigned char bytes[512]; }  IronTlThreads;
+typedef struct { _Alignas(16) unsigned char bytes[64]; }   IronTlPanic;
+typedef struct { _Alignas(16) unsigned char bytes[272]; }  IronTlGens;
+typedef struct { _Alignas(16) unsigned char bytes[128]; }  IronTlAllocCount;
+typedef struct { _Alignas(16) unsigned char bytes[32]; }   IronTlEnding;
+typedef struct { _Alignas(16) unsigned char bytes[32]; }   IronTlEndingTodo;
+
+typedef struct IronTaskLocals {
+    struct IronVt *vt;              /* NULL: an OS thread */
+    uint64_t    id;                 /* iron_thread_os_id */
+    void      **slots;              /* iron_task_slot */
+    uint32_t    nslots;
+    uint32_t    foreign;            /* calls into C libraries on the stack */
+    _Atomic bool *in_call;          /* of the carrier that runs the task: foreign != 0 */
+
+    uint32_t    opt_pin_count;
+    bool        ending_on;
+    bool        in_destructor;
+    bool        lent_task_awaited;
+    size_t      lent_left_count;
+    const void *lent_walk_key;
+    uintptr_t   lent_range_lo;
+    uintptr_t   lent_range_span;
+    const char *lent_written_by;
+    const char *list_call_file;
+    int         list_call_line;
+    uint32_t    lent_range_count;
+    const char *current_dropping_type;
+    struct IronInitCleanupEntry *init_cleanup_top;
+    struct IronTaskGroup        *task_group_next;
+    struct Iron_Arena_RT        *arena_top;
+
+    IronTlAllocCount alloc_count;   /* `iron test --allocations` */
+    IronTlEnding     ending;        /* objects that end with the globals */
+    IronTlEndingTodo ending_todo;
+    IronTlPanic     panic;
+    IronTlThreads   threads;
+    IronTlHeapTrack heap;
+    _Alignas(16) unsigned char opt_pins_first[32 * 16];
+    IronTlArena     arena;
+    IronTlGens      gens;           /* of the OS thread's own block only */
+    /* Last: most of it is never touched. */
+    _Alignas(64) unsigned char stk[64 + 8 * 1024];
+} IronTaskLocals;
+
+extern _Thread_local IronTaskLocals iron_tl_own;
+extern _Thread_local intptr_t       iron_tl_delta;
+
+#if defined(__PIC__) && !defined(__PIE__)
+#define IRON_TL_ADDRESS                                  \
+    "movq iron_tl_own@gottpoff(%%rip), %0\n\t"           \
+    "addq %%fs:0, %0"
+#define IRON_TL_DISTANCE                                 \
+    "movq iron_tl_delta@gottpoff(%%rip), %1\n\t"         \
+    "addq %%fs:(%1), %0"
+#else
+#define IRON_TL_ADDRESS                                  \
+    "movq %%fs:0, %0\n\t"                                \
+    "leaq iron_tl_own@tpoff(%0), %0"
+#define IRON_TL_DISTANCE "addq %%fs:iron_tl_delta@tpoff, %0"
+#endif
+
+/* The block of whoever runs: a task or an OS thread. */
+static inline __attribute__((always_inline)) IronTaskLocals *iron_tl(void) {
+    IronTaskLocals *own, *t;
+    __asm__ volatile(IRON_TL_ADDRESS "\n\t" IRON_TL_DISTANCE : "=&r"(own), "=&r"(t) : : "cc");
+    return own;
+}
+
+/* The block of the OS thread, also while it runs a task. */
+static inline __attribute__((always_inline)) IronTaskLocals *iron_tl_os(void) {
+    IronTaskLocals *own;
+    __asm__ volatile(IRON_TL_ADDRESS : "=&r"(own) : : "cc");
+    return own;
+}
+
+/* State that is used rarely, or belongs to one module of the library: `size`
+ * zeroed bytes for each task that asks, freed when it ends. */
+typedef struct { _Atomic uint32_t index; } IronTaskSlot;
+void *iron_task_slot(IronTaskSlot *slot, size_t size);
+
+/* A call into a C library: a wait in a callback under it keeps the OS thread,
+ * which the library may hold a lock on. Around each such call in generated
+ * code. */
+static inline void iron_foreign_enter(void) {
+    IronTaskLocals *l = iron_tl();
+    if (l->foreign++ == 0 && l->in_call) atomic_store_explicit(l->in_call, true, memory_order_relaxed);
+}
+static inline void iron_foreign_leave(void) {
+    IronTaskLocals *l = iron_tl();
+    if (--l->foreign == 0 && l->in_call) atomic_store_explicit(l->in_call, false, memory_order_relaxed);
+}
+
+/* The C library declares that the address of errno never changes, so the
+ * compiler may keep it over a wait, after which the task can be on another OS
+ * thread. This asks each time. */
+#include <errno.h>
+static inline int *iron_errno_at(void) {
+    int *(*at)(void) = __errno_location;
+    __asm__ volatile("" : "+r"(at));
+    return at();
+}
+#undef errno
+#define errno (*iron_errno_at())
+
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define IRON_UNSEEN __attribute__((disable_sanitizer_instrumentation, noinline))
+/* A thread-local that every task on an OS thread may use: they follow each
+ * other there, which the thread sanitizer does not know. It takes atomic
+ * accesses as they are. */
+#define IRON_OS_LOCAL(type) _Thread_local _Atomic(type)
+#undef errno
+#define errno (*(_Atomic(int) *)iron_errno_at())
+#endif
+#endif
+#ifndef IRON_UNSEEN
+#define IRON_UNSEEN
+#define IRON_OS_LOCAL(type) _Thread_local type
+#endif
+
+/* A task on a virtual thread (iron_tasks_impl.h). `name` may be NULL. */
+void iron_task_start(void *(*fn)(void *), void *arg, const char *name);
+/* False: the caller is an OS thread, which sleeps in the system. */
+bool iron_task_sleep_ns(int64_t ns);
+/* The task waits until `fd` can be read (POLLIN) or written (POLLOUT), and
+ * others run meanwhile. `over(what)` is asked once it can be woken: true ends
+ * the wait. Who makes that true calls iron_task_fd_wake after it. The caller
+ * keeps `fd` open for the whole wait. */
+enum {
+    IRON_FD_SYSTEM,     /* no virtual task, or not such a descriptor: ask poll */
+    IRON_FD_LOOK,       /* it is probably ready: try, and wait again if not */
+    IRON_FD_LATE,       /* the time is over */
+    IRON_FD_OVER        /* `over`, or the task was asked to stop */
+};
+int iron_task_fd_wait(int fd, short events, int64_t timeout_ms, bool (*over)(const void *),
+                      const void *what);
+void iron_task_fd_wake(int fd);
+/* The same, and a cancelled group ends the wait (iron_threads.c). */
+int iron_task_wait_fd(int fd, short events, int64_t timeout_ms, bool (*over)(const void *),
+                      const void *what);
+/* epoll_wait for a set of the caller's: a task waits for the set itself. */
+struct epoll_event;
+int iron_task_epoll_wait(int set, struct epoll_event *events, int max, int timeout_ms);
+/* Another task may run here when IRON_SCHEDULE is set. */
+void iron_task_point(void);
+/* Stops the carriers when no task runs any more. */
+void iron_tasks_shutdown(void);
+
+#endif /* IRON_TASK_LOCALS_H */

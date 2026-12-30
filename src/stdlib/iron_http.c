@@ -168,7 +168,12 @@ typedef struct HttpLast {
     char tls_name[HTTP_LAST_NAME_CAP]; /* the file or the name checked */
 } HttpLast;
 
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot http_last_slot;
+#define http_last (*(HttpLast *)iron_task_slot(&http_last_slot, sizeof(HttpLast)))
+#else
 static _Thread_local HttpLast http_last;
+#endif
 
 static void http_last_begin(int64_t timeout) {
     http_last.kind = 0;
@@ -2207,8 +2212,18 @@ void iron_http_tls_connection_give_back(Iron_HttpsConnection connection) {
 /* `Http.file_response` reads its file as `IO.read_file_max` does, so the
  * same paths are refused (a zero byte, a directory) and the cause is the
  * thread's last file error, which http.iron reads. */
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot http_file_size_slot;
+#define http_file_size (*(int64_t *)iron_task_slot(&http_file_size_slot, sizeof(int64_t)))
+#else
 static _Thread_local int64_t http_file_size;   /* of a file over the limit, -1: not known */
+#endif
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot http_file_errno_slot;
+#define http_file_errno (*(int64_t *)iron_task_slot(&http_file_errno_slot, sizeof(int64_t)))
+#else
 static _Thread_local int64_t http_file_errno;
+#endif
 
 Iron_String Iron_http__read_file(Iron_String path, int64_t max_bytes) {
     Iron_String data = Iron_io__read(path, max_bytes);
@@ -2256,7 +2271,12 @@ bool Iron_http__field_value_ok(Iron_String value) {
 
 /* Whether the last Iron_http__header found no such field: an absent field
  * and a field with an empty value both give "". */
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot http_header_absent_slot;
+#define http_header_absent (*(bool *)iron_task_slot(&http_header_absent_slot, sizeof(bool)))
+#else
 static _Thread_local bool http_header_absent;
+#endif
 
 Iron_String Iron_http__header(Iron_String headers, Iron_String name) {
     const char *value = NULL;
@@ -4054,7 +4074,11 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
      * ready queue while its taker is busy serving another. */
     int max_events = st->callers > 1 ? 1 : HTTP_POLL_EVENTS;
     http_poller_unlock(st);
+#ifdef IRON_TASKS_VIRTUAL
+    int n = iron_task_epoll_wait(st->ep, evs, max_events, wait_ms);
+#else
     int n = epoll_wait(st->ep, evs, max_events, wait_ms);
+#endif
     int wait_sys = n < 0 ? errno : 0;
     http_poller_lock(st);
     if (n < 0 && wait_sys != EINTR && !st->closed) st->fail_sys = wait_sys;

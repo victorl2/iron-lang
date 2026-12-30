@@ -33,6 +33,12 @@ CREATE INDEX t_a ON t(a);
 CREATE INDEX t_ab ON t(a, b DESC);
 CREATE INDEX t_e ON t(e);
 CREATE INDEX u_k ON u(k);
+CREATE TABLE k(s TEXT PRIMARY KEY, n INT UNIQUE, r REAL, m, o TEXT COLLATE NOCASE, UNIQUE(m, n), UNIQUE(o COLLATE BINARY, r), UNIQUE(s));
+CREATE INDEX k_rn ON k(r DESC, n);
+CREATE INDEX k_mo ON k(m, o DESC, r);
+CREATE INDEX k_part ON k(m) WHERE m > 3;
+CREATE INDEX k_expr ON k(n + 1);
+CREATE TABLE kw(a INT, b TEXT, c, d REAL, PRIMARY KEY(b DESC, a), UNIQUE(c, a)) WITHOUT ROWID;
 CREATE VIEW v AS SELECT a, count(*) AS n, sum(c) total FROM t GROUP BY a;
 CREATE VIEW v2(x, y) AS SELECT id, b FROM t WHERE id < 20;
 CREATE VIEW v3 AS SELECT * FROM v2 JOIN u ON v2.x = u.k;
@@ -59,6 +65,12 @@ def fill(db, rng):
         db.execute("INSERT INTO u VALUES(?, ?, ?, ?)", (rng.randrange(25), rng.choice(texts), any_value(), rng.randrange(12)))
     for i in range(60):
         db.execute("INSERT OR IGNORE INTO w VALUES(?, ?, ?)", (rng.choice(texts), rng.randrange(6), any_value()))
+    for i in range(120):
+        db.execute("INSERT OR IGNORE INTO k VALUES(?, ?, ?, ?, ?)",
+                   (rng.choice([None, f"s{rng.randrange(200)}", rng.choice(texts)]), rng.choice([None, rng.randrange(400), any_value()]),
+                    rng.choice([None, rng.randrange(20) / 2]), rng.choice([None, rng.randrange(6), any_value()]), rng.choice(texts + [None])))
+        db.execute("INSERT OR IGNORE INTO kw VALUES(?, ?, ?, ?)",
+                   (rng.randrange(8), rng.choice(texts), any_value(), rng.choice([None, rng.randrange(20) / 2])))
     db.execute("INSERT INTO late VALUES(1), (2)")
     db.execute("ALTER TABLE late ADD COLUMN b TEXT DEFAULT 'later'")
     db.execute("ALTER TABLE late ADD COLUMN c INT DEFAULT 7")
@@ -67,6 +79,11 @@ def fill(db, rng):
 
 QUERIES = r"""
 SELECT t . * , u . a FROM t , u WHERE t . id = 5
+SELECT s, rowid FROM k WHERE s = 's5' OR s > 's9' ORDER BY s
+SELECT n, rowid FROM k WHERE n > 5 AND n <= 40 ORDER BY n
+SELECT count(*), sum(n) FROM k WHERE m = 3 AND o < 'b'
+SELECT count(*), sum(n), max(rowid) FROM k WHERE r > 2 AND r < 7.5
+SELECT a, c FROM kw WHERE b = 'a' AND a >= 2 ORDER BY a
 SELECT * FROM (VALUES (3, 'c'), (1, 'a') UNION ALL VALUES (2, 'b')) ORDER BY column2
 VALUES (3, 'c'), (1, 'a'), (2, 'b')
 SELECT 1
@@ -468,8 +485,11 @@ class Maker:
     """Statements at random over the tables of SCHEMA."""
 
     TABLES = {"t": ["id", "a", "b", "c", "d", "e", "f"], "u": ["k", "name", "x", "a"], "w": ["p", "q", "r"],
-              "late": ["a", "b", "c"], "empty": ["a", "b"], "v2": ["x", "y"]}
-    ROWID = {"t", "u", "late", "empty"}
+              "late": ["a", "b", "c"], "empty": ["a", "b"], "v2": ["x", "y"], "k": ["s", "n", "r", "m", "o"], "kw": ["a", "b", "c", "d"]}
+    ROWID = {"t", "u", "late", "empty", "k"}
+    # The columns that begin an index, and those that follow.
+    KEYS = {"t": [["a", "b"], ["e"]], "u": [["k"]], "w": [["p", "q"]],
+            "k": [["s"], ["n"], ["m", "n"], ["o", "r"], ["r", "n"], ["m", "o", "r"]], "kw": [["b", "a"], ["c", "a"]]}
 
     def __init__(self, rng):
         self.rng = rng
@@ -542,7 +562,7 @@ class Maker:
     def inner(self, scope, width):
         """A query inside an expression, which may use the row outside."""
         r = self.rng
-        table = r.choice(["u", "w", "late", "empty", "v2"])
+        table = r.choice(["u", "w", "late", "empty", "v2", "k", "kw"])
         alias = f"i{r.randrange(1000)}"
         mine = [(alias, table)]
         seen = mine + (scope if r.random() < 0.4 else [])
@@ -567,12 +587,35 @@ class Maker:
             parts.append(f"{name} {op} {edge()}" if r.random() < 0.8 else f"{edge()} {op} {name}")
         return " AND ".join(parts)
 
+    def key_conditions(self, alias, table, before):
+        """What an index can answer: = for its first columns, a range next."""
+        r = self.rng
+        v = lambda: self.column(before) if before and r.random() < 0.3 else r.choice([self.literal(), str(r.randrange(12)), "?"])
+        out = []
+        for name in r.choice(self.KEYS[table]):
+            column = f"{alias}.{name}"
+            if r.random() < 0.1:
+                column += f" COLLATE {r.choice(['NOCASE', 'BINARY'])}"
+            pick = r.randrange(10)
+            if pick < 5:
+                out.append(f"{column} = {v()}" if r.random() < 0.8 else f"{v()} = {column}")
+                continue
+            if pick < 6:
+                out.append(f"{column} BETWEEN {v()} AND {v()}")
+            elif pick < 9:
+                out.append(f"{column} {r.choice(['<', '<=', '>', '>='])} {v()}")
+                if r.random() < 0.4:
+                    out.append(f"{v()} {r.choice(['<', '<=', '>', '>='])} {column}")
+            if r.random() < 0.7:
+                break
+        return out
+
     def statement(self):
         r = self.rng
         kind = r.randrange(10)
         scope, source = [], ""
         for i in range(r.choice([1, 1, 1, 2, 2, 3])):
-            table = r.choice(["t", "t", "u", "w", "late", "empty", "v2"]) if i < 2 else r.choice(["late", "u"])
+            table = r.choice(["t", "t", "u", "w", "late", "empty", "v2", "k", "kw"]) if i < 2 else r.choice(["late", "u"])
             alias = f"s{i}"
             scope.append((alias, table))
             if i == 0:
@@ -592,6 +635,9 @@ class Maker:
         for alias, table in scope:
             if table in self.ROWID and r.random() < 0.3:
                 conditions.append(self.rowid_condition(alias, table))
+        for i, (alias, table) in enumerate(scope):
+            if table in self.KEYS and r.random() < 0.5:
+                conditions += self.key_conditions(alias, table, scope[:i])
         if r.random() < 0.2:
             conditions.append(self.truth(scope, 1))
         r.shuffle(conditions)
@@ -699,6 +745,31 @@ the column name holds a text
 null
 7 3
 after the last: false
+SELECT * FROM o
+scan o
+SELECT * FROM o WHERE rowid = 3
+look up o by rowid
+SELECT * FROM o WHERE rowid > 3
+range of o by rowid
+SELECT * FROM o WHERE sym = 'a' AND day > 3
+look up o by the index o_sym (sym =, day from to)
+SELECT day FROM o WHERE sym = 'a'
+look up o by the index o_sym (sym =), which has all it needs
+SELECT * FROM o WHERE day = 3
+scan o
+SELECT * FROM o WHERE sym = 'a' OR day = 3
+scan o
+SELECT * FROM o WHERE sym = 'a' COLLATE NOCASE
+scan o
+SELECT * FROM o WHERE code BETWEEN 'a' AND 'c'
+look up o by the index sqlite_autoindex_o_1 (code from to)
+SELECT * FROM o WHERE px = 1.5
+scan o
+SELECT * FROM p WHERE a = 1 AND b = 2
+look up p by the primary key (a =, b =)
+SELECT p.c, x.px FROM p JOIN o AS x ON x.code = p.c
+scan p
+look up o AS x by the index sqlite_autoindex_o_1 (code =)
 4 columns
 true 5 columns, the last more
 there is no t
@@ -721,6 +792,10 @@ def statement(exe, work):
     db = shared.connect(path)
     db.execute("PRAGMA busy_timeout=0")
     db.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT, price REAL, data)")
+    db.execute("CREATE TABLE o(sym TEXT, day INT, px REAL, code TEXT UNIQUE)")
+    db.execute("CREATE INDEX o_sym ON o(sym, day)")
+    db.execute("CREATE INDEX o_px ON o(px) WHERE px > 1")
+    db.execute("CREATE TABLE p(a INT, b INT, c TEXT, PRIMARY KEY(a, b)) WITHOUT ROWID")
     db.executemany("INSERT INTO t VALUES(?, ?, ?, ?)", [(1, "one", 1.5, 0), (2, "two", 2.5, None), (3, None, None, b"x")])
     child = subprocess.Popen([exe, path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     out = []

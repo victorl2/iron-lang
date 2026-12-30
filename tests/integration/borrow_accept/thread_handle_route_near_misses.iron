@@ -1,0 +1,119 @@
+-- A handle that reaches a task by another route than its name, and nothing to
+-- race on (#2553): the neighbours of tests/compile_fail/borrow/thread_route_*.
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    var c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+func same(c: shared Cell) -> shared Cell {
+    return c
+}
+
+-- The task is over when the function returns.
+func go_and_wait(h: Holder) -> Int {
+    val c = h.c
+    val t = spawn("wait") {
+        return c.v
+    }
+    return await t
+}
+
+-- The caller awaits the task: its handle is the result.
+func start(h: Holder) -> Task[Int] {
+    val c = h.c
+    val t = spawn("start") {
+        return c.v
+    }
+    return t.take()
+}
+
+-- The task keeps a number, not the object.
+func number(h: Holder) {
+    val n = h.c.v
+    spawn("number") {
+        return n + 1
+    }
+}
+
+-- The object is made here and never leaves the function.
+func alone() {
+    val h = Holder(shared Cell(1))
+    val c = h.c
+    spawn("alone") {
+        return c.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(1)
+    val h = Holder(cell)
+
+    -- Awaited before the write.
+    val d = same(cell)
+    val a = spawn("a") {
+        return d.v
+    }
+    println("{await a}")
+    cell.bump()
+
+    -- The other object is new, and nothing else holds it.
+    val mine = shared Cell(5)
+    val e = h.c
+    val b = spawn("b") {
+        return e.v
+    }
+    mine.bump()
+    println("{mine.v} {await b}")
+
+    -- Both sides read.
+    val f = h.c
+    val r = spawn("r") {
+        return f.v
+    }
+    println("{cell.v} {await r}")
+
+    println("{go_and_wait(h)}")
+    cell.bump()
+    val s = start(h)
+    println("{await s}")
+    cell.bump()
+    number(h)
+    cell.bump()
+    alone()
+    cell.bump()
+
+    -- The `var` lets the object go before the write.
+    var last = cell
+    val t = spawn("t") {
+        return cell.v
+    }
+    last = shared Cell(8)
+    last.bump()
+    println("{last.v} {await t}")
+
+    -- Each turn awaits its task before the next one writes.
+    var kept = shared Cell(0)
+    for i in range(3) {
+        val now = shared Cell(i)
+        kept.bump()
+        val w = spawn("w") {
+            return now.v
+        }
+        println("{await w}")
+        kept = now
+    }
+    println("{kept.v}")
+}
