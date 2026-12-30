@@ -895,12 +895,12 @@ static void report_failed_case(TestRun *t, int test, const CaseRun *c, uint64_t 
             Tape first;
             bool have_first = tape_copy(&first, s.best.v, s.best.n);
             while (!shrink_over(&s) && shrink_round(&s)) { }
-            Token small = tk;
-            small.is_seed = false;
-            small.tape = s.best;
-            token = token_text(&small);
+            Token shorter = tk;
+            shorter.is_seed = false;
+            shorter.tape = s.best;
+            token = token_text(&shorter);
             if (token) {
-                tk = small;
+                tk = shorter;
                 if (have_first && !tape_equal(&first, &s.best))
                     snprintf(from, sizeof(from), "seed %llx, made smaller in %d runs",
                              (unsigned long long)seed, s.runs);

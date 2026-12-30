@@ -12,6 +12,7 @@
 #include "stb_ds.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 
 static Iron_Arena    arena;
@@ -155,6 +156,45 @@ void test_val_05_suggested_val_empty_list_compiles(void) {
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
 }
 
+/* The method still requires var when the list kind rules it out (#1677).
+ * A read on the same kind of list must leave the warning alone. */
+static void check_rejected_call(const char *type, const char *call, int error, int warns) {
+    char src[512];
+    snprintf(src, sizeof(src),
+             "func f(var ys: [%s]) { ys.%s }\n"
+             "func main() {\n"
+             "    var xs: [%s] = [1, 2, 3]\n"
+             "    xs.%s\n"
+             "    println(\"{xs.len()}\")\n"
+             "}\n", type, call, type, call);
+    iron_diaglist_free(&diags);
+    diags = iron_diaglist_create();
+    analyze_src(src);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, count_with_code(error), src);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, diags.error_count, src);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(warns, count_with_code(IRON_WARN_UNUSED_VAR), src);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(warns, count_with_code(IRON_WARN_UNUSED_VAR_PARAM), src);
+}
+
+void test_rejected_list_mutation_keeps_var(void) {
+    const char *unordered[] = {
+        "reverse()", "remove(0)", "insert(0, 9)", "pop()", "set(0, 8)", "set_unchecked(0, 8)"
+    };
+    for (size_t i = 0; i < sizeof(unordered) / sizeof(unordered[0]); i++)
+        check_rejected_call("Int, unordered", unordered[i], IRON_ERR_UNORDERED_POSITION, 0);
+    check_rejected_call("Int, unordered", "get(0)", IRON_ERR_UNORDERED_POSITION, 1);
+}
+
+void test_rejected_fixed_storage_mutation_keeps_var(void) {
+    const char *fixed[] = {
+        "push(9)", "remove(0)", "insert(0, 9)", "pop()", "clear()", "take()", "free()"
+    };
+    for (size_t i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++)
+        check_rejected_call("Int; 3", fixed[i], IRON_ERR_NO_SUCH_METHOD, 0);
+    check_rejected_call("Int; <= 3", "take()", IRON_ERR_NO_SUCH_METHOD, 0);
+    check_rejected_call("Int; <= 3", "free()", IRON_ERR_NO_SUCH_METHOD, 0);
+}
+
 /* ── VAL-06 (var parameter) ───────────────────────────────────────── */
 
 void test_val_06_unused_var_param_warn(void) {
@@ -219,6 +259,58 @@ void test_val_05_bounded_vector_push_no_warn(void) {
                 "    println(\"{bv[0]}\")\n"
                 "}\n");
     TEST_ASSERT_EQUAL_INT(0, count_with_code(IRON_WARN_UNUSED_VAR));
+}
+
+/* Removing var in a method that implements this signature is E0353 (#3662). */
+void test_val_06_interface_requires_static_var(void) {
+    analyze_src("interface Load { static func load(var n: Int) -> Int }\n"
+                "object Row impl Load {\n"
+                "    static func load(var n: Int) -> Int { return n }\n"
+                "}\n"
+                "func main() {\n"
+                "    var n = 3\n"
+                "    println(\"{Row.load(n)}\")\n"
+                "}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(0, count_with_code(IRON_WARN_UNUSED_VAR_PARAM));
+}
+
+void test_val_06_interface_requires_instance_var(void) {
+    analyze_src("interface Load { readonly func load(k: Int, var n: Int) -> Int }\n"
+                "object Row { val id: Int }\n"
+                "patch object Row impl Load {\n"
+                "    readonly func load(k: Int, var x: Int) -> Int { return k + x }\n"
+                "    readonly func other(var x: Int) -> Int { return x }\n"
+                "}\n"
+                "object Plain {\n"
+                "    readonly func load(k: Int, var n: Int) -> Int { return k + n }\n"
+                "}\n"
+                "func main() {}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(2, count_with_code(IRON_WARN_UNUSED_VAR_PARAM));
+}
+
+void test_val_06_interface_default_keeps_var(void) {
+    analyze_src("interface Load {\n"
+                "    static func load(var n: Int) -> Int {\n"
+                "        var local = n\n"
+                "        return local\n"
+                "    }\n"
+                "}\n"
+                "object Row impl Load {}\n"
+                "func main() {}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(0, count_with_code(IRON_WARN_UNUSED_VAR_PARAM));
+    TEST_ASSERT_EQUAL_INT(1, count_with_code(IRON_WARN_UNUSED_VAR));
+}
+
+void test_val_06_interface_missing_var_is_error(void) {
+    analyze_src("interface Load { static func load(var n: Int) -> Int }\n"
+                "object Row impl Load {\n"
+                "    static func load(n: Int) -> Int { return n }\n"
+                "}\n"
+                "func main() {}\n");
+    TEST_ASSERT_EQUAL_INT(1, count_with_code(IRON_ERR_IFACE_SIGNATURE));
 }
 
 /* A var interface param mutated through a method is used for mutation. */
@@ -290,6 +382,8 @@ int main(void) {
     RUN_TEST(test_val_05_mutating_method_call_keeps_var);
     RUN_TEST(test_val_05_readonly_method_call_still_warns);
     RUN_TEST(test_val_05_suggested_val_empty_list_compiles);
+    RUN_TEST(test_rejected_list_mutation_keeps_var);
+    RUN_TEST(test_rejected_fixed_storage_mutation_keeps_var);
     RUN_TEST(test_val_06_unused_var_param_warn);
     RUN_TEST(test_val_06_param_message);
     RUN_TEST(test_val_06_used_var_param_no_warn);
@@ -297,6 +391,10 @@ int main(void) {
     RUN_TEST(test_val_05_lambda_write_no_warn);
     RUN_TEST(test_val_05_lambda_read_no_warn);
     RUN_TEST(test_val_05_bounded_vector_push_no_warn);
+    RUN_TEST(test_val_06_interface_requires_static_var);
+    RUN_TEST(test_val_06_interface_requires_instance_var);
+    RUN_TEST(test_val_06_interface_default_keeps_var);
+    RUN_TEST(test_val_06_interface_missing_var_is_error);
     RUN_TEST(test_val_06_interface_mutating_call_no_warn);
     RUN_TEST(test_val_05_plain_unused_var_still_warns);
     RUN_TEST(test_val_06_task_take_keeps_var_param);
