@@ -1,1 +1,1 @@
-error[E0286]:
+error[E0286]: 'x.t' is a nocopy Token; return would copy it
