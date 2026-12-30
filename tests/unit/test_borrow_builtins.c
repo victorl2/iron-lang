@@ -173,7 +173,7 @@ static void test_list_methods_read_or_change(void) {
                                          "copy", "take", "get_unchecked", "set_unchecked" };
     for (size_t i = 0; i < sizeof(typed) / sizeof(typed[0]); i++) classified(typed[i]);
     static const char *const changes[] = { "push", "pop", "set", "set_unchecked", "insert",
-                                           "remove", "clear", "reverse", "sort", "take",
+                                           "remove", "clear", "reverse", "sort", "sort_by", "take",
                                            "view_mut", "spare", "commit", "free" };
     for (size_t i = 0; i < sizeof(changes) / sizeof(changes[0]); i++)
         TEST_ASSERT_TRUE_MESSAGE(iron_list_method_changes(changes[i]), changes[i]);

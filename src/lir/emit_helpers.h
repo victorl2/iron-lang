@@ -223,8 +223,8 @@ typedef struct {
     int           next_type_tag;                 /* starts at 1 */
     int           indent;
 
-    /* Optimization info from iron_lir_optimize() -- carries array_param_modes,
-     * revoked_fill_ids, and per-function tracking maps (stack_array_ids,
+    /* Optimization info from iron_lir_optimize() -- carries array_param_modes
+     * and per-function tracking maps (stack_array_ids,
      * heap_array_ids, escaped_heap_ids) that are reset per function. */
     IronLIR_OptimizeInfo *opt_info;
 
@@ -322,7 +322,7 @@ typedef struct {
     /* Interface implementor registry for tagged union dispatch */
     Iron_IfaceRegistry *iface_reg;
 
-    /* Split collection tracking -- maps ValueId to interface name.
+    /* Split collection tracking within the function being emitted.
      * When a ValueId is in this map, it's a split collection (Iron_SplitList_<Iface>)
      * instead of a standard array (Iron_List_<Iface>). */
     struct { IronLIR_ValueId key; const char *value; } *split_collection_ids;
@@ -398,8 +398,9 @@ typedef struct {
     /* Map of "iface:type" -> true for variants stored via pointer indirection (Phase 48-03) */
     struct { char *key; bool value; } *indirect_variants;
 
-    /* Map of collection ValueId -> layout override (1=soa, 2=aos) (Phase 48-03) */
-    struct { IronLIR_ValueId key; int value; } *layout_overrides;
+    /* First explicit layout hint for each interface (one split list
+     * representation per interface across the whole module). */
+    struct { char *key; const IronLIR_Instr *value; } *layout_overrides;
 
     /* The order index of an interface's split list (emit_split.c). Keyed by
      * the mangled interface name: the interfaces with a list literal typed
@@ -435,6 +436,7 @@ typedef struct {
     struct { char *key; const char *value; } *specialization_registry;
         /* maps "func_name:concrete_type" -> emitted C function name */
         /* prevents duplicate function body emission for same specialization */
+    struct { char *key; bool value; } *assert_callers;
     /* The last `IRON_SITE` definition emitted (see emit_instr): the buffer,
      * function and source line it named. */
     const void      *site_sb;

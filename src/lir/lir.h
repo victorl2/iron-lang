@@ -334,7 +334,7 @@ struct IronLIR_Instr {
              * reach (never addressed, not shared with a closure, not a
              * global): no call pins an optional in it, so a store to it
              * needs no look at the pins (#2336, set by
-             * iron_lir_prune_stack_scopes). */
+             * iron_lir_prune_stack_scopes or the inliner). */
             bool        opt_private;
             /* No instruction of the function as it is emitted takes an
              * address in the slot or shares it: no pointer is made into
@@ -360,6 +360,11 @@ struct IronLIR_Instr {
              * capture of the function it was made in only, so inlining
              * clears it (#3149). */
             int         capture;
+            /* The slot a value is moved into by `take()` (#3830). A read of
+             * the variable it was moved from names that variable wherever an
+             * address is taken, and the variable is zeroed and may be
+             * assigned again: no read of this slot is replaced by it. */
+            bool        holds_moved;
         } alloca;
 
         /* IRON_LIR_LOAD */
@@ -632,6 +637,8 @@ struct IronLIR_Instr {
              * the parameter, or a list's clone), 0 on every other call.
              * Set by hir_to_lir for keep_move.c (#2034). */
             uint8_t         param_copy;
+            /* A fill with escaping storage or non-scalar elements (#1963). */
+            bool            fill_requires_heap;
         } call;
 
         /* IRON_LIR_JUMP */
@@ -1175,8 +1182,12 @@ struct IronLIR_Module {
     struct { char *key; uint8_t value; } *user_glue;
     bool               user_glue_known;
     /* A `drop` block may run while the globals are released: the program
-     * has one, or this is a library, whose program may (#2831). */
+     * has one, or this is a library, whose program may (#2831), or a
+     * library it uses may (#3220). */
     bool               ends_run_code;
+    /* One may run after all the globals of this build were released: it
+     * uses a library, or is one. */
+    bool               ends_before_others;
     /* The objects that are an implementor of an interface or lie in the
      * bytes of one, and the other objects the module declares, by
      * declaration (stb_ds maps), for shared_change.c (#2490). Found when

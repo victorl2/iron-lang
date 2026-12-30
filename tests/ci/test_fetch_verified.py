@@ -86,6 +86,46 @@ mirrors = {h for h in hosts if not re.search(r"(^|\.)musl(-libc)?\.(libc\.)?org$
 expect("the musl tarball has addresses outside the musl site", len(mirrors) >= 2,
        f"addresses: {sorted(hosts)}")
 
+# A fresh sparse checkout must configure standalone compiler-rt even
+# without a system LLVM. Also repair a cached checkout from before #3900.
+# Stop at CMake, with stand-ins for every build and network operation.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    tools = root / "bin"
+    tools.mkdir()
+    (root / "toolchain.txt").write_text("llvm 23.1.2\n")
+    work = root / "work-linux-x86_64"
+    (work / "musl/lib").mkdir(parents=True)
+    (work / "musl/lib/libc.a").touch()
+    for name, body in {
+        "clang": "echo resource",
+        "cmake": "echo reached-cmake; exit 1",
+        "git": """case "$1" in
+    clone) for path do :; done; mkdir -p "$path/.git" ;;
+    sparse-checkout) shift 2; mkdir -p "$@" ;;
+    *) exit 2 ;;
+esac""",
+    }.items():
+        tool = tools / name
+        tool.write_text("#!/bin/sh\n" + body + "\n")
+        tool.chmod(0o755)
+    env = dict(os.environ, IRON_TOOLCHAIN=tmp, PATH=str(tools) + ":" + os.environ["PATH"])
+    env.pop("LLVM_SRC", None)
+    src = work / "llvm-project"
+    modules = src / "llvm/cmake/modules"
+    for case in ("fresh", "cached", "supplied"):
+        if case == "supplied":
+            env["LLVM_SRC"] = str(src)
+        result = subprocess.run(["bash", SCRIPT.with_name("build_linux_bundle.sh"),
+                                 "linux-x86_64", "test", tmp], env=env,
+                                capture_output=True, text=True)
+        expect(case + " reaches CMake", "reached-cmake" in result.stdout, result.stderr)
+        expect(case + " checkout has the requested directories",
+               all((src / d).is_dir() for d in ("compiler-rt", "cmake", "third-party"))
+               and modules.is_dir() == (case != "supplied"), result.stdout)
+        if modules.is_dir():
+            modules.rmdir()
+
 if failures:
     print("\n".join("FAIL: " + f for f in failures))
     sys.exit(1)

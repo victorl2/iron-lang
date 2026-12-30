@@ -251,6 +251,36 @@ static const char *emit_direct_callee_name(IronLIR_Func *fn, const IronLIR_Instr
     return ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
 }
 
+static IronLIR_Instr *emit_assert_text(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr *call);
+
+/* Find just the library functions that can reach an assertion, including
+ * through a helper such as the scale check in Decimal. The caller's line
+ * must survive the whole chain, including a generic Result.expect. */
+static void find_library_assertions(EmitCtx *ctx) {
+    shput(ctx->assert_callers, "assert", true);
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int i = 0; i < ctx->module->func_count; i++) {
+            IronLIR_Func *fn = ctx->module->funcs[i];
+            if (!fn->from_stdlib || fn->is_extern || shget(ctx->assert_callers, fn->name)) continue;
+            bool calls = false;
+            for (int b = 0; b < fn->block_count && !calls; b++) {
+                IronLIR_Block *block = fn->blocks[b];
+                for (int j = 0; j < block->instr_count && !calls; j++) {
+                    IronLIR_Instr *in = block->instrs[j];
+                    if (in->kind != IRON_LIR_CALL) continue;
+                    const char *name = emit_direct_callee_name(fn, in);
+                    calls = name && shget(ctx->assert_callers, name);
+                }
+            }
+            if (calls) {
+                shput(ctx->assert_callers, (char *)fn->name, true);
+                changed = true;
+            }
+        }
+    }
+}
+
 /* Emit a Float constant as a C floating-point literal cast to its C type.
  * %.17g round-trips every IEEE-754 double but prints integral values
  * without a decimal point ("1"), and an inlined `1 / 3` is then integer
@@ -5542,7 +5572,22 @@ static bool emit_list_contains_or_sort(Iron_StrBuf *sb, IronLIR_Instr *instr,
     iron_strbuf_appendf(sb, "%s *_ls = ", list_c);
     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
     iron_strbuf_appendf(sb, ";\n");
-    if (is_sort) {
+    if (is_sort && instr->call.arg_count == 2) {
+        IronLIR_ValueId keys = instr->call.args[1];
+        Iron_Type *kt = emit_get_value_type(fn, keys);
+        bool split = et->kind == IRON_TYPE_INTERFACE;
+        const char *rows = split ? "_order" : "items";
+        const char *count = split ? "_order_count" : "count";
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "%s _keys = ", emit_type_to_c(kt, ctx));
+        emit_expr_to_buf(sb, keys, fn, ctx, ctx->current_block_id, 0);
+        iron_strbuf_appendf(sb, ";\n");
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb,
+            "iron_sort_by(_ls->%s, _ls->%s, sizeof(*_ls->%s), _ls->%s, "
+            "_keys.items, _keys.count, sizeof(*_keys.items), iron_sort_cmp_%s);\n",
+            rows, count, rows, split ? "_tracked" : "items", emit_type_to_c(kt->array.elem, ctx));
+    } else if (is_sort) {
         if (is_str) {
             emit_indent(sb, ind + 1);
             iron_strbuf_appendf(sb, "IRON_VIEW_SORT_CHECK(_ls->items, _ls->count, iron_sort_cmp_%s);\n",
@@ -7608,6 +7653,7 @@ static void emit_debug_list_check(Iron_StrBuf *sb, const EmitDebugListCall *d, i
     free(call);
 }
 
+static bool g_emit_virtual_tasks = false;
 static bool g_emit_line_directives;
 static bool g_emit_count_allocations;
 
@@ -8534,7 +8580,23 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_reverse_checked(sb, instr, fn, ctx, reversed);
         g_bvec_gen_plain = false;
     } else {
+        const char *callee = !fn->from_stdlib && instr->kind == IRON_LIR_CALL
+                           ? emit_direct_callee_name(fn, instr) : NULL;
+        /* A literal assertion records its site only on failure. */
+        bool site = callee && ctx->assert_callers && shget(ctx->assert_callers, callee) &&
+                    !emit_assert_text(fn, ctx, instr);
+        if (site) {
+            emit_site(sb, instr, fn, ctx);
+            emit_indent(sb, ctx->indent);
+            iron_strbuf_appendf(sb, "Iron_AssertSite _as%u = iron_assert_site(IRON_SITE);\n",
+                                (unsigned)instr->id);
+        }
         emit_instr_inner(sb, instr, fn, ctx);  /* records the site after IRON_SITE */
+        if (site) {
+            emit_indent(sb, ctx->indent);
+            iron_strbuf_appendf(sb, "iron_assert_site(_as%u.file, _as%u.line);\n",
+                                (unsigned)instr->id, (unsigned)instr->id);
+        }
         g_bvec_gen_plain = g_opt_gen_kept = false;
     }
     if (list_site) {
@@ -11371,7 +11433,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 Iron_StrBuf esc = iron_strbuf_create(slen * 2 + 8);
                 emit_c_escape(&esc, sv, slen);
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "iron_assert_text(");
+                iron_strbuf_appendf(sb, fn->from_stdlib ? "iron_library_assert_text(" : "iron_assert_text(");
                 emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, ", \"");
                 iron_strbuf_append(sb, iron_strbuf_get(&esc), esc.len);
@@ -15433,6 +15495,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_val(sb, instr->id);
             iron_strbuf_appendf(sb, ";\n");
         }
+        /* A C library may call back, and what it holds then belongs to the OS
+         * thread: a wait under it must not move the task to another (#3655). */
+        if (is_extern_call && g_emit_virtual_tasks) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "IRON_FOREIGN_ENTER();\n");
+        }
         emit_indent(sb, ind);
         if (sret_call) {
             /* The result is written through the first argument. */
@@ -15777,7 +15845,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *cfn0 = emit_find_ir_func(ctx, callee_ir_name ? callee_ir_name
                                                                            : callee_any_name);
                 Iron_Type *p0t = (cfn0 && cfn0->param_count > 0) ? cfn0->params[0].type : NULL;
-                if (fn->is_mut_receiver_method && arg_id == 1 && column_object(ctx, p0t)) {
+                /* `self` of the enclosing method is a pointer: a callee that
+                 * takes its receiver by value, a method of a `nocopy` object
+                 * written in C among them, is given what it points to. */
+                if (fn->is_mut_receiver_method && arg_id == 1 && p0t &&
+                    (column_object(ctx, p0t) ||
+                     (p0t->kind == IRON_TYPE_OBJECT && !cfn0->is_mut_receiver_method &&
+                      !(cfn0->param_is_lent && cfn0->param_is_lent[0]) &&
+                      !(cfn0->param_is_var && cfn0->param_is_var[0])))) {
                     emit_read_place(sb, ctx, p0t, arg_id);
                     continue;
                 }
@@ -16198,6 +16273,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_insert_text(sb, call_text_at, iron_strbuf_get(&decls), decls.len);
             iron_strbuf_free(&decls);
             arrfree(lent_cells);
+        }
+        if (is_extern_call && g_emit_virtual_tasks) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "iron_foreign_leave();\n");
         }
         if (c_optional_ptr) {
             unsigned id = (unsigned)instr->id;
@@ -21367,7 +21446,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                         strcmp(fn->value_table[fptr]->func_ref.func_name,
                                "__builtin_fill") == 0) {
                         /* Skip if revoked by escape analysis */
-                        if (hmgeti(ctx->opt_info->revoked_fill_ids, instr->id) < 0) {
+                        if (!instr->call.fill_requires_heap) {
                             hmput(sa_pre, instr->id, instr->id);
                         }
                     }
@@ -23638,6 +23717,8 @@ static bool array_lit_elems_all_objects(IronLIR_Func *fn, IronLIR_Instr *lit) {
 
 /* ── Main entry point ─────────────────────────────────────────────────────── */
 
+void iron_lir_emit_set_virtual_tasks(bool on) { g_emit_virtual_tasks = on; }
+
 const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                             Iron_DiagList *diags,
                             IronLIR_OptimizeInfo *opt_info,
@@ -23665,6 +23746,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
     ctx.arena         = arena;
     ctx.diags         = diags;
     ctx.module        = module;
+    find_library_assertions(&ctx);
     ctx.next_type_tag = 1;
     ctx.opt_info      = opt_info;
     ctx.iface_reg     = iface_reg;
@@ -23744,7 +23826,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
 
     /* ── Phase 48: Module-level prescan for split collections & layout analysis */
     emit_prescan_object_soa(&ctx);
-    emit_prescan_split_collections(&ctx);
+    bool has_split_literals = emit_prescan_split_collections(&ctx);
     emit_prescan_lent_ranges(&ctx);
 
     /* ── Phase 53: Interprocedural return type collection ────────────────────
@@ -23759,7 +23841,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
     /* Functions returning a literal whose concrete types are unknown. */
     struct { char *key; bool value; } *ret_unknown = NULL;
 
-    if (ctx.split_collection_ids && hmlen(ctx.split_collection_ids) > 0 && ctx.iface_reg) {
+    if (has_split_literals) {
         for (int fi = 0; fi < module->func_count; fi++) {
             IronLIR_Func *fn = module->funcs[fi];
             if (!fn || fn->is_extern || fn->block_count == 0) continue;
@@ -23860,7 +23942,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
      * while it arrives as a split list (#1221). (So were CALL results
      * matched, with the id of a literal elsewhere: a CALL is never a
      * literal, and only the literals are tracked.) */
-    if (ctx.split_collection_ids && hmlen(ctx.split_collection_ids) > 0 && ctx.iface_reg) {
+    if (has_split_literals) {
         /* Tracking map: collection (function, ValueId) -> set of concrete
          * type names. */
         struct { uint64_t key; const char **value; } *coll_types = NULL;
@@ -24005,7 +24087,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
      * callers, collect the union of concrete types.  If exactly one concrete
      * type and the specialization heuristic approves, mark the parameter's
      * collection as monomorphic inside the callee. */
-    if (ctx.split_collection_ids && hmlen(ctx.split_collection_ids) > 0 && ctx.iface_reg) {
+    if (has_split_literals) {
         /* param_types: "func_name:param_idx" -> stb_ds array of type names */
         struct { char *key; const char **value; } *param_types = NULL;
         /* call_site_counts: "func_name" -> number of CALL sites found */
@@ -24389,6 +24471,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
     if (!result) iron_oom_abort("emit_c.c:iron_lir_emit_c result");
 
     /* Free all working buffers and maps via consolidated cleanup */
+    shfree(ctx.assert_callers);
     emit_ctx_cleanup(&ctx);
     iron_strbuf_free(&output);
 

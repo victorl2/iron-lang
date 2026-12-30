@@ -2,13 +2,13 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--second] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden]
     thread_fuzz.py suite IRONC OUTDIR [--part K/N]
                                              fixed seeds and the stored cases; with --part,
                                              part K of them (0 the stored cases, 1 to N the
                                              seeds of SUITE, at most PART_SEEDS each)
     thread_fuzz.py parts [N]                 list the parts; fails unless there are N
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--second] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -168,6 +168,13 @@ The tree is the one of `--elements`: the run, its races and the
 documented verdict are those of the same seed without the flag. `suite`
 runs it plain, with `--parallel` and with `--default --parallel`.
 
+With `--second` (#2429, which implies `--twins`) the object that holds a
+list is made behind a `shared` handle, and the function is given another
+handle to it: a binding of the first, a copy, a `var` assigned it, an
+element of a list, or a closure's parameter. `suite` runs it with
+`--default --parallel`: the checked modes refuse any handle a function
+gives to a task, whatever the turns do.
+
 With `--views` (#2323) some of what a turn does with a list of `--elements`
 is done through a view: a writable view (`view_mut()`) used to write
 element 0, the turn's own element or only to read, bound to a `val` or
@@ -227,6 +234,14 @@ with `--default` the result is one more:
   NARROW    a build with no marker rejects (`E0380`) a program whose turns
             do not race and that the rule of such a build (manual 6.9.8)
             accepts. Always a failure.
+
+With `--renamed` beside it (#3788) one global is always a `shared Cell`,
+used more than the others, and the function that writes it does so under
+another name: a local, a function it gives the handle to, a returned handle,
+a field, a method, a weak handle, an object made around it, an element of a
+list that no turn chooses (#3794), one that a function gives for an index
+that is the same in every turn, a part of what a call made (#3806). What the
+program does, and so the verdict, is that of the write by name.
 
 With `--owned` (#3284) a list global is declared whose elements the turns
 of a parallel `for` each write their own of, in `main` or in a function,
@@ -1407,6 +1422,10 @@ TURN_FORMS = {
 }
 
 
+def RENAMED():
+    return os.environ.get('THREAD_FUZZ_RENAMED') == '1'
+
+
 def turn_globals(prog, seed):
     """The writing `--turns` (#2325): globals that the turns of the
     parallel `for` loops use through functions. Each loop may get one of:
@@ -1421,7 +1440,7 @@ def turn_globals(prog, seed):
     globs = [('tv1', 'tvar')]
     if r.random() < 0.4:
         globs.append(('tv2', 'tvar'))
-    if r.random() < 0.5:
+    if r.random() < 0.5 or RENAMED():
         globs.append(('tc1', 'tcell'))
     if r.random() < 0.7:
         globs.append(('tx1', 'tlist'))
@@ -1432,6 +1451,12 @@ def turn_globals(prog, seed):
         globs.append(('tm1', 'tlock'))
         lock = {'tm1': 'tv1'}
     plain = [(n, k) for n, k in globs if k in ('tvar', 'tcell', 'tbook')]
+    if RENAMED():
+        # most of what the turns use is the cell
+        plain += [('tc1', 'tcell')] * 3
+        route = random.Random(seed * 49979687 + 3788).choice(sorted(tm.TURN_ROUTES))
+        prog.turn_routes = {'tc1': route}
+        tags.add('troute_' + route)
     lists = [n for n, k in globs if k == 'tlist']
     n = [0]
 
@@ -2482,7 +2507,7 @@ def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=Fa
           objects=False, unfollowed=False, places=False, parallel=False):
     return ('n' if DEFAULT_BUILD() else '') + \
         ('q' if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') + \
-        ('y' if os.environ.get('THREAD_FUZZ_OWNED') == '1' else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + ('l' if tm.started() else '') + \
+        ('r' if RENAMED() else '') + ('y' if os.environ.get('THREAD_FUZZ_OWNED') == '1' else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + ('l' if tm.started() else '') + \
         ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
         ('e' if tm.lent() else '') + ('c' if tm.receivers() else '') + \
         ('s' if os.environ.get('THREAD_FUZZ_PROMISED') == '1' else '') + \
@@ -2557,6 +2582,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
           (' in a lambda or a task' if parallel and tm.wrapped() else '') +
           (', globals the turns use through functions'
            if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') +
+          (', written under another name' if RENAMED() else '') +
           (', own elements of a global list'
            if os.environ.get('THREAD_FUZZ_OWNED') == '1' else '') +
           (', lists that a map holds' if tm.mapped() else '') +
@@ -2621,7 +2647,7 @@ def cases(ironc, outdir, handles=False):
 # objects and keeps them is a private object, 6.9.8). A new group goes at the end of this list; when
 # `thread_fuzz.py parts` then reports more parts, the count in
 # CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
-SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
+SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'SECOND', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
              'TURNS', 'POINTERS', 'STARTED', 'LENT', 'RECEIVERS', 'BOXED', 'HIDDEN', 'OWNED')
 SUITE = [
     ((), {}, 400, 'plain'),
@@ -2656,6 +2682,8 @@ SUITE = [
     (('ELEMENTS', 'TWINS'), {}, 300, 'plain'),
     (('ELEMENTS', 'TWINS'), {'parallel': True}, 300, 'plain'),
     (('ELEMENTS', 'TWINS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
+    # #2429: the same in a default build with two handles to one object.
+    (('ELEMENTS', 'TWINS', 'SECOND', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
     # #2323: views of those lists, marked and not.
     (('VIEWS',), {}, 300, 'plain'),
     (('VIEWS',), {'parallel': True}, 300, 'plain'),
@@ -2673,10 +2701,14 @@ SUITE = [
     (('TURNS',), {'parallel': True}, 300, 'plain'),
     (('TURNS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
     (('TURNS', 'DEFAULT', 'WRAPPED'), {'parallel': True}, 300, 'unmarked'),
+    # #3788: the function a turn runs writes the global under another name.
+    (('RENAMED', 'TURNS'), {'parallel': True}, 300, 'plain'),
+    (('RENAMED', 'TURNS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
     # #2329: a list under a second name: a pointer, a row in place.
     (('POINTERS',), {}, 300, 'plain'),
     (('POINTERS',), {'parallel': True}, 300, 'plain'),
     (('POINTERS', 'ELEMENTS'), {'handles': True, 'parallel': True}, 300, 'plain'),
+    (('POINTERS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
     # #2353: a task with no handle started through a lambda.
     (('STARTED',), {}, 400, 'plain'),
     (('STARTED',), {'handles': True}, 300, 'plain'),
@@ -2717,6 +2749,7 @@ SUITE = [
     (('LENT', 'ELEMENTS', 'MAPPED'), {'parallel': True}, 300, 'plain'),
     (('LENT', 'ELEMENTS', 'MAPPED', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
 ]
+SUITE_ENV += ('RENAMED',)
 # A part of `suite` holds at most this many seeds: about 30 s on an
 # unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
 # whose limit is 900 s (#2452).
@@ -2836,6 +2869,10 @@ def main(argv):
     if '--twins' in argv:
         os.environ['THREAD_FUZZ_TWINS'] = '1'
         os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
+    if '--second' in argv:
+        os.environ['THREAD_FUZZ_SECOND'] = '1'
+        os.environ['THREAD_FUZZ_TWINS'] = '1'
+        os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
     if '--views' in argv:
         os.environ['THREAD_FUZZ_VIEWS'] = '1'
     if '--pointers' in argv:
@@ -2844,6 +2881,8 @@ def main(argv):
         os.environ['THREAD_FUZZ_DEFAULT'] = '1'
     if '--turns' in argv:
         os.environ['THREAD_FUZZ_TURNS'] = '1'
+    if '--renamed' in argv:
+        os.environ['THREAD_FUZZ_RENAMED'] = '1'
     if '--owned' in argv:
         os.environ['THREAD_FUZZ_OWNED'] = '1'
     if '--made' in argv:

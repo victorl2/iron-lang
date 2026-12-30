@@ -165,6 +165,17 @@ also significant in one place: in `X.Y(args)` and `X.Y`, an uppercase `X`
 makes the expression a possible enum variant construction; the resolver
 distinguishes it from a method call or field access (section 3.6).
 
+<!-- unreleased -->
+A top-level declaration cannot use a built-in type name (E0201). This
+applies to objects, interfaces, enums, functions and global bindings,
+including private declarations and individual names in a destructuring
+`val`. The names are `Int`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt`,
+`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float`, `Float32`, `Float64`,
+`Bool`, `String`, `Void`, `Simd`, `Mask`, `Task`, `View`, `ViewMut`, `Bytes`
+and `Self`. For example, rename `object View` to `object CellView`.
+Local bindings, fields and enum variants can still use these names.
+<!-- /unreleased -->
+
 The following words are keywords and cannot be used as identifiers:
 
 ```text
@@ -644,6 +655,13 @@ func main() {
 true
 ```
 
+<!-- unreleased -->
+In a generic declaration, `T?` makes the whole type argument optional.
+When `T` is a function, check the value for `null` before calling it.
+The function's return type stays the same. If `T` is already optional,
+the call or type annotation that supplies it is an error (`E0202`).
+<!-- /unreleased -->
+
 A nullable type may also be the element type of a list, fixed array or
 bounded vector (`[String?]`, `[Int?; 3]`), the value type of a map
 (`Map[String, Int?]`) and the element type of a channel
@@ -694,8 +712,10 @@ nobody
 true null false
 ```
 
-Nullable pointers are written `?*T` (section 6.4), and a nullable weak
-reference `weak T?` (section 6.3).
+<!-- unreleased -->Nullable pointers are written `?*T` (section 6.4). A weak
+handle already has an empty value, `weak null`. Write its type as
+`weak T` (section 6.3).<!-- /unreleased --><!-- released: Nullable pointers are written `?*T` (section 6.4), and a nullable weak
+reference `weak T?` (section 6.3). -->
 
 ### 2.3 Lists, fixed arrays and bounded vectors
 
@@ -1267,7 +1287,7 @@ These types are part of the memory model and are described in section 6:
 | `?*T` | a nullable checked pointer |
 | `*unchecked T` | an unchecked (raw) pointer for FFI and `Box` |
 | `shared T` | a strong reference-counted handle to a shared `T` |
-| `weak T`, `weak T?` | a weak handle that does not keep the `T` alive |
+| <!-- unreleased -->`weak T`<!-- /unreleased --><!-- released: `weak T`, `weak T?` --> | a weak handle that does not keep the `T` alive |
 | `shared [T]` | a shared, reference-counted list |
 | `Box[T]` | an owned heap cell that hands out unchecked pointers |
 
@@ -1844,7 +1864,8 @@ Iron: 3 0.75 abc true true
 (`E0101` names named arguments as unsupported) and a trailing comma is
 allowed. `x.field` reads a field, `x.method(args)` calls a method,
 `Type.method(args)` calls a named init, a static function (section 5.3) or
-a standard library function, and
+a standard library function,<!-- unreleased --> `Type.method(x, args)` with an `x` of that type is the call
+`x.method(args)`, held to the same rules,<!-- /unreleased --> and
 `Type(args)` constructs an object (section 5.3). Arguments are evaluated
 from left to right, after the receiver of a method call (section 7.5.1).
 `xs[i]` indexes a list,
@@ -2148,7 +2169,10 @@ each name takes its component (`val (s, n): (String?, Int) = ("x", 1)`
 makes `s` a `String?`).
 
 The initializer of a `val` or `var` may be a `spawn` expression (section
-7.1); `spawn` cannot appear anywhere else inside an expression.
+7.1); `spawn` cannot appear anywhere else inside an expression.<!-- unreleased -->
+The declaration may be a global: its task starts when the global is
+initialized (section 5.7), before `main` and after the globals the body
+reads.<!-- /unreleased -->
 
 ### 4.3 Assignment
 
@@ -2755,7 +2779,20 @@ warning: `match`, `try`, a method of `Result` (`expect`, `is_err`), an
 argument, a binding. `val _ = call()` is the way to say that the result is
 dropped on purpose:
 
+<!-- unreleased -->
 ```iron
+import io
+
+func main() {
+    IO.remove("/tmp/iron-manual-missing.txt")                -- W0620
+    val _ = IO.remove("/tmp/iron-manual-missing.txt")        -- on purpose
+    val _ = IO.remove("/tmp/iron-manual-missing-2.txt")
+    println("done")
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import io
 
 func main() {
@@ -2765,6 +2802,7 @@ func main() {
     println("done")
 }
 ```
+-->
 
 <!-- unreleased -->
 The same warning covers a failure that no later code can see:
@@ -3097,6 +3135,13 @@ whatever the callee does with it. An object reached through a `shared` or
 part of the parameter. A function writes a global, so that a `pure` method
 may not call it (`E0242`), when it or a function it calls does one of
 these to a global `var`.
+<!-- unreleased -->
+A `pure` method can call a static function under the same rule as a
+top-level function. Neither the function nor what it calls may perform
+I/O or write a global (`E0242`). For a function implemented by the runtime
+the compiler uses its declared capabilities (5.11). Calling an instance
+method as `T.m(x)` still requires a `pure` method.
+<!-- /unreleased -->
 The modifiers are only valid inside object, patch
 and interface bodies (`E0245`), and `init` takes none.
 <!-- unreleased -->
@@ -3171,7 +3216,7 @@ methods or static functions, are `E0201`.
 **`self` and `Self`.** Inside a method `self` is the receiver;
 outside a method it is an error (`E0210`). The identifier `Self` names the
 enclosing object type: it may be used as a type anywhere in a method or
-static function (`Self`, `Self?`, `[Self]`), and `Self(args)` and
+static function (`Self`, `Self?`, `[Self]`<!-- unreleased -->, `Result[Self, E]`<!-- /unreleased -->), and `Self(args)` and
 `Self.f(args)` construct and call through the enclosing type.
 
 **Visibility.** Fields and methods are private to the file that declares
@@ -3745,6 +3790,17 @@ func main() {
 5000000000 true true
 ```
 
+<!-- unreleased -->
+An Iron `object` of scalar fields has the layout of a naturally aligned
+C struct with the corresponding field types in declaration order. This
+includes padding between fields and at the end of the record. The same
+rule applies recursively to a field that is itself such an object. On
+the target's C ABI the record can cross an `extern func` boundary by
+value or through a `*unchecked` pointer. For a packed record or an
+unaligned field, read the data in the C adapter and pass the values to
+Iron. Iron has no packed record declaration.
+<!-- /unreleased -->
+
 `ironc check --extern-header=FILE main.iron` (`iron check
 --extern-header=FILE` in a package) writes a C header for the program's
 own `extern func` declarations: the prototype of each, with the C types
@@ -3945,14 +4001,15 @@ declarations are used by their own names.
 
 The modules that require an import are `math`, `io`, `time`, `log`,
 `hint`, `os`, `atomic`, `net`, `http`, `websocket`, `url`, `json`, `crypto`,
-`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, `compress`, `testing` and `regex`<!-- /unreleased -->; their functions are
+`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, `compress`, `testing`, `regex` and `image`<!-- /unreleased -->; their functions are
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`).
 Everything else in section 9 (strings, lists, `Result`, `ParseError`,
 `RangeError`, `IOError`, `Box`,
 `Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `Ptr`)
 and the vector types of section 2.10 are available without an import.
-`import simd` is still accepted and makes nothing available.
+<!-- unreleased -->There is no standard module named `simd`. Remove `import simd` (E0209).
+Use `Simd[T, N]` and `Mask[T, N]` directly.<!-- /unreleased --><!-- released: `import simd` is still accepted and makes nothing available. -->
 
 A standard library import is per package, not per file: a module imported
 by one file of a package is usable in every file of it, and the other
@@ -3971,7 +4028,12 @@ Functions, extern functions, objects, patches, interfaces, enums and global
 bindings are private to their file unless marked `pub`; global bindings use
 `pub val` and `pub var`. Using a private declaration from another file of
 the package is an error (`E0320`); for an interface that is naming it in a
-type, an `impl` list or the bound of a generic parameter. Object members are private to the declaring
+type, an `impl` list or the bound of a generic parameter.<!-- unreleased -->
+Naming a private object, enum or interface in a type, an `is` test or a
+patch also counts as a use. A caller can hold a value returned by a public
+function and pass it back without naming its type. An interface default
+may use the private members of its own implementor. For other types the
+rules of the file containing the default apply.<!-- /unreleased --> Object members are private to the declaring
 file unless marked `pub` (section 5.3). The word `private` is not accepted
 (`E0101`). Visibility does not make names local: all files of a package
 share one namespace, so two files may not declare the same top-level name,
@@ -5077,11 +5139,17 @@ that is copied implicitly (a number, a `Bool`, a string, an enum, a fixed
 array or bounded vector, a function value, a `shared` or weak handle, an
 optional of one of these) it gives the value, as naming it does, so a
 `shared` handle's `copy()` is another reference to the same object; an
-optional list gives `null` or a copy of the list. A generic body can
+optional list gives `null` or a copy of the list. <!-- unreleased -->A generic body can store a copy of a parameter `v: T` as another `T` when
+`v.copy()` returns `T`. An object's own method named `copy` still runs,
+including through a `shared` handle to it. On a `shared [T]`, `shared Map`
+or `shared Set`, `copy()` copies the collection. For example, if `h` is
+a `shared [Int]`, `h.copy()` gives a separate `[Int]`. Use `h` itself
+for another handle to the same list. To store the handle in a generic
+container that calls `v.copy()`, wrap it in an object.<!-- /unreleased --><!-- released: A generic body can
 therefore store a parameter of any type with `v.copy()`. Three receivers
 keep a `copy` of their own: an object that declares a method named `copy`
 (also through a `shared` handle to it), and a `shared [T]`, `shared Map` or
-`shared Set`, whose `copy()` copies the collection. An enum, a fixed
+`shared Set`, whose `copy()` copies the collection. --> An enum, a fixed
 array or a bounded vector that holds an interface value is not copied by
 naming it (6.8): its `copy()` copies each part, as an object's does. An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
@@ -5145,10 +5213,13 @@ block puts into a value that has ended is not ended again. A value with a
 `drop` block that is ending cannot be given another value: an assignment of
 it, or keeping a new handle to a shared object that is ending, stops the
 program, and so does a call of a function value while what it captured ends,
-or after that. A `copy` block that frees, clears or shrinks the collection
-being copied (`copy()`, a slice, `keys()`, `values()`) stops the program as
-such a change under a `for` loop over the collection does. Where the checker
-runs, both are rejected at the operation (6.9.7, `E0377`).
+or after that. The globals of a library end after those of the program that
+uses it, so all of this holds for a `drop` block of the library that calls a
+function value of the program then. A `copy` block that frees, clears or
+shrinks the collection being copied (`copy()`, a slice, `keys()`,
+`values()`) stops the program as such a change under a `for` loop over the
+collection does. Where the checker runs, both are rejected at the operation
+(6.9.7, `E0377`).
 <!-- /unreleased -->
 
 An interface value is never copied implicitly (6.8), so the only copy of
@@ -9033,6 +9104,60 @@ The checker reports none of these: the programs are accepted with and
 without borrow checking.
 
 <!-- unreleased -->
+What the match is lent is the value as it was matched. A method that
+changes the value where it lies, called on the place while an arm runs, is
+not seen through the binding, and a `nocopy` object is one object: the
+binding would show a connection as open that the arm has closed. So an arm
+may not read its binding after such a change:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+
+func main() {
+    var links: [Link] = [Tcp()]
+    match links[0] {
+        Tcp(t) -> {
+            links[0].close()
+            println("{t.usable()}")
+        }
+    }
+}
+```
+
+Read the binding first, or read the place (`links[0].usable()`) after the
+change. The rule is the one for a variable, above: the change may be made by
+a function or a method the arm calls, "after" follows the order of
+evaluation, an index is not compared unless both are numbers and no element
+was moved, and the error is one of every build when the change names the same variable. A change
+through another handle to the object that holds the place is `E0377` where
+borrow checking is on. Giving the place another value is not such a change,
+as said above, nor is anything done to the place after the arm itself
+assigned it. An implementor of numbers and Strings alone is the value that
+was matched, as a copy would be, and is not reported. A change that the
+checker cannot follow, by a function value whose body is not known or by a
+function of a library, is not reported, and the binding then shows the value
+as it was.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A subject read through a view (`match v[0]`, `match v[i].shape`,
 `match d.shapes.view()[0]`) is lent in the same way, where the array or the
 list keeps it. The view does not pin the list it is of.
@@ -9141,7 +9266,8 @@ the program has ("Values that hide state" below).
   pointer, as a function whose parallel `for` uses a pointer parameter
   is for every call. Name the binding itself in the body (`book.xs[i]`),
   or copy what the turns need before the loop
-  (`val first = p.xs[0]`).
+  (`val first = p.xs[0]`).<!-- unreleased --> For a parallel `for` this is an error
+  of every build, also in a function that is not borrow-checked.<!-- /unreleased -->
 - **Values that hide state.** The type of a function value or of an
   interface value does not show what the value holds. The program does: a
   `func` value is one of the program's closures of that type, and an
@@ -9396,20 +9522,56 @@ the program has ("Values that hide state" below).
   by a statement of the body is `E0208` (7.4). A turn may not run a
   function that writes a global either: a function it calls or names, at
   any depth of calls, a `drop` or `copy` block of a value it copies or
-  ends, a lambda bound outside the loop that it calls. And where a turn
+  ends, a lambda bound outside the loop that it calls. <!-- unreleased -->It
+  writes the global under another name too: `val h = page` and then
+  `h.n += 1`, `poke(page)` where `poke` writes through its parameter, a
+  handle that a function returns, and one read from a field of the global,
+  because every turn then has the same object. So it has where nothing the
+  function is given decides which element it is: `val h = pages[0]`, and
+  each `h` of `for h in pages { h.n += 1 }`; the same where a call gives the
+  element, or a part of its result, and is given the same by every turn:
+  `at(pages, 0)`, or `val (a, b) = both(page)` where `both` returns
+  `(h, shared Page())` and the function writes `a`. An object read from an element
+  that the turn may choose (`pages[i]`, or `if k == i { h.n += 1 }` in such a
+  loop), and such an element of an object (`h.rows[i] = v`), may be the
+  turn's own, and is left to the checked modes, unless two turns are seen
+  to write one object with the numbers they have: `pages[i % 2]` is one
+  for turns 0 and 2, and so is the element of a list that a function
+  filled from a global. The message names the two turns. Where nothing
+  says how many turns there are, there may be enough of them.
+  <!-- /unreleased -->And where a turn
   writes its own element of a global list (`G[i] = ...`, 7.4), it may not
   run a function that reads that global: the element read may be the one
   another turn is writing. Both are `E0380` in every build, unless a lock
-  could order the turns. A function that is not borrow-checked does not
+  could order the turns. <!-- unreleased -->A lock could order them
+  where a turn may hold it, and nowhere else: from the statement that takes
+  a guard of a `Mutex`, or the `write()` guard of an `RWLock`, to the end of
+  the block of the `val` that keeps the guard, or of the statement when
+  nothing keeps it. `bump()` is an error before `val g = m.lock()` and
+  accepted after it; a lock that was let go, one that is only named and a
+  `read()` guard change nothing. A `Channel`, an atomic, an `extern func`, a
+  function of a library's stub, and a `Mutex` that a loop asks until it finds
+  what it waits for, may be a lock made by hand: what comes after its first
+  use is left to the checked modes, and so is a write that only some turns
+  come to (`if i == 0 { bump() }`) in a loop that has one. A function value
+  is no lock, whatever it hides: with one that is, keep the global in a
+  `Mutex`. A method called through an interface of the program does what its
+  implementations do. A function that takes the lock
+  itself, one that is given to a function that takes it, a `defer` and a
+  `drop` block are left to the checked modes when the turn uses any lock.
+  Unless two turns are seen, with the numbers and the locks they have, to
+  write the global at once: turn 0 under a guard of `a` and turn 1 under one
+  of `b`, both under locks of their own, or both behind
+  `for k in range(m.lock().get())`, whose guard has ended when the body runs.
+  The message names the turns, and the locks when they hold different ones.<!-- /unreleased --><!-- released: A function that is not borrow-checked does not
   say which lock is held where, so the loop is left to the checked modes
   when there is any way to a lock: the body, or a function a turn runs,
   names a global that is or may hold a `Mutex`, an `RWLock`, a `Channel`
   or an atomic, or a function or interface value, which does not show
-  what it holds<!-- unreleased --> (an interface of the program shows it when no type that
-  implements it holds a lock)<!-- /unreleased -->; the loop captures a value that may hold one, or goes
+  what it holds; the loop captures a value that may hold one, or goes
   over a list of them; or a turn runs code that is not in view (a
   function value that nothing shows the function of, an `extern func`, a
-  function of a library's stub). A lock a turn makes orders nothing
+  function of a library's stub). --> A lock a turn makes orders nothing
   between two turns. This is less than a task of a borrow-checked
   function is held to, which may not write a global, or read one that
   some function writes, whatever lock is held: a global written under a
@@ -9436,7 +9598,8 @@ the program has ("Values that hide state" below).
   before the guard", below), a function that writes a global in a loop
   whose turns a lock could order, a function value or an interface value
   the loop captures whose type hides what it holds, and a `ViewMut` the
-  loop captures. In a function that is not borrow-checked a turn that
+  loop captures<!-- unreleased --> and slices at a place the turn works out (every other use of
+  one is held to the turn's own element in every build, 7.4)<!-- /unreleased -->. In a function that is not borrow-checked a turn that
   races in one of these ways is accepted: mark the function
   `//iron:borrow`.<!-- unreleased --> Two turns that each reach an object under a lock behind
   a `shared` handle, or through a guard they are given, are also left to the
@@ -10601,10 +10764,12 @@ pub func fwalk(var o: Book) {
 A call is then judged as with the source of the library: `fwalk(book)` is
 `E0377` with the checker on, since its loop runs over the list it changes,
 and a call that gives a function a view of what it frees is `E0377` on every
-build. The form of the items belongs to the compiler and changes with the
-format. A line that cannot be read is an error (`E0382`). A stub of an older
-format has no such line, and those calls are not reported: rebuild the
-library.
+build. A global of another library, private or not, is written with the
+library that owns it, `extern(NAME)in(PACKAGE)` (borrow format 16), so the
+rule also holds where the view and the change come through different stubs.
+The form of the items belongs to the compiler and changes with the format.
+A line that cannot be read is an error (`E0382`). A stub of an older format
+has no such line, and those calls are not reported: rebuild the library.
 <!-- /unreleased -->
 
 `PATH` is the steps from there to the place, each after the type of the
@@ -11710,8 +11875,13 @@ with a capacity above 2147483647", which names the line of the call and
 the capacity given.
 `ch.send(v)` blocks while the channel is full and `ch.recv()` blocks while
 it is empty. Channels are `nocopy` and <!-- unreleased -->are released<!-- /unreleased --><!-- released: are closed --> when their
-owner goes out of scope; there is <!-- unreleased -->no<!-- /unreleased --><!-- released: no explicit close and no --> non-blocking
-receive.<!-- unreleased --> In a task that can be asked to stop, `ch.recv_or_stop()` and
+owner goes out of scope; there is <!-- unreleased -->a<!-- /unreleased --><!-- released: no explicit close and no --> non-blocking
+receive.<!-- unreleased --> `ch.recv_timeout(ms: Int) -> T?` takes the oldest item,
+waiting up to `ms` milliseconds. Zero or less checks the queue without waiting.
+It gives `null` on timeout or when the channel is closed and empty. To send
+an optional value, wrap it in an object or an enum so that a timeout and a
+message are distinct (`E0220`).
+In a task that can be asked to stop, `ch.recv_or_stop()` and
 `ch.send_or_stop(v)` end the wait when it is (section 7.6).<!-- /unreleased --> A channel owns the items it holds as a map owns its values
 (section 9.10): `send` takes its argument like `put` (a list, map or set
 binding, or an object holding one, is `E0328`: send `xs.copy()` or
@@ -11756,6 +11926,7 @@ func main() {
 |---|---|
 | `ch.send(v)` | stops the program: `send on a closed channel`, with the line of the call. So does a `send` that is waiting for room when the channel is closed: its value would be lost |
 | `ch.recv()` | gives the items still queued, in order. With none left, also when it is waiting for one, it stops the program: `recv on a closed channel that is empty` |
+| `ch.recv_timeout(ms) -> T?` | takes an item if one remains, otherwise gives `null` immediately |
 | `ch.next() -> T?` | gives the items still queued, in order, and then `null` |
 | `ch.recv_or_stop() -> T?` | the same, and `null` at once in a task that was asked to stop (7.6); `Tasks.cancelled()` tells which it was |
 | `ch.send_or_stop(v) -> Bool` | gives `false`, also when it is waiting for room, and the value is dropped |
@@ -12073,7 +12244,29 @@ turn starts and may be used freely. Under the thread rule the same holds through
 second binding of a `shared` object that holds the list (6.9.8). A
 checked pointer taken before the loop would be one more name of the
 list, and under the thread rule a parallel `for` may not capture one at
-all (6.9.8, "Pointers and views").
+all (6.9.8, "Pointers and views").<!-- unreleased --> That is an error of every build (`E0379`).
+
+The list is held to this under every name the program gives it, in every
+build. A handle bound to another handle (`val k = h`), an alternative of
+an `if`, a view kept in a `val` and what a function returns a view of are
+the list they were made from. A closure made before the loop reaches what
+its body reaches (`val rd = func() -> Int { return b.xs[0] }`, then
+`b.xs[i] = rd()`), and so does a function a turn calls, by its name,
+through a parameter (`apply(rd)`), or as a function value: a value that
+does not show its function may be any function or closure of that type
+that the program stores in a value. A turn runs the methods it calls, for
+an interface those of every type that implements it, and the `init` of
+what it constructs. Two handles to one type may hold one
+object unless one of them holds a new object that nothing else holds.
+
+A writable view taken outside the loop is a name of the list too. With
+`v` a `ViewMut`, a turn may read any element of `v` when no turn writes
+one, and otherwise it writes and reads `v[i]` alone; it may not give `v`
+to a function that can write through it, to a method that is not
+`readonly`, or to a task. A slice that starts where the turn says
+(`v.slice(i * w, i * w + w)`) is accepted without a look at whether two slices
+overlap: only the borrow checker reports it, as a captured `ViewMut`
+(6.9.8).<!-- /unreleased -->
 
 Two names of a function are one value when its caller gives it the same
 value for both. A method whose parallel `for` writes `self.xs[i]` and
@@ -12252,7 +12445,7 @@ sees the last write to the same place that happens before it. The edges:
 |------|-----------|
 | `spawn` | everything before the `spawn` (or the parallel `for`) happens before the first statement of the task's body; for a spawn statement on a pool (7.1) as for a bound spawn |
 | `await` | everything the task's body did happens before `await` returns; every iteration of a parallel `for` happens before the statement after the loop |
-| `Channel` | a `send` happens before the `recv` that takes its value; the values of one sender arrive in the order it sent them; when the channel is full, the `recv` that makes room happens before the waiting `send` returns<!-- unreleased -->. The `close` that closes the channel happens before a `next` or a `recv_or_stop` that gives `null` because no more items come<!-- /unreleased --> |
+| `Channel` | a `send` happens before the `recv` that takes its value; the values of one sender arrive in the order it sent them; when the channel is full, the `recv` that makes room happens before the waiting `send` returns<!-- unreleased -->. A `recv_timeout` that takes an item orders the same operations as `recv`. A timeout orders nothing. The `close` that closes the channel happens before a `next`, `recv_timeout` or `recv_or_stop` that gives `null` because no more items come<!-- /unreleased --> |
 | `Mutex` | releasing a guard (when it leaves scope, 7.3) happens before the next `lock()` of the same mutex returns |
 | `RWLock` | releasing a write guard happens before every later `read()` or `write()` returns; releasing a read guard happens before a later `write()` returns |
 | `AtomicInt`, `AtomicBool` | every operation is sequentially consistent: all of them take place in one order that every thread sees, and a store happens before each load that reads its value, so what the storing thread did before it is seen after the load |
@@ -12489,7 +12682,10 @@ literals, list literals and indexing, object
 construction, the built-ins `len`, `range`, `fill` and `read_file(path)`
 (which reads a file relative to the source file and yields its contents),
 and calls to top-level functions whose bodies use only `val`, `var`,
-assignment, `if`, `while`, `for` and `return` over those values. The
+assignment, `if`, <!-- unreleased -->`match` over an integer or an enum, <!-- /unreleased -->`while`, `for` and `return` over those values.<!-- unreleased -->
+A function can construct an enum, pass it to another function and match
+it as a statement or for a value. Only the selected arm runs. An enum
+cannot be kept in the final constant (`E0231`).<!-- /unreleased --> The
 evaluation computes what the same call computes at run time: integer
 arithmetic wraps at the width of its type<!-- unreleased --> (an overflow is an error,
 `E0232`, in a build with `--check-overflow`)<!-- /unreleased -->, unsigned values compare and
@@ -12499,8 +12695,8 @@ divide as unsigned, a shift by the width or more gives 0 (or the sign for
 built at compile time only when it has no `init` (positional
 construction). Method calls<!-- unreleased --> (except `wrapping_add` and its like,
 section 3.2.1)<!-- /unreleased -->, field access, string concatenation,
-interpolation, reading a global, `break` and `continue`, lambdas, `match`,
-enum values, tuples (literals and destructuring), and `heap` or `shared`
+interpolation, reading a global, `break` and `continue`, lambdas, <!-- released: `match`,
+enum values, --> tuples (literals and destructuring), and `heap` or `shared`
 allocation are not available at compile time (`E0231`). The result is
 kept as a constant only when it is a number, a boolean, a string, or a list
 or object built from such values: a result that is or holds an optional (a call to a
@@ -12667,7 +12863,10 @@ interface default. If `T` has a zero-argument `init`, construction calls it so
 its defaults are preserved. Otherwise the compiler constructs the object
 field by field. `b.(f) = value` marks a field present, `b.missing()` returns
 the first missing non-nullable field name as `String?`, and `b.build()` returns
-the completed `T`. Nullable fields are not required.
+the completed `T`. Nullable fields are not required.<!-- unreleased --> A field may be of an
+enum type or a `Map`. The method may return `Result[Self, E]`; an object that
+holds a list or a `Map` is then moved into the result,
+`Result.Ok(b.build().take())`.<!-- /unreleased -->
 
 Reflection forms are compile-time-only. Using one where no concrete reflected
 type is available is `E0357`; reflecting a non-object is `E0358`; a condition
@@ -12686,7 +12885,9 @@ module object are called as `Module.function(args)`; methods are called on
 values. A module function may be generic, like a top-level function
 (section 5.2): its type arguments are inferred from the arguments, as in
 `Json.encode_list(points)` (`func Json.encode_list[T: JsonEncodable](xs:
-[T]) -> String`).
+[T]) -> String`).<!-- unreleased --> Where the arguments do not say them, they are written
+at the call, as in `Json.decode[Order](text)`. The same holds for a static
+method of a program's own type.<!-- /unreleased -->
 
 The library's helper functions, tables, `extern` declarations and the
 fields that hold a runtime handle are private to it (section 5.10).
@@ -12857,8 +13058,8 @@ by returning it from the `Err` arm, as `quantity` does, when the caller is
 given a different error than the one received; with a `match` that gives a
 value (section 4.7.1) the `Ok` arm gives the number and the rest of the
 function is not nested. A `Result` that a statement ignores
-(`IO.delete_file(path)` on a line of its own) warns (`W0620`, section
-4.12); `val _ = IO.delete_file(path)` ignores it on purpose.
+(`IO.<!-- unreleased -->remove<!-- /unreleased --><!-- released: delete_file -->(path)` on a line of its own) warns (`W0620`, section
+4.12); `val _ = IO.<!-- unreleased -->remove<!-- /unreleased --><!-- released: delete_file -->(path)` ignores it on purpose.
 [Handling failure](handling-failure.md) shows each form and when to use
 it.
 
@@ -13256,6 +13457,16 @@ Methods on `[T]` (and, where noted, on fixed arrays, bounded vectors and
 | `sum() -> T` | sum of an `[Int]` or `[Float]` |
 | `view() -> View[T]`, `view_mut() -> ViewMut[T]` | borrow the elements; the mutable form needs a `var` list |
 | `spare(n) -> ViewMut[T]`, `commit(k)` | reserve and zero `n` scalar elements, then append the first `k` written elements (`k <= n`) |
+<!-- unreleased -->
+
+`xs.sort_by(key)` sorts a dynamic list in place. It calls `key` once per
+element in list order. The function takes an element and returns an `Int`,
+`Float` or `String`. The keys are ordered as for `sort()`, and the sort is
+stable. Equal keys keep their original order, including equal timestamps,
+positive and negative zero, and NaNs. For example,
+`bars.sort_by(func(b: Bar) -> Int { return b.ts })` puts the earliest bars
+first, keeping file order within a timestamp.
+<!-- /unreleased -->
 
 A slice `xs[a..b]` must lie within the list with `a <= b`; anything else
 is an index out of bounds panic, like `xs[i]`. `contains` compares with
@@ -13755,9 +13966,11 @@ a failed write.
 | `copy_file(src, dst, overwrite: Bool) -> Result[Int, IOError]` | copies a file; the value is the number of bytes copied. A failed copy leaves no destination |
 | `move_file(src, dst, overwrite: Bool) -> Result[Void, IOError]` | moves a file; without `overwrite` a destination that another process creates meanwhile is never replaced, and a move to another file system publishes only a complete copy |
 | `file_info(path) -> Result[FileInfo, IOError]` | `FileInfo { exists, is_file, is_dir: Bool, size, modified_unix: Int }`. A path that does not exist is `Ok` with `exists` false |
-| `create_dir(path) -> Result[Void, IOError]` | makes the directory; one that is already there is `Ok`, and the parent must exist |
-| `delete_file(path) -> Result[Void, IOError]` | removes the file, or the empty directory; a missing one is `NotFound` |
-| `list_files(dir) -> Result[String, IOError]` | the entries of a directory, one per line, in the order the system gives them |
+<!-- unreleased -->| `make_dir(path, parents: Bool) -> Result[Void, IOError]` | makes a directory. An existing directory succeeds. Set `parents` to true to make missing parent directories |<!-- /unreleased --><!-- released: | `create_dir(path) -> Result[Void, IOError]` | makes the directory; one that is already there is `Ok`, and the parent must exist | -->
+<!-- unreleased -->| `remove(path) -> Result[Void, IOError]` | removes a file or empty directory. A missing path gives `NotFound` |<!-- /unreleased --><!-- released: | `delete_file(path) -> Result[Void, IOError]` | removes the file, or the empty directory; a missing one is `NotFound` | -->
+<!-- unreleased -->| `list_dir(path) -> Result[[String], IOError]` | one name per entry except `.` and `..`, sorted by bytes. A newline in a name stays in that name |
+| `remove_dir_all(path) -> Result[Void, IOError]` | removes the directory and its contents. The last path component must be a directory. Links inside are removed without following them. On failure some entries may already be gone |
+| `write_atomic(path, content) -> Result[Void, IOError]` | writes a temporary file in the same directory, syncs it and renames it over the destination. Readers see the old or new file whole. For a directory sync and the outcome after a failure, use `replace_file` |<!-- /unreleased --><!-- released: | `list_files(dir) -> Result[String, IOError]` | the entries of a directory, one per line, in the order the system gives them | -->
 | `file_exists(path) -> Bool`, `is_dir(path) -> Bool` | tests; a path that cannot be examined names nothing |
 | `basename(path)`, `dirname(path)`, `extension(path)`, `join_path(a, b)` | path helpers (`extension` has no leading dot) |
 | `read_line() -> String?` | one line from standard input without its line ending, or `null` when the input has ended |
@@ -13772,8 +13985,8 @@ two paths that the failure is about.
 | `NotFound(path)` | the file, or a directory on its path, does not exist |
 | `PermissionDenied(path)` | the system refused access; also a read-only file system |
 | `IsDirectory(path)` | the path is a directory where a file is needed (reading, writing or copying it) |
-| `NotDirectory(path)` | a part of the path that must be a directory is a file (`"a.txt/b"`), or `list_files` of a file |
-| `AlreadyExists(path)` | the destination exists (copy or move without `overwrite`), or `create_dir` names a file |
+| `NotDirectory(path)` | a part of the path that must be a directory is a file (`"a.txt/b"`), or `<!-- unreleased -->list_dir<!-- /unreleased --><!-- released: list_files -->` of a file |
+| `AlreadyExists(path)` | the destination exists (copy or move without `overwrite`), or `<!-- unreleased -->make_dir<!-- /unreleased --><!-- released: create_dir -->` names a file |
 | `InvalidPath(path)` | the path names no file: it is empty, holds a zero byte or is too long; or the destination of a copy or move is its own source |
 | `TooLarge(path, limit)` | the file holds more than `limit` bytes: the `max_bytes` of the read, or what a `String` can hold |
 | `DiskFull(path, written)` | no space is left; `written` is the number of bytes that reached the file before the write stopped (0 for a copy, whose destination is removed) |
@@ -13816,7 +14029,43 @@ Pieces of a megabyte or more keep the cost of opening the file small; with
 `append_file`, which adds to the end of a file, this is how a program
 reads and writes more than memory holds.
 
+<!-- unreleased -->
 ```iron
+import io
+
+-- The number of lines of a file of any size, read 16 bytes at a time
+-- (a real program takes pieces of some megabytes).
+func count_lines(path: String) -> Result[Int, IOError] {
+    var lines = 0
+    var offset = 0
+    var unfinished = false
+    while true {
+        match IO.read_range(path, offset, 16) {
+            Result.Ok(piece) -> {
+                if piece.byte_len() == 0 { break }
+                offset += piece.byte_len()
+                lines += piece.count("\n")
+                unfinished = not piece.ends_with("\n")
+            }
+            Result.Err(e) -> return Result.Err(e)
+        }
+    }
+    if unfinished { lines += 1 }
+    return Result.Ok(lines)
+}
+
+func main() {
+    val path = "/tmp/iron_manual_read_range.txt"
+    IO.write_file(path, "open 101.5\nhigh 103.0\nlow 99.25\nclose 102.0").expect("the file is written")
+    println("{count_lines(path).value_or(-1)} lines")
+    println("{IO.read_range(path, 11, 4).value_or("")} {IO.read_range(path, 1000, 4).value_or("?").byte_len()}")
+    println("{IO.read_range("/tmp/iron_manual_missing_file", 0, 4).is_err()}")
+    IO.remove(path).expect("the file is deleted")
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import io
 
 -- The number of lines of a file of any size, read 16 bytes at a time
@@ -13849,6 +14098,7 @@ func main() {
     IO.delete_file(path).expect("the file is deleted")
 }
 ```
+-->
 
 ```output
 4 lines
@@ -13859,7 +14109,50 @@ true
 When a write fails, the file keeps the bytes that reached it, and what it
 held before a `write_file` is gone.
 
+<!-- unreleased -->
 ```iron
+import io
+
+func describe(e: IOError) -> String {
+    match e {
+        IOError.NotFound(path) -> return "{path} does not exist"
+        IOError.TooLarge(path, limit) -> return "{path} holds more than {limit} bytes"
+        IOError.IsDirectory(path) -> return "{path} is a directory"
+        else -> return "another failure"
+    }
+    return ""
+}
+
+func size_of(path: String) -> String {
+    match IO.read_file_max(path, 16) {
+        Result.Ok(text) -> return "{text.byte_len()} bytes"
+        Result.Err(e) -> return describe(e)
+    }
+    return ""
+}
+
+func main() {
+    val path = "/tmp/iron_manual_io.txt"
+    IO.write_file(path, "one\ntwo\n").expect("the file is written")
+    println("{size_of(path)}, {size_of("/tmp/iron_manual_missing_file")}, {size_of("/tmp")}")
+    IO.append_file(path, "three and more\n").expect("the file is appended to")
+    println("{size_of(path)}")
+    match IO.read_lines(path) {
+        Result.Ok(lines) -> println("{lines.len()} lines, the second is {lines[1]}")
+        Result.Err(e) -> println(describe(e))
+    }
+    match IO.file_info(path) {
+        Result.Ok(info) -> println("{info.exists} {info.is_file} {info.size}")
+        Result.Err(e) -> println(describe(e))
+    }
+    println("{IO.extension("a/b.iron")} {IO.basename("a/b.iron")} {IO.join_path("a", "b")}")
+    println("{IO.remove(path).is_ok()} {IO.remove(path).is_err()} {IO.file_exists(path)}")
+    val _ = IO.remove(path)    -- cleaning up: nothing to do if it fails
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import io
 
 func describe(e: IOError) -> String {
@@ -13899,6 +14192,7 @@ func main() {
     val _ = IO.delete_file(path)    -- cleaning up: nothing to do if it fails
 }
 ```
+-->
 
 ```output
 8 bytes, /tmp/iron_manual_missing_file does not exist, /tmp is a directory
@@ -13932,6 +14226,7 @@ or the next `write` replaces; it starts at 0. The operations:
 | `h.read(max_bytes: Int) -> Result[String, IOError]` | the next bytes, at most `max_bytes`, and the position moves past them; `""` at the end of the file. On a file the piece is `max_bytes` long unless the file ends first; on a pipe or a terminal it is what is there (at least one byte, unless the other side has closed) |
 | <!-- unreleased -->`h.read_into(out: ViewMut[UInt8]) -> Result[Int, IOError]` | reads the next bytes into `out` and gives their number, by the rules of `read(out.len())`: `out` is filled unless the file ends first, and 0 is the end of the file (or an empty `out`). No `String` is made: the read for bytes that are not text, and for a buffer that is used again<!-- /unreleased --> |
 | `h.read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]` | the bytes from `offset` on, as `IO.read_range` gives them; the position does not move |
+| <!-- unreleased -->`h.read_into_at(offset: Int, out: ViewMut[UInt8]) -> Result[Int, IOError]` | reads into `out` from `offset` on, by the rules of `read_into`; the position does not move<!-- /unreleased --> |
 | `h.write(data: String) -> Result[Void, IOError]` | writes all of `data` at the position (at the end, for `Append`) and moves the position past it |
 | `h.write_at(offset: Int, data: String) -> Result[Void, IOError]` | writes all of `data` at `offset`, extending the file when it ends before; the position does not move |
 | `h.seek(offset: Int) -> Result[Void, IOError]` | sets the position to `offset` bytes from the start; past the end is allowed (a read there finds the end, a write there extends the file) |
@@ -13939,6 +14234,10 @@ or the next `write` replaces; it starts at 0. The operations:
 | `h.size() -> Result[Int, IOError]` | the size of the file now |
 | `h.truncate(size: Int) -> Result[Void, IOError]` | cuts the file to `size` bytes, or extends it with zero bytes; the position does not move |
 | `h.sync() -> Result[Void, IOError]` | returns when the system reports the bytes written so far on the device |
+| <!-- unreleased -->`h.try_lock(offset: Int, length: Int) -> Result[Bool, IOError]` | takes a lock on a range of bytes that no other open file can hold with it, or gives `false`; it does not wait<!-- /unreleased --> |
+| <!-- unreleased -->`h.try_lock_shared(offset: Int, length: Int) -> Result[Bool, IOError]` | the same for a lock that others can hold as well<!-- /unreleased --> |
+| <!-- unreleased -->`h.unlock(offset: Int, length: Int) -> Result[Void, IOError]` | gives back the locks of this file on the range<!-- /unreleased --> |
+| <!-- unreleased -->`h.is_locked(offset: Int, length: Int) -> Result[Bool, IOError]` | whether another open file holds a lock on any byte of the range<!-- /unreleased --> |
 | `h.close()` | closes the file now |
 
 Nothing is buffered in the program: each call is done by the system when
@@ -13979,6 +14278,23 @@ closes the file finishes on that file, and the next one is
 or write the same file at places of their own use `read_at` and
 `write_at`, which do not depend on it.
 
+<!-- unreleased -->**Locks.** Programs that share a file agree with locks on ranges of its
+bytes. The bytes need not exist: a lock on a fixed offset past the end is a
+common sign for "I am writing". On Linux and macOS a lock keeps out only
+those that ask for one; on Windows the system also refuses reads and writes
+of bytes another file has locked, so lock bytes that hold no data. A lock
+belongs to the open file and not to the process. Two handles of one program
+that opened the same path exclude each other, all references to one handle
+hold its locks together, and closing another handle of the file drops none
+of them. It ends with `unlock`, with `close`, and with the program, however
+it ends. `try_lock` needs a file opened for writing and `try_lock_shared`
+one opened for reading. Taking the other kind of lock on a range the file
+has locked already changes the lock on Linux and macOS; on Windows the
+first has to be given back before. The locks are open-file-description
+locks on Linux and macOS, which the older `fcntl` locks of other programs
+respect, and `LockFileEx` on Windows. A file system that has no locks
+answers with an error.<!-- /unreleased -->
+
 A `LineReader` reads a file one line at a time, in the memory of one
 piece of it. `LineReader.open(path) -> Result[LineReader, IOError]` opens
 the file for reading; the reader then holds the only reference, and the
@@ -14000,7 +14316,61 @@ it moves the position under the reader, which goes on from wherever it
 was left. `read_at`, `write_at`, `size` and `sync` do not touch the
 position and are safe beside a reader.
 
+<!-- unreleased -->
 ```iron
+import io
+
+-- Two fixed-size records, the second replaced in place, and the lines of
+-- the file read back one at a time.
+func run(path: String) -> Result[Void, IOError] {
+    val out = try FileHandle.open(path, OpenMode.Write)
+    try out.write("AAPL 101.50\nMSFT 310.25\n")
+    try out.write_at(12, "MSFT 311.00\n")
+    try out.sync()
+    out.close()
+
+    val log = try FileHandle.open(path, OpenMode.Append)
+    try log.write("GOOG 142.75\n")
+    println("size {try log.size()}")
+    log.close()
+
+    val file = try FileHandle.open(path, OpenMode.Read)
+    println("record 1: {(try file.read_at(12, 11))}")
+    try file.seek(24)
+    println("from 24: {(try file.read(4))}, now at {try file.position()}")
+
+    var lines = try LineReader.open(path)
+    var count = 0
+    while true {
+        val line = try lines.next()
+        if line == null { break }
+        count += 1
+    }
+    println("{count} lines")
+
+    -- a reader given the open file, from the second record on
+    try file.seek(12)
+    var rest = LineReader.new(file)
+    val record = try rest.next()
+    if record != null { println("next record: {record}") }
+    file.close()
+    println("closed: {file.size().is_err()}")
+    return Result.Ok()
+}
+
+func main() {
+    val path = "/tmp/iron_manual_filehandle.txt"
+    match run(path) {
+        Result.Ok(_) -> println("done")
+        Result.Err(e) -> println("failed")
+    }
+    println("{FileHandle.open("/tmp/iron_manual_missing_file", OpenMode.Read).is_err()}")
+    val _ = IO.remove(path)    -- cleaning up: nothing to do if it fails
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import io
 
 -- Two fixed-size records, the second replaced in place, and the lines of
@@ -14051,6 +14421,7 @@ func main() {
     val _ = IO.delete_file(path)    -- cleaning up: nothing to do if it fails
 }
 ```
+-->
 
 ```output
 size 36
@@ -14119,7 +14490,7 @@ func main() {
     println(save(path, "position 42"))
     println(IO.read_file(path).expect("the checkpoint"))
     println(save("/tmp/iron_manual_no_directory/checkpoint.txt", "position 43"))
-    IO.delete_file(path).expect("the checkpoint is deleted")
+    IO.remove(path).expect("the checkpoint is deleted")
 }
 ```
 
@@ -14211,7 +14582,9 @@ the first mapping; every other `SIGBUS` goes to the handler that was there
 before. C code that installs a handler of its own later comes first, and the
 program then stops by that one. What was printed and is still in the buffer of
 standard output is lost. A program that must go on when a file is cut reads it
-with a `FileHandle`.
+with a `FileHandle`. On macOS the mapping can keep the bytes the file had before
+it was cut: the program then reads those to the end and does not stop, so do not
+count on the message there.
 
 `open` on Windows is `PermissionDenied(path)` while another program has the
 file open to write. A program there that mapped the file to write it before
@@ -14264,7 +14637,7 @@ func main() {
         Result.Ok(lines) -> println("{lines} lines")
         Result.Err(_) -> println("it cannot be read, or it changed meanwhile")
     }
-    IO.delete_file(path).expect("it was there")
+    IO.remove(path).expect("it was there")
 }
 ```
 
@@ -15073,6 +15446,22 @@ as `Bytes` instead of copying it: a view of the reader (section 2.3.1),
 which any later step of the reader ends (`E0370`). They stop the program
 where there is no key or no string; `next_item()` and `peek()` ask first.
 The [JSON guide](json.md) has examples of both.
+
+`Json.decode[T](text)` reads a text into a `T`, a
+`Result[T, JsonDecodeError]`. T is a type that says `impl JsonDecodable`, a
+number, a `String`, a `Bool`, a `Json`, or a list, a `Map` from `String` or an
+optional of these. The default body of `JsonDecodable` is generated from the
+fields of the type (section 8.1): each is read from the key of its name, or
+the one that `//json:NAME` gives, and `//json:skip` leaves one out. Keys that
+no field has are ignored; a `T?` field may be absent or `null`; an integer is
+accepted for a `Float`, and not `3.0` for an `Int`. With an `init` without
+parameters, fields that the text does not mention keep their value. The error
+is `JsonDecodeError.Text(JsonError)` for a text that is not JSON, and
+`JsonDecodeError.Fields([JsonFieldError])`, with the path and the problem of
+every field that does not fit, for one that is. A type that defines its own
+`read_json(var r: JsonStream)` is read by that. A field whose type cannot be
+read, and a `//json:` directive that the library does not know, are `E0232` at
+the field.
 <!-- /unreleased -->
 
 ```iron
@@ -15260,6 +15649,14 @@ independent data. <!-- released: Release a sound alias with `unload_alias()` bef
 unloading the source sound. --><!-- unreleased -->A sound and its aliases (`Sound.alias()`) play the same samples:
 unload each of them once, in any order, and the last one frees the samples.<!-- /unreleased -->
 
+<!-- unreleased -->
+What raylib, the file system, the graphics driver or the sound device can
+refuse returns a `Result` whose error is a `RaylibError`: `Window.init`,
+`Audio.init`, every loader and writer, and `play()`. A window that cannot be
+opened is `RaylibError.Platform`, a file that cannot be read
+`RaylibError.File(IOError)`.
+<!-- /unreleased -->
+
 raylib is not thread-safe. Its window, input, timing and drawing functions,
 and everything that touches the graphics context (loading a `Texture`, a
 `Shader`, a `Font` or a `Model`, uploading a `Mesh`), belong to the thread
@@ -15394,7 +15791,7 @@ money: it cannot hold `0.1`.
 <!-- unreleased -->
 ### 9.15 `compress` (import)
 
-`import compress` gives `Zstd`, `Gzip` and `Lz4`: compression and
+`import compress` gives `Zstd`, `Gzip`, `Zlib` and `Lz4`: compression and
 decompression of whole buffers, and readers and writers that work on a
 file piece by piece, so that an archive larger than memory is read in the
 memory of one piece.
@@ -15403,7 +15800,7 @@ A program names the format it expects. Nothing looks at the name of a
 file or at its first bytes to choose one, and `FileHandle.open` keeps
 giving the bytes of the file as they are.
 
-The three objects have the same members:
+The four objects have the same members:
 
 | Member | Result |
 |--------|--------|
@@ -15418,21 +15815,23 @@ Binary data is a `String` (section 9.12): measure and cut it with
 `byte_len` and `byte_slice`.
 
 **Formats.** The formats are those of the reference tools: zstd frames
-(`.zst`), gzip members (`.gz`, RFC 1952; not zlib streams and not raw
-deflate) and lz4 frames (`.lz4`; not the legacy format of `lz4 -l`).
+(`.zst`), gzip members (`.gz`, RFC 1952), zlib streams (RFC 1950, the form
+in which PNG, git and PDF hold deflate; raw deflate is not read) and lz4
+frames (`.lz4`; not the legacy format of `lz4 -l`).
 Several frames one after the other are one stream, as the tools read them
 (`cat a.gz b.gz`), and zstd and lz4 skippable frames are skipped. After a
 complete frame, bytes that do not start another frame are an error, with
 one exception the gzip tool makes: zero bytes from the last gzip member
 to the end of the input, the padding of a file written in blocks, are
-passed over. An empty input holds no archive and is `Truncated`. What is written has a
+passed over. A zlib stream is always one: any byte after it is an error,
+also when it starts another stream. An empty input holds no archive and is `Truncated`. What is written has a
 checksum of the data (zstd and lz4 frames with the content checksum, as
-their tools write; gzip always has one), and a gzip header with no file
+their tools write; gzip always has a CRC-32 and zlib an Adler-32), and a gzip header with no file
 name and no time, so the same data at the same level gives the same
 bytes.
 
-**Levels.** `Zstd` takes levels 1 to 22, `Gzip` 1 to 9 and `Lz4` 1 to 12,
-as the tools number them; the tools' defaults are 3, 6 and 1. A level
+**Levels.** `Zstd` takes levels 1 to 22, `Gzip` and `Zlib` 1 to 9 and `Lz4`
+1 to 12, as the tools number them; the tools' defaults are 3, 6 and 1. A level
 outside the range stops the program (`iron: Zstd.compress with a level
 outside 1 to 22`), as a negative count given to a `FileHandle` does: it is
 a mistake of the program, not of the data.
@@ -15446,8 +15845,8 @@ returns a `Result` with a `CompressError`:
 | `Corrupt` | the bytes are not what the format allows |
 | `BadChecksum` | the data decoded and its checksum does not match |
 | `NotThisFormat` | the input does not start as this format does |
-| `Unsupported(String)` | a valid archive that the library does not read; the text says what: a zstd frame that needs a dictionary, a zstd window larger than 128 MiB |
-| `TooLarge(Int)` | the result of a whole-buffer operation, or a line, is longer than a `String` can be (the limit, 4294967294 bytes) |
+| `Unsupported(String)` | a valid archive that the library does not read; the text says what: a zstd frame or a zlib stream that needs a dictionary, a zstd window larger than 128 MiB, an lz4 frame that needs a dictionary |
+| `TooLarge(Int)` | the result of a whole-buffer operation, or a line, is longer than a `String` can be (the limit, 4294967294 bytes), or does not fit the buffer that `Lz4.compress_block` and its companions were given (its length) |
 | `OutOfMemory` | the system has no memory for the operation |
 | `Io(IOError)` | the file operation under a reader or a writer failed (section 9.5) |
 
@@ -15509,7 +15908,7 @@ func main() {
         total = total + piece.byte_len()
     }
     println("{total} bytes")
-    IO.delete_file("bars.csv.zst").expect("delete")
+    IO.remove("bars.csv.zst").expect("delete")
 }
 ```
 
@@ -15543,6 +15942,135 @@ reader each get whole pieces and whole lines, every byte once; which task
 gets which is not decided. A reader relies on the position of its file: a
 program that keeps its own reference to the file and reads or seeks
 through it moves the position under the reader.
+
+**zlib.** `Zlib` is for data that another format or protocol holds as a zlib
+stream. The program cuts the stream out and gives all of it to
+`decompress`, which compares the checksum:
+
+```iron
+import compress
+
+func main() {
+    val rows = "9:30,1050.25\n9:31,1050.50\n9:32,1050.25\n9:33,1050.50\n"
+    val packed = Zlib.compress(rows, 6).expect("compress")
+    val back = Zlib.decompress(packed).expect("decompress")
+    println("{back == rows}")
+
+    match Zlib.decompress(packed + "x") {
+        Result.Ok(_) -> println("read")
+        Result.Err(e) -> println(Compress.describe(e))
+    }
+    match Gzip.decompress(packed) {
+        Result.Ok(_) -> println("read")
+        Result.Err(e) -> println(Compress.describe(e))
+    }
+}
+```
+
+```output
+true
+the compressed data is corrupt
+the data is not in this compression format
+```
+
+**LZ4 on the program's own buffers.** `Lz4` has six more members. They
+read a `Bytes` and write into a `ViewMut[UInt8]` that the program
+provides, so nothing is copied into a `String` and one buffer serves many
+calls:
+
+| Member | Result |
+|--------|--------|
+| `Lz4.block_bound(length: Int)` | `Int`: the most bytes that a block of `length` bytes takes |
+| `Lz4.compress_block(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: `data` as one block in `out`; the number of bytes written |
+| `Lz4.decompress_block(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: the data of the block `data`; the number of bytes written |
+| `Lz4.frame_bound(length: Int)` | `Int`: the most bytes that a frame of `length` bytes takes |
+| `Lz4.compress_frame(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: `data` as one frame in `out`; the number of bytes written |
+| `Lz4.decompress_frame(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: the data of the frames in `data`; the number of bytes written |
+
+A block is the lz4 format without a header: it has no length and no
+checksum, so the program keeps the length of the block and the length of
+the data, and a changed block may decode to other data without an error.
+A frame is what the `lz4` tool reads and writes. `compress_block` writes
+the bytes that liblz4's `LZ4_compress_default` writes, and
+`compress_frame` those of `LZ4F_compressFrame` with independent blocks of
+up to 4 MiB, the length of the data and its checksum. `decompress_frame`
+reads every frame that `Lz4.decompress` reads and compares every checksum
+there is; only a frame that names a dictionary is `Unsupported`.
+
+When the result does not fit `out`, the error is `TooLarge` with the
+length of `out`. After a call, the bytes of `out` past the count (all of
+them after an error) may have changed; bytes outside `out` never do.
+
+```iron
+import compress
+
+func main() {
+    val text = "time,close,time,close,time,close,time,close,time,close"
+    val data = text.bytes()
+
+    var packed = fill(Lz4.block_bound(data.len()), UInt8(0))
+    val size = Lz4.compress_block(data, packed.view_mut()).expect("compress")
+    println("{data.len()} bytes in {size}")
+
+    var plain = fill(data.len(), UInt8(0))
+    val block = packed.view().slice(0, size)
+    val count = Lz4.decompress_block(block, plain.view_mut()).expect("decompress")
+    println("{count} bytes back")
+
+    match Lz4.decompress_block(block, plain.view_mut().slice(0, 20)) {
+        Result.Ok(n) -> { println("{n} bytes") }
+        Result.Err(e) -> { println(Compress.describe(e)) }
+    }
+}
+```
+
+```output
+54 bytes in 21
+54 bytes back
+the result is larger than 20 bytes
+```
+
+**zlib streams on the program's own buffers.** `Zlib` has three such
+members:
+
+| Member | Result |
+|--------|--------|
+| `Zlib.bound(length: Int)` | `Int`: the most bytes that the stream of `length` bytes takes |
+| `Zlib.compress_into(data: Bytes, level: Int, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: `data` as one zlib stream in `out`; the number of bytes written |
+| `Zlib.decompress_into(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: the data of the zlib stream `data`; the number of bytes written |
+
+They are written in Iron and do not use the zlib library. Levels are 1 to
+9, as in `Zlib.compress`, but the compressed bytes are others: any reader
+of the format takes both. `decompress_into` accepts and refuses what
+`Zlib.decompress` does, with the same errors. `TooLarge` and the bytes of
+`out` past the count are as for `Lz4`.
+
+```iron
+import compress
+
+func main() {
+    val text = "time,close,time,close,time,close,time,close,time,close"
+    val data = text.bytes()
+
+    var packed = fill(Zlib.bound(data.len()), UInt8(0))
+    val size = Zlib.compress_into(data, 6, packed.view_mut()).expect("compress")
+
+    var plain = fill(data.len(), UInt8(0))
+    val stream = packed.view().slice(0, size)
+    val count = Zlib.decompress_into(stream, plain.view_mut()).expect("decompress")
+    println("{count} bytes back")
+
+    match Zlib.decompress_into(packed.view().slice(0, size - 1), plain.view_mut()) {
+        Result.Ok(n) -> { println("{n} bytes") }
+        Result.Err(e) -> { println(Compress.describe(e)) }
+    }
+}
+```
+
+```output
+54 bytes back
+the compressed data ends before its end mark
+```
 
 **Where it runs.** The libraries are zstd, lz4 and zlib, built into a
 program that imports `compress`, on Linux, macOS and Windows. The module
@@ -15981,7 +16509,698 @@ The module is not available for the web target: `import regex` is an error
 there.
 <!-- /unreleased -->
 
+<!-- unreleased -->
+### 9.19 `sqlite` (import, experimental)
+
+`import sqlite` gives `Database`: SQLite 3 database files, read by an engine
+written in Iron. It is not the SQLite library and does not need it. What
+there is today opens a file and reads it: a table or an index row by row,
+or with `SELECT` statements (section 9.19.1). There is no writing yet, and
+the interface may change.
+
+```iron
+import sqlite
+
+func total(path: String) -> Result[Float, DbError] {
+    val db = try Database.open(path)
+    var rows = try db.scan("trades")
+    var sum = 0.0
+    while try rows.next() {
+        sum += try rows.float_or(2, 0.0)
+    }
+    return Result.Ok(sum)
+}
+
+func main() {
+    match total("trades.db") {
+        Result.Ok(sum) -> println("{sum}")
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}
+```
+
+| Operation | Meaning |
+|---|---|
+| `Database.open(path) -> Result[shared Database, DbError]` | opens a file for reading, under SQLite's own locks |
+| `Database.open_immutable(path) -> Result[shared Database, DbError]` | opens a file nobody writes meanwhile, without locks |
+| `Database.from_bytes(image: Bytes) -> Result[shared Database, DbError]` | a database whose file is in memory |
+| `db.tables()`, `db.indexes()` | `Result[[DbTable], DbError]`, `Result[[DbIndex], DbError]`: what the file holds |
+| `db.scan(table)`, `db.scan_index(index)` | `Result[DbRows, DbError]`: the rows of a table, the entries of an index, in their order |
+| `db.set_cache_size(bytes)`, `db.close()` | how much of the file is kept in memory (2048 pages at first); the end |
+| `rows.next() -> Result[Bool, DbError]` | goes to the next row, false after the last |
+| `rows.seek(rowid) -> Result[Bool, DbError]` | goes to the row with this rowid; when there is none, `next` gives the first row after it |
+| `rows.rowid() -> Int`, `rows.column_count()`, `rows.restart()` | the rowid of the row; the number of its values; back before the first row |
+| `rows.value(i) -> Result[DbValue, DbError]` | the value of column `i` (from 0): `Null`, `Int`, `Float`, `Text` or `Blob` |
+| `rows.int(i)`, `rows.float(i)`, `rows.text(i)`, `rows.blob(i)` | the value as `Int?`, `Float?`, `String?`, in a `Result`; `null` for a NULL |
+| `rows.int_or(i, d)`, `rows.float_or(i, d)`, `rows.text_or(i, d)` | the same with `d` for a NULL |
+
+**Values.** SQLite keeps a type with each value and not with the column, so
+a column declared `INTEGER` can hold a text. Nothing is converted: a value
+that is not what was asked for is `DbError.WrongType`. The one exception is
+that `float` takes an integer that is a float exactly. A column added to
+the table after a row was stored gives its `DEFAULT`, as in SQLite.
+`DbTable.columns` has the name, the declared type and the place in the
+primary key of each column. A blob is a `String` of any bytes.
+
+**Other programs.** A scan holds SQLite's shared lock from the time it is
+made until the `DbRows` ends, so it sees one state of the database, and a
+program that wants to write waits for it. End a scan soon: put it in a
+function or a block of its own. While another connection is in the middle
+of writing the file, the answer is `DbError.Busy`. When a program stopped
+in the middle of a write, the answer is `DbError.NeedsRecovery`: the file
+is not read, because half of a change may be in it, and opening it once
+with a program that writes makes it whole.
+
+**Damaged files.** Each number in the file that leads somewhere is checked
+before it is followed. A file that breaks the rules of the format gives
+`DbError.Corrupt` with the page and the reason; it does not stop the
+program. The format has no checksums, so a value that was changed and is
+still well formed cannot be told from a good one.
+
+**What is refused,** each with `DbError.Unsupported` and a text that names
+it: UTF-16 databases, databases in write-ahead mode (`open_immutable` reads
+one whose log is empty), virtual tables (they are not listed), generated
+columns that are not stored, and an added column whose default is not a
+constant. A name of a table that does not exist is `DbError.NotFound`.
+
+A `Database`, its rows and its statements belong to one task. Another task
+opens the file for itself.
+
+#### 9.19.1 Statements
+
+`db.prepare(sql)` reads a `SELECT` statement once; the `DbStatement` it
+gives can be run any number of times, with other values for its parameters.
+
+```iron
+import sqlite
+
+func largest(path: String, symbol: String) -> Result[Float?, DbError] {
+    val db = try Database.open(path)
+    var find = try db.prepare("SELECT max(price * size) FROM trades WHERE symbol = ?1")
+    find.bind(1, DbValue.Text(symbol))
+    if try find.step() { return find.float(0) }
+    return Result.Ok(null)
+}
+
+func main() {
+    match largest("trades.db", "ABC") {
+        Result.Ok(most) -> { if most != null { println("{most}") } }
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}
+```
+
+| Operation | Meaning |
+|---|---|
+| `db.prepare(sql) -> Result[DbStatement, DbError]` | reads and plans one statement |
+| `s.bind(n, value)`, `s.bind_name(name, value)` | gives a parameter its `DbValue`: by its number, from 1 as in `?1`, or by its name with its sign, as in `":low"`. A parameter that was given nothing is NULL |
+| `s.parameter(name) -> Int?`, `s.parameter_count()` | the number of a named parameter; how many there are |
+| `s.step() -> Result[Bool, DbError]` | runs the statement up to its next row, false after the last |
+| `s.reset()` | back to before the first row; the parameters keep their values |
+| `s.column_count()`, `s.column_name(i)` | the columns of the result |
+| `s.value(i)`, `s.is_null(i)` | the value of column `i` (from 0) as a `DbValue`; whether it is NULL |
+| `s.int(i)`, `s.float(i)`, `s.text(i)`, `s.blob(i)`, `s.int_or(i, d)`, `s.float_or(i, d)`, `s.text_or(i, d)` | the value as in a `DbRows` |
+| `s.explain() -> String` | how the statement finds its rows, a line for each table |
+
+Give values to a statement as parameters and never as part of its text: a
+parameter cannot change what the statement says.
+
+A statement holds the read lock from its first `step` until the last row or
+`reset`, or until it ends. When a table was changed since the statement was
+prepared, `step` plans it again, and the columns may be others.
+
+**Rows as objects.** `all` and `first` run a statement and read its rows into
+objects of a type that states `impl DbRow`. A field takes the value of the
+column with its name, the case of ASCII letters aside:
+
+```iron
+import sqlite
+
+object Trade impl DbRow {
+    val id: Int
+    val symbol: String
+    //db:px
+    val price: Float
+    val note: String?
+}
+
+func large(db: shared Database, least: Float) -> Result[[Trade], DbError] {
+    var find = try db.prepare("SELECT id, symbol, px, note FROM trades WHERE px >= ?1 ORDER BY id")
+    return find.all[Trade]([DbValue.Float(least)])
+}
+
+func main() {
+    match Database.open("trades.db") {
+        Result.Ok(db) -> {
+            for t in large(db, 10.0).expect("the trades") { println("{t.symbol} {t.price}") }
+        }
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}
+```
+
+| Operation | Meaning |
+|---|---|
+| `s.all[T](values) -> Result[[T], DbError]` | runs `s` with `values` for its parameters, in their order, and gives every row |
+| `s.first[T](values) -> Result[T?, DbError]` | the first row, `null` when there is none |
+
+A field is an `Int`, a `Float`, a `String`, a `Bool` (stored as 0 or 1), an
+optional of one of these, which takes a NULL, or a `DbValue`, which takes
+anything; another type is refused when the program is compiled. `//db:NAME`
+names the column when it has another name than the field, and `//db:skip`
+leaves the field at its default. A column that is missing and a value that
+does not fit are errors that name the column: nothing is converted or left
+out in silence. The statement is reset afterwards, after an error too, and
+gives its lock back.
+
+**What there is.** `SELECT` with `DISTINCT`, `WHERE`, `GROUP BY`, `HAVING`,
+`ORDER BY` (`COLLATE`, `NULLS FIRST` and `LAST`), `LIMIT` and `OFFSET`;
+`VALUES`; inner, cross, left and natural joins with `ON` and `USING`;
+subqueries as a table, as a value, in `IN` and in `EXISTS`, correlated ones
+too; `UNION`, `UNION ALL`, `INTERSECT` and `EXCEPT`; `WITH`; views. All
+operators of expressions, `CASE`, `CAST`, `LIKE`, `GLOB`; the aggregates
+`count`, `sum`, `total`, `avg`, `min`, `max`, `group_concat` and
+`string_agg` with `DISTINCT` and `FILTER`; and the functions `abs`,
+`char`, `coalesce`, `concat`, `concat_ws`, `glob`, `hex`, `ifnull`, `iif`,
+`instr`, `length`, `like`, `likelihood`, `likely`, `lower`, `ltrim`, `max`,
+`min`, `nullif`, `octet_length`, `quote`, `replace`, `round`, `rtrim`,
+`sign`, `substr`, `substring`, `trim`, `typeof`, `unicode`, `unlikely`,
+`upper` and `zeroblob`.
+
+The values follow SQLite's rules: how a text compares with a number, when a
+sum becomes a float, what a cast makes of a text. An answer that is not
+SQLite's is a bug, with two exceptions: a name in double quotes that is no
+column is an error, where SQLite takes it for a text; and a text such as
+`'1e210'` is read as the nearest float, where some versions of SQLite give the
+one beside it.
+
+**What is refused,** each by its name: right and full joins, joins in
+parentheses, window functions, recursive `WITH`, table functions, `REGEXP`,
+`MATCH` and `->`, comparisons of rows of values, `ORDER BY` inside an
+aggregate, collations a program defined, the functions of dates and of
+JSON, and every statement that is not a `SELECT`. A statement that breaks the rules
+of SQL is `DbError.Syntax` with the byte where it does.
+
+**Cost.** Conditions joined by `AND` that compare a column with a value, or
+with a column of a table further left, are looked up, in joins too: by the
+rowid or an `INTEGER PRIMARY KEY`, or by an index, a `UNIQUE` or a `PRIMARY
+KEY` whose first columns they name with `=`, with one range after them. An
+index that holds every column the statement uses is read alone. Every other
+condition is asked of each row, and a join without a condition that can be
+looked up goes through each pair. Tables are joined in the order they are
+written. Indexes with a `WHERE`, indexes of expressions and those of a
+`WITHOUT ROWID` table beside its primary key are not used. A table that is
+gone through whole, or by a range of the rowid, is read a page at a time:
+comparisons of its columns with values, and the aggregates of one table
+without a key or grouped by a column of integers, are then worked out for the
+whole page, which is many times faster than row by row; `WHERE a = 1 AND b <
+?` takes part in it, `WHERE a + 1 = 2` does not. `ORDER BY`, `GROUP BY`,
+`DISTINCT` and the subqueries keep their rows in memory, `ORDER BY` with
+`LIMIT` only about as many as it asks for. `s.explain()`
+says what was chosen; its text is for people, and may change:
+
+```text
+look up trades by the index trades_symbol (symbol =, day from to)
+scan notes
+```
+<!-- /unreleased -->
+
+<!-- unreleased -->
+### 9.20 `csv` (import)
+
+`import csv` reads and writes delimited text: `CsvReader`, `CsvWriter`,
+their `CsvOptions`, and `Csv` for a whole text at once. The format is RFC
+4180 with what files in use need beyond it. A file that is not regular is an
+error with its place and never a guess: a quote read the wrong way moves
+every column after it without a sign.
+
+```iron
+import csv
+
+func total(text: String) -> Result[Float, CsvError] {
+    var r = CsvReader.of(text)
+    try r.read_header()
+    val price = try r.column("price")
+    val size = try r.column("size")
+    var sum = 0.0
+    while try r.next() { sum += try r.float(price) * try r.float(size) }
+    return Result.Ok(sum)
+}
+
+func main() {
+    for text in ["price,size\n10.5,2\n3,4\n", "price,size\n10.5,two\n"] {
+        match total(text) {
+            Result.Ok(sum) -> println("{sum}")
+            Result.Err(e) -> println(Csv.describe(e))
+        }
+    }
+}
+```
+
+```output
+33
+column 'size', line 2, column 6: expected a number, found 'two'
+```
+
+#### 9.20.1 Reading
+
+| | reads |
+|---|---|
+| `CsvReader.of(text)` | a `String` |
+| `CsvReader.open(path)` | the file `path` (a `Result`) |
+| `CsvReader.from_file(file)` | an open `FileHandle`, from where it stands |
+| `CsvReader.mapped(file)` | a `shared MappedFile` (section 9.5) |
+
+Each has a form with options, `of_with(text, options)` and so on. The input
+may be of any size: the reader takes in 64 KiB at a time, and its memory is
+that or the longest record.
+
+The reader is the record: `next()` goes to the next one and is `Ok(false)`
+after the last.
+
+- `len()` is the number of fields, and `field(i)`, from 0, lends the bytes of
+  one: without its quotes, and with `""` as `"`. They are gone with the next
+  `next()`, and reading them after it is an error (`E0370`). An index that
+  the record does not have stops the program.
+- `text(i)` is a copy, checked to be UTF-8. `int(i)`, `float(i)` and
+  `bool(i)` read the field as `to_int()` and `to_float()` do, and as `true`
+  or `false` in any case. An empty field and one that is something else are
+  errors and never 0. `is_empty(i)` says whether a field is empty, or
+  missing at the end of the record. `record()` is the record as `[String]`.
+- `read_header()` takes the next record for the names of the columns, and
+  `set_header(names)` gives them to a file without one. `column(name)` is the
+  index of a column; a name that is missing or there twice is an error.
+  Without either call the first record is a record like the others.
+- `position()` is where the record starts, and `place(i)` where field `i`
+  does: a `CsvPosition` with the byte `offset` from 0, and the `line` and
+  `column` from 1.
+
+`Csv.parse(text)` gives every record as `[[String]]`, and `Csv.count(text)`
+the number of records. `r.count()` is the number of those that are left in a
+reader.
+
+**Every field in one go.** `r.fold(sink)` reads the records that are left and
+gives each field to a copy of `sink`, an object of the program that is a
+`CsvSink`, which it returns. It finds the errors that `next()` finds, reads
+the same records, and is the fastest way through a large file:
+
+```iron
+import csv
+
+// The longest field, and the number of empty ones.
+object Widths impl CsvSink {
+    var longest: Int
+    var empty: Int
+    init() {
+        self.longest = 0
+        self.empty = 0
+    }
+    func field(value: Bytes) {
+        if value.len() > self.longest { self.longest = value.len() }
+        if value.len() == 0 { self.empty += 1 }
+    }
+    func end_record(fields: Int) {}
+}
+
+func main() {
+    var r = CsvReader.of("id,note\n1,\n2,\"a \"\"b\"\"\"\n")
+    match r.fold(Widths()) {
+        Result.Ok(w) -> println("{w.longest} {w.empty}")
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+```
+
+```output
+5 1
+```
+
+`field` is lent the bytes for the call, and `end_record` comes after the last
+field of each record. After an error the sink is gone.
+
+**What is a record.** LF, CR LF and CR each end one, also mixed. Inside
+quotes a line end belongs to the field, byte for byte. The last record needs
+none. A blank line is passed over (`blank_lines = true` makes it a record
+with one empty field); a line that is `""` is a record. A UTF-8 byte order
+mark at the start is passed over.
+
+**What is an error.** All are a `CsvError`; `Csv.describe(e)` is one as text.
+
+| | |
+|---|---|
+| `BareQuote(at)` | a quote inside a field that does not start with one |
+| `AfterQuote(at)` | text between a closing quote and the next delimiter or line end |
+| `UnclosedQuote(at)` | the input ends inside the quotes that open there |
+| `FieldCount(expected, found, at)` | a record has another number of fields than the first |
+| `TooLarge(limit, value, at)` | more than a limit of the options allows |
+| `Encoding(what, at)` | a field asked for as text is not UTF-8, or the file is in UTF-16 |
+| `NoColumn(name)`, `TwoColumns(name)` | `column(name)` found none, or two |
+| `Fields(list)` | a field is not the number or `Bool` asked for: a `CsvFieldError` with its `column`, `position` and `problem` |
+| `Io(error)` | the file could not be read or written |
+
+After `FieldCount` the next `next()` goes on with the record behind it. Every
+other error of `next()` ends the reading, and later calls give it again.
+
+#### 9.20.2 Reading into objects
+
+`impl CsvDecodable` is all an object needs to be read from a record. Each
+field is read from the column of its name.
+
+```iron
+import csv
+
+object Trade impl CsvDecodable {
+    val symbol: String
+    val price: Float       //csv:px
+    val size: Int
+    val venue: String?
+    val note: String?      //csv:skip
+}
+
+func show(text: String) {
+    match Csv.decode[Trade](text) {
+        Result.Ok(trades) -> { for t in trades { println("{t.size} {t.symbol} at {t.price}") } }
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+
+func main() {
+    show("symbol,px,size\nABC,10.5,200\nXYZ,3,75\n")
+    show("symbol,px,size\nABC,ten,2.5\n")
+}
+```
+
+```output
+200 ABC at 10.5
+75 XYZ at 3
+column 'px', line 2, column 5: expected a number, found 'ten'; column 'size', line 2, column 9: expected an integer, found '2.5'
+```
+
+- `Csv.decode[T](text)` takes the first record for the header and gives every
+  record after it as `[T]`; `decode_with(text, options)` is the same with
+  options. The first record that is wrong ends the reading.
+- `r.read[T]()` gives the current record of a `CsvReader` as a T, for input
+  that is not to be in memory at once: after `try r.read_header()`,
+  `while try r.next() { val t = try r.read[Trade]() }`. After an error of
+  `read` the next `next()` goes on with the record behind it.
+- `//csv:NAME` gives the column another name, which may have spaces, and
+  `//csv:skip` leaves a field out: it needs a value without the file, so it
+  is optional, or the type has an `init` without parameters. `//csv:-`,
+  `//csv:omitempty` and others that mean something elsewhere are errors of
+  the compiler and not the names of columns.
+- A field may be a `String`, `Int`, `Float`, `Bool`, `Float32`, a whole
+  number of 8, 16 or 32 bits, or one of them made optional. An optional field
+  is `null` when its field is empty or its column is not there.
+- Any other field needs a value. An empty field is an error, also for a type
+  with an `init`, whose value stands only when there is no such column. Text
+  is the exception: an empty field is the `String` `""`.
+- All fields of a record that are wrong are in the one `CsvError.Fields`.
+
+A type that a record holds in another way, or a file without a header, has a
+`read_csv` of its own, and `r.invalid(i, message)` is the error for what it
+finds wrong with field `i`:
+
+```iron
+import csv
+
+object Level impl CsvDecodable {
+    val price: Int
+    val size: Int
+    static func read_csv(var r: CsvReader) -> Result[Level, CsvError] {
+        val size = try r.int(1)
+        if size <= 0 { return Result.Err(r.invalid(1, "a level has a size")) }
+        return Result.Ok(Level(try r.int(0), size))
+    }
+}
+
+func levels(text: String) -> Result[Int, CsvError] {
+    var r = CsvReader.of(text)
+    var sum = 0
+    while try r.next() { sum += (try r.read[Level]()).size }
+    return Result.Ok(sum)
+}
+
+func main() {
+    println("{levels("100,5\n101,7\n").value_or(0)}")
+    match levels("100,5\n101,0\n") {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+```
+
+```output
+12
+column '2', line 2, column 5: a level has a size
+```
+
+#### 9.20.3 Options
+
+`CsvOptions()` is a file with commas and `CsvOptions.tsv()` one with tabs.
+Every field may be set. A delimiter, a quote, an escape and a comment are one
+byte each and all different; anything else stops the program.
+
+| Field | At first | |
+|---|---|---|
+| `delimiter` | `","` | between two fields |
+| `quote` | `"\""` | around a field; `""` for a file without quotes |
+| `escape` | `""` | before a byte that is taken as it is, for files that write `\"` and not `""` |
+| `comment` | `""` | a line that starts with it is no record |
+| `trim` | `false` | leaves out spaces and tabs around a field, outside its quotes |
+| `blank_lines` | `false` | a blank line is a record with one empty field |
+| `ragged` | `false` | records may have different numbers of fields |
+| `lax_quotes` | `false` | a field with a quote out of place is kept as it stands, with its quotes |
+| `crlf` | `false` | a writer ends records with CR LF |
+| `max_field_bytes` | 16 MiB | the longest field |
+| `max_fields` | 65,536 | the most fields of a record |
+| `max_record_bytes` | 64 MiB | the longest record that is kept in memory |
+
+#### 9.20.4 Writing
+
+`CsvWriter.text()` builds a `String`, `CsvWriter.create(path)` writes a new
+file or replaces one, and `CsvWriter.to_file(file)` writes to an open
+`FileHandle` (opened with `OpenMode.Append`, it adds to a file). Each has a
+form with options.
+
+`field(text)`, `int(n)`, `float(x)`, `bool(b)`, `bytes_field(view)` and
+`empty()` add a field, `end_record()` ends the record, and `record(list)`
+writes a whole one from a `[String]`. `finish()` ends the writing and is a
+`Result`: the text, or `""` for a file. A writer that is not finished is an
+error (`E0315`). The first error of any call is kept, the calls after it do
+nothing, and `finish()` gives it.
+
+A field is written in quotes when it holds the delimiter, a quote or a line
+end, starts or ends with a space or a tab, or would be taken for a comment, a
+blank line or a byte order mark. A `Float` is written as the shortest text
+that reads back as the same number. Records have as many fields as the first
+one unless `ragged` is set.
+
+```iron
+import csv
+
+func main() {
+    var w = CsvWriter.text()
+    w.record(["symbol", "price", "note"])
+    w.field("ABC")
+    w.float(10.25)
+    w.field("half day, \"thin\"")
+    w.end_record()
+    match w.finish() {
+        Result.Ok(text) -> print(text)
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+```
+
+```output
+symbol,price,note
+ABC,10.25,"half day, ""thin"""
+```
+
+A field that starts with `=`, `+`, `-` or `@` is written as it is. A
+spreadsheet program may run such a field as a formula: a program that writes
+text from others for people to open in one has to change those fields itself.
+<!-- /unreleased -->
+
 ---
+
+<!-- unreleased -->
+### 9.21 `image` (import)
+
+`import image` gives `Bitmap`, a picture in memory, and `Png`, `Jpeg` and
+`Webp`, which read and write the files of these formats. All of it is written
+in Iron, and it works on whole buffers.
+
+```iron
+import image
+
+func main() {
+    val picture = Bitmap.of(2, 2, PixelLayout.Rgb8, [
+        UInt8(255), UInt8(0), UInt8(0), UInt8(0), UInt8(255), UInt8(0),
+        UInt8(0), UInt8(0), UInt8(255), UInt8(255), UInt8(255), UInt8(255)])
+    val file = Png.encode(picture, 6).expect("a small picture")
+
+    match Png.decode_as(file, PixelLayout.Rgba8, ImageLimits.standard()) {
+        Result.Ok(back) -> {
+            println("{back.width} x {back.height}")
+            for y in range(back.height) {
+                val row = back.pixels.view().slice(back.row_start(y), back.row_start(y + 1))
+                println("red {row[0]}, green {row[1]}, blue {row[2]}, alpha {row[3]}")
+            }
+        }
+        Result.Err(e) -> println(Bitmap.describe(e))
+    }
+    match Png.decode("GIF89a") {
+        Result.Ok(_) -> println("a picture")
+        Result.Err(e) -> println(Bitmap.describe(e))
+    }
+}
+```
+
+```output
+2 x 2
+red 255, green 0, blue 0, alpha 255
+red 0, green 0, blue 255, alpha 255
+the data is not in this format
+```
+
+**Pictures.** A `Bitmap` has a `width`, a `height`, a `layout` and the list
+of bytes `pixels`. The rows follow each other from the top to the bottom,
+without padding. The layout says what a pixel is: `Gray8`, `GrayAlpha8`,
+`Rgb8` or `Rgba8` with a byte for each channel, `Gray16`, `GrayAlpha16`,
+`Rgb16` or `Rgba16` with two, the low one first on every machine. The
+channels are in the order of the name, and alpha is not multiplied into the
+colour. (`Bitmap` is not the `Image` of `raylib`, so a program may import
+both.)
+
+| Member | Result |
+|--------|--------|
+| `Bitmap(width, height, layout)` | a picture whose bytes are all 0 |
+| `Bitmap.of(width, height, layout, pixels: [UInt8])` | a picture of the program's pixels |
+| `stride() -> Int` | the bytes of a row |
+| `row_start(y: Int) -> Int` | where row `y` starts in `pixels`; `y` may be the height |
+| `convert(layout: PixelLayout) -> Bitmap` | the same picture in another layout |
+| `crop(x, y, width, height) -> Bitmap` | a copy of a part, which has to lie inside the picture |
+| `Bitmap.pixel_bytes(layout) -> Int` | the bytes of a pixel |
+| `Bitmap.describe(error: ImageError) -> String` | the error as one line of text |
+| `Bitmap.format_of(data: Bytes) -> ImageFormat?` | `ImageFormat.Png`, `ImageFormat.Jpeg` or `ImageFormat.Webp` by the first bytes of a file, or `null` |
+| `Bitmap.decode(data: Bytes) -> Result[Bitmap, ImageError]` | the picture in a file of any of the formats, as the `decode` of the format gives it |
+
+`convert` gives the three colours the value of gray, makes a missing alpha
+opaque, and drops an alpha without blending. 8 bits become 16 by repeating
+the byte and 16 become 8 by keeping the high byte. Gray is 0.299 of red,
+0.587 of green and 0.114 of blue. A side of 0, a list of another length than
+the size asks for, a row or a part outside the picture stop the program.
+
+**Reading.** `Jpeg` and `Webp` have the same four functions as `Png`.
+
+| Function | Result |
+|--------|--------|
+| `Png.info(data: Bytes)` | `Result[ImageInfo, ImageError]`: `format`, `width`, `height`, `layout`, `orientation`; `data` may end where the pixels start |
+| `Png.decode(data: Bytes)` | `Result[Bitmap, ImageError]`: the picture in the layout of the file, within `ImageLimits.standard()` |
+| `Png.decode_as(data: Bytes, layout: PixelLayout, limits: ImageLimits)` | the same in the layout `layout`, by the rules of `convert` |
+| `Png.decode_into(data: Bytes, layout: PixelLayout, limits: ImageLimits, out: ViewMut[UInt8])` | `Result[ImageInfo, ImageError]`: the pixels are written to the start of `out`, a buffer of the program that can be used again |
+
+**PNG.** Every kind of pixel of the format is read, interlaced or not. The layout of
+the file is the one that keeps every value: a palette is `Rgb8`, gray of 1, 2
+and 4 bits is `Gray8`, and a transparent colour (tRNS) adds an alpha. Every
+checksum is compared. No colour is changed: gamma, colour profiles and
+other metadata are passed over, and of an animation the still picture is
+read. An index outside the palette is black, and bytes after the end of the
+compressed pixels or of the file are ignored, as other readers do.
+
+**JPEG.** Baseline, extended and progressive files with 8 bits a sample are
+read, with every pair of sampling factors. The layout is `Gray8` or `Rgb8`;
+the inks of a CMYK or YCCK file become red, green and blue without a colour
+profile. The pixels are those that libjpeg gives with its settings
+unchanged, to the bit. A file that ends before its last block or without the
+marker of its end is `Truncated`: no gray area takes the place of what is
+missing. Lossless, hierarchical and arithmetic coded files and files with 12
+bits a sample are `Unsupported`.
+
+**WebP.** Still pictures of both kinds are read, the lossy (VP8) with or
+without an alpha beside it and the lossless (VP8L). The layout is `Rgba8`
+when the file has an alpha and `Rgb8` when not. The pixels are those that
+libwebp gives with its settings unchanged, to the bit. An animation is
+`Unsupported`; colour profiles and other metadata are passed over.
+
+A camera writes its pixels as the sensor has them and says in the EXIF data
+how to turn them. `info` of a JPEG or a WebP gives that as `orientation`, and
+`decode` does not turn the picture:
+
+| `orientation` | To be upright, the picture is turned |
+|---------|---------|
+| 1 | not at all; also when the file says nothing, and for a PNG |
+| 3, 6, 8 | by half a turn, a quarter to the right, a quarter to the left |
+| 2, 4, 5, 7 | as for 1, 3, 6, 8, after left and right have changed places |
+
+**Limits.** `ImageLimits(max_width, max_height, max_pixels)` says which
+sizes the program is ready for; `ImageLimits.standard()` is 65,535 on each
+side and 100 million pixels. The size is compared before memory is taken for
+the pixels, and a file that is too short to hold its picture is refused
+before as well.
+
+**Writing.** `Png.encode(image: Bitmap, level: Int)` gives the file as a
+`Result[String, ImageError]`, which `IO.write_file` writes. Levels are those
+of `Zlib`, 1 to 9. The file has the layout of the picture, but an alpha that
+is opaque everywhere is left out, so an opaque `Rgba8` reads back as `Rgb8`.
+
+`Jpeg.encode(image: Bitmap, quality: Int, sampling: JpegSampling)` gives a
+baseline JPEG file. The quality goes from 1, the smallest file, to 100, and
+is the scale of libjpeg; 75 to 90 suit most photos. `JpegSampling.Yuv420`
+keeps one colour for each two by two pixels and the brightness of each;
+`JpegSampling.Yuv444` keeps every colour, which text and thin lines need. The
+file is the one that libjpeg writes for the same settings. JPEG has no
+alpha and 8 bits a sample, so an alpha is dropped and 16 bits become 8, as
+in `convert`; the gray layouts give a gray file.
+
+`Webp.encode_lossless(image: Bitmap)` gives a WebP file of the lossless kind:
+each pixel reads back as it was, the colours under a transparent alpha
+included, with 16 bits made 8. A side may have 16,384 pixels. There is no
+function that writes lossy WebP files.
+
+```iron
+import image
+
+func main() {
+    var picture = Bitmap(64, 48, PixelLayout.Rgb8)
+    for i in range(picture.pixels.len()) { picture.pixels[i] = UInt8(i / 40 & 255) }
+    val file = Jpeg.encode(picture, 85, JpegSampling.Yuv420).expect("a small picture")
+
+    val format = Bitmap.format_of(file)
+    if format != null and format == ImageFormat.Jpeg { println("JPEG") }
+    match Jpeg.info(file) {
+        Result.Ok(found) -> println("{found.width} x {found.height}, orientation {found.orientation}")
+        Result.Err(e) -> println(Bitmap.describe(e))
+    }
+    match Bitmap.decode(file.bytes().slice(0, 700)) {
+        Result.Ok(_) -> println("a picture")
+        Result.Err(e) -> println(Bitmap.describe(e))
+    }
+}
+```
+
+```output
+JPEG
+64 x 48, orientation 1
+the data ends too early
+```
+
+**Failure.** Bad data is never a panic, and nothing of a damaged picture is
+given; `decode_into` may have written to its buffer.
+
+| `ImageError` | Meaning |
+|---------|---------|
+| `NotThisFormat` | the data does not start as this format does |
+| `Truncated` | the data ends too early |
+| `Corrupt(String)` | the data is not what the format allows; the text says what |
+| `BadChecksum` | a checksum of the file does not match |
+| `Unsupported(String)` | a valid file of a kind that the library does not read |
+| `TooLarge(Int, Int)` | the width and the height of a picture over the limits, or larger than a file of the format can be |
+| `NoRoom(Int)` | the buffer of `decode_into` is too short; the bytes it needs |
+
+The module is not available for the web target.
+<!-- /unreleased -->
 
 ## 10. Programs, projects and the command line
 

@@ -296,9 +296,18 @@ bool iron_layout_is_field_used(LayoutAnalysis *la,
     return shgeti(la->field_used, buf) >= 0;
 }
 
+const char *iron_layout_literal_interface(const IronLIR_Instr *in) {
+    if (!in || in->kind != IRON_LIR_ARRAY_LIT) return NULL;
+    /* A fixed array or bounded vector holds its elements inline. */
+    if (in->type && in->type->kind == IRON_TYPE_ARRAY && in->type->array.size >= 0)
+        return NULL;
+    const Iron_Type *elem = in->array_lit.elem_type;
+    return elem && elem->kind == IRON_TYPE_INTERFACE && elem->interface.decl
+        ? elem->interface.decl->name : NULL;
+}
+
 void iron_layout_select(LayoutAnalysis *la,
                         IronLIR_Module *module,
-                        Iron_SplitCollectionId *split_collection_ids,
                         Iron_IfaceRegistry *iface_reg) {
     if (!la || !module || !iface_reg) return;
 
@@ -324,24 +333,25 @@ void iron_layout_select(LayoutAnalysis *la,
             IronLIR_Block *blk = fn->blocks[bi];
             if (!blk->label || strncmp(blk->label, "for_pre", 7) != 0) continue;
 
-            /* Check for GET_FIELD .count on a split collection */
+            /* A value id belongs to one function. A literal with the
+             * same number in another function says nothing about this
+             * loop's list (#1702). */
             IronLIR_ValueId split_arr_vid = IRON_LIR_VALUE_INVALID;
+            const char *iface = NULL;
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in2 = blk->instrs[ii];
-                if (in2->kind == IRON_LIR_GET_FIELD && in2->field.field &&
-                    strcmp(in2->field.field, "count") == 0) {
-                    if (hmgeti(split_collection_ids, in2->field.object) >= 0) {
-                        split_arr_vid = in2->field.object;
-                        break;
-                    }
+                if (in2->kind != IRON_LIR_GET_FIELD || !in2->field.field ||
+                    strcmp(in2->field.field, "count") != 0) continue;
+                IronLIR_ValueId id = in2->field.object;
+                if (id >= arrlenu(fn->value_table)) continue;
+                iface = iron_layout_literal_interface(fn->value_table[id]);
+                if (iface) {
+                    split_arr_vid = id;
+                    break;
                 }
             }
-            if (split_arr_vid == IRON_LIR_VALUE_INVALID) continue;
-
-            /* Find the interface mangled name for this collection */
-            ptrdiff_t sp_idx = hmgeti(split_collection_ids, split_arr_vid);
-            if (sp_idx < 0) continue;
-            const char *iface_mangled = split_collection_ids[sp_idx].value;
+            if (!iface) continue;
+            const char *iface_mangled = emit_mangle_name(iface, la->arena);
 
             /* Navigate to body block following same pattern as emit_c.c */
             IronLIR_Instr *pre_term = blk->instrs[blk->instr_count - 1];

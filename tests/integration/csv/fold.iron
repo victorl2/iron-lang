@@ -1,0 +1,139 @@
+// fold.iron: CsvReader.fold and CsvReader.count, which read the records that
+// next() would. csv.sh compares the output with fold.expected.
+import csv
+import io
+
+// Every field and record as text.
+object Shown impl CsvSink {
+    var out: String
+    init() { self.out = "" }
+
+    func field(value: Bytes) {
+        self.out += "[{value.to_string()}]"
+    }
+    func end_record(fields: Int) { self.out += "{fields};" }
+}
+
+// What fold gives, computed with next().
+func by_next(var r: CsvReader) -> Result[String, CsvError] {
+    var shown = Shown()
+    while try r.next() {
+        for i in range(r.len()) { shown.field(r.field(i)) }
+        shown.end_record(r.len())
+    }
+    return Result.Ok(shown.out)
+}
+
+func folded(var r: CsvReader) -> Result[String, CsvError] { return Result.Ok((try r.fold(Shown())).out) }
+
+func told(r: Result[String, CsvError]) -> String {
+    return match r {
+        Result.Ok(text) -> text
+        Result.Err(e) -> "error: {Csv.describe(e)}"
+    }
+}
+
+func told_count(r: Result[Int, CsvError]) -> String {
+    return match r {
+        Result.Ok(n) -> "{n}"
+        Result.Err(e) -> "error: {Csv.describe(e)}"
+    }
+}
+
+func show(text: String, options: CsvOptions) {
+    var a = CsvReader.of_with(text, options)
+    var b = CsvReader.of_with(text, options)
+    var c = CsvReader.of_with(text, options)
+    val seen = told(folded(a))
+    println(seen)
+    if told(by_next(b)) != seen { println("next() differs") }
+    println("  count {told_count(c.count())}")
+}
+
+func part(text: String) -> Result[Void, CsvError] {
+    var r = CsvReader.of(text)
+    try r.read_header()
+    println("{r.header().len()} columns, {try r.count()} records")
+    var s = CsvReader.of(text)
+    try s.read_header()
+    val _ = try s.next()
+    println("after two: {told(folded(s))}")
+    println("at the end: '{told(folded(s))}', {try s.count()}, {try s.next()}")
+    return Result.Ok()
+}
+
+// The same large text from a String, a file and a map of it.
+func sources(dir: String) -> Result[Void, CsvError] {
+    val path = dir + "/fold.csv"
+    var w = CsvWriter.text()
+    for i in range(3000) {
+        w.int(i)
+        var note = "plain {i}"
+        if i % 7 == 0 { note = "a \"quoted\", field\nof two lines" }
+        w.field(note)
+        w.float(Float(i) / 8.0)
+        if i % 700 == 0 { w.field("long ".repeat(15000)) } else { w.empty() }
+        w.end_record()
+    }
+    val text = try w.finish()
+    match IO.write_file(path, text) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> { return Result.Err(CsvError.Io(e)) }
+    }
+    var next = CsvReader.of(text)
+    val expected = try by_next(next)
+    var of = CsvReader.of(text)
+    var opened = try CsvReader.open(path)
+    println("{expected.byte_len()} bytes, {(try of.fold(Shown())).out == expected}, {(try opened.fold(Shown())).out == expected}")
+    var counted = try CsvReader.open(path)
+    println("{try counted.count()} {try Csv.count(text)}")
+    match MappedFile.open(path) {
+        Result.Ok(map) -> {
+            var mapped = CsvReader.mapped(map)
+            println("{(try mapped.fold(Shown())).out == expected}")
+            var again = CsvReader.mapped(map)
+            println("{try again.count()}")
+        }
+        Result.Err(e) -> { return Result.Err(CsvError.Io(e)) }
+    }
+    return Result.Ok()
+}
+
+func main(args: [String]) {
+    var plain = CsvOptions()
+    show("", plain)
+    show("a,b\r\n\r\n\"x, \"\"y\"\"\",\"two\nlines\"\r\nlast,", plain)
+    show("\"\"\nb\n", plain)
+    show("\xEF\xBB\xBFa,é\rb,c\r", plain)
+    println("-- errors")
+    show("a,b\n1\n2,3\n", plain)
+    show("a,b\n1,x\"y\n", plain)
+    show("a,b\n\"1\"x,y\n", plain)
+    show("a,b\n1,\"open\n\n", plain)
+    plain.max_field_bytes = 200
+    show("a\n{"b".repeat(201)}\n", plain)
+    plain.max_fields = 2
+    show("a,b,c\n", plain)
+    println("-- options")
+    var o = CsvOptions()
+    o.ragged = true
+    o.blank_lines = true
+    show("a,b\n\n1,2,3\n", o)
+    o.trim = true
+    o.comment = "#"
+    o.delimiter = ";"
+    show("# no\n a ;b\n", o)
+    // The limit is one of the field without the spaces around it.
+    o.max_field_bytes = 3
+    show("   abc   ;d\n  ; abcd\n", o)
+    println("-- a part")
+    match part("a,b\n1,2\n3,4\n5,\"6\"\n") {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+    println("-- sources")
+    match sources(args[0]) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}

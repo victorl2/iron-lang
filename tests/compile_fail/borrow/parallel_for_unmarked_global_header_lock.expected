@@ -1,0 +1,1 @@
+which writes the global `total` without a lock

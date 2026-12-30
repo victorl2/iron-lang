@@ -241,6 +241,30 @@ void test_resolve_duplicate_decl(void) {
     TEST_ASSERT_TRUE(found_dup);
 }
 
+/* Built-in names without conversion functions still belong to the
+ * language at top level. A local, a field or a variant may use one. */
+void test_resolve_builtin_type_names(void) {
+    const char *src =
+        "object Simd { val x: Int }\n"
+        "interface Mask { func test() }\n"
+        "enum Task { Done }\n"
+        "func View() {}\n"
+        "val ViewMut = 1\n"
+        "var Bytes = 2\n"
+        "val (Void, Self) = (3, 4)\n"
+        "object Data { val Simd: Int }\n"
+        "enum Kind { Bytes }\n"
+        "func f() { val Mask = [1, 2] }\n";
+    Iron_Program *prog = parse_program(src);
+    TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
+    Iron_Scope *scope = iron_resolve(prog, &g_arena, &g_diags, NULL);
+    TEST_ASSERT_EQUAL_INT(8, g_diags.error_count);
+    for (int i = 0; i < g_diags.count; i++)
+        TEST_ASSERT_EQUAL_INT(IRON_ERR_DUPLICATE_DECL, g_diags.items[i].code);
+    TEST_ASSERT_NULL(iron_scope_lookup_local(scope, "ViewMut"));
+    TEST_ASSERT_NULL(iron_scope_lookup_local(scope, "Self"));
+}
+
 /* Test 5: forward reference — patch-block method declared before object decl.
  *
  * Phase 98 PATCH-03: standalone form `func Player.update()` is rejected with
@@ -636,6 +660,7 @@ int main(void) {
     RUN_TEST(test_resolve_undefined_var);
     RUN_TEST(test_resolve_undefined_var_has_suggestion);
     RUN_TEST(test_resolve_duplicate_decl);
+    RUN_TEST(test_resolve_builtin_type_names);
     RUN_TEST(test_resolve_forward_reference_method_before_object);
     RUN_TEST(test_resolve_nested_scope_lookup);
     RUN_TEST(test_resolve_block_scope_isolation);

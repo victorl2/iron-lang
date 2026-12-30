@@ -1,0 +1,15 @@
+object Stack[E] {
+    var items: [E]
+    init() {
+        self.items = []
+    }
+    func push(v: E) {
+        self.items.push(v.copy())
+    }
+}
+
+func main() {
+    val sl = shared [1, 2]
+    var st = Stack[shared [Int]]()
+    st.push(sl)
+}
