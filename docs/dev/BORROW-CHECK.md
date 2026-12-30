@@ -3929,8 +3929,12 @@ does. The order below was measured on compiled programs, and
 - The elements of a list, a tuple or an enum end in their order; the fields of
   an object in reverse order, after its own block.
 - What is read out of an unnamed list by number is a copy, and the list ends
-  there. So are what `get` returns, what an arm of a `match` binds and the
-  value in `for (k, v) in m`: they end with the use, the arm and the round.
+  there. An element that a call or a method is lent, or a part of one, stays
+  in the list, which lasts to the end of the whole expression (`USE_PLACE`,
+  #2201); `copy` reads it out. What `get` of a map returns is a copy too, as
+  are what an arm of a `match` binds and the value in `for (k, v) in m`: they
+  end with the use, the arm and the round. `get` of a list reads the element
+  where it is, as `xs[i]` does, and only what keeps it makes a copy.
 - A lambda has a copy of a `val` that it captured, which ends with the lambda.
   So has a task, but a `var` and a value of an interface it reads where they
   are.
