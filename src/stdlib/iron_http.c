@@ -3272,7 +3272,10 @@ static int64_t http_client_request(
     if (max_body_bytes < 0 || (uint64_t)max_body_bytes > (uint64_t)(SIZE_MAX - 1))
         return http_bad_argument("max_body_bytes");
     if (!valid_method(method, method_length)) return http_bad_argument("method");
-    if (!valid_request_target(method, method_length, target, target_length))
+    /* The pool connects to a single origin. The other target forms
+     * accepted by the server do not belong on this connection (#1951). */
+    if (target_length == 0 || target[0] != '/' ||
+        !valid_request_target(method, method_length, target, target_length))
         return http_bad_argument("target");
     if (!raw_headers_valid(headers, headers_length) ||
         headers_have_forbidden_framing(headers, headers_length))
