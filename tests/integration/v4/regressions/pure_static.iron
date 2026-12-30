@@ -1,0 +1,19 @@
+// Static functions, ordinary functions and native namespace calls (#2244).
+import math
+import decimal
+
+func helper(n: Int) -> Int { return n * 2 }
+
+object Money {
+    val cents: Int
+    static func of(n: Int) -> Money { return Money(n) }
+    static func round_trip(n: Int) -> Money { return Money.of(n) }
+    pure func twice() -> Money { return Money.round_trip(helper(self.cents)) }
+    pure func root() -> Float { return Math.sqrt(Float(self.cents)) }
+    pure func amount() -> Decimal { return Decimal.from_scaled(self.cents, 2) }
+}
+
+func main() {
+    val value = Money.of(4)
+    println("{value.twice().cents} {value.root()} {value.amount().to_string()}")
+}

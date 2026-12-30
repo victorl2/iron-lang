@@ -150,10 +150,12 @@ void ilsp_reader_destroy(IronLsp_Reader *r) {
     free(r);
 }
 
-void ilsp_reader_start(IronLsp_Reader *r) {
-    if (!r || r->started) return;
-    r->started = true;
-    IRON_THREAD_CREATE(r->thread, reader_thread_main, r);
+int ilsp_reader_start(IronLsp_Reader *r) {
+    if (!r) return EINVAL;
+    if (r->started) return 0;
+    int err = IRON_THREAD_CREATE(r->thread, reader_thread_main, r);
+    r->started = (err == 0);
+    return err;
 }
 
 void ilsp_reader_shutdown(IronLsp_Reader *r) {

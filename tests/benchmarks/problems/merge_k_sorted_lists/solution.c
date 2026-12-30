@@ -66,7 +66,7 @@ int main(void) {
     for (int i = 1; i < n; i++) {
         if (output[i] < output[i-1]) { sorted = 0; break; }
     }
-    printf("Merged %d elements, sorted: %s\n", n, sorted ? "yes" : "no");
+    printf("Merged %d elements, sorted: %d\n", n, sorted);
 
     long mem_before = get_memory_kb();
     int iterations = 27472;
