@@ -243,7 +243,7 @@ bool emit_prescan_split_collections(EmitCtx *ctx) {
                 const Iron_Type *t = in2->type;
                 bool list = t && t->kind == IRON_TYPE_ARRAY;
                 if (list && t->array.layout_hint && shgeti(ctx->layout_overrides, im) < 0)
-                    shput(ctx->layout_overrides, im, t->array.layout_hint);
+                    shput(ctx->layout_overrides, im, in2);
                 if (list && t->array.is_unordered)
                     shput(ctx->iface_unordered_lit, im, true);
                 else
@@ -392,7 +392,7 @@ static bool split_layout_is_declared(const Iron_IfaceEntry *entry) {
 
 static IronLayoutKind split_layout_kind(EmitCtx *ctx, const char *iface_mangled,
                                         Iron_IfaceEntry *entry, Iron_IfaceImpl *impl,
-                                        int hint, bool warn) {
+                                        const IronLIR_Instr *hint, bool warn) {
     if (split_layout_is_declared(entry)) return IRON_LAYOUT_AOS;
     if (impl->decl && (od_needs_drop(ctx, impl->decl) ||
                        od_needs_copy_fixup(ctx, impl->decl)))
@@ -406,13 +406,19 @@ static IronLayoutKind split_layout_kind(EmitCtx *ctx, const char *iface_mangled,
      * warrant the performance warning (#1604). */
     IronLayoutKind suggested = iron_layout_get_kind(&ctx->layout, iface_mangled, impl->type_name);
     if (!hint) return suggested;
-    IronLayoutKind chosen = hint == IRON_LAYOUT_HINT_SOA ? IRON_LAYOUT_SOA : IRON_LAYOUT_AOS;
-    if (warn && chosen != suggested)
-        fprintf(stderr,
-                "warning: 'layout: %s' annotation may reduce performance "
-                "-- compiler analysis suggests %s for %s. Annotation honored.\n",
-                chosen == IRON_LAYOUT_SOA ? "soa" : "aos",
-                suggested == IRON_LAYOUT_SOA ? "SoA" : "AoS", impl->type_name);
+    IronLayoutKind chosen = hint->type->array.layout_hint == IRON_LAYOUT_HINT_SOA
+        ? IRON_LAYOUT_SOA : IRON_LAYOUT_AOS;
+    if (warn && chosen != suggested) {
+        Iron_StrBuf message = iron_strbuf_create(128);
+        iron_strbuf_appendf(&message,
+            "'layout: %s' annotation may reduce performance. "
+            "Compiler analysis suggests %s for %s. Annotation honored.",
+            chosen == IRON_LAYOUT_SOA ? "soa" : "aos",
+            suggested == IRON_LAYOUT_SOA ? "SoA" : "AoS", impl->type_name);
+        iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_WARNING, IRON_WARN_LAYOUT_OVERRIDE,
+                       hint->span, iron_strbuf_get(&message), NULL);
+        iron_strbuf_free(&message);
+    }
     return chosen;
 }
 
@@ -1102,7 +1108,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
 
     bool has_literal = shgeti(ctx->iface_ordered_lit, iface_mangled) >= 0 ||
                        shgeti(ctx->iface_unordered_lit, iface_mangled) >= 0;
-    int hint = shget(ctx->layout_overrides, iface_mangled);
+    const IronLIR_Instr *hint = shget(ctx->layout_overrides, iface_mangled);
 
     /* Phase 48: For each impl type, determine which fields are used
      * across ALL collections of this interface (union semantics). */
