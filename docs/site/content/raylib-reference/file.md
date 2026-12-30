@@ -133,11 +133,11 @@ val cwd = Files.working_directory()
 
 Category: [Filesystem](#fs) · raylib: `ChangeDirectory / MakeDirectory / IsFileNameValid / GetFileModTime / GetFileLength`
 
-Mutations + metadata.<!-- unreleased --> `change_directory` returns `Result[Void, RaylibError]`. `make_directory`, `mod_time` and `length` are removed: `IO.create_dir`, which makes one directory, inside one that exists, and `IO.file_info`, whose `modified_unix` and `size` they are.<!-- /unreleased -->
+Mutations + metadata.<!-- unreleased --> `change_directory` returns `Result[Void, RaylibError]`. `make_directory`, `mod_time` and `length` are removed: `IO.make_dir(path, parents)`, which also makes missing parents when asked, and `IO.file_info`, whose `modified_unix` and `size` they are.<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron
-IO.create_dir("saves").expect("IO.create_dir")
+IO.make_dir("saves", false).expect("IO.make_dir")
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -154,12 +154,12 @@ Files.make_directory("saves")
 
 Category: [Listing](#listing) · raylib: `LoadDirectoryFiles / LoadDirectoryFilesEx / UnloadDirectoryFiles`
 
-Scan directory (flat or recursive, with optional extension filter). Pair with `unload_list`.<!-- unreleased --> Removed, with `FilePathList`: `IO.list_files(path)` returns the names, one on each line.<!-- /unreleased -->
+Scan directory (flat or recursive, with optional extension filter). Pair with `unload_list`.<!-- unreleased --> Removed, with `FilePathList`: `IO.list_dir(path)` returns a list of names in byte order.<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron
-val names = IO.list_files("tests/assets").expect("IO.list_files")
-for name in names.split("\n") { println(name) }
+val names = IO.list_dir("tests/assets").expect("IO.list_dir")
+for name in names { println(name) }
 ```
 <!-- /unreleased -->
 <!-- released:
