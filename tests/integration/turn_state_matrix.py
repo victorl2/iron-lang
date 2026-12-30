@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The matrix of #3835, #3849 and #3868: what a turn of a parallel `for` writes is up to a
+"""The matrix of #3835, #3849, #3868 and #3879: what a turn of a parallel `for` writes is up to a
 value that it reads: from a lock, an atomic, a channel, a global or an
 object behind an interface.
 
@@ -128,6 +128,25 @@ FULL = "val FULL: Channel[Int] = Channel[Int](1000000)"
 # name -> (declarations, body of the turn, statements of `main` before the loop)
 STEP = "%sobject Step {\n    val c: shared Page\n    val k: Int\n    init(c: shared Page, k: Int) {\n        self.c = c\n        self.k = k\n    }\n    drop { self.c.id = self.c.id * 2 + self.k }\n}"
 SETS = "var MODE = 0\nobject Sets {\n    val k: Int\n    init(k: Int) { self.k = k }\n    %s { MODE = 1 }\n}"
+ENDS = "object Ends {\n    val k: Int\n    init(k: Int) { self.k = k }\n    readonly func n() -> Int { return self.k }\n    drop { put(pages[self.k]) }\n}\nfunc see(d: Ends) -> Int { return d.k }"
+# Where values end (#3879): the races, each with %s for the element. With `i`
+# there the turns keep apart.
+MEET = {
+    "drop of a list that is pushed to": (ENDS, "var ds = [Ends(%s)]\nds.push(Ends(%s))", 16),
+    "drop of two values without a name": (ENDS, "val n = see(Ends(%s)) + see(Ends(%s))", 16),
+    "put after a method of a value without a name": (ENDS, "val n = Ends(%s).n()\nput(pages[%s])", 16),
+    "drop of a handle with two names": (ENDS, "val a = shared Ends(%s)\nval b = a", 8),
+    "drop of a part of a tuple": (ENDS, "val t = (Ends(%s), 1)\nval (d, n) = t", 16),
+    "drop of what a task returns": (ENDS, 'val h = spawn("t") { return Ends(%s) }\nval d = await h', 8),
+    "drop of what a task returns to nobody": (ENDS, 'val h = spawn("t") { return Ends(%s) }', 8),
+    "drop in a map entry": (ENDS, "var m: Map[Int, shared Ends] = Map()\nm.put(1, shared Ends(%s))", 8),
+    "put after a break over a map": ("", "var m: Map[Int, Int] = Map()\nfor k in range(4) { m.put(k + i * 8, k) }\nvar n = 0\nfor k in m.keys() {\n    n = k\n    break\n}\nif n < 99 { put(pages[%s]) }", 8),
+    "put after a search in a map": ("", "var m: Map[Int, Int] = Map()\nfor k in range(5) { m.put(k, k) }\nvar n = 9\nfor k in m.keys() {\n    if k == 3 {\n        n = k\n        break\n    }\n}\nif n == 3 { put(pages[%s]) }", 8),
+    "closure in a map": ("", "var m: Map[Int, func() -> Int] = Map()\nm.put(1, func() -> Int { return %s })\nval f = m.get(1)\nput(pages[f()])", 8),
+    "closure in a list": ("", "val fs = [func() -> Int { return 0 }, func() -> Int { return %s }]\nput(pages[fs[1]()])", 8),
+    "task with a channel of the turn": ("", 'val q: Channel[Int] = Channel[Int](1)\nval h = spawn("t") { q.send(%s) }\nawait h\nput(pages[q.recv()])', 8),
+}
+OUTER = STEP % "" + "\nobject Outer {\n    val c: shared Page\n    val k: Int\n    drop { %s }\n}"
 RACES = {
     # What a lock holds, and a turn changes.
     "lock equal": ("", "if M.lock().get() == 0 { bump() }\nM.lock().set(1)"),
@@ -430,26 +449,39 @@ OWN = {
     "long loop": ("", "for r in range(100000) { if page.id == 1 { put(pages[i % 2]) } }\nput(pages[i])", 8),
     "two questions": ("", "var at = page.id + 1\nif page.id == 5 { at = 0 }\nif not (at < 0) { put(pages[i * at % 8]) }", 8, "", "page.id = i0()"),
     "copy block of a map": ("object Cp {\n    var c: Int\n    init(c: Int) { self.c = c }\n    copy { self.c += 100 }\n}", "var m: Map[Int, Cp] = Map()\nm.put(1, Cp(1))\nif m.get(1).c == 1 { put(pages[i % 2]) } else { put(pages[i]) }", 8),
+    "drop block with a value of its own": (OUTER % "val s = Step(self.c, self.k)", "val c = shared Page(0)\nif true { val o = Outer(c, i) }\nput(pages[c.id])", 8),
+    "drop block with a list of its own": (OUTER % "val s = [Step(self.c, self.k)]", "val c = shared Page(0)\nif true { val o = Outer(c, i) }\nput(pages[c.id])", 8),
+    "drop block with a value without a name": (OUTER % "Step(self.c, self.k)", "val c = shared Page(0)\nif true { val o = Outer(c, i) }\nput(pages[c.id])", 8),
+    "drop block behind a function": (OUTER % "val s = Step(self.c, self.k)" + "\nfunc go(c: shared Page, i: Int) { val o = Outer(c, i) }", "val c = shared Page(0)\ngo(c, i)\nput(pages[c.id])", 8),
 }
+# With the body written in the loop. The checked modes report `d` there
+# (E0379), a build without the checker does not, and must still look further.
+HELD = "object Log {\n    var n: Int\n    init() { self.n = 1 }\n}\nobject Held {\n    val c: shared Log\n    val k: Int\n    init(c: shared Log, k: Int) {\n        self.c = c\n        self.k = k\n    }\n}\nobject Maybe {\n    var n: Int\n    var o: Held?\n    init() {\n        self.n = 0\n        self.o = null\n    }\n}\nobject Loudly impl Loud {\n    val c: shared Log\n    val k: Int\n    readonly func shout() {}\n}\nfunc other(i: Int) { put(pages[%s]) }"
+INLINE = "val c = shared Log()\nval d = Held(c, 1)\nother(i)"
+RACES["beside a value that only the checked modes report"] = (HELD % "i % 2", INLINE, "", True)
+OWN["beside a value that only the checked modes report"] = (HELD % "i", INLINE, 8, "", "", True)
+for name, (decls, body, count) in MEET.items():
+    RACES[name] = (decls, body.replace("%s", "i % 2"))
+    OWN[name] = (decls, body.replace("%s", "i"), count)
 
 
 def indent(text, n):
     return "\n".join(" " * n + line if line else line for line in text.split("\n"))
 
 
-def program(decls, body, before=""):
+def program(decls, body, before="", inline=False):
     return (HEAD + "func i0() -> Int { return 0 }\n" + (decls + "\n" if decls else "") +
-            "func turn(i: Int) {\n%s\n}\nfunc main() {\n" % indent(body, 4) + (indent(before, 4) + "\n" if before else "") +
-            '    for i in range(8) parallel { turn(i) }\n    println("{total()}")\n}\n')
+            "func turn(i: Int) {\n%s\n}\nfunc main() {\n" % indent("" if inline else body, 4) + (indent(before, 4) + "\n" if before else "") +
+            '    for i in range(8) parallel {\n%s\n    }\n    println("{total()}")\n}\n' % (indent(body, 8) if inline else "        turn(i)"))
 
 
 def cells():
     out = []
     for name, c in RACES.items():
-        out.append((name, "race", program(c[0], c[1], c[2] if len(c) > 2 else ""), None))
+        out.append((name, "race", program(c[0], c[1], c[2] if len(c) > 2 else "", len(c) > 3), None))
     for name, c in OWN.items():
         out.append((name, "own", program("\n".join(x for x in (c[0], c[3] if len(c) > 3 else "") if x), c[1],
-                                         c[4] if len(c) > 4 else ""), c[2]))
+                                         c[4] if len(c) > 4 else "", len(c) > 5), c[2]))
     return out
 
 

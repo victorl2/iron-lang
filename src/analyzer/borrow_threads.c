@@ -7253,9 +7253,10 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
                 /* The turns first: what they find is an error on every
                  * build, and what a capture alone shows is one in the
                  * checked modes. One report per loop. */
-                int before = c->fn->violations;
+                int before = c->fn->violations, always = iron_borrow_violations_always(c->fn);
                 bool compared = check_turns(c, node);
-                bool told = c->fn->violations != before;
+                /* (one that only the checked modes print tells the others nothing) */
+                bool told = iron_borrow_violations_always(c->fn) != always;
                 if (c->fn->violations == before)
                     check_captures(c, node, f->pfor_captures, f->pfor_capture_count);
                 /* What the turns do to globals through the code they
