@@ -55,6 +55,11 @@ typedef enum {
 #define IRON_BORROW_HANDS_OUT_OF    ((uint64_t)1 << 61)   /* the result is a handle found in it */
 #define IRON_BORROW_ANY_FIELD "*"
 #define IRON_BORROW_HANDS_SLOTS     61
+/* The bit of a parameter in `hands`, `receives` and `sends`: the last one is
+ * shared by every parameter past it. */
+static inline uint64_t iron_borrow_hands_bit(int slot) {
+    return slot < 0 ? 0 : (uint64_t)1 << (slot < IRON_BORROW_HANDS_SLOTS ? slot : IRON_BORROW_HANDS_SLOTS - 1);
+}
 /* The steps kept of a place that is read through a handle, and the places
  * kept of one parameter: past either, anything beneath. */
 #define IRON_BORROW_READ_ITEM  "[]"

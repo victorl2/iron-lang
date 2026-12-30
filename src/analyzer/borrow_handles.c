@@ -444,11 +444,7 @@ static void call_of(const Handles *h, const Iron_Node *n, Call *c) {
             arrput(c->args, ((Arg){ args[i], c->s ? iron_borrow_summary_slot(c->s, c->decl, first + i - skip) : -1 }));
 }
 
-/* The bit of a parameter in `hands`: the last one is shared by every
- * parameter past it. */
-static uint64_t slot_bit(int slot) {
-    return slot < 0 ? 0 : (uint64_t)1 << (slot < IRON_BORROW_HANDS_SLOTS ? slot : IRON_BORROW_HANDS_SLOTS - 1);
-}
+static uint64_t slot_bit(int slot) { return iron_borrow_hands_bit(slot); }
 
 /* ── Reading the body ────────────────────────────────────────────────────── */
 
@@ -2428,6 +2424,28 @@ static bool global_matters(const Iron_Node *d, const char *name, bool is_var) {
     /* A pointer to it is another name for it. */
     return is_var && (t->kind == IRON_TYPE_OBJECT || t->kind == IRON_TYPE_ARRAY || t->kind == IRON_TYPE_TUPLE ||
                       t->kind == IRON_TYPE_ENUM);
+}
+
+static bool sends_visit(Iron_Visitor *v, Iron_Node *n) {
+    bool *sends = v->ctx;
+    const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    if (mc && mc->object && mc->method && iron_channel_sends(mc->method) && is_channel(type_of(mc->object)) &&
+        leads_to_channel(type_of(mc->object)))
+        *sends = true;
+    return !*sends;
+}
+
+bool iron_borrow_channel_sends_matter(const Iron_Program *program) {
+    bool sends = false;
+    Iron_Visitor v = { &sends, sends_visit, NULL };
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total && !sends; i++) {
+        const Iron_Node *d = program->decls[i];
+        const char *name = d && d->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)d)->name : NULL;
+        /* (Nothing calls `main`.) */
+        if (d && !(name && strcmp(name, "main") == 0)) iron_ast_walk(program->decls[i], &v);
+    }
+    return sends;
 }
 
 bool iron_borrow_handles_matter(const Iron_Program *program) {

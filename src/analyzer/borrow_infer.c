@@ -311,7 +311,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     /* Pop callees first on the initial walk. Only pending nodes occupy
      * the worklist. Each revisit follows growth in a finite set of facts. */
     for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
-    bool handles = iron_borrow_handles_matter(program);
+    bool handles = iron_borrow_handles_matter(program) || iron_borrow_channel_sends_matter(program);
     bool items = iron_borrow_items_matter(program);
     while (arrlen(queue) > 0) {
         if (cancel_flag && atomic_load(cancel_flag)) break;

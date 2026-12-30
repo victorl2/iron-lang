@@ -9,6 +9,10 @@
  * the program has a global that can be written or that holds a handle, or
  * is a library, whose consumers may have one. Asked once for a program. */
 bool iron_borrow_handles_matter(const Iron_Program *program);
+/* Does a function that another may call send objects on a channel? What it
+ * sends, and what it takes out, are then the caller's to know (`sends`,
+ * `receives`), in a program with no such global too (#3962). */
+bool iron_borrow_channel_sends_matter(const Iron_Program *program);
 
 /* Adds to the summary `own` of `decl`, a function or a method with a body,
  * what its body does with handles it was given or read from globals: the
