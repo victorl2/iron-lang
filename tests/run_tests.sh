@@ -183,6 +183,12 @@ trap 'rm -rf "${WORK_DIR}"' EXIT
 
 shopt -s nullglob
 
+# A mismatch may start past the first lines of a long fixture. Keep the
+# differing lines for the first-pass report even if the retry passes.
+output_diff() {
+    diff -u -L expected -L actual <(printf '%s\n' "$1") <(printf '%s\n' "$2") || :
+}
+
 # Phase 93 multi-file integration fixtures: directory-shaped fixtures under
 # tests/integration/multi_file/<case>/ with N >= 1 .iron files plus a sibling
 # `expected` file (no leading dot — there is no <name>.iron to pair against).
@@ -264,8 +270,7 @@ if [ -z "${IRON_TEST_ONE:-}" ] && [ "${CATEGORY}" = "integration" ] && [ -d "${T
             PASS=$((PASS + 1))
         else
             echo "[FAIL]"
-            echo "  Expected: $(head -5 <<< "${expected}")"
-            echo "  Actual:   $(head -5 <<< "${actual}")"
+            output_diff "${expected}" "${actual}"
             FAIL=$((FAIL + 1))
         fi
     done
@@ -369,8 +374,7 @@ noopt_parity_check() {
     got=$("${dir}/${name}" 2>&1) || true
     if [ "${got}" != "${want}" ]; then
         echo "[FAIL] (--no-optimize output differs)"
-        echo "  Expected: $(head -5 <<< "${want}")"
-        echo "  Actual:   $(head -5 <<< "${got}")"
+        output_diff "${want}" "${got}"
         return 1
     fi
     [ -n "${rc_dir}" ] && iron_rc_record "${rc_dir}" "${key_file}"
@@ -623,13 +627,11 @@ run_one_fixture() {
     else
         if [ -n "${expected_pass_after}" ] && classify_xfail "${expected_pass_after}"; then
             echo "[XFAIL] (output mismatch; expected-pass-after: phase-${expected_pass_after})"
-            echo "  Expected: $(head -5 <<< "${expected}")"
-            echo "  Actual:   $(head -5 <<< "${actual}")"
+            output_diff "${expected}" "${actual}"
             echo XFAIL > "${RESULT_FILE}"
         else
             echo "[FAIL]"
-            echo "  Expected: $(head -5 <<< "${expected}")"
-            echo "  Actual:   $(head -5 <<< "${actual}")"
+            output_diff "${expected}" "${actual}"
             echo FAIL > "${RESULT_FILE}"
         fi
     fi
