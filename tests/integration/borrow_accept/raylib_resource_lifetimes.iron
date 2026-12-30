@@ -1,6 +1,12 @@
+import io
 import raylib
 
 -- A readonly parameter can lend the same owner to a second binding.
+func bytes_of(path: String) -> [UInt8] {
+    var data = IO.read_file(path).expect("IO.read_file")
+    return data.bytes().to_list()
+}
+
 func red_channel(image: Image) -> UInt8 {
     return image.get_color(Int32(0), Int32(0)).r
 }
@@ -20,7 +26,7 @@ func devices(font_path: String, model_path: String) {
     shader.unload()
     target.unload()
 
-    val bytes = Files.load_data(font_path)
+    val bytes = bytes_of(font_path)
     val glyphs = Font.load_data(bytes, Int32(16), [Int32(65)], Int32(0)).expect("Font.load_data")
     println("{glyphs.len()}")
     Font.unload_data(glyphs)
@@ -28,8 +34,10 @@ func devices(font_path: String, model_path: String) {
     val font = Font.load(font_path).expect("Font.load")
     val glyph = font.get_glyph_info(Int32(65))
     font.unload()
-    println("{glyph.image.width}")
-    glyph.image.unload()
+    if glyph != null {
+        println("{glyph.image.width}")
+        glyph.image.unload()
+    }
 
     val mesh = Mesh.cube(Float32(1), Float32(1), Float32(1))
     println("{mesh.vertexCount}")

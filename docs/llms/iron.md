@@ -777,15 +777,16 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | `url` | | URL parsing and encoding |
 | <!-- unreleased -->`testing` | `Gen`, `Testing` | generated input for `test` blocks: `int(min, max)`, `bool()`, `float(min, max)`, `string(min_len, max_len)`, `bytes(min_len, max_len)`, `pick(items)`, `list(min_len, max_len, item)`; `Region.begin(name)`, `Region.end(name)` mark what `iron test --allocations` counts (see Tests); `Testing.check_hashable(samples)` fails a test when a short list of sample keys breaks a law of `Hashable` (`equals` reflexive, symmetric, transitive; equal keys have equal hashes)<!-- /unreleased --> |
 | `decimal` | `Decimal` | exact decimal numbers for money: `Decimal.parse(text)` (a `Result` with a `ParseError`), `from_int`, `from_scaled(units, scale)`; `add`, `sub`, `mul` exact, `mul_to(b, scale, mode)`, `div(b, scale, mode)`, `round`, `rescale` with a `RoundingMode` (`HalfEven`, `HalfUp`, `TowardZero`, `Floor`, `Ceiling`); a result that does not fit is `Err(DecimalError.Overflow)`; a zero divisor is `Err(DecimalError.DivisionByZero)`, never a panic; `compare`, `equals` (`1.0` equals `1.00`), usable as a `Map` key; no operators: `a.add(b)` |
-| <!-- unreleased -->`compress` | `Zstd`, `Gzip`, `Lz4` | compression in the formats of the reference tools, the same members on each: `Zstd.compress(data, level)` and `Zstd.decompress(data)` on whole buffers (binary data is a `String`); `Zstd.open(path)` gives a `shared CompressReader` that decodes a file piece by piece (`read(max_bytes)`, `""` at the end; `read_line()`, `null` after the last line), `Zstd.create(path, level)` a `shared CompressWriter` (`write(data)`, then `finish()`, without which the archive is incomplete); `reader(file)` and `writer(file, level)` work on an open `FileHandle`. Every failure is a `Result` with a `CompressError` (`Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(text)`, `TooLarge(limit)`, `OutOfMemory`, `Io(IOError)`); `Compress.describe(e)` gives its text. Levels: zstd 1 to 22, gzip 1 to 9, lz4 1 to 12. The format is always named by the program: nothing is detected from a file's name or content. Not available for the web target<!-- /unreleased --> |
+| <!-- unreleased -->`compress` | `Zstd`, `Gzip`, `Zlib`, `Lz4` | compression in the formats of the reference tools, the same members on each: `Zstd.compress(data, level)` and `Zstd.decompress(data)` on whole buffers (binary data is a `String`); `Zstd.open(path)` gives a `shared CompressReader` that decodes a file piece by piece (`read(max_bytes)`, `""` at the end; `read_line()`, `null` after the last line), `Zstd.create(path, level)` a `shared CompressWriter` (`write(data)`, then `finish()`, without which the archive is incomplete); `reader(file)` and `writer(file, level)` work on an open `FileHandle`. Every failure is a `Result` with a `CompressError` (`Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(text)`, `TooLarge(limit)`, `OutOfMemory`, `Io(IOError)`); `Compress.describe(e)` gives its text. Levels: zstd 1 to 22, gzip and zlib 1 to 9, lz4 1 to 12. `Zlib` reads exactly one zlib stream (RFC 1950): bytes after it are `Corrupt`. `Lz4` also works without a `String` or a copy, from a `Bytes` into a `ViewMut[UInt8]` of the program: `Lz4.compress_block(data, out)` and `Lz4.decompress_block(data, out)` for a bare block, `Lz4.compress_frame(data, out)` and `Lz4.decompress_frame(data, out)` for a frame, each `Result[Int, CompressError]` with the number of bytes written; `Lz4.block_bound(length)` and `Lz4.frame_bound(length)` are the lengths of `out` that are always enough, and `TooLarge(out.len())` says that `out` is too short. `Zlib.compress_into(data, level, out)`, `Zlib.decompress_into(data, out)` and `Zlib.bound(length)` are the same for a zlib stream. The format is always named by the program: nothing is detected from a file's name or content. Not available for the web target<!-- /unreleased --> |
 | <!-- unreleased -->`binary` | `Binary` | the numbers of a binary record: `Binary.read_u32_le(bytes, offset)` gives a `Result` with a `BinaryError` (`Truncated(offset, required, remaining)`, `NegativeOffset(offset, required)`), never a padded number; `Binary.write_u32_le(out, value)` appends the exact bits to a `StringBuilder`; the same for `i16`, `u16`, `i32`, `u32`, `i64` (`Int`), `u64`, `f32`, `f64` (`Float`), each with `_le` and `_be`. `bytes` is lent a `String`, a `[UInt8]` or a slice<!-- /unreleased --> |
-| `json` | `Json` | JSON values, `parse`, `to_string`, `JsonWriter`, `JsonReader`<!-- unreleased -->: `JsonReader.parse(text)` checks the whole text first (the default); `JsonReader.stream(text)` gives values before the rest is checked, and `finish()` has to be called and its `Result` used on every way out (`E0315`, `E0316`); `key_bytes()` and `string_bytes()` lend text until the next step<!-- /unreleased --> |
+| `json` | `Json` | JSON values, `parse`, `to_string`, `JsonWriter`, `JsonReader`<!-- unreleased -->: `JsonReader.parse(text)` checks the whole text first (the default); `JsonReader.stream(text)` gives values before the rest is checked, and `finish()` has to be called and its `Result` used on every way out (`E0315`, `E0316`); `key_bytes()` and `string_bytes()` lend text until the next step; `Json.decode[T](text)` reads into objects that say `impl JsonDecodable`<!-- /unreleased --> |
 | <!-- unreleased -->`regex` | `Regex` | regular expressions in linear time (an engine in safe Iron; no backreferences, no look-around), the first match the pattern prefers as in Perl: `Regex.compile(pattern)` for UTF-8 text and `Regex.compile_bytes(pattern)` for bytes, each a `Result` with a `RegexError` (`Invalid(at, text)`, `Unsupported(at, text)`, `TooLarge(at, text)`; `Regex.describe(e)`); `is_match(text)`, `find(text)` (a `RegexMatch?` with `start`, `end` in bytes and `text(source)`), `find_from(text, start)`, `find_after(text, m)`, `find_all(text)`, `captures(text)` and `captures_all(text)` (`get(i)`, `named(name)`, each a `RegexMatch?`), `replace(text, "$1")`, `replace_first`, `split(text)`; `Regex.escape(text)`. Write `\\d\{4}` in a string for `\d{4}`. `\w`, `\d`, `\s`, `\b` are ASCII; `\p{Lu}` takes a Unicode general category<!-- /unreleased --> |
+| <!-- unreleased -->`sqlite` | `Database` | experimental: reads SQLite 3 files, no SQL and no writing yet. `Database.open(path)`, `open_immutable(path)` and `from_bytes(image)` give a `Result[shared Database, DbError]`; `db.tables()`, `db.indexes()`; `var rows = try db.scan("trades")`, `while try rows.next() { … }`; `rows.int(i)`, `float(i)`, `text(i)`, `blob(i)` are a `Result` of an optional (`null` for NULL), `int_or(i, d)`, `float_or`, `text_or` take a value for NULL, `rows.value(i)` a `DbValue`; `rows.seek(rowid)`, `rows.rowid()`; `Database.describe(e)`. A scan holds a read lock until the `DbRows` ends<!-- /unreleased --> |
 | `crypto` | `Crypto`, `Hasher` | SHA-1/2/3, MD5, HMAC, HKDF, PBKDF2, scrypt, `hash_password` / `verify_password`, `random_bytes`, `random_token`, AES-256-GCM and ChaCha20-Poly1305 (`encrypt` / `decrypt`), RSA-OAEP |
 | `encoding` | `Hex`, `Base64` | hex and base64 (standard and URL-safe) |
 | `mysql` | `Mysql` | MySQL/MariaDB client: connections, prepared statements, typed results, a thread-safe pool ([guide](../mysql.md)) |
 | `ml` | | tensors and automatic differentiation backed by LibTorch ([guide](../ml.md)) |
-| `raylib` | | graphics, input, audio (ships with the compiler)<!-- unreleased -->; opening the window or the sound device, the loaders and the writers return a `Result` with a `RaylibError`: `Window.init(800, 600, "game").expect("the window")`, `Texture.load(path)`, `Image.load_anim(path)` (the image and its frames)<!-- /unreleased --> |
+| `raylib` | | graphics, input, audio (ships with the compiler)<!-- unreleased -->; opening the window or the sound device, the loaders and the writers return a `Result` with a `RaylibError`: `Window.init(800, 600, "game").expect("the window")`, `Texture.load(path)`, `Image.load_anim(path)` (the image and its frames); a lookup returns `T?` (`Shader.get_location(name)`, `Window.get_clipboard_text()`), and an index or an offset outside its range stops the program; files, base64 and strings are those of `io`, `encoding` and `String`<!-- /unreleased --> |
 
 <!-- unreleased -->
 Random numbers that must repeat come from a `RandomStream`, not from
@@ -915,6 +916,47 @@ func main() {
 ```output
 8 {"id":7,"tags":["a","b"]}
 ```
+<!-- unreleased -->
+To read JSON into objects, write `impl JsonDecodable` on each type and nothing
+else, and call `Json.decode[T](text)`: a `Result[T, JsonDecodeError]`, where
+`Json.describe_decode(e)` lists every field that is wrong with its path. The
+key is the name of the field, or `NAME` in a `//json:NAME` directive;
+`//json:skip` leaves a field out. Unknown keys are ignored, `T?` may be absent
+or null, and an `init` without parameters gives defaults. Fields may be
+numbers, `String`, `Bool`, `Json`, other `JsonDecodable` types, and `[T]`,
+`Map[String, T]` and `T?` of them; for an enum, write `read_json` on an object
+that holds it.
+
+```iron
+import json
+
+object Leg impl JsonDecodable {
+    val price: Float
+}
+
+object Order impl JsonDecodable {
+    val id: Int
+    val placed_at: String   //json:placedAt
+    val note: String?
+    val legs: [Leg]
+}
+
+func main() {
+    for text in ["\{\"id\":7,\"placedAt\":\"now\",\"legs\":[\{\"price\":2}]}", "\{\"id\":7,\"legs\":[\{}]}"] {
+        match Json.decode[Order](text) {
+            Result.Ok(order) -> println("{order.placed_at} {order.legs[0].price}")
+            Result.Err(e) -> println(Json.describe_decode(e))
+        }
+    }
+}
+```
+
+```output
+now 2
+$.legs[0].price: missing
+$.placedAt: missing
+```
+<!-- /unreleased -->
 
 ```iron
 import io

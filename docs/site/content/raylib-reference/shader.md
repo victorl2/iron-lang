@@ -1,4 +1,4 @@
-<!-- doctest-imports: raylib -->
+<!-- doctest-imports: raylib io -->
 <!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Shader reference**
 >
@@ -35,8 +35,8 @@ Load shader from inline GLSL strings. Useful for embedded/codegen'd shaders.<!--
 
 <!-- unreleased -->
 ```iron
-val vs_src = Files.load_text("assets/effect.vs")
-val fs_src = Files.load_text("assets/effect.fs")
+val vs_src = IO.read_file("assets/effect.vs").expect("IO.read_file")
+val fs_src = IO.read_file("assets/effect.fs").expect("IO.read_file")
 val s = Shader.load_from_memory(vs_src, fs_src).expect("Shader.load_from_memory")
 ```
 <!-- /unreleased -->
@@ -77,12 +77,13 @@ if Shader.is_valid(fx_invert) { Shader.unload(fx_invert) }
 
 Category: [Locations](#location) · raylib: `GetShaderLocation`
 
-Resolve a uniform by name. Returns -1 if the uniform doesn't exist; raylib ignores `set_value` calls at -1.
+Resolve a uniform by name. Returns -1 if the uniform doesn't exist; raylib ignores `set_value` calls at -1.<!-- unreleased --> Returns `Int32?`: `null` for a uniform the shader does not use.<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron
 val fx_invert = Shader.load("", "assets/invert.fs").expect("Shader.load")
 val loc_intensity = Shader.get_location(fx_invert, "u_intensity")
+if loc_intensity != null { println("u_intensity is at {loc_intensity}") }
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -98,12 +99,13 @@ val loc_intensity = Shader.get_location(fx_invert, "u_intensity")
 
 Category: [Locations](#location) · raylib: `GetShaderLocationAttrib`
 
-Resolve per-vertex attribute by name (for custom mesh layouts).
+Resolve per-vertex attribute by name (for custom mesh layouts).<!-- unreleased --> Returns `Int32?`: `null` for an attribute the shader does not use.<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron
 val shader = Shader.load("", "assets/effect.fs").expect("Shader.load")
 val attr = Shader.get_location_attrib(shader, "a_custom")
+if attr != null { println("a_custom is at {attr}") }
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -125,7 +127,7 @@ Manually set one of the 30 built-in shader locations in `Shader.locs[]`. Rare �
 ```iron
 val shader = Shader.load("", "assets/effect.fs").expect("Shader.load")
 val loc = Shader.get_location(shader, "u_value")
-Shader.set_location(shader, ShaderLocationIndex.MATRIX_MODEL, loc)
+if loc != null { Shader.set_location(shader, ShaderLocationIndex.MATRIX_MODEL, loc) }
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -152,7 +154,7 @@ val fx_invert = Shader.load("", "assets/invert.fs").expect("Shader.load")
 val loc_intensity = Shader.get_location(fx_invert, "u_intensity")
 -- Float32(1.0) IEEE-754 LE = [0x00, 0x00, 0x80, 0x3F]
 val intensity_bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(128), UInt8(63)]
-Shader.set_value(fx_invert, loc_intensity, intensity_bytes, ShaderUniformDataType.FLOAT)
+if loc_intensity != null { Shader.set_value(fx_invert, loc_intensity, intensity_bytes, ShaderUniformDataType.FLOAT) }
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -177,8 +179,9 @@ Uniform array setter — write `count` elements of `data_type` starting at `loc`
 ```iron
 val shader = Shader.load("", "assets/effect.fs").expect("Shader.load")
 val loc = Shader.get_location(shader, "u_value")
-val packed: [UInt8] = Files.load_data("assets/colors.bin")
-Shader.set_value_v(shader, loc, packed, ShaderUniformDataType.VEC4, Int32(4))
+var data = IO.read_file("assets/colors.bin").expect("IO.read_file")
+val packed = data.bytes().to_list()
+if loc != null { Shader.set_value_v(shader, loc, packed, ShaderUniformDataType.VEC4, Int32(4)) }
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -202,7 +205,7 @@ Matrix-typed uniform (mat4).
 ```iron
 val shader = Shader.load("", "assets/effect.fs").expect("Shader.load")
 val loc_model = Shader.get_location(shader, "matModel")
-Shader.set_value_matrix(shader, loc_model, Matrix.identity())
+if loc_model != null { Shader.set_value_matrix(shader, loc_model, Matrix.identity()) }
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -226,7 +229,7 @@ Bind a sampler2D uniform to a texture handle.
 val shader = Shader.load("", "assets/effect.fs").expect("Shader.load")
 val loc_bg = Shader.get_location(shader, "u_background")
 val background_tex = Texture.load("assets/background.png").expect("Texture.load")
-Shader.set_value_texture(shader, loc_bg, background_tex)
+if loc_bg != null { Shader.set_value_texture(shader, loc_bg, background_tex) }
 ```
 <!-- /unreleased -->
 <!-- released:

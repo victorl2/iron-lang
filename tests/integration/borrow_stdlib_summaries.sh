@@ -10,14 +10,14 @@ IRONC="$1"
 TESTS="$2"
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Stubs with a declared summary: 358 in all. all_modules.iron sees the 28
-# outside raylib; raylib.iron sees raylib's 330 (callbacks, resource consumption,
+# Stubs with a declared summary: 356 in all. all_modules.iron sees the 28
+# outside raylib; raylib.iron sees raylib's 328 (callbacks, resource consumption,
 # and main-thread calls) and those 28 less the 4 of json,
 # which it does not import (the two cannot share a file).
 # docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
 # tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
 DECLARED_ALL=28
-DECLARED_RAYLIB=359
+DECLARED_RAYLIB=357
 
 report() {
     local f="$1" out
@@ -102,4 +102,4 @@ n="$(count_declared "${rows}")"
     fail "${n} standard library stubs declare a summary with raylib, expected ${DECLARED_RAYLIB}"
 }
 
-echo "borrow_stdlib_summaries OK (${DECLARED_ALL} + 330 declared)"
+echo "borrow_stdlib_summaries OK (${DECLARED_ALL} + 328 declared)"

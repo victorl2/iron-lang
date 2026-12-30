@@ -121,31 +121,20 @@ func main() -> Int32 {
     val cp_str = Text.codepoint_to_utf8(Int32(65))
     print("TEXT-12: 7 UTF-8 / codepoint calls exercised")
 
--- ── TEXT-13: String utilities — 16 core + 3 format overloads ──
-    val copied = Text.copy("hello")
-    val equal = Text.is_equal("hello", "hello")
-    val len = Text.length("hello")
+-- ── TEXT-13: String utilities and 3 format overloads ──
     val fmt_i = Text.format_i("%d", Int32(42))
     val fmt_f = Text.format_f("%.2f", Float32(3.14))
     val fmt_s = Text.format_s("[%s]", "hi")
-    val sub = Text.subtext("hello world", Int32(6), Int32(5))
-    val repl = Text.replace("hello world", "world", "raylib")
     val ins = Text.insert("helloworld", " ", Int32(5))
-    val split_parts = Text.split("a,b,c", ",")
-    val joined = Text.join(split_parts, " | ")
     val idx = Text.find_index("hello world", "world")
-    val upper = Text.to_upper("hello")
-    val lower = Text.to_lower("HELLO")
     val pascal = Text.to_pascal("hello world")
     val snake = Text.to_snake("HelloWorld")
     val camel = Text.to_camel("hello_world")
-    val int_v = Text.to_integer("42")
-    val float_v = Text.to_float("3.14")
-    print("TEXT-13: 19 Text.* string utilities exercised (Text.append omitted)")
+    print("TEXT-13: 8 Text.* string utilities exercised")
 
     Draw.end()
 
-    glyph_info.image.unload()
+    if glyph_info != null { glyph_info.image.unload() }
     Font.unload(f)
 
     Window.close()
@@ -172,25 +161,14 @@ func main() -> Int32 {
     val _k18 = step2
     val _k19 = roundtrip
     val _k20 = cp_str
-    val _k21 = copied
-    val _k22 = equal
-    val _k23 = len
     val _k24 = fmt_i
     val _k25 = fmt_f
     val _k26 = fmt_s
-    val _k27 = sub
-    val _k28 = repl
     val _k29 = ins
-    val _k30 = split_parts.len()
-    val _k31 = joined
     val _k32 = idx
-    val _k33 = upper
-    val _k34 = lower
     val _k35 = pascal
     val _k36 = snake
     val _k37 = camel
-    val _k38 = int_v
-    val _k39 = float_v
 
     print("PHASE 67 SMOKE: ALL TEXT-01..13 CALL SITES EXERCISED")
     return Int32(0)

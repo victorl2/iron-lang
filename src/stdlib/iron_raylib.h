@@ -360,13 +360,6 @@ struct Iron_Music {
     void                   *_ctxData;
 };
 
-/* FilePathList — `_paths` has the place of raylib's `char **paths` and is
- * the number of the list in the table of iron_raylib.c, not an address. */
-struct Iron_FilePathList {
-    unsigned int count;
-    void        *_paths;
-};
-
 /* ════════════════════════════════════════════════════════════════════
  * Shim wrapper function prototypes — added by Phases 61–72.
  * Phase 60 declares no functions; the file is populated incrementally
@@ -450,18 +443,18 @@ struct Iron_Vector2 Iron_window_get_window_scale_dpi(void);
 /* Monitor enumeration (WIN-06) */
 int32_t Iron_window_get_monitor_count(void);
 int32_t Iron_window_get_current_monitor(void);
-struct Iron_Vector2 Iron_window_get_monitor_position(int32_t monitor);
-int32_t Iron_window_get_monitor_width(int32_t monitor);
-int32_t Iron_window_get_monitor_height(int32_t monitor);
-int32_t Iron_window_get_monitor_physical_width(int32_t monitor);
-int32_t Iron_window_get_monitor_physical_height(int32_t monitor);
-int32_t Iron_window_get_monitor_refresh_rate(int32_t monitor);
-Iron_String Iron_window_get_monitor_name(int32_t monitor);
+struct Iron_Vector2 Iron_window__get_monitor_position(int32_t monitor);
+int32_t Iron_window__get_monitor_width(int32_t monitor);
+int32_t Iron_window__get_monitor_height(int32_t monitor);
+int32_t Iron_window__get_monitor_physical_width(int32_t monitor);
+int32_t Iron_window__get_monitor_physical_height(int32_t monitor);
+int32_t Iron_window__get_monitor_refresh_rate(int32_t monitor);
+Iron_String Iron_window__get_monitor_name(int32_t monitor);
 
 /* Clipboard (WIN-07) */
-Iron_String Iron_window_get_clipboard_text(void);
+Iron_String Iron_window__get_clipboard_text(void);
 void Iron_window_set_clipboard_text(Iron_String text);
-struct Iron_Image Iron_window_get_clipboard_image(void);
+struct Iron_Image Iron_window__get_clipboard_image(void);
 
 /* Screenshot (WIN-09) */
 bool Iron_window__take_screenshot(Iron_String filename);
@@ -504,7 +497,7 @@ bool    Iron_keyboard_is_released(int32_t key);
 bool    Iron_keyboard_is_up(int32_t key);
 int32_t Iron_keyboard_get_pressed(void);     /* returns KeyboardKey ordinal or 0 (NULL) */
 int32_t Iron_keyboard_get_char_pressed(void); /* returns unicode codepoint or 0 — NOT an enum */
-Iron_String Iron_keyboard_get_name(int32_t key); /* "" for a key that types nothing */
+Iron_String Iron_keyboard__get_name(int32_t key); /* nothing for a key that types nothing */
 void    Iron_keyboard_set_exit_key(int32_t key);
 
 /* Mouse (INPUT-04, INPUT-05, INPUT-06, INPUT-07) */
@@ -525,7 +518,7 @@ void                 Iron_mouse_set_cursor(int32_t cursor);
 
 /* Gamepad (INPUT-08, INPUT-09, INPUT-10) */
 bool         Iron_gamepad_is_available(int32_t gamepad);
-Iron_String  Iron_gamepad_get_name(int32_t gamepad);
+Iron_String  Iron_gamepad__get_name(int32_t gamepad);
 bool         Iron_gamepad_is_button_pressed(int32_t gamepad, int32_t button);
 bool         Iron_gamepad_is_button_down(int32_t gamepad, int32_t button);
 bool         Iron_gamepad_is_button_released(int32_t gamepad, int32_t button);
@@ -569,12 +562,7 @@ float                Iron_gestures_get_pinch_angle(void);
 
 /* File drop (INPUT-13) */
 bool                 Iron_files_is_dropped(void);
-struct Iron_FilePathList Iron_files_load_dropped(void);
-void                 Iron_files_unload_dropped(const struct Iron_FilePathList *list);
-
-/* FilePathList accessors (INPUT-13 iteration clause) */
-int32_t              Iron_filepathlist_count(struct Iron_FilePathList list);
-Iron_String Iron_filepathlist_get(struct Iron_FilePathList list, int32_t index);
+Iron_List_Iron_String Iron_files_load_dropped(void);
 
 /* ── 2D Drawing (Phase 63) ────────────────────────────────────────── */
 
@@ -1434,16 +1422,16 @@ struct Iron_Vector2 Iron_font_measure_codepoints(struct Iron_Font font, Iron_Lis
                                                  float font_size, float spacing);
 
 /* Glyph lookup (TEXT-11) — get_glyph_info is first GlyphInfo RETURN */
-int32_t                Iron_font_get_glyph_index(struct Iron_Font font, int32_t codepoint);
-struct Iron_GlyphInfo  Iron_font_get_glyph_info(struct Iron_Font font, int32_t codepoint);
-struct Iron_Rectangle  Iron_font_get_glyph_atlas_rec(struct Iron_Font font,
+int32_t                Iron_font__get_glyph_index(struct Iron_Font font, int32_t codepoint);
+struct Iron_GlyphInfo  Iron_font__get_glyph_info(struct Iron_Font font, int32_t codepoint);
+struct Iron_Rectangle  Iron_font__get_glyph_atlas_rec(struct Iron_Font font,
                                                       int32_t codepoint);
 
 /* ── UTF-8 / codepoint (TEXT-12) — Task 1 probe: [Int32] RETURN ─── */
 Iron_List_int32_t Iron_text_load_codepoints(Iron_String text);
 
 /* ── UTF-8 / codepoint (TEXT-12) — Encode a single codepoint ─── */
-Iron_String Iron_text_codepoint_to_utf8(int32_t codepoint);
+Iron_String Iron_text__codepoint_to_utf8(int32_t codepoint);
 
 /* ── UTF-8 / codepoint (TEXT-12) — Task 3 bulk ─────────────────────
  *
@@ -1476,47 +1464,22 @@ Iron_Tuple_Int32_Int32 Iron_text_codepoint_at(Iron_String text, int32_t offset);
 Iron_Tuple_Int32_Int32 Iron_text_codepoint_next(Iron_String text, int32_t offset);
 Iron_Tuple_Int32_Int32 Iron_text_codepoint_previous(Iron_String text, int32_t offset);
 
-/* ── TEXT-13 string utilities (20 shims; TextAppend OMITTED) ──────────
+/* ── TEXT-13 string utilities ─────────────────────────────────────────
  *
- * 17 Text.* utilities + 3 TextFormat overloads (Iron has no varargs FFI,
- * so each call site picks a fixed-arity overload for its scalar type).
- *
- * Text.append OMITTED: raylib's TextAppend mutates a caller-provided
- * char buffer and advances int *position. Iron Strings are immutable —
- * use Text.insert instead for the same semantics with a cleaner API.
- * See 67-RESEARCH.md Open Question 3.
- *
- * Iron_text_join takes Iron_List_Iron_String by value (declared at
- * iron_runtime.h:829 via IRON_LIST_DECL(Iron_String, Iron_String)).
- * Iron_text_split returns Iron_List_Iron_String — first raylib-binding
- * RETURN of a String list. Runtime helpers live in iron_string.c:434-491
- * (Iron_List_Iron_String_create/push/get/len).
- *
+ * What String does itself (copy, compare, join, split, replace, ...) is not
+ * bound (#1888). Three TextFormat overloads stand for raylib's varargs.
  * All string results use per-call storage. */
-Iron_String Iron_text_copy(Iron_String source);
-bool        Iron_text_is_equal(Iron_String a, Iron_String b);
-int32_t     Iron_text_length(Iron_String text);
-
 Iron_String Iron_text_format_i(Iron_String fmt, int32_t value);
 Iron_String Iron_text_format_f(Iron_String fmt, float value);
 Iron_String Iron_text_format_s(Iron_String fmt, Iron_String value);
 
-Iron_String Iron_text_subtext(Iron_String text, int32_t position, int32_t length);
-Iron_String Iron_text_replace(Iron_String text, Iron_String replace, Iron_String by);
 Iron_String Iron_text_insert(Iron_String text, Iron_String insert_text, int32_t position);
 
-Iron_String           Iron_text_join(Iron_List_Iron_String parts, Iron_String delimiter);
-Iron_List_Iron_String Iron_text_split(Iron_String text, Iron_String delimiter);
+int32_t     Iron_text__find_index(Iron_String text, Iron_String find);
 
-int32_t     Iron_text_find_index(Iron_String text, Iron_String find);
-
-Iron_String Iron_text_to_upper(Iron_String text);
-Iron_String Iron_text_to_lower(Iron_String text);
 Iron_String Iron_text_to_pascal(Iron_String text);
 Iron_String Iron_text_to_snake(Iron_String text);
 Iron_String Iron_text_to_camel(Iron_String text);
-int32_t     Iron_text_to_integer(Iron_String text);
-float       Iron_text_to_float(Iron_String text);
 
 /* ── Audio (Phase 68) ─────────────────────────────────────────────── */
 /* Plan 68-01 Task 3: ABI-CALLBACK trampoline infrastructure.
@@ -1954,8 +1917,8 @@ bool               Iron_shader_is_valid(struct Iron_Shader shader);
 void               Iron_shader_unload(struct Iron_Shader shader);
 
 /* SHADER-02: Location resolution (3) */
-int32_t Iron_shader_get_location(struct Iron_Shader shader, Iron_String uniform_name);
-int32_t Iron_shader_get_location_attrib(struct Iron_Shader shader, Iron_String attrib_name);
+int32_t Iron_shader__get_location(struct Iron_Shader shader, Iron_String uniform_name);
+int32_t Iron_shader__get_location_attrib(struct Iron_Shader shader, Iron_String attrib_name);
 void    Iron_shader_set_location(struct Iron_Shader shader, int32_t index, int32_t loc);
 
 /* SHADER-03: Uniform setters (4) */
@@ -1971,50 +1934,21 @@ void Iron_shader_set_value_texture(struct Iron_Shader shader, int32_t loc,
 
 /* ── File I/O & Utils (Phase 72) ──────────────────────────────────── */
 
-/* ── FILE-01 probe: Iron_List_uint8_t RETURN (first consumer — transitivity
- *    from Phase 67-03 Iron_List_int32_t RETURN). */
-Iron_List_uint8_t Iron_files_load_data(Iron_String path);
-
-/* FILE-01: Save + export (data I/O) */
-bool        Iron_files_save_data(Iron_String path, Iron_List_uint8_t data);
 bool Iron_files__export_data_as_code(Iron_List_uint8_t data, Iron_String path);
 
-/* FILE-02: Text I/O */
-Iron_String Iron_files_load_text(Iron_String path);
-bool        Iron_files_save_text(Iron_String path, Iron_String text);
-
-/* FILE-03: Filesystem queries (16) */
-bool        Iron_files_exists(Iron_String path);
-bool        Iron_files_directory_exists(Iron_String path);
+/* FILE-03: Names and places of files. */
 bool        Iron_files_is_extension(Iron_String path, Iron_String ext);
-int32_t     Iron_files_length(Iron_String path);
-Iron_String Iron_files_extension(Iron_String path);
-Iron_String Iron_files_basename(Iron_String path);
 Iron_String Iron_files_stem(Iron_String path);
-Iron_String Iron_files_directory(Iron_String path);
-Iron_String Iron_files_parent_directory(Iron_String path);
-Iron_String Iron_files_working_directory(void);
-Iron_String Iron_files_application_directory(void);
-bool        Iron_files_change_directory(Iron_String path);
+Iron_String Iron_files__working_directory(void);
+Iron_String Iron_files__application_directory(void);
+bool        Iron_files__change_directory(Iron_String path);
 bool        Iron_files_is_file(Iron_String path);
 bool        Iron_files_is_valid_name(Iron_String path);
-int64_t     Iron_files_mod_time(Iron_String path);
-int32_t     Iron_files_make_directory(Iron_String path);
 
-/* FILE-04: Directory listing (3) — FilePathList struct-by-value RETURN. */
-struct Iron_FilePathList Iron_files_list(Iron_String path);
-struct Iron_FilePathList Iron_files_list_ex(Iron_String path,
-                                            Iron_String filter,
-                                            bool scan_subdirs);
-void                     Iron_files_unload_list(const struct Iron_FilePathList *list);
-
-/* FILE-05: Data utilities (7).
- * Pitfall 3 (heap + MemFree): compress / decompress / encode_base64 / decode_base64.
- * compute_md5 / compute_sha1 return independently owned digest bytes. */
+/* FILE-05: Data utilities. compute_md5 and compute_sha1 return
+ * independently owned digest bytes. */
 Iron_List_uint8_t Iron_files_compress(Iron_List_uint8_t data);
 Iron_List_uint8_t Iron_files__decompress(Iron_List_uint8_t data);
-Iron_String       Iron_files_encode_base64(Iron_List_uint8_t data);
-Iron_List_uint8_t Iron_files_decode_base64(Iron_String b64);
 uint32_t          Iron_files_compute_crc32(Iron_List_uint8_t data);
 Iron_List_uint8_t Iron_files_compute_md5(Iron_List_uint8_t data);   /* 16 bytes */
 Iron_List_uint8_t Iron_files_compute_sha1(Iron_List_uint8_t data);  /* 20 bytes */

@@ -1,4 +1,4 @@
-<!-- doctest-imports: raylib -->
+<!-- doctest-imports: raylib io -->
 <!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Textures reference**
 >
@@ -98,7 +98,8 @@ Load image from in-memory byte buffer. `file_type` is the extension including do
 
 <!-- unreleased -->
 ```iron
-val bytes = Files.load_data("assets/data.bin")
+var data = IO.read_file("assets/data.bin").expect("IO.read_file")
+val bytes = data.bytes().to_list()
 val img = Image.load_from_memory(".png", bytes).expect("Image.load_from_memory")
 ```
 <!-- /unreleased -->
@@ -225,7 +226,7 @@ Image.export(img, "out.png")
 
 Category: [Transforms](#image-transforms) · raylib: `ImageCrop / Resize / ResizeNN / ResizeCanvas / ToPOT`
 
-Region crop, resample resize (linear or nearest-neighbour), pad canvas, next-power-of-2 pad.
+Region crop, resample resize (linear or nearest-neighbour), pad canvas, next-power-of-2 pad.<!-- unreleased --> `crop` stops the program for a rectangle that has no pixel on the image.<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron
@@ -311,7 +312,7 @@ var blurred = Image.blur_gaussian(img, Int32(4))
 
 Category: [Extraction](#image-extract) · raylib: `LoadImageColors / LoadImagePalette / GetImageAlphaBorder / GetImageColor`
 
-Extract all pixel colors; quantize palette; alpha bounding rect; pick single pixel.<!-- unreleased --> `load_colors` and `load_palette` return `Result[[Color], RaylibError]`.<!-- /unreleased -->
+Extract all pixel colors; quantize palette; alpha bounding rect; pick single pixel.<!-- unreleased --> `load_colors` and `load_palette` return `Result[[Color], RaylibError]`. `get_color` stops the program for a pixel outside the image.<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron

@@ -98,10 +98,10 @@ func main() -> Int32 {
         val w = Wave.load("tests/assets/bounce.wav").expect("Wave.load")
         println("wave {w.is_valid()}")
         w.unload()
-        println("text '{Text.to_upper("abc")}' {Text.codepoint_count("ação")}")
+        println("text '{Text.to_pascal("abc")}' {Text.codepoint_count("ação")}")
         val v = Vector2.of(Float32(3.0), Float32(4.0))
         println("length {v.length()} collide {Rectangle.of(Float32(0.0), Float32(0.0), Float32(2.0), Float32(2.0)).collides(Rectangle.of(Float32(1.0), Float32(1.0), Float32(2.0), Float32(2.0)))}")
-        println("file {Files.exists("tests/assets/bounce.wav")}")
+        println("file {Files.is_file("tests/assets/bounce.wav")}")
     }
     println("returned")
     return Int32(0)

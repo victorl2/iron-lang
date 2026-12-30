@@ -180,10 +180,19 @@ Category: [Rendering](#rendering) · raylib: `struct NPatchInfo`
 
 Nine-patch texture metadata — source rectangle + 4 border offsets + layout. Used by `Texture.draw_n_patch` for scalable UI panels.
 
-```iron
+<!-- released:
+```released iron
 val source_rec = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
 val np = NPatchInfo(source_rec, 8, 8, 8, 8, Int32(0))  -- NINE_PATCH
 ```
+-->
+
+<!-- unreleased -->
+```iron
+val source_rec = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
+val np = NPatchInfo(source_rec, 8, 8, 8, 8, NPatchLayout.NINE_PATCH)
+```
+<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron
@@ -204,6 +213,7 @@ Per-glyph metadata inside a loaded `Font`: codepoint, offset X/Y, advance, image
 ```iron
 val font = Font.load("assets/font.ttf").expect("Font.load")
 val g = Font.get_glyph_info(font, Int32(0x41))  -- 'A'
+if g != null { println("{g.advanceX}") }
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -571,13 +581,20 @@ val _ = Music.play(bgm)
 
 Category: [Files](#files) · raylib: `struct FilePathList`
 
-Directory listing — count + path array. Returned by `Files.list` / `Files.list_ex`; remember to `Files.unload_list(list)`. `FilePathList.count(list)` is the number of paths and `FilePathList.get(list, index)` is one of them.<!-- unreleased --> The list is `nocopy`, and a `get` or a second unload after it was unloaded stops the program.<!-- /unreleased -->
+Directory listing — count + path array. Returned by `Files.list` / `Files.list_ex`; remember to `Files.unload_list(list)`. `FilePathList.count(list)` is the number of paths and `FilePathList.get(list, index)` is one of them.<!-- unreleased --> Removed: `Files.load_dropped` returns `[String]`, and `IO.list_files` lists a directory.<!-- /unreleased -->
 
 
+<!-- unreleased -->
 ```iron
+val dropped: [String] = Files.load_dropped()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val list = Files.list("tests/assets")
 Files.unload_list(list)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L960) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 

@@ -479,6 +479,7 @@ tests/integration/optional_pin/stopped_local_behind_pointer.iron | E0374 | raw-m
 tests/integration/optional_pin/stopped_task_assigns.iron | E0380 | correct-rejection
 tests/integration/ordering/calls_order.iron | E0374 | raw-memory
 tests/integration/thread_promise/reject_global_initializer.iron | E0380 | correct-rejection
+tests/integration/thread_promise/reject_global_spawn.iron | E0380 | correct-rejection
 tests/integration/thread_promise/reject_unmarked_maker.iron | E0380 | correct-rejection
 tests/integration/try_position/global_read_before_try.iron | E0377 | correct-rejection
 tests/integration/try_position/var_named_twice_before_try.iron | E0377 | correct-rejection
@@ -630,4 +631,3 @@ tests/integration/operand_kept/stopped_lent_written_by_later_operand.iron | E037
 tests/integration/operand_kept/stopped_lent_written_by_parallel_turn.iron | E0380 | correct-rejection
 tests/integration/operand_kept/stopped_lent_written_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_written_interface_value.iron | E0377 | correct-rejection
-tests/raylib/nowindow/unloaded_paths.iron | E0375 | correct-rejection

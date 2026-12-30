@@ -88,60 +88,111 @@ static void formats(void) {
     format_s("%.1s", "ab", "a");
     format_s("%%s", "ab", "%s");
 
-    /* A conversion for another type reads the value as that type. */
-    format_i("%s", 42, "");
-    format_i("%f", 42, "");
-    format_i("%ld", 42, "");
-    format_i("%lld", 42, "");
-    format_i("%zd", 42, "");
-    format_i("%p", 42, "");
-    format_f("%d", 1.0f, "");
-    format_f("%s", 1.0f, "");
-    format_f("%Lf", 1.0f, "");
-    format_s("%d", "x", "");
-    format_s("%ls", "x", "");
-    format_s("%c", "x", "");
-    /* More conversions than values, a width or precision taken from an
-     * argument, and a write through an argument. */
-    format_i("%d %d", 1, "");
-    format_i("%d %s", 1, "");
-    format_s("%s%s%s%s", "x", "");
-    format_i("%*d", 1, "");
-    format_i("%.*d", 1, "");
-    format_f("%.*f", 1.0f, "");
-    format_s("%*s", "x", "");
-    format_i("%n", 1, "");
-    format_i("%d%n", 1, "");
-    format_s("%s%n", "x", "");
-    format_i("%1$d", 1, "");
-    /* A format that ends inside a conversion, and one printf does not know. */
-    format_i("%", 1, "");
-    format_i("50%", 1, "");
-    format_i("%-", 1, "");
-    format_i("%5", 1, "");
-    format_i("%5.", 1, "");
-    format_i("%h", 1, "");
-    format_i("%y", 1, "");
-    format_i("% ", 1, "");
-    /* A width or precision the buffer cannot hold. */
-    format_i("%1024d", 1, "");
-    format_i("%99999999999999999999d", 1, "");
-    format_f("%.1024f", 1.0f, "");
-    format_s("%2147483648s", "x", "");
-
-    /* The largest width accepted fills the buffer and ends in the ellipsis. */
-    Iron_String f = str("%1023d|"), wide = Iron_text_format_i(f, 1);
-    assert(iron_string_byte_len(&wide) == 1023);
-    assert(strcmp(iron_string_cstr(&wide) + 1020, "...") == 0);
+    /* raylib's buffer has 1024 bytes and cuts what is longer. */
+    Iron_String f = str("%5000d|"), wide = Iron_text_format_i(f, 1);
+    assert(iron_string_byte_len(&wide) == 5001);
+    assert(strcmp(iron_string_cstr(&wide) + 4998, " 1|") == 0);
     iron_string_release(&wide);
     iron_string_release(&f);
 }
 
+/* A statement that must stop the program runs in a child, and its message
+ * is compared. */
+static pid_t stop_child;
+
+/* In the child: -1. In the parent: where the child's errors are read. */
+static int start_child(void) {
+    int fds[2];
+    assert(pipe(fds) == 0);
+    fflush(NULL);
+    stop_child = fork();
+    assert(stop_child >= 0);
+    if (stop_child != 0) {
+        close(fds[1]);
+        return fds[0];
+    }
+    dup2(fds[1], STDERR_FILENO);
+    close(fds[0]);
+    close(fds[1]);
+    return -1;
+}
+
+static void expect_stop(int fd, const char *want, int line) {
+    char text[4096];
+    size_t len = 0;
+    ssize_t n;
+    while (len < sizeof(text) - 1 && (n = read(fd, text + len, sizeof(text) - 1 - len)) > 0) len += (size_t)n;
+    text[len] = '\0';
+    close(fd);
+    int status;
+    assert(waitpid(stop_child, &status, 0) == stop_child);
+    if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT || !strstr(text, want)) {
+        fprintf(stderr, "line %d: expected a stop with [%s], got status %d and [%s]\n", line, want, status, text);
+        abort();
+    }
+}
+
+/* A number outside its range (#1888). `want` is what follows "iron: ". */
+#define REFUSES(statement, want) do { \
+        int fd_ = start_child(); \
+        if (fd_ < 0) { statement; _exit(0); } \
+        expect_stop(fd_, "iron: " want, __LINE__); \
+    } while (0)
+
+/* A format that is not of the value stops the program (#1888). */
+static void bad_formats(void) {
+    /* A conversion for another type reads the value as that type. */
+    REFUSES(format_i("%s", 42, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%f", 42, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%ld", 42, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%lld", 42, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%zd", 42, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%p", 42, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_f("%d", 1.0f, ""), "Text.format_f with a format that does not take a");
+    REFUSES(format_f("%s", 1.0f, ""), "Text.format_f with a format that does not take a");
+    REFUSES(format_f("%Lf", 1.0f, ""), "Text.format_f with a format that does not take a");
+    REFUSES(format_s("%d", "x", ""), "Text.format_s with a format that does not take a");
+    REFUSES(format_s("%ls", "x", ""), "Text.format_s with a format that does not take a");
+    REFUSES(format_s("%c", "x", ""), "Text.format_s with a format that does not take a");
+    /* More conversions than values, a width or precision taken from an
+     * argument, and a write through an argument. */
+    REFUSES(format_i("%d %d", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%d %s", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_s("%s%s%s%s", "x", ""), "Text.format_s with a format that does not take a");
+    REFUSES(format_i("%*d", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%.*d", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_f("%.*f", 1.0f, ""), "Text.format_f with a format that does not take a");
+    REFUSES(format_s("%*s", "x", ""), "Text.format_s with a format that does not take a");
+    REFUSES(format_i("%n", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%d%n", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_s("%s%n", "x", ""), "Text.format_s with a format that does not take a");
+    REFUSES(format_i("%1$d", 1, ""), "Text.format_i with a format that does not take a");
+    /* A format that ends inside a conversion, and one printf does not know. */
+    REFUSES(format_i("%", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("50%", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%-", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%5", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%5.", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%h", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%y", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("% ", 1, ""), "Text.format_i with a format that does not take a");
+    /* A width or precision nobody means. */
+    REFUSES(format_i("%10000000d", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_i("%99999999999999999999d", 1, ""), "Text.format_i with a format that does not take a");
+    REFUSES(format_f("%.10000000f", 1.0f, ""), "Text.format_f with a format that does not take a");
+    REFUSES(format_s("%2147483648s", "x", ""), "Text.format_s with a format that does not take a");
+}
+
+/* The last lookup found something, or nothing (RaylibFailure, #1888). */
+static bool found_it(void) { return Iron_raylibfailure__code() == 0; }
+
 static void strings(void) {
     /* No window: raylib has no gamepad and no name for one. */
-    for (int32_t pad = -3; pad < 8; pad++) expect(Iron_gamepad_get_name(pad), "");
-    expect(Iron_gamepad_get_name(INT32_MAX), "");
-    expect(Iron_gamepad_get_name(INT32_MIN), "");
+    for (int32_t pad = 0; pad < 4; pad++) {
+        expect(Iron_gamepad__get_name(pad), "");
+        assert(!found_it());
+    }
+    REFUSES(Iron_gamepad__get_name(4), "Gamepad.get_name with gamepad outside 0 to 3\n  gamepad: 4\n");
 
     Iron_String mapping = str("03000000de280000ff11000001000000,Stand-in Pad,a:b0,b:b1,platform:Linux,");
     /* The platform without a window registers no mapping; the desktop one
@@ -171,109 +222,36 @@ static void drop(const char *one, const char *two) {
     dropped.paths[1] = strdup(two);
 }
 
-typedef void (*list_use)(const struct Iron_FilePathList *);
-static void use_get(const struct Iron_FilePathList *list) { Iron_filepathlist_get(*list, 0); }
-
-/* `use` ends the program with a panic that names `call`. */
-static void stops_unloaded(list_use use, const struct Iron_FilePathList *list, const char *call) {
-    int fds[2];
-    assert(pipe(fds) == 0);
-    fflush(NULL);
-    pid_t child = fork();
-    assert(child >= 0);
-    if (child == 0) {
-        dup2(fds[1], STDERR_FILENO);
-        close(fds[0]);
-        close(fds[1]);
-        use(list);
-        _exit(0);
-    }
-    close(fds[1]);
-    char text[4096];
-    size_t len = 0;
-    ssize_t n;
-    while (len < sizeof(text) - 1 && (n = read(fds[0], text + len, sizeof(text) - 1 - len)) > 0) len += (size_t)n;
-    text[len] = '\0';
-    close(fds[0]);
-    int status;
-    assert(waitpid(child, &status, 0) == child);
-    char want[128];
-    snprintf(want, sizeof(want), "iron: %s on a list of paths that was unloaded", call);
-    if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT || !strstr(text, want)) {
-        fprintf(stderr, "expected a stop with [%s], got status %d and [%s]\n", want, status, text);
-        abort();
-    }
-}
-
-static void unloaded(const struct Iron_FilePathList *list) {
-    stops_unloaded(use_get, list, "FilePathList.get");
-    stops_unloaded(Iron_files_unload_list, list, "Files.unload_list");
-    stops_unloaded(Iron_files_unload_dropped, list, "Files.unload_dropped");
-}
-
-/* A list of paths until its unload and after it (#1945). */
-static void path_lists(const char *dir) {
-    Iron_String path = str(dir), nowhere = str("/no/such/directory");
-    struct Iron_FilePathList list = Iron_files_list(path);
-    int32_t count = Iron_filepathlist_count(list);
-    assert(count > 0);
-    Iron_String kept = Iron_filepathlist_get(list, 0);
-    assert(iron_string_byte_len(&kept) > strlen(dir));
-    expect(Iron_filepathlist_get(list, count), "");
-    expect(Iron_filepathlist_get(list, -1), "");
-    expect(Iron_filepathlist_get(list, INT32_MAX), "");
-    Iron_files_unload_list(&list);
-    assert(strncmp(iron_string_cstr(&kept), dir, strlen(dir)) == 0);  /* a copy */
-    iron_string_release(&kept);
-    unloaded(&list);
-
-    /* A list loaded since is another list, wherever its paths lie; many at
-     * once, unloaded from both ends. */
-    struct Iron_FilePathList many[20];
-    for (size_t i = 0; i < 20; i++) many[i] = Iron_files_list(path);
-    unloaded(&list);
-    for (size_t i = 0; i < 10; i++) {
-        Iron_files_unload_list(&many[i]);
-        Iron_String s = Iron_filepathlist_get(many[19 - i], count - 1);
-        assert(iron_string_byte_len(&s) > 0);
-        iron_string_release(&s);
-        Iron_files_unload_list(&many[19 - i]);
-        unloaded(&many[i]);
-    }
-
-    /* No paths: still one unload. */
-    struct Iron_FilePathList none = Iron_files_list_ex(nowhere, nowhere, true);
-    assert(Iron_filepathlist_count(none) == 0);
-    expect(Iron_filepathlist_get(none, 0), "");
-    Iron_files_unload_list(&none);
-    unloaded(&none);
-
-    /* A dropped list is the program's: the next drop leaves it alone, and its
-     * unload ends the drop it came from and no other. */
+/* The paths of a drop are the program's, and taking them ends the drop. */
+static void dropped_paths(void) {
     drop("a", "b");
-    struct Iron_FilePathList first = Iron_files_load_dropped();
-    struct Iron_FilePathList again = Iron_files_load_dropped();
+    Iron_List_Iron_String first = Iron_files_load_dropped();
+    assert(dropped.count == 0 && first.count == 2);
+    Iron_List_Iron_String none = Iron_files_load_dropped();
+    assert(none.count == 0);
     drop("c", "d");
-    expect(Iron_filepathlist_get(first, 0), "a");
-    expect(Iron_filepathlist_get(again, 1), "b");
-    Iron_files_unload_dropped(&first);
-    assert(dropped.count == 2);
-    unloaded(&first);
-    expect(Iron_filepathlist_get(again, 0), "a");
-    Iron_files_unload_list(&again);  /* the other unload frees it as well */
-    struct Iron_FilePathList second = Iron_files_load_dropped();
-    struct Iron_FilePathList twin = Iron_files_load_dropped();
-    expect(Iron_filepathlist_get(second, 1), "d");
-    Iron_files_unload_dropped(&second);
-    assert(dropped.count == 0);
-    expect(Iron_filepathlist_get(twin, 0), "c");
-    Iron_files_unload_dropped(&twin);
-    struct Iron_FilePathList empty = Iron_files_load_dropped();
-    assert(Iron_filepathlist_count(empty) == 0);
-    Iron_files_unload_dropped(&empty);
-    unloaded(&empty);
-    iron_string_release(&path);
-    iron_string_release(&nowhere);
+    assert(strcmp(iron_string_cstr(&first.items[0]), "a") == 0);
+    assert(strcmp(iron_string_cstr(&first.items[1]), "b") == 0);
+    Iron_List_Iron_String second = Iron_files_load_dropped();
+    assert(second.count == 2 && strcmp(iron_string_cstr(&second.items[1]), "d") == 0);
+    Iron_List_Iron_String_free(&first);
+    Iron_List_Iron_String_free(&none);
+    Iron_List_Iron_String_free(&second);
+}
+
+/* The bytes of a file, and a file of given bytes. */
+static Iron_List_uint8_t file_bytes(const char *path) {
+    int size = 0;
+    unsigned char *data = LoadFileData(path, &size);
+    assert(data != NULL && size > 0);
+    Iron_List_uint8_t out = {.items = malloc((size_t)size), .count = size, .capacity = size};
+    assert(out.items != NULL);
+    memcpy(out.items, data, (size_t)size);
+    UnloadFileData(data);
+    return out;
+}
+static bool file_of(Iron_String path, Iron_List_uint8_t bytes) {
+    return SaveFileData(iron_string_cstr(&path), bytes.items, (int)bytes.count);
 }
 
 /* Numbers a program can give where a small index is expected. */
@@ -283,24 +261,21 @@ static const int32_t far_out[] = {
 };
 #define FAR_OUT (sizeof(far_out) / sizeof(far_out[0]))
 
-/* raylib's tables: 4 gamepads of 32 buttons and 8 axes (#1944). */
+/* raylib's tables: 4 gamepads of 32 buttons and 8 axes (#1944). A number
+ * that is no gamepad stops the program (#1888). */
 static void gamepads(void) {
-    for (size_t i = 0; i < FAR_OUT; i++) {
-        int32_t pad = far_out[i];
-        assert(!Iron_gamepad_is_available(pad));
-        assert(Iron_gamepad_get_axis_count(pad) == 0);
-        expect(Iron_gamepad_get_name(pad), "");
-        Iron_gamepad_set_vibration(pad, 1.0f, 1.0f, 1.0f);
-        for (int32_t button = -2; button < 34; button++) {
-            assert(!Iron_gamepad_is_button_pressed(pad, button));
-            assert(!Iron_gamepad_is_button_down(pad, button));
-            assert(!Iron_gamepad_is_button_released(pad, button));
-            assert(!Iron_gamepad_is_button_up(pad, button));
-        }
-        for (int32_t axis = -2; axis < 10; axis++) {
-            float rest = (axis == 4 || axis == 5) ? -1.0f : 0.0f;  /* the triggers */
-            assert(Iron_gamepad_get_axis_movement(pad, axis) == rest);
-        }
+    int32_t no_pad[] = {INT32_MIN, -1, 4, INT32_MAX};
+    for (size_t i = 0; i < 4; i++) {
+        int32_t pad = no_pad[i];
+        REFUSES(Iron_gamepad_is_available(pad), "Gamepad.is_available with gamepad outside 0 to 3");
+        REFUSES(Iron_gamepad__get_name(pad), "Gamepad.get_name with gamepad outside 0 to 3");
+        REFUSES(Iron_gamepad_get_axis_count(pad), "Gamepad.get_axis_count with gamepad outside 0 to 3");
+        REFUSES(Iron_gamepad_get_axis_movement(pad, 0), "Gamepad.get_axis_movement with gamepad outside 0 to 3");
+        REFUSES(Iron_gamepad_set_vibration(pad, 1, 1, 1), "Gamepad.set_vibration with gamepad outside 0 to 3");
+        REFUSES(Iron_gamepad_is_button_pressed(pad, 1), "Gamepad.is_button_pressed with gamepad outside 0 to 3");
+        REFUSES(Iron_gamepad_is_button_down(pad, 1), "Gamepad.is_button_down with gamepad outside 0 to 3");
+        REFUSES(Iron_gamepad_is_button_released(pad, 1), "Gamepad.is_button_released with gamepad outside 0 to 3");
+        REFUSES(Iron_gamepad_is_button_up(pad, 1), "Gamepad.is_button_up with gamepad outside 0 to 3");
     }
     /* A gamepad of the table, with a button or an axis outside its row. */
     for (int32_t pad = 0; pad < 4; pad++) {
@@ -328,9 +303,8 @@ static void touches(void) {
     for (size_t i = 0; i < FAR_OUT; i++) {
         int32_t index = far_out[i];
         if (index >= 0 && index < 8) continue;
-        struct Iron_Vector2 at = Iron_touch_get_position(index);
-        assert(at.x == -1.0f && at.y == -1.0f);
-        assert(Iron_touch_get_point_id(index) == -1);
+        REFUSES(Iron_touch_get_position(index), "Touch.get_position with index outside 0 to 7");
+        REFUSES(Iron_touch_get_point_id(index), "Touch.get_point_id with index outside 0 to 7");
     }
     for (int32_t index = 0; index < 8; index++) {
         struct Iron_Vector2 at = Iron_touch_get_position(index);
@@ -351,6 +325,26 @@ static void codepoint(codepoint_reader read, Iron_String text, int32_t offset,
     }
 }
 
+/* Different values of a range, given in either order and as wide as Int32. */
+static void sequences(void) {
+    struct { uint32_t count; int32_t min, max; } asked[] = {
+        {0, 1, 5}, {5, 1, 5}, {5, 5, 1}, {1, 7, 7}, {8, INT32_MIN, INT32_MAX}, {8, INT32_MAX, INT32_MIN},
+    };
+    for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
+        int32_t low = asked[i].min < asked[i].max ? asked[i].min : asked[i].max;
+        int32_t high = asked[i].min < asked[i].max ? asked[i].max : asked[i].min;
+        Iron_List_int32_t got = Iron_random_load_sequence(asked[i].count, asked[i].min, asked[i].max);
+        assert(got.count == asked[i].count);
+        for (int64_t a = 0; a < got.count; a++) {
+            assert(got.items[a] >= low && got.items[a] <= high);
+            for (int64_t b = 0; b < a; b++) assert(got.items[a] != got.items[b]);
+        }
+        free(got.items);
+    }
+    REFUSES(Iron_random_load_sequence(6, 1, 5), "Random.load_sequence with count outside 0 to 5\n  count: 6\n");
+    REFUSES(Iron_random_load_sequence(6, 5, 1), "Random.load_sequence with count outside 0 to 5\n  count: 6\n");
+}
+
 /* The byte offsets of Text.codepoint_at, codepoint_next and
  * codepoint_previous (#1944). The text is copied to the heap with nothing
  * after its terminator, so a read past either end is one AddressSanitizer
@@ -365,13 +359,8 @@ static void codepoints_of(const char *bytes) {
     codepoint_reader readers[] = {Iron_text_codepoint_at, Iron_text_codepoint_next,
                                   Iron_text_codepoint_previous};
     for (size_t r = 0; r < 3; r++) {
-        for (size_t i = 0; i < FAR_OUT; i++) {
-            int32_t offset = far_out[i];
-            if (offset >= 0 && (size_t)offset <= len) continue;
-            codepoint(readers[r], text, offset, 0, 0);
-        }
-        codepoint(readers[r], text, -1, 0, 0);
-        codepoint(readers[r], text, (int32_t)len + 1, 0, 0);
+        int32_t outside[] = {INT32_MIN, -100000000, -1, (int32_t)len + 1, INT32_MAX};
+        for (size_t i = 0; i < 5; i++) REFUSES(readers[r](text, outside[i]), "Text.codepoint_");
         /* Every offset inside: the bytes consumed stay inside the text. */
         for (int32_t offset = 0; offset <= (int32_t)len; offset++) {
             Iron_Tuple_Int32_Int32 got = readers[r](text, offset);
@@ -391,14 +380,15 @@ static void codepoints(void) {
     codepoint(Iron_text_codepoint_next, abc, 0, 'a', 1);
     codepoint(Iron_text_codepoint_next, abc, 2, 'c', 1);
     codepoint(Iron_text_codepoint_next, abc, 3, 0, 1);       /* the terminator */
-    codepoint(Iron_text_codepoint_next, abc, 4, 0, 0);
-    codepoint(Iron_text_codepoint_next, abc, 100000000, 0, 0);  /* the report */
+    REFUSES(Iron_text_codepoint_next(abc, 100000000),  /* the report */
+            "Text.codepoint_next with offset outside 0 to 3\n  offset: 100000000\n");
     codepoint(Iron_text_codepoint_at, abc, 1, 'b', 1);
-    codepoint(Iron_text_codepoint_at, abc, 100000000, 0, 0);
+    REFUSES(Iron_text_codepoint_at(abc, 4), "Text.codepoint_at with offset outside 0 to 3\n  offset: 4\n");
     codepoint(Iron_text_codepoint_previous, abc, 3, 'c', 1);
     codepoint(Iron_text_codepoint_previous, abc, 1, 'a', 1);
     codepoint(Iron_text_codepoint_previous, abc, 0, 0, 0);
-    codepoint(Iron_text_codepoint_previous, abc, -100000000, 0, 0);
+    REFUSES(Iron_text_codepoint_previous(abc, -1),
+            "Text.codepoint_previous with offset outside 0 to 3\n  offset: -1\n");
     iron_string_release(&abc);
 
     /* "aé€😀": 1, 2, 3 and 4 bytes. */
@@ -503,10 +493,8 @@ static void sizes_with_lists(void) {
     Iron_String path = str("/nonexistent-directory/iron-1944");
     for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
         huge.count = huge.capacity = counts[i];
-        assert(!Iron_files_save_data(path, huge));
         assert(Iron_files_compress(huge).count == 0);
         assert(Iron_files__decompress(huge).count == 0);
-        expect(Iron_files_encode_base64(huge), "");
         assert(Iron_files_compute_crc32(huge) == 0);
     }
     iron_string_release(&path);
@@ -517,16 +505,19 @@ static void sizes_with_lists(void) {
     Iron_image_unload(picture);
 }
 
-/* A font whose load failed has no glyph table, and a glyph is looked up
- * in it all the same (#1944). */
+/* The default font before a window is empty: it has no glyph table, and a
+ * glyph is looked up in it all the same (#1944). */
 static void fonts(void) {
     struct Iron_Font failed = {0};
     int32_t codepoints[] = {0, 'A', '?', -1, INT32_MAX, INT32_MIN};
     for (size_t i = 0; i < sizeof(codepoints) / sizeof(codepoints[0]); i++) {
-        assert(Iron_font_get_glyph_index(failed, codepoints[i]) == 0);
-        struct Iron_GlyphInfo glyph = Iron_font_get_glyph_info(failed, codepoints[i]);
+        Iron_font__get_glyph_index(failed, codepoints[i]);
+        assert(!found_it());
+        struct Iron_GlyphInfo glyph = Iron_font__get_glyph_info(failed, codepoints[i]);
+        assert(!found_it());
         assert(glyph.value == 0 && glyph.image._data == 0 && glyph.image.width == 0);
-        struct Iron_Rectangle rec = Iron_font_get_glyph_atlas_rec(failed, codepoints[i]);
+        struct Iron_Rectangle rec = Iron_font__get_glyph_atlas_rec(failed, codepoints[i]);
+        assert(!found_it());
         assert(rec.x == 0 && rec.y == 0 && rec.width == 0 && rec.height == 0);
     }
 }
@@ -640,29 +631,18 @@ static void mesh_materials(void) {
     int *table = model._meshMaterial;
     for (size_t i = 0; i < FAR_OUT; i++) {
         int32_t n = far_out[i];
-        struct Iron_Model out;
-        if (n < 0 || n >= 3) {
-            out = Iron_model_set_mesh_material(model, n, 1);
-            assert(memcmp(&out, &model, sizeof(out)) == 0);
-        }
-        if (n < 0 || n >= 2) {
-            out = Iron_model_set_mesh_material(model, 1, n);
-            assert(memcmp(&out, &model, sizeof(out)) == 0);
-        }
-        out = Iron_model_set_mesh_material(model, n < 0 || n >= 3 ? n : -1, n);
-        assert(memcmp(&out, &model, sizeof(out)) == 0);
-        assert(table[0] == 0 && table[1] == 0 && table[2] == 0);
+        if (n >= 0 && n < 3) continue;
+        REFUSES(Iron_model_set_mesh_material(model, n, 1), "Model.set_mesh_material with mesh_id outside 0 to 2");
+        REFUSES(Iron_model_set_mesh_material(model, 1, n), "Model.set_mesh_material with material_id outside 0 to 1");
     }
+    assert(table[0] == 0 && table[1] == 0 && table[2] == 0);
     for (int32_t mesh = 0; mesh < 3; mesh++) {
         struct Iron_Model out = Iron_model_set_mesh_material(model, mesh, 1);
         assert(out._meshMaterial == model._meshMaterial && table[mesh] == 1);
     }
-    /* A model that did not load has no table. */
     struct Iron_Model none = {0};
-    struct Iron_Model out = Iron_model_set_mesh_material(none, 0, 0);
-    assert(memcmp(&out, &none, sizeof(out)) == 0);
-    out = Iron_model_set_mesh_material(none, -1, -1);
-    assert(memcmp(&out, &none, sizeof(out)) == 0);
+    REFUSES(Iron_model_set_mesh_material(none, 0, 0),
+            "Model.set_mesh_material with mesh_id, where there is nothing to choose from\n  mesh_id: 0\n");
     MemFree(table);
 }
 
@@ -737,7 +717,7 @@ static void audio(const char *wav_path) {
     }
 
     /* A size with a list of bytes. */
-    Iron_List_uint8_t file = Iron_files_load_data(path);
+    Iron_List_uint8_t file = file_bytes(iron_string_cstr(&path));
     assert(file.count > 64);
     Iron_List_uint8_t whole = bytes_of(file.items, (size_t)file.count);
     struct Iron_Wave loaded = Iron_wave__load_from_memory(wav, whole);
@@ -850,6 +830,13 @@ static const float odd[] = {
 };
 #define ODDS (sizeof(odd) / sizeof(odd[0]))
 
+/* Whether a side from `start` of `length` has a whole pixel on 0..`end`. */
+static bool on_side(double start, double length, double end) {
+    if (start < 0) { length = (float)(length + start); start = 0; }
+    if (start + length > end) length = end - start;
+    return start < end && length >= 1;
+}
+
 static void image_rectangles(void) {
     struct Iron_Color red = {255, 0, 0, 255};
     struct Iron_Image image = numbered(8, 6, 7);
@@ -869,18 +856,19 @@ static void image_rectangles(void) {
     pixel_is(part, 0, 0, 6, 1);
     pixel_is(part, 1, 2, 7, 3);
     Iron_image_unload(part);
-    assert(image_is_empty(Iron_image_from_rectangle(image, rect(8, 0, 1, 1))));
-    assert(image_is_empty(Iron_image_from_rectangle(image, rect(5, 0, -10, 4))));
-    assert(image_is_empty(Iron_image_from_rectangle(image, rect(NAN, 0, 4, 4))));
+    REFUSES(Iron_image_from_rectangle(image, rect(8, 0, 1, 1)),
+            "Image.from_rectangle: the rectangle 8,0 1x1 has no pixel on the image (8x6)\n");
+    REFUSES(Iron_image_from_rectangle(image, rect(5, 0, -10, 4)), "Image.from_rectangle: the rectangle 5,0 -10x4");
+    REFUSES(Iron_image_from_rectangle(image, rect(NAN, 0, 4, 4)), "Image.from_rectangle: the rectangle ");
     assert(image_is_empty(Iron_image_from_rectangle(none, rect(0, 0, 4, 4))));
 
     struct Iron_Image cut = Iron_image_crop(Iron_image_copy(image), rect(0, 0.9f, 8, 2.2f));
     assert(cut.width == 8 && cut.height == 2);
     whole(cut);
     Iron_image_unload(cut);
-    cut = Iron_image_crop(Iron_image_copy(image), rect(5, 0, -10, 4));
-    assert(cut.width == 8 && cut.height == 6);
-    cut = Iron_image_crop(cut, rect(2, 3, 100, 100));
+    REFUSES(Iron_image_crop(image, rect(5, 0, -10, 4)),
+            "Image.crop: the rectangle 5,0 -10x4 has no pixel on the image (8x6)\n");
+    cut = Iron_image_crop(Iron_image_copy(image), rect(2, 3, 100, 100));
     assert(cut.width == 6 && cut.height == 3);
     pixel_is(cut, 5, 2, 7, 5);
     Iron_image_unload(cut);
@@ -931,12 +919,16 @@ static void image_rectangles(void) {
         for (size_t i = 0; i < ODDS; i++) {
             for (size_t j = 0; j < ODDS; j++) {
                 struct Iron_Rectangle across = rect(odd[i], 1, odd[j], 2), down = rect(1, odd[i], 2, odd[j]);
-                part = Iron_image_from_rectangle(from, across);
-                whole(part);
-                Iron_image_unload(part);
-                part = Iron_image_crop(Iron_image_copy(from), down);
-                whole(part);
-                Iron_image_unload(part);
+                if (on_side(odd[i], odd[j], 8)) {
+                    part = Iron_image_from_rectangle(from, across);
+                    whole(part);
+                    Iron_image_unload(part);
+                }
+                if (on_side(odd[i], odd[j], 6)) {
+                    part = Iron_image_crop(Iron_image_copy(from), down);
+                    whole(part);
+                    Iron_image_unload(part);
+                }
                 to = Iron_image_draw_rectangle_rec(to, across, red);
                 to = Iron_image_draw_rectangle_rec(to, down, red);
                 to = Iron_image_draw_rectangle_lines(to, across, 1 << (i + 7), red);
@@ -1107,7 +1099,7 @@ static void image_formats(const char *scratch_dir) {
     Iron_String raw_path = str(path);
     uint8_t zeros[1024] = {0};
     Iron_List_uint8_t bytes = bytes_of(zeros, sizeof(zeros));
-    assert(Iron_files_save_data(raw_path, bytes));
+    assert(file_of(raw_path, bytes));
     free(bytes.items);
     snprintf(path, sizeof(path), "%s/iron-1971.png", scratch_dir);
     Iron_String png_path = str(path);
@@ -1159,7 +1151,7 @@ static void image_formats(const char *scratch_dir) {
         assert(!Iron_image__export(image, png_path));
         assert(Iron_image__export(image, raw_path));
         bytes = bytes_of(zeros, sizeof(zeros));
-        assert(Iron_files_save_data(raw_path, bytes));
+        assert(file_of(raw_path, bytes));
         free(bytes.items);
         Iron_image_unload(image);
         Iron_image_unload(canvas);
@@ -1384,7 +1376,7 @@ static void images(const char *scratch_dir) {
     uint8_t raw[72];
     for (size_t i = 0; i < sizeof(raw); i++) raw[i] = (uint8_t)i;
     Iron_List_uint8_t raw_bytes = bytes_of(raw, sizeof(raw));
-    assert(Iron_files_save_data(raw_path, raw_bytes));
+    assert(file_of(raw_path, raw_bytes));
     free(raw_bytes.items);
     struct Iron_Image loaded = Iron_image__load_raw(raw_path, 4, 4, 7, 8);
     assert(loaded.width == 4 && loaded.height == 4 && ((uint8_t *)loaded._data)[0] == 8);
@@ -1647,42 +1639,7 @@ static void textures(void) {
     stops(call_update_rec, tex, none, 64, "Texture.update_rec needs a window, and none is open");
 }
 
-/* Resources used after they were freed (#3118). A statement that must stop
- * the program runs in a child, and its message is compared. */
-static pid_t stop_child;
-
-/* In the child: -1. In the parent: where the child's errors are read. */
-static int start_child(void) {
-    int fds[2];
-    assert(pipe(fds) == 0);
-    fflush(NULL);
-    stop_child = fork();
-    assert(stop_child >= 0);
-    if (stop_child != 0) {
-        close(fds[1]);
-        return fds[0];
-    }
-    dup2(fds[1], STDERR_FILENO);
-    close(fds[0]);
-    close(fds[1]);
-    return -1;
-}
-
-static void expect_stop(int fd, const char *want, int line) {
-    char text[4096];
-    size_t len = 0;
-    ssize_t n;
-    while (len < sizeof(text) - 1 && (n = read(fd, text + len, sizeof(text) - 1 - len)) > 0) len += (size_t)n;
-    text[len] = '\0';
-    close(fd);
-    int status;
-    assert(waitpid(stop_child, &status, 0) == stop_child);
-    if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT || !strstr(text, want)) {
-        fprintf(stderr, "line %d: expected a stop with [%s], got status %d and [%s]\n", line, want, status, text);
-        abort();
-    }
-}
-
+/* Resources used after they were freed (#3118). */
 #define STOPS(statement, want) do { \
         int fd_ = start_child(); \
         if (fd_ < 0) { statement; _exit(0); } \
@@ -1700,6 +1657,8 @@ static void freed_images(void) {
     drawn = Iron_image_draw(img, &img, (struct Iron_Rectangle){0, 0, 8, 8}, (struct Iron_Rectangle){0, 0, 8, 8}, red);
     assert(drawn._held == img._held);
     /* A changed image takes the place of the old one. */
+    REFUSES(Iron_image_get_color(img, 8, 0), "Image.get_color with x outside 0 to 7\n  x: 8\n");
+    REFUSES(Iron_image_get_color(img, 0, -1), "Image.get_color with y outside 0 to 7\n  y: -1\n");
     struct Iron_Image same = Iron_image_resize_nn(img, 0, 4);  /* refused: as it was */
     assert(same._held == img._held && Iron_image_is_valid(img));
     struct Iron_Image small = Iron_image_resize_nn(img, 4, 4);
@@ -1749,6 +1708,9 @@ static void freed_sounds(const char *wav_path) {
     Iron_String path = str(wav_path), code = str("/dev/null");
     struct Iron_Wave wave = Iron_wave__load(path);
     struct Iron_Wave copy = Iron_wave_copy(wave);
+    REFUSES(Iron_wave_crop(wave, -1, 10), "Wave.crop with initFrame outside 0 to ");
+    REFUSES(Iron_wave_crop(wave, 10, 10), "Wave.crop with finalFrame outside 11 to ");
+    REFUSES(Iron_wave_crop(wave, 0, INT32_MAX), "Wave.crop with finalFrame outside 1 to ");
     struct Iron_Wave part = Iron_wave_crop(wave, 0, 10);
     assert(Iron_wave_is_valid(copy) && !Iron_wave_is_valid(wave));
     STOPS(Iron_wave_copy(wave), "Wave.copy uses a Wave");
@@ -1951,7 +1913,7 @@ static void music_owns_file(const char *wav_path, const char *scratch_dir) {
     for (int f = 0; f < 3; f++) {
         for (int by_stream = 0; by_stream < 2; by_stream++) {
             Iron_String path = str(files[f][0]), type = str(files[f][1]);
-            Iron_List_uint8_t file = Iron_files_load_data(path);
+            Iron_List_uint8_t file = file_bytes(iron_string_cstr(&path));
             assert(file.count > 0);
             void *pages = mmap(NULL, (size_t)file.count, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
             assert(pages != MAP_FAILED);
@@ -2062,7 +2024,8 @@ static void freed_in_window(void) {
     Iron_font_unload(standard);
     Iron_font_unload(standard);
     assert(Iron_font_measure_ex(standard, text, 10, 1).x > 0);
-    struct Iron_GlyphInfo glyph = Iron_font_get_glyph_info(standard, 'a');
+    struct Iron_GlyphInfo glyph = Iron_font__get_glyph_info(standard, 'a');
+    assert(found_it() && glyph.value == 'a');
     assert(Iron_image_is_valid(glyph.image));
     Iron_image_unload(glyph.image);
     STOPS(Iron_image_copy(glyph.image), "Image.copy uses an Image");
@@ -2111,7 +2074,7 @@ static void freed_in_window(void) {
     Iron_List_int32_t capitals = {.items = &capital, .count = 1};
     STOPS(Iron_font_measure_codepoints(font, capitals, 10, 1), "Font.measure_codepoints uses a Font");
     STOPS(Iron_font_draw_ex(font, text, (struct Iron_Vector2){0, 0}, 10, 1, white), "Font.draw_ex uses a Font");
-    STOPS(Iron_font_get_glyph_info(font, 'a'), "Font.get_glyph_info uses a Font");
+    STOPS(Iron_font__get_glyph_info(font, 'a'), "Font.get_glyph_info uses a Font");
     STOPS(Iron_image_text_ex(no_image, &font, text, 10, 1, white), "Image.text_ex uses a Font");
     STOPS(Iron_texture_draw(font.texture, 0, 0, white), "Texture.draw uses a Texture");
     STOPS(Iron_font_unload(font), "Font.unload uses a Font");
@@ -2237,12 +2200,14 @@ int main(int argc, char **argv) {
     setrlimit(RLIMIT_CORE, &(struct rlimit){0, 0});
     iron_runtime_init(0, NULL);  /* the table of interned strings */
     GROUP("formats", formats());
+    GROUP("bad_formats", bad_formats());
     GROUP("strings", strings());
-    GROUP("path_lists", path_lists(argv[2]));
+    GROUP("dropped_paths", dropped_paths());
     GROUP("materials", materials());
     GROUP("gamepads", gamepads());
     GROUP("gestures", gestures());
     GROUP("touches", touches());
+    GROUP("sequences", sequences());
     GROUP("codepoints", codepoints());
     GROUP("sizes_with_lists", sizes_with_lists());
     GROUP("fonts", fonts());

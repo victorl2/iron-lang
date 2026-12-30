@@ -22,26 +22,13 @@ static void text_results(void) {
     expect(Iron_text_format_i(str("%04d"), 7), "0007");
     expect(Iron_text_format_f(str("%.2f"), 2.5f), "2.50");
     expect(Iron_text_format_s(str("[%s]"), str("ok")), "[ok]");
-    expect(Iron_text_subtext(str("raylib"), 3, 99), "lib");
-    expect(Iron_text_replace(str("one-one"), str("one"), str("two")), "two-two");
-    expect(Iron_text_replace(str("abc"), str(""), str("x")), "");
     expect(Iron_text_insert(str("abcde"), str("x"), 0), "xabcde");
     expect(Iron_text_insert(str("abcde"), str("x"), 1), "axbcde");
     expect(Iron_text_insert(str("abcde"), str("x"), 5), "abcdex");
     expect(Iron_text_insert(str("abcde"), str("1234567"), 2), "ab1234567cde");
     expect(Iron_text_insert(str("abcde"), str(""), 2), "abcde");
     expect(Iron_text_insert(str(""), str("x"), 0), "x");
-    expect(Iron_text_insert(str("abcde"), str("x"), 6), "");
-    expect(Iron_text_insert(str("abcde"), str("x"), -1), "");
     expect(Iron_text_insert(str("ab"), str("xyz"), 2), "abxyz");
-    Iron_List_Iron_String parts = Iron_text_split(str(",x,,y,"), str(",unused"));
-    assert(parts.count == 5);
-    const char *fields[] = {"", "x", "", "y", ""};
-    for (int i = 0; i < 5; i++) assert(strcmp(iron_string_cstr(&parts.items[i]), fields[i]) == 0);
-    expect(Iron_text_join(parts, str(":")), ":x::y:");
-    Iron_List_Iron_String_free(&parts);
-    expect(Iron_text_to_upper(str("aZ_é")), "AZ_é");
-    expect(Iron_text_to_lower(str("aZ_é")), "az_é");
     expect(Iron_text_to_pascal(str("some_name_2")), "SomeName2");
     expect(Iron_text_to_camel(str("Some_name_2")), "someName2");
     expect(Iron_text_to_snake(str("HTTPValue")), "h_t_t_p_value");
@@ -53,59 +40,66 @@ static void text_results(void) {
     expect(Iron_text_to_pascal(str("_one_two")), "_oneTwo");
     expect(Iron_text_to_camel(str("___")), "_");
     expect(Iron_text_to_camel(str("")), "");
-    expect(Iron_text_codepoint_to_utf8(0x1f642), "🙂");
-    expect(Iron_text_codepoint_to_utf8(0x110000), "");
-    Iron_String nul = Iron_text_codepoint_to_utf8(0);
+    expect(Iron_text__codepoint_to_utf8(0x1f642), "🙂");
+    int32_t no_codepoint[] = {0x110000, 0xd800, 0xdfff, -1, INT32_MIN};
+    for (int i = 0; i < 5; i++) {
+        expect(Iron_text__codepoint_to_utf8(no_codepoint[i]), "");
+        assert(Iron_raylibfailure__code() != 0);
+    }
+    Iron_String nul = Iron_text__codepoint_to_utf8(0);
+    assert(Iron_raylibfailure__code() == 0);
     assert(iron_string_byte_len(&nul) == 1 && iron_string_cstr(&nul)[0] == 0);
     int32_t cps[] = {'a', 0xe9, 0x20ac, 0x1f642, 0x110000, 'z', 0, 'x'};
     expect(Iron_text_load_utf8((Iron_List_int32_t){.items = cps, .count = 8}), "aé€🙂z");
 
-    char long_text[1100];
+    /* Longer than raylib's buffers of 1024 bytes, where it cuts (#1888). */
+    char long_text[3000];
     memset(long_text, 'a', sizeof(long_text)-1);
     long_text[sizeof(long_text)-1] = 0;
     Iron_String long_value = str(long_text);
-    Iron_String formatted = Iron_text_format_s(str("%s"), long_value);
-    assert(iron_string_byte_len(&formatted) == 1023);
-    assert(strcmp(iron_string_cstr(&formatted) + 1020, "...") == 0);
+    Iron_String formatted = Iron_text_format_s(str("[%s]"), long_value);
+    assert(iron_string_byte_len(&formatted) == 3001 && iron_string_cstr(&formatted)[3000] == ']');
     iron_string_release(&formatted);
-    expect(Iron_text_insert(long_value, str("a"), 0), "");
-    /* The longest results: 1022 bytes for insert, 1023 for the case functions. */
-    long_text[1021] = 0;
-    Iron_String nearly = str(long_text);
-    Iron_String longest = Iron_text_insert(nearly, str("b"), 1000);
-    assert(iron_string_byte_len(&longest) == 1022);
+    formatted = Iron_text_format_i(str("%2000d"), 7);
+    assert(iron_string_byte_len(&formatted) == 2000 && iron_string_cstr(&formatted)[1999] == '7');
+    iron_string_release(&formatted);
+    Iron_String longest = Iron_text_insert(long_value, str("b"), 1000);
+    assert(iron_string_byte_len(&longest) == 3000);
     assert(strspn(iron_string_cstr(&longest), "a") == 1000 && iron_string_cstr(&longest)[1000] == 'b');
-    assert(strspn(iron_string_cstr(&longest) + 1001, "a") == 21);
+    assert(strspn(iron_string_cstr(&longest) + 1001, "a") == 1999);
     iron_string_release(&longest);
-    iron_string_release(&nearly);
+    longest = Iron_text_to_pascal(long_value);
+    assert(iron_string_byte_len(&longest) == 2999 && iron_string_cstr(&longest)[0] == 'A');
+    iron_string_release(&longest);
     iron_string_release(&long_value);
-    char commas[130];
-    memset(commas, ',', sizeof(commas)-2);
-    memcpy(commas + sizeof(commas)-2, "z", 2);
-    Iron_String many = str(commas);
-    parts = Iron_text_split(many, str(""));
-    assert(parts.count == 128 && iron_string_byte_len(&parts.items[127]) == 0);
-    Iron_List_Iron_String_free(&parts);
-    iron_string_release(&many);
+    memset(long_text, 'A', sizeof(long_text)-1);
+    long_value = str(long_text);
+    longest = Iron_text_to_snake(long_value);
+    assert(iron_string_byte_len(&longest) == 2 * 2999 - 1);
+    iron_string_release(&longest);
+    iron_string_release(&long_value);
 }
 
 static void paths(void) {
     expect(Iron_files_stem(str("dir\\a.b.c")), "a.b");
     expect(Iron_files_stem(str(".hidden")), ".hidden");
-    expect(Iron_files_directory(str("rel/dir/f")), "./rel/dir");
-    expect(Iron_files_directory(str("f")), "./");
-    expect(Iron_files_directory(str("/f")), "/");
-    expect(Iron_files_parent_directory(str("/one/two")), "/one");
-    expect(Iron_files_parent_directory(str("C:\\one")), "C:\\");
-    expect(Iron_files_parent_directory(str("abc")), "abc");
     char buf[4096];
     assert(getcwd(buf, sizeof(buf)));
-    expect(Iron_files_working_directory(), buf);
+    expect(Iron_files__working_directory(), buf);
     ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf)-1);
     assert(n > 0);
     buf[n] = 0;
     strrchr(buf, '/')[1] = 0;
-    expect(Iron_files_application_directory(), buf);
+    expect(Iron_files__application_directory(), buf);
+    assert(getcwd(buf, sizeof(buf)));
+    Iron_String nowhere = str("/no/such/directory"), root = str("/"), back = str(buf);
+    assert(!Iron_files__change_directory(nowhere) && Iron_raylibfailure__code() == 1);
+    assert(Iron_files__change_directory(root) && Iron_raylibfailure__code() == 0);
+    expect(Iron_files__working_directory(), "/");
+    assert(Iron_files__change_directory(back));
+    iron_string_release(&nowhere);
+    iron_string_release(&root);
+    iron_string_release(&back);
 }
 
 static void digests(const char *input, const char *md5, const char *sha1, uint32_t crc) {

@@ -1,0 +1,12 @@
+-- A //json: directive the library does not know is an error, not a key (#3565).
+import json
+
+object Order impl JsonDecodable {
+    val id: Int
+    //json:omitnull
+    val note: String?
+}
+
+func main() {
+    println("{Json.decode[Order]("").is_ok()}")
+}
