@@ -3767,6 +3767,17 @@ func main() {
 5000000000 true true
 ```
 
+<!-- unreleased -->
+An Iron `object` of scalar fields has the layout of a naturally aligned
+C struct with the corresponding field types in declaration order. This
+includes padding between fields and at the end of the record. The same
+rule applies recursively to a field that is itself such an object. On
+the target's C ABI the record can cross an `extern func` boundary by
+value or through a `*unchecked` pointer. For a packed record or an
+unaligned field, read the data in the C adapter and pass the values to
+Iron. Iron has no packed record declaration.
+<!-- /unreleased -->
+
 `ironc check --extern-header=FILE main.iron` (`iron check
 --extern-header=FILE` in a package) writes a C header for the program's
 own `extern func` declarations: the prototype of each, with the C types
