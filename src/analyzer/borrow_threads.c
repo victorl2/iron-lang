@@ -6589,8 +6589,9 @@ static bool own_builtin(Own *k, const Iron_Node *call) {
     if (iron_sync_type(in))
         return !strcmp(mc->method, "get") || !strcmp(mc->method, "set") || !strcmp(mc->method, "lock") ||
                !strcmp(mc->method, "read") || !strcmp(mc->method, "write");
-    /* (These may run a method of what the receiver holds.) */
-    if (!strncmp(mc->method, "sort", 4) || !strcmp(mc->method, "contains") || !strcmp(mc->method, "index_of") ||
+    /* (These may run a method of what the receiver holds. The keys of `sort_by`
+     * are numbers or strings.) */
+    if (!strcmp(mc->method, "sort") || !strcmp(mc->method, "contains") || !strcmp(mc->method, "index_of") ||
         ((is_named_object(in, "Map") || is_named_object(in, "Set")) && !own_plain(k, in->object.elem) &&
          !own_keys(k, call)))
         return false;
@@ -6605,7 +6606,7 @@ static bool own_runs_now(const Own *k, const Iron_Node *call, const Iron_Node *f
     if (!call || call->kind != IRON_NODE_METHOD_CALL || own_target(k, call)) return false;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
     const Iron_Type *t = mc->object && mc->object != fn ? own_type(mc->object) : NULL;
-    return t && t->kind == IRON_TYPE_ARRAY && mc->method && strncmp(mc->method, "sort", 4) != 0 &&
+    return t && t->kind == IRON_TYPE_ARRAY && mc->method && strcmp(mc->method, "sort") != 0 &&
            iron_builtin_receiver_use(t, mc->method) != IRON_RECEIVER_UNKNOWN;
 }
 

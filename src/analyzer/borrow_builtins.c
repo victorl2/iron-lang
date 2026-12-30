@@ -97,6 +97,7 @@ static const Iron_BuiltinMethod METHODS[] = {
     { L, "push", true },          { L, "pop", true },      { L, "set", true },
     { L, "set_unchecked", true }, { L, "insert", true },   { L, "remove", true },
     { L, "clear", true },         { L, "reverse", true },  { L, "sort", true },
+    { L, "sort_by", true },
     { L, "take", true },          { L, "view_mut", true }, { L, "spare", true },
     { L, "commit", true },        { L, "free", true },
 
