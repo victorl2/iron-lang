@@ -4490,10 +4490,9 @@ question alone.
 Refused though correct, when an object of the type may be in two locks: one lock whose
 handle comes from a list, a channel or a field that an `init` of the program sets, or is
 in a part of a value whose block takes it, since no name shows it is one lock.
-Not followed: a lock that a function takes from a channel it is given (#3707), and
-a lock named by the `val` of a loop whose task of an earlier turn still runs
-(#3703). A lock inside an interface or a function value is followed since #3702
-(below).
+A lock that a function takes from a channel it is given (#3707), a lock named by the
+`val` of a loop whose task of an earlier turn still runs (#3703), and a lock inside
+an interface or a function value (#3702) are followed too (below).
 
 `tests/integration/inner_lock_matrix.py` holds the ways to the lock by what is
 on the other side; `--tsan` builds each program and compares with the thread
@@ -4975,6 +4974,92 @@ a list. (All of them on #3891.)
 random functions and runs each with the real objects and the real contents of the locks: an
 accepted program must have no race, and a refused one without a race must have a reason that
 `KNOWN` lists. With `--ways` the functions have a channel and a lock of their own as well.
+### One name, another lock on the next turn (#3703)
+
+`same_place` tells one lock by the declaration at the root of its name. A binding of a
+loop's turn is declared again on the next turn and names another lock, while the task
+of the turn before may still run. The two tasks of one spawn were compared with that
+in mind (`lock_same_each_turn`), the code around the task was not: `val m = ms[i]`, a
+write under `m`, `spawn` with `m`, no `await`, was accepted.
+
+The window of a task is a flow over the body, so the fact is kept there: a byte for each
+use of the task, set when the binding at the root of its lock's name is declared while
+the task may run (`window_renewed`), and cleared when the task starts with none running.
+`holder_match` then does not take the names for one lock. A parameter of a lambda is
+declared at each call, a loop variable and the names of a `match` arm on each turn. The
+body of a lambda or of another task read from the window starts with the bytes of the
+place it is read from. An `await` in the turn needs nothing more: no task runs when the
+name is declared again.
+
+Two exemptions, each decided once for a use or at a scope's end:
+
+- `own_under_lock`: the lock is made new with all it holds, and every use of it, of a
+  guard or of a value taken out by `val`, keeps those objects behind that name
+  (`own_lock_use`). Another turn has other objects.
+- `waits_for_task`: the `val` that holds the task's handle ended, and it was used for
+  nothing but `await`. The end of a handle waits for the task (7.1). The window itself
+  goes on as before; only the renewal is no matter.
+
+Refused though correct: `for m in ms`, since a loop variable is no name of a lock for
+the rule (it was refused before), and a lock made in the turn that is given to code
+that may keep it.
+
+### What a function does with the items of a channel (#3707)
+
+`Channel[shared Bx]` hands over values with a lock of their own. In the body that calls
+`recv` the use of one is in view. Through a call it was not: the walk of what an argument
+reaches stopped at the channel. Following the item type there closes it and refuses a
+function that only sends, and every pool of workers. So the summary says which it is
+(`iron_borrow_items_infer`), for each parameter that is a channel or leads to one:
+
+- `items`: `TAKEN`, it may take one and use it; `LOOSE`, a channel of new values may no
+  longer be one after the call: something else was sent, an item was kept, the channel
+  went somewhere; `GIVEN`, what it returns may be an item (`func next(q) -> shared Job`):
+  the caller's use of the result is looked at as that of its own `recv`;
+- `items_from`: the parameters it sends there. The caller knows whether they are new. The
+  bit of a parameter that is a channel says that what it took from that one goes here;
+- `takes_items`, of the function: it takes from a channel that no parameter shows. The
+  caller compares the items of every global channel. A function value counts as what it
+  is where the code shows it; elsewhere (a field, an element, a global, a result) as each
+  function value of its type in the program (`function_takes_global`). No edge of the call
+  graph leads to those, so whoever asked is asked again when one more function takes
+  (`asks_items`).
+
+An `init` has no `self` that its caller could look at: what it takes through `self` counts
+for each of its parameters and as `takes_items`. A `drop` or `copy` block counts where it runs,
+in the summary and in the window (`block_item_accesses`).
+
+At a call that is `TAKEN` the objects that only the items reach (`LOCKS_ITEMS`) are
+accesses under a lock with no name, unless the channel is `channel_of_new`: made in this
+function, every value sent on it new (`sent_as_new`: made in the `send`, or held by a
+local that keeps what it reaches behind its lock, alone, in a local list or given to a
+function that sends it, or an item put back on the channel it came from), and given only to functions that are
+not `LOOSE`, and what this function takes itself it keeps the same way. Such an item has one taker, or users that all go through its own lock.
+Users that share an item need more than the lock:
+
+- a value with a name may be sent twice, so one lock at most leads from it to each object
+  (`one_lock_each`);
+- it may go to two channels, and is only as private as the worse of them: channels that
+  carry one value are asked about together (`OfNew.group`);
+- a function given a list could put one object under the locks of two elements: its body is
+  asked too (`own_list_given`), and so is that of a function that made the list
+  (`list_of_new`);
+- a callee that forwards it under another name than it had leaves no trace of the link in
+  `items_from`, so the channel it came from is `LOOSE` (`sent_in_view`).
+
+That is the rule `recv_of_new` has for a `recv` in the body, with functions followed. A
+callee that is not in view, or a function value that nothing names, is both. A lambda in
+view is read; for one that is hidden the table keeps what its items reach
+(`HiddenRow.items`), when its body takes any. The facts are part of the cache key and not of
+a stub: a library cannot name a lock yet, and a callee with a stub counts as both.
+
+Refused though correct: a pool started by a function that is given the channel, one
+over a global channel or a channel in a field, and a channel of functions. Nothing there shows what the channel carries, and `recv` written
+in the body of the task is refused there too.
+
+`inner_lock_matrix.py` (`turns`, `items`) holds the shapes of both.
+`tests/fuzz/turn_lock_names_fuzz.py` writes loops whose turns name a lock and compares the
+answer with an oracle that runs the turns.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 

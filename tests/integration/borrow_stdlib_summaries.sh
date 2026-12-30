@@ -18,9 +18,9 @@ fail() { echo "FAIL: $*"; exit 1; }
 # tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
 # The report has 4 more, which declare nothing: a method of the library that
 # is native, neither `readonly` nor `pure`, changes its object (#2446).
-# raylib.iron sees `Box.free` and `Channel.close` alone.
+# raylib.iron sees `Box.free` and `Channel.close`.
 DECLARED_ALL=$((28 + 4))
-DECLARED_RAYLIB=$((357 + 2))
+DECLARED_RAYLIB=$((359 + 2))
 
 report() {
     local f="$1" out

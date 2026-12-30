@@ -312,6 +312,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
      * the worklist. Each revisit follows growth in a finite set of facts. */
     for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
     bool handles = iron_borrow_handles_matter(program);
+    bool items = iron_borrow_items_matter(program);
     while (arrlen(queue) > 0) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
         int at = arrpop(queue);
@@ -323,6 +324,17 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         if (handles && !x.nodes[at].symbolic)
             changed |= iron_borrow_handles_infer(x.nodes[at].decl, table,
                                                  iron_borrow_summary_mut(table, x.nodes[at].decl), arena);
+        if (items && !x.nodes[at].symbolic) {
+            Iron_BorrowSummary *own = iron_borrow_summary_mut(table, x.nodes[at].decl);
+            bool took = !own || own->takes_items;
+            changed |= iron_borrow_items_infer(x.nodes[at].decl, program, table, own, arena);
+            /* It may be the function that a value nothing names is: no edge
+             * leads to those that run one. */
+            for (int k = 0; !took && own->takes_items && k < (int)arrlen(x.nodes); k++) {
+                const Iron_BorrowSummary *s = iron_borrow_summary_of(table, x.nodes[k].decl);
+                if (s && s->asks_items) enqueue(&x, &queue, k);
+            }
+        }
         if (x.nodes[at].template)
             changed |= iron_borrow_summary_join(iron_borrow_summary_mut(table, x.nodes[at].decl),
                                                 iron_borrow_summary_of(table, x.nodes[at].template), arena);
@@ -338,6 +350,8 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         for (int k = 0; k < (int)arrlen(x.nodes[at].callers); k++)
             enqueue(&x, &queue, x.nodes[at].callers[k]);
     }
+
+    iron_borrow_threads_forget();
 
     /* A function whose turn never came (a cancelled run) has a
      * summary that may lack facts, and so has every function that reads

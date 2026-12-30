@@ -40,6 +40,13 @@ typedef enum {
  * parameter itself is a handle to, or one reached from its value. */
 #define IRON_BORROW_SHARED_OWN    1u
 #define IRON_BORROW_SHARED_WITHIN 2u
+/* `items` of a parameter. TAKEN: it may take one and use it. LOOSE: a channel
+ * that carried only new values, each reached through its item alone, may do so
+ * no longer: something else is sent on it, an item taken is kept, or the
+ * channel itself is. */
+#define IRON_BORROW_ITEMS_TAKEN 1u
+#define IRON_BORROW_ITEMS_LOOSE 2u
+#define IRON_BORROW_ITEMS_GIVEN 4u   /* what is returned may be an item: the caller's use of it decides */
 
 /* Where a handle goes: it is the result, it can be reached from the result,
  * or it is stored under a parameter, which has the bit of its slot. */
@@ -143,6 +150,12 @@ typedef struct Iron_BorrowParamSummary {
     /* The result may have a lock that it has (`return b`). Inferred only; the
      * thread rule's alone (#3890). */
     bool        lock_out;
+    /* What the function does with the items of a channel the parameter is or
+     * leads to (IRON_BORROW_ITEMS_*), and bit j: it sends slot j there. An
+     * item that threads may share has a lock of its own, and who takes it uses
+     * what that lock holds (#3707). The thread rule's alone, inferred only. */
+    uint8_t     items;
+    uint64_t    items_from;
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */
     const char *hands_field;
@@ -328,6 +341,13 @@ typedef struct Iron_BorrowSummary {
      * a lock holds: it uses none of the objects in it (#3700). Inferred
      * only; meaningful when the summary is complete. */
     bool                     takes_held;
+    /* It takes items, itself or through what it calls, from a channel that no
+     * parameter shows: a global one, or one it was handed some other way.
+     * Inferred only; the thread rule reads it (#3707). */
+    bool                     takes_items;
+    /* The inference asked whether a function that nothing names takes one, and
+     * asks again when one more does. For its loop only, no fact of the function. */
+    bool                     asks_items;
     /* It runs, itself or through what it calls, a function value that
      * nothing in it shows the function of, whatever the value's type
      * (iron_borrow_call_runs_unknown). Inferred only; B7's rule for a lock
