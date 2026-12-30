@@ -1,0 +1,181 @@
+-- Tasks that use files, look names up and share the connections of an HTTP
+-- client (#3655): what virtual_tasks.py runs in both modes.
+-- usage: files DIRECTORY [first port]
+import atomic
+import http
+import io
+import net
+import time
+
+val LONG = 60000
+
+func not_found(e: IOError) -> Int {
+    match e {
+        IOError.NotFound(_) -> { return 1 }
+        else -> { return 0 }
+    }
+}
+
+func on_files(dir: String, id: Int) -> Int {
+    var good = 0
+    val at = IO.join_path(dir, "f{id}")
+    for r in range(6) {
+        val text = "{id}:{r};".repeat(50 + r)
+        match IO.write_file(at, text) { Result.Ok(_) -> { good += 1 } Result.Err(_) -> {} }
+        match IO.append_file(at, "end") { Result.Ok(_) -> { good += 1 } Result.Err(_) -> {} }
+        match IO.read_file(at) {
+            Result.Ok(back) -> { if back == text + "end" { good += 1 } }
+            Result.Err(_) -> {}
+        }
+        match IO.replace_file(at, text) { Result.Ok(_) -> { good += 1 } Result.Err(_) -> {} }
+        match IO.read_file(at + ".none") {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> { good += not_found(e) }
+        }
+    }
+    if IO.file_exists(at) and not IO.is_dir(at) { good += 1 }
+    return good
+}
+
+-- "/slow" tells `held` that it has the connection, and answers after `go`.
+func serve(c: HttpConnection, held: Channel[Int], go: Channel[Int]) -> Int {
+    var n = 0
+    while true {
+        match HttpConnection.read_request(c, 8192, 8192, LONG) {
+            Result.Ok(q) -> {
+                if q.target == "/slow" {
+                    held.send(1)
+                    val answer: Int = go.recv()
+                }
+                n += 1
+                match HttpConnection.send_response_keep_alive(c, Http.text_response(200, q.target), true, LONG) {
+                    Result.Ok(_) -> {}
+                    Result.Err(_) -> { return n }
+                }
+            }
+            Result.Err(_) -> { return n }
+        }
+    }
+    return n
+}
+
+func ask(client: HttpClient, id: Int, rounds: Int) -> Int {
+    var good = 0
+    for r in range(rounds) {
+        match HttpClient.request(client, "GET", "/{id}/{r}", "", "", 4096, LONG) {
+            Result.Ok(a) -> { if a.body == "/{id}/{r}" { good += 1 } }
+            Result.Err(_) -> {}
+        }
+    }
+    return good
+}
+
+func text(r: Result[HttpResponse, HttpError]) -> String {
+    match r {
+        Result.Ok(a) -> { return "{a.status}" }
+        Result.Err(e) -> {
+            match e {
+                HttpError.TimedOut(phase, _, _) -> { return "too late in {phase}" }
+                HttpError.Closed -> { return "closed" }
+                else -> { return "failed" }
+            }
+        }
+    }
+}
+
+func main(args: [String]) {
+    var files: [Task[Int]] = []
+    val dir = args[0]
+    for i in range(40) {
+        val t = spawn("files") { return on_files(dir, i) }
+        files.push(t.take())
+    }
+    var good = 0
+    for i in range(40) { good += await files[i] }
+    println("files {good}")
+
+    val server = Http.listen("127.0.0.1", 0).expect("a server")
+    val port = HttpServer.port(server).expect("its port")
+    val stop = AtomicInt.new(0)
+    val held = Channel[Int](1)
+    val go = Channel[Int](1)
+    val accepts = spawn("accepts") {
+        var open: [Task[Int]] = []
+        while stop.get() == 0 {
+            match HttpServer.accept(server, 50) {
+                Result.Ok(c) -> {
+                    val t = spawn("connection") { return serve(c, held, go) }
+                    open.push(t.take())
+                }
+                Result.Err(_) -> {}
+            }
+        }
+        var n = 0
+        for i in range(open.len()) { n += await open[i] }
+        return n
+    }
+
+    var names: [Task[Int]] = []
+    for i in range(30) {
+        val t = spawn("names") {
+            match Net.tcp_dial("localhost", port, LONG) {
+                Result.Ok(s) -> { TcpSocket.close(s) }
+                Result.Err(_) -> { return 0 }
+            }
+            match Net.lookup_host("localhost", LONG) {
+                Result.Ok(a) -> { if a.len() > 0 { return 1 } }
+                Result.Err(_) -> {}
+            }
+            return 0
+        }
+        names.push(t.take())
+    }
+    var found = 0
+    for i in range(30) { found += await names[i] }
+    println("names {found}")
+
+    val client = HttpClient.open("http://127.0.0.1:{port}", "", false, 3, LONG).expect("a client")
+    var asks: [Task[Int]] = []
+    for i in range(60) {
+        val t = spawn("asks") { return ask(client, i, 5) }
+        asks.push(t.take())
+    }
+    var right = 0
+    for i in range(60) { right += await asks[i] }
+    println("answers {right}")
+    HttpClient.close(client)
+
+    -- One connection: who waits for it runs out of time, and the next has it.
+    val one = HttpClient.open("http://127.0.0.1:{port}", "", false, 1, LONG).expect("a client")
+    val holds = spawn("holds") { return text(HttpClient.request(one, "GET", "/slow", "", "", 100, LONG)) }
+    val first: Int = held.recv()
+    val late = spawn("late") { return text(HttpClient.request(one, "GET", "/a", "", "", 100, 20)) }
+    val next = spawn("next") { return text(HttpClient.request(one, "GET", "/b", "", "", 100, LONG)) }
+    val b = await late
+    go.send(1)
+    val a = await holds
+    val c = await next
+    println("holds {a}, late {b}, next {c}")
+
+    -- A close ends the waits for it, and itself waits for the request that
+    -- has the connection.
+    val last = spawn("last") { return text(HttpClient.request(one, "GET", "/slow", "", "", 100, LONG)) }
+    val second: Int = held.recv()
+    var waits: [Task[String]] = []
+    for i in range(8) {
+        val t = spawn("waits") { return text(HttpClient.request(one, "GET", "/c", "", "", 100, LONG)) }
+        waits.push(t.take())
+    }
+    Time.sleep(20)              -- (most wait by now; one that comes later is told the same)
+    val closes = spawn("closes") { HttpClient.close(one) }
+    var closed = 0
+    for i in range(8) { if (await waits[i]) == "closed" { closed += 1 } }
+    go.send(1)
+    val d = await last
+    await closes
+    println("last {d}, closed {closed}")
+    stop.set(1)
+    val served = await accepts
+    println("served {served}")
+    HttpServer.close(server)
+}
