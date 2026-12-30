@@ -237,7 +237,7 @@ optim	torch::optim::Adam	MlOptimizer.adam, MlAdamOptions	verified	test_ml_fronte
 optim	torch::optim::AdamW	MlOptimizer.adamw, MlAdamOptions.adamw_defaults	verified	test_ml_frontend frontend/optim			test_ml_frontend_gpu
 optim	torch::optim::Adagrad	MlOptimizer.adagrad, MlAdagradOptions	verified	test_ml_frontend frontend/optim			test_ml_frontend_gpu
 optim	torch::optim::RMSprop	MlOptimizer.rmsprop, MlRMSpropOptions	verified	test_ml_frontend frontend/optim			test_ml_frontend_gpu
-optim	torch::optim::LBFGS	MlOptimizer.lbfgs, MlLBFGSOptions	verified	test_ml_frontend frontend/optim		closure through step_with	test_ml_frontend_gpu
+optim	torch::optim::LBFGS	MlOptimizer.lbfgs, MlLBFGSOptions	verified	test_ml_frontend frontend/optim		closure through step_with, save and resume in checkpoint_match	test_ml_frontend_gpu
 optim	torch::optim::LRScheduler	MlScheduler.step, step_on	verified	test_ml_frontend frontend/optim			test_ml_frontend_gpu
 optim	torch::optim::StepLR	MlScheduler.step_lr	verified	test_ml_frontend frontend/optim			test_ml_frontend_gpu
 optim	torch::optim::ReduceLROnPlateauScheduler	MlScheduler.reduce_on_plateau, MlPlateauOptions	verified	test_ml_frontend frontend/optim			test_ml_frontend_gpu

@@ -169,13 +169,13 @@ void test_io_file_exists(void) {
     TEST_ASSERT_FALSE(Iron_io_file_exists(path));
 }
 
-void test_io_create_dir(void) {
+void test_io_make_dir(void) {
     Iron_String dir = make_str(s_tmp_dir);
 
     /* Remove if it already exists from a previous test run */
     rmdir(s_tmp_dir);
 
-    TEST_ASSERT_EQUAL_INT64(0, Iron_io__create_dir(dir));
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__make_dir(dir, false));
     TEST_ASSERT_EQUAL_INT64(0, iron_io_error_code());
 
     struct stat st;
@@ -183,7 +183,7 @@ void test_io_create_dir(void) {
     TEST_ASSERT_TRUE(S_ISDIR(st.st_mode));
 
     /* A directory that is already there is success. */
-    TEST_ASSERT_EQUAL_INT64(0, Iron_io__create_dir(dir));
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__make_dir(dir, false));
     TEST_ASSERT_EQUAL_INT64(0, iron_io_error_code());
 
     rmdir(s_tmp_dir);
@@ -191,24 +191,24 @@ void test_io_create_dir(void) {
     /* A file of that name is not. */
     Iron_String file = make_str(s_tmp_file);
     TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(file, make_str("a file")));
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_ALREADY_EXISTS, Iron_io__create_dir(file));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_ALREADY_EXISTS, Iron_io__make_dir(file, false));
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_ALREADY_EXISTS, iron_io_error_code());
     remove(s_tmp_file);
 }
 
-void test_io_delete_file(void) {
+void test_io_remove(void) {
     Iron_String path    = make_str(s_tmp_file);
     Iron_String content = make_str("to be deleted");
 
     Iron_io__write(path, content);
     TEST_ASSERT_TRUE(Iron_io_file_exists(path));
 
-    TEST_ASSERT_EQUAL_INT64(0, Iron_io__delete(path));
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__remove(path));
     TEST_ASSERT_EQUAL_INT64(0, iron_io_error_code());
     TEST_ASSERT_FALSE(Iron_io_file_exists(path));
 
     /* Deleting it again: there is no such file. */
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, Iron_io__delete(path));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, Iron_io__remove(path));
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, iron_io_error_code());
     TEST_ASSERT_EQUAL_INT64(ENOENT, Iron_filehandle__error_errno());
 }
@@ -346,8 +346,8 @@ int main(void) {
     RUN_TEST(test_io_write_and_read);
     RUN_TEST(test_io_read_nonexistent);
     RUN_TEST(test_io_file_exists);
-    RUN_TEST(test_io_create_dir);
-    RUN_TEST(test_io_delete_file);
+    RUN_TEST(test_io_make_dir);
+    RUN_TEST(test_io_remove);
 
     /* Time */
     RUN_TEST(test_time_now_ms);
