@@ -29,6 +29,7 @@ func show(e: NetError) -> String {
         NetError.AddressInUse(endpoint, n) -> return "AddressInUse(endpoint {endpoint.starts_with("127.0.0.1:")}, EADDRINUSE {is_errno(n, 98, 48, 10048)})"
         NetError.Reset(endpoint, n, written) -> return "Reset(endpoint {endpoint.starts_with("127.0.0.1:")}, errno {n != 0}, {written})"
         NetError.TimedOut(endpoint, timeout, written) -> return "TimedOut({endpoint}, {timeout}, {written})"
+        NetError.Cancelled(endpoint, written) -> return "Cancelled({endpoint}, {written})"
         NetError.MessageTooLarge(endpoint, length) -> return "MessageTooLarge({endpoint}, {length})"
         else -> return "{e}"
     }

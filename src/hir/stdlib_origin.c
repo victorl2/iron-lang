@@ -1,4 +1,5 @@
 #include "hir/stdlib_origin.h"
+#include "vendor/stb_ds.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -13,10 +14,25 @@ static _Thread_local bool  g_unknown;
 /* Every name a `-- @file:` marker gave while lexing this compile. */
 static _Thread_local char **g_markers;
 static _Thread_local int    g_marker_count, g_marker_cap;
+/* The same names, to tell a new one: a package has thousands of files. */
+typedef struct { char *key; int value; } MarkerSeen;
+static _Thread_local MarkerSeen *g_marker_seen;   /* stb_ds; keys are g_markers' */
 /* The borrow format version each library stub stated. */
 typedef struct { char *file; int version; } StubVersion;
 static _Thread_local StubVersion *g_stubs;
 static _Thread_local int          g_stub_count, g_stub_cap;
+
+static _Thread_local bool g_slice;
+
+void iron_origin_set_slice(bool on) { g_slice = on; }
+bool iron_origin_in_slice(void) { return g_slice; }
+bool iron_origin_is_other_library(const char *filename) {
+    return !g_slice && iron_origin_is_library_stub(filename);
+}
+
+bool iron_origin_is_standard(const char *filename) {
+    return iron_stdlib_origin_classify(filename) == 1 && !iron_origin_is_library_stub(filename);
+}
 
 void iron_stdlib_origin_reset(void) {
     for (int i = 0; i < g_count; i++) free(g_paths[i]);
@@ -26,6 +42,7 @@ void iron_stdlib_origin_reset(void) {
     free(g_markers);
     g_markers = NULL;
     g_marker_count = g_marker_cap = 0;
+    shfree(g_marker_seen);
     for (int i = 0; i < g_stub_count; i++) free(g_stubs[i].file);
     free(g_stubs);
     g_stubs = NULL;
@@ -59,8 +76,7 @@ int iron_stub_borrow_version(const char *filename) {
 
 void iron_source_marker_add(const char *path) {
     if (!path) return;
-    for (int i = 0; i < g_marker_count; i++)
-        if (strcmp(g_markers[i], path) == 0) return;
+    if (g_marker_seen && shgeti(g_marker_seen, path) >= 0) return;
     if (g_marker_count == g_marker_cap) {
         int cap = g_marker_cap ? g_marker_cap * 2 : 16;
         char **grown = (char **)realloc(g_markers, sizeof(char *) * (size_t)cap);
@@ -69,7 +85,9 @@ void iron_source_marker_add(const char *path) {
         g_marker_cap = cap;
     }
     char *copy = strdup(path);
-    if (copy) g_markers[g_marker_count++] = copy;
+    if (!copy) return;
+    g_markers[g_marker_count++] = copy;
+    shput(g_marker_seen, copy, 1);
 }
 
 const char *iron_source_marker_get(int i) {
@@ -150,5 +168,7 @@ bool iron_origin_may_declare_summary(const char *filename) {
 int iron_stdlib_origin_classify(const char *filename) {
     if (g_unknown || g_count == 0) return -1;
     if (!filename) return 0;
+    /* A file of the program, of which a slice has the interface. */
+    if (g_slice && iron_origin_is_library_stub(filename)) return 0;
     return iron_stdlib_origin_is_stub_file(filename) ? 1 : 0;
 }

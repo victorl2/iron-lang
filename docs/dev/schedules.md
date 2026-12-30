@@ -29,6 +29,9 @@ running thread may give way only at a **switch point**:
   `parallel for` and `await` are all built on those;
 - an operation of `AtomicInt` or `AtomicBool`;
 - `Time.sleep`;
+- `Tasks.cancelled()`, and the start, the end and the waits of a `TaskGroup`. The
+  request that ends a sleep, a `recv_or_stop` or a `send_or_stop` is a signal like
+  any other: the generator says when the task it wakes runs;
 - a load or a store of a program compiled with
   `-O0 -fsanitize-coverage=func,trace-loads,trace-stores
   -fsanitize-coverage-ignorelist=<lib>/runtime/schedule_ignore.txt` in
@@ -86,7 +89,9 @@ the program orders, though they never ran at the same moment.
 - **Addresses.** The system still loads the program at a random place. A program
   whose behaviour depends on the value of an address is not made repeatable.
   Which freed block an allocation gets does repeat on Linux: a thread that
-  starts or ends is waited for before the next one goes on.
+  starts or ends is waited for before the next one goes on. On macOS it does
+  not, and a program built with every load a switch point may then take
+  another schedule under the same seed.
 - **Weak memory.** Threads run one at a time, so an effect that needs a
   processor to reorder two accesses does not appear. The thread sanitizer
   reports the race behind it.

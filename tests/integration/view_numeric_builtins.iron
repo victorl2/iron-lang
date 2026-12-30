@@ -20,6 +20,77 @@ func chosen(data: View[Int], min: func(Int, Int) -> Int) -> Int {
     return data[at]
 }
 
+-- The steps of a reader: bits taken out of bytes, with what it knows kept in
+-- an object of numbers.
+object Place {
+    var at: Int
+    var last: [Int; 2]
+    init() {
+        self.at = 0
+        self.last = [0, 0]
+    }
+}
+
+func word_at(data: Bytes, at: Int) -> UInt64 {
+    return data.load_u64_le_or(at, 0).byte_swap()
+}
+
+func high_half(a: UInt64) -> UInt64 {
+    return a.mul_high(0x100000000) ^ (a & 0).lowest_bit()
+}
+
+func step(var place: Place, by: Int) {
+    place.last[0] = place.at
+    place.at += by
+}
+
+func read_words(data: Bytes, var place: Place, out: ViewMut[UInt64]) {
+    while place.at < data.len() {
+        val word = word_at(data, place.at)
+        out[place.at / 8] = high_half(word)
+        step(place, 8)
+    }
+}
+
+-- The same with a list of wider numbers in the object: no view of bytes
+-- reads what is there (#3508).
+object Kept {
+    var at: Int
+    var words: [UInt64]
+    init() {
+        self.at = 0
+        self.words = []
+    }
+}
+
+func keep(var kept: Kept, word: UInt64) {
+    kept.words.push(word)
+    kept.at += 8
+}
+
+func keep_words(data: Bytes, var kept: Kept) {
+    while kept.at < data.len() { keep(kept, word_at(data, kept.at)) }
+}
+
+-- And with a list of bytes: what the view reads may be there.
+object Copied {
+    var at: Int
+    var bytes: [UInt8]
+    init() {
+        self.at = 0
+        self.bytes = []
+    }
+}
+
+func copy_word(var copied: Copied, word: UInt64) {
+    copied.bytes.push(UInt8(word & 255))
+    copied.at += 8
+}
+
+func copy_bytes(data: Bytes, var copied: Copied) {
+    while copied.at < data.len() { copy_word(copied, word_at(data, copied.at)) }
+}
+
 func larger(a: Int, b: Int) -> Int {
     if a > b { return a }
     return b
@@ -29,4 +100,12 @@ func main() {
     val numbers = [5, 6, 7, 8]
     println("{sum_of(numbers.view(), 3)} {sum_of(numbers.view(), 30)}")
     println("{chosen(numbers.view(), larger)}")
+    var place = Place()
+    var words = fill(2, UInt64(0))
+    read_words("abcdefghijklmnop".bytes(), place, words.view_mut())
+    var kept = Kept()
+    keep_words("abcdefghijklmnop".bytes(), kept)
+    var copied = Copied()
+    copy_bytes("abcdefghijklmnop".bytes(), copied)
+    println("{words[0]} {words[1]} {place.last[0]} {kept.words.len()} {copied.bytes.len()}")
 }

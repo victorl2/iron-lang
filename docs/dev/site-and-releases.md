@@ -12,6 +12,7 @@ yet is marked, and the site leaves it out until the next release.
 | Source | Published as |
 |---|---|
 | `docs/language_definition.md`, `guide.md`, `handling-failure.md`, `borrow-checking.md`, `networking.md`, `json.md`, `crypto.md`, `mysql.md`, `simd.md`, `ml.md`, `foreign-libraries.md`, `raylib.md` | one page each (`GUIDE_PAGES` in `docs/site/src/site.ts`) and a Markdown copy under `/llms/` |
+| `docs/language_definition.md`, cut at its numbered headings by `scripts/split_manual.py` | `/llms/manual/<number>.md`, with the contents in `index.md` |
 | `docs/site/content/raylib-reference/*.md` | `/raylib/reference/<name>.html` |
 | `docs/llms/iron.md` | `/llms/iron.md` and `llms-full.txt` |
 | `docs/guide/*.md`, the guide cards | `/llms/guide/<topic>.md`, listed in `llms.txt` with the lines of `docs/guide/index.md` |
@@ -54,9 +55,10 @@ bars and spaces is dropped:
 ```
 
 A marker inside a code fence is an error: mark the whole block from outside.
-The released text may hold a code block other than an `iron` one (the doc
-tests of main would compile that), as the keyword list of manual section 1.3
-does:
+The released text may hold a code block, as the keyword list of manual
+section 1.3 does. An `iron` one is written <code>\`\`\`released iron</code>,
+because the doc tests of main would compile it otherwise; the released view
+shows it as an `iron` block, and the released compiler's doc tests build it:
 
 ````text
 <!-- unreleased -->

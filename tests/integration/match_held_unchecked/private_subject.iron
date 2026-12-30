@@ -1,0 +1,310 @@
+-- An arm that replaces the subject of its match, a local or a part of one,
+-- and then reads the payload it matched (#3429). The borrow checker refuses
+-- each of these (E0377); a program built without it goes on reading the
+-- value the arm matched, which is released when the arm ends.
+object Pair {
+    val name: String
+    val nums: [Int]
+}
+
+enum Tree {
+    Empty,
+    Node(Tree, Tree),
+    Many([Tree]),
+    Named(Pair),
+    Table(Map[Int, String]),
+    Both([String; 2]),
+}
+
+object Holder {
+    var tree: Tree
+    init(tree: Tree) {
+        self.tree = tree
+    }
+}
+
+func size(t: Tree) -> Int {
+    match t {
+        Tree.Empty -> return 0
+        Tree.Node(l, r) -> return 1 + size(l) + size(r)
+        Tree.Many(ts) -> {
+            var n = 0
+            for i in range(ts.len()) {
+                n = n + size(ts[i])
+            }
+            return n
+        }
+        Tree.Named(p) -> return p.nums.len()
+        Tree.Table(m) -> return m.len()
+        Tree.Both(b) -> return b[0].len() + b[1].len()
+    }
+}
+
+func deep() -> Tree {
+    return Tree.Node(Tree.Node(Tree.Node(Tree.Empty, Tree.Empty), Tree.Empty), Tree.Node(Tree.Empty, Tree.Empty))
+}
+
+func text(n: Int) -> String {
+    return "a text of more than sixteen bytes, number {n}"
+}
+
+func table() -> Tree {
+    var m = Map[Int, String]()
+    m.put(1, text(1))
+    return Tree.Table(m.copy())
+}
+
+func clear(var t: Tree) {
+    t = Tree.Empty
+}
+
+func replace(shape: Tree) {
+    var t = shape
+    match t {
+        Tree.Empty -> println("empty")
+        Tree.Node(l, r) -> {
+            t = Tree.Empty
+            println("node {size(l)} {size(r)}")
+        }
+        Tree.Many(ts) -> {
+            clear(t)
+            println("many {ts.len()} {size(ts[0])}")
+        }
+        Tree.Named(p) -> {
+            t = Tree.Empty
+            println("named {p.name} {p.nums[1]}")
+        }
+        Tree.Table(m) -> {
+            t = Tree.Empty
+            println("table {m.get(1)}")
+        }
+        Tree.Both(b) -> {
+            t = Tree.Empty
+            println("both {b[0]} {b[1]}")
+        }
+    }
+    println("after {size(t)}")
+}
+
+func element(i: Int) {
+    var ts = [Tree.Empty, deep()]
+    match ts[i + 1] {
+        Tree.Node(l, r) -> {
+            ts[1] = Tree.Empty
+            println("element {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+    var fixed: [Tree; 2] = [deep(), Tree.Empty]
+    match fixed[0] {
+        Tree.Node(l, r) -> {
+            fixed[0] = Tree.Empty
+            println("fixed {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+}
+
+func field() {
+    var h = Holder(deep())
+    match h.tree {
+        Tree.Node(l, r) -> {
+            h.tree = Tree.Empty
+            println("field {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+    h.tree = deep()
+    match h.tree {
+        Tree.Node(l, r) -> {
+            h = Holder(Tree.Empty)
+            println("holder {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+}
+
+func in_a_loop() {
+    var ts = [deep(), deep()]
+    for t in ts {
+        match t {
+            Tree.Node(l, r) -> {
+                ts[0] = Tree.Empty
+                println("loop {size(l)} {size(r)}")
+            }
+            else -> println("other")
+        }
+    }
+}
+
+-- The arm of an inner match replaces the subject of the outer one, and the
+-- arm is left early.
+func nested() -> Int {
+    var t = deep()
+    while true {
+        match t {
+            Tree.Node(l, r) -> {
+                match l {
+                    Tree.Node(a, b) -> {
+                        t = Tree.Node(Tree.Empty, Tree.Empty)
+                        if size(a) == 1 {
+                            return size(l) * 10 + size(r) + size(b)
+                        }
+                    }
+                    else -> return 0
+                }
+            }
+            else -> return 0
+        }
+    }
+    return 0
+}
+
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Poly impl Shape {
+    val sides: [Int]
+    readonly func area() -> Int {
+        return self.sides[0] * self.sides[1]
+    }
+}
+
+object Dot impl Shape {
+    val at: Int
+    readonly func area() -> Int {
+        return self.at
+    }
+}
+
+func give(var s: Shape) {
+    s = Dot(9)
+}
+
+func types() {
+    var s: Shape = Poly([4, 5])
+    match s {
+        Poly(p) -> {
+            s = Dot(3)
+            println("type {p.sides[1]} {p.area()}")
+        }
+        Dot(d) -> println("dot {d.at}")
+    }
+    s = Poly([6, 7])
+    match s {
+        Poly(p) -> {
+            give(s)
+            println("given {p.sides[1]} {p.area()}")
+        }
+        Dot(d) -> println("dot {d.at}")
+    }
+    println("now {s.area()}")
+}
+
+func empty_first(m: ViewMut[Tree]) {
+    m[0] = Tree.Empty
+}
+
+func first(m: ViewMut[Tree]) -> ViewMut[Tree] {
+    return m.slice(0, 1)
+}
+
+func apply(m: ViewMut[Tree], f: func(ViewMut[Tree]) -> Void) {
+    f(m)
+}
+
+-- The arm replaces the subject through a view that was taken before the
+-- match, so that it does not name the subject's binding: by an assignment,
+-- by a call, by a function value, through a part of the view and through
+-- one a function returned.
+func through_a_view(way: Int) {
+    var ts = [deep(), Tree.Empty]
+    val m = ts.view_mut()
+    val part = first(ts.view_mut())
+    match ts[0] {
+        Tree.Node(l, r) -> {
+            if way == 0 {
+                m[0] = Tree.Empty
+            } elif way == 1 {
+                empty_first(m)
+            } elif way == 2 {
+                apply(m, empty_first)
+            } elif way == 3 {
+                val again = m
+                again[0] = Tree.Empty
+            } else {
+                part[0] = Tree.Empty
+            }
+            println("view {way} {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+}
+
+func view_of_a_place() {
+    var fixed: [Tree; 2] = [deep(), Tree.Empty]
+    val f = fixed.view_mut()
+    match fixed[0] {
+        Tree.Node(l, r) -> {
+            f[0] = Tree.Empty
+            println("fixed view {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+    var some: [Tree; <=4] = [deep(), Tree.Empty]
+    val b = some.view_mut()
+    match some[0] {
+        Tree.Node(l, r) -> {
+            b[0] = Tree.Empty
+            println("bounded view {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+    var holders = [Holder(deep())]
+    val h = holders.view_mut()
+    match holders[0].tree {
+        Tree.Node(l, r) -> {
+            h[0].tree = Tree.Empty
+            println("holder view {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+    var lists = [[deep()], [Tree.Empty]]
+    val inner = lists[0].view_mut()
+    match lists[0][0] {
+        Tree.Node(l, r) -> {
+            inner[0] = Tree.Empty
+            println("inner view {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+    var ts = [deep()]
+    var others = [deep()]
+    var moved = others.view_mut()
+    moved = ts.view_mut()
+    match ts[0] {
+        Tree.Node(l, r) -> {
+            moved[0] = Tree.Empty
+            println("moved view {size(l)} {size(r)}")
+        }
+        else -> println("other")
+    }
+}
+
+func main() {
+    replace(deep())
+    replace(Tree.Many([deep(), Tree.Empty]))
+    replace(Tree.Named(Pair(text(2), [1, 2])))
+    replace(table())
+    replace(Tree.Both([text(3), text(4)]))
+    element(0)
+    field()
+    in_a_loop()
+    println("nested {nested()}")
+    types()
+    for way in range(5) {
+        through_a_view(way)
+    }
+    view_of_a_place()
+}

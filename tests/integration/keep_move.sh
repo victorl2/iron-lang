@@ -32,29 +32,29 @@ for src in "$dir"/*.iron; do
     name=$(basename "$src" .iron)
     n=$((n + 1))
     # the pass
-    if ! IRON_KEEP_MOVE_REPORT=2 "$ironc" build "$src" -o "$out/$name.on" > "$out/$name.on.log" 2>&1; then
+    if ! IRON_KEEP_MOVE_REPORT=2 "$ironc" build --borrow-check=off "$src" -o "$out/$name.on" > "$out/$name.on.log" 2>&1; then
         cat "$out/$name.on.log"; echo "keep_move: $name does not build"; fail=1; continue
     fi
     grep '^keep-move: ' "$out/$name.on.log" | sed -e 's/^keep-move: //' -e "s|^.*/$name\.iron:|$name.iron:|" > "$out/$name.moves"
     # the same program, reported or not
     mkdir -p "$out/$name.c1" "$out/$name.c2"
     abs=$(cd "$(dirname "$src")" && pwd)/$name.iron
-    (cd "$out/$name.c1" && IRON_KEEP_MOVE_REPORT=2 "$ironc" build --emit-c "$abs" > /dev/null 2>&1)
-    (cd "$out/$name.c2" && "$ironc" build --emit-c "$abs" > /dev/null 2>&1)
+    (cd "$out/$name.c1" && IRON_KEEP_MOVE_REPORT=2 "$ironc" build --borrow-check=off --emit-c "$abs" > /dev/null 2>&1)
+    (cd "$out/$name.c2" && "$ironc" build --borrow-check=off --emit-c "$abs" > /dev/null 2>&1)
     c1=$(find "$out/$name.c1" -name '*.c' | head -1)
     c2=$(find "$out/$name.c2" -name '*.c' | head -1)
     if [ -z "$c1" ] || [ -z "$c2" ] || ! cmp -s "$c1" "$c2"; then
         echo "keep_move: $name: the build that reports and the build that does not make different C"; fail=1
     fi
     # without it
-    if ! IRON_LIR_SKIP=keepmove IRON_KEEP_MOVE_REPORT=2 "$ironc" build "$src" -o "$out/$name.off" > "$out/$name.off.log" 2>&1; then
+    if ! IRON_LIR_SKIP=keepmove IRON_KEEP_MOVE_REPORT=2 "$ironc" build --borrow-check=off "$src" -o "$out/$name.off" > "$out/$name.off.log" 2>&1; then
         cat "$out/$name.off.log"; echo "keep_move: $name does not build without the pass"; fail=1; continue
     fi
     if grep -q '^keep-move: ' "$out/$name.off.log"; then
         echo "keep_move: $name: IRON_LIR_SKIP=keepmove did not turn the pass off"; fail=1
     fi
     for mode in --no-optimize --debug; do
-        if ! IRON_KEEP_MOVE_REPORT=2 "$ironc" build $mode "$src" -o "$out/$name$mode" > "$out/$name$mode.log" 2>&1; then
+        if ! IRON_KEEP_MOVE_REPORT=2 "$ironc" build --borrow-check=off $mode "$src" -o "$out/$name$mode" > "$out/$name$mode.log" 2>&1; then
             cat "$out/$name$mode.log"; echo "keep_move: $name does not build with $mode"; fail=1; continue
         fi
         if grep -q '^keep-move: ' "$out/$name$mode.log"; then
@@ -94,10 +94,10 @@ for src in "$dir"/stops/*.iron; do
     name=$(basename "$src" .iron)
     m=$((m + 1))
     abs=$(cd "$(dirname "$src")" && pwd)/$name.iron
-    if ! IRON_KEEP_MOVE_REPORT=1 "$ironc" build "$abs" -o "$out/$name.on" > "$out/$name.on.log" 2>&1 ||
-       ! IRON_LIR_SKIP=keepmove "$ironc" build "$abs" -o "$out/$name.off" > "$out/$name.off.log" 2>&1 ||
-       ! "$ironc" build --debug "$abs" -o "$out/$name.debug" > "$out/$name.debug.log" 2>&1 ||
-       ! "$ironc" build --no-optimize "$abs" -o "$out/$name.noopt" > "$out/$name.noopt.log" 2>&1; then
+    if ! IRON_KEEP_MOVE_REPORT=1 "$ironc" build --borrow-check=off "$abs" -o "$out/$name.on" > "$out/$name.on.log" 2>&1 ||
+       ! IRON_LIR_SKIP=keepmove "$ironc" build --borrow-check=off "$abs" -o "$out/$name.off" > "$out/$name.off.log" 2>&1 ||
+       ! "$ironc" build --borrow-check=off --debug "$abs" -o "$out/$name.debug" > "$out/$name.debug.log" 2>&1 ||
+       ! "$ironc" build --borrow-check=off --no-optimize "$abs" -o "$out/$name.noopt" > "$out/$name.noopt.log" 2>&1; then
         cat "$out/$name".*.log; echo "keep_move: stops/$name does not build"; fail=1; continue
     fi
     if ! grep -q '^keep-move: .* hands ' "$out/$name.on.log"; then

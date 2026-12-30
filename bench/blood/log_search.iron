@@ -5,14 +5,12 @@
 --        log_search slow <file>           the lines of services 00 to 15 that
 --                                         took 800 ms or more, as
 --          `rg 'svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}' <file>` prints them
---
--- The standard library has no regular expressions, so the second search is
--- written out for its one pattern.
-import filehandle
 import io
 import os
+import regex
 
-val CHUNK = 256 * 1024
+val SLOW = "svc-(0[0-9]|1[0-5]).*ms=[89][0-9]\{2}"
+val OUTPUT = 64 * 1024     -- bytes of lines that are written at a time
 
 -- The first position at or after `from` where `needle` starts, or -1.
 -- Compares 64 positions at a time on the first and the last byte of the
@@ -50,99 +48,73 @@ func next_line(data: Bytes, at: Int) -> Int {
     return data.len()
 }
 
+-- A position at or after `from` with no start of `needle` before it: passes
+-- 128 positions at a time while the first and the last byte of the needle
+-- match nowhere.
+func pass(data: Bytes, needle: Bytes, from: Int) -> Int {
+    val last = needle.len() - 1
+    val a = Simd[UInt8, 64].splat(needle[0])
+    val b = Simd[UInt8, 64].splat(needle[last])
+    var i = from
+    while i <= data.len() - last - 128 {
+        val heads = data.slice(i, i + 128)
+        val tails = data.slice(i + last, i + last + 128)
+        val near = (Simd[UInt8, 64].load(heads, 0) == a) & (Simd[UInt8, 64].load(tails, 0) == b)
+        val far = (Simd[UInt8, 64].load(heads, 64) == a) & (Simd[UInt8, 64].load(tails, 64) == b)
+        if (near | far).any() { break }
+        i += 128
+    }
+    return i
+}
+
 func count_lines(data: Bytes, needle: Bytes) -> Int {
     var count = 0
-    var at = find(data, needle, 0)
+    var at = find(data, needle, pass(data, needle, 0))
     while at >= 0 {
         count += 1
-        at = find(data, needle, next_line(data, at))
+        at = find(data, needle, pass(data, needle, next_line(data, at)))
     }
     return count
 }
 
-func digit(data: Bytes, at: Int) -> Bool {
-    return at < data.len() and data[at] >= 48 and data[at] <= 57
-}
-
--- Whether the line matches svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}.
-func slow_line(line: Bytes) -> Bool {
-    var svc = find(line, "svc-", 0)
-    while svc >= 0 {
-        val n = svc + 4
-        if digit(line, n) and digit(line, n + 1) and
-           (line[n] == 48 or (line[n] == 49 and line[n + 1] <= 53)) {
-            var ms = find(line, "ms=", n + 2)
-            while ms >= 0 {
-                if digit(line, ms + 3) and line[ms + 3] >= 56 and
-                   digit(line, ms + 4) and digit(line, ms + 5) {
-                    return true
-                }
-                ms = find(line, "ms=", ms + 1)
-            }
-            return false
-        }
-        svc = find(line, "svc-", svc + 1)
-    }
-    return false
-}
-
-func slow_lines(data: Bytes, var out: StringBuilder) {
-    var start = 0
-    while start < data.len() {
-        val end = next_line(data, start)
-        val line = data.slice(start, end)
-        if slow_line(line) {
-            out.push_bytes(line)
-            if line[line.len() - 1] != 10 { out.push_byte(10) }
-        }
-        start = end
-    }
-}
-
--- Where the last complete line of `data` ends (0 when it holds none).
-func complete(data: Bytes) -> Int {
-    var i = data.len()
-    while i > 0 and data[i - 1] != 10 { i -= 1 }
+-- Where the line that holds position `at` starts, if that is after `from`.
+func line_start(data: Bytes, from: Int, at: Int) -> Int {
+    var i = at
+    while i > from and data[i - 1] != 10 { i -= 1 }
     return i
 }
 
--- Calls `search` with the complete lines of the file, a chunk at a time.
-func each_chunk(path: String, search: func(Bytes) -> Void) -> Result[Void, IOError] {
-    val file = try FileHandle.open(path, OpenMode.Read)
-    var offset = 0
-    var size = CHUNK
-    while true {
-        val chunk = try file.read_at(offset, size)
-        if chunk.byte_len() == 0 { return Result.Ok() }
-        var end = complete(chunk)
-        if end == 0 {
-            -- One line longer than the chunk, or the unfinished last line.
-            if chunk.byte_len() == size {
-                size *= 2
-                continue
-            }
-            end = chunk.byte_len()
+func slow_lines(data: Bytes, slow: Regex) {
+    var out = StringBuilder()
+    var next = 0
+    while next < data.len() {
+        val found = slow.find_from(data, next)
+        if found == null { break }
+        val start = line_start(data, next, found.start)
+        next = next_line(data, found.end)
+        out.push_bytes(data.slice(start, next))
+        if data[next - 1] != 10 { out.push_byte(10) }
+        if out.len() >= OUTPUT {
+            IO.write_stdout(out.finish()).expect("the output can be written")
+            out = StringBuilder()
         }
-        search(chunk.bytes().slice(0, end))
-        offset += end
     }
-    return Result.Ok()
+    IO.write_stdout(out.finish()).expect("the output can be written")
 }
 
 func main(args: [String]) {
     if args.len() == 3 and args[0] == "count" and args[1] != "" {
-        val text = args[1]
-        var count = 0
-        each_chunk(args[2], func(lines: Bytes) { count += count_lines(lines, text) }).expect("the file can be read")
+        val file = MappedFile.open(args[2]).expect("the file can be read")
+        val count = count_lines(file.bytes(), args[1])
+        file.close().expect("the file stayed as it was")
         println("{count}")
         return
     }
     if args.len() == 2 and args[0] == "slow" {
-        each_chunk(args[1], func(lines: Bytes) {
-            var out = StringBuilder()
-            slow_lines(lines, out)
-            IO.write_stdout(out.finish()).expect("the output can be written")
-        }).expect("the file can be read")
+        val slow = Regex.compile(SLOW).expect("the pattern is valid")
+        val file = MappedFile.open(args[1]).expect("the file can be read")
+        slow_lines(file.bytes(), slow)
+        file.close().expect("the file stayed as it was")
         return
     }
     println("usage: log_search count <text> <file> | slow <file>")
