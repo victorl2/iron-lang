@@ -91,7 +91,10 @@
  * Format 16 names the archive in a clash on a global of another library,
  * `extern(NAME)in(PACKAGE)`, even when the global is private (#3767).
  *
- * Format 17 adds a `//iron:summary` above a `drop` or a `copy` block and
+ * Format 17 marks the getter of a public function field with
+ * `//iron:callback_getter` so a client can call the stored function (#1835).
+ *
+ * Format 18 adds a `//iron:summary` above a `drop` or a `copy` block and
  * above `__iron_changes_blocks_<package>`, there for the blocks a consumer
  * does not see (of a private type, of what a lambda captures): the tasks it starts, the globals
  * it uses and, as `touches(r)` or `touches(w)`, whether it reads or writes
@@ -101,12 +104,12 @@
  * In a stub of an older format a block may write what its value reaches,
  * and starts nothing.
  *
- * Format 17 adds what a function reads through the handles it is given
+ * Format 19 adds what a function reads through the handles it is given
  * (#3852): `reads-shared(a)`, `reads-within(a.m)`, `globals(t: g g.m)`. In a
  * stub of an older format it says nothing of that, and a call of it is
  * accepted, as it was.
  *
- * Format 18 adds what the library's closures capture (#3712), which no
+ * Format 20 adds what the library's closures capture (#3712), which no
  * declaration of the stub shows: for each lambda with captures the function
  *
  *     func __iron_changes_closure_<package>_<n>(_0: func(Int) -> Void, _1: shared Acc) {
@@ -124,13 +127,13 @@
  * holds: `func __iron_changes_held_<package>_<n>(_kept: [func(Int) -> Void])`
  * gives the type of each such global that holds a function, here `kept`.
  *
- * Format 19 writes that line for every private global that leads to an object
+ * Format 21 writes that line for every private global that leads to an object
  * by a handle, a function or an interface value (#3855): a function whose
  * summary names the global (`globals(rw: cur)`) reaches the objects of that
  * type, and a global without the line leads to none. In a stub of an older
  * format it leads to any object.
  *
- * Format 21 states what a function goes on using after it gave it to a
+ * Format 22 states what a function goes on using after it gave it to a
  * function value (`beside-writes(T)` in its summary, #3890): that may put it
  * in a lock. In a stub of an older format nothing says so.
  *
@@ -153,18 +156,18 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 21
+#define IRON_STUB_BORROW_VERSION 22
 /* The first format that states what a function writes behind the handles it is
  * given. */
 #define IRON_STUB_SHARED_WRITES_FORMAT 13
 /* The first format that states what a `drop` or `copy` block touches. */
-#define IRON_STUB_BLOCKS_FORMAT 17
+#define IRON_STUB_BLOCKS_FORMAT 18
 /* The first format that states what a function reads behind them. */
-#define IRON_STUB_READS_FORMAT 18
+#define IRON_STUB_READS_FORMAT 19
 /* The first format that states what the library's closures capture. */
-#define IRON_STUB_CLOSURES_FORMAT 19
+#define IRON_STUB_CLOSURES_FORMAT 20
 /* The first format that states what every private global leads to. */
-#define IRON_STUB_HELD_FORMAT 20
+#define IRON_STUB_HELD_FORMAT 21
 
 /* What a declaration of a stub says of the library's closures: nothing, what
  * one of them captures (`d` is the function above), or that a function value

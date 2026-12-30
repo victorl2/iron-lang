@@ -176,9 +176,12 @@ bool iron_http_tls_connection_take(Iron_HttpsConnection connection,
 void iron_http_tls_connection_taken(Iron_HttpsConnection connection);
 void iron_http_tls_connection_give_back(Iron_HttpsConnection connection);
 
-/* The WebSocket upgrade of a plain connection took its socket
- * (iron_websocket.c): what the http side still kept for the connection,
- * the bytes read ahead with its last request, is dropped. */
+/* The next reader (HTTP or a WebSocket after a successful handshake)
+ * owns the returned buffer. The key is the one used to read the request. */
+uint8_t *iron_http_pending_take(int64_t fd, int64_t stamp, size_t *len);
+
+/* Discard anything a concurrent HTTP reader stored under the old stamp
+ * between taking the input and changing the registration. */
 void iron_http_connection_taken(Iron_HttpConnection connection);
 
 #endif

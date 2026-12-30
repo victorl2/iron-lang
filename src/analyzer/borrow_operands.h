@@ -148,6 +148,18 @@ void iron_borrow_operand_write_visit(const Iron_BorrowSummaries *table, const Ir
 bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Iron_Node *n,
                                            const Iron_Node *global);
 
+/* May the node `n` of a body (itself, not the nodes under it) put another value
+ * in `place`, or in a place around it: by an assignment, by what a call does to
+ * what it is given, through another handle to the object the place is in?
+ * With `under`, a change of what is stored in the place counts too, when that
+ * can hold a handle. What is only written inside the object that a handle in
+ * the place refers to is no change of the place. An answer that errs is true. */
+bool iron_borrow_operand_may_replace(const Iron_BorrowSummaries *table, Iron_Node *n,
+                                     const Iron_Node *place, bool under);
+
+/* `xs.reverse()`, `xs.sort()` of a list: each slot stays, with another element. */
+bool iron_borrow_reorders_list(const Iron_Node *n);
+
 /* Does the node `n` of the body of `decl` (itself, not the nodes under it)
  * run a function value of an origin the code does not show: one read out
  * of a field, an element, a `var` or a global, by the node or by what it

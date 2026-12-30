@@ -1417,8 +1417,9 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/held_object_matrix.py` (`test_held_object_matrix_1`, `_2`) | an object that a task's callee uses through a field, beside a call that uses a global's (#3872), and which of them are the function's own (#3873): 1,947 programs, by how it is held, how it gets to the global or does not, what the task does and what the call does, in every mode |
 | `tests/integration/received_object_matrix.py` (`test_received_object_matrix`) | an object that a task's callee takes out of a channel it is given, beside a call that uses a global's (#3898): 592 programs, by how it is taken, what is done with it, where the object on the channel comes from and what the call beside does, in every mode; `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/callee_channel_matrix.py` (`test_callee_channel_matrix`) | a channel that callees use (#3962, #3969): 224 programs, each cell of `lock_own_name_matrix.py` that goes through a channel with the send, the receive or both made by a function, one behind it, a generic one or a method; what a callee does with what it received; what may be used after a call that sends; locks that are filled after they were sent |
-| `tests/integration/sent_by_callee_matrix.py` (`test_sent_by_callee_matrix`) | every other way to a send (#3969): 153 programs, by how the function, the `drop` block or the value that sends gets the object and the channel, in a task, on every turn of a loop, and one object given to two values whose blocks send it; correct twins of each, the correct ones that are still refused, and the four ways that are still accepted (#4005); `--tsan` runs each |
+| `tests/integration/sent_by_callee_matrix.py` (`test_sent_by_callee_matrix`) | every other way to a send (#3969): 155 programs, by how the function, the `drop` block or the value that sends gets the object and the channel, in a task, on every turn of a loop, and one object given to two values whose blocks send it; correct twins of each, the correct ones that are still refused; `--tsan` runs each |
 | `tests/integration/which_function_matrix.py` (`test_which_function_matrix_0` to `_2`) | which function a value is (#4022): each way to hold one by what it does; a race is refused with `on` and `strict`, its twin accepted but for `which_function_refused.txt`; `--tsan` runs them |
+| `tests/integration/sent_every_turn_matrix.py` (`test_sent_every_turn_matrix`) | one object that every turn of a loop sends (#4005): 180 programs, by the place that is sent, the way it is sent and the loop; the correct twins, where the turn, a method or a callee puts another object there; stages that receive an object and send it on; a channel in a value with no name; the correct ones that are still refused and the ways that are still accepted (#4026); `--tsan` runs each |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -3754,7 +3755,7 @@ each field and element. A way has at most four steps. Past that, and where
 a handle comes out of a call, a tuple, a pattern or a literal, the end is
 `*Cell`, any handle beneath to an object of that name, and `*` when the name
 is not known (a type parameter, an interface value). A parameter keeps sixteen
-ways, then `*`. The items cross a library in its stub (borrow format 18).
+ways, then `*`. The items cross a library in its stub (borrow format 19).
 
 **At a call** (`use_reads` in `borrow_lent.c`) the types along the way give
 the object, and the use is the one `v.m.has(i)` would be, so the call is
@@ -4378,7 +4379,7 @@ leaves another running is not over when it is awaited (`leaves_visit`). A
 value whose end leaves a task running does not keep to
 itself what it reaches (`leaves_task`), even when nothing else names it.
 
-A library's stub states what its blocks do since format 17
+A library's stub states what its blocks do since format 18
 (`iron_borrow_block_touches`): the tasks they start, the globals they use, and
 `touches(r)` or `touches(w)` for the objects behind the handles of the value.
 `__iron_changes_blocks_<package>` has the join
@@ -4580,7 +4581,7 @@ What a function value may reach is read off the lambdas of the program
 was in neither table: `val g = plain(func() { c.v += 1 })`, with a `plain`
 that returns another closure around the one it is given, was taken to reach
 nothing, and `g(1)` beside a task that reads `c` was accepted. The stub now
-states three things (borrow format 19, `borrow_stub.h`).
+states three things (borrow format 20, `borrow_stub.h`).
 
 - **What each closure captures**: one function that nothing calls for each
   lambda with captures, `func __iron_changes_closure_svc_0(_0: func(Int) ->
@@ -4593,7 +4594,7 @@ states three things (borrow format 19, `borrow_stub.h`).
   the stub of the library below, which the program has too (#3074).
 - **What a private global holds**: `func __iron_changes_held_svc_0(_kept:
   [func(Int) -> Void])` for each private global whose type holds a function,
-  here `kept`. (Since format 20, for one that leads to any shared object: next section.)
+  here `kept`. (Since format 21, for one that leads to any shared object: next section.)
   A function of the library that runs what it does not name and reads the
   global runs one of those (`private_global_reach`).
 - **Where a handle goes** needs no line of its own. A summary says that a
@@ -4663,7 +4664,7 @@ starts a task with the same object.
 This reads bodies that no key of the table of results covers. It can, because
 `borrow_lent.c` runs over the whole program on every check.
 
-**In a stub** (borrow format 20): the line `__iron_changes_held_svc_0(_cur:
+**In a stub** (borrow format 21): the line `__iron_changes_held_svc_0(_cur:
 shared Acc)` that a private global had when it holds a function is written for
 every private global that leads to an object, and a consumer takes the types from
 there. With a stub of an older format in the program a private global may lead to
@@ -4928,11 +4929,10 @@ lock that others have (#3866).
 The handle facts are inferred for a program where a function other than `main` sends on a
 channel (`iron_borrow_channel_sends_matter`), also when it has no global.
 
-**Left** (#4005): an object that a loop sends on every turn when it is a parameter or a field, and a compiled library, whose stub has no
-`sends`.
+An object that a loop sends on every turn, and a stage that sends on what it received, have
+a section below (#4005).
 
-Refused though correct, as with the send in its place: a pipeline stage that uses what it
-received and sends it on in a loop, a `var` that is given a new object after the send, a
+Refused though correct, as with the send in its place: a `var` that is given a new object after the send, a
 channel of one thread that is in a `var`, a list or a field or has a second name, an object read
 after the `await` of the thread that took it, and an object with a lock of its own.
 
@@ -4979,6 +4979,54 @@ an object that a value keeps beside the one that its block sends (the summary sa
 of a block that it sends something of its `self`, not which field); values that replace
 one another in a map or a `var` and were given different locals; a list of handles
 whose blocks send; a channel of one thread that is in the value with the object.
+
+### One object, every turn (#4005)
+
+    for i in range(4) { ch.send(self.cur) }      // four threads may take one object
+
+After a send the rule looked for a use of the object. A second send of it, by the same
+statement on the next turn, was a use only of a local: a parameter, a field or an element
+was left alone, since the turn may have put another object there. Now it is asked whether
+one did (`check_sent_every_turn`):
+
+- *The place* that is sent is followed by its names (`SentPlace`): identifiers, fields, and
+  elements at an index that is a number, a `val` or a sum of them, or `get(i)`. `val d = b.a`
+  is `b.a` where it is read again, and stays what it was where it is not (`source`). A place
+  with any other part in it is not followed, and is accepted as it was. So is an index that
+  is a `var`, a field or an element (`xs[r.i]`): a method, a callee or a closure may count
+  it up, and no summary tells of a number.
+- *The way back to the send* is walked over the flow graph (`Window.place`). It is over
+  where something may put another value in the place or around it
+  (`iron_borrow_operand_may_replace`, borrow_operands.c, from the same lists of changes that
+  the operand rule reads), here, in a task or a closure made in the loop. `reverse` and
+  `sort` keep every slot of a list and are asked about apart, in a callee by the type of the
+  list (`place_walk_callee`). What is not known may replace the object, so a send is only
+  reported when some way around the loop certainly leaves it there. A method of the channel
+  replaces nothing.
+- *A send with no loop around it* repeats in a closure that is called in one
+  (`runs_repeatedly`), and in a parallel `for`.
+- A send on a channel that stays in the function is no send (`channel_stays_here`).
+
+**What a turn received** (`binding_received`). `val c = a.recv()`, `use(c)`, `z.send(c)` was
+refused, since `c` has no identity and the next turn uses one of its type. Whoever sent `c`
+is held to the send rule, so it is here alone, and the next turn receives another object.
+This needs `c` to be kept to itself up to the send, and a channel that is not a local of the
+function: a send on that is not checked, so one object may be in it twice. A call that only
+sends the object (`only_sent`) does not keep it.
+
+**A value with no name** (`Pipe(ch).put(x)`). `store_into` had no symbol to write the store
+to, so the function was not known to send. `note_sent` is told of it now.
+
+Compiled libraries need nothing yet: a library cannot name `Channel` (#2540), so it sends
+only through a function it is given, and the stub says that it calls that one.
+
+Left (#4026): an element whose number comes back (`xs[i % 2]`), one from the end
+(`xs[xs.len() - 1]`), a list that has one object several times, and an object that is put
+back where it was (`b.a = b.a`) are accepted. A stage behind such a sender is accepted with
+it. Refused though correct: a send or a replacement that a condition decides about, since the
+ways of the flow graph are not told apart by it, as with a local; `for c in xs { ch.send(c) }`;
+an object that a method or a callee puts in the field after the send; `proc(ch, a.recv())`
+where `proc` uses it and sends it on.
 
 ### A function given by name to a method of a list (#3897)
 
@@ -5090,7 +5138,7 @@ A `beside` use is `given` when it is one only if a function the callee is given 
 given (`f(c)`, then `c`); the caller knows the function. A call of such a function has, for
 each object it reaches under a lock, a second access with no lock (`beside_accesses`).
 A library cannot name a lock, so its stub states the `given` uses alone (`beside-writes(T)`,
-format 21, #3890). A function that hands the function value on has them too.
+format 22, #3890). A function that hands the function value on has them too.
 
 **Through a channel** (#3890, `store_hops`). A channel that stays in the function
 (`channel_stays_local`: the receiver of calls of one thread, and nothing else) shows nothing of
