@@ -1,0 +1,46 @@
+-- The bytes after an upgrade request belong to the WebSocket (#2511).
+import http
+import net
+import websocket
+
+val WAIT = 5000
+
+func show(socket: WebSocket) {
+    match WebSocket.receive(socket, WAIT).expect("receive") {
+        WebSocketMessage.Text(text) -> println(text)
+        else -> println("expected text")
+    }
+}
+
+func exercise(server: HttpServer, port: Int, first: String, rest: String, read: Bool) {
+    val client = Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
+    val request = "GET /ws HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    TcpSocket.write(client, request + first, WAIT).expect("write")
+    val c = HttpServer.accept(server, WAIT).expect("accept")
+    val head = HttpConnection.read_request(c, 8192, 100, WAIT).expect("request")
+    -- A refused upgrade leaves the bytes with the connection.
+    assert(HttpConnection.upgrade_websocket(c, head, 0, WAIT).is_err(), "invalid limit")
+    val socket = HttpConnection.upgrade_websocket(c, head, 65536, WAIT).expect("upgrade")
+    HttpConnection.close(c)
+    if read {
+        if rest != "" { TcpSocket.write(client, rest, WAIT).expect("rest") }
+        show(socket)
+        show(socket)
+    }
+    WebSocket.abort(socket)
+    TcpSocket.close(client)
+}
+
+func main() {
+    val server = Http.listen("127.0.0.1", 0).expect("listen")
+    val port = HttpServer.port(server).expect("port")
+    -- Masked frames for "hi" and "ok", with a mask of four ones.
+    val start = "\x81\x82\x01\x01\x01\x01"
+    val hi = start + "ih"
+    val ok = start + "nj"
+    exercise(server, port, hi + ok, "", true)
+    exercise(server, port, start, "ih" + ok, true)
+    exercise(server, port, "", hi + ok, true)
+    exercise(server, port, hi, "", false)
+    HttpServer.close(server)
+}
