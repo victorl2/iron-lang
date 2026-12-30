@@ -1412,6 +1412,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 53 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type whose method a generic function of the library calls or that has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
 | `tests/integration/stub_clashes/` (`test_stub_clashes`, `test_stub_clashes_split`) | `//iron:clashes` (#1770): what a library function holds, calls and changes, with one verdict against the stub and against the library's source |
 | `tests/integration/unnamed_global_matrix.py` (`test_unnamed_global_matrix`) | an object that a call reaches through a global (#3856, #3855): 6 kinds of global, 16 ways to it, read and written beside a task, as a race and with an object of its own, from source and against a stub, with the checker off, `on` and `strict`; 20 ways a local object gets to a global unseen, when it is put there, where it comes from, and the correct programs beside them |
+| `tests/integration/list_function_matrix.py` (`test_list_function_matrix`) | what a named function given to `forEach`, `map`, `filter` or `reduce` does with the elements (#3897): 826 programs, by element, place of the list, method, what the function does and the code beside it, against the same program with a loop |
 | `tests/integration/held_object_matrix.py` (`test_held_object_matrix_1`, `_2`) | an object that a task's callee uses through a field, beside a call that uses a global's (#3872), and which of them are the function's own (#3873): 1,947 programs, by how it is held, how it gets to the global or does not, what the task does and what the call does, in every mode |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
@@ -4717,8 +4718,43 @@ the task does and by the call beside it. `ROUTES` there has the ways for the
 object to get to code with another name for it, each once with code that puts the
 object in the global and once with code that only reads it.
 
-**Left:** what a function given by name to a list method writes (#3897) and what a
-callee takes out of a channel (#3898) are no use of the task, whatever the object.
+**Left:** what a callee takes out of a channel (#3898) is no use of the task,
+whatever the object.
+
+### A function given by name to a method of a list (#3897)
+
+`c.forEach(up)` in a task writes the objects `c` holds. The call was no use of
+them: `call_accesses` took a method of a list to move elements and touch none. The
+body of a lambda is read where it is written, so only a function that is named was
+missed. `map`, `filter` and `reduce` are the same, and so is a `drop` block that
+makes the call, which was not even read (`matters_visit` in `borrow_runs.c`).
+
+Such a call now has the accesses of `for x in c { up(x) }` (`element_accesses`):
+everything the elements reach, as `value_accesses` gives it for the list. Which
+function it is comes from `iron_borrow_function_value` and
+`iron_borrow_global_callee`; one that neither shows may write. What a known one does
+is asked in this order:
+
+- *nothing*, when its body never names a parameter (`leaves_unnamed`);
+- *it only reads*, when each parameter is only read (`param_only_read`), or when its
+  summary has no write through what it is given and its code runs only what it names
+  (`runs_what_it_names`). The second part is needed because a summary has nothing of
+  a read by a `drop` block or a `hash`;
+- *it only puts another value in a lock* (`replaced_only`), as for a direct call;
+- *it writes*, otherwise.
+
+`reduce` gives the function what it returned for the element before, so all of its
+parameters are asked about.
+
+Whether the object is the function's own is the question of the section above. It is
+now also asked of a list with no name (`[shared Acc(2)].forEach(up)`,
+`xs.filter(f).map(g)`; `Place.from_value`, `own_unnamed`), of `val f = up`, and of
+what `map` hands out, which is what the named function returns.
+
+`tests/integration/list_function_matrix.py` crosses 7 kinds of element, 5 places for
+the list and 7 ways to make the call with a function that writes or reads and an
+object that is shared or not. A correct program may be refused only when the loop is
+refused too: 2 are, each in `on` and `strict`.
 
 ### An object put in a lock and used by its own name (#3866)
 
