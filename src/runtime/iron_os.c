@@ -1601,6 +1601,7 @@ bool iron_thread_equal(iron_thread_t a, iron_thread_t b) { return a.handle == b.
 
 void iron_mutex_init(iron_mutex_t *m)    { InitializeCriticalSection(MUTEX(m)); }
 void iron_mutex_lock(iron_mutex_t *m)    { EnterCriticalSection(MUTEX(m)); }
+bool iron_mutex_try_lock(iron_mutex_t *m) { return TryEnterCriticalSection(MUTEX(m)) != 0; }
 void iron_mutex_unlock(iron_mutex_t *m)  { LeaveCriticalSection(MUTEX(m)); }
 void iron_mutex_destroy(iron_mutex_t *m) { DeleteCriticalSection(MUTEX(m)); }
 void iron_cond_init(iron_cond_t *c)      { InitializeConditionVariable(COND(c)); }
@@ -1622,6 +1623,11 @@ void iron_rwlock_wrlock(iron_rwlock_t *l) {
     uint64_t self = rwlock_check_writer(l, "write");
     AcquireSRWLockExclusive(RWLOCK(l));
     atomic_store_explicit(RWLOCK_WRITER(l), self, memory_order_relaxed);
+}
+bool iron_rwlock_try_wrlock(iron_rwlock_t *l) {
+    if (!TryAcquireSRWLockExclusive(RWLOCK(l))) return false;
+    atomic_store_explicit(RWLOCK_WRITER(l), iron_thread_os_id(), memory_order_relaxed);
+    return true;
 }
 void iron_rwlock_rdunlock(iron_rwlock_t *l) { ReleaseSRWLockShared(RWLOCK(l)); }
 void iron_rwlock_wrunlock(iron_rwlock_t *l) {
@@ -1831,6 +1837,11 @@ bool iron_thread_equal(iron_thread_t a, iron_thread_t b) {
 #ifndef IRON_TASKS_VIRTUAL
 void iron_mutex_init(iron_mutex_t *m)    { pthread_mutex_init(MUTEX(m), NULL); }
 void iron_mutex_lock(iron_mutex_t *m)    { if (!sched_mutex_lock(MUTEX(m))) pthread_mutex_lock(MUTEX(m)); }
+bool iron_mutex_try_lock(iron_mutex_t *m) {
+    if (pthread_mutex_trylock(MUTEX(m)) != 0) return false;
+    if (iron_sched_on && t_sched) sched_holds(t_sched, MUTEX(m), true);
+    return true;
+}
 void iron_mutex_unlock(iron_mutex_t *m)  { if (!sched_mutex_unlock(MUTEX(m))) pthread_mutex_unlock(MUTEX(m)); }
 void iron_mutex_destroy(iron_mutex_t *m) { pthread_mutex_destroy(MUTEX(m)); }
 void iron_cond_init(iron_cond_t *c)      { pthread_cond_init(COND(c), NULL); }
@@ -1874,6 +1885,11 @@ void iron_rwlock_wrlock(iron_rwlock_t *l) {
     int rc;
     if (!sched_rwlock_lock(RWLOCK(l), true, &rc)) rc = pthread_rwlock_wrlock(RWLOCK(l));
     rwlock_check(rc, "write");
+}
+bool iron_rwlock_try_wrlock(iron_rwlock_t *l) {
+    if (pthread_rwlock_trywrlock(RWLOCK(l)) != 0) return false;
+    if (iron_sched_on && t_sched) sched_holds(t_sched, RWLOCK(l), true);
+    return true;
 }
 void iron_rwlock_rdunlock(iron_rwlock_t *l) {
     int rc;

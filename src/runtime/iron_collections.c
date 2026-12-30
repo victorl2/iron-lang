@@ -100,6 +100,25 @@ void iron_closure_env_set_holds(void *env, bool (*holds)(void *env, void *cell),
     h->cycle_break = cycle_break;
 }
 
+bool iron_closure_env_only_in(const Iron_Closure *c, void *handle) {
+    if (!c->env) return false;
+    const IronClosureEnvHdr *h = ((const IronClosureEnvHdr *)c->env) - 1;
+    return h->holds && atomic_load_explicit(&h->rc, memory_order_acquire) == 1 &&
+           h->holds(c->env, handle);
+}
+
+bool iron_closure_left_alone(Iron_Closure *c, void *handle, iron_atomic_u64 *refs, Iron_Closure *dead) {
+    *dead = (Iron_Closure){0};
+    if (!iron_closure_env_only_in(c, handle)) return false;
+    /* (Not the last reference: the env has one.) */
+    IRON_HB_BEFORE(refs);
+    if (IRON_ATOMIC_U64_FETCH_SUB_RELEASE(*refs, 1) == 2) {
+        *dead = *c;
+        *c = (Iron_Closure){0};
+    }
+    return true;
+}
+
 uint64_t iron_cell_count(void *value) {
     if (!value) return 0;
     return atomic_load_explicit(&(((IronClosureEnvHdr *)value) - 1)->rc, memory_order_acquire);

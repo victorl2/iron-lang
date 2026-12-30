@@ -1483,9 +1483,11 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
             "}\n"
             "static void Iron_Mutex_%s_destroy(Iron_Mutex **m) {\n"
             "    if (m && *m) IRON_LENT_PART_CHECK(m, sizeof(*m));\n"
-            "    if (m && *m) { Iron_mutex_destroy_with(*m, Iron_Mutex_%s_elem_drop); *m = NULL; }\n"
+            "    if (m && *m) { %s(*m, Iron_Mutex_%s_elem_drop); *m = NULL; }\n"
             "}\n",
-            esc, elem_c, elem_c, drop_v, esc, esc);
+            esc, elem_c, elem_c, drop_v, esc,
+            /* it may capture the lock (#2932) */
+            elem_type->kind == IRON_TYPE_FUNC ? "Iron_mutex_destroy_closure" : "Iron_mutex_destroy_with", esc);
     } else {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Mutex_%s_destroy(Iron_Mutex **m) {\n"
@@ -1611,9 +1613,11 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Channel_%s_destroy(Iron_Channel **ch) {\n"
             "    if (ch && *ch) IRON_LENT_PART_CHECK(ch, sizeof(*ch));\n"
-            "    if (ch && *ch) { Iron_channel_destroy_with(*ch, Iron_Channel_%s_elem_drop); *ch = NULL; }\n"
+            "    if (ch && *ch) { %s(*ch, Iron_Channel_%s_elem_drop); *ch = NULL; }\n"
             "}\n\n",
-            esc, esc);
+            esc,
+            /* one may capture the channel (#2932) */
+            elem_type->kind == IRON_TYPE_FUNC ? "Iron_channel_destroy_closures" : "Iron_channel_destroy_with", esc);
     } else {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Channel_%s_destroy(Iron_Channel **ch) {\n"
@@ -1699,6 +1703,22 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         lock_name, esc);
     iron_strbuf_appendf(&ctx->struct_bodies,
         "static void Iron_RWLock_%s_retain(%s *l);\n", esc, lock_name);
+    /* A function value may capture the lock it is stored in (#2932); its
+     * env asks this one (iron_closure_left_alone). */
+    if (elem_type->kind == IRON_TYPE_FUNC) {
+        iron_strbuf_appendf(&ctx->struct_bodies,
+            "static bool Iron_RWLock_%s_end_closure(%s *l, void *env);\n", esc, lock_name);
+        iron_strbuf_appendf(&ctx->lifted_funcs,
+            "static bool Iron_RWLock_%s_end_closure(%s *l, void *env) {\n"
+            "    if (!l || IRON_ATOMIC_U64_LOAD_ACQUIRE(l->refs) != 1) return false;\n"
+            "    Iron_Closure dead = {0};\n"
+            "    IRON_RWLOCK_WRLOCK(l->lk);\n"
+            "    if (l->value.env == env) { dead = l->value; l->value = (Iron_Closure){0}; }\n"
+            "    IRON_RWLOCK_WRUNLOCK(l->lk);\n"
+            "    iron_closure_release(dead);\n"
+            "    return dead.env != NULL;\n"
+            "}\n", esc, lock_name);
+    }
     Iron_StrBuf lock_body = iron_strbuf_create(128);
     iron_strbuf_appendf(&lock_body,
         "struct %s { iron_rwlock_t lk; iron_atomic_u64 refs; %s value; };\n",
@@ -1730,6 +1750,7 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         "}\n"
         "static void Iron_RWLock_%s_destroy(%s **l) {\n"
         "    if (l && *l) IRON_LENT_PART_CHECK(l, sizeof(*l));\n"
+        "%s"
         "    if (l && *l && !iron_shared_release(&(*l)->refs)) { *l = NULL; return; }\n"
         "    if (l && *l) {\n"
         "%s"
@@ -1738,7 +1759,16 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         "}\n",
         /* _new */      lock_name, esc, elem_c, lock_name, lock_name, lock_name,
         /* _retain */   esc, lock_name,
-        /* _destroy */  esc, lock_name, drop_parked);
+        /* _destroy */  esc, lock_name,
+        /* a function value may capture the lock (#2932) */
+        elem_type->kind != IRON_TYPE_FUNC ? "" :
+        "    if (l && *l && iron_rwlock_try_wrlock(&(*l)->lk)) {\n"
+        "        Iron_Closure _dead;\n"
+        "        bool _done = iron_closure_left_alone(&(*l)->value, *l, &(*l)->refs, &_dead);\n"
+        "        IRON_RWLOCK_WRUNLOCK((*l)->lk);\n"
+        "        if (_done) { *l = NULL; iron_closure_release(_dead); return; }\n"
+        "    }\n",
+        drop_parked);
     /* As a Mutex (#3344). */
     bool ranks = iron_lir_lock_ranks();
     const char *site = ranks ? ", const char *file, int line" : "";
