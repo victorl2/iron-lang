@@ -115,7 +115,7 @@ int iron_turn_plain_operator(int op) {
 
 typedef enum {
     OP_CONST,      /* n */
-    OP_UNKNOWN,
+    OP_UNKNOWN,    /* b: the first of what is calculated for it, and may do something (Op.next) */
     OP_LOCAL,      /* a: the slot in the frame of the function */
     OP_OUTER,      /* a: of Iron_TurnNumbers.outer */
     OP_BINARY,     /* a, b, n: the operator */
@@ -208,14 +208,26 @@ static int expression(Iron_TurnNumbers *t, const Iron_Node *e, int depth);
 static int statements(Iron_TurnNumbers *t, const Iron_Node *body, int depth);
 static bool statement(Iron_TurnNumbers *t, const Iron_Node *s, int *op, int depth);
 
-/* `a.b[k].c`, from a name: read, and nothing else. */
-static bool only_read(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
+/* Operations that are run one after the other. An operation may be named once
+ * only, so each is one of its own. */
+typedef struct { int first, last; } Parts;
+#define NO_PARTS ((Parts){ -1, -1 })
+
+static void part(Iron_TurnNumbers *t, Parts *p, int op) {
+    if (p->last >= 0) t->ops[p->last].next = op;
+    else p->first = op;
+    p->last = op;
+}
+
+/* `a.b[k].c`, from a name: read, and nothing else but what `k` does. */
+static bool only_read(Iron_TurnNumbers *t, const Iron_Node *e, Parts *parts, int depth) {
     if (!e || depth > NESTED_MAX) return false;
     if (e->kind == IRON_NODE_IDENT) return name_of(e) != NULL;
-    if (e->kind == IRON_NODE_FIELD_ACCESS) return only_read(t, ((const Iron_FieldAccess *)e)->object, depth + 1);
-    if (e->kind == IRON_NODE_INDEX)
-        return only_read(t, ((const Iron_IndexExpr *)e)->object, depth + 1) && expression(t, ((const Iron_IndexExpr *)e)->index, depth + 1) >= 0;
-    return false;
+    if (e->kind == IRON_NODE_FIELD_ACCESS) return only_read(t, ((const Iron_FieldAccess *)e)->object, parts, depth + 1);
+    if (e->kind != IRON_NODE_INDEX || !only_read(t, ((const Iron_IndexExpr *)e)->object, parts, depth + 1)) return false;
+    int at = expression(t, ((const Iron_IndexExpr *)e)->index, depth + 1);
+    if (at >= 0) part(t, parts, at);
+    return at >= 0;
 }
 
 /* The number of the function; -1 when it does something else. */
@@ -255,26 +267,24 @@ static int call(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
         int of = c->arg_count == 1 && is_scalar(type_of(c->args[0])) ? expression(t, c->args[0], depth + 1) : -1;
         return of < 0 ? -1 : op_of(t, OP_CAST, of, -1, type_of(e));
     }
-    int first = -1, last = -1, args[2] = { -1, -1 };
+    int args[2] = { -1, -1 };
+    Parts given = NO_PARTS;
     for (int i = 0; i < c->arg_count; i++) {
         int a = is_scalar(type_of(c->args[i])) ? expression(t, c->args[i], depth + 1) : -1;
         if (a < 0) return -1;
         if (i < 2) args[i] = a;
-        /* (an operation may be named once only: each argument is one of its own) */
-        if (last >= 0) t->ops[last].next = a;
-        else first = a;
-        last = a;
+        part(t, &given, a);
     }
     const Iron_Ident *id = c->callee && c->callee->kind == IRON_NODE_IDENT ? (const Iron_Ident *)c->callee : NULL;
     if (!id || !id->name || !id->resolved_sym) return -1;
     if (!id->resolved_sym->decl_node) {   /* a function of the language */
-        if (strcmp(id->name, "print") == 0 || strcmp(id->name, "println") == 0) return op_of(t, OP_UNKNOWN, -1, -1, NULL);
+        if (strcmp(id->name, "print") == 0 || strcmp(id->name, "println") == 0) return op_of(t, OP_UNKNOWN, -1, given.first, NULL);
         bool least = strcmp(id->name, "min") == 0, most = strcmp(id->name, "max") == 0;
         return (least || most) && c->arg_count == 2 ? op_of(t, least ? OP_LEAST : OP_MOST, args[0], args[1], type_of(e)) : -1;
     }
     const Iron_Node *decl = iron_borrow_call_target(t->table, e);
     int fn = function_of(t, decl ? decl : iron_borrow_bound_callee(e), depth + 1);
-    return fn < 0 || t->functions[fn].params != c->arg_count ? -1 : op_of(t, OP_CALL, fn, first, type_of(e));
+    return fn < 0 || t->functions[fn].params != c->arg_count ? -1 : op_of(t, OP_CALL, fn, given.first, type_of(e));
 }
 
 /* The operation; -1 when it is none of these. */
@@ -291,9 +301,13 @@ static int expression(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
         case IRON_NODE_FLOAT_LIT: case IRON_NODE_STRING_LIT: return op_of(t, OP_UNKNOWN, -1, -1, NULL);
         case IRON_NODE_INTERP_STRING: {
             const Iron_InterpString *s = (const Iron_InterpString *)e;
-            for (int i = 0; i < s->part_count; i++)
-                if (!is_scalar(type_of(s->parts[i])) || expression(t, s->parts[i], depth + 1) < 0) return -1;
-            return op_of(t, OP_UNKNOWN, -1, -1, NULL);
+            Parts parts = NO_PARTS;
+            for (int i = 0; i < s->part_count; i++) {
+                int of = is_scalar(type_of(s->parts[i])) ? expression(t, s->parts[i], depth + 1) : -1;
+                if (of < 0) return -1;
+                part(t, &parts, of);
+            }
+            return op_of(t, OP_UNKNOWN, -1, parts.first, NULL);
         }
         case IRON_NODE_IDENT: {
             const Iron_Symbol *sym = name_of(e);
@@ -301,13 +315,16 @@ static int expression(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
             int at = local_of(t, sym);
             return at >= 0 ? op_of(t, OP_LOCAL, at, -1, NULL) : op_of(t, OP_OUTER, outer_of(t, sym, type, false), -1, NULL);
         }
-        case IRON_NODE_FIELD_ACCESS: case IRON_NODE_INDEX:
-            return is_scalar(type) && only_read(t, e, depth) ? op_of(t, OP_UNKNOWN, -1, -1, NULL) : -1;
+        case IRON_NODE_FIELD_ACCESS: case IRON_NODE_INDEX: {
+            Parts parts = NO_PARTS;
+            return is_scalar(type) && only_read(t, e, &parts, depth) ? op_of(t, OP_UNKNOWN, -1, parts.first, NULL) : -1;
+        }
         case IRON_NODE_METHOD_CALL: {
             const Iron_MethodCallExpr *m = (const Iron_MethodCallExpr *)e;
-            return m->method && strcmp(m->method, "len") == 0 && m->arg_count == 0 && only_read(t, m->object, depth) &&
+            Parts parts = NO_PARTS;
+            return m->method && strcmp(m->method, "len") == 0 && m->arg_count == 0 && only_read(t, m->object, &parts, depth) &&
                            iron_builtin_receiver_use(type_of(m->object), "len") != IRON_RECEIVER_UNKNOWN
-                       ? op_of(t, OP_UNKNOWN, -1, -1, NULL) : -1;
+                       ? op_of(t, OP_UNKNOWN, -1, parts.first, NULL) : -1;
         }
         case IRON_NODE_UNARY: {
             const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)e;
@@ -376,7 +393,7 @@ static bool statement(Iron_TurnNumbers *t, const Iron_Node *s, int *op, int dept
             if (a->op != (Iron_OpKind)IRON_TOK_ASSIGN) {
                 int by = iron_turn_plain_operator(a->op), old = expression(t, a->target, depth + 1);
                 if (old < 0) return false;
-                value = by == IRON_TOK_EOF ? op_of(t, OP_UNKNOWN, -1, -1, NULL)
+                value = by == IRON_TOK_EOF ? op_of(t, OP_UNKNOWN, -1, value, NULL)
                                            : add(t, (Op){ .kind = OP_BINARY, .a = old, .b = value, .c = -1, .n = by, .type = type_of(a->target) });
             }
             *op = set(t, a->target, value);
@@ -572,7 +589,10 @@ static Number value(Iron_TurnNumbers *t, int at, int frame) {
             t->result = NOTHING;
             return result;
         }
-        case OP_UNKNOWN: case OP_SET: case OP_SET_OUTER: case OP_DO: case OP_IF: case OP_WHILE: case OP_FOR: case OP_BREAK: case OP_CONTINUE: case OP_RETURN:
+        case OP_UNKNOWN:
+            for (int a = op.b; a >= 0; a = t->ops[a].next) (void)value(t, a, frame);
+            return NOTHING;
+        case OP_SET: case OP_SET_OUTER: case OP_DO: case OP_IF: case OP_WHILE: case OP_FOR: case OP_BREAK: case OP_CONTINUE: case OP_RETURN:
             return NOTHING;
     }
     return NOTHING;

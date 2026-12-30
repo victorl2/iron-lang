@@ -8,6 +8,10 @@ the compiled program, and turn_end_matrix.py writes the number that each comes
 to into a correct program, which must be accepted, and into a racing one. A
 number that the pass has wrong refuses the first.
 
+A second stream has loops of `main` that call functions which write a global,
+also from within a string, an index and an argument. What the global comes to
+decides which element the turns write.
+
 Usage: turn_number_fuzz.py IRONC WORKDIR [--seed N] [--count N] [--jobs N]
 """
 import argparse
@@ -25,6 +29,8 @@ PER_PROGRAM = 25
 class Function:
     """One function of a number, whose loops are longer than what is followed
     node by node. `helpers`: what it may call: (name, how many parameters)."""
+
+    ticks = False   # calls functions that write the global T
 
     def __init__(self, rnd, name, params, helpers, long_loops):
         self.rnd, self.name, self.params, self.helpers = rnd, name, params, helpers
@@ -82,6 +88,14 @@ class Function:
 
     def statement(self, depth, loops):
         r = self.rnd
+        if self.ticks and r.random() < 0.4:
+            tick = "tick%d(%s)" % (r.randrange(2), self.number(2))
+            name = self.fresh("w")
+            return self.put(depth, r.choice([
+                tick, "val %s = %s" % (name, tick), 'val %s = "{%s}"' % (name, tick), "val %s = GA[%s %% 3]" % (name, tick),
+                "val %s = GG[%s %% 2].len()" % (name, tick), 'print("{%s}")' % tick, 'val %s = "a" + "{%s}"' % (name, tick),
+                "val %s = GG[%s %% 2][%s %% 2]" % (name, tick, tick), "T += %s" % tick, "T = T ^ %s" % tick,
+                "if %s %% 3 == 0 { T += 1 }" % tick, "val %s = min(%s, T)" % (name, tick)]))
         k = r.randrange(14)
         if k < 2:
             name = self.fresh("v")
@@ -162,6 +176,58 @@ def program(seed):
     return "".join(head), shapes
 
 
+GLOBALS = """object Page { var n: Int
+    init() { self.n = 0 } }
+val P: [shared Page] = [shared Page(), shared Page()]
+val GA = [4, 5, 6]
+val GG = [[1, 2], [3, 4, 5]]
+var T = 0
+func hit(p: shared Page) { p.n += 1 }
+func tick0(k: Int) -> Int { T = (T * 5 + (k & 1023)) % 100003
+    return T }
+func tick1(k: Int) -> Int { if k > 2 { T += 7 }
+    return T & 65535 }
+"""
+IN_MAIN = 4
+
+
+def in_main(args):
+    """What loops of `main` leave in globals."""
+    ironc, workdir, seed = args
+    rnd = random.Random("main%d" % seed)
+    text = GLOBALS + "".join("var R%d = 0\n" % k for k in range(IN_MAIN))
+    for k in range(IN_MAIN):
+        f = Function(rnd, "work%d" % k, 0, [], True)
+        f.ticks = True
+        text += f.text()
+    first = "".join("    R%d = work%d()\n    R%d = (R%d ^ T) & 1048575\n" % (k, k, k, k) for k in range(IN_MAIN))
+    path = os.path.join(workdir, "main%d" % seed)
+
+    def write(end, turn):
+        with open(path + end, "w") as out:
+            out.write(text + "func turn(i: Int) {\n%s}\nfunc main() {\n%s    for i in range(2) parallel { turn(i) }\n    println(\"\")\n    println(\"%s\")\n}\n"
+                      % (turn, first, " ".join("{R%d}" % k for k in range(IN_MAIN))))
+        return path + end
+    b = ends.run([ironc, "build", "--borrow-check=off", write(".iron", "    hit(P[i])\n"), "-o", path])
+    if b.returncode:
+        return seed, 0, 0, ["seed %d of main: does not build: %s" % (seed, (b.stdout + b.stderr)[:1500])]
+    got = ends.run([path])
+    if got.returncode:
+        return seed, 0, 0, ["seed %d of main: does not run: %s" % (seed, got.stderr[:500])]
+    want = got.stdout.strip().split("\n")[-1].split()
+    ask = "    if R%d == %s { hit(P[%s]) } else { hit(P[%s]) }\n"
+    own = ends.run([ironc, "check", "--borrow-check=off",
+                    write("_own.iron", "".join(ask % (k, want[k], "i", "i / 4") for k in range(IN_MAIN)))])
+    race = ends.run([ironc, "check", "--borrow-check=off", write("_race.iron", ask % (seed % IN_MAIN, want[seed % IN_MAIN], "i / 4", "i"))])
+    bad = ["seed %d of main: %s" % (seed, own.stdout[:300] + own.stderr[:600])] if own.returncode else []
+    if race.returncode and "E0380" not in race.stdout + race.stderr:
+        bad.append("seed %d of main, race: %s" % (seed, (race.stdout + race.stderr)[:600]))
+    if not bad:
+        for end in ("", ".iron", "_own.iron", "_race.iron"):
+            os.remove(path + end)
+    return seed, 1, int(race.returncode != 0), bad
+
+
 def judge(args):
     ironc, workdir, seed = args
     head, shapes = program(seed)
@@ -192,7 +258,7 @@ def main():
     os.makedirs(a.workdir, exist_ok=True)
     work = [(os.path.abspath(a.ironc), a.workdir, seed) for seed in range(a.seed, a.seed + a.count)]
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-        got = list(pool.map(judge, work))
+        got = list(pool.map(judge, work)) + list(pool.map(in_main, work))
     bad = [b for _, _, _, x in got for b in x]
     for b in bad:
         print(b)
