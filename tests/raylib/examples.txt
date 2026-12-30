@@ -7,6 +7,7 @@
 #
 # A state that depends on input must not depend on when the input arrived:
 # the example advances by frames, and FRAMES is far past the last action.
+# `by-frames` makes xinject wait for frames of the example between the steps.
 pong
 rotating_cube
 model_viewer
@@ -14,4 +15,4 @@ post_fx
 raylib_showcase
 trading_ui
 # Candles button, the filter field, "b", the first row left, two wheel steps over the chart.
-trading_ui trading_ui_candles 900 wait-window move 552 26 click 1 move 200 66 click 1 type b move 100 130 click 1 move 800 300 wheel 1 wheel 1
+trading_ui trading_ui_candles 900 wait-window by-frames move 552 26 click 1 move 200 66 click 1 type b move 100 130 click 1 move 800 300 wheel 1 wheel 1
