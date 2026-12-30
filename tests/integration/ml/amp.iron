@@ -176,7 +176,7 @@ func scenario(name: String, device: MlDevice, dtype: MlDtype?, options: MlGradSc
     defaults.enabled = scaler.is_enabled()
     val resumed = ok(MlGradScaler.new_with(device, defaults))
     expect_ok(resumed.load_from(path))
-    val _ = IO.delete_file(path)
+    val _ = IO.remove(path)
     var growth = 0.0
     var interval = 0
     if resumed.is_enabled() {
@@ -286,12 +286,12 @@ func rules(device: MlDevice) {
     expect_ok(disabled.save_to(path))
     attempt("load an empty state", g.load_from(path))
     attempt("load into a disabled scaler", disabled.load_from(path))
-    val _ = IO.delete_file(path)
+    val _ = IO.remove(path)
     val fresh = ok(MlGradScaler.new_with(device, MlGradScalerOptions(8.0, 3.0, 0.125, 5, true)))
     expect_ok(fresh.save_to(path))
     val other = ok(MlGradScaler.new(device))
     expect_ok(other.load_from(path))
-    val _ = IO.delete_file(path)
+    val _ = IO.remove(path)
     println("loaded before any scale: scale {bits(ok(other.get_scale()))} growth {bits(other.get_growth_factor())} backoff {bits(other.get_backoff_factor())} interval {other.get_growth_interval()}")
     val one = ok(Ml.mse_loss(tensor([1.0], [1], device), tensor([0.0], [1], device)))
     println("  first scaled loss: {bits(first(ok(other.scale(one))))}")
@@ -469,7 +469,7 @@ func scaler_state(device: MlDevice, dir: String) {
     expect_ok(partial.save_to(path))
     attempt("load a state without its other keys", r.load_from(path))
     println("  unchanged: scale {ok(r.get_scale())} interval {r.get_growth_interval()}")
-    val _ = IO.delete_file(path)
+    val _ = IO.remove(path)
 }
 
 // A region left by a return from inside a loop.

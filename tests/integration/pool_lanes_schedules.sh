@@ -6,10 +6,12 @@
 # Usage: pool_lanes_schedules.sh TEST_RUNTIME_POOL_LANES FIRST LAST
 set -u
 ulimit -c 0
+# macOS has no `timeout`: the limit of the test itself ends a program that hangs.
+WATCHDOG=$(command -v timeout || command -v gtimeout || true)
 out=$(mktemp) || exit 2
 trap 'rm -f "${out}"' EXIT
 for seed in $(seq "$2" "$3"); do
-    { IRON_SCHEDULE=${seed} timeout 120 "$1" > "${out}" 2>&1; } 2> /dev/null
+    { IRON_SCHEDULE=${seed} ${WATCHDOG:+"${WATCHDOG}" 120} "$1" > "${out}" 2>&1; } 2> /dev/null
     rc=$?
     if [ "${rc}" -ne 0 ] || grep -q 'WARNING: ThreadSanitizer' "${out}"; then
         echo "pool_lanes_schedules FAIL: IRON_SCHEDULE=${seed} $1: exit ${rc}"
