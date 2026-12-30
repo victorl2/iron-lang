@@ -182,7 +182,9 @@ static const char *discard_global_name(ResolveCtx *ctx, const char *name) {
 static bool global_predefined(ResolveCtx *ctx, const char *name, Iron_Node *decl) {
     if (!name || ctx->current_scope != ctx->global_scope) return false;
     Iron_Symbol *sym = iron_scope_lookup_local(ctx->global_scope, name);
-    return sym && sym->decl_node == decl;
+    /* Pass 1a also rejected globals with built-in names. Do not put
+     * them back into scope after resolving their initializer. */
+    return (sym && sym->decl_node == decl) || iron_builtin_type_without_symbol(name);
 }
 
 /* Emit an "undefined variable" diagnostic for an unresolved identifier.
@@ -294,6 +296,28 @@ static void emit_cross_module_private(ResolveCtx *ctx,
 
 /* ── Pass 1a: Collect top-level declarations ─────────────────────────────── */
 
+/* Primitive types already occupy the global scope for conversions
+ * such as Int(x). These names have no symbol: Simd[T, N], for example,
+ * is recognized precisely when lookup finds no declaration (#1729). */
+bool iron_builtin_type_without_symbol(const char *name) {
+    if (!name || name[0] < 'A' || name[0] > 'Z') return false;
+    return strcmp(name, "Void") == 0 || strcmp(name, "Simd") == 0 ||
+           strcmp(name, "Mask") == 0 || strcmp(name, "Task") == 0 ||
+           strcmp(name, "View") == 0 || strcmp(name, "ViewMut") == 0 ||
+           strcmp(name, "Bytes") == 0 || strcmp(name, "Self") == 0;
+}
+
+static bool conflicts_with_builtin(ResolveCtx *ctx, const char *name, Iron_Span span) {
+    if (!iron_builtin_type_without_symbol(name)) return false;
+    char msg[128];
+    snprintf(msg, sizeof(msg), "'%s' is a built-in type name", name);
+    iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
+                   IRON_ERR_DUPLICATE_DECL, span,
+                   iron_arena_strdup(ctx->arena, msg, strlen(msg)),
+                   "choose another name for this top-level declaration");
+    return true;
+}
+
 /* Type names the core runtime header (always included in generated C)
  * already defines as Iron_<Name>. A user type with one of these names
  * emitted a second `struct Iron_<Name>` and failed in clang. */
@@ -321,6 +345,83 @@ static void check_runtime_type_name(ResolveCtx *ctx, const char *name,
     }
 }
 
+static void duplicate_object(const Iron_ObjectDecl *od, bool library, const char *file,
+                             Iron_Arena *arena, Iron_DiagList *diags) {
+    const char *name = od->name ? od->name : "?";
+    char msg[256], help[256];
+    snprintf(msg, sizeof(msg), "duplicate type declaration '%s'", name);
+    if (library && iron_origin_is_library_stub(file))
+        snprintf(help, sizeof(help), "`%s` already declares '%s'; rename this one", file, name);
+    else if (library)
+        snprintf(help, sizeof(help), "the standard library already declares '%s'; rename this one", name);
+    else
+        snprintf(help, sizeof(help), "rename one of the two declarations");
+    iron_diag_emit(diags, arena, IRON_DIAG_ERROR, IRON_ERR_DUPLICATE_DECL, od->span, msg, help);
+}
+
+struct Iron_RejectedObject {
+    const char *key;
+    const char *value; /* file that owns the name */
+};
+
+static void free_rejected_objects(void *ptr) {
+    struct Iron_RejectedObject *objects = ptr;
+    shfree(objects);
+}
+
+bool iron_object_rejected(const Iron_Program *program, const char *name) {
+    if (!program || !program->rejected_objects || !name) return false;
+    struct Iron_RejectedObject *objects = program->rejected_objects;
+    return shgeti(objects, name) >= 0;
+}
+
+/* Object members are separate top-level declarations. Once the library
+ * has the name, attaching a second object's members by name checks its
+ * init against the library's fields and changes calls inside the library.
+ * Do this once, before patches, interface defaults and generic rounds. */
+void iron_reject_library_redeclarations(Iron_Program *program, Iron_Arena *arena,
+                                        Iron_DiagList *diags) {
+    struct { const char *key; Iron_ObjectDecl *value; } *library = NULL;
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
+        if (!od->name || od->is_patch) continue;
+        Iron_ObjectDecl *first = shget(library, od->name);
+        if (!first) {
+            if (iron_stdlib_origin_classify(od->span.filename) == 1)
+                shput(library, od->name, od);
+            continue;
+        }
+        duplicate_object(od, true, first->span.filename, arena, diags);
+        shput(program->rejected_objects, od->name, first->span.filename);
+    }
+    if (program->rejected_objects) {
+        if (!iron_arena_on_free(arena, free_rejected_objects, program->rejected_objects))
+            iron_oom_abort("duplicate object names");
+        int kept = 0;
+        for (int i = 0; i < program->decl_count; i++) {
+            Iron_Node *d = program->decls[i];
+            const char *name = NULL;
+            if (d && d->kind == IRON_NODE_OBJECT_DECL) name = ((Iron_ObjectDecl *)d)->name;
+            if (d && d->kind == IRON_NODE_METHOD_DECL) name = ((Iron_MethodDecl *)d)->type_name;
+            const char *owner = name ? shget(program->rejected_objects, name) : NULL;
+            if (owner) {
+                /* Keep the original and its patches, including standard
+                 * library patches declared in another prelude file. */
+                const char *file = d->span.filename;
+                if (iron_stdlib_origin_classify(file) != 1 ||
+                    (iron_origin_is_library_stub(file) && strcmp(file, owner))) continue;
+            }
+            program->decls[kept++] = d;
+        }
+        /* Generic instances are appended to this same array. */
+        arrsetlen(program->decls, kept);
+        program->decl_count = kept;
+    }
+    shfree(library);
+}
+
 static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
     switch ((int)(node->kind)) {
         case IRON_NODE_OBJECT_DECL: {
@@ -332,6 +433,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
              * registry (iron_type_patch_registry_build) keys on
              * target_type_name, so no global symbol is needed here. */
             if (od->is_patch) break;
+            if (conflicts_with_builtin(ctx, od->name, od->span)) break;
             check_runtime_type_name(ctx, od->name, od->span);
             /* A field named twice (the C struct had a duplicate member). */
             for (int i = 0; i < od->field_count; i++) {
@@ -374,22 +476,8 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
                 !iron_scope_define(ctx->global_scope, ctx->arena, sym)) {
                 Iron_Symbol *prev = iron_scope_lookup(ctx->global_scope, sym->name);
                 bool prev_in_stdlib = prev && is_stdlib_decl(ctx, prev);
-                char dmsg[256], dhelp[256];
-                snprintf(dmsg, sizeof(dmsg), "duplicate type declaration '%s'",
-                         sym->name ? sym->name : "?");
-                if (prev_in_stdlib && iron_origin_is_library_stub(prev->span.filename))
-                    snprintf(dhelp, sizeof(dhelp), "`%s` already declares '%s'; rename this one",
-                             prev->span.filename, sym->name ? sym->name : "?");
-                else if (prev_in_stdlib)
-                    snprintf(dhelp, sizeof(dhelp),
-                             "the standard library already declares '%s'; rename this one",
-                             sym->name ? sym->name : "?");
-                else
-                    snprintf(dhelp, sizeof(dhelp), "rename one of the two declarations");
-                iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
-                               IRON_ERR_DUPLICATE_DECL, od->span,
-                               iron_arena_strdup(ctx->arena, dmsg, strlen(dmsg)),
-                               iron_arena_strdup(ctx->arena, dhelp, strlen(dhelp)));
+                duplicate_object(od, prev_in_stdlib, prev ? prev->span.filename : NULL,
+                                 ctx->arena, ctx->diags);
                 if (prev && !prev_in_stdlib && prev->span.line > 0) {
                     char nmsg[256];
                     snprintf(nmsg, sizeof(nmsg), "'%s' is first declared here",
@@ -403,6 +491,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_INTERFACE_DECL: {
             Iron_InterfaceDecl *id = (Iron_InterfaceDecl *)node;
+            if (conflicts_with_builtin(ctx, id->name, id->span)) break;
             check_runtime_type_name(ctx, id->name, id->span);
             /* A method declared twice (the C defined its dispatcher twice). */
             for (int i = 0; i < id->method_count; i++) {
@@ -442,6 +531,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_ENUM_DECL: {
             Iron_EnumDecl *ed = (Iron_EnumDecl *)node;
+            if (conflicts_with_builtin(ctx, ed->name, ed->span)) break;
             check_runtime_type_name(ctx, ed->name, ed->span);
             Iron_Type *ty = iron_type_make_enum(ctx->arena, ed);
             Iron_Symbol *enum_sym = iron_symbol_create(ctx->arena, ed->name,
@@ -556,6 +646,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_FUNC_DECL: {
             Iron_FuncDecl *fd = (Iron_FuncDecl *)node;
+            if (conflicts_with_builtin(ctx, fd->name, fd->span)) break;
             Iron_Symbol *sym = iron_symbol_create(ctx->arena, fd->name,
                                                    IRON_SYM_FUNCTION,
                                                    node, fd->span);
@@ -601,6 +692,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
             for (int i = 0; i < vd->binding_count; i++) {
                 const char *bn = vd->binding_names[i];
                 if (!bn) continue;  /* wildcard */
+                if (conflicts_with_builtin(ctx, bn, vd->span)) continue;
                 define_sym(ctx, bn, IRON_SYM_VARIABLE, node, vd->span,
                            /*is_mutable=*/false, /*is_private=*/false);
                 if (vd->is_pub) {
@@ -609,6 +701,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
                 }
             }
             if (vd->name && vd->binding_count == 0) {
+                if (conflicts_with_builtin(ctx, vd->name, vd->span)) break;
                 vd->name = discard_global_name(ctx, vd->name);
                 define_sym(ctx, vd->name, IRON_SYM_VARIABLE, node, vd->span,
                            /*is_mutable=*/false, /*is_private=*/false);
@@ -622,6 +715,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
         case IRON_NODE_VAR_DECL: {
             Iron_VarDecl *vd = (Iron_VarDecl *)node;
             if (vd->name) {
+                if (conflicts_with_builtin(ctx, vd->name, vd->span)) break;
                 vd->name = discard_global_name(ctx, vd->name);
                 define_sym(ctx, vd->name, IRON_SYM_VARIABLE, node, vd->span,
                            /*is_mutable=*/true, /*is_private=*/false);
@@ -725,6 +819,39 @@ static bool is_written_out_builtin_type(ResolveCtx *ctx, Iron_Node *n) {
     if (!SIMD_NAME_START(name) || !simd_base_name(name, '\0')) return false;
     Iron_Symbol *sym = iron_scope_lookup(ctx->current_scope, name);
     return !sym || sym->sym_kind == IRON_SYM_ENUM_VARIANT;
+}
+
+/* In f[Bytes] and f[View[Int]] the parser cannot yet distinguish a
+ * type argument from an index. These types have no declaration. Bind the
+ * name as a type on this occurrence only, so check_expr rejects it if
+ * the brackets turn out to be indexing a value (#1641). Installing the
+ * symbol in the scope would hide declarations of the same name. */
+static void resolve_bracket_operand(ResolveCtx *ctx, Iron_Node *n) {
+    if (!n || iron_cancel_requested(ctx->cancel_flag)) return;
+    if (n->kind == IRON_NODE_IDENT) {
+        Iron_Ident *id = (Iron_Ident *)n;
+        const char *name = id->name;
+        if ((name[0] == 'V' && (!strcmp(name, "View") || !strcmp(name, "ViewMut") ||
+                                !strcmp(name, "Void"))) ||
+            (name[0] == 'B' && !strcmp(name, "Bytes")) ||
+            (name[0] == 'T' && !strcmp(name, "Task"))) {
+            Iron_Symbol *sym = iron_scope_lookup(ctx->current_scope, name);
+            if (!sym || sym->sym_kind == IRON_SYM_ENUM_VARIANT) {
+                id->resolved_sym = iron_symbol_create(ctx->arena, name, IRON_SYM_TYPE,
+                                                      NULL, id->span);
+                if (!id->resolved_sym) ctx->in_error_recovery = true;
+                return;
+            }
+        }
+    } else if (n->kind == IRON_NODE_ARRAY_LIT) {
+        /* A list or tuple type can contain another such name. */
+        Iron_ArrayLit *a = (Iron_ArrayLit *)n;
+        if (a->size) resolve_expr(ctx, a->size);
+        for (int i = 0; i < a->element_count; i++)
+            resolve_bracket_operand(ctx, a->elements[i]);
+        return;
+    }
+    resolve_expr(ctx, n);
 }
 
 static void resolve_expr(ResolveCtx *ctx, Iron_Node *node) {
@@ -1475,8 +1602,8 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
              * object is left with no symbol, which is how the checker
              * tells the two apart. */
             if (!is_written_out_builtin_type(ctx, ie->object))
-                resolve_expr(ctx, ie->object);
-            resolve_expr(ctx, ie->index);
+                resolve_bracket_operand(ctx, ie->object);
+            resolve_bracket_operand(ctx, ie->index);
             break;
         }
 
@@ -2358,7 +2485,7 @@ void iron_type_patch_registry_free(Iron_TypePatchRegistry *reg) {
 /* Stdlib modules an `import` may name (src/stdlib/<name>.iron). */
 static const char *const k_stdlib_modules[] = {
     "arena", "atomic", "binary", "box", "channel", "compress", "crypto", "csv", "decimal", "encoding", "filehandle", "float",
-    "simd", "hashable", "hint", "http", "image", "int", "io", "json", "list", "log", "map", "math", "regex", "sqlite",
+    "hashable", "hint", "http", "image", "int", "io", "json", "list", "log", "map", "math", "regex", "sqlite",
     "ml", "mutex", "mysql", "net", "os",
     "ptr", "raylib", "rwlock", "set", "string", "testing", "time", "url",
     "websocket", NULL

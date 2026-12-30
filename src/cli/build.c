@@ -2150,6 +2150,7 @@ static int invoke_clang(const char *c_file, const char *output,
     const IronToolchain *tc = iron_toolchain_get(true);
     if (!tc) return 1;
 #ifdef _WIN32
+    (void)cut;   /* no program is cut into units here */
     const char *clang_path = iron_toolchain_tool(tc, "clang-cl");
 #else
     const char *clang_path = iron_toolchain_tool(tc, "clang");
@@ -2550,7 +2551,8 @@ static int invoke_clang(const char *c_file, const char *output,
 
 /* IRON_TASKS: what a task runs on. "threads" (or unset): an OS thread each.
  * "virtual": a stack of its own on one of a few OS threads
- * (docs/dev/virtual-threads.md, #3655), so far on Linux for x86-64 only. It
+ * (docs/dev/virtual-threads.md, #3655), so far on Linux for x86-64 only: the
+ * runtime also compiles for arm64, but has not been run there yet. It
  * is a define of the runtime and the program, so it is in the keys of the
  * caches like every flag. */
 static bool read_tasks_mode(IronBuildOpts opts) {
@@ -2962,6 +2964,12 @@ static int build_program(const char *source_path, const char *output_path,
                                 line_markers);
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/image_png.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image_jpeg.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image_webp.iron",
                                 line_markers);
     }
 

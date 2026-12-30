@@ -1,0 +1,28 @@
+-- #2584: the binding is given to the call that changes the place it was
+-- matched from: the callee reads it as it was.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+var g: Link = Tcp()
+func stopAndLook(l: Link) -> Bool {
+    g.close()
+    return l.usable()
+}
+func main() {
+    match g {
+        Tcp(t) -> println("{stopAndLook(t)} {g.usable()}")
+    }
+}

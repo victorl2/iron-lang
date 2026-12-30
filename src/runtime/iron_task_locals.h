@@ -23,8 +23,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#if !defined(__linux__) || !defined(__x86_64__)
-#error "IRON_TASKS=virtual: tasks as virtual threads are there on Linux x86-64 only (#3655)"
+#if !defined(__linux__) || !(defined(__x86_64__) || defined(__aarch64__))
+#error "IRON_TASKS=virtual: tasks as virtual threads are there on Linux only, for x86-64 and arm64 (#3655)"
 #endif
 
 struct IronVt;
@@ -49,7 +49,7 @@ typedef struct IronTaskLocals {
     void      **slots;              /* iron_task_slot */
     uint32_t    nslots;
     uint32_t    foreign;            /* calls into C libraries on the stack */
-    _Atomic bool *in_call;          /* of the carrier that runs the task: foreign != 0 */
+    _Atomic uintptr_t *in_call;     /* of the carrier that runs the task: an IronBlockSite, + 1: iron_block_begin */
 
     uint32_t    opt_pin_count;
     bool        ending_on;
@@ -84,6 +84,8 @@ typedef struct IronTaskLocals {
 extern _Thread_local IronTaskLocals iron_tl_own;
 extern _Thread_local intptr_t       iron_tl_delta;
 
+#if defined(__x86_64__)
+#define IRON_TL_WORK(t, u) "=&r"(t)
 #if defined(__PIC__) && !defined(__PIE__)
 #define IRON_TL_ADDRESS                                  \
     "movq iron_tl_own@gottpoff(%%rip), %0\n\t"           \
@@ -97,37 +99,95 @@ extern _Thread_local intptr_t       iron_tl_delta;
     "leaq iron_tl_own@tpoff(%0), %0"
 #define IRON_TL_DISTANCE "addq %%fs:iron_tl_delta@tpoff, %0"
 #endif
+#elif defined(__PIC__) && !defined(__PIE__)
+#define IRON_TL_WORK(t, u) "=&r"(t), "=&r"(u)
+#define IRON_TL_ADDRESS                                  \
+    "mrs %1, tpidr_el0\n\t"                              \
+    "adrp %0, :gottprel:iron_tl_own\n\t"                 \
+    "ldr %0, [%0, :gottprel_lo12:iron_tl_own]\n\t"       \
+    "add %0, %0, %1"
+#define IRON_TL_DISTANCE                                 \
+    "adrp %2, :gottprel:iron_tl_delta\n\t"               \
+    "ldr %2, [%2, :gottprel_lo12:iron_tl_delta]\n\t"     \
+    "ldr %1, [%1, %2]\n\t"                               \
+    "add %0, %0, %1"
+#else
+#define IRON_TL_WORK(t, u) "=&r"(t), "=&r"(u)
+#define IRON_TL_ADDRESS                                  \
+    "mrs %1, tpidr_el0\n\t"                              \
+    "add %0, %1, #:tprel_hi12:iron_tl_own, lsl #12\n\t"   \
+    "add %0, %0, :tprel_lo12_nc:iron_tl_own"
+#define IRON_TL_DISTANCE                                 \
+    "add %2, %1, #:tprel_hi12:iron_tl_delta, lsl #12\n\t" \
+    "ldr %2, [%2, :tprel_lo12_nc:iron_tl_delta]\n\t"     \
+    "add %0, %0, %2"
+#endif
 
 /* The block of whoever runs: a task or an OS thread. */
 static inline __attribute__((always_inline)) IronTaskLocals *iron_tl(void) {
-    IronTaskLocals *own, *t;
-    __asm__ volatile(IRON_TL_ADDRESS "\n\t" IRON_TL_DISTANCE : "=&r"(own), "=&r"(t) : : "cc");
+    IronTaskLocals *own;
+    uintptr_t t __attribute__((unused)), u __attribute__((unused));
+    __asm__ volatile(IRON_TL_ADDRESS "\n\t" IRON_TL_DISTANCE : "=&r"(own), IRON_TL_WORK(t, u) : : "cc");
     return own;
 }
 
 /* The block of the OS thread, also while it runs a task. */
 static inline __attribute__((always_inline)) IronTaskLocals *iron_tl_os(void) {
     IronTaskLocals *own;
-    __asm__ volatile(IRON_TL_ADDRESS : "=&r"(own) : : "cc");
+    uintptr_t t;
+    __asm__ volatile(IRON_TL_ADDRESS : "=&r"(own), "=&r"(t) : : "cc");
+    (void)t;
     return own;
 }
 
 /* State that is used rarely, or belongs to one module of the library: `size`
  * zeroed bytes for each task that asks, freed when it ends. */
 typedef struct { _Atomic uint32_t index; } IronTaskSlot;
-void *iron_task_slot(IronTaskSlot *slot, size_t size);
+void *iron_task_slot_make(IronTaskSlot *slot, size_t size);
+static inline void *iron_task_slot(IronTaskSlot *slot, size_t size) {
+    const IronTaskLocals *l = iron_tl();
+    uint32_t i = atomic_load_explicit(&slot->index, memory_order_acquire) - 1;    /* (0: none yet) */
+    void *at = __builtin_expect(i < l->nslots, 1) ? l->slots[i] : NULL;
+    return __builtin_expect(at != NULL, 1) ? at : iron_task_slot_make(slot, size);
+}
+
+/* A place in the program that calls C code. The monitor writes down that a
+ * task was found asleep there while others had to wait; from then on the
+ * place gives its carrier's work to another at once. Always a static object:
+ * the monitor may write to it after the call has ended. */
+typedef struct IronBlockSite { _Atomic int credit; } IronBlockSite;
+void iron_block_begin(IronTaskLocals *l, IronBlockSite *site);
+void iron_block_end(IronBlockSite *site);
 
 /* A call into a C library: a wait in a callback under it keeps the OS thread,
  * which the library may hold a lock on. Around each such call in generated
- * code. */
-static inline void iron_foreign_enter(void) {
+ * code, and around the calls of the library that may block. */
+static inline void iron_foreign_enter(IronBlockSite *site) {
     IronTaskLocals *l = iron_tl();
-    if (l->foreign++ == 0 && l->in_call) atomic_store_explicit(l->in_call, true, memory_order_relaxed);
+    if (l->foreign++ != 0 || !l->in_call) return;
+    atomic_store_explicit(l->in_call, (uintptr_t)site, memory_order_relaxed);
+    if (atomic_load_explicit(&site->credit, memory_order_relaxed) > 0) iron_block_begin(l, site);
 }
 static inline void iron_foreign_leave(void) {
     IronTaskLocals *l = iron_tl();
-    if (--l->foreign == 0 && l->in_call) atomic_store_explicit(l->in_call, false, memory_order_relaxed);
+    if (--l->foreign != 0 || !l->in_call) return;
+    uintptr_t at = atomic_load_explicit(l->in_call, memory_order_relaxed);
+    atomic_store_explicit(l->in_call, 0, memory_order_relaxed);
+    if (at & 1) iron_block_end((IronBlockSite *)(at - 1));
 }
+#define IRON_FOREIGN_ENTER()                                    \
+    do {                                                        \
+        static IronBlockSite iron_block_site;                   \
+        iron_foreign_enter(&iron_block_site);                   \
+    } while (0)
+
+/* The rest of the function around it may sleep in the system, and waits for
+ * nothing that another task does. Written without a semicolon, so that it is
+ * nothing at all in other builds. */
+static inline void iron_block_scope_end(const char *unused) { (void)unused; iron_foreign_leave(); }
+#define IRON_MAY_BLOCK                                                              \
+    __attribute__((cleanup(iron_block_scope_end), unused)) const char iron_block_scope = 0; \
+    IRON_FOREIGN_ENTER();
 
 /* The C library declares that the address of errno never changes, so the
  * compiler may keep it over a wait, after which the task can be on another OS
@@ -167,6 +227,7 @@ bool iron_task_sleep_ns(int64_t ns);
  * keeps `fd` open for the whole wait. */
 enum {
     IRON_FD_SYSTEM,     /* no virtual task, or not such a descriptor: ask poll */
+    IRON_FD_READY,      /* poll said so a moment ago */
     IRON_FD_LOOK,       /* it is probably ready: try, and wait again if not */
     IRON_FD_LATE,       /* the time is over */
     IRON_FD_OVER        /* `over`, or the task was asked to stop */

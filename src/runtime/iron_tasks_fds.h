@@ -23,7 +23,9 @@
 #define FD_PAGES  4096          /* numbers from 1048576 on are waited for in poll */
 #define FD_BELL   UINT64_MAX
 #define FD_BATCH  64
+#ifndef FD_WATCHERS
 #define FD_WATCHERS 2
+#endif
 /* A busy carrier asks the system at most this often (vt_ticks, some 10 us). */
 #define FD_LOOK_TICKS 30000
 
@@ -189,6 +191,41 @@ static void fds_close(void) {
     VT_QUIET_END();
 }
 
+/* An answer often comes within microseconds, and a thread that sleeps on its
+ * own descriptor has it soonest: the set costs two more system calls and a
+ * wake-up between carriers. So while this carrier has nothing else to do and
+ * another one is idle, it waits itself for a moment. What becomes ready
+ * meanwhile goes to the others, as in a call that blocks, and only half of the
+ * carriers may do this at a time. */
+#ifndef FD_DIRECT_NS
+#define FD_DIRECT_NS 1000000
+#endif
+static _Atomic int s_fd_direct;
+
+/* IRON_FD_SYSTEM: not now, or not ready yet. */
+static int fd_direct(int fd, short events, int64_t timeout_ms) {
+    Carrier *c = carrier_here();
+    if (atomic_load(&s_nidle) == 0 || atomic_load(&c->ready.count) || atomic_load(&s_new.count) ||
+        atomic_load(&s_woken.count)) return IRON_FD_SYSTEM;
+    if (atomic_fetch_add(&s_fd_direct, 1) >= s_carriers_base / 2) {
+        atomic_fetch_sub(&s_fd_direct, 1);
+        return IRON_FD_SYSTEM;
+    }
+    static IronBlockSite site;
+    struct pollfd p = { .fd = fd, .events = events };
+    int64_t ns = timeout_ms > FD_DIRECT_NS / 1000000 ? FD_DIRECT_NS : timeout_ms * 1000000;
+    struct timespec ts = { 0, (long)ns };
+    VT_QUIET_BEGIN();
+    atomic_store_explicit(&c->in_call, (uintptr_t)&site + 1, memory_order_relaxed);
+    atomic_fetch_add(&s_handed, 1);
+    int n = ppoll(&p, 1, &ts, NULL);
+    atomic_fetch_sub(&s_handed, 1);
+    atomic_store_explicit(&c->in_call, 0, memory_order_relaxed);
+    VT_QUIET_END();
+    atomic_fetch_sub(&s_fd_direct, 1);
+    return n > 0 ? IRON_FD_READY : n < 0 ? IRON_FD_LOOK : IRON_FD_SYSTEM;
+}
+
 int iron_task_fd_wait(int fd, short events, int64_t timeout_ms, bool (*over)(const void *),
                       const void *what) {
     IronVt *v = vt_here();
@@ -196,6 +233,9 @@ int iron_task_fd_wait(int fd, short events, int64_t timeout_ms, bool (*over)(con
     VtFd *e = fds_open() ? fd_entry(fd, true) : NULL;
     if (!e) return IRON_FD_SYSTEM;
     uint64_t now = vt_now(), until = now + (uint64_t)timeout_ms * 1000000u;
+    if (over && over(what)) return IRON_FD_OVER;
+    int direct = fd_direct(fd, events, timeout_ms);
+    if (direct != IRON_FD_SYSTEM) return direct;
     int k = events == POLLIN ? 0 : 1;
     uint32_t seen = atomic_load(&e->seq[k]);
     atomic_fetch_add(&s_fd_waits, 1);
@@ -241,7 +281,7 @@ int iron_task_epoll_wait(int set, struct epoll_event *events, int max, int timeo
         int how = iron_task_fd_wait(set, POLLIN, left, NULL, NULL);
         if (how == IRON_FD_SYSTEM) return epoll_wait(set, events, max, timeout_ms < 0 ? -1 : (int)left);
         n = epoll_wait(set, events, max, 0);
-        if (n != 0 || how != IRON_FD_LOOK) return n;
+        if (n != 0 || (how != IRON_FD_LOOK && how != IRON_FD_READY)) return n;
         if (timeout_ms < 0) continue;
         int64_t gone = (int64_t)((vt_now() - start) / 1000000);
         if (gone >= timeout_ms) return 0;

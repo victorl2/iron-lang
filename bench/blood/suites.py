@@ -23,6 +23,8 @@ IRON_SAFE, IRON_UNCHECKED, RUNTIME_C = "iron-safe", "iron-unchecked", "runtime-c
 _JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
 _COMPRESS = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _PNG = (IRON_SAFE, ["src/stdlib/image_png.iron", "src/stdlib/image.iron", "src/stdlib/compress.iron"])
+_JPEG = (IRON_SAFE, ["src/stdlib/image_jpeg.iron"])
+_WEBP = (IRON_SAFE, ["src/stdlib/image_webp.iron"])
 _CSV = (IRON_SAFE, ["src/stdlib/csv.iron"])
 _LZ4 = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _THREADS_C = (RUNTIME_C, ["src/runtime/iron_threads.c", "src/runtime/iron_os.c"])   # tasks, pools, channels, locks
@@ -38,6 +40,8 @@ HOT_PATHS = {
     "lz4-frame-decompress": _COMPRESS, "lz4-frame-compress": _COMPRESS,
     **{f"1brc-{row}": (IRON_SAFE, ["bench/blood/one_billion_rows.iron"]) for row in ("10m-1", "10m-8", "1b-8")},
     "png-photo-decode": _PNG, "png-ui-decode": _PNG, "png-photo-encode": _PNG, "png-ui-encode": _PNG,
+    "jpeg-420-decode": _JPEG, "jpeg-444-decode": _JPEG, "jpeg-420-encode": _JPEG, "jpeg-444-encode": _JPEG,
+    "webp-photo-decode": _WEBP, "webp-ui-decode": _WEBP, "webp-ui-encode": _WEBP,
     **{f"sched-{row}": _THREADS_C for row in ("s1", "s2", "s3", "s4", "s5", "s6", "r1", "r2", "r3", "r4", "steady")},
     **{f"csv-{mode}-{name}": _CSV for mode in ("parse", "fnv", "sum", "count")
        for name in ("plain_ascii", "mixed_quotes", "heavy_escapes", "wide_50col", "unicode_utf8")},
@@ -117,7 +121,7 @@ def lz4_workload(name, title, iters, mode):
 
 def image_workload(name, title, iters, file, reference, modes, caveats=()):
     # The passes are those of Blood's run.sh; it has none for the screenshot as
-    # PNG that is written, which it only compares.
+    # PNG that is written and for JPEG in 4:4:4, which it only compares.
     theirs, iron_mode = modes
     path = f"image/{file}"
     return workload(name, title, [path], {
@@ -309,6 +313,8 @@ SUITES = {
         "title": "Pictures of 3840 x 2160",
         "programs": {
             "libpng": c_library("libpng", "image-c", "-O3 -DNDEBUG {march}"),
+            "libjpeg-turbo": c_library("libjpeg-turbo", "image-c", "-O3 -DNDEBUG {march}"),
+            "libwebp": c_library("libwebp", "image-c", "-O3 -DNDEBUG {march}"),
             "blood": blood("Blood", "image-blood"),
             "iron": iron("iron_image_files"),
         },
@@ -317,6 +323,13 @@ SUITES = {
             image_workload("png-ui-decode", "Decode a screenshot from PNG", 5, "ui_4k.png", "libpng", ("dec", "png")),
             image_workload("png-photo-encode", "Encode a photo as PNG", 1, "photo_4k.rgba", "libpng", ("enc_png", "png-e")),
             image_workload("png-ui-encode", "Encode a screenshot as PNG", 1, "ui_4k.rgba", "libpng", ("enc_png", "png-e")),
+            image_workload("jpeg-420-decode", "Decode a photo from JPEG, 4:2:0", 10, "photo_4k_420_q85.jpg", "libjpeg-turbo", ("dec_lossy", "jpeg")),
+            image_workload("jpeg-444-decode", "Decode a photo from JPEG, 4:4:4", 10, "photo_4k_444_q85.jpg", "libjpeg-turbo", ("dec_lossy", "jpeg")),
+            image_workload("jpeg-420-encode", "Encode a photo as JPEG, 4:2:0", 10, "photo_4k.rgba", "libjpeg-turbo", ("enc_jpg420_85", "jpeg-e-420")),
+            image_workload("jpeg-444-encode", "Encode a photo as JPEG, 4:4:4", 10, "photo_4k.rgba", "libjpeg-turbo", ("enc_jpg85", "jpeg-e-444")),
+            image_workload("webp-photo-decode", "Decode a photo from lossy WebP", 5, "photo_4k_vp8_q80.webp", "libwebp", ("dec_lossy", "webp")),
+            image_workload("webp-ui-decode", "Decode a screenshot from lossless WebP", 10, "ui_4k_vp8l.webp", "libwebp", ("dec", "webp-l")),
+            image_workload("webp-ui-encode", "Encode a screenshot as lossless WebP", 5, "ui_4k.rgba", "libwebp", ("enc_webp", "webp-e")),
         ],
     },
     "scheduler": {

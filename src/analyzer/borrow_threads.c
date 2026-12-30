@@ -3630,8 +3630,12 @@ static bool use_confined(Confine *k) {
         if (k->tasks && parent->kind == IRON_NODE_METHOD_CALL &&
             ((const Iron_MethodCallExpr *)parent)->object == child) {
             const Iron_Node *d = iron_borrow_call_target(k->c->summaries, parent);
-            return d && d->kind == IRON_NODE_METHOD_DECL && !((const Iron_MethodDecl *)d)->is_init &&
-                   !((const Iron_MethodDecl *)d)->is_static && deep_call_ok(k, parent, child);
+            /* The signature of an interface (a FUNC_DECL) states what every
+             * type that implements it does (borrow_infer.c). */
+            bool on_value = d && (d->kind == IRON_NODE_FUNC_DECL ||
+                                  (d->kind == IRON_NODE_METHOD_DECL && !((const Iron_MethodDecl *)d)->is_init &&
+                                   !((const Iron_MethodDecl *)d)->is_static));
+            return on_value && deep_call_ok(k, parent, child);
         }
         if (!place && iron_loan_rc_local_call(k->c->summaries, parent, child))
             return !k->deep || deep_call_ok(k, parent, child);
