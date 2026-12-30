@@ -1,0 +1,15 @@
+-- B7: the inner of two shared maps, reached through the outer one a function is given, beside its own handle (#2453).
+func stuff(o: shared Map[Int, shared Map[String, Int]]) {
+    val inner = o.get(1)
+    if inner != null { inner.put("a", 1) }
+}
+//iron:borrow
+func main() {
+    val inner = shared Map[String, Int]()
+    val outer = shared Map[Int, shared Map[String, Int]]()
+    outer.put(1, inner)
+    val t = spawn("t") { for i in range(1000) { stuff(outer) } }
+    for i in range(1000) { inner.put("b{i}", i) }
+    await t
+    println("{inner.len()}")
+}
