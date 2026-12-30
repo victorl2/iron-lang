@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+  #define _GNU_SOURCE 1   /* O_TMPFILE, for the clone of MappedFile.snapshot */
+#endif
 #include "iron_io.h"
 #include "runtime/iron_errors.h"
 #include <limits.h>
@@ -8,6 +11,11 @@
 #include <errno.h>
 #include <stdatomic.h>
 #include "util/os.h"   /* dirent, mkdir, access on every platform */
+
+/* The functions of this file that go to the disk or wait for input. */
+#ifndef IRON_TASKS_VIRTUAL
+#define IRON_MAY_BLOCK
+#endif
 #ifndef _WIN32
   #include <fcntl.h>
 #endif
@@ -41,7 +49,12 @@ static char *io_path_cstr(Iron_String path) {
  * after the call and returns it as the IOError of the operation's Result.
  * For a copy or a move, io_on_destination says which of the two paths the
  * failure is about. */
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot io_on_destination_slot;
+#define io_on_destination (*(bool *)iron_task_slot(&io_on_destination_slot, sizeof(bool)))
+#else
 static _Thread_local bool io_on_destination = false;
+#endif
 
 static void io_begin(void) {
     iron_io_error_set(0, 0, 0);
@@ -79,6 +92,7 @@ static IoRead io_read_bounded(Iron_String path, int64_t max_bytes);
 /* ── File system ─────────────────────────────────────────────────────────── */
 
 bool Iron_io_file_exists(Iron_String path) {
+    IRON_MAY_BLOCK
     char *p = io_path_cstr(path);
     if (!p) return false;
     struct stat st;
@@ -91,6 +105,7 @@ bool Iron_io_file_exists(Iron_String path) {
  * that name is ALREADY_EXISTS. Parents are not created. */
 int64_t Iron_io__create_dir(Iron_String path) {
     io_begin();
+    IRON_MAY_BLOCK
     char *p = io_path_cstr(path);
     if (!p) return io_error_from_errno(errno);
     /* WINDOWS-TODO: mkdir(path, mode) is POSIX. On Windows use _mkdir(path) from <direct.h> (no mode arg). */
@@ -112,6 +127,7 @@ int64_t Iron_io__create_dir(Iron_String path) {
 /* Removes the file, or the empty directory. */
 int64_t Iron_io__delete(Iron_String path) {
     io_begin();
+    IRON_MAY_BLOCK
     char *p = io_path_cstr(path);
     if (!p) return io_error_from_errno(errno);
     int result = remove(p);
@@ -139,6 +155,7 @@ int64_t Iron_io__delete(Iron_String path) {
 /* The entries of the directory, one per line, without "." and "..". */
 Iron_String Iron_io__list(Iron_String dir_path) {
     io_begin();
+    IRON_MAY_BLOCK
     char *p = io_path_cstr(dir_path);
     if (!p) {
         io_error_from_errno(errno);
@@ -207,7 +224,12 @@ Iron_String Iron_io__list(Iron_String dir_path) {
  * length and with its bytes as read (a zero byte included). At the end of
  * the input there is no line: Iron_io__input_ended() then says so, and
  * IO.read_line() is null. A last line without a line ending is a line. */
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot io_input_ended_slot;
+#define io_input_ended (*(bool *)iron_task_slot(&io_input_ended_slot, sizeof(bool)))
+#else
 static _Thread_local bool io_input_ended = false;
+#endif
 
 Iron_String Iron_io__read_line(void) {
     io_input_ended = false;
@@ -239,6 +261,7 @@ bool Iron_io__input_ended(void) { return io_input_ended; }
  * kind of the failure (a closed or broken stream). */
 static int64_t io_write_fd(int fd, Iron_String s) {
     io_begin();
+    IRON_MAY_BLOCK
     const char *data = iron_string_cstr(&s);
     size_t len = iron_string_byte_len(&s);
     fflush(stdout);
@@ -336,6 +359,7 @@ Iron_String Iron_io_extension(Iron_String path) {
 }
 
 bool Iron_io_is_dir(Iron_String path) {
+    IRON_MAY_BLOCK
     char *p = io_path_cstr(path);
     if (!p) return false;
     struct stat st;
@@ -348,6 +372,7 @@ bool Iron_io_is_dir(Iron_String path) {
  * empty list with a file error set when the file cannot be read. */
 Iron_List_Iron_String Iron_io__read_lines(Iron_String path) {
     io_begin();
+    IRON_MAY_BLOCK
     Iron_List_Iron_String lines = Iron_List_Iron_String_create();
     IoRead res = io_read_bounded(path, INT64_MAX);
     if (res.error != 0) {
@@ -602,6 +627,7 @@ static IoRead io_read_bounded(Iron_String path, int64_t max_bytes) {
  * (ESPIPE), kept with its number. */
 Iron_String Iron_io__read_range(Iron_String path, int64_t offset, int64_t max_bytes) {
     io_begin();
+    IRON_MAY_BLOCK
     if (offset < 0) iron_panic_read_range("offset", offset);
     if (max_bytes < 0) iron_panic_read_range("max_bytes", max_bytes);
     /* No file has a byte past the largest offset, and the system refuses
@@ -649,6 +675,7 @@ Iron_String Iron_io__read_range(Iron_String path, int64_t offset, int64_t max_by
  * cannot be read or holds more than max_bytes. */
 Iron_String Iron_io__read(Iron_String path, int64_t max_bytes) {
     io_begin();
+    IRON_MAY_BLOCK
     return io_read_bounded(path, max_bytes).data;
 }
 
@@ -691,11 +718,13 @@ static IoWrite io_write_string(Iron_String path, Iron_String content,
  * Returns 0, or the kind of the failure. */
 int64_t Iron_io__write(Iron_String path, Iron_String content) {
     io_begin();
+    IRON_MAY_BLOCK
     return io_write_string(path, content, "wb").error;
 }
 
 int64_t Iron_io__append(Iron_String path, Iron_String content) {
     io_begin();
+    IRON_MAY_BLOCK
     return io_write_string(path, content, "ab").error;
 }
 
@@ -703,6 +732,7 @@ int64_t Iron_io__append(Iron_String path, Iron_String content) {
  * a failure: `exists` is false. */
 Iron_FileInfo Iron_io__info(Iron_String path) {
     io_begin();
+    IRON_MAY_BLOCK
     Iron_FileInfo out;
     memset(&out, 0, sizeof(out));
     char *path_text = NULL;
@@ -862,6 +892,7 @@ static IoWrite io_copy(Iron_String source, Iron_String destination, bool overwri
  * failure (the destination is then removed). */
 int64_t Iron_io__copy(Iron_String source, Iron_String destination, bool overwrite) {
     io_begin();
+    IRON_MAY_BLOCK
     return io_copy(source, destination, overwrite).bytes;
 }
 
@@ -1079,8 +1110,11 @@ static IoWrite io_move(Iron_String source, Iron_String destination, bool overwri
 /* Moves the file; returns 0, or the kind of the failure. */
 int64_t Iron_io__move(Iron_String source, Iron_String destination, bool overwrite) {
     io_begin();
+    IRON_MAY_BLOCK
     return io_move(source, destination, overwrite).error;
 }
+
+#include "iron_io_map.h"   /* MappedFile */
 
 /* ── Durable replacement (#3269) ─────────────────────────────────────────
  *
@@ -1315,6 +1349,7 @@ static int64_t io_replace(char *path, const char *data, size_t length) {
  * error set for the last two. */
 int64_t Iron_io__replace(Iron_String path, Iron_String content) {
     io_begin();
+    IRON_MAY_BLOCK
     char *text = io_path_cstr(path);
     if (!text) {
         io_error_from_errno(errno);

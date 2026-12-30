@@ -75,7 +75,32 @@ typedef struct IronTaskToken IronTaskToken;
 
 /* The task this thread runs, or runs a turn of a parallel for of, when it
  * was started in a TaskGroup (#3348); NULL otherwise. */
+#ifdef IRON_TASKS_VIRTUAL
+/* What this file keeps for each task (iron_task_locals.h). The worker's pool
+ * and lane stay thread-local: no virtual thread runs on a worker. */
+struct RunningTask;
+typedef struct {
+    const void *lock;
+    int64_t     rank;
+    const char *kind;
+    const char *file;
+    int         line;
+    bool        shared;
+} RankHeldTl;
+typedef struct {
+    IronTaskToken      *token;
+    struct RunningTask *running;
+    RankHeldTl         *ranks;
+    size_t              ranks_count;
+    size_t              ranks_cap;
+    RankHeldTl          ranks_first[8];
+} ThreadsTl;
+_Static_assert(sizeof(ThreadsTl) <= sizeof(IronTlThreads), "fits");
+#define THREADS_TL ((ThreadsTl *)(void *)&iron_tl()->threads)
+#define current_token (THREADS_TL->token)
+#else
 static _Thread_local IronTaskToken *current_token;
+#endif
 
 typedef struct {
     void          (*fn)(void *arg);
@@ -1244,6 +1269,9 @@ struct IronTaskToken {
     CancelWaiter   *waiters;         /* its waits that end early */
     uint64_t        order;           /* its place among the finished, 0: it runs */
     bool            failed;          /* it finished with a Result.Err */
+#ifdef IRON_TASKS_VIRTUAL
+    _Atomic int     waits_fd;        /* 1 + the descriptor it waits for; 0: none */
+#endif
 };
 
 struct IronTaskGroup {
@@ -1259,7 +1287,9 @@ struct IronTaskGroup {
 };
 
 static iron_mutex_t s_group_lock;
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local IronTaskGroup *iron_task_group_next;
+#endif
 
 static bool token_cancelled(IronTaskToken *t) {
     return atomic_load(&t->cancelled);
@@ -1278,6 +1308,10 @@ static void token_cancel_locked(IronTaskToken *t) {
         IRON_COND_BROADCAST(*w->cond);
         IRON_MUTEX_UNLOCK(*w->lock);
     }
+#ifdef IRON_TASKS_VIRTUAL
+    int waits = atomic_load(&t->waits_fd);
+    if (waits != 0) iron_task_fd_wake(waits - 1);
+#endif
     for (IronTaskGroup *g = t->opened; g; g = g->next) group_cancel_locked(g);
 }
 
@@ -1424,6 +1458,9 @@ static void group_task_over(IronTaskGroup *g, void *told) {
 
 bool iron_task_cancelled(void) {
     /* (a task may ask in a loop and do nothing else) */
+#ifdef IRON_TASKS_VIRTUAL
+    iron_task_point();
+#endif
     iron_sched_point();
     return current_token && token_cancelled(current_token);
 }
@@ -1435,6 +1472,27 @@ bool IronTaskCancelled(void) { return iron_task_cancelled(); }
 int iron_task_wait_slice(int ms) {
     return current_token && ms > IRON_CANCEL_SLICE_MS ? IRON_CANCEL_SLICE_MS : ms;
 }
+
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct { IronTaskToken *token; bool (*over)(const void *); const void *what; } FdWait;
+
+static bool fd_wait_over(const void *arg) {
+    const FdWait *w = arg;
+    return token_cancelled(w->token) || (w->over && w->over(w->what));
+}
+
+int iron_task_wait_fd(int fd, short events, int64_t timeout_ms, bool (*over)(const void *),
+                      const void *what) {
+    IronTaskToken *t = current_token;
+    if (!t) return iron_task_fd_wait(fd, events, timeout_ms, over, what);
+    FdWait w = { t, over, what };
+    /* (said before the flag is read, as the flag is set before this is read) */
+    atomic_store(&t->waits_fd, fd + 1);
+    int how = iron_task_fd_wait(fd, events, timeout_ms, fd_wait_over, &w);
+    atomic_store(&t->waits_fd, 0);
+    return how;
+}
+#endif
 
 bool iron_task_in_group(void) { return current_token != NULL; }
 
@@ -1539,7 +1597,11 @@ typedef struct RunningTask {
     const Iron_Handle  *handle;
     struct RunningTask *outer;
 } RunningTask;
+#ifdef IRON_TASKS_VIRTUAL
+#define running_task (THREADS_TL->running)
+#else
 static _Thread_local RunningTask *running_task;
+#endif
 
 static bool runs_inside_task(const Iron_Handle *h) {
     for (const RunningTask *t = running_task; t; t = t->outer)
@@ -1658,8 +1720,12 @@ static Iron_Handle *handle_start(Iron_Pool *pool, void (*fn)(void *),
     if (pool) {
         Iron_pool_submit(pool, run_pool_handle, h);
     } else {
+#ifdef IRON_TASKS_VIRTUAL
+        iron_task_start(handle_thread_fn, h, name);
+#else
         int rc = IRON_THREAD_CREATE(h->thread, handle_thread_fn, h);
         if (rc != 0) iron_thread_start_failed("task", name, rc);
+#endif
     }
     return h;
 }
@@ -1698,7 +1764,9 @@ void Iron_handle_wait(Iron_Handle *handle) {
     if (!handle) return;
     if (handle->pool && handle->pool == current_worker_pool) help_queued_handle(handle);
     task_wait_done(handle);
+#ifndef IRON_TASKS_VIRTUAL   /* a virtual thread is not joined: its end is enough */
     if (!handle->pool) IRON_THREAD_JOIN(handle->thread);
+#endif
 }
 
 void Iron_handle_destroy(Iron_Handle *handle) {
@@ -1728,6 +1796,10 @@ struct Iron_IronTaskTicket {
 };
 
 void iron_handle_detach(Iron_Handle *h) {
+#ifdef IRON_TASKS_VIRTUAL
+    if (!(task_state_add(h, TASK_ABANDONED) & TASK_FINISHING)) return;
+    task_wait_done(h);
+#else
     bool pooled = h->pool != NULL;
     iron_thread_t thread = h->thread;
     if (!(task_state_add(h, TASK_ABANDONED) & TASK_FINISHING)) {
@@ -1737,6 +1809,7 @@ void iron_handle_detach(Iron_Handle *h) {
     }
     task_wait_done(h);
     if (!pooled) IRON_THREAD_JOIN(thread);
+#endif
     destroy_unread_task(h);
 }
 
@@ -1933,6 +2006,7 @@ struct Iron_Channel {
     int             count;
     int             receivers;  /* waiting for an item */
     int             senders;    /* waiting for room */
+    bool            closed;     /* no item goes in any more (#3611) */
     _Alignas(IRON_CACHELINE) iron_mutex_t lock;
     iron_cond_t     not_full;
     iron_cond_t     not_empty;
@@ -1951,6 +2025,9 @@ struct Iron_Channel {
     int             lent_head, lent_tail;
     uint64_t        sender, receiver;
     bool            more;
+    /* What the task that closed the channel told, for every receiver that
+     * goes on because no item comes any more. */
+    void           *lent_closed;
 };
 
 uint64_t Iron_channel_shares(Iron_Channel *ch) {
@@ -1989,6 +2066,8 @@ Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
     ch->count     = 0;
     ch->receivers = 0;
     ch->senders   = 0;
+    ch->closed    = false;
+    ch->lent_closed = NULL;
     ch->lent      = NULL;
     ch->lent_head = 0;
     ch->lent_tail = 0;
@@ -2007,7 +2086,8 @@ Iron_Channel *Iron_channel_create(int capacity) {
     return (Iron_channel_create_of)(capacity, sizeof(void *), NULL, 0);
 }
 
-/* send and recv have no failure to report: they wait. A channel that is
+/* The two answer whether the item went in or came out: false says that the
+ * channel is closed, for the callers to stop the program or say so. A channel that is
  * not there (no Iron program reaches this; the generated destroy clears its
  * slot) stops the program rather than dropping the item or answering a
  * value made of zero bytes (#1878). */
@@ -2097,42 +2177,77 @@ static bool channel_push(Iron_Channel *ch, const void *item) {
     return stop;
 }
 
-void Iron_channel_put(Iron_Channel *ch, const void *item) {
+/* The end of the items: the channel is closed and none is left. What was
+ * done before the close is known from here on. The lock is held; answers as
+ * channel_lent does. */
+static bool channel_ended(const Iron_Channel *ch) {
+    return ch->lent_closed && iron_lent_learn(ch->lent_closed);
+}
+
+bool Iron_channel_put(Iron_Channel *ch, const void *item) {
     if (!ch) channel_gone("send");
     IRON_MUTEX_LOCK(ch->lock);
-    while (ch->count == ch->capacity) {
+    while (!ch->closed && ch->count == ch->capacity) {
         iron_sched_why("room in a full channel (send)", NULL);
         ch->senders++;
         IRON_COND_WAIT(ch->not_full, ch->lock);
         ch->senders--;
     }
-    bool stop = channel_push(ch, item);
+    bool sent = !ch->closed;
+    bool stop = sent && channel_push(ch, item);
     IRON_MUTEX_UNLOCK(ch->lock);
     if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
+    return sent;
 }
 
-void Iron_channel_take(Iron_Channel *ch, void *out) {
-    if (!ch) channel_gone("recv");
+/* `why` is the wait, for a schedule that hangs. */
+static bool channel_take(Iron_Channel *ch, void *out, const char *why) {
     IRON_MUTEX_LOCK(ch->lock);
-    while (ch->count == 0) {
-        iron_sched_why("an item in an empty channel (recv)", NULL);
+    while (ch->count == 0 && !ch->closed) {
+        iron_sched_why(why, NULL);
         ch->receivers++;
         IRON_COND_WAIT(ch->not_empty, ch->lock);
         ch->receivers--;
     }
-    bool stop = channel_pop(ch, out);
+    bool got  = ch->count > 0;
+    bool stop = got ? channel_pop(ch, out) : channel_ended(ch);
     IRON_MUTEX_UNLOCK(ch->lock);
     if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
+    return got;
+}
+
+bool Iron_channel_take(Iron_Channel *ch, void *out) {
+    if (!ch) channel_gone("recv");
+    return channel_take(ch, out, "an item in an empty channel (recv)");
+}
+
+bool Iron_channel_next(Iron_Channel *ch, void *out) {
+    if (!ch) channel_gone("next");
+    return channel_take(ch, out, "an item in an empty channel (next)");
+}
+
+/* Every one that waits looks again: a receiver finds the end once the items
+ * are gone, and a sender that its item has no place to go to. */
+void Iron_channel_close(Iron_Channel *ch) {
+    if (!ch) channel_gone("close");
+    IRON_MUTEX_LOCK(ch->lock);
+    if (!ch->closed) {
+        ch->closed = true;
+        ch->lent_closed = iron_lent_range_span != 0 ? iron_lent_tell() : NULL;
+        if (ch->receivers > 0) IRON_COND_BROADCAST(ch->not_empty);
+        if (ch->senders > 0) IRON_COND_BROADCAST(ch->not_full);
+    }
+    IRON_MUTEX_UNLOCK(ch->lock);
 }
 
 /* The channel of pointers of C callers (Iron_channel_create). */
-void Iron_channel_send(Iron_Channel *ch, void *item) {
-    Iron_channel_put(ch, &item);
+bool Iron_channel_send(Iron_Channel *ch, void *item) {
+    return Iron_channel_put(ch, &item);
 }
 
 void *Iron_channel_recv(Iron_Channel *ch) {
-    void *item;
-    Iron_channel_take(ch, &item);
+    void *item = NULL;
+    (void)Iron_channel_take(ch, &item);
     return item;
 }
 
@@ -2141,15 +2256,12 @@ void *Iron_channel_recv(Iron_Channel *ch) {
  * done the first time the task has to wait, and the channel looked at again. */
 bool Iron_channel_recv_or_stop(Iron_Channel *ch, void *out) {
     IronTaskToken *t = current_token;
-    if (!t) {
-        Iron_channel_take(ch, out);
-        return true;
-    }
+    if (!t) return Iron_channel_take(ch, out);
     if (!ch) channel_gone("recv_or_stop");
     CancelWaiter w;
     bool waits = false, asked, stop = false;
     IRON_MUTEX_LOCK(ch->lock);
-    while (!(asked = token_cancelled(t)) && ch->count == 0) {
+    while (!(asked = token_cancelled(t)) && ch->count == 0 && !ch->closed) {
         if (!waits) {
             IRON_MUTEX_UNLOCK(ch->lock);
             waiter_add(t, &w, &ch->lock, &ch->not_empty);
@@ -2162,27 +2274,26 @@ bool Iron_channel_recv_or_stop(Iron_Channel *ch, void *out) {
         IRON_COND_WAIT(ch->not_empty, ch->lock);
         ch->receivers--;
     }
-    if (!asked) stop = channel_pop(ch, out);
+    bool got = !asked && ch->count > 0;
+    if (got) stop = channel_pop(ch, out);
+    else if (!asked) stop = channel_ended(ch);
     /* The signal of an item may have woken this task: pass it on to another
      * one that waits. */
     else if (ch->count > 0 && ch->receivers > 0) IRON_COND_SIGNAL(ch->not_empty);
     IRON_MUTEX_UNLOCK(ch->lock);
     if (waits) waiter_remove(t, &w);
     if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
-    return !asked;
+    return got;
 }
 
 bool Iron_channel_send_or_stop(Iron_Channel *ch, const void *item) {
     IronTaskToken *t = current_token;
-    if (!t) {
-        Iron_channel_put(ch, item);
-        return true;
-    }
+    if (!t) return Iron_channel_put(ch, item);
     if (!ch) channel_gone("send_or_stop");
     CancelWaiter w;
     bool waits = false;
     IRON_MUTEX_LOCK(ch->lock);
-    while (ch->count == ch->capacity && !token_cancelled(t)) {
+    while (!ch->closed && ch->count == ch->capacity && !token_cancelled(t)) {
         if (!waits) {
             IRON_MUTEX_UNLOCK(ch->lock);
             waiter_add(t, &w, &ch->lock, &ch->not_full);
@@ -2196,7 +2307,7 @@ bool Iron_channel_send_or_stop(Iron_Channel *ch, const void *item) {
         ch->senders--;
     }
     /* Room and a request to stop: nothing has to wait, so it is sent. */
-    bool sent = ch->count < ch->capacity;
+    bool sent = !ch->closed && ch->count < ch->capacity;
     bool stop = sent && channel_push(ch, item);
     IRON_MUTEX_UNLOCK(ch->lock);
     if (waits) waiter_remove(t, &w);
@@ -2214,12 +2325,6 @@ bool Iron_channel_try_recv(Iron_Channel *ch, void **out) {
     return found;
 }
 
-/* There is no close: a channel ends when its last holder lets go of it
- * (Iron_channel_destroy_with). The runtime used to carry a close that
- * nothing called, after which send dropped its item and recv answered a
- * value made of zero bytes; a close added later must make recv a `T?` and
- * send report the closed channel in the same change (#1878). */
-
 void Iron_channel_retain(Iron_Channel *ch) {
     if (ch) (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(ch->refs, 1);
 }
@@ -2234,6 +2339,7 @@ void Iron_channel_destroy_with(Iron_Channel *ch, void (*elem_drop)(void *)) {
     iron_mem_free_aligned(ch->ring);
     for (int i = 0; ch->lent && i < ch->capacity; i++) iron_lent_told_free(ch->lent[i]);
     free(ch->lent);
+    iron_lent_told_free(ch->lent_closed);
     IRON_MUTEX_DESTROY(ch->lock);
     IRON_COND_DESTROY(ch->not_full);
     IRON_COND_DESTROY(ch->not_empty);
@@ -2330,6 +2436,9 @@ void Iron_mutex_destroy(Iron_Mutex *m) {
  * synchronisation between threads: a data race a sanitizer would report is
  * still reported. The list is on the heap only past the first entries, and
  * goes back there when the thread holds none. */
+#ifdef IRON_TASKS_VIRTUAL
+typedef RankHeldTl IronRankHeld;
+#else
 typedef struct {
     const void *lock;
     int64_t     rank;
@@ -2338,12 +2447,27 @@ typedef struct {
     int         line;
     bool        shared;   /* a read lock of an RWLock */
 } IronRankHeld;
+#endif
 
 #define IRON_RANKS_INLINE 8
+#ifdef IRON_TASKS_VIRTUAL
+_Static_assert(sizeof(((ThreadsTl *)0)->ranks_first) == IRON_RANKS_INLINE * sizeof(IronRankHeld), "same");
+#define s_ranks_first (THREADS_TL->ranks_first)
+#define s_ranks       (THREADS_TL->ranks)
+#define s_ranks_count (THREADS_TL->ranks_count)
+/* (a block starts as zeroes) */
+#define s_ranks_cap   (*rank_cap())
+static size_t *rank_cap(void) {
+    size_t *cap = &THREADS_TL->ranks_cap;
+    if (*cap == 0) *cap = IRON_RANKS_INLINE;
+    return cap;
+}
+#else
 static _Thread_local IronRankHeld  s_ranks_first[IRON_RANKS_INLINE];
 static _Thread_local IronRankHeld *s_ranks = NULL;   /* NULL: s_ranks_first */
 static _Thread_local size_t        s_ranks_count = 0;
 static _Thread_local size_t        s_ranks_cap = IRON_RANKS_INLINE;
+#endif
 
 static void rank_taken(const void *lock, int64_t rank, const char *kind, bool shared,
                        const char *file, int line) {
@@ -2506,6 +2630,9 @@ void iron_threads_shutdown(void) {
     /* iron_runtime_shutdown has asked already; a caller that has not is
      * answered here without waiting for the jobs of the program's pools. */
     if (atomic_load(&s_tasks_other) != 0 || atomic_load(&s_tasks_pool_jobs) != 0) return;
+#ifdef IRON_TASKS_VIRTUAL
+    iron_tasks_shutdown();
+#endif
     if (Iron_io_pool) {
         Iron_pool_destroy(Iron_io_pool);
         Iron_io_pool = NULL;
@@ -2519,6 +2646,14 @@ void iron_threads_shutdown(void) {
 
 /* ── atomic.iron: AtomicInt / AtomicBool cells ─────────────────────────── */
 
+/* Another task may run before the access: a loop that waits for one of these
+ * to change must not run alone under a schedule. */
+#ifdef IRON_TASKS_VIRTUAL
+#define atomic_point() (iron_task_point(), iron_sched_point())
+#else
+#define atomic_point() iron_sched_point()
+#endif
+
 int64_t Iron_atomicnative_new(int64_t v) {
     int64_t *cell = (int64_t *)malloc(sizeof(int64_t));
     if (!cell) iron_oom_abort("iron_threads.c:Iron_atomicnative_new");
@@ -2531,30 +2666,30 @@ void Iron_atomicnative_free(int64_t h) {
 }
 
 int64_t Iron_atomicnative_load(int64_t h) {
-    iron_sched_point();
+    atomic_point();
     if (!h) return 0;
     return __atomic_load_n((int64_t *)(intptr_t)h, __ATOMIC_SEQ_CST);
 }
 
 void Iron_atomicnative_store(int64_t h, int64_t v) {
-    iron_sched_point();
+    atomic_point();
     if (h) __atomic_store_n((int64_t *)(intptr_t)h, v, __ATOMIC_SEQ_CST);
 }
 
 int64_t Iron_atomicnative_add(int64_t h, int64_t d) {
-    iron_sched_point();
+    atomic_point();
     if (!h) return 0;
     return __atomic_add_fetch((int64_t *)(intptr_t)h, d, __ATOMIC_SEQ_CST);
 }
 
 int64_t Iron_atomicnative_swap(int64_t h, int64_t v) {
-    iron_sched_point();
+    atomic_point();
     if (!h) return 0;
     return __atomic_exchange_n((int64_t *)(intptr_t)h, v, __ATOMIC_SEQ_CST);
 }
 
 bool Iron_atomicnative_cas(int64_t h, int64_t expected, int64_t desired) {
-    iron_sched_point();
+    atomic_point();
     if (!h) return false;
     return __atomic_compare_exchange_n((int64_t *)(intptr_t)h, &expected, desired, false,
                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);

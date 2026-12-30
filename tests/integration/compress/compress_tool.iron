@@ -2,7 +2,7 @@
 -- tests/integration/compress/compress_ops.py. The operation is given in
 -- the environment:
 --
---   CZ_FORMAT  zstd, gzip or lz4
+--   CZ_FORMAT  zstd, gzip, zlib or lz4
 --   CZ_OP      pack      whole buffer: CZ_IN compressed at CZ_LEVEL to CZ_OUT
 --              unpack    whole buffer: CZ_IN decompressed to CZ_OUT
 --              stream    CZ_IN read through a reader in pieces of CZ_CHUNK
@@ -44,6 +44,8 @@ func io_name(e: IOError) -> String {
         IOError.TooLarge(_, _) -> { return "TooLarge" }
         IOError.DiskFull(_, _) -> { return "DiskFull" }
         IOError.Closed(path) -> { return "Closed({IO.basename(path)})" }
+        IOError.Changed(path) -> { return "Changed({IO.basename(path)})" }
+        IOError.Unsupported(path) -> { return "Unsupported({IO.basename(path)})" }
         IOError.Other(_, _, _) -> { return "Other" }
     }
     return "?"
@@ -66,24 +68,28 @@ func name(e: CompressError) -> String {
 func pack(format: String, data: String, level: Int) -> Result[String, CompressError] {
     if format == "zstd" { return Zstd.compress(data, level) }
     if format == "gzip" { return Gzip.compress(data, level) }
+    if format == "zlib" { return Zlib.compress(data, level) }
     return Lz4.compress(data, level)
 }
 
 func unpack(format: String, data: String) -> Result[String, CompressError] {
     if format == "zstd" { return Zstd.decompress(data) }
     if format == "gzip" { return Gzip.decompress(data) }
+    if format == "zlib" { return Zlib.decompress(data) }
     return Lz4.decompress(data)
 }
 
 func open(format: String, path: String) -> Result[shared CompressReader, CompressError] {
     if format == "zstd" { return Zstd.open(path) }
     if format == "gzip" { return Gzip.open(path) }
+    if format == "zlib" { return Zlib.open(path) }
     return Lz4.open(path)
 }
 
 func create(format: String, path: String, level: Int) -> Result[shared CompressWriter, CompressError] {
     if format == "zstd" { return Zstd.create(path, level) }
     if format == "gzip" { return Gzip.create(path, level) }
+    if format == "zlib" { return Zlib.create(path, level) }
     return Lz4.create(path, level)
 }
 
@@ -274,12 +280,14 @@ func hash(data: String) -> Int {
 func reader_of(format: String, file: shared FileHandle) -> shared CompressReader {
     if format == "zstd" { return Zstd.reader(file) }
     if format == "gzip" { return Gzip.reader(file) }
+    if format == "zlib" { return Zlib.reader(file) }
     return Lz4.reader(file)
 }
 
 func writer_of(format: String, file: shared FileHandle, level: Int) -> shared CompressWriter {
     if format == "zstd" { return Zstd.writer(file, level) }
     if format == "gzip" { return Gzip.writer(file, level) }
+    if format == "zlib" { return Zlib.writer(file, level) }
     return Lz4.writer(file, level)
 }
 

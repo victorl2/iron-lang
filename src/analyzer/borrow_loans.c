@@ -640,43 +640,68 @@ static bool can_carry(const Iron_Type *t, int depth) {
 
 /* Can a value of this type hold a pointer, a function value or an
  * interface value, looking inside enums too? (can_carry answers yes for
- * every enum with a payload; this is for the operand of `try`, a Result.) */
-static bool may_hold_borrow(const Iron_Type *t, int depth) {
+ * every enum with a payload, in an object too; this is for the operand of
+ * `try`, a Result.) */
+typedef struct HeldType {
+    const Iron_Type *type;
+    const struct HeldType *outer;
+} HeldType;
+
+static bool may_hold_in(const Iron_Type *t, const HeldType *outer, int depth) {
     if (!t) return false;
-    if (depth > 6) return true;
+    if (depth > 32) return true;
     switch ((int)t->kind) {
         case IRON_TYPE_PTR: case IRON_TYPE_VIEW: case IRON_TYPE_FUNC:
         case IRON_TYPE_INTERFACE: case IRON_TYPE_GENERIC_PARAM:
             return true;
-        case IRON_TYPE_NULLABLE: return may_hold_borrow(t->nullable.inner, depth);
-        case IRON_TYPE_ARRAY:    return may_hold_borrow(t->array.elem, depth);
-        case IRON_TYPE_RC:       return may_hold_borrow(t->rc.inner, depth + 1);
-        case IRON_TYPE_WEAK_RC:  return may_hold_borrow(t->weak_rc.inner, depth + 1);
+        case IRON_TYPE_NULLABLE: return may_hold_in(t->nullable.inner, outer, depth);
+        case IRON_TYPE_ARRAY:    return may_hold_in(t->array.elem, outer, depth);
+        case IRON_TYPE_RC:       return may_hold_in(t->rc.inner, outer, depth);
+        case IRON_TYPE_WEAK_RC:  return may_hold_in(t->weak_rc.inner, outer, depth);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (may_hold_borrow(t->tuple.elem_types[i], depth)) return true;
+                if (may_hold_in(t->tuple.elem_types[i], outer, depth)) return true;
             return false;
-        case IRON_TYPE_ENUM: {
-            const Iron_EnumDecl *ed = t->enu.decl;
-            if (!ed) return true;
-            if (!ed->has_payloads) return false;
-            if (!t->enu.variant_payload_types) return true;
-            for (int i = 0; i < ed->variant_count; i++) {
-                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
-                if (!ev || !t->enu.variant_payload_types[i]) continue;
-                for (int k = 0; k < ev->payload_count; k++) {
-                    const Iron_Type *pt = t->enu.variant_payload_types[i][k];
-                    if (pt == t) continue;
-                    if (!pt || may_hold_borrow(pt, depth + 1)) return true;
-                }
-            }
-            return false;
-        }
-        case IRON_TYPE_OBJECT: return can_carry(t, depth);
+        case IRON_TYPE_ENUM: case IRON_TYPE_OBJECT:
+            break;
         default:
             return false;
     }
+    /* A type inside itself (a list of its own kind) adds nothing. */
+    for (const HeldType *h = outer; h; h = h->outer)
+        if (h->type == t || iron_type_equals(h->type, t)) return false;
+    const HeldType here = { t, outer };
+    if (t->kind == IRON_TYPE_ENUM) {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed) return true;
+        if (!ed->has_payloads) return false;
+        if (!t->enu.variant_payload_types) return true;
+        for (int i = 0; i < ed->variant_count; i++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
+            if (!ev || !t->enu.variant_payload_types[i]) continue;
+            for (int k = 0; k < ev->payload_count; k++) {
+                const Iron_Type *pt = t->enu.variant_payload_types[i][k];
+                if (!pt || may_hold_in(pt, &here, depth + 1)) return true;
+            }
+        }
+        return false;
+    }
+    if (may_hold_in(t->object.elem, &here, depth + 1) ||
+        may_hold_in(t->object.elem2, &here, depth + 1)) return true;
+    const Iron_ObjectDecl *od = t->object.decl;
+    if (!od) return can_carry(t, 0);
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Node *fn = od->fields[i];
+        if (!fn || fn->kind != IRON_NODE_FIELD) continue;
+        const Iron_Field *fd = (const Iron_Field *)fn;
+        const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
+        if (!ft && fd->type_ann) return true;   /* not resolved: assume it can */
+        if (may_hold_in(ft, &here, depth + 1)) return true;
+    }
+    return false;
 }
+
+static bool may_hold_borrow(const Iron_Type *t) { return may_hold_in(t, NULL, 0); }
 
 /* An object with a field declared as a view. The declaration is E0369 on
  * every build, so what such a value is stored in is not reported again. */
@@ -4684,7 +4709,11 @@ static void scan_call(Loans *c, Iron_Node *n) {
      * to what runs it (#1763): whoever calls this function makes the call. */
     if (c->infer && c->own && !c->own->unfollowed_call &&
         iron_borrow_call_unfollowed(c->summaries, n, c->root, NULL) &&
-        iron_borrow_summary_set_unfollowed(c->own, c->root, c->keep))
+        iron_borrow_summary_set_unfollowed(c->own, c->root, false, c->keep))
+        c->own_changed = true;
+    if (c->infer && c->own && !c->own->unfollowed_field &&
+        iron_borrow_call_unfollowed_field(c->summaries, n, c->root, c->root, NULL) &&
+        iron_borrow_summary_set_unfollowed(c->own, c->root, true, c->keep))
         c->own_changed = true;
     if (c->infer && c->own && !c->own->runs_unknown &&
         iron_borrow_call_runs_unknown(c->summaries, n, c->root))
@@ -4728,6 +4757,10 @@ static void scan_call(Loans *c, Iron_Node *n) {
         }
         if (k.s->unfollowed_call && !c->own->unfollowed_call) {
             c->own->unfollowed_call = k.s->unfollowed_call;
+            c->own_changed = true;
+        }
+        if (k.s->unfollowed_field && !c->own->unfollowed_field) {
+            c->own->unfollowed_field = k.s->unfollowed_field;
             c->own_changed = true;
         }
         if (iron_borrow_summary_join_globals(c->own, k.s, c->keep)) c->own_changed = true;
@@ -5461,7 +5494,8 @@ static void rc_list_use(Loans *c, Iron_FlowBinding b, const Iron_Node *id) {
  * it: what it does to globals, to shared lists and to tasks, this function
  * may do through what it calls (6.9.9). Running on the main thread is not
  * passed on, as for a lambda. */
-static void fn_value_effects(Loans *c, const Iron_Node *decl) {
+/* `fields`: what it says of functions held in a field counts too. */
+static void fn_value_effects(Loans *c, const Iron_Node *decl, bool fields) {
     const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, decl);
     if (!s || !c->own) return;
     if (s->reads_globals) own_flag(c, &c->own->reads_globals);
@@ -5473,6 +5507,10 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl) {
     if (s->calls_foreign || iron_borrow_callee_foreign(decl)) own_flag(c, &c->own->calls_foreign);
     if (s->unfollowed_call && !c->own->unfollowed_call) {
         c->own->unfollowed_call = s->unfollowed_call;
+        c->own_changed = true;
+    }
+    if (fields && s->unfollowed_field && !c->own->unfollowed_field) {
+        c->own->unfollowed_field = s->unfollowed_field;
         c->own_changed = true;
     }
     if (iron_borrow_summary_join_globals(c->own, s, c->keep)) c->own_changed = true;
@@ -5492,7 +5530,7 @@ static void block_effects(Loans *c, const Iron_Node *n) {
     iron_borrow_blocks_at(n, c->block_reads, &blocks);
     for (int i = 0; i < (int)arrlen(blocks); i++) {
         if (blocks[i] == c->root) continue;
-        fn_value_effects(c, blocks[i]);
+        fn_value_effects(c, blocks[i], iron_borrow_block_shown(n, blocks[i]));
         const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, blocks[i]);
         if (s && s->main_thread && !c->own->main_thread && arrlen(c->closures) == 0) {
             c->own->main_thread = s->main_thread;
@@ -5531,7 +5569,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                     own_flag(c, &c->own->handle_lock);
                 if (c->infer && sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node &&
                     hmgeti(c->callee_ids, (const Iron_Node *)n) < 0)
-                    fn_value_effects(c, sym->decl_node);
+                    fn_value_effects(c, sym->decl_node, true);
                 break;
             }
             if (idx >= c->n) {      /* the implicit `self` */
@@ -5628,7 +5666,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
              * Result that can hold no borrow is exact; any other is
              * reported rather than accepted. */
             if ((int)u->op == IRON_TOK_TRY && u->operand &&
-                may_hold_borrow(((const Iron_ExprNode *)u->operand)->resolved_type, 0)) {
+                may_hold_borrow(((const Iron_ExprNode *)u->operand)->resolved_type)) {
                 emit(c, u->span,
                      "the borrow checker does not follow a borrow through 'try' yet: this Result "
                      "can hold a pointer, a function value or an interface value",

@@ -248,6 +248,18 @@ struct IronLIR_Instr {
      * IRON_LIR_RC_RETAIN that starts it and negative on every
      * IRON_LIR_RC_RELEASE that ends it. 0 on every other instruction. */
     int                view_handle;
+    /* On an IRON_LIR_ADD, SUB, MUL, DIV or NEG of integers in a build with
+     * --check-overflow (#3613): a result that does not fit in the type
+     * stops the program. Set on the operators written in the source only;
+     * arithmetic the compiler adds, and wrapping_add and the like, leave it
+     * false. */
+    bool               overflow_checked;
+    /* On an ADD the compiler wrote for the counter of a loop, which is below
+     * the loop's end when 1 is added to it: the sum fits. */
+    bool               never_wraps;
+    /* On a comparison: 1 when the left operand is never negative, 2 when
+     * the right one is (overflow_ranges.c). 0 where nothing is known. */
+    uint8_t            never_negative;
 
     union {
         /* IRON_LIR_CONST_INT */
@@ -514,6 +526,13 @@ struct IronLIR_Instr {
             /* With `of_loop_copy`: only that record is made, and releasing
              * the object where the element is stops nothing. */
             bool            records_only;
+            /* On a `$lent_guard` (#3688): the operand is an element of a
+             * view or a part of it in its bytes, lent where it lies, or
+             * (the place is of a view type) the view itself. It is the
+             * loop's copy when the view is of an array in the variable of
+             * a loop, which the address says when the code runs: what
+             * `of_loop_copy` records is recorded then, and only then. */
+            bool            of_view;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */
@@ -947,6 +966,8 @@ typedef struct {
 #define IRON_LIR_PARAM_HOLD_NONE 0
 #define IRON_LIR_PARAM_HOLD_RC   1   /* a `shared` / `weak` handle: a retain */
 #define IRON_LIR_PARAM_HOLD_COPY 2   /* the copy of a `val` binding into a slot */
+#define IRON_LIR_PARAM_HOLD_GIVEN 3  /* none: every caller holds the value, or, given by address, keeps the
+                                      * object where it is, and none of its type is written whole (#3526) */
 
 /* ── Function ─────────────────────────────────────────────────────────────── */
 
@@ -1127,6 +1148,9 @@ typedef struct { const void *key; bool value; } IronLIR_IfaceSet;
 
 struct IronLIR_Module {
     const char        *name;
+    /* A build with --check-overflow (#3613): sum() of integers stops on
+     * overflow, as the operators marked overflow_checked do. */
+    bool               check_overflow;
 
     IronLIR_TypeDecl  **type_decls;    /* stb_ds array */
     int                type_decl_count;
