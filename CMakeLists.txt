@@ -4667,6 +4667,18 @@ if(UNIX)
         LABELS "integration" PROCESSORS 4 TIMEOUT 600
         PASS_REGULAR_EXPRESSION "unseen_code_places OK")
 
+    # A method named through its type, `T.m(x, a)`, gets the verdict of
+    # `x.m(a)` in the three modes (#3635, #3639).
+    if(NOT WIN32)
+        add_test(
+            NAME test_named_call_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/named_call_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2)
+        set_tests_properties(test_named_call_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "named_call_matrix OK")
+    endif()
+
     # The checker against existing code: the fixtures written to show a
     # memory error must be rejected as traps.txt says, and every program
     # that passes `ironc check` must be accepted, bar rejections.txt (#970).
@@ -5523,6 +5535,16 @@ if(Python3_EXECUTABLE)
             --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_runtime)
     set_tests_properties(prog_fuzz_borrow PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600)
+    # The programs of `life`, `iter` and `consume` with the methods of their
+    # `Hub` named through the type (#3635): the reference model and the run
+    # must agree with the checker as they do for the first form.
+    add_test(NAME prog_fuzz_borrow_named
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_named 1 200 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_named_runtime)
+    set_tests_properties(prog_fuzz_borrow_named PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_NAMED=1")
     # Mutations whose required outcome is known (#3342, pf_mutpair.py): a
     # `free` before the last use, an inverted guard, `<=` for `<`. Every
     # mutant must be refused, stop with its message or fail its test, in the

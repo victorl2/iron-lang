@@ -101,18 +101,18 @@ static Iron_String cz_string(const uint8_t *bytes, size_t len) {
     return out;
 }
 
-static const char *const k_format_type[] = { "Zstd", "Gzip", "Lz4" };
+static const char *const k_format_type[] = { "Zstd", "Gzip", "Lz4", "Zlib" };
 
 /* The levels each format takes, as the reference tools number them. */
 static void cz_check_level(int64_t format, const char *operation, int64_t level) {
-    static const int64_t high[] = { 22, 9, 12 };
+    static const int64_t high[] = { 22, 9, 12, 9 };
     if (level < 1 || level > high[format])
         iron_panic_compress_argument(k_format_type[format], operation, "level", level, 1,
                                      high[format]);
 }
 
 static bool cz_format_ok(int64_t format) {
-    return format >= IRON_COMPRESS_ZSTD && format <= IRON_COMPRESS_LZ4;
+    return format >= IRON_COMPRESS_ZSTD && format <= IRON_COMPRESS_ZLIB;
 }
 
 /* zlib is built without an allocator of its own (Z_SOLO). */
@@ -262,6 +262,13 @@ static int dec_magic(int format, const uint8_t *p, size_t n) {
         if (memcmp(p, gzip_magic, have) != 0) return 0;
         return have == 2 ? 1 : -1;
     }
+    if (format == IRON_COMPRESS_ZLIB) {
+        /* Deflate, a window of at most 32 KiB, and the two bytes as one
+         * number a multiple of 31 (RFC 1950). */
+        if ((p[0] & 0x0F) != Z_DEFLATED || p[0] >> 4 > MAX_WBITS - 8) return 0;
+        if (n < 2) return -1;
+        return (((unsigned)p[0] << 8) | p[1]) % 31 == 0 ? 1 : 0;
+    }
     const uint8_t *magic = format == IRON_COMPRESS_ZSTD ? zstd_magic : lz4_magic;
     size_t have = n < 4 ? n : 4;
     bool frame = memcmp(p, magic, have) == 0;
@@ -306,6 +313,8 @@ static int dec_lz4_error(Dec *d, size_t result) {
 
 static int dec_gzip_error(Dec *d, int result) {
     if (result == Z_MEM_ERROR) return dec_fail(d, IRON_COMPRESS_NO_MEMORY, NULL);
+    if (result == Z_NEED_DICT)
+        return dec_fail(d, IRON_COMPRESS_UNSUPPORTED, "a zlib stream that needs a dictionary");
     /* zlib tells a wrong checksum from other bad data only by its text.
      * The two texts are pinned by tests/integration/compress (a member
      * with a changed CRC, one with a changed length). */
@@ -339,8 +348,9 @@ static int dec_ready(Dec *d) {
             memset(&d->zs, 0, sizeof(d->zs));
             d->zs.zalloc = cz_zalloc;
             d->zs.zfree = cz_zfree;
-            /* 16: a gzip wrapper and nothing else (not zlib, not raw). */
-            if (inflateInit2(&d->zs, 16 + MAX_WBITS) != Z_OK)
+            /* 16: a gzip wrapper and nothing else; without it a zlib one. */
+            int wrapper = d->format == IRON_COMPRESS_GZIP ? 16 : 0;
+            if (inflateInit2(&d->zs, wrapper + MAX_WBITS) != Z_OK)
                 return dec_fail(d, IRON_COMPRESS_NO_MEMORY, NULL);
             d->zs_ready = true;
         } else if (inflateReset(&d->zs) != Z_OK) {
@@ -432,7 +442,9 @@ static int dec_decode(Dec *d, uint8_t *dst, size_t cap, size_t *produced) {
                 d->padding = true;
                 continue;
             }
-            if (d->padding) return dec_fail(d, IRON_COMPRESS_CORRUPT, NULL);
+            /* A zlib stream has no successor: its users keep one value in it. */
+            if (d->padding || (d->format == IRON_COMPRESS_ZLIB && d->seen_frame))
+                return dec_fail(d, IRON_COMPRESS_CORRUPT, NULL);
             int starts = dec_magic(d->format, d->in + d->in_pos, avail);
             if (starts < 0) return dec_fail(d, IRON_COMPRESS_TRUNCATED, NULL);
             if (starts == 0)
@@ -573,17 +585,20 @@ static int enc_init(Enc *e, int format, int level, int64_t pledged) {
     default:
         e->zs.zalloc = cz_zalloc;
         e->zs.zfree = cz_zfree;
-        /* 16: a gzip wrapper. */
-        if (deflateInit2(&e->zs, level, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        /* 16: a gzip wrapper; without it a zlib one. */
+        if (deflateInit2(&e->zs, level, Z_DEFLATED,
+                         (format == IRON_COMPRESS_GZIP ? 16 : 0) + MAX_WBITS, 8,
+                         Z_DEFAULT_STRATEGY) != Z_OK)
             return e->status = IRON_COMPRESS_NO_MEMORY;
         e->zs_ready = true;
+        e->work_cap = 65536;
+        if (format == IRON_COMPRESS_ZLIB) break;
         /* No name, no time, and "unknown" as the system: the same input
          * gives the same bytes on every platform. */
         memset(&e->gz_head, 0, sizeof(e->gz_head));
         e->gz_head.os = 255;
         if (deflateSetHeader(&e->zs, &e->gz_head) != Z_OK)
             return e->status = IRON_COMPRESS_NO_MEMORY;
-        e->work_cap = 65536;
         break;
     }
     e->work = (uint8_t *)malloc(e->work_cap);
@@ -715,24 +730,36 @@ static void enc_report(const Enc *e) {
 /* ── Whole buffers ───────────────────────────────────────────────────── */
 
 #ifdef CZ_FAST_DEFLATE
-/* The whole of `in` as one gzip member. False without memory: Enc then
- * tries with less, and reports it if there is not enough either. */
-static bool cz_gzip_whole(const uint8_t *in, size_t len, int level, Iron_String *out) {
-    /* The header zlib writes for enc_init's settings: no name, no time, an
-     * unknown system, and whether the level is the fastest or the best. */
-    const uint8_t head[10] = { 0x1F, 0x8B, Z_DEFLATED, 0, 0, 0, 0, 0,
-                               level == 9 ? 2 : level == 1 ? 4 : 0, 255 };
-    uint8_t *work = (uint8_t *)malloc(sizeof(head) + cz_deflate_bound(len) + 8);
+/* The whole of `in` as one gzip member or zlib stream. False without memory:
+ * Enc then tries with less, and reports it if there is not enough either. */
+static bool cz_deflate_whole(int64_t format, const uint8_t *in, size_t len, int level,
+                             Iron_String *out) {
+    /* The headers zlib writes for enc_init's settings. gzip: no name, no
+     * time, an unknown system, and whether the level is the fastest or the
+     * best. zlib: a window of 32 KiB and the level in four steps. */
+    const uint8_t gzip_head[10] = { 0x1F, 0x8B, Z_DEFLATED, 0, 0, 0, 0, 0,
+                                    level == 9 ? 2 : level == 1 ? 4 : 0, 255 };
+    const uint8_t zlib_head[2] = { 0x78, level < 2 ? 0x01 : level < 6 ? 0x5E
+                                         : level == 6 ? 0x9C : 0xDA };
+    bool gzip = format == IRON_COMPRESS_GZIP;
+    size_t head = gzip ? sizeof(gzip_head) : sizeof(zlib_head);
+    uint8_t *work = (uint8_t *)malloc(head + cz_deflate_bound(len) + 8);
     if (!work) return false;
-    memcpy(work, head, sizeof(head));
-    uint8_t *end = cz_deflate(in, len, level, work + sizeof(head));
+    memcpy(work, gzip ? gzip_head : zlib_head, head);
+    uint8_t *end = cz_deflate(in, len, level, work + head);
     if (!end) {
         free(work);
         return false;
     }
-    uint32_t tail[2] = { (uint32_t)crc32_z(crc32_z(0, NULL, 0), in, len), (uint32_t)len };
-    memcpy(end, tail, 8);
-    size_t size = (size_t)(end - work) + 8;
+    if (gzip) {
+        uint32_t tail[2] = { (uint32_t)crc32_z(crc32_z(0, NULL, 0), in, len), (uint32_t)len };
+        memcpy(end, tail, 8);
+        end += 8;
+    } else {
+        uint32_t sum = (uint32_t)adler32_z(adler32_z(0, NULL, 0), in, len);
+        for (int shift = 24; shift >= 0; shift -= 8) *end++ = (uint8_t)(sum >> shift);
+    }
+    size_t size = (size_t)(end - work);
     if (size > IRON_COMPRESS_STRING_MAX) {
         cz_report(IRON_COMPRESS_TOO_LARGE, NULL);
         *out = cz_empty();
@@ -754,9 +781,9 @@ Iron_String Iron_compressnative_compress(int64_t format, Iron_String data, int64
     const uint8_t *bytes = (const uint8_t *)iron_string_cstr(&data);
     size_t len = iron_string_byte_len(&data);
 #ifdef CZ_FAST_DEFLATE
-    if (format == IRON_COMPRESS_GZIP) {
+    if (format == IRON_COMPRESS_GZIP || format == IRON_COMPRESS_ZLIB) {
         Iron_String whole;
-        if (cz_gzip_whole(bytes, len, (int)level, &whole)) return whole;
+        if (cz_deflate_whole(format, bytes, len, (int)level, &whole)) return whole;
     }
 #endif
     Enc e;
@@ -801,17 +828,28 @@ static uint32_t cz_le32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+static uint32_t cz_be32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | (uint32_t)p[3];
+}
+
+/* The length of the zlib header at p, or 0 for one that is left to zlib. */
+static size_t cz_zlib_header(const uint8_t *p) {
+    bool plain = dec_magic(IRON_COMPRESS_ZLIB, p, 2) == 1 && !(p[1] & 0x20);
+    return plain ? 2 : 0;
+}
+
 /* Every member of the archive with the decoder for whole buffers. False,
  * with nothing in `*out`, when it does not take the archive for good to
  * the last byte: Dec then reads it from the start and says what is wrong,
  * if anything is. */
-static bool cz_gunzip_whole(const uint8_t *in, size_t len, Iron_String *out) {
-    if (len < 18) return false;
+static bool cz_inflate_whole(int64_t format, const uint8_t *in, size_t len, Iron_String *out) {
+    bool gzip = format == IRON_COMPRESS_GZIP;
+    if (len < (gzip ? 18 : 8)) return false;
     /* An archive of one member ends with the length of its data, and then
      * the result is decoded in place. A length that would take much memory
      * is believed only of an archive that is large itself. */
-    size_t cap = cz_le32(in + len - 4);
     size_t likely = len > ((size_t)16 << 20) ? (size_t)64 << 20 : len * 4;
+    size_t cap = gzip ? cz_le32(in + len - 4) : likely;
     if (cap > IRON_COMPRESS_STRING_MAX || (cap >> 5 > len && cap > ((size_t)16 << 20))) cap = likely;
     CzInflate *z = (CzInflate *)malloc(sizeof(*z));
     if (!z) return false;
@@ -827,10 +865,11 @@ static bool cz_gunzip_whole(const uint8_t *in, size_t len, Iron_String *out) {
             good = at == len;
             goto end;
         }
-        size_t head = cz_gzip_header(in + at, len - at);
+        size_t head = gzip ? cz_gzip_header(in + at, len - at) : cz_zlib_header(in);
         if (!head) goto end;
         size_t member = made;
-        cz_inflate_start(z, in + at + head, len - at - head, (uint8_t *)bytes + made, crc32_z);
+        cz_inflate_start(z, in + at + head, len - at - head, (uint8_t *)bytes + made,
+                         gzip ? crc32_z : adler32_z);
         for (;;) {
             uint8_t *base = (uint8_t *)bytes, *dst = base + made;
             CzFast state = cz_inflate_run(z, base + member, &dst, base + cap);
@@ -848,6 +887,11 @@ static bool cz_gunzip_whole(const uint8_t *in, size_t len, Iron_String *out) {
             z->summed = (const uint8_t *)bytes + summed;
         }
         const uint8_t *tail = cz_inflate_end(z);
+        if (!gzip) {
+            /* One stream, to the last byte of the input. */
+            good = in + len - tail == 4 && cz_be32(tail) == (uint32_t)z->check;
+            goto end;
+        }
         if (in + len - tail < 8 || cz_le32(tail) != (uint32_t)z->check ||
             cz_le32(tail + 4) != (uint32_t)(made - member))
             goto end;
@@ -878,10 +922,10 @@ Iron_String Iron_compressnative_decompress(int64_t format, Iron_String data) {
         return cz_empty();
     }
 #ifdef CZ_FAST_INFLATE
-    if (format == IRON_COMPRESS_GZIP) {
+    if (format == IRON_COMPRESS_GZIP || format == IRON_COMPRESS_ZLIB) {
         Iron_String whole;
-        if (cz_gunzip_whole((const uint8_t *)iron_string_cstr(&data), iron_string_byte_len(&data),
-                            &whole)) {
+        if (cz_inflate_whole(format, (const uint8_t *)iron_string_cstr(&data),
+                             iron_string_byte_len(&data), &whole)) {
             cz_report(IRON_COMPRESS_OK, NULL);
             return whole;
         }

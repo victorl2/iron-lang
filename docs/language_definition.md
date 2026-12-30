@@ -1844,7 +1844,8 @@ Iron: 3 0.75 abc true true
 (`E0101` names named arguments as unsupported) and a trailing comma is
 allowed. `x.field` reads a field, `x.method(args)` calls a method,
 `Type.method(args)` calls a named init, a static function (section 5.3) or
-a standard library function, and
+a standard library function,<!-- unreleased --> `Type.method(x, args)` with an `x` of that type is the call
+`x.method(args)`, held to the same rules,<!-- /unreleased --> and
 `Type(args)` constructs an object (section 5.3). Arguments are evaluated
 from left to right, after the receiver of a method call (section 7.5.1).
 `xs[i]` indexes a list,
@@ -15331,7 +15332,7 @@ money: it cannot hold `0.1`.
 <!-- unreleased -->
 ### 9.15 `compress` (import)
 
-`import compress` gives `Zstd`, `Gzip` and `Lz4`: compression and
+`import compress` gives `Zstd`, `Gzip`, `Zlib` and `Lz4`: compression and
 decompression of whole buffers, and readers and writers that work on a
 file piece by piece, so that an archive larger than memory is read in the
 memory of one piece.
@@ -15340,7 +15341,7 @@ A program names the format it expects. Nothing looks at the name of a
 file or at its first bytes to choose one, and `FileHandle.open` keeps
 giving the bytes of the file as they are.
 
-The three objects have the same members:
+The four objects have the same members:
 
 | Member | Result |
 |--------|--------|
@@ -15355,21 +15356,23 @@ Binary data is a `String` (section 9.12): measure and cut it with
 `byte_len` and `byte_slice`.
 
 **Formats.** The formats are those of the reference tools: zstd frames
-(`.zst`), gzip members (`.gz`, RFC 1952; not zlib streams and not raw
-deflate) and lz4 frames (`.lz4`; not the legacy format of `lz4 -l`).
+(`.zst`), gzip members (`.gz`, RFC 1952), zlib streams (RFC 1950, the form
+in which PNG, git and PDF hold deflate; raw deflate is not read) and lz4
+frames (`.lz4`; not the legacy format of `lz4 -l`).
 Several frames one after the other are one stream, as the tools read them
 (`cat a.gz b.gz`), and zstd and lz4 skippable frames are skipped. After a
 complete frame, bytes that do not start another frame are an error, with
 one exception the gzip tool makes: zero bytes from the last gzip member
 to the end of the input, the padding of a file written in blocks, are
-passed over. An empty input holds no archive and is `Truncated`. What is written has a
+passed over. A zlib stream is always one: any byte after it is an error,
+also when it starts another stream. An empty input holds no archive and is `Truncated`. What is written has a
 checksum of the data (zstd and lz4 frames with the content checksum, as
-their tools write; gzip always has one), and a gzip header with no file
+their tools write; gzip always has a CRC-32 and zlib an Adler-32), and a gzip header with no file
 name and no time, so the same data at the same level gives the same
 bytes.
 
-**Levels.** `Zstd` takes levels 1 to 22, `Gzip` 1 to 9 and `Lz4` 1 to 12,
-as the tools number them; the tools' defaults are 3, 6 and 1. A level
+**Levels.** `Zstd` takes levels 1 to 22, `Gzip` and `Zlib` 1 to 9 and `Lz4`
+1 to 12, as the tools number them; the tools' defaults are 3, 6 and 1. A level
 outside the range stops the program (`iron: Zstd.compress with a level
 outside 1 to 22`), as a negative count given to a `FileHandle` does: it is
 a mistake of the program, not of the data.
@@ -15383,8 +15386,8 @@ returns a `Result` with a `CompressError`:
 | `Corrupt` | the bytes are not what the format allows |
 | `BadChecksum` | the data decoded and its checksum does not match |
 | `NotThisFormat` | the input does not start as this format does |
-| `Unsupported(String)` | a valid archive that the library does not read; the text says what: a zstd frame that needs a dictionary, a zstd window larger than 128 MiB |
-| `TooLarge(Int)` | the result of a whole-buffer operation, or a line, is longer than a `String` can be (the limit, 4294967294 bytes) |
+| `Unsupported(String)` | a valid archive that the library does not read; the text says what: a zstd frame or a zlib stream that needs a dictionary, a zstd window larger than 128 MiB, an lz4 frame that needs a dictionary |
+| `TooLarge(Int)` | the result of a whole-buffer operation, or a line, is longer than a `String` can be (the limit, 4294967294 bytes), or does not fit the buffer that `Lz4.compress_block` and its companions were given (its length) |
 | `OutOfMemory` | the system has no memory for the operation |
 | `Io(IOError)` | the file operation under a reader or a writer failed (section 9.5) |
 
@@ -15480,6 +15483,93 @@ reader each get whole pieces and whole lines, every byte once; which task
 gets which is not decided. A reader relies on the position of its file: a
 program that keeps its own reference to the file and reads or seeks
 through it moves the position under the reader.
+
+**zlib.** `Zlib` is for data that another format or protocol holds as a zlib
+stream. The program cuts the stream out and gives all of it to
+`decompress`, which compares the checksum:
+
+```iron
+import compress
+
+func main() {
+    val rows = "9:30,1050.25\n9:31,1050.50\n9:32,1050.25\n9:33,1050.50\n"
+    val packed = Zlib.compress(rows, 6).expect("compress")
+    val back = Zlib.decompress(packed).expect("decompress")
+    println("{back == rows}")
+
+    match Zlib.decompress(packed + "x") {
+        Result.Ok(_) -> println("read")
+        Result.Err(e) -> println(Compress.describe(e))
+    }
+    match Gzip.decompress(packed) {
+        Result.Ok(_) -> println("read")
+        Result.Err(e) -> println(Compress.describe(e))
+    }
+}
+```
+
+```output
+true
+the compressed data is corrupt
+the data is not in this compression format
+```
+
+**LZ4 on the program's own buffers.** `Lz4` has six more members. They
+read a `Bytes` and write into a `ViewMut[UInt8]` that the program
+provides, so nothing is copied into a `String` and one buffer serves many
+calls:
+
+| Member | Result |
+|--------|--------|
+| `Lz4.block_bound(length: Int)` | `Int`: the most bytes that a block of `length` bytes takes |
+| `Lz4.compress_block(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: `data` as one block in `out`; the number of bytes written |
+| `Lz4.decompress_block(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: the data of the block `data`; the number of bytes written |
+| `Lz4.frame_bound(length: Int)` | `Int`: the most bytes that a frame of `length` bytes takes |
+| `Lz4.compress_frame(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: `data` as one frame in `out`; the number of bytes written |
+| `Lz4.decompress_frame(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: the data of the frames in `data`; the number of bytes written |
+
+A block is the lz4 format without a header: it has no length and no
+checksum, so the program keeps the length of the block and the length of
+the data, and a changed block may decode to other data without an error.
+A frame is what the `lz4` tool reads and writes. `compress_block` writes
+the bytes that liblz4's `LZ4_compress_default` writes, and
+`compress_frame` those of `LZ4F_compressFrame` with independent blocks of
+up to 4 MiB, the length of the data and its checksum. `decompress_frame`
+reads every frame that `Lz4.decompress` reads and compares every checksum
+there is; only a frame that names a dictionary is `Unsupported`.
+
+When the result does not fit `out`, the error is `TooLarge` with the
+length of `out`. After a call, the bytes of `out` past the count (all of
+them after an error) may have changed; bytes outside `out` never do.
+
+```iron
+import compress
+
+func main() {
+    val text = "time,close,time,close,time,close,time,close,time,close"
+    val data = text.bytes()
+
+    var packed = fill(Lz4.block_bound(data.len()), UInt8(0))
+    val size = Lz4.compress_block(data, packed.view_mut()).expect("compress")
+    println("{data.len()} bytes in {size}")
+
+    var plain = fill(data.len(), UInt8(0))
+    val block = packed.view().slice(0, size)
+    val count = Lz4.decompress_block(block, plain.view_mut()).expect("decompress")
+    println("{count} bytes back")
+
+    match Lz4.decompress_block(block, plain.view_mut().slice(0, 20)) {
+        Result.Ok(n) -> { println("{n} bytes") }
+        Result.Err(e) -> { println(Compress.describe(e)) }
+    }
+}
+```
+
+```output
+54 bytes in 21
+54 bytes back
+the result is larger than 20 bytes
+```
 
 **Where it runs.** The libraries are zstd, lz4 and zlib, built into a
 program that imports `compress`, on Linux, macOS and Windows. The module
