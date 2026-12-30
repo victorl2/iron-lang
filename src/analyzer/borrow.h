@@ -311,6 +311,12 @@ void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program,
 void iron_borrow_task_calls(Iron_BorrowFunc *fn, const struct Iron_BorrowSummaries *summaries,
                             Iron_Arena *arena, Iron_DiagList *diags);
 bool iron_borrow_task_arg_refused(const struct Iron_BorrowSummaries *summaries, const Iron_Node *call);
+/* Adds to the summary of `decl` the objects it uses by a name of its own
+ * once they are in a lock (Iron_BesideUse), and which of its parameters and
+ * whether its result leads to one (#3866). True when a fact is new. */
+bool iron_borrow_beside_infer(const Iron_Node *decl, Iron_Program *program,
+                              struct Iron_BorrowSummaries *table, Iron_Arena *arena,
+                              const _Atomic bool *cancel_flag);
 /* Adds to the summary of `decl` what the tasks it leaves running reach
  * that its caller may hold (IRON_TASK_READS and the kinds after it). True
  * when a fact is new. */
@@ -393,15 +399,29 @@ const struct Iron_Type *iron_borrow_type_of_global(const Iron_Node *global_decl,
 /* A value of the type holds nothing that leads to an object, at any depth:
  * no handle, pointer, view, closure, interface value or lock. */
 bool iron_borrow_type_inert(const struct Iron_Type *t);
+/* The same for a value that may also hold handles to objects that never
+ * change, and locks, channels and atomics of such values. */
+bool iron_borrow_type_closed(const struct Iron_Type *t);
 /* May a value of the type lead to an object of the declaration `object`
  * through a handle? True for whatever does not show what it holds. */
 bool iron_borrow_type_may_hold(const struct Iron_Type *t, const void *object);
+/* Is it what `lock()`, `read()` or `write()` of a lock gives? */
+bool iron_borrow_is_guard(const struct Iron_Type *t);
 /* What interface values and closures of the program reach, as one number:
- * the result cache keys every function with a task or a send on it. */
-uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program);
+ * the result cache keys every function with a task, a send or a lock's
+ * guard on it. */
+uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program, const struct Iron_BorrowSummaries *summaries);
+/* Which interfaces only have values without a lock in them, as one number:
+ * the turns of a parallel for are read by it (type_lock_free). */
+uint64_t iron_borrow_interface_locks_hash(Iron_Program *program);
 /* A global `Mutex` or `RWLock` whose contents hold a `shared` or `weak`
  * handle to an object that can be written. */
 bool iron_borrow_global_holds_handle(const Iron_Node *global_decl, const char *name);
+/* Does `n` take a value with a handle in it out of a guard, a channel or a
+ * task (Iron_BorrowSummary.takes_held)? */
+bool iron_borrow_takes_held(const Iron_Node *n);
+/* Does the call send a value that may lead to an object that can be written? */
+bool iron_borrow_sends_open(const Iron_Node *n);
 
 /* What each function can reach, once every stamp is known: sets
  * fully_verified and unverified_path, counts the foreign boundary, and in a

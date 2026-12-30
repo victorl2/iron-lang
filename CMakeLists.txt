@@ -334,6 +334,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_loans.c
     src/analyzer/borrow_structural.c
     src/analyzer/borrow_operands.c
+    src/analyzer/borrow_runs.c
     src/analyzer/thread_safety.c
     src/analyzer/borrow_tasks.c
     src/analyzer/borrow_lent.c
@@ -350,6 +351,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_handles.c
     src/analyzer/borrow_takes.c
     src/analyzer/borrow_builtins.c
+    src/analyzer/borrow_receiver.c
     src/analyzer/borrow_cache.c
     src/analyzer/borrow_fix.c
     src/analyzer/diag_fix.c
@@ -4926,6 +4928,19 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_change_matrix (OK|SKIPPED)")
 
+    # The matrix of #2453: does a call change what it is called on, by the
+    # method (every built-in of a list, a map, a set and a StringBuilder,
+    # one behind an interface, one that hands its object to native code)
+    # and by how the value is named. Each method is run, and the thread
+    # rule refuses it in two threads exactly when its receiver changed.
+    add_test(NAME test_receiver_writes_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/receiver_writes_matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_receiver_writes_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "receiver_writes_matrix OK")
+
     # A place is compared the same however deep it lies (#1738): each hold by
     # each route of a change at depths up to 24, with the verdict of the
     # same program with a short path as the oracle. Only `check` runs.
@@ -4978,6 +4993,31 @@ if(UNIX)
     set_tests_properties(test_handle_route_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "handle_route_matrix OK")
+
+    # Three routes no name follows (#3673): a function value held by a global
+    # or given as a parameter, a `drop` or `copy` block (#3684), and a handle
+    # to an interface value (#3685), each with code that starts a task, that
+    # reads and that writes. The race is E0379 or E0380 in a marked function,
+    # with `on` and `strict`; the neighbours are accepted, but for the correct
+    # programs the script lists with the rule that refuses them.
+    add_test(NAME test_unnamed_route_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/unnamed_route_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_unnamed_route_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "unnamed_route_matrix OK")
+
+    # An object under a lock that is also named outside it (#3700): the lock
+    # behind a `shared` handle, the guard a parameter. The race is E0379 or
+    # E0380 with `on` and `strict`; one lock on both sides is accepted. The
+    # turns of a parallel `for` are checked with no marker as well. So is a
+    # lock inside an interface value or a `threadsafe func` (#3702).
+    add_test(NAME test_inner_lock_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/inner_lock_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_inner_lock_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "inner_lock_matrix OK")
 
     # The same change made by a `drop` block that runs as the task ends
     # (#3182): the task came out of a call, so no expression names it, and the
@@ -5253,7 +5293,7 @@ if(Python3_EXECUTABLE)
     # stays within its limit on the sanitized macOS job as groups are added.
     # thread_fuzz_parts fails when the table needs more parts than are
     # registered here; raise the count with it.
-    set(IRON_THREAD_FUZZ_PARTS 10)
+    set(IRON_THREAD_FUZZ_PARTS 12)
     foreach(k RANGE 0 ${IRON_THREAD_FUZZ_PARTS})
         add_test(NAME thread_fuzz_${k}
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/thread_fuzz.py

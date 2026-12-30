@@ -89,7 +89,17 @@
  * global counts as holding one that is not verified.
  *
  * Format 16 names the archive in a clash on a global of another library,
- * `extern(NAME)in(PACKAGE)`, even when the global is private (#3767). */
+ * `extern(NAME)in(PACKAGE)`, even when the global is private (#3767).
+ *
+ * Format 17 adds a `//iron:summary` above a `drop` or a `copy` block and
+ * above `__iron_changes_blocks_<package>`, there for the blocks a consumer
+ * does not see (of a private type, of what a lambda captures): the tasks it starts, the globals
+ * it uses and, as `touches(r)` or `touches(w)`, whether it reads or writes
+ * an object its value reaches through a handle (#3684). A block without the
+ * line does none of that. It adds the function `__iron_changes_code_<name>`
+ * under the line of what the functions a public global holds start (#3673).
+ * In a stub of an older format a block may write what its value reaches,
+ * and starts nothing. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -102,8 +112,9 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 16
-
+#define IRON_STUB_BORROW_VERSION 17
+/* The first format that states what a `drop` or `copy` block touches. */
+#define IRON_STUB_BLOCKS_FORMAT 17
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
  * read (a newer format). */
