@@ -147,6 +147,8 @@ func io_reason(e: IOError) -> String {
         IOError.TooLarge(path, limit) -> "{path}: the file is larger than {limit} bytes"
         IOError.DiskFull(path, reached) -> "{path}: the disk is full after {reached} bytes"
         IOError.Closed(path) -> "{path}: the file was closed"
+        IOError.Changed(path) -> "{path}: the file changed while it was mapped"
+        IOError.Unsupported(path) -> "{path}: the file cannot be mapped"
         IOError.Other(path, code, message) -> "{path}: {message} (system error {code})"
     }
 }
@@ -551,7 +553,7 @@ func run_bars(bars: [Bar], directory: String, fast: Int, slow: Int) {
 }
 
 func write_outcome(bars: [Bar], result: Outcome, directory: String, fast: Int, slow: Int) {
-    match IO.create_dir(directory) {
+    match IO.make_dir(directory, false) {
         Result.Ok(_) -> {}
         Result.Err(e) -> { fail("cannot create the directory {io_reason(e)}") }
     }

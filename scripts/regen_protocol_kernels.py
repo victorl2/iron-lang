@@ -56,7 +56,7 @@ def main():
     args = parser.parse_args()
     ironc = args.ironc.resolve()
     kernels = Path(__file__).resolve().parents[1] / "src/stdlib/kernels"
-    for source in sorted(kernels.glob("*.iron")):
+    for source in [*sorted(kernels.glob("*.iron")), kernels.parents[1] / "runtime/ryu.iron"]:
         # Compile a relative path to keep diagnostic sites independent of
         # the workstation. Archive mode omits the executable prelude.
         with tempfile.TemporaryDirectory() as tmp:
@@ -64,10 +64,16 @@ def main():
             # A library pins the views it is given while it reads them, for
             # the task that may change what they are of (#3004). What a
             # kernel reads is a buffer of the runtime, or a view that the
-            # Iron code that calls it has pinned over the call.
+            # Iron code that calls it has pinned over the call. Nor does a
+            # list of objects cross to it that a program may keep in columns.
             subprocess.run([ironc, "build", "--emit-archive", "--emit-c", source.name],
-                           cwd=tmp, check=True, env={**os.environ, "IRON_LIR_SKIP": "taskpins"})
+                           cwd=tmp, check=True, env={**os.environ, "IRON_LIR_SKIP": "taskpins,sharedcolumns"})
             generated = (Path(tmp) / ".iron-build" / source.with_suffix(".c").name).read_text()
+        # These functions are included directly by the runtime. Keep the
+        # C names its callers use, without the archive's namespace.
+        word = source.stem.replace("_", "__")
+        generated = generated.replace("Iron__iron_lib_", "Iron_")
+        generated = generated.replace(f"Iron__iron_lib{len(word)}_{word}_", "Iron_")
         # A library asks at every store whether a running call reads the
         # bytes (#2876). What a kernel writes is the runtime's own: a local
         # of the C function that calls it, a packet or an output buffer,

@@ -114,6 +114,12 @@ typedef struct {
      * way to a function that is not verified, `a -> b (E0376 at f.iron:3)`.
      * NULL otherwise. */
     const char            *unverified_path;
+    /* The first call of the body that nothing shows to be right, and that
+     * is not known to be wrong either (iron_borrow_call_unproved). The
+     * function stays verified and is not fully verified; `strict` reports
+     * the call. NULL when there is none. */
+    const char            *unproved;
+    Iron_Span              unproved_span;
     /* The functions without an Iron body that this one calls itself,
      * built-in functions included, sorted by name (borrow_reach.c). */
     const char           **foreign_calls;
@@ -176,7 +182,19 @@ typedef struct Iron_BorrowResult {
     /* What one entry point reaches (borrow_entry.h): only when a report
      * asked for it and the program has the function, else NULL. */
     struct Iron_BorrowEntry *entry;
+    /* The globals that hold a function, themselves or inside their value,
+     * as borrow_reach.c finds them: what the stub of a library states. */
+    struct Iron_BorrowHeld *held;
+    int              held_count;
 } Iron_BorrowResult;
+
+/* A global that holds a function. `full`: every function it may hold is
+ * verified and reaches only such functions. */
+typedef struct Iron_BorrowHeld {
+    const Iron_Node *decl;    /* Iron_ValDecl or Iron_VarDecl */
+    Iron_BorrowStamp stamp;   /* of its initializer */
+    bool             full;
+} Iron_BorrowHeld;
 
 /* One function without an Iron body that the package's code can reach. */
 typedef struct Iron_BorrowForeign {
@@ -215,6 +233,9 @@ void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList
 /* Has a rule recorded a violation with this code at this position of `fn`
  * during the check in progress? */
 bool iron_borrow_violation_at(const Iron_BorrowFunc *fn, int code, Iron_Span span);
+/* How many of the violations found so far are errors of every build. */
+int iron_borrow_violations_always(const Iron_BorrowFunc *fn);
+
 /* Takes back the violations recorded at `span`, for one that is an error of
  * every build in their place. False when one of them is that already. */
 bool iron_borrow_violation_yield(Iron_BorrowFunc *fn, int code, Iron_Span span);
@@ -234,6 +255,15 @@ void iron_borrow_violation_always(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_D
                                   int code, Iron_Span span, const char *message,
                                   const char *label, Iron_Span related_span,
                                   const char *related_label, const char *hint);
+
+/* A call of the body may be wrong, by a fact the checker does not follow: a
+ * run-time check stops the program if it is. No violation: the stamp stays,
+ * the function is not fully verified (Iron_BorrowFunc.unproved), and it is
+ * an error, E0381, where the function is checked as `strict`. Kept and
+ * replayed with the violations of the function. */
+void iron_borrow_call_unproved(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                               Iron_Span span, const char *message, const char *label,
+                               const char *hint);
 
 /* Makes the violation of this code recorded at `span` during the check in
  * progress an error on every build. False when there is none. */
@@ -328,9 +358,10 @@ void iron_borrow_read_site(const Iron_Node *decl, void (*run)(void *ctx, Iron_No
 const Iron_Node *iron_borrow_view_origin_read(const Iron_Node *e);
 /* In such a reading: the name of a view parameter of a lambda stands for a
  * view a callee gives it, a view of the place `root` and `steps[0..*depth)`
- * (a field; NULL: an element). False for any other name (#2734). */
+ * (a field; NULL: an element), or somewhere under it (`*cut`: the path is
+ * longer than `max`). False for any other name (#2734). */
 bool iron_borrow_view_given_read(const Iron_Node *name, const struct Iron_Symbol **root,
-                                 const char **steps, int max, int *depth);
+                                 const char **steps, int max, int *depth, bool *cut);
 void iron_borrow_structural_begin(const struct Iron_BorrowSummaries *summaries);
 /* Frees that table and the method index the rule built, once the rules of
  * a check have run: nothing of one check is held until the thread's next. */
@@ -370,20 +401,27 @@ bool iron_borrow_type_inert(const struct Iron_Type *t);
 bool iron_borrow_type_may_hold(const struct Iron_Type *t, const void *object);
 /* What interface values and closures of the program reach, as one number:
  * the result cache keys every function with a task or a send on it. */
-uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program);
+uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program, const struct Iron_BorrowSummaries *summaries);
 /* Which interfaces only have values without a lock in them, as one number:
  * the turns of a parallel for are read by it (type_lock_free). */
 uint64_t iron_borrow_interface_locks_hash(Iron_Program *program);
 /* A global `Mutex` or `RWLock` whose contents hold a `shared` or `weak`
  * handle to an object that can be written. */
 bool iron_borrow_global_holds_handle(const Iron_Node *global_decl, const char *name);
+/* Does `n` take a value with a handle in it out of a guard, a channel or a
+ * task (Iron_BorrowSummary.takes_held)? */
+bool iron_borrow_takes_held(const Iron_Node *n);
 
 /* What each function can reach, once every stamp is known: sets
  * fully_verified and unverified_path, counts the foreign boundary, and in a
  * function checked as `strict` reports a call that can reach a function
  * that is not verified and is not enforced itself (E0381). Run by
  * iron_borrow_check; recomputed on every build, never cached
- * (borrow_reach.c). */
+ * (borrow_reach.c). When only diagnostics are asked for
+ * (iron_analysis_set_diagnostics_only) and nothing is checked as `strict`,
+ * no contract is read and there is no ratchet, no fact is set: it only
+ * finds out whether a standard library body that was set aside is reached
+ * (stdlib_reach.h). */
 void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Arena *arena,
                        Iron_DiagList *diags, const _Atomic bool *cancel_flag);
 

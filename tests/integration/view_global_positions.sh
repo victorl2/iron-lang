@@ -23,12 +23,12 @@ for f in shapes*.iron held*.iron; do
            | sed -E 's/^([0-9]+):.*\/\/ (E[0-9]{4}).*/\2@\1/' | sort -u -t@ -k2n | paste -sd' ' -)
     # Nothing compared is no comparison (#2243).
     [ -n "$want" ] || { echo "FAIL $f: no marked line was read"; fail=1; }
-    for mode in "" --borrow-check=on --borrow-check=strict; do
+    for mode in "--borrow-check=off" --borrow-check=on --borrow-check=strict; do
         want_mode=$want
         want_rc=1
         case "$f" in
             held*)
-                if [ -z "$mode" ]; then
+                if [ "$mode" = "--borrow-check=off" ]; then
                     want_mode=$(grep -nE '// E[0-9]{4} every build' "$f" \
                                 | sed -E 's/^([0-9]+):.*\/\/ (E[0-9]{4}).*/\2@\1/' \
                                 | sort -u -t@ -k2n | paste -sd' ' -)

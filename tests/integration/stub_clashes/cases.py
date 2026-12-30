@@ -6,9 +6,9 @@ The stub states it (`//iron:clashes`): a loop or a view the function holds
 while it changes a global or runs a function it is given. A check of the
 program against the stub must give the verdict the same program gets with the
 source of the library in it, in the three modes. Until then the program was
-accepted, and with a view it read freed memory in a default build.
+accepted, and with a view it read freed memory in a build without the checker.
 
-Each case has the verdict with nothing set and the one with the checker on.
+Each case has the verdict with the checker off and the one with the checker on.
 Every program that is rejected is built with `--no-borrow-check` against the
 archive and must fail when it runs: an invalid read, or the stop of a loop
 whose list changes. The accepted ones must run clean. (With valgrind.)
@@ -193,7 +193,7 @@ pub func reads_first(v: View[String]) {
 OK, NO = 'ok', 'E0377'
 # One element more fits in the buffer the list has: the loop goes on.
 RUNS = {'loop_calls_grows'}
-# name: (declarations, body of main, with nothing set, with the checker on)
+# name: (declarations, body of main, with the checker off, with the checker on)
 CASES = {
     # A loop: it stops at run time, so only the checker says it before.
     'loop_var_param': ('', 'fwalk(book)', OK, NO),
@@ -248,7 +248,7 @@ CASES = {
     # A change behind a handle without a name (#2909), under a view behind a
     # global handle: every build. Where the holder is given its handle beside
     # the function the change may be of another object: the checker says it,
-    # and a default build stops at the pin of the view (#2963).
+    # and a build without the checker stops at the pin of the view (#2963).
     'given_field': ('', 'top_field(hg, Desk(hbook))', NO, NO),
     'given_param': ('', 'top_param(hg, turn, Desk(hbook))', NO, NO),
     'given_call': ('', 'top_call(hg)', NO, NO),
@@ -336,7 +336,7 @@ def build_library(build, work, source, vendored=None):
         with open(os.path.join(work, 'vendor', 'names', 'src', 'names.iron'), 'w') as f:
             f.write(vendored)
     env = dict(os.environ, PATH=build + os.pathsep + os.environ['PATH'])
-    p = run([os.path.join(build, 'iron'), 'build'], cwd=work, env=env)
+    p = run([os.path.join(build, 'iron'), 'build', '--borrow-check=off'], cwd=work, env=env)
     path = os.path.join(work, 'target', 'books.iron-stub')
     if p.returncode or not os.path.exists(path):
         sys.exit(f'FAIL: the library does not build\n{p.stdout}')
@@ -344,13 +344,80 @@ def build_library(build, work, source, vendored=None):
         return f.read()
 
 
+def forwarding(ironc, work, bad):
+    """A callback changes a private list across library boundaries (#3767).
+    The two libraries have different lists with the same name. Derive the
+    verdict from which library owns each end, independent of file names."""
+    def pack(stubs, text):
+        parts = [f'-- @file: "part{i}.iron-stub" @line: 1 @lines: {stub.count(chr(10))}\n{stub}'
+                 for i, stub in enumerate(stubs)]
+        path = os.path.join(work, 'packed.iron')
+        with open(path, 'w') as f:
+            f.write(''.join(parts) + '-- @file: "app.iron" @line: 1\n' + text + '\n')
+        return path
+
+    def archive(name, source, *stubs):
+        p = run([ironc, 'build', '--packed-source', '--emit-archive', '--pkg-name', name,
+                 pack(stubs, source), '-o', f'lib{name}.a'], cwd=work)
+        if p.returncode:
+            sys.exit(f'FAIL: building {name}\n{p.stdout}')
+        with open(os.path.join(work, name + '.iron-stub')) as f:
+            stub = f.read()
+        # Only the forwarding functions and the archive's own markers.
+        # A writer before #3074 repeats its input declarations too.
+        imported = set(re.findall(r'pub func (\w+)', ''.join(stubs)))
+        return '\n\n'.join(block for block in stub.split('\n\n')
+                           if imported.isdisjoint(re.findall(r'pub func (\w+)', block)))
+
+    libs = [archive(name, f'''var hidden: [String] = ["before"]
+pub func reset_{name}() {{ hidden = ["after"] }}
+pub func show_{name}(f: func() -> Void) {{
+    val v = hidden.view()
+    f()
+    println(v[0])
+}}''') for name in ('left', 'right')]
+    # The stub cannot name Bag[Int], so the changes of `mixed` are not all
+    # listed (no `exact`). The list it replaces in `left` still counts.
+    high = archive('high', '''object Bag[T] {
+    var xs: [T]
+    init(x: T) { self.xs = [x] }
+}
+var bags: [shared Bag[Int]] = [shared Bag[Int](1)]
+pub func forward(f: func() -> Void) { show_left(f) }
+pub func replace() { reset_right() }
+pub func mixed() {
+    bags[0].xs = [2]
+    reset_left()
+}''', *libs)
+    line = re.search(r'//iron:clashes (.*)\n(?://.*\n)*pub func mixed', high)
+    if not line or 'exact;' in line[1]:
+        bad.append('mixed: the stub lists every change, so the case tests nothing')
+    # The next archive has only the intermediate stub at build time.
+    top = archive('top', '''pub func again(f: func() -> Void) { forward(f) }
+pub func mixed_again() { mixed() }''', high)
+    for show, reset, expected in (('again', 'reset_left', NO), ('again', 'reset_right', OK),
+                                  ('forward', 'reset_left', NO), ('forward', 'reset_right', OK),
+                                  ('show_left', 'replace', OK), ('show_right', 'replace', NO),
+                                  ('forward', 'mixed', NO), ('show_right', 'mixed', OK),
+                                  ('again', 'mixed_again', NO), ('show_right', 'mixed_again', OK)):
+        call = f'{show}({reset})'
+        for stubs in ([*libs, high, top], [top, high, *reversed(libs)]):
+            path = pack(stubs, f'func main() {{ {call} }}')
+            for mode in ('off', 'on', 'strict'):
+                got = verdict(run([ironc, 'check', '--borrow-check=' + mode, '--packed-source', path]))
+                if got != expected:
+                    bad.append(f'{call} {mode}: {got}, expected {expected}')
+
+
 def main():
     build = os.path.abspath(sys.argv[1])
     jobs = int(sys.argv[sys.argv.index('-j') + 1]) if '-j' in sys.argv else 4
     ironc = os.path.join(build, 'ironc')
     valgrind = shutil.which('valgrind')
+    OFF = ['--borrow-check=off']
     bad = []
     with tempfile.TemporaryDirectory(prefix='iron-stub-clashes-') as work:
+        forwarding(ironc, work, bad)
         stub = build_library(build, os.path.join(work, 'books'), LIB)
 
         def pack(name, stub_text, text):
@@ -370,9 +437,9 @@ def main():
             with open(whole, 'w') as f:
                 f.write(LIB + text)
             out = []
-            for flags, want in (([], default), (['--borrow-check=on'], checked),
+            for flags, want in ((OFF, default), (['--borrow-check=on'], checked),
                                 (['--borrow-check=strict'], checked)):
-                mode = flags[0] if flags else 'nothing set'
+                mode = flags[0]
                 for how, got in (('stub', check(flags, '--packed-source', packed)),
                                  ('source', check(flags, whole))):
                     if got != want:
@@ -404,20 +471,20 @@ def main():
                                for l in stub.split('\n'))
             if edited == stub:
                 bad.append(f'malformed ({what}): nothing to edit')
-            got = check([], '--packed-source', pack('malformed', edited, text))
+            got = check(OFF, '--packed-source', pack('malformed', edited, text))
             if 'E0382' not in got:
                 bad.append(f'malformed ({what}): {got}, expected E0382')
         # A stub of the format before has no such line: the answer is the old one.
         old = re.sub(r'(?m)^ *//iron:clashes .*\n', '', stub)
-        old = old.replace('-- iron-stub-borrow: 15\n', '-- iron-stub-borrow: 10\n')
-        got = check([], '--packed-source', pack('older', old, text))
+        old = old.replace('-- iron-stub-borrow: 20\n', '-- iron-stub-borrow: 10\n')
+        got = check(OFF, '--packed-source', pack('older', old, text))
         if got != OK:
             bad.append(f'format 10: {got}, expected {OK}')
 
         def rejects(what, stub_text, body, want=NO):
             text = f'func main() {{\n    {body}\n}}\n'
             packed = pack(re.sub(r'\W', '_', what), stub_text, text)
-            for flags in ([], ['--borrow-check=on'], ['--borrow-check=strict']):
+            for flags in (OFF, ['--borrow-check=on'], ['--borrow-check=strict']):
                 got = check(flags, '--packed-source', packed)
                 if want not in got:
                     bad.append(f'{what} {flags}: {got}, expected {want}')

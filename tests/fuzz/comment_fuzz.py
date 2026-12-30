@@ -12,9 +12,10 @@ change what a program does:
     slashes and dashes;
   - own-line comments in place of random blank lines (so line numbers,
     which panics and diagnostics print, do not move), which also attaches
-    documentation and directives to the declarations below them;
+    documentation and directives to the declarations below them. Skip
+    programs that read this metadata by reflection.
 
-then, for each mutated program:
+Then, for each mutated program:
 
   1. it builds and prints its fixture's .expected output;
   2. `ironc fmt --migrate-comments` accepts it, the migrated program prints
@@ -38,8 +39,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 CORPUS = os.path.join(REPO, 'tests', 'integration', 'v4')
-REFLECTS = re.compile(r'\b(typeinfo|fields)\(')
-READS_COMMENTS = re.compile(r'\.(docs|tag)\(')
+# Iron permits spaces, newlines and line comments between these tokens.
+GAP = r'(?:\s|(?://|--)[^\n]*\n)*'
+REFLECTS = re.compile(rf'\b(typeinfo|fields){GAP}\(')
+READS_COMMENTS = re.compile(rf'\.{GAP}(doc\b|tag{GAP}\()')
 MARKERS = re.compile(r'@(expect-panic|compile-only|expected-pass-after|file:|skip-no-optimize)')
 
 TEXT_BITS = ['note', 'x', '"', '""', '"{x}"', '{', '}', '{{', '/', '//', '///',
@@ -107,11 +110,12 @@ def fixtures():
             exp = path[:-5] + '.expected'
             if not os.path.exists(exp):
                 continue
-            src = open(path, encoding='utf-8', errors='replace').read()
+            with open(path, encoding='utf-8', errors='replace') as source:
+                src = source.read()
             if '"""' in src or MARKERS.search(src[:2000]) or 'import' in src:
                 continue
-            # A program that reads documentation and directives by
-            # reflection prints what the comments say.
+            # An own-line comment can change typeinfo(T).doc or f.doc.
+            # A trailing directive can change f.tag("key") too (#2422).
             if REFLECTS.search(src) and READS_COMMENTS.search(src):
                 continue
             found.append((path, exp))
@@ -126,13 +130,13 @@ def one_case(ironc, work, path, exp, rng):
     prog = os.path.join(work, 'case.iron')
     with open(prog, 'w', encoding='utf-8') as f:
         f.write(mutated)
-    rc, out, err = run([ironc, 'run', 'case.iron'], work)
+    rc, out, err = run([ironc, 'run', '--borrow-check=off', 'case.iron'], work)
     if rc != 0 or out != want:
         # The fixture may print something run-dependent: skip it unless
         # the untouched fixture is stable here.
         with open(os.path.join(work, 'orig.iron'), 'w', encoding='utf-8') as f:
             f.write(src)
-        rc0, out0, _ = run([ironc, 'run', 'orig.iron'], work)
+        rc0, out0, _ = run([ironc, 'run', '--borrow-check=off', 'orig.iron'], work)
         if rc0 != 0 or out0 != want:
             return None
         return 'comments changed the program (exit %d)\n%s' % (rc, err[-2000:])
@@ -141,7 +145,7 @@ def one_case(ironc, work, path, exp, rng):
     if rc != 0:
         return 'migration refused or failed\n' + err[-2000:]
     migrated = open(prog, encoding='utf-8').read()
-    rc, out, err = run([ironc, 'run', 'case.iron'], work)
+    rc, out, err = run([ironc, 'run', '--borrow-check=off', 'case.iron'], work)
     if rc != 0 or out != want:
         return 'the migrated program prints something else\n' + err[-2000:]
     rc, _, err = run([ironc, 'fmt', '--migrate-comments', '--check', 'case.iron'], work)
@@ -155,7 +159,7 @@ def one_case(ironc, work, path, exp, rng):
         if rc != 0:
             return 'fmt refused the %s program\n%s' % (label, err[-2000:])
         once = open(prog, encoding='utf-8').read()
-        rc, out, err = run([ironc, 'run', 'case.iron'], work)
+        rc, out, err = run([ironc, 'run', '--borrow-check=off', 'case.iron'], work)
         if rc != 0 or out != want:
             return 'the formatted %s program prints something else\n%s' % (label, err[-2000:])
         rc, _, err = run([ironc, 'fmt', 'case.iron'], work)

@@ -40,6 +40,11 @@ end and print what they read. A `field` that `rows` lends to a function is
 the loop's copy of an object declared `nocopy`: there `under` and `within`
 stop with the panic of a changed object. `cells()` says what is not written and why.
 
+An arm that reads its binding after the value was changed inside is refused
+in every build (E0377, #2584), as it is for a local variable: `refused()`.
+Those programs must be refused, and are then built with `--no-borrow-check`
+and held to the same, since the checker does not follow every change (#3844).
+
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
 """
 import argparse
@@ -233,13 +238,30 @@ def program(route, shape, mode, when):
     return '\n'.join(o + ['    println("end")', '}', ''])
 
 
+def refused(cell):
+    """The arm reads its binding, or lends it to a function that reads it, after the builder grew.
+
+    A builder or bytes taken out of a list are not the binding any more.
+    """
+    route, shape, mode, when = cell
+    if route not in ('arm', 'large', 'elem') or when not in ('under', 'within', 'before'):
+        return False
+    return mode == 'call' or (mode == 'read' and when == 'before') or (mode == 'lend' and shape == 'field')
+
+
 def run_cell(ironc, work, cell):
     name = '_'.join(cell)
     src = os.path.join(work, name + '.iron')
     exe = os.path.join(work, name + '.out')
     with open(src, 'w') as f:
         f.write(program(*cell))
-    b = subprocess.run([ironc, 'build', src, '-o', exe], cwd=work, capture_output=True, text=True, timeout=300)
+    mode = '--borrow-check=off'
+    if refused(cell):
+        c = subprocess.run([ironc, 'check', mode, src], cwd=work, capture_output=True, text=True, timeout=300)
+        if c.returncode == 0 or 'E0377' not in c.stderr + c.stdout or 'as it was matched' not in c.stderr + c.stdout:
+            return name + ': is not refused with E0377: ' + (c.stderr + c.stdout)[:400]
+        mode = '--no-borrow-check'
+    b = subprocess.run([ironc, 'build', mode, src, '-o', exe], cwd=work, capture_output=True, text=True, timeout=300)
     if b.returncode != 0:
         return name + ': does not build: ' + (b.stderr + b.stdout)[:400]
     r = subprocess.run(['valgrind', '-q', '--error-exitcode=77', exe], cwd=work, capture_output=True, text=True,
@@ -281,7 +303,8 @@ def main():
         bad = [r for r in pool.map(lambda c: run_cell(os.path.abspath(a.ironc), os.path.abspath(a.work), c), todo) if r]
     for r in bad:
         print('FAIL ' + r)
-    print('%d programs, %d failed' % (len(todo), len(bad)))
+    print('%d programs, %d refused and built without the checker, %d failed' %
+          (len(todo), sum(map(refused, todo)), len(bad)))
     if bad or not todo:
         return 1
     print('builder_below_keep_matrix OK')

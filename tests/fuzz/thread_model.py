@@ -755,12 +755,16 @@ class Prog:
         # functions take it.
         self.turn_globals = []
         self.turn_lock = {}
+        # `--renamed` (#3788): cell global -> how the function that writes
+        # it names it, one of TURN_ROUTES.
+        self.turn_routes = {}
 
     def like(self, body=None, **changes):
         """This program with another body, or other settings."""
         p = Prog(self.body if body is None else body, self.note, self.handles, self.globals,
                  self.split, self.deep)
         p.turn_globals = self.turn_globals
+        p.turn_routes = self.turn_routes
         p.turn_lock = self.turn_lock
         for k, v in changes.items():
             setattr(p, k, v)
@@ -1210,6 +1214,15 @@ def lent_elements():
         os.environ.get('THREAD_FUZZ_POINTERS') != '1'
 
 
+def mapped():
+    """`--mapped`, with `--lent` and `--elements` (#2575): each plain list of
+    `--elements`, and each row of a grid, is the value of a map: `xs.get(0)`
+    where the other writings say `xs`, and `for (k, row) in grid` for the
+    loop over the rows. The same trees and the same documented verdict: a
+    list in a map has the elements any list has."""
+    return lent_elements() and os.environ.get('THREAD_FUZZ_MAPPED') == '1'
+
+
 def _lent_element_helper(text):
     out = text.replace('[Int]', '[Tally]').replace('[0, 0]', '[Tally(), Tally()]')
     assert out != text
@@ -1226,6 +1239,28 @@ assert 'x.peek()' in LENT_ELEMENT_HELPERS['sum_ints']
 
 def twins():
     return os.environ.get('THREAD_FUZZ_TWINS') == '1'
+
+
+def second():
+    """`--second` (#2429), with `--twins`: see SECOND_NAMES."""
+    return twins() and os.environ.get('THREAD_FUZZ_SECOND') == '1'
+
+
+# `--second` (#2429): the object that holds a list is made behind a `shared`
+# handle, and the function is given another handle to it, made in one of
+# these ways before the call. The loop, and so its races, are the same.
+#   way: (the lines before the call, the handle given)
+SECOND_NAMES = {
+    'one': ([], '{a}'),
+    'bound': (['val {n} = {a}'], '{n}'),
+    'bound_twice': (['val {n}a = {a}', 'val {n} = {n}a'], '{n}'),
+    'copy': ([], '{a}.copy()'),
+    'assigned': (['var {n} = shared Slots()', '{n} = {a}'], '{n}'),
+    'element': (['val {n} = [{a}]'], '{n}[0]'),
+    'closure': (['val {n} = func(k: shared Slots) { {call} }'], '{a}'),
+}
+# The shapes whose places are both reached through a handle.
+SECOND_SHAPES = ('method', 'one_name', 'wrap')
 
 
 # `--twins` (#2305): a parallel `for` over a range whose body only uses the
@@ -1526,7 +1561,10 @@ def _turn_checked_verdict(prog, lines):
     itself a lock). A turn may write its own element of a list that no
     other code of the turns uses and that the program gives no other name
     (`_turn_owned`, #3284)."""
-    written = {s[2] for s in _walk(prog.body) if s[0] == 'tg' and s[3] == 'w'}
+    # (`--renamed`: a write under another name is no reason to refuse a read,
+    # as in _global_verdict)
+    written = {s[2] for s in _walk(prog.body)
+               if s[0] == 'tg' and s[3] == 'w' and s[2] not in prog.turn_routes}
     named_twice = {s[2] for s in _walk(prog.body) if s[0] == 'tg' and s[1] == 'beside'}
 
     def judge(stmts, in_task, owned=frozenset()):
@@ -1555,11 +1593,17 @@ def _turn_checked_verdict(prog, lines):
     return judge(prog.body, False)
 
 
-def turn_ordered(prog, loop):
-    """Could a lock order the turns of LOOP, as a default build asks
-    (manual 6.9.8)? Its body, or a function it runs, names a global that is
-    or may hold a lock; or it names a value from outside the loop that may
-    hold one. A lock the turn makes orders nothing."""
+# The declarations whose value is a lock with a guard: it is let go where the
+# guard ends.
+TURN_SCOPED = ('mutex', 'mutexof', 'mutexh', 'rwlock')
+
+
+def turn_locks(prog, loop):
+    """What of LOOP may be a lock (manual 6.9.8), by the id of its
+    statement: 'scoped', a lock that is let go where its guard ends, or
+    'hand', what may be a lock made by hand, held from there on: a channel,
+    an atomic, a wait for another task, or a value that may hold one of
+    these. A lock the turn makes orders nothing."""
     kinds = {}
     for s in _walk(prog.body):
         if s[0] == 'decl':
@@ -1569,34 +1613,83 @@ def turn_ordered(prog, loop):
     inside = {s[2] for s in _walk(loop[1]) if s[0] == 'decl'}
     inside |= {s[1] for s in _walk(loop[1]) if s[0] in ('spawn', 'spawnr') and s[1]}
     inside |= {s[2] for s in _walk(loop[1]) if s[0] in ('awaitr', 'turnlock')}
+    global_kinds = prog.global_kinds() if prog.globals else {}
 
-    def lockish(name):
+    def of_name(name):
         if name is None or name in inside:
-            return False
+            return None
         kind = kinds.get(name)
-        return kind is None or kind in TURN_LOCKISH or hides(kind)
+        if kind in TURN_SCOPED:
+            return 'scoped'
+        return 'hand' if kind is None or kind in TURN_LOCKISH or hides(kind) else None
 
-    for s in _walk(loop[1]):
+    def of(s):
         k = s[0]
-        if k == 'tg' and s[1] in ('locked', 'lockhere'):
-            return True
-        if k == 'acc' and (s[1].startswith('g:') or hides(s[1]) or lockish(s[2])):
-            return True
-        if k == 'decl' and (hides(s[1]) or lockish(s[3])):
-            return True
-        if k in ('turnlock', 'set', 'wait', 'send', 'sendh', 'sendn', 'sendk', 'recv', 'drain'):
-            return True
+        if k == 'tg':
+            return 'scoped' if s[1] in ('locked', 'lockhere') else None
+        if k == 'acc' and s[1].startswith('g:'):
+            return 'scoped' if global_kinds.get(s[2]) == 'lock' else 'hand'
+        if k == 'acc':
+            return 'hand' if hides(s[1]) else of_name(s[2])
+        if k == 'decl':
+            return 'hand' if hides(s[1]) else of_name(s[3])
+        if k == 'turnlock':
+            return 'scoped'
+        if k in ('set', 'wait', 'send', 'sendh', 'sendn', 'sendk', 'recv', 'drain'):
+            return 'hand'
         if k in ('await', 'awaitr') and s[1] not in inside:
-            return True
-    return False
+            return 'hand'
+        return None
+    return {id(s): of(s) for s in _walk(loop[1]) if of(s)}
+
+
+def turn_ordered_at(prog, loop, use):
+    """Could a lock order the turns of LOOP at the `tg` statement USE, as a
+    build without the checker asks (manual 6.9.8, #3811)? A guard is held
+    there; or what may be a lock made by hand came before it; or only some
+    turns come there and a lock may have chosen them; or it runs at a time
+    the place does not show, and the body uses a lock at all."""
+    if use[1] in ('locked', 'lockhere') or (loop[1] and loop[1][0][0] == 'turnlock'):
+        return True
+    locks = turn_locks(prog, loop)
+    by_hand = 'hand' in locks.values()
+    # A `drop` block, and a function that is only named.
+    if use[1] in ('drop', 'val', 'arg') and locks:
+        return True
+    # What a turn may only read, a lock made by hand anywhere may keep apart.
+    if use[3] == 'r' and by_hand:
+        return True
+    met = set()
+
+    def go(stmts, some):
+        """The answer at USE in STMTS; None when it is not there."""
+        for s in stmts:
+            if s is use:
+                return 'hand' in met or (some and (bool(met) or by_hand))
+            if id(s) in locks:
+                met.add(locks[id(s)])
+            if s[0] in ('spawn', 'spawnr'):
+                got = go(s[2], some)
+            elif s[0] in ('loop', 'if0', 'pfor', 'each'):
+                if s[0] != 'if0' and any(x is use for x in _walk(s[1])):
+                    # (a round before may have used it)
+                    met.update(locks[id(x)] for x in _walk(s[1]) if id(x) in locks)
+                got = go(s[1], some or s[0] == 'if0')
+            else:
+                got = None
+                some = some or s[0] == 'continue'
+            if got is not None:
+                return got
+        return None
+    return bool(go(loop[1], False))
 
 
 def turn_default_verdict(prog, lines):
     """Why a build with no marker rejects a program for what the turns of
     a parallel `for` do to a `tg` global, or None (#2325): a turn writes
-    one by name (`E0208`); or, unless a lock could order the turns, a
-    function a turn runs writes one, or reads a list whose own element the
-    turn writes (`E0380`)."""
+    one by name (`E0208`); or, where no lock could order the turns
+    (`turn_ordered_at`), a function a turn runs writes one, or reads a list
+    whose own element the turn writes (`E0380`)."""
     for loop in _walk(prog.body):
         if loop[0] != 'pfor':
             continue
@@ -1604,15 +1697,14 @@ def turn_default_verdict(prog, lines):
         for s in uses:
             if s[1] == 'name' and s[3] == 'w':
                 return f'a turn writes the global {s[2]}: line {lines.get(id(s), 0)}'
-        if turn_ordered(prog, loop):
-            continue
         for s in uses:
-            if s[3] == 'w' and s[1] in TURN_WRITES_BY_FUNCTION:
+            if s[3] == 'w' and s[1] in TURN_WRITES_BY_FUNCTION and not turn_ordered_at(prog, loop, s):
                 return (f'a function a turn runs writes the global {s[2]}: '
                         f'line {lines.get(id(s), 0)}')
         own = {s[2] for s in loop[1] if s[0] == 'tg' and s[1] == 'own'}
         for s in uses:
-            if s[3] == 'r' and s[1] in TURN_READS_BY_FUNCTION and s[2] in own:
+            if s[3] == 'r' and s[1] in TURN_READS_BY_FUNCTION and s[2] in own and \
+                    not turn_ordered_at(prog, loop, s):
                 return (f'a function a turn runs reads the global {s[2]}, whose own element '
                         f'the turn writes: line {lines.get(id(s), 0)}')
     return None
@@ -1620,15 +1712,65 @@ def turn_default_verdict(prog, lines):
 
 def turn_gap(prog, lines, racy):
     """Is every race of RACY (those of a default build) one between `tg`
-    uses in a parallel `for` whose turns a lock could order? Such a loop
-    stays with the checked modes."""
+    uses in a parallel `for`, one of them where a lock could order the
+    turns? Such a use stays with the checked modes."""
     at = {}
     for loop in _walk(prog.body):
-        if loop[0] == 'pfor' and turn_ordered(prog, loop):
+        if loop[0] == 'pfor':
             for s in _walk(loop[1]):
                 if s[0] == 'tg':
-                    at[lines.get(id(s), 0)] = True
-    return all(a in at and b in at for a, b, _ in racy)
+                    line = lines.get(id(s), 0)
+                    at[line] = at.get(line, False) or turn_ordered_at(prog, loop, s)
+    return all(a in at and b in at and (at[a] or at[b]) for a, b, _ in racy)
+
+
+# `--renamed` (#3788): the body of the function that writes the cell global
+# {n}, which every turn that calls it writes, under another name.
+TURN_ROUTES = {
+    'local': ['val c = {n}', 'c.v = c.v + 1'],
+    'given': ['{n}_poke({n})'],
+    'returned': ['val c = {n}_cell()', 'c.v = c.v + 1'],
+    'field': ['val c = {n}_box.c', 'c.v = c.v + 1'],
+    'method': ['{n}_box.hit()'],
+    'weak': ['val c = {n}.weak().shared()', 'if c != null {{ c.v = c.v + 1 }}'],
+    'wrapped': ['val b = TBox({n})', 'b.c.v = b.c.v + 1'],
+    'wrapped_method': ['val b = TBox({n})', 'b.hit()'],
+    # an element that no turn chooses (#3794)
+    'element': ['val c = {n}_all[1]', 'c.v = c.v + 1'],
+    'element_given': ['{n}_poke({n}_all[1])'],
+    'each': ['for c in {n}_all {{', '    c.v = c.v + 1', '}}'],
+    'each_given': ['for c in {n}_all {{', '    {n}_poke(c)', '}}'],
+    'counted': ['for k in range(2) {{', '    val c = {n}_all[k]', '    c.v = c.v + 1', '}}'],
+    'swept': ['{n}_sweep({n}_all)'],
+    # an argument that every turn gives alike, a part of what a call made, a
+    # condition on what a call changes (#3806)
+    'index_given': ['val c = {n}_at({n}_all, 1)', 'c.v = c.v + 1'],
+    'index_given_poke': ['{n}_poke_at(1)'],
+    'part_of_call': ['val (c, d) = {n}_both({n})', 'c.v = c.v + 1'],
+    'part_of_call_far': ['val (d, c) = {n}_both(shared Cell(0))', '{n}_poke(c)'],
+    'object_of_call': ['val b = {n}_boxed({n})', 'b.c.v = b.c.v + 1'],
+    'each_changed': ['for c in {n}_all {{', '    if c.v < 1000000 {{ {n}_poke(c) }}', '}}'],
+}
+
+
+def _turn_route_lines(prog):
+    """What the routes of `--renamed` use."""
+    if not prog.turn_routes:
+        return []
+    out = ['object TBox {', '    val c: shared Cell', '    init(c: shared Cell) {', '        self.c = c', '    }',
+           '    readonly func hit() {', '        val h = self.c', '        h.v = h.v + 1', '    }', '}']
+    for n in sorted(prog.turn_routes):
+        out += [f'val {n}_box = TBox({n})',
+                f'val {n}_all: [shared Cell] = [shared Cell(0), {n}]',
+                f'func {n}_sweep(cells: [shared Cell]) {{', '    for c in cells {',
+                '        c.v = c.v + 1', '    }', '}',
+                f'func {n}_poke(c: shared Cell) {{', '    c.v = c.v + 1', '}',
+                f'func {n}_cell() -> shared Cell {{', f'    return {n}', '}',
+                f'func {n}_at(cells: [shared Cell], k: Int) -> shared Cell {{', '    return cells[k]', '}',
+                f'func {n}_poke_at(k: Int) {{', f'    {n}_poke({n}_all[k])', '}',
+                f'func {n}_both(c: shared Cell) -> (shared Cell, shared Cell) {{', f'    return (c, {n})', '}',
+                f'func {n}_boxed(c: shared Cell) -> TBox {{', '    return TBox(c)', '}']
+    return out
 
 
 def _turn_lines(prog):
@@ -1657,6 +1799,7 @@ def _turn_lines(prog):
                 '        return self.m.len()', '    }', '}']
     for name, kind in prog.turn_globals:
         out.append(init[kind].format(n=name))
+    out += _turn_route_lines(prog)
     lock_of = {v: k for k, v in prog.turn_lock.items()}
     used = {(s[1], s[2], s[3]) for s in _walk(prog.body) if s[0] == 'tg'}
     used |= {('fn', n, rw) for how, n, rw in used if how in ('fn2', 'lockhere')}
@@ -1679,7 +1822,9 @@ def _turn_lines(prog):
             out += [f'func {n}_locked() {{', f'    val guard = {lock_of[n]}.lock()',
                     f'    {bump}', '}']
         elif how == 'cfn':
-            out += ([f'func {n}_set() {{', f'    {n}.v = {n}.v + 1', '}'] if w else
+            body = [x.format(n=n) for x in TURN_ROUTES[prog.turn_routes[n]]] if n in prog.turn_routes else \
+                [f'{n}.v = {n}.v + 1']
+            out += ([f'func {n}_set() {{'] + ['    ' + x for x in body] + ['}'] if w else
                     [f'func {n}_get() -> Int {{', f'    return {n}.v', '}'])
         elif how == 'ownfn':
             out += [f'func {n}_set(i: Int) {{', f'    {n}[i] = {n}[i] + 1', '}']
@@ -1865,7 +2010,73 @@ def _as_receivers(src):
     return head + text + RECEIVERS
 
 
+def boxed():
+    return os.environ.get('THREAD_FUZZ_BOXED') == '1'
+
+
+# A lock behind a handle (#3700): `LockBox` for a lock of a cell, `DeepBox`
+# for one of an object that holds a cell.
+BOXED = '''object LockBox {
+    val m: Mutex[shared Cell]
+    init(c: shared Cell) { self.m = Mutex(c) }
+    readonly func poke() {
+        val g = self.m.lock()
+        val q: shared Cell = g.get()
+        q.v = q.v + 1
+    }
+}
+object DeepBox {
+    val m: Mutex[Holder]
+    init(h: Holder) { self.m = Mutex(h) }
+}
+func guarded(g: MutexGuard[shared Cell]) {
+    val q: shared Cell = g.get()
+    q.v = q.v + 1
+}
+'''
+
+
+def hidden():
+    return os.environ.get('THREAD_FUZZ_HIDDEN') == '1'
+
+
+def _as_hidden(src):
+    """The boxed program with the lock out of sight (#3702): `locked` is given a
+    `threadsafe func` that captured the handle, written where it is given, held
+    by a `val` or by a field of an object made there."""
+    forms = ('locked(func() {{ {0}.poke() }})', 'if true {{ val hf: threadsafe func() -> Void = func() {{ {0}.poke() }} locked(hf) }}',
+             'if true {{ val hh = LockHook(func() {{ {0}.poke() }}) hh.f() }}')
+    src = re.sub(r'(?<!func )\blocked\((\w+)\)', lambda m: forms[(m.start() + sum(map(ord, m[1]))) % 3].format(m[1]), src)
+    src = src.replace('func locked(m: shared LockBox) {\n    m.poke()\n', 'func locked(f: threadsafe func() -> Void) {\n    f()\n')
+    return src + 'object LockHook { val f: threadsafe func() -> Void }\n'
+
+
+def _as_boxed(src):
+    """The program with each lock of a cell the field of an object behind a
+    `shared` handle, line for line: `m.lock()` is `m.m.lock()`, and the
+    function that is given the lock is given the handle and calls its
+    method, or is given a guard of it. Who holds which lock is what it was."""
+    names = {}
+    for name, arg in re.findall(r'\bval (\w+) = (?:shared )?Mutex\((shared Cell\(\w+\)|cell\w*|Holder\(.+\))\)$', src, re.M):
+        names[name] = 'DeepBox' if arg.startswith('Holder(') else 'LockBox'
+    for name, box in names.items():
+        src = re.sub(rf'\bval {name} = (?:shared )?Mutex\(', f'val {name} = shared {box}(', src)
+        src = re.sub(rf'\b{name}\.lock\(\)', f'{name}.m.lock()', src)
+        if sum(map(ord, name)) % 3 == 0 and not hidden():
+            src = re.sub(rf'\blocked\({name}\)', f'guarded({name}.m.lock())', src)
+    if not names:
+        return src
+    src = re.sub(r'\(m: (?:shared )?Mutex\[shared Cell\]\)', '(m: shared LockBox)', src)
+    src = src.replace('func locked(m: shared LockBox) {\n    val g = m.lock()\n    val q: shared Cell = g.get()\n'
+                      '    q.v = q.v + 1\n', 'func locked(m: shared LockBox) {\n    m.poke()\n\n\n')
+    src = re.sub(r'(func slip\(m: shared LockBox\) \{\n.*)\bm\.lock\(\)', r'\1m.m.lock()', src) + BOXED
+    return _as_hidden(src) if hidden() else src
+
+
 def render(prog):
+    if boxed():
+        src, lines = _render(prog)
+        return _as_boxed(src), lines
     if receivers():
         src, lines = _render(prog.like(split=False))
         return _as_receivers(src), lines
@@ -1977,6 +2188,9 @@ def _render(prog):
     lines = {}
     works = set()   # bindings of interface type: never copied implicitly
     boards = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] in ('board', 'again', 'shelf', 'ptr')}
+    # `--mapped` (#2575): what is kept in a map of lists
+    plain = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] == 'list'}
+    grids = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] == 'grid'}
     # `--pointers` (#2329): the list behind a pointer in a field
     peeks = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] == 'hold'}
     # `--twins`: a plain list is the field of an object of its own
@@ -2030,12 +2244,15 @@ def _render(prog):
         uid[0] += 1
         f = f'turns{uid[0]}'
         tr = random.Random(f'{len(twin_funcs)}:{body!r}')
-        shape = tr.choice(sorted(TWIN_SHAPES))
+        shape = tr.choice(sorted(SECOND_SHAPES if second() else TWIN_SHAPES))
         sig, wpath, rpath, call = TWIN_SHAPES[shape]
         ps = bs = ''
         if rest:
             ps = (', var p: Slots' if rest[0] in written else ', p: Slots')
             bs = ', ' + rest[0]
+        if second():
+            sig = sig.replace('o: Slots', 'o: shared Slots')
+            ps = ', p: shared Slots' if rest else ''
         text = [sig.format(f=f, ps=ps) + ' {', '    for q in range(2) parallel {']
         for e in body:
             if e[1] != a:
@@ -2048,12 +2265,20 @@ def _render(prog):
             lines[id(e)] = len(out) + 1
         text += ['    }', '}']
         if shape == 'wrap':
-            text += [f'func wrap_{f}(o: Slots{ps}) {{',
+            text += [f'func wrap_{f}(o: {"shared " if second() else ""}Slots{ps}) {{',
                      f'    self.{f}(o{", p" if rest else ""})', '}']
         if wpath.startswith('self'):
             twin_methods.extend('    ' + ln for ln in text)
         else:
             twin_funcs.extend(text)
+        if second():
+            way = tr.choice(sorted(SECOND_NAMES))
+            before, given = SECOND_NAMES[way]
+            n = f'named{uid[0]}'
+            made = call.replace('({a}{bs})', '(' + ('k' if way == 'closure' else given) + '{bs})')
+            made = made.format(f=f, a=a, bs=bs, n=n)
+            made_lines = [ln.replace('{call}', made).replace('{n}', n).replace('{a}', a) for ln in before]
+            return '\n'.join(pad + ln for ln in made_lines + [f'{n}({a})' if way == 'closure' else made])
         return pad + call.format(f=f, a=a, bs=bs)
 
     def block(stmts, ind, depth, task):
@@ -2119,7 +2344,7 @@ def _render(prog):
                 out.append(pad + f'val {s[2]} = await {s[1]}')
             elif k == 'pfor' and twins() and not task and len(s) == 2 and twin_fits(s):
                 # (the lines of its statements are set to this one)
-                out.append(twin(s, pad))
+                out.extend(twin(s, pad).split('\n'))
             elif k == 'pfor':
                 # `--wrapped` (#2301): the loop is written in a lambda that
                 # is called at once, or in a task that is awaited at once.
@@ -2177,8 +2402,12 @@ def _render(prog):
                 out.append(pad + f'{s[1]}.lock().set({s[2]})')
             elif k == 'turnlock':
                 out.append(pad + f'val {s[2]} = {s[1]}.lock()')
+            elif k == 'slots' and mapped() and s[2] in ('list', 'grid'):
+                out.append(pad + f'var {s[1]} = Map[Int, [Tally]]()')
+                for key in range(2 if s[2] == 'grid' else 1):
+                    out.append(pad + f'{s[1]}.put({key}, [Tally(), Tally()])')
             elif k == 'slots':
-                out.append(pad + {'list': f'var {s[1]} = Slots()' if twins()
+                out.append(pad + {'list': f'val {s[1]} = shared Slots()' if second() else f'var {s[1]} = Slots()' if twins()
                                   else f'var {s[1]}: [Tally] = [Tally(), Tally()]' if lent_elements()
                                   else f'var {s[1]}: [Int] = [0, 0]',
                                   'board': f'val {s[1]} = shared Board()',
@@ -2189,14 +2418,18 @@ def _render(prog):
                                   'grid': f'var {s[1]}: [[Tally]] = [[Tally(), Tally()], [Tally(), Tally()]]'
                                   if lent_elements() else f'var {s[1]}: [[Int]] = [[0, 0], [0, 0]]'}[s[2]])
             elif k == 'each':
-                out.append(pad + f'for {s[3]} in {s[2]} {{')
+                out.append(pad + (f'for (key_{s[3]}, {s[3]}) in {s[2]} {{' if mapped() and s[2] in grids
+                                  else f'for {s[3]} in {s[2]} {{'))
                 block(s[1], ind + 1, depth, task)
                 out.append(pad + '}')
             elif k == 'elem':
                 xs = s[1] + ('.xs' if s[1] in boards or s[1] in held else
                              '.src.xs' if s[1] in peeks else '')
                 if '.' in s[1]:
-                    xs = '{}[{}]'.format(*s[1].split('.'))      # a row of a grid
+                    # a row of a grid
+                    xs = ('{}.get({})' if mapped() else '{}[{}]').format(*s[1].split('.'))
+                elif mapped() and s[1] in plain:
+                    xs += '.get(0)'
                 out.extend(pad + ln for ln in elem_lines(xs, s[2]))
             elif k == 'recv':
                 out.append(pad + f'{s[1]}.recv()')
@@ -2654,7 +2887,7 @@ def races(prog, lines=None, turns=False):
     names the two ways the place was reached, the task-side one last when
     one side is the first thread. With TURNS, only the races between two
     turns of one parallel `for` (the tasks a turn starts are in the turn):
-    what a build with no marker and no `--borrow-check` rejects (#2216)."""
+    what a build with no marker and `--borrow-check=off` rejects (#2216)."""
     seen, out = set(), []
     prog, lines = model_view(prog, lines)
     run = Run(prog, lines)
@@ -3121,6 +3354,18 @@ def verdict(prog, lines=None):
         return (d is not None and d['named'] == 1 and d['at'] == at
                 and (d['how'] == 'new' or (d['how'] == 'alias' and moved(d['of'], at))))
 
+    def one_lock_each():
+        """Is every cell that a lock of the program holds in that lock alone
+        and named nowhere else (#3700)? Then two accesses that are each made
+        under the lock of their object are ordered, whichever lock it is."""
+        for s in _walk(prog.body):
+            if s[0] == 'decl' and s[1] in ('mutexof', 'mutexh') and not moved(s[3], decls[s[2]]['at']):
+                return False
+            if s[0] == 'gstore':
+                return False
+        return True
+    alone = one_lock_each()
+
     def same(a, b, named=True):
         # The same binding on both sides: the checker does not ask what
         # either does with it.
@@ -3130,6 +3375,8 @@ def verdict(prog, lines=None):
             return False
         if a.lock is not None and b.lock is not None and a.lock[0] == b.lock[0] \
                 and 'w' in (a.lock[1], b.lock[1]):
+            return False
+        if alone and a.lock is not None and b.lock is not None:
             return False
         if a.kind == 'var':
             return a.key == b.key

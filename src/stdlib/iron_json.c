@@ -28,6 +28,17 @@
 #include <pthread.h>
 #define IRON_JSON_THREAD_PAGES 1
 #endif
+/* The tasks of one OS thread use its pages one after the other, which the
+ * thread sanitizer cannot see: with virtual tasks it is given none. */
+#if defined(IRON_TASKS_VIRTUAL) && defined(IRON_JSON_THREAD_PAGES)
+#if defined(__SANITIZE_THREAD__)
+#undef IRON_JSON_THREAD_PAGES
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#undef IRON_JSON_THREAD_PAGES
+#endif
+#endif
+#endif
 
 #include <fenv.h>
 #include <float.h>
@@ -68,7 +79,11 @@ typedef struct {
     size_t count, cap;
     Iron_List_Iron_Json first[8];
 } JsonDropStack;
+#ifdef IRON_TASKS_VIRTUAL
+static IRON_OS_LOCAL(JsonDropStack *) json_dropping;
+#else
 static _Thread_local JsonDropStack *json_dropping;
+#endif
 
 static void json_drop_push(JsonDropStack *s, Iron_List_Iron_Json list) {
     if (s->count == s->cap) {
@@ -254,7 +269,12 @@ typedef struct {
     unsigned text_hits;
 } JsonBuilder;
 
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot json_builder_thread_slot;
+#define json_builder_thread (*(char *)iron_task_slot(&json_builder_thread_slot, sizeof(char)))
+#else
 static _Thread_local char json_builder_thread;
+#endif
 
 static void json_forget_object_samples(struct JsonObjectSamples *samples);
 
@@ -518,7 +538,11 @@ Iron_Json Iron_jsonnative_empty_array(Iron_Optional_Iron_JsonBuildContext_ state
 
 /* The common case releases both fields in place. Bound direct callbacks:
  * user mutation can create deeper graphs than the input parser accepted. */
+#ifdef IRON_TASKS_VIRTUAL
+static IRON_OS_LOCAL(unsigned) json_object_drop_depth;
+#else
 static _Thread_local unsigned json_object_drop_depth;
+#endif
 
 static size_t json_object_values_offset(size_t n) {
     return (n * sizeof(Iron_String) + sizeof(void *) + 7) & ~(size_t)7;
@@ -1827,13 +1851,6 @@ static uint64_t Iron_json_kernel_interval_digits(uint64_t mantissa, int64_t h,
                                                  uint64_t high, uint64_t low);
 static uint64_t Iron_json_kernel_short_decimal(uint64_t mantissa, uint64_t power,
                                                uint64_t mask, int64_t shift);
-static int64_t Iron_json_kernel_ryu_scale(int64_t exponent, int64_t *decimal, int64_t *shift);
-static uint64_t Iron_json_kernel_ryu_mul(uint64_t m, uint64_t low, uint64_t high, int64_t shift);
-static int64_t Iron_json_kernel_pow5_factor(uint64_t n);
-static uint64_t Iron_json_kernel_ryu_digits(uint64_t mantissa, int64_t exponent,
-                                            uint64_t low, uint64_t high,
-                                            int64_t shift, int64_t *decimal);
-
 /* Two decimal digits for each remainder modulo 100. Both JSON number
  * primitives need ordinary ASCII digits independent of the C locale. */
 static const char json_digits2[] =
@@ -1867,7 +1884,7 @@ static char *json_uint_digits(uint64_t n, char *end) {
 
 /* Return an unsigned significand and its decimal scale for finite, nonzero v. */
 static uint64_t json_shortest(uint64_t bits, int *decimal) {
-    int64_t e10 = 0, shift = 0;
+    int64_t e10 = 0;
     int64_t exponent = (bits >> 52) & 0x7ff;
     uint64_t mantissa = bits & ((1ULL << 52) - 1);
     uint64_t out = Iron_json_kernel_small_integer(mantissa, exponent);
@@ -1883,11 +1900,7 @@ static uint64_t json_shortest(uint64_t bits, int *decimal) {
             e10 = 342 - (int)index;
         }
     }
-    if (out == 0) {
-        int64_t index = Iron_json_kernel_ryu_scale(exponent, &e10, &shift);
-        const uint64_t *scale = index < 0 ? json_pow5_inv_split[~index] : json_pow5_split[index];
-        out = Iron_json_kernel_ryu_digits(mantissa, exponent, scale[0], scale[1], shift, &e10);
-    }
+    if (out == 0) return iron_ryu_digits(mantissa, exponent, false, false, decimal);
     *decimal = (int)e10;
     return out;
 }
@@ -3189,6 +3202,7 @@ uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint
 
 #include "iron_json_object_sequence.h"
 #include "iron_json_reader.h"
+#include "iron_json_stream.h"
 
 static int js_number(JsonScan *j, Iron_Json *value) {
     Iron_View_uint8_t data = {(uint8_t *)j->p, (int64_t)j->len};

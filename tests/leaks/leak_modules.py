@@ -168,6 +168,8 @@ func io_code(e: IOError) -> Int {
         IOError.TooLarge(path, limit) -> return 7000 + path.len() + limit
         IOError.DiskFull(path, written) -> return 8000 + path.len() + written
         IOError.Closed(path) -> return 8500 + path.len()
+        IOError.Changed(path) -> return 8600 + path.len()
+        IOError.Unsupported(path) -> return 8700 + path.len()
         IOError.Other(path, errno, message) -> return 9000 + path.len() + errno + message.len()
     }
     return 0
@@ -182,7 +184,7 @@ func wr(path: String, content: String) -> Int {
 }
 
 func rm(path: String) -> Int {
-    match IO.delete_file(path) {
+    match IO.remove(path) {
         Result.Ok(_) -> return 1
         Result.Err(e) -> return io_code(e)
     }
@@ -346,20 +348,20 @@ files.add('file_exists_is_dir', '''
 files.add('create_list_delete_dir', '''
     val d = tmp_path("dir")
     var n = 0
-    match IO.create_dir(d) {
+    match IO.make_dir(d, false) {
         Result.Ok(_) -> n += 1
         Result.Err(e) -> n += io_code(e)
     }
-    match IO.create_dir(d) {
+    match IO.make_dir(d, false) {
         Result.Ok(_) -> n += 1
         Result.Err(e) -> n += io_code(e)
     }
     for k in range(4) {
         n += wr(IO.join_path(d, "entry_{k}.txt"), text(i + k))
     }
-    match IO.list_files(d) {
+    match IO.list_dir(d) {
         Result.Ok(names) -> {
-            for name in names.split("\\n") {
+            for name in names {
                 n += name.len()
             }
         }
@@ -370,8 +372,8 @@ files.add('create_list_delete_dir', '''
     }
     return n + rm(d)
 ''')
-files.add('list_files_tmp', '''
-    match IO.list_files(TMP) {
+files.add('list_dir_tmp', '''
+    match IO.list_dir(TMP) {
         Result.Ok(names) -> return names.len()
         Result.Err(e) -> return io_code(e)
     }
@@ -489,7 +491,7 @@ files.add('delete_missing_file', '''
     return rm(tmp_path("never_made"))
 ''')
 files.add('list_missing_dir', '''
-    match IO.list_files(tmp_path("no_dir")) {
+    match IO.list_dir(tmp_path("no_dir")) {
         Result.Ok(names) -> return names.len()
         Result.Err(e) -> return io_code(e)
     }
@@ -504,7 +506,7 @@ files.add('result_helpers', '''
     n += IO.read_file(p).value_or("fallback").len()
     n += IO.read_file(tmp_path("rh_missing")).value_or("fallback").len()
     n += IO.copy_file(tmp_path("rh_missing"), p, true).value_or(7)
-    if IO.delete_file(p).is_err() {
+    if IO.remove(p).is_err() {
         n += 100
     }
     return n
@@ -1776,6 +1778,7 @@ func net_err(e: NetError) -> Int {
         NetError.PermissionDenied(ep, n) -> { return 8 + ep.len() }
         NetError.Reset(ep, n, w) -> { return 9 + ep.len() + w }
         NetError.TimedOut(ep, t, w) -> { return 10 + ep.len() + w }
+        NetError.Cancelled(ep, w) -> { return 15 + ep.len() + w }
         NetError.MessageTooLarge(ep, n) -> { return 11 + ep.len() }
         NetError.OutOfMemory -> { return 12 }
         NetError.Closed -> { return 13 }
@@ -2392,6 +2395,7 @@ func http_err(e: HttpError) -> Int {
         HttpError.Send(_, m, _) -> { return 107 + m.len() }
         HttpError.Receive(_, _, m) -> { return 108 + m.len() }
         HttpError.TimedOut(phase, _, _) -> { return 109 + phase.len() }
+        HttpError.Cancelled(phase, _) -> { return 118 + phase.len() }
         HttpError.Truncated(_, _) -> { return 110 }
         HttpError.Malformed(_, part) -> { return 111 + part.len() }
         HttpError.UnsupportedTransfer(_) -> { return 112 }
@@ -2796,7 +2800,7 @@ http.add('serve_file', '''
     }
     val r = Http.get("{HTTP.base}/file", 5000)
     val served = await server
-    if IO.delete_file(tmp_path("served.txt")).is_ok() {
+    if IO.remove(tmp_path("served.txt")).is_ok() {
         n += 1
     }
     return n + resp(r) + served
@@ -3401,6 +3405,7 @@ func ws_error(e: WebSocketError) -> Int {
             return 13
         }
         WebSocketError.Failed -> { return 15 }
+        WebSocketError.Cancelled(usable) -> { return 17 }
         WebSocketError.OutOfMemory -> { return 16 }
     }
     return 0
@@ -5166,7 +5171,7 @@ ml.add('save_load_tensors', '''
         MlResult.Ok(back) -> n += back.len() + back[0].numel()
         MlResult.Err(e) -> n -= 1000
     }
-    if IO.delete_file(p).is_ok() {
+    if IO.remove(p).is_ok() {
         n += 1
     }
     return n
@@ -5179,7 +5184,7 @@ ml.add('save_load_module', '''
         return -1
     }
     var n = fail(model.save_to(p)) + fail(other.load_from(p))
-    if IO.delete_file(p).is_ok() {
+    if IO.remove(p).is_ok() {
         n += 1
     }
     return n
@@ -5225,7 +5230,7 @@ ml.add('archive_write_read', '''
         }
         MlResult.Err(e) -> n -= 2000
     }
-    if IO.delete_file(p).is_ok() {
+    if IO.remove(p).is_ok() {
         n += 1
     }
     return n

@@ -81,6 +81,9 @@ typedef struct {
     int              count;
     int              error_count;
     int              warning_count;
+    /* How often something was reported, the same error at the same place
+     * again included (which is not kept): never goes down. */
+    int              attempts;
 } Iron_DiagList;
 
 Iron_DiagList iron_diaglist_create(void);
@@ -771,6 +774,11 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_BORROW_GLOBAL_RACE       380   /* B7: a task writes a mutable global, or reads one a function writes, without a lock */
 #define IRON_ERR_BORROW_STRICT_CALL       381   /* strict: a call can reach a function that is not verified and not enforced */
 #define IRON_ERR_BORROW_SUMMARY           382   /* `//iron:summary` outside the standard library and library stubs; a malformed one, or one on a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` or `//iron:clashes` outside a library stub, or a `//iron:clashes` line that cannot be read */
+/* A value the library wants ended by a call: a JsonStream by finish()
+ * (analyzer/must_end.h, #3332). */
+#define IRON_ERR_MUST_END_OPEN            315   /* its life can end without the call */
+#define IRON_ERR_MUST_END_RESULT          316   /* what the call returns is not used */
+#define IRON_ERR_MUST_END_AFTER           317   /* it is used after the call, or ended by code that does not own it */
 #define IRON_ERR_BORROW_CONTRACT          390   /* a public function's body does more with its arguments, or has a lower stamp, than its contract in `iron.borrow` states */
 #define IRON_ERR_BORROW_CONTRACT_FILE     391   /* `iron.borrow` is malformed, unreadable, or (under `check`) out of date */
 /* Checked capabilities (analyzer/caps.h, manual 5.11). */
@@ -872,6 +880,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_WARN_BORROW_CONTRACT_STALE 625  /* `iron.borrow` is out of date (an error under `check`, E0391) */
 #define IRON_WARN_SIMD_EMULATED         630   /* lookup has only a scalar implementation for this target */
 #define IRON_WARN_INLINE_NOT_HONORED   631   /* `//iron:inline` on a function that calls itself: clang cannot inline it everywhere */
+#define IRON_WARN_LAYOUT_OVERRIDE      632   /* An explicit list layout changes the choice for an implementor. */
 
 /* Phase 28 ARENA-09 (Plan 28-03): arena-allocated type with a transitive
  * non-trivial destructor. A type warns if it (or a field whose type

@@ -81,6 +81,9 @@ typedef struct Iron_Type {
             /* Map[K, V]: the value type (elem is the key type). NULL for
              * every other object type. */
             struct Iron_Type          *elem2;
+            /* The items type of a shared [T, unordered] handle. Its
+             * __RcList[T] declaration is shared with ordered lists. */
+            struct Iron_Type          *unordered_items;
         } object;
 
         /* IRON_TYPE_INTERFACE */
@@ -315,6 +318,9 @@ bool iron_type_same_value(const Iron_Type *a, const Iron_Type *b);
 /* Stable spelling used in generated C identifiers. */
 const char *iron_type_for_mangling(const Iron_Type *t, Iron_Arena *a);
 const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a);
+/* For parsing a specialized template only. Includes the internal spelling
+ * of an optional function (#1643). */
+const char *iron_type_for_instance(const Iron_Type *t, Iron_Arena *a);
 
 /* Type category predicates */
 bool iron_type_is_void_pointer(const Iron_Type *t);
@@ -468,6 +474,9 @@ bool iron_type_name_is_runtime_provided(const char *name);
  * any other element type. A list written `[T]` may be in columns too: the
  * two are one type, and the list value carries its layout. */
 bool iron_type_list_in_columns(const Iron_Type *t);
+/* Whether a list of `elem` can be kept in columns at all: an object that is
+ * no table, set or channel and none the runtime declares. */
+bool iron_type_has_columns(const Iron_Type *elem);
 /* An interface type is the nocopy part of a value when one of its declared
  * implementors is or holds a nocopy object (#1341): adding such an
  * implementor makes the interface's values move-only program-wide. The

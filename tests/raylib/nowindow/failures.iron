@@ -1,0 +1,156 @@
+-- Why raylib refused an operation (#1888): each family of loaders and
+-- writers with a file that is missing, one that cannot be read, one of an
+-- unknown type and one that is damaged, and the starts of the window and of
+-- the sound device. The errors do not depend on the trace log, which is off.
+-- cases: images image_writers waves wave_writers fonts musics decompress window device animations
+
+import raylib
+import os
+import io
+
+func io_reason(e: IOError) -> String {
+    return match e {
+        IOError.NotFound(path) -> "not found {path}"
+        IOError.IsDirectory(path) -> "a directory {path}"
+        else -> "{e}"
+    }
+}
+
+func reason(e: RaylibError) -> String {
+    return match e {
+        RaylibError.File(cause) -> "File({io_reason(cause)})"
+        RaylibError.Unsupported(path, kind) -> "Unsupported({path}, {kind})"
+        RaylibError.Decode(path, what) -> "Decode({path}, {what})"
+        RaylibError.Platform(number, what, step) -> "Platform({number}, {what}, {step})"
+        RaylibError.Rejected(what) -> "Rejected({what})"
+        RaylibError.AudioDeviceInit(step, number) -> "AudioDeviceInit({step}, {number})"
+        else -> "{e}"
+    }
+}
+
+func shown[T](loaded: Result[T, RaylibError]) -> String {
+    return match loaded {
+        Result.Ok(_) -> "Ok"
+        Result.Err(e) -> reason(e)
+    }
+}
+
+func did(done: Result[Void, RaylibError]) -> String {
+    return match done {
+        Result.Ok(_) -> "Ok"
+        Result.Err(e) -> reason(e)
+    }
+}
+
+func main() -> Int32 {
+    Window.set_trace_log_level(TraceLogLevel.NONE)
+    val c = OS.env_or("IRON_RAYLIB_CASE", "")
+    val dir = OS.env_or("IRON_RAYLIB_WORK", ".")
+    val no_bytes: [UInt8] = []
+    val text: [UInt8] = [UInt8(110), UInt8(111), UInt8(116), UInt8(32), UInt8(97), UInt8(32), UInt8(102), UInt8(105), UInt8(108), UInt8(101)]
+    val none: [Int32] = []
+    if c == "images" {
+        println(shown(Image.load("no/such.png")))
+        println(shown(Image.load("tests")))
+        println(shown(Image.load("CMakeLists.txt")))
+        println(shown(Image.load("tests/raylib/assets/bad/huge.qoi")))
+        println(shown(Image.load_anim("no/such.gif")))
+        println(shown(Image.load_raw("no/such.raw", Int32(2), Int32(2), Int32(1), Int32(0))))
+        println(shown(Image.load_raw("tests/raylib/assets/good/page.png", Int32(4096), Int32(4096), Int32(1), Int32(0))))
+        println(shown(Image.load_from_memory(".png", no_bytes)))
+        println(shown(Image.load_from_memory(".png", text)))
+        println(shown(Image.load_from_memory(".doc", text)))
+        println(shown(Image.load_anim_from_memory(".gif", text)))
+        println(shown(Image.load("tests/raylib/assets/good/page.png")))
+    }
+    if c == "image_writers" {
+        val image = Image.color(Int32(4), Int32(4), RED)
+        val empty = Image.color(Int32(0), Int32(0), RED)
+        for kind in ["png", "bmp", "qoi", "raw", "h", "doc"] {
+            println("{kind}: {did(image.export("no/such/a.{kind}"))}")
+        }
+        println(did(image.export_as_code("no/such/a.h")))
+        println(did(empty.export("{dir}/iron_empty.png")))
+        println(shown(empty.export_to_memory(".png")))
+        println(shown(image.export_to_memory(".doc")))
+        println(shown(empty.load_colors()))
+        println(shown(empty.load_palette(Int32(4))))
+        println(shown(image.load_palette(Int32(0))))
+        for kind in ["png", "bmp", "qoi"] {
+            val file = "{dir}/iron_failures.{kind}"
+            println("{kind}: {did(image.export(file))}")
+            val back = Image.load(file).expect("the image just written")
+            println("{back.width}x{back.height} {back.get_color(Int32(3), Int32(3)).r}")
+            back.unload()
+        }
+    }
+    if c == "waves" {
+        println(shown(Wave.load("no/such.wav")))
+        println(shown(Wave.load("CMakeLists.txt")))
+        println(shown(Wave.load("tests/raylib/assets/bad/no_frames.wav")))
+        println(shown(Wave.load_from_memory(".wav", no_bytes)))
+        println(shown(Wave.load_from_memory(".wav", text)))
+        println(shown(Wave.load_from_memory(".doc", text)))
+    }
+    if c == "wave_writers" {
+        val wave = Wave.load("tests/assets/bounce.wav").expect("bounce.wav")
+        for kind in ["wav", "qoa", "raw", "doc"] {
+            println("{kind}: {did(wave.export("no/such/a.{kind}"))}")
+        }
+        println(did(wave.export_as_code("no/such/a.h")))
+        println(did(Files.export_data_as_code(text, "no/such/a.h")))
+        wave.unload()
+    }
+    if c == "fonts" {
+        println(shown(Font.load("no/such.ttf")))
+        println(shown(Font.load("CMakeLists.txt")))
+        println(shown(Font.load("tests/raylib/assets/bad/text.ttf")))
+        println(shown(Font.load_ex("no/such.ttf", Int32(16), none)))
+        println(shown(Font.from_memory(".ttf", text, Int32(16), none)))
+        println(shown(Font.from_memory(".doc", text, Int32(16), none)))
+        println(shown(Font.load_data(text, Int32(16), none, Int32(0))))
+        println(shown(Font.from_image(Image.color(Int32(0), Int32(0), RED), MAGENTA, Int32(65))))
+        println(shown(Font.from_image(Image.color(Int32(8), Int32(8), RED), MAGENTA, Int32(65))))
+    }
+    if c == "musics" {
+        -- No device: a wave can be read, a sound and a music cannot be made.
+        println(shown(Sound.load("tests/assets/bounce.wav")))
+        println(shown(Sound.load("no/such.wav")))
+        println(shown(Music.load("no/such.ogg")))
+        println(shown(Music.load("tests/assets/loop.ogg")))
+        println(shown(AudioStream.load(UInt32(48000), UInt32(32), UInt32(2))))
+        println(shown(AudioStream.load(UInt32(48000), UInt32(7), UInt32(2))))
+    }
+    if c == "decompress" {
+        val good = Files.compress(text)
+        println("{Files.decompress(good).expect("what compress made").len()}")
+        println(shown(Files.decompress(no_bytes)))
+        println(shown(Files.decompress(text)))
+        var short: [UInt8] = []
+        for i in range(good.len() - 1) { short.push(good[i]) }
+        println(shown(Files.decompress(short)))
+        -- A table with more codes than its lengths leave room for.
+        val table: [UInt8] = [UInt8(5), UInt8(224), UInt8(255), UInt8(255), UInt8(255), UInt8(255), UInt8(255), UInt8(255), UInt8(255), UInt8(255), UInt8(255), UInt8(255)]
+        println(shown(Files.decompress(table)))
+    }
+    if c == "window" {
+        -- The test runs with no DISPLAY.
+        println(did(Window.init(Int32(64), Int32(64), "no display")))
+        println("ready {Window.is_ready()} should close {Window.should_close()}")
+        println(did(Window.open_url("https://example.com/it's")))
+        println(did(Gamepad.set_mappings("")))
+    }
+    if c == "device" {
+        -- Whether there is a device depends on the machine.
+        val opened = Audio.init().is_ok()
+        println("{opened == Audio.is_ready()}")
+    }
+    if c == "animations" {
+        println(shown(ModelAnimation.load("no/such.glb")))
+        println(shown(ModelAnimation.load("CMakeLists.txt")))
+        println(shown(ModelAnimation.load("tests/raylib/assets/bad/magic_only.iqm")))
+        println("{ModelAnimation.load("tests/raylib/assets/good/square.glb").expect("a model that does not move").len()}")
+        println("{ModelAnimation.load("tests/raylib/assets/good/square.iqm").expect("a model that moves").len()}")
+    }
+    return Int32(0)
+}

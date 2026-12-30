@@ -16,6 +16,7 @@ func kind(e: MysqlError) -> String {
     return match e {
         MysqlError.Server(code, state, _) -> "Server {code} {state}"
         MysqlError.Network(class, _, _, _) -> "Network {class}"
+        MysqlError.Cancelled(_) -> "Cancelled"
         MysqlError.Tls(_, _) -> "Tls"
         MysqlError.Protocol(_) -> "Protocol"
         MysqlError.PacketTooLarge(_, _) -> "PacketTooLarge"
@@ -206,7 +207,7 @@ func run(url: String) -> Result[Void, MysqlError] {
             file_cfg.tls = MysqlTls.Disabled
             file_cfg.server_public_key = key_path
             check(refusal(Mysql.connect(file_cfg)) == "", "caching_sha2 full auth with server_public_key file: {refusal(Mysql.connect(file_cfg))}")
-            val _ = IO.delete_file(key_path)
+            val _ = IO.remove(key_path)
             -- A key file that cannot be read: InvalidArgument naming it.
             try admin.run("FLUSH PRIVILEGES")
             file_cfg.server_public_key = "/no/such/dir/iron_mysql_pubkey.pem"

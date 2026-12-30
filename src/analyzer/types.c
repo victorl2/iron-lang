@@ -630,7 +630,10 @@ bool iron_type_enum_has_equality(const Iron_Type *t) {
 
 /* ── Type to string ──────────────────────────────────────────────────────── */
 
-static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
+typedef enum { SPELL_DISPLAY, SPELL_ABI, SPELL_INSTANCE } TypeSpelling;
+
+static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, TypeSpelling form) {
+    bool abi = form == SPELL_ABI;
     if (!t) return "<null>";
 
     switch (t->kind) {
@@ -654,8 +657,9 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
         case IRON_TYPE_ERROR:   return "<error>";
 
         case IRON_TYPE_NULLABLE: {
-            const char *inner = type_spelling(t->nullable.inner, a, abi);
-            size_t len = strlen(inner) + 2; /* + '?' + '\0' */
+            const char *inner = type_spelling(t->nullable.inner, a, form);
+            bool fn = t->nullable.inner && t->nullable.inner->kind == IRON_TYPE_FUNC;
+            size_t len = strlen(inner) + (fn && form == SPELL_DISPLAY ? sizeof("optional ") : 2);
             char *buf = (char *)iron_arena_alloc(a, len, 1);
             /* HARD-09 REPLACE (CR-02, types.c:iron_type_to_string NULLABLE):
              * fall back to a stable static label so the analyzer can keep
@@ -664,7 +668,11 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
             /* A nullable pointer is spelled as written, `?*T`: `*T?` is a
              * pointer to a `T?`, and generic instances are parsed back from
              * this text (`Holder[?*Cell]` had a `*Cell?` field). */
-            if (!abi && t->nullable.inner && t->nullable.inner->kind == IRON_TYPE_PTR)
+            /* Distinguish an optional function from a function returning
+             * an optional, even as an argument of another instance. */
+            if (fn && form == SPELL_DISPLAY)
+                snprintf(buf, len, "optional %s", inner);
+            else if (fn || (!abi && t->nullable.inner && t->nullable.inner->kind == IRON_TYPE_PTR))
                 snprintf(buf, len, "?%s", inner);
             else
                 snprintf(buf, len, "%s?", inner);
@@ -677,23 +685,28 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
              * Not in mangled names (#1215): the wrapper's `items` field has
              * a type only once the instance is materialized, so a name built
              * before that and one built after named the same type twice. The
-             * wrapper's name is fixed when it is requested. */
-            if (!abi && t->rc.inner && t->rc.inner->kind == IRON_TYPE_OBJECT &&
+             * wrapper's name is fixed when it is requested. An unordered
+             * annotation already supplies its element type and must name
+             * a different generic instance from the ordered one (#1675). */
+            if (t->rc.inner && t->rc.inner->kind == IRON_TYPE_OBJECT &&
+                (!abi || t->rc.inner->object.unordered_items) &&
                 t->rc.inner->object.decl && t->rc.inner->object.decl->name &&
                 strncmp(t->rc.inner->object.decl->name, "__RcList__", 10) == 0 &&
                 t->rc.inner->object.decl->field_count > 0) {
                 Iron_Field *f0 = (Iron_Field *)t->rc.inner->object.decl->fields[0];
-                Iron_Type *lt = f0 ? f0->resolved_type : NULL;
+                Iron_Type *lt = t->rc.inner->object.unordered_items;
+                const char *attr = lt ? ", unordered" : "";
+                if (!lt && f0) lt = f0->resolved_type;
                 if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem) {
-                    const char *el = type_spelling(lt->array.elem, a, abi);
-                    size_t blen = strlen(prefix) + strlen(el) + sizeof(" []");
+                    const char *el = type_spelling(lt->array.elem, a, form);
+                    size_t blen = strlen(prefix) + strlen(el) + strlen(attr) + sizeof(" []");
                     char *b = (char *)iron_arena_alloc(a, blen, 1);
                     if (!b) return "<oom shared>";
-                    snprintf(b, blen, "%s [%s]", prefix, el);
+                    snprintf(b, blen, "%s [%s%s]", prefix, el, attr);
                     return b;
                 }
             }
-            const char *inner = type_spelling(t->rc.inner, a, abi);
+            const char *inner = type_spelling(t->rc.inner, a, form);
             /* A handle to an optional is not `shared T?`, the optional
              * handle (#1306): it is spelled with the parentheses. */
             bool paren = !abi && t->rc.inner && t->rc.inner->kind == IRON_TYPE_NULLABLE;
@@ -707,7 +720,7 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
 
         /* Phase 27 POL-08 (Plan 27-02): weak rc T rendering. */
         case IRON_TYPE_WEAK_RC: {
-            const char *inner = type_spelling(t->weak_rc.inner, a, abi);
+            const char *inner = type_spelling(t->weak_rc.inner, a, form);
             const char *prefix = abi ? "weak rc" : "weak";
             size_t len = strlen(prefix) + strlen(inner) + 2;
             char *buf = (char *)iron_arena_alloc(a, len, 1);
@@ -718,7 +731,7 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
 
         /* The enclosing nullable type supplies the optional prefix. */
         case IRON_TYPE_PTR: {
-            const char *inner = type_spelling(t->ptr.pointee, a, abi);
+            const char *inner = type_spelling(t->ptr.pointee, a, form);
             /* Reserve space for the unchecked qualifier and the terminator. */
             size_t len = strlen(inner) + 20;
             char *buf = (char *)iron_arena_alloc(a, len, 1);
@@ -732,12 +745,12 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
         case IRON_TYPE_SIMD: {
             char buf[64];
             snprintf(buf, sizeof(buf), "%s[%s, %u]", t->simd.mask ? "Mask" : "Simd",
-                     type_spelling(t->simd.elem, a, abi), t->simd.lanes);
+                     type_spelling(t->simd.elem, a, form), t->simd.lanes);
             return iron_arena_strdup(a, buf, strlen(buf));
         }
         case IRON_TYPE_VIEW: {
             if (iron_type_is_bytes(t)) return "Bytes";
-            const char *elem = type_spelling(t->view.elem, a, abi);
+            const char *elem = type_spelling(t->view.elem, a, form);
             size_t len = strlen(elem) + 12; /* "ViewMut[" + elem + "]" + NUL */
             char *buf = (char *)iron_arena_alloc(a, len, 1);
             if (!buf) return "<oom view>";
@@ -746,7 +759,7 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
         }
 
         case IRON_TYPE_ARRAY: {
-            const char *elem = type_spelling(t->array.elem, a, abi);
+            const char *elem = type_spelling(t->array.elem, a, form);
             /* Build into arena directly; estimate max size generously */
             size_t elem_len = strlen(elem);
             size_t buf_size = elem_len + 36; /* "[" + elem + "; <=" + number + "]" + NUL */
@@ -776,10 +789,10 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
             for (int i = 0; i < t->func.param_count; i++) {
                 if (i > 0)
                     pos = iron_sat_appendf(buf, pos, sizeof(buf), ", ");
-                const char *ps = type_spelling(t->func.param_types[i], a, abi);
+                const char *ps = type_spelling(t->func.param_types[i], a, form);
                 pos = iron_sat_appendf(buf, pos, sizeof(buf), "%s", ps);
             }
-            const char *rs = type_spelling(t->func.return_type, a, abi);
+            const char *rs = type_spelling(t->func.return_type, a, form);
             pos = iron_sat_appendf(buf, pos, sizeof(buf), ") -> %s", rs);
             size_t len = (size_t)pos + 1;
             char *out = (char *)iron_arena_alloc(a, len, 1);
@@ -804,8 +817,8 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
                 const char *on = t->object.decl->name;
                 if (strcmp(on, "IronTaskHandle") == 0) on = "Task";
                 if (t->object.elem) {
-                    const char *k = type_spelling(t->object.elem, a, abi);
-                    const char *v = t->object.elem2 ? type_spelling(t->object.elem2, a, abi) : NULL;
+                    const char *k = type_spelling(t->object.elem, a, form);
+                    const char *v = t->object.elem2 ? type_spelling(t->object.elem2, a, form) : NULL;
                     size_t n = strlen(on) + strlen(k) + (v ? strlen(v) + 2 : 0) + 3;
                     char *buf = (char *)iron_arena_alloc(a, n, 1);
                     if (!buf) return on;
@@ -832,7 +845,7 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
             for (int i = 0; i < t->enu.type_arg_count; i++) {
                 if (i > 0)
                     pos = iron_sat_appendf(buf, pos, sizeof(buf), ", ");
-                const char *as = type_spelling(t->enu.type_args[i], a, abi);
+                const char *as = type_spelling(t->enu.type_args[i], a, form);
                 pos = iron_sat_appendf(buf, pos, sizeof(buf), "%s", as);
             }
             pos = iron_sat_appendf(buf, pos, sizeof(buf), "]");
@@ -845,6 +858,17 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
         }
 
         case IRON_TYPE_GENERIC_PARAM:
+            /* A template's Result[T, E] and an instance with user types
+             * named T and E must have distinct keys, also inside composite
+             * arguments. A source type name cannot start with a digit. */
+            if (abi && t->generic_param.name) {
+                size_t n = strlen(t->generic_param.name);
+                char *out = iron_arena_alloc(a, n + 2, 1);
+                if (!out) return "<oom parameter>";
+                out[0] = '0';
+                memcpy(out + 1, t->generic_param.name, n + 1);
+                return out;
+            }
             return t->generic_param.name ? t->generic_param.name : "<T>";
 
         case IRON_TYPE_TUPLE: {
@@ -855,7 +879,7 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
             for (int i = 0; i < t->tuple.elem_count; i++) {
                 if (i > 0)
                     pos = iron_sat_appendf(buf, pos, sizeof(buf), ", ");
-                const char *es = type_spelling(t->tuple.elem_types[i], a, abi);
+                const char *es = type_spelling(t->tuple.elem_types[i], a, form);
                 pos = iron_sat_appendf(buf, pos, sizeof(buf), "%s",
                                        es ? es : "<null>");
                 if (pos >= (int)sizeof(buf) - 2) break;
@@ -873,7 +897,11 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
 }
 
 const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a) {
-    return type_spelling(t, a, false);
+    return type_spelling(t, a, SPELL_DISPLAY);
+}
+
+const char *iron_type_for_instance(const Iron_Type *t, Iron_Arena *a) {
+    return type_spelling(t, a, SPELL_INSTANCE);
 }
 
 const char *iron_type_to_string_as_checked(const Iron_Type *t, Iron_Arena *a) {
@@ -885,7 +913,7 @@ const char *iron_type_to_string_as_checked(const Iron_Type *t, Iron_Arena *a) {
 }
 
 const char *iron_type_for_mangling(const Iron_Type *t, Iron_Arena *a) {
-    return type_spelling(t, a, true);
+    return type_spelling(t, a, SPELL_ABI);
 }
 
 /* ── Type predicates ─────────────────────────────────────────────────────── */
@@ -943,14 +971,18 @@ void iron_type_set_program(const void *program) {
     iface_cache_forget();
 }
 
-/* The types on the way down to the one a walk is in. */
-typedef struct TypePath {
-    const Iron_Type       *type;
-    const struct TypePath *up;
-} TypePath;
+/* All visits in a walk answer the same question. In particular an
+ * interface in a held value asks about its implementors by value, even
+ * if we reached the interface through a container. That question starts
+ * a separate walk (iface_nocopy_cached). */
+typedef struct {
+    Iron_TypeSeen seen;
+    bool include_handles;
+    int through_containers;
+    bool in_impl;
+} NocopyWalk;
 
-static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
-                                    bool include_handles, int through_containers);
+static const Iron_Type *nocopy_part(const Iron_Type *t, NocopyWalk *walk);
 
 static bool object_names_iface(const Iron_ObjectDecl *od, const char *iface) {
     for (int j = 0; j < od->implements_count; j++)
@@ -1066,8 +1098,7 @@ bool iron_type_may_hold_list_of(const Iron_Type *t, const Iron_Type *elem) {
  * on a patch of it, in this program or a module it imports) that is or
  * holds a nocopy part; NULL when none does. */
 static const Iron_ObjectDecl *iface_nocopy_impl(const Iron_InterfaceDecl *iface,
-                                                const TypePath *up,
-                                                const Iron_Type **part, int through_containers) {
+                                               NocopyWalk *walk) {
     const Iron_Program *p = g_impl_program;
     if (!p || !iface || !iface->name) return NULL;
     int n = p->decl_count + p->prelude_decl_count;
@@ -1083,14 +1114,19 @@ static const Iron_ObjectDecl *iface_nocopy_impl(const Iron_InterfaceDecl *iface,
         memset(&probe, 0, sizeof(probe));
         probe.kind = IRON_TYPE_OBJECT;
         probe.object.decl = (Iron_ObjectDecl *)od;
-        const Iron_Type *r = od->is_nocopy ? NULL
-                           : nocopy_part(&probe, up, false, through_containers);
-        if (od->is_nocopy || r) {
-            if (part) *part = r;
-            return od;
-        }
+        if (od->is_nocopy || nocopy_part(&probe, walk)) return od;
     }
     return NULL;
+}
+
+/* A cached answer must cover the whole interface. Do not inherit visited
+ * types from the path that asked, or cache a partial answer inside a cycle. */
+static const Iron_ObjectDecl *iface_nocopy_walk(const Iron_InterfaceDecl *iface, int level) {
+    NocopyWalk walk = { .through_containers = level, .in_impl = true };
+    iron_seen_enter(&walk.seen, iface);
+    const Iron_ObjectDecl *r = iface_nocopy_impl(iface, &walk);
+    iron_seen_free(&walk.seen);
+    return r;
 }
 
 /* The answer per interface, for the declarations as they are: a generic
@@ -1111,8 +1147,7 @@ static void iface_cache_forget(void) {
     g_iface_cache_decls = 0;
 }
 
-static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *iface,
-                                                  const TypePath *up) {
+static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *iface) {
     const Iron_Program *p = g_impl_program;
     if (!p) return NULL;
     int n = p->decl_count + p->prelude_decl_count;
@@ -1123,7 +1158,7 @@ static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *ifac
     }
     for (size_t i = 0; i < g_iface_cache_n; i++)
         if (g_iface_cache[i].key == iface) return g_iface_cache[i].value;
-    const Iron_ObjectDecl *r = iface_nocopy_impl(iface, up, NULL, 0);
+    const Iron_ObjectDecl *r = iface_nocopy_walk(iface, 0);
     if (g_iface_cache_n == g_iface_cache_cap) {
         size_t cap = g_iface_cache_cap ? g_iface_cache_cap * 2 : 16;
         IfaceNocopyEntry *grown = realloc(g_iface_cache, cap * sizeof(*grown));
@@ -1139,14 +1174,12 @@ static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *ifac
 
 const struct Iron_ObjectDecl *iron_type_iface_nocopy_impl(const Iron_Type *iface) {
     if (!iface || iface->kind != IRON_TYPE_INTERFACE) return NULL;
-    TypePath here = { iface, NULL };
-    return iface_nocopy_cached(iface->interface.decl, &here);
+    return iface_nocopy_cached(iface->interface.decl);
 }
 
 const struct Iron_ObjectDecl *iron_type_iface_keeping_impl(const Iron_Type *iface) {
     if (!iface || iface->kind != IRON_TYPE_INTERFACE) return NULL;
-    TypePath here = { iface, NULL };
-    return iface_nocopy_impl(iface->interface.decl, &here, NULL, 2);
+    return iface_nocopy_walk(iface->interface.decl, 2);
 }
 
 const Iron_Type *iron_type_arena(const Iron_Type *t) {
@@ -1165,24 +1198,22 @@ const Iron_Type *iron_type_arena(const Iron_Type *t) {
  * implementors is or holds one (#1341): its values are move-only. The
  * parameter ABI (include_handles, iron_type_lent_part) leaves interfaces
  * out: an interface parameter stays a value the callee does not drop. */
-static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
-                                    bool include_handles, int through_containers) {
+static const Iron_Type *nocopy_part(const Iron_Type *t, NocopyWalk *walk) {
     if (!t) return NULL;
-    /* Recursive aggregate types are graphs, not trees.  The old depth limit
-     * expanded every payload branch before reaching depth 16, making enums
-     * such as A(T,T) / B(T,T) exponential. */
-    for (const TypePath *p = up; p; p = p->up)
-        if (p->type == t) return NULL;
-    TypePath here = { t, up };
+    /* A tuple can share its children too. Keep the recursion guard for
+     * wrappers that have no declaration of their own. */
+    if (t->kind == IRON_TYPE_TUPLE || t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_ARRAY) {
+        if (!iron_seen_enter(&walk->seen, t)) return NULL;
+    } else if (!iron_type_enter(&walk->seen, t)) return NULL;
     switch ((int)t->kind) {
         case IRON_TYPE_NULLABLE:
-            return nocopy_part(t->nullable.inner, &here, include_handles, through_containers);
+            return nocopy_part(t->nullable.inner, walk);
         case IRON_TYPE_ARRAY:
-            if (t->array.size < 0 && !t->array.is_bounded && !through_containers) return NULL;
-            return nocopy_part(t->array.elem, &here, include_handles, through_containers);
+            if (t->array.size < 0 && !t->array.is_bounded && !walk->through_containers) return NULL;
+            return nocopy_part(t->array.elem, walk);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++) {
-                const Iron_Type *r = nocopy_part(t->tuple.elem_types[i], &here, include_handles, through_containers);
+                const Iron_Type *r = nocopy_part(t->tuple.elem_types[i], walk);
                 if (r) return r;
             }
             return NULL;
@@ -1193,7 +1224,7 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
                 for (int k = 0; k < ev->payload_count; k++) {
                     const Iron_Type *r =
-                        nocopy_part(t->enu.variant_payload_types[v][k], &here, include_handles, through_containers);
+                        nocopy_part(t->enu.variant_payload_types[v][k], walk);
                     if (r) return r;
                 }
             }
@@ -1202,12 +1233,10 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
             if (!t->object.decl) return NULL;
             Iron_ObjectDecl *od = t->object.decl;
             if (od->is_nocopy) return t;
-            if (through_containers && t->object.elem && od->name &&
+            if (walk->through_containers && t->object.elem && od->name &&
                 (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0)) {
-                const Iron_Type *r = nocopy_part(t->object.elem, &here,
-                                                 include_handles, through_containers);
-                return r ? r : nocopy_part(t->object.elem2, &here,
-                                           include_handles, through_containers);
+                const Iron_Type *r = nocopy_part(t->object.elem, walk);
+                return r ? r : nocopy_part(t->object.elem2, walk);
             }
             for (int i = 0; i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
@@ -1215,31 +1244,28 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
                  * owner, as one that holds a lock has (#1872). */
                 const Iron_Type *r = f ? iron_type_arena(f->resolved_type) : NULL;
                 if (r) return r;
-                r = f ? nocopy_part(f->resolved_type, &here, include_handles,
-                                    through_containers) : NULL;
+                r = f ? nocopy_part(f->resolved_type, walk) : NULL;
                 if (r) return r;
             }
             return NULL;
         }
-        case IRON_TYPE_INTERFACE: {
-            if (include_handles || !t->interface.decl) return NULL;
-            bool nested = false;
-            for (const TypePath *p = up; p; p = p->up)
-                if (p->type->kind == IRON_TYPE_INTERFACE) {
-                    if (p->type->interface.decl == t->interface.decl) return NULL;
-                    nested = true;
-                }
-            /* (level 2: an implementor that keeps the part in a list, a
-             * map or a set counts as well, #2400; not cached, the cache
-             * answers for the part held by value) */
-            if (nested || through_containers == 2)
-                return iface_nocopy_impl(t->interface.decl, &here, NULL,
-                                         through_containers == 2 ? 2 : 0) ? t : NULL;
-            return iface_nocopy_cached(t->interface.decl, &here) ? t : NULL;
-        }
+        case IRON_TYPE_INTERFACE:
+            if (walk->include_handles || !t->interface.decl) return NULL;
+            /* Level 2 follows containers in implementors too (#2400).
+             * Only the by-value answer belongs in the cache. */
+            if (walk->in_impl || walk->through_containers == 2)
+                return iface_nocopy_impl(t->interface.decl, walk) ? t : NULL;
+            return iface_nocopy_cached(t->interface.decl) ? t : NULL;
         default:
             return NULL;
     }
+}
+
+static const Iron_Type *find_nocopy_part(const Iron_Type *t, bool include_handles, int level) {
+    NocopyWalk walk = { .include_handles = include_handles, .through_containers = level };
+    const Iron_Type *r = nocopy_part(t, &walk);
+    iron_seen_free(&walk.seen);
+    return r;
 }
 
 /* A type that holds an interface value by value (an object field, a tuple
@@ -1687,15 +1713,15 @@ bool iron_type_reaches_builder(const Iron_Type *t) {
 }
 
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t) {
-    return nocopy_part(t, NULL, false, 0);
+    return find_nocopy_part(t, false, 0);
 }
 
 const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t) {
-    return nocopy_part(t, NULL, false, 1);
+    return find_nocopy_part(t, false, 1);
 }
 
 const Iron_Type *iron_type_kept_nocopy_part(const Iron_Type *t) {
-    return nocopy_part(t, NULL, false, 2);
+    return find_nocopy_part(t, false, 2);
 }
 
 bool iron_type_name_is_runtime_provided(const char *name) {
@@ -1724,7 +1750,10 @@ bool iron_type_list_in_columns(const Iron_Type *t) {
     if (!t || t->kind != IRON_TYPE_ARRAY || t->array.layout_hint != 1 || t->array.size >= 0 ||
         t->array.is_bounded)
         return false;
-    const Iron_Type *e = t->array.elem;
+    return iron_type_has_columns(t->array.elem);
+}
+
+bool iron_type_has_columns(const Iron_Type *e) {
     if (!e || e->kind != IRON_TYPE_OBJECT || !e->object.decl) return false;
     const char *name = e->object.decl->name;
     if (iron_type_name_is_runtime_provided(name)) return false;
@@ -1735,7 +1764,7 @@ bool iron_type_list_in_columns(const Iron_Type *t) {
 /* Reference-counted resource handles also lend at a parameter boundary.
  * Their separate closure-capture convention retains a handle instead. */
 const Iron_Type *iron_type_lent_part(const Iron_Type *t) {
-    return nocopy_part(t, NULL, true, 0);
+    return find_nocopy_part(t, true, 0);
 }
 
 bool iron_type_lends_plain(const Iron_Type *t) {

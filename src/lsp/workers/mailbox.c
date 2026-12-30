@@ -1,21 +1,8 @@
 /* Phase 2 Plan 05 Task 01 (CORE-14, CORE-15) -- Coalescing mailbox impl.
  *
- * See mailbox.h for the contract. Slot layout:
- *
- *   struct IronLsp_Mailbox {
- *     iron_mutex_t  lock;
- *     iron_cond_t   cond;
- *     _Atomic bool  shutdown_flag;   // lock-free shutdown-pending check
- *     bool          compile_has;     // slot occupancy bits (under lock)
- *     bool          pull_has;
- *     bool          shutdown_has;
- *     IronLsp_MailboxMsg compile;    // replace-in-place on post_compile
- *     IronLsp_MailboxMsg pull;
- *   };
- *
- * Dequeue priority: SHUTDOWN > PULL > COMPILE. We always drain every
- * pending item before returning NONE -- but dequeue blocks until at
- * least one slot is occupied, so it never actually returns NONE.
+ * Shutdown is immediate. A compile stays in its slot until the edit
+ * burst ends or the maximum delay expires. In the meantime diagnostic
+ * pulls can run without restarting either timer.
  *
  * All synchronization uses the IRON_MUTEX_* / IRON_COND_* macros from
  * src/runtime/iron_runtime.h. This mirrors the writer queue pattern in
@@ -26,6 +13,11 @@
 
 #include <stdlib.h>
 #include <string.h>
+
+/* Allow a short pause for typing, but no more than four such intervals
+ * from the first edit, even when edits keep arriving. */
+#define ILSP_DEBOUNCE_MS 150
+#define ILSP_MAX_DEBOUNCE_MS (4 * ILSP_DEBOUNCE_MS)
 
 struct IronLsp_Mailbox {
     iron_mutex_t        lock;
@@ -39,6 +31,8 @@ struct IronLsp_Mailbox {
     bool                pull_has;
     bool                shutdown_has;
 
+    Iron_Deadline       quiet;
+    Iron_Deadline       limit;
     IronLsp_MailboxMsg  compile;
     IronLsp_MailboxMsg  pull;
 };
@@ -75,6 +69,9 @@ void ilsp_mailbox_post_compile(IronLsp_Mailbox *m,
     /* Replace-in-place: if a COMPILE is already pending, overwrite the
      * version and cancel_flag. The previous cancel_flag pointer is owned
      * by the cancel registry (not us), so we do NOT free it. */
+    if (!m->compile_has)
+        m->limit = Iron_deadline_from_timeout_ms(ILSP_MAX_DEBOUNCE_MS);
+    m->quiet = Iron_deadline_from_timeout_ms(ILSP_DEBOUNCE_MS);
     m->compile.kind            = ILSP_MSG_COMPILE;
     m->compile.version         = version;
     m->compile.cancel_flag     = cancel_flag;
@@ -135,42 +132,40 @@ IronLsp_MailboxMsg ilsp_mailbox_dequeue(IronLsp_Mailbox *m) {
     if (!m) { out.kind = ILSP_MSG_NONE; return out; }
 
     IRON_MUTEX_LOCK(m->lock);
-    while (!m->shutdown_has && !m->pull_has && !m->compile_has) {
-        IRON_COND_WAIT(m->cond, m->lock);
-    }
-    /* Priority: SHUTDOWN > PULL > COMPILE. */
-    if (m->shutdown_has) {
-        out.kind = ILSP_MSG_SHUTDOWN;
-        out.version = 0;
-        out.cancel_flag = NULL;
-        out.pull_request_id = NULL;
-        m->shutdown_has = false;
-    } else if (m->pull_has) {
-        out = m->pull;   /* transfers ownership of pull_request_id to caller */
-        m->pull.pull_request_id = NULL;
-        m->pull_has = false;
-    } else {
-        out = m->compile;
-        m->compile_has = false;
+    for (;;) {
+        if (m->shutdown_has) {
+            out.kind = ILSP_MSG_SHUTDOWN;
+            m->shutdown_has = false;
+            break;
+        }
+        int wait_ms = 0;
+        if (m->compile_has) {
+            Iron_Deadline due = m->quiet.deadline_mono_ms < m->limit.deadline_mono_ms
+                ? m->quiet : m->limit;
+            wait_ms = Iron_deadline_remaining_ms(due);
+            if (!wait_ms) {
+                out = m->compile;
+                m->compile_has = false;
+                break;
+            }
+        }
+        if (m->pull_has) {
+            out = m->pull;
+            m->pull.pull_request_id = NULL;
+            m->pull_has = false;
+            break;
+        }
+        /* Recheck all slots under the lock after every wake. A pull can
+         * be withdrawn, or a wake can have no corresponding post. */
+        if (!m->compile_has) {
+            IRON_COND_WAIT(m->cond, m->lock);
+        } else if (iron_cond_timedwait_ms(&m->cond, &m->lock, wait_ms) == IRON_TIMEDWAIT_ERROR) {
+            /* A failed wait must not strand the compile or spin. */
+            m->limit = Iron_deadline_from_timeout_ms(0);
+        }
     }
     IRON_MUTEX_UNLOCK(m->lock);
     return out;
-}
-
-int ilsp_mailbox_timedwait_ms(IronLsp_Mailbox *m, int timeout_ms) {
-    if (!m) return -1;
-    int rc;
-    IRON_MUTEX_LOCK(m->lock);
-    /* Already have an item? Return OK immediately (caller should
-     * re-dequeue). This matches the debounce semantics: a post that
-     * arrived while we were transitioning wakes us "instantly". */
-    if (m->shutdown_has || m->pull_has || m->compile_has) {
-        IRON_MUTEX_UNLOCK(m->lock);
-        return IRON_TIMEDWAIT_OK;
-    }
-    rc = iron_cond_timedwait_ms(&m->cond, &m->lock, timeout_ms);
-    IRON_MUTEX_UNLOCK(m->lock);
-    return rc;
 }
 
 bool ilsp_mailbox_shutdown_pending(const IronLsp_Mailbox *m) {

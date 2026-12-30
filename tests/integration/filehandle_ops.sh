@@ -46,6 +46,8 @@ func describe(e: IOError) -> String {
         IOError.TooLarge(path, limit) -> { return "TooLarge({path}, {limit})" }
         IOError.DiskFull(path, written) -> { return "DiskFull({path}, {written})" }
         IOError.Closed(path) -> { return "Closed({path})" }
+        IOError.Changed(path) -> { return "Changed({path})" }
+        IOError.Unsupported(path) -> { return "Unsupported({path})" }
         IOError.Other(path, number, message) -> { return "Other({path}, {number}, {message})" }
     }
 }
@@ -524,7 +526,7 @@ diff -u --strip-trailing-cr want.txt out.txt || { echo "FAIL: lines"; exit 1; }
 
 -- The descriptors this process has open (Linux), or -1.
 func open_descriptors() -> Int {
-    match IO.list_files("/proc/self/fd") {
+    match IO.list_dir("/proc/self/fd") {
         Result.Ok(names) -> { return names.len() }
         Result.Err(_) -> { return -1 }
     }

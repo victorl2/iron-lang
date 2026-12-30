@@ -10,11 +10,18 @@
 
 Category: [Lifecycle](#lifecycle) · raylib: `InitWindow(w, h, title)`
 
-Opens the window, creates the GL context. Must be called once at program start.
+Opens the window, creates the GL context. Must be called once at program start.<!-- unreleased --> Returns `Result[Void, RaylibError]`: `Platform(number, description, step)` when the window cannot be opened.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+Window.init(800, 600, "Iron Pong").expect("Window.init")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 Window.init(800, 600, "Iron Pong")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1928) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
@@ -116,11 +123,25 @@ Window.maximize()
 
 Category: [State toggles](#state-toggles) · raylib: `SetWindowState / ClearWindowState / IsWindowState`
 
-Set or clear one or more `ConfigFlags` bits at runtime.
+<!-- unreleased -->Set or clear a list of `ConfigFlags` at runtime; the others stay as they are. `is_state` asks for one flag.<!-- /unreleased --><!-- released: Set or clear one or more `ConfigFlags` bits at runtime. -->
 
-```iron
+<!-- released:
+```released iron
 Window.set_state(ConfigFlags.WINDOW_RESIZABLE)
 ```
+-->
+
+<!-- unreleased -->
+```iron
+Window.set_state([ConfigFlags.WINDOW_RESIZABLE, ConfigFlags.WINDOW_TOPMOST])
+```
+<!-- /unreleased -->
+
+<!-- unreleased -->
+```iron
+Window.set_state([ConfigFlags.WINDOW_RESIZABLE, ConfigFlags.WINDOW_TOPMOST])
+```
+<!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1957) · [ConfigFlags reference](/raylib/reference/enums.html#configflags)
 
@@ -132,10 +153,18 @@ Category: [Properties](#properties) · raylib: `SetWindowIcon`
 
 Set the window title bar icon. Image format must be `UNCOMPRESSED_R8G8B8A8`.
 
+<!-- unreleased -->
 ```iron
+val icon = Image.load("icon.png").expect("Image.load")
+Window.set_icon(icon)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val icon = Image.load("icon.png")
 Window.set_icon(icon)
 ```
+-->
 
 <!-- unreleased -->
 `Window.set_icons(images: [Image])` (`SetWindowIcons`) gives the same icon in several sizes, 16 to 256 pixels wide, and the system takes the one that fits the title bar, the task bar or the window switcher. Images of another format, or that did not load, are left out; with none left the window has its default icon.
@@ -196,7 +225,7 @@ Window.set_opacity(Float32(0.9))
 
 Category: [Properties](#properties) · raylib: `SetWindowMonitor`
 
-Move window to monitor index (0-based).
+Move window to monitor index (0-based).<!-- unreleased --> A number that is no monitor stops the program.<!-- /unreleased -->
 
 ```iron
 Window.set_monitor(Int32(1))
@@ -262,7 +291,7 @@ val n = Window.get_monitor_count()
 
 Category: [Monitors](#monitors) · raylib: `GetMonitor*`
 
-Per-monitor metadata by index. `get_monitor_position` returns `Vector2`; physical w/h are in mm; refresh rate in Hz.
+Per-monitor metadata by index. `get_monitor_position` returns `Vector2`; physical w/h are in mm; refresh rate in Hz.<!-- unreleased --> Each returns an optional value, `null` for a number that is no monitor and for what the system does not know.<!-- /unreleased -->
 
 ```iron
 val pos = Window.get_monitor_position(Int32(0))
@@ -277,7 +306,7 @@ val name = Window.get_monitor_name(Int32(0))
 
 Category: [Clipboard](#clipboard) · raylib: `GetClipboardText / SetClipboardText / GetClipboardImage`
 
-OS clipboard access. Text is UTF-8; image is a screenshot-style `Image` that must be `Image.unload(...)`'d after use.
+OS clipboard access. Text is UTF-8; image is a screenshot-style `Image` that must be `Image.unload(...)`'d after use.<!-- unreleased --> `get_clipboard_text` returns `String?` and `get_clipboard_image` returns `Image?`: `null` when the clipboard holds nothing of the kind.<!-- /unreleased -->
 
 ```iron
 Window.set_clipboard_text("copied!")
@@ -317,12 +346,28 @@ Window.hide_cursor()
 
 Category: [Config](#events) · raylib: `SetConfigFlags / SetTraceLogLevel`
 
-Window hints to apply on next `Window.init()`. Trace log threshold (default `INFO`).
+Window hints to apply on next `Window.init()`.<!-- unreleased --> Calls add up.<!-- /unreleased --> Trace log threshold (default `INFO`).
 
-```iron
+<!-- released:
+```released iron
 Window.set_config_flags(ConfigFlags.MSAA_4X_HINT)
 Window.set_trace_log_level(TraceLogLevel.WARNING)
 ```
+-->
+
+<!-- unreleased -->
+```iron
+Window.set_config_flags([ConfigFlags.MSAA_4X_HINT, ConfigFlags.WINDOW_HIGHDPI])
+Window.set_trace_log_level(TraceLogLevel.WARNING)
+```
+<!-- /unreleased -->
+
+<!-- unreleased -->
+```iron
+Window.set_config_flags([ConfigFlags.MSAA_4X_HINT, ConfigFlags.WINDOW_HIGHDPI])
+Window.set_trace_log_level(TraceLogLevel.WARNING)
+```
+<!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2021) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
@@ -397,13 +442,22 @@ Window.wait_time(0.016)  -- 16 ms (~60 FPS)
 
 Category: [Misc](#misc) · raylib: `TakeScreenshot`
 
-Save current framebuffer to a PNG file.
+Save current framebuffer to a PNG file.<!-- unreleased --> Returns `Result[Void, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+if Keyboard.is_pressed(KeyboardKey.F12) {
+    Window.take_screenshot("screen.png").expect("Window.take_screenshot")
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 if Keyboard.is_pressed(KeyboardKey.F12) {
     Window.take_screenshot("screen.png")
 }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2017) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
@@ -411,12 +465,20 @@ if Keyboard.is_pressed(KeyboardKey.F12) {
 
 Category: [Misc](#misc) · raylib: `LoadImageFromScreen`
 
-Capture framebuffer as an in-memory `Image`. Remember to `Image.unload(img)`.
+Capture framebuffer as an in-memory `Image`. Remember to `Image.unload(img)`.<!-- unreleased --> Returns `Result[Image, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val shot = Window.load_image_from_screen().expect("Window.load_image_from_screen")
+Image.unload(shot)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val shot = Window.load_image_from_screen()
 Image.unload(shot)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2019) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
@@ -424,11 +486,18 @@ Image.unload(shot)
 
 Category: [Misc](#misc) · raylib: `OpenURL`
 
-Open URL in the system default browser.
+Open URL in the system default browser.<!-- unreleased --> Returns `Result[Void, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+Window.open_url("https://ironlang.dev/raylib/").expect("Window.open_url")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 Window.open_url("https://ironlang.dev/raylib/")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2050) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 

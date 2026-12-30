@@ -166,6 +166,45 @@ static Iron_Node *get_first_stmt(Iron_Program *prog) {
     return body->stmts[0];
 }
 
+/* Each expression is checked as a value, including the arguments of a
+ * constructor and of a list method (#2253). */
+void test_type_names_in_value_positions(void) {
+    const char *src =
+        "object P { val x: Int }\n"
+        "func id(x: Int) -> Int { return x }\n"
+        "func show(p: P) { println(\"{p.x}\") }\n"
+        "func main() {\n"
+        "    var xs: [Int] = []\n"
+        "    println(\"{id(Int)}\")\n"
+        "    show(P)\n"
+        "    val b = [Int]\n"
+        "    val (a, n) = (Int, 1)\n"
+        "    val p = P(Int)\n"
+        "    xs.push(Int)\n"
+        "    println(\"{xs[Int]}\")\n"
+        "    if Bool { println(\"x\") }\n"
+        "    val f = P.x\n"
+        "    xs[Int] = 0\n"
+        "    val s = xs[0..Int]\n"
+        "    while Bool { break }\n"
+        "    val k = [Kind]\n"
+        "    val v = [Named]\n"
+        "}\n"
+        "enum Kind { A, B }\n"
+        "interface Named { func value() -> Int }\n";
+    parse_and_resolve(src);
+    for (int line = 6; line <= 19; line++) {
+        int found = 0;
+        for (int i = 0; i < g_diags.count; i++) {
+            const Iron_Diagnostic *d = &g_diags.items[i];
+            if (d->code == IRON_ERR_TYPE_MISMATCH && (int)d->span.line == line &&
+                strstr(d->message, "is a type, not a value"))
+                found++;
+        }
+        TEST_ASSERT_EQUAL_INT(1, found);
+    }
+}
+
 /* ── Test 1: val x = 42  =>  declared_type = IRON_TYPE_INT ─────────────── */
 
 void test_infer_int_literal(void) {
@@ -717,6 +756,40 @@ static int count_error_at(int code, uint32_t *line, uint32_t *col) {
         n++;
     }
     return n;
+}
+
+/* #1696: follow the same parameter through different payloads, including
+ * a cycle that comes back to its position only after two substitutions. */
+void test_enum_arguments_grow_through_other_enums(void) {
+    parse_and_resolve(
+        "enum Opt[T] { None, Some(T) }\n"
+        "enum N[T] { Leaf(T), More(M[Opt[T]]) }\n"
+        "enum M[U] { Last(U), Loop(N[U]) }\n"
+        "func main() { val a = N.Leaf(1) }\n");
+    uint32_t line = 0;
+    TEST_ASSERT_EQUAL_INT(1, count_error_at(IRON_ERR_CIRCULAR_TYPE, &line, NULL));
+    TEST_ASSERT_EQUAL_UINT32(3, line);
+}
+
+void test_enum_arguments_grow_across_positions(void) {
+    parse_and_resolve(
+        "enum N[T,U] { Leaf(T,U), More(N[U,[T]]) }\n"
+        "func main() { val a: N[Int,Bool] = N.Leaf(1,true) }\n");
+    TEST_ASSERT_EQUAL_INT(1, count_error_at(IRON_ERR_CIRCULAR_TYPE, NULL, NULL));
+}
+
+void test_enum_arguments_can_change_without_growing(void) {
+    parse_and_resolve(
+        "enum Opt[T] { None, Some(T) }\n"
+        "enum Fixed[T] { F(T), Next(Fixed[Opt[Int]]) }\n"
+        "enum Swap[T,U] { S(T,U), Again([Swap[U,T]]) }\n"
+        "enum Keep[T,U] { K(T,U), More(Keep[Opt[U],U]) }\n"
+        "func main() {\n"
+        "  val a: Fixed[Int] = Fixed.F(1)\n"
+        "  val b: Swap[Int,Bool] = Swap.S(1,true)\n"
+        "  val c: Keep[Int,Int] = Keep.K(1,2)\n"
+        "}\n");
+    TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
 }
 
 /* #1814: an assignment target that is not a variable, a field or an
@@ -4202,9 +4275,62 @@ void test_v96_int_plus_int_unchanged_no_string_concat_bit(void) {
 
 /* ── main ─────────────────────────────────────────────────────────────────── */
 
+/* An error in the type of a loop's source must not make the loop
+ * variable an Int and turn every subscript into another error (#1742). */
+void test_blocks_unknown_type(void) {
+    parse_and_resolve(
+        "func main() {\n"
+        "    val bytes: [UInt8] = [1, 2, 3, 4]\n"
+        "    for block in bytes.view().blocks[Nope](0) {\n"
+        "        println(\"{block[0]}\")\n"
+        "    }\n"
+        "}\n");
+    TEST_ASSERT_TRUE(has_error_msg_substring("unknown type 'Nope'"));
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+}
+
+void test_blocks_unknown_lane(void) {
+    parse_and_resolve(
+        "func read(bytes: Bytes) {\n"
+        "    for block in bytes.blocks[Simd[Missing, 16]](0) {\n"
+        "        println(\"{block[0]} {block[1]}\")\n"
+        "    }\n"
+        "}\n");
+    TEST_ASSERT_TRUE(has_error_msg_substring("unknown type 'Missing'"));
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+}
+
+void test_blocks_wrong_lane(void) {
+    parse_and_resolve(
+        "func read(bytes: Bytes) {\n"
+        "    for block in bytes.blocks[Simd[Int8, 16]](0) {\n"
+        "        println(\"{block[0]}\")\n"
+        "    }\n"
+        "}\n");
+    TEST_ASSERT_TRUE(has_error(IRON_ERR_ARG_TYPE));
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+}
+
+void test_blocks_index_checked_when_type_is_known(void) {
+    parse_and_resolve(
+        "func read(bytes: Bytes) {\n"
+        "    for block in bytes.blocks[Simd[UInt8, 16]](0) {\n"
+        "        println(\"{block[0]}\")\n"
+        "    }\n"
+        "    for i in range(2) { println(\"{i[0]}\") }\n"
+        "}\n");
+    TEST_ASSERT_TRUE(has_error_msg_substring("cannot index a value of type 'Int'"));
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
+    RUN_TEST(test_blocks_unknown_type);
+    RUN_TEST(test_blocks_unknown_lane);
+    RUN_TEST(test_blocks_wrong_lane);
+    RUN_TEST(test_blocks_index_checked_when_type_is_known);
+    RUN_TEST(test_type_names_in_value_positions);
     RUN_TEST(test_infer_int_literal);
     RUN_TEST(test_infer_float_literal);
     RUN_TEST(test_infer_bool_literal);
@@ -4239,6 +4365,9 @@ int main(void) {
     RUN_TEST(test_int32_explicit_cast_no_error);
     RUN_TEST(test_tc_adt_enum_construct_type);
     RUN_TEST(test_tc_adt_enum_construct_arity_error);
+    RUN_TEST(test_enum_arguments_grow_through_other_enums);
+    RUN_TEST(test_enum_arguments_grow_across_positions);
+    RUN_TEST(test_enum_arguments_can_change_without_growing);
     RUN_TEST(test_tc_nested_pattern_arity_error);
     RUN_TEST(test_tc_top_pattern_arity_error_once);
     RUN_TEST(test_tc_adt_exhaustive_error);

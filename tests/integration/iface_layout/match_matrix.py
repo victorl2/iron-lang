@@ -27,6 +27,12 @@ The two layouts print the same and end the same way. A part with a `drop`
 block of a `nocopy` object that is released under the reader stops the
 program before the block runs.
 
+An arm that reads its binding after a method changed a value that cannot be
+copied where it lies is refused in every build (E0377, #2584). Those
+programs must be refused, and are then built with `--no-borrow-check` and
+held to the same: what the run time does for them must not depend on the
+layout either, because the checker does not follow every change (#3844).
+
   match_matrix.py IRONC WORK [--only A,B] [--flags F] [-j N] [--vg]
                   [--kinds A,B] [--all]
 """
@@ -162,13 +168,25 @@ func peekw(s: Wide, i: Int) -> Int {{
 '''
 
 
+def refused(case):
+    """The arm reads its binding after its value was changed inside (#2584)."""
+    return (case[1] != 'armquiet' and case[2] in ('lock', 'nocopy', 'nocopyplain') and
+            case[3] in ('rename', 'bump', 'swap'))
+
+
 def run_one(ironc, work, case, flags, vg):
     tag = '_'.join(case)
     src = os.path.join(work, tag + '.iron')
     with open(src, 'w') as f:
         f.write(program(*case))
     exe = os.path.join(work, tag + '.bin')
-    p = subprocess.run([ironc, 'build', src, '-o', exe] + flags, capture_output=True, text=True, timeout=900, cwd=work)
+    mode = '--borrow-check=off'
+    if refused(case):
+        p = subprocess.run([ironc, 'check', mode, src], capture_output=True, text=True, timeout=900, cwd=work)
+        if p.returncode == 0 or 'E0377' not in p.stderr + p.stdout or 'as it was matched' not in p.stderr + p.stdout:
+            return tag, 'is not refused with E0377'
+        mode = '--no-borrow-check'
+    p = subprocess.run([ironc, 'build', mode, src, '-o', exe] + flags, capture_output=True, text=True, timeout=900, cwd=work)
     if p.returncode != 0:
         msg = (p.stdout + p.stderr).strip().splitlines()
         return tag, 'does not build: ' + (next((l for l in msg if 'error' in l), msg[-1] if msg else '?'))[:140]
@@ -202,7 +220,9 @@ def main():
     for b in bases:
         o, p = (res['_'.join(b + (l,))] for l in ('only', 'spare'))
         why = None
-        if 'does not build' in o + p or 'MEMERR' in o + p:
+        if 'is not refused' in o + p:
+            why = 'is not refused with E0377'
+        elif 'does not build' in o + p or 'MEMERR' in o + p:
             why = 'does not build, or a memory error'
         elif o != p:
             why = 'the layouts differ'
@@ -217,7 +237,7 @@ def main():
         print(f'iface_layout_match_matrix FAILED ({bad} of {len(bases)})')
         return 1
     print(f'iface_layout_match_matrix OK ({len(bases)} combinations in two layouts, {stopped} stop before a '
-          f'drop block runs)')
+          f'drop block runs, {sum(map(refused, bases))} are refused and built without the checker)')
     return 0
 
 

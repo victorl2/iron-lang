@@ -10,6 +10,7 @@
 
 #include "stdlib/iron_raylib.h"
 #include "raylib/raylib.h"
+#include "raylib/raymath.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -38,7 +39,7 @@ static bool use_image(struct Iron_Image image, int frames) {
         }
         read_bytes(image._data, size * (size_t)frames);
         struct Iron_Image copy = Iron_image_copy(image);
-        Iron_texture_unload(Iron_image_to_texture(copy));
+        Iron_texture_unload(Iron_image__to_texture(copy));
         Iron_image_unload(copy);
     } else if (image._data || image.width || image.height) {
         fprintf(stderr, "an image that did not load is %dx%d, format %d, %d levels\n",
@@ -76,8 +77,7 @@ static bool use_glyphs(Iron_List_Iron_GlyphInfo glyphs) {
 static bool use_music(struct Iron_Music music) {
     bool valid = Iron_music_is_valid(music);
     if (valid) {
-        Iron_Result_void_AudioError played = Iron_music_play(music);
-        if (played.tag == Iron_Result_void_AudioError_TAG_Ok) {
+        if (Iron_music__play(music)) {
             for (int i = 0; i < 3; i++) {
                 Iron_music_seek(music, (float)i / 100);
                 Iron_music_update(music);
@@ -88,6 +88,55 @@ static bool use_music(struct Iron_Music music) {
     }
     Iron_music_unload(music);
     return valid;
+}
+
+/* Draws the model, posed by each of the animations of its file. */
+static bool use_model(Iron_String name) {
+    struct Iron_Model model = Iron_model__load(name);
+    /* Not is_valid(): it looks for buffers on the GPU, and the software renderer has none. */
+    bool valid = model.meshCount > 0 && model._meshes;
+    if (Iron_model_is_valid(model)) asset_sum++;
+    const struct Iron_Color white = {255, 255, 255, 255};
+    if (valid) {
+        /* The software renderer turns positions into int without a look at them. */
+        bool near = true;
+        const Mesh *meshes = (const Mesh *)model._meshes;
+        for (int i = 0; i < model.meshCount; i++) {
+            Mesh mesh = meshes[i];
+            size_t n = (size_t)mesh.vertexCount;
+            for (size_t v = 0; mesh.vertices && v < n * 3; v++) near &= mesh.vertices[v] > -1000 && mesh.vertices[v] < 1000;
+            if (mesh.vertices) read_bytes(mesh.vertices, n * 12);
+            if (mesh.normals) read_bytes(mesh.normals, n * 12);
+            if (mesh.texcoords) read_bytes(mesh.texcoords, n * 8);
+            if (mesh.texcoords2) read_bytes(mesh.texcoords2, n * 8);
+            if (mesh.tangents) read_bytes(mesh.tangents, n * 16);
+            if (mesh.colors) read_bytes(mesh.colors, n * 4);
+            /* It reads the corners of every triangle. */
+            Ray ray = {{0.25f, 0.25f, 9}, {0, 0, -1}};
+            if (GetRayCollisionMesh(ray, mesh, MatrixIdentity()).hit) asset_sum++;
+        }
+        if (Iron_model_bounding_box(model).max.x > 1) asset_sum++;
+        if (near) Iron_model_draw(model, (struct Iron_Vector3){0, 0, 0}, 1, white);
+    }
+    Iron_List_Iron_ModelAnimation animations = Iron_modelanimation__load(name);
+    for (int64_t i = 0; i < animations.count; i++) {
+        const struct Iron_ModelAnimation *animation = &animations.items[i];
+        for (int f = 0; valid && f < 3 && f < animation->keyframeCount; f++)
+            Iron_model_update_animation(model, animation, (float)f + 0.5f);
+    }
+    bool some = valid || animations.count > 0;
+    Iron_modelanimation_unload_all((struct Iron_ModelAnimation){0}, animations);
+    free(animations.items);
+    Iron_model_unload(model);
+    return some;
+}
+
+static bool use_materials(Iron_String name) {
+    Iron_List_Iron_Material materials = Iron_material__load(name);
+    for (int64_t i = 0; i < materials.count; i++) Iron_material_unload(materials.items[i]);
+    bool some = materials.count > 0;
+    free(materials.items);
+    return some;
 }
 
 static bool is_one_of(const char *ext, const char *list) {
@@ -103,32 +152,37 @@ static bool load_asset(const char *ext, const uint8_t *data, size_t size, const 
     if (size) memcpy(own, data, size);
     Iron_List_uint8_t list = {.items = own, .count = (int64_t)size, .capacity = (int64_t)size};
     Iron_String type = asset_text(ext);
-    int32_t length = (int32_t)size;
     bool some = false;
     if (is_one_of(ext, ".png .bmp .gif .qoi .dds")) {
-        some = use_image(Iron_image_load_from_memory((struct Iron_Image){0}, type, list, length), 1);
-        Iron_Tuple_Image_Int32 frames = Iron_image_load_anim_from_memory((struct Iron_Image){0}, type, list, length);
+        some = use_image(Iron_image__load_from_memory(type, list), 1);
+        Iron_Tuple_Image_Int32 frames = Iron_image__load_anim_from_memory(type, list);
         some |= use_image(frames.v0, frames.v1);
     } else if (is_one_of(ext, ".ttf .otf")) {
         Iron_List_int32_t any = {0};
         for (int32_t kind = 0; kind < 3; kind++)
-            some |= use_glyphs(Iron_font_load_data((struct Iron_Font){0}, list, length, kind == 2 ? 12 : 20, any, kind));
-        some |= use_font(Iron_font_from_memory((struct Iron_Font){0}, type, list, length, 20, any));
-    } else if (is_one_of(ext, ".fnt")) {
+            some |= use_glyphs(Iron_font__load_data(list, kind == 2 ? 12 : 20, any, kind));
+        some |= use_font(Iron_font__from_memory(type, list, 20, any));
+    } else if (is_one_of(ext, ".fnt .obj .mtl .gltf .glb .iqm .vox .m3d")) {
         char path[4096];
         snprintf(path, sizeof(path), "%s%s", scratch, ext);
         FILE *file = fopen(path, "wb");
         if (!file || fwrite(own, 1, size, file) != size || fclose(file) != 0) abort();
         Iron_String name = asset_text(path);
-        some = use_font(Iron_font_load((struct Iron_Font){0}, name));
+        if (is_one_of(ext, ".fnt")) some = use_font(Iron_font__load(name));
+        else if (is_one_of(ext, ".mtl")) some = use_materials(name);
+        else some = use_model(name);
         iron_string_release(&name);
         remove(path);
     } else {
-        struct Iron_Wave wave = Iron_wave_load_from_memory((struct Iron_Wave){0}, type, list, length);
+        struct Iron_Wave wave = Iron_wave__load_from_memory(type, list);
         some = Iron_wave_is_valid(wave);
         if (some) read_bytes(wave._data, (size_t)wave.frameCount * wave.channels * (wave.sampleSize / 8));
         Iron_wave_unload(wave);
-        some |= use_music(Iron_music_load_from_memory((struct Iron_Music){0}, type, list, length));
+        /* These cannot be moved forward: a second of them, in three parts. */
+        bool tracker = is_one_of(ext, ".mod .xm");
+        if (tracker) SetAudioStreamBufferSizeDefault(16000);
+        some |= use_music(Iron_music__load_from_memory(type, list));
+        if (tracker) SetAudioStreamBufferSizeDefault(0);
     }
     iron_string_release(&type);
     free(own);

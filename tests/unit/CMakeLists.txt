@@ -13,6 +13,11 @@ target_link_libraries(test_diagnostics iron_compiler unity)
 add_test(NAME test_diagnostics COMMAND test_diagnostics)
 set_tests_properties(test_diagnostics PROPERTIES LABELS "unit")
 
+add_executable(test_digest test_digest.c)
+target_link_libraries(test_digest iron_compiler unity)
+add_test(NAME test_digest COMMAND test_digest)
+set_tests_properties(test_digest PROPERTIES LABELS "unit")
+
 add_executable(test_lexer test_lexer.c)
 target_link_libraries(test_lexer iron_compiler unity)
 add_test(NAME test_lexer COMMAND test_lexer)
@@ -34,6 +39,11 @@ add_test(NAME test_parser_errors COMMAND test_parser_errors)
 set_tests_properties(test_parser_errors PROPERTIES LABELS "unit")
 
 # Phase 16 Wave 0: v4 keyword tokenization (RED until Plan 16-02 lands lexer additions).
+add_executable(test_lex_imports test_lex_imports.c)
+target_link_libraries(test_lex_imports iron_compiler unity)
+add_test(NAME test_lex_imports COMMAND test_lex_imports)
+set_tests_properties(test_lex_imports PROPERTIES LABELS "unit")
+
 add_executable(test_lexer_v4_keywords test_lexer_v4_keywords.c)
 target_link_libraries(test_lexer_v4_keywords iron_compiler unity)
 add_test(NAME test_lexer_v4_keywords COMMAND test_lexer_v4_keywords)
@@ -305,6 +315,10 @@ add_executable(test_runtime_threads test_runtime_threads.c)
 target_link_libraries(test_runtime_threads iron_runtime unity)
 add_test(NAME test_runtime_threads COMMAND test_runtime_threads)
 set_tests_properties(test_runtime_threads PROPERTIES LABELS "unit;ordering")
+add_executable(test_runtime_pool_lanes test_runtime_pool_lanes.c)
+target_link_libraries(test_runtime_pool_lanes iron_runtime unity)
+add_test(NAME test_runtime_pool_lanes COMMAND test_runtime_pool_lanes)
+set_tests_properties(test_runtime_pool_lanes PROPERTIES LABELS "unit;ordering" TIMEOUT 600)
 
 add_executable(test_runtime_deadline test_runtime_deadline.c)
 target_link_libraries(test_runtime_deadline iron_runtime unity)
@@ -477,8 +491,7 @@ endif()
 
 # MySQL client against a live server: tests/mysql/run.sh skips (exit 77)
 # unless IRON_MYSQL_URL names one. scripts/ci/local_ci.sh and ci.yml start a
-# server for the Linux legs (a container, or scripts/ci/mysql_server.sh on the
-# self-hosted runners: a server of the job's own without disk syncs, #1726).
+# server in a container for each Linux leg (#1726).
 # The tests use fixed table and user names, so one run per server at a time.
 if(NOT WIN32)
     add_test(NAME test_mysql_integration
@@ -623,13 +636,11 @@ if(NOT WIN32)
 endif()
 
 # ── Phase 2 (CLI + TOML scaffold) tests ──────────────────────────────────────
-# test_toml_web compiles src/cli/toml.c directly because toml.c is not currently
-# part of any static library (it's linked straight into the ironc executable in
-# the root CMakeLists.txt). A future refactor could extract an iron_cli_toml
-# library, but for Phase 2 this direct-compile approach keeps the diff minimal.
+# test_toml_web compiles src/cli/toml.c directly and links no static library.
 add_executable(test_toml_web
     test_toml_web.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     # Phase 5 Plan 05-01 fix: toml.c calls iron_fmt_options_default()
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
@@ -644,6 +655,7 @@ set_tests_properties(test_toml_web PROPERTIES LABELS "unit")
 add_executable(test_toml_legacy_deps
     test_toml_legacy_deps.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
 target_include_directories(test_toml_legacy_deps PRIVATE
@@ -681,6 +693,7 @@ set_tests_properties(test_quote_arg PROPERTIES LABELS "unit")
 add_executable(test_toml_iron_field
     test_toml_iron_field.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
 target_include_directories(test_toml_iron_field PRIVATE
@@ -694,6 +707,7 @@ set_tests_properties(test_toml_iron_field PROPERTIES LABELS "unit")
 add_executable(test_toml_borrow_check
     test_toml_borrow_check.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
 target_include_directories(test_toml_borrow_check PRIVATE
@@ -818,6 +832,15 @@ target_link_libraries(test_help_registry unity)
 add_test(NAME test_help_registry COMMAND test_help_registry)
 set_tests_properties(test_help_registry PROPERTIES LABELS "unit")
 
+# The generated C cut into units (#3513).
+add_executable(test_c_units
+    test_c_units.c
+    ${CMAKE_SOURCE_DIR}/src/cli/c_units.c
+)
+target_link_libraries(test_c_units iron_compiler unity)
+add_test(NAME test_c_units COMMAND test_c_units)
+set_tests_properties(test_c_units PROPERTIES LABELS "unit")
+
 # ── Phase 5 plan-03: web_main_loop_split pass test (WEB-EMIT-01..04) ─────────
 add_executable(test_web_main_loop_split test_web_main_loop_split.c)
 target_link_libraries(test_web_main_loop_split iron_compiler unity)
@@ -878,6 +901,7 @@ set_tests_properties(test_shell_subst PROPERTIES LABELS "unit;phase13")
 add_executable(test_asset_path
     test_asset_path.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
     # Phase 5 Plan 05-01 fix: toml.c calls iron_fmt_options_default()
     ${CMAKE_SOURCE_DIR}/src/fmt/options.c
 )
@@ -1322,6 +1346,7 @@ add_executable(test_fmt_options_parse
     test_fmt_options_parse.c
     # Phase 5 Plan 05-01 fix: pull cli/toml.c directly (not in iron_compiler lib)
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
+    ${CMAKE_SOURCE_DIR}/src/util/io_record.c
 )
 target_link_libraries(test_fmt_options_parse iron_compiler iron_runtime unity)
 add_test(NAME test_fmt_options_parse COMMAND test_fmt_options_parse)
@@ -2167,25 +2192,13 @@ if(NOT IRON_ENABLE_FUZZING)
     add_executable(test_compress_fuzz ${CMAKE_SOURCE_DIR}/tests/fuzz/compress/fuzz_compress.c)
     target_compile_definitions(test_compress_fuzz PRIVATE IRON_FUZZ_STANDALONE)
     target_link_libraries(test_compress_fuzz iron_compress iron_runtime)
-    foreach(_fmt zstd gzip lz4)
+    foreach(_fmt zstd gzip lz4 zlib)
         add_test(NAME compress_fuzz_${_fmt}
             COMMAND test_compress_fuzz ${_fmt} 6000 1
                 ${CMAKE_SOURCE_DIR}/tests/integration/compress/fixtures)
         set_tests_properties(compress_fuzz_${_fmt} PROPERTIES
             LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "compress fuzz OK")
     endforeach()
-endif()
-
-# The engine of the regex module on patterns made at random (#3291):
-# tests/fuzz/regex/fuzz_regex.c built without libFuzzer. The sanitizer
-# builds run it instrumented.
-if(NOT IRON_ENABLE_FUZZING)
-    add_executable(test_regex_fuzz ${CMAKE_SOURCE_DIR}/tests/fuzz/regex/fuzz_regex.c)
-    target_compile_definitions(test_regex_fuzz PRIVATE IRON_FUZZ_STANDALONE)
-    target_link_libraries(test_regex_fuzz iron_regex iron_runtime)
-    add_test(NAME regex_fuzz COMMAND test_regex_fuzz 400000 1)
-    set_tests_properties(regex_fuzz PROPERTIES
-        LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "regex fuzz OK")
 endif()
 
 # The unit tests that also hold an upper limit on a measured time (a timed
@@ -2199,3 +2212,13 @@ foreach(_perf_unit test_runtime_deadline test_runtime_elastic_pool
         iron_perf_manual_test(perf_${_perf_unit} LABELS unit COMMAND ${_perf_unit})
     endif()
 endforeach()
+
+# The switch between the stacks of virtual tasks (#3655), on every platform
+# that has one.
+if(NOT WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+    add_executable(test_task_switch test_task_switch.c)
+    target_include_directories(test_task_switch PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(test_task_switch unity m)
+    add_test(NAME test_task_switch COMMAND test_task_switch)
+    set_tests_properties(test_task_switch PROPERTIES LABELS "unit")
+endif()

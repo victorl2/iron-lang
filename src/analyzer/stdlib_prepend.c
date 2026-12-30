@@ -9,6 +9,7 @@
  * with no prelude at all, and reported Map, String methods and every
  * imported module as undefined). Moved from src/cli/check.c. */
 
+#include "analyzer/check_ifaces.h"
 #include "analyzer/stdlib_prepend.h"
 #include "analyzer/int_convert.h"
 #include "analyzer/ml_prune.h"
@@ -27,6 +28,7 @@
 #ifdef __APPLE__
   #include <mach-o/dyld.h>
 #endif
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 /* Phase 93 VIS-03 stdlib carve-out: count '\n' bytes in a buffer. Mirrors
  * the helper in build.c so check.c can plumb an equivalent
@@ -209,8 +211,8 @@ char *iron_stdlib_lib_dir(void) {
  * the order they are added (each goes above the ones before it, as if
  * prepended one by one), and the modules imported so far. Each part is
  * lexed once, when it is added, for its imports: the import tokens of the
- * whole are those of its parts, and the user's source is lexed once. This
- * used to prepend each file to the whole source and lex all of it again
+ * whole are those of its parts, and the user's source is read once, without
+ * making tokens (iron_lex_imports). This used to prepend each file to the whole source and lex all of it again
  * for every module asked about, which took most of the time of a warm
  * `iron check` on a package. */
 typedef struct {
@@ -221,22 +223,14 @@ typedef struct {
     const char  *path;    /* the source's file name, for the lexer */
 } Prelude;
 
-static void prelude_scan(Prelude *pre, const char *text, size_t len) {
-    char *part = (char *)malloc(len + 1);
-    if (!part) return;
-    memcpy(part, text, len);
-    part[len] = '\0';
+static void prelude_scan(Prelude *pre, const char *text) {
     Iron_DiagList diags = iron_diaglist_create();
-    Iron_Lexer lexer = iron_lexer_create(part, pre->path ? pre->path : "<import-detect>",
+    Iron_Lexer lexer = iron_lexer_create(text, pre->path ? pre->path : "<import-detect>",
                                          pre->arena, &diags);
-    Iron_Token *tokens = iron_lex_all(&lexer);
-    for (ptrdiff_t i = 0; tokens && i + 1 < arrlen(tokens); i++)
-        if (tokens[i].kind == IRON_TOK_IMPORT && tokens[i + 1].kind == IRON_TOK_IDENTIFIER &&
-            tokens[i + 1].value)
-            arrput(pre->names, tokens[i + 1].value);
-    arrfree(tokens);
+    const char **names = iron_lex_imports(&lexer);
+    for (ptrdiff_t i = 0; i < arrlen(names); i++) arrput(pre->names, names[i]);
+    arrfree(names);
     iron_diaglist_free(&diags);
-    free(part);
 }
 
 /* The imports of a standard library file: its `import x` lines. The
@@ -370,6 +364,27 @@ static int prelude_add_ml_ops(Prelude *pre, const char *base_dir, const char *so
     return added;
 }
 
+typedef size_t (*PreludePruneFn)(char *text, size_t len, const char *const *roots,
+                                 const size_t *root_lens, int nroots);
+
+/* Let `prune` remove what no other text of the program asks for from part
+ * `part`: the roots are the source and every other part. */
+static void prelude_prune(Prelude *pre, ptrdiff_t part, const char *source, PreludePruneFn prune) {
+    const char **roots = NULL;
+    size_t *root_lens = NULL;
+    arrput(roots, source);
+    arrput(root_lens, strlen(source));
+    for (ptrdiff_t i = 0; i < arrlen(pre->parts); i++) {
+        if (i == part) continue;
+        arrput(roots, pre->parts[i]);
+        arrput(root_lens, pre->lens[i]);
+    }
+    pre->lens[part] = prune(pre->parts[part], pre->lens[part], roots, root_lens, (int)arrlen(roots));
+    pre->parts[part][pre->lens[part]] = '\0';
+    arrfree(roots);
+    arrfree(root_lens);
+}
+
 /* The parts above the source, the last added first. */
 static void prelude_join(Prelude *pre, char **source_io) {
     size_t total = strlen(*source_io);
@@ -427,7 +442,11 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
     bool line_markers = check_prepend_user_line_marker(source_io, source_path, packed) == 1;
     if (line_markers) stdlib_prepended_lines += 1;
     Prelude pre = { NULL, NULL, NULL, &detect_arena, source_path };
-    prelude_scan(&pre, *source_io, strlen(*source_io));
+    /* `iron check` knows them of the files that did not change. */
+    const char *own = line_markers ? strchr(*source_io, '\n') : NULL;
+    if (!iron_check_ifaces_imports(*source_io, own ? (size_t)(own + 1 - *source_io) : 0,
+                                   &detect_arena, &pre.names))
+        prelude_scan(&pre, *source_io);
 
     if (prelude_imports(&pre, "raylib")) {
         stdlib_prepended_lines +=
@@ -441,7 +460,9 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
-    if (prelude_imports(&pre, "io")) {
+    /* csv.iron reads a MappedFile, so importing csv seats io.iron too. */
+    bool imports_csv = prelude_imports(&pre, "csv");
+    if (imports_csv || prelude_imports(&pre, "io")) {
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/io.iron",
                                       line_markers);
@@ -463,8 +484,9 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
-    /* Mirrors build.c: `import atomic` prepends atomic.iron. */
-    if (prelude_imports(&pre, "atomic")) {
+    /* Mirrors build.c: `import atomic` prepends atomic.iron. regex_engine.iron
+     * names AtomicInt. */
+    if (prelude_imports(&pre, "atomic") || prelude_imports(&pre, "regex")) {
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/atomic.iron",
                                       line_markers);
@@ -578,18 +600,57 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
+    /* csv.iron is pure Iron (#3377). */
+    if (imports_csv) {
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/csv.iron",
+                                      line_markers);
+    }
+
     /* compress.iron (#2694): its runtime is linked by cli/build.c. */
-    if (prelude_imports(&pre, "compress")) {
+    bool imports_image = prelude_imports(&pre, "image");
+    if (prelude_imports(&pre, "compress") || imports_image) {
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/compress.iron",
                                       line_markers);
     }
 
-    /* regex.iron (#3291): its engine is linked by cli/build.c. */
-    if (prelude_imports(&pre, "regex")) {
+    /* The image module (#3374) is pure Iron over the deflate of
+     * compress.iron, in one file for each format. */
+    if (imports_image) {
         stdlib_prepended_lines +=
-            prelude_add(&pre, base_dir, "stdlib/regex.iron",
+            prelude_add(&pre, base_dir, "stdlib/image.iron",
                                       line_markers);
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/image_png.iron",
+                                      line_markers);
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/image_jpeg.iron",
+                                      line_markers);
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/image_webp.iron",
+                                      line_markers);
+    }
+
+    /* sqlite.iron and sqlite_sql.iron are pure Iron (#3381). */
+    if (prelude_imports(&pre, "sqlite")) {
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/sqlite.iron",
+                                      line_markers);
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/sqlite_sql.iron",
+                                      line_markers);
+    }
+
+    /* regex.iron (#3291), whose engine in C is linked by cli/build.c, and
+     * the engine written in Iron (#3396). */
+    if (prelude_imports(&pre, "regex")) {
+        static const char *const files[] = {
+            "stdlib/regex_unicode.iron", "stdlib/regex_parse.iron", "stdlib/regex_program.iron",
+            "stdlib/regex_search.iron", "stdlib/regex_engine.iron", "stdlib/regex.iron",
+        };
+        for (size_t i = 0; i < sizeof files / sizeof *files; i++)
+            stdlib_prepended_lines += prelude_add(&pre, base_dir, files[i], line_markers);
     }
 
     /* testing.iron (#3262): its runtime is linked by cli/build.c. */
@@ -603,6 +664,14 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
     stdlib_prepended_lines +=
         prelude_add(&pre, base_dir, "stdlib/string.iron",
                                   line_markers);
+
+    /* String.to_float and to_float_or, in Iron (#3395). Mirror of build.c. */
+    ptrdiff_t parts_before_float = arrlen(pre.parts);
+    stdlib_prepended_lines +=
+        prelude_add(&pre, base_dir, "stdlib/float_text.iron",
+                                  line_markers);
+    ptrdiff_t float_part = arrlen(pre.parts) - 1;
+    bool float_part_added = arrlen(pre.parts) > parts_before_float;
 
     /* Result[T, E] and the functions behind its methods are part of the
      * prelude (#1868): String.to_int and every other operation that can
@@ -709,22 +778,9 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
         prelude_add(&pre, base_dir, "stdlib/ptr.iron",
                                   line_markers);
 
-    if (int_part_added) {
-        const char **roots = NULL;
-        size_t *root_lens = NULL;
-        arrput(roots, *source_io);
-        arrput(root_lens, strlen(*source_io));
-        for (ptrdiff_t i = 0; i < arrlen(pre.parts); i++) {
-            if (i == int_part) continue;
-            arrput(roots, pre.parts[i]);
-            arrput(root_lens, pre.lens[i]);
-        }
-        pre.lens[int_part] = iron_int_convert_prune(pre.parts[int_part], pre.lens[int_part],
-                                                    roots, root_lens, (int)arrlen(roots));
-        pre.parts[int_part][pre.lens[int_part]] = '\0';
-        arrfree(roots);
-        arrfree(root_lens);
-    }
+    if (int_part_added) prelude_prune(&pre, int_part, *source_io, iron_int_convert_prune);
+    /* So is the code of float_text.iron, when no text is read as a Float. */
+    if (float_part_added) prelude_prune(&pre, float_part, *source_io, iron_float_text_prune);
     prelude_join(&pre, source_io);
     iron_arena_free(&detect_arena);
     return stdlib_prepended_lines;

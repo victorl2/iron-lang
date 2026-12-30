@@ -1,0 +1,209 @@
+-- image_tool.iron: one operation of the image module per run, for
+-- tests/integration/image/image_ops.py. The arguments are in the
+-- environment:
+--
+--   IM_OP      info     what the header says
+--              decode   IM_IN decoded in the layout of the file; the pixels
+--                       go to IM_OUT
+--              as       the same in the layout IM_LAYOUT, into a buffer with
+--                       guard bytes that is as long as the picture
+--              any      decode, for a file of any format
+--              encode   IM_IN holds pixels of IM_LAYOUT, IM_WIDTH x IM_HEIGHT;
+--                       the PNG at IM_LEVEL goes to IM_OUT, or the JPEG with
+--                       IM_QUALITY and IM_SAMPLING (444 or 420), or the
+--                       lossless WebP
+--              sweep    IM_IN holds many files, each after a line with its
+--                       length in decimal; one line for each:
+--                       "<index> ok <width> <height> <layout> <hash>" or
+--                       "<index> err <error>"
+--
+-- IM_FORMAT is png when it is not set, or jpeg or webp. It prints "ok <width>
+-- <height> <layout>" or "err <the error>"; for a JPEG and a WebP `info` adds
+-- the orientation.
+import image
+import io
+import os
+
+val LAYOUTS = [PixelLayout.Gray8, PixelLayout.GrayAlpha8, PixelLayout.Rgb8, PixelLayout.Rgba8,
+    PixelLayout.Gray16, PixelLayout.GrayAlpha16, PixelLayout.Rgb16, PixelLayout.Rgba16]
+
+func name(layout: PixelLayout) -> String {
+    match layout {
+        PixelLayout.Gray8 -> return "Gray8"
+        PixelLayout.GrayAlpha8 -> return "GrayAlpha8"
+        PixelLayout.Rgb8 -> return "Rgb8"
+        PixelLayout.Rgba8 -> return "Rgba8"
+        PixelLayout.Gray16 -> return "Gray16"
+        PixelLayout.GrayAlpha16 -> return "GrayAlpha16"
+        PixelLayout.Rgb16 -> return "Rgb16"
+        PixelLayout.Rgba16 -> return "Rgba16"
+    }
+    return ""
+}
+
+func layout_named(text: String) -> PixelLayout {
+    for layout in LAYOUTS {
+        if name(layout) == text { return layout }
+    }
+    assert(false, "no layout {text}")
+    return PixelLayout.Gray8
+}
+
+func error_name(e: ImageError) -> String {
+    match e {
+        ImageError.NotThisFormat -> return "NotThisFormat"
+        ImageError.Truncated -> return "Truncated"
+        ImageError.Corrupt(what) -> return "Corrupt({what})"
+        ImageError.BadChecksum -> return "BadChecksum"
+        ImageError.Unsupported(what) -> return "Unsupported({what})"
+        ImageError.TooLarge(width, height) -> return "TooLarge({width}, {height})"
+        ImageError.NoRoom(bytes) -> return "NoRoom({bytes})"
+    }
+    return ""
+}
+
+func setting(name: String) -> String { return OS.env_or(name, "") }
+func number(name: String) -> Int { return setting(name).to_int_or(0) }
+
+func write(bytes: Bytes) {
+    var text = StringBuilder.with_capacity(bytes.len())
+    text.push_bytes(bytes)
+    IO.write_file(setting("IM_OUT"), text.finish()).expect("the output is written")
+}
+
+func hash(bytes: Bytes) -> UInt64 {
+    var h: UInt64 = 14695981039346656037
+    for b in bytes { h = (h ^ UInt64(b)) * 1099511628211 }
+    return h
+}
+
+func input() -> String { return IO.read_file(setting("IM_IN")).expect("the input is read") }
+
+func is_jpeg() -> Bool { return setting("IM_FORMAT") == "jpeg" }
+func is_webp() -> Bool { return setting("IM_FORMAT") == "webp" }
+
+func info_of(data: String) -> Result[ImageInfo, ImageError] {
+    if is_jpeg() { return Jpeg.info(data) }
+    if is_webp() { return Webp.info(data) }
+    return Png.info(data)
+}
+
+func read(data: Bytes, layout: PixelLayout, limits: ImageLimits) -> Result[Bitmap, ImageError] {
+    if is_jpeg() { return Jpeg.decode_as(data, layout, limits) }
+    if is_webp() { return Webp.decode_as(data, layout, limits) }
+    return Png.decode_as(data, layout, limits)
+}
+
+func read_into(data: String, layout: PixelLayout, out: ViewMut[UInt8]) -> Result[ImageInfo, ImageError] {
+    if is_jpeg() { return Jpeg.decode_into(data, layout, ImageLimits.standard(), out) }
+    if is_webp() { return Webp.decode_into(data, layout, ImageLimits.standard(), out) }
+    return Png.decode_into(data, layout, ImageLimits.standard(), out)
+}
+
+val GUARD = 64
+
+func decode_as(data: String) {
+    val layout = layout_named(setting("IM_LAYOUT"))
+    var need = 0
+    match info_of(data) {
+        Result.Ok(found) -> { need = found.width * found.height * Bitmap.pixel_bytes(layout) }
+        Result.Err(e) -> {
+            println("err {error_name(e)}")
+            return
+        }
+    }
+    var buffer = fill(need + 2 * GUARD, UInt8(0xa5))
+    if need > 0 {
+        match read_into(data, layout, buffer.view_mut().slice(GUARD, GUARD + need - 1)) {
+            Result.Ok(_) -> assert(false, "a buffer that is too short was enough")
+            Result.Err(e) -> assert(error_name(e) == "NoRoom({need})", "a short buffer: {error_name(e)}")
+        }
+    }
+    match read_into(data, layout, buffer.view_mut().slice(GUARD, GUARD + need)) {
+        Result.Ok(found) -> {
+            for i in range(GUARD) { assert(buffer[i] == 0xa5 and buffer[GUARD + need + i] == 0xa5, "a byte beside the buffer changed") }
+            write(buffer.view().slice(GUARD, GUARD + need))
+            println("ok {found.width} {found.height} {name(layout)}")
+        }
+        Result.Err(e) -> println("err {error_name(e)}")
+    }
+    match read(data, layout, ImageLimits.standard()) {
+        Result.Ok(picture) -> assert(picture.pixels.view().equals(buffer.view().slice(GUARD, GUARD + need)), "decode_as and decode_into differ")
+        Result.Err(_) -> {}
+    }
+}
+
+func sweep(all: String) {
+    var at = 0
+    var index = 0
+    while at < all.byte_len() {
+        var length = 0
+        while all.byte_at(at) != 10 {
+            length = length * 10 + all.byte_at(at) - 48
+            at += 1
+        }
+        at += 1
+        match read(all.bytes().slice(at, at + length), PixelLayout.Rgba16, ImageLimits(4096, 4096, 1000000)) {
+            Result.Ok(picture) -> println("{index} ok {picture.width} {picture.height} {name(picture.layout)} {hash(picture.pixels)}")
+            Result.Err(e) -> println("{index} err {error_name(e)}")
+        }
+        at += length
+        index += 1
+    }
+}
+
+func show_info(data: String) {
+    match info_of(data) {
+        Result.Ok(found) -> {
+            assert((found.format == ImageFormat.Jpeg) == is_jpeg(), "the format of the file")
+            assert((found.format == ImageFormat.Webp) == is_webp(), "the format of the file")
+            if is_jpeg() or is_webp() { println("ok {found.width} {found.height} {name(found.layout)} {found.orientation}") }
+            else { println("ok {found.width} {found.height} {name(found.layout)}") }
+        }
+        Result.Err(e) -> println("err {error_name(e)}")
+    }
+}
+
+func decode(data: String, any: Bool) {
+    var result = Png.decode("")
+    if any { result = Bitmap.decode(data) }
+    elif is_jpeg() { result = Jpeg.decode(data) }
+    elif is_webp() { result = Webp.decode(data) }
+    else { result = Png.decode(data) }
+    match result {
+        Result.Ok(picture) -> {
+            write(picture.pixels)
+            println("ok {picture.width} {picture.height} {name(picture.layout)}")
+        }
+        Result.Err(e) -> println("err {error_name(e)}")
+    }
+}
+
+func encode(pixels: String) {
+    val layout = layout_named(setting("IM_LAYOUT"))
+    val picture = Bitmap.of(number("IM_WIDTH"), number("IM_HEIGHT"), layout, pixels.bytes().to_list())
+    var sampling = JpegSampling.Yuv444
+    if setting("IM_SAMPLING") == "420" { sampling = JpegSampling.Yuv420 }
+    var result: Result[String, ImageError] = Result.Ok("")
+    if is_jpeg() { result = Jpeg.encode(picture, number("IM_QUALITY"), sampling) }
+    elif is_webp() { result = Webp.encode_lossless(picture) }
+    else { result = Png.encode(picture, number("IM_LEVEL")) }
+    match result {
+        Result.Ok(file) -> {
+            write(file)
+            println("ok {file.byte_len()}")
+        }
+        Result.Err(e) -> println("err {error_name(e)}")
+    }
+}
+
+func main() {
+    val op = setting("IM_OP")
+    if op == "info" { show_info(input()) }
+    elif op == "decode" { decode(input(), false) }
+    elif op == "any" { decode(input(), true) }
+    elif op == "as" { decode_as(input()) }
+    elif op == "encode" { encode(input()) }
+    elif op == "sweep" { sweep(input()) }
+    else { println("unknown operation {op}") }
+}

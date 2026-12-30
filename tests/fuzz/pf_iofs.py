@@ -6,7 +6,7 @@ Each program makes a fresh directory under /tmp and works inside it:
 write_file / append_file of random binary data with zero bytes and of
 large generated blobs, read_file, read_file_max with limits around the
 size, read_lines, file_info, copy_file and move_file with and without
-overwrite, file_exists, is_dir, create_dir, delete_file, list_files,
+overwrite, file_exists, is_dir, make_dir, remove, list_dir,
 unicode, quoted and 255-byte names, paths through a file, missing parents,
 directories used as files, the empty path and paths holding a zero byte,
 the path helpers (basename, dirname, extension, join_path) on arbitrary
@@ -26,17 +26,17 @@ a copy or a move, the one of the two that failed):
   NotDirectory      a part of the path that must be a directory is a file
   IsDirectory       a directory where a file is needed
   AlreadyExists     the destination of a copy or move without overwrite,
-                    create_dir on a file
+                    make_dir on a file
   InvalidPath       the empty path, a zero byte, a name over 255 bytes,
                     a copy or move onto its own source
   TooLarge(limit)   read_file_max of a file that holds more than the limit
                     (a negative limit is the limit 0)
   PermissionDenied  the files prepared without permissions
-  Other             delete_file of a directory that is not empty (the
+  Other             remove of a directory that is not empty (the
                     system's number is not compared)
 
 file_info of a path that does not exist is Ok with `exists` false;
-create_dir of a directory that is already there is Ok; delete_file of a
+make_dir of a directory that is already there is Ok; remove of a
 missing file is NotFound. The probes print results through the helpers
 below (rv, ri, rs, rl, fi, fh), a path as "<root>" and the rest of it.
 """
@@ -110,6 +110,8 @@ func ioe(e: IOError, root: String) -> String {
         IOError.TooLarge(p, limit) -> return "TooLarge[" + rp(p, root) + "|{limit}]"
         IOError.DiskFull(p, written) -> return "DiskFull[" + rp(p, root) + "|{written}]"
         IOError.Closed(p) -> return "Closed[" + rp(p, root) + "]"
+        IOError.Changed(p) -> return "Changed[" + rp(p, root) + "]"
+        IOError.Unsupported(p) -> return "Unsupported[" + rp(p, root) + "]"
         IOError.Other(p, number, message) -> return "Other[" + rp(p, root) + "]"
     }
 }
@@ -157,12 +159,10 @@ func fh(r: Result[shared FileHandle, IOError], root: String) -> String {
 }
 
 func listing(p: String, root: String) -> String {
-    match IO.list_files(p) {
+    match IO.list_dir(p) {
         Result.Ok(names) -> {
-            var xs = names.split("\\n")
-            xs.sort()
             var o = "ok:"
-            for x in xs {
+            for x in names {
                 if x != "" {
                     o += q(x) + "|"
                 }
@@ -201,7 +201,7 @@ func digest(s: String) -> Int {
 func sandbox() -> String {
     Math.seed(Time.now_ns())
     val root = "/tmp/ironfz_io_{Time.now_ns()}_{Math.random_int(0, 1000000000)}"
-    IO.create_dir(root).expect("the sandbox directory can be made")
+    IO.make_dir(root, false).expect("the sandbox directory can be made")
     return root
 }'''
 
@@ -469,7 +469,7 @@ class IoGen(StdGen):
         r = self.r
         fs = self.fs
         k = r.choice(['write_stmt', 'append_stmt', 'file_exists', 'is_dir',
-                      'create_dir', 'delete_file', 'list_files', 'read_lines', 'create_dir'])
+                      'make_dir', 'remove', 'list_dir', 'read_lines', 'make_dir'])
         rel = self.rel_target()
         st = fs.lookup(rel)
         pe = self.pexpr(rel)
@@ -486,7 +486,7 @@ class IoGen(StdGen):
             self.raw(code, out, [f'IO.file_exists({pe})'], [b2s(st in ('file', 'dir'))])
         elif k == 'is_dir':
             self.raw(code, out, [f'IO.is_dir({pe})'], [b2s(st == 'dir')])
-        elif k == 'create_dir':
+        elif k == 'make_dir':
             if st == 'missing':
                 fs.dirs.add(rel)
                 txt = 'ok'
@@ -496,9 +496,9 @@ class IoGen(StdGen):
                 txt = err('AlreadyExists', ptext(rel))
             else:
                 txt = err(ERRNO[st], ptext(rel))
-            self.raw(code, out, [f'rv(IO.create_dir({pe}), root)', f'IO.is_dir({pe})'],
+            self.raw(code, out, [f'rv(IO.make_dir({pe}, false), root)', f'IO.is_dir({pe})'],
                      [txt, b2s(fs.lookup(rel) == 'dir')])
-        elif k == 'delete_file':
+        elif k == 'remove':
             if st == 'file':
                 del fs.files[rel]
                 txt = 'ok'
@@ -509,9 +509,9 @@ class IoGen(StdGen):
                 txt = err('Other', ptext(rel))
             else:
                 txt = err(ERRNO[st], ptext(rel))
-            self.raw(code, out, [f'rv(IO.delete_file({pe}), root)', f'IO.file_exists({pe})'],
+            self.raw(code, out, [f'rv(IO.remove({pe}), root)', f'IO.file_exists({pe})'],
                      [txt, b2s(fs.lookup(rel) in ('file', 'dir'))])
-        elif k == 'list_files':
+        elif k == 'list_dir':
             if r.random() < 0.5:
                 dirs = sorted(fs.dirs)
                 rel = r.choice(dirs)
@@ -575,9 +575,9 @@ class IoGen(StdGen):
         elif k == 'list':
             self.raw(code, out, [f'listing({pe}, root)'], [bad])
         elif k == 'mkdir':
-            self.raw(code, out, [f'rv(IO.create_dir({pe}), root)'], [bad])
+            self.raw(code, out, [f'rv(IO.make_dir({pe}, false), root)'], [bad])
         else:
-            self.raw(code, out, [f'rv(IO.delete_file({pe}), root)'], [bad])
+            self.raw(code, out, [f'rv(IO.remove({pe}), root)'], [bad])
         if victim is not None:
             d = fs.files[victim]
             self.raw(code, out, [f'rs(IO.read_file({self.pexpr(victim)}), root, 0, 0)'],
@@ -760,11 +760,11 @@ class IoGen(StdGen):
         fs = self.fs
         code = []
         for f in sorted(fs.files):
-            code.append(f'IO.delete_file({self.pexpr(f)})')
+            code.append(f'IO.remove({self.pexpr(f)})')
         for d in sorted(fs.dirs, key=lambda p: -p.count('/') - (1 if p else 0)):
             if d:
-                code.append(f'IO.delete_file({self.pexpr(d)})')
-        code.append('IO.delete_file(root)')
+                code.append(f'IO.remove({self.pexpr(d)})')
+        code.append('IO.remove(root)')
         out = []
         self.raw(code, out, ['IO.file_exists(root)'], ['false'])
         self.add(Probe(code, out))

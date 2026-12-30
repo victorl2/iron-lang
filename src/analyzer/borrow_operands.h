@@ -11,7 +11,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define IRON_OPERAND_STEPS 8
+/* The steps that are kept of a place, and of one that grew through calls
+ * from a value of a type that can hold another of its own (#1738). */
+#define IRON_OPERAND_STEPS 16
+#define IRON_OPERAND_GROWN 8
 
 /* What a function may change that its caller can name. */
 typedef enum {
@@ -109,6 +112,12 @@ typedef struct Iron_OperandWrite {
      * for the list does not reach (#2135). Kept through the callers of the
      * function, and written to a stub after the entry that covers it. */
     bool                  covered;
+    /* The value in the place is changed where it lies, by a method called
+     * through its interface, and not (or not only) replaced by another
+     * value: what the arm of a type match on the place was lent is then
+     * changed as well (#2584). Two changes of one place are one entry, and
+     * it says this when either does. */
+    bool                  inside;
     /* The place is a list that is only added to here (`push`, `insert`,
      * `spare`): no element of it is released. A loop over an array of
      * fixed size or a bounded vector, which no pin protects, is hit by a
@@ -220,6 +229,11 @@ void iron_borrow_blocks_note(const Iron_BorrowSummaries *table, const Iron_Node 
  * node `set` has marked, for the name of a function or a type, and for a
  * statement. */
 void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const Iron_Node ***out);
+/* Does the type of the expression `n` show that its value is or holds one
+ * whose `drop` or `copy` block is `block`? iron_borrow_blocks_at also gives
+ * the blocks that a function, an interface value or a type parameter may
+ * hide. False for a node that is no expression. */
+bool iron_borrow_block_shown(const Iron_Node *n, const Iron_Node *block);
 /* The `drop` blocks the assignment `n` may run when it stores: those of the
  * value the target had, by the type of the target (#2614). They are not
  * those of the value that is stored: `s = Quiet()` on a place of interface
@@ -227,6 +241,10 @@ void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const Iron_
  * any other node, and for an assignment that gives a place its first value.
  * `decl` is the function `n` is written in (NULL: not known). */
 void iron_borrow_blocks_replaced(const Iron_Node *decl, const Iron_Node *n, const Iron_Node ***out);
+/* iron_borrow_blocks_at without what a function value or a type parameter
+ * may hide: the blocks the types show, those of the implementors for an
+ * interface value. */
+void iron_borrow_shown_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const Iron_Node ***out);
 /* The `drop` blocks that run where something ends that no expression and
  * no assignment stands for (#3130), each a stb_ds array of the caller's in
  * which a block may be there twice. `owned`: those of what ends there for
@@ -373,6 +391,9 @@ uint64_t iron_borrow_operand_passed_hash(const Iron_Node *decl);
 /* The table of borrow_structural.c: what `decl` changes (stb_ds, owned by
  * the table). */
 const Iron_OperandWrite *iron_borrow_structural_writes_of(const Iron_Node *decl);
+/* Can a value of type `t` hold, at any depth, a value of a type that holds
+ * itself (borrow_structural.c)? */
+bool iron_borrow_type_holds_itself(const struct Iron_Type *t);
 const Iron_Program *iron_borrow_structural_program(void);
 /* The summaries that table was made with. */
 const Iron_BorrowSummaries *iron_borrow_structural_summaries(void);
@@ -421,5 +442,11 @@ const char *iron_payload_watch_text(const Iron_PayloadWatch *w, int place);
  * the body of a task) may give another value. */
 void iron_payload_watch_node(Iron_PayloadWatch *w, Iron_Node *n, Iron_PayloadLambdaFn followed,
                              Iron_PayloadEndFn hit, void *ctx);
+
+/* The spelling of `t` in a stub, function types included, or NULL when a
+ * consumer may not be able to resolve it. */
+const char *iron_borrow_operand_type_text(const struct Iron_Type *t, Iron_Arena *arena);
+/* Does a value of `t` share nothing with another one? False when not known. */
+bool iron_borrow_operand_is_plain(const struct Iron_Type *t);
 
 #endif

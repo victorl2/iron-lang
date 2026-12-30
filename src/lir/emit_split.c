@@ -143,14 +143,14 @@ static void note_round_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *ca
     shput(ctx->iface_elem_round, emit_mangle_name(elem->interface.decl->name, ctx->arena), true);
 }
 
-void emit_prescan_split_collections(EmitCtx *ctx) {
+bool emit_prescan_split_collections(EmitCtx *ctx) {
     /* P7 local auto-narrowing applies to every module, not only modules that
      * happen to have an interface registry.  Field compression shares the
      * same analysis context but is likewise independent of split detection. */
     ctx->value_range.arena = ctx->arena;
     iron_vr_analyze(&ctx->value_range, ctx->module, ctx->iface_reg);
 
-    if (!ctx->iface_reg) return;
+    if (!ctx->iface_reg) return false;
 
     /* An interface a library and the program that links it both know
      * (#2546). The facts below are read from the code of this build, and
@@ -234,55 +234,29 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
                         shput(ctx->iface_elem_assigned, im, true);
                     }
                 }
-                /* (a fixed or bounded vector holds its elements inline,
-                 * each its union: not a split list) */
-                if (in2->kind == IRON_LIR_ARRAY_LIT &&
-                    !(in2->type && in2->type->kind == IRON_TYPE_ARRAY &&
-                      in2->type->array.size >= 0) &&
-                    in2->array_lit.elem_type &&
-                    in2->array_lit.elem_type->kind == IRON_TYPE_INTERFACE &&
-                    in2->array_lit.elem_type->interface.decl) {
-                    const char *im = emit_mangle_name(
-                        in2->array_lit.elem_type->interface.decl->name, ctx->arena);
-                    const char *im_copy = iron_arena_strdup(ctx->arena, im, strlen(im));
-                    if (!im_copy) iron_oom_abort("emit_split.c:emit_prescan_split_collections iface_mangled");
-                    hmput(ctx->split_collection_ids, in2->id, im_copy);
-                    /* Phase 48-03: Check for layout annotation override */
-                    if (in2->type && in2->type->kind == IRON_TYPE_ARRAY) {
-                        if (in2->type->array.layout_hint != 0) {
-                            hmput(ctx->layout_overrides, in2->id,
-                                  in2->type->array.layout_hint);
-                        }
-                    }
-                    /* Recorded per interface, not per value id: ids repeat
-                     * from one function to the next. */
-                    if (in2->type && in2->type->kind == IRON_TYPE_ARRAY &&
-                        in2->type->array.is_unordered)
-                        shput(ctx->iface_unordered_lit, im_copy, true);
-                    else
-                        shput(ctx->iface_ordered_lit, im_copy, true);
-                }
+                /* The list type and its layout belong to the interface.
+                 * A value id can only identify a literal within its own
+                 * function (#1702). */
+                const char *iface = iron_layout_literal_interface(in2);
+                if (!iface) continue;
+                const char *im = emit_mangle_name(iface, ctx->arena);
+                const Iron_Type *t = in2->type;
+                bool list = t && t->kind == IRON_TYPE_ARRAY;
+                if (list && t->array.layout_hint && shgeti(ctx->layout_overrides, im) < 0)
+                    shput(ctx->layout_overrides, im, in2);
+                if (list && t->array.is_unordered)
+                    shput(ctx->iface_unordered_lit, im, true);
+                else
+                    shput(ctx->iface_ordered_lit, im, true);
             }
         }
     }
 
-    /* Run field access analysis on the identified split collections */
-    if (ctx->split_collection_ids && hmlen(ctx->split_collection_ids) > 0) {
-        /* Convert anonymous struct map to Iron_SplitCollectionId for layout analysis */
-        Iron_SplitCollectionId *la_ids = NULL;
-        for (ptrdiff_t i = 0; i < hmlen(ctx->split_collection_ids); i++) {
-            Iron_SplitCollectionId entry;
-            entry.key = ctx->split_collection_ids[i].key;
-            entry.value = ctx->split_collection_ids[i].value;
-            hmputs(la_ids, entry);
-        }
-        ctx->layout.arena = ctx->arena;
-        iron_layout_analyze(&ctx->layout, ctx->module, ctx->iface_reg);
-        /* Phase 48-02: SoA/AoS layout selection and common field detection */
-        iron_layout_select(&ctx->layout, ctx->module, la_ids, ctx->iface_reg);
-        hmfree(la_ids);
-    }
-
+    if (!shlen(ctx->iface_ordered_lit) && !shlen(ctx->iface_unordered_lit)) return false;
+    ctx->layout.arena = ctx->arena;
+    iron_layout_analyze(&ctx->layout, ctx->module, ctx->iface_reg);
+    iron_layout_select(&ctx->layout, ctx->module, ctx->iface_reg);
+    return true;
 }
 
 /* ── The order index ──────────────────────────────────────────────────────── */
@@ -418,7 +392,7 @@ static bool split_layout_is_declared(const Iron_IfaceEntry *entry) {
 
 static IronLayoutKind split_layout_kind(EmitCtx *ctx, const char *iface_mangled,
                                         Iron_IfaceEntry *entry, Iron_IfaceImpl *impl,
-                                        IronLIR_ValueId *collection_vids) {
+                                        const IronLIR_Instr *hint, bool warn) {
     if (split_layout_is_declared(entry)) return IRON_LAYOUT_AOS;
     if (impl->decl && (od_needs_drop(ctx, impl->decl) ||
                        od_needs_copy_fixup(ctx, impl->decl)))
@@ -428,13 +402,24 @@ static IronLayoutKind split_layout_kind(EmitCtx *ctx, const char *iface_mangled,
         return IRON_LAYOUT_AOS;
     if (split_impl_is_boxed(ctx, iface_mangled, impl))
         return IRON_LAYOUT_AOS;
-    for (int ci = 0; ci < (int)arrlen(collection_vids); ci++) {
-        ptrdiff_t ov = hmgeti(ctx->layout_overrides, collection_vids[ci]);
-        if (ov >= 0)
-            return ctx->layout_overrides[ov].value == 1 ? IRON_LAYOUT_SOA
-                                                        : IRON_LAYOUT_AOS;
+    /* Only an override that actually changes the chosen layout can
+     * warrant the performance warning (#1604). */
+    IronLayoutKind suggested = iron_layout_get_kind(&ctx->layout, iface_mangled, impl->type_name);
+    if (!hint) return suggested;
+    IronLayoutKind chosen = hint->type->array.layout_hint == IRON_LAYOUT_HINT_SOA
+        ? IRON_LAYOUT_SOA : IRON_LAYOUT_AOS;
+    if (warn && chosen != suggested) {
+        Iron_StrBuf message = iron_strbuf_create(128);
+        iron_strbuf_appendf(&message,
+            "'layout: %s' annotation may reduce performance. "
+            "Compiler analysis suggests %s for %s. Annotation honored.",
+            chosen == IRON_LAYOUT_SOA ? "soa" : "aos",
+            suggested == IRON_LAYOUT_SOA ? "SoA" : "AoS", impl->type_name);
+        iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_WARNING, IRON_WARN_LAYOUT_OVERRIDE,
+                       hint->span, iron_strbuf_get(&message), NULL);
+        iron_strbuf_free(&message);
     }
-    return iron_layout_get_kind(&ctx->layout, iface_mangled, impl->type_name);
+    return chosen;
 }
 
 /* A pinned split list (#1562). The buffers of a split list are its
@@ -737,8 +722,9 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
      * being read and no other. */
     iron_strbuf_appendf(sb,
         "static inline void Iron_SplitList_%s_reverse(Iron_SplitList_%s *_sl) {\n"
-        /* (Of fewer than two elements no position changes hands.) */
-        "    if (_sl->_order_count > 1) IRON_LIST_ROW_CHECK(_sl->_tracked);\n"
+        /* (Of fewer than two elements no position changes hands, and the
+         * middle one of an odd number keeps its own.) */
+        "    IRON_LIST_ROW_CHECK(_sl->_tracked, _sl->_order_count, true);\n"
         "    IRON_MATCH_REVERSED(_sl->_order, (size_t)_sl->_order_count, sizeof(*_sl->_order));\n"
         "    for (int64_t _a = 0, _b = _sl->_order_count - 1; _a < _b; _a++, _b--) {\n"
         "        unsigned char _t[sizeof(*_sl->_order)];\n"
@@ -1120,16 +1106,9 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         iface_lower[nl] = '\0';
     }
 
-    /* Phase 48: Collect all split collection ValueIds for this interface.
-     * Used to compute the union of used fields across all collections. */
-    IronLIR_ValueId *iface_collection_vids = NULL; /* stb_ds array */
-    if (ctx->split_collection_ids) {
-        for (ptrdiff_t si = 0; si < hmlen(ctx->split_collection_ids); si++) {
-            if (strcmp(ctx->split_collection_ids[si].value, iface_mangled) == 0) {
-                arrput(iface_collection_vids, ctx->split_collection_ids[si].key);
-            }
-        }
-    }
+    bool has_literal = shgeti(ctx->iface_ordered_lit, iface_mangled) >= 0 ||
+                       shgeti(ctx->iface_unordered_lit, iface_mangled) >= 0;
+    const IronLIR_Instr *hint = shget(ctx->layout_overrides, iface_mangled);
 
     /* Phase 48: For each impl type, determine which fields are used
      * across ALL collections of this interface (union semantics). */
@@ -1158,7 +1137,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         bool owns = od_needs_drop(ctx, od) || od_needs_copy_fixup(ctx, od) ||
                     emit_impl_lent_ends(ctx, impl2);
         if (used_fields < total_fields && used_fields > 0 &&
-            arrlen(iface_collection_vids) > 0 && !elem_assigned && !owns &&
+            has_literal && !elem_assigned && !owns &&
             !split_layout_is_declared(entry) &&
             !split_impl_is_boxed(ctx, iface_mangled, impl2)) {
             const char *im = emit_mangle_name(impl2->type_name, ctx->arena);
@@ -1230,7 +1209,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         Iron_IfaceImpl *impl_chk = &entry->impls[j];
         if (!impl_chk->is_alive) continue;
         IronLayoutKind lk_chk = split_layout_kind(ctx, iface_mangled, entry, impl_chk,
-                                                  iface_collection_vids);
+                                                  hint, false);
         if (lk_chk == IRON_LAYOUT_SOA) { any_soa = true; break; }
     }
     CommonField *common_fields = NULL;
@@ -1279,34 +1258,9 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         const char *im = emit_mangle_name(impl2->type_name, ctx->arena);
         const char *lower_name = lower_impl_name(ctx, impl2->type_name);
 
-        /* Phase 48-02: Check SoA layout for this type */
-        IronLayoutKind lk = iron_layout_get_kind(&ctx->layout, iface_mangled,
-                                                 impl2->type_name);
-
-        /* Phase 48-03: Layout annotation override with warning */
-        for (int ci4 = 0; ci4 < (int)arrlen(iface_collection_vids); ci4++) {
-            ptrdiff_t ov_idx = hmgeti(ctx->layout_overrides,
-                iface_collection_vids[ci4]);
-            if (ov_idx >= 0) {
-                int override_hint = ctx->layout_overrides[ov_idx].value;
-                IronLayoutKind override_lk = (override_hint == 1)
-                    ? IRON_LAYOUT_SOA : IRON_LAYOUT_AOS;
-                if (override_lk != lk) {
-                    fprintf(stderr,
-                        "warning: 'layout: %s' annotation may reduce performance "
-                        "-- compiler analysis suggests %s for %s. "
-                        "Annotation honored.\n",
-                        override_hint == 1 ? "soa" : "aos",
-                        lk == IRON_LAYOUT_SOA ? "SoA" : "AoS",
-                        impl2->type_name);
-                }
-                lk = override_lk;
-                break;
-            }
-        }
-        /* The decision itself (lifecycle, annotation, analysis) is the
-         * same one the common-field check used. */
-        lk = split_layout_kind(ctx, iface_mangled, entry, impl2, iface_collection_vids);
+        /* A forward declaration has already made the choice and warned. */
+        IronLayoutKind lk = split_layout_kind(ctx, iface_mangled, entry, impl2,
+                                               hint, !declared);
 
         if (lk == IRON_LAYOUT_SOA && impl2->decl) {
             /* SoA: emit separate per-field arrays */
@@ -1412,7 +1366,6 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             "static inline void Iron_SplitList_%s_free(Iron_SplitList_%s *_sl);\n\n",
             iface_mangled, iface_mangled, iface_mangled, iface_mangled, iface_mangled);
         arrfree(sl_members);
-        arrfree(iface_collection_vids);
         return;
     }
 
@@ -1949,5 +1902,4 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         "    Iron_SplitList_%s_free(_sl);\n"
         "    iron_mem_set(_sl, 0, sizeof(*_sl)); _sl->storage_align = _align;\n}\n\n",
         iface_mangled, iface_mangled, iface_mangled);
-    arrfree(iface_collection_vids);
 }

@@ -21,6 +21,10 @@ One program for every combination of
 The two layouts print the same and end the same way, and where the program
 stops for the release of the token no `drop` block of it has run.
 
+An arm that reads its binding after the token was replaced where it lies is
+refused in every build (E0377, #2584): those programs must be refused, and
+are then built with `--no-borrow-check` and held to the same.
+
   nested_matrix.py IRONC WORK [-j N] [--flags F] [--no-vg]
 """
 import os
@@ -107,12 +111,23 @@ func main() {{
 '''
 
 
+def refused(case):
+    """The arm reads its binding after its value was changed inside (#2584)."""
+    return case[0] in ('arm', 'armlent') and case[1] == 'inner'
+
+
 def run_one(ironc, work, case, flags, vg):
     tag = '_'.join(case)
     src, exe = os.path.join(work, tag + '.iron'), os.path.join(work, tag + '.bin')
     with open(src, 'w') as f:
         f.write(program(*case))
-    p = subprocess.run([ironc, 'build', src, '-o', exe] + flags, capture_output=True, text=True, timeout=900, cwd=work)
+    mode = '--borrow-check=off'
+    if refused(case):
+        p = subprocess.run([ironc, 'check', mode, src], capture_output=True, text=True, timeout=900, cwd=work)
+        if p.returncode == 0 or 'E0377' not in p.stderr + p.stdout or 'as it was matched' not in p.stderr + p.stdout:
+            return case, 'does not build: is not refused with E0377'
+        mode = '--no-borrow-check'
+    p = subprocess.run([ironc, 'build', mode, src, '-o', exe] + flags, capture_output=True, text=True, timeout=900, cwd=work)
     if p.returncode != 0:
         return case, 'does not build: ' + (p.stdout + p.stderr)[-300:]
     p = subprocess.run((['valgrind', '-q', '--error-exitcode=77'] if vg else []) + [exe], capture_output=True,

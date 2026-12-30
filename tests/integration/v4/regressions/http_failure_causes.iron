@@ -44,6 +44,7 @@ func show(e: HttpError) -> String {
         HttpError.Send(n, message, sent) -> return "Send({errno_name(n)}, message {message != ""}, sent {sent >= 0})"
         HttpError.Receive(status, n, message) -> return "Receive({status}, {errno_name(n)}, message {message != ""})"
         HttpError.TimedOut(phase, status, timeout) -> return "TimedOut({phase}, {status}, {timeout})"
+        HttpError.Cancelled(phase, status) -> return "Cancelled({phase}, {status})"
         HttpError.Truncated(status, received) -> return "Truncated({status}, {received})"
         HttpError.Malformed(status, what) -> return "Malformed({status}, {what})"
         HttpError.UnsupportedTransfer(status) -> return "UnsupportedTransfer({status})"
@@ -136,14 +137,12 @@ func read_head(s: TcpSocket) -> String {
 }
 
 -- A stand-in server for one connection: it reads the request head (unless
--- `unread`), answers with `reply`, keeps the connection until the caller has
--- its result when `hold` is set, and closes it.
-func stand_in(l: TcpListener, reply: String, hold: Bool, unread: Bool, released: shared Channel[Int]) -> Int {
+-- `unread`), answers with `reply` and closes it.
+func stand_in(l: TcpListener, reply: String, unread: Bool) -> Int {
     match TcpListener.accept(l, WAIT) {
         Result.Ok(s) -> {
             if not unread { read_head(s) }
             if reply != "" { TcpSocket.write(s, reply, WAIT) }
-            if hold { released.recv() }
             TcpSocket.close(s)
         }
         Result.Err(_) -> {}
@@ -167,12 +166,36 @@ func slow_stand_in(l: TcpListener, taken: shared Channel[Int], released: shared 
     return 0
 }
 
--- One GET against a stand-in that answers with `reply`.
+-- Test a GET against a stand-in that answers with `reply`.
 func client_case(l: TcpListener, port: Int, name: String, reply: String, hold: Bool, max_body: Int, timeout: Int) {
-    val released = shared Channel[Int](1)
-    val peer = spawn("stand-in") { return stand_in(l, reply, hold, false, released) }
+    if hold {
+        val released = shared Channel[Int](1)
+        -- Queue the partial response on an open connection before the
+        -- short timeout starts (#3957). The first GET and the signal wait
+        -- for the peer. Only the missing bytes use the short deadline.
+        val client = HttpClient.open("http://127.0.0.1:{port}", "", false, 1, WAIT).expect("open")
+        val sent = shared Channel[Int](1)
+        val peer = spawn("timed stand-in") {
+            val s = TcpListener.accept(l, WAIT).expect("accept")
+            read_head(s)
+            val first = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+            TcpSocket.write(s, first + reply, WAIT).expect("queue response")
+            sent.send(1)
+            read_head(s)
+            released.recv()
+            TcpSocket.close(s)
+            return 0
+        }
+        HttpClient.request(client, "GET", "/", "", "", 100, WAIT).expect("first request")
+        sent.recv()
+        println("{name}: {response(HttpClient.request(client, "GET", "/", "", "", max_body, timeout))}")
+        released.send(1)
+        await peer
+        HttpClient.close(client)
+        return
+    }
+    val peer = spawn("stand-in") { return stand_in(l, reply, false) }
     println("{name}: {response(Http.request("GET", "http://127.0.0.1:{port}/", "", "", max_body, timeout))}")
-    released.send(1)
     await peer
 }
 
@@ -237,8 +260,7 @@ func responses(l: TcpListener, port: Int) {
 
 -- The peer closes without reading: a large request cannot be sent.
 func sending(l: TcpListener, port: Int) {
-    val released = shared Channel[Int](1)
-    val peer = spawn("stand-in") { return stand_in(l, "", false, true, released) }
+    val peer = spawn("stand-in") { return stand_in(l, "", true) }
     val big = "0123456789abcdef".repeat(2097152)
     println("send, peer gone: {response(Http.request("POST", "http://127.0.0.1:{port}/", "", big, 100, WAIT))}")
     await peer
@@ -360,7 +382,7 @@ func building() {
     println("file, content type with a tab: {response(Http.file_response(200, "iron_http_causes_probe.txt", "text/plain;\tcharset=utf-8", 100))}")
     -- a zero byte would have opened the file named by the prefix
     println("file, zero byte in the path: {response(Http.file_response(200, "iron_http_causes_probe.txt" + nul + ".x", "text/plain", 100)).starts_with("File(")}")
-    IO.delete_file("iron_http_causes_probe.txt").expect("the probe file can be removed")
+    IO.remove("iron_http_causes_probe.txt").expect("the probe file can be removed")
 }
 
 func headers() {
@@ -416,8 +438,7 @@ func main() {
     sending(l, port)
     pooled(l, port)
     -- a server that does not speak TLS
-    val released = shared Channel[Int](1)
-    val peer = spawn("stand-in") { return stand_in(l, "HTTP/1.1 400 Bad Request\r\n\r\n", false, true, released) }
+    val peer = spawn("stand-in") { return stand_in(l, "HTTP/1.1 400 Bad Request\r\n\r\n", true) }
     println("https to a plain server: {response(Http.request("GET", "https://127.0.0.1:{port}/", "", "", 100, WAIT))}")
     await peer
     TcpListener.close(l)

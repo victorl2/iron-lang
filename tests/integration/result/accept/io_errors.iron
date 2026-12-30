@@ -14,6 +14,8 @@ func why(e: IOError) -> String {
         IOError.TooLarge(path, limit) -> return "TooLarge({path}, {limit})"
         IOError.DiskFull(path, written) -> return "DiskFull({path}, {written})"
         IOError.Closed(path) -> return "Closed({path})"
+        IOError.Changed(path) -> return "Changed({path})"
+        IOError.Unsupported(path) -> return "Unsupported({path})"
         IOError.Other(path, code, message) -> return "Other({path}, {code != 0}, {message.len() > 0})"
     }
     return ""
@@ -52,11 +54,9 @@ func info(path: String) -> String {
 }
 
 func listing(path: String) -> String {
-    match IO.list_files(path) {
+    match IO.list_dir(path) {
         Result.Ok(names) -> {
-            var sorted = names.trim().split("\n")
-            sorted.sort()
-            return ",".join(sorted)
+            return ",".join(names)
         }
         Result.Err(e) -> return why(e)
     }
@@ -126,19 +126,19 @@ func main(args: [String]) {
     println("info through a file: {info("a.txt/inside")}")
     println("info empty path: {info("")}")
 
-    println("create: {done(IO.create_dir("d"))}")
-    println("create again: {done(IO.create_dir("d"))}")
-    println("create on a file: {done(IO.create_dir("a.txt"))}")
-    println("create without parent: {done(IO.create_dir("nowhere/d"))}")
+    println("create: {done(IO.make_dir("d", false))}")
+    println("create again: {done(IO.make_dir("d", false))}")
+    println("create on a file: {done(IO.make_dir("a.txt", false))}")
+    println("create without parent: {done(IO.make_dir("nowhere/d", false))}")
     IO.write_file("d/z.txt", "z").expect("d/z.txt is written")
     IO.write_file("d/y.txt", "y").expect("d/y.txt is written")
     println("list: {listing("d")}")
     println("list a file: {listing("a.txt")}")
     println("list missing: {listing("nowhere")}")
-    println("delete a directory that is not empty: {IO.delete_file("d").is_err()}")
-    println("delete: {done(IO.delete_file("d/z.txt"))} {done(IO.delete_file("d/y.txt"))} {done(IO.delete_file("d"))}")
-    println("delete again: {done(IO.delete_file("d"))}")
-    println("delete empty path: {done(IO.delete_file(""))}")
+    println("delete a directory that is not empty: {IO.remove("d").is_err()}")
+    println("delete: {done(IO.remove("d/z.txt"))} {done(IO.remove("d/y.txt"))} {done(IO.remove("d"))}")
+    println("delete again: {done(IO.remove("d"))}")
+    println("delete empty path: {done(IO.remove(""))}")
     println("exists: {IO.file_exists("a.txt")} {IO.file_exists("d")} {IO.file_exists("")} {IO.is_dir(".")} {IO.is_dir("a.txt")}")
 
     match FileHandle.open("handle.txt", OpenMode.ReadWrite) {

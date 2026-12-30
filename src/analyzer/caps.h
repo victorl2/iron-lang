@@ -44,6 +44,10 @@ const char *iron_cap_name(int index);
  * names), with its length in `bad_len`. */
 bool iron_caps_parse(const char *text, uint8_t *out, const char **bad, size_t *bad_len);
 
+/* The list of the `//iron:caps` line above the declaration; false when it has
+ * none, or one that is malformed (which the effects pass reports). */
+bool iron_caps_stated(const Iron_Node *decl, uint8_t *caps);
+
 /* `none`, or the names in a fixed order separated by spaces. */
 const char *iron_caps_text(uint8_t caps, char *buf, size_t size);
 
@@ -60,6 +64,8 @@ bool iron_caps_config_add_path_arg(const char *arg);
 /* The bound that holds for code in `filename` before hints: false when
  * there is none (the standard library, a library stub, no default). */
 bool iron_caps_bound_for_file(const char *filename, uint8_t *bound);
+/* The program's own bound, without the path rules for source files. */
+bool iron_caps_default_bound(uint8_t *bound);
 
 /* ── Limits on vendored libraries ────────────────────────────────────────
  * `--caps-limit=vendor/<name>/=<list>`, which iron writes from the

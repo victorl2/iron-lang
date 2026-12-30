@@ -1,0 +1,52 @@
+empty: TimedOut(, 10, 0)
+add listener: ok
+idle listener: TimedOut(, 10, 0)
+a client: [1:r]
+accepted: TimedOut(, 10, 0)
+add both: ok
+connected: [2:w]
+read only: ok
+nothing sent: TimedOut(, 10, 0)
+sent: [2:r]
+part: <abcd>
+the rest: [2:r]
+part: <ef>
+all read: TimedOut(, 10, 0) nothing
+add udp: ok
+three: [1:r 2:r 3:r], watched 3
+udp: ping
+drained: <x>
+quiet: TimedOut(, 10, 0)
+write only: ok
+full after more than a block: true
+read by the peer: [2:w]
+neither: ok, watched 3
+peer closed, not watched: TimedOut(, 50, 0)
+watched again: ok
+peer closed: [2:r] end of stream
+still: [2:r]
+both: ok [2:rw]
+add twice: InvalidArgument(socket)
+add to another: InvalidArgument(socket)
+change in another: InvalidArgument(socket)
+remove in another: [2:rw]
+by hand: InvalidArgument(socket)
+no socket: Closed
+removed: TimedOut(, 10, 0), watched 2
+change removed: InvalidArgument(socket)
+moved: ok [9:r]
+closed: TimedOut(, 10, 0), watched 0
+add closed: Closed
+change closed: Closed
+add: ok
+ready: [4:r]
+only the listener: [1:r]
+add: ok
+the new one: [5:w], watched 2
+wake: []
+only once: TimedOut(, 10, 0)
+no wait: TimedOut(, 0, 0) TimedOut(, -5, 0)
+add: ok
+closed poller: Closed, watched 0
+closed poller, add: Closed
+the socket is open: ok [6:w]

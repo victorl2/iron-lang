@@ -6,6 +6,7 @@
 # builds each one again with the annotations removed (the default layout)
 # and requires the same output, or the same panic for an @expect-panic
 # fixture: the two layouts are one language.
+# The borrow checker is off: a fixture that must panic is one it refuses.
 #
 # Usage: soa_parity.sh path/to/iron
 set -u
@@ -19,7 +20,7 @@ for src in "${here}"/v4/soa/*.iron; do
     grep -q 'layout: soa\]' "${src}" || { echo "[FAIL] ${name}: no layout: soa list"; fail=$((fail + 1)); continue; }
     mkdir -p "${work}/${name}"
     sed 's/, layout: soa\]/]/g' "${src}" > "${work}/${name}/${name}.iron"
-    if ! (cd "${work}/${name}" && "${iron}" build "${name}.iron" -o prog > build.log 2>&1); then
+    if ! (cd "${work}/${name}" && "${iron}" build --borrow-check=off "${name}.iron" -o prog > build.log 2>&1); then
         echo "[FAIL] ${name}: default layout build failed"; cat "${work}/${name}/build.log"
         fail=$((fail + 1)); continue
     fi

@@ -16,7 +16,7 @@ SANDBOX="$(mktemp -d)"
 trap 'rm -rf "${SANDBOX}"' EXIT
 cd "${SANDBOX}"
 export IRON_CACHE_DIR="${SANDBOX}/cache"
-unset IRON_NO_C_CACHE IRON_CFLAGS IRON_CC_FLAGS
+unset IRON_NO_C_CACHE IRON_CFLAGS IRON_CC_FLAGS IRON_C_UNITS
 
 cat > hello.iron <<'IRON'
 func main() {
@@ -31,6 +31,23 @@ IRON
 WANT="hello 6"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
+
+(
+    # A commit that leaves the C and its inputs unchanged must leave the
+    # object key unchanged too. Compile the cache twice under different Iron
+    # version stamps, comparing the code before assembly and linking.
+    cc="$("$IRONC" toolchain path)/bin/clang"
+    if [[ "$(uname -s)" == Darwin && -z ${SDKROOT:-} ]]; then
+        SDKROOT=$(xcrun --show-sdk-path)
+        export SDKROOT
+    fi
+    for stamp in aaaaaaaa bbbbbbbb; do
+        "$cc" -std=gnu17 -I"$SRC_DIR/src" -S -emit-llvm \
+            "-DIRON_VERSION_STRING=\"10.0.0-alpha.dev.1+g$stamp\"" \
+            "$SRC_DIR/src/cli/cc_cache.c" -o "cache-$stamp.ll"
+    done
+    cmp -s cache-aaaaaaaa.ll cache-bbbbbbbb.ll || fail "the C object cache depends on the Iron version stamp"
+)
 
 # build <label> [env...] -- [ironc build flags...]: builds hello, checks the
 # output, and leaves the cache note ("<reused> <compiled>", or "none") in NOTE.
@@ -85,17 +102,22 @@ build unusable IRON_CACHE_DIR="${SANDBOX}/not-a-dir/cache" --
 grep -q "C object cache unavailable" "${SANDBOX}/err.log" || fail "no note about the unusable cache"
 
 # A changed runtime source or header is recompiled. A copy of the library
-# directory keys its own entries (its paths are in the flags).
+# directory keys its own entries (its paths are in the flags). An object is
+# not kept when a file it reads changed less than a clock tick before its
+# compilation began (iron_cc_unchanged_since), so an edit is given a moment.
 mkdir lib
 cp -R "${SRC_DIR}/src/." lib/
+sleep 0.2
 build lib-cold IRON_LIB_DIR="${SANDBOX}/lib" --
 [ "${NOTE}" = "0 ${units}" ] || fail "library copy cold: ${NOTE}"
 build lib-warm IRON_LIB_DIR="${SANDBOX}/lib" --
 [ "${NOTE}" = "${units} 0" ] || fail "library copy warm: ${NOTE}"
 echo "/* changed */" >> lib/runtime/iron_fmt.c
+sleep 0.2
 build source-changed IRON_LIB_DIR="${SANDBOX}/lib" --
 [ "${NOTE}" = "$((units - 1)) 1" ] || fail "a changed runtime source should recompile only itself: ${NOTE}"
 echo "/* changed */" >> lib/runtime/iron_runtime.h
+sleep 0.2
 build header-changed IRON_LIB_DIR="${SANDBOX}/lib" --
 read -r reused compiled <<< "${NOTE}"
 [ "${compiled}" -gt 1 ] && [ "$((reused + compiled))" = "${units}" ] || fail "a changed header should recompile its includers: ${NOTE}"

@@ -105,10 +105,15 @@ borrow_audit_failed() {
     local output="$1"
     grep -qF "borrow audit:" <<< "${output}" || return 1
     echo "[FAIL] (borrow audit: a run-time check stopped code the borrow checker verified: a checker bug)"
-    grep -E "^(iron|panic):|site:|function:|borrow audit:|^  [a-z0-9]" <<< "${output}" | head -12 >&2
+    grep -m 12 -E "^(iron|panic):|site:|function:|borrow audit:|^  [a-z0-9]" <<< "${output}" >&2
     echo FAIL > "${RESULT_FILE}"
     return 0
 }
+
+# A fixture the borrow checker refuses on purpose is built without it
+# (borrow_flag); every other one is built as a user builds, with it on.
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/support/borrow_mode.sh"
 
 CATEGORY="${1:?usage: run_tests.sh <category> [iron-bin]}"
 IRON_BIN_ARG="${2:-}"
@@ -177,6 +182,12 @@ WORK_DIR=$(mktemp -d /tmp/iron_test_XXXXXX)
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
 shopt -s nullglob
+
+# A mismatch may start past the first lines of a long fixture. Keep the
+# differing lines for the first-pass report even if the retry passes.
+output_diff() {
+    diff -u -L expected -L actual <(printf '%s\n' "$1") <(printf '%s\n' "$2") || :
+}
 
 # Phase 93 multi-file integration fixtures: directory-shaped fixtures under
 # tests/integration/multi_file/<case>/ with N >= 1 .iron files plus a sibling
@@ -259,8 +270,7 @@ if [ -z "${IRON_TEST_ONE:-}" ] && [ "${CATEGORY}" = "integration" ] && [ -d "${T
             PASS=$((PASS + 1))
         else
             echo "[FAIL]"
-            echo "  Expected: $(echo "${expected}" | head -5)"
-            echo "  Actual:   $(echo "${actual}" | head -5)"
+            output_diff "${expected}" "${actual}"
             FAIL=$((FAIL + 1))
         fi
     done
@@ -297,8 +307,8 @@ if [ -z "${IRON_TEST_ONE:-}" ] && [ "${CATEGORY}" = "integration" ] && [ -d "${T
             continue
         fi
 
-        case_bin_name=$(grep -oE 'name *= *"[^"]+"' "${case_abs}/iron.toml" | head -1 \
-                        | sed -E 's/name *= *"([^"]+)"/\1/')
+        case_bin_name=$(grep -oE 'name *= *"[^"]+"' "${case_abs}/iron.toml" \
+                        | sed -nE '1s/name *= *"([^"]+)"/\1/p')
         binary="${case_abs}/target/${case_bin_name}"
         if [ ! -x "${binary}" ]; then
             echo "[FAIL] (binary ${binary} not produced)"
@@ -349,7 +359,7 @@ noopt_parity_check() {
     fi
     # shellcheck disable=SC2086
     if ! (cd "${dir}" && IRON_BUILD_KEY_FILE="${key_file}" IRON_BUILD_KEY_DIR="${rc_dir}" \
-            "${IRON_BIN}" build --no-optimize ${IRON_TEST_BUILD_FLAGS:-} "${file}") \
+            "${IRON_BIN}" build --no-optimize ${BORROW_FLAG} ${IRON_TEST_BUILD_FLAGS:-} "${file}") \
             2>"${WORK_DIR}/${name}_noopt.err" >/dev/null; then
         echo "[FAIL] (--no-optimize build failed)"
         cat "${WORK_DIR}/${name}_noopt.err" >&2
@@ -364,8 +374,7 @@ noopt_parity_check() {
     got=$("${dir}/${name}" 2>&1) || true
     if [ "${got}" != "${want}" ]; then
         echo "[FAIL] (--no-optimize output differs)"
-        echo "  Expected: $(echo "${want}" | head -5)"
-        echo "  Actual:   $(echo "${got}" | head -5)"
+        output_diff "${want}" "${got}"
         return 1
     fi
     [ -n "${rc_dir}" ] && iron_rc_record "${rc_dir}" "${key_file}"
@@ -407,6 +416,7 @@ run_one_fixture() {
     local xfail_dir build_rc build_dir build_stderr output_bin run_output run_rc actual expected
     echo FAIL > "${RESULT_FILE}"   # a worker that dies mid-way counts as a failure
     test_name=$(basename "${test_file}" .iron)
+    BORROW_FLAG="$(borrow_flag "${test_file}")"
     # v4 fixtures live in §-section subdirs; derive expected_file from the sibling path.
     if [ "${CATEGORY}" = "v4" ] || [ "${CATEGORY}" = "v4-migrated" ]; then
         expected_file="$(dirname "${test_file}")/${test_name}.expected"
@@ -429,12 +439,12 @@ run_one_fixture() {
     if grep -qE '^[[:space:]]*(--|//)[[:space:]]*@expected-pass-after:' <<< "$(head -n 10 "${test_file}")"; then
         expected_pass_after=$(head -n 10 "${test_file}" \
             | grep -oE '@expected-pass-after:[[:space:]]+phase-[0-9]+' \
-            | head -1 | sed 's/.*phase-//')
+            | sed -n '1s/.*phase-//p')
     fi
     if grep -qE '^[[:space:]]*(--|//)[[:space:]]*@expect-panic:' <<< "$(head -n 10 "${test_file}")"; then
         expect_panic_substr=$(head -n 10 "${test_file}" \
             | grep -E '^[[:space:]]*(--|//)[[:space:]]*@expect-panic:' \
-            | head -1 | sed -E 's#^[[:space:]]*(--|//)[[:space:]]*@expect-panic:[[:space:]]*##')
+            | sed -nE '1s#^[[:space:]]*(--|//)[[:space:]]*@expect-panic:[[:space:]]*##p')
     fi
 
     if [ ! -f "${expected_file}" ] && [ "${compile_only}" -eq 0 ] && [ -z "${expect_panic_substr}" ] && [ -z "${expected_pass_after}" ]; then
@@ -452,7 +462,7 @@ run_one_fixture() {
         xfail_dir="${WORK_DIR}/${test_name}_xfail_$$"
         mkdir -p "${xfail_dir}"
         set +e
-        (cd "${xfail_dir}" && "${IRON_BIN}" build "${test_file}") > "${WORK_DIR}/${test_name}_xfail_$$.log" 2>&1
+        (cd "${xfail_dir}" && "${IRON_BIN}" build ${BORROW_FLAG} "${test_file}") > "${WORK_DIR}/${test_name}_xfail_$$.log" 2>&1
         build_rc=$?
         set -e
         if [ "${build_rc}" -ne 0 ]; then
@@ -480,7 +490,7 @@ run_one_fixture() {
         rc_inputs=$(iron_rc_inputs "run_tests.sh fixture ${CATEGORY}" \
             "file:${BASH_SOURCE[0]}" "file:${SCRIPT_DIR}/support/result_cache.sh" \
             "file:${test_file}" "file:${expected_file}" \
-            "text:phase ${IRON_CURRENT_PHASE}") || rc_inputs=""
+            "text:phase ${IRON_CURRENT_PHASE}" "text:borrow ${BORROW_FLAG}") || rc_inputs=""
         if [ -n "${rc_inputs}" ]; then
             rc_dir=$(iron_rc_dir "${rc_inputs}") || rc_dir=""
         fi
@@ -505,7 +515,7 @@ run_one_fixture() {
     fi
     # shellcheck disable=SC2086
     if ! (cd "${build_dir}" && IRON_BUILD_KEY_FILE="${key_file}" IRON_BUILD_KEY_DIR="${rc_dir}" \
-            "${IRON_BIN}" build ${IRON_TEST_BUILD_FLAGS:-} "${test_file}") 2>"${build_stderr}"; then
+            "${IRON_BIN}" build ${BORROW_FLAG} ${IRON_TEST_BUILD_FLAGS:-} "${test_file}") 2>"${build_stderr}"; then
         echo "[FAIL] (build failed)"
         cat "${build_stderr}" >&2
         echo FAIL > "${RESULT_FILE}"
@@ -575,7 +585,7 @@ run_one_fixture() {
                 echo XFAIL > "${RESULT_FILE}"
             else
                 echo "[FAIL] (@expect-panic: stderr missing '${expect_panic_substr}', exit ${run_rc})"
-                printf '%s\n' "${run_output}" | head -20 >&2
+                head -20 <<< "${run_output}" >&2
                 echo FAIL > "${RESULT_FILE}"
             fi
         else
@@ -617,13 +627,11 @@ run_one_fixture() {
     else
         if [ -n "${expected_pass_after}" ] && classify_xfail "${expected_pass_after}"; then
             echo "[XFAIL] (output mismatch; expected-pass-after: phase-${expected_pass_after})"
-            echo "  Expected: $(echo "${expected}" | head -5)"
-            echo "  Actual:   $(echo "${actual}" | head -5)"
+            output_diff "${expected}" "${actual}"
             echo XFAIL > "${RESULT_FILE}"
         else
             echo "[FAIL]"
-            echo "  Expected: $(echo "${expected}" | head -5)"
-            echo "  Actual:   $(echo "${actual}" | head -5)"
+            output_diff "${expected}" "${actual}"
             echo FAIL > "${RESULT_FILE}"
         fi
     fi
@@ -781,7 +789,7 @@ if [ "${CATEGORY}" = "v4-fail" ] || [ "${CATEGORY}" = "compile_fail" ]; then
         if grep -qE '^[[:space:]]*(--|//)[[:space:]]*@expected-pass-after:' <<< "$(head -n 10 "${test_file}")"; then
             expected_pass_after=$(head -n 10 "${test_file}" \
                 | grep -oE '@expected-pass-after:[[:space:]]+phase-[0-9]+' \
-                | head -1 | sed 's/.*phase-//')
+                | sed -n '1s/.*phase-//p')
         fi
 
         build_log="${WORK_DIR}/$(basename "${test_file}" .iron)_$$.log"
@@ -793,7 +801,9 @@ if [ "${CATEGORY}" = "v4-fail" ] || [ "${CATEGORY}" = "compile_fail" ]; then
         if grep -qE '^[[:space:]]*--[[:space:]]*@multi-file' <<< "$(head -n 10 "${test_file}")"; then
             multi_file_mode=1
         fi
-        (cd "${WORK_DIR}" && IRON_MULTI_FILE_TEST="${multi_file_mode}" "${IRON_BIN}" check "${test_file}") > "${build_log}" 2>&1
+        BORROW_FLAG="$(borrow_flag "${test_file}")"
+        # shellcheck disable=SC2086
+        (cd "${WORK_DIR}" && IRON_MULTI_FILE_TEST="${multi_file_mode}" "${IRON_BIN}" check ${BORROW_FLAG} "${test_file}") > "${build_log}" 2>&1
         build_rc=$?
         set -e
 
@@ -829,7 +839,7 @@ if [ "${CATEGORY}" = "v4-fail" ] || [ "${CATEGORY}" = "compile_fail" ]; then
                 mkdir -p "${run_dir}"
                 run_log="${run_dir}/run.log"
                 set +e
-                (cd "${run_dir}" && "${IRON_BIN}" build -o "${run_dir}/b" "${test_file}") > "${run_log}" 2>&1
+                (cd "${run_dir}" && "${IRON_BIN}" build ${BORROW_FLAG} -o "${run_dir}/b" "${test_file}") > "${run_log}" 2>&1
                 build2_rc=$?
                 run_rc=1
                 if [ "${build2_rc}" -eq 0 ]; then

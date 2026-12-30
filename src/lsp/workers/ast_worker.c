@@ -7,13 +7,6 @@
  *     if (msg.kind == SHUTDOWN) break;
  *     if (quarantined) drain-and-continue;
  *     if (msg.kind == COMPILE) {
- *       // Debounce: timedwait 150ms; OK -> coalesce + re-dequeue
- *       while (timedwait_ms(150) == OK) {
- *         next = dequeue();
- *         if (next.kind == SHUTDOWN) return;
- *         if (next.kind == COMPILE && next.version > msg.version)
- *           msg = next;
- *       }
  *       // Run compile inside sigsetjmp boundary
  *       ilsp_current_doc_tls = doc;
  *       if (sigsetjmp(doc->abort_jmp, 1) == 0) {
@@ -38,20 +31,13 @@
 #include "lsp/facade/compile.h"
 #include "analyzer/analyzer.h"
 #include "analyzer/stdlib_prepend.h"
-#include "runtime/iron_runtime.h"   /* IRON_THREAD_* + iron_cond_timedwait_ms */
+#include "runtime/iron_runtime.h"   /* IRON_THREAD_* */
 
 #include <setjmp.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* Debounce window: after a COMPILE arrives, wait this long for follow-up
- * posts to coalesce before actually running the analyzer. An analysis
- * with the stdlib prelude takes a few milliseconds, so the window only
- * needs to absorb a burst of keystrokes; 150 ms keeps diagnostics close
- * behind the cursor (it was 250 ms). */
-#define ILSP_DEBOUNCE_MS 150
 
 /* TLS slot read by the SIGABRT handler. Definition here; declaration is
  * extern in ast_worker.h. */
@@ -132,31 +118,6 @@ static void *ilsp_ast_worker_main(void *arg) {
         }
 
         if (msg.kind == ILSP_MSG_COMPILE) {
-            /* Debounce: give the client a short window to send more
-             * edits. Every new post wakes us; we re-dequeue and pick up
-             * the newest (coalesced) version. */
-            for (;;) {
-                int rc = ilsp_mailbox_timedwait_ms(doc->mailbox,
-                                                    ILSP_DEBOUNCE_MS);
-                if (rc != IRON_TIMEDWAIT_OK) break;
-                IronLsp_MailboxMsg next = ilsp_mailbox_dequeue(doc->mailbox);
-                if (next.kind == ILSP_MSG_SHUTDOWN) {
-                    /* Thread exit: free any pending ids; skip the compile. */
-                    if (next.pull_request_id) free(next.pull_request_id);
-                    worker_exit(ctx);
-                    return NULL;
-                }
-                if (next.kind == ILSP_MSG_COMPILE) {
-                    if (next.version >= msg.version) msg = next;
-                } else if (next.kind == ILSP_MSG_PULL_DIAGNOSTIC) {
-                    /* Handle pull inline: run a facade-pull then continue
-                     * debouncing the COMPILE. The pull sees the current
-                     * buffer. */
-                    worker_pull(server, doc, next.pull_request_id);
-                    if (next.pull_request_id) free(next.pull_request_id);
-                }
-            }
-
             /* Debounce expired. Run compile inside the SIGABRT boundary,
              * on a copy of the text: the main thread keeps applying edits
              * meanwhile, and the diagnostics must carry the version they

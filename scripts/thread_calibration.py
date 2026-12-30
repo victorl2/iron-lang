@@ -14,8 +14,8 @@ FIRST and COUNT default to 1 and 6000. For each writing and compiler:
     rejected without a race  the model ran the program and found no race
     ok, strict, loose, gap, other   the generator's results (its header)
 
-The `--default` writings are built as conventional code is: no marker and
-no `--borrow-check`. There a race counts when it is between two turns of
+The `--default` writings are built without the checker: no marker and
+`--borrow-check=off`. There a race counts when it is between two turns of
 one parallel `for`, and `gap` is such a race that only a check of the
 checked modes finds (docs/dev/BORROW-CHECK.md, #2216). With `--turns` such
 a build may also reject a program its rule accepts and whose turns do not
@@ -52,7 +52,7 @@ WRITINGS = [
     ['--elements'], ['--parallel', '--elements'], ['--handles', '--parallel', '--elements'],
     # #2214: a new object made by a function.
     ['--made'], ['--made', '--handles'], ['--made', '--parallel'],
-    # #2216: no marker and no `--borrow-check`. Only the races between two
+    # #2216: no marker and `--borrow-check=off`. Only the races between two
     # turns of one parallel `for` count (the generator's `--default`), and
     # the seeds that changed are counted by what changed, not listed.
     ['--default', '--parallel'], ['--default', '--handles', '--parallel'],
@@ -69,10 +69,14 @@ WRITINGS = [
     # pointer to the object that holds it, a row of a list of lists in place.
     ['--pointers'], ['--parallel', '--pointers'],
     ['--handles', '--parallel', '--elements', '--pointers'],
+    # #2429: a pointer in a default build.
+    ['--default', '--parallel', '--pointers'],
     # #2301: the loop in a lambda or in a task.
     ['--wrapped', '--parallel'], ['--default', '--wrapped', '--parallel'],
     # #2305: the loop in a function given one list under two names.
     ['--twins'], ['--twins', '--parallel'], ['--default', '--twins', '--parallel'],
+    # #2429: the list in a `shared` object, given under a second handle.
+    ['--default', '--second', '--parallel'],
     # #2325: globals the turns of a parallel `for` use through functions.
     ['--turns', '--parallel'], ['--default', '--turns', '--parallel'],
     ['--default', '--turns', '--handles', '--parallel'],

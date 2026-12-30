@@ -46,7 +46,7 @@ func names(n: Int) {
     val sent = send(n)                                               -- WARN
     val typed: Result[Int, Fault] = send(n)                          -- WARN
     val void_ok = post()                                             -- WARN
-    val file = IO.delete_file("/nonexistent-dir/x")                  -- WARN
+    val file = IO.remove("/nonexistent-dir/x")                  -- WARN
     var again = send(n)                                              -- WARN
     again = send(n + 1)
     var only_set: Result[Int, Fault] = Result.Ok(0)                  -- WARN
@@ -217,6 +217,28 @@ func one_arm[T](x: T) -> String {
     }
 }
 
+func in_group(g: TaskGroup, n: Int) -> Task[Result[Int, Fault]] {
+    val t = spawn("in group", g) { return send(n) }
+    return t.take()
+}
+
+-- The answers of the tasks of a TaskGroup (#3348).
+func groups(n: Int) {
+    val g = TaskGroup()
+    spawn("no handle", g) { return send(n) }                          -- WARN
+    g.await_within(1000, in_group(g, n))                              -- WARN
+    g.all([in_group(g, n)])                                           -- WARN
+    g.race([in_group(g, n), in_group(g, n)])                          -- WARN
+    val limited = g.await_within(1000, in_group(g, n))                -- WARN
+    val every = g.all([in_group(g, n)])                               -- WARN
+    val first = g.race([in_group(g, n)])                              -- WARN
+    val _ = g.race([in_group(g, n)])
+    val used = g.race([in_group(g, n)])
+    println("{used[0].is_ok()} {g.await_within(1000, in_group(g, n)).is_ok()}")
+    val t = spawn("number", g) { return plain(n) }
+    val numbers = g.all([t.take()])
+}
+
 func awaited(n: Int) -> Result[Int, Fault] {
     val a = spawn("a") { return send(n) }
     println("{(await a).is_ok()}")
@@ -254,6 +276,7 @@ func on_purpose(n: Int) {
 func main() {
     tasks(1)
     names(1)
+    groups(1)
     generic_unread(1)
     generic_unread("a")
     Desk(1).close()

@@ -52,7 +52,7 @@ runs=0
 for spec in "direct|Mutex|2|Mutex|1" "call|Mutex|2|Mutex|1" "equal|Mutex|1|Mutex|1" \
             "read|RWLock read|5|Mutex|1" "write|RWLock write|5|RWLock read|1" \
             "upgrade|RWLock write|1|RWLock read|1" "unnamed|Mutex|2|Mutex|1" \
-            "lowest|Mutex|2|Mutex|1" "task|Mutex|2|Mutex|1"; do
+            "lowest|Mutex|2|Mutex|1" "task|Mutex|2|Mutex|1" "field|Mutex|2|Mutex|1"; do
     IFS='|' read -r name kind rank held_kind held_rank <<< "${spec}"
     take="$(line_of take "${name}")"; held="$(line_of held "${name}")"
     { echo "iron: ${kind} lock of rank ${rank} taken while this thread holds a lock of rank ${held_rank}"
@@ -98,6 +98,8 @@ expect_error 'Channel[Int](1, 2)' "'Channel' is constructed with 1 argument, got
 # between two threads that each hold a ranked lock of their own is still one
 # (the check synchronises nothing). Skipped, and said so, where a sanitized
 # program cannot be built or a known race is missed.
+# (Few rounds: after some 10000 the thread sanitizer may miss the race when
+# the second thread starts late, in a program in C as well.)
 cat > race.iron <<'IRON'
 var hits = 0
 val left = Mutex(0, 1)
@@ -105,12 +107,12 @@ val right = Mutex(0, 1)
 
 func main() {
     val t = spawn("writer") {
-        for i in range(20000) {
+        for i in range(2000) {
             val g = left.lock()
             hits = hits + 1
         }
     }
-    for i in range(20000) {
+    for i in range(2000) {
         val g = right.lock()
         hits = hits + 1
     }

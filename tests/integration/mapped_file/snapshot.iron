@@ -1,0 +1,23 @@
+import io
+
+func main() {
+    val path = "mapped_s.txt"
+    var text = ""
+    for i in range(4000) { text += "0123456789" }
+    IO.write_file(path, text).expect("written")
+    match MappedFile.snapshot(path) {
+        Result.Err(e) -> { println("no clone: {e}") }
+        Result.Ok(file) -> {
+            IO.write_file(path, "short").expect("written")
+            var sum = 0
+            for b in file.bytes() { sum += Int(b) }
+            println("{file.len()} {sum} {file.close().is_ok()}")
+        }
+    }
+    var leftover = false
+    for name in IO.list_dir(".").expect("a directory") {
+        if name.contains(".iron-map") { leftover = true }
+    }
+    println("{leftover}")
+    IO.remove(path).expect("deleted")
+}

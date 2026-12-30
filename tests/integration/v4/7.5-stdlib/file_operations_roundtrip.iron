@@ -14,6 +14,8 @@ func describe(e: IOError) -> String {
         IOError.TooLarge(path, limit) -> { return "TooLarge({path}, {limit})" }
         IOError.DiskFull(path, written) -> { return "DiskFull({path}, {written})" }
         IOError.Closed(path) -> { return "Closed({path})" }
+        IOError.Changed(path) -> { return "Changed({path})" }
+        IOError.Unsupported(path) -> { return "Unsupported({path})" }
         IOError.Other(path, number, message) -> { return "Other({path}, {number}, {message})" }
     }
 }
@@ -28,6 +30,13 @@ func done(r: Result[Void, IOError]) -> String {
 func count(r: Result[Int, IOError]) -> String {
     match r {
         Result.Ok(n) -> { return "{n}" }
+        Result.Err(e) -> { return describe(e) }
+    }
+}
+
+func entries(r: Result[[String], IOError]) -> String {
+    match r {
+        Result.Ok(names) -> { return "{names.len()} names" }
         Result.Err(e) -> { return describe(e) }
     }
 }
@@ -73,8 +82,8 @@ func main() {
     println("lines: {IO.read_lines(missing).is_err()}")
     println("copy: {count(IO.copy_file(missing, copied_path, true))}")
     println("move: {done(IO.move_file(missing, copied_path, true))}")
-    println("delete: {done(IO.delete_file(missing))}")
-    println("list: {text(IO.list_files(missing))}")
+    println("delete: {done(IO.remove(missing))}")
+    println("list: {entries(IO.list_dir(missing))}")
     val absent = IO.file_info(missing).expect("a missing path can be examined")
     println("info: {absent.exists} {absent.is_file} {absent.is_dir} {absent.size} {absent.modified_unix}")
 
@@ -90,18 +99,18 @@ func main() {
     -- Directories: creating one twice is fine, creating one where a file
     -- is fails, a directory is not read or written as a file, and a file
     -- is not a directory to list or to look inside.
-    println("create_dir: {done(IO.create_dir(dir))} {done(IO.create_dir(dir))} {IO.is_dir(dir)}")
-    println("create_dir on a file: {done(IO.create_dir(source))}")
-    println("create_dir, no parent: {done(IO.create_dir(missing + "/sub"))}")
+    println("make_dir: {done(IO.make_dir(dir, false))} {done(IO.make_dir(dir, false))} {IO.is_dir(dir)}")
+    println("make_dir on a file: {done(IO.make_dir(source, false))}")
+    println("make_dir, no parent: {done(IO.make_dir(missing + "/sub", false))}")
     println("read a directory: {text(IO.read_file(dir))}")
     println("write a directory: {done(IO.write_file(dir, "x"))}")
     println("append a directory: {done(IO.append_file(dir, "x"))}")
-    println("list a file: {text(IO.list_files(source))}")
+    println("list a file: {entries(IO.list_dir(source))}")
     println("read under a file: {text(IO.read_file(source + "/x"))}")
     println("write, no parent: {done(IO.write_file(missing + "/x", "x"))}")
     val dir_info = IO.file_info(dir).expect("the directory can be examined")
     println("info of a directory: {dir_info.exists} {dir_info.is_file} {dir_info.is_dir}")
-    println("empty path: {text(IO.read_file(""))} {done(IO.write_file("", "x"))} {done(IO.delete_file(""))}")
+    println("empty path: {text(IO.read_file(""))} {done(IO.write_file("", "x"))} {done(IO.remove(""))}")
 
     -- append_file adds at the end and creates the file.
     println("append: {done(IO.append_file(moved_path, "+more"))} {done(IO.append_file(missing, "new"))}")
@@ -111,6 +120,6 @@ func main() {
         Result.Err(e) -> { println("lines: {describe(e)}") }
     }
 
-    println("cleanup: {done(IO.delete_file(source))} {done(IO.delete_file(moved_path))} {done(IO.delete_file(copied_path))} {done(IO.delete_file(missing))} {done(IO.delete_file(dir))}")
+    println("cleanup: {done(IO.remove(source))} {done(IO.remove(moved_path))} {done(IO.remove(copied_path))} {done(IO.remove(missing))} {done(IO.remove(dir))}")
     println("gone: {not IO.file_exists(source) and not IO.file_exists(dir)}")
 }

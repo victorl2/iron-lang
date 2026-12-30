@@ -30,15 +30,16 @@ int64_t               Iron_io__append(Iron_String path, Iron_String content);
 int64_t               Iron_io__copy(Iron_String source, Iron_String destination, bool overwrite);
 int64_t               Iron_io__move(Iron_String source, Iron_String destination, bool overwrite);
 bool                  Iron_io__error_on_destination(void);
-int64_t               Iron_io__replace(Iron_String path, Iron_String content);
+int64_t               Iron_io__replace(Iron_String path, Iron_String content, bool durable);
 
 /* ── File system ─────────────────────────────────────────────────────────── */
 bool          Iron_io_file_exists(Iron_String path);
 bool          Iron_io_is_dir(Iron_String path);
 Iron_FileInfo Iron_io__info(Iron_String path);
-int64_t       Iron_io__create_dir(Iron_String path);
-int64_t       Iron_io__delete(Iron_String path);
-Iron_String   Iron_io__list(Iron_String dir_path);
+int64_t       Iron_io__make_dir(Iron_String path, bool parents);
+int64_t       Iron_io__remove(Iron_String path);
+int64_t       Iron_io__remove_dir_all(Iron_String path);
+Iron_List_Iron_String Iron_io__list(Iron_String path);
 
 /* ── Paths ───────────────────────────────────────────────────────────────── */
 Iron_String Iron_io_basename(Iron_String path);
@@ -51,5 +52,15 @@ Iron_String Iron_io__read_line(void);
 bool        Iron_io__input_ended(void);
 int64_t     Iron_io__write_stdout(Iron_String s);
 int64_t     Iron_io__write_stderr(Iron_String s);
+
+/* ── MappedFile (iron_io_map.h) ──────────────────────────────────────────── */
+int64_t           Iron_mappedfile__open(Iron_String path, bool snapshot);
+int64_t           Iron_mappedfile__size(int64_t file);
+Iron_String       Iron_mappedfile__path(int64_t file);
+Iron_View_uint8_t Iron_mappedfile__bytes(int64_t file);
+int64_t           Iron_mappedfile__check(int64_t file);
+int64_t           Iron_mappedfile__close(int64_t file);
+void              Iron_mappedfile__advise(int64_t file, int64_t from, int64_t to, int64_t what);
+void              Iron_mappedfile__release(int64_t file);
 
 #endif /* IRON_IO_H */

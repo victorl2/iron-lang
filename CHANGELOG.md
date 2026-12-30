@@ -3,7 +3,7 @@
 All notable changes to Iron are published as [GitHub releases](https://github.com/victorl2/iron-lang/releases).
 This file is generated from those release notes automatically on each publish.
 
-## v10.0.0-alpha: Views Held Through Lambdas, Interfaces and Shared Handles (2026-12-22)
+## v10.0.0-alpha: Views Held Through Lambdas, Interfaces and Shared Handles (2026-12-30)
 
 The full notes, with every breaking change, its diagnostic and what to
 write instead, are in [docs/release/v10.0.0-alpha.md](docs/release/v10.0.0-alpha.md).
@@ -36,6 +36,40 @@ write instead, are in [docs/release/v10.0.0-alpha.md](docs/release/v10.0.0-alpha
   values lent by value are guarded where they lie; `Time.sleep` on
   Windows waits on a high-resolution timer; the Release run publishes
   its archives at a fresh tag.
+- **Added since the first text of these notes (2026-12-28 and 29),
+  breaking:** a place given to a `var` parameter has the parameter's own
+  type (E0217); `free()` on a list that cannot change is E0266 or E0235;
+  `heap` of a `shared` or `weak` handle or of a pointer is E0202; a
+  method of a channel, a lock or a guard is not called through a pointer
+  (E0220); a second frame loop on the web is E0700 to E0703; a value lent
+  to a task under another name is E0379 with the borrow checker on; a
+  comparison with `null` evaluates its operand; a view of a place that a
+  running task changes, and an index that a loop changes past the end,
+  stop the program; `--format=json` prints one object per line;
+  `Files.compute_sha1`, `Text.insert`, `JsonReader.value()` at a key and
+  the bytes of `Gzip.compress` give another result.
+- **Added since then, new:** the `regex` module, tests over generated
+  input and `iron test --fuzz`, `IO.replace_file`, `FileHandle.read_into`,
+  `Math.select_kth`, every width in `binary`, ranked locks,
+  `IRON_SCHEDULE`, `iron test --allocations`, and the frame loop on the
+  web.
+- **Added since then (2026-12-30), breaking:** the stub format is 16 and
+  library functions have other C names, so every library is rebuilt;
+  `T.m(x, a)` follows the rules of `x.m(a)` (E0370, E0377, E0376);
+  `comptime` in every position is worked out by the build (E0231, E0232);
+  a type name is no value (E0202, E0220); with `caps`, what a library
+  does before `main` counts (E0384); more races are E0379 and E0380 with
+  the borrow checker on; in `raylib`, what a file, the driver or the
+  sound device can refuse returns `Result[_, RaylibError]`, lookups
+  return `T?`, numbers out of range stop the program, and the functions
+  of `Files` and `Text` that repeat the standard library are removed;
+  `IOError` has two new cases (E0224); `ml` needs a backend package of
+  bridge ABI 27.
+- **Added since then, new:** `csv`, `image`, `sqlite` (reads only,
+  experimental), `Json.decode`, `JsonReader.stream`, `MappedFile`,
+  `Net.poller`, zlib and LZ4 on the program's own buffers, floats with an
+  exponent, `--dev` builds, and tasks as virtual threads behind
+  `IRON_TASKS=virtual`.
 
 ## v9.0.0-alpha: `Result` Across Networking and JSON, `try`, and a `match` That Gives a Value (2026-12-21)
 

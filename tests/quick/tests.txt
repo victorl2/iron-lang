@@ -7,11 +7,11 @@
 # no ml parity, nothing that needs the network, and nothing over about ten
 # seconds unless nothing else covers its area. After changing the list,
 # record the run again (tests/quick/times.txt):
-#   IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs 8 --record
+#   IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs 4 --record
 # test_quick_budget fails until the record matches the list.
 
 # The subset's own tests: a sample of the run fixtures in four shards (the first
-# fixture of each directory of tests/integration/v4 and every second after it,
+# fixture of each directory of tests/integration/v4 and every fourth after it,
 # and the pinned programs of each list layout), one program through check, build,
 # --release, --no-optimize and run, the guard on the five-minute limit, and the
 # check that a branch takes back nothing merged shortly before it (#1778).
@@ -25,14 +25,14 @@ test_quick_fixtures_4
 test_quick_tools
 test_undo_check
 
-# What only the Windows job would find, an hour after the merge (#1904):
-# every C file of the Windows build compiles for Windows (a syntax check
-# with the MinGW-w64 cross compiler, nothing is built), no run fixture
-# that Windows runs writes under "/tmp", and no Node code gives import() a
-# path, which Node refuses on Windows (#2170).
+# What only the Windows job would find, an hour after the merge (#1904): no
+# run fixture that Windows runs writes under "/tmp", and no Node code gives
+# import() a path, which Node refuses on Windows (#2170). That every C file
+# compiles for Windows (test_windows_syntax) is left to the full suite: it
+# has all four processors for itself, for 40 to 57 s (#3775).
 test_fixture_tmp_paths
+test_rt_bundle_sources
 test_node_import_paths
-test_windows_syntax
 
 # What only the macOS job would find, hours after the merge (#2243): a
 # shell script with a spelling the BSD tools refuse. `paste` with no file
@@ -125,6 +125,7 @@ test_borrow_stdlib_summaries
 test_borrow_strict
 test_borrow_structural
 test_borrow_stub
+test_borrow_stub_smoke
 test_borrow_summary
 test_borrow_switches_smoke
 test_borrow_threads
@@ -496,7 +497,6 @@ test_stdlib_private
 test_stdlib_raylib_audio_threads
 test_stdlib_raylib_audio_threads_wav
 test_stdlib_raylib_scratch
-test_stdlib_raylib_shims
 test_raylib_stub_prototypes
 test_stdlib_static_calls_smoke
 test_stdlib_tls
@@ -532,7 +532,6 @@ lsp_phase28_smoke
 lsp_publish_diag_820
 lsp_semantic_sweep
 lsp_smoke
-lsp_stdlib_visibility
 lsp_watched_diagnostics
 lsp_workspace_alias
 lsp_workspace_folders

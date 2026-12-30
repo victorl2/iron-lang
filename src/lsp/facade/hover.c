@@ -921,10 +921,37 @@ static bool is_primitive_decl_like(const Iron_Symbol *sym) {
     }
 }
 
-/* Entry point: populate *out with a hover result for the cursor. */
+/* Is `target` the receiver of the to_string() call the checker writes for an
+ * interpolated `T?`? It is typed `T` there; what the program wrote is a `T?`. */
+typedef struct {
+    const Iron_Node *target;
+    bool             found;
+} OptionalText;
+
+static bool optional_text_visit(Iron_Visitor *v, Iron_Node *node) {
+    OptionalText *o = (OptionalText *)v->ctx;
+    if (node && node->kind == IRON_NODE_METHOD_CALL &&
+        ((const Iron_MethodCallExpr *)node)->receiver_is_optional &&
+        ((const Iron_MethodCallExpr *)node)->object == o->target)
+        o->found = true;
+    return !o->found;
+}
+
+static bool is_optional_text(Iron_Program *program, const Iron_Node *node) {
+    OptionalText o = { .target = node };
+    Iron_Visitor v = { .ctx = &o, .visit_node = optional_text_visit, .post_visit = NULL };
+    for (int i = 0; i < program->decl_count && !o.found; i++) {
+        Iron_Node *d = program->decls[i];
+        if (d && hover_span_covers(&d->span, node->span.line, node->span.col))
+            iron_ast_walk(d, &v);
+    }
+    return o.found;
+}
+
 /* Hover for an expression with no declaration behind it: its type, and for
  * a builtin method (Map.put, String.len...) the receiver and the method. */
-static const char *expression_type_markdown(Iron_Node *node, Iron_Arena *arena) {
+static const char *expression_type_markdown(Iron_Program *program, Iron_Node *node,
+                                            Iron_Arena *arena) {
     const Iron_Type *t = ((Iron_ExprNode *)node)->resolved_type;
     if (!t || t->kind == IRON_TYPE_ERROR) return NULL;
     const char *ts = iron_type_to_string(t, arena);
@@ -955,6 +982,7 @@ static const char *expression_type_markdown(Iron_Node *node, Iron_Arena *arena) 
         sb_append(&sb, "(...) -> ");
     }
     sb_append(&sb, ts);
+    if (is_optional_text(program, node)) sb_append(&sb, "?");
     sb_append(&sb, "\n```");
     return sb.buf;
 }
@@ -1229,7 +1257,7 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
     Iron_Arena walk_arena = iron_arena_create(64 * 1024);
     Iron_DiagList diags   = iron_diaglist_create();
     struct Iron_BorrowResult *borrow = NULL;
-    IronLsp_CompileRequest req = { .version = doc->version,
+    IronLsp_CompileRequest req = { .server = server, .version = doc->version,
                                     .cancel_flag = cancel,
                                     .borrow_out = &borrow };
     Iron_Program *program = ilsp_facade_compile_for_nav(
@@ -1342,7 +1370,7 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
     } else if (node->kind == IRON_NODE_IDENT &&
                iron_is_match_result_name(((Iron_Ident *)node)->name)) {
         /* A value match used as an operand: the type it gives. */
-        out->markdown = expression_type_markdown(node, arena);
+        out->markdown = expression_type_markdown(program, node, arena);
         if (!out->markdown) goto done;
         out->range = ilsp_span_to_lsp_range(target_span, doc, enc);
         out->has_range = true;
@@ -1363,7 +1391,7 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
         /* An expression: the method or field it names, else its type. */
         decl = ilsp_nav_member_decl(program, node, arena);
         if (!decl) {
-            out->markdown = expression_type_markdown(node, arena);
+            out->markdown = expression_type_markdown(program, node, arena);
             if (!out->markdown) goto done;
             out->range = ilsp_span_to_lsp_range(target_span, doc, enc);
             out->has_range = true;

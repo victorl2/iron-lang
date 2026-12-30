@@ -81,10 +81,10 @@ interface and to a parameter taken by value. The part is held where it
 lies for the call (the hold of a place): what releases it there parks
 it, and every change runs.
 
-Each program is checked (it must pass `check`), built and run under
-valgrind: a stop must be the panic after the line "before", with no memory
-error; a run must print the computed number, with no memory error and no
-leak.
+Each program is checked (it must pass `check`; what `strict` must say of it
+is in strict_verdict), built and run under valgrind: a stop must be the
+panic after the line "before", with no memory error; a run must print the
+computed number, with no memory error and no leak.
 
 Usage: narrowed_iface_pin_matrix.py IRONC [--jobs N] [--only SUBSTRING]
        [--keep DIR] [--no-valgrind] [--expect-broken] [--release]
@@ -94,6 +94,7 @@ to stop that do not stop and fails if none is found.
 import argparse
 import concurrent.futures
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -418,6 +419,25 @@ def program(place, use, change, layout):
     return '\n'.join(out) + '\n', ('run', str(result))
 
 
+def strict_verdict(args, cell, want, src, work):
+    """What is wrong with the verdict of --borrow-check=strict, or None
+    (#3447). Strict refuses every program that stops: the change is seen
+    (E0377), or nothing shows that it cannot happen (E0381). A program whose
+    call replaces no value is accepted. The others change another place or
+    a value the call keeps, which strict need not be able to tell."""
+    _, use, change, _ = cell
+    res = subprocess.run([args.ironc, 'check', '--borrow-check=strict', src], cwd=work,
+                         capture_output=True, text=True, timeout=300)
+    codes = set(re.findall(r'error\[(E\d+)\]', res.stdout + res.stderr))
+    if codes - {'E0377', 'E0381'}:
+        return 'strict rejects it for another reason:\n' + res.stdout + res.stderr
+    if want == 'stop' and not codes:
+        return 'strict accepts a program that stops'
+    if change in ('none', 'after') and use not in HELD and codes:
+        return 'strict rejects a call that replaces nothing:\n' + res.stdout + res.stderr
+    return None
+
+
 def run_one(args, cell):
     place, use, change, layout = cell
     made = program(place, use, change, layout)
@@ -432,10 +452,13 @@ def run_one(args, cell):
         fh.write(source)
     exe = os.path.join(work, name + '.bin')
     try:
-        chk = subprocess.run([args.ironc, 'check', src], cwd=work, capture_output=True, text=True, timeout=300)
+        chk = subprocess.run([args.ironc, 'check', '--borrow-check=off', src], cwd=work, capture_output=True, text=True, timeout=300)
         if chk.returncode != 0:
             return name, 'fail', 'check rejects it:\n' + chk.stdout + chk.stderr
-        cmd = [args.ironc, 'build', src, '-o', exe]
+        wrong = strict_verdict(args, cell, want, src, work)
+        if wrong:
+            return name, 'fail', wrong
+        cmd = [args.ironc, 'build', '--borrow-check=off', src, '-o', exe]
         if args.release:
             cmd.insert(2, '--release')
         bld = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=600)

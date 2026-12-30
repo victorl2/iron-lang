@@ -1,4 +1,5 @@
 #include "analyzer/borrow.h"
+#include "analyzer/check_reuse.h"
 #include "analyzer/borrow_lent.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/stdlib_reach.h"
@@ -51,7 +52,8 @@ static bool is_stub_file(const char *filename) {
 
 /* No Iron body to analyze: an `extern func`, a runtime stub of the standard
  * library, a declaration read from a library's `.iron-stub`. The test for a
- * runtime stub is the one lowering uses (hir_lower.c). */
+ * runtime stub is the one lowering uses (hir_lower.c): a generic instance made
+ * from a stub has its body here, even an empty one (#1694). */
 bool iron_borrow_decl_is_foreign(const Iron_Node *d) {
     /* A body set aside (stdlib_reach.h) is still an Iron body: calls
      * resolve to it as they would to the whole function. */
@@ -59,12 +61,12 @@ bool iron_borrow_decl_is_foreign(const Iron_Node *d) {
     if (d->kind == IRON_NODE_FUNC_DECL) {
         const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
         if (fd->is_extern || !fd->body) return true;
-        return empty_block(fd->body) && is_stub_file(fd->span.filename);
+        return !fd->is_generic_instance && empty_block(fd->body) && is_stub_file(fd->span.filename);
     }
     if (d->kind == IRON_NODE_METHOD_DECL) {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
         if (!md->body) return true;
-        return empty_block(md->body) && is_stub_file(md->span.filename);
+        return !md->is_generic_instance && empty_block(md->body) && is_stub_file(md->span.filename);
     }
     return false;
 }
@@ -76,7 +78,7 @@ bool iron_borrow_decl_is_library_block(const Iron_Node *d) {
     if (!d || d->kind != IRON_NODE_METHOD_DECL) return false;
     const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
     return (md->is_drop || md->is_copy) && empty_block(md->body) &&
-           iron_borrow_is_library_stub(md->span.filename);
+           iron_origin_is_other_library(md->span.filename);
 }
 
 static bool decl_is_unit(const Iron_Node *d) {
@@ -219,6 +221,12 @@ bool iron_borrow_violation_yield(Iron_BorrowFunc *fn, int code, Iron_Span span) 
     return true;
 }
 
+int iron_borrow_violations_always(const Iron_BorrowFunc *fn) {
+    int n = 0;
+    for (int i = 0; fn->log && i < fn->log->count; i++) n += fn->log->items[i].always;
+    return n;
+}
+
 /* What a violation does to the function's stamp, whatever the enforcement. */
 static void account(Iron_BorrowFunc *fn, Iron_Arena *arena, int code, Iron_Span span,
                     const char *message) {
@@ -235,6 +243,8 @@ static void emit(const Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *di
                  const Iron_BorrowViolation *v) {
     if (fn->enforcement.vouched) return;
     if (fn->enforcement.mode == IRON_BORROW_OFF && (!v->always || iron_borrow_config_waived())) return;
+    /* (iron_borrow_call_unproved) */
+    if (v->code == IRON_ERR_BORROW_STRICT_CALL && fn->enforcement.mode != IRON_BORROW_STRICT) return;
     Iron_DiagLevel level = v->code == IRON_WARN_BORROW_EMPTY_LIST ? IRON_DIAG_WARNING : IRON_DIAG_ERROR;
     /* B3 in the body of a lambda that was read with its arguments in the
      * place of its parameters (#2677): the step that says where it runs and
@@ -285,6 +295,12 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
     Iron_BorrowFunc *fn = &result->funcs[u];
     /* No body: a library function keeps the stamp its stub recorded. */
     if (fn->stamp == IRON_BORROW_STAMP_FOREIGN || fn->library) return;
+    /* Known to have nothing to report (check_reuse.h). */
+    if (iron_check_reuse_held(fn->decl)) {
+        result->loaded++;
+        fn->loaded = true;
+        return;
+    }
     /* A summary that may lack facts proves nothing about the function it
      * belongs to, nor about a function that calls it. */
     const Iron_BorrowSummary *own = iron_borrow_summary_of(result->summaries, fn->decl);
@@ -325,6 +341,7 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
     run_rules(fn, program, result->summaries, arena, diags, cancel_flag);
     iron_borrow_summaries_set_caller(result->summaries, NULL);
     result->analyzed++;
+    if (fn->incomplete || fn->log->count > 0 || fn->log->failed) iron_check_reuse_told(fn->decl);
     if (fn->incomplete) {
         if (!fn->enforcement.vouched) fn->stamp = IRON_BORROW_STAMP_UNVERIFIED;
         return;
@@ -409,7 +426,10 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
             (fn->decl->kind == IRON_NODE_FUNC_DECL || fn->decl->kind == IRON_NODE_METHOD_DECL))
             bodies++;
     }
-    Iron_BorrowCache *cache = iron_borrow_cache_open(in_memory, bodies);
+    /* (In a check that keeps which functions have nothing to report, that
+     * table takes the place of this one, whose keys cost what the rules do.) */
+    Iron_BorrowCache *cache = iron_check_reuse_active() ? NULL
+                                                        : iron_borrow_cache_open(in_memory, bodies);
     clock_t keys_started = trace ? clock() : 0;
     Iron_BorrowKeys *keys = cache ? iron_borrow_keys_build(program, result->funcs,
                                                            result->count, result->summaries,
@@ -571,7 +591,14 @@ static void violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *dia
     /* Kept for the end of the pass when the pass is running; if it cannot
      * be kept it is reported now, and the function is not cached. */
     bool kept = fn->log && log_add(fn->log, arena, &v);
-    if (code != IRON_WARN_BORROW_EMPTY_LIST) account(fn, arena, code, span, message);
+    if (code == IRON_ERR_BORROW_STRICT_CALL) {
+        if (!fn->unproved) {
+            fn->unproved = message ? iron_arena_strdup(arena, message, strlen(message)) : "";
+            fn->unproved_span = span;
+        }
+    } else if (code != IRON_WARN_BORROW_EMPTY_LIST) {
+        account(fn, arena, code, span, message);
+    }
     if (!kept) emit(fn, arena, diags, &v);
 }
 
@@ -589,6 +616,14 @@ void iron_borrow_violation_always(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_D
                                   const char *related_label, const char *hint) {
     violation(fn, arena, diags, code, span, message, label, related_span, related_label, hint,
               true);
+}
+
+void iron_borrow_call_unproved(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                               Iron_Span span, const char *message, const char *label,
+                               const char *hint) {
+    Iron_Span none = { 0 };
+    violation(fn, arena, diags, IRON_ERR_BORROW_STRICT_CALL, span, message, label, none, NULL, hint,
+              false);
 }
 
 /* ── Report ──────────────────────────────────────────────────────────────── */

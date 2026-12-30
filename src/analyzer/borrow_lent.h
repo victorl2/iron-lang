@@ -36,14 +36,21 @@ const Iron_Node *iron_borrow_call_receiver(Iron_Program *program,
                                            const Iron_BorrowSummaries *summaries,
                                            const Iron_Node *call, bool *may_change);
 
-/* The declarations of the objects a call may write through a `shared`
- * handle that its receiver or an argument holds beyond itself (stb_ds,
- * added to `*objects`; borrow_threads.c). */
+/* An object behind a `shared` handle: its declaration, and for a table the
+ * type that says which `Map` or `Set` it is (NULL: none, or not known). */
+typedef struct {
+    const void             *decl;
+    const struct Iron_Type *table;
+} Iron_SharedObject;
+
+/* The objects a call may write through a `shared` handle that its receiver
+ * or an argument holds beyond itself (stb_ds, added to `*objects`;
+ * borrow_threads.c). */
 void iron_borrow_call_shared_writes(Iron_Program *program, Iron_BorrowFunc *fn,
                                     const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
-                                    const Iron_Node *call, const void ***objects);
+                                    const Iron_Node *call, Iron_SharedObject **objects);
 /* The same for whatever a value of type `t` holds. */
-void iron_borrow_type_shared_objects(const struct Iron_Type *t, const void ***objects);
+void iron_borrow_type_shared_objects(const struct Iron_Type *t, Iron_SharedObject **objects);
 /* The objects behind the handles that the functions a value of the type
  * holds return (#3699). `within`: at any depth of the result; else only
  * those it is a handle to. */

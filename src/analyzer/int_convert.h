@@ -49,4 +49,15 @@ int iron_int_convert_method(const char *name, size_t name_len, bool *with_defaul
 size_t iron_int_convert_prune(char *text, size_t len,
                               const char *const *roots, const size_t *root_lens, int nroots);
 
+/* The same for text[0..len), the text of stdlib/float_text.iron (#3395),
+ * whose table of powers of five costs an empty program as much as all the
+ * rest of the prelude. When no root has the word `to_float` or
+ * `to_float_or`, other than as the name of a declared function (one in a
+ * comment counts: the texts of the prelude avoid it), the two methods stay
+ * declared (completion, hover and the hints for a misspelled name need
+ * them), without a body, and everything after them is removed. Line breaks
+ * stay. */
+size_t iron_float_text_prune(char *text, size_t len,
+                             const char *const *roots, const size_t *root_lens, int nroots);
+
 #endif

@@ -898,6 +898,10 @@ struct stb_vorbis
   // sample-access
    int channel_buffer_start;
    int channel_buffer_end;
+
+  // Iron: temporary tables of the codebook being read, freed with the rest when the file is refused
+   uint8 *setup_lengths;
+   uint32 *setup_values;
 };
 
 #if defined(STB_VORBIS_NO_PUSHDATA_API)
@@ -947,9 +951,14 @@ static void *make_block_array(void *mem, int count, int size)
    return p;
 }
 
-static void *setup_malloc(vorb *f, int sz)
+// Iron: the tables of a file take less than this together. The sizes come from the file and were cut to an int
+#define STB_VORBIS_MAX_SETUP_MEMORY  (1 << 28)
+
+static void *setup_malloc(vorb *f, size_t size)
 {
-   sz = (sz+7) & ~7; // round up to nearest 8 for alignment of future allocs.
+   int sz;
+   if (size > STB_VORBIS_MAX_SETUP_MEMORY || f->setup_memory_required > STB_VORBIS_MAX_SETUP_MEMORY - size) return NULL;
+   sz = ((int) size+7) & ~7; // round up to nearest 8 for alignment of future allocs.
    f->setup_memory_required += sz;
    if (f->alloc.alloc_buffer) {
       void *p = (char *) f->alloc.alloc_buffer + f->setup_offset;
@@ -966,9 +975,11 @@ static void setup_free(vorb *f, void *p)
    free(p);
 }
 
-static void *setup_temp_malloc(vorb *f, int sz)
+static void *setup_temp_malloc(vorb *f, size_t size)
 {
-   sz = (sz+7) & ~7; // round up to nearest 8 for alignment of future allocs.
+   int sz;
+   if (size > STB_VORBIS_MAX_SETUP_MEMORY) return NULL; // Iron
+   sz = ((int) size+7) & ~7; // round up to nearest 8 for alignment of future allocs.
    if (f->alloc.alloc_buffer) {
       if (f->temp_offset - sz < f->setup_offset) return NULL;
       f->temp_offset -= sz;
@@ -1122,7 +1133,7 @@ static int compute_codewords(Codebook *c, uint8 *len, int n, uint32 *values)
       if (z != len[i]) {
          for (y=len[i]; y > z; --y) {
             assert(available[y] == 0);
-            available[y] = res + (1 << (32-y));
+            available[y] = res + (1U << (32-y));
          }
       }
    }
@@ -1241,11 +1252,11 @@ static int vorbis_validate(uint8 *data)
 static int lookup1_values(int entries, int dim)
 {
    int r = (int) floor(exp((float) log((float) entries) / dim));
-   if ((int) floor(pow((float) r+1, dim)) <= entries)   // (int) cast for MinGW warning;
+   if (floor(pow((float) r+1, dim)) <= entries)         // Iron: compared as they are, a power can be more than an int
       ++r;                                              // floor() to avoid _ftol() when non-CRT
    if (pow((float) r+1, dim) <= entries)
       return -1;
-   if ((int) floor(pow((float) r, dim)) > entries)
+   if (floor(pow((float) r, dim)) > entries)
       return -1;
    return r;
 }
@@ -1363,7 +1374,7 @@ static uint32 get32(vorb *f)
 static int getn(vorb *z, uint8 *data, int n)
 {
    if (USE_MEMORY(z)) {
-      if (z->stream+n > z->stream_end) { z->eof = 1; return 0; }
+      if (n > z->stream_end - z->stream) { z->eof = 1; return 0; }
       memcpy(data, z->stream, n);
       z->stream += n;
       return 1;
@@ -1382,6 +1393,9 @@ static int getn(vorb *z, uint8 *data, int n)
 static void skip(vorb *z, int n)
 {
    if (USE_MEMORY(z)) {
+      // Iron: no further than either end
+      if (n > z->stream_end - z->stream) n = (int) (z->stream_end - z->stream);
+      if (n < z->stream_start - z->stream) n = (int) (z->stream_start - z->stream);
       z->stream += n;
       if (z->stream >= z->stream_end) z->eof = 1;
       return;
@@ -1543,7 +1557,10 @@ static int next_segment(vorb *f)
    if (f->next_seg == -1) {
       f->last_seg_which = f->segment_count-1; // in case start_page fails
       if (!start_page(f)) { f->last_seg = 1; return 0; }
-      if (!(f->page_flag & PAGEFLAG_continued_packet)) return error(f, VORBIS_continued_packet_flag_invalid);
+      if (!(f->page_flag & PAGEFLAG_continued_packet)) {
+         f->last_seg = 1; // Iron: the packet ends here, the page has another one
+         return error(f, VORBIS_continued_packet_flag_invalid);
+      }
    }
    len = f->segments[f->next_seg++];
    if (len < 255) {
@@ -1581,10 +1598,10 @@ static int get8_packet(vorb *f)
 
 static int get32_packet(vorb *f)
 {
-   uint32 x;
+   uint32 x; // Iron: unsigned, get8_packet() answers EOP after the end
    x = get8_packet(f);
-   x += get8_packet(f) << 8;
-   x += get8_packet(f) << 16;
+   x += (uint32) get8_packet(f) << 8;
+   x += (uint32) get8_packet(f) << 16;
    x += (uint32) get8_packet(f) << 24;
    return x;
 }
@@ -1696,7 +1713,7 @@ static int codebook_decode_scalar_raw(vorb *f, Codebook *c)
    assert(!c->sparse);
    for (i=0; i < c->entries; ++i) {
       if (c->codeword_lengths[i] == NO_CODE) continue;
-      if (c->codewords[i] == (f->acc & ((1 << c->codeword_lengths[i])-1))) {
+      if (c->codewords[i] == (f->acc & ((1U << c->codeword_lengths[i])-1))) {
          if (f->valid_bits >= c->codeword_lengths[i]) {
             f->acc >>= c->codeword_lengths[i];
             f->valid_bits -= c->codeword_lengths[i];
@@ -1753,7 +1770,7 @@ static int codebook_decode_scalar(vorb *f, Codebook *c)
 
 #define DECODE(var,f,c)                                       \
    DECODE_RAW(var,f,c)                                        \
-   if (c->sparse) var = c->sorted_values[var];
+   if (c->sparse && var >= 0) var = c->sorted_values[var]; /* Iron: no values when no entry is used */
 
 #ifndef STB_VORBIS_DIVIDES_IN_CODEBOOK
   #define DECODE_VQ(var,f,c)   DECODE_RAW(var,f,c)
@@ -2083,6 +2100,7 @@ static __forceinline void draw_line(float *output, int x0, int y0, int x1, int y
 static int residue_decode(vorb *f, Codebook *book, float *target, int offset, int n, int rtype)
 {
    int k;
+   if (book->dimensions == 0) return FALSE; // Iron: a book with no entries
    if (rtype == 0) {
       int step = n / book->dimensions;
       for (k=0; k < step; ++k)
@@ -3100,7 +3118,7 @@ static int do_floor(vorb *f, Mapping *map, int i, int n, float *target, YTYPE *f
       if (lx < n2) {
          // optimization of: draw_line(target, lx,ly, n,ly, n2);
          for (j=lx; j < n2; ++j)
-            LINE_OP(target[j], inverse_db_table[ly]);
+            LINE_OP(target[j], inverse_db_table[ly&255]); // Iron: as in draw_line
          CHECK(f);
       }
    }
@@ -3480,7 +3498,8 @@ static int vorbis_finish_frame(stb_vorbis *f, int len, int left, int right)
    prev = f->previous_length;
 
    // last half of this data becomes previous window
-   f->previous_length = len - right;
+   // Iron: none when the last page cut the frame short of it
+   f->previous_length = len > right ? len - right : 0;
 
    // @OPTIMIZE: could avoid this copy by double-buffering the
    // output (flipping previous_window with channel_buffers), but
@@ -3577,6 +3596,14 @@ static int is_whole_packet_present(stb_vorbis *f)
 }
 #endif // !STB_VORBIS_NO_PUSHDATA_API
 
+// Iron: whether the file can hold `count` things of `size` bytes. A negative count is a length over 2 GB, or one read
+// after the end of its packet
+static int fits_in_stream(vorb *f, int count, unsigned int size)
+{
+   if (count < 0) return FALSE;
+   return IS_PUSH_MODE(f) || (unsigned int) count <= f->stream_len / size;
+}
+
 static int start_decoder(vorb *f)
 {
    uint8 header[6], x,y;
@@ -3650,6 +3677,7 @@ static int start_decoder(vorb *f)
    if (!vorbis_validate(header))                    return error(f, VORBIS_invalid_setup);
    //file vendor
    len = get32_packet(f);
+   if (!fits_in_stream(f, len, 1))                  return error(f, VORBIS_invalid_setup);
    f->vendor = (char*)setup_malloc(f, sizeof(char) * (len+1));
    if (f->vendor == NULL)                           return error(f, VORBIS_outofmem);
    for(i=0; i < len; ++i) {
@@ -3657,16 +3685,21 @@ static int start_decoder(vorb *f)
    }
    f->vendor[len] = (char)'\0';
    //user comments
-   f->comment_list_length = get32_packet(f);
+   // Iron: the length is set when there is a list, and what is not read yet is NULL: vorbis_deinit() frees both
+   len = get32_packet(f);
    f->comment_list = NULL;
-   if (f->comment_list_length > 0)
+   if (!fits_in_stream(f, len, 4))                  return error(f, VORBIS_invalid_setup);
+   if (len > 0)
    {
-      f->comment_list = (char**) setup_malloc(f, sizeof(char*) * (f->comment_list_length));
+      f->comment_list = (char**) setup_malloc(f, sizeof(char*) * len);
       if (f->comment_list == NULL)                  return error(f, VORBIS_outofmem);
+      memset(f->comment_list, 0, sizeof(char*) * len);
+      f->comment_list_length = len;
    }
 
    for(i=0; i < f->comment_list_length; ++i) {
       len = get32_packet(f);
+      if (!fits_in_stream(f, len, 1))               return error(f, VORBIS_invalid_setup);
       f->comment_list[i] = (char*)setup_malloc(f, sizeof(char) * (len+1));
       if (f->comment_list[i] == NULL)               return error(f, VORBIS_outofmem);
 
@@ -3735,9 +3768,11 @@ static int start_decoder(vorb *f)
       c->sparse = ordered ? 0 : get_bits(f,1);
 
       if (c->dimensions == 0 && c->entries != 0)    return error(f, VORBIS_invalid_setup);
+      // Iron: the tables below have a float for each of these, counted in an int
+      if (c->dimensions != 0 && c->entries > (1 << 26) / c->dimensions) return error(f, VORBIS_invalid_setup);
 
       if (c->sparse)
-         lengths = (uint8 *) setup_temp_malloc(f, c->entries);
+         lengths = f->setup_lengths = (uint8 *) setup_temp_malloc(f, c->entries);
       else
          lengths = c->codeword_lengths = (uint8 *) setup_malloc(f, c->entries);
 
@@ -3767,6 +3802,7 @@ static int start_decoder(vorb *f)
                lengths[j] = NO_CODE;
             }
          }
+         if (f->valid_bits < 0) return error(f, VORBIS_invalid_setup); // Iron: the header ended before
       }
 
       if (c->sparse && total >= c->entries >> 2) {
@@ -3778,6 +3814,7 @@ static int start_decoder(vorb *f)
          if (c->codeword_lengths == NULL) return error(f, VORBIS_outofmem);
          memcpy(c->codeword_lengths, lengths, c->entries);
          setup_temp_free(f, lengths, c->entries); // note this is only safe if there have been no intervening temp mallocs!
+         f->setup_lengths = NULL;
          lengths = c->codeword_lengths;
          c->sparse = 0;
       }
@@ -3808,7 +3845,7 @@ static int start_decoder(vorb *f)
             if (!c->codeword_lengths)           return error(f, VORBIS_outofmem);
             c->codewords = (uint32 *) setup_temp_malloc(f, sizeof(*c->codewords) * c->sorted_entries);
             if (!c->codewords)                  return error(f, VORBIS_outofmem);
-            values = (uint32 *) setup_temp_malloc(f, sizeof(*values) * c->sorted_entries);
+            values = f->setup_values = (uint32 *) setup_temp_malloc(f, sizeof(*values) * c->sorted_entries);
             if (!values)                        return error(f, VORBIS_outofmem);
          }
          size = c->entries + (sizeof(*c->codewords) + sizeof(*values)) * c->sorted_entries;
@@ -3817,8 +3854,7 @@ static int start_decoder(vorb *f)
       }
 
       if (!compute_codewords(c, lengths, c->entries, values)) {
-         if (c->sparse) setup_temp_free(f, values, 0);
-         return error(f, VORBIS_invalid_setup);
+         return error(f, VORBIS_invalid_setup); // Iron: vorbis_deinit() frees the values
       }
 
       if (c->sorted_entries) {
@@ -3838,6 +3874,8 @@ static int start_decoder(vorb *f)
          setup_temp_free(f, values, sizeof(*values)*c->sorted_entries);
          setup_temp_free(f, c->codewords, sizeof(*c->codewords)*c->sorted_entries);
          setup_temp_free(f, lengths, c->entries);
+         f->setup_values = NULL;
+         f->setup_lengths = NULL;
          c->codewords = NULL;
       }
 
@@ -3864,7 +3902,7 @@ static int start_decoder(vorb *f)
          if (mults == NULL) return error(f, VORBIS_outofmem);
          for (j=0; j < (int) c->lookup_values; ++j) {
             int q = get_bits(f, c->value_bits);
-            if (q == EOP) { setup_temp_free(f,mults,sizeof(mults[0])*c->lookup_values); return error(f, VORBIS_invalid_setup); }
+            if (q == EOP || f->valid_bits < 0) { setup_temp_free(f,mults,sizeof(mults[0])*c->lookup_values); return error(f, VORBIS_invalid_setup); }
             mults[j] = q;
          }
 
@@ -4209,6 +4247,8 @@ static void vorbis_deinit(stb_vorbis *p)
 {
    int i,j;
 
+   setup_free(p, p->setup_lengths); // Iron
+   setup_free(p, p->setup_values);  // Iron
    setup_free(p, p->vendor);
    for (i=0; i < p->comment_list_length; ++i) {
       setup_free(p, p->comment_list[i]);
@@ -4649,10 +4689,10 @@ static int get_seek_page_info(stb_vorbis *f, ProbedPage *z)
    z->page_start = stb_vorbis_get_file_offset(f);
 
    // parse the header
-   getn(f, header, 27);
+   if (!getn(f, header, 27)) return 0; // Iron
    if (header[0] != 'O' || header[1] != 'g' || header[2] != 'g' || header[3] != 'S')
       return 0;
-   getn(f, lacing, header[26]);
+   if (!getn(f, lacing, header[26])) return 0; // Iron
 
    // determine the length of the payload
    len = 0;
@@ -4663,7 +4703,7 @@ static int get_seek_page_info(stb_vorbis *f, ProbedPage *z)
    z->page_end = z->page_start + 27 + header[26] + len;
 
    // read the last-decoded sample out of the data
-   z->last_decoded_sample = header[6] + (header[7] << 8) + (header[8] << 16) + (header[9] << 24);
+   z->last_decoded_sample = header[6] + (header[7] << 8) + (header[8] << 16) + ((uint32) header[9] << 24);
 
    // restore file state to where we were
    set_file_offset(f, z->page_start);
@@ -4727,7 +4767,7 @@ static int seek_to_sample_coarse(stb_vorbis *f, uint32 sample_number)
    }
 
    right = f->p_last;
-   assert(right.last_decoded_sample != ~0U);
+   if (right.last_decoded_sample == ~0U) goto error; // Iron: was an assertion
 
    // starting from the start is handled differently
    if (last_sample_limit <= left.last_decoded_sample) {
@@ -4740,7 +4780,7 @@ static int seek_to_sample_coarse(stb_vorbis *f, uint32 sample_number)
    }
 
    while (left.page_end != right.page_start) {
-      assert(left.page_end < right.page_start);
+      if (left.page_end > right.page_start) goto error; // Iron: was an assertion, the pages overlap
       // search range in bytes
       delta = right.page_start - left.page_end;
       if (delta <= 65536) {
@@ -4782,8 +4822,9 @@ static int seek_to_sample_coarse(stb_vorbis *f, uint32 sample_number)
          if (mid.last_decoded_sample != ~0U) break;
          // (untested) no frames end on this page
          set_file_offset(f, mid.page_end);
-         assert(mid.page_start < right.page_start);
+         if (mid.page_start >= right.page_start) goto error; // Iron: was an assertion
       }
+      if (mid.page_start > right.page_start) goto error; // Iron: the pages overlap
 
       // if we've just found the last page again then we're in a tricky file,
       // and we're close enough (if it wasn't an interpolation probe).
@@ -4805,7 +4846,7 @@ static int seek_to_sample_coarse(stb_vorbis *f, uint32 sample_number)
    set_file_offset(f, page_start);
    if (!start_page(f)) return error(f, VORBIS_seek_failed);
    end_pos = f->end_seg_with_known_loc;
-   assert(end_pos >= 0);
+   if (end_pos < 0) goto error; // Iron: was an assertion, no packet ends on the page
 
    for (;;) {
       for (i = end_pos; i > 0; --i)
@@ -4841,7 +4882,7 @@ static int seek_to_sample_coarse(stb_vorbis *f, uint32 sample_number)
    // start decoding (optimizable - this frame is generally discarded)
    if (!vorbis_pump_first_frame(f))
       return 0;
-   if (f->current_loc > sample_number)
+   if (!f->current_loc_valid || f->current_loc > sample_number) // Iron: no page has said where this is
       return error(f, VORBIS_seek_failed);
    return 1;
 
@@ -4854,16 +4895,14 @@ error:
 // the same as vorbis_decode_initial, but without advancing
 static int peek_decode_initial(vorb *f, int *p_left_start, int *p_left_end, int *p_right_start, int *p_right_end, int *mode)
 {
-   int bits_read, bytes_read;
+   int bytes_read;
 
    if (!vorbis_decode_initial(f, p_left_start, p_left_end, p_right_start, p_right_end, mode))
       return 0;
 
    // either 1 or 2 bytes were read, figure out which so we can rewind
-   bits_read = 1 + ilog(f->mode_count-1);
-   if (f->mode_config[*mode].blockflag)
-      bits_read += 2;
-   bytes_read = (bits_read + 7) / 8;
+   // Iron: counted, not computed: a packet can be shorter than its header, or empty
+   bytes_read = f->packet_bytes;
 
    f->bytes_in_seg += bytes_read;
    f->packet_bytes -= bytes_read;
@@ -4887,8 +4926,7 @@ int stb_vorbis_seek_frame(stb_vorbis *f, unsigned int sample_number)
    if (!seek_to_sample_coarse(f, sample_number))
       return 0;
 
-   assert(f->current_loc_valid);
-   assert(f->current_loc <= sample_number);
+   if (!f->current_loc_valid || f->current_loc > sample_number) return error(f, VORBIS_seek_failed); // Iron: were assertions
 
    // linear search for the relevant packet
    max_frame_samples = (f->blocksize_1*3 - f->blocksize_0) >> 2;
@@ -5154,7 +5192,7 @@ static int8 channel_position[7][6] =
    // add (1<<23) to convert to int, then divide by 2^SHIFT, then add 0.5/2^SHIFT to round
    #define MAGIC(SHIFT) (1.5f * (1 << (23-SHIFT)) + 0.5f/(1 << SHIFT))
    #define ADDEND(SHIFT) (((150-SHIFT) << 23) + (1 << 22))
-   #define FAST_SCALED_FLOAT_TO_INT(temp,x,s) (temp.f = (x) + MAGIC(s), temp.i - ADDEND(s))
+   #define FAST_SCALED_FLOAT_TO_INT(temp,x,s) (temp.f = (x) + MAGIC(s), (int) ((unsigned int) temp.i - ADDEND(s))) // Iron: a sample can be any number
    #define check_endianness()
 #else
    #define FAST_SCALED_FLOAT_TO_INT(temp,x,s) ((int) ((x) * (1 << (s))))
@@ -5169,7 +5207,7 @@ static void copy_samples(short *dest, float *src, int len)
    for (i=0; i < len; ++i) {
       FASTDEF(temp);
       int v = FAST_SCALED_FLOAT_TO_INT(temp, src[i],15);
-      if ((unsigned int) (v + 32768) > 65535)
+      if ((unsigned int) v + 32768 > 65535)
          v = v < 0 ? -32768 : 32767;
       dest[i] = v;
    }
@@ -5193,7 +5231,7 @@ static void compute_samples(int mask, short *output, int num_c, float **data, in
       for (i=0; i < n; ++i) {
          FASTDEF(temp);
          int v = FAST_SCALED_FLOAT_TO_INT(temp,buffer[i],15);
-         if ((unsigned int) (v + 32768) > 65535)
+         if ((unsigned int) v + 32768 > 65535)
             v = v < 0 ? -32768 : 32767;
          output[o+i] = v;
       }
@@ -5233,7 +5271,7 @@ static void compute_stereo_samples(short *output, int num_c, float **data, int d
       for (i=0; i < (n<<1); ++i) {
          FASTDEF(temp);
          int v = FAST_SCALED_FLOAT_TO_INT(temp,buffer[i],15);
-         if ((unsigned int) (v + 32768) > 65535)
+         if ((unsigned int) v + 32768 > 65535)
             v = v < 0 ? -32768 : 32767;
          output[o2+i] = v;
       }
@@ -5283,7 +5321,7 @@ static void convert_channels_short_interleaved(int buf_c, short *buffer, int dat
             FASTDEF(temp);
             float f = data[i][d_offset+j];
             int v = FAST_SCALED_FLOAT_TO_INT(temp, f,15);//data[i][d_offset+j],15);
-            if ((unsigned int) (v + 32768) > 65535)
+            if ((unsigned int) v + 32768 > 65535)
                v = v < 0 ? -32768 : 32767;
             *buffer++ = v;
          }

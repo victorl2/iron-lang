@@ -73,59 +73,58 @@ of range apart.
 Number parsing, `io` and `FileHandle.open` follow the rule (#1868), and
 so do `net` (#1879), `http` (#1881), `websocket` (#1882), `json` (#1884),
 `mysql` (#1885), `String`, the views and `Map` (#1874), `Math` (#1875), `Time` (#1877), the
-concurrency types (#1878), `url` (#1883) and `crypto` (#1886). Every
+concurrency types (#1878), `url` (#1883), `crypto` (#1886) and
+`raylib` (#1888). Every
 other module reports failure as it did before, and has an issue that
 lists what changes and what its error must keep; the "Status" column of
 the summary names it. The "Under the rule" column of each table is the
 proposal that issue starts from, not a decision.
 
-Each table lists the operations of one module that can fail or report absence: the signature as declared, how failure is reported today, whether that follows the rule, and the form under the rule. "Borderline" marks a case the rule does not settle by itself (`-1` where an index is expected, a failure that is deliberately ignored); borderline rows are counted under "do not". A family of operations that behave alike is one row with its count. "Not determined" marks what was not established from the code; the tables were established by reading the code; only the rows of the converted modules (number parsing, `io`, `FileHandle`, `net`, `http`, `websocket`, `Math`, `Time`, `Channel` and the refused thread of `spawn`, `encoding`, `crypto`) are also covered by tests.
+Each table lists the operations of one module that can fail or report absence: the signature as declared, how failure is reported today, whether that follows the rule, and the form under the rule. "Borderline" marks a case the rule does not settle by itself (`-1` where an index is expected, a failure that is deliberately ignored). A family of operations that behave alike is one row with its count. "Not determined" marks what was not established from the code; the tables were established by reading the code; only the rows of the converted modules (number parsing, `io`, `FileHandle`, `net`, `http`, `websocket`, `Math`, `Time`, `Channel` and the refused thread of `spawn`, `encoding`, `crypto`) are also covered by tests.
 
 ### Summary
 
-| Module | Fallible operations | Follow the rule | Do not | of which borderline | Status |
-|---|---|---|---|---|---|
-| Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 82 | 77 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
-| IO and FileHandle | 32 | 29 | 3 | 3 | converted |
-| Math | 10 | 9 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
-| Time | 30 | 27 | 3 | 3 | converted; the 3 borderline rows are left as they are on purpose; dates, instants and zones were written under the rule (#1818) |
-| OS (process environment) | 6 | 5 | 1 | 1 | converted; the borderline row is left as it is on purpose |
-| Log | 4 | 0 | 4 | 4 | left as it is (each row ignores a failed write to stderr on purpose) |
-| Hint | 0 | 0 | 0 | 0 | nothing to convert |
-| Atomic | 0 | 0 | 0 | 0 | nothing to convert |
-| Concurrency (Mutex, RWLock, Channel, Pool, tasks) | 7 | 6 | 1 | 1 | converted; the borderline row (`spawn` when the system refuses a thread) stops the program with the system's reason, and whether the program can be told instead is a language decision |
-| Net | 17 | 14 | 3 | 3 | converted |
-| TLS (same operations as rows of HTTP and WebSocket; not added to the total) | 30 | 29 | 1 | 1 | the cause is kept and `TlsError` exists (#1880); the `http` and the `websocket` operations return it (#1881, #1882), and `mysql` carries it in `MysqlError.Tls` (#1885) |
-| HTTP | 40 | 32 | 8 | 8 | converted |
-| WebSocket | 17 | 15 | 2 | 2 | converted |
-| URL | 6 | 6 | 0 | 0 | converted |
-| JSON | 74 | 64 | 10 | 10 | converted |
-| MySQL | 37 | 37 | 0 | 0 | converted |
-| Crypto | 30 | 13 | 17 | 17 | converted; the 17 borderline rows (hashing and random numbers panic) are to be decided separately |
-| Encoding | 3 | 3 | 0 | 0 | converted |
-| Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
-| ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
-| SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Testing | 0 | 0 | 0 | 0 | nothing to convert (#3262) |
-| Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
-| Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
-| Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
-| Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
-| Total (TLS not added) | 4024 | 428 | 3596 | 138 | |
+| Module | Status |
+|---|---|
+| Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | converted; the borderline rows are left as they are on purpose |
+| IO and FileHandle | converted |
+| Math | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
+| Time | converted; the borderline rows are left as they are on purpose; dates, instants and zones were written under the rule (#1818) |
+| OS (process environment) | converted; the borderline row is left as it is on purpose |
+| Log | left as it is (each row ignores a failed write to stderr on purpose) |
+| Hint | nothing to convert |
+| Atomic | nothing to convert |
+| Concurrency (Mutex, RWLock, Channel, Pool, tasks) | converted; the borderline row (`spawn` when the system refuses a thread) stops the program with the system's reason, and whether the program can be told instead is a language decision |
+| Net | converted |
+| TLS (same operations as rows of HTTP and WebSocket) | the cause is kept and `TlsError` exists (#1880); the `http` and the `websocket` operations return it (#1881, #1882), and `mysql` carries it in `MysqlError.Tls` (#1885) |
+| HTTP | converted |
+| WebSocket | converted |
+| URL | converted |
+| JSON | converted |
+| MySQL | converted |
+| Crypto | converted; the borderline rows (hashing and random numbers panic) are to be decided separately |
+| Encoding | converted |
+| Raylib | converted |
+| ml | not converted: #1889 |
+| SIMD | nothing to convert |
+| Testing | nothing to convert (#3262) |
+| Decimal | follows the rule from its first version (#1900) |
+| Compress | follows the rule from its first version (#2694) |
+| Binary | follows the rule from its first version (#3267) |
+| CSV | follows the rule from its first version (#3377) |
+| SQLite | follows the rule from its first version (#3381) |
+| Regex | follows the rule from its first version (#3291) |
+| Image | follows the rule from its first version (#3374) |
 
-Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
+Most of the ml operations are the generated operators of `ml_ops.iron`, and almost all of ml breaks the rule in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
 ### Core types (`src/stdlib/string.iron`, `list.iron`, `map.iron`, `set.iron`, `int.iron`, `float.iron`, `box.iron`, `ptr.iron`, `arena.iron`; bodies in `src/runtime/`)
 
-Fallible operations: 82. Follow the rule: 77. Do not: 5.
-
-The 5 are borderline and stay as they are (`Bytes.to_string`, float to integer conversion, `abs`, `print`, `println`). A missing key of a `Map` was decided on #1874: `get` is the accessor of a key the program knows is there and panics, and `find(key) -> V?` was added for an ordinary absence. The positions, ranges and counts of `String` and `View.index_of` were converted by #1874: `char_at`, `substring`, `byte_slice`, `byte_at`, `String.from_byte` and `repeat` panic, `index_of` and `rindex_of` return `Int?`, and `byte_at_or` is the fallback asked for by name. Two more rows are "not determined" and are not counted.
+The borderline rows stay as they are (`Bytes.to_string`, float to integer conversion, `abs`, `print`, `println`). A missing key of a `Map` was decided on #1874: `get` is the accessor of a key the program knows is there and panics, and `find(key) -> V?` was added for an ordinary absence. The positions, ranges and counts of `String` and `View.index_of` were converted by #1874: `char_at`, `substring`, `byte_slice`, `byte_at`, `String.from_byte` and `repeat` panic, `index_of` and `rindex_of` return `Int?`, and `byte_at_or` is the fallback asked for by name. Two more rows are "not determined".
 
 Two conditions hold for the whole runtime and have no rows: an allocation that fails stops the program with `iron: out of memory at <where>` (`iron_oom_abort`, `src/runtime/iron_oom.c`), and a `String` of 4 GiB - 1 bytes or more, however it is made (`+`, `repeat`, `join`, interpolation, a `StringBuilder`), stops it through the same function with `string longer than 4 GiB` (`src/runtime/iron_string.c:32`, `:274`, `:1373`).
 
 #### String (`src/stdlib/string.iron`, `src/runtime/iron_string.c`)
-
-Fallible operations: 14. Follow the rule: 14. Do not: 0.
 
 A panic of this table reports the Iron file and line of the call, with the index or the range and the length (`iron: index out of bounds`, `iron: range out of bounds`), the count (`iron: repeat with a negative count`) or the value (`iron: from_byte of a value that is not a byte (0 to 255)`).
 
@@ -144,7 +143,7 @@ A panic of this table reports the Iron file and line of the call, with the index
 
 #### StringBuilder and views (compiler intrinsics, `src/runtime/iron_intrinsics.h`)
 
-Fallible operations: 8. Follow the rule: 7. Do not: 1 (borderline). One row not determined.
+One row not determined.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -157,7 +156,7 @@ Fallible operations: 8. Follow the rule: 7. Do not: 1 (borderline). One row not 
 
 #### Lists, fixed arrays and bounded vectors (`src/stdlib/list.iron`, `src/runtime/iron_runtime.h`)
 
-Fallible operations: 13. Follow the rule: 13. Do not: 0. One behaviour not determined (`push` on a full bounded vector).
+One behaviour not determined (`push` on a full bounded vector).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -173,8 +172,6 @@ Fallible operations: 13. Follow the rule: 13. Do not: 0. One behaviour not deter
 
 #### Map and Set (`src/stdlib/map.iron`, `src/stdlib/set.iron`, `IRON_HMAP_DEFINE` and `IRON_HSET_DEFINE` in `src/runtime/iron_runtime.h`)
 
-Fallible operations: 7. Follow the rule: 7. Do not: 0.
-
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `m.get(key: K) -> V` | Panic `iron: key not found in map` with the Iron line and the hint to use `has`, `find` or `get_or` (`IRON_HMAP_DEFINE` in `iron_runtime.h`, `iron_panic_key_missing` in `iron_panic.c`). `get` is the accessor of a key the program knows is there, as `xs[i]` is of an index (decided on #1874). | fine: panic on a broken invariant; `find` for an ordinary absence | unchanged |
@@ -185,7 +182,7 @@ Fallible operations: 7. Follow the rule: 7. Do not: 0.
 
 #### Int and Float: conversions and scalar operations (`src/stdlib/int.iron`, `src/stdlib/float.iron`, `src/runtime/iron_runtime.h`)
 
-Fallible operations: 27. Follow the rule: 25. Do not: 2 (both borderline). One row not determined.
+One row not determined.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -202,8 +199,6 @@ Integer overflow wraps by definition, `add_overflow`, `sub_overflow`, `mul_overf
 
 #### Box, Ptr and Arena (`src/stdlib/box.iron`, `ptr.iron`, `arena.iron`; `src/lir/emit_helpers.c`, `src/runtime/iron_arena_rt.c`)
 
-Fallible operations: 7. Follow the rule: 7. Do not: 0.
-
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `func unwrap[T]() -> *unchecked T` on `Box` | Panic `iron: panic: unwrap() on null Box` for a box made with `Box.null()` or already freed (`emit_helpers.c:1115`, `iron_os.c:156`). `free()` twice does nothing. | fine: panic on a broken invariant | unchanged |
@@ -215,8 +210,6 @@ Fallible operations: 7. Follow the rule: 7. Do not: 0.
 
 #### Built-in functions (`src/runtime/iron_builtins.c`)
 
-Fallible operations: 6. Follow the rule: 4. Do not: 2 (both borderline).
-
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `print(s: String)`, `println(s: String)` (2) | A failed write to standard output is ignored: the result of `fwrite` is not looked at (`iron_builtins.c:11`, `:22`). | borderline: failure silently ignored; `IO.write_stdout` is the form that reports it | unchanged |
@@ -225,9 +218,7 @@ Fallible operations: 6. Follow the rule: 4. Do not: 2 (both borderline).
 
 ### IO and FileHandle (`src/stdlib/io.iron`, `src/stdlib/filehandle.iron`, `src/stdlib/iron_io.c`, `src/runtime/iron_os.c`): converted
 
-Fallible operations: 32. Follow the rule: 29. Do not: 3.
-
-The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module is converted (#1868): every row with `Result` returns it now. The operations of an open `FileHandle` and `LineReader` were added under the rule (#2209).
+Borderline are `file_exists`, `is_dir` and `FileHandle.close`. The module is converted (#1868): every row with `Result` returns it now. The operations of an open `FileHandle` and `LineReader` were added under the rule (#2209).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -238,22 +229,24 @@ The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module i
 | `static func copy_file(source: String, destination: String, overwrite: Bool) -> Result[Int, IOError]`, `static func move_file(source: String, destination: String, overwrite: Bool) -> Result[Void, IOError]` (2) | `Err(IOError)` naming the one of the two paths the failure is about; `AlreadyExists` without `overwrite`; `InvalidPath` when the destination is the source. | fine: Result | unchanged |
 | `static func replace_file(path: String, content: String) -> Result[ReplaceSync, ReplaceError]` | New (#3269). `Err(NotReplaced(IOError))` when a step before the replacement failed: the path is as it was. `Err(Uncertain(IOError))` when one after it did, or the system can no longer say. `Ok(ContentsOnly)` where the system cannot sync a directory. | fine: Result, with the module's own error around the `IOError` | unchanged |
 | `static func file_info(path: String) -> Result[FileInfo, IOError]` | A path that does not exist is `Ok` with `exists` false; one that cannot be examined is `Err(IOError)`. | fine: Result | unchanged |
-| `static func create_dir(path: String) -> Result[Void, IOError]`, `static func delete_file(path: String) -> Result[Void, IOError]`, `static func list_files(dir_path: String) -> Result[String, IOError]` (3) | `Err(IOError)`. A directory that is already there is `Ok` for `create_dir`; a missing file is `NotFound` for `delete_file`. | fine: Result | unchanged |
+| `static func make_dir(path: String, parents: Bool) -> Result[Void, IOError]`, `static func remove(path: String) -> Result[Void, IOError]`, `static func list_dir(path: String) -> Result[[String], IOError]`, `static func remove_dir_all(path: String) -> Result[Void, IOError]`, `static func write_atomic(path: String, content: String) -> Result[Void, IOError]` (5) | `Err(IOError)`. A directory that is already there is `Ok` for `make_dir`; a missing file is `NotFound` for `remove`. | fine: Result | unchanged |
 | `static func write_stdout(s: String) -> Result[Void, IOError]`, `static func write_stderr(s: String) -> Result[Void, IOError]` (2) | `Err(IOError)` with `"stdout"` or `"stderr"` as the path. | fine: Result | unchanged |
 | `static func open(path: String, mode: OpenMode) -> Result[shared FileHandle, IOError]` (on `FileHandle`) | `Err(IOError)`; `NotFound` for a file opened with `OpenMode.Read` that does not exist, `IsDirectory` for a directory in every mode. The file of an `Ok` is closed when the last reference to the handle ends. | fine: Result | unchanged |
-| `readonly func read(max_bytes: Int) -> Result[String, IOError]`, `readonly func read_into(out: ViewMut[UInt8]) -> Result[Int, IOError]`, `readonly func read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]` (on `FileHandle`) (3) | `Err(IOError)` with the path the file was opened with: `Closed(path)` through a handle that was closed, `Other(path, 9, ...)` through one opened for writing only, `Other(path, errno, message)` for `read_at` on a file that cannot be positioned (a pipe). `Ok("")` at the end of the file is the answer, not a failure. A negative `offset` or `max_bytes` is a panic. | fine: Result (panic on a broken invariant) | unchanged |
+| `readonly func read(max_bytes: Int) -> Result[String, IOError]`, `readonly func read_into(out: ViewMut[UInt8]) -> Result[Int, IOError]`, `readonly func read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]`, `readonly func read_into_at(offset: Int, out: ViewMut[UInt8]) -> Result[Int, IOError]` (on `FileHandle`) (4) | `Err(IOError)` with the path the file was opened with: `Closed(path)` through a handle that was closed, `Other(path, 9, ...)` through one opened for writing only, `Other(path, errno, message)` for `read_at` and `read_into_at` on a file that cannot be positioned (a pipe). `Ok("")` at the end of the file is the answer, not a failure. A negative `offset` or `max_bytes` is a panic. | fine: Result (panic on a broken invariant) | unchanged |
 | `readonly func write(data: String) -> Result[Void, IOError]`, `readonly func write_at(offset: Int, data: String) -> Result[Void, IOError]`, `readonly func truncate(size: Int) -> Result[Void, IOError]`, `readonly func sync() -> Result[Void, IOError]` (on `FileHandle`) (4) | `Err(IOError)`: `DiskFull(path, written)` with the bytes of that write that reached the file, `Closed(path)` through a handle that was closed, `Other(path, 9, ...)` through one opened for reading only. A negative `offset` or `size`, and `write_at` on a handle opened with `OpenMode.Append`, are panics. | fine: Result (panic on a broken invariant) | unchanged |
 | `readonly func seek(offset: Int) -> Result[Void, IOError]`, `readonly func position() -> Result[Int, IOError]`, `readonly func size() -> Result[Int, IOError]` (on `FileHandle`) (3) | `Err(IOError)`: `Other(path, errno, message)` for a file that has no position (a pipe), `Closed(path)` through a handle that was closed. A negative `offset` is a panic. | fine: Result (panic on a broken invariant) | unchanged |
+| `readonly func try_lock(offset: Int, length: Int) -> Result[Bool, IOError]`, `readonly func try_lock_shared(offset: Int, length: Int) -> Result[Bool, IOError]`, `readonly func unlock(offset: Int, length: Int) -> Result[Void, IOError]`, `readonly func is_locked(offset: Int, length: Int) -> Result[Bool, IOError]` (on `FileHandle`) (4) | `Err(IOError)`: `Closed(path)` through a handle that was closed, `Other(path, errno, message)` when the system refuses the call (a file system without locks, an exclusive lock on a file opened for reading). A lock another file holds is `Ok(false)`, an answer. A negative `offset` or `length` is a panic. | fine: Result (panic on a broken invariant) | unchanged |
 | `static func open(path: String) -> Result[LineReader, IOError]`, `func next() -> Result[String?, IOError]` (on `LineReader`) (2) | `Err(IOError)` as `FileHandle.open` with `OpenMode.Read` and as `read`; `TooLarge(path, limit)` for a line longer than a String holds; `Closed(path)` once the file was closed, by the reader or through another reference to the handle given to `LineReader.new(h)` (which cannot fail and is not a row). `Ok(null)` after the last line is the answer, not a failure. | fine: Result, absence as T? | unchanged |
+| `static func open(path: String) -> Result[shared MappedFile, IOError]`, `static func snapshot(path: String) -> Result[shared MappedFile, IOError]` (on `MappedFile`) (2) | `Err(IOError)` as `FileHandle.open` with `OpenMode.Read`; `Unsupported(path)` for what has no bytes to map (a pipe, a device, a file of `/proc`), and for `snapshot` where the file system does not clone. | fine: Result | unchanged |
+| `readonly func check() -> Result[Void, IOError]`, `readonly func close() -> Result[Void, IOError]` (on `MappedFile`) (2) | `Err(IOError)`: `Changed(path)` when the size or the time of modification is another than when the file was mapped, `Closed(path)` for `check` after `close`. A second `close` is `Ok`. | fine: Result | unchanged |
+| `readonly func bytes() -> Bytes` (on `MappedFile`) | A panic after `close`. Reading a byte of the view that the file no longer has, because another program cut it, is a panic that names the file: an element access has no error value to give. | fine: panic on a broken invariant | unchanged |
 | `static func read_line() -> String?` | `null` when the input has ended. A read error on standard input is also reported as the end, since `getchar` returns `EOF` for both and `ferror` is not consulted (`Iron_io__read_line` in `iron_io.c`); bytes read before the error are returned as a last line. | fine: absence as T? | unchanged |
 | `static func file_exists(path: String) -> Bool`, `static func is_dir(path: String) -> Bool` (2) | `false` when the path does not exist, and also when it cannot be examined (permission denied on a parent, an empty path, a path with a zero byte) (`Iron_io_file_exists` and `Iron_io_is_dir` in `iron_io.c`). | borderline: a path that cannot be examined reads as one that is not there; documented, and `file_info` is the form that tells the two apart | unchanged |
 | `func close()` (on `FileHandle`) | The result of `close(2)` is discarded (`iron_filehandle_close` in `iron_os.c`). A second close does nothing. | borderline: failure silently ignored | unchanged |
 
 ### Math (`src/stdlib/math.iron`, `src/stdlib/iron_math.c`)
 
-Fallible operations: 10. Follow the rule: 9. Do not: 1.
-
-Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The functions are the C library's and pass NaN and infinity through; the two that draw from a range check it, and a range that cannot be drawn from is a panic that reports the Iron file and line of the call and both bounds (`iron: random_int with max below min`, `iron: random_float with max below min`, `iron: random_float with a bound that is not a finite number`). No function of the module returns a `Result` or a `T?`: nothing here fails for a reason the caller could not have ruled out.
+Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The functions are the C library's and pass NaN and infinity through; the two that draw from a range check it, and a range that cannot be drawn from is a panic that reports the Iron file and line of the call and both bounds (`iron: random_int with max below min`, `iron: random_float with max below min`, `iron: random_float with a bound that is not a finite number`). Two operations return a `Result`, because they fail for what is in the data: `cholesky_solve` and `RandomStream.restore`, with the enums `CholeskyError` and `RandomStateError` (#3271).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -261,13 +254,15 @@ Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The fu
 | `readonly func random_int(min: Int, max: Int) -> Int` | Converted (#1875). Panic `iron: random_int with max below min` with the Iron line and both bounds (`iron_panic_random_int_range` in `iron_panic.c`); it used to answer `min`. `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
 | `readonly func random_float(min: Float, max: Float) -> Float` | Converted (#1875). Panic `iron: random_float with max below min`, or `iron: random_float with a bound that is not a finite number` for a NaN or infinite bound, with the Iron line and both bounds (`iron_panic_random_float_range` in `iron_panic.c`); it used to give a value between `max` and `min`, NaN or infinity. The result is in `[min, max]`, also when `max - min` is larger than any `Float` (it used to be infinity then). `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
 | `static func select_kth(xs: ViewMut[Int], k: Int) -> Int` | New (#3268). Panic `iron: index out of bounds` with the index and the length when `k` is outside `0 ..< xs.len()`, before anything moves; the line it names is that of the check in `math.iron`. | fine: panic on a broken invariant | unchanged |
+| `static func dot(a: View[Float], b: View[Float]) -> Float`, `static func parallel_dot(a: [Float], b: [Float], workers: Pool) -> Float` (2) | New (#3271). Panic `Math.dot: the views have different lengths` (`parallel_dot`: `the lists`). | fine: panic on a broken invariant | unchanged |
+| `static func cholesky_solve(a: View[Float], b: View[Float]) -> Result[[Float], CholeskyError]` | New (#3271). `Err(Dimensions)` when `a` is not square with the side of `b`, `Err(Pivot)` with the row and the pivot when it is not positive definite. | fine: Result | unchanged |
+| `func next_int(min: Int, max: Int) -> Int` of `RandomStream` | New (#3271). Panic `RandomStream.next_int: max is below min`, as `random_int`. | fine: panic on a broken invariant | unchanged |
+| `static func restore(text: String) -> Result[RandomStream, RandomStateError]` of `RandomStream` | New (#3271). `Err(UnknownVersion)` for the state of a version the library does not have, `Err(Invalid)` for a text `state()` does not give. | fine: Result | unchanged |
 | `readonly func sign(x: Float) -> Int` | 0 for NaN, the same value as for 0.0 (`Iron_math_sign` in `iron_math.c`); the manual says so (section 9.4). Left as it is: every other function of the module passes NaN through, and an `Int` has no value to pass it through as. | borderline: NaN reads as a valid sign | unchanged |
 
 ### Time (`src/stdlib/time.iron`, `src/stdlib/time_zones.iron`, `src/stdlib/iron_time.c`): converted
 
-Fallible operations: 31. Follow the rule: 28. Do not: 3.
-
-The 3 are borderline (`sleep`, `Timer`, `update`) and are left as they are on purpose. The module is converted (#1877): the five functions that read a clock stop the program when the system refuses, and no function of the clock, `sleep` or `Timer` returns an error. A `Duration` holds nanoseconds (#1818): its seven factories that multiply stop the program for a length an `Int` of nanoseconds cannot hold, and `Duration.nanos`, `to_ns` and `to_ms` cannot fail. The 15 operations on dates, instants and zones (#1818, manual 9.6.3) were written under the rule; their error is the enum `TimeError`: `Invalid(position)`, `OutOfRange`, `UnknownZone(name)`, `Ambiguous(earlier, later)`, `Skipped(change)`.
+Borderline are `sleep`, `Timer` and `update`, left as they are on purpose. The module is converted (#1877): the five functions that read a clock stop the program when the system refuses, and no function of the clock, `sleep` or `Timer` returns an error. A `Duration` holds nanoseconds (#1818): its seven factories that multiply stop the program for a length an `Int` of nanoseconds cannot hold, and `Duration.nanos`, `to_ns` and `to_ms` cannot fail. The 15 operations on dates, instants and zones (#1818, manual 9.6.3) were written under the rule; their error is the enum `TimeError`: `Invalid(position)`, `OutOfRange`, `UnknownZone(name)`, `Ambiguous(earlier, later)`, `Skipped(change)`.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -283,9 +278,7 @@ The 3 are borderline (`sleep`, `Timer`, `update`) and are left as they are on pu
 
 ### OS: the process environment (`src/stdlib/os.iron`, `src/runtime/iron_os.c`): converted
 
-Fallible operations: 6. Follow the rule: 5. Do not: 1.
-
-The 1 is borderline (`cpu_count`) and stays as it is. `has_env` and `pid` cannot fail. The module is converted (#1876): the rows are covered by `tests/integration/os_failure_convention.sh` and `tests/unit/test_runtime_os_failure.c` (POSIX; the Windows branches of `trap_shutdown_signals` and of the environment were not run).
+`cpu_count` is borderline and stays as it is. `has_env` and `pid` cannot fail. The module is converted (#1876): the rows are covered by `tests/integration/os_failure_convention.sh` and `tests/unit/test_runtime_os_failure.c` (POSIX; the Windows branches of `trap_shutdown_signals` and of the environment were not run).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -298,9 +291,7 @@ The 1 is borderline (`cpu_count`) and stays as it is. `has_env` and `pid` cannot
 
 ### Log (`src/stdlib/log.iron`, `src/stdlib/iron_log.c`)
 
-Fallible operations: 4. Follow the rule: 0. Do not: 4.
-
-All 4 are borderline. `set_level` accepts every `Int` and cannot fail.
+All rows are borderline. `set_level` accepts every `Int` and cannot fail.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -308,19 +299,13 @@ All 4 are borderline. `set_level` accepts every `Int` and cannot fail.
 
 ### Hint (`src/stdlib/hint.iron`, `src/stdlib/iron_hint.c`, intrinsics in `src/analyzer/intrinsics.h`)
 
-Fallible operations: 0. Follow the rule: 0. Do not: 0.
-
 `Hint.black_box`, `Hint.likely` and `Hint.unlikely` return their argument and cannot fail.
 
 ### Atomic (`src/stdlib/atomic.iron`, `src/runtime/iron_threads.c`)
 
-Fallible operations: 0. Follow the rule: 0. Do not: 0.
-
 `AtomicInt` and `AtomicBool` cannot fail: `get`, `set`, `add`, `swap` and `compare_and_set` are single atomic instructions, `add` wraps, and the Bool of `compare_and_set` is its answer. The native entry points return 0 or false for a zero handle (`iron_threads.c:1257` to `:1277`), which no Iron program can produce.
 
 ### Concurrency: Mutex, RWLock, Channel, Pool, tasks (`src/stdlib/mutex.iron`, `rwlock.iron`, `channel.iron`, `concurrency.iron`; `src/runtime/iron_threads.c`, `src/runtime/iron_os.c`, `src/lir/emit_helpers.c`)
-
-Fallible operations: 7. Follow the rule: 6. Do not: 1.
 
 Converted (#1878). The 1 is borderline and stays: `spawn` stops the program when the system refuses a thread, a condition the caller cannot rule out. It now says so (it used to say out of memory); whether `spawn` should report it to the program is a language decision. No operation of these types returns a `Result` or a `T?`.
 
@@ -328,22 +313,20 @@ Converted (#1878). The 1 is borderline and stays: `spawn` stops the program when
 |---|---|---|---|
 | `func lock[T]() -> MutexGuard[T]` (on `Mutex`) | Panic `iron: panic: Mutex lock already held by this thread` when the calling thread holds the lock (`iron_panic_lock_reentry` in `iron_os.c`); a compile error (`E0387`) where the compiler sees both. A lock with a rank taken while the thread holds one whose rank is not higher: panic `iron: Mutex lock of rank N taken while this thread holds a lock of rank M` with both lines (`iron_panic_lock_order`), not in a `--release` build (#3344). A lock held by another thread is waited for without limit. | fine: panic on a broken invariant | unchanged |
 | `func read[T]() -> RWReadGuard[T]`, `func write[T]() -> RWWriteGuard[T]` (on `RWLock`) (2) | Panic `iron: panic: RWLock <read or write> lock already held by this thread` when the thread holds the lock for writing; any other failure of the system lock is a panic `RWLock <what> failed: <system message> (<code>)` (`iron_panic_lock_reentry`, `iron_panic_lock_failed` and `rwlock_fail` in `iron_os.c`). | fine: panic on a broken invariant | unchanged |
-| `static func new[T](capacity: Int) -> Channel[T]` (written `Channel[T](capacity)`) | Converted (#1878). Panic `iron: Channel with a capacity below 1`, or `iron: Channel with a capacity above 2147483647`, with the Iron line and the capacity given (`Iron_channel_create_i64` in `iron_threads.c`, `iron_panic_channel_capacity` in `iron_panic.c`). A capacity below 1 used to become 1 without a word, and the `Int` was cast to a C `int` first, so 4294967297 made a channel of capacity 1. | fine: panic on a broken invariant | unchanged |
+| `static func new[T](capacity: Int) -> Channel[T]` (written `Channel[T](capacity)`) | Converted (#1878). Panic `iron: Channel with a capacity below 1`, or `iron: Channel with a capacity above 2147483647`, with the Iron line and the capacity given (`Iron_channel_create_of` in `iron_threads.c`, `iron_panic_channel_capacity` in `iron_panic.c`). A capacity below 1 used to become 1 without a word, and the `Int` was cast to a C `int` first, so 4294967297 made a channel of capacity 1. | fine: panic on a broken invariant | unchanged |
 | `Pool(name: String, workers: Int)` | Prints `panic: Pool worker count out of range` and aborts when `workers` is below 1 or above the C `int` range (`IronWorkerPoolOpen` in `iron_threads.c`). | fine: panic on a broken invariant | unchanged |
 | `spawn("name") { ... }`, with or without a pool | When the system refuses a new thread (for a bound spawn at once, for a pool at its first task, for the runtime's elastic pool when it grows), the program stops with `iron: cannot start a thread: <system message> (error <code>)` and a second line `task: <name>` for a bound spawn or `pool: <name>` for a pool (`iron_thread_start_failed` in `iron_os.c`; the code is the one `pthread_create` returned, or `GetLastError` after `CreateThread`). It used to stop with `iron: out of memory at iron_handle_start thread`. | borderline: stops the program on a condition the caller cannot rule out | unchanged (the form of `spawn` is a language decision) |
 | `await handle` | A handle that was already awaited or moved is a compile error (`E0325`) where the compiler sees it; at run time `panic: task has already been moved or awaited` and abort (`claim_ticket` in `iron_threads.c`). | fine: panic on a broken invariant | unchanged |
 
-`ch.send(v)` and `ch.recv()` cannot fail. There is no way to close a channel: `send` waits while the channel is full and `recv` waits while it is empty, without limit, so a `recv` with no sender left never returns and nothing reports it. The runtime used to carry a close that nothing called, after which `send` dropped the item without a word and `recv` returned a value of `T` made of zero bytes; it is removed (#1878). A close, if one is added, makes `recv` a `-> T?` and makes `send` report the closed channel in the same change.
+`ch.send(v)` and `ch.recv()` have no failure to report. `send` waits while the channel is full and `recv` waits while it is empty, without limit. The end of the items is ordinary absence, so `ch.next()` gives a `T?`: `null` once the channel was closed (`ch.close()`) and is empty (#3611). A `send` on a closed channel, whose value would be lost, and a `recv` on one that is empty break an assumption of the program: panic `iron: send on a closed channel` or `iron: recv on a closed channel that is empty`, with the line (`iron_panic_channel_closed` in `iron_panic.c`). `send_or_stop` answers `false` there: it says whether the value was sent. The runtime used to carry a close that nothing called, after which `send` dropped the item without a word and `recv` returned a value of `T` made of zero bytes (#1878). In a task of a `TaskGroup` that is asked to stop (#3348), `recv_or_stop` gives `null` and `send_or_stop` gives `false` instead of waiting, and every operation of `net`, `http`, `websocket` and `mysql` that waits gives the case `Cancelled` of its error.
 
 A panic inside a task stops the whole program where it happens; `await` never yields an error. `guard.get()` and `guard.set(v)` cannot fail.
 
 ### Net (`src/stdlib/net.iron`, bodies in `src/stdlib/iron_net.c`, init in `src/runtime/iron_net_init.c`): converted
 
-Fallible operations: 17. Follow the rule: 14. Do not: 3.
+Borderline are the three `close` functions. The module is converted (#1879): every row with `Result` returns it now, and the rows are covered by `tests/integration/v4/regressions/net_failure_causes.iron`.
 
-The 3 are borderline (the three `close` functions). The module is converted (#1879): every row with `Result` returns it now, and the rows are covered by `tests/integration/v4/regressions/net_failure_causes.iron`.
-
-The error type is the enum `NetError`: `InvalidArgument(name)`, `BadAddress(text)`, `Resolve(host, code, message)`, `Refused(endpoint, errno)`, `Unreachable(endpoint, errno)`, `AddressInUse(endpoint, errno)`, `AddressNotAvailable(endpoint, errno)`, `PermissionDenied(endpoint, errno)`, `Reset(endpoint, errno, written)`, `TimedOut(endpoint, timeout, written)`, `MessageTooLarge(endpoint, length)`, `OutOfMemory`, `Closed`, `Other(endpoint, errno, message)`. An endpoint is the numeric address and port the failure concerns (the address tried, the peer, the bound address, the destination of a datagram), or the host and port as given when no address is known yet. The error number is the system's (`errno`, the Winsock error on Windows); for `Resolve` it is the `getaddrinfo` code and the message is `gai_strerror` of it. The runtime leaves these in a per-thread last error (`net_last` in `iron_net.c`) and the wrapper in `net.iron` builds the enum, as `io` does. The other modules built on `net` (http, mysql) still receive the codes 1000..1024 of `src/runtime/iron_errors.h` from the C engines; `mysql` no longer shows a bare code and hands it on as the class of `MysqlError.Network(class, errno, message, not_delivered)`, beside the system's error number and message that it used to drop (#1885); `websocket` hands the `NetError` of its dial on in `WebSocketError.Connect`. The module declares no socket option and no timeout setter: a timeout is an `Int` argument in milliseconds of each call, and a timeout of 0 or less means "try once, do not wait".
+The error type is the enum `NetError`: `InvalidArgument(name)`, `BadAddress(text)`, `Resolve(host, code, message)`, `Refused(endpoint, errno)`, `Unreachable(endpoint, errno)`, `AddressInUse(endpoint, errno)`, `AddressNotAvailable(endpoint, errno)`, `PermissionDenied(endpoint, errno)`, `Reset(endpoint, errno, written)`, `TimedOut(endpoint, timeout, written)`, `MessageTooLarge(endpoint, length)`, `OutOfMemory`, `Closed`, `Cancelled(endpoint, written)`, `Other(endpoint, errno, message)`. An endpoint is the numeric address and port the failure concerns (the address tried, the peer, the bound address, the destination of a datagram), or the host and port as given when no address is known yet. The error number is the system's (`errno`, the Winsock error on Windows); for `Resolve` it is the `getaddrinfo` code and the message is `gai_strerror` of it. The runtime leaves these in a per-thread last error (`net_last` in `iron_net.c`) and the wrapper in `net.iron` builds the enum, as `io` does. The other modules built on `net` (http, mysql) still receive the codes 1000..1024 of `src/runtime/iron_errors.h` from the C engines; `mysql` no longer shows a bare code and hands it on as the class of `MysqlError.Network(class, errno, message, not_delivered)`, beside the system's error number and message that it used to drop (#1885); `websocket` hands the `NetError` of its dial on in `WebSocketError.Connect`. The module declares no socket option and no timeout setter: a timeout is an `Int` argument in milliseconds of each call, and a timeout of 0 or less means "try once, do not wait".
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -359,14 +342,16 @@ The error type is the enum `NetError`: `InvalidArgument(name)`, `BadAddress(text
 | `static func parse(s: String) -> Result[IPv4Addr, NetError]`, `static func parse(s: String) -> Result[IPv6Addr, NetError]` (2) | `Err(NetError.BadAddress(text))` with the text given, for every cause: empty text, text too long, a zero byte, text `inet_pton` rejects, a `%` followed by no zone, a zone over 63 bytes. `inet_pton` gives no position. | fine: Result | unchanged |
 | `static func format(a: IPv4Addr) -> String`, `static func format(a: IPv6Addr) -> String` (2) | The program stops (`iron: panic: IPv4Addr.format: an octet is outside 0..255`, `iron: panic: IPv6Addr.format: bytes is not 16 bytes long`) on a value that is not an address. | fine: panic on a broken invariant | unchanged |
 | `static func lookup_host(name: String, timeout: Int) -> Result[[Address], NetError]` | `Err(NetError)`. Name with a zero byte: `InvalidArgument("name")`. Any `getaddrinfo` failure: `Resolve(name, code, message)`. No answer within the budget: `TimedOut(name, timeout, 0)` (the resolver thread is abandoned). Allocation failure: `OutOfMemory`. Wait failure: `Other`. A result with no IPv4 or IPv6 entry is `Ok` with an empty list. | fine: Result | unchanged |
+| `static func poller() -> Result[NetPoller, NetError]` | `Err(NetError)`: `Other("", errno, message)` when the system gives no descriptor, `OutOfMemory`. | fine: Result | new (#3609) |
+| `add[S: NetPollable](socket: S, token: Int, interest: NetInterest) -> Result[Void, NetError]`, `change[S: NetPollable](socket: S, interest: NetInterest) -> Result[Void, NetError]` (2) | `Err(NetError)`. A socket that is closed or a poller that is closed: `Closed`. A socket some poller already watches (`add`), one this poller does not watch (`change`), a value that owns no socket (`stamp` 0): `InvalidArgument("socket")`. What the system refuses: `OutOfMemory` or `Other` with the endpoint of the socket. | fine: Result | new (#3609) |
+| `wait(timeout: Int) -> Result[[NetReady], NetError]` | `Ok` with the sockets that are ready; `Ok` with an empty list only after `wake`. `Err(NetError)`: nothing ready within the budget `TimedOut("", timeout, 0)`; a poller that is closed, before or during the wait, `Closed`; `OutOfMemory`; what else the system refuses `Other`. | fine: Result | new (#3609) |
+| `remove[S: NetPollable](socket: S)`, `wake()`, `close()` (3) | Nothing to fail: `remove` of a socket that is not watched and a second `close` do nothing. | fine | new (#3609) |
 
 ### TLS (`src/stdlib/iron_tls.c`, `src/stdlib/iron_tls.h`; reached through `src/stdlib/http.iron` and `src/stdlib/websocket.iron`)
 
-Fallible operations: 30. Follow the rule: 29. Do not: 1.
+The rows are those of `http` (#1881) and `websocket` (#1882). `HttpsConnection.close` is borderline.
 
-The 29 are the 16 `http` rows (#1881) and the 13 `websocket` rows (#1882). The 1 is borderline (`HttpsConnection.close`).
-
-TLS has no Iron module of its own: `src/stdlib/tls.iron` declares the enum `TlsError` and comes with `import http`, `import websocket` and `import mysql`. The operations below are the Iron-visible ones whose failure can be a TLS failure; each is also a row of the HTTP or WebSocket table, so the counts here overlap with those sections and must not be added to them. The `mysql` module is a third user of `iron_tls.c`; its operations are rows of the MySQL table and are not counted here. Since #1885 a TLS failure of a MySQL operation is `MysqlError.Tls(TlsError, not_delivered)`: the same `TlsError`, with the flag that says whether the command is known not to have reached the server.
+TLS has no Iron module of its own: `src/stdlib/tls.iron` declares the enum `TlsError` and comes with `import http`, `import websocket` and `import mysql`. The operations below are the Iron-visible ones whose failure can be a TLS failure; each is also a row of the HTTP or WebSocket table. The `mysql` module is a third user of `iron_tls.c`; its operations are rows of the MySQL table. Since #1885 a TLS failure of a MySQL operation is `MysqlError.Tls(TlsError, not_delivered)`: the same `TlsError`, with the flag that says whether the command is known not to have reached the server.
 
 What a TLS failure is since #1880. `iron_tls.c` answers its callers with a record (`Iron_TlsError`, `src/stdlib/iron_tls.h`), not a number: the kind, the first entry of the OpenSSL error queue of the failing call and its text, the X509 verify result and its text, and the socket's error number. It keeps the same record, with the file or host name the failure concerns, as the thread's last TLS error, from which the library builds the `TlsError` of `tls.iron`: `Unavailable`, `InvalidArgument(name)`, `Context(code, text)`, `TrustStore(file, code, text)`, `Certificate(file, code, text)`, `PrivateKey(file, code, text)`, `Handshake(code, text, errno)`, `Verify(name, result, text)`, `Read(code, text, errno)`, `Write(code, text, errno)`, `ClosedByPeer(phase)`, `TimedOut(phase)`, `OutOfMemory`. What is now told apart: a certificate or key file that is missing from one that is not PEM (the OpenSSL code), a key that cannot be read from a key that is not the certificate's (checked in two steps), each refusal of a certificate (expired 10, self signed 18, unknown issuer 20, host name 62, IP address 64), a protocol failure from a socket failure (errno), a peer that closed during the handshake from a handshake that failed, a peer that went away without `close_notify` from a damaged record, and the phase of a deadline. On Windows the system's chain policy error is mapped to the X509 result that says the same.
 
@@ -391,11 +376,9 @@ What a caller sees. Through `http` (#1881): `HttpError.Tls(TlsError)`, the `TlsE
 
 ### HTTP (`src/stdlib/http.iron`, bodies in `src/stdlib/iron_http.c`): converted
 
-Fallible operations: 40. Follow the rule: 32. Do not: 8.
+Borderline are the eight functions that close. The module is converted (#1881): every row with `Result` returns it now, and the rows are covered by `tests/integration/v4/regressions/http_failure_causes.iron`, except the causes that need a TLS peer or a system out of descriptors or memory.
 
-The 8 are borderline (the eight functions that close). The module is converted (#1881): every row with `Result` returns it now, and the rows are covered by `tests/integration/v4/regressions/http_failure_causes.iron`, except the causes that need a TLS peer or a system out of descriptors or memory.
-
-The error type is the enum `HttpError`: `InvalidArgument(name)`, `BadUrl(url, position)`, `UnsupportedScheme(scheme)`, `Resolve(host, code, message)`, `Connect(host, port, errno, message)`, `Tls(TlsError)`, `Send(errno, message, sent)`, `Receive(status, errno, message)`, `TimedOut(phase, status, timeout)`, `Truncated(status, received)`, `Malformed(status, part)`, `UnsupportedTransfer(status)`, `HeadersTooLarge(limit)`, `BodyTooLarge(status, limit, declared)`, `File(path, errno, message)`, `Closed`, `OutOfMemory`. A status is the status code of the response the failure happened in, 0 when no status line was read yet and always 0 on the server side. An error number is the system's (`errno`, the Winsock error on Windows) and comes with the system's text; for `Resolve` it is the `getaddrinfo` code and its text. The phase of `TimedOut` is `"connect"`, `"tls"`, `"send"`, `"receive"`, `"pool"` or `"accept"`. Inside `iron_http.c` a failure still travels as a code of `src/runtime/iron_errors.h`; each place that fails leaves what it knows in a per-thread last error (`http_last`), `http_last_end` names the variant, and the wrapper in `http.iron` builds the enum, as `io` and `net` do. A failure hands out no request and no response: the `status`, `reason` and `headers` that were read before a failure in the body are not reachable, only the status inside the error. A response with a status outside 2xx is not a failure: it is `Ok(response)`. The records `HttpServerResult`, `HttpConnectionResult`, `HttpsServerResult`, `HttpsConnectionResult`, `HttpsPendingConnectionResult` and `HttpClientResult`, the `error` and `error_message` fields, the `release` functions and `HttpPoller.ok()` are removed. `websocket` still receives the codes from the C engines (#1882).
+The error type is the enum `HttpError`: `InvalidArgument(name)`, `BadUrl(url, position)`, `UnsupportedScheme(scheme)`, `Resolve(host, code, message)`, `Connect(host, port, errno, message)`, `Tls(TlsError)`, `Send(errno, message, sent)`, `Receive(status, errno, message)`, `TimedOut(phase, status, timeout)`, `Truncated(status, received)`, `Malformed(status, part)`, `UnsupportedTransfer(status)`, `HeadersTooLarge(limit)`, `BodyTooLarge(status, limit, declared)`, `File(path, errno, message)`, `Closed`, `Cancelled(phase, status)`, `OutOfMemory`. A status is the status code of the response the failure happened in, 0 when no status line was read yet and always 0 on the server side. An error number is the system's (`errno`, the Winsock error on Windows) and comes with the system's text; for `Resolve` it is the `getaddrinfo` code and its text. The phase of `TimedOut` is `"connect"`, `"tls"`, `"send"`, `"receive"`, `"pool"` or `"accept"`. Inside `iron_http.c` a failure still travels as a code of `src/runtime/iron_errors.h`; each place that fails leaves what it knows in a per-thread last error (`http_last`), `http_last_end` names the variant, and the wrapper in `http.iron` builds the enum, as `io` and `net` do. A failure hands out no request and no response: the `status`, `reason` and `headers` that were read before a failure in the body are not reachable, only the status inside the error. A response with a status outside 2xx is not a failure: it is `Ok(response)`. The records `HttpServerResult`, `HttpConnectionResult`, `HttpsServerResult`, `HttpsConnectionResult`, `HttpsPendingConnectionResult` and `HttpClientResult`, the `error` and `error_message` fields, the `release` functions and `HttpPoller.ok()` are removed. `websocket` still receives the codes from the C engines (#1882).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -422,11 +405,9 @@ The error type is the enum `HttpError`: `InvalidArgument(name)`, `BadUrl(url, po
 
 ### WebSocket (`src/stdlib/websocket.iron`, bodies in `src/stdlib/iron_websocket.c`): converted
 
-Fallible operations: 17. Follow the rule: 15. Do not: 2.
+Borderline are `abort` and `protocol`. The module is converted (#1882): every row with `Result` returns it now, and the rows are covered by `tests/integration/v4/regressions/websocket_failure_causes.iron` and `tests/unit/test_stdlib_websocket.c`.
 
-The 2 are borderline (`abort`, `protocol`). The module is converted (#1882): every row with `Result` returns it now, and the rows are covered by `tests/integration/v4/regressions/websocket_failure_causes.iron` and `tests/unit/test_stdlib_websocket.c`.
-
-The error type is the enum `WebSocketError`: `InvalidArgument(name)`, `BadUrl(url, position)`, `Connect(NetError)`, `Tls(TlsError)`, `Handshake(status, what)`, `Protocol(violation, close_code)`, `MessageTooLarge(limit, length)`, `InvalidUtf8`, `ClosedByPeer(code, reason)`, `Closed`, `Transport(number, text, inside)`, `TimedOut(usable)`, `Failed`, `OutOfMemory`. `receive` gives a `WebSocketMessage`: `Text(data)`, `Binary(data)`, `Ping(data)`, `Pong(data)`, `Close(code, reason)`. The runtime leaves the cause in a per-thread last error (`ws_last` in `iron_websocket.c`) and the wrapper in `websocket.iron` builds the enum, as `io` and `net` do. The codes 6000..6007 are gone from `src/runtime/iron_errors.h`. `Tls` holds the `TlsError` of `tls.iron` (#1880): the runtime keeps the TLS layer's record with its own last error and makes it the thread's last TLS error again when the wrapper asks, so TLS work done after the failure (a close frame, the shutdown) does not replace it. `WebSocketResult` and both `release` functions are removed; the negotiated subprotocol is `WebSocket.protocol(socket)`.
+The error type is the enum `WebSocketError`: `InvalidArgument(name)`, `BadUrl(url, position)`, `Connect(NetError)`, `Tls(TlsError)`, `Handshake(status, what)`, `Protocol(violation, close_code)`, `MessageTooLarge(limit, length)`, `InvalidUtf8`, `ClosedByPeer(code, reason)`, `Closed`, `Transport(number, text, inside)`, `TimedOut(usable)`, `Cancelled(usable)`, `Failed`, `OutOfMemory`. `receive` gives a `WebSocketMessage`: `Text(data)`, `Binary(data)`, `Ping(data)`, `Pong(data)`, `Close(code, reason)`. The runtime leaves the cause in a per-thread last error (`ws_last` in `iron_websocket.c`) and the wrapper in `websocket.iron` builds the enum, as `io` and `net` do. The codes 6000..6007 are gone from `src/runtime/iron_errors.h`. `Tls` holds the `TlsError` of `tls.iron` (#1880): the runtime keeps the TLS layer's record with its own last error and makes it the thread's last TLS error again when the wrapper asks, so TLS work done after the failure (a close frame, the shutdown) does not replace it. `WebSocketResult` and both `release` functions are removed; the negotiated subprotocol is `WebSocket.protocol(socket)`.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -441,8 +422,6 @@ The error type is the enum `WebSocketError`: `InvalidArgument(name)`, `BadUrl(ur
 `is_open` cannot fail. A `close` or `abort` while another task is inside `receive` or a send on the same socket frees the session under that task (#1980); the guide says not to do it, and nothing reports it.
 
 ### URL (`src/stdlib/url.iron`): converted
-
-Fallible operations: 6. Follow the rule: 6. Do not: 0.
 
 The module is converted (#1883): every row returns the form of its last column, and the rows are covered by `tests/integration/v4/regressions/url_failure_causes.iron` and by the model of `tests/fuzz/pf_url.py`, which computes the variant and the position of every failure on its own.
 
@@ -460,9 +439,7 @@ The module is pure Iron. The error type is the enum `UrlError`: `Empty`, `TooLon
 
 ### JSON (`src/stdlib/json.iron`, `src/stdlib/iron_json.c`, `src/stdlib/kernels/json.iron`): converted
 
-Fallible operations: 74. Follow the rule: 64. Do not: 10.
-
-The 10 are borderline (a scalar answering like an empty container, the serialiser's documented U+FFFD for bytes that are not UTF-8, and the reader's `begin_` calls). The lookup that may find nothing has one name, `find`, on `Json` and on `JsonDoc`, as on `Map` (#1874): `Json.get` is removed and `JsonDoc.get` is `JsonDoc.find`. A NaN or an infinity is no longer written as `null`: `Json.float`, `JsonWriter.float` and `field_float` stop the program for one (`Json.float` is the 74th operation since `Json.get` left). The module is converted (#1884): every row with `Result` or `T?` returns it now, `json_decode_list` is removed (it was the 75th operation), and `JsonResult`, the error methods of `JsonDoc`, the error fields of `JsonReader` and the codes 4000..4007 are gone.
+Borderline are a scalar answering like an empty container, the serialiser's documented U+FFFD for bytes that are not UTF-8, and the reader's `begin_` calls. The lookup that may find nothing has one name, `find`, on `Json` and on `JsonDoc`, as on `Map` (#1874): `Json.get` is removed and `JsonDoc.get` is `JsonDoc.find`. A NaN or an infinity is no longer written as `null`: `Json.float`, `JsonWriter.float` and `field_float` stop the program for one (`Json.float` is the 74th operation since `Json.get` left). The module is converted (#1884): every row with `Result` or `T?` returns it now, `json_decode_list` is removed (it was the 75th operation), and `JsonResult`, the error methods of `JsonDoc`, the error fields of `JsonReader` and the codes 4000..4007 are gone.
 
 The parser's error is produced by one place, the scanner in `iron_json.c`: the kind of failure, what that kind keeps (the expectation and the byte found, the name of the grammar, string or number error, the depth limit, the size and its limit), and the 0-based byte offset of the problem, which is what the scanner tracks; line and column (1-based, the column counting characters) are computed from the offset when the scan fails (`js_locate`). `Json.error_of` builds the `JsonError` from them, in one place for `Json`, `JsonDoc` and `JsonReader`. The fast tree builder in `json.iron` keeps only a success flag and hands a failing text to the scanner for the error. `Json.describe(error)` is the error as one line of text. The `_or` forms (`Json.bool_or`, `int_or`, `float_or`, `string_or` and the same four on `JsonReader`) are fallbacks asked for by name and are not listed. Predicates (`Json.validate`, `validate_with`, `has`, `is_*`, `remove`, `JsonReader.next_item`, `JsonReader.null`) answer a question with a Bool and are not listed; `validate` does not say why a text is invalid. The internal `static` helpers of `Json` and `JsonNative` that work on tapes and byte views are not listed.
 
@@ -492,15 +469,16 @@ The parser's error is produced by one place, the scanner in `iron_json.c`: the k
 | `func next_key() -> String?` | null at the end of the current object (which leaves it). | fine: absence as T? | unchanged |
 | `func begin_object() -> Bool`, `func begin_array() -> Bool` (on `JsonReader`), 2 operations | `false` when the next value is not an object or array; the value is skipped. If the Bool is dropped, the following `next_key` or `next_item` reads the enclosing container. | borderline: a status Bool that can be dropped | unchanged |
 | `func value() -> Json?` (on `JsonReader`) | null at the end of a container and at the end of the document. | fine: absence as T? | unchanged |
+| `func finish() -> Result[Void, JsonError]` (on `JsonStream`) | `Err` with the error `JsonReader.parse` gives for the text. Dropping the result is an error of the compiler (`E0316`), and so is a reader that can end without the call (`E0315`); a reader the compiler does not follow stops the program when it ends without it. | fine: `Result` | new |
+| `func key_bytes() -> Bytes`, `func string_bytes() -> Bytes` (on `JsonReader` and `JsonStream`), 4 operations | The program stops with a message naming the call where the next token is not a key or not a string: `next_item()` and `peek()` say so first, and a view cannot be `null`. | fine: panic on a broken invariant | new |
+| `static func decode[T](text: String) -> Result[T, JsonDecodeError]`, `decode_with[T](text: String, limits: JsonLimits)`, `read[T](var r: JsonStream)`, 3 operations | `Err(JsonDecodeError)`: `Text(JsonError)` when the text is not JSON, with the error of `Json.parse`; `Fields([JsonFieldError])` when it does not fit the type, with the path and the problem (`Missing`, `Expected(what, found)`, `OutOfRange(type, value)`, `Invalid(message)`) of each field, at most 1000 of them. A field marked `//json:skip` that is not optional, in a type without an `init` without parameters, stops the program with a message naming it. | fine: Result | new |
 | `static func index_of_key(keys: [String], key: String) -> Int?`, `static func parse_index(tok: String) -> Int?`, 2 operations | null when the key is not in the list, or the token is not a plain decimal index. | fine: absence as T? | unchanged |
 
 ### MySQL (`src/stdlib/mysql.iron`, `src/stdlib/iron_mysql.c`): converted
 
-Fallible operations: 37. Follow the rule: 37. Do not: 0.
-
 The module is converted (#1885): every row with `Result` or `T?` returns it now, the six operations that answered a mistake of the program with a valid value (`is_null`, `column`, the three that escape, `quote_identifier`) stop the program, and `MysqlError { code, sqlstate, message, server }`, the `error` fields of `MysqlConn`, `MysqlStmt`, `MysqlResult` and `MysqlPool`, their `ok()` and `failed()`, and `MysqlError.is_connection_error()` are gone. A `MysqlConn`, `MysqlStmt`, `MysqlResult` or `MysqlPool` that exists is a good one: the wrapper frees the handle of a failed operation and returns the `Err`. The rows are covered without a server by `tests/integration/v4/regressions/mysql_failure_causes.iron` (a stand-in server on a local socket answers each cause), the five `mysql_*_panics.iron` fixtures beside it and `tests/mysql/conformance.c`, and against a live server by `tests/mysql/*.iron`; `OutOfMemory` is produced only at the C level (`conformance.c`, #2234); `ResultTooLarge` and `Unavailable` are not produced by a test.
 
-The error type of an operation that talks to the server is the enum `MysqlError`: `Server(code, sqlstate, message)`, `Network(class, errno, message, not_delivered)`, `Tls(TlsError, not_delivered)`, `Protocol(message)`, `PacketTooLarge(size, limit)`, `StatementTooLarge(size, limit)`, `Closed`, `StatementClosed`, `Auth(message)`, `InsecureAuth(message)`, `TlsRequired`, `ParamCount(placeholders, given)`, `InvalidArgument(message)`, `BadUrl(message)`, `PoolTimeout(waited, max)`, `PoolClosed`, `ResultTooLarge`, `LocalInfile`, `OutOfMemory`, `Unavailable`. The runtime answers each operation with a record (`Iron_MysqlFailure` in `iron_mysql.h`, `MysqlFailure` in `mysql.iron`: the code, the SQLSTATE, the message, whether the server sent it, two numbers, the not-delivered flag and whether it was a TLS failure) and its `error()` method builds the enum from it in one place. What is kept that used to be dropped: the system's error number of a socket failure and its text (`conn_fail` in `iron_mysql.c`; for the dial, the number and message `net` recorded); the `TlsError` of a TLS failure; the sizes of a packet or a statement that is too large, the two counts of a parameter mismatch and the two numbers of a pool timeout, as numbers; and whether the command is known not to have reached the server (`send_failed` and `cmd_rx` of the connection: the write failed before any byte of a reply was read; always true for a dial that failed and for a handshake that failed without an error from the server), which a caller needs before repeating an `INSERT`. A statement over the server's `max_allowed_packet` is its own variant, because it is not sent and leaves the connection usable, where a packet over the client's limit breaks it (both were 7003). `Tls` holds the `TlsError` of `tls.iron`, as `HttpError.Tls` and `WebSocketError.Tls` do, where the issue proposed a code and a text. A deadline that passes inside a TLS phase is `Network(1004, ...)` and an allocation that fails there is `OutOfMemory`, as `http` reports them as `TimedOut` and `OutOfMemory`. The variant says whether the connection can still be used and `conn.is_open()` is the exact test; `is_connection_error`, which guessed from the code and was wrong in three cases, is removed. The codes that remain visible to a program are the server's own in `Server` and the network class (1000..) in `Network`; 7000 to 7019 are what `iron_mysql.c` and `mysql.iron` use between themselves, and 7005, 7006 and 7007 are gone from `src/runtime/iron_errors.h`.
+The error type of an operation that talks to the server is the enum `MysqlError`: `Server(code, sqlstate, message)`, `Network(class, errno, message, not_delivered)`, `Tls(TlsError, not_delivered)`, `Protocol(message)`, `PacketTooLarge(size, limit)`, `StatementTooLarge(size, limit)`, `Closed`, `StatementClosed`, `Auth(message)`, `InsecureAuth(message)`, `TlsRequired`, `ParamCount(placeholders, given)`, `InvalidArgument(message)`, `BadUrl(message)`, `PoolTimeout(waited, max)`, `PoolClosed`, `Cancelled(not_delivered)`, `ResultTooLarge`, `LocalInfile`, `OutOfMemory`, `Unavailable`. The runtime answers each operation with a record (`Iron_MysqlFailure` in `iron_mysql.h`, `MysqlFailure` in `mysql.iron`: the code, the SQLSTATE, the message, whether the server sent it, two numbers, the not-delivered flag and whether it was a TLS failure) and its `error()` method builds the enum from it in one place. What is kept that used to be dropped: the system's error number of a socket failure and its text (`conn_fail` in `iron_mysql.c`; for the dial, the number and message `net` recorded); the `TlsError` of a TLS failure; the sizes of a packet or a statement that is too large, the two counts of a parameter mismatch and the two numbers of a pool timeout, as numbers; and whether the command is known not to have reached the server (`send_failed` and `cmd_rx` of the connection: the write failed before any byte of a reply was read; always true for a dial that failed and for a handshake that failed without an error from the server), which a caller needs before repeating an `INSERT`. A statement over the server's `max_allowed_packet` is its own variant, because it is not sent and leaves the connection usable, where a packet over the client's limit breaks it (both were 7003). `Tls` holds the `TlsError` of `tls.iron`, as `HttpError.Tls` and `WebSocketError.Tls` do, where the issue proposed a code and a text. A deadline that passes inside a TLS phase is `Network(1004, ...)` and an allocation that fails there is `OutOfMemory`, as `http` reports them as `TimedOut` and `OutOfMemory`. The variant says whether the connection can still be used and `conn.is_open()` is the exact test; `is_connection_error`, which guessed from the code and was wrong in three cases, is removed. The codes that remain visible to a program are the server's own in `Server` and the network class (1000..) in `Network`; 7000 to 7019 are what `iron_mysql.c` and `mysql.iron` use between themselves, and 7005, 7006 and 7007 are gone from `src/runtime/iron_errors.h`.
 
 The error type of a reader is the enum `MysqlReadError`: `Conversion(column_type, wanted)` with the SQL type name of the column and the type asked for. A result is complete in memory and SQL NULL is the reader's `null`, so a read fails in this one way only (the `get_` readers, whose error for SQL NULL was `Null`, are removed, #1885); a row or column the result does not have is an index out of range and stops the program, and an allocation failure in a reader aborts as other allocations do. The `_or` readers (`int_or`, `uint_or`, `float_or`, `text_or`, `bool_or`) are fallbacks asked for by name and are not listed: they give the fallback for SQL NULL and for a value that does not convert, and panic like the others for a row or column that does not exist. `next_result`, the counters of a result, `close` and `set_timeout` report no failure and are not listed.
 
@@ -531,9 +509,7 @@ Two things a caller meets that the table does not show. An error in a later stat
 
 ### Crypto (`src/stdlib/crypto.iron`, `src/stdlib/iron_crypto.c`)
 
-Fallible operations: 30. Follow the rule: 13. Do not: 17.
-
-The 17 are borderline (the hashing family and the random family: they panic, and the question is whether every cause is a broken invariant). The 13 others were converted by #1886 and return a `Result` whose error is a `CryptoError`: `KeySize(expected, actual)`, `NonceSize(expected, actual)`, `OutputLength(asked, smallest, largest)`, `InputTooLong(actual, largest)`, `EmptyKey`, `CostParameter(name, value)`, `UnsupportedAlgorithm(name)`, `InvalidKey(kind)`, `MessageTooShort(actual, least)`, `AuthenticationFailed`, `MalformedHash(offset)`, `Library(operation, code, text)` and `Unavailable`. `CryptoResult` and the codes 9000 to 9008 are removed.
+Borderline are the hashing family and the random family: they panic, and the question is whether every cause is a broken invariant. The others were converted by #1886 and return a `Result` whose error is a `CryptoError`: `KeySize(expected, actual)`, `NonceSize(expected, actual)`, `OutputLength(asked, smallest, largest)`, `InputTooLong(actual, largest)`, `EmptyKey`, `CostParameter(name, value)`, `UnsupportedAlgorithm(name)`, `InvalidKey(kind)`, `MessageTooShort(actual, least)`, `AuthenticationFailed`, `MalformedHash(offset)`, `Library(operation, code, text)` and `Unavailable`. `CryptoResult` and the codes 9000 to 9008 are removed.
 
 `hash_size`, `password_needs_rehash`, `constant_time_equal`, `xor`, `aead_key_size`, `aead_nonce_size` and `aead_tag_size` cannot fail and are not listed. In a build without OpenSSL 3 every converted call returns `Err(CryptoError.Unavailable)` and every other listed call panics with `iron: panic: crypto: this program was built without OpenSSL 3, which the crypto module needs`. `Library` carries the newest entry of OpenSSL's error queue for the call (`ERR_peek_last_error`), code 0 and the text `OpenSSL recorded no error` when the queue was empty.
 
@@ -558,8 +534,6 @@ The 17 are borderline (the hashing family and the random family: they panic, and
 
 ### Encoding (`src/stdlib/encoding.iron`, `src/stdlib/iron_encoding.c`): converted
 
-Fallible operations: 3. Follow the rule: 3. Do not: 0.
-
 The module is converted (#1887): the three decoders return `Result[String, DecodeError]`, `DecodeResult` and `DecodeResult.release` are removed, and the codes 9100..9102 no longer reach an Iron program. The rows are covered by `tests/integration/v4/7.5-stdlib/encoding_errors_bytes.iron`. The runtime's decoders return the data and record the kind of failure and its byte offset on the calling thread (`enc_fail`, `iron_encoding.c`); `Hex._result` in `encoding.iron` builds the `Result` from them, for the three decoders. The odd hex length and the truncated base64 length, which the old messages dropped, are the number of `Truncated`.
 
 The encoders (`Hex.encode`, `Base64.encode`, `Base64.url_encode`) cannot fail and are not listed.
@@ -572,96 +546,72 @@ The encoders (`Hex.encode`, `Base64.encode`, `Base64.url_encode`) cannot fail an
 
 ### Raylib (`src/stdlib/raylib.iron`, `src/stdlib/iron_raylib.c`, `src/stdlib/iron_raylib_layout.c`)
 
-Fallible operations: 180. Follow the rule: 2. Do not: 178.
+What raylib, the file system, the GPU or the sound device can refuse returns a `Result` whose error is a `RaylibError`. A question with nothing to answer returns `null`, and an index, an offset or a count outside its range stops the program with the call, the argument and the range. The three audio callback registrations are not counted: they have no limit any more (#1924) and cannot fail.
 
-Of the 178, 53 are borderline: the two shader location lookups, `Text.find_index`, the three glyph lookups, and the 47 image operations applied to an empty image.
-
-Methods are declared inside `patch object T { ... }` with an empty body and are implemented by `Iron_<type>_<name>` in `iron_raylib.c`; they are written here as `T.name(...)`. Almost every shim forwards to raylib and copies the returned struct back unchanged, so "raylib" below means the vendored source in `src/vendor/raylib`. `iron_raylib_layout.c` holds only `_Static_assert`s and has no run-time behaviour.
+Methods are declared inside `patch object T { ... }`; one with an empty body is implemented by `Iron_<type>_<name>` in `iron_raylib.c`, and one that returns a `Result` is written in Iron over a stub `_name`, whose failure the C code keeps for the call that follows it. They are written here as `T.name(...)`. Almost every shim forwards to raylib and copies the returned struct back unchanged, so "raylib" below means the vendored source in `src/vendor/raylib`. `iron_raylib_layout.c` holds only `_Static_assert`s and has no run-time behaviour.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `Window.init(w: Int32, h: Int32, title: String)` | Returns nothing. When the platform layer fails (GLFW init, no primary monitor, window or context creation) raylib logs `SYSTEM: Failed to initialize platform` and returns; the GLFW error code and description are logged by raylib's GLFW error callback and kept nowhere. The only evidence is `Window.is_ready()` being false and `Window.should_close()` being true at once. Every other `Window.*`, `Draw.*` and GPU loader called afterwards runs without a context (undefined behaviour or zeroed results). | violates: failure silently ignored | `-> Result[Void, WindowError]` |
-| `Audio.init()` | Returns nothing. Four causes known to raylib (context, playback device, mixing mutex, device start), each only logged as `AUDIO: Failed to ...`; the miniaudio result code is dropped. Only `Audio.is_ready()` tells. | violates: failure silently ignored | `-> Result[Void, AudioError]` |
-| Image file loaders (3): `Image.load(path: String) -> Image`, `Image.load_anim(path: String) -> Image`, `Image.load_raw(file_name: String, width: Int32, height: Int32, format: Int32, header_size: Int32) -> Image` | A zeroed `Image` (`_data` 0, width 0, height 0) is returned as if it were a handle. Causes raylib distinguishes only in its log: file name not valid, open failed, empty or unreadable file, allocation failed, file over 2 GiB, extension not supported, decoder rejected the bytes; for `load_raw`, file shorter than the requested pixel data. `load_anim` also drops the frame count. Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Image, AssetError]` (`load_anim` returns `Result[(Image, Int32), AssetError]`) |
-| `Texture.load(path: String) -> Texture` | Zeroed `Texture` (`id` 0) for every cause of `Image.load`, and also when the driver refuses the upload. With no window open it stops the program with a message (#1938). Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Texture, AssetError]` |
-| Audio file loaders (3): `Wave.load(filePath: String) -> Wave`, `Sound.load(filePath: String) -> Sound`, `Music.load(filePath: String) -> Music` | Zeroed handle (`Wave._data` 0, `Sound.stream._buffer` 0, `Music._ctxData` 0). Causes only logged: file not readable, format not supported, decoder failure, and for `Sound`/`Music` the audio buffer could not be created (the case without `Audio.init()` was not run). Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Wave, AssetError]`, `-> Result[Sound, AssetError]`, `-> Result[Music, AssetError]` |
-| `Model.load(file_name: String) -> Model` | A `Model` with `meshCount` 0 but one default material already allocated; raylib logs `MESH: [path] Failed to load model mesh(es) data`. An extension that no loader handles gives the same result with no further message. `is_valid()` is false; the allocated material leaks unless the caller still unloads the invalid model. | violates: data readable without looking at the error | `-> Result[Model, AssetError]` |
-| Font file loaders (2): `Font.load(filePath: String) -> Font`, `Font.load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Font` | A zeroed `Font` (`is_valid()` false), whether the file cannot be read or not decoded (#1924). | violates: data readable without looking at the error | `-> Result[Font, AssetError]` |
-| Font from data (2): `Font.from_memory(file_type: String, data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32]) -> Font`, `Font.from_image(image: Image, keyColor: Color, firstChar: Int32) -> Font` | A zeroed `Font` (`is_valid()` false) on any failure: unknown `file_type`, undecodable data, image with no glyph grid (#1924). `data_size` is held to `data.len()` (#1944). | violates: data readable without looking at the error | `-> Result[Font, AssetError]`, without the `data_size` parameter |
-| `Font.load_data(file_data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32], type: Int32) -> [GlyphInfo]` | An empty list when raylib cannot process the font data (logged `FONT: Failed to process TTF font data`). `data_size` is not checked against the list. | violates: failure is a valid success value | `-> Result[[GlyphInfo], AssetError]`, without `data_size` |
-| Shader loaders (2): `Shader.load(vs_path: String, fs_path: String) -> Shader`, `Shader.load_from_memory(vs_code: String, fs_code: String) -> Shader` | Three outcomes. Both files missing, one file missing, or the program failing to link: raylib's default shader is substituted (wholly or for the missing stage) and `is_valid()` is true. A stage failing to compile: `id` 0 with locations allocated, `is_valid()` false. With no window open they stop the program with a message (#1938). The compile and link logs go to the trace log only. | violates: failure is a valid success value | `-> Result[Shader, AssetError]` |
-| List loaders (2): `Material.load(file_name: String) -> [Material]`, `ModelAnimation.load(file_name: String) -> [ModelAnimation]` | An empty list: file missing, parse failure, extension not handled, or a file that holds none. An allocation failure in the shim also gives an empty list. | violates: failure is a valid success value | `-> Result[[Material], AssetError]`, `-> Result[[ModelAnimation], AssetError]` |
-| From-memory loaders (4): `Image.load_from_memory(file_type: String, file_data: [UInt8], data_size: Int32) -> Image`, `Image.load_anim_from_memory(file_type: String, file_data: [UInt8], data_size: Int32) -> (Image, Int32)`, `Wave.load_from_memory(fileType: String, data: [UInt8], dataSize: Int32) -> Wave`, `Music.load_from_memory(fileType: String, data: [UInt8], dataSize: Int32) -> Music` | Zeroed handle (and frame count 0) for empty data, unknown `file_type` or decoder failure, logged only. The size parameter is held to the length of the list, and a size below 1 loads nothing (#1944). | violates: data readable without looking at the error | `-> Result[T, AssetError]`, without the size parameter |
-| GPU constructors (3): `Image.to_texture() -> Texture`, `Texture.load_cubemap(img: Image, layout: CubemapLayout) -> Texture`, `RenderTexture.load(width: Int32, height: Int32) -> RenderTexture` | Zeroed handle (`id` 0): empty image, layout not detected, driver refusal; logged only. With no window open they stop the program with a message (#1938). A render texture whose framebuffer is incomplete is returned with a non-zero `id` and only a log line. Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Texture, AssetError]`, `-> Result[RenderTexture, AssetError]` |
-| Read-backs (3): `Image.from_texture(tex: Texture) -> Image`, `Image.from_screen() -> Image`, `Window.load_image_from_screen() -> Image` | Zeroed `Image` when the pixels cannot be read (compressed texture format, no context); logged only. | violates: data readable without looking at the error | `-> Result[Image, AssetError]` |
-| `Window.get_clipboard_image() -> Image` | Zeroed `Image` when the clipboard holds no image, the platform has no support, or the read fails. | violates: failure is a valid success value | `-> Image?` |
-| `Window.get_clipboard_text() -> String` | Empty string when the clipboard is empty, holds no text, or the platform call fails (raylib returns NULL, the shim turns it into `""`). | violates: failure is a valid success value | `-> String?` |
-| Audio constructors (3): `Sound.from_wave(wave: Wave) -> Sound`, `Wave.to_sound() -> Sound`, `AudioStream.load(sampleRate: UInt32, sampleSize: UInt32, channels: UInt32) -> AudioStream` | Zeroed `Sound`, or an `AudioStream` with `_buffer` 0 but the rate, size and channel fields filled in, when the wave is empty or the audio buffer cannot be created (logged `Failed to create buffer` / `Failed to load audio buffer`). Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Sound, AssetError]`, `-> Result[AudioStream, AssetError]` |
-| `Sound.alias() -> Sound` | Zeroed `Sound` if the buffer cannot be created. On a source that is not valid raylib dereferences a null buffer pointer (crash). | violates: data readable without looking at the error | `-> Result[Sound, AssetError]` |
-| Writers returning Bool (10): `Image.export(path: String) -> Bool`, `Image.export_as_code(path: String) -> Bool`, `Wave.export(filePath: String) -> Bool`, `Wave.export_as_code(filePath: String) -> Bool`, `Font.export_as_code(filePath: String) -> Bool`, `Mesh.export(file_name: String) -> Bool`, `Mesh.export_as_code(file_name: String) -> Bool`, `Files.save_data(path: String, data: [UInt8]) -> Bool`, `Files.save_text(path: String, text: String) -> Bool`, `Files.export_data_as_code(data: [UInt8], path: String) -> Bool` | `false`, with nothing else. Causes that all collapse into it: empty source data, extension not supported, file could not be opened or written. The `errno` of the failed open or write is not kept. | violates: error has no cause | `-> Result[Void, AssetError]` |
-| `Image.export_to_memory(file_type: String) -> [UInt8]` | Empty list for an empty image, an unsupported `file_type` or an encoder failure. | violates: failure is a valid success value | `-> Result[[UInt8], AssetError]` |
-| `Window.take_screenshot(filename: String)` | Returns nothing. A file name containing `'`, an unsupported extension or a write failure only logs `Screenshot could not be saved`. | violates: failure silently ignored | `-> Result[Void, AssetError]` |
-| `Files.change_directory(path: String) -> Bool` | `false`; the `errno` of `chdir` is dropped. | violates: error has no cause | `-> Result[Void, IOError]` |
-| `Files.make_directory(path: String) -> Int32` | 0 on success or when the directory exists, -1 on failure (empty path, or the directory still does not exist after the attempt); no cause. | violates: error has no cause | `-> Result[Void, IOError]` |
-| `Files.load_data(path: String) -> [UInt8]` | Empty list for a missing file, an unreadable file, a file over 2 GiB, an allocation failure, and also for a file that exists and is empty. | violates: failure is a valid success value | `-> Result[[UInt8], IOError]` |
-| `Files.load_text(path: String) -> String` | Empty string for the same causes, and for an empty file. | violates: failure is a valid success value | `-> Result[String, IOError]` |
-| File queries (2): `Files.length(path: String) -> Int32`, `Files.mod_time(path: String) -> Int64` | 0 when the file cannot be opened or stat fails; `length` also truncates sizes over 2 GiB with only a log line. | violates: failure is a valid success value | `-> Result[Int, IOError]` |
-| Directory listings (2): `Files.list(path: String) -> FilePathList`, `Files.list_ex(path: String, filter: String, scan_subdirs: Bool) -> FilePathList` | A list with `count` 0 when the path is not a directory or cannot be opened, the same as an empty directory. The returned `FilePathList` is `nocopy` and `Files.unload_list` consumes it. | violates: failure is a valid success value | `-> Result[[String], IOError]` (no `FilePathList`, no `unload_list`) |
-| Decoders (2): `Files.decompress(data: [UInt8]) -> [UInt8]`, `Files.decode_base64(b64: String) -> [UInt8]` | Empty list for malformed input (base64 logs `BASE64: Decoding error`), the same as for empty input. | violates: failure is a valid success value | `-> Result[[UInt8], AssetError]` |
-| `Files.working_directory() -> String` | Empty string when `getcwd` fails or the path does not fit the buffer (4095 bytes, 255 on Windows). | violates: failure is a valid success value | `-> Result[String, IOError]` |
-| `Files.application_directory() -> String` | `"./"` (or `".\"`) when the executable path cannot be read or does not fit; `"/"` on the web; `""` on an unknown platform. | violates: failure is a valid success value | `-> Result[String, IOError]` |
-| `FilePathList.get(index: Int32) -> String` | Empty string for an index outside `0 ..< count` or a list with no paths. After `Files.unload_list` or `Files.unload_dropped` it stops the program (#1945). The shim is declared with `const char *` where the compiler's generated prototype uses the `String` struct, so what the Iron caller actually receives was not determined (read, not run). | violates: failure is a valid success value | removed with `FilePathList`; indexing a `[String]` panics |
-| Monitor queries (7): `Window.get_monitor_position(monitor: Int32) -> Vector2`, `Window.get_monitor_width(monitor: Int32) -> Int32`, `Window.get_monitor_height(monitor: Int32) -> Int32`, `Window.get_monitor_physical_width(monitor: Int32) -> Int32`, `Window.get_monitor_physical_height(monitor: Int32) -> Int32`, `Window.get_monitor_refresh_rate(monitor: Int32) -> Int32`, `Window.get_monitor_name(monitor: Int32) -> String` | 0, `(0, 0)` or `""` for a monitor index outside `0 ..< get_monitor_count()` (logged `GLFW: Failed to find selected monitor`) and also when the video mode cannot be read. | violates: failure is a valid success value | `-> Int32?`, `-> Vector2?`, `-> String?` (a monitor can be unplugged between the count and the query) |
-| `Window.set_monitor(monitor: Int32)` | An unknown monitor only logs a warning. | violates: failure silently ignored | panic on an index outside the monitor count |
-| `Gamepad.get_name(gamepad: Int32) -> String` | Empty string for an index outside `0 ..< 4` (checked in the shim, #1923). An unconnected slot gives its (empty) name buffer. The shim is declared with `const char *` where the compiler's generated prototype uses the `String` struct, so what the Iron caller actually receives was not determined (read, not run). | violates: failure is a valid success value; absence is an empty string | `-> String?`, panic outside `0 ..< 4` |
-| `Gamepad.get_axis_count(gamepad: Int32) -> Int32` | 0 for an index outside `0 ..< 4` (checked in the shim, #1944), the same as an unconnected slot. | violates: failure is a valid success value | panic outside `0 ..< 4` |
-| Gamepad state (6): `Gamepad.is_available(gamepad: Int32) -> Bool`, `Gamepad.is_button_pressed(gamepad: Int32, button: GamepadButton) -> Bool`, `Gamepad.is_button_down(gamepad: Int32, button: GamepadButton) -> Bool`, `Gamepad.is_button_released(gamepad: Int32, button: GamepadButton) -> Bool`, `Gamepad.is_button_up(gamepad: Int32, button: GamepadButton) -> Bool`, `Gamepad.get_axis_movement(gamepad: Int32, axis: GamepadAxis) -> Float32` | `false` or the resting value of the axis (0, -1 for a trigger) for an index outside `0 ..< 4` (checked in the shim, #1944), the same as an unconnected gamepad. | violates: failure is a valid success value | unchanged signatures; panic outside `0 ..< 4` |
-| Touch points (2): `Touch.get_position(index: Int32) -> Vector2`, `Touch.get_point_id(index: Int32) -> Int32` | `(-1, -1)` or -1 for an index outside `0 ..< 8` (checked in the shim, #1944). An index at or above `get_point_count()` but under 8 returns whatever the slot holds. | violates: failure is a valid success value | panic outside `0 ..< get_point_count()` |
-| `Image.get_color(x: Int32, y: Int32) -> Color` | `Color(0, 0, 0, 0)` for a pixel outside the image, with a log line. | violates: failure is a valid success value | unchanged signature; panic outside the image |
-| Glyph lookups (3): `Font.get_glyph_index(codepoint: Int32) -> Int32`, `Font.get_glyph_info(codepoint: Int32) -> GlyphInfo`, `Font.get_glyph_atlas_rec(codepoint: Int32) -> Rectangle` | A codepoint the font does not hold silently resolves to the glyph of `?` (index 0 when the font has no `?` or is not valid). | borderline: the substitute glyph is what drawing wants, but the caller cannot tell a missing glyph | `-> Int32?`, `-> GlyphInfo?`, `-> Rectangle?` |
-| Shader locations (2): `Shader.get_location(uniform_name: String) -> Int32`, `Shader.get_location_attrib(attrib_name: String) -> Int32` | -1 when the name is not an active uniform or attribute; the setters then do nothing for location -1. | borderline: -1 where an index is expected | `-> Int32?` |
-| `Text.find_index(text: String, find: String) -> Int32` | -1 when not found. | borderline: -1 where an index is expected | `-> Int32?` |
-| Text to number (2): `Text.to_integer(text: String) -> Int32`, `Text.to_float(text: String) -> Float32` | No failure is reported: the leading digits are converted and the rest ignored, so `"abc"` gives 0 and `"12x"` gives 12; overflow wraps. | violates: failure is a valid success value | removed; `String.to_int()` and `String.to_float()` return `Result[_, ParseError]` |
-| Text helpers with a 1023 byte limit (12): `Text.format_i(fmt: String, value: Int32) -> String`, `Text.format_f(fmt: String, value: Float32) -> String`, `Text.format_s(fmt: String, value: String) -> String`, `Text.subtext(text: String, position: Int32, length: Int32) -> String`, `Text.replace(text: String, replace: String, by: String) -> String`, `Text.insert(text: String, insert: String, position: Int32) -> String`, `Text.split(text: String, delimiter: String) -> [String]`, `Text.to_upper(text: String) -> String`, `Text.to_lower(text: String) -> String`, `Text.to_pascal(text: String) -> String`, `Text.to_snake(text: String) -> String`, `Text.to_camel(text: String) -> String` | Silent truncation or an empty string. `format_*`: output cut at 1023 bytes with `...`, `""` if formatting fails or `fmt` is not text with at most one conversion of the argument's type. `subtext`: `""` for a position outside the text, result cut at 1023 bytes. `replace`: `""` for an empty search string or a result of 1023 bytes or more. `insert`: `""` for a position outside the text or a result too long. `split`: input cut at 1023 bytes and 128 fields. Case helpers: cut at 1023 bytes. | violates: failure is a valid success value | removed where `String` already has the operation; otherwise no length limit and a panic on a position outside the text |
-| Codepoint readers (3): `Text.codepoint_at(text: String, offset: Int32) -> (Int32, Int32)`, `Text.codepoint_next(text: String, offset: Int32) -> (Int32, Int32)`, `Text.codepoint_previous(text: String, offset: Int32) -> (Int32, Int32)` | `(0, 0)` for a byte offset outside `0 ..= length`, and for `codepoint_previous` at offset 0 (checked in the shim, #1944). Malformed UTF-8 gives codepoint `0x3F` (`?`) with size 1, the same as a real `?`. | violates: failure is a valid success value | panic on an offset outside the text; `-> Result[(Int32, Int32), ParseError]` for malformed bytes |
-| `Text.codepoint_to_utf8(codepoint: Int32) -> String` | Empty string for a value above `0x10FFFF`; a negative value produces one arbitrary byte. | violates: failure is a valid success value | `-> String?` |
-| Explicit count or size not checked against the list (18): `Draw.triangle_fan`, `Draw.triangle_strip`, `Draw.line_strip`, `Draw.spline_linear`, `Draw.spline_basis`, `Draw.spline_catmull_rom`, `Draw.spline_bezier_quadratic`, `Draw.spline_bezier_cubic`, `Draw.triangle_strip_3d` (each `(points: [...], count: Int32, ...)`), `Image.draw_triangle_fan`, `Image.draw_triangle_strip` (`point_count`), `Image.kernel_convolution(kernel: [Float32], kernel_size: Int32) -> Image`, `Mesh.draw_instanced(..., transforms: [Matrix], instances: Int32)`, `Mesh.update_buffer(mesh: Mesh, index: Int32, data: [UInt8], data_size: Int32, offset: Int32)`, `Sound.update(data: [Float32], sampleCount: Int32)`, `AudioStream.update(data: [Float32], frameCount: Int32)`, `Shader.set_value(loc: Int32, value: [UInt8], data_type: ShaderUniformDataType)`, `Shader.set_value_v(loc: Int32, values: [UInt8], data_type: ShaderUniformDataType, count: Int32)` | The caller's number is held to the length of the list before raylib sees it (#1944): a larger count draws, copies or sets what the list has. `kernel_convolution` with a size larger than the kernel, `set_value` with a list shorter than the uniform type and `update_buffer` with an index outside `0 ..< 7` do nothing. Nothing is reported. | violates: failure silently ignored | drop the count parameter and use the list length; panic where a length is still implied (`set_value`, `update_buffer`) |
-| `Sound.play() -> Result[Void, AudioError]`, `Music.play() -> Result[Void, AudioError]` (2) | `Err(AudioError.DeviceNotReady)` when the audio device is not ready, `Err(AudioError.NoFreeSlot)` when the 16 slot play table is full, else `Ok`. | fine: Result | unchanged |
-| Audio callbacks (3): `AudioStream.set_callback(stream: AudioStream, cb: threadsafe func(Int, UInt32) -> Void)`, `AudioStream.attach_processor(stream: AudioStream, cb: threadsafe func(Int, UInt32) -> Void)`, `Audio.attach_mixed_processor(cb: threadsafe func(Int, UInt32) -> Void)` | The shim has 16 callback slots that are never given back. From the 17th registration in the life of the program the callback is not attached and nothing is reported. | violates: failure silently ignored | `-> Result[Void, AudioError]` |
-| `Model.set_mesh_material(mesh_id: Int32, material_id: Int32) -> Model` | An id outside the mesh or material count returns the model unchanged (a warning is logged for one too large; a negative one is checked in the shim, #1944). | violates: failure silently ignored | unchanged signature; panic on an id out of range |
-| `Wave.crop(initFrame: Int32, finalFrame: Int32) -> Wave` | A range outside the wave logs `WAVE: Crop range out of bounds` and returns the wave unchanged. | violates: failure silently ignored | unchanged signature; panic on a range outside the wave |
-| `Random.load_sequence(count: UInt32, min: Int32, max: Int32) -> [Int32]` | Empty list when `count` is larger than the number of values in the range (raylib returns NULL), and when the shim's allocation fails. | violates: failure is a valid success value | unchanged signature; panic when `count` exceeds the range |
-| `Gamepad.set_mappings(mappings: String) -> Int32` | The value of `glfwUpdateGamepadMappings`: 1 or 0, where 0 is failure with no cause. The comment in `raylib.iron` calls it a count of mappings. The shim takes `const char *` where the generated prototype passes the `String` struct, so what raylib actually receives was not determined (read, not run). | violates: error has no cause | `-> Result[Void, WindowError]` |
-| `Window.open_url(url: String)` | A URL containing `'` is refused and a launcher process that cannot be created is ignored; both only log. The exit status of the launcher is not looked at. | violates: failure silently ignored | `-> Result[Void, WindowError]` |
-| Pixel extraction (2): `Image.load_colors() -> [Color]`, `Image.load_palette(max_palette_size: Int32) -> [Color]` | Empty list for an empty image, and for `load_colors` also when the shim's allocation fails; a compressed pixel format logs a warning and yields zeroed colours. | violates: failure is a valid success value | `-> Result[[Color], AssetError]` |
-| Image operations with an entry check, applied to an empty image (30): `Image.format`, `to_pot`, `crop`, `alpha_crop`, `alpha_clear`, `alpha_premultiply`, `blur_gaussian`, `resize`, `resize_nn`, `resize_canvas`, `mipmaps`, `dither`, `flip_vertical`, `flip_horizontal`, `rotate`, `rotate_cw`, `rotate_ccw`, `color_tint`, `color_invert`, `color_grayscale`, `color_contrast`, `color_brightness`, `color_replace`, `clear_background`, `draw_pixel`, `draw_rectangle`, `draw_rectangle_v`, `draw_rectangle_rec`, `draw`, `from_channel` | raylib returns at its entry check (no pixel data or zero size) and the shim hands back the image it was given (a zeroed image for `from_channel`). `crop` does the same, with a log line, for a rectangle outside the image. Nothing is reported. | borderline: an empty image exists only because the loaders can return one | unchanged once the loaders return `Result`; `crop` panics on a rectangle outside the image |
-| Other image operations applied to an empty image (17): `Image.copy`, `from_rectangle`, `alpha_mask`, `draw_pixel_v`, `draw_line`, `draw_line_v`, `draw_line_ex`, `draw_circle`, `draw_circle_v`, `draw_circle_lines`, `draw_circle_lines_v`, `draw_rectangle_lines`, `draw_triangle`, `draw_triangle_ex`, `draw_triangle_lines`, `draw_text`, `draw_text_ex` | not determined (these have no check of their own at entry; most forward to a checked primitive, but each path was not traced) | borderline: not determined | unchanged once the loaders return `Result` |
+| `Window.init(w: Int32, h: Int32, title: String) -> Result[Void, RaylibError]` | `Platform(number, description, step)`: the error number and the description the platform gave GLFW, and the step raylib was at (GLFW, monitor, window, graphics device). | fine: Result | unchanged |
+| `Audio.init() -> Result[Void, RaylibError]` | `AudioDeviceInit(step, number)`: the step that failed (context, playback device, mixing mutex, device start) and the result code of miniaudio. | fine: Result | unchanged |
+| Image file loaders (3): `Image.load(path: String) -> Result[Image, RaylibError]`, `Image.load_anim(path: String) -> Result[(Image, Int32), RaylibError]` (the frames and how many), `Image.load_raw(file_name: String, width: Int32, height: Int32, format: Int32, header_size: Int32) -> Result[Image, RaylibError]` | `File(IOError)` for a file that cannot be read, `Unsupported(path, extension)`, `Decode(path, what is wrong)`; for `load_raw` a file shorter than the pixels asked for is `Decode`. | fine: Result | unchanged |
+| `Texture.load(path: String) -> Result[Texture, RaylibError]` | The errors of `Image.load`, and `Gpu(message)` when the driver refuses the upload. With no window open it stops the program with a message (#1938). | fine: Result | unchanged |
+| Audio file loaders (3): `Wave.load(filePath: String) -> Result[Wave, RaylibError]`, `Sound.load(filePath: String) -> Result[Sound, RaylibError]`, `Music.load(filePath: String) -> Result[Music, RaylibError]` | `File(IOError)` for a file that cannot be read, `Unsupported(path, extension)`, `Decode(path, what is wrong)`; for a sound and a music also `AudioDeviceNotReady` before `Audio.init`, and `AudioBuffer(message)`. | fine: Result | unchanged |
+| `Model.load(file_name: String) -> Result[Model, RaylibError]` | `File(IOError)` for a file that cannot be read, `Unsupported(path, extension)`, `Decode(path, what is wrong)`, and `Gpu(message)` when a mesh cannot be uploaded. A file the model names and needs (the `.bin` of a `.gltf`) fails the load; a texture or a `.mtl` that is missing does not: raylib draws the model with its default material. | fine: Result | unchanged |
+| Font file loaders (2): `Font.load(filePath: String) -> Result[Font, RaylibError]`, `Font.load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Result[Font, RaylibError]` | `File(IOError)` for a file that cannot be read, `Unsupported(path, extension)`, `Decode(path, what is wrong)`. | fine: Result | unchanged |
+| Font from data (2): `Font.from_memory(file_type: String, data: [UInt8], font_size: Int32, codepoints: [Int32]) -> Result[Font, RaylibError]`, `Font.from_image(image: Image, keyColor: Color, firstChar: Int32) -> Result[Font, RaylibError]` | `Unsupported`, `Decode` (also for no bytes), `Empty` for an image without pixels, `Rejected` for one without glyphs between lines of the key colour. | fine: Result | unchanged |
+| `Font.load_data(file_data: [UInt8], font_size: Int32, codepoints: [Int32], type: Int32) -> Result[[GlyphInfo], RaylibError]` | `Decode` for bytes that are no font, or none. | fine: Result | unchanged |
+| Shader loaders (2): `Shader.load(vs_path: String, fs_path: String) -> Result[Shader, RaylibError]`, `Shader.load_from_memory(vs_code: String, fs_code: String) -> Result[Shader, RaylibError]` | `File(IOError)` for the file that cannot be read, `ShaderCompile(stage, log)` and `ShaderLink(log)` with the driver's log. An empty path or source asks for raylib's own stage; nothing is substituted for one that failed. With no window open they stop the program with a message (#1938). | fine: Result | unchanged |
+| List loaders (2): `Material.load(file_name: String) -> Result[[Material], RaylibError]`, `ModelAnimation.load(file_name: String) -> Result[[ModelAnimation], RaylibError]` | `File(IOError)` for a file that cannot be read, `Unsupported(path, extension)`, `Decode(path, what is wrong)`. | fine: Result | unchanged |
+| From-memory loaders (4): `Image.load_from_memory(file_type: String, file_data: [UInt8]) -> Result[Image, RaylibError]`, `Image.load_anim_from_memory(file_type: String, file_data: [UInt8]) -> Result[(Image, Int32), RaylibError]`, `Wave.load_from_memory(fileType: String, data: [UInt8]) -> Result[Wave, RaylibError]`, `Music.load_from_memory(fileType: String, data: [UInt8]) -> Result[Music, RaylibError]` | `Unsupported`, or `Decode` (also for no bytes); the path in them is `""`. | fine: Result | unchanged |
+| GPU constructors (3): `Image.to_texture() -> Result[Texture, RaylibError]`, `Texture.load_cubemap(img: Image, layout: CubemapLayout) -> Result[Texture, RaylibError]`, `RenderTexture.load(width: Int32, height: Int32) -> Result[RenderTexture, RaylibError]` | `Empty` for an image without pixels, `Rejected(what)` for a layout that does not fit the image or a size that is not positive, `Gpu(message)` when the driver refuses. With no window open they stop the program with a message (#1938). | fine: Result | unchanged |
+| Read-backs (3): `Image.from_texture(tex: Texture) -> Result[Image, RaylibError]`, `Image.from_screen() -> Result[Image, RaylibError]`, `Window.load_image_from_screen() -> Result[Image, RaylibError]` | `Gpu(message)` when the pixels cannot be read back. | fine: Result | unchanged |
+| `Window.get_clipboard_image() -> Image?` | `null` when the clipboard holds no image, the platform has no support, or the read fails. | fine: absence as T? | unchanged |
+| `Window.get_clipboard_text() -> String?` | `null` when the clipboard holds no text or the platform call fails. | fine: absence as T? | unchanged |
+| Audio constructors (3): `Sound.from_wave(wave: Wave) -> Result[Sound, RaylibError]`, `Wave.to_sound() -> Result[Sound, RaylibError]`, `AudioStream.load(sampleRate: UInt32, sampleSize: UInt32, channels: UInt32) -> Result[AudioStream, RaylibError]` | `Empty` for a wave without samples, `Rejected(what)` for a sample size no device takes, `AudioDeviceNotReady`, `AudioBuffer(message)`. | fine: Result | unchanged |
+| `Sound.alias() -> Result[Sound, RaylibError]` | `Empty` for a sound that holds nothing, `AudioDeviceNotReady`, `AudioBuffer(message)`. | fine: Result | unchanged |
+| Writers (8): `Image.export(path: String)`, `Image.export_as_code(path: String)`, `Wave.export(filePath: String)`, `Wave.export_as_code(filePath: String)`, `Font.export_as_code(filePath: String)`, `Mesh.export(file_name: String)`, `Mesh.export_as_code(file_name: String)`, `Files.export_data_as_code(data: [UInt8], path: String)`, each `-> Result[Void, RaylibError]` | `File(IOError)` for a file that cannot be written, `Unsupported(path, extension)`, `Empty` when there is nothing to write. | fine: Result | unchanged |
+| `Image.export_to_memory(file_type: String) -> Result[[UInt8], RaylibError]` | `Empty` for an image without pixels, `Unsupported`, `Rejected` when the encoder refuses the image. | fine: Result | unchanged |
+| `Window.take_screenshot(filename: String) -> Result[Void, RaylibError]` | The errors of `Image.export`, and `Rejected` for a name raylib does not take. | fine: Result | unchanged |
+| Process directories (3): `Files.change_directory(path: String) -> Result[Void, RaylibError]`, `Files.working_directory() -> Result[String, RaylibError]`, `Files.application_directory() -> Result[String, RaylibError]` | `File(IOError)` with what the system says about the directory; `Rejected` where the system does not give the path of the program. | fine: Result | unchanged |
+| `Files.decompress(data: [UInt8]) -> Result[[UInt8], RaylibError]` | `Decode` for bytes that are not a DEFLATE stream or end before it does. | fine: Result | unchanged |
+| Monitor queries (7): `Window.get_monitor_position(monitor: Int32) -> Vector2?`, `Window.get_monitor_width(monitor: Int32) -> Int32?`, `Window.get_monitor_height(monitor: Int32) -> Int32?`, `Window.get_monitor_physical_width(monitor: Int32) -> Int32?`, `Window.get_monitor_physical_height(monitor: Int32) -> Int32?`, `Window.get_monitor_refresh_rate(monitor: Int32) -> Int32?`, `Window.get_monitor_name(monitor: Int32) -> String?` | `null` for a number outside `0 ..< get_monitor_count()` (a monitor can be unplugged between the count and the query), and for what the system does not know. | fine: absence as T? | unchanged |
+| `Window.set_monitor(monitor: Int32)` | Panic `iron: Window.set_monitor with monitor outside 0 to 1` with the number (`iron_panic_argument_range`). | fine: panic on a broken invariant | unchanged |
+| `Gamepad.get_name(gamepad: Int32) -> String?`, `Keyboard.get_name(key: KeyboardKey) -> String?` (2) | `null` for a gamepad that is not connected and for a key that types nothing. A gamepad outside `0 ..< 4` is a panic. | fine: absence as T? | unchanged |
+| `Gamepad.get_axis_count(gamepad: Int32) -> Int32` | 0 for a gamepad that is not connected; panic outside `0 ..< 4`. | fine: panic on a broken invariant | unchanged |
+| Gamepad state (6): `Gamepad.is_available(gamepad: Int32) -> Bool`, `Gamepad.is_button_pressed(gamepad: Int32, button: GamepadButton) -> Bool`, `Gamepad.is_button_down(gamepad: Int32, button: GamepadButton) -> Bool`, `Gamepad.is_button_released(gamepad: Int32, button: GamepadButton) -> Bool`, `Gamepad.is_button_up(gamepad: Int32, button: GamepadButton) -> Bool`, `Gamepad.get_axis_movement(gamepad: Int32, axis: GamepadAxis) -> Float32` | `false` or the resting value of the axis (0, -1 for a trigger) for a gamepad that is not connected; panic outside `0 ..< 4`. | fine: panic on a broken invariant | unchanged |
+| Touch points (2): `Touch.get_position(index: Int32) -> Vector2`, `Touch.get_point_id(index: Int32) -> Int32` | Panic outside `0 ..< 8`. An index at or above `get_point_count()` but under 8 returns whatever the slot holds. | fine: panic on a broken invariant | unchanged |
+| `Image.get_color(x: Int32, y: Int32) -> Color` | Panic for a pixel outside the image. | fine: panic on a broken invariant | unchanged |
+| Glyph lookups (3): `Font.get_glyph_index(codepoint: Int32) -> Int32?`, `Font.get_glyph_info(codepoint: Int32) -> GlyphInfo?`, `Font.get_glyph_atlas_rec(codepoint: Int32) -> Rectangle?` | `null` for a codepoint the font has no glyph of. The drawing functions put the glyph of `?` in its place. | fine: absence as T? | unchanged |
+| Shader locations (2): `Shader.get_location(uniform_name: String) -> Int32?`, `Shader.get_location_attrib(attrib_name: String) -> Int32?` | `null` when the name is not an active uniform or attribute. | fine: absence as T? | unchanged |
+| `Text.find_index(text: String, find: String) -> Int32?` | `null` when not found. | fine: absence as T? | unchanged |
+| Formats (3): `Text.format_i(fmt: String, value: Int32) -> String`, `Text.format_f(fmt: String, value: Float32) -> String`, `Text.format_s(fmt: String, value: String) -> String` | Panic for a format with more than one conversion, or one that is not of the type of the value. | fine: panic on a broken invariant | unchanged |
+| `Text.insert(text: String, insert: String, position: Int32) -> String` | Panic for a position outside `0 ..= length`. | fine: panic on a broken invariant | unchanged |
+| Codepoint readers (3): `Text.codepoint_at(text: String, offset: Int32) -> (Int32, Int32)`, `Text.codepoint_next(text: String, offset: Int32) -> (Int32, Int32)`, `Text.codepoint_previous(text: String, offset: Int32) -> (Int32, Int32)` | Panic for a byte offset outside `0 ..= length`; `codepoint_previous` at offset 0 gives `(0, 0)`, nothing before. Malformed UTF-8 reads as `0x3F` (`?`) with size 1, as raylib decodes it. | fine: panic on a broken invariant | unchanged |
+| `Text.codepoint_to_utf8(codepoint: Int32) -> String?` | `null` for a number that is no codepoint: negative, above `0x10FFFF`, or half of a surrogate pair. | fine: absence as T? | unchanged |
+| A count or a size next to a list (18): `Draw.triangle_fan`, `Draw.triangle_strip`, `Draw.line_strip`, `Draw.spline_linear`, `Draw.spline_basis`, `Draw.spline_catmull_rom`, `Draw.spline_bezier_quadratic`, `Draw.spline_bezier_cubic`, `Draw.triangle_strip_3d` (each `(points: [...], count: Int32, ...)`), `Image.draw_triangle_fan`, `Image.draw_triangle_strip` (`point_count`), `Image.kernel_convolution(kernel: [Float32], kernel_size: Int32) -> Image`, `Mesh.draw_instanced(..., transforms: [Matrix], instances: Int32)`, `Mesh.update_buffer(index: Int32, data: [UInt8], data_size: Int32, offset: Int32)`, `Sound.update(data: [Float32], sampleCount: Int32)`, `AudioStream.update(data: [Float32], frameCount: Int32)`, `Shader.set_value(loc: Int32, value: [UInt8], data_type: ShaderUniformDataType)`, `Shader.set_value_v(loc: Int32, values: [UInt8], data_type: ShaderUniformDataType, count: Int32)` | The number is held to the length of the list (#1944), so a program that fills part of a list draws or plays the first `count` of it. `set_value`, whose size is the type's, is a panic for a list shorter than that, and `update_buffer` for an index outside `0 ..< 7` or a negative offset. `kernel_convolution` does nothing for a size larger than the kernel. | fine: the count is held to the list, by decision (#1888) | unchanged |
+| `Sound.play() -> Result[Void, RaylibError]`, `Music.play() -> Result[Void, RaylibError]` (2) | `AudioDeviceNotReady` when the audio device is not ready, `NoFreeSlot` when the 16 slot play table is full, `Empty` for a value that holds no sound. | fine: Result | unchanged |
+| `Model.set_mesh_material(mesh_id: Int32, material_id: Int32) -> Model` | Panic for an id outside the meshes or the materials of the model. | fine: panic on a broken invariant | unchanged |
+| `Wave.crop(initFrame: Int32, finalFrame: Int32) -> Wave` | Panic for a range that is empty or leaves the wave. | fine: panic on a broken invariant | unchanged |
+| `Random.load_sequence(count: UInt32, min: Int32, max: Int32) -> [Int32]` | Panic when `count` is larger than the number of values in the range. | fine: panic on a broken invariant | unchanged |
+| `Gamepad.set_mappings(mappings: String) -> Result[Void, RaylibError]` | `Rejected(what)`: the platform takes no mappings, or no window is open. | fine: Result | unchanged |
+| `Window.open_url(url: String) -> Result[Void, RaylibError]` | `Rejected` for a URL that holds `'`. The exit status of the launcher is not looked at. | fine: Result | unchanged |
+| Pixel extraction (2): `Image.load_colors() -> Result[[Color], RaylibError]`, `Image.load_palette(max_palette_size: Int32) -> Result[[Color], RaylibError]` | `Empty` for an image without pixels, `Rejected` for a compressed pixel format. | fine: Result | unchanged |
+| Image operations with an entry check, applied to an empty image (29): `Image.format`, `to_pot`, `alpha_crop`, `alpha_clear`, `alpha_premultiply`, `blur_gaussian`, `resize`, `resize_nn`, `resize_canvas`, `mipmaps`, `dither`, `flip_vertical`, `flip_horizontal`, `rotate`, `rotate_cw`, `rotate_ccw`, `color_tint`, `color_invert`, `color_grayscale`, `color_contrast`, `color_brightness`, `color_replace`, `clear_background`, `draw_pixel`, `draw_rectangle`, `draw_rectangle_v`, `draw_rectangle_rec`, `draw`, `from_channel` | The image comes back as it was, empty. No loader returns an empty image: a program has one only by asking for one (`Image.color` of size 0). | fine: nothing to work on, and nothing done | unchanged |
+| `Image.crop(rec: Rectangle) -> Image` | Panic for a rectangle with no pixel on the image; one that is partly on it is held to it. | fine: panic on a broken invariant | unchanged |
+| Other image operations applied to an empty image (17): `Image.copy`, `from_rectangle`, `alpha_mask`, `draw_pixel_v`, `draw_line`, `draw_line_v`, `draw_line_ex`, `draw_circle`, `draw_circle_v`, `draw_circle_lines`, `draw_circle_lines_v`, `draw_rectangle_lines`, `draw_triangle`, `draw_triangle_ex`, `draw_triangle_lines`, `draw_text`, `draw_text_ex` | The image comes back as it was, empty, as above. | fine: nothing to work on, and nothing done | unchanged |
 
-Checks that exist today and cannot fail themselves (13): `is_valid()` on `Image`, `Texture`, `RenderTexture`, `Font`, `Wave`, `Sound`, `Music`, `AudioStream`, `Model`, `Material` and `Shader` (11, each forwards to raylib's `Is...Valid`), `Model.animation_valid(anim)`, and `Window.is_ready()` / `Audio.is_ready()`. They are the only way a program can learn that a loader failed, and for fonts and shaders they answer true for the substituted default.
+Checks that exist today and cannot fail themselves (13): `is_valid()` on `Image`, `Texture`, `RenderTexture`, `Font`, `Wave`, `Sound`, `Music`, `AudioStream`, `Model`, `Material` and `Shader` (11, each forwards to raylib's `Is...Valid`), `Model.animation_valid(anim)`, and `Window.is_ready()` / `Audio.is_ready()`. A value a loader returned in `Result.Ok` is valid; these tell whether it still is.
 
-Use after unload: the handle types are `nocopy` and their `unload()` consumes the receiver, so the checker rejects a later use. `FilePathList` is consumed by `Files.unload_list` and `Files.unload_dropped`, and a use after them stops a program built without the checker as well (#1945).
+Use after unload: the handle types are `nocopy` and their `unload()` consumes the receiver, so the checker rejects a later use.
 
-Trace log: raylib reports every failure above through `TraceLog`. In this binding no callback is installed, so each message is formatted into a 256 byte buffer and printed to standard output with a `WARNING: ` prefix; the default threshold is `INFO`. Iron exposes only `Window.set_trace_log_level(level)`; `SetTraceLogCallback` is not bound and the shim never reads a message back. With the level set to `TraceLogLevel.NONE` a failed load leaves no trace at all.
+Trace log: raylib also reports each failure through `TraceLog`, on standard output with a `WARNING: ` prefix. `Window.set_trace_log_level(level)` chooses what is printed and does not change what the errors say: the binding reads the messages before they are filtered.
 
 A use after unload stops the program in a build without the checker as well (#3118): the shims keep a table of the resources that are loaded, and `is_valid()` is false for one that was unloaded.
 
 ### ml (`src/stdlib/ml.iron`, `ml_autograd.iron`, `ml_data.iron`, `ml_nn.iron`, `ml_optim.iron`, `ml_serialize.iron`, `ml_ops.iron`)
 
-Fallible operations: 3384. Follow the rule: 24. Do not: 3360.
-
-27 of the 3360 are borderline (16 in `ml.iron`, 8 in `ml_autograd.iron`, 1 in `ml_data.iron`, 2 in `ml_nn.iron`).
-
-| File | Fallible | Follow the rule | Do not | of which borderline |
-|---|---|---|---|---|
-| `ml.iron` | 46 | 6 | 40 | 16 |
-| `ml_autograd.iron` | 29 | 1 | 28 | 8 |
-| `ml_data.iron` | 25 | 1 | 24 | 1 |
-| `ml_nn.iron` | 147 | 15 | 132 | 2 |
-| `ml_optim.iron` | 25 | 0 | 25 | 0 |
-| `ml_serialize.iron` | 22 | 1 | 21 | 0 |
-| `ml_ops.iron` (generated) | 3090 | 0 | 3090 | 0 |
-
-Almost every one of the 3360 fails the rule in form, not in substance. The module reports failure through its own `enum MlResult[T] { Ok(T), Err(MlError) }` (`ml.iron:66`) and, for an operation with no value, through `MlError?` that is null on success (`ml.iron:743`). A failure is always a separate case, never a valid value, and the data of an `MlResult` cannot be read without a `match`. What is missing is the prelude type (`Result[T, E]` with `is_ok`, `is_err`, `value_or`, `expect`, which the checker gives to the prelude's `Result` only, `src/analyzer/typecheck.c:6920`), `Result[Void, E]` in place of the nullable error, and an error enum: `MlError` is an object with `kind: MlErrorKind`, `op: String` and `message: String` (`ml.iron:55`).
+Almost every one of them fails the rule in form, not in substance. The module reports failure through its own `enum MlResult[T] { Ok(T), Err(MlError) }` (`ml.iron:66`) and, for an operation with no value, through `MlError?` that is null on success (`ml.iron:743`). A failure is always a separate case, never a valid value, and the data of an `MlResult` cannot be read without a `match`. What is missing is the prelude type (`Result[T, E]` with `is_ok`, `is_err`, `value_or`, `expect`, which the checker gives to the prelude's `Result` only, `src/analyzer/typecheck.c:6920`), `Result[Void, E]` in place of the nullable error, and an error enum: `MlError` is an object with `kind: MlErrorKind`, `op: String` and `message: String` (`ml.iron:55`).
 
 #### How a failure travels
 
@@ -674,8 +624,6 @@ Almost every one of the 3360 fails the rule in form, not in substance. The modul
 
 #### `ml.iron`
 
-Fallible operations: 46. Follow the rule: 6. Do not: 40 (16 borderline).
-
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `static func from_floats(values: [Float], sizes: [Int], device: MlDevice) -> MlResult[Tensor]` and `from_float32s`, `from_ints`, `from_bools` (4) | `MlResult.Err(MlError)`. Causes: ABI or operator digest mismatch (`Backend`, `iron_ml.c:146`); device not available (`DeviceUnavailable`); more than 64 dimensions, a negative size, sizes whose product overflows or differs from the number of values (`InvalidArgument`, `iron_ml_bridge.cpp:26-34`, `:245-254`); a LibTorch exception in `torch::empty` or `to(device)` by its class | violates: own result type `MlResult[T]`, error is an object, not an enum of causes | `-> Result[Tensor, MlError]` |
@@ -686,17 +634,15 @@ Fallible operations: 46. Follow the rule: 6. Do not: 40 (16 borderline).
 | `static func cuda_device_name(index: Int) -> MlResult[String]` | `MlResult.Err`, kind `DeviceUnavailable`: CPU backend, no device, index out of range, `libcuda.so.1` cannot be loaded, the driver does not name the device, not Linux (`iron_ml_bridge.cpp:148-179`) | violates: own result type `MlResult[T]` | `-> Result[String, MlError]` |
 | `readonly func backward() -> MlError?` | the `MlError`, null on success. Causes are LibTorch's (`Torch` for a tensor that needs no gradient or has more than one element, `shape_error.out:6`); an error returned by a hook or a custom function's backward with that callback's kind | violates: failure is an optional error value, not `Result[Void, E]` | `-> Result[Void, MlError]` |
 | `static func use_deterministic_algorithms(on: Bool, warn_only: Bool) -> MlError?`, `set_float32_matmul_precision(precision: MlMatmulPrecision) -> MlError?`, `set_num_threads(n: Int) -> MlError?`, `set_num_interop_threads(n: Int) -> MlError?`, `set_cublas_workspace_config(config: String) -> MlError?`, `synchronize(device: MlDevice) -> MlError?` (6) | the `MlError`, null on success. Known causes: a thread count outside 1..65536 (`InvalidArgument`, `iron_ml_frontend.cpp:568`, `:578`); inter-op threads set after inter-op work started (LibTorch exception); a malformed `CUBLAS_WORKSPACE_CONFIG`, a different value after CUDA work has run, `setenv` failing (`InvalidArgument`, `iron_ml_frontend.cpp:590-606`); device not available for `synchronize` | violates: failure is an optional error value, not `Result[Void, E]` | `-> Result[Void, MlError]` |
-| `static func enable_full_determinism(seed: Int) -> MlError?` | one `MlError` built in Iron with kind `InvalidArgument` and the messages of every step that failed joined with `"; "` (`ml.iron:1079-1081`); the kind and operation of each underlying error are dropped. The seed step cannot report (see `manual_seed`) | violates: failure is an optional error value; the causes are flattened into one string | `-> Result[Void, MlError]` |
-| `readonly func grad() -> Tensor?` | null when there is no gradient; a status other than 0 from the bridge is also null (`ml.iron:1002`). The bridge's only causes are a null handle, which Iron code cannot build, or an exception inside `Tensor::grad()` | fine: absence as T? | unchanged |
+| `static func enable_full_determinism(seed: Int) -> MlError?` | one `MlError` built in Iron with kind `InvalidArgument` and the messages of every step that failed joined with `"; "` (`ml.iron:1079-1081`); the kind and operation of each underlying error are dropped. | violates: failure is an optional error value; the causes are flattened into one string | `-> Result[Void, MlError]` |
+| `readonly func grad() -> Tensor?` | null when there is no gradient; a failure of the bridge (out of memory) is a panic | fine: absence as T? | unchanged |
 | `static func cublas_workspace_config() -> String?` | null when the variable is unset or empty (`ml.iron:1195-1201`) | fine: absence as T? | unchanged |
 | `readonly func get(i: Int) -> Float` of `MlFloatView` and `get` of `MlFloat32View`, `MlIntView`, `MlBoolView` (4) | panic through `assert`: "host view index {i} is out of range for {count} elements" (`ml.iron:717`) | fine: panic on a broken invariant | unchanged |
-| `static func manual_seed(seed: Int)` | any exception of `torch::manual_seed` is caught and dropped (`iron_ml_bridge.cpp:188-193`); nothing is returned | violates: failure silently ignored | `-> Result[Void, MlError]` |
+| `static func manual_seed(seed: Int) -> MlError?` | the `MlError`, null on success: an exception of `torch::manual_seed`, by its class | violates: failure is an optional error value, not `Result[Void, E]` | `-> Result[Void, MlError]` |
 | `static func set_cudnn_deterministic(on: Bool)`, `set_cudnn_benchmark(on: Bool)`, `set_cuda_matmul_allow_tf32(on: Bool)`, `set_cudnn_allow_tf32(on: Bool)` (4) | the status and message of `MlNative.flag_set` are discarded (`ml.iron:1107`, `:1115`, `:1127`, `:1135`). With these constant flags the only cause left is an exception inside LibTorch's setter (`iron_ml_frontend.cpp:514-526`) | borderline: a status is discarded, no reachable cause is known | unchanged, with an `assert` on the status |
 | `readonly func seed() -> Int` (`MlGenerator`), `readonly func is_alias_of(other: Tensor) -> Bool`, `static func cuda_is_available() -> Bool`, `cuda_device_count() -> Int`, `cuda_work_started() -> Bool`, `cudnn_is_available() -> Bool`, `is_autocast_enabled(device: MlDevice) -> Bool`, `float32_matmul_precision() -> MlMatmulPrecision`, `cudnn_deterministic() -> Bool`, `cudnn_benchmark() -> Bool`, `cuda_matmul_allow_tf32() -> Bool`, `cudnn_allow_tf32() -> Bool` (12) | the bridge catches every exception and returns a default: 0 for the seed (`iron_ml_bridge.cpp:227-235`), false or 0 for the availability and alias queries (`iron_ml_bridge.cpp:132-146`, `:287-294`; `iron_ml_frontend.cpp:432-438`, `:476-497`), -1 for a switch or the precision, which Iron reads as false (`ml.iron:1111`) or as `Highest` (`ml.iron:1150-1158`) | borderline: an exception inside LibTorch becomes an ordinary answer; no reachable cause is known | unchanged |
 
 #### `ml_autograd.iron`
-
-Fallible operations: 29. Follow the rule: 1. Do not: 28 (8 borderline).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -713,8 +659,6 @@ Fallible operations: 29. Follow the rule: 1. Do not: 28 (8 borderline).
 | `static func new(device: MlDevice, dtype: MlDtype) -> MlResult[MlAutocastGuard]` | `MlResult.Err`: a CUDA region without CUDA (`DeviceUnavailable`), a dtype other than Float16 or BFloat16 or `MlDtype.Other` (`InvalidArgument`, `iron_ml_frontend.cpp:408-430`) | violates: own result type `MlResult[T]` | `-> Result[MlAutocastGuard, MlError]` |
 
 #### `ml_data.iron`
-
-Fallible operations: 25. Follow the rule: 1. Do not: 24 (1 borderline).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -733,8 +677,6 @@ Fallible operations: 25. Follow the rule: 1. Do not: 24 (1 borderline).
 | `readonly func request() -> MlResult[[Int]?]` (`MlDataLoader`) | the sampler's `Err`; `Ok(null)` at the end of the epoch or for a short last batch with `drop_last` | violates: own result type `MlResult[T]` | `-> Result[[Int]?, MlError]` |
 
 #### `ml_nn.iron`
-
-Fallible operations: 147. Follow the rule: 15. Do not: 132 (2 borderline).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -758,13 +700,11 @@ Fallible operations: 147. Follow the rule: 15. Do not: 132 (2 borderline).
 
 #### `ml_optim.iron`
 
-Fallible operations: 25. Follow the rule: 0. Do not: 25.
-
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `static func sgd(params: [Tensor], options: MlSGDOptions) -> MlResult[MlOptimizer]` and `adam`, `adamw`, `adagrad`, `rmsprop`, `lbfgs` (6) | `MlResult.Err`: what the LibTorch optimizer's constructor rejects (for example a negative learning rate; not exercised by a test) by its class and message (`iron_ml_optim.cpp:161-177`) | violates: own result type `MlResult[T]` | `-> Result[MlOptimizer, MlError]` |
 | `readonly func step() -> MlError?` | the `MlError`, null on success: LBFGS ("LBFGS needs a loss closure: use step_with", `InvalidArgument`, `iron_ml_optim.cpp:225-226`); a LibTorch exception in the step. A step when no parameter has a gradient is not an error in the bridge; LibTorch's behaviour then was not determined here | violates: failure is an optional error value, not `Result[Void, E]` | `-> Result[Void, MlError]` |
-| `readonly func step_with(closure: func() -> MlResult[Tensor]) -> MlResult[Float]` | `MlResult.Err`: the closure's own error, unchanged (`ml_optim.iron:430-447`); a LibTorch exception in the step. When the step returns no loss the value is NaN inside `Ok` (`iron_ml_optim.cpp:247`) | violates: own result type `MlResult[T]`; NaN stands for "no loss" | `(closure: func() -> Result[Tensor, MlError]) -> Result[Float, MlError]` |
+| `readonly func step_with(closure: func() -> MlResult[Tensor]) -> MlResult[Float]` | `MlResult.Err`: the closure's own error, unchanged (`ml_optim.iron:430-447`); a LibTorch exception in the step. A closure that returns an undefined tensor is `InvalidArgument`, and nothing is stepped | violates: own result type `MlResult[T]` | `(closure: func() -> Result[Tensor, MlError]) -> Result[Float, MlError]` |
 | `readonly func zero_grad() -> MlError?`, `add_param_group(params: [Tensor]) -> MlError?`, `add_param_group_sgd(params: [Tensor], options: MlSGDOptions) -> MlError?`, `add_param_group_adam(params: [Tensor], options: MlAdamOptions) -> MlError?`, `add_param_group_adagrad(params: [Tensor], options: MlAdagradOptions) -> MlError?`, `add_param_group_rmsprop(params: [Tensor], options: MlRMSpropOptions) -> MlError?`, `set_lr(group: Int, lr: Float) -> MlError?` (7) | the `MlError`, null on success: options of another optimizer kind (`InvalidArgument`, built in Iron, `ml_optim.iron:460-462`); a group index out of range ("parameter group G is out of range for N groups", `InvalidArgument`, `iron_ml_optim.cpp:145-151`); a LibTorch exception | violates: failure is an optional error value, not `Result[Void, E]` | `-> Result[Void, MlError]` |
 | `readonly func lr(group: Int) -> MlResult[Float]`, `group_params(group: Int) -> MlResult[[Tensor]]` (2) | `MlResult.Err`: a group index out of range (`InvalidArgument`) | violates: own result type `MlResult[T]`. Borderline case for a panic: the index is the caller's | `-> Result[Float, MlError]`, `-> Result[[Tensor], MlError]` |
 | `readonly func save(archive: MlOutputArchive) -> MlError?`, `load(archive: MlInputArchive) -> MlError?`, `save_to(path: String) -> MlError?`, `load_from(path: String) -> MlError?` (4) | the `MlError`, null on success: LibTorch's `Optimizer::save` and `load` exceptions (an archive of another optimizer, missing entries) by class and message (`iron_ml_optim.cpp:261-275`); file errors as for the archives; `save_to` panics if the archive cannot be made | violates: failure is an optional error value; path and system error are only text | `-> Result[Void, MlError]` |
@@ -772,8 +712,6 @@ Fallible operations: 25. Follow the rule: 0. Do not: 25.
 | `readonly func step() -> MlError?`, `step_on(metric: Float) -> MlError?` (`MlScheduler`, 2) | the `MlError`, null on success: `step()` on a plateau schedule ("ReduceLROnPlateau steps on a metric", `InvalidArgument`, `iron_ml_optim.cpp:329`). `step_on` on a StepLR schedule is not an error: it steps and ignores the metric (`iron_ml_optim.cpp:331-333`) | violates: failure is an optional error value, not `Result[Void, E]` | `-> Result[Void, MlError]` |
 
 #### `ml_serialize.iron`
-
-Fallible operations: 22. Follow the rule: 1. Do not: 21.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -786,8 +724,6 @@ Fallible operations: 22. Follow the rule: 1. Do not: 21.
 | `readonly func read_int(key: String) -> MlResult[Int]`, `read_float(key: String) -> MlResult[Float]`, `read_bool(key: String) -> MlResult[Bool]`, `read_string(key: String) -> MlResult[String]` (4) | `MlResult.Err`: a missing key (LibTorch), a value of another kind (kind `Type`, "the value of 'k' is a X, not an int", `iron_ml_frontend.cpp:350-365`) | violates: own result type `MlResult[T]` | `-> Result[Int, MlError]` (and so on) |
 
 #### `ml_ops.iron` (generated)
-
-Fallible operations: 3090. Follow the rule: 0. Do not: 3090.
 
 The file has 6104 `func` declarations (counted with `grep -c '^ *\(static \|readonly \)*func '`): 5244 `static func` and 860 `readonly func`. They are:
 
@@ -839,8 +775,6 @@ An operator can also return `Ok` with an undefined tensor (a gradient that was n
 
 ### SIMD (`Simd[T, N]` and `Mask[T, N]`: compiler intrinsics in `src/analyzer/intrinsics.h`, runtime in `src/runtime/iron_simd.h`; there is no `.iron` file)
 
-Fallible operations: 5. Follow the rule: 5. Do not: 0.
-
 The signatures are the ones the intrinsic table declares (`V` is the vector type, `E` its lane type); lane indexing has no declaration and is written as the expression.
 
 | Operation | Failure today | Verdict | Under the rule |
@@ -854,8 +788,6 @@ The signatures are the ones the intrinsic table declares (`V` is the vector type
 Nothing else can fail at run time. Integer lanes have no division: `a / b` on an integer vector is a compile error, so there is no division by zero. Shift counts out of range are defined (zero, or the sign for a signed right shift), integer arithmetic wraps, `add_sat`, `sub_sat`, `narrow_sat` and `convert` clamp, `lookup` masks each index to its low four bits, and `Simd.shuffle` takes a literal list of constant indices checked at compile time. `from_array`, `low`, `high` and `Simd.concat` are checked by type. There is no unsupported target at run time: every operation has a portable implementation (`--simd=off` and the GCC bootstrap build use it), and a `//iron:multiversion` function falls back to the program baseline when the CPU has none of the listed levels.
 
 ### Decimal (`src/stdlib/decimal.iron`)
-
-Fallible operations: 12. Follow the rule: 12. Do not: 0.
 
 The module is pure Iron (#1900). Its error type is the enum `DecimalError`: `Overflow` (the result does not fit the 64-bit coefficient at the scale it must have, or the whole number is outside `Int`), `NotFinite` (`from_float` of a NaN or an infinity) and `DivisionByZero` (`div` by a zero `Decimal`, whatever its scale; unlike `/` on an `Int`, which panics, since the divisor of a money computation is data). Parsing reports the library's `ParseError`. Nothing wraps, saturates or rounds without being asked.
 
@@ -876,8 +808,6 @@ The panics are raised in Iron with `assert`, so they print the message without t
 
 ### Regex (`src/stdlib/regex.iron`)
 
-Fallible operations: 13. Follow the rule: 13. Do not: 0.
-
 The error type of the module (#3291) is the enum `RegexError`: `Invalid(Int, String)`, `Unsupported(Int, String)` and `TooLarge(Int, String)`, each with the byte of the pattern where the construct starts and a text that says what is wrong; `Regex.describe(error)` is the error as one line of text. Only the two functions that compile a pattern return one: a compiled pattern searches any text, valid UTF-8 or not, and no match is an ordinary absence. The panics are raised in Iron with `assert`.
 
 | Operation | Failure today | Verdict | Under the rule |
@@ -890,38 +820,92 @@ The error type of the module (#3291) is the enum `RegexError`: `Invalid(Int, Str
 | `readonly func get(i: Int) -> RegexMatch?`, `readonly func named(name: String) -> RegexMatch?` on a `RegexCaptures` (2) | `null` when the group took no part in the match. A number or a name the pattern does not have panics. | fine: absence as T?; panic on a broken invariant | unchanged |
 | `readonly func text(source: String) -> String` on a `RegexMatch` | A match that lies outside `source` panics (`byte_slice`). | fine: panic on a broken invariant | unchanged |
 
-### Compress (`src/stdlib/compress.iron`)
+### Image (`src/stdlib/image.iron`, `image_png.iron`, `image_jpeg.iron`, `image_webp.iron`)
 
-Fallible operations: 19. Follow the rule: 19. Do not: 0.
-
-The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `CompressReader` and a `CompressWriter`. Its error type is the enum `CompressError`: `Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(String)`, `TooLarge(Int)`, `OutOfMemory` and `Io(IOError)`; `Compress.describe(error)` is the error as one line of text. Bad input is never a panic: the runtime (`iron_compress.c`) turns every failure of zstd, lz4 and zlib into one of these, in one place per library. The two panics are mistakes of the program, as a negative count given to a `FileHandle` is. A failure is never an empty result: `""` from `read` is the end of the data and `null` from `read_line` is the end of the lines, and both are `Ok`.
+The error type of the module (#3374) is the enum `ImageError`: `NotThisFormat`, `Truncated`, `Corrupt(String)`, `BadChecksum`, `Unsupported(String)`, `TooLarge(Int, Int)` and `NoRoom(Int)`; `Bitmap.describe(error)` is the error as one line of text. Bad data is never a panic, and no part of a damaged picture is given.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `static func compress(data: String, level: Int) -> Result[String, CompressError]` on `Zstd`, `Gzip`, `Lz4` (3) | `Err(TooLarge(limit))` when the archive is longer than a `String` can be, `Err(OutOfMemory)`. A level outside the format's range (1 to 22, 1 to 9, 1 to 12) panics: `iron: Zstd.compress with a level outside 1 to 22`. | fine: Result; panic on a broken invariant | unchanged |
-| `static func decompress(data: String) -> Result[String, CompressError]` (3) | `Err`: `Truncated` (an empty input too), `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(what)`, `TooLarge(limit)`, `OutOfMemory`. | fine: Result | unchanged |
-| `static func open(path: String) -> Result[shared CompressReader, CompressError]` (3) | `Err(Io(IOError))` as `FileHandle.open` fails. | fine: Result | unchanged |
-| `static func create(path: String, level: Int) -> Result[shared CompressWriter, CompressError]` (3) | `Err(Io(IOError))` as `FileHandle.open` fails. A level outside the range panics. | fine: Result; panic on a broken invariant | unchanged |
-| `static func writer(file: shared FileHandle, level: Int) -> shared CompressWriter` (3) | A level outside the range panics. | fine: panic on a broken invariant | unchanged |
+| `static func info(data: Bytes) -> Result[ImageInfo, ImageError]`, `static func decode(data: Bytes) -> Result[Bitmap, ImageError]`, `decode_as` and `decode_into` on `Png`, `Jpeg` and `Webp` (12), `Bitmap.decode(data: Bytes) -> Result[Bitmap, ImageError]` | `Err` as above. | fine: Result | unchanged |
+| `static func format_of(data: Bytes) -> ImageFormat?` on `Bitmap` | `null` when the data starts as none of the formats does. | fine: absence as T? | unchanged |
+| `static func encode(image: Bitmap, level: Int) -> Result[String, ImageError]` on `Png` (2: the size and the level) | `Err(ImageError.TooLarge(width, height))` when the file could pass 2 GiB. A level outside 1 to 9 panics. | fine: Result; panic on a broken invariant | unchanged |
+| `static func encode(image: Bitmap, quality: Int, sampling: JpegSampling) -> Result[String, ImageError]` on `Jpeg` (2: the size and the quality) | `Err(ImageError.TooLarge(width, height))` when a side is over 65,535. A quality outside 1 to 100 panics. | fine: Result; panic on a broken invariant | unchanged |
+| `static func encode_lossless(image: Bitmap) -> Result[String, ImageError]` on `Webp` | `Err(ImageError.TooLarge(width, height))` when a side is over 16,384. | fine: Result | unchanged |
+| `Bitmap(width, height, layout)`, `Bitmap.of(width, height, layout, pixels)` (2) | A side of 0 or less, or a list of another length than the size asks for, panics. | fine: panic on a broken invariant | unchanged |
+| `row_start(y: Int) -> Int`, `crop(x: Int, y: Int, width: Int, height: Int) -> Bitmap` (2) | A row or a part outside the picture panics. | fine: panic on a broken invariant | unchanged |
+| `convert(layout: PixelLayout) -> Bitmap`, `crop`, `Png.encode`, `Jpeg.encode`, `Webp.encode_lossless` when the program changed the length of `pixels` (5) | Panics. | fine: panic on a broken invariant | unchanged |
+
+### SQLite (`src/stdlib/sqlite.iron`, `src/stdlib/sqlite_sql.iron`)
+
+The error type of the module (#3381) is the enum `DbError`: `Io(IOError)`, `NotADatabase(String)`, `Corrupt(Int, String)` with the page and the reason, `Unsupported(String)`, `NeedsRecovery(String)` with the file that has to be played back, `Busy`, `Closed`, `NotFound(String)`, `WrongType(String, String)`, `Syntax(Int, String)` with the byte of the statement, `TooLarge(String, Int)` and `Failed(String)` for what SQLite calls an error of the run, as a sum past 64 bits; `Database.describe(error)` is the error as one line of text. What a file or the text of a statement holds never panics.
+
+| Operation | Failure today | Verdict | Under the rule |
+|---|---|---|---|
+| `static func open(path: String) -> Result[shared Database, DbError]`, `static func open_immutable(path: String) -> Result[shared Database, DbError]`, `static func from_bytes(image: Bytes) -> Result[shared Database, DbError]` (3) | `Err` as above. | fine: Result | unchanged |
+| `func tables() -> Result[[DbTable], DbError]`, `func indexes() -> Result[[DbIndex], DbError]` (2) | `Err` as above. | fine: Result | unchanged |
+| `func scan(table: String) -> Result[DbRows, DbError]`, `func scan_index(index: String) -> Result[DbRows, DbError]` (2) | `Err(DbError.NotFound(name))` when there is none, else as above. | fine: Result | unchanged |
+| `func set_cache_size(bytes: Int)` | A negative size panics. | fine: panic on a broken invariant | unchanged |
+| `func next() -> Result[Bool, DbError]` on a `DbRows` | `Ok(false)` after the last row; `Err` for a damaged page. | fine: Result | unchanged |
+| `func seek(rowid: Int) -> Result[Bool, DbError]` | `Ok(false)` when there is no such row. Rows without a rowid panic. | fine: Result; panic on a broken invariant | unchanged |
+| `readonly func rowid() -> Int` | On no row, or on rows without a rowid, panics. | fine: panic on a broken invariant | unchanged |
+| `func column_count() -> Result[Int, DbError]`, `func value(column: Int) -> Result[DbValue, DbError]` (2) | `Err` for a damaged row. A column that does not exist, and a read on no row, panic. | fine: Result; panic on a broken invariant | unchanged |
+| `func int(column: Int) -> Result[Int?, DbError]`, `float`, `text`, `blob` (4) | `Ok(null)` for a NULL, `Err(DbError.WrongType)` for a value of another type, else as `value`. | fine: Result | unchanged |
+| `func int_or(column: Int, fallback: Int) -> Result[Int, DbError]`, `float_or`, `text_or` (3) | `fallback` for a NULL, else as above. | fine: the fallback is asked for by name | unchanged |
+| `func prepare(sql: String) -> Result[DbStatement, DbError]` on a `Database` | `Err(DbError.Syntax)` for a text that is no statement, `Err(DbError.NotFound)` for a table or column that is not there, `Err(DbError.Unsupported)` for SQL the module does not have, else as `scan`. | fine: Result | unchanged |
+| `func step() -> Result[Bool, DbError]` on a `DbStatement` | `Ok(false)` after the last row; `Err` for a damaged page, for a table that is gone, and `Err(DbError.Failed)` where SQLite fails too. | fine: Result | unchanged |
+| `func bind(number: Int, value: DbValue)`, `func bind_name(name: String, value: DbValue)` (2) | A parameter the statement does not have panics, and so does a statement that runs. | fine: panic on a broken invariant | unchanged |
+| `readonly func parameter(name: String) -> Int?` | `null` when the statement has none of this name. | fine: absence as T? | unchanged |
+| `readonly func column_name(column: Int) -> String`, `readonly func value(column: Int) -> DbValue`, `readonly func is_null(column: Int) -> Bool` (3) | A column that does not exist panics, and so does a read on no row. | fine: panic on a broken invariant | unchanged |
+| `readonly func int(column: Int) -> Result[Int?, DbError]`, `float`, `text`, `blob` on a `DbStatement` (4) | As on a `DbRows`. | fine: Result | unchanged |
+| `readonly func int_or(column: Int, fallback: Int) -> Result[Int, DbError]`, `float_or`, `text_or` on a `DbStatement` (3) | As on a `DbRows`. | fine: the fallback is asked for by name | unchanged |
+| `func all[T: DbRow](values: [DbValue]) -> Result[[T], DbError]` | As `step`; `Err(DbError.NotFound)` for a field the result has no column for, `Err(DbError.WrongType)` for a value that does not fit its field. Another number of values than the statement has parameters panics. | fine: Result | unchanged |
+| `func first[T: DbRow](values: [DbValue]) -> Result[T?, DbError]` | As `all`; `Ok(null)` when there is no row. | fine: Result, absence as T? | unchanged |
+| `static func row_places(statement: DbStatement) -> Result[[Int], DbError]`, `static func read_row(statement: DbStatement, places: [Int]) -> Result[Self, DbError]` of the interface `DbRow` (2) | The two halves of `all`. A field marked `//db:skip` without a value panics. | fine: Result | unchanged |
+
+### Compress (`src/stdlib/compress.iron`)
+
+The module (#2694) is `Zstd`, `Gzip`, `Zlib` (#3279) and `Lz4`, with the same members each, a `CompressReader` and a `CompressWriter`. Its error type is the enum `CompressError`: `Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(String)`, `TooLarge(Int)`, `OutOfMemory` and `Io(IOError)`; `Compress.describe(error)` is the error as one line of text. Bad input is never a panic: the runtime (`iron_compress.c`) turns every failure of zstd, lz4 and zlib into one of these, in one place per library. The two panics are mistakes of the program, as a negative count given to a `FileHandle` is. A failure is never an empty result: `""` from `read` is the end of the data and `null` from `read_line` is the end of the lines, and both are `Ok`.
+
+| Operation | Failure today | Verdict | Under the rule |
+|---|---|---|---|
+| `static func compress(data: String, level: Int) -> Result[String, CompressError]` on `Zstd`, `Gzip`, `Zlib`, `Lz4` (4) | `Err(TooLarge(limit))` when the archive is longer than a `String` can be, `Err(OutOfMemory)`. A level outside the format's range (1 to 22, 1 to 9, 1 to 9, 1 to 12) panics: `iron: Zstd.compress with a level outside 1 to 22`. | fine: Result; panic on a broken invariant | unchanged |
+| `static func decompress(data: String) -> Result[String, CompressError]` (4) | `Err`: `Truncated` (an empty input too), `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(what)`, `TooLarge(limit)`, `OutOfMemory`. | fine: Result | unchanged |
+| `static func open(path: String) -> Result[shared CompressReader, CompressError]` (4) | `Err(Io(IOError))` as `FileHandle.open` fails. | fine: Result | unchanged |
+| `static func create(path: String, level: Int) -> Result[shared CompressWriter, CompressError]` (4) | `Err(Io(IOError))` as `FileHandle.open` fails. A level outside the range panics. | fine: Result; panic on a broken invariant | unchanged |
+| `static func writer(file: shared FileHandle, level: Int) -> shared CompressWriter` (4) | A level outside the range panics. | fine: panic on a broken invariant | unchanged |
 | `readonly func read(max_bytes: Int) -> Result[String, CompressError]` on a `CompressReader` | `Err` as `decompress`, `Err(Io(IOError))` when the file read fails, `Err(Io(IOError.Closed(path)))` after `close()`. The bytes decoded before a failure are returned first; the failure is the result of the first call with no byte to return. A negative `max_bytes` panics. | fine: Result; panic on a broken invariant | unchanged |
 | `readonly func read_line() -> Result[String?, CompressError]` | As `read`; `Err(TooLarge(limit))` for a line longer than a `String` can be. `Ok(null)` after the last line. | fine: Result; absence as T? | unchanged |
 | `readonly func write(data: String) -> Result[Void, CompressError]` on a `CompressWriter` | `Err(Io(IOError))` when the file write fails (`DiskFull` keeps its count), `Err(OutOfMemory)`, `Err(Io(IOError.Closed(path)))` after `finish()` or `close()`. A writer that failed keeps reporting that failure. | fine: Result | unchanged |
 | `readonly func finish() -> Result[Void, CompressError]` | As `write`. | fine: Result | unchanged |
+| `static func compress_block(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError]` and `compress_frame`, on `Lz4` (2, #3372) | `Err(TooLarge(out.len()))` when the result does not fit `out`. | fine: Result | unchanged |
+| `static func decompress_block(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError]` and `decompress_frame`, on `Lz4` (2, #3372) | `Err`: `Truncated` (an empty input too), `Corrupt`, `TooLarge(out.len())`; for a frame also `BadChecksum`, `NotThisFormat` and `Unsupported(what)`. | fine: Result | unchanged |
+| `static func compress_into(data: Bytes, level: Int, out: ViewMut[UInt8]) -> Result[Int, CompressError]` on `Zlib` (#3279) | `Err(TooLarge(out.len()))` when the result does not fit `out`. A level outside 1 to 9 panics. | fine: Result; panic on a broken invariant | unchanged |
+| `static func decompress_into(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError]` on `Zlib` (#3279) | `Err`: `Truncated` (an empty input too), `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(what)`, `TooLarge(out.len())`. | fine: Result | unchanged |
 
-`Zstd.reader(file)`, `Gzip.reader(file)` and `Lz4.reader(file)` cannot fail and are not counted: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
+`Lz4.block_bound(length)`, `Lz4.frame_bound(length)` and `Zlib.bound(length)` are arithmetic and are not counted. `Zstd.reader(file)`, `Gzip.reader(file)`, `Zlib.reader(file)` and `Lz4.reader(file)` cannot fail: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
 
 ### Testing (`src/stdlib/testing.iron`, `src/stdlib/iron_testing.c`)
-
-Fallible operations: 0. Follow the rule: 0. Do not: 0.
 
 The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails. `Testing.check_hashable` (#3340) is an assertion: it fails the test it is called in. `Region.begin` and `Region.end` (#3270) panic when regions cross, under `iron test --allocations`; otherwise they do nothing.
 
 ### Binary (`src/stdlib/binary.iron`)
-
-Fallible operations: 16. Follow the rule: 16. Do not: 0.
 
 The module is pure Iron (#3267). Its error type is the enum `BinaryError`: `Truncated(offset, required, remaining)` and `NegativeOffset(offset, required)`. A negative offset is an error and not a panic, unlike an index out of range: an offset computed from a damaged record is data. The writers cannot fail.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `static func read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]`, and the same for `i16`, `u16`, `u32`, `i64`, `u64`, `f32` and `f64`, each in `_le` and `_be` (16) | `Err(Truncated)` when fewer bytes remain at the offset than the number takes, `Err(NegativeOffset)` below 0. | fine: Result | unchanged |
+
+### CSV (`src/stdlib/csv.iron`)
+
+The module is pure Iron (#3377). Its one error type is the enum `CsvError`, for the input, for a field that is not what was asked for and for the file (`Io(IOError)`), so that `try r.next()` and `try r.float(i)` stand side by side. Options that contradict each other (two of the bytes the same, a delimiter of two bytes) are written in the program and stop it.
+
+| Operation | Failure today | Verdict | Under the rule |
+|---|---|---|---|
+| `CsvReader.next`, `read_header`; `Csv.parse`, `parse_with`, `count`, `count_with` (6) | `Err` with the kind of the error and its place. The end of the input is `Ok(false)`. | fine: Result | unchanged |
+| `CsvReader.text`, `int`, `float`, `bool`, `record` (5) | `Err(Encoding)`, or `Err(Fields)` for a field that is empty, something else or out of range. | fine: Result | unchanged |
+| `CsvReader.column` (1) | `Err(NoColumn)`, `Err(TwoColumns)`. | fine: Result | unchanged |
+| `Csv.decode[T]`, `decode_with[T]`, `CsvReader.read[T]` (3) | `Err(Fields)` with every field of the record that is wrong, or the error of the reading. A field marked `//csv:skip` that has no value is a mistake in the program and stops it. | fine: Result | unchanged |
+| `CsvReader.field` (1) | an index past the last field panics, as for a list. | fine: panic | unchanged |
+| `CsvReader.open`, `open_with`, `CsvWriter.create`, `create_with` (4) | `Err(Io)`. | fine: Result | unchanged |
+| `CsvWriter.finish` (1) | `Err` with the first error of the writer. The calls before it report nothing; a writer that is not finished is `E0315`. | fine: Result | unchanged |

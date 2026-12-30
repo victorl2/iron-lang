@@ -35,12 +35,12 @@ from pathlib import Path
 
 # The limit of the issue: five minutes for the run of the subset.
 LIMIT_SECONDS = 300
-# The record is taken with this many workers.
-RECORD_JOBS = 8
 # A GitHub-hosted Linux runner has four processors. The time of the tests
 # added up is what those four have to get through, so it is bounded as well:
 # four workers for five minutes.
 HOSTED_WORKERS = 4
+# The record is taken where the check runs, with as many workers (#3775).
+RECORD_JOBS = HOSTED_WORKERS
 TEST_SECONDS_LIMIT = LIMIT_SECONDS * HOSTED_WORKERS
 # The one comparison of a live run with a time (operator's decision on
 # #2104): a run fails when the tests that ran took more than this many
@@ -291,6 +291,21 @@ def read_retried(result_prefix):
             if line.strip()}
 
 
+def print_first_failures(result_prefix, retried):
+    """Keep the evidence in the job log even when the retry passes."""
+    if not retried:
+        return
+    for case in ET.parse(result_prefix + "-first.xml").iter("testcase"):
+        name = case.attrib["name"]
+        if name not in retried or case.get("status") == "run" or skip_reason(case) is not None:
+            continue
+        print(f"quick: first failure of {name}")
+        output = case.findtext("system-out") or case.findtext("failure")
+        # Keep a fixture's output separate from workflow annotations.
+        for line in (output or "(no output recorded)").splitlines():
+            print("    | " + line)
+
+
 def cmd_report(argv):
     tests_json, result_prefix, wall_ms, limit, jobs, times_file = argv
     names = test_names(load_tests(tests_json))
@@ -315,6 +330,7 @@ def cmd_report(argv):
             print(f"quick:   {name}: {skipped[name]}")
     if failed:
         print("quick: failed: " + ", ".join(sorted(failed)), file=sys.stderr)
+    print_first_failures(result_prefix, retried)
     second = sorted(retried - failed)
     if second:
         message = ("needed a second pass and passed it: " + ", ".join(second) +
@@ -380,9 +396,10 @@ def cmd_record(argv):
     lines = [
         "# The recorded run of the quick subset (#1730): what test_quick_budget",
         "# checks against the five-minute limit. Written by",
-        "#   IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs 8 --record",
-        "# on an idle machine. Record again whenever tests/quick/tests.txt",
-        "# changes; do not edit by hand. docs/dev/quick-tests.md has the rule.",
+        f"#   IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs {RECORD_JOBS} --record",
+        "# on a hosted runner (gh workflow run quick.yml -f record=true). Record",
+        "# again whenever tests/quick/tests.txt changes; do not edit by hand.",
+        "# docs/dev/quick-tests.md has the rule.",
         f"jobs {RECORD_JOBS}",
         f"wall_seconds {wall:.1f}",
         f"test_seconds {total:.1f}",
@@ -428,7 +445,7 @@ def check_record(record, quick_names, passed_over=()):
     recorded = set(record["tests"]) - set(passed_over)
     current = set(quick_names)
     rerecord = ("record the subset again: IRON_TEST_NO_RESULT_CACHE=1 "
-                "scripts/ci/quick.sh --jobs 8 --record")
+                f"scripts/ci/quick.sh --jobs {RECORD_JOBS} --record")
     added = sorted(current - recorded)
     removed = sorted(recorded - current)
     if added:

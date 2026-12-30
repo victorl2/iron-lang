@@ -248,6 +248,18 @@ struct IronLIR_Instr {
      * IRON_LIR_RC_RETAIN that starts it and negative on every
      * IRON_LIR_RC_RELEASE that ends it. 0 on every other instruction. */
     int                view_handle;
+    /* On an IRON_LIR_ADD, SUB, MUL, DIV or NEG of integers in a build with
+     * --check-overflow (#3613): a result that does not fit in the type
+     * stops the program. Set on the operators written in the source only;
+     * arithmetic the compiler adds, and wrapping_add and the like, leave it
+     * false. */
+    bool               overflow_checked;
+    /* On an ADD the compiler wrote for the counter of a loop, which is below
+     * the loop's end when 1 is added to it: the sum fits. */
+    bool               never_wraps;
+    /* On a comparison: 1 when the left operand is never negative, 2 when
+     * the right one is (overflow_ranges.c). 0 where nothing is known. */
+    uint8_t            never_negative;
 
     union {
         /* IRON_LIR_CONST_INT */
@@ -322,7 +334,7 @@ struct IronLIR_Instr {
              * reach (never addressed, not shared with a closure, not a
              * global): no call pins an optional in it, so a store to it
              * needs no look at the pins (#2336, set by
-             * iron_lir_prune_stack_scopes). */
+             * iron_lir_prune_stack_scopes or the inliner). */
             bool        opt_private;
             /* No instruction of the function as it is emitted takes an
              * address in the slot or shares it: no pointer is made into
@@ -348,6 +360,11 @@ struct IronLIR_Instr {
              * capture of the function it was made in only, so inlining
              * clears it (#3149). */
             int         capture;
+            /* The slot a value is moved into by `take()` (#3830). A read of
+             * the variable it was moved from names that variable wherever an
+             * address is taken, and the variable is zeroed and may be
+             * assigned again: no read of this slot is replaced by it. */
+            bool        holds_moved;
         } alloca;
 
         /* IRON_LIR_LOAD */
@@ -454,10 +471,11 @@ struct IronLIR_Instr {
              * (iron_list_grow_pin). False on every other call; a pass that
              * drops it leaves the pin of a list, which stops more. */
             bool            pin_grows;
-            /* A `$hold_pin` or `$hold_unpin` of a list of interface values
-             * one of whose elements is an operand given by its position
-             * (hold_address_place): a reverse stops under it
-             * (iron_list_row_pin, #2884). False on every other call. */
+            /* A `$hold_pin` or `$hold_unpin` of a list one of whose
+             * elements, or a part of one, is an operand given where it is
+             * (hold_address_place): a reverse and a sort stop under it
+             * (iron_list_row_pin, #2884, #3153), and its second operand is
+             * the index of the element. False on every other call. */
             bool            pin_row;
             /* A `$loop_unpin_at` or `$loop_unpin_rest` of a loop that also
              * holds the places of the parts of its elements (#2136,
@@ -508,6 +526,13 @@ struct IronLIR_Instr {
             /* With `of_loop_copy`: only that record is made, and releasing
              * the object where the element is stops nothing. */
             bool            records_only;
+            /* On a `$lent_guard` (#3688): the operand is an element of a
+             * view or a part of it in its bytes, lent where it lies, or
+             * (the place is of a view type) the view itself. It is the
+             * loop's copy when the view is of an array in the variable of
+             * a loop, which the address says when the code runs: what
+             * `of_loop_copy` records is recorded then, and only then. */
+            bool            of_view;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */
@@ -612,6 +637,8 @@ struct IronLIR_Instr {
              * the parameter, or a list's clone), 0 on every other call.
              * Set by hir_to_lir for keep_move.c (#2034). */
             uint8_t         param_copy;
+            /* A fill with escaping storage or non-scalar elements (#1963). */
+            bool            fill_requires_heap;
         } call;
 
         /* IRON_LIR_JUMP */
@@ -941,6 +968,8 @@ typedef struct {
 #define IRON_LIR_PARAM_HOLD_NONE 0
 #define IRON_LIR_PARAM_HOLD_RC   1   /* a `shared` / `weak` handle: a retain */
 #define IRON_LIR_PARAM_HOLD_COPY 2   /* the copy of a `val` binding into a slot */
+#define IRON_LIR_PARAM_HOLD_GIVEN 3  /* none: every caller holds the value, or, given by address, keeps the
+                                      * object where it is, and none of its type is written whole (#3526) */
 
 /* ── Function ─────────────────────────────────────────────────────────────── */
 
@@ -962,6 +991,8 @@ struct IronLIR_Func {
     bool               is_runtime_stub;
     /* An `init`: parameter 1 is the object being made (#2007). */
     bool               is_init;
+    /* A `drop` block: parameter 1 is the object that ends. */
+    bool               is_drop;
     /* Per parameter, how the function holds what it was lent when its body
      * may change the place the argument was read from (#2007,
      * iron_lir_hold_lent_params): IRON_LIR_PARAM_HOLD_*. NULL: none. */
@@ -974,6 +1005,8 @@ struct IronLIR_Func {
     IronLIR_BlockId   next_block_id;   /* starts at 1 */
 
     IronLIR_Instr    **value_table;     /* stb_ds array indexed by value id */
+    IronLIR_Instr    **all_instrs;      /* stb_ds array: every instruction made for the function, also
+                                           those no block has any more (iron_lir_instr_new) */
 
     Iron_Arena        *arena;           /* pointer to owning arena */
 
@@ -1117,6 +1150,9 @@ typedef struct { const void *key; bool value; } IronLIR_IfaceSet;
 
 struct IronLIR_Module {
     const char        *name;
+    /* A build with --check-overflow (#3613): sum() of integers stops on
+     * overflow, as the operators marked overflow_checked do. */
+    bool               check_overflow;
 
     IronLIR_TypeDecl  **type_decls;    /* stb_ds array */
     int                type_decl_count;
@@ -1146,8 +1182,12 @@ struct IronLIR_Module {
     struct { char *key; uint8_t value; } *user_glue;
     bool               user_glue_known;
     /* A `drop` block may run while the globals are released: the program
-     * has one, or this is a library, whose program may (#2831). */
+     * has one, or this is a library, whose program may (#2831), or a
+     * library it uses may (#3220). */
     bool               ends_run_code;
+    /* One may run after all the globals of this build were released: it
+     * uses a library, or is one. */
+    bool               ends_before_others;
     /* The objects that are an implementor of an interface or lie in the
      * bytes of one, and the other objects the module declares, by
      * declaration (stb_ds maps), for shared_change.c (#2490). Found when
@@ -1193,6 +1233,12 @@ IronLIR_Module *iron_lir_module_create(Iron_Arena *ir_arena, const char *name);
 void           iron_lir_module_destroy(IronLIR_Module *mod);
 /* Free a function's own stb_ds arrays (its memory is the module arena's). */
 void           iron_lir_func_destroy(IronLIR_Func *fn);
+
+/* A zeroed instruction in no block. The function frees the arrays it holds
+ * by its kind when the function is destroyed: an array belongs to one
+ * instruction, and a pass that makes an instruction another kind frees the
+ * arrays of the old one first. */
+IronLIR_Instr *iron_lir_instr_new(IronLIR_Func *fn);
 
 IronLIR_Func   *iron_lir_func_create(IronLIR_Module *mod, const char *name,
                                     IronLIR_Param *params, int param_count,

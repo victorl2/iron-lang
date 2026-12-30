@@ -13,6 +13,7 @@ func kind(e: MysqlError) -> String {
     return match e {
         MysqlError.Server(code, state, _) -> "Server {code} {state}"
         MysqlError.Network(class, _, _, _) -> "Network {class}"
+        MysqlError.Cancelled(_) -> "Cancelled"
         MysqlError.Tls(_, _) -> "Tls"
         MysqlError.Protocol(_) -> "Protocol"
         MysqlError.PacketTooLarge(_, _) -> "PacketTooLarge"
@@ -343,7 +344,6 @@ func run(url: String) -> Result[Void, MysqlError] {
     -- type and the type asked for.
     check(opt_int_failure(text.int(0, 20)) == "Conversion VARCHAR Int", "VARCHAR text to Int (got {opt_int_failure(text.int(0, 20))})")
     check(opt_int_failure(binr.int(0, 9)) == "Conversion FLOAT Int", "FLOAT 1.5 to Int (got {opt_int_failure(binr.int(0, 9))})")
-    check(opt_int_failure(binr.int(0, 9)) == "Conversion FLOAT Int", "int() of FLOAT 1.5 is an error, not null")
     check(opt_int_failure(text.int(0, 11)) == "Conversion DECIMAL Int", "DECIMAL with a fraction does not read as Int")
     match binr.uint(0, 1) {
         Result.Ok(_) -> check(false, "a negative TINYINT does not read as UInt")
