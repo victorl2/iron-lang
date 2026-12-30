@@ -610,6 +610,18 @@ bool iron_lir_fill_count_fits_stack(const IronLIR_Func *fn, const IronLIR_Instr 
            c->const_int.value <= IRON_FILL_STACK_MAX_COUNT;
 }
 
+/* The origin is local to this function. Keep the decision on the
+ * instruction, including when inlining copies it into another function. */
+static void revoke_stack_array(IronLIR_Func *fn, IronLIR_ValueId id) {
+    if (id >= (IronLIR_ValueId)arrlen(fn->value_table)) return;
+    IronLIR_Instr *origin = fn->value_table[id];
+    if (!origin) return;
+    if (origin->kind == IRON_LIR_ARRAY_LIT)
+        origin->array_lit.use_stack_repr = false;
+    else if (origin->kind == IRON_LIR_CALL)
+        origin->call.fill_requires_heap = true;
+}
+
 /* Mark ARRAY_LIT instructions with known element counts <= 256 as
  * stack-array eligible.  This runs after phi elimination so the IR is stable. */
 static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *info) {
@@ -684,7 +696,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                          * (a fill of lists, strings or handles shared one
                          * buffer between every element). */
                         if (!fill_elem_is_scalar(instr->type->array.elem))
-                            hmput(info->revoked_fill_ids, instr->id, true);
+                            instr->call.fill_requires_heap = true;
                     }
                 }
             }
@@ -722,13 +734,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                         fn->value_table[orig]->type->kind == IRON_TYPE_ARRAY &&
                         fn->value_table[orig]->type->array.size >= 0)
                         continue;
-                    if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                        fn->value_table[orig]) {
-                        if (fn->value_table[orig]->kind == IRON_LIR_ARRAY_LIT)
-                            fn->value_table[orig]->array_lit.use_stack_repr = false;
-                        else
-                            hmput(info->revoked_fill_ids, orig, true);
-                    }
+                    revoke_stack_array(fn, orig);
                     hmdel(sa_map, instr->store.value);
                 }
             }
@@ -746,13 +752,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                     if (vi >= 0 && (lir_vid_is_global_slot(fn, instr->store.ptr) ||
                                     alloca_is_capture_alias(fn, instr->store.ptr))) {
                         IronLIR_ValueId orig = sa_map[vi].value;
-                        if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                            fn->value_table[orig]) {
-                            if (fn->value_table[orig]->kind == IRON_LIR_ARRAY_LIT)
-                                fn->value_table[orig]->array_lit.use_stack_repr = false;
-                            else
-                                hmput(info->revoked_fill_ids, orig, true);
-                        }
+                        revoke_stack_array(fn, orig);
                         hmdel(sa_map, instr->store.value);
                         continue;
                     }
@@ -766,13 +766,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                         ptrdiff_t pi = hmgeti(sa_map, instr->store.ptr);
                         if (pi >= 0) {
                             IronLIR_ValueId orig = sa_map[pi].value;
-                            if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                                fn->value_table[orig]) {
-                                if (fn->value_table[orig]->kind == IRON_LIR_ARRAY_LIT)
-                                    fn->value_table[orig]->array_lit.use_stack_repr = false;
-                                else
-                                    hmput(info->revoked_fill_ids, orig, true);
-                            }
+                            revoke_stack_array(fn, orig);
                             hmdel(sa_map, instr->store.ptr);
                         }
                     }
@@ -791,13 +785,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                     ptrdiff_t vi = hmgeti(sa_map, instr->ret.value);
                     if (vi >= 0) {
                         IronLIR_ValueId orig = sa_map[vi].value;
-                        if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                            fn->value_table[orig]) {
-                            if (fn->value_table[orig]->kind == IRON_LIR_ARRAY_LIT)
-                                fn->value_table[orig]->array_lit.use_stack_repr = false;
-                            else
-                                hmput(info->revoked_fill_ids, orig, true);
-                        }
+                        revoke_stack_array(fn, orig);
                     }
                 }
                 /* Check if stack array is passed as argument to a function call.
@@ -845,13 +833,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                                 cpmode == ARRAY_PARAM_MUT_PTR)
                                 continue; /* callee accepts pointer+len */
                             IronLIR_ValueId orig = sa_map[vi].value;
-                            if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                                fn->value_table[orig]) {
-                                if (fn->value_table[orig]->kind == IRON_LIR_ARRAY_LIT)
-                                    fn->value_table[orig]->array_lit.use_stack_repr = false;
-                                else
-                                    hmput(info->revoked_fill_ids, orig, true);
-                            }
+                            revoke_stack_array(fn, orig);
                         }
                     }
                 }
@@ -864,13 +846,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                     ptrdiff_t vi = hmgeti(sa_map, instr->cast.value);
                     if (vi >= 0) {
                         IronLIR_ValueId orig = sa_map[vi].value;
-                        if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                            fn->value_table[orig]) {
-                            if (fn->value_table[orig]->kind == IRON_LIR_ARRAY_LIT)
-                                fn->value_table[orig]->array_lit.use_stack_repr = false;
-                            else
-                                hmput(info->revoked_fill_ids, orig, true);
-                        }
+                        revoke_stack_array(fn, orig);
                     }
                 }
                 /* A literal that is an element of another list literal is
@@ -881,13 +857,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                         ptrdiff_t vi = hmgeti(sa_map, instr->array_lit.elements[ei]);
                         if (vi < 0) continue;
                         IronLIR_ValueId orig = sa_map[vi].value;
-                        if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                            fn->value_table[orig]) {
-                            if (fn->value_table[orig]->kind == IRON_LIR_ARRAY_LIT)
-                                fn->value_table[orig]->array_lit.use_stack_repr = false;
-                            else
-                                hmput(info->revoked_fill_ids, orig, true);
-                        }
+                        revoke_stack_array(fn, orig);
                     }
                 }
                 /* Check if stack array is used in SET_FIELD (stored into object) */
@@ -895,13 +865,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                     ptrdiff_t vi = hmgeti(sa_map, instr->field.value);
                     if (vi >= 0) {
                         IronLIR_ValueId orig = sa_map[vi].value;
-                        if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                            fn->value_table[orig]) {
-                            if (fn->value_table[orig]->kind == IRON_LIR_ARRAY_LIT)
-                                fn->value_table[orig]->array_lit.use_stack_repr = false;
-                            else
-                                hmput(info->revoked_fill_ids, orig, true);
-                        }
+                        revoke_stack_array(fn, orig);
                     }
                 }
                 /* A list stored into a list element, through a pointer or
@@ -918,13 +882,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                     ptrdiff_t vi = stored != IRON_LIR_VALUE_INVALID ? hmgeti(sa_map, stored) : -1;
                     if (vi >= 0) {
                         IronLIR_ValueId orig = sa_map[vi].value;
-                        if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                            fn->value_table[orig]) {
-                            if (fn->value_table[orig]->kind == IRON_LIR_ARRAY_LIT)
-                                fn->value_table[orig]->array_lit.use_stack_repr = false;
-                            else
-                                hmput(info->revoked_fill_ids, orig, true);
-                        }
+                        revoke_stack_array(fn, orig);
                     }
                 }
                 /* Check if stack array is used as field in CONSTRUCT (stored into struct) */
@@ -933,13 +891,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                         ptrdiff_t vi = hmgeti(sa_map, instr->construct.field_vals[fi2]);
                         if (vi >= 0) {
                             IronLIR_ValueId orig = sa_map[vi].value;
-                            if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                                fn->value_table[orig]) {
-                                if (fn->value_table[orig]->kind == IRON_LIR_ARRAY_LIT)
-                                    fn->value_table[orig]->array_lit.use_stack_repr = false;
-                                else
-                                    hmput(info->revoked_fill_ids, orig, true);
-                            }
+                            revoke_stack_array(fn, orig);
                         }
                     }
                 }
@@ -948,8 +900,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                  * the stack representation (parallel-for captures used to
                  * keep it, so the env received an `int64_t **` where it
                  * expected an Iron_List_* and the body indexed an empty
-                 * list). A fill() origin is revoked through
-                 * revoked_fill_ids, not the array_lit payload. */
+                 * list). */
                 {
                     IronLIR_ValueId *caps = NULL;
                     int ncap = 0;
@@ -967,13 +918,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                         ptrdiff_t vi = hmgeti(sa_map, caps[ci]);
                         if (vi < 0) continue;
                         IronLIR_ValueId orig = sa_map[vi].value;
-                        if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                            fn->value_table[orig]) {
-                            if (fn->value_table[orig]->kind == IRON_LIR_ARRAY_LIT)
-                                fn->value_table[orig]->array_lit.use_stack_repr = false;
-                            else
-                                hmput(info->revoked_fill_ids, orig, true);
-                        }
+                        revoke_stack_array(fn, orig);
                     }
                 }
                 /* Check if stack array is used in INTERP_STRING */
@@ -982,10 +927,7 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                         ptrdiff_t vi = hmgeti(sa_map, instr->interp_string.parts[pi]);
                         if (vi >= 0) {
                             IronLIR_ValueId orig = sa_map[vi].value;
-                            if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                                fn->value_table[orig]) {
-                                fn->value_table[orig]->array_lit.use_stack_repr = false;
-                            }
+                            revoke_stack_array(fn, orig);
                         }
                     }
                 }
@@ -14015,7 +13957,7 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
         if (ir_text) { fprintf(stderr, "=== After function-inlining ===\n%s\n", ir_text); free(ir_text); }
     }
 
-    /* Re-run array repr to fix revoked_fill_ids for cloned fills */
+    /* Check cloned arrays and fills for escapes in the caller. */
     optimize_array_repr(module, info);
     if (dump_passes) {
         char *ir_text = iron_lir_print(module, true);
@@ -14203,7 +14145,6 @@ void iron_lir_optimize_info_free(IronLIR_OptimizeInfo *info) {
     hmfree(info->heap_array_ids);
     hmfree(info->escaped_heap_ids);
     shfree(info->array_param_modes);
-    hmfree(info->revoked_fill_ids);
     /* Phase 16 maps */
     hmfree(info->use_counts);
     hmfree(info->inline_eligible);
