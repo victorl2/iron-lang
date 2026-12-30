@@ -4183,6 +4183,32 @@ says nothing.
 - A value that was changed through one handle is not read through another one
   that may lead to the same object (`stale`).
 
+**One turn writes what another one reads (#4029).** `put(c, cur)`, and then
+`if k == 0 { go(c) } else { peek() }`, where `go` writes what it takes out of the
+channel and `peek` reads `cur.v`. No global is written by its name, so nothing else
+says it in every build. When no two turns meet at a write, the orders are tried once
+more with the reads of numbers, strings and handles counted (`Pair.reads`): one turn
+stands before a write and the other before a read of the same place. It is reported
+only when it is so for every answer to what is not known.
+
+- A turn that cannot be followed to its end alone may do more than it was seen to
+  do (`Pair.open`): it waits for a message of the other one, or loops 20,000 times.
+  So another turn is stopped at each place it uses, not only where the two are
+  known to meet.
+- The same place is one stop until the turn uses a lock, an atomic or a channel
+  again (`Pair.stops`), so a loop does not use up the twelve that are tried.
+- `next`, `recv_or_stop` and `recv_timeout` take a message that is there. With none
+  there the turn is left.
+- `for x in xs parallel` has been rewritten to a loop over the indices by the type
+  checker. Its new names have no symbol, and none of the readings followed such a
+  loop before.
+- A lambda that is given to the function of the loop reads the names of its callers.
+
+`turn_object_matrix.py` has the shapes, each race beside a correct twin that is run.
+`turn_object_fuzz.py` holds random turns that receive, use and send objects against a
+model of every order. Not found: what needs the turns to stop half way more than
+once, and an object that went through a map (`m.put(1, ch.recv())`, `m.get(1)`).
+
 `turn_state_fuzz.py` holds this against a model that steps three turns with
 counts, free places, atomics and channels through every order.
 `turn_state_matrix.py` has the shapes, each with programs that look like it and

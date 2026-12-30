@@ -9586,7 +9586,8 @@ the program has ("Values that hide state" below).
   itself, one that is given to a function that takes it, a `defer` and a
   `drop` block are left to the checked modes when the turn uses any lock.
   Unless two turns are seen, with the numbers and the locks they have, to
-  write the global at once: turn 0 under a guard of `a` and turn 1 under one
+  write the global at once, or one to write what the other one reads (an
+  object of the global that it took out of a channel): turn 0 under a guard of `a` and turn 1 under one
   of `b`, both under locks of their own, or both behind
   `for k in range(m.lock().get())`, whose guard has ended when the body runs.
   The message names the turns, and the locks when they hold different ones.<!-- /unreleased --><!-- released: A function that is not borrow-checked does not
