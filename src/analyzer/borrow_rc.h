@@ -12,6 +12,11 @@ struct Iron_LocalPlaces;
 Iron_RcLocals *iron_rc_locals(Iron_Node *root, const Iron_Node *task,
                               const Iron_BorrowSummaries *summaries,
                               const struct Iron_LocalPlaces *places, Iron_Arena *arena);
+/* The local handles of the body, numbered from 0: how many there are, the
+ * declaration of one, and the number of a declaration (-1 for any other). */
+int iron_rc_rows(const Iron_RcLocals *rc);
+const Iron_Node *iron_rc_row_decl(const Iron_RcLocals *rc, int row);
+int iron_rc_row(Iron_RcLocals *rc, const Iron_Node *d);
 int iron_rc_sites(const Iron_RcLocals *rc);
 const Iron_Node *iron_rc_owner(const Iron_RcLocals *rc, int site);
 bool iron_rc_single(Iron_RcLocals *rc, int site);

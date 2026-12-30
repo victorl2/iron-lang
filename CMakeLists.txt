@@ -3800,6 +3800,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_globals OK"
         TIMEOUT 300
     )
+    # What the stub says of the functions a library's globals hold (#3420).
+    add_test(
+        NAME test_stub_held_functions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_held_functions.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_held_functions PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_held_functions OK"
+        TIMEOUT 600
+    )
     # The initializers of a library's globals run in each consumer of its
     # stub: private globals only, no global, two names that differ in `-`
     # and `_`, a library over a library (#1733).
@@ -3828,6 +3837,16 @@ if(NOT WIN32)
     )
     set_tests_properties(test_stub_thread_globals PROPERTIES
         PASS_REGULAR_EXPRESSION "stub_thread_globals OK"
+        TIMEOUT 300
+    )
+    # A library function that leaves a task running with an object of the
+    # caller's, read from its stub (#2555).
+    add_test(
+        NAME test_stub_task_objects
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_task_objects.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_task_objects PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_task_objects OK"
         TIMEOUT 300
     )
     # A library function that runs the function it is given, read from its
@@ -4881,6 +4900,17 @@ if(UNIX)
     set_tests_properties(test_view_task_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_task_matrix (OK|SKIPPED)")
+
+    # A `shared` handle that reaches a task by another route than its name
+    # (#2553): 22 routes by ways the task is started, by callees and `self`,
+    # by turns of a loop. Each racing program is E0379 in a marked function,
+    # with `on` and `strict`; the same with nothing to race on is accepted.
+    add_test(NAME test_handle_route_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/handle_route_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_handle_route_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "handle_route_matrix OK")
 
     # The same change made by a `drop` block that runs as the task ends
     # (#3182): the task came out of a call, so no expression names it, and the
