@@ -577,6 +577,7 @@ patch object MlNative {
     static func callback_fail(code: Int, message: String) {}
     static func register_hook(t: Int, hook: threadsafe func(Int) -> Int) -> (Int, Int, String) {}
     static func remove_hook(t: Int, id: Int) -> (Int, String) {}
+    //iron:summary calls(forward)
     static func function_apply(forward: func(Int) -> Int, backward: threadsafe func(Int) -> Int, inputs: [Int]) -> ([Int], Int, String) {}
     static func call_inputs(c: Int) -> ([Int], Int, String) {}
     static func call_set_results(c: Int, items: [Int]) -> (Int, String) {}
