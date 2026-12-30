@@ -16,6 +16,12 @@ A third stream has objects and lists of numbers beside the variables (#3937):
 fields, methods that change them, two handles to one object, objects that are
 lent, and lists that are written, pushed to and gone over.
 
+A fourth stream picks the object or the list by a number (#3996): lists of
+objects, of handles and of lists, lists of a fixed length, handles and copies
+that get a name, functions that return a handle, methods of a list in a loop
+and of a long list outside one. Half of its programs have all of that in
+globals which `main` changes, where a function is also lent what it changes.
+
 Usage: turn_number_fuzz.py IRONC WORKDIR [--seed N] [--count N] [--jobs N]
 """
 import argparse
@@ -254,6 +260,134 @@ def program(seed):
     return "".join(head), shapes
 
 
+ROWS = BOXES + """func lift(var b: Tray, var n: Int, k: Int) { b.add(k)
+    n = (n ^ b.sum()) & 65535 }
+func three(f: [Int; 3], k: Int) -> Int { return f[k & 1] - f[2] }
+func deep(p: Pair, k: Int) -> Int { return p.x.sum() * 3 + p.h.b + k }
+func odd(x: Int) -> Bool { return x % 2 == 1 }
+"""
+ROW_NAMES = [("ts", "[Tray]", "[Tray(3), Tray(4), Tray(5)]"), ("hs", "[shared Tray]", "[shared Tray(6), shared Tray(7)]"), ("ps", "[Pair]", "[Pair(shared Tray(8)), Pair(shared Tray(9))]"),
+             ("gs", "[[Int]]", "[[1, 2, 3], [4, 5]]"), ("f3", "[Int; 3]", "[1, 2, 3]"), ("f2", "[[Int; 2]; 2]", "[[1, 2], [3, 4]]"), ("tf", "[Tray; 2]", "[Tray(1), Tray(2)]"),
+             ("l1", "[Int]", "[1, 2, 3, 4, 5]"), ("l2", "[Int]", "[7]"), ("ll", "[Int]", "[]")]
+# Each is lent what it changes, and reads it as it was at the call.
+LENDS = """func lent1(b: Tray, k: Int) -> Int { ts[k & 1].add(k)
+    return b.sum() }
+func lent2(f: [Int; 3], k: Int) -> Int { f3[k & 1] += k
+    return f[0] ^ f[1] }
+func lent3(p: Pair, k: Int) -> Int { ps[k & 1].x.add(k)
+    hs[0].b += 1
+    ps[0].h.b ^= k & 63
+    return p.x.a + p.h.b }
+func lent4(b: Tray, k: Int) -> Int { val z = lent1(b, k)
+    return z ^ lent1(ts[1], z & 255) ^ b.a }
+func pick(k: Int) -> shared Tray { if k % 4 == 2 { return hs[1] }
+    return hs[k & 1] }
+"""
+
+
+class Rows(Boxes):
+    """A function whose loops change what a number picks."""
+
+    in_main = False
+
+    def at(self, name, size):
+        return "%s[%s & %d]" % (name, self.index(), size - 1)
+
+    def index(self):
+        r = self.rnd
+        return "(%s %s %d)" % (r.choice(self.vars + self.fixed or ["3"]), r.choice(["+", "*", ">>", "^"]), r.randrange(1, 6))
+
+    def box(self):
+        r = self.rnd
+        return r.choice([self.at("ts", 2), self.at("hs", 2), self.at("ps", 2) + ".x", self.at("ps", 2) + ".h", self.at("tf", 2), "ts[2]", "hs[0]"]
+                        + (["pick(%s & 3)" % self.index()] if self.in_main else []))
+
+    def cell(self):
+        r = self.rnd
+        return r.choice([self.box() + ".a", self.box() + ".b", self.at("gs[%d]" % r.randrange(2), 2), self.at("gs", 2) + "[1]", self.at("f3", 2), "f3[2]",
+                         self.at("f2", 2) + "[%s & 1]" % self.index(), self.at("l1", 4), "l2[0]"])
+
+    def number(self, depth=0):
+        r = self.rnd
+        if r.random() < 0.35 and depth < 3:
+            return r.choice([self.cell(), self.cell(), self.box() + ".sum()", "three(f3, %d)" % r.randrange(9), "deep(%s, %d)" % (self.at("ps", 2), r.randrange(9)),
+                             self.at("gs", 2) + ".len()", "l1.sum()", "l2.len()", "most(%s, %d)" % (self.at("gs", 2), r.randrange(99))])
+        return Function.number(self, depth)
+
+    def statement(self, depth, loops):
+        r = self.rnd
+        if r.random() > 0.55:
+            return Function.statement(self, depth, loops)
+        n, name = self.number(2), self.fresh("w")
+        lends = ["val %s = lent1(%s, %s & 255)" % (name, self.at("ts", 2), n), "val %s = lent2(f3, %s & 255)" % (name, n), "val %s = lent3(%s, %s & 255)" % (name, self.at("ps", 2), n),
+                 "val %s = lent4(ts[0], %s & 255)" % (name, n)]
+        kind = r.randrange(5)
+        if kind == 0 and self.in_main:
+            self.put(depth, r.choice(lends))
+            self.fixed.append(name)
+        elif kind == 1:
+            of = r.choice([self.at("ts", 2), self.at("hs", 2), self.at("ps", 2) + ".h", self.at("tf", 2)])
+            self.put(depth, "%s %s = %s" % ("val" if r.random() < 0.6 or of[0] in "hp" else "var", name, of))
+            mine = self.lines[-1].strip().startswith("var") or of[0] in "hp"
+            if mine:
+                self.put(depth, "%s.add(%s)" % (name, n))
+            self.put(depth, "%s += 1" % self.cell())
+            self.put(depth, "%s ^= %s.a" % (r.choice(["v1", "l1[0]", "ts[0].b"]), name))
+        elif kind == 2 and loops < 3:
+            over = r.choice(["ts", "hs", "ps", "tf"])
+            self.put(depth, "for %s in %s {" % (name, over))
+            part = {"ps": name + ".x"}.get(over, name)
+            self.put(depth + 1, r.choice(["v1 = v1 * 3 + %s.sum()" % part, "ts[1].b ^= %s.a" % part if over != "tf" else "v1 += %s.b" % part, "hs[0].a += %s.b" % part if over != "tf" else "v1 ^= %s.a" % part]))
+            if over == "hs":
+                self.put(depth + 1, "%s.add(v1 & 255)" % name)
+            self.put(depth, "}")
+        else:
+            row = r.choice([self.at("gs", 2), "l1", "l2"])
+            self.put(depth, r.choice([
+                "%s %s %s" % (self.cell(), r.choice(["=", "+=", "^=", "-="]), n), "%s.add(%s)" % (self.box(), n), "%s.bump(%s)" % (self.box(), n),
+                "%s.on = %s" % (self.box(), self.truth()), "%s.go(%s & 255)" % (self.at("ps", 2), n), "lift(%s, %s, %s)" % (self.at("ts", 2), self.at("l1", 4), n),
+                "lift(%s, v1, %s)" % (self.at("tf", 2), n), "%s.push(%s)" % (row, n), "if %s.len() > 5 { v1 ^= %s.pop() }" % (row, row) if row[0] == "l" else "gs[0].push(%s)" % n,
+                "if %s.len() > 5 { v1 += %s.remove(%d) }" % (row, row, r.randrange(5)) if row[0] == "l" else "gs[1].reverse()",
+                "%s.insert(%d, %s)" % (row, r.randrange(2), n) if row[0] == "l" else "gs[0].sort()", "%s.%s()" % (r.choice(["l1", "l2", "gs[1]"]), r.choice(["sort", "reverse"])),
+                "if l2.contains(%s) { v1 += 3 }" % n, "if l2.len() > 40 {\n%sl2.clear()\n%sl2.push(3) }" % ("    " * (depth + 2), "    " * (depth + 2))]))
+
+    def after(self):
+        """Methods of a long list, outside a loop."""
+        r = self.rnd
+        self.put(0, "for kk in range(%d) { ll.push((kk * %d) %% 1009) }" % (r.choice([70, 300, 900]), r.choice([1, 7, 331])))
+        for k in range(r.randrange(1, 5)):
+            self.put(0, r.choice(["ll.sort()", "ll.reverse()", "ll.insert(%d, v1)" % r.randrange(60), "v1 ^= ll.remove(%d)" % r.randrange(60), "v1 ^= ll.pop()", "v1 += ll.sum()",
+                                  "if ll.contains(%d) { v1 += 5 }" % r.randrange(1009), "val y%d = ll[%d..%d]\n    v1 = v1 * 3 + y%d[7] + y%d.len()" % (k, r.randrange(9), r.randrange(40, 70), k, k),
+                                  "val y%d = ll.map(func(x: Int) -> Int { return x * %d + 1 })\n    v1 ^= y%d[9]" % (k, r.randrange(9), k),
+                                  "val y%d = ll.filter(odd)\n    v1 ^= y%d[9] + y%d.len()" % (k, k, k), "ll[%d] = v1" % r.randrange(60),
+                                  "v1 ^= ll.reduce(v1, func(a: Int, x: Int) -> Int { return a * 3 + x })"]))
+
+    def text(self):
+        if not self.in_main:
+            for name, kind, init in ROW_NAMES:
+                self.put(0, "var %s: %s = %s" % (name, kind, init))
+        first = len(self.lines)
+        out = Function.text(self)
+        end = "".join(" ^ %s" % x for x in ("ts[0].a", "ts[1].b", "ts[2].a", "hs[0].a", "hs[1].b", "ps[0].x.a", "ps[1].h.b", "gs[0][1]", "gs[1][0]", "f3[0]", "f3[1] * 3", "f2[1][0]",
+                                            "tf[1].a", "l1[1]", "l1.len()", "l2.len()", "l1.sum()"))
+        lines = len(self.lines)
+        self.after()
+        more = "\n".join(self.lines[lines:])
+        at = out.rindex("    return ")
+        assert first < lines
+        return out[:at] + more + "\n" + out[at:out.rindex("\n}")] + end + out[out.rindex("\n}"):]
+
+
+def rows(seed):
+    """The fourth stream, in locals of the turns."""
+    rnd = random.Random("rows%d" % seed)
+    head, shapes = [ROWS], []
+    for k in range(10):
+        head.append(Rows(rnd, "sum%d" % k, 0, [], True).text())
+        shapes.append("c.add(sum%d() %% 1000)" % k)
+    return "".join(head), shapes
+
+
 GLOBALS = """object Page { var n: Int
     init() { self.n = 0 } }
 val P: [shared Page] = [shared Page(), shared Page()]
@@ -269,22 +403,23 @@ func tick1(k: Int) -> Int { if k > 2 { T += 7 }
 IN_MAIN = 4
 
 
-def in_main(args):
-    """What loops of `main` leave in globals."""
+def in_main(args, picks=False):
+    """What loops of `main` leave in globals. `picks`: of the fourth stream."""
     ironc, workdir, seed = args
-    rnd = random.Random("main%d" % seed)
-    text = GLOBALS + "".join("var R%d = 0\n" % k for k in range(IN_MAIN))
-    for k in range(IN_MAIN):
-        f = Function(rnd, "work%d" % k, 0, [], True)
-        f.ticks = True
+    works = 1 if picks else IN_MAIN   # (what is done before the loop has a limit)
+    rnd = random.Random("%s%d" % ("picks" if picks else "main", seed))
+    text = GLOBALS + (ROWS + "".join("var %s: %s = %s\n" % x for x in ROW_NAMES) + LENDS if picks else "") + "".join("var R%d = 0\n" % k for k in range(works))
+    for k in range(works):
+        f = (Rows if picks else Function)(rnd, "work%d" % k, 0, [], True)
+        f.ticks, f.in_main = not picks, picks
         text += f.text()
-    first = "".join("    R%d = work%d()\n    R%d = (R%d ^ T) & 1048575\n" % (k, k, k, k) for k in range(IN_MAIN))
-    path = os.path.join(workdir, "main%d" % seed)
+    first = "".join("    R%d = work%d()\n    R%d = (R%d ^ T) & 1048575\n" % (k, k, k, k) for k in range(works))
+    path = os.path.join(workdir, "%s%d" % ("picks" if picks else "main", seed))
 
     def write(end, turn):
         with open(path + end, "w") as out:
             out.write(text + "func turn(i: Int) {\n%s}\nfunc main() {\n%s    for i in range(2) parallel { turn(i) }\n    println(\"\")\n    println(\"%s\")\n}\n"
-                      % (turn, first, " ".join("{R%d}" % k for k in range(IN_MAIN))))
+                      % (turn, first, " ".join("{R%d}" % k for k in range(works))))
         return path + end
     b = ends.run([ironc, "build", "--borrow-check=off", write(".iron", "    hit(P[i])\n"), "-o", path])
     if b.returncode:
@@ -295,8 +430,8 @@ def in_main(args):
     want = got.stdout.strip().split("\n")[-1].split()
     ask = "    if R%d == %s { hit(P[%s]) } else { hit(P[%s]) }\n"
     own = ends.run([ironc, "check", "--borrow-check=off",
-                    write("_own.iron", "".join(ask % (k, want[k], "i", "i / 4") for k in range(IN_MAIN)))])
-    race = ends.run([ironc, "check", "--borrow-check=off", write("_race.iron", ask % (seed % IN_MAIN, want[seed % IN_MAIN], "i / 4", "i"))])
+                    write("_own.iron", "".join(ask % (k, want[k], "i", "i / 4") for k in range(works)))])
+    race = ends.run([ironc, "check", "--borrow-check=off", write("_race.iron", ask % (seed % works, want[seed % works], "i / 4", "i"))])
     bad = ["seed %d of main: %s" % (seed, own.stdout[:300] + own.stderr[:600])] if own.returncode else []
     if race.returncode and "E0380" not in race.stdout + race.stderr:
         bad.append("seed %d of main, race: %s" % (seed, (race.stdout + race.stderr)[:600]))
@@ -306,10 +441,14 @@ def in_main(args):
     return seed, 1, int(race.returncode != 0), bad
 
 
+def picks(args):
+    return in_main(args, True)
+
+
 def judge(args):
     ironc, workdir, seed, make = args
     head, shapes = make(seed)
-    name = "%s%d" % ("numbers" if make is program else "boxes", seed)
+    name = "%s%d" % ({program: "numbers", boxes: "boxes", rows: "rows"}[make], seed)
     got, why = ends.numbers(ironc, workdir, shapes, name, ends.HEAD + head)
     if got is None:
         return seed, 0, 0, ["%s: does not run: %s" % (name, why[:1500])]
@@ -336,8 +475,10 @@ def main():
     os.makedirs(a.workdir, exist_ok=True)
     work = [(os.path.abspath(a.ironc), a.workdir, seed) for seed in range(a.seed, a.seed + a.count)]
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-        got = list(pool.map(judge, [w + (make,) for w in work for make in (program, boxes)])) + list(pool.map(in_main, work))
+        got = list(pool.map(judge, [w + (make,) for w in work for make in (program, boxes, rows)])) + list(pool.map(in_main, work)) + list(pool.map(picks, work))
     bad = [b for _, _, _, x in got for b in x]
+    for name, part in (("in turns", got[2:3 * len(work):3]), ("in main", got[-len(work):])):
+        print("what a number picks, %s: %d of %d followed" % (name, sum(x[2] for x in part), sum(x[1] for x in part)))
     for b in bad:
         print(b)
     count, followed = sum(x[1] for x in got), sum(x[2] for x in got)
