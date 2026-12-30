@@ -3,7 +3,7 @@
 #include <time.h>
 #include <stdlib.h>
 
-#define NULL_VAL INT64_MIN
+#define NULL_VAL (-1)
 #define IS_NULL(x) ((x) == NULL_VAL)
 
 int64_t find_index(int64_t *arr, int64_t n, int64_t target) {
@@ -61,18 +61,14 @@ int main(void) {
         printf("Test 1 found: %lld (expected 2)\n", (long long)found);
     }
     int64_t not_found = find_index(arr, 5, 99);
-    if (IS_NULL(not_found)) {
-        printf("Test 2 not found: null (expected null)\n");
-    }
+    printf("Test 2 not found: %lld (expected -1)\n", (long long)not_found);
 
     int64_t div1 = safe_divide(100, 3);
     if (!IS_NULL(div1)) {
         printf("Test 3 divide: %lld (expected 33)\n", (long long)div1);
     }
     int64_t div0 = safe_divide(100, 0);
-    if (IS_NULL(div0)) {
-        printf("Test 4 div-by-zero: null (expected null)\n");
-    }
+    printf("Test 4 div-by-zero: %lld (expected -1)\n", (long long)div0);
 
     printf("Test 5 chain(4): %lld (expected 4)\n", (long long)nullable_chain(4));
     printf("Test 6 chain(3): %lld (expected 0)\n", (long long)nullable_chain(3));

@@ -55,6 +55,7 @@ static void run_init_check(const char *src) {
     Iron_Parser  p    = iron_parser_create(tokens, count, src, "test.iron",
                                            &g_arena, &g_diags);
     Iron_Node   *root = iron_parse(&p);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, g_diags.error_count, src);
     Iron_Program *prog = (Iron_Program *)root;
     Iron_Scope   *global = iron_resolve(prog, &g_arena, &g_diags, NULL);
     iron_typecheck(prog, global, &g_arena, &g_diags, NULL);
@@ -127,9 +128,9 @@ void test_match_all_arms_assign(void) {
         "  var x: Int\n"
         "  val v = 1\n"
         "  match v {\n"
-        "    1 { x = 10 }\n"
-        "    2 { x = 20 }\n"
-        "    else { x = 30 }\n"
+        "    1 -> x = 10\n"
+        "    2 -> x = 20\n"
+        "    else -> x = 30\n"
         "  }\n"
         "  val y = x\n"
         "}");
@@ -284,9 +285,9 @@ void test_match_some_arms_missing_assignment(void) {
         "  var x: Int\n"
         "  val v = 1\n"
         "  match v {\n"
-        "    1 { x = 10 }\n"
-        "    2 { val z = 0 }\n"
-        "    else { x = 30 }\n"
+        "    1 -> x = 10\n"
+        "    2 -> val z = 0\n"
+        "    else -> x = 30\n"
         "  }\n"
         "  val y = x\n"
         "}");
@@ -330,8 +331,8 @@ void test_nested_match_inside_if(void) {
         "  if true {\n"
         "    val v = 1\n"
         "    match v {\n"
-        "      1 { x = 10 }\n"
-        "      else { x = 20 }\n"
+        "      1 -> x = 10\n"
+        "      else -> x = 20\n"
         "    }\n"
         "  } else {\n"
         "    x = 30\n"
