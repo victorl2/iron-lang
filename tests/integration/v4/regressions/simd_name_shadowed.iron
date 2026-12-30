@@ -1,6 +1,5 @@
--- A declaration or binding named Simd keeps its meaning beside the
--- built-in vector type written out (#1506).
-object Simd[T] {
+-- A local binding can still be named Simd or Mask (#1506, #1729).
+object Vector[T] {
     val x: T
 }
 
@@ -10,7 +9,8 @@ func lanes() -> Int {
 }
 
 func main() {
-    val s = Simd[Int](3)
-    val t = Simd[String]("a")
+    val Simd = [Vector[Int](3)]
+    val s = Simd[0]
+    val t = Vector[String]("a")
     println("{s.x} {t.x} {lanes()}")
 }

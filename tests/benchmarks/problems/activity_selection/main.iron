@@ -17,7 +17,7 @@ func sort_by_end(var starts: [Int], var ends: [Int], n: Int) {
                 ends.set_unchecked(j + 1, ends.get_unchecked(j))
                 j = j - 1
             } else {
-                j = -1
+                break
             }
         }
         -- in-bounds: loop exits with -1 <= j < i, so 0 <= j + 1 <= i < n

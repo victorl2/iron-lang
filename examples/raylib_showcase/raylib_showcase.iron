@@ -31,39 +31,46 @@
 
 import raylib
 
+func load_blip() -> Sound? {
+    if Audio.init().is_err() { return null }
+    return match Sound.load("tests/assets/bounce.wav") {
+        Result.Ok(sound) -> sound
+        Result.Err(_) -> null
+    }
+}
+
 func main() -> Int32 {
 -- ── WIN: Window + target-fps lifecycle ───────────────────────────────
-    Window.init(Int32(800), Int32(600), "raylib_showcase — Iron v2.0.0-alpha")
+    Window.init(Int32(800), Int32(600), "raylib_showcase — Iron v2.0.0-alpha").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
 -- ── AUDIO: Audio init + Sound.load from vendored bounce.wav ──────────
-    Audio.init()
-    val blip = Sound.load("tests/assets/bounce.wav")
+    -- Without a sound device or the file, the program runs in silence.
+    val blip = load_blip()
 
 -- ── TEX: procedural checker via Image.checked → to_texture ───────────
     -- Use Color.rgb for compact palette setup.
     val red_checker  = Color.rgb(UInt8(230), UInt8(41),  UInt8(55))   -- RED-ish
     val blue_checker = Color.rgb(UInt8(0),   UInt8(121), UInt8(241))  -- BLUE-ish
     val checker_img  = Image.checked(Int32(64), Int32(64), Int32(8), Int32(8), red_checker, blue_checker)
-    val checker_tex  = Image.to_texture(checker_img)
+    val checker_tex  = Image.to_texture(checker_img).expect("Image.to_texture")
     Image.unload(checker_img)
 
 -- ── MODEL: Model.load with procedural-cube fallback (from model_viewer) ─
-    var model = Model.load("tests/assets/models/cube.obj")
-    if not Model.is_valid(model) {
-        model.unload()
-        model = Model.from_mesh(Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0)))
+    val model = match Model.load("tests/assets/models/cube.obj") {
+        Result.Ok(loaded) -> loaded
+        Result.Err(_) -> Model.from_mesh(Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0)))
     }
     val bbox = Model.bounding_box(model)
 
 -- ── SHADER: Shader.load grayscale.fs (default VS via empty string) ────
-    val fx_grayscale = Shader.load("", "tests/assets/shaders/grayscale.fs")
+    val fx_grayscale = Shader.load("", "tests/assets/shaders/grayscale.fs").expect("Shader.load")
 
 -- ── MATH: raymath Vector3.normalize pre-loop (idempotent eval) ───────
     val forward = Vector3.normalize(Vector3.of(Float32(0.0), Float32(0.0), Float32(1.0)))
 
--- ── FILE: Files.exists asset probe pre-loop ──────────────────────────
-    val bounce_exists = Files.exists("tests/assets/bounce.wav")
+-- ── FILE: Files.is_file asset probe pre-loop ──────────────────────────
+    val bounce_exists = Files.is_file("tests/assets/bounce.wav")
 
     var cam = Camera3D(
         Vector3.of(Float32(5.0), Float32(5.0), Float32(5.0)),
@@ -81,8 +88,8 @@ func main() -> Int32 {
     while not Window.should_close() {
 -- ── INPUT: Keyboard.is_pressed gated SPACE → Sound.play ──────────────
         -- Sound playback is fire-and-forget, so the result is dropped on purpose.
-        if Keyboard.is_pressed(KeyboardKey.SPACE) {
-            val _ = Sound.play(blip)
+        if blip != null and Keyboard.is_pressed(KeyboardKey.SPACE) {
+            val _ = blip.play()
         }
 
 -- ── COLL: Rectangle.collides checks two overlapping rects each frame ─
@@ -131,7 +138,7 @@ func main() -> Int32 {
     Texture.unload(checker_tex)
     Shader.unload(fx_grayscale)
     Model.unload(model)
-    Sound.unload(blip)
+    if blip != null { blip.unload() }
     Audio.close()
     Window.close()
 

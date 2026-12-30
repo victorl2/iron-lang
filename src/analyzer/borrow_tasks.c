@@ -290,6 +290,9 @@ static void task_call(TaskWalk *w, Iron_Node *node, Iron_Node *recv, Iron_Node *
     }
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *fact = &s->task_facts[i];
+        /* What a caller passes on of these depends on what it gives the
+         * call (borrow_threads.c, task_starts). */
+        if (iron_task_fact_object(fact->kind)) continue;
         if (fact->kind != IRON_TASK_TYPE) {
             if (w->own) named_fact(w, fact->kind, fact->name, fact->at);
             continue;
@@ -341,6 +344,33 @@ static void task_call(TaskWalk *w, Iron_Node *node, Iron_Node *recv, Iron_Node *
             }
         }
     }
+}
+
+/* Is an argument of the call refused by iron_borrow_task_calls: given to a
+ * task by the callee, and of a type no two threads may share? */
+bool iron_borrow_task_arg_refused(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    const Iron_Node *callee = iron_borrow_call_target(table, n);
+    const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(table, callee) : NULL;
+    const Iron_Node *recv = NULL;
+    Iron_Node *const *args = NULL;
+    int count = 0;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *m = (const Iron_MethodCallExpr *)n;
+        recv = m->object; args = m->args; count = m->arg_count;
+    } else if (n->kind == IRON_NODE_CALL) {
+        args = ((const Iron_CallExpr *)n)->args; count = ((const Iron_CallExpr *)n)->arg_count;
+    } else if (n->kind == IRON_NODE_CONSTRUCT) {
+        args = ((const Iron_ConstructExpr *)n)->args; count = ((const Iron_ConstructExpr *)n)->arg_count;
+    }
+    for (int i = 0; s && i < s->param_count; i++) {
+        if (!s->params[i].task.line) continue;
+        int j = i - (s->has_self ? 1 : 0);
+        const Iron_Node *arg = j < 0 ? recv : j < count ? args[j] : NULL;
+        Iron_ThreadPart part;
+        if (arg && iron_thread_unsafe_type(((const Iron_ExprNode *)arg)->resolved_type, false, false, &part))
+            return true;
+    }
+    return false;
 }
 
 static bool task_visit(Iron_Visitor *v, Iron_Node *n) {
