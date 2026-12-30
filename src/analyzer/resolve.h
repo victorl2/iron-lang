@@ -9,12 +9,26 @@
 
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 /* Whether `file` is a prelude file of a standard library module that the
  * program does not import: it is there because another module depends on
  * it (http under `import websocket`), and the program cannot name what it
  * declares (manual 5.9). An import in any file of the package counts. */
 bool iron_stdlib_file_unimported(const Iron_Program *program, const char *file);
+
+/* The standard library modules that need an import, a bit for each: 0 for
+ * any other name. */
+uint64_t iron_module_bit(const char *name, size_t len);
+
+/* Which of them each file of the program names something of, for a check that
+ * keeps it (check_ifaces.h). A file that names none is not in the list. Noted
+ * by each iron_resolve while it is on; false when the last one found an
+ * error. Valid until the next. */
+typedef struct { char *key; uint64_t value; } Iron_ModuleUse;
+void iron_module_uses_note(bool on);
+bool iron_module_uses(const Iron_ModuleUse **files, int *count);
 
 /* The root of the lexical scope chain for this declaration. */
 Iron_Scope *iron_decl_scope(Iron_Scope *global, const Iron_Node *decl, Iron_Arena *arena);

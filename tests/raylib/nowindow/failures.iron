@@ -6,7 +6,6 @@
 
 import raylib
 import os
-import io
 
 func io_reason(e: IOError) -> String {
     return match e {

@@ -3998,7 +3998,9 @@ it must follow, the build commands and how to run the program under Wine.
 documents a dependency on a source file of the package: `import util`
 matches `src/util.iron` or any file under a directory named `util`, and a
 dotted path `import a.b` matches consecutive directory components. Importing
-an unknown module is an error (`E0209`); an unused import is accepted without a warning.
+an unknown module is an error (`E0209`)<!-- unreleased -->.
+An import of a standard module that requires one warns (`W0611`) if no
+file in the package names a declaration from that module.<!-- /unreleased --><!-- released: ; an unused import is accepted without a warning. -->
 `import x as y` is rejected: Iron has no module namespaces, so imported
 declarations are used by their own names.
 
@@ -18072,7 +18074,7 @@ codes cited in this manual:
 | E0501 | `await` on the web target |
 | E0700 to E0703 | web main loop rules |
 | W0601, W0604, W0605, W0606 | narrowing cast; spawn data race; arena skips `drop`; heap value never freed |
-| W0611, W0613, W0614 | unused import (defined, but no compiler pass reports it yet); `var` never reassigned; `var` parameter never reassigned |
+| W0611, W0613, W0614 | unused import <!-- unreleased -->(standard modules that require an import)<!-- /unreleased --><!-- released: (defined, but no compiler pass reports it yet) -->; `var` never reassigned; `var` parameter never reassigned |
 | W0616, W0619 | comparing a value that is never null with `null`; reading a list known to be empty after `take()` or `clear()` |
 | W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |
