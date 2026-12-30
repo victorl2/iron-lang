@@ -7824,6 +7824,67 @@ static void report_init_on_value(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     emit_error(ctx, IRON_ERR_INIT_ON_VALUE, mc->span, msg, help);
 }
 
+/* `Result.is_ok()`: the receiver is the type's name, not a value. */
+static bool receiver_names_type(const Iron_Node *recv) {
+    if (!recv || recv->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)recv;
+    return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE;
+}
+
+/* A few native wrappers still declare self for a namespace call. The
+ * namespace shims take no receiver at the C boundary. On types that also
+ * have instance methods, only the listed shims omit or ignore self.
+ * In particular a return type of T does not make T.m a constructor. */
+static bool stdlib_implicit_receiver(const Iron_MethodDecl *md) {
+    if (!md->type_name || !md->method_name || !md->body ||
+        md->body->kind != IRON_NODE_BLOCK || ((Iron_Block *)md->body)->stmt_count ||
+        !iron_stdlib_origin_is_stub_file(md->span.filename) ||
+        iron_origin_is_library_stub(md->span.filename)) return false;
+    static const char *const namespaces[] = {
+        "Audio", "Draw", "Files", "Gamepad", "Gestures", "Keyboard", "Math", "Mouse", "RMath",
+        "Random", "Text", "Touch", "Window",
+    };
+    for (size_t i = 0; i < sizeof(namespaces) / sizeof(*namespaces); i++)
+        if (!strcmp(namespaces[i], md->type_name)) return true;
+
+    static const char *const functions[] = {
+        "Arena.new", "Arena.synchronized", "AudioStream.load",
+        "AudioStream.set_buffer_size_default", "Font.default", "Font.from_image",
+        "Font.from_memory", "Font.gen_image_atlas", "Font.load", "Font.load_data",
+        "Font.load_ex", "Font.unload_data", "Image.cellular", "Image.checked", "Image.color",
+        "Image.from_screen", "Image.from_texture", "Image.gradient_linear",
+        "Image.gradient_radial", "Image.gradient_square", "Image.load", "Image.load_anim",
+        "Image.load_anim_from_memory", "Image.load_from_memory", "Image.load_raw",
+        "Image.perlin_noise", "Image.text", "Image.text_ex", "Image.white_noise",
+        "Material.default", "Material.load", "Mesh.cone", "Mesh.cube", "Mesh.cubicmap",
+        "Mesh.cylinder", "Mesh.heightmap", "Mesh.hemi_sphere", "Mesh.knot", "Mesh.plane",
+        "Mesh.poly", "Mesh.sphere", "Mesh.torus", "Model.from_mesh", "Model.load",
+        "ModelAnimation.load", "ModelAnimation.unload_all", "Music.load",
+        "Music.load_from_memory", "RenderTexture.load", "Shader.load", "Shader.load_from_memory",
+        "Sound.from_wave", "Sound.load", "String.from_byte", "Texture.load",
+        "Texture.load_cubemap", "Wave.load", "Wave.load_from_memory",
+    };
+    size_t n = strlen(md->type_name);
+    for (size_t i = 0; i < sizeof(functions) / sizeof(*functions); i++) {
+        const char *f = functions[i];
+        if (!strncmp(f, md->type_name, n) && f[n] == '.' &&
+            !strcmp(f + n + 1, md->method_name)) return true;
+    }
+    return false;
+}
+
+static void report_missing_receiver(TypeCtx *ctx, Iron_MethodCallExpr *mc,
+                                    const char *type_name) {
+    char msg[256], help[320];
+    snprintf(msg, sizeof(msg), "'%s' is a method of '%s' and needs a value to call it on",
+             mc->method ? mc->method : "?", type_name ? type_name : "?");
+    snprintf(help, sizeof(help),
+             "call it on a value (`x.%s(...)`), or declare it `static func %s` "
+             "if it does not use `self`",
+             mc->method ? mc->method : "m", mc->method ? mc->method : "m");
+    emit_error(ctx, IRON_ERR_METHOD_ON_TYPE, mc->span, msg, help);
+}
+
 /* Argument check for a call that resolved to method `md`.
  * via_type: the call names the type (`T.m(...)`). Lowering then treats
  * `T.m(x, ...)` as `x.m(...)` when the argument count covers the receiver
@@ -7884,21 +7945,9 @@ static bool check_method_call_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             return true;
         }
     }
-    /* `T.m()` on a method of a program's own type: the call has no value
-     * for `self`, and the method used to run on an uninitialized one. The
-     * standard library's namespace objects (`Math.sqrt(x)`) keep the
-     * module convention. */
     if (via_type && iron_method_recv_count(md) == 1 && !args_include_receiver &&
-        !md->is_init && !md->is_iface_default &&
-        iron_stdlib_origin_classify(md->span.filename) == 0) {
-        char msg[256], help[320];
-        snprintf(msg, sizeof(msg), "'%s' is a method of '%s' and needs a value to call it on",
-                 md->method_name ? md->method_name : "?", md->type_name ? md->type_name : "?");
-        snprintf(help, sizeof(help),
-                 "call it on a value (`x.%s(...)`), or declare it `static func %s` "
-                 "if it does not use `self`",
-                 md->method_name ? md->method_name : "m", md->method_name ? md->method_name : "m");
-        emit_error(ctx, IRON_ERR_METHOD_ON_TYPE, mc->span, msg, help);
+        !md->is_init && !md->is_iface_default && !stdlib_implicit_receiver(md)) {
+        report_missing_receiver(ctx, mc, md->type_name);
         return false;
     }
     if (md->generic_param_count > 0) return false;
@@ -8409,6 +8458,10 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, "unknown SIMD method", NULL);
             return intr_error(mc);
         }
+        if (receiver_names_type(mc->object)) {
+            report_missing_receiver(ctx, mc, ((Iron_Ident *)mc->object)->name);
+            return intr_error(mc);
+        }
         Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
         Iron_Type *result = recv_t;
         int argc = op->id == IRON_INTR_SIMD_WITH || op->id == IRON_INTR_SIMD_STORE ||
@@ -8550,6 +8603,14 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             return intr_error(mc);
         }
         return NULL;
+    }
+    /* Static intrinsics were handled before resolving a value receiver.
+     * The key methods below also look for a declared method and diagnose
+     * a type used as a value themselves. */
+    if (info->id != IRON_INTR_KEY_HASH && info->id != IRON_INTR_KEY_EQUALS &&
+        receiver_names_type(mc->object)) {
+        report_missing_receiver(ctx, mc, ((Iron_Ident *)mc->object)->name);
+        return intr_error(mc);
     }
     Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
     Iron_Type *bool_t = iron_type_make_primitive(IRON_TYPE_BOOL);
@@ -9660,13 +9721,6 @@ static void prefer_expected_instance(TypeCtx *ctx, Iron_Node *tmpl, Iron_Type *e
             return;
     }
     for (int i = 0; i < ngp; i++) bind[i] = iargs[i];
-}
-
-/* `Result.is_ok()`: the receiver is the type's name, not a value. */
-static bool receiver_names_type(const Iron_Node *recv) {
-    if (!recv || recv->kind != IRON_NODE_IDENT) return false;
-    const Iron_Ident *id = (const Iron_Ident *)recv;
-    return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE;
 }
 
 static bool object_declares_method(TypeCtx *ctx, const char *type_name, const char *method);
