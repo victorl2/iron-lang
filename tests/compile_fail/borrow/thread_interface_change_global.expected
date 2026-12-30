@@ -1,0 +1,1 @@
+error[E0380]: task `t` calls `bump`, which writes the global `c` without a lock

@@ -29,6 +29,7 @@
 #include "analyzer/channel_methods.h"
 #include "analyzer/stdlib_private.h"
 #include "analyzer/typecheck.h"
+#include "analyzer/borrow_builtins.h"
 #include "analyzer/unseen_code.h"
 #include "analyzer/thread_safety.h"
 #include "analyzer/list_ownership.h"
@@ -7152,6 +7153,9 @@ static bool unordered_list_allows(const char *m) {
  * that don't have explicit extension method declarations yet. */
 static Iron_Type *resolve_array_builtin_method(const char *method,
                                                Iron_Type *arr_type) {
+    /* (one table says what each does to the list, borrow_builtins.h) */
+    if (iron_builtin_method_use(IRON_BORROW_BUILTIN_LIST, method) == IRON_RECEIVER_UNKNOWN)
+        return NULL;
     Iron_Type *elem = arr_type->array.elem
         ? arr_type->array.elem : iron_type_make_primitive(IRON_TYPE_VOID);
     if (strcmp(method, "len") == 0) {
@@ -9527,34 +9531,39 @@ static Iron_Type *check_hash_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     Iron_Type *want[2] = { NULL, NULL };
     int nwant = 0;
     Iron_Type *result = NULL;
-    bool mutator = false;
+    /* A method the table of the rules does not know is no method: whether it
+     * changes the table is asked by all of them (borrow_builtins.h). */
+    Iron_ReceiverUse use = iron_builtin_method_use(kind == 'M' ? IRON_BORROW_BUILTIN_MAP
+                                                               : IRON_BORROW_BUILTIN_SET, m);
+    if (use == IRON_RECEIVER_UNKNOWN) return NULL;
+    bool mutator = use == IRON_RECEIVER_CHANGED;
     bool find = false;
     Iron_Type *bool_t = iron_type_make_primitive(IRON_TYPE_BOOL);
     Iron_Type *int_t = iron_type_make_primitive(IRON_TYPE_INT);
     Iron_Type *void_t = iron_type_make_primitive(IRON_TYPE_VOID);
     if (kind == 'M') {
-        if (strcmp(m, "put") == 0)         { want[0] = K; want[1] = V; nwant = 2; result = void_t; mutator = true; }
+        if (strcmp(m, "put") == 0)         { want[0] = K; want[1] = V; nwant = 2; result = void_t; }
         else if (strcmp(m, "get") == 0)    { want[0] = K; nwant = 1; result = V; }
         else if (strcmp(m, "get_or") == 0) { want[0] = K; want[1] = V; nwant = 2; result = V; }
         else if (strcmp(m, "find") == 0)   { want[0] = K; nwant = 1; result = V; find = true; }
         else if (strcmp(m, "has") == 0)    { want[0] = K; nwant = 1; result = bool_t; }
-        else if (strcmp(m, "remove") == 0) { want[0] = K; nwant = 1; result = bool_t; mutator = true; }
+        else if (strcmp(m, "remove") == 0) { want[0] = K; nwant = 1; result = bool_t; }
         else if (strcmp(m, "len") == 0)    { result = int_t; }
-        else if (strcmp(m, "clear") == 0)  { result = void_t; mutator = true; }
+        else if (strcmp(m, "clear") == 0)  { result = void_t; }
         else if (strcmp(m, "keys") == 0)   { result = iron_type_make_array(ctx->arena, K, -1, false); }
         else if (strcmp(m, "values") == 0) { result = iron_type_make_array(ctx->arena, V, -1, false); }
         else if (strcmp(m, "copy") == 0)   { result = recv; }
-        else if (strcmp(m, "take") == 0)   { result = recv; mutator = true; }
+        else if (strcmp(m, "take") == 0)   { result = recv; }
         else return NULL;
     } else {
-        if (strcmp(m, "add") == 0)         { want[0] = K; nwant = 1; result = bool_t; mutator = true; }
+        if (strcmp(m, "add") == 0)         { want[0] = K; nwant = 1; result = bool_t; }
         else if (strcmp(m, "has") == 0)    { want[0] = K; nwant = 1; result = bool_t; }
-        else if (strcmp(m, "remove") == 0) { want[0] = K; nwant = 1; result = bool_t; mutator = true; }
+        else if (strcmp(m, "remove") == 0) { want[0] = K; nwant = 1; result = bool_t; }
         else if (strcmp(m, "len") == 0)    { result = int_t; }
-        else if (strcmp(m, "clear") == 0)  { result = void_t; mutator = true; }
+        else if (strcmp(m, "clear") == 0)  { result = void_t; }
         else if (strcmp(m, "values") == 0) { result = iron_type_make_array(ctx->arena, K, -1, false); }
         else if (strcmp(m, "copy") == 0)   { result = recv; }
-        else if (strcmp(m, "take") == 0)   { result = recv; mutator = true; }
+        else if (strcmp(m, "take") == 0)   { result = recv; }
         else return NULL;
     }
     if (mc->arg_count != nwant) {

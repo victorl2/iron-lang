@@ -1,0 +1,79 @@
+-- B7: a function puts an object in a lock and has a name for it too (#3866).
+-- Each of these is ordered: the name is used before the object is put there,
+-- or with the lock held, or it holds another object by then.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+object Slot {
+    val m: Mutex[shared Cell]
+}
+
+func store(s: shared Slot, c: shared Cell) { s.m.lock().set(c) }
+
+func filled(s: shared Slot) {
+    val c = shared Cell(0)
+    c.v += 1
+    store(s, c)
+}
+
+func held(s: shared Slot) -> Int {
+    val c = shared Cell(0)
+    val g = s.m.lock()
+    g.set(c)
+    c.v += 1
+    return c.v
+}
+
+func held_again(s: shared Slot) {
+    val c = shared Cell(0)
+    store(s, c)
+    val g = s.m.lock()
+    c.v += 1
+}
+
+func each_turn(s: shared Slot) {
+    for i in range(3) {
+        val c = shared Cell(i)
+        c.v += 1
+        store(s, c)
+    }
+}
+
+-- The batch that is full goes to the lock, and a new one takes its place.
+object Batches {
+    var cur: shared Cell
+    init() { self.cur = shared Cell(0) }
+    func add(s: shared Slot) {
+        if self.cur.v == 3 {
+            store(s, self.cur)
+            self.cur = shared Cell(0)
+        }
+        self.cur.v += 1
+    }
+}
+
+func batched(s: shared Slot) {
+    var b = Batches()
+    for i in range(10) { b.add(s) }
+}
+
+func all(s: shared Slot) -> Int {
+    filled(s)
+    held_again(s)
+    each_turn(s)
+    batched(s)
+    return held(s)
+}
+
+func main() {
+    val s = shared Slot(Mutex(shared Cell(0)))
+    val t = spawn("t") {
+        var n = 0
+        for i in range(200) { n += all(s) }
+        return n
+    }
+    for i in range(200) { s.m.lock().get().v += 1 }
+    println("{await t}")
+}
