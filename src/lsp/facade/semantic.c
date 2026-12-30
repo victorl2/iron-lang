@@ -20,6 +20,7 @@
 
 #include "lsp/facade/compile.h"
 #include "lsp/facade/nav/nav_common.h"
+#include "lsp/facade/nav/visibility.h"
 #include "lsp/server/cancel.h"
 #include "lsp/server/server.h"
 #include "lsp/store/document.h"
@@ -475,6 +476,7 @@ typedef struct {
     IronLsp_InlayHint      *hints;                  /* stb_ds */
     bool                    param_names;            /* settings */
     bool                    binding_types;
+    const char *path;
 } HintCtx;
 
 static bool is_literal(const Iron_Node *n) {
@@ -549,6 +551,8 @@ static void construct_hints(HintCtx *c, Iron_ObjectDecl *od, Iron_Node **args,
         }
     }
     if (has_init || od->field_count <= 0) return;
+    if (ilsp_vis_library_private_constructor(p, od) &&
+        !ilsp_facade_is_stdlib_path(c->doc->uri)) return;
     const char **names = (const char **)iron_arena_alloc(
         c->walk_arena, sizeof(const char *) * (size_t)od->field_count, _Alignof(const char *));
     if (!names) return;
@@ -562,7 +566,8 @@ static void construct_hints(HintCtx *c, Iron_ObjectDecl *od, Iron_Node **args,
 static bool hint_visit(Iron_Visitor *v, Iron_Node *n) {
     HintCtx *c = (HintCtx *)v->ctx;
     if (n->kind == IRON_NODE_ERROR) return false;
-    if (n->span.filename && c->doc->uri && strcmp(n->span.filename, c->doc->uri) != 0) {
+    if (n->span.filename && c->path && strcmp(n->span.filename, c->path) != 0 &&
+        strcmp(n->span.filename, c->doc->uri) != 0) {
         return true;
     }
     if (n->kind == IRON_NODE_CALL) {
@@ -571,6 +576,8 @@ static bool hint_visit(Iron_Visitor *v, Iron_Node *n) {
         if (call->callee && call->callee->kind == IRON_NODE_IDENT) {
             const Iron_Symbol *sym = ((Iron_Ident *)call->callee)->resolved_sym;
             Iron_Node *d = sym ? sym->decl_node : NULL;
+            if (ilsp_vis_library_private(c->program, d, NULL) &&
+                !ilsp_facade_is_stdlib_path(c->doc->uri)) return true;
             if (d && d->kind == IRON_NODE_FUNC_DECL) {
                 Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
                 param_hints(c, fd->params, fd->param_count, call->args, call->arg_count);
@@ -644,13 +651,13 @@ IronLsp_InlayHint *ilsp_facade_inlay_hints(IronLsp_Server *server, IronLsp_Docum
 
     Iron_Arena    walk_arena = iron_arena_create(64 * 1024);
     Iron_DiagList diags      = iron_diaglist_create();
-    IronLsp_CompileRequest req = { .version = doc->version, .cancel_flag = cancel };
+    IronLsp_CompileRequest req = { .server = server, .version = doc->version, .cancel_flag = cancel };
     Iron_Program *program = ilsp_facade_compile_for_nav(doc, &req, &walk_arena, &diags);
     IronLsp_InlayHint *out = NULL;
 
     if (program && !(cancel && atomic_load(cancel))) {
         HintCtx c = { doc, program, &walk_arena, arena, first_line0 + 1, last_line0 + 1, NULL,
-                      param_names, binding_types };
+                      param_names, binding_types, ilsp_nav_uri_to_path(doc->uri, &walk_arena) };
         Iron_Visitor v = { .ctx = &c, .visit_node = hint_visit, .post_visit = NULL };
         for (int i = 0; i < program->decl_count; i++) {
             if (program->decls[i]) iron_ast_walk(program->decls[i], &v);

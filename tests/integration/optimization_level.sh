@@ -35,7 +35,7 @@ level() {
 [ "$(level)" = -O3 ] || fail "a default build is compiled at '$(level)'"
 [ "$(level --release)" = -O3 ] || fail "a release build is compiled at '$(level --release)'"
 [ "$(level --debug)" = -O0 ] || fail "a debug build is compiled at '$(level --debug)'"
-level --release --target-cpu="$(uname -m | sed 's/x86_64/x86-64-v3/;t;s/.*/native/')" > /dev/null
+level --release --target-cpu="$([ "$(uname -m)" = x86_64 ] && echo x86-64-v3 || echo native)" > /dev/null
 grep 'iron_.*\.c' "${work}/commands" | tail -1 | grep -q -- '-mllvm -slp-max-reg-size=128' ||
     fail "a release build does not limit the vectors made of scalar code"
 echo "optimization_level OK"
