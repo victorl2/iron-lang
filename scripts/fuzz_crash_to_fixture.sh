@@ -18,8 +18,8 @@
 #   2. Replay the minimized input once (-runs=1) to capture the
 #      canonical crashing stderr. This becomes the .expected file
 #      for the regression fixture.
-#   3. Compute a crash signature from the top 3 stack frames of the
-#      replayed stderr (sha1 -> first 8 hex chars). Used for issue
+#   3. Compute a crash signature from the target, report kind and first
+#      three project frames (sha1 -> first 8 hex chars). Used for issue
 #      dedup + fixture naming context.
 #   4. (--open-issue only) `gh issue list` for the signature; if no
 #      match, `gh issue create` with label fuzz-crash; if match,
@@ -120,13 +120,48 @@ if [[ ! -x "${FUZZ_BIN}" ]]; then
     exit 1
 fi
 
-# Top-3-frame signature extractor. libFuzzer + ASan stack traces look like:
-#   #0 0x... in <symbol> /path/to/file.c:LINE
-# Awk slices the first 3 lines matching that pattern, then sha1 -> 8 chars.
-extract_signature() {
-    local stderr_file="$1"
-    awk '/^[[:space:]]*#[0-9]+/ { print $0; n++ } n>=3 { exit }' "${stderr_file}" \
-        | sha1sum | cut -c1-8
+# Use the same evidence in the title's key and in the body. Paths above
+# the checkout, addresses, module offsets and build IDs change every run.
+report_frames() {
+    python3 - "$1" <<'PY'
+import re
+import sys
+
+def location(path):
+    path = path.replace("\\", "/")
+    relative = re.search(r"(?:^|/)((?:src|tests)/.*)$", path)
+    return relative[1] if relative else path.rsplit("/", 1)[-1]
+
+runtime = re.compile(
+    r"^(?:fuzzer::|__sanitizer|__interceptor|__asan|__ubsan|__lsan|__msan|"
+    r"__tsan|__libc|__pthread|pthread_|__GI_|__assert|abort\b|raise\b|"
+    r"gsignal\b|_start\b)")
+frames = []
+diagnostic = None
+with open(sys.argv[1], errors="replace") as log:
+    for line in log:
+        # A standalone UBSan diagnostic can have no stack at all.
+        error = re.match(r"^(.+?:\d+)(?::\d+)?: runtime error:", line)
+        if error and not diagnostic:
+            diagnostic = location(error[1]) + " runtime error"
+        frame = re.match(r"^\s*#\d+\s+(?:0x[\da-fA-F]+\s+)?in\s+(.+)", line)
+        if not frame:
+            continue
+        text = re.split(r"\s+\((?:BuildId:|[^()]*\+0x)", frame[1])[0].strip()
+        if runtime.match(text) or re.search(r"/(?:compiler-rt/|libc\.so|libpthread\.so)", text):
+            continue
+        source = re.search(r"\s+(\S+?:\d+)(?::\d+)?$", text)
+        if source:
+            text = text[:source.start()] + " " + location(source[1])
+        if text:
+            frames.append(text)
+        if len(frames) == 3:
+            break
+if frames:
+    print("\n".join(frames))
+elif diagnostic:
+    print(diagnostic)
+PY
 }
 
 next_fixture_num() {
@@ -189,10 +224,11 @@ for crash in "${crashes[@]}"; do
     "${FUZZ_BIN}" -runs=1 -timeout=10 -malloc_limit_mb=2048 "${minimized}" 2>"${replay_stderr}" || true
 
     # Step 3: compute signature.
-    sig="$(extract_signature "${replay_stderr}")"
-    if [[ -z "${sig}" ]]; then
-        sig="nosig"   # fall back if no stack frames were printed
+    frames="$(report_frames "${replay_stderr}")"
+    if [[ -z "${frames}" ]]; then
+        frames="No symbolic stack or diagnostic location. Original input $(sha1sum "${crash}" | cut -c1-12)"
     fi
+    sig="$(printf '%s\n' "${TARGET}" "${kind}" "${frames}" | sha1sum | cut -c1-8)"
     echo "  signature: ${sig}"
 
     # Step 4: issue dedup (opt-in).
@@ -201,10 +237,9 @@ for crash in "${crashes[@]}"; do
                             --search "fuzz crash ${sig} in:title" \
                             --json number --jq 'length' 2>/dev/null || echo 0)"
         if [[ "${existing_count}" -eq 0 ]]; then
-            top3="$(awk '/^[[:space:]]*#[0-9]+/ {print; n++} n>=3 {exit}' "${replay_stderr}")"
             input_hash="$(sha1sum "${minimized}" | cut -c1-12)"
-            body=$(printf 'libFuzzer nightly run at %s produced a %s in fuzz_%s.\n\n- **Seed:** %s\n- **Input hash:** %s\n- **Run ID:** %s\n- **Signature:** %s\n\n## Top 3 stack frames\n\n```\n%s\n```\n\nSee artifact `fuzz-crashes-%s-%s` on the workflow run for the full reproducer.\n' \
-                "${SHA}" "${kind}" "${TARGET}" "${SEED}" "${input_hash}" "${RUN_ID}" "${sig}" "${top3}" "${TARGET}" "${RUN_ID}")
+            body=$(printf 'libFuzzer nightly run at %s produced a %s in fuzz_%s.\n\n- **Seed:** %s\n- **Input hash:** %s\n- **Run ID:** %s\n- **Signature:** %s\n\n## Report location\n\n```\n%s\n```\n\nSee artifact `fuzz-crashes-%s-%s` on the workflow run for the full reproducer.\n' \
+                "${SHA}" "${kind}" "${TARGET}" "${SEED}" "${input_hash}" "${RUN_ID}" "${sig}" "${frames}" "${TARGET}" "${RUN_ID}")
             gh issue create \
                 --label fuzz-crash \
                 --title "Fuzz crash: ${sig} in fuzz_${TARGET}" \

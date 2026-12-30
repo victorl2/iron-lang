@@ -1103,6 +1103,8 @@ typedef struct {
      * (`self.x`) or a method is called on it (`self.m()`): not a use of the
      * object as a whole (E0249 in an `init`, #3241). */
     bool                names_part;
+    /* Receiver written by inference for B.of(v) or B.init(v). */
+    bool                inferred_init;
 } Iron_Ident;
 
 typedef struct {
