@@ -3773,10 +3773,10 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_stdlib_summaries OK"
     )
     add_test(
-        NAME test_borrow_stub
+        NAME test_borrow_stub_smoke
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_stub.sh $<TARGET_FILE:iron>
     )
-    set_tests_properties(test_borrow_stub PROPERTIES
+    set_tests_properties(test_borrow_stub_smoke PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_stub OK"
         TIMEOUT 300
     )
