@@ -2613,6 +2613,8 @@ static const char *prelude_file_module(const char *file) {
     if (len >= 3 && strncmp(base, "ml_", 3) == 0) return "ml";
     if (len >= 6 && strncmp(base, "image_", 6) == 0) return "image";
     if (len >= 6 && strncmp(base, "regex_", 6) == 0) return "regex";
+    if (len >= 7 && strncmp(base, "sqlite_", 7) == 0) return "sqlite";
+    if (len >= 5 && strncmp(base, "time_", 5) == 0) return "time";
     for (int i = 0; k_import_modules[i]; i++)
         if (strlen(k_import_modules[i]) == len && strncmp(k_import_modules[i], base, len) == 0)
             return k_import_modules[i];
@@ -2644,8 +2646,17 @@ static bool visit_import_use(Iron_Visitor *v, Iron_Node *n) {
     switch ((int)n->kind) {
         case IRON_NODE_IDENT: {
             Iron_Ident *id = (Iron_Ident *)n;
+            use_type(uses, id->constraint_name);
             if (id->resolved_sym) use_import(uses, id->resolved_sym);
             else use_type(uses, id->name);
+            break;
+        }
+        case IRON_NODE_ENUM_DECL: {
+            /* The ordinary walk visits an enum's variants but not its
+             * type parameters, whose bounds can require an import. */
+            Iron_EnumDecl *e = (Iron_EnumDecl *)n;
+            for (int i = 0; i < e->generic_param_count; i++)
+                iron_ast_walk(e->generic_params[i], v);
             break;
         }
         case IRON_NODE_CONSTRUCT: use_type(uses, ((Iron_ConstructExpr *)n)->type_name); break;

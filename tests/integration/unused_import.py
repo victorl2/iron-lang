@@ -25,6 +25,16 @@ with tempfile.TemporaryDirectory() as d:
     check('import time\nfunc f(g: func(Timer) -> Void) {}\nfunc main() {}\n')
     check('import io\nfunc main() { val x: FileInfo? = null\n println("{x == null}") }\n')
     check('import websocket\nimport http\nfunc main() { val x: WebSocketMessage? = null }\n', ["http"])
+    for decl in ("func f[T: NetPollable](t: T) {}",
+                 "object Group[T: NetPollable] { val t: T }",
+                 "enum Group[T: NetPollable] { Has(T), None }",
+                 "object Group { func g[T: NetPollable](t: T) {} }"):
+        check("import net\n" + decl + "\nfunc main() {}\n")
+    check("import json\nfunc f[T: JsonEncodable](t: T) {}\nfunc main() {}\n")
+    check("import csv\nfunc f[T: CsvSink](t: T) {}\nfunc main() {}\n")
+    # DbRow comes from sqlite_sql.iron, not the module's first file.
+    check("import sqlite\nobject Trade impl DbRow { val n: Int }\nfunc main() {}\n")
+    check("import sqlite\nfunc f(t: DbRow) {}\nfunc main() {}\n")
     check('import math as m\nfunc main() {}\n', error=True)
     check('import nowhere\nfunc main() {}\n', error=True)
 
