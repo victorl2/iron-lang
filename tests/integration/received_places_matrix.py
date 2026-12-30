@@ -255,6 +255,19 @@ MORE = {
     'turns_given_a_lock_of_the_taker': (GO + LOCKS + 'func both(f: threadsafe func() -> Int) {\n    for k in range(2) parallel {\n        if k == 0 { println("{f()}") } else { println("{peek()}") }\n    }\n}\n' + main_of(NEW + 'put(c, cur)\nboth(func() -> Int { return lgo(c) })'), True),
     'turns_given_a_lock_in_both': (GO + LOCKS + 'func both(f: threadsafe func() -> Int) {\n    for k in range(2) parallel {\n        if k == 0 { println("{f()}") } else { println("{locked()}") }\n    }\n}\n' + main_of(NEW + 'put(c, cur)\nboth(func() -> Int { return lgo(c) })'), False),
     'turns_of_a_channel_a_callee_fills': (GO + 'val CHAN = shared Channel[shared Acc](2)\nfunc load() { CHAN.send(cur) }\n' + main_of('load()\nfor k in range(2) parallel {\n    if k == 0 { println("{go(CHAN)}") } else { println("{peek()}") }\n}'), True),
+    'turns_in_a_helper_that_locks': (GO + LOCKS + 'func withl(f: func() -> Int) -> Int {\n    val k = GL.lock()\n    return f()\n}\n' + main_of(NEW + 'put(c, cur)\nfor k in range(2) parallel {\n    if k == 0 { println("{withl(func() -> Int { return go(c) })}") } else { println("{withl(func() -> Int { return peek() })}") }\n}'), False),
+    'turns_with_a_lock_around_a_task': (GO + LOCKS + main_of(NEW + 'put(c, cur)\nfor k in range(2) parallel {\n    if k == 0 {\n        val g = GL.lock()\n        val t = spawn("t") { return go(c) }\n        println("{await t}")\n    } else {\n        val g = GL.lock()\n        println("{peek()}")\n    }\n}'), False),
+    'given_kept_in_a_var': (GO + 'func both1(f: func() -> Int) {\n    var g = f\n    val t = spawn("t") { return peek() }\n    println("{g()} {await t}")\n}\n' + GIVEN2 + main_of(NEW + 'put(c, cur)\nboth1(func() -> Int { return go(c) })'), True),
+    'given_kept_in_a_var_new': (GO + 'func both1(f: func() -> Int) {\n    var g = f\n    val t = spawn("t") { return peek() }\n    println("{g()} {await t}")\n}\n' + GIVEN2 + main_of(NEW + 'put(c, cur)\nboth1(func() -> Int { return 3 })'), False),
+    'given_out_of_a_var': (GO + 'func one() -> Int { return 1 }\n' + GIVEN2 + main_of(NEW + 'put(c, cur)\nvar g: func() -> Int = one\nval z = g()\ng = func() -> Int { return go(c) }\nboth(g, peek)'), True),
+    'given_out_of_a_var_new': (GO + 'func one() -> Int { return 1 }\nfunc two() -> Int { return 2 }\n' + GIVEN2 + main_of(NEW + 'put(c, cur)\nvar g: func() -> Int = one\nval z = g()\ng = two\nboth(g, peek)'), False),
+    'given_a_var_beside_the_task': (GO + 'func both1(f: threadsafe func() -> Int) {\n    var g = f\n    val t = spawn("t") { return f() }\n    g = peek\n    println("{g()} {await t}")\n}\n' + GIVEN2 + main_of(NEW + 'put(c, cur)\nboth1(func() -> Int { return go(c) })'), True),
+    'each_task_awaited_in_a_sum': (GO + START + main_of(STARTED + 'var s = 0\nfor t in ts { s = s + (await t) }\nprintln("{s} {peek()}")'), False),
+    'each_task_awaited_in_a_condition': (GO + START + main_of(STARTED + 'for t in ts { if (await t) > 3 { println("x") } }\nprintln("{peek()}")'), False),
+    'each_task_awaited_before_a_continue': (GO + START + main_of(STARTED + 'for t in ts {\n    val r = await t\n    if r == 0 { continue }\n    println("{r}")\n}\nprintln("{peek()}")'), False),
+    'tasks_awaited_after_a_continue': (GO + START + main_of(STARTED + 'for i in range(ts.len()) {\n    if i == 0 { continue }\n    println("{await ts[i]}")\n}\nprintln("{peek()}")'), True),
+    'tasks_awaited_after_an_and': (GO + START + main_of(STARTED + 'for i in range(ts.len()) {\n    if i > 5 and (await ts[i]) > 0 { println("x") }\n}\nprintln("{peek()}")'), True),
+    'each_task_awaited_with_no_list': (GO + START + main_of(NEW + 'put(c, cur)\nval l = [c]\nfor t in l.map(start) { println("{await t}") }\nprintln("{peek()}")'), False),
     'ends_with_the_callee': (GO + f'func start({CH}) {{\n    val w = spawn("w") {{ return go(ch) }}\n}}\n' + main_of(NEW + 'put(c, cur)\nstart(c)\nprintln("{peek()}")'), False),
 }
 
@@ -288,9 +301,9 @@ UNPROVEN = (
     'function_in_a_field.*write*.new',
     # Which lock a callee takes is not known to its caller.
     'turns_under_a_lock_of_a_callee',
-    'turns_with_a_lock_in_both_callees', 'turns_given_a_lock_in_both',
+    'turns_with_a_lock_in_both_callees', 'turns_given_a_lock_in_both', 'turns_in_a_helper_that_locks',
     # Nor is a lock that is reached through a value.
-    'turns_under_a_lock_of_a_field', 'turns_under_a_lock_by_its_index',
+    'turns_under_a_lock_of_a_field', 'turns_under_a_lock_by_its_index', 'turns_with_a_lock_around_a_task',
     # A channel of a global may carry any object of its type.
     'turns_of_a_global_service',
     # A task counts as left where its handle ends, though that end waits for it.
@@ -316,14 +329,17 @@ UNPROVEN = (
 )
 
 
-# Of the turns, those that only the checked modes refuse: both sides may be under
-# a lock, which is not followed into a callee nor known by every name, or nothing
-# in the function shows that a global's object is put on the channel.
+# Of the turns, those that only the checked modes refuse: a callee takes a lock,
+# which is not followed, or runs a function it is given, a lock is not known by a
+# name or stands around a lambda or a task, or nothing in the function shows that
+# a global's object is put on the channel.
 CHECKED_ONLY = (
-    'turns_under_a_lock_of_a_callee', 'turns_with_a_lock_in_both_callees', 'turns_under_a_lock_of_a_field',
-    'turns_under_a_lock_by_its_index', 'turns_given_a_lock_in_both', 'turns_of_a_global_service',
-    'global_channel_turns', 'turns_of_a_channel_a_callee_fills', 'turns.function_returns_it.*.new',
-    'turns.function_returns_it_there.*.new',
+    'turns.given_function.*', 'turns.given_lambda.*', 'turns.function_of_the_channel.*', 'turns.function_returns_it.*',
+    'turns.function_returns_it_there.*', 'turns.own_lock_by_guard.*', 'turns.channel_put_in_a_lock.*',
+    'turns_under_a_lock_a_lambda_is_given', 'turns_under_a_lock_of_a_callee', 'turns_of_a_global_service',
+    'global_channel_turns', 'turns_of_a_channel_a_callee_fills', 'given_to_turns.*', 'turns_given_a_lock_*',
+    'turns_with_a_lock_*', 'turns_beside_another_lock', 'turns_under_a_lock_of_a_field', 'turns_under_a_lock_by_its_index',
+    'turns_in_a_helper_that_locks', 'turns_with_a_lock_around_a_task',
 )
 
 

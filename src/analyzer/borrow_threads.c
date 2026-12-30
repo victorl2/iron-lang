@@ -4138,6 +4138,7 @@ typedef struct {
     const Iron_Node *list;    /* the declaration of `ts` */
     int  named, waits;        /* uses of the list; those that take its length or await one task */
     bool other;               /* the loop is left early, or gives its variable something else */
+    bool by_index;            /* `for i in range(ts.len())` */
     bool in_loop;
 } AwaitsAll;
 
@@ -4147,7 +4148,7 @@ static bool names_node(const Iron_Node *x, const Iron_Node *decl) { return x && 
 static bool awaits_turn(const AwaitsAll *k, const Iron_Node *n) {
     if (!n || n->kind != IRON_NODE_AWAIT) return false;
     const Iron_Node *h = ((const Iron_AwaitExpr *)n)->handle;
-    if (names_node(k->loop->iterable, k->list)) return names_node(h, (const Iron_Node *)k->loop);
+    if (!k->by_index) return names_node(h, (const Iron_Node *)k->loop);
     return h && h->kind == IRON_NODE_INDEX && names_node(((const Iron_IndexExpr *)h)->object, k->list) &&
            names_node(((const Iron_IndexExpr *)h)->index, (const Iron_Node *)k->loop);
 }
@@ -4163,7 +4164,7 @@ static bool awaits_all_visit(Iron_Visitor *v, Iron_Node *n) {
     }
     if (awaits_turn(k, n) && ((const Iron_AwaitExpr *)n)->handle->kind == IRON_NODE_INDEX) k->waits++;
     if (!k->in_loop) return true;
-    if (n->kind == IRON_NODE_RETURN || n->kind == IRON_NODE_BREAK || n->kind == IRON_NODE_CONTINUE ||
+    if (n->kind == IRON_NODE_RETURN || n->kind == IRON_NODE_BREAK ||
         (n->kind == IRON_NODE_UNARY && (int)((const Iron_UnaryExpr *)n)->op == IRON_TOK_TRY))
         k->other = true;
     if (n->kind == IRON_NODE_ASSIGN && names_node(((const Iron_AssignStmt *)n)->target, (const Iron_Node *)k->loop)) k->other = true;
@@ -4181,6 +4182,13 @@ static bool always_awaits(const AwaitsAll *k, const Iron_Node *n) {
     if (!n || awaits_turn(k, n)) return n != NULL;
     if (n->kind == IRON_NODE_VAL_DECL) return always_awaits(k, ((const Iron_ValDecl *)n)->init);
     if (n->kind == IRON_NODE_ASSIGN) return always_awaits(k, ((const Iron_AssignStmt *)n)->value);
+    if (n->kind == IRON_NODE_IF) return always_awaits(k, ((const Iron_IfStmt *)n)->condition);
+    if (n->kind == IRON_NODE_UNARY) return always_awaits(k, ((const Iron_UnaryExpr *)n)->operand);
+    if (n->kind == IRON_NODE_BINARY) {
+        const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)n;
+        bool both = b->op != (Iron_OpKind)IRON_TOK_AND && b->op != (Iron_OpKind)IRON_TOK_OR;
+        return always_awaits(k, b->left) || (both && always_awaits(k, b->right));
+    }
     Iron_Node *const *parts = NULL;
     int count = 0;
     if (n->kind == IRON_NODE_INTERP_STRING) {
@@ -4198,7 +4206,12 @@ static bool always_awaits(const AwaitsAll *k, const Iron_Node *n) {
     return false;
 }
 
-/* `val ts = cs.map(start)`, and the loop awaits every task of `ts`, which
+static bool continue_visit(Iron_Visitor *v, Iron_Node *n) {
+    *(bool *)v->ctx |= n->kind == IRON_NODE_CONTINUE;
+    return true;
+}
+
+/* `val ts = cs.map(start)`, or `for t in cs.map(start)`, and the loop awaits every task of `ts`, which
  * nothing else in the function has. */
 static bool awaits_all(const Window *w, const Iron_ForStmt *loop) {
     if (!w->start || !iron_borrow_element_call(w->start) || strcmp(((const Iron_MethodCallExpr *)w->start)->method, "map") != 0) return false;
@@ -4214,15 +4227,19 @@ static bool awaits_all(const Window *w, const Iron_ForStmt *loop) {
         if (!mc->method || strcmp(mc->method, "len") != 0) return false;
         of = mc->object;
     }
-    const Iron_Node *d = of ? iron_flow_ident_binding(of).decl : NULL;
+    const Iron_Node *d = of && of != w->start ? iron_flow_ident_binding(of).decl : NULL;
     const Iron_Node *init = !d ? NULL : d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init
                                       : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init : NULL;
-    if (init != w->start) return false;
-    AwaitsAll k = { .loop = loop, .list = d };
+    if (init != w->start && loop->iterable != w->start) return false;
+    AwaitsAll k = { .loop = loop, .list = d, .by_index = of != loop->iterable };
     const Iron_Block *body = (const Iron_Block *)loop->body;
-    bool every = false;
-    for (int i = 0; !every && i < body->stmt_count; i++) every = always_awaits(&k, body->stmts[i]);
-    if (!every) return false;
+    bool every = false, skipped = false;
+    Iron_Visitor early = { &skipped, continue_visit, NULL };
+    for (int i = 0; !every && i < body->stmt_count; i++) {
+        every = always_awaits(&k, body->stmts[i]);
+        if (!every) iron_ast_walk(body->stmts[i], &early);   /* (a turn that ends before the `await`) */
+    }
+    if (!every || skipped) return false;
     Iron_Visitor v = { &k, awaits_all_visit, awaits_all_post };
     iron_ast_walk((Iron_Node *)w->c->fn->decl, &v);
     return !k.other && k.named == k.waits;
