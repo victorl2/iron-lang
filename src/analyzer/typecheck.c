@@ -5061,6 +5061,30 @@ static bool annotation_mentions(const Iron_Node *n, const char *name) {
            annotation_mentions(a->array_elem_ann, name);
 }
 
+/* A fixed payload gives its argument a context even when there is no
+ * expected instance of the enum. */
+static bool enum_payload_fixed(const Iron_EnumDecl *ed, const Iron_Node *ann) {
+    for (int i = 0; i < ed->generic_param_count; i++) {
+        const Iron_Ident *gp = (const Iron_Ident *)ed->generic_params[i];
+        if (gp && gp->name && annotation_mentions(ann, gp->name)) return false;
+    }
+    return true;
+}
+
+static bool enum_argument_fits(TypeCtx *ctx, Iron_EnumConstruct *ec, int j,
+                               Iron_Type *pt, Iron_Type *arg) {
+    if (!pt || !arg || arg->kind == IRON_TYPE_ERROR || pt->kind == IRON_TYPE_ERROR)
+        return false;
+    if (types_assignable(pt, arg) || is_int_literal_narrowing(pt, arg, ec->args[j]))
+        return true;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "argument %d to %s.%s: expected %s but got %s",
+             j + 1, ec->enum_name, ec->variant_name,
+             iron_type_to_string(pt, ctx->arena), iron_type_to_string(arg, ctx->arena));
+    emit_error(ctx, IRON_ERR_ARG_TYPE, ec->span, msg, NULL);
+    return false;
+}
+
 /* May the type parameter `gi` of enum `ed` be Void? Only when every
  * variant that uses it has it as its whole payload (`Ok(T)`): that variant
  * then carries nothing and is built as `Ok()`. A use such as `Pair(T, Int)`,
@@ -16575,8 +16599,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         iron_scope_define(gen_scope, ctx->arena, gsym);
                     }
                 }
-                ctx->global_scope = gen_scope;
-
                 Iron_Type *exp_inst = ctx->enum_construct_expected;
                 ctx->enum_construct_expected = NULL;
                 bool use_exp = exp_inst && exp_inst->kind == IRON_TYPE_ENUM &&
@@ -16587,14 +16609,18 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 bool exp_fits = use_exp;
                 /* Type-check args and infer generic type params */
                 for (int j = 0; j < ec->arg_count; j++) {
-                    Iron_Type *ept = use_exp ? exp_inst->enu.variant_payload_types[vi][j] : NULL;
+                    /* Only the payload annotation sees the enum parameters.
+                     * E in Result.Err(E.Code(9)) belongs to the caller. */
+                    ctx->global_scope = gen_scope;
+                    Iron_Node *ann = ev->payload_type_anns[j];
+                    Iron_Type *expected = resolve_type_annotation(ctx, ann);
+                    ctx->global_scope = saved_gen;
+                    Iron_Type *ept = use_exp ? exp_inst->enu.variant_payload_types[vi][j]
+                                           : enum_payload_fixed(ed, ann) ? expected : NULL;
                     Iron_Type *arg_t = ept ? check_expected(ctx, &ec->args[j], ept, "the element", false)
                                            : check_expr(ctx, ec->args[j]);
-                    if (use_exp && (!ept || !arg_t || arg_t->kind == IRON_TYPE_ERROR ||
-                                    !types_assignable(ept, arg_t)))
+                    if (ept && !enum_argument_fits(ctx, ec, j, ept, arg_t))
                         exp_fits = false;
-                    Iron_Type *expected = resolve_type_annotation(
-                        ctx, ev->payload_type_anns[j]);
                     /* If expected is GENERIC_PARAM, map it to arg_t */
                     if (expected && expected->kind == IRON_TYPE_GENERIC_PARAM) {
                         for (int gi = 0; gi < ed->generic_param_count; gi++) {
@@ -16640,7 +16666,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         }
                     }
                 }
-                ctx->global_scope = saved_gen;
                 /* Every argument fits the expected instance's payload: it is
                  * that instance (`Mb.So(null)` where an Mb[Int?] is expected,
                  * not an Mb[Null]). */
@@ -16815,20 +16840,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                  * lambda) and accepts what a parameter of that type would:
                  * an implementor for an interface payload (#261). */
                 Iron_Type *arg_t = check_expected(ctx, &ec->args[j], ptypes ? ptypes[j] : NULL, "the element", false);
-                if (ptypes && ptypes[j] && arg_t &&
-                    arg_t->kind != IRON_TYPE_ERROR && ptypes[j]->kind != IRON_TYPE_ERROR) {
-                    if (!iron_type_equals(arg_t, ptypes[j]) &&
-                        !types_assignable(ptypes[j], arg_t) &&
-                        !is_int_literal_narrowing(ptypes[j], arg_t, ec->args[j])) {
-                        char msg[256];
-                        snprintf(msg, sizeof(msg),
-                                 "argument %d to %s.%s: expected %s but got %s",
-                                 j + 1, ec->enum_name, ec->variant_name,
-                                 iron_type_to_string(ptypes[j], ctx->arena),
-                                 iron_type_to_string(arg_t, ctx->arena));
-                        emit_error(ctx, IRON_ERR_ARG_TYPE, ec->span, msg, NULL);
-                    }
-                }
+                if (ptypes) enum_argument_fits(ctx, ec, j, ptypes[j], arg_t);
             }
             ec->resolved_type = enum_type;
             result = enum_type;
