@@ -6408,7 +6408,7 @@ static const char *callee_label(const Iron_Node *d, char *buf, size_t n) {
 static bool is_task(const Iron_Node *n);
 static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
                                  bool block);
-static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, bool block,
+static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, const Iron_Node *block,
                         const char *who, const char *act, const char *name, const char *here);
 
 static void check_call_globals(Ctx *c, const Iron_Node *call) {
@@ -6548,7 +6548,7 @@ static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node 
     }
 
     if (c->turn) {
-        turn_callee(c, call, s, block, who, act, name, here);
+        turn_callee(c, call, s, block ? callee : NULL, who, act, name, here);
         return;
     }
 
@@ -6835,15 +6835,17 @@ static bool turn_open(const Ctx *c, unsigned open, bool is_write) {
 }
 
 /* The same for the global `g` of the summary `s` of a function that runs at
- * `call`: there, or at a time the body does not show (a `drop` or `copy`
- * block, a function that is only named, a lambda bound outside the loop). */
-static bool turn_callee_open(const Ctx *c, const Iron_Node *call, bool block, const Iron_BorrowSummary *s,
+ * `call`: there, or at a time the body does not show (a function that is
+ * only named, a lambda bound outside the loop). `block`: it is that `drop` or
+ * `copy` block, NULL for a call. */
+static bool turn_callee_open(const Ctx *c, const Iron_Node *call, const Iron_Node *block, const Iron_BorrowSummary *s,
                              const Iron_BorrowGlobal *g, bool is_write) {
     const Iron_LockPlaces *places = c->turn->places;
     if (!places) return true;
     unsigned bits = s->declared ? IRON_OPEN_ALL : g->open;
-    bool later = block || c->only_named > 0 || arrlen(c->bound_active) > 0;
+    bool later = c->only_named > 0 || arrlen(c->bound_active) > 0;
     return turn_open(c, later ? iron_lock_places_open_later(places, bits)
+                        : block ? iron_lock_places_open_block(places, call, c->block_reads, block, bits)
                               : iron_lock_places_open(places, call, bits), is_write);
 }
 
@@ -6879,7 +6881,7 @@ static void turn_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Span 
 
 /* The globals a function a turn runs writes under another name, where every
  * turn has the same object (#3788). */
-static void turn_callee_renamed(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, bool block,
+static void turn_callee_renamed(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, const Iron_Node *block,
                                 const char *who, const char *act, const char *name, const char *here) {
     char in[240], msg[800];
     Iron_Span none;
@@ -6902,7 +6904,7 @@ static void turn_callee_renamed(Ctx *c, const Iron_Node *call, const Iron_Borrow
 }
 
 /* A function a turn runs, by its summary. */
-static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, bool block,
+static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, const Iron_Node *block,
                         const char *who, const char *act, const char *name, const char *here) {
     TurnPass *t = c->turn;
     if (s->incomplete || s->runs_unknown || s->unfollowed_call || s->reads_globals || s->writes_globals)
