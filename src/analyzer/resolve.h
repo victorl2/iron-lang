@@ -23,6 +23,13 @@ bool iron_builtin_type_without_symbol(const char *name);
 bool iron_is_stdlib_module(const char *name);
 bool iron_file_matches_module(const char *filename, const char *module, const char *root);
 
+/* Before merging patches or attaching methods, leave conflicting objects
+ * out of the program. The diagnostic survives generic resolution rounds. */
+void iron_reject_library_redeclarations(Iron_Program *program, Iron_Arena *arena,
+                                        Iron_DiagList *diags);
+
+bool iron_object_rejected(const Iron_Program *program, const char *name);
+
 /* Run name resolution on the given program.
  * Builds scope tree, populates symbol tables, and sets resolved_sym on all
  * Iron_Ident nodes.

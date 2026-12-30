@@ -1,0 +1,6 @@
+enum Opt[T] { None, Some(T) }
+enum N[T] { Leaf(T), More(N[Opt[T]]) }
+func main() {
+    val a: N[Int] = N.Leaf(1)
+    println("ok")
+}

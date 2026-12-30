@@ -54,6 +54,11 @@ typedef struct Iron_StubBorrow {
     void (*finish)(void *ctx, FILE *out, const char *pkg_name);
 } Iron_StubBorrow;
 
+/* One global (Iron_ValDecl or Iron_VarDecl) as a stub declares it: its type,
+ * and its value when that is a whole number. False, and nothing is written,
+ * when its type is not known. */
+bool iron_print_stub_global(FILE *out, Iron_Node *global, bool is_pub);
+
 /* The same, with the stamp and summary of every function above its
  * signature and the format version on the second line. NULL `borrow` is
  * iron_print_pub_stubs. */

@@ -81,6 +81,9 @@ typedef struct Iron_Type {
             /* Map[K, V]: the value type (elem is the key type). NULL for
              * every other object type. */
             struct Iron_Type          *elem2;
+            /* The items type of a shared [T, unordered] handle. Its
+             * __RcList[T] declaration is shared with ordered lists. */
+            struct Iron_Type          *unordered_items;
         } object;
 
         /* IRON_TYPE_INTERFACE */
