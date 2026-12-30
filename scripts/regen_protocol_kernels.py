@@ -56,7 +56,7 @@ def main():
     args = parser.parse_args()
     ironc = args.ironc.resolve()
     kernels = Path(__file__).resolve().parents[1] / "src/stdlib/kernels"
-    for source in sorted(kernels.glob("*.iron")):
+    for source in [*sorted(kernels.glob("*.iron")), kernels.parents[1] / "runtime/ryu.iron"]:
         # Compile a relative path to keep diagnostic sites independent of
         # the workstation. Archive mode omits the executable prelude.
         with tempfile.TemporaryDirectory() as tmp:

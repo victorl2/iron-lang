@@ -120,7 +120,20 @@ depth is missing
 - `r.is_ok()` and `r.is_err()` are the only other methods. There is no `unwrap`, `map` or `map_err`.
 - To ignore a `Result` on purpose, write `val _ = f()`. A call on a line of its own that drops one warns (`W0620`).
 
+<!-- unreleased -->
 ```iron
+import io
+
+func main() {
+    IO.write_file("/tmp/iron_card.txt", "one\ntwo\n").expect("/tmp can be written")
+    val lines = IO.read_lines("/tmp/iron_card.txt").expect("it was written above")
+    val _ = IO.remove("/tmp/iron_card.txt")
+    println("{lines.len()} {"x".to_int_or(-1)} {IO.read_file("/none").value_or("no file")}")
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import io
 
 func main() {
@@ -130,6 +143,7 @@ func main() {
     println("{lines.len()} {"x".to_int_or(-1)} {IO.read_file("/none").value_or("no file")}")
 }
 ```
+-->
 
 ```output
 2 -1 no file

@@ -13979,6 +13979,159 @@ static void find_first_lanes(IronLIR_Module *module) {
     }
 }
 
+/* A readonly receiver is a snapshot, even with the checker off (#3575).
+ * Read a large receiver through a const pointer only if its method cannot
+ * run user code, write through another name or make the address observable.
+ * Leave the keeps and the order of evaluation chosen by lowering intact. */
+static bool receiver_read(const IronLIR_Instr *in) {
+    switch ((int)in->kind) {
+        case IRON_LIR_CONST_INT: case IRON_LIR_CONST_FLOAT: case IRON_LIR_CONST_BOOL:
+        case IRON_LIR_ADD: case IRON_LIR_SUB: case IRON_LIR_MUL: case IRON_LIR_DIV: case IRON_LIR_MOD:
+        case IRON_LIR_EQ: case IRON_LIR_NEQ: case IRON_LIR_LT: case IRON_LIR_LTE:
+        case IRON_LIR_GT: case IRON_LIR_GTE: case IRON_LIR_AND: case IRON_LIR_OR:
+        case IRON_LIR_SHL: case IRON_LIR_SHR: case IRON_LIR_BAND: case IRON_LIR_BOR:
+        case IRON_LIR_BXOR: case IRON_LIR_NEG: case IRON_LIR_NOT: case IRON_LIR_BNOT:
+        case IRON_LIR_GET_FIELD: case IRON_LIR_GET_INDEX: case IRON_LIR_CAST:
+        case IRON_LIR_LOAD: case IRON_LIR_FUNC_REF:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool receiver_scalar(const Iron_Type *t) {
+    return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL);
+}
+
+static bool large_receiver_reader(IronLIR_Func *fn) {
+    if (!fn->is_user_method || !fn->is_readonly || fn->is_mut_receiver_method ||
+        fn->is_extern || fn->is_library_decl || fn->param_is_lent || fn->param_lends_source ||
+        fn->param_count == 0 || !fn->block_count || !fn->params[0].name ||
+        strcmp(fn->params[0].name, "self") != 0 || !receiver_scalar(fn->return_type) ||
+        view_pin_of_implementor(fn)) return false;
+    const Iron_Type *t = fn->params[0].type;
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
+    for (int i = 1; i < fn->param_count; i++)
+        if (!receiver_scalar(fn->params[i].type) || (fn->param_is_var && fn->param_is_var[i]))
+            return false;
+    /* Count at least four machine words before changing the calling
+     * convention. A list has its pointer and two counts. */
+    size_t bytes = 0;
+    for (int i = 0; i < t->object.decl->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)t->object.decl->fields[i];
+        const Iron_Type *ft = f->resolved_type ? f->resolved_type : f->field_type_cached;
+        if (!ft) return false;
+        size_t count = 1;
+        if (ft->kind == IRON_TYPE_ARRAY) {
+            if (ft->array.size < 0) bytes += 24;
+            count = ft->array.size < 0 ? 0 : (size_t)ft->array.size;
+            ft = ft->array.elem;
+        }
+        if (!receiver_scalar(ft)) return false;
+        switch ((int)ft->kind) {
+            case IRON_TYPE_BOOL: case IRON_TYPE_INT8: case IRON_TYPE_UINT8: bytes += count; break;
+            case IRON_TYPE_INT16: case IRON_TYPE_UINT16: bytes += 2 * count; break;
+            case IRON_TYPE_INT32: case IRON_TYPE_UINT32: case IRON_TYPE_FLOAT32: bytes += 4 * count; break;
+            default: bytes += 8 * count; break;
+        }
+    }
+    if (bytes < 32) return false;
+    for (int b = 0; b < fn->block_count; b++) {
+        IronLIR_Block *block = fn->blocks[b];
+        for (int i = 0; i < block->instr_count; i++) {
+            IronLIR_Instr *in = block->instrs[i];
+            if (in->kind == IRON_LIR_RETURN || in->kind == IRON_LIR_JUMP || in->kind == IRON_LIR_BRANCH)
+                continue;
+            if (!receiver_read(in)) return false;
+        }
+    }
+    return true;
+}
+
+/* A parameter already names the value passed to the call. A load can
+ * name its slot only when the evaluation of the following arguments
+ * cannot have changed that slot. Do not chase a field or an element. */
+static bool receiver_still_here(IronLIR_Func *fn, IronLIR_Block *block, int at, IronLIR_Func *reader) {
+    IronLIR_Instr *call = block->instrs[at];
+    if (call->call.arg_count != reader->param_count || call->call.self_by_addr ||
+        call->call.self_through_handle || call->call.args_by_addr) return false;
+    IronLIR_ValueId v = call->call.args[0];
+    if (!iron_type_equals(bce_value_type(fn, v), reader->params[0].type)) return false;
+    IronLIR_Instr *def = v < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[v] : NULL;
+    if (!def) return v > 0 && v <= (IronLIR_ValueId)fn->param_count;
+    /* A call result has its own variable, kept below even if the call
+     * could otherwise be written inline as a C expression. */
+    if (def->kind == IRON_LIR_CALL) return true;
+    if (def->kind != IRON_LIR_LOAD || !slot_is_own_variable(fn, def->load.ptr, false)) return false;
+    for (int i = at - 1; i >= 0; i--) {
+        if (block->instrs[i] == def) return true;
+        if (!receiver_read(block->instrs[i])) return false;
+    }
+    return false;
+}
+
+static bool *lent_receiver_flags(Iron_Arena *arena, int count) {
+    bool *flags = iron_arena_alloc(arena, (size_t)count * sizeof(bool), _Alignof(bool));
+    if (!flags) iron_oom_abort("lir_optimize.c: lent receiver");
+    memset(flags, 0, (size_t)count * sizeof(bool));
+    flags[0] = true;
+    return flags;
+}
+
+static void lend_readonly_receivers(IronLIR_Module *module) {
+    if (g_archive_abi) return;
+    struct { char *key; IronLIR_Func *value; } *readers = NULL;
+    for (int i = 0; i < module->func_count; i++) {
+        IronLIR_Func *fn = module->funcs[i];
+        if (large_receiver_reader(fn)) shput(readers, (char *)fn->name, fn);
+    }
+    if (!readers) return;
+
+    /* One signature for all calls. Drop a candidate if its name escapes
+     * as a function value or one of its callers needs a snapshot. */
+    typedef struct { IronLIR_Instr *call; const char *name; } ReaderCall;
+    ReaderCall *calls = NULL;
+    for (int f = 0; f < module->func_count; f++) {
+        IronLIR_Func *fn = module->funcs[f];
+        for (int b = 0; b < fn->block_count; b++) {
+            IronLIR_Block *block = fn->blocks[b];
+            for (int i = 0; i < block->instr_count; i++) {
+                IronLIR_Instr *in = block->instrs[i];
+                IronLIR_Operands ops = iron_lir_operands(in);
+                if (in->kind == IRON_LIR_CALL) {
+                    const char *name = call_callee_name(fn, in);
+                    IronLIR_Func *reader = name ? shget(readers, name) : NULL;
+                    if (reader) {
+                        if (receiver_still_here(fn, block, i, reader)) arrput(calls, ((ReaderCall){ in, name }));
+                        else shdel(readers, name);
+                    }
+                    ops.index = ops.count;  /* only the arguments can escape */
+                } else if (in->kind == IRON_LIR_MAKE_CLOSURE && in->make_closure.lifted_func_name) {
+                    shdel(readers, in->make_closure.lifted_func_name);
+                }
+                IronLIR_ValueId v;
+                while (iron_lir_next_operand(&ops, &v)) {
+                    if (v >= (IronLIR_ValueId)arrlen(fn->value_table)) continue;
+                    IronLIR_Instr *def = fn->value_table[v];
+                    if (def && def->kind == IRON_LIR_FUNC_REF && def->func_ref.func_name)
+                        shdel(readers, def->func_ref.func_name);
+                }
+            }
+        }
+    }
+    for (ptrdiff_t i = 0; i < arrlen(calls); i++) {
+        IronLIR_Instr *in = calls[i].call;
+        IronLIR_Func *reader = shget(readers, calls[i].name);
+        if (!reader) continue;
+        if (!reader->param_is_lent)
+            reader->param_is_lent = lent_receiver_flags(module->arena, reader->param_count);
+        in->call.args_by_addr = lent_receiver_flags(module->arena, in->call.arg_count);
+        in->call.lends_source = true;  /* the value lent needs a place in C */
+    }
+    arrfree(calls);
+    shfree(readers);
+}
+
 bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
                       Iron_Arena *arena, bool dump_passes, bool skip_new_passes,
                       bool elision_enabled) {
@@ -14174,6 +14327,7 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
     }
 
     drop_plain_dispatch_calls(module);
+    if (elision_enabled && !lir_pass_skipped("receiver")) lend_readonly_receivers(module);
     if (!skip_new_passes && !lir_pass_skipped("firstlane")) {
         find_first_lanes(module);
         optimize_verify_or_die(module, arena, "first-lane", verify_baseline);
