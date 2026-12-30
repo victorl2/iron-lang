@@ -388,8 +388,67 @@ MORE = {
 }
 
 
+# The ways for the holder `c` to get to code that has it under another name:
+# (what is declared, what runs before the task). `PUT` is what that code does
+# with the holder `h`: publish the object, or only read it.
+ROUTES = {
+    'init': ('object Reg {\n    val k: Int\n    init(h: shared Holder) {\n        self.k = 1\n        PUT\n    }\n}\n',
+             'val r = Reg(c)\nprintln("{r.k}")'),
+    'init_shared': ('object Reg {\n    val k: Int\n    init(h: shared Holder) {\n        self.k = 1\n        PUT\n    }\n}\n',
+                    'val r = shared Reg(c)\nprintln("{r.k}")'),
+    'init_named': ('object Reg {\n    val k: Int\n    init of(h: shared Holder) {\n        self.k = 1\n        PUT\n    }\n}\n',
+                   'val r = Reg.of(c)\nprintln("{r.k}")'),
+    'init_patched': ('object Tag {\n    var v: Int\n    init() { self.v = 1 }\n}\npatch object Tag {\n    init reg(h: shared Holder) {\n        self.v = 3\n        PUT\n    }\n}\n',
+                     'val r = Tag.reg(c)\nprintln("{r.v}")'),
+    'init_keeps': ('object Reg {\n    val h: shared Holder\n    init(h: shared Holder) { self.h = h }\n'
+                   '    func go() {\n        val h = self.h\n        PUT\n    }\n}\n',
+                   'var r = Reg(c)\nr.go()'),
+    'init_in_list': ('object Reg {\n    val k: Int\n    init(h: shared Holder) {\n        self.k = 1\n        PUT\n    }\n}\n',
+                     'val r = [Reg(c)]\nprintln("{r.len()}")'),
+    'recursion': ('func down(h: shared Holder, n: Int) {\n    if n > 0 { down(h, n - 1) }\n    PUT\n}\n', 'down(c, 3)'),
+    'recursion_of_two': ('func ping(h: shared Holder, n: Int) {\n    if n > 0 { pong(h, n - 1) }\n}\n'
+                         'func pong(h: shared Holder, n: Int) {\n    PUT\n    ping(h, n)\n}\n', 'ping(c, 3)'),
+    'map': ('', 'var m = Map[Int, shared Holder]()\nm.put(1, c)\nval h = m.get(1)\nif h != null { PUT }'),
+    'map_loop': ('', 'var m = Map[Int, shared Holder]()\nm.put(1, c)\nfor h in m.values() { PUT }'),
+    'map_or': ('', 'val m = Map[Int, shared Holder]()\nval h = m.get_or(1, c)\nPUT'),
+    'channel': ('', 'val m = Channel[shared Holder](2)\nm.send(c)\nval h: shared Holder = m.recv()\nPUT'),
+    'channel_shared': ('', 'val m = shared Channel[shared Holder](2)\nm.send(c)\nval h: shared Holder = m.recv()\nPUT'),
+    'lock': ('', 'val m = Mutex[shared Holder](c)\nval g = m.lock()\nval h = g.get()\nPUT'),
+    'generic': ('object Bx[T] {\n    var x: T\n    init(x: T) { self.x = x }\n}\n', 'val b = Bx[shared Holder](c)\nval h = b.x\nPUT'),
+    'tuple': ('', 'val (h, n) = (c, 1)\nprintln("{n}")\nPUT'),
+    'enum': ('enum Has {\n    One(shared Holder),\n    Two\n}\n', 'val e = Has.One(c)\nmatch e {\n    Has.One(h) -> { PUT }\n    else -> { }\n}'),
+    'match_value': ('', 'val h = match c.a.v {\n    1 -> c\n    else -> c\n}\nPUT'),
+    'lambda_called': ('', 'val f = func() { val h = c\n    PUT }\nf()'),
+    'lambda_kept': ('object Cb {\n    val f: func() -> Void\n    init(f: func() -> Void) { self.f = f }\n}\n',
+                    'val k = Cb(func() { val h = c\n    PUT })\nk.f()'),
+    'list_lambda': ('', 'val l = [c]\nl.forEach(func(h: shared Holder) { PUT })'),
+    'list_lambda_map': ('', 'val l = [c]\nval n = l.map(func(h: shared Holder) -> Int {\n    PUT\n    return 1\n})\nprintln("{n.len()}")'),
+    'list_function': ('func each(h: shared Holder) { PUT }\n', 'val l = [c]\nl.forEach(each)'),
+    'list_filter': ('', 'val l = [c]\nval k = l.filter(func(h: shared Holder) -> Bool { return true })\nfor h in k { PUT }'),
+}
+# Correct programs whose task or function works through one more of these.
+WORKS = {
+    'work_map': 'object Wk {\n    var m: Map[Int, shared Acc]\n    init() { self.m = Map[Int, shared Acc]() }\n    func run() -> Int {\n'
+                '        self.m.put(1, shared Acc(1))\n        val s = self.m.get(1)\n        if s != null { s.v += 1 }\n        return 1\n    }\n}\n',
+    'work_function': 'object Wk {\n    val a: shared Acc\n    val f: threadsafe func(Int) -> Int\n    init() {\n        self.a = shared Acc(1)\n'
+                     '        self.f = func(x: Int) -> Int { return x + 1 }\n    }\n    func run() -> Int {\n        self.a.v = self.f(1)\n'
+                     '        return 1\n    }\n}\n',
+    'work_list': 'func up(a: shared Acc) { a.v += 1 }\nobject Wk {\n    var l: [shared Acc]\n    init() { self.l = [shared Acc(1)] }\n'
+                 '    func run() -> Int {\n        self.l.forEach(up)\n        for a in self.l { work(a) }\n        return 1\n    }\n}\n',
+}
+
+
 def cells():
     out = {}
+    for r, (decls, before) in ROUTES.items():
+        for what, put in (('leaks', 'add(h.a)'), ('reads', 'println("{h.a.v}")')):
+            text = LOOP.split('func main')[0] + decls + main_of(
+                'val c = shared Holder(shared Acc(1))\n' + before + '\nval t = spawn("t") { return c.run() }\n'
+                'println("{peek()}")\nprintln("{await t}")')
+            out[f'{r}_{what}'] = (HEAD + text.replace('PUT', put), what == 'leaks')
+    for w, decls in WORKS.items():
+        out[w] = (HEAD + decls + main_of('val c = shared Wk()\nval t = spawn("t") { return c.run() }\n'
+                                         'println("{peek()}")\nprintln("{await t}")'), False)
     for h in HOLDS:
         for o in ORIGINS:
             for t in TASKS:
