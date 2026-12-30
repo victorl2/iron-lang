@@ -1,0 +1,16 @@
+-- #3829: an error in every build, with the checker off too. The guard in the
+-- header of the inner loop has ended when its body runs, and no turn changes
+-- what the lock holds: every turn writes with no lock.
+import mutex
+
+var total: Int = 0
+val rounds: Mutex[Int] = Mutex(1)
+
+func bump() { total += 1 }
+
+func main() {
+    for i in range(400000) parallel {
+        for k in range(rounds.lock().get()) { bump() }
+    }
+    println("{total}")
+}

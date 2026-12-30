@@ -1,0 +1,30 @@
+-- #3849: an error in every build, with the checker off too. The function goes on after a `try` that met an `Ok`:
+-- turns 0 and 2 write one string at once.
+object Page {
+    var s: String
+    init() { self.s = "" }
+    func set(i: Int) { self.s = "a string long enough to be on the heap {i}" }
+}
+val pages: [shared Page] = [shared Page(), shared Page(), shared Page(), shared Page()]
+func put(p: shared Page, i: Int) { p.set(i) }
+enum Bad { No }
+func half(i: Int) -> Result[Int, Bad] {
+    if i < 0 { return Result.Err(Bad.No) }
+    return Result.Ok(i % 2)
+}
+func step(i: Int) -> Result[Int, Bad] {
+    val k = try half(i)
+    put(pages[k], i)
+    return Result.Ok(k)
+}
+
+func turn(i: Int) {
+    val r = step(i)
+}
+
+func main() {
+    for i in range(4) parallel {
+        for r in range(200000) { turn(i) }
+    }
+    println("{pages[1].s.len()}")
+}

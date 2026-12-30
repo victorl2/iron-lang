@@ -100,14 +100,53 @@ static void test_table_is_well_formed(void) {
     }
 }
 
-/* Every built-in list method is a read or a change of the list, and never
- * both (#2323: `view_mut`, `spare`, `commit` and `free` were in no list, so
- * a parallel `for` and a task wrote an outer list through them). The names
- * are those of the summaries above, of the list intrinsics, and of
- * resolve_array_builtin_method (typecheck.c): a method added to any of the
- * three is classified here, or this fails. */
-static void classified(const char *m) {
-    TEST_ASSERT_TRUE_MESSAGE(iron_list_method_changes(m) != iron_list_method_reads(m), m);
+/* Every built-in method is a read or a change of what it is called on, by
+ * one table (#2323: `view_mut`, `spare`, `commit` and `free` of a list were
+ * in no list, so a parallel `for` and a task wrote an outer list through
+ * them; #2453: each rule had a list of its own). The names are those of the
+ * summaries above and of the intrinsics; the type checker asks the table
+ * itself. What each method does when it is run is in
+ * tests/integration/receiver_writes_matrix.py. */
+static void classified_as(Iron_BorrowBuiltinRecv recv, const char *m) {
+    TEST_ASSERT_TRUE_MESSAGE(iron_builtin_method_use(recv, m) != IRON_RECEIVER_UNKNOWN, m);
+}
+
+static void classified(const char *m) { classified_as(IRON_BORROW_BUILTIN_LIST, m); }
+
+static void test_every_method_is_classified(void) {
+    int count = 0;
+    const Iron_BorrowBuiltin *all = iron_borrow_builtins(&count);
+    for (int i = 0; i < count; i++) {
+        Iron_BorrowBuiltinRecv recv = all[i].recv;
+        if (recv != IRON_BORROW_BUILTIN_LIST && recv != IRON_BORROW_BUILTIN_MAP &&
+            recv != IRON_BORROW_BUILTIN_SET && recv != IRON_BORROW_BUILTIN_STRING_BUILDER)
+            continue;
+        classified_as(recv, all[i].method);
+        /* What moves or removes elements, or stores into it, changes it. */
+        if (strstr(all[i].summary, "restructures(self)") || strstr(all[i].summary, ">self"))
+            TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_RECEIVER_CHANGED,
+                                          iron_builtin_method_use(recv, all[i].method), all[i].method);
+    }
+    int builders = 0;
+    for (size_t i = 0; i < sizeof(iron_intrinsic_table) / sizeof(iron_intrinsic_table[0]); i++) {
+        if (!(iron_intrinsic_table[i].recv & IRON_INTR_RECV_SB) ||
+            (iron_intrinsic_table[i].recv & IRON_INTR_RECV_STATIC))
+            continue;
+        builders++;
+        classified_as(IRON_BORROW_BUILTIN_STRING_BUILDER, iron_intrinsic_table[i].name);
+    }
+    TEST_ASSERT_EQUAL_INT(12, builders);
+    /* One entry per (receiver, method). */
+    int methods = 0;
+    const Iron_BuiltinMethod *table = iron_builtin_methods(&methods);
+    TEST_ASSERT_TRUE(methods > 50);
+    for (int i = 0; i < methods; i++)
+        for (int k = 0; k < i; k++)
+            TEST_ASSERT_FALSE_MESSAGE(table[i].recv == table[k].recv &&
+                                          strcmp(table[i].method, table[k].method) == 0,
+                                      table[i].method);
+    TEST_ASSERT_EQUAL_INT(IRON_RECEIVER_UNKNOWN, iron_builtin_method_use(IRON_BORROW_BUILTIN_MAP, "push"));
+    TEST_ASSERT_EQUAL_INT(IRON_RECEIVER_UNKNOWN, iron_builtin_method_use(IRON_BORROW_BUILTIN_MAP, NULL));
 }
 
 static void test_list_methods_read_or_change(void) {
@@ -134,7 +173,7 @@ static void test_list_methods_read_or_change(void) {
                                          "copy", "take", "get_unchecked", "set_unchecked" };
     for (size_t i = 0; i < sizeof(typed) / sizeof(typed[0]); i++) classified(typed[i]);
     static const char *const changes[] = { "push", "pop", "set", "set_unchecked", "insert",
-                                           "remove", "clear", "reverse", "sort", "take",
+                                           "remove", "clear", "reverse", "sort", "sort_by", "take",
                                            "view_mut", "spare", "commit", "free" };
     for (size_t i = 0; i < sizeof(changes) / sizeof(changes[0]); i++)
         TEST_ASSERT_TRUE_MESSAGE(iron_list_method_changes(changes[i]), changes[i]);
@@ -158,6 +197,7 @@ int main(void) {
     RUN_TEST(test_list_methods);
     RUN_TEST(test_map_set_and_views);
     RUN_TEST(test_table_is_well_formed);
+    RUN_TEST(test_every_method_is_classified);
     RUN_TEST(test_list_methods_read_or_change);
     return UNITY_END();
 }

@@ -1,0 +1,25 @@
+-- #3818: nothing says how many turns there are. With more than two of them,
+-- turns 0 and 2 write one object; `pages[i]` is each turn's own.
+object Page {
+    var s: String
+    init() { self.s = "" }
+    func set(i: Int) { self.s = "a string long enough to be on the heap {i}" }
+}
+
+val pages: [shared Page] = [shared Page(), shared Page()]
+
+func add(i: Int) {
+    val h = pages[i % 2]
+    h.set(i)
+}
+
+func run(turns: Int) {
+    for i in range(turns) parallel {
+        for r in range(200000) { add(i) }
+    }
+}
+
+func main() {
+    run(8)
+    println("{pages[0].s.len()}")
+}

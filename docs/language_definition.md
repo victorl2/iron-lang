@@ -522,8 +522,11 @@ may have replaced the field:
   `equals` block of a value that is bound, replaced or compared, which
   includes a `match` whose arms bind a payload or an implementor), so also
   at a condition joined with `and` whose later part calls
-  (`p.tag != null and p.tag.len() > 0` leaves `p.tag` unchecked in the
-  block);
+  <!-- unreleased -->code of the program. A standard library method on a
+  `String`, number or `Bool` with only arguments of those types keeps the
+  check (`p.tag != null and p.tag.len() > 0` keeps `p.tag` narrowed in the
+  block), provided evaluating the receiver and arguments keeps it too;<!-- /unreleased --><!-- released:   (`p.tag != null and p.tag.len() > 0` leaves `p.tag` unchecked in the
+  block); -->
 - at an assignment to a place that may be the field or contain it: the
   path itself (unless the value is of the narrowed type and has no `drop`
   block), what it is a field of (`self.inner = v` under a check of
@@ -3995,7 +3998,9 @@ it must follow, the build commands and how to run the program under Wine.
 documents a dependency on a source file of the package: `import util`
 matches `src/util.iron` or any file under a directory named `util`, and a
 dotted path `import a.b` matches consecutive directory components. Importing
-an unknown module is an error (`E0209`); an unused import is accepted without a warning.
+an unknown module is an error (`E0209`)<!-- unreleased -->.
+An import of a standard module that requires one warns (`W0611`) if no
+file in the package names a declaration from that module.<!-- /unreleased --><!-- released: ; an unused import is accepted without a warning. -->
 `import x as y` is rejected: Iron has no module namespaces, so imported
 declarations are used by their own names.
 
@@ -9308,7 +9313,8 @@ the program has ("Values that hide state" below).
   pointer, as a function whose parallel `for` uses a pointer parameter
   is for every call. Name the binding itself in the body (`book.xs[i]`),
   or copy what the turns need before the loop
-  (`val first = p.xs[0]`).
+  (`val first = p.xs[0]`).<!-- unreleased --> For a parallel `for` this is an error
+  of every build, also in a function that is not borrow-checked.<!-- /unreleased -->
 - **Values that hide state.** The type of a function value or of an
   interface value does not show what the value holds. The program does: a
   `func` value is one of the program's closures of that type, and an
@@ -9407,7 +9413,10 @@ the program has ("Values that hide state" below).
   constructor is a function given its arguments. Not counted as calls
   that write: methods of lists, maps and sets and of the synchronization
   types (they move handles and write none of the objects the handles
-  share; a list the object itself holds is a place of it, as above), built-in
+  share; a list the object itself holds is a place of it, as above<!-- unreleased -->,
+  and a map or a set behind a handle is itself the object the handle
+  shares: `h.put(k, v)`, `add`, `remove`, `clear` and `take` write it, and
+  its other methods, and a `for` over it, read it<!-- /unreleased -->), built-in
   functions, built-in methods (`copy()`, `to_string()`, `weak()`,
   `shared()`), and a function called on a type name. A function that
   uses a global `Mutex` or `RWLock` holding a handle, itself or through
@@ -9539,11 +9548,48 @@ the program has ("Values that hide state" below).
   by a statement of the body is `E0208` (7.4). A turn may not run a
   function that writes a global either: a function it calls or names, at
   any depth of calls, a `drop` or `copy` block of a value it copies or
-  ends, a lambda bound outside the loop that it calls. And where a turn
+  ends, a lambda bound outside the loop that it calls. <!-- unreleased -->It
+  writes the global under another name too: `val h = page` and then
+  `h.n += 1`, `poke(page)` where `poke` writes through its parameter, a
+  handle that a function returns, and one read from a field of the global,
+  because every turn then has the same object. So it has where nothing the
+  function is given decides which element it is: `val h = pages[0]`, and
+  each `h` of `for h in pages { h.n += 1 }`; the same where a call gives the
+  element, or a part of its result, and is given the same by every turn:
+  `at(pages, 0)`, or `val (a, b) = both(page)` where `both` returns
+  `(h, shared Page())` and the function writes `a`. An object read from an element
+  that the turn may choose (`pages[i]`, or `if k == i { h.n += 1 }` in such a
+  loop), and such an element of an object (`h.rows[i] = v`), may be the
+  turn's own, and is left to the checked modes, unless two turns are seen
+  to write one object with the numbers they have: `pages[i % 2]` is one
+  for turns 0 and 2, and so is the element of a list that a function
+  filled from a global. The message names the two turns. Where nothing
+  says how many turns there are, there may be enough of them.
+  <!-- /unreleased -->And where a turn
   writes its own element of a global list (`G[i] = ...`, 7.4), it may not
   run a function that reads that global: the element read may be the one
   another turn is writing. Both are `E0380` in every build, unless a lock
-  could order the turns. A function that is not borrow-checked does not
+  could order the turns. <!-- unreleased -->A lock could order them
+  where a turn may hold it, and nowhere else: from the statement that takes
+  a guard of a `Mutex`, or the `write()` guard of an `RWLock`, to the end of
+  the block of the `val` that keeps the guard, or of the statement when
+  nothing keeps it. `bump()` is an error before `val g = m.lock()` and
+  accepted after it; a lock that was let go, one that is only named and a
+  `read()` guard change nothing. A `Channel`, an atomic, an `extern func`, a
+  function of a library's stub, and a `Mutex` that a loop asks until it finds
+  what it waits for, may be a lock made by hand: what comes after its first
+  use is left to the checked modes, and so is a write that only some turns
+  come to (`if i == 0 { bump() }`) in a loop that has one. A function value
+  is no lock, whatever it hides: with one that is, keep the global in a
+  `Mutex`. A method called through an interface of the program does what its
+  implementations do. A function that takes the lock
+  itself, one that is given to a function that takes it, a `defer` and a
+  `drop` block are left to the checked modes when the turn uses any lock.
+  Unless two turns are seen, with the numbers and the locks they have, to
+  write the global at once: turn 0 under a guard of `a` and turn 1 under one
+  of `b`, both under locks of their own, or both behind
+  `for k in range(m.lock().get())`, whose guard has ended when the body runs.
+  The message names the turns, and the locks when they hold different ones.<!-- /unreleased --><!-- released: A function that is not borrow-checked does not
   say which lock is held where, so the loop is left to the checked modes
   when there is any way to a lock: the body, or a function a turn runs,
   names a global that is or may hold a `Mutex`, an `RWLock`, a `Channel`
@@ -9551,7 +9597,7 @@ the program has ("Values that hide state" below).
   what it holds; the loop captures a value that may hold one, or goes
   over a list of them; or a turn runs code that is not in view (a
   function value that nothing shows the function of, an `extern func`, a
-  function of a library's stub). A lock a turn makes orders nothing
+  function of a library's stub). --> A lock a turn makes orders nothing
   between two turns. This is less than a task of a borrow-checked
   function is held to, which may not write a global, or read one that
   some function writes, whatever lock is held: a global written under a
@@ -9578,7 +9624,8 @@ the program has ("Values that hide state" below).
   before the guard", below), a function that writes a global in a loop
   whose turns a lock could order, a function value or an interface value
   the loop captures whose type hides what it holds, and a `ViewMut` the
-  loop captures. In a function that is not borrow-checked a turn that
+  loop captures<!-- unreleased --> and slices at a place the turn works out (every other use of
+  one is held to the turn's own element in every build, 7.4)<!-- /unreleased -->. In a function that is not borrow-checked a turn that
   races in one of these ways is accepted: mark the function
   `//iron:borrow`.
   **Locks.** An access through what a guard's `get()` hands out, made
@@ -12185,7 +12232,29 @@ turn starts and may be used freely. Under the thread rule the same holds through
 second binding of a `shared` object that holds the list (6.9.8). A
 checked pointer taken before the loop would be one more name of the
 list, and under the thread rule a parallel `for` may not capture one at
-all (6.9.8, "Pointers and views").
+all (6.9.8, "Pointers and views").<!-- unreleased --> That is an error of every build (`E0379`).
+
+The list is held to this under every name the program gives it, in every
+build. A handle bound to another handle (`val k = h`), an alternative of
+an `if`, a view kept in a `val` and what a function returns a view of are
+the list they were made from. A closure made before the loop reaches what
+its body reaches (`val rd = func() -> Int { return b.xs[0] }`, then
+`b.xs[i] = rd()`), and so does a function a turn calls, by its name,
+through a parameter (`apply(rd)`), or as a function value: a value that
+does not show its function may be any function or closure of that type
+that the program stores in a value. A turn runs the methods it calls, for
+an interface those of every type that implements it, and the `init` of
+what it constructs. Two handles to one type may hold one
+object unless one of them holds a new object that nothing else holds.
+
+A writable view taken outside the loop is a name of the list too. With
+`v` a `ViewMut`, a turn may read any element of `v` when no turn writes
+one, and otherwise it writes and reads `v[i]` alone; it may not give `v`
+to a function that can write through it, to a method that is not
+`readonly`, or to a task. A slice that starts where the turn says
+(`v.slice(i * w, i * w + w)`) is accepted without a look at whether two slices
+overlap: only the borrow checker reports it, as a captured `ViewMut`
+(6.9.8).<!-- /unreleased -->
 
 Two names of a function are one value when its caller gives it the same
 value for both. A method whose parallel `for` writes `self.xs[i]` and
@@ -18009,7 +18078,7 @@ codes cited in this manual:
 | E0501 | `await` on the web target |
 | E0700 to E0703 | web main loop rules |
 | W0601, W0604, W0605, W0606 | narrowing cast; spawn data race; arena skips `drop`; heap value never freed |
-| W0611, W0613, W0614 | unused import (defined, but no compiler pass reports it yet); `var` never reassigned; `var` parameter never reassigned |
+| W0611, W0613, W0614 | unused import <!-- unreleased -->(standard modules that require an import)<!-- /unreleased --><!-- released: (defined, but no compiler pass reports it yet) -->; `var` never reassigned; `var` parameter never reassigned |
 | W0616, W0619 | comparing a value that is never null with `null`; reading a list known to be empty after `take()` or `clear()` |
 | W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |
