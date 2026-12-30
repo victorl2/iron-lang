@@ -20,7 +20,8 @@ void iron_report_nocopy(Iron_DiagList *diags, Iron_Arena *arena, Iron_Node *sour
  * holds an interface or nocopy part: the element stays the container's and is
  * lent to the expression, like a subscript. */
 /* Does a value of type `t` own a list, a map or a set, itself or in an
- * object, tuple or optional it holds by value? Such a value has one owner
+ * object, tuple, optional, enum, fixed array or bounded vector it holds
+ * by value? Such a value has one owner
  * and is never duplicated implicitly (E0328). */
 bool iron_type_owns_list(const struct Iron_Type *t);
 bool iron_is_lending_getter(Iron_Node *n);

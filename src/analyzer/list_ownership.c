@@ -58,49 +58,17 @@ static bool is_dynamic_list(const Iron_Type *t) {
            !t->array.is_bounded;
 }
 
-/* An object that owns a list, directly or through object fields (rc, heap
- * and pointer fields are handles and do not count): copying it copies the
- * list, so it is never duplicated implicitly either. */
-static bool object_holds_list(const Iron_Type *t, Iron_TypeSeen *seen) {
-    IRON_TYPE_WALK_START(bool, seen, object_holds_list(t, &start));
-    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl ||
-        !iron_type_enter(seen, t))
-        return false;
-    Iron_ObjectDecl *od = t->object.decl;
-    for (int i = 0; i < od->field_count; i++) {
-        Iron_Field *f = (Iron_Field *)od->fields[i];
-        Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-        if (!ft) continue;
-        if (is_dynamic_list(ft)) return true;
-        if (object_holds_list(ft, seen)) return true;
-    }
-    return false;
-}
-
-static bool tuple_owns_list(const Iron_Type *t);
-
 /* A nullable list or object (`[T]?`, #452) owns its payload the same way. */
 static const Iron_Type *strip_nullable(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t;
 }
 
-/* (A tuple holding a list is copied by copying the list too.) */
-static bool owns_list(const Iron_Type *t) {
-    t = strip_nullable(t);
-    return is_dynamic_list(t) || object_holds_list(t, 0) || tuple_owns_list(t);
-}
+static bool owns_list(const Iron_Type *t) { return iron_type_owns_list_storage(t); }
 
 bool iron_type_owns_list(const Iron_Type *t) { return owns_list(t); }
 
-/* A tuple with a component that owns a list (also through an optional). */
 static bool tuple_owns_list(const Iron_Type *t) {
-    if (!t || t->kind != IRON_TYPE_TUPLE) return false;
-    for (int i = 0; i < t->tuple.elem_count; i++) {
-        const Iron_Type *e = t->tuple.elem_types[i];
-        if (e && e->kind == IRON_TYPE_NULLABLE) e = e->nullable.inner;
-        if (owns_list(e) || tuple_owns_list(e)) return true;
-    }
-    return false;
+    return t && t->kind == IRON_TYPE_TUPLE && owns_list(t);
 }
 
 /* A memberwise init stores a borrowed parameter into each owned field.

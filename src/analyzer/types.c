@@ -1247,33 +1247,31 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
     }
 }
 
-/* A type that holds an interface value by value (an object field, a tuple
- * part, an element of a fixed array or a bounded vector, an enum payload,
- * each through an optional): never copied implicitly (#1376).
- * `through_containers` also looks inside what owns its elements and is
- * never copied implicitly itself: a list, a map or a set (#1523). A value
- * of such a type is not an interface holder for the binding rules (a list
- * has its own rule), but handing out a copy of it copies every interface
- * value in it. A fixed array, a bounded vector and an enum payload hold
- * their parts by value like an object field (#1566). */
-static bool holds_interface(const Iron_Type *t, Iron_TypeSeen *seen,
-                            bool through_containers) {
-    IRON_TYPE_WALK_START(bool, seen, holds_interface(t, &start, through_containers));
+/* The same by-value paths hold a list or an interface value (6.8).
+ * A list, map or set owns its storage and stops the walk for the binding
+ * rule. For a copy that also duplicates the elements, look inside for
+ * interface values too (#1523). Keep one visited set through every kind
+ * of part, including the payload of a recursive enum (#2169). */
+typedef enum { LIST_STORAGE, INLINE_INTERFACE, CONTAINED_INTERFACE } OwnedPart;
+
+static bool holds_part(const Iron_Type *t, Iron_TypeSeen *seen, OwnedPart part) {
+    IRON_TYPE_WALK_START(bool, seen, holds_part(t, &start, part));
     if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     if (!t) return false;
-    if (t->kind == IRON_TYPE_INTERFACE) return true;
+    if (t->kind == IRON_TYPE_INTERFACE) return part != LIST_STORAGE;
     if (!iron_type_enter(seen, t)) return false;
     if (t->kind == IRON_TYPE_TUPLE) {
         for (int i = 0; i < t->tuple.elem_count; i++)
-            if (holds_interface(t->tuple.elem_types[i], seen, through_containers)) return true;
+            if (holds_part(t->tuple.elem_types[i], seen, part)) return true;
         return false;
     }
     if (t->kind == IRON_TYPE_ARRAY) {
         /* A fixed array and a bounded vector keep their elements in the
          * value itself (#1566); a dynamic list owns them elsewhere. */
         if (t->array.size >= 0 || t->array.is_bounded)
-            return holds_interface(t->array.elem, seen, through_containers);
-        return through_containers && holds_interface(t->array.elem, seen, true);
+            return holds_part(t->array.elem, seen, part);
+        return part == LIST_STORAGE ||
+               (part == CONTAINED_INTERFACE && holds_part(t->array.elem, seen, part));
     }
     if (t->kind == IRON_TYPE_ENUM) {
         /* An enum keeps its payloads by value (#1566). */
@@ -1282,8 +1280,7 @@ static bool holds_interface(const Iron_Type *t, Iron_TypeSeen *seen,
             Iron_EnumVariant *ev = (Iron_EnumVariant *)t->enu.decl->variants[v];
             if (!ev || !t->enu.variant_payload_types[v]) continue;
             for (int k = 0; k < ev->payload_count; k++)
-                if (holds_interface(t->enu.variant_payload_types[v][k], seen,
-                                    through_containers))
+                if (holds_part(t->enu.variant_payload_types[v][k], seen, part))
                     return true;
         }
         return false;
@@ -1291,15 +1288,16 @@ static bool holds_interface(const Iron_Type *t, Iron_TypeSeen *seen,
     if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
     if (t->object.elem && t->object.decl->name &&
         (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))
-        return through_containers &&
-               (holds_interface(t->object.elem, seen, true) ||
-                holds_interface(t->object.elem2, seen, true));
-    if (through_containers && iron_type_is_shared_handle(t)) return false;
+        return part == LIST_STORAGE ||
+               (part == CONTAINED_INTERFACE &&
+                (holds_part(t->object.elem, seen, part) ||
+                 holds_part(t->object.elem2, seen, part)));
+    if (part != INLINE_INTERFACE && iron_type_is_shared_handle(t)) return false;
     Iron_ObjectDecl *od = t->object.decl;
     for (int i = 0; i < od->field_count; i++) {
         Iron_Field *f = (Iron_Field *)od->fields[i];
         Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-        if (holds_interface(ft, seen, through_containers)) return true;
+        if (holds_part(ft, seen, part)) return true;
     }
     return false;
 }
@@ -1516,7 +1514,7 @@ bool iron_type_stores_held_place(const Iron_Type *t) {
 }
 
 bool iron_type_holds_interface(const Iron_Type *t) {
-    return holds_interface(t, NULL, false);
+    return holds_part(t, NULL, INLINE_INTERFACE);
 }
 
 static bool inline_handle(const Iron_Type *t, Iron_TypeSeen *seen) {
@@ -1555,7 +1553,7 @@ bool iron_type_has_inline_handle(const Iron_Type *t) {
 }
 
 bool iron_type_held_interface(const Iron_Type *t) {
-    return holds_interface(t, NULL, true);
+    return holds_part(t, NULL, CONTAINED_INTERFACE);
 }
 
 /* Whether a value of this type can hold a view of, or a pointer into,
@@ -1771,25 +1769,8 @@ bool iron_type_is_numeric(const Iron_Type *t) {
     return iron_type_is_integer(t) || iron_type_is_float(t);
 }
 
-static bool owns_list_storage(const Iron_Type *t, Iron_TypeSeen *seen) {
-    IRON_TYPE_WALK_START(bool, seen, owns_list_storage(t, &start));
-    if (!t || !iron_type_enter(seen, t)) return false;
-    if (t->kind == IRON_TYPE_ARRAY) return t->array.size < 0 && !t->array.is_bounded;
-    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
-    if (t->object.elem && t->object.decl->name &&
-        (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))
-        return true;
-    const Iron_ObjectDecl *od = t->object.decl;
-    for (int i = 0; i < od->field_count; i++) {
-        const Iron_Field *f = (const Iron_Field *)od->fields[i];
-        const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-        if (owns_list_storage(ft, seen)) return true;
-    }
-    return false;
-}
-
 bool iron_type_owns_list_storage(const Iron_Type *t) {
-    return owns_list_storage(t, NULL);
+    return holds_part(t, NULL, LIST_STORAGE);
 }
 
 bool iron_type_enum_has_boxed_payload(const Iron_Type *t) {

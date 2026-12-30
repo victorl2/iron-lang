@@ -412,7 +412,7 @@ bool iron_type_held_interface(const Iron_Type *t);
 bool iron_type_may_borrow(const Iron_Type *t);
 bool iron_type_map_value_lends(const Iron_Type *t);
 /* A type that owns a list buffer or a hash table, directly or through
- * object fields (the E0328 rule, list_ownership.c): copying its bytes
+ * parts held by value (the E0328 rule, list_ownership.c): copying its bytes
  * shares the storage, so a second owner would free it twice. */
 bool iron_type_owns_list_storage(const Iron_Type *t);
 /* A recursive enum keeps its recursive payloads in heap cells that the
