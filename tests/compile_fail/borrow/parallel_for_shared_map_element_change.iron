@@ -1,0 +1,17 @@
+-- B7: a turn takes a handle out of a shared map and writes what it shares: the map is not only read (#2453).
+object Cell {
+    var n: Int
+    init() { self.n = 0 }
+}
+func stuff(o: shared Map[Int, shared Cell]) {
+    val inner = o.get(1)
+    if inner != null { inner.n += 1 }
+}
+//iron:borrow
+func main() {
+    val inner = shared Cell()
+    val outer = shared Map[Int, shared Cell]()
+    outer.put(1, inner)
+    for i in range(1000) parallel { stuff(outer) }
+    println("{inner.n}")
+}

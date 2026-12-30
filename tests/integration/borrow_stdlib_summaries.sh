@@ -13,8 +13,11 @@ fail() { echo "FAIL: $*"; exit 1; }
 # Count the reviewed list and channel summaries as we check them below.
 # The rest are fixed per import set. An unreviewed addition or removal
 # still changes the count (docs/dev/BORROW-STDLIB-STUBS.md).
-DECLARED_ALL=19
-DECLARED_RAYLIB=348
+# The report has 3 more, which declare nothing: a method of the library that
+# is native, neither `readonly` nor `pure`, changes its object (#2446).
+# raylib.iron sees `Box.free` alone. (`Channel.close` is counted below.)
+DECLARED_ALL=$((19 + 3))
+DECLARED_RAYLIB=$((348 + 1))
 
 report() {
     local f="$1" out
@@ -68,6 +71,7 @@ expect "${rows}" "JsonNative.own_array"   "values>result, restructures(values)"
 expect "${rows}" "JsonNative.own_object"  "keys>result, restructures(keys), values>result, restructures(values)"
 expect "${rows}" "JsonNative.take_object" "keys>result, restructures(keys), values>result, restructures(values)"
 expect "${rows}" "JsonNative.small_object" "k1>result, v1>result, k2>result, v2>result"
+for m in Timer.update Timer.reset Box.free Channel.close; do expect "${rows}" "${m}" "changes(self)"; done
 # The default is reported as such.
 expect "${rows}" "JsonNative.number_pair" "none"
 expect "${rows}" "Arena.save"             "none"
