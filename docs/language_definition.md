@@ -655,6 +655,13 @@ func main() {
 true
 ```
 
+<!-- unreleased -->
+In a generic declaration, `T?` makes the whole type argument optional.
+When `T` is a function, check the value for `null` before calling it.
+The function's return type stays the same. If `T` is already optional,
+the call or type annotation that supplies it is an error (`E0202`).
+<!-- /unreleased -->
+
 A nullable type may also be the element type of a list, fixed array or
 bounded vector (`[String?]`, `[Int?; 3]`), the value type of a map
 (`Map[String, Int?]`) and the element type of a channel
@@ -14441,7 +14448,9 @@ the first mapping; every other `SIGBUS` goes to the handler that was there
 before. C code that installs a handler of its own later comes first, and the
 program then stops by that one. What was printed and is still in the buffer of
 standard output is lost. A program that must go on when a file is cut reads it
-with a `FileHandle`.
+with a `FileHandle`. On macOS the mapping can keep the bytes the file had before
+it was cut: the program then reads those to the end and does not stop, so do not
+count on the message there.
 
 `open` on Windows is `PermissionDenied(path)` while another program has the
 file open to write. A program there that mapped the file to write it before
