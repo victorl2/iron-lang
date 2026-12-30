@@ -48,6 +48,7 @@
 #include "comptime/comptime.h"
 #include "vendor/stb_ds.h"
 
+#include <ctype.h>
 #include <stdarg.h>
 #include <string.h>
 #include <stdio.h>
@@ -657,8 +658,32 @@ static void help_name_add_cap(const char **names, int *n, int cap, const char *n
 }
 
 
+/* `n.to_float()` on a number: numbers convert by the name of the type. NULL
+ * for any other type or name. */
+static const char *number_conversion_help(TypeCtx *ctx, const char *type_name, const char *method) {
+    static const char *const NUMBERS[] = {
+        "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
+        "Float", "Float32", "Float64",
+    };
+    const size_t n = sizeof(NUMBERS) / sizeof(NUMBERS[0]);
+    bool number = false;
+    for (size_t i = 0; i < n; i++) number = number || strcmp(type_name, NUMBERS[i]) == 0;
+    if (!number || strncmp(method, "to_", 3) != 0) return NULL;
+    for (size_t i = 0; i < n; i++) {
+        const char *a = method + 3, *b = NUMBERS[i];
+        while (*a && *b && tolower((unsigned char)*a) == tolower((unsigned char)*b)) a++, b++;
+        if (*a || *b) continue;
+        char help[96];
+        snprintf(help, sizeof(help), "a number is converted by the name of the type: %s(x)", NUMBERS[i]);
+        return iron_arena_strdup(ctx->arena, help, strlen(help));
+    }
+    return NULL;
+}
+
 static const char *method_help(TypeCtx *ctx, const char *type_name, const char *method) {
     if (!ctx || !ctx->program || !type_name || !method) return NULL;
+    const char *conversion = number_conversion_help(ctx, type_name, method);
+    if (conversion) return conversion;
     int mcount = 0;
     Iron_MethodDecl **ms = iron_method_index_type_methods(tc_methods(ctx), type_name, &mcount);
     /* Every method is a candidate: Tensor alone has more than a thousand
@@ -697,6 +722,53 @@ static const char *method_help(TypeCtx *ctx, const char *type_name, const char *
     return names_help(ctx, "methods", type_name, names, n, method);
 }
 
+static bool is_prelude_result(const Iron_Type *t);
+
+/* `r.name(...)` that the lookup of a method found nothing for, whatever form
+ * the receiver has and whatever its type is (#2463). Left alone, the call had
+ * the type Void: E0388 where its value is used, and as a statement a C
+ * function nobody declares. Returns false, with nothing reported, when the
+ * call may be right all the same: a field of function type, or a receiver
+ * whose type is not known here. */
+static bool report_missing_method(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_Type *recv) {
+    if (!ctx->program || !mc->method || !mc->object) return false;
+    const Iron_Symbol *sym = mc->object->kind == IRON_NODE_IDENT
+                             ? ((Iron_Ident *)mc->object)->resolved_sym : NULL;
+    bool names_type = sym && sym->sym_kind == IRON_SYM_TYPE;
+    Iron_Type *t = recv;
+    while (t && ((t->kind == IRON_TYPE_RC && t->rc.inner) || (t->kind == IRON_TYPE_PTR && t->ptr.pointee)))
+        t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->ptr.pointee;
+    if (!t || t->kind == IRON_TYPE_ERROR || t->kind == IRON_TYPE_GENERIC_PARAM) return false;
+    const char *help = NULL;
+    const char *name = iron_type_to_string(t, ctx->arena);
+    if (t->kind == IRON_TYPE_OBJECT) {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od || !od->name) return false;
+        for (int i = 0; i < od->field_count; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            if (f && f->name && strcmp(f->name, mc->method) == 0) return false;
+        }
+        /* (A method of a generic object is that of the template until the
+         * instance is made.) */
+        if (iron_method_index_find(tc_methods(ctx), od->name, mc->method, NULL)) return false;
+        if (type_name_declared_twice(ctx, od->name)) return true;
+        name = od->name;
+        help = method_help(ctx, name, mc->method);
+    } else if (t->kind == IRON_TYPE_ENUM) {
+        if (names_type || !t->enu.decl) return false;
+        help = is_prelude_result(t)
+            ? "a Result cannot be asked through a pointer: pass the Result itself, or ask it in the caller"
+            : "enums have no methods: call a function that takes the enum";
+    } else {
+        help = method_help(ctx, name, mc->method);
+    }
+    char msg[256];
+    snprintf(msg, sizeof(msg), "no method '%s' on %s '%s'", mc->method,
+             t->kind == IRON_TYPE_ENUM ? "enum" : "type", name ? name : "?");
+    emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg, help);
+    return true;
+}
+
 /* As method_help, for the methods an interface declares. */
 static const char *iface_method_help(TypeCtx *ctx, Iron_InterfaceDecl *iface, const char *method) {
     if (!iface || !method) return NULL;
@@ -716,7 +788,6 @@ static inline bool iron_cancel_requested(const _Atomic bool *flag) {
 
 /* ── Forward declarations ────────────────────────────────────────────────── */
 
-static bool is_prelude_result(const Iron_Type *t);
 static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node);
 static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
                                             Iron_Type *expected);
@@ -14538,6 +14609,9 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             /* Try to resolve the return type by finding the matching method decl.
              * This handles both auto-static (Math.sin) and instance method calls. */
             result = iron_type_make_primitive(IRON_TYPE_VOID);
+            /* Whether the lookup below found what is called. A receiver it has
+             * nothing for is reported after it (report_missing_method). */
+            bool callee_found = false;
             if (mc->object->kind == IRON_NODE_IDENT) {
                 Iron_Ident *obj_id = (Iron_Ident *)mc->object;
                 const char *type_name_mc = NULL;
@@ -14865,6 +14939,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         }
                     }
                 }
+                callee_found = method_found_mc;
                 /* B8 soundness fix: a call to a method that does not exist on
                  * a concrete user-object instance receiver used to be silently
                  * accepted with result type Void. Emit E0220. Scope is kept
@@ -14998,7 +15073,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     Iron_FuncDecl *fd = (Iron_FuncDecl *)msig;
                     if (!fd->name || !mc->method || strcmp(fd->name, mc->method) != 0)
                         continue;
-                    found_ni = true;
+                    found_ni = callee_found = true;
                     if (!check_iface_value_call(ctx, mc, iface_ni, fd)) {
                         result = iron_type_make_primitive(IRON_TYPE_ERROR);
                         break;
@@ -15052,6 +15127,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 int ni_n = 0;
                 Iron_MethodDecl **ni_cands = iron_method_index_methods(
                     tc_methods(ctx), type_name_ni, mc->method, &ni_n);
+                callee_found = ni_n > 0;
                 for (int i = 0; i < ni_n; i++) {
                     Iron_MethodDecl *md = ni_cands[i];
                     report_private_method(ctx, md, mc->span);
@@ -15089,7 +15165,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         if (md->resolved_return_type) {
                             result = md->resolved_return_type;
                         }
-                        found_str = true;
+                        found_str = callee_found = true;
                     }
                 }
                 if (!found_str && ctx->program && mc->method) {
@@ -15113,6 +15189,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     Iron_MethodDecl *md =
                         iron_method_index_find(tc_methods(ctx), tn, mc->method, NULL);
                     if (md) {
+                        callee_found = true;
                         check_method_call_args(ctx, mc, md, false);
                         if (md->resolved_return_type) {
                             result = md->resolved_return_type;
@@ -15123,6 +15200,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 /* Non-ident receiver with Array type (e.g. chained method call
                  * like arr.map(...).filter(...)): resolve via extension methods. */
                 Iron_Type *ext_result = resolve_array_ext_method(ctx, mc, obj_type_mc);
+                callee_found = true;    /* (check_array_builtin_call reports) */
                 result = ext_result ? ext_result
                                     : check_array_builtin_call(ctx, mc, obj_type_mc);
 
@@ -15184,6 +15262,9 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     mc->is_builtin_to_string = true;
                 }
             }
+            if (!callee_found && (!result || result->kind == IRON_TYPE_VOID) &&
+                report_missing_method(ctx, mc, obj_type_mc))
+                result = iron_type_make_primitive(IRON_TYPE_ERROR);
             mc->resolved_type = result;
 
             check_readonly_io_call(ctx, mc);
