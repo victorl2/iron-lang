@@ -1,0 +1,107 @@
+# The correct programs of which_function_matrix.py that are refused, by effect.
+# The code does not say which function runs, or the same program is refused when
+# it calls the function by its name. A line that is no longer refused fails the
+# test: take it out.
+reads: apart_field.callee apart_given.callee apart_two_hooks.callee by_value.callee by_value.place
+reads: by_value_deep.callee by_value_deep.place by_value_field.callee by_value_field.place
+reads: by_value_lambda.callee by_value_lambda.place by_value_list.callee by_value_list.place
+reads: by_value_made.callee by_value_made.place by_value_param.callee by_value_param.place by_value_val.callee
+reads: by_value_val.place channel.callee channel.place enum.callee enum.place field.callee field.place
+reads: field_assigned.callee field_assigned.place field_deep.callee field_deep.place field_generic.callee
+reads: field_generic.place field_given.callee field_given.place field_init.callee field_init.place
+reads: field_lambda.callee field_lambda.place field_local.callee field_local.place field_local_assigned.callee
+reads: field_local_assigned.place field_named.callee field_named.place field_shared.callee field_shared.place
+reads: field_val.callee field_val.place global_assigned.callee global_assigned.place
+reads: global_assigned_deep.callee global_assigned_deep.place global_assigned_val.callee
+reads: global_assigned_val.place global_field.callee global_field.place global_list.callee global_list.place
+reads: global_list_init.callee global_list_init.place global_shared_field.callee global_shared_field.place
+reads: global_val.callee global_val.place global_var.callee global_var.place interface.callee interface.place
+reads: interface_calls.callee interface_calls.place lambda.callee lambda.place list.callee list.place
+reads: list_field.callee list_field.place list_get.callee list_get.place list_local.callee list_local.place
+reads: list_loop.callee list_loop.place list_pushed.callee list_pushed.place list_val.callee list_val.place
+reads: made.callee made.place made_direct.callee made_direct.place made_from.callee made_from.place
+reads: made_from_field.callee made_from_field.place made_from_named.callee made_from_named.place
+reads: made_in_field.callee made_in_field.place made_lambda.callee made_lambda.place made_main.callee
+reads: made_main.place made_method.callee made_method.place map.callee map.place named.place param.callee
+reads: param.place param_val.callee param_val.place returned.callee returned.place returned_direct.callee
+reads: returned_direct.place returned_global_assigned.callee returned_global_assigned.place
+reads: returned_global_list.callee returned_global_list.place returned_global_val.callee
+reads: returned_global_val.place returned_lambda.callee returned_lambda.place self.callee self.place
+reads: self_deep.callee self_deep.place tuple.callee tuple.place val.place var.callee var.place
+reads: var_branch.callee var_branch.place var_param.callee var_param.place
+returns: apart_field.callee by_value_lambda.callee by_value_lambda.place channel.callee channel.place
+returns: enum.callee enum.place field.place field_assigned.place field_deep.place field_generic.place
+returns: field_given.callee field_given.place field_init.place field_lambda.place field_local.place
+returns: field_local_assigned.place field_named.place field_shared.place field_val.callee field_val.place
+returns: global_assigned.callee global_assigned.place global_assigned_deep.callee global_assigned_deep.place
+returns: global_assigned_val.callee global_assigned_val.place global_field.place global_list.callee
+returns: global_list.place global_list_init.callee global_list_init.place global_shared_field.place
+returns: global_val.place global_var.callee global_var.place interface.place list.callee list.place
+returns: list_field.callee list_field.place list_get.callee list_get.place list_local.place list_loop.callee
+returns: list_loop.place list_pushed.callee list_pushed.place list_val.callee list_val.place made.place
+returns: made_direct.place made_from.place made_from_field.callee made_from_field.place made_from_named.place
+returns: made_in_field.place made_lambda.place made_main.callee made_main.place made_method.callee
+returns: made_method.place map.callee map.place returned.place returned_direct.place
+returns: returned_global_assigned.place returned_global_list.place returned_global_val.place
+returns: returned_lambda.callee returned_lambda.place tuple.callee tuple.place var.place var_branch.place
+returns: var_param.place
+returns_read: apart_field.callee apart_two_hooks.callee by_value_lambda.callee by_value_lambda.place
+returns_read: channel.place enum.place field.place field_assigned.place field_deep.place field_generic.place
+returns_read: field_init.place field_lambda.place field_local.place field_local_assigned.place
+returns_read: field_named.place field_shared.place field_val.place global_assigned.callee global_assigned.place
+returns_read: global_assigned_deep.callee global_assigned_deep.place global_assigned_val.callee
+returns_read: global_assigned_val.place global_field.callee global_field.place global_list.callee
+returns_read: global_list.place global_list_init.callee global_list_init.place global_shared_field.callee
+returns_read: global_shared_field.place global_val.place global_var.callee global_var.place interface.place
+returns_read: lambda.place list.place list_field.place list_get.place list_local.place list_loop.place
+returns_read: list_pushed.place list_val.place made.place made_direct.place made_from.place
+returns_read: made_from_field.place made_from_named.place made_in_field.place made_lambda.place made_main.place
+returns_read: made_method.place map.place param.place param_val.place returned.place returned_direct.place
+returns_read: returned_global_assigned.callee returned_global_assigned.place returned_global_list.callee
+returns_read: returned_global_list.place returned_global_val.place returned_lambda.place tuple.place val.place
+returns_read: var.place var_branch.callee var_branch.place var_param.place
+global: apart_field.callee apart_local.callee apart_two_hooks.callee
+takes: apart_field.callee apart_given.callee apart_two_hooks.callee by_value_field.callee by_value_field.place
+takes: by_value_lambda.callee by_value_lambda.place by_value_list.callee by_value_list.place
+takes: by_value_made.callee by_value_made.place channel.callee channel.place enum.callee enum.place
+takes: field.callee field.place field_assigned.callee field_assigned.place field_deep.callee field_deep.place
+takes: field_generic.callee field_generic.place field_given.callee field_given.place field_init.callee
+takes: field_init.place field_lambda.callee field_lambda.place field_local.callee field_local.place
+takes: field_local_assigned.callee field_local_assigned.place field_named.callee field_named.place
+takes: field_shared.callee field_shared.place field_val.callee field_val.place global_assigned.callee
+takes: global_assigned.place global_assigned_deep.callee global_assigned_deep.place global_assigned_val.callee
+takes: global_assigned_val.place global_field.callee global_field.place global_list.callee global_list.place
+takes: global_list_init.callee global_list_init.place global_shared_field.callee global_shared_field.place
+takes: global_var.callee global_var.place interface.callee interface.place interface_calls.callee
+takes: interface_calls.place list.callee list.place list_field.callee list_field.place list_get.callee
+takes: list_get.place list_local.callee list_local.place list_loop.callee list_loop.place list_pushed.callee
+takes: list_pushed.place list_val.callee list_val.place made.callee made.place made_direct.callee
+takes: made_direct.place made_from.callee made_from.place made_from_field.callee made_from_field.place
+takes: made_from_named.callee made_from_named.place made_in_field.callee made_in_field.place made_lambda.callee
+takes: made_lambda.place made_main.callee made_main.place made_method.callee made_method.place map.callee
+takes: map.place returned.callee returned.place returned_direct.callee returned_direct.place
+takes: returned_global_assigned.callee returned_global_assigned.place returned_global_list.callee
+takes: returned_global_list.place returned_global_val.callee returned_global_val.place returned_lambda.callee
+takes: returned_lambda.place self.callee self.place self_deep.callee self_deep.place tuple.callee tuple.place
+takes: var.callee var.place var_branch.callee var_branch.place var_param.callee var_param.place
+sends_global: apart_field.callee apart_given.callee field_lambda.place
+starts: apart_field.callee apart_given.callee apart_two_hooks.callee
+writes: by_value_lambda.callee by_value_lambda.place by_value_made.callee by_value_made.place channel.place
+writes: enum.place field.place field_assigned.place field_deep.place field_generic.place field_init.place
+writes: field_lambda.place field_local.place field_local_assigned.place field_named.place field_shared.place
+writes: field_val.place global_assigned.place global_assigned_deep.place global_assigned_val.place
+writes: global_field.place global_list.place global_list_init.place global_shared_field.place global_val.place
+writes: global_var.place interface.place lambda.place list.place list_field.place list_get.place
+writes: list_local.place list_loop.place list_pushed.place list_val.place made.place made_direct.place
+writes: made_from.place made_from_field.place made_from_named.place made_in_field.place made_lambda.place
+writes: made_main.place made_method.place map.place param.place param_val.place returned.place
+writes: returned_direct.place returned_global_assigned.place returned_global_list.place
+writes: returned_global_val.place returned_lambda.place tuple.place val.place var.place var_branch.place
+writes: var_param.place
+sends: by_value_lambda.callee by_value_made.callee by_value_made.place field_lambda.callee field_lambda.place
+sends: lambda.callee list_loop.place
+sends_out: by_value_lambda.callee by_value_made.callee by_value_made.place field_lambda.callee
+sends_out: field_lambda.place lambda.callee list_loop.place
+sends_gives: by_value_lambda.callee by_value_made.callee by_value_made.place field_lambda.place list_loop.place
+sends_hub: by_value_lambda.callee by_value_made.callee by_value_made.place field_lambda.callee
+sends_hub: field_lambda.place lambda.callee list_loop.place

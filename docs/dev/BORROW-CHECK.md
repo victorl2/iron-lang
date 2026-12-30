@@ -1418,6 +1418,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/received_object_matrix.py` (`test_received_object_matrix`) | an object that a task's callee takes out of a channel it is given, beside a call that uses a global's (#3898): 592 programs, by how it is taken, what is done with it, where the object on the channel comes from and what the call beside does, in every mode; `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/callee_channel_matrix.py` (`test_callee_channel_matrix`) | a channel that callees use (#3962, #3969): 224 programs, each cell of `lock_own_name_matrix.py` that goes through a channel with the send, the receive or both made by a function, one behind it, a generic one or a method; what a callee does with what it received; what may be used after a call that sends; locks that are filled after they were sent |
 | `tests/integration/sent_by_callee_matrix.py` (`test_sent_by_callee_matrix`) | every other way to a send (#3969): 153 programs, by how the function, the `drop` block or the value that sends gets the object and the channel, in a task, on every turn of a loop, and one object given to two values whose blocks send it; correct twins of each, the correct ones that are still refused, and the four ways that are still accepted (#4005); `--tsan` runs each |
+| `tests/integration/which_function_matrix.py` (`test_which_function_matrix_0` to `_2`) | which function a value is (#4022): each way to hold one by what it does; a race is refused with `on` and `strict`, its twin accepted but for `which_function_refused.txt`; `--tsan` runs them |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -4811,6 +4812,52 @@ global has, or that a function value kept in a local sends on, an object used un
 lock on both sides, and what the list above has for `iron_borrow_reach_stays`, when the
 type of the message is also a type that a global used beside the task leads to.
 
+### Which function a value is (#4022)
+
+    object Hook { val g: func(shared Acc) -> Void }
+    func run(h: Hook) { h.g(get()) }
+    run(Hook(bump))                     // `bump` writes the object of a global
+
+What a function writes, returns and sends was looked up where the code named it: at a
+call by name, through a `val`, among the arguments of a call. In a field, a list, a `var`,
+a global that is given another one later, or a result it was nobody. Now one question is
+asked of the value, wherever it is held (`fns_in`, borrow_handles.c), and every one of the
+facts asks it:
+
+- *the functions the code shows*: what was put in the local, the field, the list or the new
+  object the value comes from. One field is told from another (`Hook(bump, nop)`, `h.n(x)`).
+- *a parameter of this function*, or the receiver: the caller knows, and the summary says
+  what it has to be told. `given` of a parameter, of a global and of the channels of the
+  globals is what goes to a function in a parameter; `given_field` the field it is in;
+  `given_fn` what a function does that is itself given to one (`k(bump)`). A parameter
+  that is a function goes on saying it with `hands`.
+- *anything else* (an element of a global list, a `var` global, what an unknown function
+  returned): each function of the type that the program uses as a value
+  (`iron_borrow_functions_of_type`), an interface value being of any type that implements
+  it. A program with a compiled library, and a library, has others: such a value then
+  writes and sends all it is given.
+
+A lambda is among them through a declaration that stands for its code
+(`iron_borrow_lambda_code`), with a summary of its own; one that is named where it is
+called is read in place as before. `Iron_BorrowSummary` of every function a value may be
+is an edge of the inference (`function_edges`) and part of the key of a cached result
+(`functions_sig`), by the type of each expression.
+
+A function that is given to a function value which is not known here is taken to be given
+one that does anything: `k(pass)`, where `k` is a parameter.
+
+The facts are inferred only. A stub says of a parameter what it said before: the inference
+of a library puts what is `given` in `hands` too, and `hands` of a stub is read as both.
+
+Refused though correct, by name in `tests/integration/which_function_refused.txt`: a call
+of a function value in the function that started the task when the function only reads, or
+touches nothing, and is given the global's object there; a value taken from a list or a
+global when another function of its type does it; an object sent by a lambda, on every
+round of a loop, or by one of two functions that are both given.
+
+`tests/integration/which_function_matrix.py` crosses 67 ways to hold a function with 12
+things it does, in the function that starts the task and in one it calls.
+
 ### A channel that callees use (#3962, #3969)
 
     func snd(ch: shared Channel[shared Cell], c: shared Cell) { ch.send(c) }
@@ -4861,8 +4908,7 @@ lock that others have (#3866).
 The handle facts are inferred for a program where a function other than `main` sends on a
 channel (`iron_borrow_channel_sends_matter`), also when it has no global.
 
-**Left** (#4005): a function value that is not a `val`, an object that a loop sends on
-every turn when it is a parameter or a field, and a compiled library, whose stub has no
+**Left** (#4005): an object that a loop sends on every turn when it is a parameter or a field, and a compiled library, whose stub has no
 `sends`.
 
 Refused though correct, as with the send in its place: a pipeline stage that uses what it
@@ -4889,8 +4935,8 @@ field, a list, another channel or a global.
 - *The run of a block* is a call where the value ends. The window starts at the run
   (`iron_borrow_runs_of`), and the value is what was sent.
 - *A function given by its name* (`ap(put, c, o)`, `xs.map(give)`): the callee says that it
-  calls the parameter, so what else it is given is sent if the function sends it
-  (`given_sends`).
+  calls the parameter, so what else it is given is sent if the function sends it. One
+  that is held anywhere else is asked for the same way (`iron_borrow_value_sends`, #4022).
 - *A global's object* (`func put(ch: ..) { ch.send(cur) }`): the caller may have another
   name for it (`cur = o`), so it is asked by the type, as `ch.send(cur)` is. An object
   that never was where a global leads to is another one (`global_never_had`, by

@@ -6,8 +6,7 @@ given is a race all the same. Each way to hold a function is crossed with what
 the function does. The call is in a function `run` that main calls beside a
 task (`callee`), or in main itself (`place`). A race must be E0379 or E0380 in
 every checked mode. The twin holds a function that touches nothing and must
-pass, but for the cells of `refused`: there the code does not show which
-function it is, and any function of the type is taken.
+pass, but for those of which_function_refused.txt.
 
     which_function_matrix.py IRONC [--jobs N] [-k TEXT] [--keep DIR] [--list] [--tsan]
 
@@ -260,13 +259,52 @@ def cells():
                     yield kind, f'{effect}.{way}.{place}', program(way, effect, kind, place)
         for way in APART:
             yield 'own', f'{effect}.apart_{way}.callee', program('apart_' + way, effect, 'own', 'callee')
+    yield from exact()
 
 
-def refused(name):
-    return False
+def main_with(setup, call):
+    return ('func main() {\n' + (pad(setup) + '\n' if setup else '') +
+            '    val t = spawn("t") {\n        println("{peek()}")\n        return 0\n    }\n' + pad(call) + '\n    await t\n}\n')
 
 
-KNOWN = {}
+PASS = 'func pass(g: func(shared Acc) -> Void) { g(get()) }\n'
+MADE = ('func made(k: func() -> shared Acc) -> func(func(shared Acc) -> Void) -> Void {\n'
+        '    return func(g: func(shared Acc) -> Void) { g(k()) }\n}\n')
+RESULT = 'func run(g: func() -> func() -> shared Acc) {\n    val k = g()\n    bump(k())\n}\nfunc fresh() -> shared Acc { return shared Acc(1) }\n'
+
+# Programs of the issues that no cell above has: what `bump` stands for is
+# `nop` in the twin, and `get` is `fresh` where the global is replaced.
+EXACT = {
+    'pass_by_param': (PASS + 'func run(k: func(func(shared Acc) -> Void) -> Void) { k(@) }\n', '', 'run(pass)'),
+    'pass_in_field': (PASS + 'object Hold { val k: func(func(shared Acc) -> Void) -> Void }\n'
+                      'func run(h: Hold) { h.k(@) }\n', '', 'run(Hold(pass))'),
+    'pass_in_list': (PASS + 'func run(l: [func(func(shared Acc) -> Void) -> Void]) { l[0](@) }\n', 'val l = [pass]', 'run(l)'),
+    'pass_through': (PASS + 'func low(k: func(func(shared Acc) -> Void) -> Void, g: func(shared Acc) -> Void) { k(g) }\n'
+                     'func run(k: func(func(shared Acc) -> Void) -> Void) { low(k, @) }\n', '', 'run(pass)'),
+    'made_of_get': (MADE, '', 'made(get)(@)'),
+    'made_in_callee': (MADE + 'func run(k: func() -> shared Acc) { made(k)(@) }\n', '', 'run(get)'),
+    'own_method': ('object Hook {\n    val g: func(shared Acc) -> Void\n    func go() { self.g(get()) }\n}\n'
+                   'func run(var h: Hook) { h.go() }\n', 'var h = Hook(@)', 'run(h)'),
+    'global_var_result': ('var held: func() -> shared Acc = func() -> shared Acc { return shared Acc(1) }\n'
+                          'func now() -> func() -> shared Acc { return held }\n' + RESULT, 'held = $', 'run(now)'),
+    'global_field_result': ('object Hook {\n    var f: func() -> shared Acc\n    init(f: func() -> shared Acc) { self.f = f }\n}\n'
+                            'var hook = Hook(fresh)\nfunc now() -> func() -> shared Acc { return hook.f }\n' + RESULT, 'hook.f = $', 'run(now)'),
+    'global_list_result': ('var held: [func() -> shared Acc] = []\n'
+                           'func now() -> func() -> shared Acc { return held[0] }\n' + RESULT, 'held.push($)', 'run(now)'),
+}
+
+
+def exact():
+    for name, (decls, setup, call) in EXACT.items():
+        for kind in ('race', 'own'):
+            text = PRELUDE + 'func nop(a: shared Acc) { }\n' + decls + main_with(setup, call)
+            yield kind, 'exact.' + name, text.replace('@', 'bump' if kind == 'race' else 'nop').replace('$', 'get' if kind == 'race' else 'fresh')
+
+
+# The correct programs that are refused: no name in the code says which
+# function it is, or the same call of a function by its name is refused too.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'which_function_refused.txt')) as f:
+    REFUSED = {f'own.{line.split(":")[0]}.{cell}' for line in f if line.strip() and line[0] != '#' for cell in line.split(':')[1].split()}
 
 
 def main():
@@ -314,7 +352,7 @@ def main():
             cmd = [ironc, 'check', path] + ([] if mode == 'default' else [f'--borrow-check={mode}'])
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             codes = sorted({l[6:11] for l in (r.stdout + r.stderr).split('\n') if l.startswith('error[')})
-            if (kind == 'race') != (name in KNOWN) or refused(name):
+            if kind == 'race' or name in REFUSED:
                 ok = r.returncode != 0 and bool(codes) and set(codes) <= {'E0379', 'E0380'}
             else:
                 ok = r.returncode == 0

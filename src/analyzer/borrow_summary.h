@@ -137,6 +137,10 @@ typedef struct Iron_BorrowParamSummary {
      * `hands` and `hands_channel` say it of objects and channels. Inferred only;
      * a declared summary has it in `hands` (#4022). */
     uint64_t    given;
+    /* The field of it that holds the functions that are given something, from
+     * `given` of the others and `given_fn`: `h.on_tick(x)`. NULL: none is;
+     * IRON_BORROW_ANY_FIELD: more than one may be. */
+    const char *given_field;
     /* A function in it is given a function that does this with what it is
      * given in turn: `k(bump)` (IRON_BORROW_FN_*). Inferred only (#4022). */
     uint8_t     given_fn;
@@ -548,6 +552,8 @@ bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_No
 bool iron_borrow_summary_add_renamed_write(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
                                            const Iron_Node *writer, Iron_Arena *arena);
 /* What the parameter leaves in `self` goes under `field` (NULL: any). */
+/* The same of `given_field`. */
+bool iron_borrow_summary_give_field(Iron_BorrowParamSummary *p, const char *field);
 bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field);
 /* A handle of the global `g` goes where `g->hands` says. */
 bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
@@ -622,6 +628,11 @@ bool iron_borrow_functions_open(const Iron_BorrowSummaries *table);
 /* May a value of the type be a function, or lead to one? An interface value
  * may be of any type that implements it. */
 bool iron_borrow_type_may_run(const Iron_BorrowSummaries *table, const struct Iron_Type *t);
+/* Has a value of the type a handle or a pointer in it that leads to one? */
+bool iron_borrow_type_shares_function(const Iron_BorrowSummaries *table, const struct Iron_Type *t);
+/* May code outside an `init` put a function, or a value with one, in a field of
+ * that name (NULL: of any)? An object behind a handle may be the one. */
+bool iron_borrow_function_put(const Iron_BorrowSummaries *table, const char *field);
 /* Does a type parameter, or nothing at all, stand for part of the type?
  * (`depth` is 0.) */
 bool iron_borrow_type_is_open(const struct Iron_Type *t, int depth);

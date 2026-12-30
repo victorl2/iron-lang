@@ -118,7 +118,7 @@ STARTER = {
 # taken to use the object, whatever the blocks of the value do, and a task
 # that is given a handle to keep is taken to write through it.
 OVER = {
-    'function.given.global.both_read', 'function.given.list.both_read', 'function.given.list_callee.both_read',
+    'function.given.global.both_read', 'function.given.list.both_read',
     'function.given.param_arg.both_read', 'function.held.param_lambda.both_read',
     'function.held.param_lambda.starts_other', 'function.held.param_lambda.starts_read',
     'function.starter.param.before', 'function.starter.param.both_read', 'function.starter.param.other',

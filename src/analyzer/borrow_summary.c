@@ -485,13 +485,16 @@ bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_Borrow
     return changed;
 }
 
-bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field) {
+static bool join_field(const char **into, const char *field) {
     if (!field) field = IRON_BORROW_ANY_FIELD;
-    if (p->hands_field && (strcmp(p->hands_field, field) == 0 || strcmp(p->hands_field, IRON_BORROW_ANY_FIELD) == 0))
-        return false;
-    p->hands_field = p->hands_field ? IRON_BORROW_ANY_FIELD : field;
+    if (*into && (strcmp(*into, field) == 0 || strcmp(*into, IRON_BORROW_ANY_FIELD) == 0)) return false;
+    *into = *into ? IRON_BORROW_ANY_FIELD : field;
     return true;
 }
+
+bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field) { return join_field(&p->hands_field, field); }
+
+bool iron_borrow_summary_give_field(Iron_BorrowParamSummary *p, const char *field) { return join_field(&p->given_field, field); }
 
 static bool set_fact(bool *flag, Iron_Span *cause, Iron_Span from) {
     if (*flag) return false;
@@ -538,6 +541,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->items_from & ~d->items_from) { d->items_from |= p->items_from; changed = true; }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->given & ~d->given) { d->given |= p->given; changed = true; }
+        if (p->given_field) changed |= iron_borrow_summary_give_field(d, p->given_field);
         if (p->given_fn & ~d->given_fn) { d->given_fn |= p->given_fn; changed = true; }
         if (p->receives & ~d->receives) { d->receives |= p->receives; changed = true; }
         if (p->hands_channel & ~d->hands_channel) { d->hands_channel |= p->hands_channel; changed = true; }
@@ -893,6 +897,10 @@ struct Iron_BorrowSummaries {
     CodeEntry        *lambdas;     /* stb_ds */
     const Iron_Node **lambda_list; /* stb_ds */
     bool              fn_read, fn_open;
+    /* The fields that code outside an `init` puts a function in, or a value
+     * with one. `fn_put_any`: it may be any, the place has no name there. */
+    const char      **fn_put;      /* stb_ds */
+    bool              fn_put_any;
     ImplEntry        *impls;       /* stb_ds: the types that implement each interface */
 };
 
@@ -1346,16 +1354,25 @@ typedef struct {
     const Iron_Type **types;
     const void      **seen;
     bool              open;
+    bool              again;    /* a declaration was met a second time */
+    bool              handle;   /* a function is behind a handle or a pointer in it */
 } RunTypes;
 
 static bool run_seen(RunTypes *r, const void *decl) {
     for (ptrdiff_t i = 0; i < arrlen(r->seen); i++)
-        if (r->seen[i] == decl) return true;
+        if (r->seen[i] == decl) return r->again = true;
     arrput(r->seen, decl);
     return false;
 }
 
 static void run_types(RunTypes *r, const Iron_Type *t, int depth);
+
+static void run_behind(RunTypes *r, const Iron_Type *t, int depth) {
+    ptrdiff_t had = arrlen(r->types);
+    r->again = false;
+    run_types(r, t, depth);
+    r->handle |= r->open || r->again || arrlen(r->types) > had;
+}
 
 static void run_fields(RunTypes *r, const Iron_ObjectDecl *od, int depth) {
     if (!od || run_seen(r, od)) return;
@@ -1386,9 +1403,9 @@ static void run_types(RunTypes *r, const Iron_Type *t, int depth) {
         case IRON_TYPE_INTERFACE:     run_interface(r, (const Iron_Node *)t->interface.decl, depth); return;
         case IRON_TYPE_GENERIC_PARAM: r->open = true; return;
         case IRON_TYPE_NULLABLE:      run_types(r, t->nullable.inner, depth + 1); return;
-        case IRON_TYPE_RC:            run_types(r, t->rc.inner, depth + 1); return;
-        case IRON_TYPE_WEAK_RC:       run_types(r, t->weak_rc.inner, depth + 1); return;
-        case IRON_TYPE_PTR:           run_types(r, t->ptr.pointee, depth + 1); return;
+        case IRON_TYPE_RC:            run_behind(r, t->rc.inner, depth + 1); return;
+        case IRON_TYPE_WEAK_RC:       run_behind(r, t->weak_rc.inner, depth + 1); return;
+        case IRON_TYPE_PTR:           run_behind(r, t->ptr.pointee, depth + 1); return;
         case IRON_TYPE_VIEW:          run_types(r, t->view.elem, depth + 1); return;
         case IRON_TYPE_ARRAY:         run_types(r, t->array.elem, depth + 1); return;
         case IRON_TYPE_TUPLE:
@@ -1487,6 +1504,66 @@ static bool functions_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+bool iron_borrow_type_shares_function(const Iron_BorrowSummaries *table, const Iron_Type *t) {
+    RunTypes r = { .table = table };
+    run_types(&r, t, 0);
+    bool shares = r.open || (r.handle && arrlen(r.types) > 0);
+    arrfree(r.types);
+    arrfree(r.seen);
+    return shares;
+}
+
+typedef struct { Iron_BorrowSummaries *table; bool init; } ReadPuts;
+
+/* The fields on the way to the place. None names it: a `var` parameter may be a
+ * field of the caller, and a list be behind a handle. */
+static void put_at(ReadPuts *k, const Iron_Node *place) {
+    bool named = false;
+    const Iron_Node *x = place;
+    for (; x;) {
+        if (x->kind == IRON_NODE_INDEX) x = ((const Iron_IndexExpr *)x)->object;
+        else if (x->kind == IRON_NODE_FIELD_ACCESS) {
+            const char *field = ((const Iron_FieldAccess *)x)->field;
+            x = ((const Iron_FieldAccess *)x)->object;
+            if (k->init && x && x->kind == IRON_NODE_IDENT && ((const Iron_Ident *)x)->name &&
+                strcmp(((const Iron_Ident *)x)->name, "self") == 0)
+                return;
+            bool had = false;
+            for (ptrdiff_t i = 0; !had && i < arrlen(k->table->fn_put); i++) had = strcmp(k->table->fn_put[i], field) == 0;
+            if (!had) arrput(k->table->fn_put, field);
+            named = true;
+        } else break;
+    }
+    if (named && x && x->kind == IRON_NODE_IDENT) return;
+    const Iron_Symbol *sym = x && x->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)x)->resolved_sym : NULL;
+    const Iron_Type *t = sym && sym->decl_node && sym->decl_node->kind != IRON_NODE_PARAM ? ((const Iron_Ident *)x)->resolved_type : NULL;
+    /* A local or a global of its own: it is read there. */
+    if (t && (t->kind == IRON_TYPE_FUNC || t->kind == IRON_TYPE_OBJECT || t->kind == IRON_TYPE_ARRAY || t->kind == IRON_TYPE_INTERFACE)) return;
+    k->table->fn_put_any = true;
+}
+
+static bool puts_visit(Iron_Visitor *v, Iron_Node *n) {
+    ReadPuts *k = v->ctx;
+    if (n->kind == IRON_NODE_ASSIGN) {
+        const Iron_Node *to = ((const Iron_AssignStmt *)n)->target;
+        if (to && iron_borrow_type_may_run(k->table, ((const Iron_ExprNode *)to)->resolved_type)) put_at(k, to);
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+        if (t && iron_builtin_receiver_use(t, mc->method) == IRON_RECEIVER_CHANGED && iron_borrow_type_may_run(k->table, t))
+            put_at(k, mc->object);
+    }
+    return true;
+}
+
+bool iron_borrow_function_put(const Iron_BorrowSummaries *table, const char *field) {
+    if (!table) return false;
+    if (table->fn_open || table->fn_put_any || !field) return table->fn_open || table->fn_put_any || arrlen(table->fn_put) > 0;
+    for (ptrdiff_t i = 0; i < arrlen(table->fn_put); i++)
+        if (strcmp(table->fn_put[i], field) == 0) return true;
+    return false;
+}
+
 void iron_borrow_functions_read(Iron_BorrowSummaries *table, const Iron_Program *program, Iron_Arena *arena) {
     if (!table || !program || !arena || table->fn_read) return;
     table->fn_read = true;
@@ -1511,6 +1588,13 @@ void iron_borrow_functions_read(Iron_BorrowSummaries *table, const Iron_Program 
         hmput(table->impls, d, list);
     }
     iron_method_index_free(index);
+    for (int i = 0; i < total; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d) continue;
+        ReadPuts k = { table, d->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)d)->is_init };
+        Iron_Visitor v = { &k, puts_visit, NULL };
+        iron_ast_walk(d, &v);
+    }
 }
 
 bool iron_borrow_functions_of_type(const Iron_BorrowSummaries *table, const Iron_Type *t,
@@ -2987,6 +3071,9 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
     for (ptrdiff_t i = 0; i < hmlen(table->impls); i++) arrfree(table->impls[i].value);
     hmfree(table->impls);
     table->impls = NULL;
+    arrfree(table->fn_put);
+    table->fn_put = NULL;
+    table->fn_put_any = false;
     table->fn_read = table->fn_open = false;
     if (!program) return table;
 

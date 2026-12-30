@@ -927,6 +927,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->items_from);
         h = mix(h, p->hands);
         h = mix(mix(h, p->given), p->given_fn);
+        if (p->given_field) h = mix_str(h, p->given_field);
         h = mix(mix(mix(h, p->receives), p->hands_channel), p->sends);
         h = mix(h, (p->locked ? 0x6c6f636b6564ull : 0u) + (p->kept ? 1u : 0u));
         h = mix(h, p->twins);

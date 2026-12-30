@@ -7925,6 +7925,7 @@ static bool sends_handle(const Iron_Type *t, Iron_ThreadPart *part) {
 /* Does the send of a callee or a block hand an object that has another name
  * to another thread? */
 static bool sends_a_part(const Ctx *c, const Iron_Node *arg, const Iron_Node *channel);
+static bool call_sends_a_part(const Ctx *c, const Iron_Node *arg, const CallSend *by);
 static bool items_lead(const Ctx *c, const Iron_Node *channel, const Iron_Type *to, const void *decl);
 static bool channel_stays_here(Ctx *c, const Iron_Node *v);
 
@@ -14030,7 +14031,7 @@ static void callee_sent_accesses(Ctx *c, const Iron_Node *n, CallAccess **out) {
         if (again || !hands_over(c, &sends[i])) continue;
         ptrdiff_t from = arrlen(*out);
         value_accesses(c, x, out);
-        if (!sends_a_part(c, x, sends[i].channel)) continue;
+        if (!call_sends_a_part(c, x, &sends[i])) continue;
         for (ptrdiff_t k = arrlen(*out) - 1; k >= from; k--)
             if ((*out)[k].type && !items_lead(c, sends[i].channel, NULL, (*out)[k].type)) arrdel(*out, k);
     }
@@ -14215,7 +14216,16 @@ static bool channel_of_locks(const Iron_Type *t) {
     return locks;
 }
 
-/* The same of the items of `channel`; NULL: of a channel some global has. */
+typedef struct { const Iron_Type *to; const void *decl; bool found; } CapturedItems;
+
+static bool captured_items_visit(Iron_Visitor *v, Iron_Node *n) {
+    CapturedItems *k = v->ctx;
+    if (n->kind == IRON_NODE_IDENT) k->found = k->found || type_leads_to(node_type(n), k->to, k->decl, LEADS_ITEMS);
+    return !k->found;
+}
+
+/* The same of the items of `channel`; NULL: of a channel that some global has,
+ * or that a lambda of the program captured. */
 static bool items_lead(const Ctx *c, const Iron_Node *channel, const Iron_Type *to, const void *decl) {
     if (channel) return type_leads_to(node_type(channel), to, decl, LEADS_ITEMS);
     int total = c->program ? c->program->decl_count + c->program->prelude_decl_count : 0;
@@ -14228,7 +14238,12 @@ static bool items_lead(const Ctx *c, const Iron_Node *channel, const Iron_Type *
             if (name && type_leads_to(global_type(g, name), to, decl, LEADS_ITEMS)) return true;
         }
     }
-    return false;
+    int lambdas = 0;
+    const Iron_Node *const *lambda = iron_borrow_lambda_codes(c->summaries, &lambdas);
+    CapturedItems k = { to, decl, false };
+    Iron_Visitor v = { &k, captured_items_visit, NULL };
+    for (int i = 0; i < lambdas && !k.found; i++) iron_ast_walk(((const Iron_FuncDecl *)lambda[i])->body, &v);
+    return k.found;
 }
 
 /* `sa(ch, xs)`, where `sa` sends `xs[0]`: does the call send only a part of
@@ -14239,6 +14254,11 @@ static bool sends_a_part(const Ctx *c, const Iron_Node *arg, const Iron_Node *ch
         t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
     if (!t || t->kind == IRON_TYPE_INTERFACE || t->kind == IRON_TYPE_FUNC) return false;
     return !items_lead(c, channel, t, t->kind == IRON_TYPE_OBJECT ? (const void *)t->object.decl : NULL);
+}
+
+/* (A function that is not in view may send all it is given on a channel of its own.) */
+static bool call_sends_a_part(const Ctx *c, const Iron_Node *arg, const CallSend *by) {
+    return (by->channel || by->callee) && sends_a_part(c, arg, by->channel);
 }
 
 typedef struct { const Iron_Node *param, *of; } LambdaOf;
@@ -14812,7 +14832,7 @@ static void sent_from_global(const Ctx *c, const Iron_Node *channel, CallAccess 
 static bool check_sent_holders(Ctx *c, const Iron_Node *send, const Iron_Node *arg, const CallSend *by,
                                const Iron_Symbol *only_from) {
     CallAccess *acc = NULL;
-    bool part = by && arg && sends_a_part(c, arg, by->channel);
+    bool part = by && arg && call_sends_a_part(c, arg, by);
     /* `val p = go(ch, x)`, where `go` sends `x` and returns it. */
     bool returned = by && by->returned;
     if (arg) value_accesses(c, arg, &acc);
@@ -15171,7 +15191,7 @@ static void check_sent(Ctx *c, const Iron_Node *send, const Iron_Node *arg, cons
     if (part.kind == IRON_THREAD_PART_RC || part.kind == IRON_THREAD_PART_WEAK) {
         const Iron_Symbol *sym =
             arg->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)arg)->resolved_sym : NULL;
-        if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || (by && (by->returned || sends_a_part(c, arg, by->channel)))) {
+        if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || (by && (by->returned || call_sends_a_part(c, arg, by)))) {
             /* (What is left in it is its own, whatever else is of that type.) */
             const Iron_Node **names = NULL;
             bool known = sym && by && !by->returned && sent_by_names(c, send, arg, by->channel, &names);
