@@ -400,7 +400,7 @@ typedef struct {
 
     /* First explicit layout hint for each interface (one split list
      * representation per interface across the whole module). */
-    struct { char *key; int value; } *layout_overrides;
+    struct { char *key; const IronLIR_Instr *value; } *layout_overrides;
 
     /* The order index of an interface's split list (emit_split.c). Keyed by
      * the mangled interface name: the interfaces with a list literal typed
