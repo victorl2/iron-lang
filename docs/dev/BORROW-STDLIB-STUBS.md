@@ -42,8 +42,8 @@ apply to; the rest were checked by signature.
 | `mysql` | 51 | 25 | 0 | #969, 2026-12-06; #1885, 2026-12-17 | connections, statements, results and pools are `Int` handles; parameters are read during the call. The failure records (`MysqlFailure`) and the `(value, status)` pairs of the readers are new values |
 | `raylib` | 690 | 679 | 328 | #969, 2026-12-06; threads 2026-12-07 | the three calls that keep an audio callback, and the 265 that must run on the main thread: see "raylib and threads", where every binding is classified from the C. 72 stubs consume a resource: see "Handles" |
 
-The full baseline, including the generated ml operators, records 3,684
-foreign functions. The library declares 361 summaries. The rows above
+At `605d27f5f` the full baseline, including the generated ml operators, records
+3,684 foreign functions. The library declares 362 summaries. The rows above
 record individual reviews and cover a subset of the baseline. The count
 of foreign functions is reported (`--report-borrow`), never driven down.
 
