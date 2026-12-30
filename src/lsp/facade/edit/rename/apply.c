@@ -287,7 +287,7 @@ void ilsp_facade_rename(IronLsp_Server        *server,
         goto done;
     }
 
-    /* Steps 4 to 7.5 need a symbol: one other files can name. A field,
+    /* Steps 4 to 7 need a symbol: one other files can name. A field,
      * method or binding found only through its occurrences is renamed in
      * this document (its declaration is here, checked above). */
     IronLsp_WorkspaceIndex *wi = server ? server->workspace_index : NULL;
@@ -419,46 +419,6 @@ void ilsp_facade_rename(IronLsp_Server        *server,
             ilsp_refs_query(wi, triple, arena, enc,
                               &workspace_sites, &workspace_n);
         }
-
-        /* Step 7.5 (NEW Phase 10 VIS-04, D-07): visibility pre-flight.
-         * Before constructing the WorkspaceEdit, check whether ANY workspace
-         * site lives in a module other than doc->uri AND the symbol is not
-         * publicly visible. If so, refuse the rename loudly via
-         * window/showMessage and return null WorkspaceEdit. Two-channel
-         * surface per D-07 -- distinct from Category 1/2 silent rejects in
-         * prepare.c which fire when the cursor is not on a renameable
-         * token (a "no-op" condition; user does not need feedback).
-         *
-         * E03PV is the LSP-side advisory code, NOT a compiler diagnostic
-         * code. CLAUDE.md "Error Code Ranges" reserves: lexer 1-99,
-         * parser 101-199, semantic 200-299, LIR 300-399, lowering 400-499,
-         * HIR 500-599, warnings 600+, web 700-799. LSP advisory codes
-         * (E03PV, future ones) live in a separate LSP-only namespace. */
-        {
-            const char *requester_uri = (doc && doc->uri) ? doc->uri : "";
-            bool visibility_failed = false;
-            for (size_t i = 0; i < workspace_n; i++) {
-                if (!ilsp_vis_can_see(workspace_sites[i].uri,
-                                       requester_uri,
-                                       sym ? sym->decl_node : NULL)) {
-                    visibility_failed = true;
-                    break;
-                }
-            }
-            if (visibility_failed) {
-                const char *msg = arena_printf(arena,
-                    "E03PV: cannot rename `%s` -- usage spans modules and symbol is not pub",
-                    (sym && sym->name) ? sym->name : "");
-                if (server) {
-                    ilsp_send_window_showmessage(
-                        server, doc ? doc->uri : NULL,
-                        ILSP_MESSAGE_TYPE_WARNING, msg);
-                }
-                out->outcome = ILSP_RENAME_FAIL_VISIBILITY;
-                out->fail_message = msg;
-                goto done;  /* null WorkspaceEdit downstream */
-            }
-        }
     }
 
     /* Step 8: the names to edit. This document's come from its buffer:
@@ -518,6 +478,23 @@ void ilsp_facade_rename(IronLsp_Server        *server,
                 }
             }
             if (!already) raw[raw_n++] = decl_site;
+        }
+    }
+
+    /* Check visibility against every proposed edit. A package occurrence
+     * or a declaration in another file can be absent from the refs index
+     * (#1855). Refuse the whole rename before returning any edits. */
+    if (sym) {
+        for (size_t i = 0; i < raw_n; i++) {
+            if (ilsp_vis_can_see(raw[i].uri, doc->uri, key_decl)) continue;
+            const char *msg = arena_printf(arena,
+                "E03PV: cannot rename `%s` -- usage spans modules and symbol is not pub",
+                key_name);
+            if (server)
+                ilsp_send_window_showmessage(server, doc->uri, ILSP_MESSAGE_TYPE_WARNING, msg);
+            out->outcome = ILSP_RENAME_FAIL_VISIBILITY;
+            out->fail_message = msg;
+            goto done;
         }
     }
 

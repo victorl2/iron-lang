@@ -18,6 +18,17 @@ typedef struct {
 
 /* What iron_global_init_walked gives: of the last pass on this thread. */
 static _Thread_local struct { Iron_Node *key; int value; } *g_walked;
+static _Thread_local bool g_note;
+
+static void note(Iron_Node *decl) {
+    if (g_note) hmput(g_walked, decl, 1);
+}
+
+void iron_global_init_note(bool on) {
+    g_note = on;
+    hmfree(g_walked);
+    g_walked = NULL;
+}
 
 const struct Iron_Node **iron_global_init_walked(void) {
     const Iron_Node **all = NULL;
@@ -55,7 +66,7 @@ static const char *global_name(Iron_Node *d) {
 static void queue_body(GoWalk *w, Iron_Node *decl) {
     if (!decl || hmgeti(w->seen, decl) >= 0) return;
     hmput(w->seen, decl, 1);
-    hmput(g_walked, decl, 1);
+    note(decl);
     arrput(w->pending, decl);
 }
 
@@ -89,7 +100,7 @@ static bool go_visit(Iron_Visitor *v, Iron_Node *node) {
             ptrdiff_t gi = hmgeti(w->global_index, s->decl_node);
             if (gi >= 0) {
                 w->deps[w->global_index[gi].value] = true;
-                hmput(g_walked, s->decl_node, 1);
+                note(s->decl_node);
             }
         } else if (s->sym_kind == IRON_SYM_FUNCTION) {
             queue_body(w, s->decl_node);

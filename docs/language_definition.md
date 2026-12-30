@@ -165,6 +165,17 @@ also significant in one place: in `X.Y(args)` and `X.Y`, an uppercase `X`
 makes the expression a possible enum variant construction; the resolver
 distinguishes it from a method call or field access (section 3.6).
 
+<!-- unreleased -->
+A top-level declaration cannot use a built-in type name (E0201). This
+applies to objects, interfaces, enums, functions and global bindings,
+including private declarations and individual names in a destructuring
+`val`. The names are `Int`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt`,
+`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float`, `Float32`, `Float64`,
+`Bool`, `String`, `Void`, `Simd`, `Mask`, `Task`, `View`, `ViewMut`, `Bytes`
+and `Self`. For example, rename `object View` to `object CellView`.
+Local bindings, fields and enum variants can still use these names.
+<!-- /unreleased -->
+
 The following words are keywords and cannot be used as identifiers:
 
 ```text
@@ -3101,6 +3112,13 @@ whatever the callee does with it. An object reached through a `shared` or
 part of the parameter. A function writes a global, so that a `pure` method
 may not call it (`E0242`), when it or a function it calls does one of
 these to a global `var`.
+<!-- unreleased -->
+A `pure` method can call a static function under the same rule as a
+top-level function. Neither the function nor what it calls may perform
+I/O or write a global (`E0242`). For a function implemented by the runtime
+the compiler uses its declared capabilities (5.11). Calling an instance
+method as `T.m(x)` still requires a `pure` method.
+<!-- /unreleased -->
 The modifiers are only valid inside object, patch
 and interface bodies (`E0245`), and `init` takes none.
 <!-- unreleased -->
@@ -3956,7 +3974,8 @@ Everything else in section 9 (strings, lists, `Result`, `ParseError`,
 `RangeError`, `IOError`, `Box`,
 `Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `Ptr`)
 and the vector types of section 2.10 are available without an import.
-`import simd` is still accepted and makes nothing available.
+<!-- unreleased -->There is no standard module named `simd`. Remove `import simd` (E0209).
+Use `Simd[T, N]` and `Mask[T, N]` directly.<!-- /unreleased --><!-- released: `import simd` is still accepted and makes nothing available. -->
 
 A standard library import is per package, not per file: a module imported
 by one file of a package is usable in every file of it, and the other
@@ -9035,6 +9054,60 @@ the end of an arm or by `return`, `break` or `continue`:
 
 The checker reports none of these: the programs are accepted with and
 without borrow checking.
+
+<!-- unreleased -->
+What the match is lent is the value as it was matched. A method that
+changes the value where it lies, called on the place while an arm runs, is
+not seen through the binding, and a `nocopy` object is one object: the
+binding would show a connection as open that the arm has closed. So an arm
+may not read its binding after such a change:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+
+func main() {
+    var links: [Link] = [Tcp()]
+    match links[0] {
+        Tcp(t) -> {
+            links[0].close()
+            println("{t.usable()}")
+        }
+    }
+}
+```
+
+Read the binding first, or read the place (`links[0].usable()`) after the
+change. The rule is the one for a variable, above: the change may be made by
+a function or a method the arm calls, "after" follows the order of
+evaluation, an index is not compared unless both are numbers and no element
+was moved, and the error is one of every build when the change names the same variable. A change
+through another handle to the object that holds the place is `E0377` where
+borrow checking is on. Giving the place another value is not such a change,
+as said above, nor is anything done to the place after the arm itself
+assigned it. An implementor of numbers and Strings alone is the value that
+was matched, as a copy would be, and is not reported. A change that the
+checker cannot follow, by a function value whose body is not known or by a
+function of a library, is not reported, and the binding then shows the value
+as it was.
+<!-- /unreleased -->
 
 <!-- unreleased -->
 A subject read through a view (`match v[0]`, `match v[i].shape`,
