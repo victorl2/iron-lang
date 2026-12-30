@@ -2006,11 +2006,14 @@ static bool from_declared(Run *r, int obj, const char *name, const Iron_Type *ty
     return true;
 }
 
+/* In Run.stores: all that a list holds was changed (put_numbers). */
+#define ANY_ELEMENT "[*]"
+
 /* Was the slot changed through another handle, which may lead to the object? */
 static bool stale(const Run *r, int obj, const char *name) {
     const Obj *o = &r->objs[obj];
     for (ptrdiff_t i = 0; i < arrlen(r->stores); i++) {
-        if (r->stores[i].obj == obj || strcmp(r->stores[i].name, name) != 0) continue;
+        if (r->stores[i].obj == obj || (strcmp(r->stores[i].name, name) != 0 && !(*name == '[' && strcmp(r->stores[i].name, ANY_ELEMENT) == 0))) continue;
         const Obj *w = &r->objs[r->stores[i].obj];
         if (strcmp(w->path, o->path) != 0 && w->reach != REACH_SURE && o->reach != REACH_SURE &&
             (w->reach != REACH_OWN || o->reach != REACH_OWN))
@@ -4284,10 +4287,10 @@ static Iron_NumberSource numbers_source(Run *r) {
 }
 
 /* May the loop write the list? What it did is told of a list that no other
- * name may lead to. */
+ * name leads to, or none but a handle that nothing is told of (stale). */
 static bool takes_numbers(const Run *r, int obj) {
     const Obj *o = &r->objs[obj];
-    return o->looped == 0 && (!o->shared || o->reach == REACH_SURE);
+    return o->looped == 0 && (!o->shared || o->reach <= REACH_OWN);
 }
 
 /* The list has these numbers now (`known`: else it is not known which). */
@@ -4296,6 +4299,7 @@ static void put_numbers(Run *r, int obj, const Iron_ListNumber *in, bool known, 
     int len = (int)arrlen(in);
     touched(r, obj);
     if (r->left) return;
+    if (r->objs[obj].shared) arrput(r->stores, ((SlotName){ obj, ANY_ELEMENT }));
     seen_by_calls(r, obj, NULL);
     for (ptrdiff_t i = 0; r->objs[obj].copies && i < arrlen(r->objs); i++)   /* (as slot_put has it) */
         if (r->objs[i].base == obj && !r->objs[i].whole) r->objs[i].lost = true;
@@ -4334,7 +4338,12 @@ static bool put_back(Run *r, const Iron_TurnNumbers *t) {
     Iron_ListLeft *lists = NULL;
     iron_turn_numbers_left(t, &numbers, &lists);
     bool told = !r->left;
-    for (ptrdiff_t i = 0; i < arrlen(lists) && told; i++) told = !lists[i].written || takes_numbers(r, lists[i].obj);
+    for (ptrdiff_t i = 0; i < arrlen(lists) && told; i++) {
+        told = !lists[i].written || takes_numbers(r, lists[i].obj);
+        const bool own = lists[i].written && told && r->objs[lists[i].obj].shared && r->objs[lists[i].obj].reach == REACH_OWN;
+        for (ptrdiff_t k = 0; own && k < arrlen(lists) && told; k++)   /* (may the loop have read it by another way?) */
+            told = !r->objs[lists[k].obj].shared || r->objs[lists[k].obj].reach <= REACH_OWN;
+    }
     for (ptrdiff_t i = 0; i < arrlen(numbers) && told; i++) {
         const Iron_NumberPlace a = numbers[i].at;
         if (!numbers[i].written || a.local || r->objs[a.at].reach == REACH_SURE) continue;
