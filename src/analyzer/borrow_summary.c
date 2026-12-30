@@ -1099,7 +1099,7 @@ bool iron_borrow_type_holds_function(const Iron_Type *t) {
 }
 
 /* A global of a library has no initializer in the stub: the function named
- * after it carries the line of its code (borrow_stub.h, format 16). */
+ * after it carries the line of its code (borrow_stub.h, format 17). */
 static void stub_global_code(Iron_BorrowSummaries *table, const Iron_Program *program,
                              const Iron_Node *d, const char *name) {
     static const size_t len = sizeof(IRON_STUB_GLOBAL_CODE) - 1;
@@ -1981,6 +1981,16 @@ static const Iron_Node *program_global(Iron_Program *program, const char *name, 
     return NULL;
 }
 
+/* The global of that name in a slice that is not the standard library's. */
+static const Iron_Node *slice_global(Iron_Program *program, const char *name, size_t len) {
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (global_decl_names(d, name, len) && !iron_origin_is_standard(d->span.filename)) return d;
+    }
+    return NULL;
+}
+
 /* The global of that name declared in one file. */
 static const Iron_Node *file_global(Iron_Program *program, const char *name, size_t len,
                                     const char *filename) {
@@ -2043,14 +2053,19 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         names++;
         const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
         bool of_stub = h->decl && iron_origin_is_library_stub(h->decl->span.filename);
-        if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) decl = NULL;
+        if (decl && of_stub && iron_origin_in_slice()) {
+            const Iron_Node *own = slice_global(h->program, start, (size_t)(p - start));
+            if (own) decl = own;
+        } else if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) {
+            decl = NULL;
+        }
         /* A stub declares the `pub` globals of its library (#1612), so the
          * name may be one of this function's own stub. One that only the
          * stub of another library declares is that library's `pub` global
          * or a private one of this library with the same name, and the
          * stub does not say which: it is taken to be both. */
         bool either = false;
-        if (decl && of_stub && iron_origin_is_library_stub(decl->span.filename) &&
+        if (decl && of_stub && iron_origin_is_other_library(decl->span.filename) &&
             strcmp(decl->span.filename, h->decl->span.filename) != 0) {
             const Iron_Node *own = file_global(h->program, start, (size_t)(p - start),
                                                h->decl->span.filename);
@@ -2059,7 +2074,9 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         }
         /* A global the library's stub declares (#1612): the stub does not
          * say whether the function assigns it as a whole, so it may. */
-        bool library = decl && decl->span.filename && iron_borrow_is_library_stub(decl->span.filename);
+        bool library = decl && decl->span.filename &&
+                       (iron_borrow_is_library_stub(decl->span.filename) ||
+                        (of_stub && iron_origin_in_slice()));
         Iron_BorrowGlobal g = { .name = summary_string(h->arena, start, (size_t)(p - start)), .decl = decl,
                                 .assigned = write && library };
         if (decl && iron_borrow_global_is_guarded(decl, g.name)) {

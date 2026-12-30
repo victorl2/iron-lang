@@ -1457,6 +1457,16 @@ function that leads to a task, the whole program. The tests are
 `tests/integration/check_reuse_edits.py` and `check_reuse_parts.py`; the
 second wants a pair of programs (`check_reuse_probes.py`) for every part.
 
+Most checks of a package after an edit do not see the whole program: the
+changed files are checked against the interfaces of the others, which carry
+the hint lines of a library stub (`check_ifaces.h`). For a rule that means
+the callee's summary, stamp and changes come from those lines, and that a
+question about every function of the program has no answer there. A rule
+that reads something else of another function needs a line for it, or a
+reason in `check_ifaces.c` to check the whole program. The tests are
+`check_ifaces_edits.py` and `check_ifaces_parts.py`, which has a program for
+each thing the slices stand on.
+
 A type hashed for a key is followed 256 levels deep, well past what any
 rule follows; a program with a deeper one is not cached at all rather
 than keyed on part of a type.
@@ -1740,6 +1750,51 @@ programs whose rule-breaking path depends on a condition decided at run
 time, so a rate is an upper bound on over-rejection, not an estimate of
 it; what matters over time is the `false` column and a rate that moves
 without a rule change.
+
+## A method named through its type (#3635, #3639)
+
+`T.m(x, a)` is the call `x.m(a)`. The type checker knows it: it sets
+`receiver_is_arg` on the call when the first argument has the type of the
+receiver (`check_method_call_args`). The rules did not all know it. A
+summary has a slot for the receiver and one for each parameter, and the
+rules of loans, of iterated and lent places and of views read the arguments
+of the call as it was written: `x` for the first parameter, `a` for the one
+after it, and no receiver. So `Store.keep(store, cb)` kept a closure over a
+local where `store.keep(cb)` is `E0376`, and `Bag.grow(bag, bag.xs.view())`
+read a freed list where the other form is `E0370`, in every build. The
+unchecked build stopped the first with `dangling stack pointer to frame` and
+said nothing for the second.
+
+There is now one form. `named_calls_begin` (`analyzer.c`) gives each such
+call its receiver as `object` before the passes that check a typed program
+(captures to lock guards), and `named_calls_end` puts the call back as it
+was written, for comptime, lowering and the editor. A new rule has nothing
+to do for the second form. The type checker runs before that and tests
+`receiver_is_arg` itself, for the operands that keep what a test found
+(`check_expr_operands_keep_narrowing`, #2806).
+
+Not another form: a method is no value (`Store.keep`, `store.keep` without a
+call: `E0219`), a function with a `var` parameter is none (`E0395`), an
+interface method cannot be called through the name of the interface
+(`E0216`), nor a method of a generic object through its name (`E0351`). A
+static function has no receiver, and its arguments were always its
+parameters.
+
+**Tests.** `tests/integration/named_call_matrix.py`: 14 calls that break a
+rule and 10 correct neighbours, in both forms and the three modes; main
+accepted 12 of the 14 in the second form. `prog_fuzz_borrow_named` runs the
+generated programs with the methods of `Hub` named through the type, against
+the reference model and the run time. Of seeds 1 to 94,000 of
+`pf_borrow.py`, 6,115 programs call such a method: checker and model agree
+on each in both forms. Before, 252 of the 406 of seeds 1 to 6,000 were
+stamped otherwise in the second form.
+
+Three programs of the tree are accepted now that `on` refused
+(`operand_kept/kept_lent_type_method`, `kept_box_receiver_arena_binding`,
+`kept_lent_box_receiver_routes`): a receiver named through its type was held
+to the rule of a lent argument, and in the first form each was accepted.
+What a function value may do to the receiver under its method is `E0377` in
+both forms.
 
 ## The reference model
 
@@ -3693,7 +3748,7 @@ each field and element. A way has at most four steps. Past that, and where
 a handle comes out of a call, a tuple, a pattern or a literal, the end is
 `*Cell`, any handle beneath to an object of that name, and `*` when the name
 is not known (a type parameter, an interface value). A parameter keeps sixteen
-ways, then `*`. The items cross a library in its stub (borrow format 17).
+ways, then `*`. The items cross a library in its stub (borrow format 18).
 
 **At a call** (`use_reads` in `borrow_lent.c`) the types along the way give
 the object, and the use is the one `v.m.has(i)` would be, so the call is
@@ -4318,7 +4373,7 @@ leaves another running is not over when it is awaited (`leaves_visit`). A
 value whose end leaves a task running does not keep to
 itself what it reaches (`leaves_task`), even when nothing else names it.
 
-A library's stub states what its blocks do since format 16
+A library's stub states what its blocks do since format 17
 (`iron_borrow_block_touches`): the tasks they start, the globals they use, and
 `touches(r)` or `touches(w)` for the objects behind the handles of the value.
 `__iron_changes_blocks_<package>` has the join
@@ -4502,7 +4557,7 @@ What a function value may reach is read off the lambdas of the program
 was in neither table: `val g = plain(func() { c.v += 1 })`, with a `plain`
 that returns another closure around the one it is given, was taken to reach
 nothing, and `g(1)` beside a task that reads `c` was accepted. The stub now
-states three things (borrow format 18, `borrow_stub.h`).
+states three things (borrow format 19, `borrow_stub.h`).
 
 - **What each closure captures**: one function that nothing calls for each
   lambda with captures, `func __iron_changes_closure_svc_0(_0: func(Int) ->
@@ -4515,7 +4570,7 @@ states three things (borrow format 18, `borrow_stub.h`).
   the stub of the library below, which the program has too (#3074).
 - **What a private global holds**: `func __iron_changes_held_svc_0(_kept:
   [func(Int) -> Void])` for each private global whose type holds a function,
-  here `kept`. (Since format 19, for one that leads to any shared object: next section.)
+  here `kept`. (Since format 20, for one that leads to any shared object: next section.)
   A function of the library that runs what it does not name and reads the
   global runs one of those (`private_global_reach`).
 - **Where a handle goes** needs no line of its own. A summary says that a
@@ -4585,7 +4640,7 @@ starts a task with the same object.
 This reads bodies that no key of the table of results covers. It can, because
 `borrow_lent.c` runs over the whole program on every check.
 
-**In a stub** (borrow format 19): the line `__iron_changes_held_svc_0(_cur:
+**In a stub** (borrow format 20): the line `__iron_changes_held_svc_0(_cur:
 shared Acc)` that a private global had when it holds a function is written for
 every private global that leads to an object, and a consumer takes the types from
 there. With a stub of an older format in the program a private global may lead to
@@ -20035,7 +20090,7 @@ pub func fwalk(var o: Book) {
 | `for(..)PLACE while=PLACE`, `element(..)`, `view(..)` | a clash; after it, by name, the other fields of a `Clash` (`runs(N)`, `gives(N)`, `given(..)`, `from(N)`, `fn(F)`, `calls[..]`, `run_with[..]`, `given_with[..]`, `held[..]`) |
 | `loop(N..)PLACE` | a loop around a call of the function given for `params[N]` |
 | `does PLACE`, `may PLACE` | an effect (`effects_of`), one held to views alone (`routed_of`) |
-| `exact` | every effect is listed. Without it `//iron:changes` answers, as before |
+| `exact` | every effect is listed. Without it `//iron:changes` answers as well |
 | `unlisted` | a clash or a loop could not be written: it is behind a handle to a type the stub cannot name (a generic instance, a type of the standard library). A consumer does not see it; no program of the corpus has one |
 | `fresh(NAME)` | above the function that lists the types, and nowhere else: the global is a `val` bound to a `shared T(..)`, so its handle is to an object of its own |
 
@@ -20047,6 +20102,19 @@ private one, or one of a library whose stub is not there), and the types,
 which stand in the parameter list of `__iron_changes_types_<package>`. A
 line that cannot be read is `E0382` (`iron_borrow_structural_stub_check`),
 never "holds nothing": so is a parameter the function does not have.
+
+<!-- unreleased -->
+A clash on a global of another library names the archive that owns it
+(`extern(hidden)in(low)`, borrow format 16, #3767). The word after `in` is
+the suffix of the archive's initialization function. The reader uses it
+to find the declaring stub even if it was renamed. A private global with
+no declaration gets the same symbol as `global(hidden)` in that stub.
+An intermediate library that has no stub for `low` passes the word on.
+A stub that predates the package word can only identify a global by a
+declaration in another stub. A list without `exact` is read together with
+`//iron:changes`, which has no name for a private global of another
+library: what the list does state still counts.
+<!-- /unreleased -->
 
 The lexer keeps 8 KB of a comment, so a long line is written in parts of
 about 7,000 bytes, each a line of its own (`//iron:clashes 1/3 for(..`), cut

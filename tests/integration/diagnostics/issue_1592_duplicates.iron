@@ -50,3 +50,20 @@ func main() {
     val p = Pair[Int](2)
     println("{p.zzz}")
 }
+
+-- A later object must not add its members to the first one (#1903).
+nocopy object FileHandle {
+    var fd: Int
+    init(d: Int) { self.fd = d }
+    readonly func read_fd() -> Int { return self.fd }
+}
+
+func duplicate_handle() {
+    val a = FileHandle.init(3)
+    val b = a
+}
+
+object Box[T] {
+    val v: T
+    init(v: T) { self.v = v }
+}

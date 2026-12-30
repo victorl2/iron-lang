@@ -3,5 +3,4 @@ build the list with fill(n, v)
 evaluating table()
 string interpolation is not available at compile time
 evaluating label()
-enum values are not available at compile time
-evaluating top()
+an enum result cannot be kept as a constant

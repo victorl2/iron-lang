@@ -1,0 +1,243 @@
+-- Tasks that wait for sockets (#3655): what virtual_tasks.py runs in both
+-- modes, with few and with many carriers, and under the sanitizers.
+-- usage: sockets [first port [clients]]
+import atomic
+import io
+import net
+import time
+
+val LONG = 60000
+
+var g_from = 21000
+
+func listen() -> (TcpListener, Int) {
+    for at in range(1000) {
+        val p = g_from + at
+        match Net.tcp_listen("127.0.0.1", p) {
+            Result.Ok(l) -> return (l, p)
+            Result.Err(_) -> {}
+        }
+    }
+    return (TcpListener(-1, 0), 0)
+}
+
+-- Sends back what comes until the other side closes.
+func answer(s: TcpSocket) -> Int {
+    var got = 0
+    while true {
+        val part = TcpSocket.read(s, 4096, LONG).expect("the server reads")
+        if part == null { break }
+        got += part.byte_len()
+        TcpSocket.write(s, part, LONG).expect("the server writes")
+    }
+    TcpSocket.close(s)
+    return got
+}
+
+func ask(port: Int, id: Int, rounds: Int) -> Int {
+    val s = Net.tcp_dial("127.0.0.1", port, LONG).expect("a connection")
+    var good = 0
+    for r in range(rounds) {
+        val text = "{id}:{r};"
+        TcpSocket.write(s, text, LONG).expect("the client writes")
+        var back = ""
+        while back.byte_len() < text.byte_len() {
+            val part = TcpSocket.read(s, 64, LONG).expect("the client reads")
+            if part == null { break }
+            back = back + part
+        }
+        if back == text { good += 1 }
+        if (id + r) % 16 == 0 { Time.sleep(1) }
+    }
+    TcpSocket.close(s)
+    return good
+}
+
+func echoes(clients: Int, rounds: Int) {
+    val (l, port) = listen()
+    val accepts = spawn("accepts") {
+        var tasks: [Task[Int]] = []
+        for i in range(clients) {
+            val s = TcpListener.accept(l, LONG).expect("a client")
+            val t = spawn("answers") { return answer(s) }
+            tasks.push(t.take())
+        }
+        var bytes = 0
+        for i in range(clients) { bytes += await tasks[i] }
+        return bytes
+    }
+    var asks: [Task[Int]] = []
+    for i in range(clients) {
+        val t = spawn("asks") { return ask(port, i, rounds) }
+        asks.push(t.take())
+    }
+    var good = 0
+    for i in range(clients) { good += await asks[i] }
+    val bytes = await accepts
+    TcpListener.close(l)
+    println("echoes {good} of {clients * rounds}, {bytes > 0}")
+}
+
+-- More than the system keeps for a reader that is late: the writer waits.
+func cause(e: NetError) -> String {
+    return match e {
+        NetError.TimedOut(_, ms, _) -> "timed out after {ms}"
+        NetError.Closed -> "closed"
+        NetError.Refused(_, _) -> "refused"
+        NetError.Cancelled(_, _) -> "cancelled"
+        else -> "{e}"
+    }
+}
+
+func large() {
+    val (l, port) = listen()
+    val size = 6000000
+    val t = spawn("reads late") {
+        val s = TcpListener.accept(l, LONG).expect("a client")
+        Time.sleep(20)
+        var got = 0
+        while true {
+            val part = TcpSocket.read(s, 65536, LONG).expect("a part")
+            if part == null { break }
+            got += part.byte_len()
+        }
+        TcpSocket.close(s)
+        return got
+    }
+    val w = spawn("writes") {
+        val s = Net.tcp_dial("127.0.0.1", port, LONG).expect("a connection")
+        TcpSocket.write(s, "x".repeat(size), LONG).expect("all of it")
+        TcpSocket.close(s)
+        return 0
+    }
+    val none = await w
+    println("large {await t == size}")
+    TcpListener.close(l)
+}
+
+-- A close through one copy ends the wait in another task, and a time limit
+-- ends a wait nobody answers.
+func ends() {
+    val (l, port) = listen()
+    val a = spawn("accepts") {
+        val first = TcpListener.accept(l, LONG)
+        val second = TcpListener.accept(l, LONG)
+        return (first, second)
+    }
+    val s = Net.tcp_dial("127.0.0.1", port, LONG).expect("a connection")
+    val r = spawn("reads") { return TcpSocket.read(s, 10, LONG) }
+    val late = spawn("late") {
+        val q = Net.tcp_dial("127.0.0.1", port, LONG).expect("another connection")
+        val got = TcpSocket.read(q, 10, 30)
+        TcpSocket.close(q)
+        return got
+    }
+    match await late {
+        Result.Err(e) -> println("late {cause(e)}")
+        Result.Ok(_) -> println("late: something")
+    }
+    TcpSocket.close(s)
+    match await r {
+        Result.Err(e) -> println("read {cause(e)}")
+        Result.Ok(_) -> println("read something")
+    }
+    val (first, second) = await a
+    println("accepted {first.is_ok()} {second.is_ok()}")
+    for got in [first, second] {
+        match got {
+            Result.Ok(open) -> TcpSocket.close(open)
+            Result.Err(_) -> {}
+        }
+    }
+    val b = spawn("accepts again") { return TcpListener.accept(l, LONG) }
+    Time.sleep(5)
+    TcpListener.close(l)
+    match await b {
+        Result.Err(e) -> println("accept {cause(e)}")
+        Result.Ok(_) -> println("accept something")
+    }
+    val c = spawn("dials") { return Net.tcp_dial("127.0.0.1", port, LONG) }
+    match await c {
+        Result.Err(e) -> println("dial {cause(e)}")
+        Result.Ok(_) -> println("dialled")
+    }
+}
+
+func threads() -> Int {
+    val status = IO.read_file("/proc/self/status").expect("the status")
+    for line in status.split("\n") {
+        if line.starts_with("Threads:") { return line.replace("Threads:", "").trim().to_int().expect("a number") }
+    }
+    return -1
+}
+
+-- Many tasks that wait for a socket hold no thread each, and a group that is
+-- asked to stop ends their waits.
+func many_wait() {
+    val (l, port) = listen()
+    val open = spawn("accepts") {
+        var kept: [TcpSocket] = []
+        for i in range(200) { kept.push(TcpListener.accept(l, LONG).expect("a client")) }
+        return kept
+    }
+    val group = TaskGroup()
+    val waits = AtomicInt.new(0)
+    var tasks: [Task[Bool]] = []
+    for i in range(200) {
+        val t = spawn("waits", group) {
+            val s = Net.tcp_dial("127.0.0.1", port, LONG).expect("a connection")
+            waits.add(1)
+            val got = TcpSocket.read(s, 10, LONG)
+            TcpSocket.close(s)
+            return match got {
+                Result.Err(e) -> cause(e) == "cancelled"
+                Result.Ok(_) -> false
+            }
+        }
+        tasks.push(t.take())
+    }
+    val kept = await open
+    while waits.get() < 200 { Time.sleep(1) }
+    Time.sleep(20)
+    val few = threads() < 150
+    group.cancel()
+    var ended = 0
+    for i in range(200) { if await tasks[i] { ended += 1 } }
+    for s in kept { TcpSocket.close(s) }
+    TcpListener.close(l)
+    println("many: cancelled {ended}")
+    if few { println("few threads") }
+}
+
+-- A task that waits in a poller, and one that wakes it.
+func pollers() {
+    val (l, port) = listen()
+    val p = Net.poller().expect("a poller")
+    p.add(l, 7, NetInterest.Read).expect("watched")
+    val w = spawn("polls") {
+        val ready = p.wait(LONG).expect("a connection comes")
+        var token = -1
+        for r in ready { token = r.token }
+        val s = TcpListener.accept(l, LONG).expect("it is there")
+        TcpSocket.close(s)
+        val nothing = p.wait(LONG).expect("a wake")
+        return token * 10 + nothing.len()
+    }
+    val s = Net.tcp_dial("127.0.0.1", port, LONG).expect("a connection")
+    val end = TcpSocket.read(s, 10, LONG).expect("the end")
+    TcpSocket.close(s)
+    p.wake()
+    println("poller {await w} {end == null}")
+    TcpListener.close(l)
+}
+
+func main(args: [String]) {
+    var clients = 100
+    if args.len() > 0 { g_from = args[0].to_int().expect("a port") }
+    if args.len() > 1 { clients = args[1].to_int().expect("a number") }
+    echoes(clients, 20)
+    large()
+    ends()
+    many_wait()
+    pollers()
+}
