@@ -180,6 +180,8 @@ NEW = 'val c = shared Channel[shared Acc](4)\n'
 GIVEN2 = ('func both(f: func() -> Int, g: threadsafe func() -> Int) {\n    val t = spawn("t") { return g() }\n'
           '    println("{f()} {await t}")\n}\n')
 LOCKED = 'func() -> Int {\n    val k = %s.lock()\n    return %s\n}'
+LOCKS = ('val GL = shared Mutex(0)\nfunc locked() -> Int {\n    val g = GL.lock()\n    return peek()\n}\n'
+         f'func lgo({CH}) -> Int {{\n    val g = GL.lock()\n    return go(ch)\n}}\n')
 STARTED = NEW + 'put(c, cur)\nval l = [c]\nval ts = l.map(start)\n'
 # Programs outside the table. name: (after HEAD, does it race)
 MORE = {
@@ -244,6 +246,15 @@ MORE = {
     'task_taken_out_of_the_list': (GO + START + main_of(STARTED.replace('val ts', 'var ts') + 'val x = ts.pop()\nfor i in range(ts.len()) { println("{await ts[i]}") }\nprintln("{peek()} {await x}")'), True),
     'each_task_beside_the_next_element': (GO + START + 'func step({c}) -> Task[Int] {{\n    println("{{peek()}}")\n    return start(ch)\n}}\n'.format(c=CH) + main_of(NEW + 'put(c, cur)\nput(c, cur)\nval l = [c, c]\nval ts = l.map(step)\nfor t in ts { println("{await t}") }'), True),
     'each_task_beside_the_next_element_new': (GO + START + 'func step({c}) -> Task[Int] {{\n    println("{{peek()}}")\n    return start(ch)\n}}\n'.format(c=CH) + main_of(NEW + 'put(c, shared Acc(1))\nput(c, shared Acc(1))\nval l = [c, c]\nval ts = l.map(step)\nfor t in ts { println("{await t}") }'), False),
+    'turns_with_a_lock_of_the_taker': (GO + LOCKS + '' + main_of(NEW + 'put(c, cur)\nfor k in range(2) parallel {\n    if k == 0 { println("{lgo(c)}") } else { println("{peek()}") }\n}'), True),
+    'turns_with_a_lock_of_the_other': (GO + LOCKS + '' + main_of(NEW + 'put(c, cur)\nfor k in range(2) parallel {\n    if k == 0 { println("{go(c)}") } else { println("{locked()}") }\n}'), True),
+    'turns_beside_another_lock': (GO + LOCKS + 'func note() {\n    val g = GL.lock()\n}\n' + main_of(NEW + 'put(c, cur)\nfor k in range(2) parallel {\n    note()\n    if k == 0 { println("{go(c)}") } else { println("{peek()}") }\n}'), True),
+    'turns_with_a_lock_in_both_callees': (GO + LOCKS + '' + main_of(NEW + 'put(c, cur)\nfor k in range(2) parallel {\n    if k == 0 { println("{lgo(c)}") } else { println("{locked()}") }\n}'), False),
+    'turns_under_a_lock_of_a_field': (GO + LOCKS + 'object Bx {\n    val m: shared Mutex[Int]\n    init(m: shared Mutex[Int]) { self.m = m }\n}\n' + main_of(NEW + 'put(c, cur)\nval b = Bx(GL)\nfor k in range(2) parallel {\n    val g = b.m.lock()\n    if k == 0 { println("{go(c)}") } else { println("{peek()}") }\n}'), False),
+    'turns_under_a_lock_by_its_index': (GO + LOCKS + '' + main_of(NEW + 'put(c, cur)\nval ms = [GL]\nfor k in range(2) parallel {\n    val g = ms[0].lock()\n    if k == 0 { println("{go(c)}") } else { println("{peek()}") }\n}'), False),
+    'turns_given_a_lock_of_the_taker': (GO + LOCKS + 'func both(f: threadsafe func() -> Int) {\n    for k in range(2) parallel {\n        if k == 0 { println("{f()}") } else { println("{peek()}") }\n    }\n}\n' + main_of(NEW + 'put(c, cur)\nboth(func() -> Int { return lgo(c) })'), True),
+    'turns_given_a_lock_in_both': (GO + LOCKS + 'func both(f: threadsafe func() -> Int) {\n    for k in range(2) parallel {\n        if k == 0 { println("{f()}") } else { println("{locked()}") }\n    }\n}\n' + main_of(NEW + 'put(c, cur)\nboth(func() -> Int { return lgo(c) })'), False),
+    'turns_of_a_channel_a_callee_fills': (GO + 'val CHAN = shared Channel[shared Acc](2)\nfunc load() { CHAN.send(cur) }\n' + main_of('load()\nfor k in range(2) parallel {\n    if k == 0 { println("{go(CHAN)}") } else { println("{peek()}") }\n}'), True),
     'ends_with_the_callee': (GO + f'func start({CH}) {{\n    val w = spawn("w") {{ return go(ch) }}\n}}\n' + main_of(NEW + 'put(c, cur)\nstart(c)\nprintln("{peek()}")'), False),
 }
 
@@ -277,6 +288,9 @@ UNPROVEN = (
     'function_in_a_field.*write*.new',
     # Which lock a callee takes is not known to its caller.
     'turns_under_a_lock_of_a_callee',
+    'turns_with_a_lock_in_both_callees', 'turns_given_a_lock_in_both',
+    # Nor is a lock that is reached through a value.
+    'turns_under_a_lock_of_a_field', 'turns_under_a_lock_by_its_index',
     # A channel of a global may carry any object of its type.
     'turns_of_a_global_service',
     # A task counts as left where its handle ends, though that end waits for it.
@@ -302,14 +316,14 @@ UNPROVEN = (
 )
 
 
-# Of the turns, those that only the checked modes refuse: a callee takes a lock,
-# which is not followed, or runs a function it is given, or nothing in the
-# function shows that a global's object is put on the channel.
+# Of the turns, those that only the checked modes refuse: both sides may be under
+# a lock, which is not followed into a callee nor known by every name, or nothing
+# in the function shows that a global's object is put on the channel.
 CHECKED_ONLY = (
-    'turns.given_function.*', 'turns.given_lambda.*', 'turns.function_of_the_channel.*', 'turns.function_returns_it.*',
-    'turns.function_returns_it_there.*', 'turns.own_lock_by_guard.*', 'turns.channel_put_in_a_lock.*',
-    'turns_under_a_lock_a_lambda_is_given', 'turns_under_a_lock_of_a_callee', 'turns_of_a_global_service',
-    'global_channel_turns', 'given_to_turns.*',
+    'turns_under_a_lock_of_a_callee', 'turns_with_a_lock_in_both_callees', 'turns_under_a_lock_of_a_field',
+    'turns_under_a_lock_by_its_index', 'turns_given_a_lock_in_both', 'turns_of_a_global_service',
+    'global_channel_turns', 'turns_of_a_channel_a_callee_fills', 'turns.function_returns_it.*.new',
+    'turns.function_returns_it_there.*.new',
 )
 
 

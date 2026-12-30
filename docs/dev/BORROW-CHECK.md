@@ -1416,7 +1416,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/unnamed_code_matrix.py` (`test_unnamed_code_matrix`) | what a function or a task does through a `drop` block, a `copy` block or the `hash` and `equals` of a key (#3934): 1244 programs, each with a verdict, and the correct ones that are still refused |
 | `tests/integration/held_object_matrix.py` (`test_held_object_matrix_1`, `_2`) | an object that a task's callee uses through a field, beside a call that uses a global's (#3872), and which of them are the function's own (#3873): 1,947 programs, by how it is held, how it gets to the global or does not, what the task does and what the call does, in every mode |
 | `tests/integration/received_object_matrix.py` (`test_received_object_matrix`) | an object that a task's callee takes out of a channel it is given, beside a call that uses a global's (#3898): 592 programs, by how it is taken, what is done with it, where the object on the channel comes from and what the call beside does, in every mode; `--tsan` runs each and compares what ThreadSanitizer says |
-| `tests/integration/received_places_matrix.py` (`test_received_places_matrix_1`, `_2`) | an object that a callee takes out of a channel (#3968), where the other side is another turn of a parallel `for`, a task that a callee starts, or code that has the object as a parameter: 1122 programs, by where the two meet, how it is taken, which side writes and whether the object is the same, in every mode, with the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
+| `tests/integration/received_places_matrix.py` (`test_received_places_matrix_1` to `_3`) | an object that a callee (#3968), or a function given to one or to a method of a list (#4015), takes out of a channel, where the other side is another turn of a parallel `for`, a task that a callee starts, or code that has the object as a parameter: 1498 programs, by where the two meet, how it is taken, which side writes and whether the object is the same, in every mode, with the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -4812,8 +4812,10 @@ that one of them may be known only to the caller. All of it is in borrow_lent.c.
   both orders them; one that the loop, a turn or a call of a lambda declares does not.
   Two turns that race are an error of every build (#2216), and a program that is
   refused there by mistake has no way around it. So the report is one of every build only
-  when the function is seen to put something of a global on the channel and no callee takes
-  a lock (`in_every_build`). The checked modes refuse the others;
+  when the function is seen to put something of a global on the channel and one of the two
+  sides is under no lock at all: none in view, none that a callee takes, none that no name
+  shows, as in `b.m.lock()` (`in_every_build`, `maybe_locked`). The checked modes refuse
+  the others;
 - *a task and the code beside it* (`check_task`, `received_beside`), as before, with the
   parameters added;
 - *an object with a name* that was received (`val a = ch.recv()` in the task a function
@@ -4838,12 +4840,29 @@ channel that is the caller's is judged where the caller gives it (`channel_of_ca
 except beside a `spawn`. Of the locks a side holds, the caller has those of globals and those it
 gave the callee under one name (`given_at_call`): the locals of another run are other locks.
 
-**Left:** what a function value takes out of a channel, a function given by name to a method
-of a list, and the turns that only the checked modes refuse (#4015).
+**A function that the caller gives** (#4015) may be the side that takes: `both(func() -> Int {
+return go(c) })`, where `both` runs `f()` beside a task that reads `cur.v`. What a parameter
+that is a function takes out of a channel is a use of its own (`Place.takes` of a
+`ROOT_CALLS`, `taken_by_params`), also for a `threadsafe func`, since a channel may be given
+to any thread. `meet_function` makes a `Meet` of it with what the other side uses, and
+`given_function` reads, at the call, the body of the lambda or the summary of the function
+that is given. A lock that the lambda takes counts when it is one lock for that call.
+
+**A function given by name to a method of a list** (#4015) is a callee of that call
+(`iron_borrow_element_call`, `callees_of`): its facts are placed there, with the list where
+the parameter is an element (`argument`). What it does with the next element is beside the
+task that it left for the one before (`Meeting.each`). `val ts = cs.map(start)` hands out the
+tasks: a loop that awaits every one ends them (`awaits_all`), when it is not left early, the
+`await` is not under a condition and nothing else uses `ts`.
+
+**Left:** a function value in a field, a list or a result (#4022), and the turns that only the
+checked modes refuse: both sides may be under a lock that is not followed, or the channel is a
+global that another function fills.
 
 **Refused though correct**, each a line of `UNPROVEN` in the matrix: a function value that
 returns what it received, or that is given the channel out of a field, a list or a result; a
-lambda with the channel that is called with an object of that type; one value that has both
+lambda with the channel that is called with an object of that type; `reduce` that starts with
+the channel; one value that has both
 the channel and a global's object; a channel of a global, whatever is sent on it; a lock that a
 callee takes; a task whose handle ends in the callee, which waits (#3873). A local that the
 caller sends and then gives as the parameter is #3969.
