@@ -15,9 +15,9 @@ move, no overwrite: AlreadyExists(iron-file-ops-copy.bin)
 destination kept: old
 copy onto itself: InvalidPath(iron-file-ops-source.bin)
 copy, overwrite: 14
-create_dir: ok ok true
-create_dir on a file: AlreadyExists(iron-file-ops-source.bin)
-create_dir, no parent: NotFound(iron-file-ops-missing.bin/sub)
+make_dir: ok ok true
+make_dir on a file: AlreadyExists(iron-file-ops-source.bin)
+make_dir, no parent: NotFound(iron-file-ops-missing.bin/sub)
 read a directory: IsDirectory(iron-file-ops-dir)
 write a directory: IsDirectory(iron-file-ops-dir)
 append a directory: IsDirectory(iron-file-ops-dir)

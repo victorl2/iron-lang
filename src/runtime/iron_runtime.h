@@ -3947,6 +3947,7 @@ Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
 #define Iron_channel_create_of(...) (Iron_channel_create_of)(__VA_ARGS__, IRON_SITE)
 bool          Iron_channel_put(Iron_Channel *ch, const void *item);
 bool          Iron_channel_take(Iron_Channel *ch, void *out);
+bool          Iron_channel_recv_timeout(Iron_Channel *ch, void *out, int64_t ms);
 bool          Iron_channel_next(Iron_Channel *ch, void *out);   /* take, for `ch.next()` */
 /* No item goes in any more, and those that wait are woken (#3611). put then
  * answers false, its item still the caller's; take does once the items that
@@ -4124,7 +4125,8 @@ uint64_t iron_cell_ptr_gen(void *value);
  * more: the cell's closure is cleared and released (which releases the
  * env's share) before this share goes. The env side of the same cycle
  * (the last outside copy of the closure released while the cell still
- * holds it) is handled by the env's cycle_break companion. */
+ * holds it) is handled by the env's cycle_break companion, which
+ * iron_closure_release calls before it gives up its own share. */
 void  iron_cell_release_closure(void *value);
 void  iron_closure_retain(Iron_Closure c);
 void  iron_closure_release(Iron_Closure c);

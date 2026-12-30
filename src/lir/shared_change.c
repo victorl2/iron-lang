@@ -2073,23 +2073,38 @@ static bool holders_take_back(Holders *h, int fi) {
 }
 
 /* A count taken and given back in one block, of a value that stays for as
- * long as the function runs, is taken for nothing. */
+ * long as the function runs, is taken for nothing.
+ *
+ * The block is read from its end, so a release goes with the last count taken
+ * before it. A count that is not given back here belongs to an object or a
+ * list the value was stored in, which gives it back when it is dropped. With
+ * such a count before a pair,
+ *
+ *     retain v    -- owned by the list, given back where the list is freed
+ *     free(list)
+ *     retain v    -- held for a call
+ *     release v
+ *
+ * the first retain and the release leave the second retain too late: the
+ * list has given back a count that nobody took, and v is freed under its
+ * owner. */
 static void drop_pairs_of_kept(Holders *h, int fi) {
     IronLIR_Func *fn = h->module->funcs[fi];
     for (int bi = 0; bi < fn->block_count; bi++) {
         IronLIR_Block *blk = fn->blocks[bi];
-        for (int ii = 0; ii < blk->instr_count; ii++) {
+        for (int ii = blk->instr_count - 1; ii >= 0; ii--) {
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->kind != IRON_LIR_RC_RETAIN || in->rc_retain.for_kept_receiver ||
                 !value_stays(h, fi, in->rc_retain.target, NULL, 0))
                 continue;
             for (int k = ii + 1; k < blk->instr_count; k++) {
                 IronLIR_Instr *rel = blk->instrs[k];
-                if (rel->kind != IRON_LIR_RC_RELEASE || rel->rc_release.target != in->rc_retain.target) continue;
+                if (rel->kind != IRON_LIR_RC_RELEASE || rel->rc_release.for_kept_receiver ||
+                    rel->rc_release.target != in->rc_retain.target)
+                    continue;
                 arrdel(blk->instrs, k);
                 arrdel(blk->instrs, ii);
                 blk->instr_count -= 2;
-                ii--;
                 break;
             }
         }
