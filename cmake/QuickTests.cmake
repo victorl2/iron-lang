@@ -28,9 +28,14 @@ set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY
 function(_iron_quick_collect_tests dir)
     get_property(_tests DIRECTORY "${dir}" PROPERTY TESTS)
     foreach(_test IN LISTS _tests)
-        # Two directories may register tests of one name; CTest selects
-        # both by that name, so both get the label.
-        set_property(GLOBAL APPEND PROPERTY "_iron_quick_dir_${_test}" "${dir}")
+        # CTest allows the same name in different directories. A retry
+        # selects by name and cannot tell those tests apart (#1759).
+        get_property(_first GLOBAL PROPERTY "_iron_quick_dir_${_test}")
+        if(_first)
+            message(FATAL_ERROR
+                "Duplicate CTest name '${_test}' registered in ${_first} and ${dir}")
+        endif()
+        set_property(GLOBAL PROPERTY "_iron_quick_dir_${_test}" "${dir}")
     endforeach()
     get_property(_subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
     foreach(_subdir IN LISTS _subdirs)
@@ -57,15 +62,13 @@ foreach(_line IN LISTS _iron_quick_lines)
         message(FATAL_ERROR "${IRON_QUICK_TESTS_FILE}: '${_name}' is listed twice")
     endif()
     list(APPEND _iron_quick_seen "${_name}")
-    get_property(_dirs GLOBAL PROPERTY "_iron_quick_dir_${_name}")
-    if(NOT _dirs)
+    get_property(_dir GLOBAL PROPERTY "_iron_quick_dir_${_name}")
+    if(NOT _dir)
         list(APPEND _iron_quick_missing "${_name}")
         continue()
     endif()
-    foreach(_dir IN LISTS _dirs)
-        set_property(TEST "${_name}" DIRECTORY "${_dir}" APPEND PROPERTY LABELS quick)
-        math(EXPR _iron_quick_count "${_iron_quick_count} + 1")
-    endforeach()
+    set_property(TEST "${_name}" DIRECTORY "${_dir}" APPEND PROPERTY LABELS quick)
+    math(EXPR _iron_quick_count "${_iron_quick_count} + 1")
 endforeach()
 
 # The names passed over, one per line, for the guard on the recorded run
