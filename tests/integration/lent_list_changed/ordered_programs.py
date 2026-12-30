@@ -1255,16 +1255,20 @@ object Part {
     }
     readonly func get() -> Int { return inner(self) }
 }
+object Cell {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
 interface Shape {
     readonly func total() -> Int
     func put()
 }
 object Dot impl Shape {
     var r: Int
-    var xs: [Count]
+    var xs: [Cell]
     init(r: Int) {
         self.r = r
-        self.xs = [Count(r)]
+        self.xs = [Cell(r)]
     }
     readonly func total() -> Int { return self.xs[0].n * 10 + self.r }
     func put() {
@@ -1282,8 +1286,8 @@ object Desk {
 }
 func inner(p: Part) -> Int { return p.k.unwrap().n }
 func bump(c: Box[Count]) { c.unwrap().n += 1 }
-func peek(p: *unchecked Count) -> Int { return p.n }
-func first(cs: [Count]) -> Int { return peek(Ptr.of(cs[0])) }
+func peek(p: *unchecked Cell) -> Int { return p.n }
+func first(cs: [Cell]) -> Int { return peek(Ptr.of(cs[0])) }
 val m = Mutex[Int](0)
 var desk = Desk(3)
 var shape: Shape = Dot(3)

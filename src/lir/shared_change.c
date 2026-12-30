@@ -1668,66 +1668,80 @@ static bool owns_block_of(const Iron_Type *t, const Iron_Type *block, Iron_TypeS
     }
 }
 
-/* Marks in `r` every function a call of `in` may run; true when one cannot be
- * told (a function value, a method of an interface, a foreign function). */
-static bool lent_use_reaches(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in, OrderReach *r) {
+/* Whether a value of type `t` may be, or be a part of, one that owns a block
+ * of `blocks`: what is handed on by value, by address, by a handle or in the
+ * captures of a function value. */
+static bool may_carry(const Iron_Type *t, const Iron_Type **blocks) {
+    while (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_NULLABLE))
+        t = t->kind == IRON_TYPE_PTR ? t->ptr.pointee : t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+    if (t && t->kind == IRON_TYPE_VIEW) return true;
+    for (ptrdiff_t i = 0; i < arrlen(blocks); i++)
+        if (owns_block_of(t, blocks[i], NULL)) return true;
+    return false;
+}
+
+/* Marks in `r` every function `in` may hand such a value to; true when one
+ * cannot be told (a function value, a method of an interface, a foreign
+ * function). A call that is given none, a task that captures none, does not
+ * reach the value: a `sync()` that starts the writer. */
+static bool lent_use_reaches(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                             const Iron_Type **blocks, OrderReach *r) {
+    IronLIR_ValueId *given = NULL;
+    int n = 0;
+    const char *name = NULL;
     switch ((int)in->kind) {
     case IRON_LIR_SPAWN:
-        order_reach(module, r, in->spawn.lifted_func_name);
-        return false;
+        given = in->spawn.captures; n = in->spawn.capture_count; name = in->spawn.lifted_func_name;
+        break;
     case IRON_LIR_PARALLEL_FOR:
-        order_reach(module, r, in->parallel_for.chunk_func_name);
-        return false;
-    case IRON_LIR_FUNC_REF:
-        order_reach(module, r, in->func_ref.func_name);
-        return false;
+        given = in->parallel_for.captures; n = in->parallel_for.capture_count;
+        name = in->parallel_for.chunk_func_name;
+        break;
     case IRON_LIR_MAKE_CLOSURE:
-        order_reach(module, r, in->make_closure.lifted_func_name);
-        return false;
-    case IRON_LIR_CALL: {
-        const char *name = order_callee(module, fn, in);
-        if (!name) return true;
-        if (name[0] == '$') return false;
-        IronLIR_Func *cf = find_func(module, name);
-        order_reach(module, r, name);
-        if (cf && !cf->is_extern && cf->block_count > 0) return false;
-        if (func_is_foreign(cf) || call_gives_function(fn, in)) return true;
-        const Iron_Type *t = in->call.arg_count > 0 ? value_type(fn, in->call.args[0]) : NULL;
-        while (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_NULLABLE))
-            t = t->kind == IRON_TYPE_PTR ? t->ptr.pointee : t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
-        return t && t->kind == IRON_TYPE_INTERFACE;
-    }
+        given = in->make_closure.captures; n = in->make_closure.capture_count;
+        name = in->make_closure.lifted_func_name;
+        break;
+    case IRON_LIR_CALL:
+        given = in->call.args; n = in->call.arg_count; name = order_callee(module, fn, in);
+        if (name && name[0] == '$') return false;
+        break;
     default:
         return false;
     }
+    bool carries = false;
+    for (int i = 0; i < n && !carries; i++) carries = may_carry(value_type(fn, given[i]), blocks);
+    if (!carries) return false;
+    if (!name) return true;
+    IronLIR_Func *cf = find_func(module, name);
+    order_reach(module, r, name);
+    if (in->kind != IRON_LIR_CALL || (cf && !cf->is_extern && cf->block_count > 0)) return false;
+    if (func_is_foreign(cf) || call_gives_function(fn, in)) return true;
+    const Iron_Type *t = n > 0 ? value_type(fn, given[0]) : NULL;
+    while (t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_NULLABLE))
+        t = t->kind == IRON_TYPE_PTR ? t->ptr.pointee : t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+    return t && t->kind == IRON_TYPE_INTERFACE;
 }
 
 bool iron_lir_lent_written_inside(IronLIR_Module *module, IronLIR_Func *fn, const Iron_Type *t,
                                   IronLIR_Instr **uses, const IronLIR_OrderTable *table) {
-    bool owns = false;
-    for (ptrdiff_t i = 0; i < arrlen(table->written) && !owns; i++)
-        owns = owns_block_of(t, table->written[i].block, NULL);
-    if (!owns) return false;
-    /* A write counts in a function the operation may run. */
+    const Iron_Type **blocks = NULL;      /* those of `written` a value of `t` owns */
+    for (ptrdiff_t i = 0; i < arrlen(table->written); i++)
+        if (owns_block_of(t, table->written[i].block, NULL)) arrput(blocks, table->written[i].block);
+    if (arrlen(blocks) == 0) return false;
     OrderReach r = { NULL, NULL };
     bool unseen = false;
-    for (ptrdiff_t u = 0; u < arrlen(uses); u++) {
-        unseen = lent_use_reaches(module, fn, uses[u], &r) || unseen;
-        /* (the foreign function that is given the value is called here) */
-        for (ptrdiff_t i = 0; i < arrlen(table->written) && uses[u]->kind == IRON_LIR_CALL; i++)
-            if (table->written[i].fn == fn && func_is_foreign(find_func(module, order_callee(module, fn, uses[u]))))
-                unseen = true;
-    }
+    for (ptrdiff_t u = 0; u < arrlen(uses); u++)
+        unseen = lent_use_reaches(module, fn, uses[u], blocks, &r) || unseen;
     while (!unseen && arrlen(r.work) > 0) {
         IronLIR_Func *f = arrpop(r.work);
         for (int bi = 0; bi < f->block_count && !unseen; bi++)
             for (int ii = 0; ii < f->blocks[bi]->instr_count && !unseen; ii++)
-                unseen = lent_use_reaches(module, f, f->blocks[bi]->instrs[ii], &r);
+                unseen = lent_use_reaches(module, f, f->blocks[bi]->instrs[ii], blocks, &r);
     }
-    bool written = false;
+    bool written = unseen;
     for (ptrdiff_t i = 0; i < arrlen(table->written) && !written; i++)
-        written = (unseen || hmgeti(r.in, table->written[i].fn) >= 0) &&
-                  owns_block_of(t, table->written[i].block, NULL);
+        written = hmgeti(r.in, table->written[i].fn) >= 0 && owns_block_of(t, table->written[i].block, NULL);
+    arrfree(blocks);
     hmfree(r.in);
     arrfree(r.work);
     return written;

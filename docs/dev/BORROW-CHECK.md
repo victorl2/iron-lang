@@ -11224,7 +11224,7 @@ the walk and the record above did not reach.
     list handed to an `extern` function. That write is the caller's to see,
     and a pointer that is kept has to stay good, so a value that owns such
     an element or cell is lent, with its record, when a function the
-    operation may run does it (`lent_blocks_written`,
+    operation hands it to does it (`lent_blocks_written`,
     `iron_lir_lent_written_inside`; a function value, a method of an
     interface and an `extern` function may run any). The write of the callee
     then stops as in a program without a lock, and what a lock orders in
