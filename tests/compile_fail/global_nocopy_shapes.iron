@@ -1,0 +1,94 @@
+-- A global whose initializer names a nocopy value that has an owner is a
+-- second owner of it, as a local is (#3832): one value had two names and its
+-- `drop` block ran for each. One error on each marked line, in every mode.
+nocopy object Session {
+    val id: Int
+    drop { println("end {self.id}") }
+}
+
+interface Feed {
+    func id() -> Int
+}
+
+nocopy object Live impl Feed {
+    val n: Int
+    func id() -> Int { return self.n }
+}
+
+nocopy object Slot[T] {
+    val v: T
+}
+
+object Desk {
+    val s: Session
+}
+
+enum Link {
+    Up(Session),
+    Down,
+}
+
+-- the name of another global, in every writing of the binding
+val FIRST = Session(1)
+val SECOND = FIRST // E0286
+val THIRD = SECOND // E0286
+val TYPED: Session = FIRST // E0286
+val OPTIONAL: Session? = FIRST // E0286
+val IN_PARENS = (FIRST) // E0286
+var changing = Session(2)
+var changing_too = changing // E0286
+pub val SHARED_NAME = FIRST // E0286
+
+-- a global declared further down
+val EARLY = LATE // E0286
+val LATE = Session(3)
+
+-- a part of a destructuring global, and one taken apart twice
+val (LEFT, COUNT) = (Session(4), 1)
+val LEFT_AGAIN = LEFT // E0286
+val PAIR = (Session(5), 2)
+val (PART, PART_COUNT) = PAIR // E0286
+
+-- the kinds of nocopy value
+val GENERIC = Slot[Int](1)
+val GENERIC_AGAIN = GENERIC // E0286
+val LIVE = Live(1)
+val LIVE_AGAIN = LIVE // E0286
+val FEED: Feed = Live(2)
+val FEED_AGAIN = FEED // E0286
+val LOCK = Mutex(0)
+val LOCK_AGAIN = LOCK // E0286
+val RW = RWLock(0)
+val RW_AGAIN = RW // E0286
+val QUEUE = Channel[Int](1)
+val QUEUE_AGAIN = QUEUE // E0286
+val BOX = Box(1)
+val BOX_AGAIN = BOX // E0286
+val CELL = heap Session(6)
+val CELL_AGAIN = CELL // E0286
+
+-- a value that holds one, and its parts
+val DESK = Desk(Session(7))
+val DESK_AGAIN = DESK // E0286
+val FROM_FIELD = DESK.s // E0286
+val DESKS = [Desk(Session(8))]
+val FROM_ELEMENT = DESKS[0] // E0286
+val FROM_GET = DESKS.get(0) // E0286
+val FROM_DEEP = DESKS[0].s // E0286
+val LINK = Link.Up(Session(9))
+val LINK_AGAIN = LINK // E0286
+val HANDLE = shared Desk(Session(10))
+val FROM_HANDLE = HANDLE.s // E0286
+
+-- the same in a value the initializer builds
+val IN_LIST = [FIRST] // E0286
+val IN_FIELD = Desk(FIRST) // E0286
+val IN_HANDLE = shared FIRST // E0286
+val IN_LOCK = Mutex(FIRST) // E0286
+
+func main() {
+    val local = Session(11)
+    val local_again = local // E0286
+    val of_global = FIRST // E0286
+    println("{local.id} {of_global.id}")
+}

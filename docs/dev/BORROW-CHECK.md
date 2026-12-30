@@ -56,9 +56,22 @@ handles and pointers). The edge starts at the caller and its site keeps the
 unit in `given_to`, which is what strict names. A call of a function value
 in the build may itself run such a unit (`close_open_gives`). A unit that
 takes the value of a function that is not fully verified is not fully
-verified either; strict is computed before that and goes by calls alone. Not
-followed: a global of a library that holds a function its stub does not
-stamp (#3420). The report's foreign boundary is the set of bodiless
+verified either; strict is computed before that and goes by calls alone.
+A global whose type leads to a function is a `Holder` (`collect_holders`,
+#3420). In the build that has its source its unit is its initializer, and a
+unit that names it (`names_held`) reaches what it reaches; when a summary
+says some function writes it, or its type leads through a handle or a
+pointer, the initializer also reaches every function whose value is taken
+with the same number of parameters (`close_holders`).
+`Iron_BorrowResult.held` keeps the answer, and the stub writer puts it above
+the global (stub format 15). In a consumer the global is a unit of the pass
+with the stamp of the stub, and a source of function values once it is
+named, so a call through a function value, or `map`, finds it like a
+function of the program. Naming one that can change (a `var`, or through a
+handle) also counts as giving it a function (`name_holder`): every way to
+write it names it, and the library runs what it finds there. A stub of formats 1 through 12 states none: the
+global then counts as one that is not fully verified (`k_held_unknown`). The
+report's foreign boundary is the set of bodiless
 functions reached from the package, built-in functions included
 (`Iron_BorrowResult.foreign`), and each function's own bodiless callees
 (`Iron_BorrowFunc.foreign_calls`). One that takes or returns a pointer, a
@@ -1441,6 +1454,16 @@ function that leads to a task, the whole program. The tests are
 `tests/integration/check_reuse_edits.py` and `check_reuse_parts.py`; the
 second wants a pair of programs (`check_reuse_probes.py`) for every part.
 
+Most checks of a package after an edit do not see the whole program: the
+changed files are checked against the interfaces of the others, which carry
+the hint lines of a library stub (`check_ifaces.h`). For a rule that means
+the callee's summary, stamp and changes come from those lines, and that a
+question about every function of the program has no answer there. A rule
+that reads something else of another function needs a line for it, or a
+reason in `check_ifaces.c` to check the whole program. The tests are
+`check_ifaces_edits.py` and `check_ifaces_parts.py`, which has a program for
+each thing the slices stand on.
+
 A type hashed for a key is followed 256 levels deep, well past what any
 rule follows; a program with a deeper one is not cached at all rather
 than keyed on part of a type.
@@ -1724,6 +1747,51 @@ programs whose rule-breaking path depends on a condition decided at run
 time, so a rate is an upper bound on over-rejection, not an estimate of
 it; what matters over time is the `false` column and a rate that moves
 without a rule change.
+
+## A method named through its type (#3635, #3639)
+
+`T.m(x, a)` is the call `x.m(a)`. The type checker knows it: it sets
+`receiver_is_arg` on the call when the first argument has the type of the
+receiver (`check_method_call_args`). The rules did not all know it. A
+summary has a slot for the receiver and one for each parameter, and the
+rules of loans, of iterated and lent places and of views read the arguments
+of the call as it was written: `x` for the first parameter, `a` for the one
+after it, and no receiver. So `Store.keep(store, cb)` kept a closure over a
+local where `store.keep(cb)` is `E0376`, and `Bag.grow(bag, bag.xs.view())`
+read a freed list where the other form is `E0370`, in every build. The
+unchecked build stopped the first with `dangling stack pointer to frame` and
+said nothing for the second.
+
+There is now one form. `named_calls_begin` (`analyzer.c`) gives each such
+call its receiver as `object` before the passes that check a typed program
+(captures to lock guards), and `named_calls_end` puts the call back as it
+was written, for comptime, lowering and the editor. A new rule has nothing
+to do for the second form. The type checker runs before that and tests
+`receiver_is_arg` itself, for the operands that keep what a test found
+(`check_expr_operands_keep_narrowing`, #2806).
+
+Not another form: a method is no value (`Store.keep`, `store.keep` without a
+call: `E0219`), a function with a `var` parameter is none (`E0395`), an
+interface method cannot be called through the name of the interface
+(`E0216`), nor a method of a generic object through its name (`E0351`). A
+static function has no receiver, and its arguments were always its
+parameters.
+
+**Tests.** `tests/integration/named_call_matrix.py`: 14 calls that break a
+rule and 10 correct neighbours, in both forms and the three modes; main
+accepted 12 of the 14 in the second form. `prog_fuzz_borrow_named` runs the
+generated programs with the methods of `Hub` named through the type, against
+the reference model and the run time. Of seeds 1 to 94,000 of
+`pf_borrow.py`, 6,115 programs call such a method: checker and model agree
+on each in both forms. Before, 252 of the 406 of seeds 1 to 6,000 were
+stamped otherwise in the second form.
+
+Three programs of the tree are accepted now that `on` refused
+(`operand_kept/kept_lent_type_method`, `kept_box_receiver_arena_binding`,
+`kept_lent_box_receiver_routes`): a receiver named through its type was held
+to the rule of a lent argument, and in the first form each was accepted.
+What a function value may do to the receiver under its method is `E0377` in
+both forms.
 
 ## The reference model
 
@@ -3974,7 +4042,8 @@ in the callee), a function the turn calls that writes or reads a global
 call of a function that reads the list is the shape of #2215 one step
 removed), and a captured function or interface value whose type hides
 what it holds; and a captured `ViewMut` written by the turns is found by
-the capture check, also of the checked modes (#2325). Manual 6.9.8 says so. `E0380` for a parallel `for` cannot
+the capture check, also of the checked modes (#2325). Manual 6.9.8 says so.
+(A function held in a field is an error of every build since #2437.) `E0380` for a parallel `for` cannot
 simply be made an error of every build: it also rejects `G[i] = i`, which
 races with nothing, and a global written by a function under a lock that
 is another global.
@@ -4040,9 +4109,8 @@ now records such a capture (`lambda_param`: the parameter, a `val`
 declared with it by name, a `var` declared with it or assigned it) as an object with no identity, "a parameter of
 the lambda around it": any access to an object of its type by the code
 around the task while it may run is `E0379`, the rule of "Objects
-reached another way". Not closed, and filed: a lambda made by another
-function and called with the handle, and a named function that hands its
-parameter to a lambda's parameter (its summary has no task fact).
+reached another way". A lambda made by another function and a named function
+that hands its parameter to a lambda are followed since #2553 (below).
 
 Nothing else changed: `task_unended`, the `renews` and private-object
 tests and the summaries are as they were. `once_per` already refused a
@@ -4072,6 +4140,75 @@ request. Fixtures:
 `thread_lambda_parameter_task_inside.iron`, each accepted before, and
 `borrow_accept/thread_lambda_task_near_misses.iron`.
 
+
+### The route a handle takes to a task (#2553 to #2557)
+
+The rule compared a capture with the starter's object by the name of the
+binding, and gave an object no identity only when the task itself reached
+it by a field or a call. `val d = h.c` before the `spawn` hid the route.
+Five changes, all in `borrow_threads.c`:
+
+- **A capture says how its object was reached.** `holder_record` asks
+  `starter_how` of a capture as `window_step` does of the starter's
+  handle. `HolderUse.sym` keeps the binding: a use of the same binding is
+  the capture's own window, whatever it holds. `starter_how` looks at
+  every value of a `var` (`VarValues`; one assigned in a closure or given
+  to a `var` parameter is unknown).
+- **What a `var` held stays held** (`window_hold`): one byte per local
+  handle after the sets of `borrow_rc`, set for the bindings that may hold
+  the task's object at the start, carried by copies and assignments,
+  joined by OR, and handed to the bodies of closures as names (`rc_also`).
+  The sets alone lose an allocation site when the loop runs it again
+  (#2556) and are not kept per block of a nested body (#2554).
+- **A container made just before** (`handle_source`): `val h = Holder(c)`
+  and then `val d = h.c` is a copy of `c` by name, and `apart` lets the
+  two reach different plain fields of the object.
+- **A callee that leaves a task running** (`check_task_starts`) opens the
+  holder window at the call, with the types its summary names
+  (`IRON_TASK_READS` and the others, inferred by
+  `iron_borrow_task_objects_infer` from the same scan and window). The
+  existing `task(p)` was not enough: it refuses every argument that can be
+  written, a task that was awaited and a new object included, so it stays
+  for what it was. The facts name types, since how the callee's task got
+  the handle gives it no identity in the caller. `start_shares` drops a
+  start whose task can hold nothing of the caller's.
+- **A map or a set behind a handle** is an access of the object its
+  handle shares, and a function called through a field is one of what the
+  value captured (`call_accesses`).
+
+A task is the function's result (`task_is_result`) when a window that a
+`return` of its handle ends too is over at the exit; `handle_origin` finds
+the spawn or the call behind a handle named again or taken. The check of
+the calls is a walk of its own after the others, so that a `spawn` or a
+`send` in view gives its closer message for an access both see.
+`start_channel` is `HolderUse.from` for a callee that takes its objects
+from the one channel it is given.
+
+Three things keep correct programs accepted. `own_root` is `private_root`
+for a value whose methods may leave tasks, asked for the objects of one
+type (`Ctx.own_name`), so that two services may share a channel of
+numbers: the window of `a.start()` does
+not count an access from another root, and a value declared each turn
+renews. `task-locked(T)` says the lock is the caller's or a global;
+`start_lock` finds which one at the call, and gives none when more than
+one could be meant. `published_once` ends the window in the callee when it
+waits for the task's one signal.
+
+Refused though correct, as the same code without the callee is: tasks
+kept in a list and all awaited; a call on a value that reaches the object
+and does not touch it; a service that locks its own `Mutex[shared T]`,
+whose lock has no name for the caller. A function that starts a task,
+given to another function together with the handle, is refused as the
+same lambda is. The facts do not tell the fields of an object apart.
+
+Not followed, each with its issue: what a `drop` or a `copy` block starts
+or writes (#3684), a `shared` handle to an interface value under a second
+name (#3685), the `to_string` of an optional value in an interpolated
+string (#3686), and a function held by a global (#3673).
+
+`tests/integration/handle_route_matrix.py` holds the routes by the ways of
+starting, each with neighbours that must pass, and
+`tests/integration/stub_task_objects.sh` the verdicts through a stub.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 
@@ -4240,6 +4377,55 @@ and states the rule of a default build (`turn_default_verdict`,
 `turn_ordered`). With `--default` a rejection (`E0380`) of a program
 whose turns do not race and that the rule accepts is `NARROW`, a failure
 like `MISSED`.
+
+### A function held in a field, called by the turns (#2437)
+
+The checked modes refuse a call by a task of a function value nothing in
+view shows the function of (`check_unfollowed_call`, #1763). For the turns
+of a parallel `for` and a value held in a field the same report is an
+error of every build: two turns run the function at once, and a program
+whose callback writes a global or a captured object lost counts and
+corrupted the heap. It is decided on the issue that the type has to say
+that the function may be run so (`threadsafe func`), since a callback that
+locks cannot be told from one that does not.
+
+**Held in a field** (`held_in_field`, borrow_summary.c): the call `h.f()`,
+a field read, a part or an element of one (`h.fs[0]`, `h.fs.get(0)`), and a
+local that was given one, by its initializer, by an assignment anywhere in
+the function, by a destructuring or as the variable of a loop.
+`iron_borrow_call_unfollowed_field` asks `iron_borrow_call_unfollowed`'s
+question for these values alone, over every argument, so a value of
+another kind given first does not stand in front of one.
+
+**One function down.** `Iron_BorrowSummary.unfollowed_field` is
+`unfollowed_call` for these values, joined and handed up the same way and
+part of the signature in the cache key. It is not in the text: a declared
+`calls-unfollowed` does not say where the value is held, so it sets both,
+and a call of such a library function by a turn is refused in every build.
+
+**In the turns** (`in_turns`): some task around the call is a parallel
+`for`, so a task that a turn starts counts, unless every turn of it takes
+one lock first (`iron_parallel_for_one_turn_at_a_time`). A report the
+checked modes made for the same place by another task is promoted
+(`turn_field_report`), as `turn_report` does.
+
+**Blocks.** A function value may hide any value, so
+`iron_borrow_blocks_at` gives every block of the program for one. With one
+`drop` block that calls its field, every loop that holds a function value
+would be refused in every build. The fact is taken from a block only where
+the type of the value shows it (`iron_borrow_block_shown`); the rest stays
+with the checked modes.
+
+**What is left to them**: a value held by a local that no field gave, a
+parameter, a list, a map, a global, an enum payload or the result of a
+call (#3798). `field_call_turn_matrix.py` has 48 ways to the function by
+four functions (one writes a global, one a shared object, one locks, one
+only computes), and the neighbours that stay accepted. Built with main's
+compiler, 47 of the 48 programs whose function writes a global report a
+race under ThreadSanitizer (the last has two turns only), and none of the
+48 whose function locks.
+`parallel_closure_matrix.py` (#3790) has the same for a closure put in a
+field (`FIELDS`): one that only reads is refused there too.
 
 ### The turn's own element of a global list (#3284)
 
@@ -19266,7 +19452,7 @@ pub func fwalk(var o: Book) {
 | `for(..)PLACE while=PLACE`, `element(..)`, `view(..)` | a clash; after it, by name, the other fields of a `Clash` (`runs(N)`, `gives(N)`, `given(..)`, `from(N)`, `fn(F)`, `calls[..]`, `run_with[..]`, `given_with[..]`, `held[..]`) |
 | `loop(N..)PLACE` | a loop around a call of the function given for `params[N]` |
 | `does PLACE`, `may PLACE` | an effect (`effects_of`), one held to views alone (`routed_of`) |
-| `exact` | every effect is listed. Without it `//iron:changes` answers, as before |
+| `exact` | every effect is listed. Without it `//iron:changes` answers as well |
 | `unlisted` | a clash or a loop could not be written: it is behind a handle to a type the stub cannot name (a generic instance, a type of the standard library). A consumer does not see it; no program of the corpus has one |
 | `fresh(NAME)` | above the function that lists the types, and nowhere else: the global is a `val` bound to a `shared T(..)`, so its handle is to an object of its own |
 
@@ -19278,6 +19464,19 @@ private one, or one of a library whose stub is not there), and the types,
 which stand in the parameter list of `__iron_changes_types_<package>`. A
 line that cannot be read is `E0382` (`iron_borrow_structural_stub_check`),
 never "holds nothing": so is a parameter the function does not have.
+
+<!-- unreleased -->
+A clash on a global of another library names the archive that owns it
+(`extern(hidden)in(low)`, borrow format 16, #3767). The word after `in` is
+the suffix of the archive's initialization function. The reader uses it
+to find the declaring stub even if it was renamed. A private global with
+no declaration gets the same symbol as `global(hidden)` in that stub.
+An intermediate library that has no stub for `low` passes the word on.
+A stub that predates the package word can only identify a global by a
+declaration in another stub. A list without `exact` is read together with
+`//iron:changes`, which has no name for a private global of another
+library: what the list does state still counts.
+<!-- /unreleased -->
 
 The lexer keeps 8 KB of a comment, so a long line is written in parts of
 about 7,000 bytes, each a line of its own (`//iron:clashes 1/3 for(..`), cut

@@ -143,7 +143,18 @@ typedef struct Iron_BorrowGlobal {
     uint64_t         hands;
 } Iron_BorrowGlobal;
 
-typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE } Iron_TaskFactKind;
+/* READS and WRITES: a task the function may leave running, or that a
+ * function value it makes may start, reads (writes) an object of the named
+ * type which the caller may hold too: one it reached through what it was
+ * given, or one it hands back (#2555, #2557). LOCKED: it does so, reading
+ * or writing, under a lock the caller gave it or a global one. The RESULT forms say the same
+ * of the one task whose handle is the function's result: an `await` of the
+ * result ends it. */
+typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE, IRON_TASK_READS,
+               IRON_TASK_WRITES, IRON_TASK_LOCKED,
+               IRON_TASK_RESULT_READS, IRON_TASK_RESULT_WRITES, IRON_TASK_RESULT_LOCKED } Iron_TaskFactKind;
+static inline bool iron_task_fact_object(Iron_TaskFactKind k) { return k >= IRON_TASK_READS; }
+static inline bool iron_task_fact_result(Iron_TaskFactKind k) { return k >= IRON_TASK_RESULT_READS; }
 typedef struct {
     Iron_TaskFactKind kind;
     const char *name;
@@ -242,6 +253,10 @@ typedef struct Iron_BorrowSummary {
      * `calls-unfollowed`. B7 reads it: a task may not make such a call
      * (#1763). */
     const char              *unfollowed_call;
+    /* The same for a function value held in a field (#2437): the turns of
+     * a parallel `for` may not make such a call in any build. A summary
+     * that was declared does not say where the value is held and has both. */
+    const char              *unfollowed_field;
     /* Body-proven: a single integer return computed from value parameters
      * and literals. An opaque or effect-free declaration is insufficient. */
     bool                     integer_function;
@@ -523,9 +538,15 @@ bool iron_borrow_call_runs_unknown(const Iron_BorrowSummaries *table, const Iron
 /* Notes that `caller` makes such a call itself; false when the summary
  * already has the fact. */
 bool iron_borrow_summary_set_unfollowed(Iron_BorrowSummary *s, const Iron_Node *caller,
-                                        Iron_Arena *arena);
+                                        bool field, Iron_Arena *arena);
 bool iron_borrow_call_unfollowed(const Iron_BorrowSummaries *table, const Iron_Node *call,
                                  const Iron_Node *owner, const Iron_Node **what);
+/* The same, only for a value that is held in a field: `h.f(x)`, `h.fs[0](x)`,
+ * `run(h.f)`, and `g(x)` for a local that was given one of these. `body` is
+ * the function the call is written in, read for what a `var` is given. */
+bool iron_borrow_call_unfollowed_field(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                                       const Iron_Node *owner, const Iron_Node *body,
+                                       const Iron_Node **what);
 /* The lambda a name is bound to (iron_borrow_function_value through a
  * `val`), NULL for a lambda written in place and for anything else. */
 const Iron_Node *iron_borrow_bound_lambda(const Iron_Node *e);

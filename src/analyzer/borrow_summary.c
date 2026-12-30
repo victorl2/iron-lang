@@ -360,12 +360,14 @@ bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlo
 }
 
 bool iron_borrow_summary_set_unfollowed(Iron_BorrowSummary *s, const Iron_Node *caller,
-                                        Iron_Arena *arena) {
-    if (!s || s->unfollowed_call) return false;
+                                        bool field, Iron_Arena *arena) {
+    if (!s || (s->unfollowed_call && (!field || s->unfollowed_field))) return false;
     DeclShape shape;
     char label[256] = "?";
     if (caller && decl_shape(caller, &shape) && shape.name) decl_label(&shape, label, sizeof(label));
-    s->unfollowed_call = summary_string(arena, label, strlen(label));
+    const char *in = summary_string(arena, label, strlen(label));
+    if (!s->unfollowed_call) s->unfollowed_call = in;
+    if (field) s->unfollowed_field = in;
     return true;
 }
 
@@ -461,6 +463,10 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     if (src->main_thread && !dst->main_thread) { dst->main_thread = src->main_thread; changed = true; }
     if (src->unfollowed_call && !dst->unfollowed_call) {
         dst->unfollowed_call = src->unfollowed_call;
+        changed = true;
+    }
+    if (src->unfollowed_field && !dst->unfollowed_field) {
+        dst->unfollowed_field = src->unfollowed_field;
         changed = true;
     }
     return changed;
@@ -637,8 +643,10 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *f = &s->task_facts[i];
         t->span = f->at;
-        text_add(t, "%s(%s)", f->kind == IRON_TASK_FIELD ? "task-field" :
-                 f->kind == IRON_TASK_INTERFACE ? "task-interface" : "task", f->name);
+        static const char *const word[] = { "task", "task-field", "task-interface", "task-reads",
+                                            "task-writes", "task-locked", "result-reads",
+                                            "result-writes", "result-locked" };
+        text_add(t, "%s(%s)", word[f->kind], f->name);
     }
     t->span = none;
     if (s->calls_field) text_add(t, "calls(self.%s)", s->calls_field);
@@ -1054,8 +1062,107 @@ bool iron_borrow_call_runs_unknown(const Iron_BorrowSummaries *table, const Iron
     return !held || (held->kind == IRON_NODE_PARAM && !is_param_of(owner, held));
 }
 
+/* `fields`: only a value held in a field counts, a local that was given
+ * one included; `body` is the function the call is in. */
+static bool call_unfollowed(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                            const Iron_Node *owner, bool fields, const Iron_Node *body,
+                            const Iron_Node **what);
+
 bool iron_borrow_call_unfollowed(const Iron_BorrowSummaries *table, const Iron_Node *call,
                                  const Iron_Node *owner, const Iron_Node **what) {
+    return call_unfollowed(table, call, owner, false, NULL, what);
+}
+
+bool iron_borrow_call_unfollowed_field(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                                       const Iron_Node *owner, const Iron_Node *body,
+                                       const Iron_Node **what) {
+    return call_unfollowed(table, call, owner, true, body, what);
+}
+
+typedef struct {
+    const Iron_Node *decl, *body;
+    int              depth;
+    bool             found;
+} HeldVar;
+
+static bool held_in_field(const Iron_Node *e, const Iron_Node *body, int depth);
+
+static bool held_var_visit(Iron_Visitor *v, Iron_Node *n) {
+    HeldVar *h = v->ctx;
+    if (h->found) return false;
+    if (n->kind != IRON_NODE_ASSIGN) return true;
+    const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
+    const Iron_Symbol *sym = as->target && as->target->kind == IRON_NODE_IDENT
+                                 ? ((const Iron_Ident *)as->target)->resolved_sym : NULL;
+    if (sym && sym->decl_node == h->decl && held_in_field(as->value, h->body, h->depth))
+        h->found = true;
+    return !h->found;
+}
+
+static bool held_in_field(const Iron_Node *e, const Iron_Node *body, int depth) {
+    for (; e && depth < 16; depth++) {
+        switch ((int)e->kind) {
+            case IRON_NODE_FIELD_ACCESS:
+                /* A part of a tuple is no field: what the tuple is read from. */
+                if (iron_thread_field((const Iron_FieldAccess *)e, NULL)) return true;
+                e = ((const Iron_FieldAccess *)e)->object;
+                continue;
+            case IRON_NODE_INDEX:
+                e = ((const Iron_IndexExpr *)e)->object;
+                continue;
+            case IRON_NODE_METHOD_CALL: {
+                /* An element a collection gives (`h.cbs.get(0)`). */
+                const Iron_Node *in = ((const Iron_MethodCallExpr *)e)->object;
+                const Iron_Type *t = value_type(in);
+                if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+                if (!t || (t->kind != IRON_TYPE_ARRAY &&
+                           !(t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+                             strcmp(t->object.decl->name, "Map") == 0)))
+                    return false;
+                e = in;
+                continue;
+            }
+            case IRON_NODE_IDENT: {
+                const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+                const Iron_Node *d = sym ? sym->decl_node : NULL;
+                if (!d) return false;
+                if (d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global) {
+                    e = ((const Iron_ValDecl *)d)->init;
+                    continue;
+                }
+                if (d->kind == IRON_NODE_FOR) {
+                    const Iron_ForStmt *fs = (const Iron_ForStmt *)d;
+                    e = fs->iterable;
+                    /* A parallel loop over a list goes over its indices, and
+                     * the body starts with `val x = xs[i]` (typecheck.c). */
+                    const Iron_Block *b = fs->is_parallel && fs->body && fs->body->kind == IRON_NODE_BLOCK
+                                              ? (const Iron_Block *)fs->body : NULL;
+                    const Iron_Node *first = b && b->stmt_count > 0 ? b->stmts[0] : NULL;
+                    if (first && first->kind == IRON_NODE_VAL_DECL) {
+                        const Iron_ValDecl *vd = (const Iron_ValDecl *)first;
+                        if (vd->name && sym->name && strcmp(vd->name, sym->name) == 0) e = vd->init;
+                    }
+                    continue;
+                }
+                if (d->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)d)->is_global) {
+                    if (held_in_field(((const Iron_VarDecl *)d)->init, body, depth + 1)) return true;
+                    HeldVar h = { d, body, depth + 1, false };
+                    Iron_Visitor v = { &h, held_var_visit, NULL };
+                    if (body) iron_ast_walk((Iron_Node *)body, &v);
+                    return h.found;
+                }
+                return false;
+            }
+            default:
+                return false;
+        }
+    }
+    return false;
+}
+
+static bool call_unfollowed(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                            const Iron_Node *owner, bool fields, const Iron_Node *body,
+                            const Iron_Node **what) {
     if (!call) return false;
     Iron_Node **args = NULL;
     int argc = 0;
@@ -1072,7 +1179,8 @@ bool iron_borrow_call_unfollowed(const Iron_BorrowSummaries *table, const Iron_N
             if (f && f->kind == IRON_NODE_FUNC_DECL) {
                 target = f;
             } else {
-                if (iron_borrow_unfollowed_value(ce->callee, owner)) {
+                if (iron_borrow_unfollowed_value(ce->callee, owner) &&
+                    (!fields || held_in_field(ce->callee, body, 0))) {
                     if (what) *what = ce->callee;
                     return true;
                 }
@@ -1109,6 +1217,7 @@ bool iron_borrow_call_unfollowed(const Iron_BorrowSummaries *table, const Iron_N
             const Iron_Node *f = iron_borrow_function_value(args[i]);
             if (f && f->kind != IRON_NODE_PARAM) continue;
             if (!f && !iron_borrow_unfollowed_value(args[i], NULL)) continue;
+            if (fields && !held_in_field(args[i], body, 0)) continue;
             if (args[i]->kind == IRON_NODE_FIELD_ACCESS) {
                 const Iron_Field *field = iron_thread_field((const Iron_FieldAccess *)args[i], NULL);
                 if (field && field->is_threadsafe) continue;
@@ -1132,6 +1241,7 @@ bool iron_borrow_call_unfollowed(const Iron_BorrowSummaries *table, const Iron_N
         int slot = iron_borrow_summary_slot(s, target, recv + i);
         if (slot < 0 || (!bodyless && !iron_borrow_summary_param(s, slot)->calls)) continue;
         if (!iron_borrow_unfollowed_value(args[i], owner)) continue;
+        if (fields && !held_in_field(args[i], body, 0)) continue;
         if (what) *what = args[i];
         return true;
     }
@@ -1445,7 +1555,8 @@ void iron_borrow_summaries_set_caller(Iron_BorrowSummaries *table, const Iron_No
 static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), releases(a), "
     "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), hands(a>result), hands(a.part>result), hands-part(a>b), hands-part(a>self.f), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
-    "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(guarded), detaches, main-thread, none";
+    "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(guarded), detaches, main-thread, task-reads(T), task-writes(T), task-locked(T), "
+    "result-reads(T), result-writes(T), result-locked(T), none";
 
 typedef struct {
     Iron_Arena         *arena;
@@ -1560,6 +1671,16 @@ static const Iron_Node *program_global(Iron_Program *program, const char *name, 
     return NULL;
 }
 
+/* The global of that name in a slice that is not the standard library's. */
+static const Iron_Node *slice_global(Iron_Program *program, const char *name, size_t len) {
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (global_decl_names(d, name, len) && !iron_origin_is_standard(d->span.filename)) return d;
+    }
+    return NULL;
+}
+
 /* The global of that name declared in one file. */
 static const Iron_Node *file_global(Iron_Program *program, const char *name, size_t len,
                                     const char *filename) {
@@ -1616,14 +1737,19 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         names++;
         const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
         bool of_stub = h->decl && iron_origin_is_library_stub(h->decl->span.filename);
-        if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) decl = NULL;
+        if (decl && of_stub && iron_origin_in_slice()) {
+            const Iron_Node *own = slice_global(h->program, start, (size_t)(p - start));
+            if (own) decl = own;
+        } else if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) {
+            decl = NULL;
+        }
         /* A stub declares the `pub` globals of its library (#1612), so the
          * name may be one of this function's own stub. One that only the
          * stub of another library declares is that library's `pub` global
          * or a private one of this library with the same name, and the
          * stub does not say which: it is taken to be both. */
         bool either = false;
-        if (decl && of_stub && iron_origin_is_library_stub(decl->span.filename) &&
+        if (decl && of_stub && iron_origin_is_other_library(decl->span.filename) &&
             strcmp(decl->span.filename, h->decl->span.filename) != 0) {
             const Iron_Node *own = file_global(h->program, start, (size_t)(p - start),
                                                h->decl->span.filename);
@@ -1632,7 +1758,9 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         }
         /* A global the library's stub declares (#1612): the stub does not
          * say whether the function assigns it as a whole, so it may. */
-        bool library = decl && decl->span.filename && iron_borrow_is_library_stub(decl->span.filename);
+        bool library = decl && decl->span.filename &&
+                       (iron_borrow_is_library_stub(decl->span.filename) ||
+                        (of_stub && iron_origin_in_slice()));
         Iron_BorrowGlobal g = { .name = summary_string(h->arena, start, (size_t)(p - start)), .decl = decl,
                                 .assigned = write && library };
         if (decl && iron_borrow_global_is_guarded(decl, g.name)) {
@@ -1719,6 +1847,9 @@ static void read_item(Hint *h, const char *s, size_t len) {
         char label[256];
         decl_label(&h->shape, label, sizeof(label));
         sum->unfollowed_call = iron_arena_strdup(h->arena, label, strlen(label));
+        /* The item does not say where the function is held: it may be a
+         * field (#2437). */
+        sum->unfollowed_field = sum->unfollowed_call;
         return;
     }
     const char *open = memchr(s, '(', len);
@@ -1816,6 +1947,20 @@ static void read_item(Hint *h, const char *s, size_t len) {
             }
             iron_borrow_add_task_fact(sum, field ? IRON_TASK_FIELD : IRON_TASK_INTERFACE,
                                       summary_string(h->arena, arg, arg_len), h->span, h->arena);
+            return;
+        }
+        static const struct { const char *word; Iron_TaskFactKind kind; } objects[] = {
+            { "task-reads", IRON_TASK_READS }, { "task-writes", IRON_TASK_WRITES },
+            { "task-locked", IRON_TASK_LOCKED }, { "result-locked", IRON_TASK_RESULT_LOCKED },
+            { "result-reads", IRON_TASK_RESULT_READS }, { "result-writes", IRON_TASK_RESULT_WRITES } };
+        for (size_t k = 0; k < sizeof(objects) / sizeof(objects[0]); k++) {
+            if (!is_word(name, name_len, objects[k].word)) continue;
+            if (!arg_len) {
+                hint_error(h, ITEMS_HELP, "invalid task fact `%.*s`", shown, s);
+                return;
+            }
+            iron_borrow_add_task_fact(sum, objects[k].kind, summary_string(h->arena, arg, arg_len),
+                                      h->span, h->arena);
             return;
         }
         if (is_word(name, name_len, "releases")) {

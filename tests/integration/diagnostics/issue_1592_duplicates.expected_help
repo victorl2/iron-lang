@@ -2,3 +2,5 @@ duplicate type declaration 'Set'
 duplicate enum declaration
 duplicate interface declaration
 no field 'zzz' on type 'Pair[Int]'
+duplicate type declaration 'FileHandle'
+duplicate type declaration 'Box'

@@ -48,6 +48,7 @@
 #include "analyzer/borrow_cache.h"
 #include "analyzer/int_convert.h"
 #include "analyzer/ml_prune.h"
+#include "analyzer/stdlib_prepend.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/capture.h"
 #include "hir/hir_lower.h"
@@ -723,9 +724,6 @@ static const char *const k_sl_compress_rel[IRON_COMPRESS_SRC_COUNT] = {
 };
 static char *s_sl_compress[IRON_COMPRESS_SRC_COUNT];
 static bool s_imports_compress = false;
-/* stdlib/iron_regex.c (#3291), only for programs that import regex. */
-static char *s_sl_regex = NULL;
-static bool s_imports_regex = false;
 /* The generated input of tests (#3262), compiled only into programs that
  * import testing. */
 static char *s_sl_testing = NULL;
@@ -851,6 +849,9 @@ static int append_cflags(const char **out) {
 }
 #endif
 
+/* IRON_TASKS=virtual (read_tasks_mode below). */
+static bool s_virtual_tasks;
+
 static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
                            const char *clang_path,
                            const char *c_file, const char *output,
@@ -949,9 +950,6 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     s_sl_mysql      = make_path(base_dir, "stdlib/iron_mysql.c");
     free(s_sl_ml);
     s_sl_ml         = make_path(base_dir, "stdlib/iron_ml.c");
-    free(s_sl_regex);
-    s_sl_regex      = make_path(base_dir, "stdlib/iron_regex.c");
-    if (!s_sl_regex) return 1;
     free(s_sl_testing);
     s_sl_testing = make_path(base_dir, "stdlib/iron_testing.c");
     if (!s_sl_testing) return 1;
@@ -1056,7 +1054,6 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
-    if (s_imports_regex) argv_buf[ai++] = s_sl_regex;
     if (s_imports_testing) argv_buf[ai++] = s_sl_testing;
     if (opts.count_allocations) argv_buf[ai++] = s_rt_alloc_count;
     if (s_imports_compress)
@@ -1192,6 +1189,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.debug_build && !opts.release) {
         argv_buf[ai++] = "-DIRON_DEBUG_ALLOCATOR";
     }
+    if (s_virtual_tasks) argv_buf[ai++] = "-DIRON_TASKS_VIRTUAL=1";
     ai += append_cflags(argv_buf + ai);
     if (opts.use_tls) {
         argv_buf[ai++] = "-DIRON_HAVE_OPENSSL=1";
@@ -1249,7 +1247,6 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
-    if (s_imports_regex) argv_buf[ai++] = s_sl_regex;
     if (s_imports_testing) argv_buf[ai++] = s_sl_testing;
     if (opts.count_allocations) argv_buf[ai++] = s_rt_alloc_count;
     if (s_imports_compress)
@@ -1417,7 +1414,6 @@ static void free_src_list(char *base_dir,
     free(s_sl_json); s_sl_json = NULL;
     free(s_sl_mysql); s_sl_mysql = NULL;
     free(s_sl_ml); s_sl_ml = NULL;
-    free(s_sl_regex); s_sl_regex = NULL;
     free(s_sl_testing);
     s_sl_testing = NULL;
     for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) {
@@ -1513,6 +1509,7 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
     if (opts.debug_build && !opts.release) {
         argv_buf[ai++] = "-DIRON_DEBUG_ALLOCATOR";
     }
+    if (s_virtual_tasks) argv_buf[ai++] = "-DIRON_TASKS_VIRTUAL=1";
     /* Phase 94: archive members must keep the AST-emitted symbols externally
      * visible so consumers can link them. -fvisibility=default is the clang
      * default, but pinned here for clarity and to forestall future global flag
@@ -2551,6 +2548,31 @@ static int invoke_clang(const char *c_file, const char *output,
 #endif
 }
 
+/* IRON_TASKS: what a task runs on. "threads" (or unset): an OS thread each.
+ * "virtual": a stack of its own on one of a few OS threads
+ * (docs/dev/virtual-threads.md, #3655), so far on Linux for x86-64 only: the
+ * runtime also compiles for arm64, but has not been run there yet. It
+ * is a define of the runtime and the program, so it is in the keys of the
+ * caches like every flag. */
+static bool read_tasks_mode(IronBuildOpts opts) {
+    s_virtual_tasks = false;
+    const char *mode = getenv("IRON_TASKS");
+    if (!mode || !mode[0] || strcmp(mode, "threads") == 0) return true;
+    if (strcmp(mode, "virtual") != 0) {
+        fprintf(stderr, "error: IRON_TASKS is '%s'; it can be 'threads' (the default) or 'virtual'\n", mode);
+        return false;
+    }
+#if defined(__linux__) && defined(__x86_64__)
+    s_virtual_tasks = opts.target == IRON_TARGET_NATIVE;
+#else
+    (void)opts;
+#endif
+    if (!s_virtual_tasks)
+        fprintf(stderr, "error: IRON_TASKS=virtual is available only for a program built on Linux x86-64 "
+                "for that machine; build without it\n");
+    return s_virtual_tasks;
+}
+
 /* Compiles and links the program with `step`: as one file when cutting it
  * into units did not work, which a forced cut reports. */
 static int build_native(int (*step)(const char *, const char *, IronBuildOpts, char **, CutResult *),
@@ -2572,6 +2594,52 @@ static int build_native(int (*step)(const char *, const char *, IronBuildOpts, c
 
 /* ── Main build function ─────────────────────────────────────────────────── */
 
+static const char *declared_type_name(const Iron_Node *decl) {
+    if (!decl) return NULL;
+    switch ((int)decl->kind) {
+        case IRON_NODE_OBJECT_DECL: {
+            const Iron_ObjectDecl *obj = (const Iron_ObjectDecl *)decl;
+            return obj->is_patch ? NULL : obj->name;
+        }
+        case IRON_NODE_ENUM_DECL: return ((const Iron_EnumDecl *)decl)->name;
+        case IRON_NODE_INTERFACE_DECL: return ((const Iron_InterfaceDecl *)decl)->name;
+        default: return NULL;
+    }
+}
+
+typedef struct { const char *key; bool value; } PreludeType;
+
+/* Every consumer has the prelude of an empty program. Collect its types
+ * before reading the archive's own file markers. The declarations must
+ * not enter the archive or its stub, and an optional import in some
+ * other program must not reserve a name here (#1718). */
+static PreludeType *archive_prelude_types(const char *base_dir, Iron_Arena *scratch) {
+    const char *file = "<prelude>";
+    char *source = strdup("");
+    if (!source) iron_oom_abort("archive prelude");
+    int lines = iron_stdlib_prepend_packed(&source, file, base_dir, false);
+    Iron_DiagList diags = iron_diaglist_create();
+    Iron_Lexer lexer = iron_lexer_create(source, file, scratch, &diags);
+    iron_lexer_set_user_start_line(&lexer, (uint32_t)lines + 1);
+    Iron_Token *tokens = iron_lex_all(&lexer);
+    Iron_Parser parser = iron_parser_create(tokens, (int)arrlen(tokens), source, file, scratch, &diags);
+    parser.user_source_start_line = lines + 1;
+    Iron_Program *prelude = (Iron_Program *)iron_parse(&parser);
+    PreludeType *types = NULL;
+    if (prelude && !diags.error_count) {
+        sh_new_arena(types);
+        for (int i = 0; i < prelude->decl_count; i++) {
+            const char *name = declared_type_name(prelude->decls[i]);
+            if (name) shput(types, name, true);
+        }
+    }
+    arrfree(tokens);
+    iron_diaglist_free(&diags);
+    free(source);
+    iron_stdlib_prelude_release();
+    return types;
+}
+
 static int build_program(const char *source_path, const char *output_path,
                          IronBuildOpts opts) {
     if (opts.simd_mode && strcmp(opts.simd_mode, "dispatch") &&
@@ -2579,6 +2647,7 @@ static int build_program(const char *source_path, const char *output_path,
         fprintf(stderr, "error: invalid SIMD mode '%s' (choose dispatch, baseline, or off)\n", opts.simd_mode);
         return 1;
     }
+    if (!read_tasks_mode(opts)) return 1;
 #ifdef _WIN32
     char clang_cl_cpu[64];
 #endif
@@ -2658,6 +2727,7 @@ static int build_program(const char *source_path, const char *output_path,
      * surface in Phase 96+ alongside the broader STR-01 / Array generics work
      * and a dedicated weak-linkage / hidden-visibility revisit per Plan
      * 94-02's deferred architectural note. */
+    PreludeType *prelude_types = NULL;
     if (!opts.emit_archive) {
 
     /* 2026-07 diagnostics remediation: seat the user-file line-mapping marker
@@ -2686,8 +2756,10 @@ static int build_program(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
-    /* 1e. Detect "import io" and prepend io.iron */
-    if (iron_detect_import(source, source_path, "io", &detect_arena)) {
+    /* 1e. Detect "import io" and prepend io.iron; csv.iron reads a
+     * MappedFile, so `import csv` seats it too. */
+    bool imports_csv = iron_detect_import(source, source_path, "csv", &detect_arena);
+    if (imports_csv || iron_detect_import(source, source_path, "io", &detect_arena)) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/io.iron",
                                 line_markers);
@@ -2818,6 +2890,12 @@ static int build_program(const char *source_path, const char *output_path,
      * backend package (ml_backend.h), which is looked up below. */
     if (iron_detect_import(source, source_path, "ml", &detect_arena)) {
         opts.use_ml = true;
+        if (s_virtual_tasks) {
+            /* libtorch keeps the gradient mode and the like for each OS
+             * thread, and a task would leave them behind. */
+            fprintf(stderr, "error: a program that imports ml cannot be built with IRON_TASKS=virtual yet\n");
+            return 1;
+        }
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/ml.iron",
                                 line_markers);
@@ -2851,21 +2929,61 @@ static int build_program(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
+    /* csv.iron is pure Iron (#3377), with no C module. */
+    if (imports_csv) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/csv.iron",
+                                line_markers);
+    }
+
     /* `import compress` prepends compress.iron and links iron_compress.c
      * with the vendored zstd, lz4 and zlib (#2694). The libraries build
      * with Emscripten, but the module has never been run there, so it is
      * not offered for the web target yet. */
-    s_imports_compress = iron_detect_import(source, source_path, "compress", &detect_arena);
+    bool imports_image = iron_detect_import(source, source_path, "image", &detect_arena);
+    s_imports_compress = imports_image || iron_detect_import(source, source_path, "compress", &detect_arena);
     if (s_imports_compress) {
+        if (imports_image && opts.target == IRON_TARGET_WEB) {
+            fprintf(stderr, "error: the image module is not available for the web target\n");
+            iron_arena_free(&detect_arena);
+            free(source);
+            free(base_dir);
+            return 1;
+        }
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/compress.iron",
                                 line_markers);
     }
 
-    /* `import regex` prepends regex.iron and links its engine in C (#3291),
-     * and prepends the engine written in Iron (#3396). */
-    s_imports_regex = iron_detect_import(source, source_path, "regex", &detect_arena);
-    if (s_imports_regex) {
+    /* `import image` prepends its files, which are pure Iron (#3374), over
+     * the deflate of compress.iron. */
+    if (imports_image) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image_png.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image_jpeg.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image_webp.iron",
+                                line_markers);
+    }
+
+    /* sqlite.iron and sqlite_sql.iron are pure Iron (#3381), with no C module. */
+    if (iron_detect_import(source, source_path, "sqlite", &detect_arena)) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/sqlite.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/sqlite_sql.iron",
+                                line_markers);
+    }
+
+    /* `import regex` prepends regex.iron (#3291) and its engine (#3396). */
+    if (iron_detect_import(source, source_path, "regex", &detect_arena)) {
         static const char *const files[] = {
             "stdlib/regex_unicode.iron", "stdlib/regex_parse.iron", "stdlib/regex_program.iron",
             "stdlib/regex_search.iron", "stdlib/regex_engine.iron", "stdlib/regex.iron",
@@ -3012,6 +3130,14 @@ static int build_program(const char *source_path, const char *output_path,
     }
 
     } else {
+        prelude_types = archive_prelude_types(base_dir, &detect_arena);
+        if (!prelude_types) {
+            fprintf(stderr, "error: cannot parse the standard library prelude for this archive\n");
+            iron_arena_free(&detect_arena);
+            free(source);
+            free(base_dir);
+            return 1;
+        }
         /* Task[T] and Pool are compiler-recognized, but their owning value
          * layouts live in the concurrency prelude. This conservative check
          * also picks up uses inside interpolations and packed package sources. */
@@ -3048,6 +3174,7 @@ static int build_program(const char *source_path, const char *output_path,
 #endif
         }
         if (ml_rc) {
+            shfree(prelude_types);
             free(source);
             free(base_dir);
             return 1;
@@ -3076,6 +3203,7 @@ static int build_program(const char *source_path, const char *output_path,
 
     if (diags.error_count > 0) {
         iron_diag_report(&report);
+        shfree(prelude_types);
         arrfree(tokens);
         iron_diaglist_free(&diags);
         iron_arena_free(&arena);
@@ -3118,6 +3246,21 @@ static int build_program(const char *source_path, const char *output_path,
         }
     }
     arrfree(tokens);
+    if (prelude_types && ast) {
+        Iron_Program *program = (Iron_Program *)ast;
+        for (int i = 0; i < program->decl_count; i++) {
+            Iron_Node *decl = program->decls[i];
+            const char *name = declared_type_name(decl);
+            if (!name || !shget(prelude_types, name) ||
+                iron_stdlib_origin_classify(decl->span.filename) == 1) continue;
+            char msg[256], help[256];
+            snprintf(msg, sizeof(msg), "duplicate type declaration '%s'", name);
+            snprintf(help, sizeof(help), "the standard library already declares '%s'; rename this one", name);
+            iron_diag_emit(&diags, &arena, IRON_DIAG_ERROR, IRON_ERR_DUPLICATE_DECL,
+                           decl->span, msg, help);
+        }
+    }
+    shfree(prelude_types);
 
     /* An archive needs its initializer, not a second program entry
      * point (#1757). Check the written declaration before analysis drops
@@ -3419,6 +3562,7 @@ static int build_program(const char *source_path, const char *output_path,
                                 opts.report_compression);
     } else {
         iron_lir_emit_set_line_directives(opts.debug_info && !opts.release);
+        iron_lir_emit_set_virtual_tasks(s_virtual_tasks);
         iron_lir_emit_set_count_allocations(opts.count_allocations);
         reserve_runtime_symbols();
         iron_lir_emit_set_library_package(opts.emit_archive ? library_package : NULL);
