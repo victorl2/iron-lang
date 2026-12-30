@@ -1,0 +1,62 @@
+-- A `spawn` in the initializer of a global had no type, and the C did not
+-- compile once the handle was awaited (#3017). The task starts when the
+-- global is initialized, after the globals its body reads, and the global
+-- holds the handle.
+object Conf {
+    val name: String
+    val xs: [Int]
+}
+func load() -> Conf { return Conf("a name that is long enough for the heap", [1, 2]) }
+
+val number = spawn("number") { return 1 }
+val written: Task[Int] = spawn("written") { return 2 }
+-- `conf` is declared below: it is set before the task starts.
+val reads = spawn("reads") { return "{conf.name} {conf.xs.len()}" }
+val conf = load()
+
+val counter = Mutex(0)
+val done = Channel[Int](1)
+val nothing = spawn("nothing") {
+    for i in range(100) {
+        val g = counter.lock()
+        g.set(g.get() + 1)
+    }
+    done.send(7)
+}
+
+val workers = Pool("workers", 2)
+val pooled = spawn("pooled", workers) { return 3 }
+
+val words = ["one", "two", "three"]
+val nested = spawn("outer") {
+    val inner = spawn("inner") {
+        return words.map(func(w: String) -> Int { return w.len() })
+    }
+    var total = 0
+    for n in await inner { total += n }
+    return total
+}
+
+var replaced = spawn("first") { return [1, 2, 3] }
+val moved = spawn("moved") { return "a text that is long enough for the heap" }
+
+func again() -> Task[[Int]] {
+    val t = spawn("again") { return [4] }
+    return t.take()
+}
+
+func main() {
+    println("{await number} {await written}")
+    println(await reads)
+    println("{done.recv()}")
+    await nothing
+    val g = counter.lock()
+    println("{g.get()}")
+    println("{await pooled} {await nested}")
+    val first = await replaced
+    replaced = again()
+    val second = await replaced
+    println("{first.len()} {second.len()}")
+    val mine = moved.take()
+    println(await mine)
+}
