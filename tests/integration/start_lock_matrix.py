@@ -113,7 +113,7 @@ PLACES = {
     'task_before': 'val t = spawn("t") {\n    val k = m.lock()\n    return OTHER\n}\nif true {\n    val k = m.lock()\n    CALL\n}\nprintln("{await t}")',
     'callee_task_before': 'val t = other(m, c)\nif true {\n    val k = m.lock()\n    CALL\n}\nprintln("{await t}")',
     'code_after': 'if true {\n    val k = m.lock()\n    CALL\n}\nif true {\n    val k = m.lock()\n    println("{OTHER}")\n}',
-    'left_by_a_task': 'val t = spawn("t") {\n    val k = m.lock()\n    CALL\n}\nif true {\n    val k = m.lock()\n    println("{OTHER}")\n}\nawait t',
+    'left_by_a_task': 'val t = spawn("s") {\n    val k = m.lock()\n    CALL\n}\nbusy()\nif true {\n    val k = m.lock()\n    println("{OTHER}")\n}\nawait t',
     'under_a_lambda': 'val main_part = func() {\n    val t = spawn("t") {\n        val k = m.lock()\n        return OTHER\n    }\n    if true {\n        val k = m.lock()\n        CALL\n    }\n    println("{await t}")\n}\nmain_part()',
     'turns': 'for i in range(2) parallel {\n    val k = m.lock()\n    if i == 0 {\n        CALL\n    } else { println("{OTHER}") }\n}',
 }
