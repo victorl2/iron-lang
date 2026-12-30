@@ -86,7 +86,6 @@ bool iron_cc_build_key_passed(const char *key_dir, const char *key) {
 #else
 
 #include "cli/toolchain.h"
-#include "cli/version.h"
 #include "lsp/store/sha256.h"
 #include "vendor/stb_ds.h"
 
@@ -193,12 +192,54 @@ static bool file_digest(const char *path, uint8_t out[32]) {
     return true;
 }
 
+/* A shared cache can see the same driver and -march=native on different
+ * processors. Ask that driver for its expansion, including the individual
+ * target features. -### prints the command without compiling. Fix the
+ * input, output and directory flags so a different cwd still gives a hit.
+ * Without a usable answer neither cache may claim a native build. */
+static bool hash_native_cpu(IlspSha256Ctx *c, const char *clang, const char *flag) {
+    if (strcmp(flag, "-march=native") && strcmp(flag, "-mcpu=native") &&
+        strcmp(flag, "-mtune=native")) return true;
+    const char *args[] = { clang, "-###", flag, "-x", "c", "-c", "/dev/null",
+                           "-o", "/dev/null", "-fdebug-compilation-dir=.",
+                           "-fcoverage-compilation-dir=.", NULL };
+    FILE *f = tmpfile();
+    if (!f) return false;
+    posix_spawn_file_actions_t actions;
+    pid_t pid;
+    int rc = posix_spawn_file_actions_init(&actions);
+    if (!rc) {
+        rc = posix_spawn_file_actions_adddup2(&actions, fileno(f), STDERR_FILENO);
+        if (!rc) rc = posix_spawnp(&pid, clang, &actions, NULL, (char *const *)args, environ);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    bool found = false;
+    if (!rc) {
+        int status;
+        pid_t done;
+        do { done = waitpid(pid, &status, 0); } while (done < 0 && errno == EINTR);
+        if (done == pid && WIFEXITED(status) && !WEXITSTATUS(status) && !fseek(f, 0, SEEK_SET)) {
+            char *line = NULL;
+            size_t cap = 0;
+            while (getline(&line, &cap, f) > 0) {
+                if (strstr(line, "\"-cc1\"") && strstr(line, "\"-target-cpu\" \"")) {
+                    h_str(c, line);
+                    found = true;
+                }
+            }
+            free(line);
+            if (!feof(f) || ferror(f)) found = false;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
 /* The directory key: compiler, host, flags and environment. */
-static void flags_key(const char *clang, const char *const *flags, int nflags, char out[33]) {
+static bool flags_key(const char *clang, const char *const *flags, int nflags, char out[33]) {
     IlspSha256Ctx c;
     ilsp_sha256_init(&c);
     h_str(&c, CC_MANIFEST_MAGIC);
-    h_str(&c, IRON_VERSION_STRING);
     h_str(&c, IRON_TOOLCHAIN_VERSION);
     h_str(&c, iron_toolchain_host());
     h_str(&c, clang);
@@ -210,7 +251,10 @@ static void flags_key(const char *clang, const char *const *flags, int nflags, c
         h_i64(&c, (long long)st.st_ino);
     }
     h_str(&c, "--flags--");
-    for (int i = 0; i < nflags; i++) h_str(&c, flags[i]);
+    for (int i = 0; i < nflags; i++) {
+        h_str(&c, flags[i]);
+        if (!hash_native_cpu(&c, clang, flags[i])) return false;
+    }
     h_str(&c, "--env--");
     for (int i = 0; k_env[i]; i++) {
         h_str(&c, k_env[i]);
@@ -219,6 +263,7 @@ static void flags_key(const char *clang, const char *const *flags, int nflags, c
     uint8_t d[32];
     ilsp_sha256_final(&c, d);
     hex32(d, out);
+    return true;
 }
 
 /* The unit key inside the directory. False when the source is unreadable. */
@@ -657,7 +702,7 @@ int iron_cc_cache_objects(const char *clang, const char *const *flags, int nflag
     if (!iron_cc_cache_enabled() || n <= 0) return -1;
     char root[CC_PATH], fkey[33], dir[CC_PATH];
     if (cache_root(root, sizeof(root)) != 0) return -1;
-    flags_key(clang, flags, nflags, fkey);
+    if (!flags_key(clang, flags, nflags, fkey)) return -1;
     if (snprintf(dir, sizeof(dir), "%s/%s", root, fkey) >= (int)sizeof(dir) || mkdir_p(dir) != 0) {
         if (verbose) fprintf(stderr, "note: C object cache unavailable at %s; compiling every source\n", root);
         return -1;
@@ -830,6 +875,7 @@ static bool command_key(const char *clang, const char *const *argv, int argc,
             h_str(&c, program->key_path ? program->src : "");
         } else {
             h_str(&c, argv[i]);
+            if (!hash_native_cpu(&c, clang, argv[i])) return false;
         }
     }
     /* A program cut into units is another program than the same C in one

@@ -5,7 +5,10 @@
 -- the last one and run the object's `drop` on the task's thread. The
 -- `shared` counts are atomic and the final release orders every holder's
 -- accesses before `drop` (manual 7.5.2).
+-- Allow a short spin so the starter can still beat the task to the
+-- release. If the task has yet to get a turn, give up the processor.
 import atomic
+import time
 
 object Cell {
     var v: Int
@@ -33,7 +36,13 @@ func copies(rounds: Int) -> Int {
             flag.set(1)
             return 0
         }
+        var spins = 0
         while flag.get() != 1 {
+            if spins < 1024 {
+                spins += 1
+            } else {
+                Time.sleep_ns(1)
+            }
         }
         val again = cell
         seen += again.v
@@ -55,7 +64,13 @@ func last_holder(rounds: Int) -> Int {
             flag.set(1)
             return 0
         }
+        var spins = 0
         while flag.get() != 1 {
+            if spins < 1024 {
+                spins += 1
+            } else {
+                Time.sleep_ns(1)
+            }
         }
         seen += cell.v
     }
