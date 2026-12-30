@@ -4871,12 +4871,17 @@ have none.
 - *One turn waits for the other* (`told`): the use is over when its turn, one alone, sends on a
   local channel, and the other use stands behind a `recv()` of it. Every other mention of the
   channel receives. The object itself may be the message
-  (`iron_turn_order_sent_after`): `peek()  give(c)`.
+  (`iron_turn_order_sent_after`): `peek()  give(c)`. A use by a block that ends a
+  value is later than the declaration it stands at (`Use.late`), so it is never the one that is over.
 - *What is on the channel was made for it* (`iron_turn_order_own_messages`): the statements
   between the channel and the loop are run as a queue, the turns put nothing on it, and as many
   messages as they may take are `shared T(..)`, made where they are sent. An object that was
   taken out again before the loop is none of them. What a turn does with such an object
   afterwards, as putting it where a global leads to, is left to the rules for a write there.
+
+The first two are an order of one run of the loop. They count only when `main` alone comes to it,
+by calls that name each function, and no task was started before (`alone`): two runs of the
+function, or a task beside the loop, use the same object in no order.
 
 A second global that has another object (`put(c, spare)`) is not told from the first, and a
 direct `c.send(cur)` in a turn is still refused, by the rule for what is sent and used again.

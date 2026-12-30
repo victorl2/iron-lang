@@ -14,11 +14,15 @@
  *     starts: `c.send(cur)  c.recv()  c.send(shared Acc(1))`
  *     (`iron_turn_order_own_messages`).
  *
+ * The first two hold for one run of the loop, and say nothing about a second one
+ * or a task beside it: they count when nothing else runs then (`alone`).
+ *
  * Each answers yes only for what is seen to be so. Anything that is not read
  * here, a lambda around a use or a channel with a second name, is a no. */
 #include "analyzer/borrow_turn_order.h"
 
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_runs.h"
 #include "analyzer/channel_methods.h"
 #include "analyzer/thread_safety.h"
 #include "analyzer/types.h"
@@ -33,11 +37,13 @@
 typedef struct { const Iron_Node *key; const Iron_Node *value; } Parents;
 
 struct Iron_TurnOrder {
+    const Iron_Program         *program;
     const Iron_BorrowSummaries *table;
     const Iron_Node            *fn;
     const Iron_ForStmt         *loop;
     Parents                    *parents;   /* stb_ds, of the function */
     const Iron_Node           **around;    /* stb_ds, while they are read */
+    int                         alone;     /* 0: not asked, 1: yes, 2: no */
 };
 
 static bool parents_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -58,9 +64,10 @@ static void read_parents(Iron_TurnOrder *o, const Iron_Node *root) {
     arrsetlen(o->around, 0);
 }
 
-Iron_TurnOrder *iron_turn_order_new(const Iron_BorrowSummaries *table, const Iron_Node *fn, const Iron_ForStmt *loop) {
+Iron_TurnOrder *iron_turn_order_new(const Iron_Program *program, const Iron_BorrowSummaries *table, const Iron_Node *fn, const Iron_ForStmt *loop) {
     Iron_TurnOrder *o = calloc(1, sizeof(*o));
     if (!o) return NULL;
+    o->program = program;
     o->table = table;
     o->fn = fn;
     o->loop = loop;
@@ -375,17 +382,106 @@ static bool told(Iron_TurnOrder *o, const Iron_Node *a, const Iron_Node *b) {
     return false;
 }
 
-bool iron_turn_order_apart(Iron_TurnOrder *o, Iron_Span a, Iron_Span b) {
+/* ── Does the loop run once at a time, with no task beside it? ──────────── */
+
+typedef struct { Iron_TurnOrder *o; const Iron_Node *before; bool found; } Starts;
+
+static bool leaves_task(const Iron_TurnOrder *o, const Iron_Node *n) {
+    const Iron_BlockRun *runs = iron_borrow_runs_of(n);
+    for (ptrdiff_t i = 0; i < arrlen(runs); i++) {
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(o->table, iron_borrow_run_block(runs[i].run));
+        if (!s || s->detaches) return true;
+    }
+    if (n->kind == IRON_NODE_SPAWN) return true;
+    if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL && n->kind != IRON_NODE_CONSTRUCT) return false;
+    const Iron_Node *d = iron_borrow_call_target(o->table, n), *held = NULL;
+    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(o->table, d) : NULL;
+    return s ? s->detaches : iron_borrow_value_call(o->table, n, &held);
+}
+
+/* (Into the statements before `before`, all of them with none.) */
+static bool starts_visit(Iron_Visitor *v, Iron_Node *n) {
+    Starts *k = v->ctx;
+    if (k->found || n == k->before) return false;
+    if (k->before && (n->span.line > k->before->span.line ||
+                      (n->span.line == k->before->span.line && n->span.col >= k->before->span.end_col && n->span.col > k->before->span.col))) return false;
+    k->found = leaves_task(k->o, n);
+    return !k->found;
+}
+
+typedef struct { const Iron_Node *decl; const Iron_Node **at; bool other; const Iron_Node *callee; } Calls;
+
+static bool calls_visit(Iron_Visitor *v, Iron_Node *n) {
+    Calls *k = v->ctx;
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_Node *callee = ((const Iron_CallExpr *)n)->callee;
+        if (named(callee) == k->decl) {
+            arrput(k->at, n);
+            k->callee = callee;
+        }
+    } else if (n->kind == IRON_NODE_IDENT && named(n) == k->decl && n != k->callee) {
+        k->other = true;
+    }
+    return true;
+}
+
+/* Is the place in `fn` come to by the thread of `main` alone, while no task that
+ * was started runs? */
+static bool alone_at(Iron_TurnOrder *o, const Iron_Node *fn, const Iron_Node *place, int depth) {
+    const Iron_FuncDecl *f = fn && fn->kind == IRON_NODE_FUNC_DECL ? (const Iron_FuncDecl *)fn : NULL;
+    if (!f || !f->name || !f->body || depth > 8) return false;
+    if (hmgeti(o->parents, (const Iron_Node *)f->body) < 0) read_parents(o, fn);
+    const Iron_Node *before = place;
+    for (const Iron_Node *p = parent(o, place); p != fn; p = parent(o, p)) {
+        if (!p || p->kind == IRON_NODE_LAMBDA || p->kind == IRON_NODE_SPAWN || p->kind == IRON_NODE_DEFER ||
+            (p->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)p)->is_parallel)) return false;
+        if (is_loop(p)) before = NULL;   /* (what stands behind it runs before the next round) */
+    }
+    Starts k = { o, before, false };
+    Iron_Visitor v = { &k, starts_visit, NULL };
+    iron_ast_walk(f->body, &v);
+    if (k.found) return false;
+    Calls c = { fn, NULL, false, NULL };
+    Iron_Visitor w = { &c, calls_visit, NULL };
+    const Iron_Node **in = NULL;   /* stb_ds: the function of each call */
+    for (int i = 0; i < o->program->decl_count && !c.other; i++) {
+        iron_ast_walk(o->program->decls[i], &w);
+        while (arrlen(in) < arrlen(c.at)) arrput(in, o->program->decls[i]);
+    }
+    bool main = strcmp(f->name, "main") == 0;
+    bool alone = !c.other && (main ? arrlen(c.at) == 0 : arrlen(c.at) > 0 && arrlen(c.at) <= 8);
+    for (ptrdiff_t i = 0; alone && i < arrlen(c.at); i++) alone = alone_at(o, in[i], c.at[i], depth + 1);
+    arrfree(in);
+    arrfree(c.at);
+    return alone;
+}
+
+static bool alone(Iron_TurnOrder *o) {
+    if (o->alone) return o->alone == 1;
+    bool yes = alone_at(o, o->fn, (const Iron_Node *)o->loop, 0);
+    /* (A global may have a task from its initializer.) */
+    Starts k = { o, NULL, false };
+    Iron_Visitor v = { &k, starts_visit, NULL };
+    for (int i = 0; yes && i < o->program->decl_count; i++) {
+        Iron_Node *d = o->program->decls[i];
+        if (d && (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL)) iron_ast_walk(d, &v);
+        yes = !k.found;
+    }
+    o->alone = yes ? 1 : 2;
+    return yes;
+}
+
+bool iron_turn_order_apart(Iron_TurnOrder *o, Iron_Span a, bool a_late, Iron_Span b, bool b_late) {
     const Iron_Node *x = o ? node_at(o, a) : NULL, *y = x ? node_at(o, b) : NULL;
     if (!y) return false;
     long long i, k;
-    return (one_turn(o, x, &i) && one_turn(o, y, &k) && i == k) || told(o, x, y) || told(o, y, x);
+    return ((one_turn(o, x, &i) && one_turn(o, y, &k) && i == k) || (!a_late && told(o, x, y)) || (!b_late && told(o, y, x))) && alone(o);
 }
 
 bool iron_turn_order_sent_after(Iron_TurnOrder *o, const Iron_Node *channel, Iron_Span use) {
     const Iron_Node *n = o && made_for_loop(o, channel) ? node_at(o, use) : NULL;
     long long turn;
-    return n && one_turn(o, n, &turn) && all_sent_after(o, channel, n, turn);
+    return n && one_turn(o, n, &turn) && all_sent_after(o, channel, n, turn) && alone(o);
 }
 
 /* ── What is on the channel when the loop starts ─────────────────────────── */

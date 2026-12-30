@@ -125,6 +125,7 @@ typedef struct {
     Iron_Span        span;
     const char      *text;     /* the binding as the source names it */
     const Iron_Symbol **locks; /* stb_ds, never freed before the run ends */
+    bool             late;     /* by a block that ends a value: later than where `span` stands */
 } Use;
 
 typedef struct {
@@ -188,6 +189,7 @@ typedef struct {
     const Iron_Node            *scope;
     bool                        blocks;      /* the program has `drop` or `copy` blocks */
     bool                        ends;           /* what is asked about is read by a block that ends a value */
+    bool                        late;           /* what is read runs in such a block (Use.late) */
     Iron_BlockReads            *block_reads;
     const void                **following;   /* the bindings being followed to what they hold */
     bool                        cut;         /* a binding met itself: what was found is a part */
@@ -1108,7 +1110,7 @@ typedef struct {
 
 static void add_use(Doing *d, Place p, bool write, bool exact) {
     const char *text = d->text ? d->text : p.base && p.base->name ? p.base->name : p.name;
-    Use u = { .at = p, .write = write, .exact = exact, .span = d->at->span, .text = text };
+    Use u = { .at = p, .write = write, .exact = exact, .span = d->at->span, .text = text, .late = d->c->late };
     u.locks = locks_at(d->c, d->at, write);
     arrput(*d->out, u);
 }
@@ -1949,6 +1951,7 @@ static void shared_uses(Lent *c, const Iron_Node *n, Use **out);
  * the value it runs on holds, and through the handles in it. */
 static void run_uses(Lent *c, const Iron_Node *run, Use **out) {
     Doing d = { c, run, out, NULL };
+    c->late = true;
     use_globals(&d, iron_borrow_summary_of(c->summaries, iron_borrow_run_block(run)), iron_borrow_run_block(run));
     use_held(&d, ((const Iron_MethodCallExpr *)run)->object);
     /* (What a lock or a channel holds ends with it, under no lock.) */
@@ -1956,6 +1959,7 @@ static void run_uses(Lent *c, const Iron_Node *run, Use **out) {
     use_reads(&d, run);
     c->ends = false;
     shared_uses(c, run, out);
+    c->late = false;
 }
 
 /* The blocks that run at `n`, in the task written there when `in_task`. */
@@ -2013,7 +2017,9 @@ static void uses_of(Lent *c, Iron_Node *n, Use **out) {
     const Iron_Node **blocks = NULL;
     iron_borrow_blocks_at(n, c->block_reads, &blocks);
     iron_borrow_blocks_replaced(c->fn->decl, n, &blocks);
+    c->late = true;
     for (ptrdiff_t i = 0; i < arrlen(blocks); i++) use_globals(&d, iron_borrow_summary_of(c->summaries, blocks[i]), blocks[i]);
+    c->late = false;
     arrfree(blocks);
 }
 
@@ -2057,7 +2063,9 @@ static bool body_uses_visit(Iron_Visitor *v, Iron_Node *n) {
     if (b->shared && call && !iron_borrow_call_leaves_shared(b->c->summaries, n)) shared_uses(b->c, n, b->shared);
     if (b->received && call) received_uses(b->c, n, b->received);
     const Iron_BlockRun *runs = b->received && b->c->blocks ? iron_borrow_runs_of(n) : NULL;
+    b->c->late = true;
     for (ptrdiff_t i = 0; i < arrlen(runs); i++) received_uses(b->c, runs[i].run, b->received);
+    b->c->late = false;
     runs_uses(b->c, n, false, b->out);
     if (n->kind == IRON_NODE_SPAWN) runs_uses(b->c, n, true, b->out);
     /* The body of a lambda the code names and does not hold. */
@@ -3255,8 +3263,8 @@ static void meet_function(Lent *c, const Meeting *m, const Use *got, const Use *
 /* `got` came out of a channel on one side, `other` is used on the other. */
 static void meet(Lent *c, const Meeting *m, const Use *got, const Use *other, bool task_got) {
     if (!may_be_given(c, got, other)) return;
-    if (m->order && iron_turn_order_apart(m->order, got->span, other->span)) return;
-    const Iron_Symbol *channel = m->order && got->at.root != ROOT_CALLS ? reached_from(got) : NULL;
+    if (m->order && iron_turn_order_apart(m->order, got->span, got->late, other->span, other->late)) return;
+    const Iron_Symbol *channel = m->order && !other->late && got->at.root != ROOT_CALLS ? reached_from(got) : NULL;
     if (channel && iron_turn_order_sent_after(m->order, channel->decl_node, other->span)) return;
     if (got->at.root == ROOT_CALLS) {
         meet_function(c, m, got, other, task_got);
@@ -3465,7 +3473,7 @@ static void check_turns(Tasks *t, Iron_ForStmt *loop) {
         Meeting m = { (const Iron_Node *)loop, owner, NULL, owner_name(c, owner), true, locks_are_seen(c, loop->body), NULL, NULL };
         arrfree(c->staying);
         c->spawn = leaves_no_task(c, loop->body) ? (const Iron_Node *)loop : NULL;
-        if (c->spawn) m.order = iron_turn_order_new(c->summaries, c->fn->decl, loop);
+        if (c->spawn) m.order = iron_turn_order_new(c->program, c->summaries, c->fn->decl, loop);
         for (ptrdiff_t i = arrlen(got) - 1; m.order && i >= 0; i--) {
             const Iron_Symbol *channel = got[i].at.root == ROOT_CALLS ? NULL : reached_from(&got[i]);
             if (channel && iron_turn_order_own_messages(m.order, channel->decl_node)) arrdel(got, i);

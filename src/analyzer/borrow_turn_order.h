@@ -9,12 +9,14 @@
 typedef struct Iron_TurnOrder Iron_TurnOrder;
 
 /* `fn`: the function that has the loop. */
-Iron_TurnOrder *iron_turn_order_new(const Iron_BorrowSummaries *table, const Iron_Node *fn, const Iron_ForStmt *loop);
+Iron_TurnOrder *iron_turn_order_new(const Iron_Program *program, const Iron_BorrowSummaries *table, const Iron_Node *fn, const Iron_ForStmt *loop);
 void iron_turn_order_free(Iron_TurnOrder *o);
 
 /* Can no two turns be at the uses `a` and `b` at the same time? Both are made by
- * one turn alone, or one of them is over when the other turn has its message. */
-bool iron_turn_order_apart(Iron_TurnOrder *o, Iron_Span a, Iron_Span b);
+ * one turn alone, or one of them is over when the other turn has its message.
+ * `a_late`: `a` is made by a block that ends a value which `a` declares, so later
+ * than what stands behind it. No for a function that two threads may run. */
+bool iron_turn_order_apart(Iron_TurnOrder *o, Iron_Span a, bool a_late, Iron_Span b, bool b_late);
 
 /* Is the use over before anything is put on the channel `channel`, a local? What
  * comes out of it is then used later. */

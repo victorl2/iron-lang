@@ -304,6 +304,9 @@ def both(first, second, turns=2, last=None):
     return '\n'.join(out + ['    }', '}'])
 
 
+ENDS = 'object Rd {\n    var n: Int\n    init(n: Int) { self.n = n }\n    drop { println("{peek()}") }\n}\nfunc mk() -> shared Rd { return shared Rd(1) }\n'
+RUN = f'func run({CH}) {{\n' + indent(SIGNAL) + indent(both(['println("{peek()}")', 'd.send(1)'], [WAIT, 'println("{go(ch)}")'])) + '}\n'
+RUN_ONE = f'func run({CH}) {{\n    for k in range(2) parallel {{\n        if k == 0 {{ println("{{peek()}} {{go(ch)}}") }}\n    }}\n}}\n'
 ORDER = {
     # Both uses are made by one turn.
     'one_turn': ('', [FULL, 'for k in range(2) parallel {\n    if k == 0 { println("{go(c)} {peek()}") }\n}'], False),
@@ -328,6 +331,22 @@ ORDER = {
     'turn_told_before_a_defer': ('', [FULL, SIGNAL, both(['val a = c.recv()', 'defer work(a)', 'd.send(1)'], [WAIT, PEEK])], True),
     'turn_told_before_a_drop': (f'object Late {{\n    val a: shared Acc\n    init(a: shared Acc) {{ self.a = a }}\n    drop {{ for i in range({N}) {{ self.a.v += 1 }} }}\n}}\n', [FULL, SIGNAL, both(['val h = Late(c.recv())', 'd.send(1)'], [WAIT, PEEK])], True),
     'turn_told_before_a_lambda_runs': ('', [FULL, SIGNAL, both(['val a = c.recv()', 'val f = func() { println("{work(a)}") }', 'd.send(1)', 'f()'], [WAIT, PEEK])], True),
+    # A value of the turn ends after the message was sent, and its block reads.
+    **{f'turn_told_before_a_value_ends_{n}': (ENDS, [FULL, SIGNAL, both([v, 'd.send(1)'], [WAIT, USE])], True) for n, v in {
+        'here': 'val h = Rd(1)', 'of_a_callee': 'val h = mk()', 'optional': 'val h: shared Rd? = shared Rd(1)',
+        'in_a_tuple': 'val (p, q) = (shared Rd(1), 2)', 'in_a_lock': 'val h = shared Mutex(shared Rd(1))',
+        'in_a_map': 'var m: Map[Int, shared Rd] = Map[Int, shared Rd]()\nm.put(1, shared Rd(1))'}.items()},
+    'turn_gives_it_before_a_value_ends': (ENDS + GIVE, [both([USE], ['val h = Rd(1)', 'give(c)'])], True),
+    # The order is one of a single run of the loop.
+    'turns_of_a_callee_told': (RUN, [FULL, 'run(c)'], False),
+    'turns_of_a_callee_one_turn': (RUN_ONE, [FULL, 'run(c)'], False),
+    'turns_of_a_callee_two_calls': (RUN, [FULL, 'run(c)', FULL, 'run(c)'], False),
+    'turns_of_a_callee_told_in_a_task_too': (RUN, [FULL, FULL, 'val t = spawn("t") { run(c) }', 'run(c)', 'await t'], True),
+    'turns_of_a_callee_one_turn_in_a_task_too': (RUN_ONE, [FULL, FULL, 'val t = spawn("t") { run(c) }', 'run(c)', 'await t'], True),
+    # (The task has started, and lasts longer than the start of the turns.)
+    'turns_told_beside_a_task': ('', [FULL, SIGNAL, 'val e = shared Channel[Int](1)', 'val t = spawn("t") {\n    e.send(1)\n    for i in range(3000) { if peek() == 7 { println("7") } }\n}', 'val y = e.recv()', both([PEEK, 'd.send(1)'], [WAIT, USE]), 'await t'], True),
+    'turns_beside_a_task': ('', [FULL, 'val e = shared Channel[Int](1)', 'val t = spawn("t") {\n    e.send(1)\n    for i in range(3000) { if peek() == 7 { println("7") } }\n}', 'val y = e.recv()', 'for k in range(4) parallel {\n    if k == 0 { println("{peek()} {go(c)}") }\n}', 'await t'], True),
+    'turns_told_before_a_task': ('', [FULL, SIGNAL, both([PEEK, 'd.send(1)'], [WAIT, USE]), 'val t = spawn("t") { println("{peek()}") }', 'await t'], False),
     # The object itself is sent when the other use is over.
     'turn_gives_it_when_done': (GIVE, [both([USE], [PEEK, 'give(c)'])], False),
     'turn_gives_it_and_reads': (GIVE, [both([USE], [PEEK, 'give(c)', PEEK])], True),
