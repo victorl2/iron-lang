@@ -14741,6 +14741,9 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             if (md->is_init && obj_id->resolved_sym &&
                                 obj_id->resolved_sym->sym_kind == IRON_SYM_TYPE) {
                                 result = obj_id->resolved_sym->type;
+                                /* The freshly constructed value is the receiver.
+                                 * The first argument belongs to the init. */
+                                break;
                             } else if (md->resolved_return_type) {
                                 result = md->resolved_return_type;
                             }
@@ -20752,23 +20755,9 @@ static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
 
 /* ── READ-06: is_readonly_compatible_type — closed whitelist helper ─────── */
 
-/* Determines whether a return type is readonly-compatible per spec §12 step 8.
- * Implements RESEARCH Pattern 4 closed whitelist with:
- *   - Pitfall 6 optimistic-cache for self-referential struct types
- *   - Pitfall 5 -Werror=switch-enum protection via explicit default arm
- *   - Pitfall 3 NULL resolved_type treated as INCOMPATIBLE (fail-safe)
- *
- * Compatible types: primitives (Int/Float/Bool/String + width variants + Void),
- *   IRON_TYPE_ARRAY with size >= 0 (fixed-size), IRON_TYPE_NULLABLE recursing
- *   on inner, IRON_TYPE_TUPLE recursing on elements, IRON_TYPE_OBJECT iff every
- *   field's resolved_type is compatible (transitive struct walk with cache),
- *   IRON_TYPE_ENUM iff every variant payload is compatible (payloadless
- *   C-like enums trivially pass; auto-boxed recursive payloads reject).
- *
- * Incompatible: IRON_TYPE_RC, IRON_TYPE_PTR, IRON_TYPE_FUNC, IRON_TYPE_INTERFACE,
- *   IRON_TYPE_GENERIC_PARAM, IRON_TYPE_ERROR, IRON_TYPE_NULL, and default
- *   (unknown). Dynamic arrays ([T], size == -1) are ALLOWED — see the ARRAY arm.
- */
+/* The result of a readonly method can contain values with their own
+ * storage, including interface values and closures. Check the fields and
+ * payloads of aggregates, breaking cycles with the compatibility cache. */
 static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
     if (!t) return true;  /* void / NULL — OK; void return is always compatible */
 
@@ -20909,9 +20898,12 @@ static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
         case IRON_TYPE_WEAK_RC:
             return is_readonly_compatible_type(t->weak_rc.inner, ctx);
 
-        /* ── All other types — not readonly-compatible ───────────────────── */
+        /* Returning the value does not call its methods or its body.
+         * The usual copy, capture and thread rules still apply. */
         case IRON_TYPE_FUNC:
         case IRON_TYPE_INTERFACE:
+            return true;
+
         case IRON_TYPE_GENERIC_PARAM:
         case IRON_TYPE_ERROR:
         case IRON_TYPE_NULL:
@@ -21189,7 +21181,7 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
                  ts ? ts : "?");
         iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
                        IRON_ERR_READONLY_RETURN_TYPE, fd->span, msg,
-                       "a readonly method returns only numbers, Bool, enums, fixed structs, [T; N], [T; <=N], tuples and T?: drop `readonly` to return other types");
+                       "return a value without pointers or boxed recursive payloads, or drop `readonly`");
     }
 
     /* Resolve param types */
@@ -21386,8 +21378,6 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
      * Skip init methods (their return type is Self, always compatible). */
     if (md->is_readonly && !md->is_init && ret_type &&
         ret_type->kind != IRON_TYPE_VOID &&
-        /* The getter reads the stored callback without invoking it. */
-        !(md->is_synth_accessor && ret_type->kind == IRON_TYPE_FUNC) &&
         !is_readonly_compatible_type(ret_type, ctx)) {
         const char *ts = iron_type_to_string(ret_type, ctx->arena);
         char msg[256];
@@ -21401,7 +21391,7 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
                  ts ? ts : "?");
         iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
                        IRON_ERR_READONLY_RETURN_TYPE, md->span, msg,
-                       "a readonly method returns only numbers, Bool, enums, fixed structs, [T; N], [T; <=N], tuples and T?: drop `readonly` to return other types");
+                       "return a value without pointers or boxed recursive payloads, or drop `readonly`");
     }
 
     /* Resolve param types */
@@ -22687,6 +22677,9 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 if (same_n < 2) continue;
                 for (ptrdiff_t b = a + 1; b < arrlen(names); b++) {
                     if (strcmp(names[a].name, names[b].name) != 0) continue;
+                    /* A method and an initializer share the same name even
+                     * across patches. The object scan reports E0201. */
+                    if (names[a].md->is_init != names[b].md->is_init) continue;
                     char msg[256];
                     snprintf(msg, sizeof(msg),
                              "conflicting patch definitions for '%s.%s'",
@@ -22709,22 +22702,37 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
         if (!decl || decl->kind != IRON_NODE_OBJECT_DECL) continue;
-        if (iron_generics_is_template(tc_objects(&ctx), decl)) continue;
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)decl;
+        bool template_decl = iron_generics_is_template(tc_objects(&ctx), decl);
 
         /* Two methods (or static functions) of the same name in one object
-         * body reached lowering as two C functions of one name ("function
-         * body is NULL", #673). A type with patches is covered by the
-         * patch conflict scan above. */
+         * body reached lowering as two C functions of one name (#673).
+         * A written init occupies that name too, including on a template
+         * before its first instantiation and across patches (#2524). */
         if (!od->is_patch && od->name) {
             int pn = 0;
             iron_method_index_patches(tc_methods(&ctx), od->name, &pn);
             bool has_patch = pn > 0;
             int tmn = 0;
             Iron_MethodDecl **tms = iron_method_index_type_methods(tc_methods(&ctx), od->name, &tmn);
-            for (int ma = 0; ma < tmn && !has_patch; ma++) {
+            for (int ma = 0; ma < tmn; ma++) {
                 Iron_MethodDecl *a = tms[ma];
-                if (a->is_init || a->is_drop || a->is_copy || a->is_synth_accessor ||
+                if (a->is_init && !a->is_implicit_init) {
+                    for (int fi = 0; fi < od->field_count; fi++) {
+                        Iron_Field *f = (Iron_Field *)od->fields[fi];
+                        if (!f || !f->name || strcmp(f->name, a->method_name) ||
+                            !f->type_ann || f->type_ann->kind != IRON_NODE_TYPE_ANNOTATION ||
+                            !((Iron_TypeAnnotation *)f->type_ann)->is_func)
+                            continue;
+                        Iron_Span at = a->span;
+                        if (!a->is_patch_member && (f->span.line > at.line ||
+                            (f->span.line == at.line && f->span.col > at.col))) at = f->span;
+                        emit_error(&ctx, IRON_ERR_DUPLICATE_DECL, at,
+                                   "an initializer and a function field have the same name",
+                                   "rename the initializer or the field");
+                    }
+                }
+                if (a->is_implicit_init || a->is_drop || a->is_copy || a->is_synth_accessor ||
                     a->is_iface_default)
                     continue;
                 /* Later declarations of the same name come after a in
@@ -22736,19 +22744,24 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 while (at < sn && same[at] != a) at++;
                 for (int mb = at + 1; mb < sn; mb++) {
                     Iron_MethodDecl *b = same[mb];
-                    if (b->is_init || b->is_drop || b->is_copy || b->is_synth_accessor ||
+                    if (b->is_implicit_init || b->is_drop || b->is_copy || b->is_synth_accessor ||
                         b->is_iface_default)
+                        continue;
+                    if (a->is_init == b->is_init && (a->is_init || has_patch || template_decl))
                         continue;
                     char msg[256];
                     snprintf(msg, sizeof(msg), "'%s' declares '%s' twice", od->name,
                              a->method_name);
                     emit_error(&ctx, IRON_ERR_DUPLICATE_DECL, b->span, msg,
-                               "methods and static functions cannot be overloaded: "
-                               "rename one of them");
+                               a->is_init || b->is_init
+                                   ? "rename the initializer or the method"
+                                   : "methods and static functions cannot be overloaded: rename one of them");
                     break;
                 }
             }
         }
+
+        if (template_decl) continue;
 
         /* Duplicate drop/copy detection.
          * Methods are NOT stored on Iron_ObjectDecl (Plan 86 layout) — scan

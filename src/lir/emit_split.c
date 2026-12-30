@@ -636,6 +636,72 @@ const char *emit_split_ensure_group_order(EmitCtx *ctx, const Iron_Type *list_ty
     return name;
 }
 
+/* `<SplitList>_lent_copy`: the arrays of the list `_sl` and what its
+ * elements own are copied for an operation that is given the list, or its
+ * owner, by value (#3098, emit_lent_copy_value), and `_sl` names the
+ * copies; `<SplitList>_lent_uncopy` lets them go. No `copy` and no `drop`
+ * block runs. Written the first time a copy needs it, the declarations
+ * before the bodies. */
+void emit_split_ensure_lent_copy(EmitCtx *ctx, const Iron_Type *list_type) {
+    if (!list_type || list_type->kind != IRON_TYPE_ARRAY || !list_type->array.elem ||
+        list_type->array.elem->kind != IRON_TYPE_INTERFACE || !list_type->array.elem->interface.decl)
+        return;
+    const char *sl = emit_type_to_c((Iron_Type *)list_type, ctx);
+    Iron_StrBuf key = iron_strbuf_create(96);
+    iron_strbuf_appendf(&key, "%s_lent_copy", sl);
+    if (shgeti(ctx->mono_registry, iron_strbuf_get(&key)) >= 0) {
+        iron_strbuf_free(&key);
+        return;
+    }
+    shput(ctx->mono_registry, iron_arena_strdup(ctx->arena, iron_strbuf_get(&key), key.len), true);
+    iron_strbuf_free(&key);
+    iron_strbuf_appendf(&ctx->prototypes,
+                        "static void %s_lent_copy(%s *_sl);\nstatic void %s_lent_uncopy(%s *_sl);\n",
+                        sl, sl, sl, sl);
+    Iron_IfaceEntry *entry = ctx->iface_reg
+        ? iron_iface_lookup(ctx->iface_reg, list_type->array.elem->interface.decl->name) : NULL;
+    const char *im = entry ? emit_mangle_name(entry->iface_decl->name, ctx->arena) : NULL;
+    /* (as `<SplitList>_clone` settles its copy, #2970) */
+    bool settle = entry && split_elements_assigned(ctx, im, entry);
+    for (int j = 0; settle && j < entry->impl_count; j++) {
+        char soa_key[768];
+        snprintf(soa_key, sizeof(soa_key), "%s:%s", im, entry->impls[j].type_name);
+        if (entry->impls[j].is_alive && shgeti(ctx->soa_types, soa_key) >= 0) settle = false;
+    }
+    bool order_optional = settle && !split_layout_is_declared(entry) && emit_split_order_optional(ctx, im);
+    for (int start = 1; start >= 0; start--) {
+        Iron_StrBuf fn = iron_strbuf_create(256);
+        iron_strbuf_appendf(&fn, "static void %s_lent_%s(%s *_sl) {\n", sl, start ? "copy" : "uncopy", sl);
+        if (start) {
+            iron_strbuf_appendf(&fn, "    const %s _from = *_sl;\n    *_sl = %s_copy_buffers(&_from, _from.storage_align);\n",
+                                sl, sl);
+            if (settle) {
+                order_if(&fn, im, order_optional);
+                iron_strbuf_appendf(&fn, "    %s_settle(_sl, &_from);\n", sl);
+                order_endif(&fn, order_optional);
+            }
+        }
+        for (int j = 0; entry && j < entry->impl_count; j++) {
+            Iron_IfaceImpl *impl2 = &entry->impls[j];
+            if (!impl2->is_alive || !impl2->decl) continue;
+            const char *ln = lower_impl_name(ctx, impl2->type_name);
+            Iron_StrBuf body = iron_strbuf_create(64);
+            char elv[384];
+            snprintf(elv, sizeof(elv), "_sl->%s_items[_k]", ln);
+            emit_lent_copy_object(ctx, &body, impl2->decl, elv, start != 0);
+            if (body.len > 0)
+                iron_strbuf_appendf(&fn, "    for (int64_t _k = 0; _k < _sl->%s_count; _k++) {\n%s    }\n",
+                                    ln, iron_strbuf_get(&body));
+            iron_strbuf_free(&body);
+        }
+        if (!start)
+            iron_strbuf_appendf(&fn, "    _iron_sl_free_all(_sl->_tracked, _sl->_tracked_count, _sl->storage_align);\n");
+        iron_strbuf_appendf(&fn, "}\n");
+        iron_strbuf_appendf(&ctx->lifted_funcs, "%s", iron_strbuf_get(&fn));
+        iron_strbuf_free(&fn);
+    }
+}
+
 /* The site an edit helper's bounds panic reports: the helper's name with
  * line 0, like the runtime's list bodies, so the panic names the Iron line
  * of the call (recorded by iron_list_call_site before every call, #418)
