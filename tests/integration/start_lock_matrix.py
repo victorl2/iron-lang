@@ -247,7 +247,34 @@ def cells():
                     text = '\n'.join(ln for ln in text.split('\n') if ln.strip()) + '\n'
                     race = conflict and not one and twin == 'race'
                     out[f'loop.{loop}.{make}.{use}.{twin}'] = (text, race)
+    for name, (decls, body, race) in MORE.items():
+        out[name] = (program(decls, body, 'go(ch)', '', 'cur'), race)
     return out
+
+
+# Outside the tables: (declarations, the body of main after SEND, a race?). RET_PLAIN
+# hands the handle of its task back.
+RET_PLAIN = f'func bg({CH}) -> Task[Int] {{\n    val w = spawn("w") {{ return go(ch) }}\n    return w.take()\n}}\n'
+RET_PEEK = 'func bp() -> Task[Int] {\n    val w = spawn("p") { return peek() }\n    return w.take()\n}\n'
+LATE = 'val t = spawn("t") {\n    val k = m.lock()\n    return peek()\n}\n'
+UNDER = 'if true {\n    val k = m.lock()\n    BODY\n}\nprintln("{await t}")'
+MORE = {
+    # The callee waits by the end of a handle that another function gave it.
+    'callee_waits_by_the_end': (RET_PLAIN + f'func all({CH}) {{\n    val w = bg(ch)\n    println("up")\n}}\n', NEW + '\n' + LATE + UNDER.replace('BODY', 'all(c)'), False),
+    'callee_waits_or_returns': (RET_PLAIN + f'func all({CH}, now: Bool) {{\n    var w = bg(ch)\n    if now {{ return }}\n    println("{{await w}}")\n}}\n', NEW + '\n' + LATE + UNDER.replace('BODY', 'all(c, true)'), False),
+    'callee_keeps_the_handle': (RET_PLAIN + f'func all({CH}, var ws: [Task[Int]]) {{\n    val w = bg(ch)\n    ws.push(w.take())\n}}\n',
+                                NEW + '\nvar ws: [Task[Int]] = []\n' + LATE + UNDER.replace('BODY', 'all(c, ws)') + '\nfor w in ws { println("{await w}") }', True),
+    # A guard of `read()` orders a task that only reads, and none that writes.
+    'read_guard_of_a_reader': (RET_PEEK, 'val m = shared RWLock(0)\nval t = spawn("t") {\n    val k = m.write()\n    return go(c)\n}\nif true {\n    val k = m.read()\n    val w = bp()\n    println("{await w}")\n}\nprintln("{await t}")', False),
+    'two_read_guards': (RET_PLAIN, 'val m = shared RWLock(0)\nval t = spawn("t") {\n    val k = m.read()\n    return peek()\n}\nif true {\n    val k = m.read()\n    val w = bg(c)\n    println("{await w}")\n}\nprintln("{await t}")', True),
+    'awaited_on_one_way': (RET_PLAIN, NEW + '\nvar ws: [Task[Int]] = []\n' + LATE + UNDER.replace('BODY', 'val w = bg(c)\n    if k.get() > 3 { println("{await w}") } else { ws.push(w.take()) }') + '\nfor w in ws { println("{await w}") }', True),
+    'handle_made_before_the_guard': (RET_PLAIN, NEW + '\n' + LATE + 'if true {\n    var w = spawn("n") { return 0 }\n    val k = m.lock()\n    w = bg(c)\n}\nprintln("{await t}")', True),
+    'deferred_start': (f'func bg({CH}) {{\n    spawn("w") {{ println("{{go(ch)}}") }}\n}}\n', NEW + '\n' + LATE + UNDER.replace('BODY', 'defer bg(c)\n    println("x")'), True),
+    'inner_guard_ends_first': (RET_PLAIN, NEW + '\nval m2 = shared Mutex(0)\n' + LATE + UNDER.replace('BODY', 'if true {\n        val k2 = m2.lock()\n        val w = bg(c)\n        println("{await w}")\n    }'), False),
+    'lock_global': ('val GL = Mutex(0)\n' + f'func bg({CH}) {{\n    spawn("w") {{ println("{{go(ch)}}") }}\n}}\n', (LATE + UNDER.replace('BODY', 'bg(c)')).replace('m.lock', 'GL.lock'), True),
+    # What the callee does itself is done under the lock; its task has nothing of it.
+    'own_use_and_another_task': ('func bg(n: shared Channel[Int]) {\n    spawn("w") { println("{n.recv()}") }\n    println("{peek()}")\n}\n', NEW + '\nval n = shared Channel[Int](2)\nn.send(1)\nval t = spawn("t") {\n    val k = m.lock()\n    return go(c)\n}\n' + UNDER.replace('BODY', 'bg(n)'), False),
+}
 
 
 # Refused though correct: patterns, each with its reason.
@@ -273,6 +300,14 @@ OVER = (
 KNOWN = ('loop.task_of_the_next.*.race',)
 
 
+def slowly(text):
+    """The same program with a sleep in each round of its loops: the optimizer
+    makes one access of a loop that calls nothing, and that seldom meets the other
+    side's."""
+    text = re.sub(r'for i in range\((\d{4,})\) \{ (.*) \}', r'for i in range(12) {\n        \2\n        Time.sleep(1)\n    }', text)
+    return 'import time\n' + text
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('build')
@@ -285,6 +320,8 @@ def main():
     args = ap.parse_intermixed_args()
     ironc = os.path.join(os.path.abspath(args.build), 'ironc')
     todo = {n: c for n, c in cells().items() if not args.cells or any(fnmatch.fnmatch(n, p) for p in args.cells)}
+    if args.tsan:
+        todo = {n: (slowly(text), race) for n, (text, race) in todo.items()}
     part, parts = (int(x) for x in args.part.split('/'))
     todo = dict(list(todo.items())[part - 1::parts])
     checks = [0]

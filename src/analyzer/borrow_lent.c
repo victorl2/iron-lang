@@ -172,6 +172,11 @@ typedef struct {
     Place             *places;   /* stb_ds */
 } Followed;
 
+/* The locks around a call whose guards end after the tasks it leaves, those
+ * whose handle is not its result and those whose handle is (held_to_the_end). */
+typedef struct { const Iron_Symbol **locks[2]; bool asked[2]; } GuardsAt;
+typedef struct { const Iron_Node *key; GuardsAt value; } HeldOf;
+
 typedef struct {
     Iron_Program               *program;
     Iron_BorrowResult          *result;
@@ -226,6 +231,7 @@ typedef struct {
     /* What the tasks that callees leave do is known: a call is read for it
      * too, without the locks held around the call (#4028). */
     bool                        after;
+    HeldOf                     *held;        /* ... and which of those locks last as long as the task */
 } Lent;
 
 static const Iron_Type *type_of(const Iron_Node *n) {
@@ -3476,7 +3482,7 @@ static void handle_post(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) ((HandleUses *)v->ctx)->inside--;
 }
 
-/* `val h = spawn(..)`, or a `var`, where the code does nothing with `h` but await it: the
+/* `val h = spawn(..)`, or a call that hands the handle back, or a `var`, where the code does nothing with `h` but await it: the
  * task is over where `h` ends, since that waits (7.1). */
 static bool handle_ends_here(Lent *c, const Iron_Node *spawn, Iron_Node *in) {
     const Iron_Node *d = parent_of(c, spawn);
@@ -3585,7 +3591,7 @@ static void received_beside(Lent *c, const Meeting *m, Iron_Node *const *around,
     bool in_task = false;
     for (ptrdiff_t i = 1; i < arrlen(around); i++) in_task |= around[i]->kind == IRON_NODE_SPAWN;
     handed = handed && !in_task;
-    if (left && !(m->start->kind == IRON_NODE_SPAWN && handle_ends_here(c, m->start, arrlast(around)))) {
+    if (left && !((m->start->kind == IRON_NODE_SPAWN || by_result) && handle_ends_here(c, m->start, arrlast(around)))) {
         const Iron_Node *to = handed ? arrlast(around) : c->fn->decl;
         /* (Not over when the function is.) */
         arrfree(c->staying);
@@ -4204,27 +4210,36 @@ static const Iron_Symbol **held_to_the_end(Lent *c, const Iron_Node *n, const Ir
  * around the call: its guard ends and they run on, so the lock is not theirs
  * (#4028). With no lock there the summary of the callee says as much. */
 static void left_uses(Lent *c, const Iron_Node *n, Use **out, Use **got) {
-    const Iron_Symbol **held = c->after ? locks_at(c, n, true) : NULL;
-    if (!c->after || !locks_at(c, n, false)) return;
+    const Iron_Symbol **around = c->after ? locks_at(c, n, false) : NULL;
+    if (!around) return;
+    /* (A guard of `read()` orders what only reads.) */
+    const Iron_Symbol **written = locks_at(c, n, true);
     const Iron_Node **run = callees_of(c, n);
-    const Iron_Symbol **kept[2] = { NULL, NULL };
-    bool asked[2] = { false, false };
     for (ptrdiff_t r = 0; r < arrlen(run); r++) {
         ptrdiff_t at = hmgeti(c->left, run[r]);
         for (ptrdiff_t i = 0; at >= 0 && i < arrlen(c->left[at].value); i++) {
-            const Left *l = &c->left[at].value[i];
-            Use **to = l->received ? got : out;
+            const Left l = c->left[at].value[i];
+            Use **to = l.received ? got : out;
             ptrdiff_t first = arrlen(*to);
-            given_at_call(c, &l->use, l->param, run[r], n, to);
-            if (!asked[l->by_result]) kept[l->by_result] = held_to_the_end(c, n, held, l->by_result);
-            asked[l->by_result] = true;
-            const Iron_Symbol **more = kept[l->by_result];
+            given_at_call(c, &l.use, l.param, run[r], n, to);
+            ptrdiff_t known = hmgeti(c->held, n);
+            GuardsAt held = known >= 0 ? c->held[known].value : (GuardsAt){ 0 };
+            if (!held.asked[l.by_result]) {
+                held.locks[l.by_result] = held_to_the_end(c, n, around, l.by_result);
+                held.asked[l.by_result] = true;
+                hmput(c->held, n, held);
+            }
+            const Iron_Symbol **more = held.locks[l.by_result];
             for (ptrdiff_t k = first; k < arrlen(*to); k++) {
                 Use *u = &(*to)[k];
                 u->span = n->span;
                 const Iron_Symbol **both = NULL;
                 for (ptrdiff_t j = 0; j < arrlen(u->locks); j++) arrput(both, u->locks[j]);
-                for (ptrdiff_t j = 0; j < arrlen(more); j++) arrput(both, more[j]);
+                for (ptrdiff_t j = 0; j < arrlen(more); j++) {
+                    bool orders = !u->write;
+                    for (ptrdiff_t w = 0; !orders && w < arrlen(written); w++) orders = written[w] == more[j];
+                    if (orders) arrput(both, more[j]);
+                }
                 u->locks = both;
                 if (both) arrput(c->lock_lists, both);
             }
@@ -4423,4 +4438,5 @@ void iron_borrow_lent_check(Iron_Program *program, Iron_BorrowResult *result, Ir
     hmfree(c.meets);
     for (ptrdiff_t i = 0; i < arrlen(c.lock_lists); i++) arrfree(c.lock_lists[i]);
     arrfree(c.lock_lists);
+    hmfree(c.held);
 }
