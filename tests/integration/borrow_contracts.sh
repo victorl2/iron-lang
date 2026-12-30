@@ -74,7 +74,7 @@ out="$(iron check 2>&1)" || { echo "${out}"; fail "no contract file: the package
 
 out="$(iron check --update-contracts 2>&1)" || { echo "${out}"; fail "--update-contracts"; }
 grep -q "Updated iron.borrow" <<< "${out}" || { echo "${out}"; fail "no word of the file written"; }
-grep -q '^format 20$' iron.borrow || { cat iron.borrow; fail "no format line"; }
+grep -q '^format 21$' iron.borrow || { cat iron.borrow; fail "no format line"; }
 grep -q '^rules [0-9][0-9]*$' iron.borrow || { cat iron.borrow; fail "no rules line"; }
 grep -qx 'Slot.set(x: \*P) verified full' iron.borrow || { cat iron.borrow; fail "Slot.set contract"; }
 grep -qx 'stronger(a: \*P, b: \*P) verified full: a>result, b>result' iron.borrow \
