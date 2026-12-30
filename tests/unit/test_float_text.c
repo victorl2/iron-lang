@@ -59,6 +59,43 @@ void test_random_patterns_round_trip(void) {
     }
 }
 
+/* The narrower side of a power of two can exclude the nearest decimal
+ * at a precision where the other neighbour still works. JSON uses that
+ * neighbour. The text of a Float has always used the next precision. */
+void test_nearest_power_of_two(void) {
+    char buf[IRON_FMT_FLOAT_BUF];
+    TEST_ASSERT_EQUAL_STRING("7.1202363472230444e-307", iron_fmt_float(0x1p-1017, false, buf));
+    TEST_ASSERT_EQUAL_STRING("6.84940421565126e-195", iron_fmt_float(0x1p-645, false, buf));
+    TEST_ASSERT_EQUAL_STRING("-1.26217745e-29", iron_fmt_float(-0x1p-96, true, buf));
+    TEST_ASSERT_EQUAL_STRING("1.54742505e+26", iron_fmt_float(0x1p87, true, buf));
+    TEST_ASSERT_EQUAL_STRING("1.23794004e+27", iron_fmt_float(0x1p90, true, buf));
+    int decimal;
+    uint64_t sig = iron_ryu_digits(0, 6, false, false, &decimal);
+    TEST_ASSERT_EQUAL_UINT64(UINT64_C(7120236347223045), sig);
+    TEST_ASSERT_EQUAL_INT(-322, decimal);
+}
+
+void test_float32_round_trip(void) {
+    char buf[IRON_FMT_FLOAT_BUF];
+    for (int i = 0; i < 100000; i++) {
+        uint32_t bits = (uint32_t)rng();
+        if (i % 16 == 0) bits &= UINT32_C(0x807fffff);
+        if (i % 16 == 1) bits &= UINT32_C(0xff800000);
+        float v;
+        memcpy(&v, &bits, sizeof v);
+        iron_fmt_float(v, true, buf);
+        char *end;
+        float back = (float)strtod(buf, &end);
+        TEST_ASSERT_EQUAL_CHAR_MESSAGE(0, *end, buf);
+        if (isnan(v)) TEST_ASSERT_TRUE_MESSAGE(isnan(back), buf);
+        else {
+            uint32_t got;
+            memcpy(&got, &back, sizeof got);
+            TEST_ASSERT_EQUAL_HEX32_MESSAGE(bits, got, buf);
+        }
+    }
+}
+
 void test_to_fixed_vectors(void) {
     check_fixed(2.5, 2, "2.50");
     check_fixed(100.0, 2, "100.00");
@@ -168,6 +205,8 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_negative_zero_keeps_its_sign);
     RUN_TEST(test_random_patterns_round_trip);
+    RUN_TEST(test_nearest_power_of_two);
+    RUN_TEST(test_float32_round_trip);
     RUN_TEST(test_to_fixed_vectors);
     RUN_TEST(test_to_fixed_extremes);
     RUN_TEST(test_to_fixed_against_libc);
