@@ -6,7 +6,8 @@
 #       of the .expected file in the three modes;
 #   integration/thread_promise/reject_*.iron    the value is made in code
 #       that carries no marker (a global's initializer, an unmarked
-#       function): accepted without the checker, rejected with it;
+#       function), or the initializer starts the task itself (#3017):
+#       accepted without the checker, rejected with it;
 #   and each of them that a task or a second thread runs races when the
 #       rule is off: built without its markers under the thread sanitizer,
 #       the sanitizer reports a data race (skipped, and said, where a

@@ -5,3 +5,7 @@ no field 'k'
 no field 'none'
 no method 'gone'
 no field 'w'
+init leaves field
+is a nocopy FileHandle
+no method 'init'
+unknown type 'T'

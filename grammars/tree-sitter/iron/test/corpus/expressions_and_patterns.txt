@@ -1,0 +1,221 @@
+==========
+Escaped quotes delimit strings inside interpolations
+==========
+
+func main() {
+    println("a {f(\"s\")}")
+    println("text \"quote\" {\"\"} {f(\"a\n{n}\") + f(\"b\")}")
+}
+
+---
+
+(source_file
+  (func_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (expression_statement
+        (call_expression
+          (identifier)
+          (string_literal
+            (interpolation
+              (call_expression
+                (identifier)
+                (string_literal))))))
+      (expression_statement
+        (call_expression
+          (identifier)
+          (string_literal
+            (escape_sequence)
+            (escape_sequence)
+            (interpolation
+              (string_literal))
+            (interpolation
+              (binary_expression
+                (call_expression
+                  (identifier)
+                  (string_literal
+                    (escape_sequence)
+                    (interpolation
+                      (identifier))))
+                (call_expression
+                  (identifier)
+                  (string_literal))))))))))
+
+==========
+Vector and mask receivers at the start of a list or a tuple
+==========
+
+val x = [Simd.shuffle(a, b, [0, 4, 2, 6])]
+val y = [(Simd.shuffle(a, b, [0, 4, 2, 6]))]
+val z = Simd.shuffle(a, b, [0, 4, 2, 6])
+val w = g(Simd.shuffle(a, b, [0, 4, 2, 6]))
+val u = [Vec.shuffle(a, b)]
+val m = [Mask.from_bits(a)]
+val t: [Simd[UInt8, 16]] = [Simd[UInt8, 16].splat(0)]
+
+---
+
+(source_file
+  (val_declaration
+    (identifier)
+    (array_literal
+      (call_expression
+        (member_expression
+          (identifier)
+          (identifier))
+        (identifier)
+        (identifier)
+        (array_literal
+          (integer_literal)
+          (integer_literal)
+          (integer_literal)
+          (integer_literal)))))
+  (val_declaration
+    (identifier)
+    (array_literal
+      (parenthesized_expression
+        (call_expression
+          (member_expression
+            (identifier)
+            (identifier))
+          (identifier)
+          (identifier)
+          (array_literal
+            (integer_literal)
+            (integer_literal)
+            (integer_literal)
+            (integer_literal))))))
+  (val_declaration
+    (identifier)
+    (call_expression
+      (member_expression
+        (identifier)
+        (identifier))
+      (identifier)
+      (identifier)
+      (array_literal
+        (integer_literal)
+        (integer_literal)
+        (integer_literal)
+        (integer_literal))))
+  (val_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (call_expression
+        (member_expression
+          (identifier)
+          (identifier))
+        (identifier)
+        (identifier)
+        (array_literal
+          (integer_literal)
+          (integer_literal)
+          (integer_literal)
+          (integer_literal)))))
+  (val_declaration
+    (identifier)
+    (array_literal
+      (call_expression
+        (member_expression
+          (identifier)
+          (identifier))
+        (identifier)
+        (identifier))))
+  (val_declaration
+    (identifier)
+    (array_literal
+      (call_expression
+        (member_expression
+          (identifier)
+          (identifier))
+        (identifier))))
+  (val_declaration
+    (identifier)
+    (array_type
+      (generic_type
+        (type_identifier
+          (identifier))
+        (type_identifier
+          (identifier))
+        (integer_literal)))
+    (array_literal
+      (call_expression
+        (member_expression
+          (generic_expression
+            (identifier)
+            (type_arguments
+              (type_identifier
+                (identifier))
+              (integer_literal)))
+          (identifier))
+        (integer_literal)))))
+
+==========
+Constant operators, grouped expressions and single-statement match arms
+==========
+
+func main() {
+    match n {
+        ~0 -> if c { f() } else { g() }
+        -(-3) -> for i in range(2) { h(i) }
+        (1 + 2) * 3 -> if c { j() }
+        else -> if c { k() }
+    }
+}
+
+---
+
+(source_file
+  (func_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (match_statement
+        (identifier)
+        (match_arm
+          (constant_pattern
+            (integer_literal))
+          (if_statement
+            (identifier)
+            (block
+              (expression_statement
+                (call_expression
+                  (identifier))))
+            (else_clause
+              (block
+                (expression_statement
+                  (call_expression
+                    (identifier)))))))
+        (match_arm
+          (constant_pattern
+            (integer_literal))
+          (for_statement
+            (identifier)
+            (call_expression
+              (identifier)
+              (integer_literal))
+            (block
+              (expression_statement
+                (call_expression
+                  (identifier)
+                  (identifier))))))
+        (match_arm
+          (constant_pattern
+            (integer_literal)
+            (integer_literal)
+            (integer_literal))
+          (if_statement
+            (identifier)
+            (block
+              (expression_statement
+                (call_expression
+                  (identifier))))))
+        (match_else_arm
+          (if_statement
+            (identifier)
+            (block
+              (expression_statement
+                (call_expression
+                  (identifier))))))))))

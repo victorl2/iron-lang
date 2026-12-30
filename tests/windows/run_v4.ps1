@@ -18,6 +18,17 @@ if ($LASTEXITCODE -eq 0 -and (Test-Path $probeExe)) {
     if ($LASTEXITCODE -eq 0 -and $probeOut.Trim() -eq "4") { $noCrypto = $false }
 }
 if ($noCrypto) { Write-Output "note: this ironc has no OpenSSL (no runtime bundle, none found by CMake); skipping fixtures that import crypto" }
+# The programs the borrow checker refuses on purpose, by their path below
+# tests/: they are built without it, as tests/run_tests.sh builds them
+# (tests/support/borrow_mode.sh has the rule).
+$tests = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
+$unchecked = @{}
+foreach ($list in "rejections.txt", "traps.txt") {
+    foreach ($line in Get-Content (Join-Path $tests "integration/borrow_corpora/$list")) {
+        if ($line -match '^tests/(.+?\.iron) \|') { $unchecked[$Matches[1]] = $true }
+    }
+}
+if ($unchecked.Count -eq 0) { Write-Output "[FAIL] no program is listed in tests/integration/borrow_corpora"; exit 1 }
 Get-ChildItem -Path $Corpus -Recurse -Filter *.iron | Sort-Object FullName | ForEach-Object {
     $src = $_.FullName
     $exp = [IO.Path]::ChangeExtension($src, ".expected")
@@ -34,7 +45,10 @@ Get-ChildItem -Path $Corpus -Recurse -Filter *.iron | Sort-Object FullName | For
     if (-not $compileOnly -and -not $panic -and -not (Test-Path $exp)) { $skip++; return }
     $name = $_.BaseName
     $exe = Join-Path $work ($name + ".exe")
-    $build = & $Ironc build -o $exe $src 2>&1 | Out-String
+    $below = $src.Substring($tests.Length).TrimStart('\', '/').Replace('\', '/')
+    $mode = @()
+    if ($unchecked[$below] -or $head -match '(?m)^(--|//) @unchecked\s*$') { $mode = @("--borrow-check=off") }
+    $build = & $Ironc build @mode -o $exe $src 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) {
         $fail++; Write-Output ("[FAIL] " + $name + " (build)"); Write-Output (($build -split "`n" | Where-Object { $_ -match 'error' } | Select-Object -First 3) -join "`n"); return
     }

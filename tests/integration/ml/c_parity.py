@@ -37,6 +37,11 @@ TYPE_HELPER = re.compile(r"^(?:static )?(?:inline )?[\w ]+?\*? ?(Iron_(?:Optiona
 # can leave a program with nothing to ask where the whole file has something;
 # test_optional_pin_memcheck holds the definitions to that.
 NO_QUESTION = re.compile(r"^\s*#define (IRON_\w+)\(.*/\* (?:nothing|no call) here .*\*/\s*$")
+# The value names of a function's boxed slots are macros, undefined after its
+# body (emit_func_body_into in emit_c.c). Such a line belongs to the function, whose
+# own text, with the #define, is compared: by itself it names nothing, and the
+# last one of its number may stand after a function the pruned C leaves out.
+VALUE_UNDEF = re.compile(r"^\s*#undef _v\d+(?:_box)?\s*$")
 # A type's tag is its place among the program's types: the C names it by
 # the macro, whose value moves with the types before it.
 TAG = re.compile(r"^(#define IRON_TAG_\w+) \d+$", re.M)
@@ -181,7 +186,7 @@ def main():
     whole = held_alike(whole, pruned)
     # Sets: a declaration repeated (a prototype before each helper that
     # calls it) says nothing more the second time.
-    ws, ps = set(whole), set(pruned)
+    ws, ps = ({c for c in cs if not VALUE_UNDEF.match(c)} for cs in (whole, pruned))
     bad = 0
     unasked = {m.group(1) for m in map(NO_QUESTION.match, ps) if m}
     for c in sorted(ps - ws):

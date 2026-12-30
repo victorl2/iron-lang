@@ -1,0 +1,103 @@
+-- zlib_files.iron: Blood's zlib benchmark (benches/zlib), with its arguments
+-- and its output: the files given are read first, then compressed or
+-- decompressed whole, one after the other, ITERATIONS times.
+--
+--   zlib_files zc ITERATIONS LEVEL DIR|- FILE...    compress, and write the
+--       streams of the first pass to DIR/b<i>.zz
+--   zlib_files zd ITERATIONS LEVEL DIR FILE...      decompress DIR/in<i>.zz,
+--       which libdeflate wrote, and print a digest of the data
+--
+-- zc and zd are Zlib.compress_into and Zlib.decompress_into, which are
+-- written in Iron. zcs and zds do the same work with Zlib.compress and
+-- Zlib.decompress, which take and return Strings and are C.
+import compress
+import io
+import os
+
+func hex(v: UInt64) -> String {
+    val digits = "0123456789abcdef".bytes()
+    var out = StringBuilder.with_capacity(16)
+    var shift = 60
+    while shift >= 0 {
+        out.push_byte(digits[Int((v >> shift) & 15)])
+        shift -= 4
+    }
+    return out.finish()
+}
+
+func digest_of(start: UInt64, data: Bytes) -> UInt64 {
+    var h = start
+    for b in data { h = (h ^ UInt64(b)) * 1099511628211 }
+    return h
+}
+
+func write(path: String, data: Bytes) {
+    var out = StringBuilder.with_capacity(data.len())
+    out.push_bytes(data)
+    IO.write_file(path, out.finish()).expect(path)
+}
+
+func main(args: [String]) {
+    if args.len() < 5 {
+        println("usage: zlib_files zc|zd|zcs|zds ITERATIONS LEVEL DIR FILE...")
+        OS.exit(2)
+    }
+    val mode = args[0]
+    val iterations = args[1].to_int().expect("ITERATIONS is a number")
+    val level = args[2].to_int().expect("LEVEL is a number")
+    val dir = args[3]
+    val strings = mode == "zcs" or mode == "zds"
+    var files: [String] = []
+    var total = 0
+    for i in range(args.len() - 4) {
+        val data = IO.read_file_max(args[i + 4], 1 << 30).expect("the file can be read")
+        total += data.byte_len()
+        files.push(data)
+    }
+    -- As Blood's program: one buffer of 64 MiB for every output.
+    var room = fill(67108864, UInt8(1))
+    if mode == "zc" or mode == "zcs" {
+        var written = 0
+        for round in range(iterations) {
+            written = 0
+            for i in range(files.len()) {
+                if strings {
+                    val packed = Zlib.compress(files[i], level).expect("compress")
+                    written += packed.byte_len()
+                    if round == 0 and dir != "-" { write("{dir}/b{i}.zz", packed.bytes()) }
+                } else {
+                    val size = Zlib.compress_into(files[i].bytes(), level, room.view_mut()).expect("compress")
+                    written += size
+                    if round == 0 and dir != "-" { write("{dir}/b{i}.zz", room.view().slice(0, size)) }
+                }
+            }
+        }
+        IO.write_stderr("mode={mode} lvl={level} in={total} out={written}\n").expect("stderr is open")
+        println("ok in={total}")
+        return
+    }
+    var archives: [String] = []
+    for i in range(files.len()) {
+        archives.push(IO.read_file_max("{dir}/in{i}.zz", 1 << 30).expect("the stream can be read"))
+    }
+    var digest: UInt64 = 14695981039346656037
+    var made = 0
+    for round in range(iterations) {
+        made = 0
+        for i in range(archives.len()) {
+            if strings {
+                val data = Zlib.decompress(archives[i]).expect("decompress")
+                assert(data.byte_len() == files[i].byte_len())
+                made += data.byte_len()
+                if round == 0 { digest = digest_of(digest, data.bytes()) }
+            } else {
+                val part = room.view_mut().slice(0, files[i].byte_len())
+                val size = Zlib.decompress_into(archives[i].bytes(), part).expect("decompress")
+                assert(size == files[i].byte_len())
+                made += size
+                if round == 0 { digest = digest_of(digest, room.view().slice(0, size)) }
+            }
+        }
+    }
+    println("ok in={total} out={made} fnv={hex(digest)}")
+}

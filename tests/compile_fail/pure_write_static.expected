@@ -1,0 +1,1 @@
+error[E0242]: cannot call 'Counter.next' from a pure method: it writes global state

@@ -106,6 +106,10 @@ static void test_warm_seed_parses_all(void) {
 
     ilsp_workspace_index_warm_seed(wi, NULL);
 
+    /* Startup uses the same parse worker as later folders, even if the
+     * two files have both finished by the time discovery returns. */
+    TEST_ASSERT_TRUE(wi->parse_started);
+
     /* Two .iron files survive the excluded-dir filter. */
     TEST_ASSERT_EQUAL_size_t(2, ilsp_workspace_index_entry_count(wi));
 
@@ -119,6 +123,13 @@ static void test_warm_seed_parses_all(void) {
     TEST_ASSERT_TRUE(e_main->content_hash != 0);
     TEST_ASSERT_FALSE(e_main->analyzed);
     TEST_ASSERT_EQUAL(IRON_NODE_PROGRAM, e_main->program->kind);
+    /* An unsaved buffer survives another walk of the same folder. */
+    const char *text = "func unsaved() {}\n";
+    ilsp_workspace_index_update_buffer(wi, main_canon, text, strlen(text));
+    ilsp_workspace_index_warm_seed(wi, NULL);
+    e_main = ilsp_workspace_index_lookup(wi, main_canon);
+    TEST_ASSERT_NOT_NULL(e_main);
+    TEST_ASSERT_EQUAL_STRING(text, e_main->source_bytes);
     free(main_canon);
 
     /* build/ignored.iron NOT indexed. */

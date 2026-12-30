@@ -32,7 +32,7 @@ void tearDown(void) {
 #define TYPES                                   \
     "object Cell {\n val v: Int\n readonly func get() -> Int { return self.v }\n}\n" \
     "object Pair { val c: Cell }\n"             \
-    "object View { val p: *Cell }\n"            \
+    "object CellView { val p: *Cell }\n"            \
     "object Hook { val f: func(Int) -> Int }\n" \
     "object Two { val a: *Cell\n val n: Int }\n" \
     "object Made {\n"                           \
@@ -159,7 +159,7 @@ void test_a_read_past_the_last_store_names_no_place(void) {
         "places: xs[0] | xs[0]=",
         places_of("func f() -> Int {\n"
                   "    val a = Cell(1)\n"
-                  "    val xs = [View(a)]\n"
+                  "    val xs = [CellView(a)]\n"
                   "    return xs[3].p.v\n"
                   "}\n"));
 }
@@ -188,7 +188,7 @@ void test_a_called_element(void) {
 void test_uses_that_give_a_list_up(void) {
     static const char *cases[] = {
         /* an index that is not a constant */
-        "func f(i: Int) -> Int {\n val a = Cell(1)\n val xs = [View(a)]\n return xs[i].p.v\n}\n",
+        "func f(i: Int) -> Int {\n val a = Cell(1)\n val xs = [CellView(a)]\n return xs[i].p.v\n}\n",
         /* passed on */
         "func f() -> Int {\n val a = Cell(1)\n val xs = [id(a)]\n keep(xs)\n return xs[0].v\n}\n",
         /* copied */
@@ -308,10 +308,10 @@ void test_entries_by_literal_key(void) {
         "places: m[4] m[7] | m[4]:put m[4]= m[7]:put m[7]= m[7]:remove clear",
         places_of("func f() {\n"
                   "    val c = Cell(1)\n"
-                  "    var m = Map[Int, View]()\n"
-                  "    m.put(4, View(c))\n"
+                  "    var m = Map[Int, CellView]()\n"
+                  "    m.put(4, CellView(c))\n"
                   "    {\n"
-                  "        m.put(7, View(c))\n"
+                  "        m.put(7, CellView(c))\n"
                   "        val k = 7\n"
                   "        m.remove(k)\n"
                   "    }\n"
@@ -324,8 +324,8 @@ void test_entries_under_one_key_binding(void) {
         "places: m[k] | m[k]:put m[k]= m[k]:remove",
         places_of("func f(k: Int) {\n"
                   "    val c = Cell(1)\n"
-                  "    var m = Map[Int, View]()\n"
-                  "    m.put(k, View(c))\n"
+                  "    var m = Map[Int, CellView]()\n"
+                  "    m.put(k, CellView(c))\n"
                   "    m.remove(k)\n"
                   "}\n"));
 }
@@ -333,17 +333,17 @@ void test_entries_under_one_key_binding(void) {
 void test_uses_that_give_a_map_up(void) {
     static const char *cases[] = {
         /* a literal and a bound key may be the same entry */
-        "func f(k: Int) {\n val c = Cell(1)\n var m = Map[Int, View]()\n"
-        " m.put(k, View(c))\n m.remove(4)\n}\n",
+        "func f(k: Int) {\n val c = Cell(1)\n var m = Map[Int, CellView]()\n"
+        " m.put(k, CellView(c))\n m.remove(4)\n}\n",
         /* two bindings may be the same key */
-        "func f(j: Int, k: Int) {\n val c = Cell(1)\n var m = Map[Int, View]()\n"
-        " m.put(k, View(c))\n m.remove(j)\n}\n",
+        "func f(j: Int, k: Int) {\n val c = Cell(1)\n var m = Map[Int, CellView]()\n"
+        " m.put(k, CellView(c))\n m.remove(j)\n}\n",
         /* changed under a condition */
-        "func f(b: Bool) {\n val c = Cell(1)\n var m = Map[Int, View]()\n"
-        " if b { m.put(1, View(c)) }\n}\n",
+        "func f(b: Bool) {\n val c = Cell(1)\n var m = Map[Int, CellView]()\n"
+        " if b { m.put(1, CellView(c)) }\n}\n",
         /* read */
-        "func f() {\n val c = Cell(1)\n var m = Map[Int, View]()\n"
-        " m.put(1, View(c))\n val n = m.len()\n}\n",
+        "func f() {\n val c = Cell(1)\n var m = Map[Int, CellView]()\n"
+        " m.put(1, CellView(c))\n val n = m.len()\n}\n",
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         tearDown();

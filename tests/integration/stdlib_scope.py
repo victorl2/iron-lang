@@ -44,6 +44,22 @@ def invoke(path, text, cmd="check", env=ENV, error=None):
     return p.stdout, p.stderr
 
 
+def check_duplicates(file, program, form, names, helpers, errors):
+    # Each generated declaration occupies one line after the fixture. If a
+    # new helper is only visible with some imports, the useful name is the
+    # one that did *not* get E0201 (#2075).
+    lines = {int(n) for n in re.findall(
+        r"error\[E0201\][^\n]*\n\s*--> [^\n]*client\.iron:(\d+):", errors)}
+    for line, name in enumerate(names, program.count("\n") + 1):
+        if line not in lines:
+            owners = ", ".join(mod + ".iron" for mod, decls in helpers.items()
+                               if mod != "builtins" and name in decls)
+            raise SystemExit(f"{file} expected E0201 for `{form % name}` on line {line}. "
+                             f"Check which imports bring {owners or file} into scope.")
+    if errors.count("error[E0201]") != len(names) or "/stdlib/" in errors:
+        raise SystemExit(errors[-1500:])
+
+
 def test(work):
     words, helpers = names()
     if "idx" not in words or "json_validate_blocks" not in helpers["json"]:
@@ -60,13 +76,14 @@ def test(work):
             # Top-level declarations share a namespace. A second definition
             # is illegal, even for an unmarked stdlib function. Exercise these
             # names with the other imports as well as checking the rejection.
-            # (tls.iron comes with http and websocket only; decimal.iron,
-            # binary.iron and compress.iron have helpers that only a program importing them holds)
-            excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml", "tls", "decimal", "binary", "compress"}
+            # (tls.iron comes with http and websocket only; decimal.iron and
+            # binary.iron, like compress, csv and the image module, have helpers that only a program importing them holds)
+            excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml", "tls", "decimal", "binary", "compress", "csv", "image", "image_png", "image_jpeg", "image_webp"}
             # (so have time.iron and its zone table, which comes with time,
-            # math.iron, and the engine of regex)
+            # math.iron, sqlite.iron with its statements, and the engine of
+            # regex)
             if file != "all_modules.iron":
-                excluded = excluded | {"time", "time_zones", "math"} | {k for k in helpers if k.startswith("regex")}
+                excluded = excluded | {"time", "time_zones", "math", "sqlite", "sqlite_sql"} | {k for k in helpers if k.startswith("regex")}
             reserved = set().union(*(v for k, v in helpers.items() if k not in excluded))
             duplicate = words & reserved
             if file == "raylib.iron" and form.startswith(("func", "var")):
@@ -77,10 +94,10 @@ def test(work):
             if invoke(path, program + decls) != baseline:
                 raise SystemExit(f"changed diagnostics for {file} with {form}")
             if duplicate:
-                invalid = "".join(form % n + "\n" for n in sorted(duplicate))
+                ordered = sorted(duplicate)
+                invalid = "".join(form % n + "\n" for n in ordered)
                 _, errors = invoke(path, program + invalid, error="E0201")
-                if errors.count("error[E0201]") != len(duplicate) or "/stdlib/" in errors:
-                    raise SystemExit(errors[-1500:])
+                check_duplicates(file, program, form, ordered, helpers, errors)
     program = '''import json
 import math
 func main() {

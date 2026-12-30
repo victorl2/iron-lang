@@ -66,5 +66,5 @@ for f in pure_write_*.iron; do
     fi
 done
 echo "pure write positions: $count fixtures"
-[ "$count" -eq 4 ] || fail=1
+[ "$count" -eq 5 ] || fail=1
 exit $fail
