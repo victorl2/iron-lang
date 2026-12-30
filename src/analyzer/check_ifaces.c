@@ -26,7 +26,7 @@
 
 #define IFACES_FORMAT 1u
 #define IFACES_FILE   "ifaces-v1.bin"
-static const char k_magic[8] = { 'I', 'R', 'I', 'F', 'A', 'C', 'E', '2' };
+static const char k_magic[8] = { 'I', 'R', 'I', 'F', 'A', 'C', 'E', '3' };
 
 /* What an entry or a file is. */
 enum {
@@ -44,6 +44,7 @@ typedef struct {
 } Header;
 typedef struct {
     Iron_Digest text;
+    uint64_t    modules;              /* it names something of (iron_module_bit) */
     uint32_t    path, path_len;       /* in the bytes */
     uint32_t    entry, entry_count;
     uint32_t    word, word_count;     /* every word of the file */
@@ -598,6 +599,13 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
         else why = "a global is initialized through a file that is not known";
     }
     arrfree(walked);
+    const Iron_ModuleUse *uses;
+    int used = 0;
+    (void)iron_module_uses(&uses, &used);
+    for (int i = 0; !why && i < used; i++) {
+        const Now *now = file_of(uses[i].key, &last);
+        if (now && now->made >= 0) S.made.files[now->made].modules = uses[i].value;
+    }
     int closures = 0;
     const char *const *held = iron_effects_closure_files(&closures);
     for (int i = 0; !why && i < closures; i++) {
@@ -605,6 +613,25 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
         if (now && now->made >= 0) S.made.files[now->made].flags |= ON("closures") ? CLOSURE : 0;
     }
     return why;
+}
+
+/* Does the program import a module of the library that no file of it uses
+ * (W0611)? The files that are not in the slice say what they use. */
+static bool import_unused(void) {
+    const Iron_ModuleUse *uses;
+    int count;
+    if (!iron_module_uses(&uses, &count)) return false;  /* an error comes first */
+    uint64_t imported = 0, used = 0;
+    for (ptrdiff_t i = 0; i < arrlen(S.now); i++) {
+        const Now *now = &S.now[i];
+        bool made = now->made >= 0;
+        const File *f = made ? &S.made.files[now->made] : &S.old.files[now->old];
+        const char *s = (made ? S.made.bytes : S.old.bytes) + f->import, *stop = s + f->import_len;
+        used |= f->modules;
+        for (const char *e; s < stop && (e = memchr(s, ' ', (size_t)(stop - s))) != NULL; s = e + 1)
+            imported |= iron_module_bit(s, (size_t)(e - s));
+    }
+    return (imported & ~used) != 0;
 }
 
 /* ── What an edit reaches ────────────────────────────────────────────────── */
@@ -906,7 +933,10 @@ static void forget(void) {
     S.dirty = NULL;
     maker_free(&S.made);
     store_free();
-    if (S.open) iron_effects_note_closures(false);
+    if (S.open) {
+        iron_effects_note_closures(false);
+        iron_module_uses_note(false);
+    }
     iron_global_init_note(false);
     S.open = S.sliced = S.clean = S.expected = S.found = false;
     S.rounds = S.errors = 0;
@@ -1049,6 +1079,7 @@ bool iron_check_ifaces_begin(const char *source, size_t len, size_t library_len)
         return false;
     S.open = true;
     iron_effects_note_closures(true);
+    iron_module_uses_note(true);
     if (S.old.h && ON("command") &&
         (S.old.h->config.a != S.config.a || S.old.h->config.b != S.config.b))
         store_free();
@@ -1144,6 +1175,7 @@ IronIfacesNext iron_check_ifaces_next(Iron_Program *program, const Iron_BorrowRe
         if (why) (void)whole(why);
         return IRON_IFACES_WHOLE;
     }
+    if (!why && ON("modules used") && import_unused()) why = "an import is not used";
     if (why) {
         (void)whole(why);
         S.sliced = false;
