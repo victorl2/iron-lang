@@ -7061,6 +7061,43 @@ static IronLIR_InstrKind hir_binop_to_lir(IronHIR_BinOp op) {
 
 /* ── Short-circuit lowering helpers ─────────────────────────────────────── */
 
+/* A literal message already goes straight to iron_assert_text. A computed
+ * one, including a call or interpolation with effects, belongs exclusively
+ * to the failure path of a direct call to the builtin (#3771). */
+static bool assert_has_computed_message(const IronHIR_Expr *e) {
+    return e->kind == IRON_HIR_EXPR_CALL && e->call.arg_count == 2 &&
+           e->call.callee && e->call.callee->kind == IRON_HIR_EXPR_FUNC_REF &&
+           strcmp(e->call.callee->func_ref.func_name, "assert") == 0 &&
+           e->call.args[1]->kind != IRON_HIR_EXPR_STRING_LIT;
+}
+
+static IronLIR_ValueId lower_assert_message(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
+    Iron_Span span = expr->span;
+    IronLIR_ValueId ok = lower_expr_region(ctx, expr->call.args[0]);
+    if (block_is_terminated(ctx->current_block)) return IRON_LIR_VALUE_INVALID;
+    IronLIR_Block *failed = new_block(ctx, make_label(ctx, "assert_failed"));
+    IronLIR_Block *done = new_block(ctx, make_label(ctx, "assert_done"));
+    iron_lir_branch(ctx->current_func, ctx->current_block, ok, done->id, failed->id, span);
+
+    switch_block(ctx, failed);
+    bool outer = ctx->conditional_operand;
+    ctx->conditional_operand = true;
+    ptrdiff_t first = arrlen(ctx->statement_temps);
+    IronLIR_ValueId message = lower_expr_region(ctx, expr->call.args[1]);
+    if (!block_is_terminated(ctx->current_block)) {
+        IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                               "assert", NULL, span);
+        IronLIR_ValueId args[] = { ok, message };
+        iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id,
+                      args, 2, expr->type, span);
+        view_handles_end(ctx, first, span);
+        iron_lir_jump(ctx->current_func, ctx->current_block, done->id, span);
+    }
+    ctx->conditional_operand = outer;
+    switch_block(ctx, done);
+    return IRON_LIR_VALUE_INVALID;
+}
+
 /* Lower `left && right` to multi-block branch+phi pattern */
 static IronLIR_ValueId lower_short_circuit_and(HIR_to_LIR_Ctx *ctx,
                                                  IronHIR_Expr *expr) {
@@ -9314,6 +9351,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
     }
 
     case IRON_HIR_EXPR_CALL: {
+        if (assert_has_computed_message(expr)) return lower_assert_message(ctx, expr);
+
         /* Special case: len(array) -> GET_FIELD .count
          * The builtin len() accepts both String and [T]; for arrays emit .count access. */
         if (expr->call.callee && expr->call.callee->kind == IRON_HIR_EXPR_FUNC_REF &&
@@ -12521,7 +12560,7 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole, b
         if (ctx->current_block && !block_is_terminated(ctx->current_block)) try_eval(ctx, e);
         return;
     }
-    if (has && try_is_short_circuit(e)) {
+    if (has && (try_is_short_circuit(e) || assert_has_computed_message(e))) {
         try_hoist_value(ctx, e);   /* each side is a region of its own */
         return;
     }
