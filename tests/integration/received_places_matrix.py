@@ -160,9 +160,20 @@ MORE = {
     'turns_under_one_lock': (GO + main_of(NEW + 'c.send(cur)\nval m = shared Mutex(0)\nfor k in range(2) parallel {\n    val g = m.lock()\n    if k == 0 { println("{go(c)}") } else { println("{peek()}") }\n}'), False),
     'turns_under_a_lock_of_each': (GO + main_of(NEW + 'c.send(cur)\nfor k in range(2) parallel {\n    val m = shared Mutex(0)\n    val g = m.lock()\n    if k == 0 { println("{go(c)}") } else { println("{peek()}") }\n}'), True),
     'turns_under_a_lock_of_a_list': (GO + main_of(NEW + 'c.send(cur)\nval ms = [shared Mutex(0), shared Mutex(1)]\nfor m in ms parallel {\n    val g = m.lock()\n    if g.get() == 0 { println("{go(c)}") } else { println("{peek()}") }\n}'), True),
-    'turns_under_a_lock_a_lambda_is_given': (GO + main_of(NEW + 'c.send(cur)\nval ms = [shared Mutex(0), shared Mutex(1)]\nval f: threadsafe func(shared Mutex[Int], Int) = func(m: shared Mutex[Int], k: Int) {\n    val g = m.lock()\n    if k == 0 { println("{go(c)}") } else { println("{peek()}") }\n}\nfor k in range(2) parallel { f(ms[k], k) }'), True),
+    'turns_under_a_lock_a_lambda_is_given': (GO + main_of(NEW + 'c.send(cur)\nval ms = [shared Mutex(0), shared Mutex(1)]\nval f: threadsafe func(shared Mutex[Int], Int) -> Void = func(m: shared Mutex[Int], k: Int) -> Void {\n    val g = m.lock()\n    if k == 0 { println("{go(c)}") } else { println("{peek()}") }\n}\nfor k in range(2) parallel { f(ms[k], k) }'), True),
     'left_with_and_without_the_lock': (GO + 'val GL = shared Mutex(0)\n' + f'func start({CH}, var jobs: [Task[Int]]) {{\n    val a = spawn("a") {{\n        val k = GL.lock()\n        return go(ch)\n    }}\n    jobs.push(a.take())\n    val b = spawn("b") {{ return go(ch) }}\n    jobs.push(b.take())\n}}\n'
                                        + main_of(NEW + 'put(c, shared Acc(1))\nput(c, cur)\nvar jobs: [Task[Int]] = []\nstart(c, jobs)\nif true {\n    val k = GL.lock()\n    println("{peek()}")\n}\nprintln("{await jobs[0]} {await jobs[1]}")'), True),
+    'left_with_a_lock_it_is_given': (GO + f'func start({CH}, m: shared Mutex[Int]) -> Task[Int] {{\n    val a = spawn("a") {{\n        val k = m.lock()\n        return go(ch)\n    }}\n    return a.take()\n}}\n'
+                                     + main_of(NEW + 'put(c, cur)\nval m = shared Mutex(0)\nval t = start(c, m)\nif true {\n    val k = m.lock()\n    println("{peek()}")\n}\nprintln("{await t}")'), False),
+    'left_with_another_lock': (GO + f'func start({CH}, m: shared Mutex[Int]) -> Task[Int] {{\n    val a = spawn("a") {{\n        val k = m.lock()\n        return go(ch)\n    }}\n    return a.take()\n}}\n'
+                               + main_of(NEW + 'put(c, cur)\nval m = shared Mutex(0)\nval n = shared Mutex(0)\nval t = start(c, n)\nif true {\n    val k = m.lock()\n    println("{peek()}")\n}\nprintln("{await t}")'), True),
+    'left_with_the_lock_of_a_round': (GO + f'func start({CH}, m: shared Mutex[Int], var jobs: [Task[Int]]) {{\n    val a = spawn("a") {{\n        val k = m.lock()\n        return go(ch)\n    }}\n    jobs.push(a.take())\n}}\n'
+                                      + main_of(NEW + 'put(c, cur)\nput(c, shared Acc(1))\nvar jobs: [Task[Int]] = []\nfor m in [shared Mutex(0), shared Mutex(1)] {\n    start(c, m, jobs)\n    val k = m.lock()\n    println("{peek()}")\n}\nprintln("{await jobs[0]} {await jobs[1]}")'), True),
+    'turns_under_a_lock_of_a_callee': (GO + 'val GL = shared Mutex(0)\nfunc locked() -> Int {\n    val g = GL.lock()\n    return peek()\n}\n'
+                                       + main_of(NEW + 'put(c, cur)\nfor k in range(2) parallel {\n    if k == 0 {\n        val g = GL.lock()\n        println("{go(c)}")\n    } else { println("{locked()}") }\n}'), False),
+    'turns_of_a_global_service': (GO + 'val SV = shared Channel[shared Acc](4)\nfunc submit(v: Int) { SV.send(shared Acc(v)) }\n'
+                                  + main_of('submit(3)\nfor k in range(2) parallel {\n    if k == 0 { println("{go(SV)}") } else { println("{peek()}") }\n}'), False),
+    'global_channel_turns_in_sight': (GO + 'val CHAN = shared Channel[shared Acc](2)\n' + main_of('CHAN.send(cur)\nfor k in range(2) parallel {\n    if k == 0 { println("{go(CHAN)}") } else { println("{peek()}") }\n}'), True),
     'left_with_the_lock': (GO + 'val GL = shared Mutex(0)\n' + f'func start({CH}) -> Task[Int] {{\n    val a = spawn("a") {{\n        val k = GL.lock()\n        return go(ch)\n    }}\n    return a.take()\n}}\n'
                            + main_of(NEW + 'put(c, cur)\nval t = start(c)\nif true {\n    val k = GL.lock()\n    println("{peek()}")\n}\nprintln("{await t}")'), False),
     'lock_of_another_run': (GO + f'func start({CH}, n: Int) -> Task[Int] {{\n    val m = shared Mutex(0)\n    if n > 0 {{\n        val t = start(ch, n - 1)\n        if true {{\n            val k = m.lock()\n            println("{{peek()}}")\n        }}\n        println("{{await t}}")\n    }}\n    val w = spawn("w") {{\n        val k = m.lock()\n        return go(ch)\n    }}\n    return w.take()\n}}\n'
@@ -204,7 +215,7 @@ def cells():
                     if t in FEW[1:] and w == 'none':
                         continue
                     # (Every turn would run the write.)
-                    if WHO[w][1] and every_build(p):
+                    if WHO[w][1] and 'turn' in p:
                         continue
                     out[f'{p}.{t}.{w}.{s}'] = (program_of(p, t, w, s), s == 'same' and w != 'none')
     for name, (text, races) in MORE.items():
@@ -218,6 +229,10 @@ UNPROVEN = (
     '*.function_returns_it.*.new', '*.function_returns_it_there.*.new',
     # Nor is what a function in a field does with the channel.
     'function_in_a_field.*write*.new',
+    # Which lock a callee takes is not known to its caller.
+    'turns_under_a_lock_of_a_callee',
+    # A channel of a global may carry any object of its type.
+    'turns_of_a_global_service',
     # A task counts as left where its handle ends, though that end waits for it.
     'ends_with_the_callee',
     # A lambda that has the channel is called with an object of that type.
@@ -234,13 +249,24 @@ UNPROVEN = (
 )
 
 
+# Of the turns, those that only the checked modes refuse: a callee takes a lock,
+# which is not followed, or runs a function it is given, or nothing in the
+# function shows that a global's object is put on the channel.
+CHECKED_ONLY = (
+    'turns.given_function.*', 'turns.given_lambda.*', 'turns.function_of_the_channel.*', 'turns.function_returns_it.*',
+    'turns.function_returns_it_there.*', 'turns.own_lock_by_guard.*', 'turns.channel_put_in_a_lock.*',
+    'turns_under_a_lock_a_lambda_is_given', 'turns_under_a_lock_of_a_callee', 'turns_of_a_global_service',
+    'global_channel_turns',
+)
+
+
 def refused_though_correct(name):
     return any(fnmatch.fnmatch(name, p) for p in UNPROVEN)
 
 
 def every_build(name):
     """Two turns that race are an error with the checker off too (#2216)."""
-    return 'turn' in name.split('.')[0]
+    return 'turn' in name.split('.')[0] and not any(fnmatch.fnmatch(name, p) for p in CHECKED_ONLY)
 
 
 def tsan(iron, path, races):

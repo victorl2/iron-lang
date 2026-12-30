@@ -153,6 +153,7 @@ typedef struct {
     const Iron_Node *param;      /* the one that leads to the object */
     bool             task_got;   /* it is the task that has it from the channel */
     bool             turns;      /* two turns of a parallel `for` */
+    bool             locks_seen; /* ... which call nothing that takes a lock */
     const char      *task_name;
     const char      *origin;
 } Meet;
@@ -2525,6 +2526,7 @@ typedef struct {
      * nothing, to have every name in `asked`. */
     enum { ASK_GLOBAL, ASK_RECEIVED, ASK_NAMES } what;
     bool              kept;      /* an object is not looked for in the channel it came out of */
+    bool              itself;    /* one that is asked about is a global, which is no answer */
 } FromGlobal;
 
 static bool gives_global(const Iron_BorrowSummary *s) { return s && (s->handed_global_count > 0 || s->global_sends); }
@@ -2578,7 +2580,7 @@ static bool mention_visit(Iron_Visitor *v, Iron_Node *n) {
     if (!sym || !sym->decl_node || sym->sym_kind == IRON_SYM_TYPE) return true;
     if (sym->sym_kind == IRON_SYM_FUNCTION)
         g->found |= g->what == ASK_GLOBAL && gives_global(iron_borrow_summary_of(g->c->summaries, sym->decl_node));
-    else if (is_global(sym->decl_node)) g->found |= g->what == ASK_GLOBAL;
+    else if (is_global(sym->decl_node)) g->found |= g->what == ASK_GLOBAL && !(g->itself && sym->decl_node == g->decl);
     else also_ask(g, sym->decl_node);
     return true;
 }
@@ -2874,9 +2876,66 @@ typedef struct {
     const char      *task_name;
     const char      *origin;
     bool             turns;
+    bool             locks_seen;
 } Meeting;
 
-static void report_turns(Lent *c, const Iron_Node *loop, const Use *got, const Use *other) {
+/* Is something of a global put on the channel that `got` came out of, by the
+ * code of this function? */
+static bool carries_global(Lent *c, const Use *got) {
+    FromGlobal g = { .c = c, .handed = true, .itself = true };
+    const Iron_Symbol *sym = reached_from(got);
+    if (sym && sym->decl_node) arrput(g.asked, sym->decl_node);
+    else if (got->at.from_value) mention(&g, got->at.from_value);
+    bool found = follow_given(&g);
+    arrfree(g.asked);
+    return found;
+}
+
+/* Two turns that race are an error of every build (#2216), and there is no
+ * way around one that is refused by mistake: so only where the global's object
+ * is seen to be put on the channel, and no callee takes a lock, which is not
+ * followed. The checked modes refuse the others. */
+static bool in_every_build(Lent *c, bool locks_seen, const Use *got) { return locks_seen && carries_global(c, got); }
+
+typedef struct { Lent *c; NodeSet *seen; bool callee, found; } TakesLock;
+
+static bool takes_lock_visit(Iron_Visitor *v, Iron_Node *n) {
+    TakesLock *k = v->ctx;
+    if (k->found) return false;
+    if (n->kind == IRON_NODE_METHOD_CALL && k->callee) {
+        const Iron_Type *t = behind(type_of(((const Iron_MethodCallExpr *)n)->object));
+        if (iron_sync_type(t) && (named(t, "Mutex") || named(t, "RWLock"))) k->found = true;
+    }
+    if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL && n->kind != IRON_NODE_CONSTRUCT) return !k->found;
+    const Iron_Node *d = iron_borrow_call_target(k->c->summaries, n), *held = NULL;
+    if (!d && iron_borrow_value_call(k->c->summaries, n, &held)) {
+        d = held;
+        if (!d || d->kind == IRON_NODE_PARAM) k->found = true;
+    }
+    Iron_Node *body = !d ? NULL
+                    : d->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)d)->body
+                    : d->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)d)->body
+                    : d->kind == IRON_NODE_LAMBDA ? ((const Iron_LambdaExpr *)d)->body : NULL;
+    /* (A method of an interface has one for each type.) */
+    if (d && !body && !iron_borrow_decl_is_foreign(d)) k->found = true;
+    if (k->found || !body || hmgeti(k->seen, d) >= 0) return !k->found;
+    hmput(k->seen, d, 1);
+    bool callee = k->callee;
+    k->callee = true;
+    iron_ast_walk(body, v);
+    k->callee = callee;
+    return !k->found;
+}
+
+static bool callee_takes_lock(Lent *c, Iron_Node *body) {
+    TakesLock k = { .c = c };
+    Iron_Visitor v = { &k, takes_lock_visit, NULL };
+    iron_ast_walk(body, &v);
+    hmfree(k.seen);
+    return k.found;
+}
+
+static void report_turns(Lent *c, const Iron_Node *loop, const Use *got, const Use *other, bool every) {
     if (hmgeti(c->reported, loop) >= 0) return;
     /* (Two turns that race are an error on every build, #2216: also where a
      * rule of the checked modes has found something.) */
@@ -2884,6 +2943,7 @@ static void report_turns(Lent *c, const Iron_Node *loop, const Use *got, const U
     for (int i = 0; i < 2; i++) {
         if (!reported_in(c, at[i])) continue;
         hmput(c->reported, loop, 1);
+        if (!every) return;
         (void)(iron_borrow_violation_promote(c->fn, IRON_ERR_BORROW_NOT_SENDABLE, at[i]) ||
                iron_borrow_violation_promote(c->fn, IRON_ERR_BORROW_GLOBAL_RACE, at[i]));
         return;
@@ -2896,9 +2956,9 @@ static void report_turns(Lent *c, const Iron_Node *loop, const Use *got, const U
              other->write ? "writes" : "reads", other->text, got->write ? "writes" : "reads", got->text);
     snprintf(label, sizeof(label), "%s here, by any turn", other->write ? "written" : "read");
     snprintf(there, sizeof(there), "%s by another turn here, as `%s`", got->write ? "written" : "read", got->text);
-    iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, other->span, keep(c, msg),
-                                 keep(c, label), got->span, keep(c, there),
-                                 "send the turns objects of their own, or share the object as a `Mutex` or an atomic");
+    (every ? iron_borrow_violation_always : iron_borrow_violation_labeled)(
+        c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, other->span, keep(c, msg), keep(c, label), got->span,
+        keep(c, there), "send the turns objects of their own, or share the object as a `Mutex` or an atomic");
 }
 
 /* A use of a global's object, for a caller that does not know the names here. */
@@ -2913,16 +2973,11 @@ static Use as_global(const Use *u) {
  * function it is taken to carry the global's object, #3873.) */
 static bool channel_of_caller(Lent *c, const Meeting *m, const Use *got, const Use *other, bool task_got) {
     if (m->start->kind == IRON_NODE_SPAWN) return false;
-    FromGlobal g = { .c = c, .handed = true };
-    if (reached_from(got) && reached_from(got)->decl_node) arrput(g.asked, reached_from(got)->decl_node);
-    else if (got->at.from_value) mention(&g, got->at.from_value);
-    bool found = follow_given(&g);
-    arrfree(g.asked);
-    if (found) return false;
+    if (carries_global(c, got)) return false;
     const Iron_Node **channels = params_behind(c, m->owner, reached_from(got), got->at.from_value, false);
     for (ptrdiff_t i = 0; i < arrlen(channels); i++) {
         Meet at = { .got = *got, .other = as_global(other), .channel = channels[i], .task_got = task_got, .turns = m->turns,
-                    .task_name = m->task_name, .origin = m->origin };
+                    .locks_seen = m->locks_seen, .task_name = m->task_name, .origin = m->origin };
         add_meet(c, declares(c, m->owner, channels[i]), &at);
     }
     bool any = arrlen(channels) > 0;
@@ -2936,7 +2991,7 @@ static void meet(Lent *c, const Meeting *m, const Use *got, const Use *other, bo
     if (other->at.root != ROOT_CALLS && received_meets(c, got, other)) {
         if (channel_of_caller(c, m, got, other, task_got)) return;
         Pair p = { task_got ? *got : *other, task_got ? *other : *got, m->task_name, m->origin };
-        if (m->turns) report_turns(c, m->start, got, other);
+        if (m->turns) report_turns(c, m->start, got, other, in_every_build(c, m->locks_seen, got));
         else report_here(c, m->start, &p);
         return;
     }
@@ -2947,7 +3002,7 @@ static void meet(Lent *c, const Meeting *m, const Use *got, const Use *other, bo
         for (ptrdiff_t i = 0; i < arrlen(params); i++) {
             const Iron_Node *of = declares(c, m->owner, params[i]);
             Meet at = { .got = *got, .other = *other, .param = params[i], .task_got = task_got, .turns = m->turns,
-                        .task_name = m->task_name, .origin = m->origin };
+                        .locks_seen = m->locks_seen, .task_name = m->task_name, .origin = m->origin };
             bool any = false;
             for (ptrdiff_t k = 0; k < arrlen(channels); k++) {
                 if (param_index(of, channels[k]) < 0) continue;
@@ -3103,7 +3158,7 @@ static void check_turns(Tasks *t, Iron_ForStmt *loop) {
         locks_of_every_turn(c, (const Iron_Node *)loop, uses);
         locks_of_every_turn(c, (const Iron_Node *)loop, far);
         locks_of_every_turn(c, (const Iron_Node *)loop, got);
-        Meeting m = { (const Iron_Node *)loop, owner, NULL, owner_name(c, owner), true };
+        Meeting m = { (const Iron_Node *)loop, owner, NULL, owner_name(c, owner), true, !callee_takes_lock(c, loop->body) };
         LeavesTask k = { c, false };
         Iron_Visitor v = { &k, leaves_visit, NULL };
         iron_ast_walk(loop->body, &v);
@@ -3179,7 +3234,7 @@ static void check_task(Tasks *t, Iron_SpawnStmt *sp) {
     c->spawn = NULL;
     arrfree(c->window);
     if (lead && some_receives(c)) {
-        Meeting m = { (const Iron_Node *)sp, owner, sp->name ? sp->name : "task", owner_name(c, owner), false };
+        Meeting m = { (const Iron_Node *)sp, owner, sp->name ? sp->name : "task", owner_name(c, owner), false, false };
         for (ptrdiff_t i = 0; i < arrlen(far); i++) arrput(mine, far[i]);
         received_beside(c, &m, t->around, false, got, mine);
     }
@@ -3448,8 +3503,16 @@ static void given_as(Lent *c, const Use *u, const Iron_Node *param, const Iron_N
     arrput(*out, v);
 }
 
-/* ... with the locks that are the same ones there: another run of the callee
- * has other locals. */
+/* Is the lock that `d` names one for the whole run of the function? */
+static bool one_lock(Lent *c, const Iron_Node *d) {
+    if (!d || is_global(d)) return d != NULL;
+    for (const Iron_Node *p = d; p; p = parent_of(c, p))
+        if (p->kind == IRON_NODE_FOR || p->kind == IRON_NODE_WHILE || p->kind == IRON_NODE_LAMBDA) return false;
+    return true;
+}
+
+/* ... with the locks that are the same ones there: one that the callee was
+ * given is the caller's, and another run of the callee has other locals. */
 static void given_at_call(Lent *c, const Use *u, const Iron_Node *param, const Iron_Node *callee, const Iron_Node *call,
                           Use **out) {
     ptrdiff_t from = arrlen(*out);
@@ -3457,16 +3520,23 @@ static void given_at_call(Lent *c, const Use *u, const Iron_Node *param, const I
     for (ptrdiff_t i = from; i < arrlen(*out); i++) {
         const Iron_Symbol **kept = NULL;
         for (ptrdiff_t k = 0; k < arrlen((*out)[i].locks); k++) {
-            const Iron_Node *d = (*out)[i].locks[k]->decl_node;
-            if (is_global(d) || (d && callee->kind == IRON_NODE_LAMBDA && !inside(d->span, callee->span)))
-                arrput(kept, (*out)[i].locks[k]);
+            const Iron_Symbol *lock = (*out)[i].locks[k];
+            const Iron_Node *d = lock->decl_node;
+            if (d && param_index(callee, d) >= 0) {
+                const Iron_Node *arg = argument(call, callee, d);
+                lock = arg && arg->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)arg)->resolved_sym : NULL;
+                if (!lock || lock->is_mutable || !one_lock(c, lock->decl_node)) continue;
+            } else if (!is_global(d) && (callee->kind != IRON_NODE_LAMBDA || !d || inside(d->span, callee->span) || !one_lock(c, d))) {
+                continue;
+            }
+            arrput(kept, lock);
         }
         (*out)[i].locks = kept;
         if (kept) arrput(c->lock_lists, kept);
     }
 }
 
-static void report_meet(Lent *c, const CallSite *site, const Meet *m, const char *given) {
+static void report_meet(Lent *c, const CallSite *site, const Meet *m, const char *given, bool every) {
     const Iron_Node *call = site->call;
     if (hmgeti(c->reported, call) >= 0 || reported_in(c, site->host->span) || diagnosed_in(c, site->host->span)) return;
     hmput(c->reported, call, 1);
@@ -3482,7 +3552,7 @@ static void report_meet(Lent *c, const CallSite *site, const Meet *m, const char
                  "%s %s it", given, m->got.text, m->other.text, who, task->write ? "writes" : "reads",
                  m->turns ? "another turn" : "the code beside it", code->write ? "writes" : "reads");
     snprintf(other, sizeof(other), "`%s` is %s here at the same time", m->other.text, m->other.write ? "written" : "read");
-    (m->turns ? iron_borrow_violation_always : iron_borrow_violation_labeled)(
+    (every ? iron_borrow_violation_always : iron_borrow_violation_labeled)(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, site->host->span, keep(c, msg), "given here",
         m->other.span, keep(c, other),
         "give the call an object that is not on the channel, or share the object as a `Mutex` or an atomic");
@@ -3509,11 +3579,12 @@ static void place_meets(Lent *c, const CallSite *site, const Iron_Node *callee) 
         for (ptrdiff_t x = 0; x < arrlen(got); x++)
             for (ptrdiff_t y = 0; y < arrlen(other); y++) {
                 if (!may_be_given(c, &got[x], &other[y])) continue;
-                Meeting in = { site->call, site->owner, m.task_name, m.origin, m.turns };
+                Meeting in = { site->call, site->owner, m.task_name, m.origin, m.turns, m.locks_seen };
                 if (other[y].at.root != ROOT_CALLS && received_meets(c, &got[x], &other[y])) {
                     const Place *given = m.param ? &other[y].at : &got[x].at;
                     if (!channel_of_caller(c, &in, &got[x], &other[y], m.task_got))
-                        report_meet(c, site, &m, given->name ? given->name : "a value");
+                        report_meet(c, site, &m, given->name ? given->name : "a value",
+                                    m.turns && in_every_build(c, m.locks_seen, &got[x]));
                     continue;
                 }
                 meet(c, &in, &got[x], &other[y], m.task_got);
@@ -3545,7 +3616,7 @@ static void place_left(Lent *c, const CallSite *site, const Iron_Node *callee) {
     Iron_Node **around = around_of(c, site->host);
     for (int by_result = 0; by_result < 2; by_result++) {
         Use *got = NULL, *mine = NULL;
-        Meeting m = { site->call, site->owner, NULL, NULL, false };
+        Meeting m = { site->call, site->owner, NULL, NULL, false, false };
         for (ptrdiff_t i = 0; i < count; i++) {
             Left l = c->left[hmgeti(c->left, callee)].value[i];
             if (l.by_result != (by_result == 1)) continue;
