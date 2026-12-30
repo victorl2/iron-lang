@@ -3383,7 +3383,8 @@ static bool new_only_visit(Iron_Visitor *v, Iron_Node *n) {
         if (o && o->kind == IRON_NODE_IDENT && ((const Iron_Ident *)o)->resolved_sym &&
             ((const Iron_Ident *)o)->resolved_sym->decl_node == k->decl && mc->method) {
             bool send = iron_channel_sends(mc->method) && mc->arg_count == 1 && mc->args[0];
-            bool recv = iron_channel_receives(mc->method) && mc->arg_count == 0;
+            bool recv = iron_channel_receives(mc->method) &&
+                        mc->arg_count == (strcmp(mc->method, "recv_timeout") == 0 ? 1 : 0);
             if (send && (mc->args[0]->kind == IRON_NODE_IDENT ||
                          !fresh_in(k->c, mc->args[0], k->depth + 1, true)))
                 k->bad = true;

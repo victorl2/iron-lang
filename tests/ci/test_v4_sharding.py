@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -50,6 +51,27 @@ def main() -> int:
         f"shards lost {len(expected - observed)} fixtures and added "
         f"{len(observed - expected)}"
     )
+    # A retry can pass even though the first run differed beyond the
+    # lines the fixture runner used to print (#2512).
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source = root / "late.iron"
+        source.write_text("func main() {}\n")
+        prefix = "one\ntwo\nthree\nfour\nfive\n"
+        source.with_suffix(".expected").write_text(prefix + "expected six\n")
+        compiler = root / "build"
+        compiler.write_text(
+            "#!/bin/sh\ncat >late <<'END'\n#!/bin/sh\n"
+            f"printf '%s\\n' '{prefix}actual six'\nEND\nchmod +x late\n")
+        compiler.chmod(0o755)
+        result = subprocess.run(
+            [str(repo / "tests/run_tests.sh"), "v4", str(compiler)],
+            cwd=repo, check=True, capture_output=True, text=True,
+            env=dict(os.environ, IRON_TEST_ONE=str(source), IRON_TEST_RESULTS=tmp,
+                     IRON_TEST_NO_RESULT_CACHE="1"),
+        )
+        assert "[FAIL]" in result.stdout, result.stdout
+        assert "-expected six\n+actual six" in result.stdout, result.stdout
     return 0
 
 

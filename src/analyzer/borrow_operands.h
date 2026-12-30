@@ -112,6 +112,12 @@ typedef struct Iron_OperandWrite {
      * for the list does not reach (#2135). Kept through the callers of the
      * function, and written to a stub after the entry that covers it. */
     bool                  covered;
+    /* The value in the place is changed where it lies, by a method called
+     * through its interface, and not (or not only) replaced by another
+     * value: what the arm of a type match on the place was lent is then
+     * changed as well (#2584). Two changes of one place are one entry, and
+     * it says this when either does. */
+    bool                  inside;
     /* The place is a list that is only added to here (`push`, `insert`,
      * `spare`): no element of it is released. A loop over an array of
      * fixed size or a bounded vector, which no pin protects, is hit by a

@@ -1,0 +1,1 @@
+error[E0377]: `g` is the subject of a `match` whose arm reads the value as it was matched, and `t` is lent to a call that changes it
