@@ -9515,7 +9515,12 @@ the program has ("Values that hide state" below).
   `filter` or a `send` too. So a block that
   starts a task has started it there, and one that reads or writes a shared
   object or a global does so beside every task that may still run there:
-  `await` the task before the value ends.
+  `await` the task before the value ends. A value of an interface type may
+  run the block of any type that implements the interface, one that a library
+  keeps to itself included. Only a local that is declared with a new object
+  (`var a: Runs = Own(c)`), and of which nothing else is done than to call its
+  methods and read its fields, outside of closures and tasks, runs the blocks
+  of that object's type and no other.
   **A handle to an interface value** (`shared Shape`) is a handle like any
   other: two of them may be the same object unless both hold a new one. A
   handle to an implementor is never the same object as one to the interface.
@@ -9674,7 +9679,8 @@ the program has ("Values that hide state" below).
   **Many locks.** A lock needs no name when no object is in two of them: an
   engine with a cache behind each of eight locks may be used by any number
   of tasks, and so may the elements of a list of locks. Two accesses, each made
-  with the lock of its object held, are then ordered whichever lock that is. The
+  with the lock of its object held, are then ordered whichever lock that is, also
+  when a function left the task running that makes one of them. The
   program shows it by what it puts in its locks (`Mutex(x)`, `RWLock(x)`,
   `g.set(x)`): each value from which an object of that type is reached is new and has no
   other name. It is made there (`Mutex(shared Cache())`, or by a function that

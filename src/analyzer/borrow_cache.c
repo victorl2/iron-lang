@@ -941,7 +941,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     }
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *fact = &s->task_facts[i];
-        h = mix_str(mix(h, (uint64_t)fact->kind), fact->name);
+        h = mix_str(mix(h, (uint64_t)fact->kind | (fact->alone ? 256u : 0u)), fact->name);
         h = mix_str(mix(h, fact->at.line), fact->at.filename);
     }
     h = mix(h, (uint64_t)s->shared_type_count);
@@ -1099,8 +1099,27 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
     return h;
 }
 
+/* A callee that gives an argument (or a value of a type argument) to a
+ * task: the caller is checked with what its argument may hide (#1467). */
+static bool callee_gives_to_task(const Iron_BorrowKeys *k, const Iron_Node *callee) {
+    const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(k->summaries, callee) : NULL;
+    if (!s) return false;
+    if (s->task_fact_count) return true;
+    for (int i = 0; i < s->param_count; i++)
+        if (s->params[i].task.line) return true;
+    return false;
+}
+
+/* `d` runs where the function being keyed says so: by a name, as an `init`,
+ * or as a block a value runs. When it leaves a task the thread rule asks the
+ * whole program about it, and so does the key (#3702). */
+static uint64_t runs_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
+    if (callee_gives_to_task(k, d)) k->cur_has_task = true;
+    return callee_sig(k, d);
+}
+
 static void name_unit(Iron_BorrowKeys *k, int u) {
-    k->h = mix(k->h, callee_sig(k, k->funcs[u].decl));
+    k->h = mix(k->h, runs_sig(k, k->funcs[u].decl));
     arrput(k->edges[k->cur], u);
 }
 
@@ -1156,17 +1175,6 @@ static bool is_typed_expr(Iron_NodeKind kind) {
     }
 }
 
-/* A callee that gives an argument (or a value of a type argument) to a
- * task: the caller is checked with what its argument may hide (#1467). */
-static bool callee_gives_to_task(const Iron_BorrowKeys *k, const Iron_Node *callee) {
-    const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(k->summaries, callee) : NULL;
-    if (!s) return false;
-    if (s->task_fact_count) return true;
-    for (int i = 0; i < s->param_count; i++)
-        if (s->params[i].task.line) return true;
-    return false;
-}
-
 static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
     Iron_BorrowKeys *k = (Iron_BorrowKeys *)v->ctx;
     if (is_typed_expr(node->kind))
@@ -1177,7 +1185,7 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
         const Iron_Node **blocks =
             iron_borrow_operand_blocks_of(((const Iron_ExprNode *)node)->resolved_type);
         for (int i = 0; i < (int)arrlen(blocks); i++)
-            if (blocks[i] != k->funcs[k->cur].decl) k->h = mix(k->h, callee_sig(k, blocks[i]));
+            if (blocks[i] != k->funcs[k->cur].decl) k->h = mix(k->h, runs_sig(k, blocks[i]));
         /* (And which of them one value runs, #3673.) */
         if (arrlen(blocks) > 0)
             k->h = mix(k->h, iron_borrow_operand_ways_hash(((const Iron_ExprNode *)node)->resolved_type));
@@ -1201,7 +1209,7 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
         }
         k->h = mix(k->h, (uint64_t)arrlen(ends));
         for (int i = 0; i < (int)arrlen(ends); i++)
-            if (ends[i] != k->funcs[k->cur].decl) k->h = mix(k->h, callee_sig(k, ends[i]));
+            if (ends[i] != k->funcs[k->cur].decl) k->h = mix(k->h, runs_sig(k, ends[i]));
         arrfree(ends);
     }
 
@@ -1217,7 +1225,7 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
             if (fn->kind == IRON_NODE_FUNC_DECL) {
                 ptrdiff_t at = hmgeti(k->unit_of, fn);
                 if (at >= 0) name_unit(k, k->unit_of[at].value);
-                else k->h = mix(k->h, callee_sig(k, fn));
+                else k->h = mix(k->h, runs_sig(k, fn));
             } else {
                 k->cacheable[k->cur] = false;
             }
@@ -1251,14 +1259,12 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
                                    sym->decl_node->kind == IRON_NODE_METHOD_DECL)) {
                 ptrdiff_t at = hmgeti(k->unit_of, (const Iron_Node *)sym->decl_node);
                 if (at >= 0) name_unit(k, k->unit_of[at].value);
-                else k->h = mix(k->h, callee_sig(k, sym->decl_node));
-                if (callee_gives_to_task(k, sym->decl_node)) k->cur_has_task = true;
+                else k->h = mix(k->h, runs_sig(k, sym->decl_node));
             }
             /* A global that holds functions: what they do. */
             const Iron_Node *code = iron_borrow_global_code(k->summaries, node);
             if (code) {
-                k->h = mix(k->h, callee_sig(k, code));
-                if (callee_gives_to_task(k, code)) k->cur_has_task = true;
+                k->h = mix(k->h, runs_sig(k, code));
             }
             break;
         }
@@ -1282,7 +1288,7 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
              * of the types that implement it. Which types do is in no
              * method's own hash. */
             const Iron_Node *callee = iron_borrow_callee_of(k->summaries, node);
-            if (callee) k->h = mix(k->h, callee_sig(k, callee));
+            if (callee) k->h = mix(k->h, runs_sig(k, callee));
             /* Whether an interface method with no tier may change its
              * receiver is decided by the tiers of its implementations
              * (#1829), which may have no unit of their own. */
@@ -1295,7 +1301,6 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
                 k->h = mix(k->h, iron_method_index_iface_may_mutate(
                                      k->methods, it->interface.decl->name, mc->method) ? 0x6d75 : 0x726f);
             }
-            if (callee_gives_to_task(k, callee)) k->cur_has_task = true;
             break;
         }
         case IRON_NODE_SPAWN:

@@ -174,18 +174,19 @@ bool iron_borrow_summary_is_default(const Iron_BorrowSummary *s) {
 
 /* ── Join ────────────────────────────────────────────────────────────────── */
 
-bool iron_borrow_add_task_fact(Iron_BorrowSummary *s, Iron_TaskFactKind kind, const char *name,
+bool iron_borrow_add_task_fact(Iron_BorrowSummary *s, Iron_TaskFactKind kind, const char *name, bool alone,
                                Iron_Span at, Iron_Arena *arena) {
     int i = 0;
     for (; i < s->task_fact_count; i++) {
         Iron_TaskFact *f = &s->task_facts[i];
         int cmp = kind == f->kind ? strcmp(name, f->name) : (int)kind - (int)f->kind;
+        if (!cmp) cmp = (int)alone - (int)f->alone;
         if (!cmp) return false;
         if (cmp < 0) break;
     }
     Iron_TaskFact *facts = BORROW_ARRAY(arena, Iron_TaskFact, (size_t)s->task_fact_count + 1);
     if (i) memcpy(facts, s->task_facts, (size_t)i * sizeof(*facts));
-    facts[i] = (Iron_TaskFact){ kind, summary_string(arena, name, strlen(name)), at };
+    facts[i] = (Iron_TaskFact){ kind, summary_string(arena, name, strlen(name)), at, alone };
     if (i < s->task_fact_count)
         memcpy(facts + i + 1, s->task_facts + i, (size_t)(s->task_fact_count - i) * sizeof(*facts));
     s->task_facts = facts;
@@ -566,7 +567,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     }
     for (int i = 0; i < src->task_fact_count; i++) {
         const Iron_TaskFact *f = &src->task_facts[i];
-        changed |= iron_borrow_add_task_fact(dst, f->kind, f->name, f->at, arena);
+        changed |= iron_borrow_add_task_fact(dst, f->kind, f->name, f->alone, f->at, arena);
     }
     for (int i = 0; i < src->shared_type_count; i++)
         changed |= add_shared_type(dst, src->shared_types[i], arena);
@@ -785,6 +786,8 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
     }
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *f = &s->task_facts[i];
+        /* (`alone` is not said: the plain fact beside it is the same line.) */
+        if (i && f[-1].kind == f->kind && strcmp(f[-1].name, f->name) == 0) continue;
         t->span = f->at;
         static const char *const word[] = { "task", "task-field", "task-interface", "task-reads",
                                             "task-writes", "task-locked", "result-reads",
@@ -2294,7 +2297,7 @@ static void read_item(Hint *h, const char *s, size_t len) {
             for (int j = 0; j < h->shape.generic_count; j++) {
                 const Iron_Ident *gp = (const Iron_Ident *)h->shape.generics[j];
                 if (gp && gp->name && is_word(arg, arg_len, gp->name)) {
-                    iron_borrow_add_task_fact(sum, IRON_TASK_TYPE, gp->name, h->span, h->arena);
+                    iron_borrow_add_task_fact(sum, IRON_TASK_TYPE, gp->name, false, h->span, h->arena);
                     return;
                 }
             }
@@ -2309,7 +2312,7 @@ static void read_item(Hint *h, const char *s, size_t len) {
                 return;
             }
             iron_borrow_add_task_fact(sum, field ? IRON_TASK_FIELD : IRON_TASK_INTERFACE,
-                                      summary_string(h->arena, arg, arg_len), h->span, h->arena);
+                                      summary_string(h->arena, arg, arg_len), false, h->span, h->arena);
             return;
         }
         static const struct { const char *word; Iron_TaskFactKind kind; } objects[] = {
@@ -2322,7 +2325,7 @@ static void read_item(Hint *h, const char *s, size_t len) {
                 hint_error(h, ITEMS_HELP, "invalid task fact `%.*s`", shown, s);
                 return;
             }
-            iron_borrow_add_task_fact(sum, objects[k].kind, summary_string(h->arena, arg, arg_len),
+            iron_borrow_add_task_fact(sum, objects[k].kind, summary_string(h->arena, arg, arg_len), false,
                                       h->span, h->arena);
             return;
         }

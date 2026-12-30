@@ -181,8 +181,7 @@ done
 cd "${WORK}"
 
 COUNT=0
-# $1: name, $2: ok, E0379 or over (correct, accepted with the source and
-# refused with E0379 against the stub: name the issue), $3: what stands before `main`; the body of the marked `main` on stdin.
+# $1: name, $2: ok, E0379 or E0379+E0380, $3: what stands before `main`; the body of the marked `main` on stdin.
 # The library without the declarations WITHOUT names, its lines kept. A task
 # that captures an interface value may run any block of the program (E0380).
 without() {
@@ -201,10 +200,11 @@ both() {
         cat "$1.iron"
     } > "$1-stub.iron"
     { without lib/src/lib.iron; cat "$1.iron"; } > "$1-source.iron"
-    local side mode out rc want
+    local side mode out rc
     for side in stub source; do
-        want="$2"
-        [ "$2" != over ] || { [ "${side}" = source ] && want=ok || want=E0379; }
+        # SOURCE: what the source gives where it knows more than the stub.
+        local want="$2"
+        [ "${side}" = stub ] || want="${SOURCE:-$2}"
         for mode in "" --borrow-check=on --borrow-check=strict; do
             local packed=()
             [ "${side}" = source ] || packed=(--packed-source)
@@ -214,7 +214,7 @@ both() {
                 [ "${rc}" = 0 ] || { echo "${out}"; fail "$1, ${side} ${mode}: refused"; }
             else
                 [ "${rc}" != 0 ] || fail "$1, ${side} ${mode}: accepted"
-                [ "$(grep -oE '^error\[E[0-9]+\]' <<< "${out}" | sort -u)" = "error[${want}]" ] \
+                [ "$(grep -oE '^error\[E[0-9]+\]' <<< "${out}" | grep -oE 'E[0-9]+' | sort -u | paste -sd+ -)" = "${want}" ] \
                     || { echo "${out}"; fail "$1, ${side} ${mode}: another error"; }
             fi
             COUNT=$((COUNT + 1))
@@ -233,8 +233,7 @@ both watcher_write E0379 <<< '    val w = watcher()
     cell.bump()'
 # The library's interface: its signature states what every type that
 # implements it does (a consumer cannot add one, E0339).
-# (#3914: against the stub a `Runs` may be a `Hidden`, which is a `Tally`.)
-both runs_two over <<< '    var a: Runs = Own(shared Cell(1))
+both runs_two ok <<< '    var a: Runs = Own(shared Cell(1))
     var b: Runs = Own(shared Cell(2))
     a.start()
     b.start()'
@@ -289,6 +288,167 @@ both global_in_callee E0379 <<< '    run(cell)
     cell.bump()'
 both hidden_implementor E0379 <<< '    if true { val x = hidden(cell) println("{x.now()}") }
     cell.bump()'
+# A local of an interface type ends the object it was declared with only when
+# that is written there and nothing can replace it (held_type, borrow_runs.c).
+# Num has no block. Hidden's reads the cell in a task, beside the write below.
+REPLACES='func make(c: shared Cell) -> Tally { return hidden(c) }
+func put(var t: Tally, c: shared Cell) { t = hidden(c) }
+func pass_on(var t: Tally, c: shared Cell) { put(t, c) }
+func aim(p: *Tally) { println("{p.now()}") }
+'
+both held_kept ok "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        x.up()
+        println("{x.now()}")
+    }
+    cell.bump()'
+both held_assigned E0379 "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        x = hidden(cell)
+        println("{x.now()}")
+    }
+    cell.bump()'
+both held_assigned_in_a_loop E0379 "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        for i in range(2) {
+            println("{x.now()}")
+            x = hidden(cell)
+        }
+    }
+    cell.bump()'
+both held_given_as_var E0379 "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        put(x, cell)
+        println("{x.now()}")
+    }
+    cell.bump()'
+both held_given_on_as_var E0379 "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        pass_on(x, cell)
+        println("{x.now()}")
+    }
+    cell.bump()'
+both held_set_by_a_closure E0379 "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        val g = func() { x = hidden(cell) }
+        g()
+        println("{x.now()}")
+    }
+    cell.bump()'
+both held_given_by_a_closure E0379 "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        val g = func() { put(x, cell) }
+        g()
+    }
+    cell.bump()'
+both held_made_by_a_call E0379 "${REPLACES}" <<< '    if true {
+        var x: Tally = make(cell)
+        println("{x.now()}")
+    }
+    cell.bump()'
+both held_of_a_match E0379 "${REPLACES}" <<< '    if true {
+        val x: Tally = match cell.v {
+            0 -> Num()
+            else -> hidden(cell)
+        }
+        println("{x.now()}")
+    }
+    cell.bump()'
+both held_of_an_if E0379 "${REPLACES}" <<< '    if true {
+        var x: Tally
+        if cell.v == 0 { x = Num() } else { x = hidden(cell) }
+        println("{x.now()}")
+    }
+    cell.bump()'
+both held_addressed E0374+E0379 "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        val p = Ptr.of(x)
+    }
+    cell.bump()'
+both held_by_a_pointer E0379 "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        val p: *Tally = x
+        println("{p.now()}")
+    }
+    cell.bump()'
+# (A checked pointer is read-only: `aim` cannot replace what it is given.)
+both held_given_to_a_pointer ok "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        aim(x)
+    }
+    cell.bump()'
+both held_hidden_given_to_a_pointer E0379 "${REPLACES}" <<< '    if true {
+        var x: Tally = hidden(cell)
+        aim(x)
+    }
+    cell.bump()'
+both held_set_by_a_task E0379+E0380 "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        val t = spawn("t") {
+            x = hidden(cell)
+            return 1
+        }
+        println("{await t}")
+    }
+    cell.bump()'
+both held_by_a_task E0379+E0380 "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        val t = spawn("t") { return x.now() }
+        println("{await t}")
+    }
+    cell.bump()'
+both held_by_turns E0379+E0380 "${REPLACES}" <<< '    if true {
+        var x: Tally = Num()
+        for i in range(2) parallel { println("{x.now()}") }
+    }
+    cell.bump()'
+# The same where no implementor's block does harm: the source shows it, the
+# stub states that some hidden type may have one.
+OTHERS='func other(c: shared Cell) -> Runs { return Own(c) }
+func swap_in(var r: Runs) { r = Own(shared Cell(3)) }
+func swap_on(var r: Runs) { swap_in(r) }
+'
+both runs_kept ok "${OTHERS}" <<< '    var a: Runs = Own(shared Cell(1))
+    a.start()'
+SOURCE=ok both runs_assigned E0379 "${OTHERS}" <<< '    var a: Runs = Own(shared Cell(1))
+    a = other(shared Cell(2))
+    a.start()'
+SOURCE=ok both runs_given_as_var E0379 "${OTHERS}" <<< '    var a: Runs = Own(shared Cell(1))
+    swap_in(a)
+    a.start()'
+SOURCE=ok both runs_given_on_as_var E0379 "${OTHERS}" <<< '    var a: Runs = Own(shared Cell(1))
+    swap_on(a)
+    a.start()'
+SOURCE=ok both runs_set_by_a_closure E0379 "${OTHERS}" <<< '    var a: Runs = Own(shared Cell(1))
+    val g = func() { a = other(shared Cell(2)) }
+    g()
+    a.start()'
+SOURCE=ok both runs_called_by_a_closure E0379 "${OTHERS}" <<< '    var a: Runs = Own(shared Cell(1))
+    val g = func() { a.start() }
+    g()'
+SOURCE=ok both runs_made_by_a_call E0379 "${OTHERS}" <<< '    var a: Runs = other(shared Cell(1))
+    a.start()'
+SOURCE=ok both runs_of_a_match E0379 "${OTHERS}" <<< '    var a: Runs = match cell.v {
+        0 -> Own(shared Cell(1))
+        else -> other(shared Cell(2))
+    }
+    a.start()'
+SOURCE=ok both runs_of_an_if E0379 "${OTHERS}" <<< '    var a: Runs
+    if cell.v == 0 { a = Own(shared Cell(1)) } else { a = other(shared Cell(2)) }
+    a.start()'
+SOURCE=E0374 both runs_addressed E0374+E0379 <<< '    var a: Runs = Own(shared Cell(1))
+    val p = Ptr.of(a)
+    a.start()'
+SOURCE=ok both runs_given_to_a_pointer E0379 'func aim(p: *Runs) { println("p") }
+' <<< '    var a: Runs = Own(shared Cell(1))
+    aim(a)
+    a.start()'
+SOURCE=E0380 both runs_in_a_task E0379+E0380 "${OTHERS}" <<< '    var a: Runs = Own(shared Cell(1))
+    val t = spawn("t") {
+        a.start()
+        return 1
+    }
+    println("{await t}")'
 both hook_starts E0379 'func go(c: shared Cell) { spawn("go") { println("{c.v}") } }
 ' <<< '    val q = Hook(go)
     q.call(cell)

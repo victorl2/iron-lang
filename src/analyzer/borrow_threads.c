@@ -2905,6 +2905,7 @@ static const char *use_type_name(const HolderUse *u) {
 }
 
 static bool lone_object(Ctx *c, const void *type);
+static bool lone_use(Ctx *c, const HolderUse *u);
 
 /* `alone`: the starter's access is made with the lock of the object held. */
 static const Iron_Ident *place_root(const Iron_Node *n);
@@ -2929,7 +2930,7 @@ static const HolderUse *holder_match(const Holders *h, const void *type, const I
         if (u->through && u->through != starter_root) continue;
         if (u->from && sent_on && same_place(u->from, sent_on)) continue;
         if (u->lock && starter_lock && same_place(u->lock, starter_lock)) continue;
-        if (alone && u->alone && u->type && lone_object(alone, u->type) && lone_object(alone, type)) continue;
+        if (alone && lone_use(alone, u) && lone_object(alone, type)) continue;
         if (u->how) return u;
         if (starter_unknown && !hit) hit = u;
     }
@@ -5061,6 +5062,37 @@ static bool reads_plain_globals(const Iron_BorrowSummary *s) {
     return plain;
 }
 
+/* May a lock or a channel that is a global hand out an object? */
+static bool guarded_globals_bring(const Ctx *c) {
+    if (!c->program) return true;
+    int total = c->program->decl_count + c->program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = c->program->decls[i];
+        const Iron_ValDecl *v = d && d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+        const Iron_VarDecl *r = d && d->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)d : NULL;
+        for (int k = 0; (v || r) && k < (v && v->binding_count ? v->binding_count : 1); k++) {
+            const char *name = r ? r->name : v->binding_count ? v->binding_names[k] : v->name;
+            if (!name || !iron_borrow_global_is_guarded(d, name)) continue;
+            const Iron_Type *t = through_sync_handle(global_type(d, name));
+            if (!t || t->kind != IRON_TYPE_OBJECT || !iron_sync_type(t) || (t->object.elem && !type_inert(t->object.elem)) ||
+                (t->object.elem2 && !type_inert(t->object.elem2)))
+                return true;
+        }
+    }
+    return false;
+}
+
+/* `T(...)` runs an `init`, or none: does that keep in the value no object it
+ * reaches some other way than by what it is given? One it takes out of a
+ * global lock or channel is no new object (`self.c = ch.recv()`, #3702). */
+static bool construction_new(const Ctx *c, const Iron_Node *n) {
+    const Iron_Node *d = iron_borrow_call_target(c->summaries, n);
+    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
+    return !d || (s && !s->incomplete && !s->detaches && reads_plain_globals(s) && !s->writes_globals &&
+                  !s->written_global_count && !s->changed_global_count &&
+                  !(s->touches_guarded && guarded_globals_bring(c)));
+}
+
 /* `T.f(...)` with `f` a `static func` of the type `T` named there, or
  * `f(...)` with `f` a function of the program: is everything the result
  * reaches made by the call (#2214)? Yes when the callee has an Iron body
@@ -5127,11 +5159,7 @@ static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep) {
             for (int i = 0; i < ce->arg_count; i++)
                 if (!fresh_in(c, ce->args[i], depth + 1, deep)) return false;
             /* A constructor may keep a handle it reaches some other way. */
-            const Iron_Node *d = iron_borrow_call_target(summaries, n);
-            const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(summaries, d) : NULL;
-            return !d || (s && !s->incomplete && !s->detaches && !(deep && s->touches_guarded) && reads_plain_globals(s) &&
-                          !s->writes_globals && !s->written_global_count &&
-                          !s->changed_global_count);
+            return construction_new(c, n);
         }
         case IRON_NODE_ARRAY_LIT: {
             const Iron_ArrayLit *a = (const Iron_ArrayLit *)n;
@@ -5148,11 +5176,7 @@ static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep) {
                 /* `T(...)`: a construction, like IRON_NODE_CONSTRUCT. */
                 for (int i = 0; i < ce->arg_count; i++)
                     if (!fresh_in(c, ce->args[i], depth + 1, deep)) return false;
-                const Iron_Node *d = iron_borrow_call_target(summaries, n);
-                const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(summaries, d) : NULL;
-                return !d || (s && !s->incomplete && !s->detaches && !(deep && s->touches_guarded) && reads_plain_globals(s) &&
-                              !s->writes_globals && !s->written_global_count &&
-                              !s->changed_global_count);
+                return construction_new(c, n);
             }
             if (call_makes_new(c, n)) return true;
             if (!iron_loan_rc_factory(summaries, n)) return false;
@@ -6583,8 +6607,24 @@ static bool callee_mixes(Ctx *c, const Iron_Node *d, const void *type) {
     return mixes;
 }
 
+/* The same of every type of the program that a task fact may name
+ * (Iron_TaskFact.name: two types may share a name, and an interface stands
+ * for its implementors). */
+static bool lone_named(Ctx *c, const char *name) {
+    lock_stores(c);
+    if (c->mixed_any || !name) return false;
+    for (ptrdiff_t i = 0; i < arrlen(c->mixed); i++)
+        if (names_meet(type_name_of(c->mixed[i]), name)) return false;
+    return true;
+}
+
+/* Is the use made with the lock of its object held, the one lock it is in? */
+static bool lone_use(Ctx *c, const HolderUse *u) {
+    return u->alone && (u->type ? lone_object(c, u->type) : lone_named(c, u->type_name));
+}
+
 static bool both_alone(Ctx *c, const HolderUse *a, const HolderUse *b) {
-    return a->alone && b->alone && a->type && b->type && lone_object(c, a->type) && lone_object(c, b->type);
+    return a->alone && b->alone && lone_use(c, a) && lone_use(c, b);
 }
 
 /* Does every way from a value of type `t` to the object lead through a lock
@@ -8207,7 +8247,7 @@ static HolderUse *start_uses(Ctx *c, const Iron_Node *n, bool by_result) {
         bool locked = f->kind == IRON_TASK_LOCKED || f->kind == IRON_TASK_RESULT_LOCKED;
         HolderUse u = { .type_name = f->name, .at = n, .how = "what it is given",
                         .lock = locked ? start_lock(c, n, s, f->name) : NULL,
-                        .from = start_channel(n, s, f->name),
+                        .from = start_channel(n, s, f->name), .alone = f->alone,
                         .write = f->kind != IRON_TASK_READS && f->kind != IRON_TASK_RESULT_READS };
         arrput(uses, u);
     }
@@ -8239,7 +8279,8 @@ static void check_task_starts(Ctx *c, const Iron_Node *n) {
             const Iron_Node *d = started_by(c->summaries, n);
             Iron_Span at = n->span;
             for (int i = 0; i < s->task_fact_count; i++)
-                if (iron_task_fact_object(s->task_facts[i].kind) && strcmp(s->task_facts[i].name, u->type_name) == 0)
+                if (iron_task_fact_object(s->task_facts[i].kind) && s->task_facts[i].alone == u->alone &&
+                    strcmp(s->task_facts[i].name, u->type_name) == 0)
                     at = s->task_facts[i].at;
             char who[200], msg[640], help[320], related[160];
             callee_label(d, who, sizeof(who));
@@ -8327,7 +8368,7 @@ static void object_fact(Objects *o, const char *type, const HolderUse *u, bool r
     Iron_TaskFactKind kind = callers_lock(o->c, u->lock) ? (result ? IRON_TASK_RESULT_LOCKED : IRON_TASK_LOCKED)
                              : result ? (u->write ? IRON_TASK_RESULT_WRITES : IRON_TASK_RESULT_READS)
                                       : (u->write ? IRON_TASK_WRITES : IRON_TASK_READS);
-    o->changed |= iron_borrow_add_task_fact(o->own, kind, type, at, o->c->arena);
+    o->changed |= iron_borrow_add_task_fact(o->own, kind, type, u->alone, at, o->c->arena);
 }
 
 static bool objects_visit(Iron_Visitor *v, Iron_Node *n) {

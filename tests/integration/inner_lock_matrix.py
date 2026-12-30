@@ -1005,8 +1005,109 @@ def leaving():
                                      t % 'val j = jobs.recv()\n    j(b)', ends)
 
 
+def told():
+    """A call leaves a task that uses the object under a lock its caller cannot
+    name: the lock is inside a function value or an interface value that
+    another function made. The caller is told that the object's own lock is
+    held (Iron_TaskFact.alone, #3702)."""
+    of = 'func of(b: shared Bx) -> threadsafe func() -> Void { return func() { b.put() } }\n'
+    rf = 'func rf(b: shared Bx) -> threadsafe func() -> Void { return func() { println("g {b.get() >= 0}") } }\n'
+    go = 'func go(b: shared Bx) {\n    val h = of(b)\n    spawn("left") { h() }\n}\n'
+    sv_of = 'func sv_of(m: shared Mutex[D]) -> Sv { return Bs(m) }\n'
+    # (With a lock of its own in the loop, as `rd`.)
+    wr = 'func wr(c: shared Cell) {\n    val own = Mutex(0)\n    for i in range(20000) {\n        own.lock().set(i)\n        c.v += 1\n    }\n}\n'
+    base = B + HOOK + wr + of
+    # name: the declarations, and the statement that leaves the task.
+    ways = {
+        'value': (go, 'go({b})'),
+        'field': ('func go(b: shared Bx) {\n    val h = Hook(of(b))\n    spawn("left") { h.f() }\n}\n', 'go({b})'),
+        'list': ('func go(b: shared Bx) {\n    val fs = [of(b)]\n    for f in fs { spawn("left") { f() } }\n}\n', 'go({b})'),
+        'second_call': (go + 'func on(b: shared Bx) { go(b) }\n', 'on({b})'),
+        'method': ('object Wk {\n    val b: shared Bx\n    readonly func go() {\n        val h = of(self.b)\n        spawn("left") { h() }\n    }\n}\n',
+                   'Wk({b}).go()'),
+        'init': ('object Wk {\n    val n: Int\n    init(b: shared Bx) {\n        self.n = 1\n        val h = of(b)\n        spawn("left") { h() }\n    }\n}\n',
+                 'println("{{Wk({b}).n}}")'),
+        'result': ('func go(b: shared Bx) -> Task[Int] {\n    val h = of(b)\n    val t = spawn("left") {\n        h()\n        return 1\n    }\n    return t.take()\n}\n',
+                   'val t{b} = go({b})'),
+        'closure': (go, 'val f{b} = func() {{ go({b}) }}\nf{b}()'),
+        'drop_block': ('object Fn {\n    val b: shared Bx\n    drop {\n        val h = of(self.b)\n        spawn("left") { h() }\n    }\n}\n'
+                       'func go(b: shared Bx) {\n    val x = Fn(b)\n    println("{x.b.get() >= 0}")\n}\n', 'go({b})'),
+    }
+    own2 = 'val b1 = shared Bx(D(shared Cell(0), 1))\nval b2 = shared Bx(D(shared Cell(0), 1))'
+    for name, (decls, call) in ways.items():
+        n, base_ = 'told.' + name, base + decls
+        at = call.format
+        # One lock on both sides, however the caller comes to it.
+        ACCEPT[n + '.beside'] = program(base_, OWN, at(b='b'), 'b.put()')
+        ACCEPT[n + '.beside_value'] = program(base_, OWN + '\nval g = of(b)', at(b='b'), 'g()')
+        ACCEPT[n + '.again'] = program(base_, OWN, 'for i in range(3) {', at(b='b'), '}')
+        ACCEPT[n + '.two_objects'] = program(base_, own2, at(b='b1'), at(b='b2'), 'b1.put()\nb2.put()')
+        # The object has a name outside, or is in a second lock.
+        REJECT[n + '.outside'] = program(base_, MADE, at(b='b'), 'println("{rd(c)}")')
+        REJECT[n + '.outside_write'] = program(base_, MADE, at(b='b'), 'wr(c)')
+        REJECT[n + '.other_lock'] = program(base_, TWO, at(b='b1'), 'b2.put()')
+        REJECT[n + '.other_value'] = program(base_, TWO + '\nval g = of(b2)', at(b='b1'), 'g()')
+        REJECT[n + '.other_left'] = program(base_, TWO, at(b='b1'), at(b='b2'))
+    # An `init` that takes the object out of a global lock or channel, or out
+    # of a function that does, makes no new one: two locks have it.
+    pub = B.replace('object D {\n    val c: shared Cell\n    val n: Int\n}\n', '%s') + of + go
+    took = 'object D {\n    val c: shared Cell\n    val n: Int\n    init(n: Int) {\n        self.c = %s\n        self.n = n\n%s    }\n}\n'
+    fill = 'val b1 = shared Bx(D(1))\nval b2 = shared Bx(D(2))'
+    chan = 'val ch = Channel[shared Cell](4)\n'
+    out = {
+        'channel': (chan + took % ('ch.recv()', '        ch.send(self.c)\n'), 'ch.send(shared Cell(0))\n'),
+        'channel_handle': (chan.replace('= Channel', '= shared Channel') + took % ('ch.recv()', '        ch.send(self.c)\n'), 'ch.send(shared Cell(0))\n'),
+        'called': (chan + 'func one() -> shared Cell {\n    val c = ch.recv()\n    ch.send(c)\n    return c\n}\n' + took % ('one()', ''), 'ch.send(shared Cell(0))\n'),
+    }
+    for name, (decls, first) in out.items():
+        REJECT['told.init_from.' + name] = program(pub % decls, first + fill, 'go(b1)', 'b2.put()')
+        REJECT['init_from.' + name] = program(pub % decls, first + fill, beside('b1.put()', 'b2.put()'))
+    # One that uses a global lock or channel of numbers makes a new one.
+    for name, decls, use in (('counter', 'val made = Mutex(0)\n', '        made.lock().set(n)\n'),
+                             ('numbers', 'val made = Channel[Int](4)\n', '        made.send(n)\n'),
+                             ('counter_handle', 'val made = shared Mutex(0)\n', '        made.lock().set(n)\n')):
+        ACCEPT['told.init_with.' + name] = program(pub % (decls + took % ('shared Cell(0)', use)), fill, 'go(b1)', 'go(b2)', 'b1.put()\nb2.put()')
+    # Behind an interface value.
+    isv = CELL + SV.split('func sv(')[0] + BS + sv_of
+    left = 'func go(m: shared Mutex[D]) {\n    spawn("left") {\n        val s = sv_of(m)\n        s.put()\n    }\n}\n'
+    ownm = 'val m = shared Mutex(D(shared Cell(0), 1))'
+    put = 'for i in range(3000) { %s.lock().get().c.v += 1 }'
+    ACCEPT['told.interface.beside'] = program(isv + left, ownm, 'go(m)', put % 'm')
+    ACCEPT['told.interface.again'] = program(isv + left, ownm, 'for i in range(3) { go(m) }')
+    REJECT['told.interface.outside'] = program(isv + left, LOCK, 'go(m)', 'println("{rd(c)}")')
+    REJECT['told.interface.other_lock'] = program(isv + left, LOCKS, 'go(m)', put % 'k')
+    REJECT['told.interface.other_left'] = program(isv + left, LOCKS, 'go(m)\ngo(k)')
+    # The task only reads: a read outside is no race, a write is one.
+    reads = base + rf + 'func go(b: shared Bx) {\n    val h = rf(b)\n    spawn("left") { for i in range(3000) { h() } }\n}\n'
+    ACCEPT['told.reads.beside'] = program(reads, OWN, 'go(b)', 'b.put()')
+    REJECT['told.reads.outside_write'] = program(reads, MADE, 'go(b)', 'wr(c)')
+    REJECT['told.reads.other_lock'] = program(reads, TWO, 'go(b1)', 'b2.put()')
+    # One task under the lock and one that is not, of one function.
+    both = base + 'func go(b: shared Bx, c: shared Cell) {\n    val h = of(b)\n    spawn("left") { h() }\n    spawn("bare") { wr(c) }\n}\n'
+    REJECT['told.one_of_two'] = program(both, MADE, 'go(b, c)', 'b.put()')
+    # A second lock that another function puts the object in.
+    also = 'func also(m: shared Mutex[D], c: shared Cell) { m.lock().set(D(c, 2)) }\n'
+    REJECT['told.set_elsewhere'] = program(base + go + also, 'val c2 = shared Cell(0)\nval b = shared Bx(D(c2, 1))\n' + ownm + '\nalso(m, c2)',
+                                           'go(b)', put % 'm')
+    # A write under a read guard is under no lock that orders it.
+    rw = CELL + '''object Rx {
+    val m: RWLock[D]
+    init(v: D) { self.m = RWLock(v) }
+    readonly func %s() { for i in range(3000) { self.m.%s().get().c.v += 1 } }
+}
+func of(b: shared Rx) -> threadsafe func() -> Void { return func() { b.%s() } }
+func go(b: shared Rx) {
+    val h = of(b)
+    spawn("left") { h() }
+}
+'''
+    rx = 'val b = shared Rx(D(shared Cell(0), 1))'
+    ACCEPT['told.write_guard'] = program(rw % ('hit', 'write', 'hit'), rx, 'go(b)', 'b.hit()')
+    REJECT['told.read_guard'] = program(rw % ('hit', 'read', 'hit'), rx, 'go(b)', 'b.hit()')
+
+
 def cells():
-    for part in (ways, guards, locks, neighbours, parts, pools, many_locks, read_guards, channels, names, interfaces, functions, leaving):
+    for part in (ways, guards, locks, neighbours, parts, pools, many_locks, read_guards, channels, names, interfaces, functions, leaving, told):
         part()
     out = [('reject', n, p) for n, p in REJECT.items()] + [('accept', n, p) for n, p in ACCEPT.items()]
     out += [('over', n, p) for n, p in OVER.items()] + [('gap', n, p) for n, (_, p) in GAPS.items()]

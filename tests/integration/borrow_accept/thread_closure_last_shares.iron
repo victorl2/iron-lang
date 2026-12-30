@@ -4,35 +4,41 @@
 -- environment after its own share is gone, because the other one frees it
 -- (issue 3870). Every round is a new environment and a new race of the
 -- last releases.
---
--- What the closure reads is never written, so nothing else orders the tasks.
--- (With a `Mutex[shared Total]` in it the thread rule refuses `round_left`,
--- whose task it does not know the lock of: issue 3975.)
-object Board { val n: Int }
+object Total {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
 
-object Hook { val f: threadsafe func() -> Int }
+object Board {
+    val m: Mutex[shared Total]
+    init(v: shared Total) { self.m = Mutex(v) }
+    readonly func add() { self.m.lock().get().v += 1 }
+}
 
-func hook_of(b: shared Board) -> threadsafe func() -> Int {
-    return func() -> Int { return b.n }
+object Hook { val f: threadsafe func() -> Void }
+
+func hook_of(b: shared Board) -> threadsafe func() -> Void {
+    return func() { b.add() }
 }
 
 func round_of(b: shared Board) {
     val h = Hook(hook_of(b))
-    val one = spawn("one") { return h.f() }
-    val two = spawn("two") { return h.f() }
-    if h.f() != 7 { println("wrong") }
+    val one = spawn("one") { h.f() }
+    val two = spawn("two") { h.f() }
+    h.f()
     await one
     await two
 }
 
 func round_left(b: shared Board) {
     val h = Hook(hook_of(b))
-    spawn("left") { return h.f() }
-    if h.f() != 7 { println("wrong") }
+    spawn("left") { h.f() }
+    h.f()
 }
 
 func main() {
-    val b = shared Board(7)
+    val total = shared Total(0)
+    val b = shared Board(total)
     for i in range(300) { round_of(b) }
     for i in range(300) { round_left(b) }
     println("done")

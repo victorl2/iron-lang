@@ -1700,6 +1700,28 @@ void test_task_objects_are_inferred(void) {
     }
 }
 
+/* A task whose every access is made with the lock of the object held says so
+ * (#3702), beside the plain fact of a task under no lock. The text, which a
+ * stub states, has the plain fact alone, once: read back, it refuses more.
+ * (What a function tells is in inner_lock_matrix.py: this program has no
+ * standard library, and so no lock.) */
+void test_task_objects_under_their_own_lock(void) {
+    Iron_Span at = { 0 };
+    Iron_BorrowSummary held = { 0 }, both = { 0 };
+    TEST_ASSERT_TRUE(iron_borrow_add_task_fact(&held, IRON_TASK_WRITES, "Cell", true, at, &arena));
+    TEST_ASSERT_FALSE(iron_borrow_add_task_fact(&held, IRON_TASK_WRITES, "Cell", true, at, &arena));
+    TEST_ASSERT_EQUAL_STRING("task-writes(Cell)", iron_borrow_summary_text(&held, &arena));
+    TEST_ASSERT_TRUE(iron_borrow_add_task_fact(&both, IRON_TASK_WRITES, "Cell", false, at, &arena));
+    TEST_ASSERT_TRUE(iron_borrow_add_task_fact(&both, IRON_TASK_WRITES, "Cell", true, at, &arena));
+    TEST_ASSERT_TRUE(iron_borrow_add_task_fact(&both, IRON_TASK_WRITES, "Bell", true, at, &arena));
+    TEST_ASSERT_FALSE(iron_borrow_add_task_fact(&both, IRON_TASK_WRITES, "Cell", false, at, &arena));
+    TEST_ASSERT_EQUAL_INT(3, both.task_fact_count);
+    TEST_ASSERT_TRUE(both.task_facts[0].alone);
+    TEST_ASSERT_FALSE(both.task_facts[1].alone);
+    TEST_ASSERT_TRUE(both.task_facts[2].alone);
+    TEST_ASSERT_EQUAL_STRING("task-writes(Bell), task-writes(Cell)", iron_borrow_summary_text(&both, &arena));
+}
+
 /* `detaches` (6.9.9): a task the function does not await on every way out
  * (#1140). The await must run in the body the spawn is written in. */
 void test_detaches_needs_a_task_not_awaited_on_some_way_out(void) {
@@ -1775,6 +1797,7 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_task_objects_are_read_and_printed);
     RUN_TEST(test_task_objects_are_inferred);
+    RUN_TEST(test_task_objects_under_their_own_lock);
     RUN_TEST(test_detaches_needs_a_task_not_awaited_on_some_way_out);
     RUN_TEST(test_literal_short_circuit_callback);
     RUN_TEST(test_high_callback_preserves_uses_of_slot_zero);

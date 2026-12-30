@@ -921,7 +921,7 @@ static void writer_begin(void *ctx, FILE *out, const char *package) {
         if (!s || !s->task_fact_count) continue;
         Iron_BorrowSummary tasks = { 0 };
         for (int k = 0; k < s->task_fact_count; k++)
-            (void)iron_borrow_add_task_fact(&tasks, s->task_facts[k].kind, s->task_facts[k].name,
+            (void)iron_borrow_add_task_fact(&tasks, s->task_facts[k].kind, s->task_facts[k].name, false,
                                             s->task_facts[k].at, &w->arena);
         tasks.detaches = s->detaches;
         facts_write(&tasks, "", out, &w->arena);
