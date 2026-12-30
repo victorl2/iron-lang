@@ -91,6 +91,15 @@ a map: it stops where the call goes on after the write, and runs where the
 write is made before the call or is waited for after it; what a lock guards (`lock_`) is shared and stops
 nothing;
 
+one program for each value that is given where a lock or an atomic orders
+the write (`order_`, #3098): 28 kinds of value (ORDER_KINDS) by the way it is
+given (ORDER_GIVEN: held by an object, by an element, alone, by a small and
+a large implementor in a list and in a variable), and what orders the two
+(ORDER_WAYS: a Mutex, an RWLock, an atomic, one of them in a function that
+is called, in a function value, behind an interface, in a `drop` block, or
+in the task that is waited for) for four kinds, in the callee and in a later
+operand: every one runs and reads the value as it was at the call;
+
 and the cells that #2384 left as known gaps (CLOSED, `around_`) must stop.
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
@@ -104,6 +113,8 @@ import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+
+from ordered_programs import PROGRAMS as ORDER_PROGRAMS
 
 MESSAGE = "iron: a value that is in use was changed"
 PIN_MESSAGE = "iron: list changed while a pointer to one of its elements is in use"
@@ -1115,6 +1126,118 @@ GAP_PROGRAMS["map_in_array_loop_variable"] = (3029, map_program(
     "", "var m: Map[Int, Box[Pt]]", _MAP_INIT, "m.get(0).unwrap().a", "m.get(0).unwrap().a = 70", loop=True))
 
 
+# The variable of a loop over an array of fixed size or a bounded vector, or a
+# part of it, lent to a function of the program that writes the array itself:
+# the copy the loop owns has the buffers of the array, and nothing was kept for
+# the call (#3098). A list stopped.
+def named_in_array_loop(array, part):
+    return """object Wide {
+    var r: Int
+    var xs: [Int]
+    init(r: Int) {
+        self.r = r
+        self.xs = [r]
+    }
+}
+object Outer {
+    var n: Int
+    var w: Wide
+    init(r: Int) {
+        self.n = r
+        self.w = Wide(r)
+    }
+}
+var ws: %s = [Outer(3), Outer(4)]
+func write() {
+    ws[0].w.r += 100
+    ws[0].w.xs[0] = 70
+}
+func read(%s) -> Int {
+    write()
+    return %s.xs[0] * 10 + %s.r
+}
+func main() {
+    println("direct 33")
+    for x in ws {
+        val got = read(%s)
+        println("callee {got}")
+        break
+    }
+    println("end")
+}
+""" % ((array,) + (("v: Wide", "v", "v", "x.w") if part else ("v: Outer", "v.w", "v.w", "x")))
+
+
+for _array, _named in (("[Outer; 2]", "array"), ("[Outer; <=4]", "bounded_vector")):
+    for _part in (False, True):
+        GAP_PROGRAMS["named_in_%s_loop%s" % (_named, "_part" if _part else "")] = (
+            3098, named_in_array_loop(_array, _part))
+
+GAP_PROGRAMS["interface_in_array_loop"] = (3098, """interface Shape {
+    readonly func total() -> Int
+    func put()
+}
+object Dot impl Shape {
+    var r: Int
+    var xs: [Int]
+    init(r: Int) {
+        self.r = r
+        self.xs = [r]
+    }
+    readonly func total() -> Int { return self.xs[0] * 10 + self.r }
+    func put() {
+        self.r = 100
+        self.xs[0] = 70
+    }
+}
+var arr: [Shape; 2] = [Dot(3), Dot(4)]
+func write() { arr[0].put() }
+func read(v: Shape) -> Int {
+    write()
+    return v.total()
+}
+func main() {
+    println("direct 33")
+    for s in arr {
+        val got = read(s)
+        println("callee {got}")
+        break
+    }
+    println("end")
+}
+""")
+# The callee writes the cell itself, in a program where it takes a lock as
+# well: the value is not copied, which would take the write with it (#3098).
+GAP_PROGRAMS["cell_written_by_callee_with_a_lock"] = (3098, """object Account {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object Desk {
+    var r: Int
+    var b: Box[Account]
+    init() {
+        self.r = 3
+        self.b = Box[Account](Account(3))
+    }
+}
+val m = Mutex[Int](0)
+var d = Desk()
+func read(v: Desk) -> Int {
+    m.lock().set(1)
+    v.b.unwrap().n += 67
+    return v.b.unwrap().n * 10 + v.r
+}
+func main() {
+    val t = spawn("other") { m.lock().set(2) }
+    await t
+    println("direct 33")
+    val got = read(d)
+    println("callee {got}")
+    println("end")
+}
+""")
+
+
 def gap_program(name):
     if name in GAP_PROGRAMS:
         return GAP_PROGRAMS[name][1]
@@ -1473,7 +1596,10 @@ CLOSED = ["plain_object", "handed_out_before", "readonly_receiver", "object_para
           "closure_holds_box_pointer", "readonly_method_writes_box",
           "lists_nested_15_var_parameter", "chain_of_17_objects",
           "map_box_cell", "map_box_cell_in_element", "map_below_20_objects",
-          "map_value_of_20_objects", "map_in_array_loop_variable"]
+          "map_value_of_20_objects", "map_in_array_loop_variable",
+          "named_in_array_loop", "named_in_array_loop_part", "named_in_bounded_vector_loop",
+          "named_in_bounded_vector_loop_part", "interface_in_array_loop",
+          "cell_written_by_callee_with_a_lock"]
 
 
 # ── A task started under the call (#3029) ───────────────────────────────────
@@ -2044,8 +2170,8 @@ func go(v: Wide) -> Int {
 }
 """),
     # What orders the write is a lock or an atomic, which waits for no
-    # certain task (#3098).
-    "lock_polled": ("gap", """val m = Mutex[Int](0)
+    # certain task: the callee is given a copy (#3098, `order_` below).
+    "lock_polled": ("run", """val m = Mutex[Int](0)
 func go(v: Wide) -> Int {
     w.r += 100
     spawn("a") {
@@ -2056,7 +2182,7 @@ func go(v: Wide) -> Int {
     return v.total()
 }
 """, None),
-    "atomic_polled": ("gap", """val m = AtomicBool.new(false)
+    "atomic_polled": ("run", """val m = AtomicBool.new(false)
 func go(v: Wide) -> Int {
     w.r += 100
     spawn("a") {
@@ -2128,8 +2254,9 @@ func go(v: Wide) -> Int {
     return v.total()
 }
 """, None),
-    # The task that is awaited was started by the one that wrote.
-    "written_by_starter": ("stop", """object Slot {
+    # The task that is awaited was started by the one that wrote. The callee
+    # waits for the handle with a lock, so it is given a copy (#3098).
+    "written_by_starter": ("run", """object Slot {
     var ts: [Task[Int]]
     init() { self.ts = [] }
 }
@@ -2257,8 +2384,254 @@ def task_cells():
     for way, (want, funcs, body) in TASK_WAYS.items():
         for kind, write in TASK_WRITES.items():
             text = (("import atomic\n" if "Atomic" in funcs else "") + TASK_HEAD + funcs + (body or TASK_GO)).replace("@W", write)
-            name = "gap_task_%s_%s_issue_3098" % (way, kind) if want == "gap" else "task_%s_%s" % (way, kind)
-            yield name, text, want
+            yield "task_%s_%s" % (way, kind), text, want
+
+
+# What an operation is given by value where a lock or an atomic orders the
+# write of another task (#3098): a copy, so it reads the value as it was at
+# the call, whatever the task wrote and whoever was faster.
+# kind: (declarations, type, value made of `r`, what reads `@`, the write in
+# place on `@`)
+ORDER_KINDS = {
+    "list": ("", "[Int]", "[r, r + 1]", "@[0]", "@[0] = 70"),
+    "list_replaced": ("", "[Int]", "[r, r + 1]", "@[0]", "@ = [70, 71, 72]"),
+    "rows": ("", "[[Int]]", "[[r], [r + 1]]", "@[0][0]", "@[0][0] = 70"),
+    "rowset": ("", "[[Int]]", "[[r], [r + 1]]", "@[0][0]", "@[0] = [70, 71]"),
+    "names": ("", "[String]", '["a name of some length {r}"]', "@[0].len()",
+              '@[0] = "another name, which is a longer one"'),
+    "text": ("", "String", '"a name of some length {r}"', "@.len()", '@ = "another name, which is longer"'),
+    "objects": ("", "[Pt]", "[Pt(r), Pt(r + 1)]", "@[0].x", "@[0].x = 70"),
+    "columns": ("", "[Pt, layout: soa]", "[Pt(r), Pt(r + 1)]", "@[0].x", "@[0].x = 70"),
+    "map": ("", "Map[Int, Int]", "made_map(r)", "@.get(0)", "@.put(0, 70)"),
+    "map_text": ("", "Map[String, String]", "text_map(r)", '@.get("k").len()',
+                 '@.put("k", "a longer value than it was {w.r}")'),
+    "map_list": ("", "Map[Int, [Int]]", "list_map(r)", "@.get(0)[0]", "@.put(0, [70])"),
+    "set": ("", "Set[Int]", "made_set(r)", "@.len()", "@.add(70)"),
+    "box": ("", "Box[Pt]", "Box[Pt](Pt(r))", "@.unwrap().x", "@ = Box[Pt](Pt(70))"),
+    "box_inside": ("", "Box[Pt]", "Box[Pt](Pt(r))", "@.unwrap().x", "@.unwrap().x = 70"),
+    "boxes": ("", "[Box[Pt]]", "made_boxes(r)", "@[0].unwrap().x", "@[0] = Box[Pt](Pt(70))"),
+    "part": ("", "Part", "Part(r)", "@.xs[0]", "@.xs[0] = 70"),
+    "parts": ("", "[Part]", "[Part(r)]", "@[0].xs[0]", "@[0].xs[0] = 70"),
+    "array": ("", "[Part; 2]", "[Part(r), Part(r)]", "@[1].xs[0]", "@[1].xs[0] = 70"),
+    "optional": ("", "[Int]?", "[r, r + 1]", "first(@)", "@ = [70, 71]"),
+    "tuple": ("", "(Int, [Int])", "(r, [r, r + 1])", "second(@)", "@ = (70, [70])"),
+    "enum": ("", "Res", "Res.Many([r, r + 1])", "res_of(@)", "@ = Res.Many([70])"),
+    "tree": ("", "Tree", "Tree.Node(Tree.Leaf([r]), r)", "tree_of(@)", "@ = Tree.Node(Tree.Leaf([70]), 70)"),
+    "iface": ("", "Kind", "Sm(r)", "@.of()", "@.set()"),
+    "iface_large": ("", "Kind", "Lg(r)", "@.of()", "@.set()"),
+    "ifaces": ("", "[Kind]", "[Sm(r), Lg(r)]", "@[0].of() + @[1].of()", "@[1].set()"),
+    "ifaces_replaced": ("", "[Kind]", "[Sm(r), Lg(r)]", "@[0].of() + @[1].of()", "@[1] = Sm(70)"),
+    "handle_list": ("", "[shared Pt]", "made_shared(r)", "@[0].x", "@[0] = shared Pt(70)"),
+    "function": ("", "func() -> Int", "adder(r)", "@()", "@ = adder(70)"),
+}
+# (A list, a map or a set that is given on its own is lent, not read by
+# value: the callee sees what is written in it, manual 6.4.)
+ORDER_LENT = [k for k, v in ORDER_KINDS.items() if v[1].startswith(("[", "Map[", "Set[")) and
+              not v[1].endswith("?") and "; " not in v[1]]
+ORDER_HEAD = """import atomic
+object Pt {
+    var x: Int
+    var y: Int
+    init(x: Int) {
+        self.x = x
+        self.y = 0
+    }
+}
+object Part {
+    var xs: [Int]
+    init(r: Int) { self.xs = [r, r + 1, r + 2] }
+}
+enum Res { None, Many([Int]) }
+enum Tree { Leaf([Int]), Node(Tree, Int) }
+interface Kind {
+    readonly func of() -> Int
+    func set()
+}
+object Sm impl Kind {
+    var xs: [Int]
+    init(r: Int) { self.xs = [r] }
+    readonly func of() -> Int { return self.xs[0] }
+    func set() { self.xs[0] = 70 }
+}
+object Lg impl Kind {
+    var xs: [Int]
+    var name: String
+    @PADF
+    init(r: Int) {
+        self.xs = [r]
+        self.name = "large {r}"
+        @PADI
+    }
+    readonly func of() -> Int { return self.xs[0] * 2 + self.name.len() * 0 + self.p3 }
+    func set() {
+        self.xs[0] = 70
+        self.p3 = 5
+    }
+}
+func made_map(r: Int) -> Map[Int, Int] {
+    var m = Map[Int, Int]()
+    m.put(0, r)
+    return m
+}
+func text_map(r: Int) -> Map[String, String] {
+    var m = Map[String, String]()
+    m.put("k", "value {r}")
+    return m
+}
+func list_map(r: Int) -> Map[Int, [Int]] {
+    var m = Map[Int, [Int]]()
+    m.put(0, [r])
+    return m
+}
+func made_set(r: Int) -> Set[Int] {
+    var s = Set[Int]()
+    s.add(r)
+    return s
+}
+func made_boxes(r: Int) -> [Box[Pt]] {
+    var bs: [Box[Pt]] = []
+    bs.push(Box[Pt](Pt(r)))
+    return bs
+}
+func made_shared(r: Int) -> [shared Pt] {
+    var hs: [shared Pt] = []
+    hs.push(shared Pt(r))
+    return hs
+}
+func adder(n: Int) -> func() -> Int {
+    return func() -> Int { return n }
+}
+func first(v: [Int]?) -> Int {
+    if v != null { return v[0] }
+    return 0
+}
+func second(v: (Int, [Int])) -> Int {
+    val (a, b) = v.copy()
+    return b[0] + a * 0
+}
+func res_of(v: Res) -> Int {
+    match v {
+        Res.Many(xs) -> { return xs[0] }
+        Res.None -> { return 0 }
+    }
+}
+func tree_of(v: Tree) -> Int {
+    match v {
+        Tree.Leaf(xs) -> { return xs[0] }
+        Tree.Node(t, n) -> { return tree_of(t) + n }
+    }
+}
+""".replace("@PADF", "\n    ".join("var %s: Int" % p for p in PAD)).replace(
+    "@PADI", "\n        ".join("self.%s = 0" % p for p in PAD))
+# What the callee does between the write and its read: `run()` starts the
+# task that calls write() and says so with `told()`.
+ORDER_WAYS = {
+    "lock": ("val m = Mutex[Int](0)", "m.lock().set(1)", "while m.lock().get() == 0 {}"),
+    "rwlock": ("val m = RWLock[Int](0)", "m.write().set(1)", "while m.read().get() == 0 {}"),
+    "rwlock_write": ("val m = RWLock[Int](0)", "m.write().set(1)",
+                     "var seen = 0\n    while seen == 0 { seen = m.write().get() }"),
+    "atomic": ("val m = AtomicInt.new(0)", "m.set(1)", "while m.get() == 0 {}"),
+    "atomic_add": ("val m = AtomicInt.new(0)", "sink(m.add(1))", "while m.add(0) == 0 {}"),
+    "called": ("val m = Mutex[Int](0)\nfunc deeper() { while m.lock().get() == 0 {} }\nfunc deep() { deeper() }",
+               "m.lock().set(1)", "deep()"),
+    "function_value": ("val m = Mutex[Int](0)\nvar f: func() -> Void = func() { while m.lock().get() == 0 {} }",
+                       "m.lock().set(1)", "f()"),
+    "interface": ("val m = Mutex[Int](0)\ninterface Gate { readonly func pass() }\n"
+                  "object Latch impl Gate {\n    var n: Int\n    init() { self.n = 0 }\n"
+                  "    readonly func pass() { while m.lock().get() == 0 {} }\n}\nval g: Gate = Latch()",
+                  "m.lock().set(1)", "g.pass()"),
+    # The task the callee waits for wrote nothing: it was let on by the one
+    # that did, with a lock.
+    "handed_on": ("val m = Mutex[Int](0)\nval c = Channel[Int](1)\n"
+                  "func relay() {\n    while m.lock().get() == 0 {}\n    c.send(1)\n}",
+                  "m.lock().set(1)", 'spawn("relay") { relay() }\n    sink(c.recv())'),
+    "drop_block": ("val m = Mutex[Int](0)\nobject Last {\n    var n: Int\n    init() { self.n = 1 }\n"
+                   "    drop { while m.lock().get() == 0 {} }\n}\nfunc ends() { val l = Last()\n    sink(l.n) }",
+                   "m.lock().set(1)", "ends()"),
+}
+# given: (declarations, global that is lent, its value of `r`, type of the
+# parameter, how `@` is read from the parameter, where the write goes)
+ORDER_GIVEN = {
+    "held": ("object Wide {\n    var r: Int\n    var v: @T\n    init(r: Int) {\n        self.r = r\n"
+             "        self.v = @V\n    }\n    readonly func total() -> Int { return @R(self.v) * 10 + self.r }\n}\n"
+             "var w = Wide(3)\n", "w", "Wide", "v.total()", "w.v", "w.r += 100"),
+    "field": ("object Wide {\n    var r: Int\n    var v: @T\n    init(r: Int) {\n        self.r = r\n"
+              "        self.v = @V\n    }\n    readonly func total() -> Int { return @R(self.v) * 10 + self.r }\n}\n"
+              "object Top {\n    var ws: [Wide]\n    init() { self.ws = [Wide(1), Wide(3)] }\n}\n"
+              "var top = Top()\nobject Num {\n    var r: Int\n    init() { self.r = 0 }\n}\nvar w = Num()\n",
+              "top.ws[1]", "Wide", "v.total()", "top.ws[1].v", "top.ws[1].r += 100"),
+    "alone": ("object Num {\n    var r: Int\n    init() { self.r = 0 }\n}\nvar w = Num()\n"
+              "func make(r: Int) -> @T { return @V }\nvar u: @T = make(3)\n",
+              "u", "@T", "@R(v)", "u", "w.r += 100"),
+    "implementor": ("interface Shape {\n    readonly func total() -> Int\n    func put()\n}\n"
+                    "object Num {\n    var r: Int\n    init() { self.r = 0 }\n}\nvar w = Num()\n"
+                    "object Dot impl Shape {\n    var n: Int\n    init(n: Int) { self.n = n }\n"
+                    "    readonly func total() -> Int { return self.n }\n    func put() {}\n}\n"
+                    "object Wide impl Shape {\n    var r: Int\n    var v: @T\n    init(r: Int) {\n        self.r = r\n"
+                    "        self.v = @V\n    }\n    readonly func total() -> Int { return @R(self.v) * 10 + self.r }\n"
+                    "    func put() {\n        self.r += 100\n        @W(self.v)\n    }\n}\n"
+                    "var ss: [Shape] = [Dot(1), Wide(3)]\nval dot: Shape = Dot(2)\n",
+                    "ss[1]", "Shape", "v.total()", None, "w.r += 1"),
+}
+
+# (an implementor kept behind a pointer, and one in a variable)
+ORDER_GIVEN["implementor_large"] = tuple(
+    part.replace("    var v: @T\n", "    var v: @T\n" + "".join("    var %s: Int\n" % p for p in PAD))
+        .replace("        self.v = @V\n", "        self.v = @V\n" + "".join("        self.%s = 0\n" % p for p in PAD))
+    if part else part for part in ORDER_GIVEN["implementor"])
+for size in ("", "_large"):
+    g = ORDER_GIVEN["implementor" + size]
+    ORDER_GIVEN["variable" + size] = (g[0].replace("val dot: Shape = Dot(2)", "var one: Shape = Wide(3)"), "one") + g[2:]
+
+
+def order_program(kind, given, way, late=False):
+    before, typ, made, read, write = ORDER_KINDS[kind]
+    decls, lent, ptype, total, place, number = ORDER_GIVEN[given]
+    glob, told, waits = ORDER_WAYS[way]
+    if place is None:
+        # (the element is changed where it is, by a method)
+        body = "    %s.put()\n" % lent
+        decls = decls.replace("@W(self.v)", write.replace("@", "self.v"))
+    else:
+        body = "    %s\n    %s\n" % (number, write.replace("@", place))
+
+    def fill(text):
+        for name in ("self.v", "v"):
+            text = text.replace("@R(%s)" % name, "(%s)" % read.replace("@", name))
+        return text.replace("@T", typ).replace("@V", made)
+
+    out = ORDER_HEAD + before + fill(decls) + "func sink(n: Int) {}\n" + glob + "\n"
+    out += "func write() {\n%s}\n" % body
+    out += "func run() {\n    spawn(\"writer\") {\n        write()\n        %s\n    }\n}\n" % told
+    out += "func reads(v: %s) -> Int { return %s }\n" % (fill(ptype), fill(total))
+    if late:
+        out += "func waits() -> Int {\n    run()\n    %s\n    return 0\n}\n" % waits
+        out += "func two(v: %s, n: Int) -> Int { return %s + n }\n" % (fill(ptype), fill(total))
+        call = "two(%s, waits())" % lent
+    else:
+        out += "func go(v: %s) -> Int {\n    run()\n    %s\n    return %s\n}\n" % (fill(ptype), waits, fill(total))
+        call = "go(%s)" % lent
+    out += "func main() {\n    println(\"direct {reads(%s)}\")\n    println(\"callee {%s}\")\n" % (lent, call)
+    out += "    println(\"end\")\n}\n"
+    return out
+
+
+def order_cells():
+    for name, (text, prints) in ORDER_PROGRAMS.items():
+        yield name, text, "prints"
+    for given in ORDER_GIVEN:
+        for kind in ORDER_KINDS:
+            if given == "alone" and kind in ORDER_LENT:
+                continue
+            yield "order_lock_%s_%s" % (given, kind), order_program(kind, given, "lock"), "run"
+    for way in ORDER_WAYS:
+        for given in ORDER_GIVEN:
+            for kind in (("list", "box", "map", "ifaces") if not given.endswith("_large") else ("list", "ifaces")):
+                if given == "alone" and kind in ORDER_LENT:
+                    continue
+                if way != "lock":
+                    yield "order_%s_%s_%s" % (way, given, kind), order_program(kind, given, way), "run"
+                yield "order_%s_later_%s_%s" % (way, given, kind), order_program(kind, given, way, True), "run"
 
 
 # What a lock guards is shared by everybody who holds the lock, a call that
@@ -2319,6 +2692,7 @@ def cells():
             yield "gap_%s_issue_%d" % (name, GAP_PROGRAMS[name][0]), gap_program(name), "gap"
     yield from task_cells()
     yield from lock_cells()
+    yield from order_cells()
     for size in SIZES:
         for way in WAYS:
             for place in WAY_PLACES:
@@ -2367,6 +2741,11 @@ def run_cell(ironc, work, cell, valgrind, release):
     out = r.stdout.splitlines()
     if valgrind and (r.returncode == 77 or "Invalid " in r.stderr):
         return name, False, "memory error:\n" + r.stderr
+    if want == "prints":
+        ok = r.returncode == 0 and r.stdout == ORDER_PROGRAMS[name][1]
+        return name, ok, "prints what it must" if ok else (
+            "must print\n%s\nand did this (exit %d):\n%s%s" % (
+                ORDER_PROGRAMS[name][1], r.returncode, r.stdout, r.stderr))
     if want == "gap":
         ok = (r.returncode == 0 and len(out) == 3 and out[0].startswith("direct ") and
               out[1].startswith("callee ") and out[1] != "callee " + out[0][len("direct "):] and
@@ -2425,7 +2804,8 @@ def main():
         i += 1
     todo = [c for c in cells() if only is None or only in c[0]]
     # (The known gaps and the ways are few and are always run.)
-    few = [c for c in todo if c[0].startswith(("gap_", "around_", "way_", "selflend_", "task_", "lock_"))]
+    few = [c for c in todo if c[0].startswith(("gap_", "around_", "way_", "selflend_", "task_", "lock_")) or
+           c[2] == "prints"]
     todo = few + [c for c in todo if c not in few][::stride]
     if listing:
         for name, _, want in todo:
