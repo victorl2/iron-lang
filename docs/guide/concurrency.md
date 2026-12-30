@@ -51,7 +51,10 @@ no page 9
 ## Channels
 
 - `Channel[Int](8)` holds up to 8 values. `send` waits while it is full, `recv` while it is empty.
-- There is no `close`, no `select` and no receive that does not wait. Tell each reader to stop with a value that means "end".
+- <!-- unreleased -->`ch.close()` says that no more values come. `ch.next()` gives a `T?`: `null` once the channel is closed and empty. Close when nobody sends any more: `send` on a closed channel stops the program, and so does `recv` when nothing is left. There is no `select` and no receive that does not wait.<!-- /unreleased --><!-- released: There is no `close`, no `select` and no receive that does not wait. Tell each reader to stop with a value that means "end". -->
+<!-- unreleased -->
+- To stop a reader from outside, start it in a `TaskGroup` and let it use `recv_or_stop()`: [cancellation](cancellation.md).
+<!-- /unreleased -->
 - `recv` moves the value out. Send a list with `ch.send(xs.copy())` or `ch.send(xs.take())`.
 
 A worker pool:
@@ -93,6 +96,45 @@ func main() {
 ```
 
 `results` holds all ten values here. With fewer places the workers would wait for a reader that is itself waiting for them: read the results before you await the workers, or make room for all.
+
+<!-- unreleased -->
+The same without a value that means "end": the jobs are closed when all are sent, and the results when the workers are done.
+
+```iron
+func work(jobs: Channel[Int], results: Channel[Int]) {
+    while true {
+        val n = jobs.next()
+        if n == null { return }
+        results.send(n * n)
+    }
+}
+
+func main() {
+    val jobs = Channel[Int](4)
+    val results = Channel[Int](10)
+    var workers: [Task[Void]] = []
+    for i in range(3) {
+        val w = spawn("worker") { work(jobs, results) }
+        workers.push(w.take())
+    }
+    for n in range(10) { jobs.send(n) }
+    jobs.close()
+    while workers.len() > 0 { await workers.pop() }
+    results.close()
+    var total = 0
+    while true {
+        val r = results.next()
+        if r == null { break }
+        total += r
+    }
+    println("{total}")
+}
+```
+
+```output
+285
+```
+<!-- /unreleased -->
 
 ## Locks and atomics
 

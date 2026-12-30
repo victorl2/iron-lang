@@ -1,0 +1,49 @@
+-- Where raylib takes a set of flags the binding takes a list (#1997): the
+-- hints of a window, its state, and the gestures to look for. That a list of
+-- gestures is looked for is in tests/unit/test_raylib_shims.c, which has
+-- touches of its own.
+
+import raylib
+
+func state(what: String) {
+    println("{what}: resizable {Window.is_state(ConfigFlags.WINDOW_RESIZABLE)} topmost {Window.is_state(ConfigFlags.WINDOW_TOPMOST)} always run {Window.is_state(ConfigFlags.WINDOW_ALWAYS_RUN)}")
+}
+
+func main() -> Int32 {
+    Window.set_trace_log_level(TraceLogLevel.WARNING)
+    Window.set_config_flags([])
+    Window.set_config_flags([ConfigFlags.WINDOW_RESIZABLE, ConfigFlags.WINDOW_ALWAYS_RUN])
+    Window.init(Int32(320), Int32(240), "flags").expect("Window.init")
+    Window.set_target_fps(Int32(60))
+    state("asked for before the window")
+    Window.clear_state([ConfigFlags.WINDOW_RESIZABLE, ConfigFlags.WINDOW_ALWAYS_RUN])
+    state("both cleared")
+    Window.set_state([ConfigFlags.WINDOW_TOPMOST, ConfigFlags.WINDOW_RESIZABLE])
+    state("two set")
+    Window.set_state([])
+    Window.clear_state([])
+    state("empty lists")
+    Window.clear_state([ConfigFlags.WINDOW_TOPMOST])
+    state("one cleared")
+
+    Gestures.set_enabled([Gesture.DRAG, Gesture.TAP])
+    Gestures.set_enabled([])
+    println("a tap: {Gestures.is_detected(Gesture.TAP)}")
+
+    -- The layout of a nine-patch is a value of its enum.
+    val image = Image.color(Int32(9), Int32(9), WHITE)
+    val texture = image.to_texture().expect("the texture")
+    image.unload()
+    val area = Rectangle(Float32(0.0), Float32(0.0), Float32(9.0), Float32(9.0))
+    val patch_info = NPatchInfo(area, Int32(3), Int32(3), Int32(3), Int32(3), NPatchLayout.THREE_PATCH_HORIZONTAL)
+    Draw.begin()
+    Draw.clear(BLACK)
+    texture.draw_n_patch(patch_info, Rectangle(Float32(10.0), Float32(10.0), Float32(60.0), Float32(9.0)), Vector2.zero(), Float32(0.0), RED)
+    Draw.end()
+    val shot = Window.load_image_from_screen().expect("the screen")
+    println("three patches wide: inside {shot.get_color(Int32(40), Int32(14)).r} outside {shot.get_color(Int32(80), Int32(14)).r}")
+    shot.unload()
+    texture.unload()
+    Window.close()
+    return Int32(0)
+}

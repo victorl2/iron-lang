@@ -45,15 +45,25 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 
-struct Iron_BorrowSummaries;
+struct Iron_BorrowResult;
+struct Iron_MayResult;
 
 /* Returns the capabilities of the package's functions, for
- * `--report-caps` (arena-owned); NULL when nothing was analyzed. */
+ * `--report-caps` (arena-owned); NULL when nothing was analyzed. When
+ * iron_may_request asked for it (analyzer/may.h), `*may` is what they may
+ * allocate and what may stop them, over the same graph; NULL otherwise. */
 Iron_CapsResult *iron_effects_check(Iron_Program *program,
                                     Iron_Scope *global_scope,
-                                    const struct Iron_BorrowSummaries *calls,
+                                    const struct Iron_BorrowResult *borrow,
                                     Iron_Arena *arena,
                                     Iron_DiagList *diags,
-                                    const _Atomic bool *cancel_flag);
+                                    const _Atomic bool *cancel_flag,
+                                    struct Iron_MayResult **may);
+
+/* For check_ifaces.c: which files write a closure that owns a value whose end
+ * runs a block. The end of any function value may be the end of one of them.
+ * Asked for before the check, and good until it is asked for again. */
+void iron_effects_note_closures(bool on);
+const char *const *iron_effects_closure_files(int *count);
 
 #endif /* IRON_EFFECTS_H */

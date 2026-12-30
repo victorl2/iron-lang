@@ -1,28 +1,44 @@
-0
-false
-false
+Decode
+Decode
+Decode
 good/font.ttf: 3 glyphs
 good/font.otf: 2 glyphs
-bad/text.ttf: 0 glyphs
-bad/glyph_of_itself.ttf: 0 glyphs
-bad/glyph_past_the_end.ttf: 0 glyphs
-bad/no_glyphs_asked_for.ttf: 0 glyphs
-bad/no_first_move.otf: 0 glyphs
-good/page.png: true true 16x8
-good/picture.qoi: true true 4x4
-good/dxt1_levels.dds: true true 8x8
-good/rgba_levels.dds: true true 4x4
-bad/header_only.dds: false false 0x0
-bad/short_pixels.dds: false false 0x0
-bad/levels_missing.dds: false false 0x0
-bad/product_leaves_int.dds: false false 0x0
-bad/header_only.qoi: false false 0x0
-bad/huge.qoi: false false 0x0
-good/sixteen_bits.wav: true 256 true 256
-good/sixty_four_bits.wav: true 128 true 128
-good/tone.qoa: true 100 true 100
-bad/no_frames.wav: false 0 false 0
-bad/claims_more.wav: true 16 true 16
-bad/nine_channels.qoa: false 0 false 0
-bad/long_frame.qoa: false 0 false 0
-bad/no_frame.qoa: false 0 false 0
+bad/text.ttf: Decode
+bad/glyph_of_itself.ttf: Decode
+bad/glyph_past_the_end.ttf: Decode
+bad/no_glyphs_asked_for.ttf: Decode
+bad/no_first_move.otf: Decode
+good/page.png: 16x8 16x8
+good/picture.qoi: 4x4 4x4
+good/dxt1_levels.dds: 8x8 8x8
+good/rgba_levels.dds: 4x4 4x4
+bad/header_only.dds: Decode Decode
+bad/short_pixels.dds: Decode Decode
+bad/levels_missing.dds: Decode Decode
+bad/product_leaves_int.dds: Decode Decode
+bad/header_only.qoi: Decode Decode
+bad/huge.qoi: Decode Decode
+good/sixteen_bits.wav: 256 256
+good/sixty_four_bits.wav: 128 128
+good/tone.qoa: 100 100
+bad/no_frames.wav: Decode Decode
+bad/claims_more.wav: 16 16
+bad/nine_channels.qoa: Decode Decode
+bad/long_frame.qoa: Decode Decode
+bad/no_frame.qoa: Decode Decode
+good/tone.ogg: 400 400
+bad/comments_missing.ogg: Decode Decode
+bad/many_comments.ogg: Decode Decode
+good/adpcm.wav: 1012 1012
+bad/rate_of_4_ghz.ogg: 400 Decode
+bad/rate_of_4_ghz.wav: Decode Decode
+good/song.mod: 30227 30227
+good/starts_again.mod: 2887 2887
+bad/one_byte.mod: Decode Decode
+bad/pattern_200.mod: Decode Decode
+good/linear.xm: 38070 38070
+good/amiga.xm: 38540 38540
+bad/sixty_bytes.xm: Decode Decode
+bad/no_channels.xm: Decode Decode
+bad/pattern_missing.xm: Decode Decode
+bad/many_positions.xm: Decode Decode

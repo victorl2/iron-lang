@@ -4,6 +4,7 @@ that is not (#3371). Files only: nothing is measured here."""
 import copy
 import json
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ import capture  # noqa: E402
 import gates  # noqa: E402
 import stats  # noqa: E402
 import suites  # noqa: E402
+import threads  # noqa: E402
 import validate_receipts  # noqa: E402
 
 RESULTS = os.path.join(BENCH, "results")
@@ -137,6 +139,34 @@ class Method(unittest.TestCase):
         for _, files in suites.HOT_PATHS.values():
             for name in files:
                 self.assertTrue(os.path.exists(os.path.join(BENCH, "..", "..", name)), name)
+
+    def test_the_result_line_of_a_program_with_threads(self):
+        line = "note\nRESULT workload=s2 runtime=iron ops=75024 elapsed_ns=12 p99_ns=0 checksum=7\n"
+        other = line.replace("iron", "go").replace("elapsed_ns=12", "elapsed_ns=99")
+        self.assertEqual(threads.same_work(threads.result(line)), threads.same_work(threads.result(other)))
+        self.assertNotEqual(threads.same_work(threads.result(line)), threads.same_work(threads.result(line.replace("75024", "75023"))))
+        for text in ("", "elapsed_ns=12\n"):
+            with self.assertRaises(ValueError):
+                threads.result(text)
+
+    def test_the_counts_of_two_kinds_of_cores_are_added_as_they_are(self):
+        def counters(*reads):
+            pipes = [os.pipe() for _ in reads]
+            for (_, write), values in zip(pipes, reads):
+                os.write(write, struct.pack("QQQ", *values))
+                os.close(write)
+            return [read for read, _ in pipes]
+        # A thread that ran a quarter of its time on the other kind of core.
+        self.assertEqual(threads._read_counters(counters((750, 100, 75), (250, 100, 25))), 1000)
+        # One kind: the counter shared its place with another.
+        self.assertEqual(threads._read_counters(counters((500, 100, 50))), 1000)
+        self.assertEqual(threads._read_counters(counters((0, 100, 0))), 0)
+
+    def test_the_processors_of_a_list(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
+            f.write("0-2,8,10-11\n")
+            f.flush()
+            self.assertEqual(threads._cpu_list(f.name), [0, 1, 2, 8, 10, 11])
 
     def test_every_workload_has_the_three_sides(self):
         for name, suite in suites.SUITES.items():

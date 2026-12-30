@@ -17,6 +17,7 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 /* ── Configuration ───────────────────────────────────────────────────────── */
 
@@ -620,6 +621,12 @@ static void write_file(const Loaded *l, const Iron_BorrowResult *result, Iron_Ar
         return;
     }
     fprintf(stderr, "Updated %s: %d contract%s\n", l->display, count, count == 1 ? "" : "s");
+}
+
+bool iron_borrow_contracts_compare(void) {
+    for (int k = 0; g_loaded && k < g_loaded_count; k++)
+        if (g_loaded[k].usable || (g_loaded[k].own && g_update)) return true;
+    return false;
 }
 
 void iron_borrow_contracts_check(Iron_Program *program, const Iron_BorrowResult *result,

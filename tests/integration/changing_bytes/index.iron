@@ -1,0 +1,43 @@
+-- A byte of a view is the index of a list, an array and a bounded vector,
+-- read and written, while the byte changes from 1 to 200 (flip.c). Each
+-- access either is the one the byte 1 names or stops the program: one that
+-- checks the 1 and uses the 200 reads or writes outside the list.
+extern func flipRound(step: Int)
+extern func flipArm(byte: *unchecked UInt8, to: Int)
+extern func flipDisarm()
+extern func flipEnd(right: Bool)
+
+func read_list(table: [Int], bytes: Bytes, from: Int) -> Int {
+    val part = bytes.slice(from, bytes.len())
+    return table[Int(part[0])]
+}
+
+func read_fixed(table: [Int; 4], bytes: Bytes, from: Int) -> Int {
+    val part = bytes.slice(from, bytes.len())
+    return table[Int(part[0])]
+}
+
+func write_list(var table: [Int], bytes: Bytes, from: Int) {
+    val part = bytes.slice(from, bytes.len())
+    table[Int(part[0])] = 9
+}
+
+func write_fixed(var table: [Int; 4], bytes: Bytes, from: Int) {
+    val part = bytes.slice(from, bytes.len())
+    table[Int(part[0])] = 9
+}
+
+//iron:noborrow: The byte is changed behind the back of the program, which is what is tested.
+func main() {
+    var list = [7, 7, 7, 7]
+    var fixed: [Int; 4] = [7, 7, 7, 7]
+    val bytes: [UInt8] = [UInt8(0), UInt8(1)]
+    flipRound(1)
+    flipArm(Ptr.of(bytes[1]), 200)
+    val a = read_list(list, bytes, 1)
+    val b = read_fixed(fixed, bytes, 1)
+    write_list(list, bytes, 1)
+    write_fixed(fixed, bytes, 1)
+    flipDisarm()
+    flipEnd(a == 7 and b == 7 and list[1] == 9 and fixed[1] == 9)
+}

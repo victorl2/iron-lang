@@ -1,0 +1,182 @@
+-- regex_engine.iron -- the engine of the regex module (#3396):
+-- regex_parse.iron reads a pattern, regex_program.iron compiles it,
+-- regex_search.iron searches with it, and a RegexEngine is one compiled
+-- pattern that any number of tasks may search with at once.
+
+-- Where a cache is kept between searches; null before the first one.
+//iron:caps none
+nocopy object RegexPlace {
+    val cache: Mutex[shared RegexCache?]
+    val pattern: String
+    val bytes: Bool
+}
+
+-- The place that is used first: its cache is made with the pattern.
+//iron:caps none
+nocopy object RegexFirst {
+    val cache: Mutex[shared RegexCache]
+}
+
+-- A compiled pattern. A search needs
+-- working memory (RegexCache), and that is kept for the next one: eight
+-- places, so that as many tasks can search at once without waiting. One more
+-- task makes its own and drops it.
+//iron:caps none
+nocopy object RegexEngine {
+    val pattern: String
+    val bytes: Bool
+    val groups: Int
+    val names: String           -- of the groups in turn, a comma before each
+    val busy: AtomicInt         -- bit i: place i is taken
+    val first: shared RegexFirst
+    val place1: shared RegexPlace
+    val place2: shared RegexPlace
+    val place3: shared RegexPlace
+    val place4: shared RegexPlace
+    val place5: shared RegexPlace
+    val place6: shared RegexPlace
+    val place7: shared RegexPlace
+}
+
+func _rx_place(pattern: String, bytes: Bool) -> shared RegexPlace {
+    val none: shared RegexCache? = null
+    return shared RegexPlace(Mutex(none), pattern, bytes)
+}
+
+func _rx_new(pattern: String, bytes: Bool) -> Result[shared RegexEngine, RegexError] {
+    var tree = RegexTree(bytes)
+    val root = tree.parse(pattern)
+    if root >= 0 {
+        val first = shared RegexCache(tree, root, pattern.byte_len())
+        if tree.error == 0 {
+            val program = shared RegexEngine(pattern, bytes, tree.groups, ",".join(tree.names), AtomicInt.new(0),
+                                              shared RegexFirst(Mutex(first)), _rx_place(pattern, bytes), _rx_place(pattern, bytes), _rx_place(pattern, bytes),
+                                              _rx_place(pattern, bytes), _rx_place(pattern, bytes), _rx_place(pattern, bytes), _rx_place(pattern, bytes))
+            return Result.Ok(program)
+        }
+    }
+    if tree.error == 1 { return Result.Err(RegexError.Invalid(tree.error_at, tree.error_text)) }
+    if tree.error == 2 { return Result.Err(RegexError.Unsupported(tree.error_at, tree.error_text)) }
+    return Result.Err(RegexError.TooLarge(tree.error_at, tree.error_text))
+}
+
+-- One more of a pattern that has been compiled before.
+func _rx_new_cache(pattern: String, bytes: Bool) -> shared RegexCache {
+    var tree = RegexTree(bytes)
+    val root = tree.parse(pattern)
+    return shared RegexCache(tree, root, pattern.byte_len())
+}
+
+func _rx_answer_apart(pattern: String, bytes: Bool, text: Bytes, q: RegexQuery, var out: [Int]) -> (Bool, Int, Int) {
+    val c = _rx_new_cache(pattern, bytes)
+    return c.answer(text, q, out)
+}
+
+func _rx_answer_first(p: shared RegexFirst, text: Bytes, q: RegexQuery, var out: [Int]) -> (Bool, Int, Int) {
+    val g = p.cache.lock()
+    return g.get().answer(text, q, out)
+}
+
+func _rx_span_first(p: shared RegexFirst, text: Bytes, after: Bool, start: Int, end: Int) -> (Bool, Int, Int) {
+    val g = p.cache.lock()
+    return g.get().span(text, after, start, end)
+}
+
+func _rx_answer_at(p: shared RegexPlace, text: Bytes, q: RegexQuery, var out: [Int]) -> (Bool, Int, Int) {
+    val g = p.cache.lock()
+    val kept = g.get()
+    if kept != null { return kept.answer(text, q, out) }
+    val made = _rx_new_cache(p.pattern, p.bytes)
+    g.set(made)
+    return made.answer(text, q, out)
+}
+
+patch object RegexEngine {
+    static func compile(pattern: String, bytes: Bool) -> Result[shared RegexEngine, RegexError] {
+        return _rx_new(pattern, bytes)
+    }
+
+    readonly func ask(text: Bytes, q: RegexQuery, var out: [Int]) -> (Bool, Int, Int) {
+        while true {
+            val busy = self.busy.get()
+            val at = (~busy).trailing_zeros()
+            if at >= 8 { break }
+            if not self.busy.compare_and_set(busy, busy | (1 << at)) { continue }
+            var answer = (false, 0, 0)
+            if at == 0 {
+                answer = _rx_answer_first(self.first, text, q, out)
+            } elif at == 1 {
+                answer = _rx_answer_at(self.place1, text, q, out)
+            } elif at == 2 {
+                answer = _rx_answer_at(self.place2, text, q, out)
+            } elif at == 3 {
+                answer = _rx_answer_at(self.place3, text, q, out)
+            } elif at == 4 {
+                answer = _rx_answer_at(self.place4, text, q, out)
+            } elif at == 5 {
+                answer = _rx_answer_at(self.place5, text, q, out)
+            } elif at == 6 {
+                answer = _rx_answer_at(self.place6, text, q, out)
+            } else {
+                answer = _rx_answer_at(self.place7, text, q, out)
+            }
+            self.busy.add(-(1 << at))
+            return answer
+        }
+        return _rx_answer_apart(self.pattern, self.bytes, text, q, out)
+    }
+
+    -- The span of one match.
+    readonly func span(text: Bytes, after: Bool, start: Int, end: Int) -> RegexMatch? {
+        -- With no other search under way the first place is free.
+        if self.busy.compare_and_set(0, 1) {
+            val (found, from, to) = _rx_span_first(self.first, text, after, start, end)
+            self.busy.add(-1)
+            if not found { return null }
+            return RegexMatch(from, to)
+        }
+        var none: [Int] = []
+        val (found, from, to) = self.ask(text, RegexQuery(after, start, end, 2, false, false), none)
+        if not found { return null }
+        return RegexMatch(from, to)
+    }
+
+    -- The slots of one match, or of every one; no slots without a match.
+    readonly func slots(text: Bytes, start: Int, groups: Bool, every: Bool) -> [Int] {
+        var out: [Int] = []
+        var n = 2
+        if groups { n = 2 * self.groups + 2 }
+        val (found, from, to) = self.ask(text, RegexQuery(false, start, 0, n, every, false), out)
+        if found and out.len() == 0 {
+            out.push(from)
+            out.push(to)
+        }
+        return out
+    }
+
+    -- The spans or the slots of every match; `slowly` by the simulation
+    -- alone, which tests compare the automaton with.
+    readonly func every(text: Bytes, start: Int, groups: Bool, slowly: Bool) -> [Int] {
+        var out: [Int] = []
+        var n = 2
+        if groups { n = 2 * self.groups + 2 }
+        self.ask(text, RegexQuery(false, start, 0, n, true, slowly), out)
+        return out
+    }
+
+    readonly func is_match(text: Bytes) -> Bool {
+        var none: [Int] = []
+        val (found, _, _) = self.ask(text, RegexQuery(false, 0, 0, 0, false, false), none)
+        return found
+    }
+
+    -- The number of the group `name`, -1 when the pattern has none.
+    readonly func group_index(name: String) -> Int {
+        var number = 0
+        for one in self.names.split(",") {
+            if number > 0 and one == name { return number }
+            number += 1
+        }
+        return -1
+    }
+}

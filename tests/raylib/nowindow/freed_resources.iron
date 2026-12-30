@@ -17,7 +17,7 @@ func close(wave: Wave) {
 }
 
 func load() -> Wave {
-    return Wave.load("tests/assets/bounce.wav")
+    return Wave.load("tests/assets/bounce.wav").expect("Wave.load")
 }
 
 func main() -> Int32 {
@@ -36,18 +36,16 @@ func main() -> Int32 {
         println("{img.width}x{img.height} {img.is_valid()}")
         img.unload()
         img = Image.color(Int32(4), Int32(4), WHITE)
-        println("{img.load_colors().len()}")
+        println("{img.load_colors().expect("load_colors").len()}")
         img.unload()
-        -- A load that failed has nothing to free, however often it is asked.
-        val missing = Wave.load("no/such/file.wav")
-        missing.unload()
-        missing.unload()
+        -- A load that failed has nothing to free.
+        println("{Wave.load("no/such/file.wav").is_err()}")
     }
     if c == "drawn_in_place" {
         -- The drawing methods change the pixels where they are.
         val img = Image.color(Int32(4), Int32(4), WHITE)
         val same = img.draw_pixel(Int32(1), Int32(1), RED)
-        println("{img.load_colors()[5].g} {same.load_colors()[5].g}")
+        println("{img.load_colors().expect("load_colors")[5].g} {same.load_colors().expect("load_colors")[5].g}")
         same.unload()
         println("{img.is_valid()}")
     }
@@ -72,8 +70,8 @@ func main() -> Int32 {
     if c == "replaced" {
         val img = Image.color(Int32(64), Int32(64), WHITE)
         val small = img.resize_nn(Int32(2), Int32(2))
-        println("{small.load_colors().len()}")
-        println("{img.load_colors().len()}")
+        println("{small.load_colors().expect("load_colors").len()}")
+        println("{img.load_colors().expect("load_colors").len()}")
     }
     if c == "in_a_field" {
         val clip = Clip(load())

@@ -30,7 +30,9 @@ NAMESPACES = {"Window", "Audio", "Files", "Random", "Text", "Draw", "Keyboard",
 
 
 def stubs(source):
-    """(object, function, [parameter declarations], static) for every stub."""
+    """(object, function, [parameter declarations], static, stub) for every
+    function; one written in Iron is not a stub, but is what calls the private
+    stubs."""
     found = []
     obj = None
     lines = [re.sub(r"\s--.*$", "", line) for line in source.split("\n")]
@@ -49,7 +51,7 @@ def stubs(source):
         if not m or obj is None:
             continue
         text = line
-        while not text.rstrip().endswith("}"):
+        while not text.rstrip().endswith(("}", "{")):
             text += " " + lines[i].strip()
             i += 1
         start = text.index("(", m.start()) + 1
@@ -67,13 +69,16 @@ def stubs(source):
                 cur += ch
         if cur.strip():
             params.append(cur.strip())
-        found.append((obj, m.group(2), params, m.group(1) == "static "))
+        found.append((obj, m.group(2), params, m.group(1) == "static ",
+                      text.rstrip().endswith("{}")))
     return found
 
 
 def probe_program(found):
     out = ["import raylib", ""]
-    for n, (obj, name, params, static) in enumerate(found):
+    # A program cannot name what starts with `_`.
+    public = [f[:4] for f in found if not f[1].startswith("_")]
+    for n, (obj, name, params, static) in enumerate(public):
         args = ", ".join(p.split(":")[0].strip() for p in params)
         if static or obj in NAMESPACES:
             decl, call = params, f"{obj}.{name}({args})"
@@ -82,7 +87,7 @@ def probe_program(found):
         out.append(f"func probe_{n}({', '.join(decl)}) {{\n    {call}\n}}")
     # A function that is named is kept, and with it the stub it calls.
     out.append("func main() -> Int32 {")
-    out += [f"    val f{n} = probe_{n}" for n in range(len(found))]
+    out += [f"    val f{n} = probe_{n}" for n in range(len(public))]
     out += ["    return Int32(0)", "}", ""]
     return "\n".join(out)
 
@@ -133,7 +138,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="iron-raylib-sig-") as work:
         with open(os.path.join(work, "probe.iron"), "w", encoding="utf-8") as f:
             f.write(probe_program(found))
-        run = subprocess.run([ironc, "build", "--emit-c", "probe.iron"], cwd=work,
+        run = subprocess.run([ironc, "build", "--borrow-check=off", "--emit-c", "probe.iron"], cwd=work,
                              capture_output=True, text=True,
                              encoding="utf-8", errors="replace")
         generated = os.path.join(work, ".iron-build", "probe.c")
@@ -157,7 +162,8 @@ def main():
 
     failures = []
     names = set()
-    for obj, name, _, _ in found:
+    found = [f for f in found if f[4]]
+    for obj, name, _, _, _ in found:
         c_name = f"Iron_{obj.lower()}_{name}"
         names.add(c_name)
         if c_name not in emitted:

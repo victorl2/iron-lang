@@ -215,3 +215,119 @@ patch object IO {
     static func _write_stdout(s: String) -> Int {}
     static func _write_stderr(s: String) -> Int {}
 }
+
+-- A file whose bytes are read where the system keeps them, without a copy
+-- (manual 9.5.3). `open` gives it behind a `shared` handle, which tasks may
+-- hold, and the file is unmapped when the last reference ends.
+--
+-- The mapping is read-only. Another program that writes the file can change
+-- the bytes under a view, except on Windows, where the system keeps writers
+-- out, and in a `snapshot`: a changed byte can make a result wrong and can
+-- never make the program read or write outside its values. `check` and
+-- `close` say whether the file changed. A read past the end of a file that
+-- was cut meanwhile stops the program with a message that names the file.
+-- To have text, copy it: `String.from_utf8(file.bytes().slice(a, b))`.
+//iron:caps io
+nocopy object MappedFile {
+    -- The runtime's record of the mapping (iron_io_map.h).
+    val map: Int
+
+    init(map: Int) { self.map = map }
+
+    drop { MappedFile._release(self.map) }
+}
+
+patch object MappedFile {
+    -- Maps the file `path`, all of it. The file must exist; one that is
+    -- empty has empty bytes. A pipe, a device and a file of /proc cannot be
+    -- mapped (IOError.Unsupported). On Windows, IOError.PermissionDenied
+    -- when another program has the file open to write.
+    //iron:caps io
+    static func open(path: String) -> Result[shared MappedFile, IOError] {
+        val map = MappedFile._open(path, false)
+        if map == 0 { return Result.Err(__io_error(path)) }
+        return Result.Ok(shared MappedFile(map))
+    }
+
+    -- Maps the file as it is now: a clone of it that no other program can
+    -- reach, so its bytes never change. The clone shares the blocks of the
+    -- file and takes no time that grows with its size. It is made in the
+    -- directory of the file, which the program must be able to write, and is
+    -- gone with the last reference. IOError.Unsupported where the file system
+    -- does not clone; it does on APFS, btrfs and XFS.
+    //iron:caps io
+    static func snapshot(path: String) -> Result[shared MappedFile, IOError] {
+        val map = MappedFile._open(path, true)
+        if map == 0 { return Result.Err(__io_error(path)) }
+        return Result.Ok(shared MappedFile(map))
+    }
+
+    -- The number of bytes, which is the size of the file when it was mapped.
+    //iron:caps none
+    readonly func len() -> Int { return MappedFile._size(self.map) }
+
+    -- The path the file was opened with.
+    //iron:caps none
+    readonly func path() -> String { return MappedFile._path(self.map) }
+
+    -- All of the bytes, lent. After `close` it is a panic.
+    //iron:lends
+    readonly func bytes() -> Bytes { return MappedFile._bytes(self.map) }
+
+    -- IOError.Changed when the file has another size or another time of
+    -- modification than when it was mapped, IOError.Closed after `close`.
+    -- Always Ok for a snapshot. A change that the system gives the same time
+    -- (two writes within a few milliseconds) and that keeps the size is not
+    -- seen.
+    //iron:caps io
+    readonly func check() -> Result[Void, IOError] {
+        if MappedFile._check(self.map) != 0 { return Result.Err(MappedFile._error(self.map)) }
+        return Result.Ok()
+    }
+
+    -- Ends the use of the file: the answer of `check`, and `bytes` lends
+    -- nothing after it. Views that were lent stay as they are, and the file
+    -- is unmapped when the last reference ends. A second close does nothing.
+    //iron:caps io
+    readonly func close() -> Result[Void, IOError] {
+        if MappedFile._close(self.map) != 0 { return Result.Err(MappedFile._error(self.map)) }
+        return Result.Ok()
+    }
+
+    -- Tells the system that the file will be read from its start to its
+    -- end, so that it reads ahead further.
+    //iron:caps io
+    readonly func read_in_order() { MappedFile._advise(self.map, 0, MappedFile._size(self.map), 0) }
+
+    -- Brings the bytes [from, to) into the memory of the program now, with
+    -- one call of the system and not one for every few pages. What is
+    -- outside the file does not count.
+    //iron:caps io
+    readonly func preload(from: Int, to: Int) { MappedFile._advise(self.map, from, to, 1) }
+
+    -- Gives the memory of the bytes [from, to) back to the system before the
+    -- file is unmapped. They can be read again, which costs what the first
+    -- read did.
+    //iron:caps io
+    readonly func unload(from: Int, to: Int) { MappedFile._advise(self.map, from, to, 2) }
+
+    //iron:caps io
+    static func _error(map: Int) -> IOError { return __io_error(MappedFile._path(map)) }
+
+    //iron:caps io
+    static func _open(path: String, snapshot: Bool) -> Int {}
+    //iron:caps none
+    static func _size(map: Int) -> Int {}
+    //iron:caps none
+    static func _path(map: Int) -> String {}
+    //iron:lends
+    static func _bytes(map: Int) -> Bytes {}
+    //iron:caps io
+    static func _check(map: Int) -> Int {}
+    //iron:caps io
+    static func _close(map: Int) -> Int {}
+    //iron:caps io
+    static func _advise(map: Int, from: Int, to: Int, what: Int) {}
+    //iron:caps none
+    static func _release(map: Int) {}
+}

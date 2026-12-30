@@ -25,9 +25,15 @@
 #include "runtime/iron_panic.h"
 #include "diagnostics/diagnostics.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+  #include <io.h>
+#else
+  #include <unistd.h>
+#endif
 
 /* Panic diagnostics must be writable without allocating, including when the
  * original failure was an allocation failure. Preserve UTF-8 bytes verbatim. */
@@ -62,15 +68,31 @@ static int s_iron_panic_format = 0;
  * iron_current_dropping_type: set by codegen alongside iron_in_destructor so
  *   iron_panic_destructor_aborted can name the type being dropped.
  * iron_init_cleanup_top: LIFO linked-list head for partial-init cleanup entries;
- *   each self.field assignment in an init body pushes an entry; on panic,
- *   iron_init_cleanup_run_and_clear walks LIFO calling each drop_fn. */
+ *   the first store of a self.field in an init body pushes the entry the
+ *   frame of the init has for it, and the init puts the head back on return;
+ *   on panic, iron_init_cleanup_run_and_clear pops each and calls drop_fn. */
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct {
+    const char *cause, *file, *rule;
+    int line;
+} PanicTl;
+_Static_assert(sizeof(PanicTl) <= sizeof(IronTlPanic), "fits");
+#define PANIC_TL ((PanicTl *)(void *)&iron_tl()->panic)
+#define s_dtor_cause (PANIC_TL->cause)
+#define s_dtor_file  (PANIC_TL->file)
+#define s_dtor_rule  (PANIC_TL->rule)
+#define s_dtor_line  (PANIC_TL->line)
+#else
 _Thread_local IronInitCleanupEntry *iron_init_cleanup_top = NULL;
 _Thread_local bool iron_in_destructor = false;
+#endif
 
 /* A panic raised while a destructor runs is reported as "destructor
  * panicked" with the type being destroyed; the panic that caused it and
  * where it was raised go on the lines after it. */
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local const char *s_dtor_cause;
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
@@ -81,10 +103,12 @@ __attribute__((noreturn))
 #endif
 static void iron_destructor_panic_rule(const char *cause, const char *file, int line,
                                        const char *rule);
+#ifndef IRON_TASKS_VIRTUAL
 static _Thread_local const char *s_dtor_file;
 static _Thread_local int s_dtor_line;
 static _Thread_local const char *s_dtor_rule;
 _Thread_local const char *iron_current_dropping_type = NULL;
+#endif
 
 /* ── Borrow audit (iron_runtime.h) ─────────────────────────────────────── */
 static const IronBorrowAudit *s_audit;
@@ -342,8 +366,10 @@ void iron_panic_index_oob_unchecked(const char *site_file, int site_line,
  * Text channel:  iron: index out of bounds
  *                  site: <file>:<line>
  *                  index: <I> bound: <B> */
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local const char *iron_list_call_file = NULL;
 _Thread_local int         iron_list_call_line = 0;
+#endif
 
 void iron_panic_index_oob(const char *site_file, int site_line,
                           int64_t index, int64_t bound) {
@@ -563,27 +589,30 @@ void iron_panic_no_window(const char *call) {
     abort();
 }
 
-/* A FilePathList read or unloaded after Files.unload_list or
- * Files.unload_dropped freed its paths (#1945).
- * JSON channel:  {"panic":"unloaded_list","call":"FilePathList.get"}
- * Text channel:  iron: FilePathList.get on a list of paths that was unloaded
- *                  hint: ... */
-void iron_panic_unloaded_list(const char *call) {
+/* A format of Text.format_* that does not take the value (#1888): the
+ * program wrote it, and printf would read an argument that is not there.
+ * JSON channel:  {"panic":"text_format","call":"Text.format_i","format":"%s"}
+ * Text channel:  iron: Text.format_i with a format that does not take an Int32
+ *                  format: %s */
+void iron_panic_text_format(const char *call, const char *takes, const char *format) {
     fflush(stdout);  /* the program's earlier output comes first */
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     const char *name = call ? call : "<unknown>";
     if (iron_in_destructor) {
-        iron_destructor_panic("a use of a list of paths that was unloaded", name, 0);
+        iron_destructor_panic("a format that does not take the value", name, 0);
         /* noreturn: abort() inside */
     }
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"unloaded_list\",\"call\":", stderr);
+        fputs("{\"panic\":\"text_format\",\"call\":", stderr);
         write_json_string(name);
+        fputs(",\"format\":", stderr);
+        write_json_string(format);
         fputs("}\n", stderr);
     } else {
-        fprintf(stderr, "iron: %s on a list of paths that was unloaded\n", name);
-        fputs("  hint: unload the list once, after its last use; "
-              "a path that get() returned stays valid\n", stderr);
+        fprintf(stderr, "iron: %s with a format that does not take %s\n", name, takes);
+        fprintf(stderr, "  format: %s\n", format);
+        fputs("  hint: a format has at most one conversion, of the value's type; "
+              "%% is the percent sign\n", stderr);
     }
     fflush(stdout);
     fflush(stderr);
@@ -596,6 +625,84 @@ void iron_panic_unloaded_list(const char *call) {
  * JSON channel:  {"panic":"filehandle_negative","operation":"read_at","argument":"offset","value":N}
  * Text channel:  iron: FileHandle.read_at with a negative offset
  *                  offset: <N> */
+/* One text of a signal handler, by write() alone. */
+static void put_raw(const char *text) {
+    size_t left = strlen(text);
+    while (left > 0) {
+#ifdef _WIN32
+        int put = _write(2, text, (unsigned)left);
+#else
+        ssize_t put = write(2, text, left);
+        if (put < 0 && errno == EINTR) continue;
+#endif
+        if (put <= 0) return;
+        text += put;
+        left -= (size_t)put;
+    }
+}
+
+static void put_raw_json(const char *text) {
+    put_raw("\"");
+    for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+        static const char hex[] = "0123456789abcdef";
+        char one[7] = { (char)*p, 0 };
+        if (*p == '"' || *p == '\\') {
+            one[0] = '\\';
+            one[1] = (char)*p;
+        } else if (*p < 0x20) {
+            memcpy(one, "\\u00", 4);
+            one[4] = hex[*p >> 4];
+            one[5] = hex[*p & 15];
+        }
+        put_raw(one);
+    }
+    put_raw("\"");
+}
+
+/* (No flush of stdout: the read may have happened inside a call of the C
+ * library that holds its lock.) */
+void iron_panic_mapped_file_read(const char *path, int64_t at, bool shorter) {
+    char digits[24];
+    char *number = digits + sizeof digits - 1;
+    *number = '\0';
+    uint64_t left = (uint64_t)at;
+    do { *--number = (char)('0' + left % 10); } while ((left /= 10) != 0);
+    if (s_iron_panic_format == 1) {
+        put_raw("{\"panic\":\"mapped_file_read\",\"path\":");
+        put_raw_json(path);
+        put_raw(",\"at\":");
+        put_raw(number);
+        put_raw(shorter ? ",\"shorter\":true}\n" : ",\"shorter\":false}\n");
+    } else {
+        put_raw(shorter ? "iron: a mapped file became shorter while it was read: "
+                        : "iron: a mapped file could not be read: ");
+        put_raw(path);
+        put_raw("\n  byte ");
+        put_raw(number);
+        put_raw(shorter ? " is past its end now: another program cut the file (MappedFile.snapshot\n"
+                          "  maps a copy of its own where the file system can clone, and FileHandle\n"
+                          "  reads give an error instead)\n"
+                        : ": the system reports an error of the device\n");
+    }
+    abort();
+}
+
+void iron_panic_mapped_file_closed(const char *path) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) iron_destructor_panic("MappedFile.bytes() after close()", path, 0);
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"mapped_file_closed\",\"path\":", stderr);
+        write_json_string(path);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: MappedFile.bytes() after close(): %s\n", path);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 void iron_panic_filehandle_argument(const char *operation, const char *what, int64_t value) {
     fflush(stdout);  /* the program's earlier output comes first */
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
@@ -725,26 +832,28 @@ void iron_panic_read_range(const char *what, int64_t value) {
 
 /* A raylib call that is given a list of bytes shorter than what raylib
  * reads from it (#1942): raylib takes a pointer and computes the size from
- * the texture, so the shim compares the two before the call.
+ * the texture, so the shim compares the two before the call. `pixels` is
+ * false for the bytes of a uniform (#1888; "panic":"short_list").
  * JSON channel:  {"panic":"short_pixels","call":"Texture.update","need":N,"have":M}
  * Text channel:  iron: Texture.update needs N bytes of pixels, and the list has M
  *                  hint: ... */
-void iron_panic_short_pixels(const char *call, int64_t need, int64_t have) {
+void iron_panic_short_pixels(const char *call, bool pixels, int64_t need, int64_t have) {
     fflush(stdout);  /* the program's earlier output comes first */
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     const char *name = call ? call : "<unknown>";
     if (iron_in_destructor) {
-        iron_destructor_panic("a list of pixels shorter than the texture needs", name, 0);
+        iron_destructor_panic("a list shorter than what is read from it", name, 0);
         /* noreturn: abort() inside */
     }
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"short_pixels\",\"call\":", stderr);
+        fprintf(stderr, "{\"panic\":\"%s\",\"call\":", pixels ? "short_pixels" : "short_list");
         write_json_string(name);
         fprintf(stderr, ",\"need\":%lld,\"have\":%lld}\n", (long long)need, (long long)have);
     } else {
-        fprintf(stderr, "iron: %s needs %lld bytes of pixels, and the list has %lld\n",
-                name, (long long)need, (long long)have);
-        fputs("  hint: the list holds width x height pixels in the texture's format; "
+        fprintf(stderr, "iron: %s needs %lld bytes%s, and the list has %lld\n",
+                name, (long long)need, pixels ? " of pixels" : "", (long long)have);
+        if (pixels)
+            fputs("  hint: the list holds width x height pixels in the texture's format; "
               "Color.pixel_data_size(width, height, format) is that number of bytes\n", stderr);
     }
     fflush(stdout);
@@ -800,6 +909,68 @@ void iron_panic_rectangle_outside(const char *call, bool whole, int64_t x, int64
     abort();
 }
 
+/* An index, an offset or a count given to a raylib call, outside the range
+ * it must lie in (#1888). `high` below `low` is a range with nothing in it.
+ * JSON channel:  {"panic":"argument_range","call":"Touch.get_position","argument":"index","value":N,"low":0,"high":7}
+ * Text channel:  iron: Touch.get_position with index outside 0 to 7
+ *                  index: <N> */
+void iron_panic_argument_range(const char *call, const char *what, int64_t value, int64_t low, int64_t high) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *name = call ? call : "<unknown>";
+    const char *argument = what ? what : "argument";
+    if (iron_in_destructor) {
+        iron_destructor_panic("a call with an argument out of range", name, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"argument_range\",\"call\":", stderr);
+        write_json_string(name);
+        fputs(",\"argument\":", stderr);
+        write_json_string(argument);
+        fprintf(stderr, ",\"value\":%lld,\"low\":%lld,\"high\":%lld}\n",
+                (long long)value, (long long)low, (long long)high);
+    } else {
+        if (high >= low)
+            fprintf(stderr, "iron: %s with %s outside %lld to %lld\n", name, argument,
+                    (long long)low, (long long)high);
+        else
+            fprintf(stderr, "iron: %s with %s, where there is nothing to choose from\n", name, argument);
+        fprintf(stderr, "  %s: %lld\n", argument, (long long)value);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* A rectangle that has no pixel on the image it is taken from (#1888).
+ * JSON channel:  {"panic":"rectangle_beside","call":"Image.crop","rectangle":"9,9 4x4","size":[8,8]}
+ * Text channel:  iron: Image.crop: the rectangle 9,9 4x4 has no pixel on the image (8x8) */
+void iron_panic_rectangle_beside(const char *call, double x, double y, double width, double height,
+                                 int64_t in_width, int64_t in_height) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *name = call ? call : "<unknown>";
+    char rectangle[128];
+    snprintf(rectangle, sizeof rectangle, "%g,%g %gx%g", x, y, width, height);
+    if (iron_in_destructor) {
+        iron_destructor_panic("a rectangle that has no pixel on the image", name, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"rectangle_beside\",\"call\":", stderr);
+        write_json_string(name);
+        fprintf(stderr, ",\"rectangle\":\"%s\",\"size\":[%lld,%lld]}\n", rectangle,
+                (long long)in_width, (long long)in_height);
+    } else {
+        fprintf(stderr, "iron: %s: the rectangle %s has no pixel on the image (%lldx%lld)\n",
+                name, rectangle, (long long)in_width, (long long)in_height);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A shift by a negative count. Counts of the operand's width or more are
  * defined (<< gives 0, >> the sign fill); a negative count is a bug.
  * JSON channel:  {"panic":"negative_shift","site":{...},"count":N}
@@ -820,6 +991,65 @@ void iron_panic_negative_shift(const char *site_file, int site_line, int64_t cou
     } else {
         fputs("iron: shift by a negative count\n", stderr);
         fprintf(stderr, "  site: %s:%d\n  count: %lld\n", sf, site_line, (long long)count);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* `v` as a value of the integer type named `type`: "Int8" keeps 8 bits,
+ * "Int" and "UInt" all 64. */
+static uint64_t overflow_operand(const char *type, uint64_t v) {
+    const char *digits = type + strcspn(type, "0123456789");
+    int width = *digits ? atoi(digits) : 64;
+    if (width >= 64) return v;
+    v &= (UINT64_C(1) << width) - 1;
+    if (type[0] != 'U' && (v >> (width - 1))) v |= ~((UINT64_C(1) << width) - 1);
+    return v;
+}
+
+const char *iron_int_overflow_text(char *buf, size_t size, char op, const char *type,
+                                   uint64_t left, uint64_t right) {
+    if (op == '+') left -= right;
+    else if (op == '-') left += right;
+    left = overflow_operand(type, left);
+    right = overflow_operand(type, right);
+    char l[32], r[32];
+    if (type[0] == 'U') {
+        snprintf(l, sizeof(l), "%llu", (unsigned long long)left);
+        snprintf(r, sizeof(r), "%llu", (unsigned long long)right);
+    } else {
+        snprintf(l, sizeof(l), "%lld", (long long)left);
+        snprintf(r, sizeof(r), "%lld", (long long)right);
+    }
+    if (op == 'n') snprintf(buf, size, l[0] == '-' ? "-(%s) does not fit in %s"
+                                                   : "-%s does not fit in %s", l, type);
+    else snprintf(buf, size, "%s %c %s does not fit in %s", l, op, r, type);
+    return buf;
+}
+
+/* An integer result that does not fit in its type (--check-overflow, #3613).
+ * JSON channel:  {"panic":"integer_overflow","site":{...},"operation":"..."}
+ * Text channel:  iron: integer overflow
+ *                  site: <file>:<line>
+ *                  operation: 250 + 10 does not fit in UInt8 */
+void iron_panic_int_overflow(const char *site_file, int site_line, char op, const char *type,
+                             uint64_t left, uint64_t right) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("integer overflow", site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    char text[128];
+    iron_int_overflow_text(text, sizeof(text), op, type, left, right);
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"integer_overflow\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"operation\":\"%s\"}\n", text);
+    } else {
+        fputs("iron: integer overflow\n", stderr);
+        fprintf(stderr, "  site: %s:%d\n  operation: %s\n", sf, site_line, text);
     }
     fflush(stdout);
     fflush(stderr);
@@ -1017,6 +1247,28 @@ void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t c
     abort();
 }
 
+void iron_panic_channel_closed(const char *site_file, int site_line, bool send) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *what = send ? "send on a closed channel" : "recv on a closed channel that is empty";
+    if (iron_in_destructor) {
+        iron_destructor_panic(what, site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fprintf(stderr, "{\"panic\":\"channel_closed\",\"call\":\"%s\",\"site\":", send ? "send" : "recv");
+        write_json_site(sf, site_line);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: %s\n  site: %s:%d\n", what, sf, site_line);
+        fputs(send ? "  close a channel when nobody sends on it any more\n"
+                   : "  next() gives null when no more items come\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A ranked lock taken while the thread holds one whose rank is not higher
  * (#3344): the order in which the program takes its locks is not the one
  * the ranks say, and with another thread in the other order both could wait
@@ -1192,18 +1444,20 @@ void iron_panic_trap_signal(const char *signal_name, long error_code, const char
     abort();
 }
 
-/* Phase 24 DROP-04 (Plan 24-03): partial-init cleanup helpers.
+/* The fields an `init` has stored, dropped when the rest of it panics.
  *
- * iron_init_cleanup_register: push a cleanup entry (stack-allocated by caller)
- *   onto the TLS linked list head; O(1) linked-list push.
- * iron_init_cleanup_run_and_clear: walk LIFO calling each drop_fn(field_ptr),
- *   then unconditionally reset iron_init_cleanup_top = NULL (Pitfall 5:
- *   ALWAYS reset even on success path to avoid stale entries leaking
- *   across Unity test harness runs). */
+ * iron_init_cleanup_register: link an entry of the init's frame into the
+ *   thread's list. The entry is zero until then; one that is linked already
+ *   (the field is stored again) stays where it is.
+ * iron_init_cleanup_run_and_clear: drop the field of every entry, the last
+ *   one first. Each entry leaves the list before its drop runs, so that a
+ *   drop block that panics itself goes on with the rest and does not run
+ *   again; that one is still reported as the panic of a destructor. The
+ *   init puts the list back itself when it returns. */
 void iron_init_cleanup_register(IronInitCleanupEntry *entry,
                                  void (*drop_fn)(void *),
                                  void *field_ptr) {
-    if (!entry) return;
+    if (!entry || entry->field_ptr) return;
     entry->drop_fn   = drop_fn;
     entry->field_ptr = field_ptr;
     entry->prev      = iron_init_cleanup_top;
@@ -1211,15 +1465,15 @@ void iron_init_cleanup_register(IronInitCleanupEntry *entry,
 }
 
 void iron_init_cleanup_run_and_clear(void) {
-    IronInitCleanupEntry *e = iron_init_cleanup_top;
-    while (e) {
-        IronInitCleanupEntry *prev = e->prev;
-        if (e->drop_fn && e->field_ptr) {
-            e->drop_fn(e->field_ptr);
-        }
-        e = prev;
+    bool in_destructor = iron_in_destructor;
+    const char *dropping = iron_current_dropping_type;
+    while (iron_init_cleanup_top) {
+        IronInitCleanupEntry *e = iron_init_cleanup_top;
+        iron_init_cleanup_top = e->prev;
+        if (e->drop_fn && e->field_ptr) e->drop_fn(e->field_ptr);
     }
-    iron_init_cleanup_top = NULL;  /* Pitfall 5: ALWAYS reset */
+    iron_in_destructor = in_destructor;
+    iron_current_dropping_type = dropping;
 }
 
 /* Phase 24 DROP-04 (Plan 24-03): panicking destructor abort.
@@ -1427,6 +1681,29 @@ void iron_lent_value_null_panic(void) {
     abort();
 }
 
+/* reverse() or sort() of an array of fixed size while a call has one of its
+ * elements where it is (#3153): the call would go on with another one. */
+void iron_elem_moved_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("array reversed or sorted while a call that uses one of its elements is running", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"array_element_moved\"}\n", stderr);
+    } else {
+        fputs("iron: array reversed or sorted while a call that uses one of its elements is running\n", stderr);
+        fputs("  a method called on the element, or a call given it as a `var` or a pointer\n"
+              "  argument, is still running and would go on with another element; reverse\n"
+              "  or sort the array after the call returns, or give the call a copy\n"
+              "  (`var v = array[i].copy()`)\n", stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* An optional place was left null while a call given the address of the
  * value in it was running (#2336): a method that changes its receiver, or
  * a `var` parameter. */
@@ -1438,7 +1715,8 @@ void iron_opt_pinned_panic(void) {
      * vector written over the vector or over what it lies in. */
     if (iron_opt_pinned_was_moved()) {
         /* The element is still there, in another slot (#3000):
-         * `remove(j)` or `insert(j, v)` before it. */
+         * `remove(j)` or `insert(j, v)` before it, `reverse()` or `sort()`
+         * (#3160). */
         if (iron_in_destructor) {
             iron_destructor_panic_rule("an element moved in its bounded vector while a call that uses it is running", NULL, 0, "B3");
         }
@@ -1448,8 +1726,8 @@ void iron_opt_pinned_panic(void) {
             fputs("iron: an element moved in its bounded vector while a call that uses it is running\n", stderr);
             fputs("  a method called on the element, or a call given it as a `var` or a pointer\n"
                   "  argument, is still running; an element before it cannot be removed or\n"
-                  "  inserted until the call returns (bind the value first: `val v = vector[i]`,\n"
-                  "  or change the vector afterwards)\n", stderr);
+                  "  inserted, nor the vector reversed or sorted, until the call returns (bind\n"
+                  "  the value first: `val v = vector[i]`, or change the vector afterwards)\n", stderr);
         }
         iron_borrow_audit_note(NULL, 0, "B3");
         fflush(stdout);
@@ -1501,7 +1779,9 @@ typedef struct {
     bool        done;     /* released: nothing in it may be assigned */
 } EndingValue;
 
+#ifndef IRON_TASKS_VIRTUAL
 _Thread_local bool iron_ending_on = false;
+#endif
 /* The values being ended, outermost first, and among them the parts that
  * have ended of the ones still open. One thread uses it. */
 static EndingValue *s_ending = NULL;
@@ -1692,36 +1972,40 @@ void iron_view_pinned_panic(void) {
     abort();
 }
 
+/* The list is pinned only because one of its elements, or an interface
+ * value in one, was lent by value (#2310): no pointer into it exists,
+ * and the list may grow, so the text says what it may not do. */
+void iron_list_lent_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("list changed while one of its elements is lent by value", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"list_element_lent\"}\n", stderr);
+    } else {
+        fputs("iron: list changed while one of its elements is lent by value\n", stderr);
+        fputs("  a call that was given an element of the list by value, or a value kept in\n"
+              "  one of its elements, or a `match` on the type of one, is still running;\n"
+              "  the list can grow, and other elements can be inserted and removed, but\n"
+              "  it cannot be cleared, replaced or freed until that is done, and a list\n"
+              "  kept in columns (`layout: soa`) cannot change at all (give the call a\n"
+              "  copy, `f(xs[i].copy())`, to change the list freely under it)\n", stderr);
+    }
+    iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
+                           iron_list_call_line, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A list whose element is borrowed by a call in progress was grown past its
  * capacity, shrunk or freed (#543). */
 void iron_list_pinned_panic(const void *buf) {
     if (buf && iron_view_is_pinned(buf) && !iron_builder_is_pinned(buf)) iron_view_pinned_panic();
+    if (buf && iron_list_is_grow_pinned(buf) && !iron_list_is_pinned_hard(buf)) iron_list_lent_panic();
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
-    /* The list is pinned only because one of its elements, or an interface
-     * value in one, was lent by value (#2310): no pointer into it exists,
-     * and the list may grow, so the text says what it may not do. */
-    if (buf && iron_list_is_grow_pinned(buf) && !iron_list_is_pinned_hard(buf)) {
-        if (iron_in_destructor) {
-            iron_destructor_panic_rule("list changed while one of its elements is lent by value", NULL, 0, "B3");
-        }
-        if (s_iron_panic_format == 1) {
-            fputs("{\"panic\":\"list_element_lent\"}\n", stderr);
-        } else {
-            fputs("iron: list changed while one of its elements is lent by value\n", stderr);
-            fputs("  a call that was given an element of the list by value, or a value kept in\n"
-                  "  one of its elements, or a `match` on the type of one, is still running;\n"
-                  "  the list can grow, and other elements can be inserted and removed, but\n"
-                  "  it cannot be cleared, replaced or freed until that is done, and a list\n"
-                  "  kept in columns (`layout: soa`) cannot change at all (give the call a\n"
-                  "  copy, `f(xs[i].copy())`, to change the list freely under it)\n", stderr);
-        }
-        iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
-                               iron_list_call_line, "B3");
-        fflush(stdout);
-        fflush(stderr);
-        abort();
-    }
     if (iron_in_destructor) {
         iron_destructor_panic_rule("list changed while a pointer to one of its elements is in use", NULL, 0, "B3");
     }
@@ -1732,7 +2016,8 @@ void iron_list_pinned_panic(const void *buf) {
         fputs("  a call that received a pointer into the list, a method called on one of\n"
               "  its elements, a for loop over the list or a match arm that reads the payload\n"
               "  of one of its elements is still running; the list cannot grow past its\n"
-              "  capacity, lose elements or be freed until it is done\n"
+              "  capacity, lose elements or be freed until it is done, nor be reversed or\n"
+              "  sorted while a call has one of its elements\n"
               "  (a list, a map or a set given to a call, and every one owned by a value\n"
               "  given to a call, is held the same way while the other arguments of the\n"
               "  call are evaluated and while the call runs)\n", stderr);

@@ -17,6 +17,26 @@
  * inside a lambda, a spawn or a parallel `for` belong to the function they
  * are written in.
  *
+ * Code without an Iron body in this build (the runtime, C, a library read
+ * from its stub) has no calls to follow, so a call to it is taken to run
+ * what it is given (#3355): the function an argument names, or every
+ * function a value of the argument's type may be. What counts is the
+ * parameter as declared: code that is given a value of a type parameter
+ * cannot call it (`push`, `Channel.send`). The receiver is an argument, and
+ * so is a value whose `drop` a library runs. An interface value needs no
+ * such rule: a library's interface has no implementor outside it (E0339).
+ * A function whose value is taken also counts against `fully_verified` of
+ * the function that takes it, as a lambda written there does: C may keep
+ * it, and a library may give it to its user. Strict mode reports calls, and
+ * does not report that.
+ *
+ * A global whose type leads to a function hands that function to whoever
+ * names the global (#3420). The functions of a program are all in view, so a
+ * call through a function value finds them without that. The ones inside a
+ * library are not: its stub states above each such global whether every
+ * function it may hold is fully verified, and here the global is a unit of
+ * its own, a source of function values like a function whose value is taken.
+ *
  * Calls the compiler inserts are followed too. A `to_string()` of an
  * interpolation and a deferred call are calls in the tree. The others have
  * no node: a `drop` block runs where a value's scope ends or the value is
@@ -32,10 +52,17 @@
  *
  * Nothing here is cached: it reads only stamps and is one walk of each
  * body. E0381 is not a property of the function's own body, so it does not
- * change its stamp and is not part of a stored result (borrow_cache.h). */
+ * change its stamp and is not part of a stored result (borrow_cache.h). One
+ * E0381 is a property of the body and is stored with its result: a call the
+ * operand rule can show neither right nor wrong (iron_borrow_call_unproved).
+ * It is reported there, and here the function is one that is not verified
+ * for those that call it. */
 
+#include "analyzer/analyzer.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_alloc.h"
+#include "analyzer/borrow_contract.h"
+#include "analyzer/borrow_ratchet.h"
 #include "analyzer/borrow_entry.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
@@ -55,7 +82,16 @@ typedef struct {
     int              value_arity; /* >= 0: through a function value of that many parameters */
     bool             implicit;    /* the compiler inserts the call for a value of this type */
     bool             iface;       /* through an interface: every implementor is a target */
+    int              given_to;    /* the unit without a body the call gives the target to, or -1 */
 } Site;
+
+/* A call through a function value with an argument that holds code: it
+ * hands that over when the function called turns out to have no body. */
+typedef struct {
+    int              unit;
+    const Iron_Node *call;
+    const Iron_Type *callee;
+} OpenGive;
 
 typedef struct {
     int unit;
@@ -65,6 +101,19 @@ typedef struct {
 /* The walk of the types a value holds (type_units). */
 typedef struct { const Iron_Type *type; bool key; } HeldType;   /* key: of a Map or a Set */
 typedef struct { const Iron_Type *type; int how; } MetType;
+
+/* A type and the functions a value of it leads to (callable_in). */
+typedef struct {
+    int  *arities;   /* stb_ds */
+    bool  handle;    /* through a handle or a pointer: others may share what holds one */
+} Callable;
+
+/* A global that holds a function (#3420). */
+typedef struct {
+    const Iron_Node *decl;
+    int              unit;    /* its initializer, or a unit of this pass */
+    bool             far;     /* of a library read from its stub */
+} Holder;
 
 typedef struct {
     Iron_BorrowResult          *result;
@@ -85,36 +134,57 @@ typedef struct {
     /* Blocks of library types, stated by their stub: units count, count+1, … */
     Iron_BorrowFunc *stub_units;                             /* stb_ds */
     struct { const char *key; int *value; }      *key_blocks; /* type name -> hash, equals */
+    struct { const Iron_Type *key; Callable value; } *callable;  /* type -> callable_in */
+    Holder                      *holders;     /* stb_ds */
+    struct { const Iron_Node *key; int value; } *holder_of;   /* global -> holders */
+    int                        **names_held;  /* per unit, stb_ds: the holders of this program it names */
+    OpenGive                    *open_gives;  /* stb_ds */
+    Iron_BorrowEdge **taken;       /* per unit, stb_ds: the functions whose value it takes */
     /* For dropping run-time checks (#1133): the unit starts a task (a
      * `spawn`, a parallel `for`), or calls a built-in function whose
      * signature can carry a pointer, a handle, a list or a function. */
     bool *starts_task;   /* stb_ds, per unit */
     bool *rough_builtin; /* stb_ds, per unit */
+    /* Only whether a kept function reaches a standard library body that was
+     * set aside (stdlib_reach.h) is asked: a unit that was not is no target
+     * and no source. The walk is the same, so the answer is. */
+    bool  only_elided;
     /* For the view of an entry point (borrow_entry.h), only when a report
      * asked for it. */
     bool              entry;
-    Iron_BorrowEdge **taken;       /* per unit, stb_ds: the functions whose value it takes */
     int             **lambdas;     /* per unit, stb_ds: the parameters of each lambda it writes */
     Iron_Span       **builtin_at;  /* per unit, stb_ds: beside `builtins` */
 } Reach;
 
+/* Is `decl`, a unit of the result, one this walk asks about? */
+static bool asked(const Reach *x, const Iron_Node *decl) {
+    return !x->only_elided || iron_decl_body_elided(decl);
+}
+
 /* reason_message of a unit that stands for the blocks of a type whose stub
  * does not state them. */
 static const char k_blocks_unknown[] = "the stub does not state the blocks of the type";
+
+/* The same of a global whose stub does not state what it holds. */
+static const char k_held_unknown[] = "the stub does not state the functions the global holds";
 
 static int unit_index(Reach *x, const Iron_Node *decl) {
     ptrdiff_t at = decl ? hmgeti(x->unit_of, decl) : -1;
     return at >= 0 ? x->unit_of[at].value : -1;
 }
 
-static void add_target(Site *s, int unit) {
+static void add_target(const Reach *x, Site *s, int unit) {
     if (unit < 0) return;
+    /* Blocks of library types, past the units of the result, have no body. */
+    if (x->only_elided && (unit >= x->result->count || !asked(x, x->result->funcs[unit].decl)))
+        return;
     for (int i = 0; i < (int)arrlen(s->targets); i++)
         if (s->targets[i] == unit) return;
     arrput(s->targets, unit);
 }
 
 static void add_source(Reach *x, int unit, int arity) {
+    if (!asked(x, x->result->funcs[unit].decl)) return;
     for (int i = 0; i < (int)arrlen(x->sources); i++)
         if (x->sources[i].unit == unit && x->sources[i].arity == arity) return;
     ValueSource s = { unit, arity };
@@ -132,13 +202,13 @@ static int decl_arity(const Iron_Node *d) {
 static void add_decl_targets(Reach *x, Site *s, const Iron_Node *decl) {
     int unit = unit_index(x, decl);
     if (unit >= 0) {
-        add_target(s, unit);
+        add_target(x, s, unit);
         return;
     }
     ptrdiff_t at = hmgeti(x->impls, decl);
     if (at < 0) return;
     s->iface = true;
-    for (int i = 0; i < (int)arrlen(x->impls[at].value); i++) add_target(s, x->impls[at].value[i]);
+    for (int i = 0; i < (int)arrlen(x->impls[at].value); i++) add_target(x, s, x->impls[at].value[i]);
 }
 
 /* `obj.f(args)` where `f` is a field that holds a function: the number of
@@ -400,6 +470,273 @@ static bool elide_decl_plain(const Iron_Node *d, bool with_result) {
     return !with_result || !ret || elide_plain(ret);
 }
 
+/* ── Code without a body (#3355) ─────────────────────────────────────────── */
+
+/* No body in this build: the runtime's code, C, or a library function. */
+static bool bodyless(const Iron_BorrowFunc *f) {
+    return f->library || f->stamp == IRON_BORROW_STAMP_FOREIGN;
+}
+
+/* The functions a value of type `first` leads to, through anything,
+ * pointers included, by their number of parameters (stb_ds, kept in `x`):
+ * the code that has the value may call them. A type parameter leads
+ * nowhere. */
+static const int *callable_in(Reach *x, const Iron_Type *first) {
+    if (!first) return NULL;
+    ptrdiff_t at = hmgeti(x->callable, first);
+    if (at >= 0) return x->callable[at].value.arities;
+    int *arities = NULL;
+    bool handle = false;
+    const Iron_Type **todo = NULL;
+    struct { const Iron_Type *key; bool value; } *seen = NULL;
+    #define HELD(t_) do { const Iron_Type *h_ = (t_); \
+        if (h_ && hmgeti(seen, h_) < 0) { hmput(seen, h_, true); arrput(todo, h_); } } while (0)
+    HELD(first);
+    while (arrlen(todo) > 0) {
+        const Iron_Type *t = arrpop(todo);
+        switch ((int)t->kind) {
+            case IRON_TYPE_NULLABLE: HELD(t->nullable.inner); break;
+            case IRON_TYPE_RC:       HELD(t->rc.inner); handle = true; break;
+            case IRON_TYPE_WEAK_RC:  HELD(t->weak_rc.inner); handle = true; break;
+            case IRON_TYPE_PTR:      HELD(t->ptr.pointee); handle = true; break;
+            case IRON_TYPE_ARRAY:    HELD(t->array.elem); break;
+            case IRON_TYPE_VIEW:     HELD(t->view.elem); handle = true; break;
+            case IRON_TYPE_TUPLE:
+                for (int i = 0; i < t->tuple.elem_count; i++) HELD(t->tuple.elem_types[i]);
+                break;
+            case IRON_TYPE_FUNC: {
+                bool known = false;
+                for (int i = 0; i < (int)arrlen(arities) && !known; i++)
+                    known = arities[i] == t->func.param_count;
+                if (!known) arrput(arities, t->func.param_count);
+                /* What it returns is in that code's hands as well. */
+                HELD(t->func.return_type);
+                break;
+            }
+            case IRON_TYPE_ENUM:
+                for (int i = 0; i < t->enu.type_arg_count; i++) HELD(t->enu.type_args[i]);
+                for (int i = 0; t->enu.decl && t->enu.variant_payload_types &&
+                                i < t->enu.decl->variant_count; i++) {
+                    const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
+                    for (int k = 0;
+                         ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
+                        HELD(t->enu.variant_payload_types[i][k]);
+                }
+                break;
+            case IRON_TYPE_OBJECT: {
+                HELD(t->object.elem);
+                HELD(t->object.elem2);
+                const Iron_ObjectDecl *od = t->object.decl;
+                for (int i = 0; od && i < od->field_count; i++) {
+                    const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+                    if (fd) HELD(fd->resolved_type ? fd->resolved_type : fd->field_type_cached);
+                }
+                break;
+            }
+            default: break;
+        }
+    }
+    #undef HELD
+    arrfree(todo);
+    hmfree(seen);
+    Callable c = { arities, handle };
+    hmput(x->callable, first, c);
+    return arities;
+}
+
+/* ── Globals that hold a function (#3420) ────────────────────────────────── */
+
+static const Iron_Type *global_type(const Iron_Node *d) {
+    return d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->declared_type
+                                         : ((const Iron_VarDecl *)d)->declared_type;
+}
+
+static bool is_holder_unit(const Iron_BorrowFunc *f) {
+    return f->library && f->decl &&
+           (f->decl->kind == IRON_NODE_VAL_DECL || f->decl->kind == IRON_NODE_VAR_DECL);
+}
+
+/* Every global whose type leads to a function. One of a library, and one
+ * without an initializer, is a unit of this pass only. */
+static void collect_holders(Reach *x, const Iron_Program *program, Iron_Arena *arena) {
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL)) continue;
+        if (arrlen(callable_in(x, global_type(d))) == 0) continue;
+        bool stub = iron_borrow_is_library_stub(d->span.filename);
+        /* A stub that states no stamps claims nothing. */
+        if (stub && !iron_borrow_stub_states(d)) continue;
+        Holder h = { d, stub ? -1 : unit_index(x, d), stub };
+        if (h.unit < 0) {
+            Iron_BorrowFunc f;
+            memset(&f, 0, sizeof(f));
+            char name[256];
+            const char *own = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->name
+                                                            : ((const Iron_VarDecl *)d)->name;
+            snprintf(name, sizeof(name), "global %s", own ? own : "(tuple)");
+            f.decl = d;
+            f.name = iron_arena_strdup(arena, name, strlen(name));
+            f.file = d->span.filename ? d->span.filename : "";
+            f.line = d->span.line;
+            f.stamp = IRON_BORROW_STAMP_VERIFIED;
+            if (stub) {
+                f.group = IRON_BORROW_GROUP_LIBRARY;
+                f.library = true;
+                if (!iron_borrow_stub_stamp(d, &f.stamp, &f.full)) {
+                    f.stamp = IRON_BORROW_STAMP_VERIFIED;
+                    f.reason_message = k_held_unknown;
+                }
+            }
+            if (arrlenu(x->stub_units) >= (size_t)(INT_MAX - x->result->count))
+                iron_oom_abort("borrow global count");
+            h.unit = x->result->count + (int)arrlen(x->stub_units);
+            arrput(x->stub_units, f);
+        }
+        hmput(x->holder_of, d, (int)arrlen(x->holders));
+        arrput(x->holders, h);
+    }
+}
+
+static void give(Reach *x, const Iron_Node *call, int to, const Iron_Type *t, const Iron_Node *arg);
+
+/* The current unit names the global `d`. */
+static void name_holder(Reach *x, const Iron_Node *d, const Iron_Node *at) {
+    ptrdiff_t k = d ? hmgeti(x->holder_of, d) : -1;
+    if (k < 0) return;
+    const Holder *h = &x->holders[x->holder_of[k].value];
+    if (h->unit == x->cur) return;
+    if (!h->far) {
+        arrput(x->names_held[x->cur], h->unit);
+        return;
+    }
+    const int *arities = callable_in(x, global_type(d));
+    for (int i = 0; i < (int)arrlen(arities); i++) add_source(x, h->unit, arities[i]);
+    Iron_BorrowEdge e = { h->unit, IRON_BORROW_VIA_VALUE, at->span };
+    arrput(x->taken[x->cur], e);
+    /* One that can change (`V = f`, `L.push(f)`, a `var` argument, a handle)
+     * is code without a body that is given a function: the library runs what
+     * it finds there. Every way to change it names it. */
+    if (d->kind == IRON_NODE_VAR_DECL || x->callable[hmgeti(x->callable, global_type(d))].value.handle)
+        give(x, at, h->unit, global_type(d), NULL);
+}
+
+/* Whether a function of the program may give the global another value, or
+ * change what holds the function where it is. */
+static bool holder_changes(Reach *x, const Holder *h) {
+    if (x->callable[hmgeti(x->callable, global_type(h->decl))].value.handle) return true;
+    for (int u = 0; u < x->result->count; u++) {
+        const Iron_BorrowSummary *sm = iron_borrow_summary_of(x->table, x->result->funcs[u].decl);
+        if (!sm) continue;
+        if (sm->writes_globals) return true;
+        for (int i = 0; i < sm->written_global_count; i++)
+            if (sm->written_globals[i].decl == h->decl) return true;
+    }
+    return false;
+}
+
+/* The functions a global of this program may hold besides those of its
+ * initializer: when something may store another one there, every function
+ * whose value is taken, of the same number of parameters. */
+static void close_holders(Reach *x, int **callers) {
+    for (int i = 0; i < (int)arrlen(x->holders); i++) {
+        const Holder *h = &x->holders[i];
+        if (h->far || !holder_changes(x, h)) continue;
+        const int *arities = callable_in(x, global_type(h->decl));
+        for (int k = 0; k < (int)arrlen(x->sources); k++)
+            for (int j = 0; j < (int)arrlen(arities); j++)
+                if (x->sources[k].arity == arities[j] && x->sources[k].unit != h->unit)
+                    arrput(callers[x->sources[k].unit], h->unit);
+    }
+}
+
+/* The current unit gives a value of type `t` to the unit `to`, which has no
+ * body. `arg` is the expression, NULL when there is none to look at. */
+static void give(Reach *x, const Iron_Node *call, int to, const Iron_Type *t, const Iron_Node *arg) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t) return;
+    if (t->kind == IRON_TYPE_FUNC && arg) {
+        const Iron_Node *fn = iron_borrow_function_value(arg);
+        bool lambda = fn && fn->kind == IRON_NODE_LAMBDA;   /* its calls are this unit's own */
+        int unit = lambda ? -1 : unit_index(x, fn);
+        if (lambda || unit >= 0) {
+            if (unit >= 0) {
+                Site s = { call, NULL, -1, false, false, to };
+                add_target(x, &s, unit);
+                arrput(x->sites[x->cur], s);
+            }
+            t = t->func.return_type;
+        }
+    }
+    const int *arities = callable_in(x, t);
+    for (int i = 0; i < (int)arrlen(arities); i++) {
+        Site s = { call, NULL, arities[i], false, false, to };
+        arrput(x->sites[x->cur], s);
+    }
+}
+
+/* What a call of the unit `to`, which has no body, hands it: the arguments,
+ * by the types of the parameters, and the receiver. */
+static void give_arguments(Reach *x, const Iron_Node *call, int to) {
+    const Iron_Node *d = x->result->funcs[to].decl;
+    Iron_Node **args = NULL, **params = NULL;
+    int arg_count = 0, count = 0, recv = 0;
+    if (call->kind == IRON_NODE_CALL) {
+        args = ((const Iron_CallExpr *)call)->args;
+        arg_count = ((const Iron_CallExpr *)call)->arg_count;
+    } else if (call->kind == IRON_NODE_METHOD_CALL) {
+        args = ((const Iron_MethodCallExpr *)call)->args;
+        arg_count = ((const Iron_MethodCallExpr *)call)->arg_count;
+    } else if (call->kind == IRON_NODE_CONSTRUCT) {
+        args = ((const Iron_ConstructExpr *)call)->args;
+        arg_count = ((const Iron_ConstructExpr *)call)->arg_count;
+    }
+    if (d->kind == IRON_NODE_FUNC_DECL) {
+        params = ((const Iron_FuncDecl *)d)->params;
+        count = ((const Iron_FuncDecl *)d)->param_count;
+    } else if (d->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+        params = md->params;
+        count = md->param_count;
+        recv = iron_method_recv_count(md);
+        if (!md->is_static && !md->is_init && !md->is_array_extension && md->owner_sym)
+            give(x, call, to, md->owner_sym->type, NULL);
+    }
+    for (int i = recv; i < count; i++) {
+        const Iron_Param *p = (const Iron_Param *)params[i];
+        if (!p || p->kind != IRON_NODE_PARAM) continue;
+        const Iron_Node *arg = i - recv < arg_count ? args[i - recv] : NULL;
+        const Iron_Type *t = p->resolved_type;
+        if (!t && arg) {
+            /* A type that mentions a type parameter is not resolved
+             * (`f: func(T) -> U` of `map`): a function there is the
+             * argument's type, and anything else is not callable. */
+            const Iron_TypeAnnotation *ann = (const Iron_TypeAnnotation *)p->type_ann;
+            if (ann && ann->kind == IRON_NODE_TYPE_ANNOTATION && ann->is_func)
+                t = ((const Iron_ExprNode *)arg)->resolved_type;
+        }
+        give(x, call, to, t, arg);
+    }
+}
+
+/* After the walk: the calls through a function value that may run a
+ * function without a body (`val f = c_apply`, then `f(g)`). */
+static void close_open_gives(Reach *x) {
+    for (int i = 0; i < (int)arrlen(x->open_gives); i++) {
+        const OpenGive *g = &x->open_gives[i];
+        int to = -1;
+        for (int k = 0; k < (int)arrlen(x->sources) && to < 0; k++)
+            if (x->sources[k].arity == g->callee->func.param_count &&
+                (x->sources[k].unit >= x->result->count ||   /* a library's global */
+                 bodyless(&x->result->funcs[x->sources[k].unit])))
+                to = x->sources[k].unit;
+        if (to < 0) continue;
+        x->cur = g->unit;
+        for (int k = 0; k < g->callee->func.param_count; k++)
+            give(x, g->call, to, g->callee->func.param_types[k], NULL);
+    }
+}
+
 /* An expression of the current unit: the blocks its value may run. One
  * site for each block, at the first expression that has it. */
 static void implicit_site(Reach *x, const Iron_Node *n) {
@@ -419,14 +756,35 @@ static void implicit_site(Reach *x, const Iron_Node *n) {
         at = hmgeti(x->of_type, t);
     }
     int *units = x->of_type[at].value;
-    Site s = { n, NULL, -1, true, false };
+    Site s = { n, NULL, -1, true, false, -1 };
     for (int i = 0; i < (int)arrlen(units); i++) {
         /* A block does not insert itself. */
         if (units[i] == x->cur || hmgeti(x->cur_seen, units[i]) >= 0) continue;
         hmput(x->cur_seen, units[i], true);
-        add_target(&s, units[i]);
+        add_target(x, &s, units[i]);
     }
-    if (arrlen(s.targets) > 0) arrput(x->sites[x->cur], s);
+    if (arrlen(s.targets) == 0) return;
+    arrput(x->sites[x->cur], s);
+    /* The block of a library runs there, with all the value holds. */
+    for (int i = 0; i < (int)arrlen(s.targets); i++) {
+        if (s.targets[i] < x->result->count) continue;
+        const Iron_ObjectDecl *od =
+            (const Iron_ObjectDecl *)x->stub_units[s.targets[i] - x->result->count].decl;
+        for (int k = 0; k < od->field_count; k++) {
+            const Iron_Field *fd = (const Iron_Field *)od->fields[k];
+            if (fd)
+                give(x, n, s.targets[i],
+                     fd->resolved_type ? fd->resolved_type : fd->field_type_cached, NULL);
+        }
+    }
+}
+
+/* A call written in the current unit. */
+static void add_call(Reach *x, Site s) {
+    if (arrlen(s.targets) == 0 && s.value_arity < 0) return;
+    arrput(x->sites[x->cur], s);
+    for (int i = 0; i < (int)arrlen(s.targets); i++)
+        if (bodyless(&x->result->funcs[s.targets[i]])) give_arguments(x, s.call, s.targets[i]);
 }
 
 static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -436,7 +794,7 @@ static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
         (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel))
         x->starts_task[x->cur] = true;
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
-        Site s = { n, NULL, -1, false, false };
+        Site s = { n, NULL, -1, false, false, -1 };
         const Iron_Node *callee = iron_borrow_callee_of(x->table, n);
         if (n->kind == IRON_NODE_CALL) {
             const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
@@ -463,20 +821,27 @@ static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
                            sym->sym_kind == IRON_SYM_PARAM || sym->sym_kind == IRON_SYM_FIELD) {
                     const Iron_Type *t = ((const Iron_ExprNode *)ce->callee)->resolved_type;
                     while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
-                    if (t && t->kind == IRON_TYPE_FUNC) s.value_arity = t->func.param_count;
+                    if (t && t->kind == IRON_TYPE_FUNC) {
+                        s.value_arity = t->func.param_count;
+                        OpenGive g = { x->cur, n, t };
+                        bool holds = false;
+                        for (int i = 0; i < t->func.param_count && !holds; i++)
+                            holds = arrlen(callable_in(x, t->func.param_types[i])) > 0;
+                        if (holds) arrput(x->open_gives, g);
+                    }
                 }
             }
         }
         if (!callee && n->kind == IRON_NODE_METHOD_CALL) s.value_arity = field_call_arity(n);
         if (callee) add_decl_targets(x, &s, callee);
-        if (arrlen(s.targets) > 0 || s.value_arity >= 0) arrput(x->sites[x->cur], s);
+        add_call(x, s);
     } else if (n->kind == IRON_NODE_CONSTRUCT) {
         const Iron_ConstructExpr *ce = (const Iron_ConstructExpr *)n;
         if (!ce->desugared && ce->type_name) {
-            Site s = { n, NULL, -1, false, false };
+            Site s = { n, NULL, -1, false, false, -1 };
             const Iron_Node *init = iron_borrow_init_decl(x->table, ce->type_name, ce->arg_count);
             if (init) add_decl_targets(x, &s, init);
-            if (arrlen(s.targets) > 0) arrput(x->sites[x->cur], s);
+            add_call(x, s);
         }
     } else if (n->kind == IRON_NODE_IDENT) {
         /* A function named anywhere but as the callee: its value is taken. */
@@ -486,11 +851,11 @@ static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
             int unit = unit_index(x, sym->decl_node);
             if (unit >= 0) {
                 add_source(x, unit, decl_arity(sym->decl_node));
-                if (x->entry) {
-                    Iron_BorrowEdge e = { unit, IRON_BORROW_VIA_VALUE, n->span };
-                    arrput(x->taken[x->cur], e);
-                }
+                Iron_BorrowEdge e = { unit, IRON_BORROW_VIA_VALUE, n->span };
+                arrput(x->taken[x->cur], e);
             }
+        } else if (sym && sym->sym_kind == IRON_SYM_VARIABLE) {
+            name_holder(x, sym->decl_node, n);
         }
     } else if (n->kind == IRON_NODE_LAMBDA) {
         add_source(x, x->cur, ((const Iron_LambdaExpr *)n)->param_count);
@@ -549,7 +914,7 @@ static void collect_blocks(Reach *x) {
         const Iron_Node *d = x->result->funcs[u].decl;
         if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
-        if (!md->type_name) continue;
+        if (!md->type_name || !asked(x, d)) continue;
         if (md->is_drop || md->is_copy) {
             ptrdiff_t at = shgeti(x->blocks, md->type_name);
             int *list = at >= 0 ? x->blocks[at].value : NULL;
@@ -694,7 +1059,25 @@ static bool is_assumed(const Iron_BorrowFunc *f) {
  * stub that records no stamp is foreign and claims nothing. */
 static bool reaches_unverified(const Iron_BorrowFunc *f) {
     if (f->stamp == IRON_BORROW_STAMP_UNVERIFIED) return true;
+    /* A call of its own body that nothing shows to be right. */
+    if (f->unproved && f->stamp == IRON_BORROW_STAMP_VERIFIED) return true;
     return f->library && f->stamp != IRON_BORROW_STAMP_FOREIGN && !f->full;
+}
+
+/* The code a function is given to, as the source names it: `map` of a list
+ * is filed under the type "__Array", and a global is a unit "global G". */
+static const char *given_name(const Iron_BorrowFunc *f) {
+    if (strncmp(f->name, "__Array.", 8) == 0) return f->name + 8;
+    return is_holder_unit(f) ? f->name + strlen("global ") : f->name;
+}
+
+/* Why the way ends at `f`: the failure of its body, or the call of it that
+ * nothing shows to be right. 0 for a library function. */
+static int end_reason(const Iron_BorrowFunc *f, Iron_Span *span, const char **message) {
+    bool open = !f->reason_code && f->unproved;
+    *span = open ? f->unproved_span : f->reason_span;
+    *message = open ? f->unproved : f->reason_message;
+    return open ? IRON_ERR_BORROW_STRICT_CALL : f->reason_code;
 }
 
 /* One call in a strict function that can reach a function that is not
@@ -704,15 +1087,33 @@ static void report_strict(const Iron_BorrowFunc *funcs, const Site *s, int targe
     int end = target, steps = 1;
     while (next[end] >= 0) { end = next[end]; steps++; }
     const Iron_BorrowFunc *bad = &funcs[end];
+    Iron_Span why_span;
+    const char *why_message;
+    int why = end_reason(bad, &why_span, &why_message);
 
     char msg[768], label[768], related[640];
     bool inside = bad->library && bad->stamp != IRON_BORROW_STAMP_UNVERIFIED;
     bool unknown = bad->reason_message == k_blocks_unknown;
+    bool held = is_holder_unit(bad);
+    char what[400];
+    if (held)
+        snprintf(what, sizeof(what), "the library's global `%s` holds, %s", bad->name + strlen("global "),
+                 bad->reason_message == k_held_unknown
+                     ? "whose stub does not say whether it is verified"
+                 : inside ? "which can reach code that is not verified"
+                          : "which is not verified");
     bool block = bad->decl && bad->decl->kind == IRON_NODE_OBJECT_DECL;
     if (unknown)
         snprintf(msg, sizeof(msg),
                  "a value used here holds the library type `%s`, whose stub does not say whether "
                  "its `drop`, `copy`, `hash` and `equals` are verified", bad->name);
+    else if (held && end != target)
+        snprintf(msg, sizeof(msg), "`%s` can reach a function %s", funcs[target].name, what);
+    else if (held && s->given_to >= 0) {
+        const char *to = given_name(&funcs[s->given_to]);
+        snprintf(msg, sizeof(msg), "the function given to `%s` here may be one %s", to, what);
+    } else if (held)
+        snprintf(msg, sizeof(msg), "the function value called here may be one %s", what);
     else if (block && s->implicit && end == target)
         snprintf(msg, sizeof(msg),
                  "the compiler runs `%s` of a library type for a value used here, and it %s",
@@ -732,7 +1133,21 @@ static void report_strict(const Iron_BorrowFunc *funcs, const Site *s, int targe
         snprintf(msg, sizeof(msg),
                  "the compiler runs `%s` for a value used here, and it can reach `%s`, which is "
                  "not verified", funcs[target].name, bad->name);
-    else if (s->value_arity >= 0 && end == target)
+    else if (s->given_to >= 0) {
+        const char *to = given_name(&funcs[s->given_to]), *name = funcs[target].name;
+        char how[400], tail[300];
+        const char *and = ", which";
+        if (s->value_arity >= 0) {
+            snprintf(how, sizeof(how), "the function given to `%s` here may be `%s`", to, name);
+        } else {
+            snprintf(how, sizeof(how), "`%s` may call `%s`, which is given to it here", to, name);
+            and = " and";
+        }
+        if (end == target) snprintf(tail, sizeof(tail), "%s is not verified", and);
+        else snprintf(tail, sizeof(tail), "%s can reach `%s`, and that is not verified", and,
+                      bad->name);
+        snprintf(msg, sizeof(msg), "%s%s", how, tail);
+    } else if (s->value_arity >= 0 && end == target)
         snprintf(msg, sizeof(msg),
                  "the function value called here may be `%s`, which is not verified", bad->name);
     else if (s->value_arity >= 0)
@@ -757,9 +1172,9 @@ static void report_strict(const Iron_BorrowFunc *funcs, const Site *s, int targe
             used += (size_t)n;
         }
     }
-    if (bad->reason_code)
-        snprintf(related, sizeof(related), "E%04d: %s", bad->reason_code,
-                 bad->reason_message ? bad->reason_message : "");
+    if (why)
+        snprintf(related, sizeof(related), "E%04d: %s", why,
+                 why_message ? why_message : "");
     Iron_Span none;
     memset(&none, 0, sizeof(none));
     char hint[640];
@@ -767,6 +1182,10 @@ static void report_strict(const Iron_BorrowFunc *funcs, const Site *s, int targe
         snprintf(hint, sizeof(hint),
                  "the stub of `%s` was written by a compiler that did not record them: build "
                  "the library again with this one", bad->name);
+    else if (held && bad->reason_message == k_held_unknown)
+        snprintf(hint, sizeof(hint),
+                 "the stub was written by a compiler that did not record it: build the library "
+                 "again with this one");
     else if (bad->library)
         snprintf(hint, sizeof(hint),
                  "`%s` comes from a library stub: run `--report-borrow` on the library to see "
@@ -780,14 +1199,14 @@ static void report_strict(const Iron_BorrowFunc *funcs, const Site *s, int targe
      * not shown: say it in words as well. */
     char note[900];
     note[0] = '\0';
-    if (bad->reason_code)
+    if (why)
         snprintf(note, sizeof(note), "`%s` fails at %s:%u: %s (E%04d)", bad->name, bad->file,
-                 (unsigned)bad->reason_span.line,
-                 bad->reason_message ? bad->reason_message : "", bad->reason_code);
+                 (unsigned)why_span.line,
+                 why_message ? why_message : "", why);
     iron_diag_emit_labeled(diags, arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_STRICT_CALL,
                            s->call->span, msg, label[0] ? label : NULL,
-                           bad->reason_code ? bad->reason_span : none,
-                           bad->reason_code ? related : NULL, note[0] ? note : NULL, hint);
+                           why ? why_span : none,
+                           why ? related : NULL, note[0] ? note : NULL, hint);
 }
 
 /* `a` calls `b` calls `c`: the shortest way from `u` to a function that is
@@ -806,9 +1225,14 @@ static const char *path_text(const Iron_BorrowFunc *funcs, int u, const int *nex
         end = at;
     }
     const Iron_BorrowFunc *bad = &funcs[end];
-    if (bad->reason_code && used + 32 < sizeof(buf))
-        snprintf(buf + used, sizeof(buf) - used, " (E%04d at %s:%u)", bad->reason_code, bad->file,
-                 (unsigned)bad->reason_span.line);
+    Iron_Span why_span;
+    const char *why_message;
+    int why = end_reason(bad, &why_span, &why_message);
+    /* The function itself: a call of its own body. */
+    if (end == u) used += (size_t)snprintf(buf, sizeof(buf), "%.900s", bad->name);
+    if (why && used + 32 < sizeof(buf))
+        snprintf(buf + used, sizeof(buf) - used, " (E%04d at %s:%u)", why, bad->file,
+                 (unsigned)why_span.line);
     return iron_arena_strdup(arena, buf, strlen(buf));
 }
 
@@ -863,6 +1287,7 @@ static const char *elide_why_unclean(const Iron_BorrowFunc *f, bool task, bool b
     if (f->stamp == IRON_BORROW_STAMP_VOUCHED) return "vouched";
     if (f->incomplete) return "its analysis did not finish";
     if (f->stamp != IRON_BORROW_STAMP_VERIFIED) return "not verified";
+    if (f->unproved) return "a call in it may replace what it uses";
     if (task) return "starts a task";
     if (builtin) return "calls a built-in function that handles pointers, handles, lists or functions";
     return NULL;
@@ -912,9 +1337,9 @@ static void compute_elidable(Reach *x, Iron_BorrowFunc *funcs, const Iron_Borrow
         }
         const Iron_Node *d = all[u].decl;
         if (d && (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL)) {
-            Iron_BorrowGlobal g = { d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->name
-                                                                  : ((const Iron_VarDecl *)d)->name,
-                                    d, NULL, false };
+            Iron_BorrowGlobal g = { .name = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->name
+                                                                          : ((const Iron_VarDecl *)d)->name,
+                                    .decl = d };
             arrput(dirty, g);
         }
     }
@@ -1009,7 +1434,8 @@ static void compute_elidable(Reach *x, Iron_BorrowFunc *funcs, const Iron_Borrow
  * only when a value it takes or returns can hold a pointer, a handle, a
  * list or a function. */
 static Iron_BorrowOrigin origin_of(const Iron_BorrowFunc *f) {
-    if (f->reason_message == k_blocks_unknown) return IRON_BORROW_ORIGIN_MISSING;
+    if (f->reason_message == k_blocks_unknown || f->reason_message == k_held_unknown)
+        return IRON_BORROW_ORIGIN_MISSING;
     if (f->library && f->stamp != IRON_BORROW_STAMP_FOREIGN) return IRON_BORROW_ORIGIN_CONTRACT;
     if (f->stamp == IRON_BORROW_STAMP_FOREIGN) {
         if (f->summary_declared)
@@ -1051,7 +1477,7 @@ static void build_entry(const Reach *x, const Iron_Program *program, Iron_Borrow
                 Iron_BorrowEdge e = { s->targets[k], via, s->call->span };
                 arrput(g.edges[u], e);
             }
-            if (s->value_arity >= 0 || s->iface) {
+            if ((s->value_arity >= 0 && s->given_to < 0) || s->iface) {
                 Iron_BorrowOpenCall c = { s->iface ? IRON_BORROW_UNRESOLVED_INTERFACE
                                                    : IRON_BORROW_UNRESOLVED_VALUE,
                                           s->value_arity, s->targets, (int)arrlen(s->targets),
@@ -1080,6 +1506,14 @@ static int cmp_foreign(const void *a, const void *b) {
     return c ? c : (int)x->is_extern - (int)y->is_extern;
 }
 
+static bool facts_wanted(const Iron_BorrowResult *result) {
+    if (!iron_analysis_diagnostics_only()) return true;
+    if (iron_borrow_contracts_compare() || iron_borrow_ratchet_counts()) return true;
+    for (int u = 0; u < result->count; u++)
+        if (result->funcs[u].enforcement.mode == IRON_BORROW_STRICT) return true;
+    return false;
+}
+
 void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Arena *arena,
                        Iron_DiagList *diags, const _Atomic bool *cancel_flag) {
     if (!program || !result || result->count == 0) return;
@@ -1087,8 +1521,14 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     int count = result->count;
     Iron_BorrowFunc *funcs = result->funcs;
 
+    /* The facts are for code generation, the reports, contracts and the
+     * ratchet, and the one error is for strict code. */
+    bool facts = facts_wanted(result);
+    if (!facts && !iron_stdlib_elided_any()) return;
+
     Reach x;
     memset(&x, 0, sizeof(x));
+    x.only_elided = !facts;
     x.result = result;
     x.table = result->summaries;
     x.entry = iron_borrow_entry_requested();
@@ -1103,7 +1543,8 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     memset(x.rough_builtin, 0, sizeof(bool) * (size_t)count);
     collect_impls(&x, program);
     collect_blocks(&x);
-    collect_stub_blocks(&x, program, arena);
+    if (facts) collect_stub_blocks(&x, program, arena);
+    if (facts) collect_holders(&x, program, arena);
     /* The units of the result, then the blocks of library types. Read
      * through `all`; what this pass writes goes to `funcs`, which none of
      * the reads below depends on. */
@@ -1124,9 +1565,11 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         memset(x.rough_builtin + real, 0, sizeof(bool) * (size_t)(count - real));
     }
 
+    arrsetlen(x.taken, (size_t)count);
+    memset(x.taken, 0, sizeof(*x.taken) * (size_t)count);
+    arrsetlen(x.names_held, (size_t)count);
+    memset(x.names_held, 0, sizeof(*x.names_held) * (size_t)count);
     if (x.entry) {
-        arrsetlen(x.taken, (size_t)count);
-        memset(x.taken, 0, sizeof(*x.taken) * (size_t)count);
         arrsetlen(x.lambdas, (size_t)count);
         memset(x.lambdas, 0, sizeof(*x.lambdas) * (size_t)count);
         arrsetlen(x.builtin_at, (size_t)count);
@@ -1144,6 +1587,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         hmfree(x.cur_seen);
         iron_ast_walk(body, &walk);
     }
+    close_open_gives(&x);
 
     if (x.entry) build_entry(&x, program, result, all, count, arena);
 
@@ -1156,16 +1600,19 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         for (int i = 0; i < (int)arrlen(x.sites[u]); i++) {
             Site *s = &x.sites[u][i];
             /* A unit is a source once for each number of parameters, and a
-             * call through a value names nothing else. */
+             * call through a value names nothing else. (What a global of a
+             * library holds is not given to it.) */
             if (s->value_arity >= 0)
                 for (int k = 0; k < (int)arrlen(x.sources); k++)
-                    if (x.sources[k].arity == s->value_arity) arrput(s->targets, x.sources[k].unit);
+                    if (x.sources[k].arity == s->value_arity && x.sources[k].unit != s->given_to)
+                        arrput(s->targets, x.sources[k].unit);
             /* A kept function that can reach one whose body was set aside
              * makes this analysis void (stdlib_reach.h). */
             if (elided && u < real && !iron_decl_body_elided(funcs[u].decl))
                 for (int k = 0; k < (int)arrlen(s->targets); k++)
                     if (s->targets[k] < real && iron_decl_body_elided(funcs[s->targets[k]].decl))
                         iron_stdlib_elide_reached(funcs[u].decl, funcs[s->targets[k]].decl);
+            if (!facts) continue;
             for (int k = 0; k < (int)arrlen(s->targets); k++) {
                 int t = s->targets[k];
                 /* Units are taken in order: `u` is the last one if it is there. */
@@ -1175,10 +1622,83 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         }
     }
 
-    bool *seeds = (bool *)iron_arena_alloc(arena, (size_t)count, 1);
-    int *dist = (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)count, _Alignof(int));
-    int *next = (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)count, _Alignof(int));
+    bool *seeds = facts ? (bool *)iron_arena_alloc(arena, (size_t)count, 1) : NULL;
+    int *dist = facts ? (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)count,
+                                                _Alignof(int)) : NULL;
+    int *next = facts ? (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)count,
+                                                _Alignof(int)) : NULL;
     if (seeds && dist && next) {
+        /* Strict. One mistake is reported once: a function that fails
+         * where the checker is enforced has its own error, and a strict
+         * function that calls into unverified code has this one, so their
+         * callers are not told again. What is reported is the first call
+         * out of strict code on the way to a function that is not verified
+         * and not enforced: a vendored package that does not check itself,
+         * a library. */
+        bool *strict = (bool *)iron_arena_alloc(arena, (size_t)count, 1);
+        bool any_strict = false, any_silent = false;
+        for (int u = 0; strict && u < count; u++) {
+            /* A library function has no body here, so nothing reports its
+             * failure in this build whatever the mode. */
+            seeds[u] = all[u].library
+                           ? reaches_unverified(&all[u])
+                           : (all[u].stamp == IRON_BORROW_STAMP_UNVERIFIED &&
+                              all[u].enforcement.mode == IRON_BORROW_OFF) ||
+                             (all[u].unproved && all[u].stamp == IRON_BORROW_STAMP_VERIFIED &&
+                              all[u].enforcement.mode != IRON_BORROW_STRICT);
+            strict[u] = all[u].enforcement.mode == IRON_BORROW_STRICT &&
+                        !all[u].enforcement.vouched && !all[u].library &&
+                        all[u].stamp != IRON_BORROW_STAMP_FOREIGN;
+            any_silent = any_silent || seeds[u];
+            any_strict = any_strict || strict[u];
+        }
+        if (any_strict && any_silent) {
+            distances(count, callers, seeds, strict, dist, next);
+            for (int u = 0; u < count; u++) {
+                if (!strict[u]) continue;
+                const Iron_Node *told = NULL;
+                for (int i = 0; i < (int)arrlen(x.sites[u]); i++) {
+                    const Site *s = &x.sites[u][i];
+                    int t = nearest(s, dist);
+                    if (t < 0) continue;
+                    /* The sites of what a call gives follow its own. */
+                    if (s->given_to >= 0 && s->call == told) continue;
+                    told = s->call;
+                    report_strict(all, s, t, next, arena, diags);
+                }
+            }
+        }
+
+        /* From here on a function also reaches the ones whose value it
+         * takes. */
+        for (int u = 0; u < real; u++)
+            for (int i = 0; i < (int)arrlen(x.taken[u]); i++)
+                arrput(callers[x.taken[u][i].to], u);
+        /* And what a global it names holds. */
+        for (int u = 0; u < real; u++)
+            for (int i = 0; i < (int)arrlen(x.names_held[u]); i++)
+                arrput(callers[x.names_held[u][i]], u);
+        close_holders(&x, callers);
+        /* The functions inside a library are in no list of values taken
+         * here. One that hands out a function and is not ` full` may hand
+         * out one that is not verified, so whoever calls a function value
+         * of that kind may be running it. (An `init` hands out what it is
+         * given.) */
+        for (int t = 0; t < real; t++) {
+            const Iron_Node *d = all[t].decl;
+            if (!all[t].library || !reaches_unverified(&all[t]) || !d) continue;
+            const Iron_Type *ret = d->kind == IRON_NODE_FUNC_DECL
+                                       ? ((const Iron_FuncDecl *)d)->resolved_return_type
+                                   : d->kind == IRON_NODE_METHOD_DECL &&
+                                             !((const Iron_MethodDecl *)d)->is_init
+                                       ? ((const Iron_MethodDecl *)d)->resolved_return_type : NULL;
+            const int *arities = callable_in(&x, ret);
+            for (int u = 0; u < real && arrlen(arities) > 0; u++)
+                for (int i = 0; i < (int)arrlen(x.sites[u]); i++)
+                    for (int k = 0; k < (int)arrlen(arities); k++)
+                        if (x.sites[u][i].value_arity == arities[k]) arrput(callers[t], u);
+        }
+
         /* Fully verified: no way to a function that is not verified. */
         for (int u = 0; u < count; u++) seeds[u] = reaches_unverified(&all[u]);
         distances(count, callers, seeds, NULL, dist, next);
@@ -1195,36 +1715,15 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
                            f->stamp == IRON_BORROW_STAMP_VOUCHED) && dist[u] == INT_MAX;
         }
 
-        /* Strict. One mistake is reported once: a function that fails
-         * where the checker is enforced has its own error, and a strict
-         * function that calls into unverified code has this one, so their
-         * callers are not told again. What is reported is the first call
-         * out of strict code on the way to a function that is not verified
-         * and not enforced: a vendored package that does not check itself,
-         * a library. */
-        bool *strict = (bool *)iron_arena_alloc(arena, (size_t)count, 1);
-        bool any_strict = false, any_silent = false;
-        for (int u = 0; strict && u < count; u++) {
-            /* A library function has no body here, so nothing reports its
-             * failure in this build whatever the mode. */
-            seeds[u] = all[u].library
-                           ? reaches_unverified(&all[u])
-                           : all[u].stamp == IRON_BORROW_STAMP_UNVERIFIED &&
-                             all[u].enforcement.mode == IRON_BORROW_OFF;
-            strict[u] = all[u].enforcement.mode == IRON_BORROW_STRICT &&
-                        !all[u].enforcement.vouched && !all[u].library &&
-                        all[u].stamp != IRON_BORROW_STAMP_FOREIGN;
-            any_silent = any_silent || seeds[u];
-            any_strict = any_strict || strict[u];
-        }
-        if (any_strict && any_silent) {
-            distances(count, callers, seeds, strict, dist, next);
-            for (int u = 0; u < count; u++) {
-                if (!strict[u]) continue;
-                for (int i = 0; i < (int)arrlen(x.sites[u]); i++) {
-                    int t = nearest(&x.sites[u][i], dist);
-                    if (t >= 0) report_strict(all, &x.sites[u][i], t, next, arena, diags);
-                }
+        int held_max = 0;
+        for (int i = 0; i < (int)arrlen(x.holders); i++) held_max += x.holders[i].far ? 0 : 1;
+        if (held_max > 0) {
+            result->held = BORROW_ARRAY(arena, Iron_BorrowHeld, (size_t)held_max);
+            for (int i = 0; i < (int)arrlen(x.holders); i++) {
+                const Holder *h = &x.holders[i];
+                if (h->far) continue;
+                Iron_BorrowHeld out = { h->decl, all[h->unit].stamp, dist[h->unit] == INT_MAX };
+                result->held[result->held_count++] = out;
             }
         }
 
@@ -1287,7 +1786,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
             for (int i = 0; i < (int)arrlen(x.sites[u]); i++) {
                 const Site *s = &x.sites[u][i];
                 /* A call through a value names no function. */
-                if (s->value_arity >= 0) continue;
+                if (s->value_arity >= 0 || s->given_to >= 0) continue;
                 for (int k = 0; k < (int)arrlen(s->targets); k++)
                     if (all[s->targets[k]].stamp == IRON_BORROW_STAMP_FOREIGN)
                         arrput(names, all[s->targets[k]].name);
@@ -1311,12 +1810,16 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         arrfree(x.sites[u]);
         arrfree(x.builtins[u]);
         arrfree(callers[u]);
-        if (!x.entry) continue;
         arrfree(x.taken[u]);
+        arrfree(x.names_held[u]);
+        if (!x.entry) continue;
         arrfree(x.lambdas[u]);
         arrfree(x.builtin_at[u]);
     }
     arrfree(x.taken);
+    arrfree(x.names_held);
+    arrfree(x.holders);
+    hmfree(x.holder_of);
     arrfree(x.lambdas);
     arrfree(x.builtin_at);
     arrfree(x.sites);
@@ -1325,6 +1828,9 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     arrfree(x.rough_builtin);
     arrfree(callers);
     arrfree(x.sources);
+    arrfree(x.open_gives);
+    for (int i = 0; i < (int)hmlen(x.callable); i++) arrfree(x.callable[i].value.arities);
+    hmfree(x.callable);
     for (int i = 0; i < (int)hmlen(x.impls); i++) arrfree(x.impls[i].value);
     hmfree(x.impls);
     hmfree(x.unit_of);
