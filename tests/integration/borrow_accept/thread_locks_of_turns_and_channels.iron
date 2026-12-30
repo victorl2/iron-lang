@@ -1,0 +1,71 @@
+-- Correct neighbours of #3703 and #3707, accepted in every mode: a lock named by
+-- a loop's turn whose task is over with the turn, a turn with a lock and an object
+-- of its own, a pool of workers that take jobs with a function, a function that
+-- only sends.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+object Job {
+    val m: Mutex[shared Cell]
+    init(n: Int) { self.m = Mutex(shared Cell(n)) }
+    readonly func run() { for i in range(1000) { self.m.lock().get().v += 1 } }
+    readonly func result() -> Int { return self.m.lock().get().v }
+}
+
+func work(jobs: Channel[shared Job], done: Channel[Int]) {
+    for i in range(2) {
+        val job = jobs.recv()
+        job.run()
+        done.send(job.result())
+    }
+}
+
+func submit(jobs: Channel[shared Job], n: Int) { jobs.send(shared Job(n)) }
+
+//iron:borrow
+func awaited() -> Int {
+    val c = shared Cell(0)
+    val ms = [shared Mutex(c), shared Mutex(c)]
+    for i in range(2) {
+        val m = ms[i]
+        val t = spawn("t") {
+            for k in range(1000) { m.lock().get().v += 1 }
+            return 1
+        }
+        for k in range(1000) { m.lock().get().v += 1 }
+        await t
+    }
+    return c.v
+}
+
+//iron:borrow
+func own(done: Channel[Int]) {
+    for i in range(3) {
+        val m = shared Mutex(shared Cell(i))
+        spawn("t") { done.send(m.lock().get().v) }
+        println("{m.lock().get().v >= 0}")
+    }
+}
+
+//iron:borrow
+func workers() -> Int {
+    val jobs = Channel[shared Job](4)
+    val done = Channel[Int](4)
+    for i in range(2) { spawn("w") { work(jobs, done) } }
+    for i in range(3) { submit(jobs, i) }
+    val last = shared Job(3)
+    jobs.send(last)
+    var sum = 0
+    for i in range(4) { sum += done.recv() }
+    return sum
+}
+
+func main() {
+    println("{awaited()}")
+    val done = Channel[Int](3)
+    own(done)
+    println("{done.recv() + done.recv() + done.recv()}")
+    println("{workers()}")
+}

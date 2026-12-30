@@ -1,0 +1,89 @@
+-- B7: a lock inside an interface value or a `threadsafe func`, used as the rule
+-- asks (#3702). Every user of one such value takes the one lock it holds: four
+-- tasks on a service, two workers on a function, a function beside the handle it
+-- captured; and the object used outside the lock once the task is over.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+threadsafe interface Counter {
+    readonly func up()
+    readonly func total() -> Int
+    readonly func twice() {
+        self.up()
+        self.up()
+    }
+}
+
+object Slot impl Counter {
+    val m: Mutex[shared Cell]
+    init(c: shared Cell) { self.m = Mutex(c) }
+    readonly func up() { self.m.lock().get().v += 1 }
+    readonly func total() -> Int { return self.m.lock().get().v }
+}
+
+object Zero impl Counter {
+    val n: Int
+    readonly func up() {}
+    readonly func total() -> Int { return self.n }
+}
+
+object Hook { val f: threadsafe func(Int) -> Void }
+
+func many(s: Counter) { for i in range(1000) { s.twice() } }
+
+func adder(b: shared Slot) -> threadsafe func(Int) -> Void {
+    return func(n: Int) { for i in range(n) { b.up() } }
+}
+
+//iron:borrow
+func service() -> Int {
+    val s: Counter = Slot(shared Cell(0))
+    val a = spawn("a") { many(s) return 1 }
+    val b = spawn("b") { many(s) return 1 }
+    val c = spawn("c") { many(s) return 1 }
+    val d = spawn("d") { many(s) return 1 }
+    many(s)
+    return (await a) + (await b) + (await c) + (await d) + s.total()
+}
+
+//iron:borrow
+func hook() -> Int {
+    val b = shared Slot(shared Cell(0))
+    val h = Hook(adder(b))
+    val t = spawn("t") { h.f(1000) return 1 }
+    val u = spawn("u") { h.f(1000) return 1 }
+    h.f(1000)
+    await t
+    await u
+    return b.total()
+}
+
+//iron:borrow
+func beside_the_handle() -> Int {
+    val b = shared Slot(shared Cell(0))
+    val h = Hook(func(n: Int) { for i in range(n) { b.up() } })
+    val t = spawn("t") { h.f(1000) return 1 }
+    for i in range(1000) { b.up() }
+    await t
+    return b.total()
+}
+
+//iron:borrow
+func outside_after() -> Int {
+    val c = shared Cell(0)
+    val s: Counter = Slot(c)
+    val t = spawn("t") { many(s) return 1 }
+    await t
+    c.v += 1
+    return c.v
+}
+
+func main() {
+    val z: Counter = Zero(7)
+    println("service {service()}")
+    println("hook {hook()}")
+    println("beside {beside_the_handle()}")
+    println("after {outside_after()} {z.total()}")
+}

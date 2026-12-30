@@ -938,9 +938,15 @@ patch object MysqlNative {
     static func format_time(v: MysqlTime) -> String {}
     static func pool_open(config: MysqlConfig, options: MysqlPoolOptions) -> Int {}
     static func pool_error(h: Int) -> MysqlFailure {}
+    -- (the pool has a lock of its own: a call of these changes nothing that
+    -- another thread needs one for)
+    //iron:summary none
     static func pool_acquire(h: Int) -> Int {}
+    //iron:summary none
     static func pool_query(h: Int, sql: String) -> Int {}
+    //iron:summary none
     static func pool_exec(h: Int, sql: String, params: [MysqlValue]) -> Int {}
+    //iron:summary none
     static func pool_close(h: Int) {}
     static func pool_free(h: Int) {}
     static func pool_info(h: Int, what: Int) -> Int {}

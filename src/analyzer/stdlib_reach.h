@@ -23,7 +23,9 @@
  *     method (interface dispatch, generic constraints);
  *   - a body that writes a lambda or takes a function's value is always
  *     kept: the borrow checker's thread rule and calls through a function
- *     value read every lambda and function value of the program.
+ *     value read every lambda and function value of the program;
+ *   - so is a body that sends on a channel, which decides for the whole
+ *     program whether the facts about handles are inferred (#3962).
  *
  * The closure is a guess on names; the borrow pass checks it on resolved
  * calls. Its reach (borrow_reach.c) follows every call of every kept

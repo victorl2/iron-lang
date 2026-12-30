@@ -1,0 +1,29 @@
+-- B7: a function puts the object it made in a lock and goes on using it by
+-- its own name (#3866). Whoever takes the lock has the object from the store
+-- on, and the lock does not order the use after it.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+object Slot {
+    val m: Mutex[shared Cell]
+}
+
+func put(s: shared Slot) {
+    val c = shared Cell(0)
+    c.v += 1
+    s.m.lock().set(c)
+    c.v += 1
+}
+
+//iron:borrow
+func main() {
+    val s = shared Slot(Mutex(shared Cell(0)))
+    val t = spawn("t") {
+        for i in range(1000) { put(s) }
+        return 1
+    }
+    for i in range(1000) { s.m.lock().get().v += 1 }
+    println("{await t}")
+}

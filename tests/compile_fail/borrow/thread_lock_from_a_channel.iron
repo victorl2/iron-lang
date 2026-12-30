@@ -1,0 +1,35 @@
+-- B7: `go` takes a lock from the channel and writes what it holds, which the task
+-- reads by a name outside that lock (#3707).
+object Cell {
+    var s: String
+    init(s: String) { self.s = s }
+}
+
+func name(i: Int) -> String { return "a string long enough to be on the heap {i}" }
+
+object D { val c: shared Cell }
+
+func look(c: shared Cell) -> Int {
+    var bad = 0
+    for i in range(200000) {
+        val x = c.s
+        if not x.starts_with("a string long enough") { bad += 1 }
+    }
+    return bad
+}
+
+func go(q: Channel[shared Mutex[D]]) {
+    val x = q.recv()
+    for i in range(200000) { x.lock().get().c.s = name(i) }
+}
+
+//iron:borrow
+func main() {
+    val c = shared Cell(name(0))
+    val m = shared Mutex(D(c))
+    val q = Channel[shared Mutex[D]](1)
+    q.send(m)
+    val t = spawn("t") { return look(c) }
+    go(q)
+    println("bad reads {await t}")
+}
