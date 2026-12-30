@@ -15,7 +15,8 @@ element of a `var` parameter ended no view, in every mode.
 MORE lists what the stub rejects and the source does not (none since #1770).
 Each rejected program is built with `--no-borrow-check` and
 must fail when it runs (an invalid read, or a stop), where valgrind is
-installed, but for the few NO_READ and NOT_BUILT name.
+installed, but for the few NO_READ and NOT_BUILT name; those of COPIED must
+run clean.
 
 Usage: stub.py BUILD_DIR [-j N]
 """
@@ -127,6 +128,11 @@ direct('settext_in', ROWS, 'settext(rows[0].items[0])', 'rows[0].items[0].bytes(
 # Rejected with the source too, and right to run here: a list that grows
 # moves the bytes of a short String and leaves those of a long one.
 NO_READ = {'d_more', 'd_meth_more', 'd_pushin'}
+# Rejected with the source too, and right to run here: neither side of the
+# library boundary sees whether the other takes a lock, so the value is
+# given as a copy and the view is of the callee's own (#3098). Built from
+# one source, where nothing takes a lock, each stops (#2876).
+COPIED = {'l_fix', 'l_meth', 'l_setone', 'l_many', 'l_gset', 'l_gmany', 'l_fixit'}
 # The C of a call that converts an implementor to an interface of the library
 # does not compile against the stub (#1656): checked and not built.
 NOT_BUILT = {'d_gfix', 'l_gfix'}
@@ -196,9 +202,14 @@ def main():
                          '-L' + os.path.join(work, 'target'), '-lcrates-2', '-o', exe], cwd=work)
                 if b.returncode:
                     bad.append(f'{name}: does not build: {b.stdout[-300:]}')
-                elif run([valgrind, '-q', '--error-exitcode=99', exe]).returncode == 0:
+                else:
+                    ran = run([valgrind, '-q', '--error-exitcode=99', exe])
+                    if name in COPIED:
+                        if ran.returncode or 'name number' not in ran.stdout:
+                            bad.append(f'{name}: is given a copy, and fails when it runs: {ran.stdout[-300:]}')
                     # (A write into an element a call reads stops, #2876.)
-                    bad.append(f'{name}: rejected, and does not fail when it runs')
+                    elif ran.returncode == 0:
+                        bad.append(f'{name}: rejected, and does not fail when it runs')
             return bad
 
         with ThreadPoolExecutor(jobs) as pool:
