@@ -9786,7 +9786,9 @@ the program has ("Values that hide state" below).
   `submit(jobs, order)`, or `desk.submit(order)`, the caller may not use `order`. So is a
   `drop` block that sends, where the value ends, and a function given by its name
   (`apply(submit, jobs, order)`). One object may not be given to two values whose blocks
-  send it. When the
+  send it, and a loop may not send one object on every turn, whether it is a local, a
+  parameter, a field or an element: each turn sends another one, or puts another one there.
+  A turn may send on what it received (`val c = jobs.recv()`, `done.send(c)`). When the
   function sends only a part of it (`ch.send(order.fill)`), the caller may use the rest.
   A method that sends a field and puts a new object there in the next statement
   (`self.q.send(self.batch)`, `self.batch = shared Batch()`) leaves the object that has the

@@ -737,6 +737,13 @@ static void store_into(Handles *h, const Iron_Node *place, Value v, bool whole) 
     if (v.kept) place = lock_place(place);
     const Iron_Symbol *sym = root_of(place);
     if (!sym) store_into_result(h, root_expr(place), v);
+    /* (`Pipe(ch).put(x)`: the channel is in a value that no name has.) */
+    const Iron_Node *made = sym ? NULL : root_expr(place);
+    while (made && made->kind == IRON_NODE_RC) made = ((const Iron_RcExpr *)made)->inner;
+    if (made && (makes_object(h, made) || made->kind == IRON_NODE_ARRAY_LIT)) {
+        if (v.sent && v.expr) note_sent(h, v.expr, place);
+        else if (v.sent_global) note_sent(h, NULL, place);
+    }
     if (sym && is_global(sym->decl_node) && v.sent && v.expr) note_sent(h, v.expr, NULL);
     if (sym && is_global(sym->decl_node) && v.sent_global) sends_a_global(h, IRON_BORROW_SENDS_GLOBAL);
     if (!sym || is_global(sym->decl_node)) return;

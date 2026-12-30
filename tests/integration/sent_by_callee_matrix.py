@@ -74,7 +74,7 @@ def program(decls, *parts):
     return HEAD + decls + 'func main() {\n' + ''.join('    ' + l + '\n' for p in parts if p for l in p.split('\n')) + '}\n'
 
 
-def way(name, decls, send, setup='', use='use(o)', work='work(c)', gap=None):
+def way(name, decls, send, setup='', use='use(o)', work='work(c)', gap=None, over=False):
     start = (f'val c = {CH}(1)', 'val o = shared Acc(0)', setup)
     task, end = f'val t = spawn("t") {{ return {work} }}', 'println("{await t}")'
     racy = program(decls, *start, send, task, use, end)
@@ -82,7 +82,7 @@ def way(name, decls, send, setup='', use='use(o)', work='work(c)', gap=None):
         GAP[name] = (gap, racy)
     else:
         REJECT['ways.' + name] = racy
-    ACCEPT['ways.' + name] = program(decls, *start, use, send, task, end)
+    (OVER if over else ACCEPT)['ways.' + name] = program(decls, *start, use, send, task, end)
 
 
 def ways():
@@ -92,7 +92,9 @@ def ways():
         'func put(q: Q, a: shared Acc) { q.ch().send(a) }\n', 'put(Q(c), o)')
     way('channel_renamed', f'func put(ch: {CH}, a: shared Acc) {{\n    val e = ch\n    val b = a\n    e.send(b)\n}}\n', 'put(c, o)')
     way('channel_of_a_field', f'object Q {{ val q: {CH} }}\nfunc put(h: Q, a: shared Acc) {{\n    val e = h.q\n    e.send(a)\n}}\n', 'put(Q(c), o)')
-    way('channel_in_a_list', f'func put(cs: [{CH}], a: shared Acc) {{ for x in cs {{ x.send(a) }} }}\n', 'put(cs, o)', 'val cs = [c]')
+    way('channel_in_a_list', f'func put(cs: [{CH}], a: shared Acc) {{ cs[0].send(a) }}\n', 'put(cs, o)', 'val cs = [c]')
+    # `put` sends one object on each channel of a list (#4005): correct for a list of one.
+    way('every_channel_of_a_list', f'func put(cs: [{CH}], a: shared Acc) {{ for x in cs {{ x.send(a) }} }}\n', 'put(cs, o)', 'val cs = [c]', over=True)
     way('channel_in_a_channel', f'func put(cs: shared Channel[{CH}], a: shared Acc) {{\n    val ch = cs.recv()\n    ch.send(a)\n}}\n',
         'put(cs, o)', f'val cs = shared Channel[{CH}](1)\ncs.send(c)')
     way('channel_weak', 'func put(ch: weak Channel[shared Acc], a: shared Acc) {\n    val s = ch.shared()\n    if s != null { s.send(a) }\n}\n',
@@ -134,10 +136,10 @@ def ways():
     way('global_object_by_a_block', CUR + f'object K {{\n    val q: {CH}\n    drop {{ self.q.send(cur) }}\n}}\n', 'if true { val k = K(c) }', 'cur = o')
     way('global_object_by_a_given_function', CUR + f'func ps(ch: {CH}) {{ ch.send(cur) }}\nfunc r1(f: func({CH}) -> Void, ch: {CH}) {{ f(ch) }}\n', 'r1(ps, c)', 'cur = o')
     # Which function it is is not known here.
-    way('held_by_a_field', PUT + f'object F {{ val f: func({CH}, shared Acc) -> Void }}\n', 'h.f(c, o)', 'val h = F(put)', gap=4005)
-    way('held_by_a_list', PUT, 'fs[0](c, o)', 'val fs = [put]', gap=4005)
-    way('held_by_a_var', PUT, 'f(c, o)', f'var f = put\nif o.v > 5 {{ f = func(a: {CH}, b: shared Acc) {{ }} }}', gap=4005)
-    way('made_by_a_function', f'func mk(ch: {CH}) -> func(shared Acc) -> Void {{\n    return func(a: shared Acc) {{ ch.send(a) }}\n}}\n', 'f(o)', 'val f = mk(c)', gap=4005)
+    way('held_by_a_field', PUT + f'object F {{ val f: func({CH}, shared Acc) -> Void }}\n', 'h.f(c, o)', 'val h = F(put)', gap=4022)
+    way('held_by_a_list', PUT, 'fs[0](c, o)', 'val fs = [put]', gap=4022)
+    way('held_by_a_var', PUT, 'f(c, o)', f'var f = put\nif o.v > 5 {{ f = func(a: {CH}, b: shared Acc) {{ }} }}', gap=4022)
+    way('made_by_a_function', f'func mk(ch: {CH}) -> func(shared Acc) -> Void {{\n    return func(a: shared Acc) {{ ch.send(a) }}\n}}\n', 'f(o)', 'val f = mk(c)', gap=4022)
 
 
 def tasks():

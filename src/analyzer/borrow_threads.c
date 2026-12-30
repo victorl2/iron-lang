@@ -231,6 +231,8 @@ typedef struct {
     const Iron_Node **blocks_open;   /* stb_ds: the blocks being read */
     struct { const Iron_Symbol *key; bool value; } *stays_here;   /* channel_stays_here */
     struct { const Iron_Symbol *key; bool value; } *only_new;     /* holds_only_new */
+    struct { const Iron_Node *key; bool value; } *repeats;        /* runs_again: the sends in a loop or a lambda */
+    bool repeats_known;
 } Ctx;
 
 /* The blocks that run at `n` (stb_ds, not the caller's). */
@@ -281,6 +283,7 @@ static void ctx_release(Ctx *c) {
     arrfree(c->blocks_open);
     hmfree(c->stays_here);
     hmfree(c->only_new);
+    hmfree(c->repeats);
 }
 
 /* A `shared` handle to a lock, a channel or an atomic names that object:
@@ -1303,7 +1306,33 @@ typedef struct Window {
      * each use, and what the window around this one knows of them. */
     const struct Renewal *renewals;   /* stb_ds */
     const unsigned char *renewed_in;
+    /* (With `again`.) The place that the start sends: the window ends where
+     * another object may be put there. */
+    struct SentPlace *place;
+    /* (With `holders`.) What was sent came out of a channel, and this local
+     * alone has it: declared again, it has another object. */
+    const Iron_Symbol *received;
 } Window;
+
+/* A place that a function sends on every turn of a loop (sent_every_turn). */
+typedef struct SentPlace {
+    Ctx *c;
+    const Iron_Node *value;
+    bool part;                       /* the callee sends something out of it */
+    int  at;                         /* how deep place_names is in `value`, by fields alone */
+    /* What the place is named by. A binding that is declared again on the next
+     * turn has another value, unless it is read (`from`) where nothing was
+     * changed since. */
+    struct {
+        const Iron_Node *decl;
+        const char *name;
+        const Iron_Node *from;
+        bool source;                 /* named by a `from`: another value of it matters when that is read again */
+    } *names;                        /* stb_ds */
+    const Iron_Type **lists;         /* stb_ds: the lists it takes an element of */
+    struct { const Iron_Node *key; int value; } *changes;   /* what a node changes: 1 the place, 2 a `from` */
+} SentPlace;
+static int place_changes(SentPlace *p, Iron_Node *n);
 
 /* The name of a lock is another lock once its binding is declared again: a
  * `val` of a loop's turn, a parameter of a lambda called twice (#3703). */
@@ -1361,6 +1390,9 @@ typedef struct {
      * the rule it is no `await`, so the window goes on; but a lock's name
      * that is declared again from there on is no matter (#3703). */
     bool waited;
+    /* Since the start, on every way here: a place that a name of `place` is
+     * read from was changed, or `received` was declared again. */
+    bool moved;
     /* The handle sets of borrow_rc.c, then one byte per local handle: may
      * it hold the object the task was given? Set when the task starts and
      * carried by copies from there on, so it outlives the capture's own
@@ -1415,7 +1447,7 @@ static void window_init(Iron_Flow *f, void *state) {
     iron_rc_init(w->rc, s->holders);
     if (w->rc) memset(window_held(w, s), 0, (size_t)iron_rc_rows(w->rc));
     if (arrlen(w->owners)) memset(window_owns(w, s), 0, (size_t)arrlen(w->owners));
-    s->waited = false;
+    s->waited = s->moved = false;
     for (ptrdiff_t i = 0; i < arrlen(w->renewals); i++)
         window_renewed(w, s)[i] = w->renewed_in ? w->renewed_in[i] : 0;
 }
@@ -1450,6 +1482,9 @@ static bool window_join(Iron_Flow *f, void *dst, const void *src) {
     bool waited = s->active ? s->waited && (d->waited || !d->active) : d->waited;
     changed |= waited != d->waited;
     d->waited = waited;
+    bool moved = s->active ? s->moved && (d->moved || !d->active) : d->moved;
+    changed |= moved != d->moved;
+    d->moved = moved;
     unsigned access = d->access & s->access;
     changed |= access != d->access;
     d->access = access;
@@ -4337,7 +4372,7 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
         iron_rc_bind(w->rc, s->holders, d, a->value);
         window_hold(w, s, d, a->value);
     }
-    bool again_sends = false;
+    bool again_sends = false, moved = s->moved;
     if (n == w->start) {
         /* Reached again while the task of an earlier turn may still run. */
         if (s->active && w->task_writes && w->sym && !w->found && iron_flow_final(f)) w->found = n;
@@ -4368,7 +4403,7 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
         if (w->again && s->active && iron_flow_final(f)) *w->again = true;
         if (s->active) s->lost = true;
         else if (arrlen(w->renewals)) memset(window_renewed(w, s), 0, (size_t)arrlen(w->renewals));
-        s->waited = false;
+        s->waited = s->moved = false;
         if (w->rc) {
             unsigned char *held = window_held(w, s);
             const Iron_Node *own = w->sym->decl_node;
@@ -4383,6 +4418,12 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
         if (!again_sends) return;
     }
     if (!s->active) return;
+    if (w->place) {
+        int changes = place_changes(w->place, n);
+        if (changes & 1) s->active = s->lost = false;
+        if (changes & 2) s->moved = true;
+        return;
+    }
     if (n->kind == IRON_NODE_AWAIT && w->start && !w->stored && (w->start->kind == IRON_NODE_SPAWN || w->ends_by_result)) {
         if (handle_origin(w->c, ((Iron_AwaitExpr *)n)->handle) == w->start && !s->lost && !w->unended)
             s->active = false;
@@ -4459,6 +4500,7 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
             const Iron_Node *y = acc[i].x;
             if (w->only_from && root_symbol(y ? y : acc[i].root) != w->only_from) continue;
             if (w->replaced_in && root_symbol(y ? y : acc[i].root) == w->replaced_in && !hands_a_global(w->c, n)) continue;
+            if (w->received && moved && root_symbol(y ? y : acc[i].root) == w->received) continue;
             bool read_guard = false;
             const Iron_Node *lock = y ? reach_lock(w->c, y, &read_guard)
                                     : acc[i].lock ? acc[i].lock
@@ -4581,6 +4623,14 @@ static void window_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const 
     /* A new cell, or a new object no one else holds, on the next turn is
      * not what the earlier task uses. A copy of an outer handle is. */
     if (w->start && w->sym && w->renews && b.decl == w->sym->decl_node) s->active = s->lost = false;
+    if (w->received && b.decl == w->received->decl_node) s->moved = true;
+    for (ptrdiff_t i = 0; w->place && i < arrlen(w->place->names); i++) {
+        if (w->place->names[i].decl != b.decl || (b.name && w->place->names[i].name && strcmp(b.name, w->place->names[i].name) != 0) ||
+            (w->place->names[i].from && !s->moved))
+            continue;
+        if (w->place->names[i].source) s->moved = true;
+        else s->active = s->lost = false;
+    }
     /* So is a new value whose own objects are all the callee's task has. */
     if (w->own && b.decl == w->own->decl_node) s->active = s->lost = false;
     for (ptrdiff_t i = 0; s->active && !s->waited && i < arrlen(w->renewals); i++) {
@@ -5481,6 +5531,7 @@ typedef struct {
     const Iron_Node *home;        /* the closure the binding is declared in */
     bool homed, escapes;
     bool sends;                   /* a send on a channel hands the object over */
+    bool by_callees;              /* ... and so does a call that sends it (only_sent) */
     /* Everything the binding reaches stays with it too (private_root). */
     bool deep;
     /* A task or a parallel `for` inside the closure the binding is
@@ -5594,6 +5645,27 @@ static bool holds_a_lock(Ctx *c, const Iron_Node *n) {
     return locks;
 }
 
+/* `snd(ch, x)`: the callee sends the object to another thread, and does
+ * nothing else that would leave it with someone. */
+static bool globals_stay_plain(const Iron_BorrowSummary *s);
+static bool channel_stays_here(Ctx *c, const Iron_Node *v);
+static bool only_sent(Ctx *c, const Iron_Node *call, const Iron_Node *x) {
+    const Iron_Node *d = iron_borrow_call_target(c->summaries, call);
+    const Iron_BorrowSummary *s = d && !iron_borrow_decl_is_foreign(d) ? iron_borrow_summary_of(c->summaries, d) : NULL;
+    if (!s || s->incomplete || s->declared || s->runs_any || s->detaches || s->task_fact_count || !globals_stay_plain(s)) return false;
+    CallSend *sends = NULL;
+    call_sends(c, call, &sends);
+    bool over = false, bad = false;
+    for (ptrdiff_t i = 0; i < arrlen(sends); i++) {
+        if (sends[i].value != x) continue;
+        const Iron_BorrowParamSummary *p = sends[i].slot < 0 ? NULL : iron_borrow_summary_param(s, sends[i].slot);
+        bad |= !p || sends[i].returned || p->hands || p->locked || p->twins || channel_stays_here(c, sends[i].channel);
+        over = true;
+    }
+    arrfree(sends);
+    return over && !bad;
+}
+
 /* The identifier at the top of the parent stack names the binding: does
  * this use keep the object where it is? */
 static bool use_confined(Confine *k) {
@@ -5647,6 +5719,7 @@ static bool use_confined(Confine *k) {
                  * the same code takes it back under another name (#2553). */
                 return !channel_stays_local(k->c, mc->object);
         }
+        if (k->by_callees && !place && only_sent(k->c, parent, child)) return true;
         /* A built-in method of a map or a set keeps nothing of the handle it
          * is called through. (`take` may hand the handle itself on.) */
         if (parent->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)parent)->object == child &&
@@ -5737,6 +5810,8 @@ static void confine_post(Iron_Visitor *v, Iron_Node *n) {
  * an outer handle, a field, an element, a parameter, a loop variable or a
  * pattern binding is the same object again, or may be. `start` is the
  * spawn (or the send) the window follows. */
+static const Iron_Type *node_type(const Iron_Node *n);
+static bool channel_stays_here(Ctx *c, const Iron_Node *v);
 static bool binding_renews(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start) {
     return binding_confined(c, sym, start, false);
 }
@@ -5762,6 +5837,26 @@ static bool binding_confined(Ctx *c, const Iron_Symbol *sym, const Iron_Node *st
     }
     if (!init || !fresh_value(c, init)) return false;
     Confine k = { .c = c, .decl = d, .start = start, .sends = sends };
+    Iron_Visitor v = { &k, confine_visit, confine_post };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    arrfree(k.parents);
+    arrfree(k.closures);
+    return k.homed && !k.escapes;
+}
+
+/* `val c = a.recv()`: whoever sent the object is held to the send rule, so it
+ * is here alone, and each turn receives one that nobody uses. As binding_renews,
+ * for that. Not from a channel that stays in the function: what is sent there
+ * is not handed over, and may be sent twice. */
+static bool binding_received(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start) {
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    const Iron_ValDecl *vd = d && d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+    const Iron_MethodCallExpr *mc = vd && !vd->is_global && !vd->binding_count && vd->init &&
+                                    vd->init->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)vd->init : NULL;
+    if (!mc || !mc->object || !mc->method || !iron_channel_receives(mc->method) || !is_named_object(node_type(mc->object), "Channel") ||
+        channel_stays_local(c, mc->object) || channel_stays_here(c, mc->object))
+        return false;
+    Confine k = { .c = c, .decl = d, .start = start, .sends = true, .by_callees = true };
     Iron_Visitor v = { &k, confine_visit, confine_post };
     iron_ast_walk((Iron_Node *)c->fn->decl, &v);
     arrfree(k.parents);
@@ -14865,6 +14960,248 @@ static void sent_from_global(const Ctx *c, const Iron_Node *channel, CallAccess 
     arrfree(types);
 }
 
+/* ── One object that every turn sends ────────────────────────────────────────
+ *
+ *     for i in range(4) { ch.send(self.cur) }
+ *
+ * Two threads take the one object. A local that is sent is followed by its name
+ * (check_sent); here is what is sent from a parameter, a field or an element:
+ * the send is reached again and nothing put another object there. */
+typedef struct {
+    Ctx *c;
+    int  depth;
+} RunsAgain;
+
+static bool runs_repeatedly(const Iron_Node *n) {
+    return n->kind == IRON_NODE_WHILE || n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_LAMBDA;
+}
+
+static bool runs_again_visit(Iron_Visitor *v, Iron_Node *n) {
+    RunsAgain *r = v->ctx;
+    if (runs_repeatedly(n)) r->depth++;
+    if (r->depth && call_node(n)) hmput(r->c->repeats, (const Iron_Node *)n, true);
+    return true;
+}
+
+static void runs_again_post(Iron_Visitor *v, Iron_Node *n) {
+    if (runs_repeatedly(n)) ((RunsAgain *)v->ctx)->depth--;
+}
+
+/* Is the call in a loop, or in a lambda, which may be called twice? */
+static bool runs_again(Ctx *c, const Iron_Node *n) {
+    if (!c->repeats_known) {
+        RunsAgain r = { c, 0 };
+        Iron_Visitor v = { &r, runs_again_visit, runs_again_post };
+        iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+        c->repeats_known = true;
+    }
+    return hmgeti(c->repeats, n) >= 0;
+}
+
+/* Does `e` name one place for as long as its names stand for one value?
+ * `index`: it is the number of an element. */
+static bool place_names(SentPlace *p, const Iron_Node *e, bool index, bool source, int depth) {
+    if (!e || depth > 16) return false;
+    switch ((int)e->kind) {
+        case IRON_NODE_METHOD_CALL: {
+            /* `xs.get(0)`, of a list or a map: the place is taken to be all of it. */
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+            const Iron_Type *t = node_type(mc->object);
+            if (index || !mc->method || strcmp(mc->method, "get") != 0 || mc->arg_count != 1 || !t ||
+                (t->kind != IRON_TYPE_ARRAY && !is_named_object(t, "Map")) || !place_names(p, mc->object, false, source, depth + 1) ||
+                !place_names(p, mc->args[0], true, source, depth + 1))
+                return false;
+            arrput(p->lists, t);
+            if (depth == p->at) {
+                p->value = mc->object;
+                p->part = true;
+            }
+            return true;
+        }
+        case IRON_NODE_FIELD_ACCESS:
+            /* (A number in a field may be counted up by whoever has the object.) */
+            if (index) return false;
+            if (depth == p->at) p->at++;
+            return place_names(p, ((const Iron_FieldAccess *)e)->object, index, source, depth + 1);
+        case IRON_NODE_INDEX:
+            if (index) return false;
+            arrput(p->lists, node_type(((const Iron_IndexExpr *)e)->object));
+            return place_names(p, ((const Iron_IndexExpr *)e)->object, index, source, depth + 1) &&
+                   place_names(p, ((const Iron_IndexExpr *)e)->index, true, source, depth + 1);
+        case IRON_NODE_INT_LIT:
+        case IRON_NODE_STRING_LIT: return index;
+        case IRON_NODE_UNARY: return index && place_names(p, ((const Iron_UnaryExpr *)e)->operand, true, source, depth + 1);
+        case IRON_NODE_BINARY:
+            return index && place_names(p, ((const Iron_BinaryExpr *)e)->left, true, source, depth + 1) &&
+                   place_names(p, ((const Iron_BinaryExpr *)e)->right, true, source, depth + 1);
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+            const Iron_Node *d = sym ? sym->decl_node : NULL;
+            if (!sym || sym->sym_kind == IRON_SYM_TYPE || sym->sym_kind == IRON_SYM_FUNCTION) return false;
+            /* (Nor is a `var` followed as a number: a callee or a closure may count it up.) */
+            if (index && (sym->is_mutable || (d && d->kind == IRON_NODE_VAR_DECL) ||
+                          (d && d->kind == IRON_NODE_PARAM && ((const Iron_Param *)d)->is_var)))
+                return false;
+            if (global_of((const Iron_Ident *)e) || !d) return true;
+            const Iron_ValDecl *vd = d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+            const Iron_Node *from = vd && !vd->binding_count ? vd->init : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init : NULL;
+            ptrdiff_t at = arrlen(p->names);
+            /* (A literal is itself, whatever is changed.) */
+            if (from && from->kind != IRON_NODE_INT_LIT && from->kind != IRON_NODE_STRING_LIT && !place_names(p, from, index, true, depth + 1)) {
+                from = NULL;
+                if (arrlen(p->names) > at) arrsetlen(p->names, at);
+            }
+            at = arrlen(p->names);
+            arrsetlen(p->names, at + 1);
+            p->names[at].decl = d;
+            p->names[at].name = sym->name;
+            p->names[at].from = from;
+            p->names[at].source = source;
+            return true;
+        }
+        default: return false;
+    }
+}
+
+/* What an assignment to `target` does to a name of the place: 1 the place has
+ * another object, 2 a `from` would be read to another one. */
+static int place_named_by(const SentPlace *p, const Iron_Node *target) {
+    const Iron_Node *d = target && target->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(target).decl : NULL;
+    int is = 0;
+    for (ptrdiff_t i = 0; d && i < arrlen(p->names); i++)
+        if (p->names[i].decl == d) is |= p->names[i].source ? 2 : 1;
+    return is;
+}
+
+typedef struct {
+    SentPlace *p;
+    const Iron_Node **seen;          /* stb_ds: the functions that are open or done */
+    const Iron_Node *top;
+    bool called;                     /* in a callee: only the order of a list is asked about */
+    int  is;
+} PlaceWalk;
+
+static bool place_walk_visit(Iron_Visitor *v, Iron_Node *n);
+
+static const Iron_Type *referred_type(const Iron_Type *t) {
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_PTR))
+        t = t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t->kind == IRON_TYPE_RC ? t->rc.inner : t->ptr.pointee;
+    return t;
+}
+
+/* A callee, at any depth, may put the elements of such a list in another order
+ * (no summary says so). */
+static void place_walk_callee(PlaceWalk *w, const Iron_Node *call) {
+    const Iron_Node *d = arrlen(w->p->lists) && call_node(call) ? iron_borrow_call_target(w->p->c->summaries, call) : NULL;
+    if (!d || d->kind == IRON_NODE_LAMBDA || iron_borrow_decl_is_foreign(d)) return;
+    for (ptrdiff_t i = 0; i < arrlen(w->seen); i++)
+        if (w->seen[i] == d) return;
+    arrput(w->seen, d);
+    bool called = w->called;
+    w->called = true;
+    Iron_Visitor v = { w, place_walk_visit, NULL };
+    iron_ast_walk((Iron_Node *)d, &v);
+    w->called = called;
+}
+
+static bool place_walk_visit(Iron_Visitor *v, Iron_Node *n) {
+    PlaceWalk *w = v->ctx;
+    if (w->is & 1) return false;
+    if (n == w->top) return true;
+    if (!w->called) {
+        w->is |= place_changes(w->p, n);
+        return !(w->is & 1);
+    }
+    if (iron_borrow_reorders_list(n)) {
+        const Iron_Type *t = referred_type(node_type(((const Iron_MethodCallExpr *)n)->object));
+        for (ptrdiff_t i = 0; t && i < arrlen(w->p->lists); i++) {
+            const Iron_Type *of = referred_type(w->p->lists[i]);
+            if (!of || of->kind != IRON_TYPE_ARRAY || t->kind != IRON_TYPE_ARRAY || iron_type_equals(of->array.elem, t->array.elem)) w->is |= 1;
+        }
+    }
+    place_walk_callee(w, n);
+    return true;
+}
+
+static int place_changes(SentPlace *p, Iron_Node *n) {
+    ptrdiff_t at = hmgeti(p->changes, (const Iron_Node *)n);
+    if (at >= 0) return p->changes[at].value;
+    const Iron_BorrowSummaries *t = p->c->summaries;
+    int is = iron_borrow_operand_may_replace(t, n, p->value, p->part) ? 1 : 0;
+    /* A name of it, or of the number of an element, is given another value. */
+    if (n->kind == IRON_NODE_ASSIGN) is |= place_named_by(p, ((const Iron_AssignStmt *)n)->target);
+    for (ptrdiff_t i = 0; !(is & 3) && i < arrlen(p->names); i++) {
+        const Iron_Node *from = p->names[i].from;
+        if (from && from->kind != IRON_NODE_INT_LIT && from->kind != IRON_NODE_STRING_LIT && iron_borrow_operand_may_replace(t, n, from, p->part))
+            is |= 2;
+    }
+    /* What a task does, or a closure once it is made, is done from here on. */
+    PlaceWalk w = { .p = p, .top = n };
+    if (!(is & 1) && (n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_LAMBDA)) {
+        Iron_Visitor v = { &w, place_walk_visit, NULL };
+        iron_ast_walk(n, &v);
+    } else if (!(is & 1)) {
+        place_walk_callee(&w, n);
+    }
+    arrfree(w.seen);
+    is |= w.is;
+    hmput(p->changes, (const Iron_Node *)n, is);
+    return is;
+}
+
+/* Does `send` send the one object of `arg` when it is reached again? */
+static bool sent_every_turn(Ctx *c, const Iron_Node *send, const Iron_Node *arg, const CallSend *by) {
+    if (!runs_again(c, send) || iron_borrow_run_block(send) || (by && by->returned)) return false;
+    SentPlace p = { .c = c, .value = arg, .part = by && sends_a_part(c, arg, by->channel) };
+    bool again = false;
+    /* (The callee may put another one there itself.) */
+    if (place_names(&p, arg, false, false, 0) && !(place_changes(&p, (Iron_Node *)send) & 1)) {
+        Iron_Node **after = NULL;
+        Window w = { .c = c, .start = send, .beside = &after, .stored = true, .place = &p, .again = &again };
+        (void)run_window(w, NULL);
+        arrfree(after);
+    }
+    arrfree(p.names);
+    arrfree(p.lists);
+    hmfree(p.changes);
+    return again;
+}
+
+/* "a.b", for a message; "this value" for what has no such name. */
+static const char *place_label(const Iron_Node *e, char *buf, size_t n) {
+    char of[120];
+    if (e->kind == IRON_NODE_IDENT) snprintf(buf, n, "%s", ((const Iron_Ident *)e)->name);
+    else if (e->kind == IRON_NODE_FIELD_ACCESS)
+        snprintf(buf, n, "%s.%s", place_label(((const Iron_FieldAccess *)e)->object, of, sizeof(of)), ((const Iron_FieldAccess *)e)->field);
+    else if (e->kind == IRON_NODE_INDEX)
+        snprintf(buf, n, "%s[..]", place_label(((const Iron_IndexExpr *)e)->object, of, sizeof(of)));
+    else snprintf(buf, n, "this value");
+    return buf;
+}
+
+static bool check_sent_every_turn(Ctx *c, const Iron_Node *send, const Iron_Node *arg, const CallSend *by) {
+    if (!sent_every_turn(c, send, arg, by)) return false;
+    if (!report_once(c, arg)) return true;
+    char msg[640], help[400], place[160], callee[160], how[240] = "";
+    place_label(arg, place, sizeof(place));
+    const void *object = object_of_handle(arg);
+    const char *type = object ? type_name_of(object) : NULL;
+    if (by) snprintf(how, sizeof(how), " by `%s`", callee_label(by->callee, callee, sizeof(callee)));
+    if (type)
+        snprintf(msg, sizeof(msg), "`%s` is sent on a channel%s every time this is reached: two threads may take the one `shared %s`, and both write it",
+                 place, how, type);
+    else
+        snprintf(msg, sizeof(msg), "an object of `%s` is sent on a channel%s every time this is reached: two threads may take the one object, and both "
+                 "write it", place, how);
+    if (type) snprintf(help, sizeof(help), "send an object of its own each time, or share it as `Mutex[%s]`", type);
+    else snprintf(help, sizeof(help), "send an object of its own each time, or keep what the threads share in a `Mutex`");
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
+    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, arg->span, msg,
+                                  "sent here each time", none, NULL, help);
+    return true;
+}
+
 static bool check_sent_holders(Ctx *c, const Iron_Node *send, const Iron_Node *arg, const CallSend *by,
                                const Iron_Symbol *only_from) {
     CallAccess *acc = NULL;
@@ -14900,6 +15237,8 @@ static bool check_sent_holders(Ctx *c, const Iron_Node *send, const Iron_Node *a
         Window w = { .c = c, .start = send, .holders = &h, .by_call = by != NULL, .replaced_in = part && !returned && arg->kind == IRON_NODE_IDENT && !dispatched(c, send) && replaces_sent(c, by, true) &&
                                             only_new_put(c, node_type(arg)) ? root_symbol(arg) : NULL,
                      .sent_on = by ? by->channel : NULL, .only_from = only_from, .own = only_from, .from_global = !arg };
+        const Iron_Symbol *of = arg && arg->kind == IRON_NODE_IDENT && !part ? ((const Iron_Ident *)arg)->resolved_sym : NULL;
+        if (of && binding_received(c, of, send)) w.received = of;
         c->holder_hit = NULL;
         c->holder_starter = NULL;
         other = run_window(w, NULL).found;
@@ -15103,10 +15442,6 @@ typedef struct {
     int     repeats;
 } Senders;
 
-static bool runs_repeatedly(const Iron_Node *n) {
-    return n->kind == IRON_NODE_WHILE || n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_LAMBDA;
-}
-
 static void senders_post(Iron_Visitor *v, Iron_Node *n) {
     if (runs_repeatedly(n)) ((Senders *)v->ctx)->repeats--;
 }
@@ -15228,6 +15563,8 @@ static void check_sent(Ctx *c, const Iron_Node *send, const Iron_Node *arg, cons
         const Iron_Symbol *sym =
             arg->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)arg)->resolved_sym : NULL;
         if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || (by && (by->returned || sends_a_part(c, arg, by->channel)))) {
+            const Iron_MethodCallExpr *in_place = by || send->kind != IRON_NODE_METHOD_CALL ? NULL : (const Iron_MethodCallExpr *)send;
+            if ((!in_place || !channel_stays_here(c, in_place->object)) && check_sent_every_turn(c, send, arg, by)) return;
             /* (What is left in it is its own, whatever else is of that type.) */
             const Iron_Node **names = NULL;
             bool known = sym && by && !by->returned && sent_by_names(c, send, arg, by->channel, &names);
@@ -15239,7 +15576,7 @@ static void check_sent(Ctx *c, const Iron_Node *send, const Iron_Node *arg, cons
         c->also = aliases_of(c, sym);
         const Iron_Node **names = NULL;
         bool known = by && sent_by_names(c, send, arg, by->channel, &names);
-        bool renews = known || binding_renews(c, sym, send);
+        bool renews = known || binding_renews(c, sym, send) || binding_received(c, sym, send);
         later = window(c, NULL, send, sym, false, renews).found;
         if (!later && !known && object_of_handle(arg)) {
             /* Another local that may hold the object: whoever takes the
