@@ -1348,13 +1348,25 @@ static IronLIR_ValueId lir_storage_chain_root(IronLIR_Func *fn, IronLIR_ValueId 
     return IRON_LIR_VALUE_INVALID;
 }
 
-/* What a scalar written to a place can be read as: a number, a Bool or a
- * String. 0 for every other type, whose bytes may include any of them. */
-static int lir_scalar_class(const Iron_Type *t) {
+static bool lir_type_is_plain_list(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded &&
+           !(t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE);
+}
+
+/* Which places a value of type `t` can be written over: 1 for a number, 2
+ * for a Bool, 3 for a String, 4 for a growable list, 5 for a view and 6 for a
+ * handle, whose elements or object are not in their own bytes. Values of two of these are never in
+ * one place. 0 for every other type, whose bytes may include any of them (a
+ * list of interface values too: a store to its element changes the list,
+ * #2114). */
+static int lir_place_class(const Iron_Type *t) {
     if (!t) return 0;
     if (iron_type_is_numeric(t)) return 1;
     if (t->kind == IRON_TYPE_BOOL) return 2;
-    return t->kind == IRON_TYPE_STRING ? 3 : 0;
+    if (t->kind == IRON_TYPE_STRING) return 3;
+    if (t->kind == IRON_TYPE_VIEW) return 5;
+    if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC) return 6;
+    return lir_type_is_plain_list(t) ? 4 : 0;
 }
 
 /* Whether the write `in` (a STORE, SET_FIELD, SET_INDEX or PTR_STORE) may
@@ -1370,7 +1382,7 @@ static int lir_scalar_class(const Iron_Type *t) {
  *   - the slot, or the place written, is a variable of this function's own;
  *   - both are globals, of different names;
  *   - a global is a static, and an element of a growable list is on the heap;
- *   - one is a number and the other a Bool or a String. */
+ *   - the types are of two kinds that are never in one place. */
 static IronLIR_ValueId lir_type_view_subject(IronLIR_Func *fn, IronLIR_Instr *slot);
 static bool lir_write_may_reach(IronLIR_Func *fn, const IronLIR_Instr *in, IronLIR_ValueId slot) {
     if (slot == IRON_LIR_VALUE_INVALID || (ptrdiff_t)slot >= arrlen(fn->value_table)) return false;
@@ -1395,9 +1407,7 @@ static bool lir_write_may_reach(IronLIR_Func *fn, const IronLIR_Instr *in, IronL
         const Iron_Type *lt = ld ? (ld->kind == IRON_LIR_ALLOCA ? ld->alloca.alloc_type : ld->type)
                               : list >= 1 && list <= (IronLIR_ValueId)fn->param_count ? fn->params[list - 1].type
                               : NULL;
-        if (held->alloca.global_name && lt && lt->kind == IRON_TYPE_ARRAY && lt->array.size < 0 &&
-            !lt->array.is_bounded && !lir_set_index_writes_slot(fn, list))
-            return false;
+        if (held->alloca.global_name && lir_type_is_plain_list(lt)) return false;
         if (lir_set_index_writes_slot(fn, list)) to = lir_storage_chain_root(fn, list, NULL);
         value = in->index.value;
         break;
@@ -1428,7 +1438,7 @@ static bool lir_write_may_reach(IronLIR_Func *fn, const IronLIR_Instr *in, IronL
         written = fn->value_table[value]->type;
     else if (value >= 1 && value <= (IronLIR_ValueId)fn->param_count)
         written = fn->params[value - 1].type;
-    int a = lir_scalar_class(written), b = lir_scalar_class(held->alloca.alloc_type);
+    int a = lir_place_class(written), b = lir_place_class(held->alloca.alloc_type);
     return !a || !b || a == b;
 }
 
