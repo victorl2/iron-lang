@@ -16622,9 +16622,9 @@ text from others for people to open in one has to change those fields itself.
 <!-- unreleased -->
 ### 9.21 `image` (import)
 
-`import image` gives `Bitmap`, a picture in memory, and `Png` and `Jpeg`,
-which read and write the files of these formats. WebP is not there yet. All
-of it is written in Iron, and it works on whole buffers.
+`import image` gives `Bitmap`, a picture in memory, and `Png`, `Jpeg` and
+`Webp`, which read and write the files of these formats. All of it is written
+in Iron, and it works on whole buffers.
 
 ```iron
 import image
@@ -16678,8 +16678,8 @@ both.)
 | `crop(x, y, width, height) -> Bitmap` | a copy of a part, which has to lie inside the picture |
 | `Bitmap.pixel_bytes(layout) -> Int` | the bytes of a pixel |
 | `Bitmap.describe(error: ImageError) -> String` | the error as one line of text |
-| `Bitmap.format_of(data: Bytes) -> ImageFormat?` | `ImageFormat.Png` or `ImageFormat.Jpeg` by the first bytes of a file, or `null` |
-| `Bitmap.decode(data: Bytes) -> Result[Bitmap, ImageError]` | the picture in a file of either format, as the `decode` of the format gives it |
+| `Bitmap.format_of(data: Bytes) -> ImageFormat?` | `ImageFormat.Png`, `ImageFormat.Jpeg` or `ImageFormat.Webp` by the first bytes of a file, or `null` |
+| `Bitmap.decode(data: Bytes) -> Result[Bitmap, ImageError]` | the picture in a file of any of the formats, as the `decode` of the format gives it |
 
 `convert` gives the three colours the value of gray, makes a missing alpha
 opaque, and drops an alpha without blending. 8 bits become 16 by repeating
@@ -16687,7 +16687,7 @@ the byte and 16 become 8 by keeping the high byte. Gray is 0.299 of red,
 0.587 of green and 0.114 of blue. A side of 0, a list of another length than
 the size asks for, a row or a part outside the picture stop the program.
 
-**Reading.** `Jpeg` has the same four functions as `Png`.
+**Reading.** `Jpeg` and `Webp` have the same four functions as `Png`.
 
 | Function | Result |
 |--------|--------|
@@ -16713,8 +16713,14 @@ marker of its end is `Truncated`: no gray area takes the place of what is
 missing. Lossless, hierarchical and arithmetic coded files and files with 12
 bits a sample are `Unsupported`.
 
+**WebP.** Still pictures of both kinds are read, the lossy (VP8) with or
+without an alpha beside it and the lossless (VP8L). The layout is `Rgba8`
+when the file has an alpha and `Rgb8` when not. The pixels are those that
+libwebp gives with its settings unchanged, to the bit. An animation is
+`Unsupported`; colour profiles and other metadata are passed over.
+
 A camera writes its pixels as the sensor has them and says in the EXIF data
-how to turn them. `Jpeg.info(data)` gives that as `orientation`, and
+how to turn them. `info` of a JPEG or a WebP gives that as `orientation`, and
 `decode` does not turn the picture:
 
 | `orientation` | To be upright, the picture is turned |
@@ -16742,6 +16748,11 @@ keeps one colour for each two by two pixels and the brightness of each;
 file is the one that libjpeg writes for the same settings. JPEG has no
 alpha and 8 bits a sample, so an alpha is dropped and 16 bits become 8, as
 in `convert`; the gray layouts give a gray file.
+
+`Webp.encode_lossless(image: Bitmap)` gives a WebP file of the lossless kind:
+each pixel reads back as it was, the colours under a transparent alpha
+included, with 16 bits made 8. A side may have 16,384 pixels. There is no
+function that writes lossy WebP files.
 
 ```iron
 import image

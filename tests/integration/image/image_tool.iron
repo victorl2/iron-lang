@@ -10,15 +10,16 @@
 --              any      decode, for a file of any format
 --              encode   IM_IN holds pixels of IM_LAYOUT, IM_WIDTH x IM_HEIGHT;
 --                       the PNG at IM_LEVEL goes to IM_OUT, or the JPEG with
---                       IM_QUALITY and IM_SAMPLING (444 or 420)
+--                       IM_QUALITY and IM_SAMPLING (444 or 420), or the
+--                       lossless WebP
 --              sweep    IM_IN holds many files, each after a line with its
 --                       length in decimal; one line for each:
 --                       "<index> ok <width> <height> <layout> <hash>" or
 --                       "<index> err <error>"
 --
--- IM_FORMAT is png when it is not set, or jpeg. It prints "ok <width>
--- <height> <layout>" or "err <the error>"; for a JPEG `info` adds the
--- orientation.
+-- IM_FORMAT is png when it is not set, or jpeg or webp. It prints "ok <width>
+-- <height> <layout>" or "err <the error>"; for a JPEG and a WebP `info` adds
+-- the orientation.
 import image
 import io
 import os
@@ -79,19 +80,23 @@ func hash(bytes: Bytes) -> UInt64 {
 func input() -> String { return IO.read_file(setting("IM_IN")).expect("the input is read") }
 
 func is_jpeg() -> Bool { return setting("IM_FORMAT") == "jpeg" }
+func is_webp() -> Bool { return setting("IM_FORMAT") == "webp" }
 
 func info_of(data: String) -> Result[ImageInfo, ImageError] {
     if is_jpeg() { return Jpeg.info(data) }
+    if is_webp() { return Webp.info(data) }
     return Png.info(data)
 }
 
 func read(data: Bytes, layout: PixelLayout, limits: ImageLimits) -> Result[Bitmap, ImageError] {
     if is_jpeg() { return Jpeg.decode_as(data, layout, limits) }
+    if is_webp() { return Webp.decode_as(data, layout, limits) }
     return Png.decode_as(data, layout, limits)
 }
 
 func read_into(data: String, layout: PixelLayout, out: ViewMut[UInt8]) -> Result[ImageInfo, ImageError] {
     if is_jpeg() { return Jpeg.decode_into(data, layout, ImageLimits.standard(), out) }
+    if is_webp() { return Webp.decode_into(data, layout, ImageLimits.standard(), out) }
     return Png.decode_into(data, layout, ImageLimits.standard(), out)
 }
 
@@ -151,7 +156,8 @@ func show_info(data: String) {
     match info_of(data) {
         Result.Ok(found) -> {
             assert((found.format == ImageFormat.Jpeg) == is_jpeg(), "the format of the file")
-            if is_jpeg() { println("ok {found.width} {found.height} {name(found.layout)} {found.orientation}") }
+            assert((found.format == ImageFormat.Webp) == is_webp(), "the format of the file")
+            if is_jpeg() or is_webp() { println("ok {found.width} {found.height} {name(found.layout)} {found.orientation}") }
             else { println("ok {found.width} {found.height} {name(found.layout)}") }
         }
         Result.Err(e) -> println("err {error_name(e)}")
@@ -162,6 +168,7 @@ func decode(data: String, any: Bool) {
     var result = Png.decode("")
     if any { result = Bitmap.decode(data) }
     elif is_jpeg() { result = Jpeg.decode(data) }
+    elif is_webp() { result = Webp.decode(data) }
     else { result = Png.decode(data) }
     match result {
         Result.Ok(picture) -> {
@@ -179,6 +186,7 @@ func encode(pixels: String) {
     if setting("IM_SAMPLING") == "420" { sampling = JpegSampling.Yuv420 }
     var result: Result[String, ImageError] = Result.Ok("")
     if is_jpeg() { result = Jpeg.encode(picture, number("IM_QUALITY"), sampling) }
+    elif is_webp() { result = Webp.encode_lossless(picture) }
     else { result = Png.encode(picture, number("IM_LEVEL")) }
     match result {
         Result.Ok(file) -> {

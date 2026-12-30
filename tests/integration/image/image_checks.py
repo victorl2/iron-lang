@@ -1,4 +1,4 @@
-"""image_checks.py: what image_ops.py and jpeg_ops.py have in common: the
+"""image_checks.py: what image_ops.py, jpeg_ops.py and webp_ops.py have in common: the
 program they run (image_tool.iron) and the count of what they compared."""
 import os
 import subprocess
