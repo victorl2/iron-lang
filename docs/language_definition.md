@@ -9525,7 +9525,9 @@ the program has ("Values that hide state" below).
   `for x in xs` when `x` is used in the same way. For an interface value, what it reaches and what a call does are those of
   every type that implements the interface: with a `Mutex[shared Shape]`,
   `g.get().area()` is accepted, and `val c = g.get().cell()` is `E0379` when `cell()`
-  returns a handle.<!-- /unreleased -->
+  returns a handle. A `readonly` method that writes an object behind a handle is a
+  write for a read guard, and sending an object on a channel takes it out of the
+  lock.<!-- /unreleased -->
   Against any other access the object a lock holds has no identity: a
   handle to it may also be held outside the lock (`Mutex(cell)` with
   `cell` used again, or a handle taken out with `get()` and kept), and

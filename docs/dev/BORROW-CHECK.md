@@ -4332,7 +4332,8 @@ interface value. It accepts them for both:
 
 - a value that carries no object that changes (`type_closed`) may go in or come out: what
   is inert, a handle to an object that never changes, and a lock, a channel or an atomic
-  of such values;
+  of such values. Not a `threadsafe func`: it may have captured another lock around the
+  object, which orders nothing with the first;
 - a callee may use globals of such types (`uses_plain_globals`). A global lock is in no
   list of a summary, so `moves_open` says that one the function uses may hold more
   (`own_guarded`; a summary that declares `globals(guarded)` says it too). A global
@@ -4342,6 +4343,13 @@ interface value. It accepts them for both:
 - a plain `for` over a list bound under a held guard, when each turn keeps its element to
   itself (`loop_confined`). Under a read guard a write in the loop is looked for as well
   (`read_guard_write`).
+
+Two ways out were missed for an object as well, and are refused for both. A callee that
+sends an object on a channel, one the content holds included, sets `moves_open`
+(`iron_borrow_sends_open`). And a `readonly` method called on a place behind a read guard
+(`x.part.tick()`) may write behind a handle: `writes_behind` asks its `shared_writes`,
+which are inferred when the program takes a read guard anywhere
+(`iron_borrow_handles_matter`).
 
 Still refused though correct: a method given a lambda, two elements of one list given to
 one call, an object that leaves the lock and is only used while the guard is held,
