@@ -7050,8 +7050,12 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
      * Fixed-size arrays and bounded vectors are plain values: they have no
      * storage of their own for free() to give back either (#2345). */
     bool frees = strcmp(m, "free") == 0;
-    if (frees || strcmp(m, "copy") == 0 || strcmp(m, "take") == 0) {
+    bool takes = strcmp(m, "take") == 0;
+    if (frees || takes || strcmp(m, "copy") == 0) {
         if (arr_type->array.size >= 0 || arr_type->array.is_bounded) {
+            /* Even a rejected mutation is a reason to keep var. Record
+             * that use without a second error about mutability (#1677). */
+            if (frees || takes) mark_requires_mutable(ctx, mc->object);
             char msg[256];
             snprintf(msg, sizeof(msg), "'%s' is only available on dynamic lists, not '%s'",
                      m, iron_type_to_string(arr_type, ctx->arena));
@@ -7066,14 +7070,15 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
             iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false,
                                nocopy_element(arr_type->array.elem),
                                "copy()", "use take() on a mutable list to transfer its elements, or store shared references to share them");
-        if (m[0] == 't') check_array_mutable(ctx, mc->object, mc->span, "take from");
+        if (takes) check_array_mutable(ctx, mc->object, mc->span, "take from");
     }
     /* A fixed-size array [T; N] keeps its length: push, pop, insert, remove
      * and clear used to compile and change it. */
-    if (arr_type->array.size >= 0 && !arr_type->array.is_bounded &&
-        (strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 ||
-         strcmp(m, "insert") == 0 || strcmp(m, "remove") == 0 ||
-         strcmp(m, "clear") == 0)) {
+    bool grows = strcmp(m, "push") == 0 || strcmp(m, "insert") == 0;
+    bool resizes = grows || strcmp(m, "pop") == 0 || strcmp(m, "remove") == 0 ||
+                   strcmp(m, "clear") == 0;
+    if (arr_type->array.size >= 0 && !arr_type->array.is_bounded && resizes) {
+        mark_requires_mutable(ctx, mc->object);
         char msg[256];
         snprintf(msg, sizeof(msg), "'%s' would change the length of fixed-size array '%s'",
                  m, iron_type_to_string(arr_type, ctx->arena));
@@ -7081,24 +7086,21 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
                    "use a dynamic list [T] or a bounded vector [T; <=N]");
         return result;
     }
+    bool modifies = resizes || frees || strcmp(m, "set") == 0 ||
+                    strcmp(m, "reverse") == 0 || strcmp(m, "sort") == 0 ||
+                    strcmp(m, "set_unchecked") == 0;
     if (arr_type->array.is_unordered && !unordered_list_allows(m)) {
+        if (modifies) mark_requires_mutable(ctx, mc->object);
         report_unordered_position(ctx, mc->span);
         return result;
     }
-    if (strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 || strcmp(m, "insert") == 0 ||
-        strcmp(m, "remove") == 0 || strcmp(m, "clear") == 0 || strcmp(m, "take") == 0)
+    if (resizes || takes)
         (void)iterated_collection_changed(ctx, mc->object, mc->span,
-                                    strcmp(m, "push") == 0 || strcmp(m, "insert") == 0
-                                        ? "add to" : "remove from");
+                                          grows ? "add to" : "remove from");
     /* Mutating a list or array needs a mutable path to it (#174). free()
      * too: through a parameter that is only read it ended the storage of
      * the caller's list, which the caller freed again (#2345). */
-    if (strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 || strcmp(m, "set") == 0 ||
-        strcmp(m, "insert") == 0 || strcmp(m, "remove") == 0 ||
-        strcmp(m, "clear") == 0 || strcmp(m, "reverse") == 0 || frees ||
-        strcmp(m, "sort") == 0 || strcmp(m, "set_unchecked") == 0) {
-        check_array_mutable(ctx, mc->object, mc->span, "modify");
-    }
+    if (modifies) check_array_mutable(ctx, mc->object, mc->span, "modify");
     /* get_unchecked / set_unchecked and push keep their dedicated checks
      * (push's argument type; its count is checked here: `xs.push()` was
      * accepted and failed in the C compiler). */
