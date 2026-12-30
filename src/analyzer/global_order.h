@@ -22,4 +22,9 @@
 int iron_global_init_order(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags,
                            Iron_Node ***out_order);
 
+/* The declarations the last pass of this thread went through: the functions
+ * and methods it entered and the globals they and the initializers read. An
+ * stb_ds array the caller frees, and what was noted is gone after it. */
+const struct Iron_Node **iron_global_init_walked(void);
+
 #endif

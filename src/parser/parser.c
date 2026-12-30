@@ -614,7 +614,10 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
              * validates it, since only a stub may carry one. */
             if (!dirs[i].trailing &&
                 (n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL ||
-                 n->kind == IRON_NODE_OBJECT_DECL))
+                 n->kind == IRON_NODE_OBJECT_DECL ||
+                 /* what a global that holds a function holds (#3420) */
+                 ((n->kind == IRON_NODE_VAL_DECL || n->kind == IRON_NODE_VAR_DECL) &&
+                  iron_origin_is_library_stub(sp.filename))))
                 continue;
             if (p->quiet_hints) continue;
             iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
@@ -2946,8 +2949,8 @@ static Iron_Node *iron_parse_expr_prec_impl(Iron_Parser *p, int min_prec) {
                                                   strlen(name_tok->value));
             if (!name) { /* HARD-09 REPLACE (iron_parse_expr_prec dot name) */ name = "?"; }
 
-            /* `x.m[Type, ...](args)`: explicit type arguments of a generic
-             * method. Told apart from indexing a field (`x.fs[i](a)`) by the
+            /* `x.m[Type, ...](args)` and `Type.f[Type, ...](args)`: explicit
+             * type arguments of a generic method or static function. Told apart from indexing a field (`x.fs[i](a)`) by the
              * first token inside the brackets (a capitalised type name, a
              * `[` of a list type, or a token that starts only a type: `shared`,
              * `weak`, `*`, `?`, or a `func` with no body) and the `(` right
@@ -2961,8 +2964,9 @@ static Iron_Node *iron_parse_expr_prec_impl(Iron_Parser *p, int min_prec) {
             /* The cast target is a type annotation, including compound types. */
             bool ptr_cast = type_namespace && !strcmp(((Iron_Ident *)left)->name, "Ptr") &&
                             !strcmp(name, "cast");
-            if ((!type_namespace || ptr_cast) &&
-                iron_check(p, IRON_TOK_LBRACKET) && p->pos + 1 < p->token_count) {
+            /* `Type.Variant` is a variant, not a function. */
+            bool variant = type_namespace && name[0] >= 'A' && name[0] <= 'Z';
+            if (!variant && iron_check(p, IRON_TOK_LBRACKET) && p->pos + 1 < p->token_count) {
                 Iron_Token *first = &p->tokens[p->pos + 1];
                 bool typeish = first->kind == IRON_TOK_LBRACKET ||
                                first->kind == IRON_TOK_SHARED ||

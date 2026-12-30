@@ -6,25 +6,25 @@
 import raylib
 
 func main() -> Int32 {
-    Audio.init()
+    Audio.init().expect("Audio.init")
     val ready = Audio.is_ready()
     Audio.set_master_volume(Float32(0.5))
 
     -- Wave
-    val w = Wave.load("nonexistent.wav")
+    val w = Wave.load("tests/assets/bounce.wav").expect("Wave.load")
     val ok_w = Wave.is_valid(w)
 
     -- Sound
-    val s = Sound.load("nonexistent.wav")
+    val s = Sound.load("tests/assets/bounce.wav").expect("Sound.load")
     val ok_s = Sound.is_valid(s)
     Sound.set_volume(s, Float32(0.8))
 
     -- Music
-    val m = Music.load("nonexistent.ogg")
+    val m = Music.load("tests/assets/loop.ogg").expect("Music.load")
     val ok_m = Music.is_valid(m)
 
     -- AudioStream
-    val stream = AudioStream.load(UInt32(44100), UInt32(16), UInt32(2))
+    val stream = AudioStream.load(UInt32(44100), UInt32(16), UInt32(2)).expect("AudioStream.load")
     val ok_st = AudioStream.is_valid(stream)
     AudioStream.set_volume(stream, Float32(0.8))
     AudioStream.set_pitch(stream, Float32(1.0))
