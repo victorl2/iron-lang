@@ -1,0 +1,33 @@
+== monitor
+iron: Window.set_monitor with monitor outside 0 to 0
+  monitor: 1
+exit 134
+== monitor_negative
+iron: Window.set_monitor with monitor outside 0 to 0
+  monitor: -1
+exit 134
+== no_monitor
+1280 null null
+true true false
+null null null
+exit 0
+== buffer
+iron: Mesh.update_buffer with index outside 0 to 6
+  index: 7
+exit 134
+== buffer_offset
+iron: Mesh.update_buffer with offset outside 0 to 2147483647
+  offset: -4
+exit 134
+== mesh_id
+iron: Model.set_mesh_material with mesh_id outside 0 to 0
+  mesh_id: 1
+exit 134
+== material_id
+iron: Model.set_mesh_material with material_id outside 0 to 0
+  material_id: -1
+exit 134
+== uniform
+true true
+iron: Shader.set_value needs 16 bytes, and the list has 4
+exit 134

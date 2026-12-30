@@ -127,13 +127,14 @@ def describe(program, build):
     path = os.path.join(WORK, program["binary"])
     prebuilt = program["flags"] == "prebuilt"
     library = program["name"].split(",")[0].split()[0]
-    if program["role"] == "iron":
+    by_iron = program["flags"].startswith("ironc ")
+    if by_iron:
         version, compiler = versions["iron"], versions["iron"]
     elif program["language"] == "Blood":
         version, compiler = versions["blood"], versions["blood"]
     else:
         version, compiler = versions[library], None if prebuilt else versions["c"]
-    cpu = build["iron_cpu"] if program["role"] == "iron" else build["cpu"]
+    cpu = build["iron_cpu"] if by_iron else build["cpu"]
     return {**program, "version": version, "compiler": compiler,
             "flags": program["flags"].format(cpu=cpu, march=build["march"]),
             "cpu_target": None if prebuilt else cpu, "stripped_bytes": stripped_size(path), "sha256": digest(path)}

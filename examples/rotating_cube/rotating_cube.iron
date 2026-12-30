@@ -19,7 +19,7 @@
 import raylib
 
 func main() -> Int32 {
-    Window.init(Int32(800), Int32(600), "Rotating Cube — Iron + raylib")
+    Window.init(Int32(800), Int32(600), "Rotating Cube — Iron + raylib").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
     var cam = Camera3D(
