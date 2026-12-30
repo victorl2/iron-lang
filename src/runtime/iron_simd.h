@@ -236,22 +236,44 @@ static inline __attribute__((always_inline)) void iron_simd_part_join(
     _bits & (UINT64_MAX >> (64 - IRON_SIMD_LANES(_v))); })
 #if defined(__aarch64__) && defined(__ARM_NEON)
 #include <arm_neon.h>
-/* Give each true byte its bit weight, then reduce across the four NEON
- * registers together. This keeps the 64 bits in lane order and needs only
+/* A true lane has every bit set. Fold the registers before narrowing
+ * each pair of bytes to a pair of nibbles. The mask can stay in byte
+ * lanes across a branch that asks for the individual bits later. */
+static inline __attribute__((always_inline)) bool iron_simd_test_neon(const void *source, size_t n, bool all) {
+    uint8x16_t chunks[4];
+    __builtin_memcpy(chunks, source, n);
+    uint8x16_t v = all ? chunks[0] & chunks[1] : chunks[0] | chunks[1];
+    if (n == 64) {
+        uint8x16_t w = all ? chunks[2] & chunks[3] : chunks[2] | chunks[3];
+        v = all ? v & w : v | w;
+    }
+    uint64_t marks = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(v), 4)), 0);
+    return all ? marks == UINT64_MAX : marks != 0;
+}
+#define IRON_SIMD_TEST_NEON(value, all, reduce) __extension__ ({ \
+    __auto_type _mask = (value); \
+    sizeof(_mask) == 32 || sizeof(_mask) == 64 \
+        ? iron_simd_test_neon(&_mask, sizeof(_mask), all) : reduce(_mask) != 0; })
+/* Give each true byte its bit weight, then reduce across the NEON
+ * registers together. This keeps the bits in lane order and needs only
  * one vector-to-scalar move per mask. */
-static inline __attribute__((always_inline)) uint64_t iron_simd_bits_neon_64(const void *source) {
+static inline __attribute__((always_inline)) uint64_t iron_simd_bits_neon(const void *source, size_t n) {
     const uint8x16_t weights = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
     uint8x16_t chunks[4];
-    __builtin_memcpy(chunks, source, sizeof(chunks));
+    __builtin_memcpy(chunks, source, n);
     uint8x16_t pairs_lo = vpaddq_u8(chunks[0] & weights, chunks[1] & weights);
+    if (n == 32) {
+        uint8x16_t quads = vpaddq_u8(pairs_lo, pairs_lo);
+        return vgetq_lane_u32(vreinterpretq_u32_u8(vpaddq_u8(quads, quads)), 0);
+    }
     uint8x16_t pairs_hi = vpaddq_u8(chunks[2] & weights, chunks[3] & weights);
     uint8x16_t quads = vpaddq_u8(pairs_lo, pairs_hi);
     return vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(quads, quads)), 0);
 }
 #define iron_simd_bits(value) __extension__ ({ \
     __auto_type _source = (value); uint64_t _result; \
-    if (sizeof(_source) == 64 && IRON_SIMD_LANES(_source) == 64) { \
-        __auto_type _mask = _source != 0; _result = iron_simd_bits_neon_64(&_mask); \
+    if ((sizeof(_source) == 32 || sizeof(_source) == 64) && IRON_SIMD_LANES(_source) == sizeof(_source)) { \
+        __auto_type _mask = _source != 0; _result = iron_simd_bits_neon(&_mask, sizeof(_mask)); \
     } else { _result = iron_simd_bits_packed(_source); } \
     _result; })
 #elif defined(__wasm_simd128__)
@@ -352,9 +374,15 @@ static inline __attribute__((always_inline)) int64_t iron_simd_first_mark(uint64
 #else
 #define iron_simd_neg(a) (-(a))
 #define iron_simd_not(a) (~(a))
+#ifdef IRON_SIMD_TEST_NEON
+#define iron_simd_any(v) IRON_SIMD_TEST_NEON(v, false, __builtin_reduce_or)
+#define iron_simd_all(v) IRON_SIMD_TEST_NEON(v, true, __builtin_reduce_and)
+#define iron_simd_none(v) (!iron_simd_any(v))
+#else
 #define iron_simd_any(v) (__builtin_reduce_or(v) != 0)
 #define iron_simd_all(v) (__builtin_reduce_and(v) != 0)
 #define iron_simd_none(v) (__builtin_reduce_or(v) == 0)
+#endif
 #define iron_simd_add(a, b) ((a) + (b))
 #define iron_simd_sub(a, b) ((a) - (b))
 #define iron_simd_mul(a, b) ((a) * (b))

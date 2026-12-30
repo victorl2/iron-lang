@@ -9,7 +9,7 @@ object Pair {
     var c: Cell
     init(c: Cell) { self.c = c }
 }
-object View {
+object CellView {
     val p: *Cell
 }
 object Keeper {
@@ -24,7 +24,7 @@ func each(n: Int, f: func() -> Void) {
 // The closure only writes inside the object.
 func writes_inside() -> Int {
     val s = shared Pair(Cell(1))
-    val view = View(s.c)
+    val view = CellView(s.c)
     each(2, func() {
         s.c.v += 1
     })
@@ -36,14 +36,14 @@ func taken_after() -> Int {
     each(1, func() {
         s = shared Pair(Cell(5))
     })
-    val view = View(s.c)
+    val view = CellView(s.c)
     return view.p.v
 }
 // Another handle keeps the first object alive.
 func second_handle() -> Int {
     var s = shared Pair(Cell(6))
     val keep = s
-    val view = View(s.c)
+    val view = CellView(s.c)
     each(1, func() {
         s = shared Pair(Cell(7))
     })
@@ -53,7 +53,7 @@ func second_handle() -> Int {
 // pointer is read before it can.
 func kept_closure() -> Int {
     var s = shared Pair(Cell(8))
-    val view = View(s.c)
+    val view = CellView(s.c)
     val n = view.p.v
     val k = Keeper(func() {
         s = shared Pair(Cell(9))

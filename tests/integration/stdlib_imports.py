@@ -150,9 +150,15 @@ def test(work):
         p = subprocess.run([CC, "run", path.name], cwd=work, env=ENV, capture_output=True, text=True)
         if p.returncode != 0 or p.stdout != out:
             raise SystemExit(f"run exited {p.returncode}: {p.stdout!r}\n{p.stderr[:3000]}")
-    # `import simd` gives no name: a short name is unknown as a type and as
-    # a value, and a declaration of that name is the program's own (#1729).
-    for imports in ("", "import simd\n", "import simd\nimport json\n"):
+    # There is no standard module named simd (#1729).
+    for imports in ("import simd\n", "import simd\nimport json\n"):
+        path.write_text(imports + "func main() {}\n")
+        for cmd in ("check", "build"):
+            p = subprocess.run([CC, cmd, path.name], cwd=work, env=ENV, capture_output=True, text=True)
+            if p.returncode != 1 or "error[E0209]: module 'simd' not found" not in p.stderr:
+                raise SystemExit(f"{cmd} exited {p.returncode}\n{p.stderr[:3000]}")
+    # A short name is the program's to declare, as a type or as a value.
+    for imports in ("", "import json\n"):
         path.write_text(imports + "func f(v: U8x16) {}\n"
                         "func main() { val m = M8x64.from_bits(UInt64(1)) }\n")
         p = subprocess.run([CC, "check", path.name], cwd=work, env=ENV, capture_output=True, text=True)
@@ -230,7 +236,7 @@ def test(work):
     (package / "src/main.iron").write_text(
         "func main() {\n    val v: Simd[UInt8, 16] = Simd[UInt8, 16].splat(UInt8(2))\n"
         "    println(\"{lane()} {v[0]}\")\n}\n")
-    for imports in ("", "import json\n", "import simd\n"):
+    for imports in ("", "import json\n"):
         (package / "src/lane.iron").write_text(
             imports + "pub func lane() -> Int {\n"
             "    val v: Simd[UInt8, 16] = Simd[UInt8, 16].splat(UInt8(7))\n"
@@ -238,6 +244,20 @@ def test(work):
         p = subprocess.run([IRON, "run"], cwd=package, env=ENV, capture_output=True, text=True)
         if p.returncode != 0 or p.stdout != "7 2\n":
             raise SystemExit(f"package run exited {p.returncode}: {p.stdout!r}\n{p.stderr[:3000]}")
+
+    # A private declaration in another file used to hide the built-in
+    # receiver but leave the type annotation alone. Reject the declaration.
+    (package / "src/main.iron").write_text(
+        "func main() {\n"
+        "    val v: Simd[UInt8, 16] = Simd[UInt8, 16].splat(3)\n"
+        "    val m: Mask[UInt8, 16] = Mask[UInt8, 16].from_bits(1)\n"
+        "}\n")
+    (package / "src/lane.iron").write_text("val Mask = [1, 2, 3]\nobject Simd { val n: Int }\n")
+    p = subprocess.run([IRON, "check"], cwd=package, env=ENV, capture_output=True, text=True)
+    if (p.returncode != 1 or p.stderr.count("error[E0201]") != 2 or "E0320" in p.stderr
+            or any(f"'{name}' is a built-in type name" not in p.stderr for name in ("Simd", "Mask"))):
+        raise SystemExit(f"conflicting type names: check exited {p.returncode}\n{p.stderr[:3000]}")
+
 
 with tempfile.TemporaryDirectory() as temp:
     test(Path(temp))

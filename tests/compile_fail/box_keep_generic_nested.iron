@@ -6,7 +6,7 @@ object Gen[T] {
     var b: Box[T]
     init(n: Int, t: T) {
         self.n = n
-        self.b = Box[T](t)
+        self.b = Box[T](t) // E0286
     }
 }
 

@@ -27,8 +27,8 @@ IronLsp_Reader *ilsp_reader_create(FILE *source,
                                    void *ctx);
 void            ilsp_reader_destroy(IronLsp_Reader *r);
 
-/* Spawn the reader thread. */
-void ilsp_reader_start(IronLsp_Reader *r);
+/* Return zero when running, or the system error if creation failed. */
+int ilsp_reader_start(IronLsp_Reader *r);
 
 /* Signal the reader thread to stop at its next read boundary. */
 void ilsp_reader_shutdown(IronLsp_Reader *r);
