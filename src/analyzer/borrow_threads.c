@@ -3732,99 +3732,13 @@ static bool named_visit(Iron_Visitor *v, Iron_Node *n) {
     return !k->found;
 }
 
-/* Does the body never name what the function is given? Its summary cannot say
- * that: it has nothing of what a `drop` block or a `hash` reads. */
+/* Does the body never name what the function is given? */
 static bool leaves_unnamed(const Iron_FuncDecl *f) {
     if (!f->body || iron_borrow_decl_is_foreign((const Iron_Node *)f)) return false;
     Named k = { f, false };
     Iron_Visitor v = { &k, named_visit, NULL };
     iron_ast_walk(f->body, &v);
     return !k.found;
-}
-
-/* Does the code run nothing but what it names, itself and in what it calls? No
- * value in it has a `drop` or `copy` block, and nothing in it hashes, compares
- * or prints an object. Then its summary has all that it does with a handle. */
-typedef struct { const Ctx *c; const Iron_Node **seen; bool bad; } Plain;
-
-static bool plain_call(Plain *k, const Iron_Node *n) {
-    const Iron_Node *d = iron_borrow_call_target(k->c->summaries, n);
-    const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
-    const Iron_Type *t = mc && mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
-    if (t && t->kind == IRON_TYPE_ARRAY) {
-        static const char *const MOVES[] = { "len", "get", "push", "pop", "insert", "remove", "clear", "reverse" };
-        for (size_t i = 0; mc->method && i < sizeof(MOVES) / sizeof(MOVES[0]); i++)
-            if (strcmp(mc->method, MOVES[i]) == 0) return true;
-        /* `e.forEach(look)`: the function too. */
-        bool runs = false;
-        for (int i = 0; i < mc->arg_count; i++) {
-            const Iron_Type *at = mc->args[i] ? ((const Iron_ExprNode *)mc->args[i])->resolved_type : NULL;
-            if (!at || at->kind != IRON_TYPE_FUNC) continue;
-            const Iron_Node *f = iron_borrow_function_value(mc->args[i]);
-            if (!f || f->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)f)->body || iron_borrow_decl_is_foreign(f))
-                return false;
-            if (!in_types((const void *const *)k->seen, f)) arrput(k->seen, f);
-            runs = true;
-        }
-        return runs || (mc->method && strcmp(mc->method, "sum") == 0);
-    }
-    if (!d && is_handle(t) && mc->arg_count == 0 && mc->method &&
-        (strcmp(mc->method, "weak") == 0 || strcmp(mc->method, "shared") == 0))
-        return true;
-    const Iron_Node *body = !d ? NULL : d->kind == IRON_NODE_FUNC_DECL   ? ((const Iron_FuncDecl *)d)->body
-                          : d->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)d)->body : NULL;
-    if (body && !iron_borrow_decl_is_foreign(d) && (!t || t->kind != IRON_TYPE_INTERFACE)) {
-        if (!in_types((const void *const *)k->seen, d)) arrput(k->seen, d);
-        return true;
-    }
-    /* `println(..)`, `range(..)`: given nothing that leads to an object. */
-    if (n->kind != IRON_NODE_CALL || iron_borrow_value_call(k->c->summaries, n, NULL)) return false;
-    const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
-    for (int i = 0; i < ce->arg_count; i++)
-        if (!ce->args[i] || !type_inert(((const Iron_ExprNode *)ce->args[i])->resolved_type)) return false;
-    return true;
-}
-
-static bool plain_visit(Iron_Visitor *v, Iron_Node *n) {
-    Plain *k = v->ctx;
-    if (k->bad) return false;
-    if (n->kind == IRON_NODE_SPAWN || is_closure_node(n)) k->bad = true;
-    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT)
-        k->bad |= !plain_call(k, n);
-    if (n->kind == IRON_NODE_INTERP_STRING) {
-        const Iron_InterpString *s = (const Iron_InterpString *)n;
-        for (int i = 0; i < s->part_count; i++)
-            k->bad |= !s->parts[i] || !type_inert(((const Iron_ExprNode *)s->parts[i])->resolved_type);
-    }
-    if (n->kind == IRON_NODE_BINARY) {
-        const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)n;
-        const Iron_Node *side[] = { b->left, b->right };
-        bool null = (b->left && b->left->kind == IRON_NODE_NULL_LIT) || (b->right && b->right->kind == IRON_NODE_NULL_LIT);
-        for (int i = 0; i < 2 && !null; i++)
-            k->bad |= !side[i] || !type_inert(((const Iron_ExprNode *)side[i])->resolved_type);
-    }
-    if ((n->kind >= IRON_NODE_INT_LIT && n->kind <= IRON_NODE_AWAIT) || n->kind == IRON_NODE_ENUM_CONSTRUCT) {
-        const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
-        k->bad |= t && (arrlen(iron_borrow_operand_blocks_of(t)) > 0 || type_hides(t, 0)) &&
-                  !(n->kind == IRON_NODE_IDENT && ((const Iron_Ident *)n)->resolved_sym &&
-                    ((const Iron_Ident *)n)->resolved_sym->sym_kind == IRON_SYM_FUNCTION);
-    }
-    return !k->bad;
-}
-
-static bool runs_what_it_names(const Ctx *c, const Iron_Node *f) {
-    Plain k = { .c = c };
-    arrput(k.seen, f);
-    for (ptrdiff_t i = 0; !k.bad && i < arrlen(k.seen); i++) {
-        const Iron_Node *d = k.seen[i];
-        Iron_Visitor v = { &k, plain_visit, NULL };
-        if (i >= 64) k.bad = true;
-        else iron_ast_walk(d->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)d)->body
-                                                          : ((const Iron_MethodDecl *)d)->body, &v);
-    }
-    arrfree(k.seen);
-    return !k.bad;
 }
 
 /* `xs.forEach(f)`, `map`, `filter`, `reduce`: the runtime gives each element
@@ -3846,8 +3760,7 @@ static void element_accesses(const Ctx *c, const Iron_MethodCallExpr *mc, CallAc
         for (int k = 0; reads && k < ((const Iron_FuncDecl *)fn)->param_count; k++)
             reads = given_only_read(c, fn, ((const Iron_FuncDecl *)fn)->params[k]);
         /* (A value that holds a handle, or an optional one: `for a in b.l { look(a) }`.) */
-        if (!reads && fn && fn->kind == IRON_NODE_FUNC_DECL && iron_borrow_function_leaves_shared(c->summaries, fn))
-            reads = runs_what_it_names(c, fn);
+        if (!reads && fn && fn->kind == IRON_NODE_FUNC_DECL) reads = iron_borrow_function_leaves_shared(c->summaries, fn);
         ptrdiff_t first = arrlen(*out);
         value_accesses(c, mc->object, out);
         /* (A `readonly` method it calls may write what a lock holds.) */
@@ -5699,15 +5612,20 @@ static bool library_keeps(const Iron_BorrowSummary *s, const char *name) {
     return false;
 }
 
-/* Is every object that implements the interface a declaration of the program?
- * A library may have one that its stub does not show. */
-static bool every_implementor_shown(const Iron_Program *program, const Iron_InterfaceDecl *d) {
-    if (!iron_borrow_whole_program(program) || iron_stdlib_origin_classify(d->span.filename) != 0) return false;
+/* Is the program whole, with nothing in it from a library's stub? */
+static bool no_library_shown(const Iron_Program *program) {
+    if (!iron_borrow_whole_program(program)) return false;
     for (int i = 0; i < program->decl_count; i++)
         if (program->decls[i] && program->decls[i]->span.filename &&
             iron_borrow_is_library_stub(program->decls[i]->span.filename))
             return false;
     return true;
+}
+
+/* Is every object that implements the interface a declaration of the program?
+ * A library may have one that its stub does not show. */
+static bool every_implementor_shown(const Iron_Program *program, const Iron_InterfaceDecl *d) {
+    return iron_stdlib_origin_classify(d->span.filename) == 0 && no_library_shown(program);
 }
 
 /* The functions the call may run (stb_ds), each with a body: false when one is
@@ -6098,22 +6016,54 @@ static bool own_name(Own *k, const Iron_Node *decl, OwnName in);
 
 /* The blocks that a value of the type runs when it ends or is copied have it
  * as their `self`. */
+static bool own_block(Own *k, const Iron_Node *block) {
+    if (in_types((const void *const *)k->blocks, block)) return true;
+    arrput(k->blocks, block);
+    const Iron_MethodDecl *md = block->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)block : NULL;
+    if (!md || !md->body || iron_borrow_decl_is_foreign(block)) return false;
+    OwnName in = { .body = block };
+    for (int p = 0; p < md->param_count; p++) {
+        arrput(k->given, ((Given){ .param = md->params[p], .made = true }));
+        if (!own_name(k, md->params[p], in)) return false;
+    }
+    arrput(k->given, ((Given){ .param = block, .made = true }));
+    return own_name(k, block, in);
+}
+
 static bool own_blocks(Own *k, const Iron_Type *t) {
     while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     if (!iron_borrow_runs_any(k->c->summaries)) return true;
     const Iron_Node **blocks = iron_borrow_operand_blocks_of(t);
     for (ptrdiff_t i = 0; i < arrlen(blocks); i++) {
-        if (in_types((const void *const *)k->blocks, blocks[i])) continue;
-        arrput(k->blocks, blocks[i]);
-        const Iron_MethodDecl *md = blocks[i]->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)blocks[i] : NULL;
-        if (!md || !md->body || iron_borrow_decl_is_foreign(blocks[i])) return false;
-        OwnName in = { .body = blocks[i] };
-        for (int p = 0; p < md->param_count; p++) {
-            arrput(k->given, ((Given){ .param = md->params[p], .made = true }));
-            if (!own_name(k, md->params[p], in)) return false;
+        /* (That of a channel or a lock ends what it holds, whose blocks are
+         * in the list, and touches nothing else.) */
+        if (iron_borrow_decl_is_foreign(blocks[i]) && !iron_borrow_block_touches(k->c->summaries, blocks[i])) continue;
+        if (!own_block(k, blocks[i])) return false;
+    }
+    return true;
+}
+
+/* The `hash` and `equals` that a map or a set runs on its keys have them as
+ * their `self` and their argument. Those of `Hashable` are the ones of every
+ * type that implements it (one of the standard library holds no object of the
+ * program). */
+static bool own_keys(Own *k, const Iron_Node *call) {
+    const Iron_Node *keys[2];
+    if (!iron_borrow_key_methods(k->c->summaries, call, keys)) return true;
+    if (!keys[0] || !keys[1]) return false;
+    if (keys[0]->kind == IRON_NODE_METHOD_DECL) return own_block(k, keys[0]) && own_block(k, keys[1]);
+    Ctx *c = k->c;
+    if (!no_library_shown(c->program)) return false;
+    if (!c->methods) c->methods = iron_method_index_new(c->program->decls, c->program->decl_count);
+    int count = 0;
+    Iron_ObjectDecl **impls = iron_method_index_implementors(c->methods, "Hashable", &count);
+    for (int i = 0; i < count; i++) {
+        if (!impls[i] || !impls[i]->name || impls[i]->is_patch) return false;
+        if (iron_stdlib_origin_classify(impls[i]->span.filename) != 0) continue;
+        for (int m = 0; m < 2; m++) {
+            const Iron_Node *d = iron_borrow_method_decl(c->summaries, impls[i]->name, m ? "equals" : "hash");
+            if (!d || !own_block(k, d)) return false;
         }
-        arrput(k->given, ((Given){ .param = blocks[i], .made = true }));
-        if (!own_name(k, blocks[i], in)) return false;
     }
     return true;
 }
@@ -6291,7 +6241,7 @@ static bool own_builtin(Own *k, const Iron_Node *call) {
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
     const Iron_Type *t = mc->object ? own_type(mc->object) : NULL;
     if (!t || !mc->method) return false;
-    if (mc->is_builtin_copy) return mc->arg_count == 0 && own_blocks(k, t);
+    if (mc->is_builtin_copy) return mc->arg_count == 0 && own_blocks(k, t) && own_keys(k, call);
     if (is_handle(t) && mc->arg_count == 0 && (!strcmp(mc->method, "weak") || !strcmp(mc->method, "shared"))) return true;
     const Iron_Type *in = iron_receiver_type(t);
     if (is_named_object(in, "Channel"))
@@ -6302,7 +6252,8 @@ static bool own_builtin(Own *k, const Iron_Node *call) {
                !strcmp(mc->method, "read") || !strcmp(mc->method, "write");
     /* (These may run a method of what the receiver holds.) */
     if (!strncmp(mc->method, "sort", 4) || !strcmp(mc->method, "contains") || !strcmp(mc->method, "index_of") ||
-        ((is_named_object(in, "Map") || is_named_object(in, "Set")) && !own_plain(k, in->object.elem)))
+        ((is_named_object(in, "Map") || is_named_object(in, "Set")) && !own_plain(k, in->object.elem) &&
+         !own_keys(k, call)))
         return false;
     return iron_builtin_receiver_use(t, mc->method) != IRON_RECEIVER_UNKNOWN;
 }

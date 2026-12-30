@@ -99,6 +99,10 @@ static bool edge_visit(Iron_Visitor *v, Iron_Node *n) {
             }
         }
         add_edge(x, callee);
+        /* `s.add(k)`: the `hash` and `equals` of the key. */
+        const Iron_Node *keys[2];
+        if (iron_borrow_key_methods(x->table, n, keys))
+            for (int i = 0; i < 2; i++) add_edge(x, keys[i]);
     } else if (n->kind == IRON_NODE_CONSTRUCT) {
         const Iron_ConstructExpr *ce = (const Iron_ConstructExpr *)n;
         if (!ce->desugared && ce->type_name)
