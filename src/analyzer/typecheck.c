@@ -2198,7 +2198,8 @@ static void report_private_enum(TypeCtx *ctx, Iron_EnumDecl *ed, Iron_Span use_s
 static void report_unknown_type(TypeCtx *ctx, const char *name, Iron_Span span) {
     char msg[256];
     snprintf(msg, sizeof(msg), "unknown type '%s'", name);
-    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg, NULL);
+    const char *candidate = iron_best_type_candidate(ctx->global_scope, ctx->arena, name, span.filename);
+    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg, iron_did_you_mean(ctx->arena, candidate));
 }
 
 /* A method that implements an interface method is as visible as the
