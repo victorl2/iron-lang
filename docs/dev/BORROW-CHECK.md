@@ -3754,7 +3754,7 @@ each field and element. A way has at most four steps. Past that, and where
 a handle comes out of a call, a tuple, a pattern or a literal, the end is
 `*Cell`, any handle beneath to an object of that name, and `*` when the name
 is not known (a type parameter, an interface value). A parameter keeps sixteen
-ways, then `*`. The items cross a library in its stub (borrow format 18).
+ways, then `*`. The items cross a library in its stub (borrow format 19).
 
 **At a call** (`use_reads` in `borrow_lent.c`) the types along the way give
 the object, and the use is the one `v.m.has(i)` would be, so the call is
@@ -4378,7 +4378,7 @@ leaves another running is not over when it is awaited (`leaves_visit`). A
 value whose end leaves a task running does not keep to
 itself what it reaches (`leaves_task`), even when nothing else names it.
 
-A library's stub states what its blocks do since format 17
+A library's stub states what its blocks do since format 18
 (`iron_borrow_block_touches`): the tasks they start, the globals they use, and
 `touches(r)` or `touches(w)` for the objects behind the handles of the value.
 `__iron_changes_blocks_<package>` has the join
@@ -4561,7 +4561,7 @@ What a function value may reach is read off the lambdas of the program
 was in neither table: `val g = plain(func() { c.v += 1 })`, with a `plain`
 that returns another closure around the one it is given, was taken to reach
 nothing, and `g(1)` beside a task that reads `c` was accepted. The stub now
-states three things (borrow format 19, `borrow_stub.h`).
+states three things (borrow format 20, `borrow_stub.h`).
 
 - **What each closure captures**: one function that nothing calls for each
   lambda with captures, `func __iron_changes_closure_svc_0(_0: func(Int) ->
@@ -4574,7 +4574,7 @@ states three things (borrow format 19, `borrow_stub.h`).
   the stub of the library below, which the program has too (#3074).
 - **What a private global holds**: `func __iron_changes_held_svc_0(_kept:
   [func(Int) -> Void])` for each private global whose type holds a function,
-  here `kept`. (Since format 20, for one that leads to any shared object: next section.)
+  here `kept`. (Since format 21, for one that leads to any shared object: next section.)
   A function of the library that runs what it does not name and reads the
   global runs one of those (`private_global_reach`).
 - **Where a handle goes** needs no line of its own. A summary says that a
@@ -4644,7 +4644,7 @@ starts a task with the same object.
 This reads bodies that no key of the table of results covers. It can, because
 `borrow_lent.c` runs over the whole program on every check.
 
-**In a stub** (borrow format 20): the line `__iron_changes_held_svc_0(_cur:
+**In a stub** (borrow format 21): the line `__iron_changes_held_svc_0(_cur:
 shared Acc)` that a private global had when it holds a function is written for
 every private global that leads to an object, and a consumer takes the types from
 there. With a stub of an older format in the program a private global may lead to
@@ -5061,7 +5061,7 @@ A `beside` use is `given` when it is one only if a function the callee is given 
 given (`f(c)`, then `c`); the caller knows the function. A call of such a function has, for
 each object it reaches under a lock, a second access with no lock (`beside_accesses`).
 A library cannot name a lock, so its stub states the `given` uses alone (`beside-writes(T)`,
-format 21, #3890). A function that hands the function value on has them too.
+format 22, #3890). A function that hands the function value on has them too.
 
 **Through a channel** (#3890, `store_hops`). A channel that stays in the function
 (`channel_stays_local`: the receiver of calls of one thread, and nothing else) shows nothing of

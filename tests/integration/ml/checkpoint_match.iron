@@ -390,7 +390,11 @@ func optimizer(kind: String, params: [Tensor]) -> MlOptimizer {
     if kind == "RMSprop" {
         return must(MlOptimizer.rmsprop(params, MlRMSpropOptions(0.01, 0.99, 0.00000001, 0.0, 0.9, true)))
     }
-    return must(MlOptimizer.lbfgs(params, MlLBFGSOptions.defaults()))
+    // Keep the third step active with only part of the history filled (#2829).
+    var options = MlLBFGSOptions.defaults()
+    options.lr = 0.25
+    options.max_iter = 2
+    return must(MlOptimizer.lbfgs(params, options))
 }
 
 // One step of opt on the sum of squares of m's output for an input of ones.
@@ -428,15 +432,6 @@ func optimizers(dir: String, device: MlDevice) {
 
     println("-- the state of an optimizer")
     for kind in kinds {
-        if kind == "LBFGS" {
-            // LBFGS cannot be saved once it has taken a step (#2829), so
-            // its file here holds its options and no state.
-            val l = linear(4, 3, true, device)
-            val l_path = IO.join_path(dir, "match_LBFGS.pt")
-            expect_ok(optimizer(kind, l.parameters()).save_to(l_path))
-            println("LBFGS: its file loads into: {", ".join(loads_into(kinds, l_path, device))}")
-            continue
-        }
         // The state after two steps on a Linear(4, 3).
         Ml.manual_seed(11)
         val m = linear(4, 3, true, device)

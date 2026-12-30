@@ -202,7 +202,7 @@ IRON
 accepted "${STUB}" <<< 'func main() { println("{number}") }'
 
 # A stub written before format 15.
-sed -e 's/^-- iron-stub-borrow: 21$/-- iron-stub-borrow: 14/' "${STUB}" |
+sed -e 's/^-- iron-stub-borrow: 22$/-- iron-stub-borrow: 14/' "${STUB}" |
     awk '{ if (held != "" && $0 !~ /^pub va[lr] /) print held; held = ""
            if ($0 ~ /^\/\/iron:stamp /) held = $0; else print }' > old.stub
 grep -q '^-- iron-stub-borrow: 14$' old.stub || fail "format 14: the version line was not rewritten"
