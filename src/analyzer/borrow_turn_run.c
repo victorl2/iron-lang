@@ -101,6 +101,7 @@ enum {
     NUMBERS_MAIN = 4000000,   /* and in its loops that only calculate (borrow_turn_numbers.c) */
     NUMBERS_TURNS = 1000000,  /* the same for all that the turns do */
     START_MAX = 1024,    /* objects and places that `main` may have made by then: each order starts from a copy */
+    PACK_AFTER = 128,    /* objects that the rounds of a loop of `main` made, before the ones that nothing leads to are left out */
     ALIKE_AFTER = 64,    /* rounds of a loop that only fills a list or a channel, before the rest is counted */
     IN_ENV = 1 << 16     /* a binding of Run.envs, and not of Run.bindings */
 };
@@ -309,6 +310,8 @@ typedef struct {
     Declared                   *declared;   /* stb_ds */
     Obj                        *made;       /* stb_ds: the objects of `declared` */
     int                        *twins;      /* stb_ds, beside `made`: the shared object that is this one, -1 */
+    int                         crowded;    /* places that an object got while it had half of START_MAX or more */
+    int                         packed;     /* how many of `objs` there were when they were packed (pack) */
     int                         declaring;  /* an initializer is being run */
     int                         maker;      /* the one: an index of `declared` */
     bool                        either;     /* what is copied now is Obj.either */
@@ -884,6 +887,7 @@ static void slot_put(Run *r, int obj, const char *name, Val v) {
     /* A copy has what was there, which nothing read: it is not followed. */
     for (ptrdiff_t i = 0; r->objs[obj].copies && i < arrlen(r->objs); i++)
         if (r->objs[i].base == obj && !r->objs[i].whole && !slot_in(r, (int)i, name)) r->objs[i].lost = true;
+    r->crowded += arrlen(r->objs[obj].slots) >= START_MAX / 2;
     arrput(r->objs[obj].slots, ((Slot){ name, v }));
 }
 
@@ -3010,13 +3014,17 @@ static Val run_builtin(Run *r, const Iron_MethodCallExpr *mc, Val recv, bool cha
     r->objs[obj].jumbled = false;
     /* `take()` moves what it holds to another one, and leaves it empty. */
     bool cleared = ends && is_method(mc, "clear", 0);   /* (what was in it ends when it is empty) */
-    bool take = (is_method(mc, "take", 0) || cleared) && !o.shared && !o.given && !o.lost;
+    bool take = (is_method(mc, "take", 0) || cleared) && !o.shared && !o.given && (!o.lost || o.entries);
     if (take) {
+        r->objs[obj].many = o.many;   /* (which `touched` took away) */
+        r->objs[obj].entries = o.entries;
         moved = copied(r, (Val){ .kind = V_OBJ, .obj = obj }, true);
         r->objs[moved.obj].base = o.base;
         r->objs[moved.obj].type = o.type;
     }
     arrsetlen(r->objs[obj].slots, 0);
+    r->objs[obj].many = NULL;
+    r->objs[obj].entries = NULL;
     r->objs[obj].lost = true;
     r->objs[obj].whole = false;
     seen_by_calls(r, obj, NULL);
@@ -4623,6 +4631,102 @@ static bool round_at(Run *r, const Rounds *q, long long k, bool sure, Val *v) {
     return true;
 }
 
+/* The object that the value has, whether it keeps it or not; -1. */
+static int object_of(Val v) { return v.kind < V_REF ? -1 : v.kind == V_FUNC ? v.count - 1 : v.obj; }
+
+static void set_object(Val *v, const int *to, int first) {
+    int at = object_of(*v);
+    if (at < first) return;
+    if (v->kind == V_FUNC) v->count = to[at - first] + 1;
+    else v->obj = to[at - first];
+}
+
+typedef struct { int first; int *to, *next; } Packing;   /* `to`: stb_ds, 0 or where it goes; `next`: stb_ds, those to look at */
+
+static void still_there(Packing *p, int obj) {
+    if (obj < p->first || p->to[obj - p->first]) return;
+    p->to[obj - p->first] = 1;
+    arrput(p->next, obj);
+}
+
+/* Every place that has the number of an object, but for the objects. `p`:
+ * they are still there, else they have the number `to`. */
+static void each_holder(Run *r, Packing *p, const int *to, int first) {
+#define HOLDER(v) do { if (p) still_there(p, object_of(v)); else set_object(&(v), to, first); } while (0)
+#define NUMBER(n) do { if (p) still_there(p, n); else if ((n) >= first) (n) = to[(n) - first]; } while (0)
+    for (ptrdiff_t i = 0; i < arrlen(r->bindings); i++) {
+        HOLDER(r->bindings[i].v);
+        if (r->bindings[i].is_place && !r->bindings[i].place.local) NUMBER(r->bindings[i].place.at);
+    }
+    for (ptrdiff_t k = 0; k < arrlen(r->envs); k++)
+        for (ptrdiff_t i = 0; i < arrlen(r->envs[k].bindings); i++) {
+            Binding *b = &r->envs[k].bindings[i];
+            HOLDER(b->v);
+            if (b->is_place && !b->place.local) NUMBER(b->place.at);
+        }
+    for (ptrdiff_t i = 0; i < arrlen(r->ends); i++) HOLDER(r->ends[i].v);
+    for (ptrdiff_t i = 0; i < arrlen(r->temps); i++) HOLDER(r->temps[i].v);
+    for (ptrdiff_t i = 0; i < arrlen(r->stores); i++) NUMBER(r->stores[i].obj);
+    for (ptrdiff_t i = 0; i < arrlen(r->redone); i++) NUMBER(r->redone[i].obj);
+    for (ptrdiff_t i = 0; i < arrlen(r->twins); i++) NUMBER(r->twins[i]);
+    for (ptrdiff_t i = 0; i < arrlen(r->held); i++) NUMBER(r->held[i].obj);
+    for (ptrdiff_t i = 0; i < arrlen(r->taken); i++) NUMBER(r->taken[i].obj);
+    HOLDER(r->result);
+    HOLDER(r->bound);
+#undef HOLDER
+#undef NUMBER
+}
+
+/* A round of a loop of `main` is done. The objects from `first` on were made
+ * since the loop began, and what is being run around it has none of them. Those
+ * that nothing leads to are left out, so that a long loop does not leave a copy
+ * for each call (START_MAX). `names`: the bindings that there were when the
+ * round began: those after them are gone. */
+static void pack(Run *r, int first, ptrdiff_t names) {
+    const int count = (int)arrlen(r->objs);
+    if (!r->in_main || r->left || r->declaring || r->apart.on || r->task_objs || r->pair || arrlen(r->defers) ||
+        count - (r->packed > first ? r->packed : first) < PACK_AFTER)
+        return;
+    if (!r->closures && !arrlast(r->frames).kept)
+        for (ptrdiff_t i = names; i < arrlen(r->bindings); i++) r->bindings[i].v = unknown(0);
+    Packing p = { .first = first };
+    arrsetlen(p.to, count - first);
+    memset(p.to, 0, (size_t)(count - first) * sizeof(*p.to));
+    each_holder(r, &p, NULL, first);
+    for (int i = 0; i < count; i++) {
+        if (i >= first && !r->objs[i].shared && !r->objs[i].root) continue;   /* (one of a global is found by its name) */
+        still_there(&p, i);
+        still_there(&p, r->objs[i].base);
+        for (ptrdiff_t k = 0; i < first && k < arrlen(r->objs[i].slots); k++) still_there(&p, object_of(r->objs[i].slots[k].v));
+        r->steps += i < first ? (int)arrlen(r->objs[i].slots) / 16 : 0;
+    }
+    while (arrlen(p.next)) {
+        const int obj = arrpop(p.next);
+        still_there(&p, r->objs[obj].base);
+        for (ptrdiff_t k = 0; k < arrlen(r->objs[obj].slots); k++) still_there(&p, object_of(r->objs[obj].slots[k].v));
+    }
+    int at = first;
+    for (int i = first; i < count; i++) p.to[i - first] = p.to[i - first] ? at++ : -1;
+    if (at < count) {
+        each_holder(r, NULL, p.to, first);
+        for (int i = 0; i < count; i++) {
+            if (i >= first && p.to[i - first] < 0) {
+                arrfree(r->objs[i].slots);
+                continue;
+            }
+            Obj o = r->objs[i];
+            if (o.base >= first) o.base = p.to[o.base - first];
+            for (ptrdiff_t k = 0; k < arrlen(o.slots); k++) set_object(&o.slots[k].v, p.to, first);
+            r->objs[i < first ? i : p.to[i - first]] = o;
+        }
+        arrsetlen(r->objs, at);
+        if (r->oldest >= first && r->oldest != INT_MAX) r->oldest = first;
+    }
+    r->packed = at;
+    arrfree(p.to);
+    arrfree(p.next);
+}
+
 static Go run_block(Run *r, const Iron_Node *body) {
     if (!body) return GO_ON;
     if (body->kind != IRON_NODE_BLOCK) return run_statement(r, body);
@@ -4906,6 +5010,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
     /* (a list of numbers, which another loop may have made long) */
     bool each = !q.range && q.table < 0 && q.list.kind != V_VIEW && r->objs[q.list.obj].len > ALIKE_AFTER && !jumbled && made < 0 && !f->var_name2;
     int named = -1, named_at = -1, steps = r->steps, tries = 0;
+    const int before = (int)arrlen(r->objs), crowded = r->crowded;
     Apart around;
     Go go = GO_ON;
     /* When a round may end the loop, it matters which one comes first. Each
@@ -4933,9 +5038,10 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
             /* Too long: it is run at once when that says what it comes to,
              * and else when the rounds until here did not end it either. */
             bool last = k >= ALIKE_AFTER || used > r->steps_max / 2;
-            if ((last || tries == 0) && rest > (r->steps_max - r->steps) / (used / k + 1)) {
+            bool full = r->crowded != crowded;   /* (a map, which gets more places than are followed) */
+            if ((last || tries == 0) && (full || rest > (r->steps_max - r->steps) / (used / k + 1))) {
                 tries += last ? 2 : 1;
-                if (calculates(r, s, first_of_all + k, end, last)) break;
+                if (calculates(r, s, first_of_all + k, end, last && !full)) break;
             }
         }
         Trace t = trace_round(r);
@@ -4959,6 +5065,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         int inner = !q.range && v.kind == V_OBJ && r->objs[v.obj].list ? v.obj : -1;
         if (over >= 0) r->objs[over].looped++;
         if (inner >= 0) r->objs[inner].looped++;
+        const ptrdiff_t names = arrlen(r->bindings);
         go = run_block(r, f->body);
         if (over >= 0) r->objs[over].looped--;
         if (inner >= 0) loop_done(r, inner);
@@ -4968,6 +5075,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         if (first >= 0 && !same) (void)stop(r);
         if (same && counts && named < 0) named = names_variable(f);
         if (same && counts && !named) break;
+        pack(r, before, names);
     }
     if (over >= 0) {
         r->objs[over].looped++;
@@ -5115,6 +5223,7 @@ static Go run_one(Run *r, const Iron_Node *s) {
             int steps = r->steps;
             long long numbers = r->numbers;   /* (a method of a long list goes over all of it) */
             bool tried = false;
+            const int before = (int)arrlen(r->objs);
             for (int k = 0; !r->left; k++) {
                 if (!tried && (k == ALIKE_AFTER || r->steps - steps > r->steps_max / 4 || numbers - r->numbers > NUMBERS_TURNS / 10)) {
                     tried = true;
@@ -5125,9 +5234,11 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 if (r->left) break;
                 header_ends(r, held, w->condition, temps);
                 if (!yes || r->left) break;
+                const ptrdiff_t names = arrlen(r->bindings);
                 Go go = run_block(r, w->body);
                 if (go == GO_BREAK) break;
                 if (go == GO_RETURN) return go;
+                pack(r, before, names);
             }
             return GO_ON;
         }
@@ -5231,7 +5342,7 @@ static void forget(Run *r) {
     arrsetlen(r->captured, 0);
     memset(&r->apart, 0, sizeof(r->apart));
     arrsetlen(r->temps, 0);
-    r->steps = r->depth = r->how = r->held_before = r->task_objs = r->orders = 0;
+    r->steps = r->depth = r->crowded = r->packed = r->how = r->held_before = r->task_objs = r->orders = 0;
     r->bound_at = -1;
     r->gives = NULL;
     r->doing = NULL;

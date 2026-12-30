@@ -673,11 +673,12 @@ static int call_of(Iron_TurnNumbers *t, const Iron_Node *e, const Iron_Node *dec
 
 static int call(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
     const Iron_CallExpr *c = (const Iron_CallExpr *)e;
-    if (c->desugared || named_type(c->callee)) return -1;
+    if (c->desugared) return -1;
     if (c->is_primitive_cast) {
         int of = c->arg_count == 1 && is_scalar(type_of(c->args[0])) ? expression(t, c->args[0], depth + 1) : -1;
         return of < 0 ? -1 : op_of(t, OP_CAST, of, -1, type_of(e));
     }
+    if (named_type(c->callee)) return -1;   /* (made_of) */
     const Iron_Ident *id = c->callee && c->callee->kind == IRON_NODE_IDENT ? (const Iron_Ident *)c->callee : NULL;
     if (!id || !id->name || !id->resolved_sym) return -1;
     if (id->resolved_sym->decl_node) {
@@ -739,8 +740,8 @@ static int table_method(Iron_TurnNumbers *t, const Iron_MethodCallExpr *m, Path 
         given[i] = i == 0 ? key_of(t, m->args[i], depth + 1) : is_scalar(type_of(m->args[i])) ? expression(t, m->args[i], depth + 1) : -1;
         if (given[i] < 0) return -1;
     }
-    int within = t->writes, of = within > before ? -1 : place_of(t, m->object, p, depth);
-    if (of < 0 || (m->arg_count && t->writes > within)) return -1;
+    int within = t->writes, of = place_of(t, m->object, p, depth);
+    if (of < 0 || (m->arg_count && t->writes > within) || (p->picked && within > before)) return -1;   /* (which element is asked first) */
     if (TABLE_METHODS[is].writes) writes(t, p, true);
     return add(t, (Op){ .kind = OP_TABLE, .a = of, .b = given[0], .c = given[1], .n = TABLE_METHODS[is].is, .type = type });
 }
