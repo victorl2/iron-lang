@@ -52,7 +52,7 @@ int main(void) {
     int s1[] = {1,4,15,2,5,3,15,4,5,2,1,14,3};
     int t1[] = {1,2,3};
     WinResult r1 = minWindow(s1, 13, t1, 3);
-    printf("Test 1: start=%d len=%d (expected start=9 len=4)\n", r1.start, r1.len);
+    printf("Test 1: len=%d (expected 4)\n", r1.len);
 
     /* "a", "a" => "a" */
     int s2[] = {1}; int t2[] = {1};

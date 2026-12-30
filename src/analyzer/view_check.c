@@ -415,6 +415,13 @@ typedef struct { const Iron_Node *arm; bool past; } ArmOf;
 typedef struct { const Iron_Node *view, *place; } InElement;
 
 typedef struct {
+    Iron_Node *key;
+    void *state;
+    size_t epoch;
+    bool final;
+} Settled;
+
+typedef struct {
     ViewCtx *ctx;
     struct { const Iron_Node *key; Fact value; } *slots;
     struct { Iron_Node *key; Change *value; } *changes;
@@ -457,6 +464,10 @@ typedef struct {
      * global bound to a lambda that calls itself (a program that is E0345)
      * is not read again inside its own body (#2639). */
     Iron_Node **invoking;
+    /* Fixed points of callees of this invocation, in its own arena. */
+    Settled *settled;
+    struct { Iron_Node *key; bool value; } *empty_calls;
+    size_t epoch;
     const char *fname;
     struct { Iron_Node *key; bool value; } *bad_returns;
     /* The bindings a view value of this function may be a view of, and
@@ -2718,6 +2729,7 @@ static Fact **view_outs_given(Iron_Flow *flow, Fact **state, Iron_Node *n) {
         }
         /* That view goes on after the call: its origin is not held for the
          * call alone. */
+        if (arrlen(given)) f->epoch++;
         for (ptrdiff_t g = 0; f->ctx->live && f->ctx->live->left && g < arrlen(given); g++)
             f->ctx->live->left(f->ctx->live->ctx, given[g].origin);
         arrput(all, given);
@@ -2777,6 +2789,23 @@ static void tell_named(FnCtx *f, Fact **state, Iron_Node *name) {
         if (!p->change) live->named(live->ctx, name, p->origin, p->part);
 }
 
+/* A nested body has its own invocation stack entry and scratch arena.
+ * No comparison with a sibling may outlive that arena. */
+static void read_callback(Iron_Flow *flow, void *state, Iron_Node *body) {
+    FnCtx *f = iron_flow_ctx(flow);
+    if (!arrlen(f->invoking)) arrsetlen(f->await_read, 0);
+    bool nested = f->in_callback;
+    f->in_callback = true;
+    arrput(f->invoking, body);
+    Settled *outer = f->settled;
+    f->settled = NULL;
+    iron_flow_invoke_lambda(flow, state, body);
+    hmfree(f->settled);
+    f->settled = outer;
+    (void)arrpop(f->invoking);
+    f->in_callback = nested;
+}
+
 /* The block of a task may run from its `spawn` on, beside the code that
  * follows: what it changes is changed at the `spawn` for every view the
  * function holds, as what a lambda changes is changed where it is called
@@ -2786,15 +2815,10 @@ static void tell_named(FnCtx *f, Fact **state, Iron_Node *name) {
  * changes there (await_runs). */
 static void task_block_runs(Iron_Flow *flow, void *s, Iron_Node *spawn) {
     FnCtx *f = iron_flow_ctx(flow);
+    f->epoch++;  /* task and await history is not part of the slot state */
     for (ptrdiff_t k = 0; k < arrlen(f->invoking); k++)
         if (f->invoking[k] == spawn) return;
-    if (!arrlen(f->invoking)) arrsetlen(f->await_read, 0);
-    bool nested = f->in_callback;
-    f->in_callback = true;
-    arrput(f->invoking, spawn);
-    iron_flow_invoke_lambda(flow, s, spawn);
-    (void)arrpop(f->invoking);
-    f->in_callback = nested;
+    read_callback(flow, s, spawn);
 }
 
 /* `await h` with `h` the handle of a `spawn` of this function (`val h =
@@ -2963,10 +2987,61 @@ static void arm_turns(Iron_Flow *flow, Fact **state, const Iron_Node *subject, b
     }
 }
 
+/* A call reads a lambda as a loop of zero or more turns. Its outgoing
+ * state is the settled head (flow_loop), including the zero-turn path.
+ * Reading the same body again from there adds nothing. Without this, two
+ * calls to the previous lambda at each level mean 2^depth visits (#2583).
+ *
+ * Only compare siblings, with the same active bodies and reporting mode.
+ * Facts are immutable, so equal slot pointers and owner bits suffice. Keep
+ * them only in the caller's arena, after view_rehome. A visit that can
+ * change what is known outside the state invalidates earlier answers. */
+static void invoke_view_lambda(Iron_Flow *flow, void *state, Iron_Node *body) {
+    FnCtx *f = iron_flow_ctx(flow);
+    for (ptrdiff_t k = 0; k < arrlen(f->invoking); k++) {
+        if (f->invoking[k] == body) {
+            f->epoch++;  /* this reading depends on the active chain */
+            return;
+        }
+    }
+    /* The flow also checks each closure on its own. With no incoming
+     * views, a body that never touches a slot, even in its callees, has
+     * no work on those visits. No arena pointers cross between runs. */
+    bool empty = !f->owner_count && !f->collect;
+    for (size_t i = 0; empty && i < slot_count(flow); i++)
+        if (((Fact **)state)[i]) empty = false;
+    if (empty && hmgeti(f->empty_calls, body) >= 0) return;
+    size_t size = slot_count(flow) * sizeof(Fact *) + owner_words(f) * sizeof(uint64_t);
+    bool final = iron_flow_final(flow);
+    ptrdiff_t at = hmgeti(f->settled, body);
+    void *saved = at < 0 ? NULL : f->settled[at].state;
+    if (saved && f->settled[at].epoch == f->epoch && f->settled[at].final == final &&
+        memcmp(saved, state, size) == 0)
+        return;
+
+    size_t epoch = f->epoch;
+    read_callback(flow, state, body);
+    if (epoch != f->epoch) return;
+    if (empty) {
+        hmput(f->empty_calls, body, true);
+        return;
+    }
+    if (!saved) saved = iron_arena_alloc(iron_flow_arena(flow), size, _Alignof(Fact *));
+    if (!saved) return;
+    memcpy(saved, state, size);
+    Settled entry = { body, saved, epoch, final };
+    hmputs(f->settled, entry);
+}
+
 static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
     FnCtx *f = iron_flow_ctx(flow);
-    if (n->kind == IRON_NODE_AWAIT) await_runs(flow, s, n);
+    if (n->kind == IRON_NODE_AWAIT) {
+        f->epoch++;
+        await_runs(flow, s, n);
+    }
     Fact **state = s, **out = slot(f, state, n);
+    /* An element can name a new source for the other reader. */
+    if (out) f->epoch++;
     Fact *result = NULL;
     if (hmlen(f->lent_places)) {
         /* The address of this place is made now, for a call that holds it
@@ -3057,19 +3132,8 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
         }
     }
     Iron_Node **bodies = hmget(f->invocations, n);
-    for (ptrdiff_t i = 0; i < arrlen(bodies); i++) {
-        bool running = false;
-        for (ptrdiff_t k = 0; !running && k < arrlen(f->invoking); k++)
-            running = f->invoking[k] == bodies[i];
-        if (running) continue;
-        if (!arrlen(f->invoking)) arrsetlen(f->await_read, 0);
-        bool nested = f->in_callback;
-        f->in_callback = true;
-        arrput(f->invoking, bodies[i]);
-        iron_flow_invoke_lambda(flow, state, bodies[i]);
-        (void)arrpop(f->invoking);
-        f->in_callback = nested;
-    }
+    for (ptrdiff_t i = 0; i < arrlen(bodies); i++)
+        invoke_view_lambda(flow, state, bodies[i]);
     change_source(flow, state, n);
     Fact **left = view_outs_given(flow, state, n);
     if (n->kind == IRON_NODE_METHOD_CALL) {
@@ -3272,6 +3336,7 @@ static bool binding_views_payload(FnCtx *f, Iron_FlowBinding b) {
 
 static void view_declare(Iron_Flow *flow, void *s, Iron_FlowBinding b, const Iron_Node *init) {
     FnCtx *f = iron_flow_ctx(flow);
+    if (f->in_callback && slot(f, s, b.decl)) f->epoch++;
     Owner *o = owner_of(f, b);
     if (o) {
         owner_holds(flow, s, o, o->kind != IRON_VIEW_END_LOCAL || !b.name || !holds_nothing(init));
@@ -3283,6 +3348,7 @@ static void view_declare(Iron_Flow *flow, void *s, Iron_FlowBinding b, const Iro
         /* The iterator holds the original value even if the named view is
          * assigned again in the body. Each iteration reads that value. */
         Fact **value = slot(f, s, ((Iron_ForStmt *)b.decl)->iterable);
+        if (value) f->epoch++;  /* loop_arms and element origins */
         /* For the other reader: what the view that is looped over may be. */
         if (value && f->ctx->live && f->ctx->live->element)
             for (Fact *p = *value; p; p = p->next)
@@ -3842,7 +3908,10 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
                 f->outside = NULL;
                 if (f->result_source && !f->ctx->live) seed_outside(f, fn, &scratch);
             }
-            if (!iron_flow_run_bounded(&client, fn, &scratch, f->ctx->cancel, SIZE_MAX)) {
+            bool ok = iron_flow_run_bounded(&client, fn, &scratch, f->ctx->cancel, SIZE_MAX);
+            hmfree(f->settled);
+            f->settled = NULL;
+            if (!ok) {
                 if (!f->ctx->cancel || !atomic_load(f->ctx->cancel)) iron_oom_abort("view flow");
                 break;
             }
@@ -3853,6 +3922,7 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
     for (ptrdiff_t i = 0; i < hmlen(f->changes); i++) arrfree(f->changes[i].value);
     for (ptrdiff_t i = 0; i < hmlen(f->invocations); i++) arrfree(f->invocations[i].value);
     hmfree(f->invocations);
+    hmfree(f->empty_calls);
     arrfree(f->invoking);
     hmfree(f->lambda_sources);
     for (ptrdiff_t i = 0; i < hmlen(f->view_outs); i++) arrfree(f->view_outs[i].value);
