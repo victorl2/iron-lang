@@ -3899,3 +3899,4842 @@ func main() {
     bump(o)
     await t
 }
+== init_default_iface out nop
+interface R {
+ func setg()
+ func go1() { self.setg() }
+}
+object H impl R {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ self.go1() }
+ func setg() { self.g = @ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== init_field_glob out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I
+ init(i: I) {
+ self.i = i
+ self.i.arm() }
+}
+var gh = H(I(nop))
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    gh.i.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== init_field_local out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I
+ init(i: I) {
+ self.i = i
+ self.i.arm() }
+ func fire(a: shared Acc) { self.i.g(a) }
+}
+func main() {
+    val o = shared Acc(0)
+    var h = H(I(nop))
+    h.fire(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== init_tool_f out nop
+object Tool {
+ val n: Int
+ static func arm(var f: func(shared Acc) -> Void) { f = @ }
+}
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ Tool.arm(self.g) }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== init_tool_list out nop
+object Tool {
+ val n: Int
+ static func arm(var l: [func(shared Acc) -> Void]) { l.push(@) }
+}
+object H {
+ var l: [func(shared Acc) -> Void]
+ init(g: func(shared Acc) -> Void) {
+ self.l = [g]
+ Tool.arm(self.l) }
+}
+func run(h: H, a: shared Acc) { h.l[1](a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_counter out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+var k = 0
+ return func(a: shared Acc, n: Int) {
+k += 1
+ g(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_if_local out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+var k: func(shared Acc) -> Void = nop
+ if n > 0 { k = g }
+ k(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_ifnull out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+val m: Hook? = Hook(g)
+ return func(a: shared Acc, n: Int) {
+if m != null { m.g(a) }
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_loop_in out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+for f in [g] { f(a) }
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_loop_in_own out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+for f in [@] { f(a) }
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_loop_outer out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+for f in [g] { return func(a: shared Acc, n: Int) { f(a) } }
+ return func(a: shared Acc, n: Int) {
+
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_nested out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+val q = func(b: shared Acc) { g(b) }
+ q(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_nested_own out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+val f = @
+ val q = func(b: shared Acc) { f(b) }
+ q(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_nested_param out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+val q = func(k: func(shared Acc) -> Void, b: shared Acc) { k(b) }
+ q(g, a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_nested_param_own out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+val q = func(k: func(shared Acc) -> Void, b: shared Acc) { k(b) }
+ q(@, a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_nested_ret out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+val q = func() -> func(shared Acc) -> Void { return g }
+ q()(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_nested_set out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+var k: func(shared Acc) -> Void = nop
+ return func(a: shared Acc, n: Int) {
+val q = func() { k = g }
+ q()
+ k(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_nested_set_own out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+var k: func(shared Acc) -> Void = nop
+ val q = func() { k = @ }
+ q()
+ k(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_nested_var out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+var k: func(shared Acc) -> Void = nop
+ return func(a: shared Acc, n: Int) {
+val q = func(b: shared Acc) { k(b) }
+ k = g
+ q(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_obj_in out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+val h = Hook(g)
+ h.g(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_obj_in_own out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+val h = Hook(@)
+ h.g(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_optbind out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+val m = Map[Int, func(shared Acc) -> Void]()
+ var mm = m.copy()
+ mm.put(1, g)
+ val z = g
+ return func(a: shared Acc, n: Int) {
+val f = mm.get(1)
+ if f != null { f(a) }
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_pat out nop
+enum E {
+ A(func(shared Acc) -> Void),
+ B(E2),
+ Z
+}
+enum E2 { C(func(shared Acc) -> Void)
+ }
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+val e = E.A(g)
+ return func(a: shared Acc, n: Int) {
+match e {
+ E.A(f) -> { f(a) }
+ E.B(q) -> { }
+ E.Z -> { }
+ }
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_pat_in out nop
+enum E {
+ A(func(shared Acc) -> Void),
+ B(E2),
+ Z
+}
+enum E2 { C(func(shared Acc) -> Void)
+ }
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+val e = E.A(g)
+ match e {
+ E.A(f) -> { f(a) }
+ E.B(q) -> { }
+ E.Z -> { }
+ }
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_pat_in_own out nop
+enum E {
+ A(func(shared Acc) -> Void),
+ B(E2),
+ Z
+}
+enum E2 { C(func(shared Acc) -> Void)
+ }
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+val e = E.A(@)
+ match e {
+ E.A(f) -> { f(a) }
+ E.B(q) -> { }
+ E.Z -> { }
+ }
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_pat_outer out nop
+enum E {
+ A(func(shared Acc) -> Void),
+ B(E2),
+ Z
+}
+enum E2 { C(func(shared Acc) -> Void)
+ }
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+match E.A(g) {
+ E.A(f) -> { return func(a: shared Acc, n: Int) { f(a) } }
+ E.B(q) -> { }
+ E.Z -> { }
+ }
+ return func(a: shared Acc, n: Int) {
+
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_push_local out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+var l: [func(shared Acc) -> Void] = []
+ l.push(g)
+ l[0](a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_push_local_own out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+var l: [func(shared Acc) -> Void] = []
+ l.push(@)
+ l[0](a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_self_field out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(h: Hook) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+h.g(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(Hook(@))), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_shadow out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+val f: func(shared Acc) -> Void = nop
+ return func(a: shared Acc, n: Int) {
+val q = func(f: func(shared Acc) -> Void) { f(a) }
+ q(g)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_try out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+val h = Hook(g)
+ val z = h
+ z.g(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_tuple out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+val (f, z) = (g, 1)
+ return func(a: shared Acc, n: Int) {
+f(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_tuple_cap out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+val p = (g, 1)
+ return func(a: shared Acc, n: Int) {
+val (f, z) = p
+ f(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_tuple_in out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+val (f, z) = (g, 1)
+ f(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_tuple_in_own out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+val (f, z) = (@, 1)
+ f(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_var_in_task out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+var k: func(shared Acc) -> Void = nop
+ k = g
+ defer k(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cap_while out nop
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func mk(g: func(shared Acc) -> Void) -> func(shared Acc, Int) -> Void {
+
+ return func(a: shared Acc, n: Int) {
+var k = g
+ while n > 100 { k = nop }
+ k(a)
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(K(mk(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_capm_self out nop
+object B3 {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func mk() -> func(shared Acc, Int) -> Void {
+ val me = self.copy()
+ return func(a: shared Acc, n: Int) { me.g(a) } }
+}
+object K { val f: func(shared Acc, Int) -> Void }
+func run(k: K, a: shared Acc) { k.f(a, 1) }
+func main() {
+    val o = shared Acc(0)
+    var b = B3(@)
+    run(K(b.mk()), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_arm out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+ copy { self.arm() }
+}
+func main() {
+    val o = shared Acc(0)
+    val h = H(nop)
+    val k = h.copy()
+    k.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_assign out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy {
+ self.g = @
+ }
+}
+func run(h: H, a: shared Acc) {
+ val k = h
+ k.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h = H(nop)
+    run(h, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_copy out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy {
+ self.g = @
+ }
+}
+func run(h: H, a: shared Acc) {
+ var k = h.copy()
+ k.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h = H(nop)
+    run(h, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_enum out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy {
+ self.g = @
+ }
+}
+enum E {
+ A(H),
+ Z
+}
+func run(e: E, a: shared Acc) { match e {
+ E.A(h) -> { h.g(a) }
+ E.Z -> { }
+ } }
+func main() {
+    val o = shared Acc(0)
+    val e = E.A(H(nop))
+    val e2 = e.copy()
+    run(e2, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_field_val out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy {
+ self.g = @
+ }
+}
+object W1 { val h: H
+ func go(a: shared Acc) { val g = self.h
+ g.g(a) }
+}
+func main() {
+    val o = shared Acc(0)
+    var w = W1(H(nop))
+    w.go(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_generic out nop
+object G1[X] {
+ var g: X
+ var alt: X
+ init(g: X, alt: X) {
+ self.g = g
+ self.alt = alt }
+ copy { self.g = self.alt }
+}
+func run(h: G1[func(shared Acc) -> Void], a: shared Acc) {
+ val k = h.copy()
+ k.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h = G1[func(shared Acc) -> Void](nop, @)
+    run(h, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_iface out nop
+interface R { func go(a: shared Acc) }
+object H impl R {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func go(a: shared Acc) { self.g(a) }
+ copy { self.g = @ }
+}
+func run(var r: R, a: shared Acc) { r.go(a) }
+func main() {
+    val o = shared Acc(0)
+    var r: R = H(nop)
+    var q = r.copy()
+    run(q, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_in_list out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy {
+ self.g = @
+ }
+}
+func run(l: [H], a: shared Acc) { l[0].g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h = H(nop)
+    val l = [h, h]
+    run(l, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_in_obj out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy {
+ self.g = @
+ }
+}
+object W1 { val h: H }
+func run(w: W1, a: shared Acc) { w.h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val w = W1(H(nop))
+    val w2 = w.copy()
+    run(w2, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_inner_arg out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object H {
+ var h: Hook
+ init(h: Hook) { self.h = h }
+ copy { self.h.g = @ }
+}
+func run(g: Hook, x: shared Acc) { g.g(x) }
+func main() {
+    val o = shared Acc(0)
+    val h = H(Hook(nop))
+    val k = h.copy()
+    run(k.h, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_lambda out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy {
+ self.g = @
+ }
+}
+func run(h: H, a: shared Acc) {
+ val f = func(x: shared Acc) { h.g(x) }
+ f(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_list_copy out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy {
+ self.g = @
+ }
+}
+func run(l: [H], a: shared Acc) {
+ val m = l.copy()
+ m[0].g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run([H(nop)], o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_map out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy {
+ self.g = @
+ }
+}
+func run(m: Map[Int, H], a: shared Acc) {
+ val h = m.get(1)
+ if h != null { h.g(a) } }
+func main() {
+    val o = shared Acc(0)
+    var m = Map[Int, H]()
+    val h = H(nop)
+    m.put(1, h)
+    run(m, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_opt out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy {
+ self.g = @
+ }
+}
+object W1 { val h: H? }
+func run(w: W1, a: shared Acc) {
+ val h = w.h
+ if h != null { h.g(a) } }
+func main() {
+    val o = shared Acc(0)
+    val w = W1(H(nop))
+    val w2 = w.copy()
+    run(w2, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_shared_inner out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object H {
+ val h: shared Hook
+ copy { self.h.g = @ }
+}
+func main() {
+    val o = shared Acc(0)
+    val s = shared Hook(nop)
+    val h = H(s)
+    val k = h.copy()
+    s.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_swap out nop
+object H {
+ var a: func(shared Acc) -> Void
+ var b: func(shared Acc) -> Void
+ init(a: func(shared Acc) -> Void, b: func(shared Acc) -> Void) {
+ self.a = a
+ self.b = b }
+ copy { self.a = self.b }
+}
+func run(h: H, x: shared Acc) {
+ val k = h
+ k.a(x) }
+func main() {
+    val o = shared Acc(0)
+    val h = H(nop, @)
+    run(h, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_copy_swap_place out nop
+object H {
+ var a: func(shared Acc) -> Void
+ var b: func(shared Acc) -> Void
+ init(a: func(shared Acc) -> Void, b: func(shared Acc) -> Void) {
+ self.a = a
+ self.b = b }
+ copy { self.a = self.b }
+}
+func main() {
+    val o = shared Acc(0)
+    val h = H(nop, @)
+    val k = h.copy()
+    k.a(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_dup_cap out nop
+object W1 {
+ var g: func(shared Acc) -> Void
+ init(f: func(shared Acc) -> Void) { self.g = f }
+ copy { self.g = @ }
+}
+func run(w: W1, a: shared Acc) {
+ val m = w.copy()
+ val q = func(b: shared Acc) { m.g(b) }
+ q(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(W1(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_dup_in_callee out nop
+object W1 {
+ var g: func(shared Acc) -> Void
+ init(f: func(shared Acc) -> Void) { self.g = f }
+ copy { self.g = @ }
+}
+func run(w: W1, a: shared Acc) {
+ val l = [w, w]
+ for q in l { q.g(a) } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(W1(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_field_m out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I
+ init(i: I) { self.i = i }
+ copy { self.i.arm() }
+}
+func run(h: H, a: shared Acc) { h.i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h = H(I(nop))
+    val k = h.copy()
+    run(k, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_field_tool out nop
+object Tool {
+ val n: Int
+ static func arm(var h: H) { h.g = @ }
+}
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy { Tool.arm(self) }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h = H(nop)
+    val k = h.copy()
+    run(k, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_for out nop
+object W1 {
+ var l: [func(shared Acc) -> Void]
+ init(f: func(shared Acc) -> Void) { self.l = [f] }
+ copy { self.l = [@] }
+}
+func main() {
+    val o = shared Acc(0)
+    val h = W1(nop)
+    val k = h.copy()
+    for q in k.l { q(o) }
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_harmless out nop
+object W1 {
+ var g: func(shared Acc) -> Void
+ var n: Int
+ init(f: func(shared Acc) -> Void) {
+ self.g = f
+ self.n = 0 }
+ copy { self.n += 1 }
+}
+func main() {
+    val o = shared Acc(0)
+    val h = W1(@)
+    val k = h.copy()
+    k.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_in_ctorarg out nop
+object H0 {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy { self.g = @ }
+}
+object W1 { val h: H0 }
+func run(w: W1, a: shared Acc) { w.h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h = H0(nop)
+    run(W1(h), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_list_field out nop
+object W1 {
+ var l: [func(shared Acc) -> Void]
+ init(f: func(shared Acc) -> Void) { self.l = [f] }
+ copy { self.l = [@] }
+}
+func main() {
+    val o = shared Acc(0)
+    val h = W1(nop)
+    val k = h.copy()
+    k.l[0](o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_list_field_set out nop
+object W1 {
+ var l: [func(shared Acc) -> Void]
+ init(f: func(shared Acc) -> Void) { self.l = [f] }
+ copy { self.l[0] = @ }
+}
+func main() {
+    val o = shared Acc(0)
+    val h = W1(nop)
+    val k = h.copy()
+    val q = k.l[0]
+    q(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_method out nop
+object W1 {
+ var g: func(shared Acc) -> Void
+ init(f: func(shared Acc) -> Void) { self.g = f }
+ copy { self.g = @ }
+ func fire(a: shared Acc) { self.g(a) }
+}
+func main() {
+    val o = shared Acc(0)
+    val h = W1(nop)
+    var k = h.copy()
+    k.fire(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_method_param out nop
+object W1 {
+ var g: func(shared Acc) -> Void
+ init(f: func(shared Acc) -> Void) { self.g = f }
+ copy { self.g = @ }
+ func fire(a: shared Acc) { self.g(a) }
+}
+func run(var w: W1, a: shared Acc) { w.fire(a) }
+func main() {
+    val o = shared Acc(0)
+    val h = W1(nop)
+    var k = h.copy()
+    run(k, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_ret out nop
+object W1 {
+ var g: func(shared Acc) -> Void
+ init(f: func(shared Acc) -> Void) { self.g = f }
+ copy { self.g = @ }
+}
+func dup(w: W1) -> W1 { return w.copy() }
+func main() {
+    val o = shared Acc(0)
+    val h = W1(nop)
+    dup(h).g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_cp_shared_unshare out nop
+object W1 {
+ var g: func(shared Acc) -> Void
+ init(f: func(shared Acc) -> Void) { self.g = f }
+ copy { self.g = @ }
+}
+func run(w: shared W1, a: shared Acc) {
+ val m = w.copy()
+ m.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(shared W1(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_copy_in_init out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy { self.g = @ }
+}
+object H {
+ var i: I
+ init(i: I) { self.i = i.copy() }
+}
+func run(h: H, a: shared Acc) { h.i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(I(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_copy_in_init_field out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ copy { self.g = @ }
+}
+object H {
+ var g: func(shared Acc) -> Void
+ init(i: I) {
+ val n = 1
+ self.g = i.copy().g }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(I(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_field_ctl out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I
+ init(i: I) {
+ self.i = i
+ self.i.arm() }
+}
+func run(h: H, a: shared Acc) { h.i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(I(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_field_deep out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object J { var i: I
+ init(i: I) { self.i = i }
+}
+object H {
+ var j: J
+ init(j: J) {
+ self.j = j
+ self.j.i.arm() }
+}
+func run(h: H, a: shared Acc) { h.j.i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(J(I(nop))), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_field_fn out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I
+ init(g: func(shared Acc) -> Void) {
+ self.i = I(g)
+ self.i.arm() }
+}
+func run(h: H, a: shared Acc) { h.i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_field_generic out nop
+object G1[X] {
+ var g: X
+ init(g: X) { self.g = g }
+ func set(x: X) { self.g = x }
+}
+object H[X] {
+ var i: G1[X]
+ init(i: G1[X], x: X) {
+ self.i = i
+ self.i.set(x) }
+}
+func run(h: H[func(shared Acc) -> Void], a: shared Acc) { h.i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H[func(shared Acc) -> Void](G1[func(shared Acc) -> Void](nop), @), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_field_iface out nop
+interface R { func arm()
+ func go(a: shared Acc)
+}
+object I impl R {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+ func go(a: shared Acc) { self.g(a) }
+}
+object H {
+ var i: R
+ init(i: I) {
+ self.i = i
+ self.i.arm() }
+ func go(a: shared Acc) { self.i.go(a) }
+}
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    var h = H(I(nop))
+    h.go(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_field_in_callee out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I
+ init(i: I) {
+ self.i = i
+ self.a1() }
+ func a1() { self.i.arm() }
+}
+func run(h: H, a: shared Acc) { h.i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(I(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_field_list out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var l: [I]
+ init(l: [I]) {
+ self.l = l.copy()
+ self.l[0].arm() }
+}
+func run(h: H, a: shared Acc) { h.l[0].g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H([I(nop)]), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_field_opt out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I?
+ init(i: I) {
+ self.i = i
+ if self.i != null { self.i.arm() } }
+}
+func run(h: H, a: shared Acc) {
+ val k = h.i
+ if k != null { k.g(a) } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(I(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_field_place out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I
+ init(i: I) {
+ self.i = i
+ self.i.arm() }
+}
+func noop() { }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    val h = H(I(nop))
+    h.i.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_field_take out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I
+ init(i: I) {
+ self.i = i
+ self.i.arm() }
+ func take_g() -> func(shared Acc) -> Void { return self.i.g }
+}
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    var h = H(I(nop))
+    val k = h.take_g()
+    k(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_nested_ctor out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ self.arm() }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I
+ init(g: func(shared Acc) -> Void) { self.i = I(g) }
+}
+func run(h: H, a: shared Acc) { h.i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_param_method_fill out nop
+object Reg {
+ val n: Int
+ readonly func fill(var l: [func(shared Acc) -> Void]) { l.push(@) }
+}
+object H {
+ var l: [func(shared Acc) -> Void]
+ init(l: [func(shared Acc) -> Void], r: Reg) {
+ self.l = l.copy()
+ r.fill(self.l) }
+}
+func run(h: H, a: shared Acc) { h.l[1](a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H([nop], Reg(1)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_tool_fnparam out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+func arm(h: shared Hook) { h.g = @ }
+object H {
+ val h: shared Hook
+ init(h: shared Hook, k: func(shared Hook) -> Void) {
+ self.h = h
+ k(h) }
+}
+func run(h: H, a: shared Acc) { h.h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(shared Hook(nop), arm), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_tool_fnret out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(k: func() -> func(shared Acc) -> Void) { self.g = k() }
+}
+func mkf() -> func(shared Acc) -> Void { return @ }
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(mkf), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_tool_iface out nop
+interface R { readonly func arm(var h: H) }
+object Tool impl R {
+ val n: Int
+ readonly func arm(var h: H) { h.g = @ }
+}
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void, r: R) {
+ self.g = g
+ r.arm(self) }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop, Tool(1)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_tool_method out nop
+object Tool {
+ val n: Int
+ func arm(var h: H) { h.g = @ }
+}
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void, t: Tool) {
+ self.g = g
+ var u = Tool(1)
+ u.arm(self) }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop, Tool(1)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_tool_method_local out nop
+object Tool {
+ var n: Int
+ init() { self.n = 0 }
+ func arm(var f: func(shared Acc) -> Void) { f = @ }
+}
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ var t = Tool()
+ t.arm(self.g) }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_tool_method_ro out nop
+object Tool {
+ val n: Int
+ readonly func arm(var h: H) { h.g = @ }
+}
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void, t: Tool) {
+ self.g = g
+ t.arm(self) }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop, Tool(1)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_tool_static out nop
+object Tool {
+ val n: Int
+ static func arm(var h: H) { h.g = @ }
+}
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ Tool.arm(self) }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_ii_tool_static_ret out nop
+object Tool {
+ val n: Int
+ static func pick() -> func(shared Acc) -> Void { return @ }
+}
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ self.g = Tool.pick() }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_arg_changed out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ val n: Int
+ init(i: shared I) {
+ self.n = 1
+ i.arm() }
+}
+func run(i: shared I, a: shared Acc) { i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val i = shared I(nop)
+    val h = H(i)
+    run(i, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_defer out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ defer self.arm()
+ }
+ func arm() { self.g = @ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_enum out nop
+enum E {
+ A(func(shared Acc) -> Void),
+ Z
+}
+object H {
+ var e: E
+ init() {
+ self.e = E.Z
+ self.arm() }
+ func arm() { self.e = E.A(@) }
+}
+func run(h: H, a: shared Acc) { match h.e {
+ E.A(f) -> { f(a) }
+ E.Z -> { }
+ } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_for out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ for f in [@] { self.g = f }
+ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_free_two out nop
+func f1(var h: H) { f2(h) }
+func f2(var h: H) { h.g = @ }
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ f1(self)
+ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_from_obj out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object H {
+ val g: func(shared Acc) -> Void
+ init(h: Hook) { self.g = h.g }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(Hook(@)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_from_shared out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+var reg = shared Hook(nop)
+object H {
+ val g: func(shared Acc) -> Void
+ init(h: shared Hook) { self.g = h.g }
+}
+func arm() { reg.g = @ }
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    arm()
+    run(H(reg), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_from_shared_loc out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object H {
+ val g: func(shared Acc) -> Void
+ init(h: shared Hook) { self.g = h.g }
+}
+func arm(h: shared Hook) { h.g = @ }
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val r = shared Hook(nop)
+    arm(r)
+    run(H(r), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_generic out nop
+object H[X] {
+ var g: X
+ init(g: X, k: X) {
+ self.g = g
+ self.set(k) }
+ func set(k: X) { self.g = k }
+}
+func run(h: H[func(shared Acc) -> Void], a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H[func(shared Acc) -> Void](nop, @), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_generic2 out nop
+object H[X] {
+ var g: X
+ init(g: X) {
+ self.g = g
+ self.set() }
+ func set() { }
+}
+func run(h: H[func(shared Acc) -> Void], a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H[func(shared Acc) -> Void](@), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_getter out nop
+func mkf() -> func(shared Acc) -> Void { return @ }
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ self.g = mkf()
+ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_global out nop
+val gg: func(shared Acc) -> Void = @
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ self.g = gg
+ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_gvar out nop
+var gg: func(shared Acc) -> Void = @
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ self.g = gg
+ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_harmless_m out nop
+object H {
+ var g: func(shared Acc) -> Void
+ var n: Int
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ self.n = 0
+ self.inc() }
+ func inc() { self.n += 1 }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_if out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ if cur.v == 0 { self.arm() }
+ }
+ func arm() { self.g = @ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_inner_method out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I
+ init(g: func(shared Acc) -> Void) {
+ self.i = I(g)
+ self.i.arm() }
+}
+func run(h: H, a: shared Acc) { h.i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_inner_param out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I
+ init(i: I) {
+ self.i = i
+ self.i.arm() }
+}
+func run(h: H, a: shared Acc) { h.i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(I(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_inner_shared out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ val i: shared I
+ init(i: shared I) {
+ self.i = i
+ self.i.arm() }
+}
+func run(h: H, a: shared Acc) { h.i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(shared I(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_inner_shared2 out nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ val i: shared I
+ init(i: shared I) {
+ self.i = i
+ i.arm() }
+}
+func run(h: H, a: shared Acc) { h.i.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(shared I(nop)), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_int_glob out nop
+val fs = [nop, @]
+object H {
+ val g: func(shared Acc) -> Void
+ init(n: Int) { self.g = fs[n] }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(1), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_list_push out nop
+object H {
+ var l: [func(shared Acc) -> Void]
+ init(g: func(shared Acc) -> Void) {
+ self.l = []
+ self.add(g) }
+ func add(g: func(shared Acc) -> Void) { self.l.push(g) }
+}
+func run(h: H, a: shared Acc) { h.l[0](a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_list_push2 out nop
+object H {
+ var l: [func(shared Acc) -> Void]
+ init() {
+ self.l = []
+ self.add(@) }
+ func add(g: func(shared Acc) -> Void) { self.l.push(g) }
+}
+func run(h: H, a: shared Acc) { h.l[0](a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_list_push3 out nop
+object H {
+ var l: [func(shared Acc) -> Void]
+ init(g: func(shared Acc) -> Void) {
+ self.l = [g]
+ self.l.push(@) }
+}
+func run(h: H, a: shared Acc) { h.l[1](a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_local out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ val k = @
+ self.g = k
+ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_map out nop
+object H {
+ var m: Map[Int, func(shared Acc) -> Void]
+ init() {
+ self.m = Map[Int, func(shared Acc) -> Void]()
+ self.arm() }
+ func arm() { self.m.put(1, @) }
+}
+func run(h: H, a: shared Acc) {
+ val f = h.m.get(1)
+ if f != null { f(a) } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_match out nop
+enum E {
+ A(func(shared Acc) -> Void),
+ Z
+}
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ match E.A(@) {
+ E.A(f) -> { self.g = f }
+ E.Z -> { }
+ }
+ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_objparam_arg out nop
+object K0 { val g: func(shared Acc) -> Void }
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ self.set(K0(@))
+ }
+ func set(k: K0) { self.g = k.g }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_objparam_field out nop
+object K0 { val g: func(shared Acc) -> Void }
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ self.g = K0(@).g
+ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_opt out nop
+object H {
+ var h: Hook?
+ init() {
+ self.h = null
+ self.arm() }
+ func arm() { self.h = Hook(@) }
+}
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+func run(h: H, a: shared Acc) {
+ val k = h.h
+ if k != null { k.g(a) } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_other_type out nop
+object K0 {
+ var g: func(Int) -> Void
+ init(g: func(Int) -> Void) { self.g = g }
+}
+func nn(n: Int) { }
+object H {
+ var g: func(shared Acc) -> Void
+ var k: K0
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ self.k = K0(nn)
+ self.arm() }
+ func arm() { self.k.g = nn }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_task_call out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ val k = func() { self.g = @ }
+ k()
+ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_tuple out nop
+object H {
+ var p: (func(shared Acc) -> Void, Int)
+ init(g: func(shared Acc) -> Void) {
+ self.p = (g, 1)
+ self.arm() }
+ func arm() { self.p = (@, 2) }
+}
+func run(h: H, a: shared Acc) {
+ val (f, n) = h.p
+ f(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_two_deep out nop
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ self.a1()
+ }
+ func a1() { self.a2() }
+ func a2() { self.g = @ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_init_var_fn out nop
+func put(var f: func(shared Acc) -> Void) { f = @ }
+object H {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) {
+ self.g = g
+ put(self.g)
+ }
+}
+func run(h: H, a: shared Acc) { h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(nop), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_enum_place out nop
+enum E {
+ A(func(shared Acc) -> Void),
+ Z
+}
+object EH {
+ var e: E
+ init() { self.e = E.Z }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared EH
+}
+func mk(h: shared EH) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.e = E.A(f) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared EH = shared EH()
+    val t0 = T(mk(h), h)
+    t0.k(@)
+    match t0.h.e {
+     E.A(q) -> { q(o) }
+     E.Z -> { }
+    }
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_enum_run out nop
+enum E {
+ A(func(shared Acc) -> Void),
+ Z
+}
+object EH {
+ var e: E
+ init() { self.e = E.Z }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared EH
+}
+func mk(h: shared EH) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.e = E.A(f) } }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ match t.h.e {
+  E.A(q) -> { q(a) }
+  E.Z -> { }
+ } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared EH = shared EH()
+    run(T(mk(h), h), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_enum_two out nop
+enum E {
+ A(func(shared Acc) -> Void),
+ Z
+}
+object EH {
+ var e: E
+ init() { self.e = E.Z }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared EH
+}
+func mk(h: shared EH) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.e = E.A(f) } }
+func arm(t: T, f: func(shared Acc) -> Void) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ match t.h.e {
+  E.A(q) -> { q(a) }
+  E.Z -> { }
+ } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared EH = shared EH()
+    val t0 = T(mk(h), h)
+    arm(t0, @)
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_gen_place out nop
+object Reg[X] {
+ var v: X
+ init(v: X) { self.v = v }
+ func set(x: X) { self.v = x }
+ func get1() -> X { return self.v }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Reg[func(shared Acc) -> Void]
+}
+func mk(h: shared Reg[func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.set(f) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Reg[func(shared Acc) -> Void] = shared Reg[func(shared Acc) -> Void](nop)
+    val t0 = T(mk(h), h)
+    t0.k(@)
+    t0.h.v(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_gen_run out nop
+object Reg[X] {
+ var v: X
+ init(v: X) { self.v = v }
+ func set(x: X) { self.v = x }
+ func get1() -> X { return self.v }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Reg[func(shared Acc) -> Void]
+}
+func mk(h: shared Reg[func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.set(f) } }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ t.h.v(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Reg[func(shared Acc) -> Void] = shared Reg[func(shared Acc) -> Void](nop)
+    run(T(mk(h), h), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_gen_two out nop
+object Reg[X] {
+ var v: X
+ init(v: X) { self.v = v }
+ func set(x: X) { self.v = x }
+ func get1() -> X { return self.v }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Reg[func(shared Acc) -> Void]
+}
+func mk(h: shared Reg[func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.set(f) } }
+func arm(t: T, f: func(shared Acc) -> Void) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ t.h.v(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Reg[func(shared Acc) -> Void] = shared Reg[func(shared Acc) -> Void](nop)
+    val t0 = T(mk(h), h)
+    arm(t0, @)
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_genget_place out nop
+object Reg[X] {
+ var v: X
+ init(v: X) { self.v = v }
+ func set(x: X) { self.v = x }
+ func get1() -> X { return self.v }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Reg[func(shared Acc) -> Void]
+}
+func mk(h: shared Reg[func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.set(f) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Reg[func(shared Acc) -> Void] = shared Reg[func(shared Acc) -> Void](nop)
+    val t0 = T(mk(h), h)
+    t0.k(@)
+    val q = t0.h.get1()
+    q(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_genget_run out nop
+object Reg[X] {
+ var v: X
+ init(v: X) { self.v = v }
+ func set(x: X) { self.v = x }
+ func get1() -> X { return self.v }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Reg[func(shared Acc) -> Void]
+}
+func mk(h: shared Reg[func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.set(f) } }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ val q = t.h.get1()
+ q(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Reg[func(shared Acc) -> Void] = shared Reg[func(shared Acc) -> Void](nop)
+    run(T(mk(h), h), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_genget_two out nop
+object Reg[X] {
+ var v: X
+ init(v: X) { self.v = v }
+ func set(x: X) { self.v = x }
+ func get1() -> X { return self.v }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Reg[func(shared Acc) -> Void]
+}
+func mk(h: shared Reg[func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.set(f) } }
+func arm(t: T, f: func(shared Acc) -> Void) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ val q = t.h.get1()
+ q(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Reg[func(shared Acc) -> Void] = shared Reg[func(shared Acc) -> Void](nop)
+    val t0 = T(mk(h), h)
+    arm(t0, @)
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_handle_place out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object HH {
+ var h: shared Hook
+ init(h: shared Hook) { self.h = h }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared HH
+}
+func mk(h: shared HH) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.h = shared Hook(f) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared HH = shared HH(shared Hook(nop))
+    val t0 = T(mk(h), h)
+    t0.k(@)
+    t0.h.h.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_handle_run out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object HH {
+ var h: shared Hook
+ init(h: shared Hook) { self.h = h }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared HH
+}
+func mk(h: shared HH) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.h = shared Hook(f) } }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ t.h.h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared HH = shared HH(shared Hook(nop))
+    run(T(mk(h), h), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_handle_two out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object HH {
+ var h: shared Hook
+ init(h: shared Hook) { self.h = h }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared HH
+}
+func mk(h: shared HH) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.h = shared Hook(f) } }
+func arm(t: T, f: func(shared Acc) -> Void) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ t.h.h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared HH = shared HH(shared Hook(nop))
+    val t0 = T(mk(h), h)
+    arm(t0, @)
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_handlelist_place out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object T { val k: func(shared Hook) -> Void
+ val h: shared [shared Hook]
+}
+func mk(h: shared [shared Hook]) -> func(shared Hook) -> Void { return func(f: shared Hook) { h[0] = f } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared [shared Hook] = shared [shared Hook(nop)]
+    val t0 = T(mk(h), h)
+    t0.k(shared Hook(@))
+    val q = t0.h[0]
+    q.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_handlelist_run out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object T { val k: func(shared Hook) -> Void
+ val h: shared [shared Hook]
+}
+func mk(h: shared [shared Hook]) -> func(shared Hook) -> Void { return func(f: shared Hook) { h[0] = f } }
+func run(t: T, f: shared Hook, a: shared Acc) {
+ t.k(f)
+ val q = t.h[0]
+ q.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared [shared Hook] = shared [shared Hook(nop)]
+    run(T(mk(h), h), shared Hook(@), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_handlelist_two out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object T { val k: func(shared Hook) -> Void
+ val h: shared [shared Hook]
+}
+func mk(h: shared [shared Hook]) -> func(shared Hook) -> Void { return func(f: shared Hook) { h[0] = f } }
+func arm(t: T, f: shared Hook) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ val q = t.h[0]
+ q.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared [shared Hook] = shared [shared Hook(nop)]
+    val t0 = T(mk(h), h)
+    arm(t0, shared Hook(@))
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_handlepush_place out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object T { val k: func(shared Hook) -> Void
+ val h: shared [shared Hook]
+}
+func mk(h: shared [shared Hook]) -> func(shared Hook) -> Void { return func(f: shared Hook) { h.push(f) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared [shared Hook] = shared [shared Hook(nop)]
+    val t0 = T(mk(h), h)
+    t0.k(shared Hook(@))
+    for q in t0.h { q.g(o) }
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_handlepush_run out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object T { val k: func(shared Hook) -> Void
+ val h: shared [shared Hook]
+}
+func mk(h: shared [shared Hook]) -> func(shared Hook) -> Void { return func(f: shared Hook) { h.push(f) } }
+func run(t: T, f: shared Hook, a: shared Acc) {
+ t.k(f)
+ for q in t.h { q.g(a) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared [shared Hook] = shared [shared Hook(nop)]
+    run(T(mk(h), h), shared Hook(@), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_handlepush_two out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object T { val k: func(shared Hook) -> Void
+ val h: shared [shared Hook]
+}
+func mk(h: shared [shared Hook]) -> func(shared Hook) -> Void { return func(f: shared Hook) { h.push(f) } }
+func arm(t: T, f: shared Hook) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ for q in t.h { q.g(a) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared [shared Hook] = shared [shared Hook(nop)]
+    val t0 = T(mk(h), h)
+    arm(t0, shared Hook(@))
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_handleval_place out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object HH {
+ var h: shared Hook
+ init(h: shared Hook) { self.h = h }
+}
+object T { val k: func(shared Hook) -> Void
+ val h: shared HH
+}
+func mk(h: shared HH) -> func(shared Hook) -> Void { return func(f: shared Hook) { h.h = f } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared HH = shared HH(shared Hook(nop))
+    val t0 = T(mk(h), h)
+    t0.k(shared Hook(@))
+    val q = t0.h.h
+    q.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_handleval_run out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object HH {
+ var h: shared Hook
+ init(h: shared Hook) { self.h = h }
+}
+object T { val k: func(shared Hook) -> Void
+ val h: shared HH
+}
+func mk(h: shared HH) -> func(shared Hook) -> Void { return func(f: shared Hook) { h.h = f } }
+func run(t: T, f: shared Hook, a: shared Acc) {
+ t.k(f)
+ val q = t.h.h
+ q.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared HH = shared HH(shared Hook(nop))
+    run(T(mk(h), h), shared Hook(@), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_handleval_two out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object HH {
+ var h: shared Hook
+ init(h: shared Hook) { self.h = h }
+}
+object T { val k: func(shared Hook) -> Void
+ val h: shared HH
+}
+func mk(h: shared HH) -> func(shared Hook) -> Void { return func(f: shared Hook) { h.h = f } }
+func arm(t: T, f: shared Hook) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ val q = t.h.h
+ q.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared HH = shared HH(shared Hook(nop))
+    val t0 = T(mk(h), h)
+    arm(t0, shared Hook(@))
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_insert_place out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared [func(shared Acc) -> Void]
+}
+func mk(h: shared [func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.insert(0, f) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared [func(shared Acc) -> Void] = shared [nop]
+    val t0 = T(mk(h), h)
+    t0.k(@)
+    val q = t0.h[0]
+    q(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_insert_run out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared [func(shared Acc) -> Void]
+}
+func mk(h: shared [func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.insert(0, f) } }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ val q = t.h[0]
+ q(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared [func(shared Acc) -> Void] = shared [nop]
+    run(T(mk(h), h), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_insert_two out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared [func(shared Acc) -> Void]
+}
+func mk(h: shared [func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.insert(0, f) } }
+func arm(t: T, f: func(shared Acc) -> Void) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ val q = t.h[0]
+ q(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared [func(shared Acc) -> Void] = shared [nop]
+    val t0 = T(mk(h), h)
+    arm(t0, @)
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_lamput_place out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Hook
+}
+func mk(h: shared Hook) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { val u = func() { h.g = f }
+u() } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Hook = shared Hook(nop)
+    val t0 = T(mk(h), h)
+    t0.k(@)
+    t0.h.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_lamput_run out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Hook
+}
+func mk(h: shared Hook) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { val u = func() { h.g = f }
+u() } }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ t.h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Hook = shared Hook(nop)
+    run(T(mk(h), h), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_lamput_two out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Hook
+}
+func mk(h: shared Hook) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { val u = func() { h.g = f }
+u() } }
+func arm(t: T, f: func(shared Acc) -> Void) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ t.h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Hook = shared Hook(nop)
+    val t0 = T(mk(h), h)
+    arm(t0, @)
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_mutex_place out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Mutex[func(shared Acc) -> Void]
+}
+func mk(h: shared Mutex[func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.lock().set(f) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Mutex[func(shared Acc) -> Void] = shared Mutex[func(shared Acc) -> Void](nop)
+    val t0 = T(mk(h), h)
+    t0.k(@)
+    val q = t0.h.lock().get()
+    q(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_mutex_run out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Mutex[func(shared Acc) -> Void]
+}
+func mk(h: shared Mutex[func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.lock().set(f) } }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ val q = t.h.lock().get()
+ q(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Mutex[func(shared Acc) -> Void] = shared Mutex[func(shared Acc) -> Void](nop)
+    run(T(mk(h), h), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_mutex_two out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Mutex[func(shared Acc) -> Void]
+}
+func mk(h: shared Mutex[func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.lock().set(f) } }
+func arm(t: T, f: func(shared Acc) -> Void) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ val q = t.h.lock().get()
+ q(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Mutex[func(shared Acc) -> Void] = shared Mutex[func(shared Acc) -> Void](nop)
+    val t0 = T(mk(h), h)
+    arm(t0, @)
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_obj_place out nop
+object VH { val g: func(shared Acc) -> Void }
+object Hold {
+ var hk: VH
+ init(hk: VH) { self.hk = hk }
+}
+object T { val k: func(VH) -> Void
+ val h: shared Hold
+}
+func mk(h: shared Hold) -> func(VH) -> Void { return func(f: VH) { h.hk = f } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Hold = shared Hold(VH(nop))
+    val t0 = T(mk(h), h)
+    t0.k(VH(@))
+    t0.h.hk.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_obj_run out nop
+object VH { val g: func(shared Acc) -> Void }
+object Hold {
+ var hk: VH
+ init(hk: VH) { self.hk = hk }
+}
+object T { val k: func(VH) -> Void
+ val h: shared Hold
+}
+func mk(h: shared Hold) -> func(VH) -> Void { return func(f: VH) { h.hk = f } }
+func run(t: T, f: VH, a: shared Acc) {
+ t.k(f)
+ t.h.hk.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Hold = shared Hold(VH(nop))
+    run(T(mk(h), h), VH(@), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_obj_two out nop
+object VH { val g: func(shared Acc) -> Void }
+object Hold {
+ var hk: VH
+ init(hk: VH) { self.hk = hk }
+}
+object T { val k: func(VH) -> Void
+ val h: shared Hold
+}
+func mk(h: shared Hold) -> func(VH) -> Void { return func(f: VH) { h.hk = f } }
+func arm(t: T, f: VH) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ t.h.hk.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Hold = shared Hold(VH(nop))
+    val t0 = T(mk(h), h)
+    arm(t0, VH(@))
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_objfn_place out nop
+object VH { val g: func(shared Acc) -> Void }
+object Hold {
+ var hk: VH
+ init(hk: VH) { self.hk = hk }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Hold
+}
+func mk(h: shared Hold) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.hk = VH(f) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Hold = shared Hold(VH(nop))
+    val t0 = T(mk(h), h)
+    t0.k(@)
+    t0.h.hk.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_objfn_run out nop
+object VH { val g: func(shared Acc) -> Void }
+object Hold {
+ var hk: VH
+ init(hk: VH) { self.hk = hk }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Hold
+}
+func mk(h: shared Hold) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.hk = VH(f) } }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ t.h.hk.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Hold = shared Hold(VH(nop))
+    run(T(mk(h), h), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_objfn_two out nop
+object VH { val g: func(shared Acc) -> Void }
+object Hold {
+ var hk: VH
+ init(hk: VH) { self.hk = hk }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Hold
+}
+func mk(h: shared Hold) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.hk = VH(f) } }
+func arm(t: T, f: func(shared Acc) -> Void) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ t.h.hk.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Hold = shared Hold(VH(nop))
+    val t0 = T(mk(h), h)
+    arm(t0, @)
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_objlisti_place out nop
+object VH { val g: func(shared Acc) -> Void }
+object Hold {
+ var hk: VH
+ init(hk: VH) { self.hk = hk }
+}
+object T { val k: func(VH) -> Void
+ val h: shared [VH]
+}
+func mk(h: shared [VH]) -> func(VH) -> Void { return func(f: VH) { h[0] = f } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared [VH] = shared [VH(nop)]
+    val t0 = T(mk(h), h)
+    t0.k(VH(@))
+    val q = t0.h[0]
+    q.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_objlisti_run out nop
+object VH { val g: func(shared Acc) -> Void }
+object Hold {
+ var hk: VH
+ init(hk: VH) { self.hk = hk }
+}
+object T { val k: func(VH) -> Void
+ val h: shared [VH]
+}
+func mk(h: shared [VH]) -> func(VH) -> Void { return func(f: VH) { h[0] = f } }
+func run(t: T, f: VH, a: shared Acc) {
+ t.k(f)
+ val q = t.h[0]
+ q.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared [VH] = shared [VH(nop)]
+    run(T(mk(h), h), VH(@), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_objlisti_two out nop
+object VH { val g: func(shared Acc) -> Void }
+object Hold {
+ var hk: VH
+ init(hk: VH) { self.hk = hk }
+}
+object T { val k: func(VH) -> Void
+ val h: shared [VH]
+}
+func mk(h: shared [VH]) -> func(VH) -> Void { return func(f: VH) { h[0] = f } }
+func arm(t: T, f: VH) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ val q = t.h[0]
+ q.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared [VH] = shared [VH(nop)]
+    val t0 = T(mk(h), h)
+    arm(t0, VH(@))
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_objval_place out nop
+object VH { val g: func(shared Acc) -> Void }
+object Hold {
+ var hk: VH
+ init(hk: VH) { self.hk = hk }
+}
+object T { val k: func(VH) -> Void
+ val h: shared Hold
+}
+func mk(h: shared Hold) -> func(VH) -> Void { return func(f: VH) { h.hk = f } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Hold = shared Hold(VH(nop))
+    val t0 = T(mk(h), h)
+    t0.k(VH(@))
+    val q = t0.h.hk
+    q.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_objval_run out nop
+object VH { val g: func(shared Acc) -> Void }
+object Hold {
+ var hk: VH
+ init(hk: VH) { self.hk = hk }
+}
+object T { val k: func(VH) -> Void
+ val h: shared Hold
+}
+func mk(h: shared Hold) -> func(VH) -> Void { return func(f: VH) { h.hk = f } }
+func run(t: T, f: VH, a: shared Acc) {
+ t.k(f)
+ val q = t.h.hk
+ q.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Hold = shared Hold(VH(nop))
+    run(T(mk(h), h), VH(@), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_objval_two out nop
+object VH { val g: func(shared Acc) -> Void }
+object Hold {
+ var hk: VH
+ init(hk: VH) { self.hk = hk }
+}
+object T { val k: func(VH) -> Void
+ val h: shared Hold
+}
+func mk(h: shared Hold) -> func(VH) -> Void { return func(f: VH) { h.hk = f } }
+func arm(t: T, f: VH) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ val q = t.h.hk
+ q.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared Hold = shared Hold(VH(nop))
+    val t0 = T(mk(h), h)
+    arm(t0, VH(@))
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_opt_place out nop
+object VH { val g: func(shared Acc) -> Void }
+object OH {
+ var hk: VH?
+ init() { self.hk = null }
+}
+object T { val k: func(VH) -> Void
+ val h: shared OH
+}
+func mk(h: shared OH) -> func(VH) -> Void { return func(f: VH) { h.hk = f } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared OH = shared OH()
+    val t0 = T(mk(h), h)
+    t0.k(VH(@))
+    val q = t0.h.hk
+    if q != null { q.g(o) }
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_opt_run out nop
+object VH { val g: func(shared Acc) -> Void }
+object OH {
+ var hk: VH?
+ init() { self.hk = null }
+}
+object T { val k: func(VH) -> Void
+ val h: shared OH
+}
+func mk(h: shared OH) -> func(VH) -> Void { return func(f: VH) { h.hk = f } }
+func run(t: T, f: VH, a: shared Acc) {
+ t.k(f)
+ val q = t.h.hk
+ if q != null { q.g(a) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared OH = shared OH()
+    run(T(mk(h), h), VH(@), o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_opt_two out nop
+object VH { val g: func(shared Acc) -> Void }
+object OH {
+ var hk: VH?
+ init() { self.hk = null }
+}
+object T { val k: func(VH) -> Void
+ val h: shared OH
+}
+func mk(h: shared OH) -> func(VH) -> Void { return func(f: VH) { h.hk = f } }
+func arm(t: T, f: VH) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ val q = t.h.hk
+ if q != null { q.g(a) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared OH = shared OH()
+    val t0 = T(mk(h), h)
+    arm(t0, VH(@))
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_tup_place out nop
+object TH {
+ var p: (func(shared Acc) -> Void, Int)
+ init(f: func(shared Acc) -> Void) { self.p = (f, 0) }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared TH
+}
+func mk(h: shared TH) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.p = (f, 1) } }
+func main() {
+    val o = shared Acc(0)
+    val h: shared TH = shared TH(nop)
+    val t0 = T(mk(h), h)
+    t0.k(@)
+    val (q, z) = t0.h.p
+    q(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_tup_run out nop
+object TH {
+ var p: (func(shared Acc) -> Void, Int)
+ init(f: func(shared Acc) -> Void) { self.p = (f, 0) }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared TH
+}
+func mk(h: shared TH) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.p = (f, 1) } }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ val (q, z) = t.h.p
+ q(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared TH = shared TH(nop)
+    run(T(mk(h), h), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_k_tup_two out nop
+object TH {
+ var p: (func(shared Acc) -> Void, Int)
+ init(f: func(shared Acc) -> Void) { self.p = (f, 0) }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared TH
+}
+func mk(h: shared TH) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.p = (f, 1) } }
+func arm(t: T, f: func(shared Acc) -> Void) { t.k(f) }
+func run(t: T, a: shared Acc) {
+ val (q, z) = t.h.p
+ q(a) }
+func main() {
+    val o = shared Acc(0)
+    val h: shared TH = shared TH(nop)
+    val t0 = T(mk(h), h)
+    arm(t0, @)
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_glist out nop
+val reg = shared [nop]
+object T { val k: func(func(shared Acc) -> Void) -> Void }
+func keep(f: func(shared Acc) -> Void) { reg.push(f) }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ reg[0](a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(T(keep), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_global out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+var reg = shared Hook(nop)
+object T { val k: func(func(shared Acc) -> Void) -> Void }
+func keep(f: func(shared Acc) -> Void) { reg.g = f }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ reg.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(T(keep), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_hook out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Hook
+}
+func mk(h: shared Hook) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.g = f } }
+func main() {
+    val o = shared Acc(0)
+    val h = shared Hook(nop)
+    val t0 = T(mk(h), h)
+    t0.k(@)
+    t0.h.g(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_hook_run out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Hook
+}
+func mk(h: shared Hook) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.g = f } }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ t.h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h = shared Hook(nop)
+    run(T(mk(h), h), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_hook_two out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val h: shared Hook
+}
+func mk(h: shared Hook) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { h.g = f } }
+func arm(t: T, f: func(shared Acc) -> Void) { t.k(f) }
+func run(t: T, a: shared Acc) { t.h.g(a) }
+func main() {
+    val o = shared Acc(0)
+    val h = shared Hook(nop)
+    val t0 = T(mk(h), h)
+    arm(t0, @)
+    run(t0, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_list out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val l: shared [func(shared Acc) -> Void]
+}
+func mk(l: shared [func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { l.push(f) } }
+func main() {
+    val o = shared Acc(0)
+    val l = shared [nop]
+    val t0 = T(mk(l), l)
+    t0.k(@)
+    t0.l[0](o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_list_for out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val l: shared [func(shared Acc) -> Void]
+}
+func mk(l: shared [func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { l.push(f) } }
+func main() {
+    val o = shared Acc(0)
+    val l = shared [nop]
+    val t0 = T(mk(l), l)
+    t0.k(@)
+    for q in l { q(o) }
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_list_local out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val l: shared [func(shared Acc) -> Void]
+}
+func mk(l: shared [func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { l.push(f) } }
+func arm(t: T, f: func(shared Acc) -> Void) { t.k(f) }
+func main() {
+    val o = shared Acc(0)
+    val l = shared [nop]
+    val t0 = T(mk(l), l)
+    arm(t0, @)
+    l[0](o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_list_run out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val l: shared [func(shared Acc) -> Void]
+}
+func mk(l: shared [func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { l.push(f) } }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ t.l[0](a) }
+func main() {
+    val o = shared Acc(0)
+    val l = shared [nop]
+    run(T(mk(l), l), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_map out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val m: shared Map[Int, func(shared Acc) -> Void]
+}
+func mk(m: shared Map[Int, func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { m.put(1, f) } }
+func main() {
+    val o = shared Acc(0)
+    val m = shared Map[Int, func(shared Acc) -> Void]()
+    val t0 = T(mk(m), m)
+    t0.k(@)
+    val q = t0.m.get(1)
+    if q != null { q(o) }
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_map_run out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val m: shared Map[Int, func(shared Acc) -> Void]
+}
+func mk(m: shared Map[Int, func(shared Acc) -> Void]) -> func(func(shared Acc) -> Void) -> Void { return func(f: func(shared Acc) -> Void) { m.put(1, f) } }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ val q = t.m.get(1)
+ if q != null { q(a) } }
+func main() {
+    val o = shared Acc(0)
+    val m = shared Map[Int, func(shared Acc) -> Void]()
+    run(T(mk(m), m), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_two_fn out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val go: func(shared Acc) -> Void
+}
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+func mkt() -> T {
+ val h = shared Hook(nop)
+ return T(func(f: func(shared Acc) -> Void) { h.g = f }, func(a: shared Acc) { h.g(a) }) }
+func main() {
+    val o = shared Acc(0)
+    val t0 = mkt()
+    t0.k(@)
+    t0.go(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_two_fn_run out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val go: func(shared Acc) -> Void
+}
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+func mkt() -> T {
+ val h = shared Hook(nop)
+ return T(func(f: func(shared Acc) -> Void) { h.g = f }, func(a: shared Acc) { h.g(a) }) }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ t.go(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(mkt(), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_two_list out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void
+ val go: func(shared Acc) -> Void
+}
+func mkt() -> T {
+ val l = shared [nop]
+ return T(func(f: func(shared Acc) -> Void) { l.push(f) }, func(a: shared Acc) { for q in l { q(a) } }) }
+func run(t: T, f: func(shared Acc) -> Void, a: shared Acc) {
+ t.k(f)
+ t.go(a) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(mkt(), @, o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_keep_var_cap out nop
+object T { val k: func(func(shared Acc) -> Void) -> Void }
+func main() {
+    val o = shared Acc(0)
+    var c: func(shared Acc) -> Void = nop
+    val t0 = T(func(f: func(shared Acc) -> Void) { c = f })
+    t0.k(@)
+    c(o)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_deep out nop
+object I { val o: shared Acc }
+object H {
+ val g: func(shared Acc) -> Void
+ val i: I
+}
+func run(h: H) { h.g(h.i.o) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@, I(o)))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_deep_shared out nop
+object I { val o: shared Acc }
+object H {
+ val g: func(shared Acc) -> Void
+ val i: shared I
+}
+func run(h: H) { h.g(h.i.o) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@, shared I(o)))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_defer out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc
+}
+func run(h: H) { defer h.g(h.o)
+ println("a") }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@, o))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_fn_deep out nop
+object Hook {
+    var g: func(shared Acc) -> Void
+    init(g: func(shared Acc) -> Void) { self.g = g }
+}
+object H {
+ val g: Hook
+ val o: shared Acc
+}
+func run(h: H) { h.g.g(h.o) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(Hook(@), o))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_fnlist out nop
+object H {
+ val g: [func(shared Acc) -> Void]
+ val o: shared Acc
+}
+func run(h: H) { for x in h.g { x(h.o) } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H([@], o))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_given_all out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc
+}
+object KK { val k: func(H) -> Void
+ val h: H
+}
+func low(k: KK) { k.k(k.h) }
+func use(h: H) { h.g(h.o) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    low(KK(use, H(@, o)))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_given_fn out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc
+}
+func low(k: func(H) -> Void, h: H) { k(h) }
+func use(h: H) { h.g(h.o) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    low(use, H(@, o))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_given_fn2 out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc
+}
+object KK { val k: func(H) -> Void }
+func low(k: KK, h: H) { k.k(h) }
+func use(h: H) { h.g(h.o) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    low(KK(use), H(@, o))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_lambda out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc
+}
+func run(h: H) {
+ val f = func() { h.g(h.o) }
+ f() }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@, o))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_lambda_ret out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc
+}
+func mk(h: H) -> func() -> Void { return func() { h.g(h.o) } }
+func run(h: H) { mk(h)() }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@, o))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_list_objs out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val l: [shared Acc]
+}
+func run(h: H) { for x in h.l { h.g(x) } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@, [o]))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_opt out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc?
+}
+func run(h: H) {
+ val o = h.o
+ if o != null { h.g(o) } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@, o))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_optobj out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc
+}
+func run(h: H?) { if h != null { h.g(h.o) } }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@, o))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_ownmethod out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc
+ func fire(a: shared Acc) { self.g(a) }
+ func go() { self.fire(self.o) }
+}
+func run(var h: H) { h.go() }
+func main() {
+    val o = shared Acc(0)
+    var h = H(@, o)
+    run(h)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_split2 out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc
+}
+func low(h: H, g: func(shared Acc) -> Void) { g(h.o) }
+func run(h: H) { low(h, h.g) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@, o))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_two_levels out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc
+}
+func low(h: H) { h.g(h.o) }
+func mid(h: H) { low(h) }
+func run(h: H) { mid(h) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(H(@, o))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_var out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc
+}
+func run(var h: H) { h.g(h.o) }
+func main() {
+    val o = shared Acc(0)
+    var h = H(@, o)
+    run(h)
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== s_one_wrapped out nop
+object H {
+ val g: func(shared Acc) -> Void
+ val o: shared Acc
+}
+object W1 { val h: H }
+func low(h: H) { h.g(h.o) }
+func run(w: W1) { low(w.h) }
+func main() {
+    val o = shared Acc(0)
+    val zz = 1
+    run(W1(H(@, o)))
+    hub.send(shared Acc(1))
+    val t = spawn("t") {
+        work(hub)
+        return 0
+    }
+    bump(o)
+    await t
+}
+== w_init bump nop
+object I {
+ var g: func(shared Acc) -> Void
+ init(g: func(shared Acc) -> Void) { self.g = g }
+ func arm() { self.g = @ }
+}
+object H {
+ var i: I
+ init(i: I) {
+ self.i = i
+ self.i.arm() }
+}
+func run() {
+ val h = H(I(nop))
+ h.i.g(get()) }
+func main() {
+    val t = spawn("t") {
+        println("{peek()}")
+        return 0
+    }
+    run()
+    await t
+}

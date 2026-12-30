@@ -1931,20 +1931,33 @@ typedef struct { FnKey key; int value; } FnSeen;
 
 typedef struct { const Iron_BorrowSummaries *table; bool only; } InitGives;
 
-static bool is_self(const Iron_Node *e) {
-    while (e && e->kind == IRON_NODE_UNARY) e = ((const Iron_UnaryExpr *)e)->operand;
-    const char *name = e && e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->name : NULL;
-    return name && strcmp(name, "self") == 0;
+/* May a callee put another function in `e`, a place of the new object or of what
+ * the `init` was given? (One of a local is met where the local is named.) */
+static bool may_be_put(const Iron_BorrowSummaries *table, const Iron_Node *e) {
+    bool moves = false;
+    for (const Iron_Node *x = e; x;) {
+        if (x->kind == IRON_NODE_FIELD_ACCESS) {
+            const Iron_FieldAccess *fa = (const Iron_FieldAccess *)x;
+            moves = moves || (iron_borrow_type_may_run(table, type_of(x)) && iron_borrow_function_field_moves(table, type_of(fa->object), fa->field));
+            x = fa->object;
+        } else if (x->kind == IRON_NODE_INDEX) x = ((const Iron_IndexExpr *)x)->object;
+        else if (x->kind == IRON_NODE_UNARY) x = ((const Iron_UnaryExpr *)x)->operand;
+        else if (x->kind == IRON_NODE_METHOD_CALL) x = ((const Iron_MethodCallExpr *)x)->object;
+        else break;
+    }
+    return moves || iron_borrow_functions_move(table, type_of(e), NULL, true);
 }
 
 static bool init_visit(Iron_Visitor *v, Iron_Node *n) {
     InitGives *g = v->ctx;
     if (!g->only) return false;
     if (n->kind == IRON_NODE_LAMBDA) g->only = false;
-    /* `self.arm()`, which puts another one there. */
+    /* `self.arm()`, `self.part.arm()`, `Tool.arm(self)`: another one may be there. */
     if (n->kind == IRON_NODE_METHOD_CALL) {
-        const Iron_Node *o = ((const Iron_MethodCallExpr *)n)->object;
-        if (is_self(o) && iron_borrow_functions_move(g->table, type_of(o), NULL, true)) g->only = false;
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        if (mc->object && !is_type_name(mc->object) && may_be_put(g->table, mc->object)) g->only = false;
+        for (int i = 0; g->only && i < mc->arg_count; i++)
+            if (mc->args[i] && may_be_put(g->table, mc->args[i])) g->only = false;
     }
     if (n->kind < IRON_NODE_INT_LIT || n->kind > IRON_NODE_AWAIT || !iron_borrow_type_may_run(g->table, type_of(n))) return g->only;
     const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
