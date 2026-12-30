@@ -704,7 +704,7 @@ static void http_pending_store(int64_t fd, int64_t stamp, uint8_t *data, size_t 
     http_pending_lock_release();
 }
 
-static uint8_t *http_pending_take(int64_t fd, int64_t stamp, size_t *len) {
+uint8_t *iron_http_pending_take(int64_t fd, int64_t stamp, size_t *len) {
     uint8_t *data = NULL;
     *len = 0;
     http_pending_lock_acquire();
@@ -737,7 +737,7 @@ static int http_pending_has(int64_t fd, int64_t stamp) {
 
 static void http_pending_clear(int64_t fd, int64_t stamp) {
     size_t len = 0;
-    uint8_t *data = http_pending_take(fd, stamp, &len);
+    uint8_t *data = iron_http_pending_take(fd, stamp, &len);
     (void)len;
     free(data);
 }
@@ -1102,7 +1102,7 @@ static HttpHead receive_head(HttpTransport transport, size_t max_header,
         return h;
     }
     http_last.limit = (int64_t)max_header;
-    h.data = http_pending_take(transport.socket.fd, transport.socket.stamp, &h.len);
+    h.data = iron_http_pending_take(transport.socket.fd, transport.socket.stamp, &h.len);
     /* Most heads fit in one small read: start with a buffer for that and
      * grow toward max_header only for the ones that do not. Pending bytes
      * from a pipelined read may already include the whole next message. */
