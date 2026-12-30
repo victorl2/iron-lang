@@ -1,6 +1,5 @@
 -- B7: the channel orders the task's write only before the `recv` that
 -- takes its value; this read comes before it.
-import atomic
 
 object Cell {
     var v: Int
