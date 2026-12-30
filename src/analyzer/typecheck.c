@@ -1156,7 +1156,9 @@ static const char *type_match_arm_name(Iron_MatchCase *mc) {
     if (!mc || !mc->pattern) return NULL;
     if (mc->pattern->kind == IRON_NODE_PATTERN) {
         Iron_Pattern *p = (Iron_Pattern *)mc->pattern;
-        return p->enum_name ? NULL : p->variant_name;
+        /* After the resolver's error on Sh.Sq(c), still type c as Sq
+         * and count Sq for exhaustiveness (#1600). */
+        return p->enum_name && !p->interface_qualifier ? NULL : p->variant_name;
     }
     if (mc->pattern->kind == IRON_NODE_IDENT) return ((Iron_Ident *)mc->pattern)->name;
     return NULL;
@@ -2198,7 +2200,8 @@ static void report_private_enum(TypeCtx *ctx, Iron_EnumDecl *ed, Iron_Span use_s
 static void report_unknown_type(TypeCtx *ctx, const char *name, Iron_Span span) {
     char msg[256];
     snprintf(msg, sizeof(msg), "unknown type '%s'", name);
-    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg, NULL);
+    const char *candidate = iron_best_type_candidate(ctx->global_scope, ctx->arena, name, span.filename);
+    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg, iron_did_you_mean(ctx->arena, candidate));
 }
 
 /* A method that implements an interface method is as visible as the
@@ -4540,6 +4543,24 @@ static void narrowing_end_paths_for_write(TypeCtx *ctx, Iron_Node *target,
     arrfree(keys);
 }
 
+/* A library method on a number, Bool or String with only such arguments
+ * cannot run code of the caller (#2370). Its operands are checked for
+ * calls of their own. A patch from the program or a library can do
+ * anything, even on a primitive receiver. */
+static bool scalar_library_call(TypeCtx *ctx, Iron_MethodCallExpr *mc) {
+    if (!mc->object || !mc->method) return false;
+    const Iron_Type *recv = ((Iron_ExprNode *)mc->object)->resolved_type;
+    if (!iron_unseen_scalar(recv)) return false;
+    for (int i = 0; i < mc->arg_count; i++) {
+        Iron_Node *arg = mc->args[i];
+        if (!arg || !iron_unseen_scalar(((Iron_ExprNode *)arg)->resolved_type)) return false;
+    }
+    if (mc->is_builtin_to_string) return true;
+    Iron_MethodDecl *md = iron_method_index_find(tc_methods(ctx), iron_type_to_string(recv, ctx->arena),
+                                                 mc->method, NULL);
+    return md && iron_origin_is_standard(md->span.filename);
+}
+
 /* What a checked expression or statement runs besides itself, or NULL: the
  * reason the narrowing of a field path, or of a `var` parameter, does not
  * last across it. The classes are those of unseen_code.h; what is decided
@@ -4554,6 +4575,11 @@ static const char *node_runs_unseen_code(TypeCtx *ctx, Iron_Node *node) {
         case IRON_UNSEEN_NOTHING:
         case IRON_UNSEEN_AGAIN:      /* ended where the loop is entered */
             return NULL;
+        case IRON_UNSEEN_METHOD:
+            if (node->kind == IRON_NODE_CALL) {
+                if (((Iron_CallExpr *)node)->is_integer_method) return NULL;
+            } else if (scalar_library_call(ctx, (Iron_MethodCallExpr *)node)) return NULL;
+            return iron_unseen_code_name(node->kind);
         case IRON_UNSEEN_ALWAYS:
             return iron_unseen_code_name(node->kind);
         case IRON_UNSEEN_LATER:
@@ -6848,8 +6874,8 @@ static Iron_Type *array_ext_param_type(TypeCtx *ctx, Iron_Node *ann, Iron_Method
 
 /* The arguments of a list method (`map`, `filter`, `reduce`, `forEach`)
  * against its declaration, as for any call: T is the list's element type,
- * a method type parameter is what the arguments bind, in order (`reduce`'s
- * init binds U; `map`'s U comes from the function passed). A lambda that
+ * the function argument binds U before the initial value of `reduce`
+ * is checked. A lambda that
  * leaves out its types (`xs.filter(func(x) { return x > 1 })`) takes them
  * from the parameter first. A return type only the lambda could decide
  * (map's U) has to be written. */
@@ -6870,8 +6896,13 @@ static void check_array_ext_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             if (fn != (pass == 0)) continue;
             if (lambda_omits_types(mc->args[i]))
                 unify_lambda_written_types(ctx, ann, mc->args[i], ext->generic_params, ngp, bind);
-            else
-                unify_generic(ann, check_expr(ctx, mc->args[i]), ext->generic_params, ngp, bind);
+            else {
+                /* The first pass can give even an empty initial list
+                 * its element type. With no such binding, infer as usual. */
+                Iron_Type *pt = fn ? NULL : array_ext_sig_type(ctx, ann, ext, elem, bind);
+                Iron_Type *at = check_expected_value(ctx, mc->args[i], pt);
+                unify_generic(ann, at, ext->generic_params, ngp, bind);
+            }
         }
     }
     for (int i = 0; i < mc->arg_count; i++) {
@@ -10840,6 +10871,7 @@ static int rewrite_int_conversion(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
         widen->callee = (Iron_Node *)to;
         widen->args = wargs;
         widen->arg_count = 1;
+        widen->is_integer_method = true;
         args[0] = (Iron_Node *)widen;
         callee->recv_widened = true;
     }
@@ -10853,6 +10885,7 @@ static int rewrite_int_conversion(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
     ce->callee = (Iron_Node *)callee;
     ce->args = args;
     ce->arg_count = argc;
+    ce->is_integer_method = iron_origin_is_standard(sym->span.filename);
     return 1;
 }
 
@@ -18930,21 +18963,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
-            /* Phase 24 DROP-08 (Plan 24-02): nocopy type returned by value — E0286.
-             * Site (c): IRON_NODE_RETURN. Only fires when the return expr is an IDENT
-             * (copying an existing binding). Construction/call-returns are moves. */
-            if (ret_type && ret_type->kind == IRON_TYPE_OBJECT &&
-                ret_type->object.decl && ret_type->object.decl->is_nocopy &&
-                ctx->current_return_type && ctx->current_return_type->kind == IRON_TYPE_OBJECT &&
-                rs->value && rs->value->kind == IRON_NODE_IDENT && !iron_lent_parameter(rs->value) &&
-                /* An optional local that a null test narrowed moves to the
-                 * caller, as it does when it is returned whole from a
-                 * function whose result is optional (#2162). */
-                !iron_narrowed_optional_local(rs->value)) {
-                iron_report_nocopy(ctx->diags, ctx->arena, rs->value, rs->value->span, true, ret_type,
-                                   "return", "return a fresh value, or return a shared reference to share ownership");
-            }
-
+            /* Ownership of the result, including a nocopy object, is
+             * checked after capture analysis (list_ownership.c). */
             if (ctx->current_return_type && ret_type) {
                 if (ret_type->kind != IRON_TYPE_ERROR &&
                     ctx->current_return_type->kind != IRON_TYPE_ERROR) {

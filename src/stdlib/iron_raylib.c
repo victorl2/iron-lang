@@ -891,23 +891,43 @@ Iron_String Iron_raylibfailure__path(void)   { return take_failure_text(&failure
 Iron_String Iron_raylibfailure__text(void)   { return take_failure_text(&failure.text); }
 Iron_String Iron_raylibfailure__detail(void) { return take_failure_text(&failure.detail); }
 
-/* Unattended runs (docs/raylib.md, "Running without a person"). Two
+/* Unattended runs (docs/raylib.md, "Running without a person"). Three
  * environment variables, read once when the window opens, let a program
  * with an ordinary `while not Window.should_close()` loop be run by a
  * test: IRON_RAYLIB_EXIT_AFTER_FRAMES=N makes Window.should_close() true
  * once N frames have been drawn, and IRON_RAYLIB_SCREENSHOT=path writes
- * frame N to that PNG. The frame is read back in Draw.end() before the
+ * frame N to that PNG. IRON_RAYLIB_FRAME_COUNT=path keeps the number of
+ * frames drawn so far in that file, so that what sends input to the program
+ * can wait for its frames and not for a time (#4011). The frame of a picture is read back in Draw.end() before the
  * buffers are swapped, so the picture is exactly what the program drew:
- * after the swap the back buffer is undefined. With neither variable set
+ * after the swap the back buffer is undefined. With no variable set
  * nothing here runs. */
 static int32_t s_iron_rl_exit_after = 0;      /* 0: not an unattended run */
 static int32_t s_iron_rl_frames_drawn = 0;
 static const char *s_iron_rl_screenshot = NULL;
+static FILE *s_iron_rl_frame_count = NULL;
+
+static void iron_rl_write_frame_count(void) {
+    if (!s_iron_rl_frame_count) return;
+    rewind(s_iron_rl_frame_count);
+    fprintf(s_iron_rl_frame_count, "%d\n", (int)s_iron_rl_frames_drawn);
+    fflush(s_iron_rl_frame_count);
+}
 
 static void iron_rl_unattended_init(void) {
     s_iron_rl_exit_after = 0;
     s_iron_rl_frames_drawn = 0;
     s_iron_rl_screenshot = NULL;
+    if (s_iron_rl_frame_count) fclose(s_iron_rl_frame_count);
+    s_iron_rl_frame_count = NULL;
+    const char *count = getenv("IRON_RAYLIB_FRAME_COUNT");
+    if (count && *count) {
+        s_iron_rl_frame_count = fopen(count, "w");
+        if (!s_iron_rl_frame_count) {
+            TraceLog(LOG_WARNING, "IRON: could not write IRON_RAYLIB_FRAME_COUNT=%s", count);
+        }
+        iron_rl_write_frame_count();
+    }
     const char *frames = getenv("IRON_RAYLIB_EXIT_AFTER_FRAMES");
     const char *shot = getenv("IRON_RAYLIB_SCREENSHOT");
     if (frames && *frames) {
@@ -928,8 +948,9 @@ static void iron_rl_unattended_init(void) {
 
 /* Called by Draw.end() with the frame complete and not yet swapped. */
 static void iron_rl_unattended_frame(void) {
-    if (s_iron_rl_exit_after == 0) return;
+    if (s_iron_rl_exit_after == 0 && !s_iron_rl_frame_count) return;
     if (s_iron_rl_frames_drawn < INT32_MAX) s_iron_rl_frames_drawn++;
+    iron_rl_write_frame_count();
     if (s_iron_rl_frames_drawn != s_iron_rl_exit_after || !s_iron_rl_screenshot) return;
     rlDrawRenderBatchActive();
     Image frame = LoadImageFromScreen();
