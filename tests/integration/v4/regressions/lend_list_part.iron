@@ -1,0 +1,40 @@
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val t: String
+    copy { println("copied {self.t.len()}") }
+    readonly func area() -> Int { return self.t.len() }
+}
+object W { val s: Shape }
+func make_a() -> [Shape; 2] { return [Circle(name(2)), Circle(name(33))] }
+func make_w() -> W { return W(Circle(name(4))) }
+func make_l() -> [Shape] { return [Circle(name(5)), Circle(name(66))] }
+func use(s: Shape) -> Int { return s.area() }
+object Reader {
+    val n: Int
+    readonly func read(s: Shape) -> Int { return self.n + s.area() }
+}
+func wrappers() -> [W] { return [make_w()] }
+func choose() -> Int { println("index")  return 0 }
+func offset() -> Result[Int, String] { return Result.Ok(4) }
+func add(s: Shape, n: Int) -> Int { return s.area() + n }
+func before_try() -> Result[Int, String] {
+    println("{add(make_l()[0], try offset())}")
+    return Result.Ok(0)
+}
+func main() {
+    println("{make_a()[1].area()}")
+    println("{use(make_a()[0])}")
+    println("{make_w().s.area()}")
+    println("{make_l()[1].area()}")
+    println("{use(make_l()[0])}")
+    println("{Reader(1).read(make_l()[1])}")
+    println("{wrappers()[choose()].s.area()}")
+    val ran = before_try()
+    val xs = make_l()
+    println("{xs[0].area()}")
+    val a = xs[0].copy()
+    println("{a.area()}")
+}

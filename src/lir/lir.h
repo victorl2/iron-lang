@@ -637,6 +637,8 @@ struct IronLIR_Instr {
              * the parameter, or a list's clone), 0 on every other call.
              * Set by hir_to_lir for keep_move.c (#2034). */
             uint8_t         param_copy;
+            /* A fill with escaping storage or non-scalar elements (#1963). */
+            bool            fill_requires_heap;
         } call;
 
         /* IRON_LIR_JUMP */
