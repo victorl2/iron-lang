@@ -18710,21 +18710,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
-            /* Phase 24 DROP-08 (Plan 24-02): nocopy type returned by value — E0286.
-             * Site (c): IRON_NODE_RETURN. Only fires when the return expr is an IDENT
-             * (copying an existing binding). Construction/call-returns are moves. */
-            if (ret_type && ret_type->kind == IRON_TYPE_OBJECT &&
-                ret_type->object.decl && ret_type->object.decl->is_nocopy &&
-                ctx->current_return_type && ctx->current_return_type->kind == IRON_TYPE_OBJECT &&
-                rs->value && rs->value->kind == IRON_NODE_IDENT && !iron_lent_parameter(rs->value) &&
-                /* An optional local that a null test narrowed moves to the
-                 * caller, as it does when it is returned whole from a
-                 * function whose result is optional (#2162). */
-                !iron_narrowed_optional_local(rs->value)) {
-                iron_report_nocopy(ctx->diags, ctx->arena, rs->value, rs->value->span, true, ret_type,
-                                   "return", "return a fresh value, or return a shared reference to share ownership");
-            }
-
+            /* Ownership of the result, including a nocopy object, is
+             * checked after capture analysis (list_ownership.c). */
             if (ctx->current_return_type && ret_type) {
                 if (ret_type->kind != IRON_TYPE_ERROR &&
                     ctx->current_return_type->kind != IRON_TYPE_ERROR) {
