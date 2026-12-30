@@ -3,6 +3,7 @@
 #define IRON_BORROW_HANDLES_H
 
 #include "analyzer/borrow_summary.h"
+#include "analyzer/types.h"
 
 /* Can a write through a handle matter to the thread rule at all? Only when
  * the program has a global that can be written or that holds a handle, or
@@ -24,5 +25,49 @@ typedef void (*Iron_BorrowHandleWrite)(void *ctx, const Iron_Node *at, const Iro
                                        const char *name);
 void iron_borrow_handle_writes(const Iron_Node *decl, const Iron_BorrowSummaries *table,
                                Iron_BorrowHandleWrite write, void *ctx);
+
+/* May the function value `f` write an object behind a handle it is given?
+ * What the code shows it to be answers (a function by its summary, for a
+ * global `val` the one it is bound to); any other may. For a lambda of the
+ * function and for a parameter the answer is no: the body of the first is
+ * read where it is written, and the second is the caller's to say (#3673). */
+bool iron_borrow_function_writes_given(const Iron_BorrowSummaries *table, const Iron_Node *f);
+
+/* Does the callee of summary `s` give a handle of its global `g` to the
+ * function it is given in `slot`? */
+bool iron_borrow_global_given_to(const Iron_BorrowGlobal *g, int slot);
+/* What a call reads through the handles in the values it is given (#3852):
+ * the receiver or an argument, and the way from it to a handle whose object
+ * is read, as in the `reads` of a parameter. */
+typedef struct {
+    const Iron_Node *value;
+    const char      *way;
+} Iron_BorrowCallRead;
+/* (stb_ds, added to `*out`; the ways are the summaries' or in `arena`) */
+void iron_borrow_call_reads(const Iron_BorrowSummaries *table, const Iron_Node *call, Iron_Arena *arena,
+                            Iron_BorrowCallRead **out);
+/* What a call does to the objects it takes out of a channel that a value it is
+ * given is or leads to (NULL: one of a global), by the name of their type
+ * ("": any): #3898. A callee that does not say writes them. */
+typedef struct {
+    const Iron_Node *value;
+    const char      *name;
+    bool             write;
+    bool             given;    /* by a function that the caller of the function around the call gave it */
+} Iron_BorrowCallReceived;
+/* (stb_ds, added to `*out`; the names are the summaries') */
+void iron_borrow_call_received(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                               Iron_BorrowCallReceived **out);
+/* Is it known that the call writes no object through a handle in what it is
+ * given, beyond the handle that an argument is (#3872)? */
+bool iron_borrow_call_leaves_shared(const Iron_BorrowSummaries *table, const Iron_Node *call);
+/* The same of the function `f`, by its summary. */
+bool iron_borrow_function_leaves_shared(const Iron_BorrowSummaries *table, const Iron_Node *f);
+/* The type at the end of a way that names each step; NULL when the types
+ * do not show it. */
+const Iron_Type *iron_borrow_way_type(const Iron_Type *t, const char *way);
+/* What a way calls the object of a handle, in `m.*Cell`; "" when it has no
+ * name there. */
+const char *iron_borrow_object_name(const Iron_Type *t);
 
 #endif /* IRON_BORROW_HANDLES_H */
