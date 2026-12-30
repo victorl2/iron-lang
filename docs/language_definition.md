@@ -3172,7 +3172,7 @@ methods or static functions, are `E0201`.
 **`self` and `Self`.** Inside a method `self` is the receiver;
 outside a method it is an error (`E0210`). The identifier `Self` names the
 enclosing object type: it may be used as a type anywhere in a method or
-static function (`Self`, `Self?`, `[Self]`), and `Self(args)` and
+static function (`Self`, `Self?`, `[Self]`<!-- unreleased -->, `Result[Self, E]`<!-- /unreleased -->), and `Self(args)` and
 `Self.f(args)` construct and call through the enclosing type.
 
 **Visibility.** Fields and methods are private to the file that declares
@@ -12605,7 +12605,10 @@ interface default. If `T` has a zero-argument `init`, construction calls it so
 its defaults are preserved. Otherwise the compiler constructs the object
 field by field. `b.(f) = value` marks a field present, `b.missing()` returns
 the first missing non-nullable field name as `String?`, and `b.build()` returns
-the completed `T`. Nullable fields are not required.
+the completed `T`. Nullable fields are not required.<!-- unreleased --> A field may be of an
+enum type or a `Map`. The method may return `Result[Self, E]`; an object that
+holds a list or a `Map` is then moved into the result,
+`Result.Ok(b.build().take())`.<!-- /unreleased -->
 
 Reflection forms are compile-time-only. Using one where no concrete reflected
 type is available is `E0357`; reflecting a non-object is `E0358`; a condition
@@ -12624,7 +12627,9 @@ module object are called as `Module.function(args)`; methods are called on
 values. A module function may be generic, like a top-level function
 (section 5.2): its type arguments are inferred from the arguments, as in
 `Json.encode_list(points)` (`func Json.encode_list[T: JsonEncodable](xs:
-[T]) -> String`).
+[T]) -> String`).<!-- unreleased --> Where the arguments do not say them, they are written
+at the call, as in `Json.decode[Order](text)`. The same holds for a static
+method of a program's own type.<!-- /unreleased -->
 
 The library's helper functions, tables, `extern` declarations and the
 fields that hold a runtime handle are private to it (section 5.10).
@@ -15011,6 +15016,22 @@ as `Bytes` instead of copying it: a view of the reader (section 2.3.1),
 which any later step of the reader ends (`E0370`). They stop the program
 where there is no key or no string; `next_item()` and `peek()` ask first.
 The [JSON guide](json.md) has examples of both.
+
+`Json.decode[T](text)` reads a text into a `T`, a
+`Result[T, JsonDecodeError]`. T is a type that says `impl JsonDecodable`, a
+number, a `String`, a `Bool`, a `Json`, or a list, a `Map` from `String` or an
+optional of these. The default body of `JsonDecodable` is generated from the
+fields of the type (section 8.1): each is read from the key of its name, or
+the one that `//json:NAME` gives, and `//json:skip` leaves one out. Keys that
+no field has are ignored; a `T?` field may be absent or `null`; an integer is
+accepted for a `Float`, and not `3.0` for an `Int`. With an `init` without
+parameters, fields that the text does not mention keep their value. The error
+is `JsonDecodeError.Text(JsonError)` for a text that is not JSON, and
+`JsonDecodeError.Fields([JsonFieldError])`, with the path and the problem of
+every field that does not fit, for one that is. A type that defines its own
+`read_json(var r: JsonStream)` is read by that. A field whose type cannot be
+read, and a `//json:` directive that the library does not know, are `E0232` at
+the field.
 <!-- /unreleased -->
 
 ```iron

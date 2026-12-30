@@ -1168,6 +1168,13 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
             Iron_MethodCallExpr *n = (Iron_MethodCallExpr *)node;
             print_receiver(ctx, n->object);
             iron_strbuf_appendf(ctx->sb, ".%s", n->method);
+            /* `x.m[T](...)`: a generic body is printed and parsed again for
+             * each instance, and the call has to keep what was written. */
+            for (int i = 0; i < n->generic_arg_count; i++) {
+                iron_strbuf_appendf(ctx->sb, i ? ", " : "[");
+                print_node(ctx, n->generic_args[i]);
+            }
+            if (n->generic_arg_count > 0) iron_strbuf_appendf(ctx->sb, "]");
             print_args(ctx, n->args, n->arg_count);
             break;
         }
