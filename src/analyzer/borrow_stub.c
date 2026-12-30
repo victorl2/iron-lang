@@ -3,6 +3,7 @@
 
 #include "analyzer/types.h"
 #include "analyzer/scope.h"
+#include "analyzer/borrow_lent.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_runs.h"
@@ -534,6 +535,7 @@ typedef struct {
     DeclSet                 *decls;    /* the declarations the check saw */
     FuncAt                  *funcs;    /* and where a function is in `result` */
     const char             **types;    /* stb_ds: the types the lists name */
+    Iron_BorrowReads        *reads;    /* what a function reads through a global */
     Iron_Arena               arena;
     bool                     no_stamps;
 } StubWriter;
@@ -647,6 +649,22 @@ static void changes_write(StubWriter *w, const Iron_Node *decl, const char *inde
     if (text) fprintf(out, "%s//iron:changes %s\n", indent, text);
 }
 
+/* The summary of a function that was checked, and each global that it reads
+ * in a way only its body shows: `globals(t: g g.*)`, whatever `g` leads to. */
+static void summary_write(StubWriter *w, const Iron_Node *decl, const char *text, const char *indent, FILE *out) {
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(w->result->summaries, decl);
+    bool said = text && strcmp(text, "none") != 0;
+    if (said) fprintf(out, "%s//iron:summary %s", indent, text);
+    for (int i = 0; s && i < s->read_global_count; i++) {
+        const char *name = s->read_globals[i].name;
+        if (!iron_borrow_reads_unshown(w->reads, decl, &s->read_globals[i])) continue;
+        if (!said) fprintf(out, "%s//iron:summary ", indent);
+        fprintf(out, "%sglobals(t: %s %s.%s)", said ? ", " : "", name, name, IRON_BORROW_ANY_FIELD);
+        said = true;
+    }
+    if (said) fputc('\n', out);
+}
+
 static void writer_emit_borrow(StubWriter *w, const Iron_Node *decl,
                                const char *indent, FILE *out) {
     const Iron_BorrowResult *result = w->result;
@@ -670,8 +688,7 @@ static void writer_emit_borrow(StubWriter *w, const Iron_Node *decl,
         if (w->no_stamps) fprintf(out, "%s//iron:stamp unverified\n", indent);
         else fprintf(out, "%s//iron:stamp %s%s\n", indent, iron_borrow_stamp_name(fn->stamp),
                 fn->stamp != IRON_BORROW_STAMP_UNVERIFIED && stub_fully_verified(fn) ? " full" : "");
-        if (fn->summary && strcmp(fn->summary, "none") != 0)
-            fprintf(out, "%s//iron:summary %s\n", indent, fn->summary);
+        summary_write(w, decl, fn->summary, indent, out);
     }
     changes_write(w, decl, indent, out);
 }
@@ -929,6 +946,7 @@ static void writer_finish(void *ctx, FILE *out, const char *package) {
             fprintf(out, "%s_%d: %s", i ? ", " : "", i, w->types[i]);
         fprintf(out, ") {\n}\n\n");
     }
+    iron_borrow_reads_close(w->reads);
     iron_borrow_operand_far_markers(false);
     iron_borrow_structural_end();
     hmfree(w->decls);
@@ -980,6 +998,7 @@ Iron_StubBorrow iron_borrow_stub_writer(const Iron_BorrowResult *result,
     iron_borrow_structural_set_program(program);
     /* And what a consumer's program may add to a list (`calls`, `blocks`). */
     iron_borrow_operand_far_markers(true);
+    w->reads = iron_borrow_reads_open(program, result->summaries, &w->arena);
     sb.ctx = w;
     return sb;
 }

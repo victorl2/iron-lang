@@ -5143,11 +5143,41 @@ one of a library.
 
 **Which objects a global leads to** is read off its type (`global_objects` in
 `borrow_lent.c`): each type that a handle in it, however deep, shares. A call
-that uses the global uses those too, as places that remember they came by a
-global (`by_global`), for a read as for a write. A function value that nothing
+that writes the global, or something it leads to, writes those too, as places
+that remember they came by a global (`by_global`). A function value that nothing
 names uses what the globals lead to that some function used as a value touches
 (`object_written`). The functions a type can hold (`functions_reach`) are now
 also looked for in the fields of the implementors of an interface.
+
+**What is read is said by the way, not by the type.** `look()`, whose body is
+`return H.v`, reads the object of `H`, and `set(k)`, which only copies the handle
+of `G` to a local, reads no object. `read_through` takes the ways the summary
+states (`globals(t: H)`, #3852) and no other object of the type. The type alone
+answered here at first, and a task that used `G` was refused beside a function
+that read another global. A stub too old to state the ways is still answered by
+the type.
+
+**Who writes it.** `G.num()` may change its receiver for all its declaration
+says, because `num` is not `readonly`. That is what the rule about captured
+objects goes by (#1829) and it has not changed. Compared with what a callee reads
+through a global, a call is a writer when it writes: `given_use` reads it off the
+summary, as nothing, the object it is given alone, or not known. An absent write
+means that there is none only where every write would show:
+
+- the pass that finds writes behind handles ran (`iron_borrow_handles_matter`;
+  it now counts the private globals of a library, which a stub does not declare,
+  or the consumer of a stub would have had no such fact);
+- nothing the call reaches uses an unchecked pointer, runs a function value that
+  is not in view or calls a method of an interface value (`writes_shown`);
+- a function of a stub is `verified full`, and its `//iron:changes` line has no
+  item for something unknown (`runs`, `all`, `calls`, `blocks`): code that a
+  library vouches for with `//iron:noborrow` counts as verified otherwise.
+
+**Two globals, or a global and a new local, are two objects** when each is given
+one that was made for it (`made_global`): `shared T(..)`, or a call of a function
+that returns a new object it gave to nobody. Where a `T` may lead to another
+handle this holds for the two objects themselves (`Place.itself`) and not for what
+they lead to: after `link(G, H)` the write of `G.next` is one of `H`.
 
 **Which local objects are left out.** The type alone would refuse every worker
 that has its own `Acc` beside a service that keeps one. An object that a local
@@ -5182,7 +5212,10 @@ there (`iron_loan_rc_local_call`).
 `tests/integration/unnamed_global_matrix.py` holds 6 kinds of global by 16 ways
 to it, each as a race and with an object of the program's own that must pass,
 from source and against the stub, and the ways a local object gets to a global
-without `add(c)`.
+without `add(c)`. Its `given.*` programs have 29 ways to write an object, or what
+it leads to, that no `readonly` tells apart from the five that only read it.
+`lent_names_fuzz.py --renamed`, `--callees` and `--tables` hold the rule to
+refusing no more than comparing the names in place does.
 
 Refused though correct (#3873): a new object behind a field of a new object, or put
 in a list or an object of the function before the task started; one that a library

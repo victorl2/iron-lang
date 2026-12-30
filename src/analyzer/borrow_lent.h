@@ -18,6 +18,19 @@
 void iron_borrow_lent_check(Iron_Program *program, Iron_BorrowResult *result, Iron_Arena *arena,
                             Iron_DiagList *diags, const _Atomic bool *cancel_flag);
 
+/* Of the global `g`, which `decl` or a function it calls reads: may more be
+ * read through it than the summary says (borrow_ways)? The code may take the
+ * handle out of a lock or a channel, get it from a function it is given, or
+ * have only a pointer. A stub says so in place of the body (#3856). */
+typedef struct Iron_BorrowReads Iron_BorrowReads;
+Iron_BorrowReads *iron_borrow_reads_open(const Iron_Program *program, const Iron_BorrowSummaries *summaries, Iron_Arena *arena);
+bool iron_borrow_reads_unshown(Iron_BorrowReads *r, const Iron_Node *decl, const Iron_BorrowGlobal *g);
+void iron_borrow_reads_close(Iron_BorrowReads *r);
+/* Does the call write nothing that the objects it is given lead to? True only
+ * where the code of the callee shows it. */
+bool iron_borrow_call_keeps_beyond(const Iron_Program *program, const Iron_BorrowSummaries *summaries,
+                                   Iron_Arena *arena, const Iron_Node *call);
+
 /* The nodes that run while the task of `spawn` may (stb_ds, added to
  * `*beside`): in `root`, the body the spawn is written in, in the lambdas
  * called there and in the tasks started there (borrow_threads.c). */
@@ -74,6 +87,11 @@ void iron_borrow_hidden_table(Iron_Program *program, bool on);
 bool iron_borrow_object_stays(Iron_BorrowFunc *fn, Iron_Program *program,
                               const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               const Iron_Symbol *sym, const Iron_Node *spawn, Iron_Node *const *beside);
+/* The local `sym` of `fn` holds a new object, and so does each handle that it
+ * leads to: no use of the local takes one to another name, nor puts one there
+ * that has another. */
+bool iron_borrow_object_deep(Iron_BorrowFunc *fn, Iron_Program *program, const Iron_BorrowSummaries *summaries,
+                             Iron_Arena *arena, const Iron_Symbol *sym);
 /* Is the value of `n` a `shared` object made for it: `shared T(..)`, or a call
  * of a function that returns one? */
 bool iron_borrow_makes_object(Iron_Program *program, const Iron_BorrowSummaries *summaries, const Iron_Node *n);

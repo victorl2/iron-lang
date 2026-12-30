@@ -593,6 +593,125 @@ for _n, _t, _call, _r in (('reads_other', 'println("{G.num()}")', 'look_h()', Fa
                           ('writes_same', 'G.v = 2', 'look_g()', 'E0380')):
     MORE['two_globals.' + _n] = (None, TWO_GLOBALS.replace('TASK', _t).replace('CALL', _call), _r)
 
+# The object is read or written by code that the call does not name, or through
+# a value that is not followed to it: a lock or a channel that the callee makes,
+# a function it is given, a `drop`, `copy` or `hash`, an `init` with a name.
+# (what the library has, what the task does, what runs beside it)
+HIDDEN = '''pub object Acc {
+    pub var v: Int
+    pub init(v: Int) { self.v = v }
+}
+pub object Node {
+    pub var v: Int
+    pub val p: shared Acc
+    pub init(v: Int) {
+        self.v = v
+        self.p = shared Acc(v)
+    }
+}
+var cur = shared Node(1)
+pub func keep(n: shared Node) { cur = n }
+PART
+'''
+PEEK = 'pub func peek() -> Int { return cur.v + cur.p.v }'
+HIDDEN_WAYS = {
+    'lock_writes': ('pub func bump(n: shared Node) {\n    val m = Mutex[shared Node](n)\n    m.lock().get().v += 1\n}\n' + PEEK,
+                    'bump(c)', 'peek()'),
+    'lock_reads': ('pub func peek() -> Int {\n    val m = Mutex[shared Node](cur)\n    return m.lock().get().v\n}',
+                   'c.v = 1', 'peek()'),
+    'channel_writes': ('pub func bump(n: shared Node) {\n    val ch = Channel[shared Acc](1)\n    ch.send(n.p)\n'
+                       '    ch.recv().v += 1\n}\n' + PEEK, 'bump(c)', 'peek()'),
+    'channel_reads': ('pub func peek() -> Int {\n    val ch = Channel[shared Acc](1)\n    ch.send(cur.p)\n'
+                      '    return ch.recv().v\n}', 'c.p.v = 1', 'peek()'),
+    'awaited_reads': ('pub func peek() -> Int {\n    val q = cur\n    val t = spawn("in") { return q }\n    val r = await t\n'
+                      '    return r.v\n}', 'c.v = 1', 'peek()'),
+    'given_function_reads': ('func give() -> shared Node { return cur }\nfunc via(f: func() -> shared Node) -> Int { return f().v }\n'
+                             'pub func peek() -> Int { return via(give) }', 'c.v = 1', 'peek()'),
+    'drop_reads': ('pub object Ends {\n    val q: shared Node\n    drop { if self.q.v < 0 { println("no") } }\n}\n'
+                   'pub func peek() -> Int {\n    val e = [Ends(cur)]\n    return e.len()\n}', 'c.v = 1', 'peek()'),
+    'drop_writes': ('pub object Ends {\n    val q: shared Node\n    drop { self.q.v = 1 }\n}\n'
+                    'pub func bump(n: shared Node) { val e = [Ends(n)] }\n' + PEEK, 'bump(c)', 'peek()'),
+    'copy_reads': ('pub object Twin {\n    val q: shared Node\n    copy { if self.q.v < 0 { println("no") } }\n}\n'
+                   'func again(e: Twin) -> Int {\n    val k = e.copy()\n    return 1\n}\n'
+                   'pub func peek() -> Int { return again(Twin(cur)) }', 'c.v = 1', 'peek()'),
+    'hash_reads': ('pub object Key impl Hashable {\n    val q: shared Node\n    pure func hash() -> Int { return self.q.v }\n'
+                   '    pure func equals(other: Hashable) -> Bool { return true }\n}\n'
+                   'pub func peek() -> Int {\n    var s = Set[Key]()\n    s.add(Key(cur))\n    return s.len()\n}', 'c.v = 1', 'peek()'),
+    'init_reads': ('pub object Reg {\n    pub var k: Int\n    pub init of(n: shared Node) { self.k = n.v }\n}\n'
+                   'pub func peek() -> Int { return Reg.of(cur).k }', 'c.v = 1', 'peek()'),
+    'init_writes': ('pub object Reg {\n    pub var k: Int\n    pub init of(n: shared Node) {\n        self.k = 1\n        n.v += 1\n'
+                    '    }\n}\npub func bump(n: shared Node) { val r = Reg.of(n) }\n' + PEEK, 'bump(c)', 'peek()'),
+    'named_init_writes': ('pub object Reg {\n    pub var k: Int\n    pub init of(n: shared Node) {\n        self.k = 1\n        n.v += 1\n'
+                          '    }\n}\n' + PEEK, 'val r = Reg.of(c)', 'peek()'),
+}
+# Correct and refused (#3873): the object is put in a value that the callee
+# makes, or given to an `init` of a compiled library, and is then taken for one
+# that a global may lead to.
+OVER = {('lock_writes', 'source'), ('channel_writes', 'source'), ('channel_reads', 'source'), ('drop_writes', 'source'),
+        ('named_init_writes', 'stub')}
+for _n, (_p, _t, _c) in HIDDEN_WAYS.items():
+    for _o, _k, _r in (('racing', 'keep(c)', True), ('private', 'keep(shared Node(7))', False)):
+        _library = HIDDEN.replace('PART', _p)
+        _app = '''func main() {
+    val c = shared Node(0)
+    KEEP
+    val t = spawn("t") { TASK }
+    println("{CALL}")
+    await t
+}
+'''.replace('KEEP', _k).replace('TASK', _t).replace('CALL', _c)
+        # A library cannot use these types yet (#2540).
+        _alone = any(t in _p for t in ('Mutex[', 'Channel[', 'Set['))
+        MORE[f'hidden.{_n}.{_o}'] = (None, _library + _app, _r) if _alone else (_library, _app, _r)
+
+# An object inside a local gets to the global `stash` in some way, and the task
+# writes it by a call that is given the local. With no such way both the local
+# and what it leads to are its own.
+INNER = '''object Leaf {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+var stash = shared Leaf(1)
+object Node {
+    var v: Int
+    var p: shared Leaf
+    init(v: Int) {
+        self.v = v
+        self.p = shared Leaf(1)
+    }
+    func leaf() -> shared Leaf { return self.p }
+    func out() { stash = self.p }
+    func by_leaf() { self.p.v += 1 }
+}
+func keepn(n: shared Node) { stash = n.p }
+func wl(n: shared Node) { n.p.v += 1 }
+func fresh() -> shared Node {
+    val n = shared Node(1)
+    stash = n.p
+    return n
+}
+func peek() -> Int { return stash.v }
+func main() {
+    val c = MADE
+    WAY
+    val t = spawn("t") { TASK }
+    println("{peek()}")
+    await t
+}
+'''
+INNER_WAYS = {
+    'none': ('println("x")', False), 'part_read': ('println("{c.p.v}")', False),
+    'direct': ('stash = c.p', True), 'named': ('val q = c.p\n    stash = q', True), 'method': ('c.out()', True),
+    'got': ('stash = c.leaf()', True), 'given': ('keepn(c)', True), 'second_name': ('val d = c\n    stash = d.p', True),
+    'list': ('val l = [c.p]\n    stash = l[0]', True), 'lambda': ('val f = func() { stash = c.p }\n    f()', True),
+    'task': ('val k = spawn("k") { return c.p }\n    stash = await k', True), 'factory': ('println("x")', True),
+    'channel': ('val ch = Channel[shared Leaf](1)\n    ch.send(c.p)\n    stash = ch.recv()', True),
+}
+for _n, (_w, _r) in INNER_WAYS.items():
+    for _t in ('c.by_leaf()', 'wl(c)'):
+        MORE[f'inner.{_n}.{_t}'] = (None, INNER.replace('MADE', 'fresh()' if _n == 'factory' else 'shared Node(0)')
+                                    .replace('WAY', _w).replace('TASK', _t), _r)
+
 # Two libraries with a private global of one name: (one, other, program, race).
 # (With `tick()` in the loop the program is refused and need not be: a stub
 # names a private global without its library.)
@@ -626,6 +745,8 @@ def packed(stubs, app):
 
 
 def cell(tools, work, name, side, text, races):
+    if name.startswith('hidden.') and (name.split('.')[1], side) in OVER:
+        races = True
     path = os.path.join(work, f'{name}-{side}.iron')
     with open(path, 'w') as f:
         f.write(text)

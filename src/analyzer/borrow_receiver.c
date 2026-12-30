@@ -17,7 +17,8 @@ const Iron_Node *iron_call_receiver(const Iron_Node *call, const Iron_Node *targ
                                  ? ((const Iron_Ident *)object)->resolved_sym : NULL;
     if (!sym || sym->sym_kind != IRON_SYM_TYPE) return object;
     if (!target || target->kind != IRON_NODE_METHOD_DECL ||
-        iron_method_recv_count((const Iron_MethodDecl *)target) == 0 || mc->arg_count < 1)
+        iron_method_recv_count((const Iron_MethodDecl *)target) == 0 || mc->arg_count < 1 ||
+        ((const Iron_MethodDecl *)target)->is_init)   /* `T.of(x)`: it is the new object */
         return NULL;
     return mc->args[0];
 }

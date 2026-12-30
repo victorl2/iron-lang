@@ -435,6 +435,17 @@ static bool is_type_name(const Iron_Node *e) {
     return sym && sym->sym_kind == IRON_SYM_TYPE;
 }
 
+static bool is_init(const Iron_Node *d) {
+    return d && d->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)d)->is_init;
+}
+
+/* `T(x)`, or `T.of(x)` with an `init of`: the call makes a new object. */
+static bool makes_object(const Handles *h, const Iron_Node *n) {
+    return n->kind == IRON_NODE_CONSTRUCT ||
+           (n->kind == IRON_NODE_CALL && is_type_name(((const Iron_CallExpr *)n)->callee)) ||
+           (n->kind == IRON_NODE_METHOD_CALL && is_init(iron_borrow_call_target(h->table, n)));
+}
+
 static void call_of(const Handles *h, const Iron_Node *n, Call *c) {
     memset(c, 0, sizeof(*c));
     c->node = n;
@@ -459,10 +470,10 @@ static void call_of(const Handles *h, const Iron_Node *n, Call *c) {
         args = mc->args;
         argc = mc->arg_count;
         /* `T.m(x, a)`: the first argument is the receiver, unless the
-         * method is static. */
+         * method is static or an `init`, whose receiver is the new object. */
         if (!is_type_name(mc->object)) {
             c->recv = mc->object;
-        } else if (argc > 0 && c->decl && c->decl->kind == IRON_NODE_METHOD_DECL &&
+        } else if (argc > 0 && c->decl && c->decl->kind == IRON_NODE_METHOD_DECL && !is_init(c->decl) &&
                    !((const Iron_MethodDecl *)c->decl)->is_static && iron_borrow_summary_self_slot(c->s) >= 0) {
             c->recv = args[0];
             skip = 1;
@@ -2053,9 +2064,7 @@ static void ask_field_of(Handles *h, const Iron_Node *object, const char *field,
             return;
         }
     }
-    bool makes = e && (e->kind == IRON_NODE_CONSTRUCT ||
-                       (e->kind == IRON_NODE_CALL && is_type_name(((const Iron_CallExpr *)e)->callee)));
-    if (makes) {
+    if (e && makes_object(h, e)) {
         /* The `init` says under which field it stored what it was given. */
         Call c;
         call_of(h, e, &c);
@@ -2252,8 +2261,7 @@ static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
         arrfree(c.args);
         return;
     }
-    bool makes = n->kind == IRON_NODE_CONSTRUCT ||
-                 (n->kind == IRON_NODE_CALL && is_type_name(((const Iron_CallExpr *)n)->callee));
+    bool makes = makes_object(h, n);
     const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
     if (makes && what != ASK_WITHIN) {
         /* A new object. */
@@ -2937,10 +2945,26 @@ static void given_function_reads(const Iron_BorrowSummaries *table, Iron_Arena *
     }
 }
 
+/* `s.add(k)`: the table runs `hash` and `equals` on the key it is given, and
+ * on those it holds, which may read whatever a key leads to. */
+static void key_reads(const Iron_BorrowSummaries *table, const Iron_Node *n, const Iron_BorrowWays *anything,
+                      Iron_BorrowCallRead **out) {
+    if (n->kind != IRON_NODE_METHOD_CALL || iron_borrow_call_target(table, n)) return;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    const Iron_Type *t = iron_receiver_type(type_of(mc->object));
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name ||
+        (strcmp(t->object.decl->name, "Map") != 0 && strcmp(t->object.decl->name, "Set") != 0) || !t->object.elem ||
+        iron_borrow_type_inert(t->object.elem) || is_handle(t->object.elem))
+        return;
+    reads_of(mc->object, anything, out);
+    for (int i = 0; i < mc->arg_count; i++) reads_of(mc->args[i], anything, out);
+}
+
 void iron_borrow_call_reads(const Iron_BorrowSummaries *table, const Iron_Node *n, Iron_Arena *arena,
                             Iron_BorrowCallRead **out) {
     static const char *const ITSELF[] = { "" }, *const ANYTHING[] = { IRON_BORROW_ANY_FIELD };
     const Iron_BorrowWays itself = { ITSELF, 1 }, anything = { ANYTHING, 1 };
+    key_reads(table, n, &anything, out);
     Handles h;
     memset(&h, 0, sizeof(h));
     h.table = table;
@@ -3030,7 +3054,10 @@ static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
     }
     /* The blocks that run there. */
     const Iron_BlockRun *runs = iron_borrow_runs_of(n);
-    for (ptrdiff_t i = 0; i < arrlen(runs); i++) call_writes(h, runs[i].run);
+    for (ptrdiff_t i = 0; i < arrlen(runs); i++) {
+        call_writes(h, runs[i].run);
+        if (h->own) node_reads(h, runs[i].run);
+    }
     if (h->own) node_reads(h, n);
     return true;
 }

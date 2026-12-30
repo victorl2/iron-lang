@@ -4253,6 +4253,12 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
             if (rsym && ((w->own && rsym != w->own) || (!names_symbol(w->start, rsym) &&
                                                        own_root(w->c, rsym, type_name_of(acc[i].type)))))
                 u = NULL;
+            /* What the object given to the call leads to is written only by a
+             * callee that writes there; beside a task that reads, a read is
+             * no race (#3856). */
+            if (u && !y && wr && !acc[i].held && !u->write && !sent_on &&
+                iron_borrow_call_keeps_beyond(w->c->program, w->c->summaries, w->c->arena, n))
+                u = NULL;
             if (u) {
                 w->found = n;
                 w->c->holder_hit = u;
@@ -5866,7 +5872,7 @@ static bool leaves_task(Ctx *c, const Iron_Type *t) {
  * reached through it (its fields, its elements, what a method called on it
  * writes) are reached through nothing else (#1324). `start` is the one
  * task that may use it beside the body that declares it. */
-static bool find_deep_root(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start, bool tasks) {
+static bool find_deep_root(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start, bool tasks, bool anywhere) {
     const Iron_Node *d = sym ? sym->decl_node : NULL;
     const Iron_Node *init = NULL;
     if (!d) return false;
@@ -5883,7 +5889,7 @@ static bool find_deep_root(Ctx *c, const Iron_Symbol *sym, const Iron_Node *star
     }
     if (!init || !fresh_in(c, init, 0, true)) return false;
     if (!tasks && leaves_task(c, sym->type ? sym->type : ((const Iron_ExprNode *)init)->resolved_type)) return false;
-    Confine k = { .c = c, .decl = d, .start = start, .deep = true, .tasks = tasks };
+    Confine k = { .c = c, .decl = d, .start = start, .deep = true, .tasks = tasks, .anywhere = anywhere };
     Iron_Visitor v = { &k, confine_visit, confine_post };
     iron_ast_walk((Iron_Node *)c->fn->decl, &v);
     arrfree(k.parents);
@@ -5896,9 +5902,18 @@ static bool deep_root(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start, bo
     struct RootKey key = { sym, start, c->own_name };
     ptrdiff_t at = hmgeti(c->roots, key);
     if (at >= 0) return c->roots[at].value != 0;
-    bool root = find_deep_root(c, sym, start, tasks);
+    bool root = find_deep_root(c, sym, start, tasks, false);
     hmput(c->roots, key, root ? 1 : 0);
     return root;
+}
+
+bool iron_borrow_object_deep(Iron_BorrowFunc *fn, Iron_Program *program, const Iron_BorrowSummaries *summaries,
+                             Iron_Arena *arena, const Iron_Symbol *sym) {
+    if (!fn || !fn->decl) return false;
+    Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena };
+    bool deep = find_deep_root(&c, sym, NULL, true, true);
+    ctx_release(&c);
+    return deep;
 }
 
 static bool private_root(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start) {
