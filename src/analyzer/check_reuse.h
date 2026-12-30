@@ -49,6 +49,7 @@
 
 #include "diagnostics/diagnostics.h"
 #include "parser/ast.h"
+#include "parser/decl_text.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -70,6 +71,19 @@ void iron_check_reuse_end(const Iron_DiagList *diags);
 /* Keeps what was learned when the check had no error, and closes. False when
  * a verifying check found a key that was wrong. */
 bool iron_check_reuse_close(const Iron_DiagList *diags);
+
+/* The identity of this compiler. False when it has none to tell. */
+bool iron_check_reuse_compiler(Iron_Digest *compiler);
+
+/* The programs analyzed from here on are slices (check_ifaces.h): their texts
+ * are noted, the table is not used and nothing of them is kept. */
+void iron_check_reuse_slices(bool on);
+/* What every key of this check stands on (the library, the command line and
+ * the rest), and the directory of the table. False when reuse is off. */
+bool iron_check_reuse_config(Iron_Digest *config, const char **dir, int *argc, char ***argv);
+/* Does a function of the analyzed program, not of the library, lead to a
+ * task? True when that is not known. */
+bool iron_check_reuse_any_task(void);
 
 /* Does the table take the place of the borrow table in this check? */
 bool iron_check_reuse_active(void);

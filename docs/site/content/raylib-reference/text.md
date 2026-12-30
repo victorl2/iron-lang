@@ -1,4 +1,4 @@
-<!-- doctest-imports: raylib -->
+<!-- doctest-imports: raylib io -->
 <!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Text reference**
 >
@@ -22,11 +22,18 @@ val font = Font.default()
 
 Category: [Loading](#font-load) · raylib: `LoadFont`
 
-Load TTF/OTF/FNT. Check `Font.is_valid(f)`; unload with `Font.unload(f)`.<!-- unreleased --> `is_valid` is false for a file that is not there and for one that is not a font.<!-- /unreleased -->
+Load TTF/OTF/FNT. Check `Font.is_valid(f)`; unload with `Font.unload(f)`.<!-- unreleased --> `is_valid` is false for a file that is not there and for one that is not a font. Returns `Result[Font, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("tests/assets/fonts/roboto.ttf").expect("Font.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("tests/assets/fonts/roboto.ttf")
 ```
+-->
 
 <!-- unreleased -->
 A font loaded with no window open is valid, since its glyphs are there for `Image.text_ex` and `Image.draw_text_ex`, but it has no texture, and text drawn to the screen with it comes in the built-in font: load a font that is drawn after `Window.init`.
@@ -38,11 +45,18 @@ A font loaded with no window open is valid, since its glyphs are there for `Imag
 
 Category: [Loading](#font-load) · raylib: `LoadFontEx`
 
-Load font with specific pixel size + subset of codepoints (smaller atlas). Empty codepoints loads 95 printable ASCII.
+Load font with specific pixel size + subset of codepoints (smaller atlas). Empty codepoints loads 95 printable ASCII.<!-- unreleased --> Returns `Result[Font, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val font = Font.load_ex("roboto.ttf", Int32(32), []).expect("Font.load_ex")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load_ex("roboto.ttf", Int32(32), [])
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1673) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -50,12 +64,20 @@ val font = Font.load_ex("roboto.ttf", Int32(32), [])
 
 Category: [Loading](#font-load) · raylib: `LoadFontFromImage`
 
-Build font from an atlas image — `keyColor` pixels separate glyphs.
+Build font from an atlas image — `keyColor` pixels separate glyphs.<!-- unreleased --> Returns `Result[Font, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val atlas = Image.load("assets/font_atlas.png").expect("Image.load")
+val font = Font.from_image(atlas, MAGENTA, Int32(32)).expect("Font.from_image")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val atlas = Image.load("assets/font_atlas.png")
 val font = Font.from_image(atlas, MAGENTA, Int32(32))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1675) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -63,16 +85,25 @@ val font = Font.from_image(atlas, MAGENTA, Int32(32))
 
 Category: [Loading](#font-load) · raylib: `LoadFontFromMemory`
 
-Load font from in-memory byte buffer (e.g. embedded resource).
+Load font from in-memory byte buffer (e.g. embedded resource).<!-- unreleased --> Returns `Result[Font, RaylibError]`, and takes no `data_size`: the list knows its length.<!-- /unreleased -->
 
 > **In-memory font bytes**
 >
-> Use this when the font bytes already live in memory, such as embedded assets or data loaded with `Files.load_data`.
+> Use this when the font bytes already live in memory, such as embedded assets or data loaded with <!-- unreleased -->`IO.read_file`<!-- /unreleased --><!-- released: `Files.load_data` -->.
 
+<!-- unreleased -->
 ```iron
+var data = IO.read_file("assets/font.ttf").expect("IO.read_file")
+val bytes = data.bytes().to_list()
+val font = Font.from_memory(".ttf", bytes, Int32(32), []).expect("Font.from_memory")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bytes = Files.load_data("assets/data.bin")
 val font = Font.from_memory(".ttf", bytes, Int32(bytes.len()), Int32(32), [])
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1717) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -82,10 +113,18 @@ Category: [Loading](#font-load) · raylib: `IsFontValid / UnloadFont`
 
 Validity guard + release.
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+if Font.is_valid(font) { Font.unload(font) }
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 if Font.is_valid(font) { Font.unload(font) }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1676) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -95,14 +134,22 @@ if Font.is_valid(font) { Font.unload(font) }
 
 Category: [Export](#font-export) · raylib: `ExportFontAsCode / GenImageFontAtlas / UnloadFontData`
 
-Dump font as C source; pack glyphs into a new atlas image; free glyph table. `Font.load_data(file_data, data_size, font_size, codepoints, type)` loads that glyph table (`[GlyphInfo]`) from the bytes of a font file.
+Dump font as C source; pack glyphs into a new atlas image; free glyph table. `Font.load_data(file_data, data_size, font_size, codepoints, type)` loads that glyph table (`[GlyphInfo]`) from the bytes of a font file.<!-- unreleased --> `export_as_code` returns `Result[Void, RaylibError]`; `load_data` returns `Result[[GlyphInfo], RaylibError]` and takes no `data_size`.<!-- /unreleased -->
 
 `gen_image_atlas` returns the empty image and no rectangles when there is nothing it can pack: no glyphs, a `fontSize` below 1, a negative `padding`, a `packMethod` other than 0 and 1, or sizes whose atlas would not fit raylib's arithmetic (more than 32768 by 16384 pixels).
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+Font.export_as_code(font, "embedded_font.h").expect("Font.export_as_code")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 Font.export_as_code(font, "embedded_font.h")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1680) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -126,11 +173,20 @@ Category: [Draw](#text-draw) · raylib: `DrawTextEx`
 
 Draw with specific loaded font at float position + spacing.
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+val pos = Vector2(Float32(100.0), Float32(100.0))
+Font.draw_ex(font, "hi", pos, Float32(32.0), Float32(2.0), WHITE)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 val pos = Vector2(Float32(100.0), Float32(100.0))
 Font.draw_ex(font, "hi", pos, Float32(32.0), Float32(2.0), WHITE)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1682) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -140,12 +196,22 @@ Category: [Draw](#text-draw) · raylib: `DrawTextPro`
 
 Draw with rotation around an origin point.
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+val pos = Vector2(Float32(100.0), Float32(100.0))
+val origin = Vector2(Float32(0.0), Float32(0.0))
+Font.draw_pro(font, "ROTATE", pos, origin, Float32(45.0), Float32(32.0), Float32(0.0), RED)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 val pos = Vector2(Float32(100.0), Float32(100.0))
 val origin = Vector2(Float32(0.0), Float32(0.0))
 Font.draw_pro(font, "ROTATE", pos, origin, Float32(45.0), Float32(32.0), Float32(0.0), RED)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1686) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -155,11 +221,20 @@ Category: [Draw](#text-draw) · raylib: `DrawTextCodepoint / Codepoints`
 
 Single codepoint or explicit array (skip UTF-8 decoding).
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+val pos = Vector2(Float32(100.0), Float32(100.0))
+Font.draw_codepoint(font, Int32(0x1F600), pos, Float32(64.0), WHITE)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 val pos = Vector2(Float32(100.0), Float32(100.0))
 Font.draw_codepoint(font, Int32(0x1F600), pos, Float32(64.0), WHITE)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1690) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -187,14 +262,23 @@ val w = Text.measure("PLAY", Int32(48))
 
 Category: [Glyph](#glyph) · raylib: `GetGlyphIndex / GetGlyphInfo / GetGlyphAtlasRec`
 
-Per-codepoint metadata: slot in atlas, full `GlyphInfo` struct, source rectangle in the atlas texture. The returned glyph owns its image. Call `info.image.unload()` after using it.
+Per-codepoint metadata: slot in atlas, full `GlyphInfo` struct, source rectangle in the atlas texture. The returned glyph owns its image. Call `info.image.unload()` after using it.<!-- unreleased --> They return `Int32?`, `GlyphInfo?` and `Rectangle?`: `null` for a codepoint the font has no glyph of.<!-- /unreleased -->
 
 A font whose load failed has no glyphs: the index is 0, the glyph and the rectangle are zero.
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+val info = Font.get_glyph_info(font, Int32(0x41))
+if info != null { println("{info.advanceX}") }
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 val info = Font.get_glyph_info(font, Int32(0x41))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1710) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -216,7 +300,7 @@ val cps = Text.load_codepoints("héllo")
 
 Category: [UTF-8](#utf8) · raylib: `GetCodepointCount / CodepointToUTF8`
 
-Count logical characters (grapheme count ≈ codepoint count); single-codepoint → UTF-8 string.
+Count logical characters (grapheme count ≈ codepoint count); single-codepoint → UTF-8 string.<!-- unreleased --> `codepoint_to_utf8` returns `String?`: `null` for a number that is no codepoint.<!-- /unreleased -->
 
 ```iron
 val n = Text.codepoint_count("こんにちは")
@@ -228,7 +312,7 @@ val n = Text.codepoint_count("こんにちは")
 
 Category: [UTF-8](#utf8) · raylib: `GetCodepoint / Next / Previous`
 
-Cursor-style UTF-8 iteration. Returns (codepoint, byteCount-consumed).
+Cursor-style UTF-8 iteration. Returns (codepoint, byteCount-consumed).<!-- unreleased --> An offset outside 0 to the length of the text stops the program.<!-- /unreleased -->
 
 `offset` is a byte offset in 0..length. At `length`, `codepoint_at` and `codepoint_next` read the end of the text and give `(0, 1)`. An offset outside 0..length gives `(0, 0)`: nothing was read. `codepoint_previous` at offset 0 gives `(0, 0)` as well.
 
@@ -245,13 +329,22 @@ val (cp, n) = Text.codepoint_next(text, Int32(0))
 
 Category: [Strings](#strings) · raylib: `TextCopy / IsEqual / Length`
 
-Basic string primitives.
+Basic string primitives.<!-- unreleased --> Removed: a `String` is a value, `==` compares two and `byte_len()` counts the bytes.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val a = "iron"
+val b = "iron"
+if a == b { }
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val a = "iron"
 val b = "iron"
 if Text.is_equal(a, b) { }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1751) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -259,7 +352,7 @@ if Text.is_equal(a, b) { }
 
 Category: [Strings](#strings) · raylib: `TextFormat`
 
-printf-style formatters for Int32, Float32, String. `fmt` holds at most one conversion, of the kind of the value: `%d %i %u %x %X %o %c` for `format_i`, `%f %e %g %a` for `format_f`, `%s` for `format_s`, with optional flags, width and precision as numbers below 1024 (`%04d`, `%8.3f`, `%-8s`); `%%` is a percent sign. Any other format gives the empty string.
+printf-style formatters for Int32, Float32, String. `fmt` holds at most one conversion, of the kind of the value: `%d %i %u %x %X %o %c` for `format_i`, `%f %e %g %a` for `format_f`, `%s` for `format_s`, with optional flags, width and precision as numbers below 1024 (`%04d`, `%8.3f`, `%-8s`); `%%` is a percent sign. <!-- unreleased -->Any other format stops the program, the numbers have at most seven digits, and the result is as long as it needs to be.<!-- /unreleased --><!-- released: Any other format gives the empty string. -->
 
 ```iron
 val score = 42
@@ -272,16 +365,24 @@ val s = Text.format_i("score: %i", Int32(score))
 
 Category: [Strings](#strings) · raylib: `TextSubtext / Replace / Insert / FindIndex`
 
-Substring extraction / replace / insertion / index search.
+Substring extraction / replace / insertion / index search.<!-- unreleased --> `find_index` returns `Int32?`, `null` when the text does not occur; `insert` stops the program for a position outside the text. `subtext` and `replace` are removed: `substring` (or `byte_slice`) and `replace` of `String`.<!-- /unreleased -->
 
 <!-- unreleased -->
 `insert(text, insert, position)` puts `insert` before the byte at `position` and keeps all of `text`; at the length of the text it appends. Positions count bytes.
 <!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val text = "Hello, Iron"
+val part = text.byte_slice(0, 5)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val text = "Hello, Iron"
 val part = Text.subtext(text, Int32(0), Int32(5))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1757) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -289,11 +390,18 @@ val part = Text.subtext(text, Int32(0), Int32(5))
 
 Category: [Strings](#strings) · raylib: `TextJoin / Split`
 
-Collection ↔ string conversions.
+Collection ↔ string conversions.<!-- unreleased --> Removed: `split` and `join` of `String`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val parts = "a,b,c".split(",")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val parts = Text.split("a,b,c", ",")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1760) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -301,7 +409,7 @@ val parts = Text.split("a,b,c", ",")
 
 Category: [Strings](#strings) · raylib: `TextToUpper / Lower / Pascal / Snake / Camel`
 
-Case conversions (identifier-friendly for code generators).
+Case conversions (identifier-friendly for code generators).<!-- unreleased --> `to_upper` and `to_lower` are removed: `upper` and `lower` of `String`.<!-- /unreleased -->
 
 <!-- unreleased -->
 They change ASCII letters only. `to_pascal` and `to_camel` drop each `_` after the first character and write what follows it as a capital: `some_Name_2` gives `SomeName2` and `someName2`.
@@ -317,11 +425,18 @@ val id = Text.to_snake("HelloWorld")  -- "hello_world"
 
 Category: [Strings](#strings) · raylib: `TextToInteger / TextToFloat`
 
-String → numeric. Returns 0 on parse failure.
+String → numeric. Returns 0 on parse failure.<!-- unreleased --> Removed: `to_int` and `to_float` of `String`, which return a `Result`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val n = "42".to_int().expect("a number")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val n = Text.to_integer("42")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1768) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 

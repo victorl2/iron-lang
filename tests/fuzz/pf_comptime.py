@@ -6,7 +6,7 @@ global `val` or a local) and called again at run time; both results are
 printed and must be what the model computes. Some programs instead call,
 at compile time, a function that uses a construct section 8 leaves out (a
 method call, field access, string concatenation or interpolation, a
-lambda, match, an enum value, heap or rc, a global, break) and must fail
+lambda, comparing enum values, heap or rc, a global, break) and must fail
 with E0231; others run past the step limit (E0230), divide by zero or shift
 by a negative count at compile time (E0232). Bitwise operators, shifts and
 conversions are evaluated at compile time (#658).
@@ -421,7 +421,7 @@ class CtGen(Scoped):
         """Replace the program with one whose compile-time call reaches a
         construct section 8 rules out."""
         r = self.r
-        k = r.choice(['method', 'field', 'concat', 'interp', 'match', 'lambda',
+        k = r.choice(['method', 'field', 'concat', 'interp', 'lambda',
                       'enum', 'heap', 'rc', 'global', 'break', 'steps', 'div0',
                       'negshift'])
         body = {
@@ -430,7 +430,6 @@ class CtGen(Scoped):
             'concat': ['val s = "a" + "b"', 'return len(s) + n'],
             'interp': ['val s = "n={n}"', 'return len(s)'],
             'negshift': ['return 1 << (n - 9)'],
-            'match': ['match n {', '    1 -> return 5', '    else -> return 6', '}', 'return 0'],
             'lambda': ['val f = func(x: Int) -> Int { return x + 1 }', 'return f(n)'],
             'enum': ['val c = Shade.Dark', 'if c == Shade.Dark {', '    return 1', '}',
                      'return n'],

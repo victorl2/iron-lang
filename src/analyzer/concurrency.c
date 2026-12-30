@@ -20,6 +20,7 @@
 #include "analyzer/method_index.h"
 #include "analyzer/types.h"
 #include "analyzer/borrow_receiver.h"
+#include "analyzer/borrow_builtins.h"
 #include "vendor/stb_ds.h"
 #include "lexer/lexer.h"
 #include "util/strbuf.h"
