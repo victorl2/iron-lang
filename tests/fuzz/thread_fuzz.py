@@ -2,13 +2,13 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden] [--faced]
     thread_fuzz.py suite IRONC OUTDIR [--part K/N]
                                              fixed seeds and the stored cases; with --part,
                                              part K of them (0 the stored cases, 1 to N the
                                              seeds of SUITE, at most PART_SEEDS each)
     thread_fuzz.py parts [N]                 list the parts; fails unless there are N
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--boxed] [--hidden] [--faced] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -256,6 +256,9 @@ the lock. The trees, the races and the documented verdict are those of the
 program without it. `suite` runs it plain and with `--objects`. With
 `--hidden` the function is given a `threadsafe func` that captured the
 handle instead, in place, by a `val` or in a field (#3702).
+
+With `--faced` what a lock holds is a `shared` handle to an interface value
+around the cell (#3871), used by its methods. `suite` runs it plain.
 
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
@@ -2709,6 +2712,8 @@ SUITE = [
     # #3702: the same, given as a `threadsafe func` that captured the handle.
     (('BOXED', 'HIDDEN'), {}, 250, 'private'),
     (('BOXED', 'HIDDEN'), {'objects': True}, 250, 'private'),
+    # #3871: a lock around an interface value.
+    (('FACED',), {}, 400, 'plain'),
     # #3284: a turn's own element of a list global, beside every other use.
     (('OWNED',), {}, 400, 'plain'),
     (('OWNED', 'TURNS'), {'parallel': True}, 300, 'plain'),
@@ -2721,7 +2726,7 @@ SUITE = [
 # unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
 # whose limit is 900 s (#2452).
 PART_SEEDS = 2000
-SUITE_ENV += ('MAPPED',)
+SUITE_ENV += ('MAPPED', 'FACED')
 
 
 def group_name(group):
@@ -2823,6 +2828,8 @@ def main(argv):
         os.environ['THREAD_FUZZ_RECEIVERS'] = '1'
     if '--boxed' in argv:
         os.environ['THREAD_FUZZ_BOXED'] = '1'
+    if '--faced' in argv:
+        os.environ['THREAD_FUZZ_FACED'] = '1'
     if '--hidden' in argv:
         os.environ['THREAD_FUZZ_BOXED'] = os.environ['THREAD_FUZZ_HIDDEN'] = '1'
     if '--lent' in argv:

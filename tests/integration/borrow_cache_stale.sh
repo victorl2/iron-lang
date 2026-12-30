@@ -111,6 +111,47 @@ grep -q 'E0379' plain.txt || { cat plain.txt; fail "locks, uncached: no E0379"; 
 "${IRON}" check > warm.txt 2>&1 && fail "locks: a warm cache kept the answer of before"
 cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "locks: warm and uncached differ"; }
 
+# ── What an interface value in a lock reaches (#3871) ─────────────────────
+# `use` starts no task and is not edited, nor is any body it calls. While no
+# implementor has a handle in it, the lock guards nothing `c` could join.
+held_with() {   # $1: a field of `Cs`; $2: its first value
+    cat > src/main.iron <<IRON
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+interface Sh {
+    func up(c: shared Cell)
+}
+object Cs impl Sh {
+    var n: Int
+    var c: $1
+    init() {
+        self.n = 0
+        self.c = $2
+    }
+    func up(c: shared Cell) { self.n += c.v }
+}
+func made() -> shared Sh {
+    val x: Sh = Cs()
+    return shared x.take()
+}
+func use(m: Mutex[shared Sh], c: shared Cell) {
+    m.lock().get().up(c)
+}
+func main() {
+    use(Mutex(made()), shared Cell(1))
+}
+IRON
+}
+held_with "Int" "1"
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "held: the first program was rejected"; }
+held_with "shared Cell" "shared Cell(1)"
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "held, uncached: the second program was accepted"
+grep -q 'E0379' plain.txt || { cat plain.txt; fail "held, uncached: no E0379"; }
+"${IRON}" check > warm.txt 2>&1 && fail "held: a warm cache kept the answer of before"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "held: warm and uncached differ"; }
+
 # ── A function reached through a `val` changes what it does (#1763) ───────
 # `walk` and `main` are not edited. `walk` calls `helper` through a `val`
 # in a loop over `items`; `each` runs what it is given through a `val`

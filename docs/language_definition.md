@@ -9518,7 +9518,13 @@ the program has ("Values that hide state" below).
   and a method called on it or a function given it takes besides it only
   such values, returns a value with no handle in it, touches no global
   and no other lock, and leaves no task running. Anything else is
-  `E0379`.
+  `E0379`.<!-- unreleased --> A global whose type holds no handle (a number, a text, a list
+  of them) may be used. A list bound by `val xs = g.get()` may be looped over with a
+  plain `for x in xs` when `x` is used in the same way, and not under a read
+  guard. For an interface value, what it reaches and what a call does are those of
+  every type that implements the interface: with a `Mutex[shared Shape]`,
+  `g.get().area()` is accepted, and `val c = g.get().cell()` is `E0379` when `cell()`
+  returns a handle.<!-- /unreleased -->
   Against any other access the object a lock holds has no identity: a
   handle to it may also be held outside the lock (`Mutex(cell)` with
   `cell` used again, or a handle taken out with `get()` and kept), and

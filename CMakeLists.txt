@@ -5222,7 +5222,7 @@ if(Python3_EXECUTABLE)
     # stays within its limit on the sanitized macOS job as groups are added.
     # thread_fuzz_parts fails when the table needs more parts than are
     # registered here; raise the count with it.
-    set(IRON_THREAD_FUZZ_PARTS 11)
+    set(IRON_THREAD_FUZZ_PARTS 12)
     foreach(k RANGE 0 ${IRON_THREAD_FUZZ_PARTS})
         add_test(NAME thread_fuzz_${k}
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/thread_fuzz.py

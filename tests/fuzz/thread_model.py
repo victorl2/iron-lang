@@ -1915,6 +1915,47 @@ def _as_hidden(src):
     return src + 'object LockHook { val f: threadsafe func() -> Void }\n'
 
 
+def faced():
+    return os.environ.get('THREAD_FUZZ_FACED') == '1'
+
+
+# What a lock holds as an interface value (#3871), with the cell in it.
+FACED = '''interface Face {
+    func bump()
+    readonly func see() -> Int
+}
+object Mask impl Face {
+    val c: shared Cell
+    func bump() { self.c.v = self.c.v + 1 }
+    readonly func see() -> Int { return self.c.v }
+}
+func face(c: shared Cell) -> shared Face {
+    val f: Face = Mask(c)
+    return shared f.take()
+}
+'''
+
+
+def _as_faced(src):
+    """The program with a `shared Face` around the cell in each lock, line for
+    line: a write of the cell through the lock is `bump()` and a read `see()`."""
+    made = r'\b(Mutex|RWLock)\((?:Holder\()?(shared Cell\(\w+\)|cell\w*)\)*$'
+    locks = set(re.findall(r'\bval (\w+) = (?:shared )?' + made.replace('(Mutex|', '(?:Mutex|').replace('(shared', '(?:shared'), src, re.M))
+    if not locks:
+        return src
+    src = re.sub(made, r'\1(face(\2))', src, flags=re.M)
+    src = re.sub(r'\((\w+): (shared )?(Mutex)\[(?:shared Cell|Holder)\]\)', r'(\1: \2\3[shared Face])', src)
+    of = '|'.join(sorted(locks) + ['m'])
+    guards = set(re.findall(rf'\bval (\w+) = (?:{of})\.(?:lock|read|write)\(\)$', src, re.M))
+    got = rf'(?:(?:{of})\.(?:lock|read|write)\(\)' + (rf'|\b(?:{"|".join(sorted(guards))})' if guards else '') + r')\.get\(\)'
+    names = set(re.findall(rf'\bval (\w+): shared (?:Cell|Holder) = {got}$', src, re.M))
+    src = re.sub(rf'\bval (\w+): shared (?:Cell|Holder) = ({got})$', r'val \1: shared Face = \2', src, flags=re.M)
+    at = got + (rf'|\b(?:{"|".join(sorted(names))})' if names else '')
+    src = re.sub(rf'^( *)({at})(?:\.c)?\.v = .*$', r'\1\2.bump()', src, flags=re.M)
+    src = re.sub(rf'({at})(?:\.c)?\.v\b', r'\1.see()', src)
+    return src + FACED
+
+
 def _as_boxed(src):
     """The program with each lock of a cell the field of an object behind a
     `shared` handle, line for line: `m.lock()` is `m.m.lock()`, and the
@@ -1941,6 +1982,9 @@ def render(prog):
     if boxed():
         src, lines = _render(prog)
         return _as_boxed(src), lines
+    if faced():
+        src, lines = _render(prog)
+        return _as_faced(src), lines
     if receivers():
         src, lines = _render(prog.like(split=False))
         return _as_receivers(src), lines

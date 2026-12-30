@@ -4313,8 +4313,30 @@ changes nothing for the value.
 
 **A read guard and an interface.** `l.read().get().up()` on a lock that holds a
 `shared Sh` was not taken for a write: what a handle to an interface value shares is
-known only while the hidden-reach table is on. `guard_use_writes` turns it on for that
-question alone.
+known only while the hidden-reach table is on. The guard scan has it on (below).
+
+**An interface value in a lock (#3871).** The scan of `guard.get()` (#1299, above)
+asked what the value holds with the table off, so a `shared Sh`, alone or inside
+another value, held no handle: it could be kept past the guard, and `cell()` could give
+out what it reaches. `guard_scan_visit` now has the table on and asks the same as for an
+object. What a method does with the object is in the summary of the interface's
+signature, which joins those of the implementors, so `x.up()` is held to
+`deep_call_ok` like any method (`interface_call_ok`). An interface that the program does
+not show in full (`all_in_view`: no `main`, or one of a library) may reach anything:
+its methods may then neither give a handle out nor be given one from outside
+(`g_hidden_open`). What a function value captures is left out: a lock with one that is
+not `threadsafe` cannot be shared with a task.
+
+The same scan refused correct programs for an object, and would now have for an
+interface value. It accepts them for both: a callee that uses globals whose type holds
+no handle (`uses_plain_globals`), a built-in method of the list that `get()` gave
+(`g.get().len()`), and a plain `for` over a list bound under a held guard, when each turn
+keeps its element to itself (`loop_confined`; not under a read guard, where a write in
+the loop would have to be found too). Still refused though correct: a method given a
+lambda, a method that uses another global lock or an atomic, `swap(new) -> old`, and
+under a read guard a `readonly` method of a value with handles in it.
+`tests/integration/guard_interface_matrix.py` writes each use with the interface and with
+its implementor in the lock, and the two must agree.
 
 Refused though correct, when an object of the type may be in two locks: one lock whose
 handle comes from a list, a channel or a field that an `init` of the program sets, or is

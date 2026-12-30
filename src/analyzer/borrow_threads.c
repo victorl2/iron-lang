@@ -2196,7 +2196,7 @@ static bool interface_in_view(const Iron_BorrowSummaries *table, const Iron_Inte
 
 uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program, const Iron_BorrowSummaries *summaries) {
     hidden_build(program);
-    uint64_t h = 0x68696464;
+    uint64_t h = 0x68696465;
     /* Which function and interface values may hide state (#1467). */
     iron_thread_hidden_build(program, NULL);
     h = hidden_mix(h, iron_thread_hidden_hash());
