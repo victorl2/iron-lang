@@ -1851,13 +1851,6 @@ static uint64_t Iron_json_kernel_interval_digits(uint64_t mantissa, int64_t h,
                                                  uint64_t high, uint64_t low);
 static uint64_t Iron_json_kernel_short_decimal(uint64_t mantissa, uint64_t power,
                                                uint64_t mask, int64_t shift);
-static int64_t Iron_json_kernel_ryu_scale(int64_t exponent, int64_t *decimal, int64_t *shift);
-static uint64_t Iron_json_kernel_ryu_mul(uint64_t m, uint64_t low, uint64_t high, int64_t shift);
-static int64_t Iron_json_kernel_pow5_factor(uint64_t n);
-static uint64_t Iron_json_kernel_ryu_digits(uint64_t mantissa, int64_t exponent,
-                                            uint64_t low, uint64_t high,
-                                            int64_t shift, int64_t *decimal);
-
 /* Two decimal digits for each remainder modulo 100. Both JSON number
  * primitives need ordinary ASCII digits independent of the C locale. */
 static const char json_digits2[] =
@@ -1891,7 +1884,7 @@ static char *json_uint_digits(uint64_t n, char *end) {
 
 /* Return an unsigned significand and its decimal scale for finite, nonzero v. */
 static uint64_t json_shortest(uint64_t bits, int *decimal) {
-    int64_t e10 = 0, shift = 0;
+    int64_t e10 = 0;
     int64_t exponent = (bits >> 52) & 0x7ff;
     uint64_t mantissa = bits & ((1ULL << 52) - 1);
     uint64_t out = Iron_json_kernel_small_integer(mantissa, exponent);
@@ -1907,11 +1900,7 @@ static uint64_t json_shortest(uint64_t bits, int *decimal) {
             e10 = 342 - (int)index;
         }
     }
-    if (out == 0) {
-        int64_t index = Iron_json_kernel_ryu_scale(exponent, &e10, &shift);
-        const uint64_t *scale = index < 0 ? json_pow5_inv_split[~index] : json_pow5_split[index];
-        out = Iron_json_kernel_ryu_digits(mantissa, exponent, scale[0], scale[1], shift, &e10);
-    }
+    if (out == 0) return iron_ryu_digits(mantissa, exponent, false, false, decimal);
     *decimal = (int)e10;
     return out;
 }

@@ -105,6 +105,19 @@ def check(compiler, root, case, plain=None):
     warnings = re.findall(r"for (\w+)\. Annotation honored\.", log)
     if sorted(warnings) != sorted(columns):
         raise AssertionError((text, warnings, columns, log))
+    if log.count("warning[W0632]") != len(columns):
+        raise AssertionError((text, columns, log))
+    if columns:
+        line = next(i for i, row in enumerate(text.splitlines(), 1) if "layout: soa" in row)
+        if f"main.iron:{line}:" not in log or "layout: soa]" not in log:
+            raise AssertionError((line, log))
+    (root / ".iron-build" / "strict.c").unlink(missing_ok=True)
+    strict = subprocess.run(cmd + ["--warnings-as-errors", "--emit-c", "-o", "strict"],
+                            cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if bool(strict.returncode) != bool(columns) or strict.stdout.count("warning[W0632]") != len(columns):
+        raise AssertionError((text, columns, strict.stdout))
+    if columns and ("treated as" not in strict.stdout or (root / ".iron-build" / "strict.c").exists()):
+        raise AssertionError(strict.stdout)
     if plain and f"IRON_LIST_IMPL(Iron_{plain}, Iron_{plain})" not in code:
         raise AssertionError((text, "missing specialized list", plain))
     for name in columns:

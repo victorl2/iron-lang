@@ -29,7 +29,7 @@ import io
 -- tuple, a list and a map: every file is closed once, when the last
 -- reference to it ends.
 func fds() -> Int {
-    match IO.list_files("/proc/self/fd") {
+    match IO.list_dir("/proc/self/fd") {
         Result.Ok(names) -> { return names.len() }
         Result.Err(_) -> { return -1 }
     }
