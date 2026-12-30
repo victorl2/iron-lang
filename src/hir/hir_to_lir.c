@@ -19710,9 +19710,10 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
     }
     /* A `drop` block that runs here may name any global. One that has
      * ended is left as zero bytes, and an assignment of a value that is
-     * ending, or has ended, stops the program (#2805). */
+     * ending, or has ended, stops the program (#2805). So may a block that
+     * runs when a library ends, after all of these (#3220). */
     IronLIR_DropEntry *owned = ctx->drop_stacks[ctx->defer_depth - 1];
-    bool runs_code = false;
+    bool runs_code = ctx->lir_module->ends_before_others;
     for (int i = 0; i < (int)arrlen(owned) && !runs_code; i++)
         runs_code = replaced_value_runs_code(ctx, owned[i].object_type);
     if (!runs_code) {
@@ -19815,7 +19816,13 @@ static IronLIR_Module *lower_module(IronHIR_Module *hir, Iron_Program *program,
     bool has_main = false;
     for (int fi = 0; fi < hir->func_count && !has_main; fi++)
         has_main = hir->funcs[fi] && hir->funcs[fi]->name && strcmp(hir->funcs[fi]->name, "main") == 0;
-    lir_module->ends_run_code = !program || !has_main;
+    /* Code of another build runs after the globals of this one ended: the
+     * libraries a program uses end after it, and their `drop` blocks may
+     * call a function value or a method of the program; a library ends
+     * before those it uses, or before one beside it (#3220). Which blocks a
+     * library has is not all in its stub: a private object need not be. */
+    lir_module->ends_before_others = !program || !has_main || hir->library_init_count > 0;
+    lir_module->ends_run_code = lir_module->ends_before_others;
     for (ptrdiff_t i = 0; i < shlen(lir_module->user_glue); i++)
         if (lir_module->user_glue[i].value & 1) lir_module->ends_run_code = true;
 

@@ -5149,10 +5149,13 @@ block puts into a value that has ended is not ended again. A value with a
 `drop` block that is ending cannot be given another value: an assignment of
 it, or keeping a new handle to a shared object that is ending, stops the
 program, and so does a call of a function value while what it captured ends,
-or after that. A `copy` block that frees, clears or shrinks the collection
-being copied (`copy()`, a slice, `keys()`, `values()`) stops the program as
-such a change under a `for` loop over the collection does. Where the checker
-runs, both are rejected at the operation (6.9.7, `E0377`).
+or after that. The globals of a library end after those of the program that
+uses it, so all of this holds for a `drop` block of the library that calls a
+function value of the program then. A `copy` block that frees, clears or
+shrinks the collection being copied (`copy()`, a slice, `keys()`,
+`values()`) stops the program as such a change under a `for` loop over the
+collection does. Where the checker runs, both are rejected at the operation
+(6.9.7, `E0377`).
 <!-- /unreleased -->
 
 An interface value is never copied implicitly (6.8), so the only copy of
