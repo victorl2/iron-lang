@@ -108,9 +108,9 @@ Each table lists the operations of one module that can fail or report absence: t
 | SIMD | nothing to convert |
 | Testing | nothing to convert (#3262) |
 | Decimal | follows the rule from its first version (#1900) |
-| Regex | follows the rule from its first version (#3291) |
 | Compress | follows the rule from its first version (#2694) |
 | Binary | follows the rule from its first version (#3267) |
+| Regex | follows the rule from its first version (#3291) |
 
 Most of the ml operations are the generated operators of `ml_ops.iron`, and almost all of ml breaks the rule in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -837,8 +837,10 @@ The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `C
 | `readonly func read_line() -> Result[String?, CompressError]` | As `read`; `Err(TooLarge(limit))` for a line longer than a `String` can be. `Ok(null)` after the last line. | fine: Result; absence as T? | unchanged |
 | `readonly func write(data: String) -> Result[Void, CompressError]` on a `CompressWriter` | `Err(Io(IOError))` when the file write fails (`DiskFull` keeps its count), `Err(OutOfMemory)`, `Err(Io(IOError.Closed(path)))` after `finish()` or `close()`. A writer that failed keeps reporting that failure. | fine: Result | unchanged |
 | `readonly func finish() -> Result[Void, CompressError]` | As `write`. | fine: Result | unchanged |
+| `static func compress_block(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError]` and `compress_frame`, on `Lz4` (2, #3372) | `Err(TooLarge(out.len()))` when the result does not fit `out`. | fine: Result | unchanged |
+| `static func decompress_block(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError]` and `decompress_frame`, on `Lz4` (2, #3372) | `Err`: `Truncated` (an empty input too), `Corrupt`, `TooLarge(out.len())`; for a frame also `BadChecksum`, `NotThisFormat` and `Unsupported(what)`. | fine: Result | unchanged |
 
-`Zstd.reader(file)`, `Gzip.reader(file)` and `Lz4.reader(file)` cannot fail: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
+`Lz4.block_bound(length)` and `Lz4.frame_bound(length)` are arithmetic and are not counted. `Zstd.reader(file)`, `Gzip.reader(file)` and `Lz4.reader(file)` cannot fail: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
 
 ### Testing (`src/stdlib/testing.iron`, `src/stdlib/iron_testing.c`)
 
