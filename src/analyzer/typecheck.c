@@ -4700,11 +4700,11 @@ static bool type_is_rc_list(const Iron_Type *t) {
            strncmp(t->rc.inner->object.decl->name, "__RcList__", 10) == 0;
 }
 
-static Iron_Type *rc_list_type(TypeCtx *ctx, Iron_Type *elem) {
+static Iron_Type *rc_list_type(TypeCtx *ctx, Iron_Type *elem, Iron_Span site) {
     Iron_Symbol *tmpl = iron_scope_lookup(ctx->global_scope, "__RcList");
     if (!tmpl || !tmpl->decl_node || !elem) return iron_type_make_primitive(IRON_TYPE_ERROR);
     Iron_Type *args[1] = { elem };
-    const char *mangled = iron_generics_request(tmpl->decl_node, args, 1, ctx->arena);
+    const char *mangled = iron_generics_request(tmpl->decl_node, args, 1, site, ctx->arena);
     Iron_Symbol *isym = mangled ? iron_scope_lookup(ctx->global_scope, mangled) : NULL;
     if (!isym || !isym->type) return iron_type_make_primitive(IRON_TYPE_ERROR);
     return iron_type_make_rc(ctx->arena, isym->type);
@@ -5073,7 +5073,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             if (nullable) lt = lt->nullable.inner;
             if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
                 lt->array.elem->kind != IRON_TYPE_ERROR) {
-                Iron_Type *rl = rc_list_type(ctx, lt->array.elem);
+                Iron_Type *rl = rc_list_type(ctx, lt->array.elem, ann_node->span);
                 if (rl && rl->kind == IRON_TYPE_RC && lt->array.is_unordered) {
                     /* Keep the attribute on this use of the wrapper. Changing
                      * the field in __RcList[T] would make every shared list
@@ -5414,7 +5414,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                 if (ctx->program &&
                     iron_generics_is_template(tc_objects(ctx), (Iron_Node *)od)) {
                     const char *mangled = (ac == gc)
-                        ? iron_generics_request((Iron_Node *)od, concrete, gc, ctx->arena)
+                        ? iron_generics_request((Iron_Node *)od, concrete, gc, ann_node->span, ctx->arena)
                         : NULL;
                     Iron_Symbol *isym = mangled
                         ? iron_scope_lookup(ctx->global_scope, mangled) : NULL;
@@ -10730,7 +10730,7 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
     int errs_before = ctx->diags->error_count;
     check_generic_constraints(ctx, gps, ngp, bind, ngp, ce->span);
     if (ctx->diags->error_count != errs_before) return false;
-    const char *mangled = iron_generics_request(tmpl, bind, ngp, ctx->arena);
+    const char *mangled = iron_generics_request(tmpl, bind, ngp, ce->span, ctx->arena);
     if (!mangled) return false;
     Iron_Symbol *isym = iron_scope_lookup(ctx->global_scope, mangled);
     if (!isym) return false;   /* cloned after this round; the round is redone */
@@ -11123,7 +11123,7 @@ static int redirect_generic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     if (all) check_generic_constraints(ctx, gmd->generic_params, ngp, bind, ngp, mc->span);
     if (all && reject_void_binding(ctx, bind, ngp, mc->span)) return -1;
     const char *gm = all
-        ? iron_generics_request((Iron_Node *)gmd, bind, ngp, ctx->arena)
+        ? iron_generics_request((Iron_Node *)gmd, bind, ngp, mc->span, ctx->arena)
         : NULL;
     bool inst_exists = gm && iron_method_index_find(tc_methods(ctx), type_name_mc, gm, NULL);
     if (!all) {
@@ -15209,7 +15209,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         int errs_before = ctx->diags->error_count;
                         check_generic_constraints(ctx, god->generic_params, gn, gargs, gn, ce->span);
                         if (ctx->diags->error_count == errs_before)
-                            mangled = iron_generics_request(sym->decl_node, gargs, gn, ctx->arena);
+                            mangled = iron_generics_request(sym->decl_node, gargs, gn, ce->span, ctx->arena);
                     }
                 }
                 Iron_Symbol *isym = mangled ? iron_scope_lookup(ctx->global_scope, mangled) : NULL;
@@ -15690,7 +15690,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 !inner->array.is_bounded && inner->array.elem &&
                 inner->array.elem->kind != IRON_TYPE_ERROR &&
                 !type_has_hole(inner->array.elem)) {
-                Iron_Type *rt = rc_list_type(ctx, inner->array.elem);
+                Iron_Type *rt = rc_list_type(ctx, inner->array.elem, re->span);
                 if (rt->kind == IRON_TYPE_RC) {
                     Iron_ConstructExpr *ce = ARENA_ALLOC(ctx->arena, Iron_ConstructExpr);
                     Iron_Node **cargs = (Iron_Node **)iron_arena_arr_new(

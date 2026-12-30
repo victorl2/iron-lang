@@ -1140,7 +1140,9 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
                                "a pointer type takes one leading '?'", NULL);
                 return inner;
             }
-            if (ia->is_pointer) {
+            /* Only the specializer can put a leading '?' on a function.
+             * A trailing one in source still belongs to its result. */
+            if (ia->is_pointer || (p->generic_instance && ia->is_func)) {
                 ia->is_nullable = true;
                 ia->span = iron_span_merge(q_span, ia->span);
                 return inner;
