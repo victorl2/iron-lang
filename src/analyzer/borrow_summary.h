@@ -46,6 +46,13 @@ typedef enum {
  * channel itself is. */
 #define IRON_BORROW_ITEMS_TAKEN 1u
 #define IRON_BORROW_ITEMS_LOOSE 2u
+
+/* Iron_BorrowParamSummary.in_lock: an object in a lock the parameter has is read
+ * (written), or an object of the parameter that the function put in a lock. */
+#define IRON_BORROW_IN_LOCK_READS 1u
+#define IRON_BORROW_IN_LOCK_WRITES 2u
+#define IRON_BORROW_IN_OWN_LOCK_READS 4u
+#define IRON_BORROW_IN_OWN_LOCK_WRITES 8u
 #define IRON_BORROW_ITEMS_GIVEN 4u   /* what is returned may be an item: the caller's use of it decides */
 
 /* Where a handle goes: it is the result, it can be reached from the result,
@@ -144,6 +151,12 @@ typedef struct Iron_BorrowParamSummary {
      * this one is or leads to; its own bit when the channel is reached from it
      * too, and IRON_BORROW_SENDS_GLOBAL for the channel of a global. */
     uint64_t    sends;
+    /* What the function does to an object under a lock, and so not to an object
+     * of the parameter by the rules above (IRON_BORROW_IN_LOCK_*): one that a
+     * lock has which the parameter is or leads to, or one that it leads to and
+     * that the function put in a lock itself (#3972). Inferred only; read by
+     * borrow_handles.c, for the objects of globals. */
+    uint8_t     in_lock;
     /* What it leads to may end with a lock or a channel that another
      * parameter or the result holds: the function put it there, and a `drop`
      * block may then use it where that ends (#3934). Inferred only, and taken
@@ -317,6 +330,10 @@ typedef struct Iron_BorrowSummary {
      * `globals(o: g)` for the first and `globals(h: g)` for the others. */
     const Iron_BorrowGlobal *handed_globals;
     int                      handed_global_count;
+    /* Globals an object of which is in a lock when the function returns: one of
+     * its result, or of a parameter (`hands`, as above). Inferred only (#3972). */
+    const Iron_BorrowGlobal *locked_globals;
+    int                      locked_global_count;
     /* Globals through a handle of which an object is read, by the function
      * or what it calls: the object may have another name, which a write of
      * it by another function has (#3852). The thread rule's alone. In the
@@ -535,6 +552,9 @@ bool iron_borrow_summary_add_renamed_write(Iron_BorrowSummary *s, const Iron_Bor
 /* What the parameter leaves in `self` goes under `field` (NULL: any). */
 bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field);
 /* A handle of the global `g` goes where `g->hands` says. */
+/* The same of an object in a lock (`locked_globals`). */
+bool iron_borrow_summary_lock_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
+                                     Iron_Arena *arena);
 bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
                                      Iron_Arena *arena);
 /* The function assigns the global as a whole (`g = v`): a write that is

@@ -443,6 +443,11 @@ bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlo
     return s && add_global(&s->handed_globals, &s->handed_global_count, *g, arena);
 }
 
+bool iron_borrow_summary_lock_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
+                                     Iron_Arena *arena) {
+    return s && add_global(&s->locked_globals, &s->locked_global_count, *g, arena);
+}
+
 bool iron_borrow_summary_read_through(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
                                       const char *way, Iron_Arena *arena) {
     if (!s || (g->decl && iron_borrow_global_is_guarded(g->decl, g->name))) return false;
@@ -528,6 +533,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->changes && !d->changes) { d->changes = true; changed = true; }
         if (p->locked && !d->locked) d->locked = changed = true;
         if (p->kept && !d->kept) d->kept = changed = true;
+        if (p->in_lock & ~d->in_lock) { d->in_lock |= p->in_lock; changed = true; }
         if (p->lock_out && !d->lock_out) d->lock_out = changed = true;
         if (p->twins & ~d->twins) { d->twins |= p->twins; changed = true; }
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
@@ -568,6 +574,8 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     changed |= iron_borrow_summary_join_globals(dst, src, arena);
     for (int i = 0; i < src->handed_global_count; i++)
         changed |= iron_borrow_summary_hand_global(dst, &src->handed_globals[i], arena);
+    for (int i = 0; i < src->locked_global_count; i++)
+        changed |= iron_borrow_summary_lock_global(dst, &src->locked_globals[i], arena);
     if (src->reads_globals && !dst->reads_globals) { dst->reads_globals = true; changed = true; }
     if (src->writes_globals && !dst->writes_globals) { dst->writes_globals = true; changed = true; }
     if (src->detaches && !dst->detaches) { dst->detaches = true; changed = true; }
