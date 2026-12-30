@@ -1,0 +1,16 @@
+-- The key can change the list an outer loop reads (#1819).
+var items: [Int] = [1, 2]
+
+func wipe(x: Int) -> Int {
+    items = []
+    return x
+}
+
+//iron:borrow
+func main() {
+    var other = [1, 2]
+    for it in items {
+        other.sort_by(wipe)
+        println("{it}")
+    }
+}
