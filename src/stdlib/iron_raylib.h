@@ -360,13 +360,6 @@ struct Iron_Music {
     void                   *_ctxData;
 };
 
-/* FilePathList — `_paths` has the place of raylib's `char **paths` and is
- * the number of the list in the table of iron_raylib.c, not an address. */
-struct Iron_FilePathList {
-    unsigned int count;
-    void        *_paths;
-};
-
 /* ════════════════════════════════════════════════════════════════════
  * Shim wrapper function prototypes — added by Phases 61–72.
  * Phase 60 declares no functions; the file is populated incrementally
@@ -375,8 +368,16 @@ struct Iron_FilePathList {
 
 /* ── Window & System (Phase 61) ───────────────────────────────────── */
 
+/* Why the last call of this thread that can fail did (#1888): the number of
+ * the reason, and what is known about it. Read by RaylibFailure._error. */
+int64_t     Iron_raylibfailure__code(void);
+int64_t     Iron_raylibfailure__number(void);
+Iron_String Iron_raylibfailure__path(void);
+Iron_String Iron_raylibfailure__text(void);
+Iron_String Iron_raylibfailure__detail(void);
+
 /* Window lifecycle (WIN-01) */
-void Iron_window_init(int32_t w, int32_t h, Iron_String title);
+bool Iron_window__init(int32_t w, int32_t h, Iron_String title);
 void Iron_window_close(void);
 bool Iron_window_should_close(void);
 
@@ -442,22 +443,22 @@ struct Iron_Vector2 Iron_window_get_window_scale_dpi(void);
 /* Monitor enumeration (WIN-06) */
 int32_t Iron_window_get_monitor_count(void);
 int32_t Iron_window_get_current_monitor(void);
-struct Iron_Vector2 Iron_window_get_monitor_position(int32_t monitor);
-int32_t Iron_window_get_monitor_width(int32_t monitor);
-int32_t Iron_window_get_monitor_height(int32_t monitor);
-int32_t Iron_window_get_monitor_physical_width(int32_t monitor);
-int32_t Iron_window_get_monitor_physical_height(int32_t monitor);
-int32_t Iron_window_get_monitor_refresh_rate(int32_t monitor);
-Iron_String Iron_window_get_monitor_name(int32_t monitor);
+struct Iron_Vector2 Iron_window__get_monitor_position(int32_t monitor);
+int32_t Iron_window__get_monitor_width(int32_t monitor);
+int32_t Iron_window__get_monitor_height(int32_t monitor);
+int32_t Iron_window__get_monitor_physical_width(int32_t monitor);
+int32_t Iron_window__get_monitor_physical_height(int32_t monitor);
+int32_t Iron_window__get_monitor_refresh_rate(int32_t monitor);
+Iron_String Iron_window__get_monitor_name(int32_t monitor);
 
 /* Clipboard (WIN-07) */
-Iron_String Iron_window_get_clipboard_text(void);
+Iron_String Iron_window__get_clipboard_text(void);
 void Iron_window_set_clipboard_text(Iron_String text);
-struct Iron_Image Iron_window_get_clipboard_image(void);
+struct Iron_Image Iron_window__get_clipboard_image(void);
 
 /* Screenshot (WIN-09) */
-void Iron_window_take_screenshot(Iron_String filename);
-struct Iron_Image Iron_window_load_image_from_screen(void);
+bool Iron_window__take_screenshot(Iron_String filename);
+struct Iron_Image Iron_window__load_image_from_screen(void);
 
 /* Config flags + trace log + event waiting (WIN-08, WIN-10) */
 void Iron_window_set_config_flags(Iron_List_Iron_ConfigFlags flags);
@@ -481,7 +482,7 @@ float   Iron_window_get_frame_time(void);
 double  Iron_window_get_time(void);
 
 /* URL (WIN-13) */
-void Iron_window_open_url(Iron_String url);
+bool Iron_window__open_url(Iron_String url);
 
 /* Wait (FILE-07) */
 void Iron_window_wait_time(double seconds);
@@ -496,7 +497,7 @@ bool    Iron_keyboard_is_released(int32_t key);
 bool    Iron_keyboard_is_up(int32_t key);
 int32_t Iron_keyboard_get_pressed(void);     /* returns KeyboardKey ordinal or 0 (NULL) */
 int32_t Iron_keyboard_get_char_pressed(void); /* returns unicode codepoint or 0 — NOT an enum */
-Iron_String Iron_keyboard_get_name(int32_t key); /* "" for a key that types nothing */
+Iron_String Iron_keyboard__get_name(int32_t key); /* nothing for a key that types nothing */
 void    Iron_keyboard_set_exit_key(int32_t key);
 
 /* Mouse (INPUT-04, INPUT-05, INPUT-06, INPUT-07) */
@@ -517,7 +518,7 @@ void                 Iron_mouse_set_cursor(int32_t cursor);
 
 /* Gamepad (INPUT-08, INPUT-09, INPUT-10) */
 bool         Iron_gamepad_is_available(int32_t gamepad);
-Iron_String  Iron_gamepad_get_name(int32_t gamepad);
+Iron_String  Iron_gamepad__get_name(int32_t gamepad);
 bool         Iron_gamepad_is_button_pressed(int32_t gamepad, int32_t button);
 bool         Iron_gamepad_is_button_down(int32_t gamepad, int32_t button);
 bool         Iron_gamepad_is_button_released(int32_t gamepad, int32_t button);
@@ -525,7 +526,7 @@ bool         Iron_gamepad_is_button_up(int32_t gamepad, int32_t button);
 int32_t      Iron_gamepad_get_button_pressed(void);   /* returns GamepadButton ordinal or 0 (UNKNOWN) */
 int32_t      Iron_gamepad_get_axis_count(int32_t gamepad);
 float        Iron_gamepad_get_axis_movement(int32_t gamepad, int32_t axis);
-int32_t      Iron_gamepad_set_mappings(Iron_String mappings);
+bool Iron_gamepad__set_mappings(Iron_String mappings);
 void         Iron_gamepad_set_vibration(int32_t gamepad, float left_motor, float right_motor, float duration);
 
 /* Touch (INPUT-11) */
@@ -561,12 +562,7 @@ float                Iron_gestures_get_pinch_angle(void);
 
 /* File drop (INPUT-13) */
 bool                 Iron_files_is_dropped(void);
-struct Iron_FilePathList Iron_files_load_dropped(void);
-void                 Iron_files_unload_dropped(const struct Iron_FilePathList *list);
-
-/* FilePathList accessors (INPUT-13 iteration clause) */
-int32_t              Iron_filepathlist_count(struct Iron_FilePathList list);
-Iron_String Iron_filepathlist_get(struct Iron_FilePathList list, int32_t index);
+Iron_List_Iron_String Iron_files_load_dropped(void);
 
 /* ── 2D Drawing (Phase 63) ────────────────────────────────────────── */
 
@@ -1048,12 +1044,24 @@ typedef struct Iron_List_Iron_Color {
  * Image.load_anim (below) drops raylib's `int *frames` out-param — Iron
  * has no out-ref mechanism. Callers needing the frame count should
  * re-bind to the raw raylib call once [UInt8] FFI lands. */
-struct Iron_Image Iron_image_load(struct Iron_Image self, Iron_String path);
+/* Tuple typedef for Image._load_anim and _load_anim_from_memory -> (Image, Int32).
+ * Mangling per tuple_build_mangled_name at src/analyzer/types.c:170 joins
+ * iron_type_to_string results: "Image" + "_" + "Int32" = Iron_Tuple_Image_Int32.
+ * Guarded so standalone `clang -c iron_raylib.c` compiles. */
+#ifndef IRON_TUPLE_IMAGE_INT32_STRUCT_DEFINED
+#define IRON_TUPLE_IMAGE_INT32_STRUCT_DEFINED
+typedef struct {
+    struct Iron_Image v0;
+    int32_t           v1;
+} Iron_Tuple_Image_Int32;
+#endif
+
+struct Iron_Image Iron_image__load(Iron_String path);
 void              Iron_image_unload(struct Iron_Image img);
 bool              Iron_image_is_valid(struct Iron_Image img);
-struct Iron_Image Iron_image_load_anim(struct Iron_Image self, Iron_String path);
-struct Iron_Image Iron_image_from_texture(struct Iron_Image self, const struct Iron_Texture *tex);
-struct Iron_Image Iron_image_from_screen(struct Iron_Image self);
+Iron_Tuple_Image_Int32 Iron_image__load_anim(Iron_String path);
+struct Iron_Image Iron_image__from_texture(const struct Iron_Texture *tex);
+struct Iron_Image Iron_image__from_screen(void);
 
 /* Image generation (TEX-03). raylib's GenImageText signature is
  * (width, height, text) — no color arg; output is a grayscale bitmap
@@ -1075,16 +1083,16 @@ struct Iron_Image Iron_image_cellular(struct Iron_Image self, int32_t width, int
 struct Iron_Image Iron_image_text(struct Iron_Image self, int32_t width, int32_t height, Iron_String text);
 
 /* Image export (narrowed TEX-04). */
-bool Iron_image_export(struct Iron_Image img, Iron_String path);
-bool Iron_image_export_as_code(struct Iron_Image img, Iron_String path);
+bool Iron_image__export(struct Iron_Image img, Iron_String path);
+bool Iron_image__export_as_code(struct Iron_Image img, Iron_String path);
 
 /* Image data extraction (TEX-06). load_colors / load_palette return
  * Iron_List_Iron_Color — first reverse-direction Iron list in this TU.
  * The shims malloc the items buffer and rely on raylib's
  * UnloadImageColors / UnloadImagePalette to free the raylib-side
  * source; Iron owns the copy after memcpy. */
-Iron_List_Iron_Color Iron_image_load_colors(struct Iron_Image img);
-Iron_List_Iron_Color Iron_image_load_palette(struct Iron_Image img, int32_t max_palette_size);
+Iron_List_Iron_Color Iron_image__load_colors(struct Iron_Image img);
+Iron_List_Iron_Color Iron_image__load_palette(struct Iron_Image img, int32_t max_palette_size);
 struct Iron_Rectangle Iron_image_get_alpha_border(struct Iron_Image img, float threshold);
 struct Iron_Color     Iron_image_get_color(struct Iron_Image img, int32_t x, int32_t y);
 
@@ -1220,12 +1228,12 @@ struct Iron_Image Iron_image_draw_text(struct Iron_Image img, Iron_String text, 
  * Iron_Texture / Iron_RenderTexture struct to raylib by value; raylib
  * frees its own GPU-side handle. Iron does not own the pixel buffer.
  */
-struct Iron_Texture Iron_texture_load(struct Iron_Texture self, Iron_String path);
-struct Iron_Texture Iron_image_to_texture(struct Iron_Image img);
+struct Iron_Texture Iron_texture__load(Iron_String path);
+struct Iron_Texture Iron_image__to_texture(struct Iron_Image img);
 void                Iron_texture_unload(struct Iron_Texture tex);
 bool                Iron_texture_is_valid(struct Iron_Texture tex);
-struct Iron_Texture       Iron_texture_load_cubemap(struct Iron_Texture self, const struct Iron_Image *img, int32_t layout);
-struct Iron_RenderTexture Iron_rendertexture_load(struct Iron_RenderTexture self, int32_t width, int32_t height);
+struct Iron_Texture Iron_texture__load_cubemap(const struct Iron_Image *img, int32_t layout);
+struct Iron_RenderTexture Iron_rendertexture__load(int32_t width, int32_t height);
 void                      Iron_rendertexture_unload(struct Iron_RenderTexture rt);
 bool                      Iron_rendertexture_is_valid(struct Iron_RenderTexture rt);
 void Iron_texture_update(struct Iron_Texture tex, Iron_List_uint8_t pixels);
@@ -1278,14 +1286,13 @@ void Iron_texture_draw_n_patch(struct Iron_Texture tex, struct Iron_NPatchInfo n
  * Font.load_data DEFERRED: same [UInt8] FFI blocker (raw fileData input).
  */
 struct Iron_Font Iron_font_default(struct Iron_Font self);
-struct Iron_Font Iron_font_load(struct Iron_Font self, Iron_String file_name);
-struct Iron_Font Iron_font_load_ex(struct Iron_Font self, Iron_String file_name, int32_t font_size,
-                                    Iron_List_int32_t codepoints);
-struct Iron_Font Iron_font_from_image(struct Iron_Font self, const struct Iron_Image *image, struct Iron_Color key,
-                                       int32_t first_char);
+struct Iron_Font Iron_font__load(Iron_String file_name);
+struct Iron_Font Iron_font__load_ex(Iron_String file_name, int32_t font_size, Iron_List_int32_t codepoints);
+struct Iron_Font Iron_font__from_image(const struct Iron_Image *image, struct Iron_Color key,
+        int32_t first_char);
 bool             Iron_font_is_valid(struct Iron_Font font);
 void             Iron_font_unload(struct Iron_Font font);
-bool             Iron_font_export_as_code(struct Iron_Font font, Iron_String file_name);
+bool Iron_font__export_as_code(struct Iron_Font font, Iron_String file_name);
 
 /* Iron's [GlyphInfo] lowers to Iron_List_Iron_GlyphInfo in C. Guarded the
  * same way as Iron_List_Iron_Color / Iron_List_Iron_Vector2 so
@@ -1415,16 +1422,16 @@ struct Iron_Vector2 Iron_font_measure_codepoints(struct Iron_Font font, Iron_Lis
                                                  float font_size, float spacing);
 
 /* Glyph lookup (TEXT-11) — get_glyph_info is first GlyphInfo RETURN */
-int32_t                Iron_font_get_glyph_index(struct Iron_Font font, int32_t codepoint);
-struct Iron_GlyphInfo  Iron_font_get_glyph_info(struct Iron_Font font, int32_t codepoint);
-struct Iron_Rectangle  Iron_font_get_glyph_atlas_rec(struct Iron_Font font,
+int32_t                Iron_font__get_glyph_index(struct Iron_Font font, int32_t codepoint);
+struct Iron_GlyphInfo  Iron_font__get_glyph_info(struct Iron_Font font, int32_t codepoint);
+struct Iron_Rectangle  Iron_font__get_glyph_atlas_rec(struct Iron_Font font,
                                                       int32_t codepoint);
 
 /* ── UTF-8 / codepoint (TEXT-12) — Task 1 probe: [Int32] RETURN ─── */
 Iron_List_int32_t Iron_text_load_codepoints(Iron_String text);
 
 /* ── UTF-8 / codepoint (TEXT-12) — Encode a single codepoint ─── */
-Iron_String Iron_text_codepoint_to_utf8(int32_t codepoint);
+Iron_String Iron_text__codepoint_to_utf8(int32_t codepoint);
 
 /* ── UTF-8 / codepoint (TEXT-12) — Task 3 bulk ─────────────────────
  *
@@ -1457,47 +1464,22 @@ Iron_Tuple_Int32_Int32 Iron_text_codepoint_at(Iron_String text, int32_t offset);
 Iron_Tuple_Int32_Int32 Iron_text_codepoint_next(Iron_String text, int32_t offset);
 Iron_Tuple_Int32_Int32 Iron_text_codepoint_previous(Iron_String text, int32_t offset);
 
-/* ── TEXT-13 string utilities (20 shims; TextAppend OMITTED) ──────────
+/* ── TEXT-13 string utilities ─────────────────────────────────────────
  *
- * 17 Text.* utilities + 3 TextFormat overloads (Iron has no varargs FFI,
- * so each call site picks a fixed-arity overload for its scalar type).
- *
- * Text.append OMITTED: raylib's TextAppend mutates a caller-provided
- * char buffer and advances int *position. Iron Strings are immutable —
- * use Text.insert instead for the same semantics with a cleaner API.
- * See 67-RESEARCH.md Open Question 3.
- *
- * Iron_text_join takes Iron_List_Iron_String by value (declared at
- * iron_runtime.h:829 via IRON_LIST_DECL(Iron_String, Iron_String)).
- * Iron_text_split returns Iron_List_Iron_String — first raylib-binding
- * RETURN of a String list. Runtime helpers live in iron_string.c:434-491
- * (Iron_List_Iron_String_create/push/get/len).
- *
+ * What String does itself (copy, compare, join, split, replace, ...) is not
+ * bound (#1888). Three TextFormat overloads stand for raylib's varargs.
  * All string results use per-call storage. */
-Iron_String Iron_text_copy(Iron_String source);
-bool        Iron_text_is_equal(Iron_String a, Iron_String b);
-int32_t     Iron_text_length(Iron_String text);
-
 Iron_String Iron_text_format_i(Iron_String fmt, int32_t value);
 Iron_String Iron_text_format_f(Iron_String fmt, float value);
 Iron_String Iron_text_format_s(Iron_String fmt, Iron_String value);
 
-Iron_String Iron_text_subtext(Iron_String text, int32_t position, int32_t length);
-Iron_String Iron_text_replace(Iron_String text, Iron_String replace, Iron_String by);
 Iron_String Iron_text_insert(Iron_String text, Iron_String insert_text, int32_t position);
 
-Iron_String           Iron_text_join(Iron_List_Iron_String parts, Iron_String delimiter);
-Iron_List_Iron_String Iron_text_split(Iron_String text, Iron_String delimiter);
+int32_t     Iron_text__find_index(Iron_String text, Iron_String find);
 
-int32_t     Iron_text_find_index(Iron_String text, Iron_String find);
-
-Iron_String Iron_text_to_upper(Iron_String text);
-Iron_String Iron_text_to_lower(Iron_String text);
 Iron_String Iron_text_to_pascal(Iron_String text);
 Iron_String Iron_text_to_snake(Iron_String text);
 Iron_String Iron_text_to_camel(Iron_String text);
-int32_t     Iron_text_to_integer(Iron_String text);
-float       Iron_text_to_float(Iron_String text);
 
 /* ── Audio (Phase 68) ─────────────────────────────────────────────── */
 /* Plan 68-01 Task 3: ABI-CALLBACK trampoline infrastructure.
@@ -1511,52 +1493,8 @@ float       Iron_text_to_float(Iron_String text);
  * Detaching a processor does not recycle its trampoline. */
 typedef Iron_Closure Iron_AudioCallback;
 
-/* ── Phase 81 AUDIO-04 AudioError ABI + Result[Void, AudioError] ────
- *
- * Mirrors ironc's generated C for the Iron-level enum AudioError and
- * the generic enum Result[Void, AudioError]. Re-declared locally so
- * iron_raylib.c can build Iron_sound_play / Iron_music_play return
- * values without depending on the consumer's generated .c file.
- *
- * ABI discovery (ran on 2026-04-19 via audio_result_probe.iron +
- * --debug-build): ironc emits `typedef enum { Iron_AudioError_X, ... }
- * Iron_AudioError;` and `struct Iron_Result_void_AudioError { Tag tag;
- * data_t data; };` where `data.Ok` is a zero-field struct with a
- * `char _dummy;` placeholder (Phase 81 emit_structs.c Void-payload
- * extension) and `data.Err._0` carries the AudioError. Tag values
- * match declaration order: Ok = 0, Err = 1.
- *
- * Iron's generated C emits these same types in the compiled binary;
- * the duplicate forward-declarations here must be byte-identical.
- * Tested via cmake --build (would surface as a C-compile conflict).
- */
-typedef enum {
-    Iron_AudioError_NoFreeSlot = 0,
-    Iron_AudioError_DeviceNotReady = 1
-} Iron_AudioError;
-
-typedef enum {
-    Iron_Result_void_AudioError_TAG_Ok = 0,
-    Iron_Result_void_AudioError_TAG_Err = 1,
-} Iron_Result_void_AudioError_Tag;
-
-typedef struct { char _dummy; } Iron_Result_void_AudioError_Ok_data;
-typedef struct { Iron_AudioError _0; } Iron_Result_void_AudioError_Err_data;
-
-typedef union {
-    char _dummy;
-    Iron_Result_void_AudioError_Ok_data Ok;
-    Iron_Result_void_AudioError_Err_data Err;
-} Iron_Result_void_AudioError_data_t;
-
-struct Iron_Result_void_AudioError {
-    Iron_Result_void_AudioError_Tag tag;
-    Iron_Result_void_AudioError_data_t data;
-};
-typedef struct Iron_Result_void_AudioError Iron_Result_void_AudioError;
-
 /* ── AUDIO-01 Audio device lifecycle (5 shims) ─────────────────────── */
-void  Iron_audio_init(void);
+bool Iron_audio__init(void);
 void  Iron_audio_close(void);
 bool  Iron_audio_is_ready(void);
 void  Iron_audio_set_master_volume(float volume);
@@ -1567,12 +1505,12 @@ void    Iron_audio_detach_all(void);
 int32_t Iron_audio_active_slot_count(void);
 
 /* ── AUDIO-02 Wave load/unload + AUDIO-04 export (6 shims) ─────────── */
-struct Iron_Wave Iron_wave_load(struct Iron_Wave self, Iron_String file_name);
-struct Iron_Wave Iron_wave_load_from_memory(struct Iron_Wave self, Iron_String file_type, Iron_List_uint8_t file_data, int32_t data_size);
+struct Iron_Wave Iron_wave__load(Iron_String file_name);
+struct Iron_Wave Iron_wave__load_from_memory(Iron_String file_type, Iron_List_uint8_t file_data);
 bool             Iron_wave_is_valid(struct Iron_Wave wave);
 void             Iron_wave_unload(struct Iron_Wave wave);
-bool             Iron_wave_export(struct Iron_Wave wave, Iron_String file_name);
-bool             Iron_wave_export_as_code(struct Iron_Wave wave, Iron_String file_name);
+bool Iron_wave__export(struct Iron_Wave wave, Iron_String file_name);
+bool Iron_wave__export_as_code(struct Iron_Wave wave, Iron_String file_name);
 
 /* ── AUDIO-03 Wave manipulation (4 shims; wave.to_sound lands in 68-03) */
 struct Iron_Wave Iron_wave_copy(struct Iron_Wave wave);
@@ -1592,19 +1530,18 @@ Iron_List_float  Iron_wave_load_samples(struct Iron_Wave wave);
  * vs Iron_wave_to_sound — Path B), so a forwarding stub below bridges
  * the second entry point to the primary shim.
  */
-struct Iron_Sound Iron_sound_load(struct Iron_Sound self, Iron_String file_name);
-struct Iron_Sound Iron_sound_from_wave(struct Iron_Sound self, const struct Iron_Wave *wave);
-struct Iron_Sound Iron_sound_alias(struct Iron_Sound source);
+struct Iron_Sound Iron_sound__load(Iron_String file_name);
+struct Iron_Sound Iron_sound__from_wave(const struct Iron_Wave *wave);
+struct Iron_Sound Iron_sound__alias(struct Iron_Sound source);
 bool              Iron_sound_is_valid(struct Iron_Sound sound);
 void              Iron_sound_unload(struct Iron_Sound sound);
 void              Iron_sound_unload_alias(struct Iron_Sound alias);
 
 /* ── AUDIO-03 bridge: wave.to_sound() — forwards to Iron_sound_from_wave */
-struct Iron_Sound Iron_wave_to_sound(struct Iron_Wave wave);
+struct Iron_Sound Iron_wave__to_sound(struct Iron_Wave wave);
 
 /* ── AUDIO-06 Sound management (5 shims) ───────────────────────────── */
-/* Phase 81 API break: Iron_sound_play returns Result[Void, AudioError]. */
-Iron_Result_void_AudioError Iron_sound_play(struct Iron_Sound sound);
+bool Iron_sound__play(struct Iron_Sound sound);
 void Iron_sound_stop(struct Iron_Sound sound);
 void Iron_sound_pause(struct Iron_Sound sound);
 void Iron_sound_resume(struct Iron_Sound sound);
@@ -1639,8 +1576,8 @@ void Iron_sound_update(struct Iron_Sound sound, Iron_List_float data, int32_t sa
  * + music.is_playing. The shim bodies call the correctly-named raylib
  * function internally — the Iron surface stays consistent.
  */
-struct Iron_Music Iron_music_load(struct Iron_Music self, Iron_String file_name);
-struct Iron_Music Iron_music_load_from_memory(struct Iron_Music self, Iron_String file_type, Iron_List_uint8_t data, int32_t data_size);
+struct Iron_Music Iron_music__load(Iron_String file_name);
+struct Iron_Music Iron_music__load_from_memory(Iron_String file_type, Iron_List_uint8_t data);
 bool              Iron_music_is_valid(struct Iron_Music music);
 void              Iron_music_unload(struct Iron_Music music);
 
@@ -1675,8 +1612,7 @@ struct Iron_Music Iron_music_set_looping(struct Iron_Music music, bool looping);
  * loop to feed raylib's audio buffer. raylib is a no-op when the
  * audio device is not ready.
  */
-/* Phase 81 API break: Iron_music_play returns Result[Void, AudioError]. */
-Iron_Result_void_AudioError Iron_music_play(struct Iron_Music music);
+bool Iron_music__play(struct Iron_Music music);
 bool Iron_music_is_playing(struct Iron_Music music);
 void Iron_music_update(struct Iron_Music music);
 void Iron_music_stop(struct Iron_Music music);
@@ -1704,9 +1640,7 @@ float Iron_music_get_time_played(struct Iron_Music music);
  * Plan 68-03's sound.update + Plan 68-02's wave.load_samples RETURN.
  * AudioStream.set_buffer_size_default is namespace-level (no receiver);
  * ironc mangles it as Iron_audiostream_set_buffer_size_default. */
-struct Iron_AudioStream Iron_audiostream_load(struct Iron_AudioStream self, uint32_t sample_rate,
-                                               uint32_t sample_size,
-                                               uint32_t channels);
+struct Iron_AudioStream Iron_audiostream__load(uint32_t sample_rate, uint32_t sample_size, uint32_t channels);
 bool Iron_audiostream_is_valid(struct Iron_AudioStream stream);
 void Iron_audiostream_unload(struct Iron_AudioStream stream);
 void Iron_audiostream_update(struct Iron_AudioStream stream,
@@ -1834,7 +1768,7 @@ void Iron_draw_grid(int32_t slices, float spacing);
 /* Phase 70 prototypes — MODEL-01/02/03 (11 entries landed Plan 70-01). */
 
 /* MODEL-01: Model load / from_mesh / is_valid / unload */
-struct Iron_Model Iron_model_load(struct Iron_Model self, Iron_String file_name);
+struct Iron_Model Iron_model__load(Iron_String file_name);
 struct Iron_Model Iron_model_from_mesh(struct Iron_Model self, const struct Iron_Mesh *mesh);
 bool              Iron_model_is_valid(struct Iron_Model model);
 void              Iron_model_unload(struct Iron_Model model);
@@ -1874,8 +1808,8 @@ void                    Iron_mesh_update_buffer(struct Iron_Mesh mesh, int32_t i
                                                 Iron_List_uint8_t data, int32_t data_size,
                                                 int32_t offset);
 void                    Iron_mesh_unload(struct Iron_Mesh mesh);
-bool                    Iron_mesh_export(struct Iron_Mesh mesh, Iron_String file_name);
-bool                    Iron_mesh_export_as_code(struct Iron_Mesh mesh, Iron_String file_name);
+bool Iron_mesh__export(struct Iron_Mesh mesh, Iron_String file_name);
+bool Iron_mesh__export_as_code(struct Iron_Mesh mesh, Iron_String file_name);
 struct Iron_BoundingBox Iron_mesh_bounding_box(struct Iron_Mesh mesh);
 struct Iron_Mesh        Iron_mesh_gen_tangents(struct Iron_Mesh mesh);
 
@@ -1932,7 +1866,7 @@ typedef struct Iron_List_Iron_ModelAnimation {
 #endif
 
 /* MODEL-07: Materials (6) */
-Iron_List_Iron_Material Iron_material_load(struct Iron_Material self, Iron_String file_name);
+Iron_List_Iron_Material Iron_material__load(Iron_String file_name);
 struct Iron_Material    Iron_material_default(struct Iron_Material self);
 bool                    Iron_material_is_valid(struct Iron_Material material);
 void                    Iron_material_unload(struct Iron_Material material);
@@ -1943,7 +1877,7 @@ struct Iron_Model       Iron_model_set_mesh_material(struct Iron_Model model,
                                                      int32_t mesh_id, int32_t material_id);
 
 /* MODEL-08: Model animations (6) */
-Iron_List_Iron_ModelAnimation Iron_modelanimation_load(struct Iron_ModelAnimation self, Iron_String file_name);
+Iron_List_Iron_ModelAnimation Iron_modelanimation__load(Iron_String file_name);
 bool                          Iron_model_animation_valid(struct Iron_Model model,
                                                          const struct Iron_ModelAnimation *anim);
 void                          Iron_model_update_animation(struct Iron_Model model,
@@ -1977,14 +1911,14 @@ void Iron_draw_bounding_box(struct Iron_BoundingBox box, struct Iron_Color color
 /* ── Shaders (Phase 71) ───────────────────────────────────────────── */
 
 /* SHADER-01: Load / valid / unload (4) */
-struct Iron_Shader Iron_shader_load(struct Iron_Shader self, Iron_String vs_path, Iron_String fs_path);
-struct Iron_Shader Iron_shader_load_from_memory(struct Iron_Shader self, Iron_String vs_code, Iron_String fs_code);
+struct Iron_Shader Iron_shader__load(Iron_String vs_path, Iron_String fs_path);
+struct Iron_Shader Iron_shader__load_from_memory(Iron_String vs_code, Iron_String fs_code);
 bool               Iron_shader_is_valid(struct Iron_Shader shader);
 void               Iron_shader_unload(struct Iron_Shader shader);
 
 /* SHADER-02: Location resolution (3) */
-int32_t Iron_shader_get_location(struct Iron_Shader shader, Iron_String uniform_name);
-int32_t Iron_shader_get_location_attrib(struct Iron_Shader shader, Iron_String attrib_name);
+int32_t Iron_shader__get_location(struct Iron_Shader shader, Iron_String uniform_name);
+int32_t Iron_shader__get_location_attrib(struct Iron_Shader shader, Iron_String attrib_name);
 void    Iron_shader_set_location(struct Iron_Shader shader, int32_t index, int32_t loc);
 
 /* SHADER-03: Uniform setters (4) */
@@ -2000,50 +1934,21 @@ void Iron_shader_set_value_texture(struct Iron_Shader shader, int32_t loc,
 
 /* ── File I/O & Utils (Phase 72) ──────────────────────────────────── */
 
-/* ── FILE-01 probe: Iron_List_uint8_t RETURN (first consumer — transitivity
- *    from Phase 67-03 Iron_List_int32_t RETURN). */
-Iron_List_uint8_t Iron_files_load_data(Iron_String path);
+bool Iron_files__export_data_as_code(Iron_List_uint8_t data, Iron_String path);
 
-/* FILE-01: Save + export (data I/O) */
-bool        Iron_files_save_data(Iron_String path, Iron_List_uint8_t data);
-bool        Iron_files_export_data_as_code(Iron_List_uint8_t data, Iron_String path);
-
-/* FILE-02: Text I/O */
-Iron_String Iron_files_load_text(Iron_String path);
-bool        Iron_files_save_text(Iron_String path, Iron_String text);
-
-/* FILE-03: Filesystem queries (16) */
-bool        Iron_files_exists(Iron_String path);
-bool        Iron_files_directory_exists(Iron_String path);
+/* FILE-03: Names and places of files. */
 bool        Iron_files_is_extension(Iron_String path, Iron_String ext);
-int32_t     Iron_files_length(Iron_String path);
-Iron_String Iron_files_extension(Iron_String path);
-Iron_String Iron_files_basename(Iron_String path);
 Iron_String Iron_files_stem(Iron_String path);
-Iron_String Iron_files_directory(Iron_String path);
-Iron_String Iron_files_parent_directory(Iron_String path);
-Iron_String Iron_files_working_directory(void);
-Iron_String Iron_files_application_directory(void);
-bool        Iron_files_change_directory(Iron_String path);
+Iron_String Iron_files__working_directory(void);
+Iron_String Iron_files__application_directory(void);
+bool        Iron_files__change_directory(Iron_String path);
 bool        Iron_files_is_file(Iron_String path);
 bool        Iron_files_is_valid_name(Iron_String path);
-int64_t     Iron_files_mod_time(Iron_String path);
-int32_t     Iron_files_make_directory(Iron_String path);
 
-/* FILE-04: Directory listing (3) — FilePathList struct-by-value RETURN. */
-struct Iron_FilePathList Iron_files_list(Iron_String path);
-struct Iron_FilePathList Iron_files_list_ex(Iron_String path,
-                                            Iron_String filter,
-                                            bool scan_subdirs);
-void                     Iron_files_unload_list(const struct Iron_FilePathList *list);
-
-/* FILE-05: Data utilities (7).
- * Pitfall 3 (heap + MemFree): compress / decompress / encode_base64 / decode_base64.
- * compute_md5 / compute_sha1 return independently owned digest bytes. */
+/* FILE-05: Data utilities. compute_md5 and compute_sha1 return
+ * independently owned digest bytes. */
 Iron_List_uint8_t Iron_files_compress(Iron_List_uint8_t data);
-Iron_List_uint8_t Iron_files_decompress(Iron_List_uint8_t data);
-Iron_String       Iron_files_encode_base64(Iron_List_uint8_t data);
-Iron_List_uint8_t Iron_files_decode_base64(Iron_String b64);
+Iron_List_uint8_t Iron_files__decompress(Iron_List_uint8_t data);
 uint32_t          Iron_files_compute_crc32(Iron_List_uint8_t data);
 Iron_List_uint8_t Iron_files_compute_md5(Iron_List_uint8_t data);   /* 16 bytes */
 Iron_List_uint8_t Iron_files_compute_sha1(Iron_List_uint8_t data);  /* 20 bytes */
@@ -2065,40 +1970,16 @@ void              Iron_random_unload_sequence(Iron_List_int32_t seq);
  *   • Image.load_svg — LoadImageSvg not in vendored raylib 6.0 source.
  * ════════════════════════════════════════════════════════════════════ */
 
-/* Tuple typedef for Image.load_anim_from_memory -> (Image, Int32).
- * Mangling per tuple_build_mangled_name at src/analyzer/types.c:170 joins
- * iron_type_to_string results: "Image" + "_" + "Int32" = Iron_Tuple_Image_Int32.
- * Guarded so standalone `clang -c iron_raylib.c` compiles. */
-#ifndef IRON_TUPLE_IMAGE_INT32_STRUCT_DEFINED
-#define IRON_TUPLE_IMAGE_INT32_STRUCT_DEFINED
-typedef struct {
-    struct Iron_Image v0;
-    int32_t           v1;
-} Iron_Tuple_Image_Int32;
-#endif
-
 /* Phase 73-01: Deferral closures (7) */
-struct Iron_Font         Iron_font_from_memory(struct Iron_Font self, Iron_String file_type,
-                                                Iron_List_uint8_t data,
-                                                int32_t data_size,
-                                                int32_t font_size,
-                                                Iron_List_int32_t codepoints);
-Iron_List_Iron_GlyphInfo Iron_font_load_data(struct Iron_Font self, Iron_List_uint8_t file_data,
-                                              int32_t data_size,
-                                              int32_t font_size,
-                                              Iron_List_int32_t codepoints,
-                                              int32_t type);
-struct Iron_Image        Iron_image_load_raw(struct Iron_Image self, Iron_String file_name,
-                                              int32_t width, int32_t height,
-                                              int32_t format, int32_t header_size);
-struct Iron_Image        Iron_image_load_from_memory(struct Iron_Image self, Iron_String file_type,
-                                                      Iron_List_uint8_t file_data,
-                                                      int32_t data_size);
-Iron_Tuple_Image_Int32   Iron_image_load_anim_from_memory(struct Iron_Image self, Iron_String file_type,
-                                                           Iron_List_uint8_t file_data,
-                                                           int32_t data_size);
-Iron_List_uint8_t        Iron_image_export_to_memory(struct Iron_Image image,
-                                                      Iron_String file_type);
+struct Iron_Font Iron_font__from_memory(Iron_String file_type, Iron_List_uint8_t data, int32_t font_size,
+        Iron_List_int32_t codepoints);
+Iron_List_Iron_GlyphInfo Iron_font__load_data(Iron_List_uint8_t file_data, int32_t font_size,
+        Iron_List_int32_t codepoints, int32_t type);
+struct Iron_Image Iron_image__load_raw(Iron_String file_name, int32_t width, int32_t height,
+        int32_t format, int32_t header_size);
+struct Iron_Image Iron_image__load_from_memory(Iron_String file_type, Iron_List_uint8_t file_data);
+Iron_Tuple_Image_Int32 Iron_image__load_anim_from_memory(Iron_String file_type, Iron_List_uint8_t file_data);
+Iron_List_uint8_t Iron_image__export_to_memory(struct Iron_Image image, Iron_String file_type);
 struct Iron_Image        Iron_image_kernel_convolution(struct Iron_Image image,
                                                         Iron_List_float kernel,
                                                         int32_t kernel_size);

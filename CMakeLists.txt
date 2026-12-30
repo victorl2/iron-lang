@@ -481,14 +481,6 @@ set_source_files_properties(
     src/stdlib/iron_compress_inffast.c
     PROPERTIES COMPILE_FLAGS "${_iron_vendor_quiet}")
 
-# ── iron_regex static library ──────────────────────────────────────────────
-# The engine in C of the regex module (#3291), which `ironc build` compiles into
-# a program that imports regex. Built here as well so that every platform
-# and every sanitizer build compiles it, and for tests/fuzz/regex.
-add_library(iron_regex STATIC src/stdlib/iron_regex.c)
-target_include_directories(iron_regex PUBLIC src PRIVATE src/vendor)
-target_link_libraries(iron_regex iron_runtime Threads::Threads)
-
 # ── Fuzz targets (opt-in) ──────────────────────────────────────────────────
 # Gated behind -DIRON_ENABLE_FUZZING=ON to keep normal developer builds
 # hermetic. Not part of ctest — fuzz binaries are invoked directly from
@@ -3808,6 +3800,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_globals OK"
         TIMEOUT 300
     )
+    # What the stub says of the functions a library's globals hold (#3420).
+    add_test(
+        NAME test_stub_held_functions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_held_functions.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_held_functions PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_held_functions OK"
+        TIMEOUT 600
+    )
     # The initializers of a library's globals run in each consumer of its
     # stub: private globals only, no global, two names that differ in `-`
     # and `_`, a library over a library (#1733).
@@ -3836,6 +3837,16 @@ if(NOT WIN32)
     )
     set_tests_properties(test_stub_thread_globals PROPERTIES
         PASS_REGULAR_EXPRESSION "stub_thread_globals OK"
+        TIMEOUT 300
+    )
+    # A library function that leaves a task running with an object of the
+    # caller's, read from its stub (#2555).
+    add_test(
+        NAME test_stub_task_objects
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_task_objects.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_task_objects PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_task_objects OK"
         TIMEOUT 300
     )
     # A library function that runs the function it is given, read from its
@@ -4414,7 +4425,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # The vendored sources and shim normally compile with the Iron driver flags.
     target_compile_options(raylib_headless PRIVATE -w -ffunction-sections -fdata-sections)
     target_link_options(raylib_headless INTERFACE -Wl,--gc-sections)
-    target_link_libraries(raylib_headless PUBLIC iron_runtime m ${CMAKE_DL_LIBS})
+    target_link_libraries(raylib_headless PUBLIC iron_stdlib iron_runtime m ${CMAKE_DL_LIBS})
     add_executable(test_raylib_audio_threads tests/unit/test_raylib_audio_threads.c)
     target_link_libraries(test_raylib_audio_threads PRIVATE raylib_headless)
     add_test(NAME test_stdlib_raylib_audio_threads COMMAND test_raylib_audio_threads
@@ -4648,6 +4659,18 @@ if(UNIX)
         LABELS "integration" PROCESSORS 4 TIMEOUT 600
         PASS_REGULAR_EXPRESSION "unseen_code_places OK")
 
+    # A method named through its type, `T.m(x, a)`, gets the verdict of
+    # `x.m(a)` in the three modes (#3635, #3639).
+    if(NOT WIN32)
+        add_test(
+            NAME test_named_call_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/named_call_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2)
+        set_tests_properties(test_named_call_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "named_call_matrix OK")
+    endif()
+
     # The checker against existing code: the fixtures written to show a
     # memory error must be rejected as traps.txt says, and every program
     # that passes `ironc check` must be accepted, bar rejections.txt (#970).
@@ -4877,6 +4900,17 @@ if(UNIX)
     set_tests_properties(test_view_task_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_task_matrix (OK|SKIPPED)")
+
+    # A `shared` handle that reaches a task by another route than its name
+    # (#2553): 22 routes by ways the task is started, by callees and `self`,
+    # by turns of a loop. Each racing program is E0379 in a marked function,
+    # with `on` and `strict`; the same with nothing to race on is accepted.
+    add_test(NAME test_handle_route_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/handle_route_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_handle_route_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "handle_route_matrix OK")
 
     # The same change made by a `drop` block that runs as the task ends
     # (#3182): the task came out of a call, so no expression names it, and the
@@ -5248,7 +5282,8 @@ if(Python3_EXECUTABLE)
             set_tests_properties(test_regex_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "regex_ops OK")
         endif()
-        # The engine written in Iron beside the one in C (#3396).
+        # The automaton of the regex engine beside its simulation, on
+        # patterns made at random (#3396).
         add_test(NAME test_regex_engines
             COMMAND ${CMAKE_COMMAND} -E env bash ${CMAKE_SOURCE_DIR}/tests/integration/regex/regex_engines.sh
                 $<TARGET_FILE:ironc> 20000 1)
@@ -5269,6 +5304,21 @@ if(Python3_EXECUTABLE)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_ops.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_filehandle_ops PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "filehandle_ops OK")
+        # Reads at an offset into a buffer, and locks between handles and
+        # between programs (#3713).
+        add_test(NAME test_filehandle_locks
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_locks/run.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_filehandle_locks PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "filehandle locks OK")
+        # Databases SQLite wrote, read by the sqlite module and compared row
+        # for row; damaged files, and files other programs write (#3381).
+        # docs/dev/fuzzing.md has the longer runs.
+        add_test(NAME test_sqlite_read
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_read.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_read)
+        set_tests_properties(test_sqlite_read PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "sqlite read OK")
         # MappedFile (#3610): every mode of the checker, sanitizers, valgrind,
         # a file that is cut while it is mapped, the handler of SIGBUS beside
         # those of C code, and the views that would outlive the mapping.
@@ -5493,6 +5543,16 @@ if(Python3_EXECUTABLE)
             --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_runtime)
     set_tests_properties(prog_fuzz_borrow PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600)
+    # The programs of `life`, `iter` and `consume` with the methods of their
+    # `Hub` named through the type (#3635): the reference model and the run
+    # must agree with the checker as they do for the first form.
+    add_test(NAME prog_fuzz_borrow_named
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_named 1 200 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_named_runtime)
+    set_tests_properties(prog_fuzz_borrow_named PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_NAMED=1")
     # Mutations whose required outcome is known (#3342, pf_mutpair.py): a
     # `free` before the last use, an inverted guard, `<=` for `<`. Every
     # mutant must be refused, stop with its message or fail its test, in the

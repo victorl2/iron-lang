@@ -1,0 +1,24 @@
+-- The task captures a handle received on a channel (#2553).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val ch = Channel[shared Cell](1)
+    ch.send(cell)
+    val d = ch.recv()
+    spawn("t") {
+        println("task {d.v}")
+        return 0
+    }
+    cell.bump()
+    println("{cell.v}")
+}

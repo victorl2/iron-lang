@@ -58,17 +58,17 @@ These rows are `iron-safe` today:
 
 | Workload | Where the time goes |
 |---|---|
-| `log-regex`, `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
+| `log-regex` | the search of the `regex` module (`regex_search.iron`), and the ends of a line in the program |
+| `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
 | `floats-canada` | `String.to_float` (`float_text.iron`) |
-| `lz4` | the codec and the checksum of its frames (`compress.iron`) |
+| `lz4`, `zlib` | the codecs and the checksums (`compress.iron`) |
 
 The receipts of a version before one of these was in Iron say `runtime-c` for
 it, which was true then. The others are `runtime-c`:
 
 | Workload | Where the time goes |
 |---|---|
-| `json-filter`, `stream-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
-| `decompress`, `compress-*` | zlib (`iron_compress_*.c`) |
+| `json-filter`, `stream-*`, `typed-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
 | `sched-*` | starting, waking and awaiting tasks, channels and locks (`iron_threads.c`); the tasks themselves are Iron |
 
 The rows that are `runtime-c` say how fast a program of a user is. They are not evidence of what
@@ -115,6 +115,28 @@ task woke, or how long a submit took.
 There is no receipt of this suite yet: the gate "pinned to one processor" has
 no counterpart for eight threads. A table is indicative, and on a machine with
 other work the times say little; the instructions are steadier.
+
+## The connection suite
+
+`connections.py --bin $BLOOD_BENCH_DIR/bin` measures it, on Linux. A sample is
+a server and a client, and one of them is the program that is measured; the
+other is always the C program. It counts only when all the connections were
+open at the same moment on both sides, none failed and the checksum of the
+exchanges is that of the others. A program with a sample that does not count
+is left out of the row. The rows, the shards (2 for 10,000 connections, 8 for
+100,000) and the time limits are Blood's.
+
+What the machine has to allow: more open files than connections in each
+process (`ulimit -n`); 100,000 connections need more local ports than one
+address has, so the shards listen on 127.0.0.1 to 127.0.0.8; the queue of a
+listener is as long as `net.core.somaxconn`, and when it overflows a
+connection is lost, which happens to the C server too. Go reads that number
+from `/proc` and takes 128 where the file is hidden, as in some containers;
+its servers then lose connections and have no figures.
+
+Most of the processor time is the kernel's, so the times of the programs are
+close; the instructions and cycles are of user mode. There is no receipt of
+this suite yet, for the reason above.
 
 ## Receipts
 
