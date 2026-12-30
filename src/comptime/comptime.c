@@ -1125,6 +1125,29 @@ Iron_ComptimeVal *iron_comptime_eval_expr(Iron_ComptimeCtx *ctx,
             return result;
         }
 
+        case IRON_NODE_ENUM_CONSTRUCT: {
+            Iron_EnumConstruct *e = (Iron_EnumConstruct *)node;
+            Iron_ComptimeVal *v = cval_alloc(ctx, IRON_CVAL_ENUM);
+            if (!v) return NULL;
+            v->as_enum.variant = e->variant_name;
+            v->as_enum.count = e->arg_count;
+            v->as_enum.payload = NULL;
+            if (e->arg_count) {
+                v->as_enum.payload = iron_arena_alloc(ctx->arena,
+                    (size_t)e->arg_count * sizeof(Iron_ComptimeVal *),
+                    _Alignof(Iron_ComptimeVal *));
+                if (!v->as_enum.payload) return NULL;
+            }
+            /* The payload stays immutable. Copy into the variant here and
+             * out of it at a binding, so lists never alias a local variable. */
+            for (int i = 0; i < e->arg_count; i++) {
+                Iron_ComptimeVal *arg = iron_comptime_eval_expr(ctx, e->args[i]);
+                if (ctx->had_error || !arg) return NULL;
+                v->as_enum.payload[i] = cval_copy(ctx, arg);
+            }
+            return v;
+        }
+
         /* ── Array literal ──────────────────────────────────────────────── */
 
         case IRON_NODE_ARRAY_LIT: {
@@ -1267,15 +1290,84 @@ Iron_ComptimeVal *iron_comptime_eval_expr(Iron_ComptimeCtx *ctx,
          * guess it. */
         default:
             emit_error_help(ctx, IRON_ERR_COMPTIME_RESTRICTION, node->span,
-                            node->kind == IRON_NODE_ENUM_CONSTRUCT
-                                ? "comptime: enum values are not available at compile time"
-                                : "comptime: this expression is not available at compile time",
+                            "comptime: this expression is not available at compile time",
                             COMPTIME_COVERS_HELP);
             return cval_null(ctx);
     }
 }
 
 /* ── Statement evaluator ─────────────────────────────────────────────────── */
+
+/* Only the chosen arm gets a frame. Nested patterns are irrefutable
+ * after type checking (manual 4.7), including skipped payload fields. */
+static bool bind_pattern(Iron_ComptimeCtx *ctx, Iron_Pattern *p, Iron_ComptimeVal *v) {
+    if (v->kind != IRON_CVAL_ENUM || strcmp(p->variant_name, v->as_enum.variant) != 0)
+        return false;
+    for (int i = 0; i < p->binding_count; i++) {
+        Iron_Node *nested = p->nested_patterns ? p->nested_patterns[i] : NULL;
+        const char *name = p->binding_names ? p->binding_names[i] : NULL;
+        if (!nested && !name) continue;  /* includes Ok(_) of Result[Void, E] */
+        if (i >= v->as_enum.count) return false;
+        Iron_ComptimeVal *field = v->as_enum.payload[i];
+        if (nested) {
+            if (nested->kind != IRON_NODE_PATTERN ||
+                !bind_pattern(ctx, (Iron_Pattern *)nested, field)) return false;
+        } else {
+            bind_local(ctx, name, cval_copy(ctx, field));
+        }
+    }
+    return true;
+}
+
+static void eval_match(Iron_ComptimeCtx *ctx, Iron_MatchStmt *m) {
+    Iron_ComptimeVal *v = iron_comptime_eval_expr(ctx, m->subject);
+    if (ctx->had_error || !v) return;
+    if (v->kind != IRON_CVAL_INT && v->kind != IRON_CVAL_ENUM) {
+        emit_error(ctx, IRON_ERR_COMPTIME_RESTRICTION, m->subject->span,
+                   "comptime: match requires an integer or enum at compile time");
+        return;
+    }
+    for (int i = 0; i < m->case_count; i++) {
+        Iron_MatchCase *arm = (Iron_MatchCase *)m->cases[i];
+        Iron_Node *pat = arm->pattern;
+        Iron_Pattern *bindings = NULL;
+        if (v->kind == IRON_CVAL_INT) {
+            /* Type checking folds constant arms to integer literals. Like
+             * the switch at run time, compare all 64 bits, even for UInt64. */
+            Iron_ComptimeVal *key = iron_comptime_eval_expr(ctx, pat);
+            if (ctx->had_error || !key) return;
+            if (key->kind != IRON_CVAL_INT) goto unsupported;
+            if (v->as_int != key->as_int) continue;
+        } else {
+            const char *variant = NULL;
+            if (pat->kind == IRON_NODE_PATTERN) {
+                bindings = (Iron_Pattern *)pat;
+                variant = bindings->variant_name;
+            } else if (pat->kind == IRON_NODE_IDENT) {
+                variant = ((Iron_Ident *)pat)->name;
+            } else if (pat->kind == IRON_NODE_ENUM_CONSTRUCT) {
+                variant = ((Iron_EnumConstruct *)pat)->variant_name;
+            }
+            if (!variant) goto unsupported;
+            if (strcmp(v->as_enum.variant, variant) != 0) continue;
+        }
+        push_frame(ctx);
+        if (!bindings || bind_pattern(ctx, bindings, v))
+            eval_stmt(ctx, arm->body);
+        else
+            emit_error(ctx, IRON_ERR_COMPTIME_RESTRICTION, pat->span,
+                       "comptime: cannot bind this enum pattern");
+        pop_frame(ctx);
+        return;
+    }
+    if (m->else_body) {
+        eval_stmt(ctx, m->else_body);
+        return;
+    }
+unsupported:
+    emit_error(ctx, IRON_ERR_COMPTIME_RESTRICTION, m->span,
+               "comptime: cannot select a match arm");
+}
 
 static void eval_stmt(Iron_ComptimeCtx *ctx, Iron_Node *node) {
     if (!node || ctx->had_error || ctx->had_return) return;
@@ -1287,6 +1379,10 @@ static void eval_stmt(Iron_ComptimeCtx *ctx, Iron_Node *node) {
     }
 
     switch ((int)(node->kind)) {
+
+        case IRON_NODE_MATCH:
+            eval_match(ctx, (Iron_MatchStmt *)node);
+            break;
 
         case IRON_NODE_BLOCK: {
             Iron_Block *blk = (Iron_Block *)node;
@@ -1655,6 +1751,7 @@ Iron_Node *iron_comptime_val_to_ast(Iron_ComptimeVal *val, Iron_Arena *arena,
             }
             return (Iron_Node *)ce;
         }
+        case IRON_CVAL_ENUM:  /* an intermediate value only (manual 8) */
         case IRON_CVAL_NULL:
             return NULL;
     }
@@ -1723,7 +1820,9 @@ static void replace_in_node(Iron_Node **slot, void *ctx) {
                 return;
             }
             emit_error_help(rctx->eval_ctx, IRON_ERR_COMPTIME_RESTRICTION, orig_span,
-                            "comptime: this result cannot be kept as a constant",
+                            val->kind == IRON_CVAL_ENUM
+                                ? "comptime: an enum result cannot be kept as a constant"
+                                : "comptime: this result cannot be kept as a constant",
                             "compile-time evaluation produces numbers, booleans, strings, "
                             "lists and objects without an init");
         }
