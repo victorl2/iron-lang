@@ -17,6 +17,7 @@
 #include "lsp/facade/builtin_members.h"
 #include "lsp/facade/nav/nav_core.h"
 #include "lsp/facade/nav/node_at.h"
+#include "lsp/facade/nav/visibility.h"
 #include "lsp/facade/compile.h"
 #include "lsp/facade/span.h"
 #include "lsp/store/document.h"
@@ -309,13 +310,15 @@ typedef struct {
     size_t                  cursor;
     Iron_Node              *best;
     size_t                  best_paren;
+    const char *path;
 } FindCallCtx;
 
 static bool find_call_visit(Iron_Visitor *v, Iron_Node *n) {
     FindCallCtx *c = (FindCallCtx *)v->ctx;
     if (n->kind == IRON_NODE_ERROR) return false;
     if (n->span.line == 0) return true;
-    if (n->span.filename && c->doc->uri && strcmp(n->span.filename, c->doc->uri) != 0)
+    if (n->span.filename && c->path && strcmp(n->span.filename, c->path) != 0 &&
+        strcmp(n->span.filename, c->doc->uri) != 0)
         return true;
     size_t from;
     /* A method the checker turned into a call of a library function
@@ -412,6 +415,7 @@ static void sig_from_label(IronLsp_SignatureInfo *out, const char *label,
  * `init`s or, when it has none, its fields in order. Returns how many
  * signatures were written to `out` (at most `max`). */
 static int constructor_sigs(const Iron_Program *program, Iron_ObjectDecl *od,
+                            bool in_library,
                             IronLsp_SignatureInfo *out, int max, Iron_Arena *arena) {
     int n = 0;
     for (int i = 0; i < program->decl_count + program->prelude_decl_count && n < max; i++) {
@@ -439,6 +443,7 @@ static int constructor_sigs(const Iron_Program *program, Iron_ObjectDecl *od,
                                                               : od->doc_comment, arena);
     }
     if (n > 0) return n;
+    if (!in_library && ilsp_vis_library_private_constructor(program, od)) return 0;
     SB label; sb_init(&label, arena);
     sb_append(&label, od->name ? od->name : "_");
     sb_append(&label, "(");
@@ -509,7 +514,7 @@ void ilsp_facade_signature_help(struct IronLsp_Server    *server,
 
     Iron_Arena walk_arena = iron_arena_create(64 * 1024);
     Iron_DiagList diags   = iron_diaglist_create();
-    IronLsp_CompileRequest req = { .version = doc->version,
+    IronLsp_CompileRequest req = { .server = server, .version = doc->version,
                                     .cancel_flag = cancel };
     Iron_Program *program = ilsp_facade_compile_for_nav(
         doc, &req, &walk_arena, &diags);
@@ -518,7 +523,7 @@ void ilsp_facade_signature_help(struct IronLsp_Server    *server,
 
     size_t cursor_byte = pos_to_byte(doc, pos, enc);
 
-    FindCallCtx ctx = { doc, cursor_byte, NULL, 0 };
+    FindCallCtx ctx = { doc, cursor_byte, NULL, 0, ilsp_nav_uri_to_path(doc->uri, &walk_arena) };
     Iron_Visitor v = { .ctx = &ctx, .visit_node = find_call_visit, .post_visit = NULL };
     for (int i = 0; i < program->decl_count; i++) {
         if (program->decls[i]) iron_ast_walk(program->decls[i], &v);
@@ -594,6 +599,11 @@ void ilsp_facade_signature_help(struct IronLsp_Server    *server,
             Iron_Ident *id = (Iron_Ident *)callee;
             Iron_Symbol *sym = id->resolved_sym;
             Iron_Node *dn = sym ? sym->decl_node : NULL;
+            bool in_library = ilsp_facade_is_stdlib_path(doc->uri);
+            /* `n.to_int32_or(` calls a private function of the library too,
+             * but the program wrote a method; it is shown as written below. */
+            if (!in_library && !id->result_method &&
+                ilsp_vis_library_private(program, dn, NULL)) goto done;
             if (id->result_method &&
                 ilsp_builtin_find(ilsp_int_conversion_builtins, id->result_method)) {
                 /* `n.to_int32_or(`: a checked conversion, as it is written
@@ -619,8 +629,8 @@ void ilsp_facade_signature_help(struct IronLsp_Server    *server,
             } else if (dn && dn->kind == IRON_NODE_METHOD_DECL) {
                 build_sig_info(&sigs[nsig++], NULL, (Iron_MethodDecl *)dn, NULL, arena);
             } else if (dn && dn->kind == IRON_NODE_OBJECT_DECL) {
-                nsig = constructor_sigs(program, (Iron_ObjectDecl *)dn, sigs, ILSP_SIG_MAX,
-                                        arena);
+                nsig = constructor_sigs(program, (Iron_ObjectDecl *)dn, in_library,
+                                        sigs, ILSP_SIG_MAX, arena);
             } else if (!dn && id->name && ilsp_builtin_find(ilsp_builtin_funcs, id->name)) {
                 sig_from_label(&sigs[nsig++], ilsp_builtin_find(ilsp_builtin_funcs, id->name),
                                NULL, arena);

@@ -326,6 +326,18 @@ does not have the size of the Iron field`. The assertions are evaluated by
 the C compiler for the target the adapter is built for, so one header
 serves every target.
 
+<!-- unreleased -->
+[Section 5.8](language_definition.md#58-extern-func) guarantees natural C
+layout for the matching fields, including nested records. For example,
+`FeedOrder` in the [layout test](../tests/integration/extern_header/records.iron)
+has fields of types `UInt8`, `Int` and `UInt16`. The adapter reads all
+three by value, and Iron reads them through a pointer in `FeedState`.
+The [test runner](../tests/integration/extern_header.py) also checks that
+the generated assertions reject a packed declaration. The [broker
+adapter](../tests/windows/broker/adapter.c) reads the packed quote through
+its C declaration and passes the aligned order state by value.
+<!-- /unreleased -->
+
 Rules for the C side:
 
 - Each mirrored object must be a C type **of the same name, with fields
