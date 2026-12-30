@@ -1,0 +1,21 @@
+-- #3835: an error in every build, with the checker off too. The list has one
+-- number twice, so turns 1 and 3 write one string at once.
+object Page {
+    var s: String
+    init() { self.s = "" }
+    func set(i: Int) { self.s = "a string long enough to be on the heap {i}" }
+}
+
+val ORDER = [2, 0, 1, 0]
+val pages: [shared Page] = [shared Page(), shared Page(), shared Page()]
+
+func write(p: shared Page, i: Int) { p.set(i) }
+
+func turn(i: Int) { write(pages[ORDER[i]], i) }
+
+func main() {
+    for i in range(4) parallel {
+        for r in range(200000) { turn(i) }
+    }
+    println("{pages[0].s.len()}")
+}

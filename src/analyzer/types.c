@@ -1708,6 +1708,26 @@ static bool reaches_builder(const Iron_Type *t, Iron_TypeSeen *seen) {
     }
 }
 
+bool iron_type_any_implementor(const Iron_Type *t, bool (*test)(const Iron_Type *, void *), void *arg) {
+    const Iron_Program *p = g_impl_program;
+    if (!p || !t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl || !t->interface.decl->name) return true;
+    int n = p->decl_count + p->prelude_decl_count;
+    for (int i = 0; i < n; i++) {
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)p->decls[i];
+        if (!od || p->decls[i]->kind != IRON_NODE_OBJECT_DECL || !object_names_iface(od, t->interface.decl->name))
+            continue;
+        if (od->generic_param_count > 0) return true;
+        if (od->is_patch) od = object_decl_named(p, n, od->target_type_name ? od->target_type_name : od->name);
+        if (!od) return true;
+        Iron_Type probe;
+        memset(&probe, 0, sizeof(probe));
+        probe.kind = IRON_TYPE_OBJECT;
+        probe.object.decl = (Iron_ObjectDecl *)od;
+        if (test(&probe, arg)) return true;
+    }
+    return false;
+}
+
 bool iron_type_reaches_builder(const Iron_Type *t) {
     return reaches_builder(t, NULL);
 }
