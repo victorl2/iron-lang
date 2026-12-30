@@ -6,11 +6,16 @@
 
 #include "analyzer/borrow_summary.h"
 
+#include <stddef.h>
+#include <stdint.h>
+
 struct Iron_Type;
 struct Iron_Symbol;
 
 /* Is `n` a number of the type? One that is not is left unknown. */
 bool iron_turn_fits(const struct Iron_Type *t, long long n);
+/* The name of a string by its bytes. */
+uint64_t iron_turn_text_key(const char *s, size_t n);
 /* A number as it is written, in the base ten. */
 bool iron_turn_literal(const char *s, long long *n);
 /* `x op y` in the type; false for what is not calculated here. */
@@ -29,7 +34,12 @@ typedef enum {
     IRON_NUMBER_KNOWN,    /* `n`; a `Bool` is 0 or 1 */
     IRON_NUMBER_OBJECT    /* the object or the list `obj`, or a handle to it */
 } Iron_NumberKind;
-typedef struct { Iron_NumberKind kind; long long n; int obj; } Iron_NumberValue;
+/* `count`: -1, or for a view so many elements of the list `obj` from `first` on. */
+typedef struct { Iron_NumberKind kind; long long n; int obj; long long first, count; } Iron_NumberValue;
+
+/* An entry of a map or a set. `key`: a number, 0 or 1 for a `Bool`, or the
+ * name of a string (iron_turn_text_key). */
+typedef struct { long long key; Iron_NumberValue v; } Iron_TableEntry;
 
 /* An element of a list of numbers. */
 typedef struct { long long n; bool known; } Iron_ListNumber;
@@ -46,11 +56,16 @@ typedef struct {
     int  (*length)(void *run, int obj);
     /* A copy of what is in a list of numbers (stb_ds); false: not known. */
     bool (*numbers)(void *run, int obj, const struct Iron_Type *list, Iron_ListNumber **in);
+    /* All that is in a map or a set (stb_ds); false: not known. */
+    bool (*entries)(void *run, int obj, const struct Iron_Type *table, Iron_TableEntry **in);
+    /* Was the element written since the loop that is run began? */
+    bool (*changed)(void *run, int obj, long long k);
 } Iron_NumberSource;
 
 /* What the loop named, and left there. */
 typedef struct { Iron_NumberPlace at; bool truth, written, known; long long n; } Iron_NumberLeft;
-typedef struct { int obj; const struct Iron_Type *type; bool written, known; const Iron_ListNumber *in; } Iron_ListLeft;
+/* (A list, or a map or a set. `replaced`: it is another list. `entries`: stb_ds, the caller's to free.) */
+typedef struct { int obj; const struct Iron_Type *type; bool table, written, replaced, known; const Iron_ListNumber *in; Iron_TableEntry *entries; } Iron_ListLeft;
 
 typedef struct Iron_TurnNumbers Iron_TurnNumbers;
 
