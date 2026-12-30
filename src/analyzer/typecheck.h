@@ -10,6 +10,10 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 
+/* Source names, before copying interface defaults and making instances. */
+void iron_check_private_type_names(Iron_Program *program, Iron_Arena *arena,
+                                   Iron_DiagList *diags);
+
 /* Run type checking on a name-resolved program.
  * Annotates resolved_type on all expression nodes and declared_type on val/var decls.
  * Validates: type assignments, return types, val immutability, nullable access,

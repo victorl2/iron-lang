@@ -710,6 +710,7 @@ static Iron_Node *expand_expr_part(ExpandCtx *ctx, Iron_Node *node, bool type_ar
                 fa->field = ctx->field->name;
                 fa->reflected_field = NULL;
                 fa->is_generated = true;
+                fa->via_reflection = true;
                 ctx->changed++;
             }
             return node;
