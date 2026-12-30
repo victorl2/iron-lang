@@ -710,6 +710,8 @@ static void move_kept_match_value(TypeCtx *ctx, Iron_Node **slot);
 static Iron_Ident *match_value_read(TypeCtx *ctx, Iron_Node **slot);
 static void check_block_stmts(TypeCtx *ctx, Iron_Node **stmts, int count);
 static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node);
+static void enter_decl(TypeCtx *ctx, Iron_Scope *global, Iron_Node *decl);
+
 static bool lambda_omits_types(const Iron_Node *n);
 static void unify_generic(Iron_Node *ann_node, Iron_Type *actual,
                           Iron_Node **gps, int ngp, Iron_Type **bind);

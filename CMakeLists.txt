@@ -5282,6 +5282,20 @@ if(Python3_EXECUTABLE)
             set_tests_properties(test_regex_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "regex_ops OK")
         endif()
+        # The image module: PngSuite, generated pictures of every kind and
+        # changed files, against a reader in Python (#3374).
+        add_test(NAME test_image_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/image_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_image_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "image_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_image_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/image_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --count=1500)
+            set_tests_properties(test_image_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "image_ops OK")
+        endif()
         # The automaton of the regex engine beside its simulation, on
         # patterns made at random (#3396).
         add_test(NAME test_regex_engines
@@ -5319,6 +5333,19 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_read)
         set_tests_properties(test_sqlite_read PROPERTIES
             LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "sqlite read OK")
+        # SELECT statements, the same rows as SQLite gives for them: a list of
+        # them, some made at random and some with words changed (#3381).
+        add_test(NAME test_sqlite_select
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_select.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_select)
+        set_tests_properties(test_sqlite_select PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "sqlite select OK")
+        # Rows read into objects by the names of their fields (#3381).
+        add_test(NAME test_sqlite_rows
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_rows.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_rows)
+        set_tests_properties(test_sqlite_rows PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "sqlite rows OK")
         # MappedFile (#3610): every mode of the checker, sanitizers, valgrind,
         # a file that is cut while it is mapped, the handler of SIGBUS beside
         # those of C code, and the views that would outlive the mapping.
@@ -5473,6 +5500,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_binary PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "binary OK")
+        # The csv module: every operation and every error, from a String, a
+        # file and a mapped file, and the mistakes the compiler refuses
+        # (#3377).
+        add_test(NAME test_csv
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/csv.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_csv PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "csv OK")
         # A program prints the same for every --target-cpu (#1991), the end
         # of a view read with load_or and short comparisons included (#3477).
         add_test(NAME test_simd_target_cpu
@@ -7770,6 +7805,13 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/json_fuzz.py
             --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/json_fuzz)
     set_tests_properties(json_fuzz PROPERTIES
+        LABELS "stdlib" PROCESSORS 2 TIMEOUT 900)
+    # The csv module against a reference reader and Python's csv on random
+    # and irregular files (tests/fuzz/csv_fuzz.py). Fixed seeds.
+    add_test(NAME csv_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/csv_fuzz.py
+            --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/csv_fuzz)
+    set_tests_properties(csv_fuzz PROPERTIES
         LABELS "stdlib" PROCESSORS 2 TIMEOUT 900)
     # Comments never change a program: random comments in every spelling
     # over runnable fixtures, then fmt --migrate-comments and fmt

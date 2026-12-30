@@ -126,6 +126,22 @@ func compare(stream: Bytes, room: Int, what: String) -> Bool {
 func sample(kind: Int, n: Int, var rng: Rng) -> [UInt8] {
     var data = fill(n, UInt8(0))
     var i = 0
+    if kind == 7 {
+        -- Runs of one byte of every length, with a few others between them.
+        while i < n {
+            val end = min(n, i + 1 + rng.below(1 << rng.below(15)))
+            val b = UInt8(rng.below(3) & 3)
+            while i < end {
+                data[i] = b
+                i += 1
+            }
+            for k in range(rng.below(12)) {
+                if i < n { data[i] = rng.byte() }
+                i += 1
+            }
+        }
+        return data
+    }
     while i < n {
         var b: UInt8 = 97
         if kind == 1 { b = rng.byte() }
@@ -153,7 +169,7 @@ func edges() {
     var rng = Rng(1)
     var made = 0
     var total = 0
-    for kind in range(7) {
+    for kind in range(8) {
         for n in [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 63, 64, 65, 66, 95, 96, 97, 127, 257, 258, 259, 260, 1023,
                   1024, 1025, 4088, 4095, 4096, 4097, 4103, 4104, 4105, 8192, 32767, 32768, 32769, 32776, 32777, 36864,
                   36872, 36880, 40961, 65535, 65536, 65537, 200001] {
@@ -164,6 +180,15 @@ func edges() {
             }
         }
     }
+    -- Lines that are nearly all one byte, and the same in what is not: the byte
+    -- before is a cheaper distance than the line before. zlib makes 3,773
+    -- bytes of them at level 6.
+    var lines = fill(1500000, UInt8(0))
+    for i in range(lines.len()) {
+        if i % 2500 < 400 and i % 2500 % 7 == 0 { lines[i] = UInt8(max(i % 2500 / 7 * 37 & 255, 1) & 255) }
+    }
+    val size = trip(lines, 6, "lines of zeros")
+    if size > 3900 { fail("lines of zeros: {size} bytes") }
     println("edges OK {made} {total}")
 }
 
@@ -200,7 +225,7 @@ func malformed() {
 func fuzz(rounds: Int, seed: Int) {
     var rng = Rng(seed)
     var seeds: [[UInt8]] = []
-    for kind in range(7) {
+    for kind in range(8) {
         for level in [1, 6, 9] {
             val data = sample(kind, 200 + rng.below(12000), rng)
             var room = fill(Zlib.bound(data.len()), UInt8(0))

@@ -10,6 +10,7 @@ module channel.iron verified=0 vouched=0 foreign=8
 module concurrency.iron verified=0 vouched=6 foreign=12
 module compress.iron verified=34 vouched=0 foreign=18
 module crypto.iron verified=36 vouched=0 foreign=26
+module csv.iron verified=88 vouched=0 foreign=1
 module decimal.iron verified=32 vouched=0 foreign=0
 module encoding.iron verified=0 vouched=0 foreign=9
 module filehandle.iron verified=2 vouched=0 foreign=8
@@ -17,6 +18,8 @@ module float.iron verified=0 vouched=0 foreign=1
 module float_text.iron verified=26 vouched=0 foreign=0
 module hint.iron verified=0 vouched=0 foreign=2
 module http.iron verified=12 vouched=0 foreign=54
+module image.iron verified=25 vouched=0 foreign=0
+module image_png.iron verified=59 vouched=0 foreign=1
 module int.iron verified=0 vouched=0 foreign=2
 module io.iron verified=15 vouched=0 foreign=23
 module json.iron verified=219 vouched=0 foreign=84
@@ -48,7 +51,8 @@ module regex_search.iron verified=63 vouched=0 foreign=0
 module regex_unicode.iron verified=6 vouched=0 foreign=0
 module result.iron verified=7 vouched=0 foreign=0
 module rwlock.iron verified=0 vouched=0 foreign=9
-module sqlite.iron verified=100 vouched=0 foreign=0
+module sqlite.iron verified=111 vouched=0 foreign=0
+module sqlite_sql.iron verified=249 vouched=0 foreign=0
 module string.iron verified=5 vouched=0 foreign=30
 module testing.iron verified=7 vouched=0 foreign=13
 module time.iron verified=71 vouched=0 foreign=11
