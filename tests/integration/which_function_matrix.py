@@ -478,6 +478,36 @@ CAPTURED = {
 }
 
 
+# Checked as a library, where a function value may be one that is not in view:
+# what a data set gives to its function may be on several threads as it is.
+LIBRARY = {
+    'mapped': """threadsafe object Tag { val n: Int }
+object Item { val v: shared Tag }
+threadsafe interface Src { readonly func get(i: Int) -> Item }
+threadsafe object Mapped impl Src {
+    val inner: [Src]
+    val f: threadsafe func(Item) -> Item
+    readonly func get(i: Int) -> Item {
+        val f = self.f
+        return f(self.inner[0].get(i))
+    }
+}
+func start(d: Src, jobs: shared Channel[Int], done: shared Channel[Item]) -> Task[Int] {
+    val ds = shared d.copy()
+    val h = spawn("w") {
+        for i in range(3) { done.send(ds.get(jobs.recv())) }
+        return 1
+    }
+    return h.take()
+}
+pub func many(d: Src, jobs: shared Channel[Int], done: shared Channel[Item]) {
+    var ts: [Task[Int]] = []
+    for i in range(2) { ts.push(start(d, jobs, done)) }
+}
+""",
+}
+
+
 def shapes():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'which_function_shapes.txt')) as f:
         for part in f.read().split('\n== ')[1:]:
@@ -490,6 +520,8 @@ def exact():
         for kind in ('race', 'own'):
             text = PRELUDE + 'func nop(a: shared Acc) { }\n' + decls + main_with(setup, call)
             yield kind, 'exact.' + name, text.replace('@', 'bump' if kind == 'race' else 'nop').replace('$', 'get' if kind == 'race' else 'fresh')
+    for name, text in LIBRARY.items():
+        yield 'own', 'library.' + name, text
     for name, bad, ok, text in shapes():
         text = PRELUDE + 'func nop(a: shared Acc) { }\nfunc fresh() -> shared Acc { return shared Acc(1) }\nfunc out(a: shared Acc) { hub.send(a) }\n' + text
         yield 'race', 'shape.' + name, text.replace('@', bad)

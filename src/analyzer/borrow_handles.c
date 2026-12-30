@@ -2309,6 +2309,15 @@ static void gives_to_field(Handles *h, int slot, const FnParam *param) {
     if (iron_borrow_summary_give_field(&h->own->params[slot], param->field)) h->changed = true;
 }
 
+static void leave_own(Handles *h, const FnParam *param) {
+    Iron_Symbol sym;
+    memset(&sym, 0, sizeof(sym));
+    sym.decl_node = (Iron_Node *)param->decl;
+    int slot = slot_of(h, &sym);
+    for (ptrdiff_t i = arrlen(h->found) - 1; i >= 0; i--)
+        if (h->found[i].slot == slot && !h->found[i].received) arrdel(h->found, i);
+}
+
 static void give_found(Handles *h, const FnParam *param, bool function) {
     Iron_Symbol sym;
     memset(&sym, 0, sizeof(sym));
@@ -2316,8 +2325,7 @@ static void give_found(Handles *h, const FnParam *param, bool function) {
     int slot = slot_of(h, &sym);
     if (!h->own || slot < 0) return;
     if (function) {
-        for (ptrdiff_t i = arrlen(h->found) - 1; i >= 0; i--)
-            if (h->found[i].slot == slot && !h->found[i].received) arrdel(h->found, i);
+        leave_own(h, param);
         hand(h, slot_bit(slot));
         return;
     }
@@ -2360,6 +2368,10 @@ static void give(Handles *h, const FnParam *param, const Iron_Node *e) {
     begin(h, NULL);
     ask(h, e, ASK_ITSELF);
     ask(h, e, ASK_WITHIN);
+    /* (A part of the parameter that threads may share as it is: an example of a
+     * data set, given to the function of that set.) */
+    Iron_ThreadPart part;
+    if (!function && type_of(e) && !may_run(h, type_of(e)) && !iron_thread_unsafe_type(type_of(e), false, false, &part)) leave_own(h, param);
     give_found(h, param, function);
     Iron_Symbol sym;
     memset(&sym, 0, sizeof(sym));
