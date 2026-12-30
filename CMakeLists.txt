@@ -2480,6 +2480,18 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "copied_array_view_matrix OK")
     endif()
+    # A value moved out of a variable with take() is read from storage of its
+    # own, not from the variable, whatever is assigned to that next (#3830).
+    if(NOT WIN32)
+        add_test(
+            NAME test_taken_value_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/taken_value_matrix.py
+                    $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/taken_value_matrix -j 4
+        )
+        set_tests_properties(test_taken_value_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "taken_value_matrix OK")
+    endif()
     # A closure that captures a lock, a channel or an arena holds its own
     # reference to it (#2610): what the handle is, how it is bound, how the
     # closure outlives the block of the binding. The computed output, no
@@ -2507,6 +2519,19 @@ if(NOT WIN32)
         set_tests_properties(test_capture_name_matrix PROPERTIES
             LABELS "integration;codegen" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "capture_name_matrix OK")
+    endif()
+    # A `shared` handle given to a function value whose lambda starts a task
+    # (#2557): ways the value is made, kept and called, by ways the handle
+    # gets to it. A race is E0379 in a marked function, with `on` and `strict`.
+    if(NOT WIN32)
+        add_test(
+            NAME test_function_value_task_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/function_value_task_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_function_value_task_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "function_value_task_matrix OK")
     endif()
     # A heap or arena binding captured by a lambda, a task or a parallel for,
     # and again by a body inside that one (#2660, #2794): the binding, the
@@ -3009,6 +3034,20 @@ if(NOT WIN32)
         set_tests_properties(test_lent_names_matrix PROPERTIES
             LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
             PASS_REGULAR_EXPRESSION "lent_names_matrix OK")
+    endif()
+    # An object of an earlier turn of a loop, kept outside the turn while its
+    # task may still read it (#2556): 31 ways to keep it by kinds of loop and
+    # ways to start the task, other shapes, handles to other types. Each is
+    # E0379 with `on` and `strict`; the same awaited in its turn is accepted.
+    if(NOT WIN32)
+        add_test(
+            NAME test_handle_turn_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/handle_turn_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2
+        )
+        set_tests_properties(test_handle_turn_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "handle_turn_matrix OK")
     endif()
     # The programs of #2608 (98: a call written in the initializer of a
     # global): each is accepted or rejected as its twin with the call moved
@@ -5363,6 +5402,30 @@ if(Python3_EXECUTABLE)
                     $<TARGET_FILE:ironc> --sanitize --count=1500)
             set_tests_properties(test_image_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "image_ops OK")
+        endif()
+        add_test(NAME test_jpeg_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/jpeg_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_jpeg_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "jpeg_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_jpeg_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/jpeg_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --count=1500)
+            set_tests_properties(test_jpeg_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "jpeg_ops OK")
+        endif()
+        add_test(NAME test_webp_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/webp_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_webp_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "webp_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_webp_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/webp_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --count=1500)
+            set_tests_properties(test_webp_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "webp_ops OK")
         endif()
         # The automaton of the regex engine beside its simulation, on
         # patterns made at random (#3396).

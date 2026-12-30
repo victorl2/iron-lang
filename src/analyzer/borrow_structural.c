@@ -5138,17 +5138,16 @@ static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes
         EffectSet does = { NULL, NULL, NULL }, may = { NULL, NULL, NULL };
         StubLine line = { NULL, -1, NULL, &does, &may, false };
         bool exact = stub_clashes_read(decl, &line) && line.exact;
-        Effect *stated = effect_set_take(&does);
-        if (exact) {
-            for (int i = 0; i < (int)arrlen(*routed); i++) add_effect(&may, &(*routed)[i]);
-            arrfree(*routed);
-            *routed = effect_set_take(&may);
-            return stated;
-        }
-        arrfree(stated);
-        stated = effect_set_take(&may);
-        arrfree(stated);
-        return summary_effects(decl, *writes);
+        /* Where one change could not be written, `//iron:changes` answers
+         * for it. Those that are listed still count: that line has no name
+         * for a private global of another library (#3767). */
+        Effect *rest = exact ? NULL : summary_effects(decl, *writes);
+        for (int i = 0; i < (int)arrlen(rest); i++) add_effect(&does, &rest[i]);
+        arrfree(rest);
+        for (int i = 0; i < (int)arrlen(*routed); i++) add_effect(&may, &(*routed)[i]);
+        arrfree(*routed);
+        *routed = effect_set_take(&may);
+        return effect_set_take(&does);
     }
     EffectWalk w = { decl, { NULL, NULL, NULL }, 0, NULL, NULL, NULL, NULL,
                      iron_borrow_operand_any_blocks(), 0, { NULL, NULL, 0 }, { NULL, NULL, NULL },
@@ -5399,6 +5398,17 @@ const Iron_BorrowSummaries *iron_borrow_structural_summaries(void) { return g_ef
 
 static uint64_t clashes_hash(const Iron_Node *decl);
 
+/* Changing which archive owns a place changes the verdict even if the
+ * global has the same name in both versions of a stub. */
+static uint64_t global_place_hash(uint64_t h, const Iron_Symbol *g) {
+    if (!g) return h;
+    const char *file = g->decl_node ? g->decl_node->span.filename : NULL;
+    for (const char *s = file ? file : ""; *s; s++) h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
+    h = (h ^ 0xff) * 0x100000001b3ull;
+    for (const char *s = g->name ? g->name : ""; *s; s++) h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
+    return h;
+}
+
 static uint64_t effect_list_hash(uint64_t h, const Effect *list) {
     for (int i = 0; i < (int)arrlen(list); i++) {
         const Effect *e = &list[i];
@@ -5407,8 +5417,7 @@ static uint64_t effect_list_hash(uint64_t h, const Effect *list) {
                      (e->whole ? 1ull << 42 : 0) | (e->handle ? 1ull << 43 : 0) |
                      (e->kept ? 1ull << 44 : 0);
         h = (h ^ x) * 0x100000001b3ull;
-        if (e->global && e->global->name)
-            for (const char *s = e->global->name; *s; s++) h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
+        h = global_place_hash(h, e->global);
         if (e->elem) {
             h = (h ^ (uint64_t)e->elem->kind) * 0x100000001b3ull;
             if (e->elem->kind == IRON_TYPE_OBJECT && e->elem->object.decl &&
@@ -17893,8 +17902,7 @@ static uint64_t effect_hash(uint64_t h, const Effect *e) {
     h = (h ^ x) * 0x100000001b3ull;
     if (e->within || e->filled)
         h = (h ^ ((uint64_t)e->within << 1 | (e->filled ? 1u : 0u))) * 0x100000001b3ull;
-    for (const char *s = e->global && e->global->name ? e->global->name : ""; *s; s++)
-        h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
+    h = global_place_hash(h, e->global);
     if (e->root == ROOT_BEHIND && e->behind && e->behind->kind == IRON_TYPE_OBJECT &&
         e->behind->object.decl && e->behind->object.decl->name)
         for (const char *s = e->behind->object.decl->name; *s; s++)
@@ -18034,12 +18042,13 @@ static void structural_free(Structural *c) {
  *     may PLACE                                 one held to views (routed_of)
  *     exact                                     every change is listed: without
  *                                               it `//iron:changes` answers
+ *                                               for the others
  *     unlisted                                  there is a clash or a loop that
  *                                               cannot be written here
  *
  * KIND is `for`, `element` or `view`; ATTRS the flags of the hold and, for a
  * view, what it is a view of (k_view_of). PLACE is a root (`self`,
- * `param(N)`, `global(NAME)`, `extern(NAME)` for a global of another
+ * `param(N)`, `global(NAME)`, `extern(NAME)in(PACKAGE)` for a global of another
  * library, `handle{T}`, `shared{T}`, `beside`, `-` for none), the steps
  * (`.field`, `[]`, and `..` at the end for a path that was cut), then `:` and
  * the letters of k_marks, `@N`, `?N` and `^N` (Effect.stored, Effect.within,
@@ -18110,16 +18119,42 @@ static void st_part(StubText *t, PartPath part) {
     if (part.from) iron_strbuf_appendf(&t->sb, "~%d~%d", part.from, part.past);
 }
 
+/* The initializer names the archive even if the packed file was renamed.
+ * Find its package word by file when writing, and its file by word when
+ * reading. Two libraries may both have a private global of the same name. */
+static const char *stub_archive(const char *file, const char *word, size_t len) {
+    if (!g_effect_program) return NULL;
+    for (int i = 0; i < g_effect_program->decl_count; i++) {
+        const Iron_Node *d = g_effect_program->decls[i];
+        if (!d || d->kind != IRON_NODE_FUNC_DECL) continue;
+        const char *of = d->span.filename, *name = ((const Iron_FuncDecl *)d)->name;
+        if (!iron_origin_is_stub_library_init(of, name)) continue;
+        const char *pkg = name + sizeof(IRON_STUB_LIBRARY_INIT) - 1;
+        if (file) {
+            if (strcmp(of, file) == 0) return pkg;
+        } else if (strlen(pkg) == len && memcmp(pkg, word, len) == 0) return of;
+    }
+    return NULL;
+}
+
+static const char *absent_archive(const Iron_Symbol *g);
+
 /* A global: by its name in the stub it is declared in, with the type of the
  * object when it is a `shared` handle (the consumer has no declaration of a
  * private one to read it from). */
 static void st_global(StubText *t, const Iron_Symbol *g) {
     const Iron_Node *d = g->decl_node;
+    const char *pkg = absent_archive(g);
     bool other = d && d->span.filename && iron_origin_is_other_library(d->span.filename);
-    st_put(t, other ? "extern(" : "global(");
+    if (other) pkg = stub_archive(d->span.filename, NULL, 0);
+    st_put(t, other || pkg ? "extern(" : "global(");
     st_word(t, g->name);
+    if (pkg) {
+        st_put(t, ")in(");
+        st_word(t, pkg);
+    }
     st_put(t, ")");
-    const Iron_Type *object = other ? NULL : global_object(g);
+    const Iron_Type *object = other || pkg ? NULL : global_object(g);
     if (object) st_type(t, object, false);
 }
 
@@ -18533,6 +18568,25 @@ static const Iron_Symbol *stub_global_symbol(const char *file, const char *name,
     return own ? library_global_symbol(g, own) : NULL;
 }
 
+/* A forwarding library may be built with just the intermediate stub.
+ * Keep the archive word as the key then, including when writing the next
+ * stub. The negative number keeps this distinct from a file name. */
+static const char *absent_archive(const Iron_Symbol *g) {
+    for (int i = 0; i < (int)arrlen(g_stub_symbols); i++) {
+        const StubSymbol *s = &g_stub_symbols[i];
+        if (s->sym == g && !s->owner && s->number == -1) return s->file;
+    }
+    return NULL;
+}
+
+static const Iron_Symbol *archive_global(const char *word, size_t len,
+                                         const char *name, size_t n, const Iron_Type *type) {
+    const char *file = stub_archive(NULL, word, len);
+    if (file) return stub_global_symbol(file, name, n, type);
+    const char *key = iron_arena_strdup(iron_borrow_stub_arena(), word, len);
+    return key ? stub_symbol(key, NULL, name, n, -1, type, false) : NULL;
+}
+
 /* The global `name` of a library that the stub `file` uses: declared in the
  * stub of that library, when the program has it. */
 static const Iron_Symbol *extern_global_symbol(const char *file, const char *name, size_t len) {
@@ -18655,6 +18709,12 @@ static void sr_effect(StubRead *r, Effect *e) {
         const char *w;
         size_t n = sr_word(r, &w);
         sr_need(r, ")");
+        const char *pkg = NULL;
+        size_t len = 0;
+        if (other && sr_take(r, "in(")) {
+            len = sr_word(r, &pkg);
+            sr_need(r, ")");
+        }
         const Iron_Type *object = r->ok && *r->s == '{' ? sr_type(r) : NULL;
         if (!r->ok) return;
         /* (The symbol of a handle has the type of the handle.) */
@@ -18664,10 +18724,13 @@ static void sr_effect(StubRead *r, Effect *e) {
             handle->kind = IRON_TYPE_RC;
             handle->rc.inner = (Iron_Type *)object;
         }
-        e->global = other ? extern_global_symbol(r->file, w, n)
-                          : stub_global_symbol(r->file, w, n, handle);
-        /* One this program cannot name: a place of its own. */
-        if (!e->global) e->global = stub_symbol(r->file, NULL, w, n, other ? 1 : 0, handle, false);
+        if (pkg) e->global = archive_global(pkg, len, w, n, handle);
+        else if (!other) e->global = stub_global_symbol(r->file, w, n, handle);
+        else {
+            /* A stub without the package word can name a declaration only. */
+            e->global = extern_global_symbol(r->file, w, n);
+            if (!e->global) e->global = stub_symbol(r->file, NULL, w, n, 1, handle, false);
+        }
         if (!e->global) r->ok = false;
     }
     e->depth = sr_path(r, e->path);

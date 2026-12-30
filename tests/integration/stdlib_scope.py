@@ -62,7 +62,7 @@ def test(work):
             # names with the other imports as well as checking the rejection.
             # (tls.iron comes with http and websocket only; decimal.iron and
             # binary.iron, like compress, csv and the image module, have helpers that only a program importing them holds)
-            excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml", "tls", "decimal", "binary", "compress", "csv", "image", "image_png"}
+            excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml", "tls", "decimal", "binary", "compress", "csv", "image", "image_png", "image_jpeg", "image_webp"}
             # (so have time.iron and its zone table, which comes with time,
             # math.iron, sqlite.iron with its statements, and the engine of
             # regex)

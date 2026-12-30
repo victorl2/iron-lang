@@ -2815,9 +2815,9 @@ func __flate_radix_pass(a: View[UInt64], b: ViewMut[UInt64], shift: UInt64) {
 func __flate_huffman_lens(sorted: View[UInt64], limit: Int, lens: ViewMut[UInt8]) {
     val used = sorted.len()
     -- Two queues, both in order: the leaves and the nodes made of them.
-    var node = fill(288, UInt64(0))
-    var leaf_up = fill(288, 0)
-    var node_up = fill(288, 0)
+    var node = fill(used, UInt64(0))
+    var leaf_up = fill(used, 0)
+    var node_up = fill(used, 0)
     var leaf = 0
     var first = 0
     for made in range(used - 1) {
@@ -2837,7 +2837,7 @@ func __flate_huffman_lens(sorted: View[UInt64], limit: Int, lens: ViewMut[UInt8]
     }
     -- Depths, from the root down; then how many leaves lie at each.
     var at_depth = fill(17, 0)
-    var depth = fill(288, 0)
+    var depth = fill(used, 0)
     var i = used - 2
     while i > 0 {
         i -= 1

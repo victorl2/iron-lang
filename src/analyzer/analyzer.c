@@ -289,6 +289,7 @@ static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
      * implements (assignability, the interface registry, default bodies)
      * sees it; it used to be parsed and then ignored. Patches of builtin
      * types have no object declaration and keep theirs. */
+    iron_reject_library_redeclarations(program, arena, diags);
     merge_patch_conformance(program, arena);
 
     /* Step 1b: interface default bodies — monomorphise each defaulted

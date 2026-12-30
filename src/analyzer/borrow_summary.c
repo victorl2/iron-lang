@@ -1022,7 +1022,7 @@ bool iron_borrow_type_holds_function(const Iron_Type *t) {
 }
 
 /* A global of a library has no initializer in the stub: the function named
- * after it carries the line of its code (borrow_stub.h, format 16). */
+ * after it carries the line of its code (borrow_stub.h, format 17). */
 static void stub_global_code(Iron_BorrowSummaries *table, const Iron_Program *program,
                              const Iron_Node *d, const char *name) {
     static const size_t len = sizeof(IRON_STUB_GLOBAL_CODE) - 1;

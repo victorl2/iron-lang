@@ -2213,3 +2213,13 @@ foreach(_perf_unit test_runtime_deadline test_runtime_elastic_pool
         iron_perf_manual_test(perf_${_perf_unit} LABELS unit COMMAND ${_perf_unit})
     endif()
 endforeach()
+
+# The switch between the stacks of virtual tasks (#3655), on every platform
+# that has one.
+if(NOT WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+    add_executable(test_task_switch test_task_switch.c)
+    target_include_directories(test_task_switch PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(test_task_switch unity m)
+    add_test(NAME test_task_switch COMMAND test_task_switch)
+    set_tests_properties(test_task_switch PROPERTIES LABELS "unit")
+endif()
