@@ -10,8 +10,9 @@ must have the same answer:
   reject   the handle, or an object it reaches, is used with no lock held
            (E0379, and E0380 for the uses of a global beside it). ThreadSanitizer reports each of them (--tsan);
   accept   it is used under the guard only;
-  over     correct, and refused for both: `swap`, and a `readonly` method under
-           a read guard, which may write an object behind a handle.
+  over     refused for both, and no race as written: what left the lock is used
+           while the guard is still held, or by nobody; `swap`; and a `readonly`
+           method under a read guard, which may write behind a handle.
 
 The programs of `alone` have no such twin: other implementors, and an
 interface with none.
@@ -110,14 +111,18 @@ GOOD = {
 }
 BAD = {
     'cell': 'val c = @.cell()\nbump(c)',
+    'cell_after': 'var c = shared Cell(0)\nif true {\n    val g = m.%L()\n    val x = g.get()\n    c = ~.cell()\n}\nbump(c)',
+    'link_named': '@.link(gone)\nbump(gone)',
+    'link_after': 'if true {\n    val g = m.%L()\n    val x = g.get()\n    ~.link(gone)\n}\nbump(gone)',
+}
+OVER = {
+    # (The object comes out and another goes in: only one task ever has it.)
+    'swap': 'val c = @.swap(shared Cell(1))\nbump(c)',
     'cell_given': 'bump(@.cell())',
     'cell_bound': BIND + 'val c = ~.cell()\nbump(c)',
-    'link_named': '@.link(gone)\nbump(gone)',
     'link_bound': BIND + '~.link(gone)\nbump(gone)',
     'spill': '@.spill()\nbump(kept.lock().get())',
 }
-# The object comes out and another goes in, so only one task ever has it.
-OVER = {'swap': 'val c = @.swap(shared Cell(1))\nbump(c)'}
 # Of a list the lock holds.
 EACH = {
     'len': 'if m.lock().get().len() < 0 { return }',
@@ -125,8 +130,9 @@ EACH = {
     'each': BIND + 'for s in x { s.up() }',
     'each_given': BIND + 'for s in x {\n    up_of(s)\n    if see_of(s) < 0 { return }\n}',
 }
+EACH_OVER = {'each_cell': BIND + 'for s in x { bump(s.cell()) }'}
 EACH_BAD = {
-    'each_cell': BIND + 'for s in x { bump(s.cell()) }',
+    'each_cell_after': 'var c = shared Cell(0)\nif true {\n    val g = m.lock()\n    val x = g.get()\n    for s in x { c = s.cell() }\n}\nbump(c)',
     'each_kept': 'var l = [made()]\nif true {\n    val g = m.lock()\n    val x = g.get()\n    for s in x { l.push(s) }\n}\nups(l[1])',
     'each_captured': 'var fs = [func() {}]\nif true {\n    val g = m.lock()\n    val x = g.get()\n    for s in x { fs.push(func() { ups(s) }) }\n}\nfs[1]()',
     'each_unheld': 'val x = m.lock().get()\nfor s in x { ups(s) }',
@@ -140,8 +146,8 @@ GOOD_WHOLE = {
 }
 BAD_WHOLE = {
     'kept': 'val s = @\nups(s)',
-    'given_cell': 'bump(cell_of(@))',
-    'given_same': 'ups(same(@))',
+    'given_cell': 'val c = cell_of(@)\nbump(c)',
+    'given_same': 'val s = same(@)\nups(s)',
     'copied': 'var s = made()\nif true {\n    val g = m.%L()\n    s = g.get()\n}\nups(s)',
     'stored': 'var b = Bag(made())\nif true {\n    val g = m.%L()\n    val x = g.get()\n    b.s = x\n}\nups(b.s)',
     'captured': 'var fs = [func() {}]\nif true {\n    val g = m.%L()\n    val x = g.get()\n    fs.push(func() { ups(x) })\n}\nfs[1]()',
@@ -154,7 +160,7 @@ def lines(text, by=1):
 
 
 def program(decls, lock, make, use):
-    return decls + (f'val gone = shared Cell(0)\nfunc use(m: shared {lock}) {{\n{lines(use)}}}\n'
+    return ('import atomic\n' if 'AtomicInt' in decls else '') + decls + (f'val gone = shared Cell(0)\nfunc use(m: shared {lock}) {{\n{lines(use)}}}\n'
                     f'func main() {{\n    val m = shared {lock.split("[")[0]}({make})\n'
                     '    val ready = Channel[Int](1)\n    val t = spawn("t") {\n        ready.send(1)\n        for i in range(5) { use(m) }\n        return 1\n    }\n'
                     '    if ready.recv() == null { return }\n    for i in range(5) { use(m) }\n    println("{await t}")\n}\n')
@@ -165,7 +171,7 @@ def twins():
         take = 'write' if lock.startswith('RWLock') else 'lock'
         whole = at == '$'
         for want, table, asked in (('accept', GOOD, True), ('reject', BAD, True), ('over', OVER, True),
-                                   ('accept', EACH, shape == 'list'), ('reject', EACH_BAD, shape == 'list'), ('accept', GOOD_WHOLE, whole), ('reject', BAD_WHOLE, whole)):
+                                   ('accept', EACH, shape == 'list'), ('reject', EACH_BAD, shape == 'list'), ('over', EACH_OVER, shape == 'list'), ('accept', GOOD_WHOLE, whole), ('reject', BAD_WHOLE, whole)):
             for name, use in table.items() if asked else ():
                 use = use.replace('@', at.replace('$', f'm.{take}().get()')).replace('~', at.replace('$', 'x')).replace('%L', take)
                 for t in ('Sh', 'Cs'):
@@ -175,7 +181,7 @@ def twins():
     for want, name, use in (('over', 'see', 'if m.read().get().see() < 0 { return }'),
                             ('reject', 'up', 'for i in range(20000) { m.read().get().up() }'),
                             ('accept', 'each_plain', 'val g = m.read()\nval x = g.get()\nfor s in x { if s.c.v < 0 { return } }'),
-                            ('reject', 'each_place', 'val g = m.read()\nval x = g.get()\nfor s in x { s.c.v += 1 }'),
+                            ('reject', 'each_place', 'val g = m.read()\nval x = g.get()\nfor i in range(20000) { for s in x { s.c.v += 1 } }'),
                             ('reject', 'each_up', 'val g = m.read()\nval x = g.get()\nfor s in x { ups(s) }'),
                             ('reject', 'cell', 'bump(m.read().get().cell())')):
         # (An interface shows no fields.)
@@ -193,12 +199,12 @@ def alone():
     lock = 'Mutex[shared Sh]'
     # One implementor of two hands its object out: which one is in the lock is not known.
     yield 'accept', 'two.up', program(base + num, lock, 'num()', 'm.lock().get().up()')
-    yield 'reject', 'two.cell', program(base + num, lock, 'made()', 'bump(m.lock().get().cell())')
+    yield 'reject', 'two.cell', program(base + num, lock, 'made()', 'val c = m.lock().get().cell()\nbump(c)')
     # A method that every implementor inherits.
     said = HEAD.replace('    readonly func spill()\n', '    readonly func spill()\n    func twice() {\n        self.up()\n        self.up()\n    }\n    readonly func mine() -> shared Cell { return self.cell() }\n')
     said += MADE['Sh'] + HELP.replace('%T', 'Sh')
     yield 'accept', 'default.twice', program(said, lock, 'made()', 'm.lock().get().twice()')
-    yield 'reject', 'default.mine', program(said, lock, 'made()', 'bump(m.lock().get().mine())')
+    yield 'reject', 'default.mine', program(said, lock, 'made()', 'val c = m.lock().get().mine()\nbump(c)')
     # Globals that hold no handle say nothing of what leaves; one that does may be the way out.
     logged = '''val names = ["a", "b"]
 var level = 1
@@ -231,13 +237,13 @@ func lg() -> shared Log {
             ('accept', 'atomic', 'val gl = AtomicInt.new(0)', 'gl.add(1)'),
             ('accept', 'channel', 'val gl = Channel[Int](100000)', 'gl.send(1)'),
             ('accept', 'frozen', 'object Fix { val n: Int }\nval gl = shared Fix(1)', 'self.c.v += gl.n'),
-            ('reject', 'mutex_of_cell', 'val gl = Mutex(shared Cell(0))', 'gl.lock().set(self.c)'),
-            ('reject', 'mutex_of_list', 'val gl = Mutex([shared Cell(0)])', 'gl.lock().set([self.c])'),
-            ('reject', 'mutex_of_optional', 'val gl = Mutex[shared Cell?](null)', 'gl.lock().set(self.c)'),
-            ('reject', 'mutex_of_interface', 'val gl = Mutex[[shared Out]]([])', 'gl.lock().set([])'),
-            ('reject', 'channel_of_cell', 'val gl = Channel[shared Cell](100000)', 'gl.send(self.c)'),
-            ('reject', 'lock_in_object', 'object App { val m: Mutex[shared Cell] }\nval gl = shared App(Mutex(shared Cell(0)))', 'gl.m.lock().set(self.c)'),
-            ('reject', 'lock_in_lock', 'val gl = Mutex(shared Mutex(shared Cell(0)))', 'gl.lock().get().lock().set(self.c)')):
+            ('over', 'mutex_of_cell', 'val gl = Mutex(shared Cell(0))', 'gl.lock().set(self.c)'),
+            ('over', 'mutex_of_list', 'val gl = Mutex([shared Cell(0)])', 'gl.lock().set([self.c])'),
+            ('over', 'mutex_of_optional', 'val gl = Mutex[shared Cell?](null)', 'gl.lock().set(self.c)'),
+            ('over', 'mutex_of_interface', 'val gl = Mutex[[shared Out]]([])', 'gl.lock().set([])'),
+            ('over', 'channel_of_cell', 'val gl = Channel[shared Cell](100000)', 'gl.send(self.c)'),
+            ('over', 'lock_in_object', 'object App { val m: Mutex[shared Cell] }\nval gl = shared App(Mutex(shared Cell(0)))', 'gl.m.lock().set(self.c)'),
+            ('over', 'lock_in_lock', 'val gl = Mutex(shared Mutex(shared Cell(0)))', 'gl.lock().get().lock().set(self.c)')):
         t = f'''{decl}
 interface Out {{ func out() }}
 object Lx impl Out {{
@@ -281,13 +287,13 @@ val safe = shared Mutex(shared Cell(0))
 '''
     for want, name, use in (('accept', 'given.frozen', 'm.lock().get().put(out, one)'),
                             ('accept', 'gives.frozen', 'val f = m.lock().get().last()\nif f.n < 0 { return }'),
-                            ('reject', 'given.lock', 'm.lock().get().keep(safe)')):
+                            ('over', 'given.lock', 'm.lock().get().keep(safe)')):
         yield want, name, program(HEAD + given, 'Mutex[shared Out]', 'lx()', use)
     # By value, in an object and in a handle to one.
     held = 'object Crate {\n    var s: Sh\n    init() { self.s = Cs(shared Cell(0)) }\n}\n'
     by = 'Mutex[shared Crate]'
     yield 'accept', 'value.up', program(base + held, by, 'shared Crate()', 'm.lock().get().s.up()')
-    yield 'reject', 'value.cell', program(base + held, by, 'shared Crate()', 'bump(m.lock().get().s.cell())')
+    yield 'reject', 'value.cell', program(base + held, by, 'shared Crate()', 'val c = m.lock().get().s.cell()\nbump(c)')
     yield 'reject', 'value.kept', program(base + held, by, 'shared Crate()', 'val b = m.lock().get()\nfor i in range(20000) { b.s.up() }')
     yield 'reject', 'value.link', program(base + held, by, 'shared Crate()', 'm.lock().get().s.link(gone)\nbump(gone)')
     # No implementor has a handle in it: the interface value itself is still shared.
@@ -356,7 +362,7 @@ def main():
         work, jobs = os.path.abspath(a.keep or tmp), []
         os.makedirs(work, exist_ok=True)
         for want, name, text in [*twins(), *alone()]:
-            if a.k not in f'{want}.{name}' or (a.tsan and 'func main' not in text):
+            if a.k not in f'{want}.{name}' or (a.tsan and (want == 'over' or 'func main' not in text)):
                 continue
             path = os.path.join(work, f'{want}.{name}.iron')
             with open(path, 'w') as f:
