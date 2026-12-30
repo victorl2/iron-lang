@@ -3301,52 +3301,58 @@ static void global_lock_accesses(const Ctx *c, const Iron_Node *call, CallAccess
     }
 }
 
-static void functions_reach(const Iron_Type *t, const void ***out, const void ***seen, int depth);
+typedef enum { FUNCTIONS_CAPTURED, FUNCTIONS_RETURNED } FunctionsReach;
+
+static void functions_reach(const Iron_Type *t, FunctionsReach what, const void ***out, const void ***seen, int depth);
 
 /* ... of an object: those its fields hold. */
-static void object_functions_reach(const Iron_ObjectDecl *od, const void ***out, const void ***seen, int depth) {
+static void object_functions_reach(const Iron_ObjectDecl *od, FunctionsReach what, const void ***out,
+                                   const void ***seen, int depth) {
     for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
         if ((*seen)[i] == (const void *)od) return;
     arrput(*seen, (const void *)od);
     for (int i = 0; od && i < od->field_count; i++) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
-        if (f) functions_reach(f->resolved_type, out, seen, depth + 1);
+        if (f) functions_reach(f->resolved_type, what, out, seen, depth + 1);
     }
 }
 
-/* What the functions a value of type `t` holds captured (hidden_row), and
- * nothing else the value reaches. An interface value is an object of any type
- * that implements the interface (#3856). */
-static void functions_reach(const Iron_Type *t, const void ***out, const void ***seen, int depth) {
+/* What the functions a value of type `t` holds captured (hidden_row), or the
+ * types of what they return, and nothing else the value reaches. An interface
+ * value is an object of any type that implements the interface (#3856). */
+static void functions_reach(const Iron_Type *t, FunctionsReach what, const void ***out, const void ***seen, int depth) {
     if (!t || depth > 64) return;
     switch ((int)t->kind) {
         case IRON_TYPE_INTERFACE:
             for (ptrdiff_t i = 0; t->interface.decl && t->interface.decl->name && i < arrlen(g_impls); i++)
                 if (strcmp(g_impls[i].iface, t->interface.decl->name) == 0)
-                    object_functions_reach(g_impls[i].decl, out, seen, depth + 1);
+                    object_functions_reach(g_impls[i].decl, what, out, seen, depth + 1);
             return;
-        case IRON_TYPE_FUNC:     reach_types_in(t, out, seen, LOCKS_CLOSED, depth); return;
-        case IRON_TYPE_NULLABLE: functions_reach(t->nullable.inner, out, seen, depth + 1); return;
-        case IRON_TYPE_RC:       functions_reach(t->rc.inner, out, seen, depth + 1); return;
-        case IRON_TYPE_WEAK_RC:  functions_reach(t->weak_rc.inner, out, seen, depth + 1); return;
-        case IRON_TYPE_PTR:      functions_reach(t->ptr.pointee, out, seen, depth + 1); return;
-        case IRON_TYPE_ARRAY:    functions_reach(t->array.elem, out, seen, depth + 1); return;
+        case IRON_TYPE_FUNC:
+            if (what == FUNCTIONS_CAPTURED) reach_types_in(t, out, seen, LOCKS_CLOSED, depth);
+            else if (t->func.return_type) arrput(*out, (const void *)t->func.return_type);
+            return;
+        case IRON_TYPE_NULLABLE: functions_reach(t->nullable.inner, what, out, seen, depth + 1); return;
+        case IRON_TYPE_RC:       functions_reach(t->rc.inner, what, out, seen, depth + 1); return;
+        case IRON_TYPE_WEAK_RC:  functions_reach(t->weak_rc.inner, what, out, seen, depth + 1); return;
+        case IRON_TYPE_PTR:      functions_reach(t->ptr.pointee, what, out, seen, depth + 1); return;
+        case IRON_TYPE_ARRAY:    functions_reach(t->array.elem, what, out, seen, depth + 1); return;
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                functions_reach(t->tuple.elem_types[i], out, seen, depth + 1);
+                functions_reach(t->tuple.elem_types[i], what, out, seen, depth + 1);
             return;
         case IRON_TYPE_ENUM:
             for (int v = 0; t->enu.decl && t->enu.variant_payload_types && v < t->enu.decl->variant_count; v++) {
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
-                    functions_reach(t->enu.variant_payload_types[v][k], out, seen, depth + 1);
+                    functions_reach(t->enu.variant_payload_types[v][k], what, out, seen, depth + 1);
             }
             return;
         case IRON_TYPE_OBJECT: {
             const Iron_ObjectDecl *od = t->object.decl;
-            functions_reach(t->object.elem, out, seen, depth + 1);
-            functions_reach(t->object.elem2, out, seen, depth + 1);
-            object_functions_reach(od, out, seen, depth);
+            functions_reach(t->object.elem, what, out, seen, depth + 1);
+            functions_reach(t->object.elem2, what, out, seen, depth + 1);
+            object_functions_reach(od, what, out, seen, depth);
             return;
         }
         default: return;
@@ -3361,7 +3367,7 @@ static void private_global_reach(const char *name, const void ***out, const void
     const Iron_Type *t = NULL;
     bool any = false;
     for (int at = 0; (at = iron_borrow_stub_held(program, name, at, &t)) >= 0;) {
-        if (t) functions_reach(t, out, seen, 0);
+        if (t) functions_reach(t, FUNCTIONS_CAPTURED, out, seen, 0);
         else any = true;
     }
     if (!any && !iron_borrow_stub_held_unsaid(program)) return;
@@ -3380,7 +3386,7 @@ static void global_function_accesses(const Ctx *c, const Iron_Node *call, CallAc
     const void **types = NULL, **seen = NULL;
     for (int i = 0; i < s->read_global_count; i++)
         if (s->read_globals[i].decl)
-            functions_reach(global_type(s->read_globals[i].decl, s->read_globals[i].name), &types, &seen, 0);
+            functions_reach(global_type(s->read_globals[i].decl, s->read_globals[i].name), FUNCTIONS_CAPTURED, &types, &seen, 0);
         else private_global_reach(s->read_globals[i].name, &types, &seen);
     for (ptrdiff_t i = 0; i < arrlen(types); i++)
         arrput(*out, ((CallAccess){ .type = types[i] }));
@@ -5993,11 +5999,13 @@ typedef struct {
 } Given;
 
 /* `f(x)`, where `f` is a parameter: the functions the calls on the way give for
- * it are run on `x`, an argument that leads to what is followed. */
+ * it are run on `x`, an argument that leads to what is followed. `result`:
+ * what they return must be new, or lead to what is followed. */
 typedef struct {
     const Iron_Node *param;
     const Iron_Node *call;
     OwnName          at;
+    bool             result;
 } OwnRan;
 
 typedef struct {
@@ -6362,6 +6370,30 @@ static bool own_captures(Own *k, const Iron_LambdaExpr *le) {
     return true;
 }
 
+static bool own_run_given(Own *k, const OwnRan *ran, const Iron_Node *value, OwnName in);
+
+static bool own_ran(Own *k, OwnRan ran) {
+    for (ptrdiff_t r = 0; r < arrlen(k->ran); r++)
+        if (k->ran[r].call == ran.call && k->ran[r].param == ran.param && k->ran[r].result == ran.result) return true;
+    arrput(k->ran, ran);
+    return true;
+}
+
+/* `f(x)` as a value, where `f` is a function in view or a parameter (#3970):
+ * what the function returns, which may be something of `x`. */
+static bool own_called_value(Own *k, const Iron_Node *n) {
+    const Iron_Node *held = NULL;
+    if (n->kind != IRON_NODE_CALL || iron_borrow_call_target(k->c->summaries, n) ||
+        !iron_borrow_value_call(k->c->summaries, n, &held) || !held)
+        return false;
+    const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+    for (int i = 0; i < ce->arg_count; i++)
+        if (is_var_argument(ce->args[i]) || !own_value(k, ce->args[i])) return false;
+    OwnRan ran = { held, n, k->at, true };
+    if (held->kind == IRON_NODE_PARAM) return own_name(k, held, k->at) && own_ran(k, ran);
+    return own_value(k, ce->callee) && own_run_given(k, &ran, held->kind == IRON_NODE_LAMBDA ? held : ce->callee, k->at);
+}
+
 /* The value `n`, written in `k->at`, leads to nothing but new objects and what
  * the names followed reach. */
 static bool own_value(Own *k, const Iron_Node *n) {
@@ -6422,6 +6454,7 @@ static bool own_value(Own *k, const Iron_Node *n) {
         }
         return own_builtin_args(k, n, NULL) && own_value(k, mc->object);
     }
+    if (own_called_value(k, n)) return true;
     const Iron_Node *d = own_target(k, n);
     if (own_construct(n) && (!d || d->kind != IRON_NODE_METHOD_DECL)) {
         /* Its fields are the arguments. */
@@ -6516,7 +6549,16 @@ static bool own_use(Own *k, ptrdiff_t at) {
             }
             case IRON_NODE_IS: return true;
             case IRON_NODE_BLOCK: return true;   /* (a statement: the value is dropped) */
-            case IRON_NODE_RETURN: return !k->closures;   /* (own_call follows the result) */
+            case IRON_NODE_RETURN: {
+                /* (own_result follows the result of a function. A lambda has it
+                 * for whoever calls it: the uses of what a call of the lambda
+                 * gives are uses of this.) */
+                if (!k->closures) return true;
+                ptrdiff_t in = i - 1;
+                while (in > 0 && !stay_closes(k->parents[in])) in--;
+                return in > 0 && k->parents[in]->kind == IRON_NODE_LAMBDA &&
+                       !own_runs_now(k, k->parents[in - 1], k->parents[in]) && own_use(k, in);
+            }
             case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL:
                 return own_first(p) == e && own_name(k, p, k->at);
             case IRON_NODE_FOR:
@@ -6560,10 +6602,7 @@ static bool own_use(Own *k, ptrdiff_t at) {
             continue;
         }
         if (!called && held && held->kind == IRON_NODE_PARAM && p->kind == IRON_NODE_CALL && own_plain(k, own_type(p))) {
-            bool had = false;
-            for (ptrdiff_t r = 0; !had && r < arrlen(k->ran); r++) had = k->ran[r].call == p;
-            if (!had) arrput(k->ran, ((OwnRan){ held, p, k->at }));
-            return true;
+            return own_ran(k, (OwnRan){ held, p, k->at, false });
         }
         const Iron_Node **run = NULL;
         bool ok = own_bodies(k, p, &run);
@@ -6693,14 +6732,12 @@ static bool own_run_given(Own *k, const OwnRan *ran, const Iron_Node *value, Own
             bool known = false;
             if (own_callers(k, sym->decl_node)) return false;
             for (ptrdiff_t g = 0; g < arrlen(k->given); g++) known |= k->given[g].param == sym->decl_node;
-            for (ptrdiff_t r = 0; known && r < arrlen(k->ran); r++)
-                if (k->ran[r].call == ran->call && k->ran[r].param == sym->decl_node) return true;
-            if (known) arrput(k->ran, ((OwnRan){ sym->decl_node, ran->call, ran->at }));
-            return known;
+            return known && own_ran(k, (OwnRan){ sym->decl_node, ran->call, ran->at, ran->result });
         }
     }
     const Iron_FuncDecl *named = own_named_function(k, value);
-    const Iron_LambdaExpr *le = value->kind == IRON_NODE_LAMBDA ? (const Iron_LambdaExpr *)value : NULL;
+    const Iron_Node *fn = iron_borrow_function_value(value);   /* (`val k = func() ..` too) */
+    const Iron_LambdaExpr *le = fn && fn->kind == IRON_NODE_LAMBDA ? (const Iron_LambdaExpr *)fn : NULL;
     if (!named && !le) return false;
     Iron_Node **params = le ? le->params : named->params;
     int count = le ? le->param_count : named->param_count;
@@ -6713,7 +6750,17 @@ static bool own_run_given(Own *k, const OwnRan *ran, const Iron_Node *value, Own
         own_given(k, params[p], ce->args[p], ran->at, false);
         if (!own_name(k, params[p], body)) return false;
     }
-    return true;
+    if (ran->result && named) own_result(k, (const Iron_Node *)named);
+    if (ran->result && le) {
+        OwnName at = k->at;
+        OwnReturns returns = { .k = k };
+        Iron_Visitor v = { &returns, own_returns_visit, own_returns_post };
+        k->at = in;
+        iron_ast_walk(le->body, &v);
+        k->at = at;
+        if (!returns.returns) return false;
+    }
+    return !k->bad;
 }
 
 /* A value with no name (`[shared Acc(1)].forEach(f)`): what it is made of, and
@@ -7968,6 +8015,23 @@ void iron_borrow_type_shared_objects(const Iron_Type *t, Iron_SharedObject **obj
     for (ptrdiff_t i = 0; i < arrlen(found); i++)
         arrput(*objects, ((Iron_SharedObject){ found[i].type, found[i].table, NULL }));
     arrfree(found);
+}
+
+void iron_borrow_type_returned_objects(const Iron_Type *t, bool within, Iron_SharedObject **objects) {
+    const void **results = NULL, **seen = NULL;
+    functions_reach(t, FUNCTIONS_RETURNED, &results, &seen, 0);
+    for (ptrdiff_t i = 0; i < arrlen(results); i++) {
+        const Iron_Type *r = results[i];
+        while (r && r->kind == IRON_TYPE_NULLABLE) r = r->nullable.inner;
+        const Iron_Type *in = !r ? NULL : r->kind == IRON_TYPE_RC ? r->rc.inner
+                                        : r->kind == IRON_TYPE_WEAK_RC ? r->weak_rc.inner : NULL;
+        if (!within && in && in->kind == IRON_TYPE_OBJECT && in->object.decl)
+            arrput(*objects, ((Iron_SharedObject){ in->object.decl, is_table_decl(in->object.decl) ? in : NULL, NULL }));
+        else
+            iron_borrow_type_shared_objects(r, objects);
+    }
+    arrfree(results);
+    arrfree(seen);
 }
 
 const Iron_Node *iron_borrow_global_key(const Iron_Node *g, const char *name) { return global_key(g, name); }

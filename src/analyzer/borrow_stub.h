@@ -134,6 +134,9 @@
  * function value (`beside-writes(T)` in its summary, #3890): that may put it
  * in a lock. In a stub of an older format nothing says so.
  *
+ * The items about a handle that is given are also stated of a parameter that
+ * is a function, for what it returns (#3699).
+ *
  * These lines may name a private type that nothing else of the stub names.
  * It is declared as `__iron_changes_own_<n>_<package>_<type>`, <n> being the
  * length of the package's word, so that a program or another library may

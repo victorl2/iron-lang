@@ -178,6 +178,11 @@ pub func tally() -> shared Tally {
 func begin(c: shared Cell) { spawn("begin") { println("{c.v}") } }
 pub val BEGIN: func(shared Cell) -> Void = begin
 pub func run(c: shared Cell) { BEGIN(c) }
+-- What these do with the result of a function they are given (#3699).
+pub func hit(k: func() -> shared Cell) { k().v += 1 }
+pub func relay(f: func(shared Cell) -> Void, k: func() -> shared Cell) { f(k()) }
+pub func fetch(k: func() -> shared Cell) -> shared Cell { return k() }
+pub func peek(k: func() -> shared Cell) -> Int { return k().v }
 pub func watcher() -> func(shared Cell) -> Void {
     return func(c: shared Cell) {
         spawn("watcher") { return c.v }
@@ -187,7 +192,7 @@ IRON
 iron build > build.log 2>&1 || { cat build.log; fail "library build"; }
 STUB="${WORK}/lib/target/feeds.iron-stub"
 [ -f "${STUB}" ] || fail "no stub written"
-for item in 'task-reads(Cell)' 'task-writes(Cell)' 'result-reads(Cell)'; do
+for item in 'task-reads(Cell)' 'task-writes(Cell)' 'result-reads(Cell)' 'writes-shared(k)' 'hands-part(k>f)' 'hands(k>result)'; do
     grep -q "^ *//iron:summary .*${item}" "${STUB}" || { cat "${STUB}"; fail "the stub does not state ${item}"; }
 done
 cd "${WORK}"
@@ -305,6 +310,34 @@ both hook_starts E0379 'func go(c: shared Cell) { spawn("go") { println("{c.v}")
 ' <<< '    val q = Hook(go)
     q.call(cell)
     cell.bump()'
+# The library uses what a function of the consumer returns.
+GET='val G = shared Cell(0)
+func get() -> shared Cell { return G }
+func poke(c: shared Cell) { c.v += 1 }
+func other() -> shared Cell { return shared Cell(1) }
+func change() { fetch(get).v += 1 }
+'
+TASK='    val a = G
+    val t = spawn("t") { println("{a.v}") return 0 }'
+both result_written E0379 "${GET}" <<< "${TASK}
+    hit(get)
+    await t"
+both result_given E0379 "${GET}" <<< "${TASK}
+    relay(poke, get)
+    await t"
+both result_returned E0379 "${GET}" <<< "${TASK}
+    change()
+    await t"
+both result_read ok "${GET}" <<< "${TASK}
+    println(\"{peek(get)}\")
+    await t"
+both result_other ok "${GET}" <<< "${TASK}
+    hit(other)
+    relay(poke, other)
+    await t"
+both result_joined ok "${GET}" <<< "${TASK}
+    await t
+    relay(poke, get)"
 both drop_joined ok <<< '    val c = cell
     val t = spawn("t") { println("{c.v}") return 0 }
     await t

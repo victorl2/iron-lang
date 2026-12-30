@@ -26,6 +26,21 @@ typedef void (*Iron_BorrowHandleWrite)(void *ctx, const Iron_Node *at, const Iro
 void iron_borrow_handle_writes(const Iron_Node *decl, const Iron_BorrowSummaries *table,
                                Iron_BorrowHandleWrite write, void *ctx);
 
+/* The same, with what `decl` does by the functions it gives to others (#3699).
+ * `result`: a call writes what a function returns that `decl` was given:
+ * `ap(k)`, where `k` is, or holds, the function and `param` the parameter it
+ * came in. `within`: the write may be of any object reached from the result,
+ * not only of the one it is a handle to. `read`: a call that is given a
+ * function reads what that one hands out of the global, on the way `way`. */
+typedef struct {
+    Iron_BorrowHandleWrite write;
+    void (*result)(void *ctx, const Iron_Node *at, const Iron_Node *param, bool within);
+    void (*read)(void *ctx, const Iron_Node *at, const Iron_Node *global, const char *name, const char *way);
+    void *ctx;
+} Iron_BorrowGivenUses;
+void iron_borrow_given_uses(const Iron_Node *decl, const Iron_BorrowSummaries *table, Iron_Arena *arena,
+                            const Iron_BorrowGivenUses *uses);
+
 /* May the function value `f` write an object behind a handle it is given?
  * What the code shows it to be answers (a function by its summary, for a
  * global `val` the one it is bound to); any other may. For a lambda of the

@@ -9414,7 +9414,10 @@ the program has ("Values that hide state" below).
   does what the functions it may hold do. For a global (`val F = body`, a
   `var`, a list or an object of functions) these are every function the
   program puts in it, anywhere; for a parameter, the functions given to it
-  at the call. Any other function value may be any function or lambda the
+  at the call. What a function does with the result of such a parameter it
+  does with what the function given returns: with
+  `func ap(k: func() -> shared Cell) { k().v += 1 }`, the call `ap(get)`
+  writes the object `get` returns. Any other function value may be any function or lambda the
   program uses as a value: it reaches the globals those reach, and is taken
   to write an object it is given a handle to. The `drop` block of a value is
   code of the function in which the value ends: at the end of its scope, at
@@ -10287,6 +10290,7 @@ given, and the caller is checked against that:
 | `hands(a>result)`, `hands(a.part>result)` | the handle it returns may be `a`, or one found in `a` |
 | `hands-part(a>result)`, `hands-part(a>b)`, `hands-part(a>self.f)` | a handle that is `a`, or is found in `a`, may be found in what it returns, in `b`, or under the field `f` of the receiver, when it is done |
 | `globals(t: g g.m)` | it may read the object a handle in the global `g` leads to, on the ways named, as for `reads-within` |
+| `writes-shared(k)`, `reads-within(k.*Cell)`, `hands(k>result)`, `hands-part(k>f)` and the like, where `k` is a function | the same of what `k` returns when it is called: `k().v = 1`, `k().v`, `return k()`, `f(k())` |
 | `globals(c: g)`, `globals(o: g)`, `globals(h: g)` | it may write what the global `g` holds or shares without assigning `g` by name; the handle it returns may be the one of `g`; a handle of `g` may be found in what it returns or in a parameter |
 <!-- /unreleased -->
 | `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |
