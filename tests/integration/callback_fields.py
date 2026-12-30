@@ -151,6 +151,43 @@ def check_package(iron, root):
         assert r.returncode == 1 and error in r.stderr + r.stdout, (args, r.stdout, r.stderr)
 
 
+def check_library(iron, compiler, root, mode):
+    flag = "--borrow-check=" + mode
+    (root / "iron.toml").write_text(
+        '[package]\nname = "buttons"\nversion = "0.1.0"\ntype = "lib"\n', encoding="utf-8")
+    src = root / "src"
+    src.mkdir()
+    (src / "lib.iron").write_text(BUTTON, encoding="utf-8")
+    subprocess.run([iron, "build", flag], cwd=root, check=True)
+    target = root / "target"
+    stub = (target / "buttons.iron-stub").read_text(encoding="utf-8")
+    package = root / "package.iron"
+    app = """func main() {
+    val b = Button(func(n: Int) -> String { return "n{n}" })
+    println(b.on_click(4))
+    println("{b.value()}")
+    println(button().on_click(5))
+}
+"""
+    package.write_text(
+        f'-- @file: "buttons.iron-stub" @line: 1 @lines: {len(stub.splitlines())}\n{stub}'
+        f'-- @file: "app.iron" @line: 1\n{app}', encoding="utf-8")
+    program = root / "client"
+    subprocess.run([compiler, "build", flag, "--packed-source", str(package),
+                    "-L" + str(target), "-lbuttons", "-o", str(program)], cwd=root, check=True)
+    out = subprocess.check_output([str(program)], text=True)
+    assert out.strip() == "n4\n2\nclicked 5", (mode, out)
+
+    # Calling the function still reads the field, so it must be visible.
+    private = BUTTON.replace("pub val on_click", "val on_click")
+    package.write_text(
+        f'-- @file: "button.iron" @line: 1 @lines: {len(private.splitlines())}\n{private}'
+        f'-- @file: "app.iron" @line: 1\n{app}', encoding="utf-8")
+    r = subprocess.run([compiler, "check", flag, "--packed-source", str(package)],
+                       cwd=root, capture_output=True, text=True)
+    assert r.returncode == 1 and "E0320" in r.stderr, (mode, r.stderr)
+
+
 def check_corpus(compiler, root):
     src = Path(__file__).resolve().parents[1] / "conventional/accept/closures/pub_callback_field.iron"
     expected = src.with_suffix(".expected").read_text(encoding="utf-8").strip()
@@ -164,8 +201,13 @@ def check_corpus(compiler, root):
 
 if __name__ == "__main__":
     os.environ["IRON_OFFLINE"] = "1"
+    iron = str(Path(sys.argv[1]).resolve())
+    compiler = str(Path(sys.argv[2]).resolve())
     with tempfile.TemporaryDirectory() as tmp:
-        check_package(str(Path(sys.argv[1]).resolve()), Path(tmp))
+        check_package(iron, Path(tmp))
+    for mode in ("off", "on", "strict"):
+        with tempfile.TemporaryDirectory() as tmp:
+            check_library(iron, compiler, Path(tmp), mode)
     with tempfile.TemporaryDirectory() as tmp:
-        check_corpus(str(Path(sys.argv[2]).resolve()), Path(tmp))
-        check_arguments(str(Path(sys.argv[2]).resolve()), Path(tmp))
+        check_corpus(compiler, Path(tmp))
+        check_arguments(compiler, Path(tmp))
