@@ -4234,7 +4234,7 @@ static bool plain_elements(const Iron_Type *t) {
 static bool is_reorder(const Iron_Type *t, const char *m) {
     t = reached(t);
     if (!t || t->kind != IRON_TYPE_ARRAY || !m) return false;
-    if (strcmp(m, "reverse") != 0 && strcmp(m, "sort") != 0 &&
+    if (strcmp(m, "reverse") != 0 && strcmp(m, "sort") != 0 && strcmp(m, "sort_by") != 0 &&
         !(strcmp(m, "insert") == 0 && t->array.is_bounded && t->array.size >= 0))
         return false;
     /* (Of a list or an array, whatever its elements are: a call may hold the

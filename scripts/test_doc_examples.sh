@@ -98,6 +98,23 @@ awk -v workdir="${WORK}/blocks" '
         sub(/[[:space:]]+$/, "", trimmed)
 
         if (in_block == 0) {
+            # A replacement and its released version can share one output
+            # block. Keep the current example through the hidden alternative.
+            if (only_blank_since_iron && trimmed == "<!-- /unreleased -->") next
+            if (only_blank_since_iron && trimmed == "<!-- released:") {
+                alternative = 1
+                next
+            }
+            if (alternative && trimmed == "```released iron") {
+                kind = "released"
+                in_block = 1
+                next
+            }
+            if (alternative && trimmed == "-->") {
+                alternative = 0
+                next
+            }
+            alternative = 0
             if (trimmed ~ /^```/) {
                 tag = trimmed
                 sub(/^```/, "", tag)
@@ -114,7 +131,7 @@ awk -v workdir="${WORK}/blocks" '
                     arg = pending_arg
                 } else if (tag == "output") {
                     # An output block belongs to the iron block that ended
-                    # just before it (blank lines only in between).
+                    # just before it (apart from blank lines and release markers).
                     kind = "output"
                     if (last_iron_block > 0 && only_blank_since_iron) {
                         out_path = workdir "/block_" last_iron_block ".out"
@@ -183,7 +200,7 @@ awk -v workdir="${WORK}/blocks" '
             } else if (kind == "output") {
                 if (out_path != "") close(out_path)
                 only_blank_since_iron = 0
-            } else {
+            } else if (kind != "released") {
                 only_blank_since_iron = 0
             }
             in_block = 0
