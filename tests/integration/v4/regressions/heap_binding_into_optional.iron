@@ -1,0 +1,68 @@
+// A `heap` or an arena binding given to a `T?`: the optional holds a copy of the
+// object, not the handle of its cell (#3880).
+object Plain {
+    var k: Int
+    init(k: Int) { self.k = k }
+    readonly func show() -> String { return "{self.k}" }
+}
+object Text {
+    var k: String
+    init(k: Int) { self.k = "a text too long to lie inside the string itself, {k}" }
+    readonly func show() -> String { return self.k }
+}
+func plain_param(p: Plain?) {
+    if p != null { println("param {p.show()}") }
+}
+func plain_result(k: Int) -> Plain? {
+    val h = heap Plain(k)
+    defer free h
+    return h
+}
+func plain() {
+    val h = heap Plain(70)
+    val a: Plain? = h
+    var b: Plain? = h
+    var c: Plain? = null
+    c = h
+    plain_param(h)
+    free h
+    if a != null { println("val {a.show()}") }
+    if b != null { println("var {b.show()}") }
+    if c != null { println("assigned {c.show()}") }
+    val r = plain_result(4)
+    if r != null { println("result {r.show()}") }
+    val space = Arena(1024)
+    val n = heap(in: space) Plain(6)
+    val d: Plain? = n
+    if d != null { println("arena {d.show()}") }
+}
+func text_param(p: Text?) {
+    if p != null { println("param {p.show()}") }
+}
+func text_result(k: Int) -> Text? {
+    val h = heap Text(k)
+    defer free h
+    return h
+}
+func text() {
+    val h = heap Text(70)
+    val a: Text? = h
+    var b: Text? = h
+    var c: Text? = null
+    c = h
+    text_param(h)
+    free h
+    if a != null { println("val {a.show()}") }
+    if b != null { println("var {b.show()}") }
+    if c != null { println("assigned {c.show()}") }
+    val r = text_result(4)
+    if r != null { println("result {r.show()}") }
+    val space = Arena(1024)
+    val n = heap(in: space) Text(6)
+    val d: Text? = n
+    if d != null { println("arena {d.show()}") }
+}
+func main() {
+    plain()
+    text()
+}
