@@ -617,8 +617,7 @@ def items():
     fine('one_worker', jobs, 'spawn("w") {\n    while true {\n        val x = q.recv()\n        x.put()\n    }\n}', 'sub(q)\nsub(q)', decls=sub)
     fine('one_worker_named', jobs, 'spawn("w") {\n    val x = q.recv()\n    x.put()\n}', 'sub(q)', decls='func sub(q: Channel[shared Job]) {\n    val j = shared Job()\n    j.put()\n    q.send(j)\n}\n')
     ACCEPT['items.only_sends'] = program(B + 'func sub(q: Channel[shared Bx]) { q.send(shared Bx(D(shared Cell(0), 1))) }\n', ch, READS, 'sub(q)', 'println("{await t}")')
-    # (The function is given the value too, and might use it.)
-    OVER['items.sends_that_one'] = program(B + 'func sub(q: Channel[shared Bx], b: shared Bx) { q.send(b) }\n', MADE, ch, READS, 'sub(q, b)', 'println("{await t}")')
+    ACCEPT['items.sends_that_one'] = program(B + 'func sub(q: Channel[shared Bx], b: shared Bx) { q.send(b) }\n', MADE, ch, READS, 'sub(q, b)', 'println("{await t}")')
     ACCEPT['items.ended'] = program(B + go, sent, READS, 'println("{await t}")', 'go(q)')
     ACCEPT['items.numbers'] = program(CELL + 'func go(q: Channel[Int]) -> Int { return q.recv() }\n', 'val q = Channel[Int](1)', 'q.send(1)', READS, 'println("{go(q)}")', 'println("{await t}")')
     # The channel is a parameter, a field or a global, or carries functions:
