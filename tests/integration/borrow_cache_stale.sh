@@ -111,6 +111,42 @@ grep -q 'E0379' plain.txt || { cat plain.txt; fail "locks, uncached: no E0379"; 
 "${IRON}" check > warm.txt 2>&1 && fail "locks: a warm cache kept the answer of before"
 cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "locks: warm and uncached differ"; }
 
+# ── A task of a callee gives up the lock of its object (#3702) ────────────
+# The caller `main` is not edited, and the fact of `go` stays "a task writes a
+# `Cell`", started on the same line: only whether the lock is held changes.
+left_with() {   # $1: what the task of `go` does
+    cat > src/main.iron <<IRON
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Bx {
+    val m: Mutex[shared Cell]
+    init(v: shared Cell) { self.m = Mutex(v) }
+    readonly func put() { self.m.lock().get().v += 1 }
+}
+func of(b: shared Bx) -> threadsafe func() -> Void {
+    return func() { b.put() }
+}
+func go(b: shared Bx, c: shared Cell) {
+    val h = of(b)
+    spawn("left") { $1 }
+}
+func main() {
+    val c = shared Cell(0)
+    val b = shared Bx(shared Cell(0))
+    for i in range(3) { go(b, c) }
+}
+IRON
+}
+left_with "h()"
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "left: the first program was rejected"; }
+left_with "c.v += 1"
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "left, uncached: a write under no lock was accepted"
+grep -q 'E0379' plain.txt || { cat plain.txt; fail "left, uncached: no E0379"; }
+"${IRON}" check > warm.txt 2>&1 && fail "left: a warm cache kept the answer of before"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "left: warm and uncached differ"; }
+
 # ── A function reached through a `val` changes what it does (#1763) ───────
 # `walk` and `main` are not edited. `walk` calls `helper` through a `val`
 # in a loop over `items`; `each` runs what it is given through a `val`

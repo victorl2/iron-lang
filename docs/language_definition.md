@@ -9676,7 +9676,8 @@ the program has ("Values that hide state" below).
   **Many locks.** A lock needs no name when no object is in two of them: an
   engine with a cache behind each of eight locks may be used by any number
   of tasks, and so may the elements of a list of locks. Two accesses, each made
-  with the lock of its object held, are then ordered whichever lock that is. The
+  with the lock of its object held, are then ordered whichever lock that is, also
+  when a function left the task running that makes one of them. The
   program shows it by what it puts in its locks (`Mutex(x)`, `RWLock(x)`,
   `g.set(x)`): each value from which an object of that type is reached is new and has no
   other name. It is made there (`Mutex(shared Cache())`, or by a function that

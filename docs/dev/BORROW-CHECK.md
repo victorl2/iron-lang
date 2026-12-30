@@ -4714,8 +4714,13 @@ numbers: the window of `a.start()` does
 not count an access from another root, and a value declared each turn
 renews. `task-locked(T)` says the lock is the caller's or a global;
 `start_lock` finds which one at the call, and gives none when more than
-one could be meant. `published_once` ends the window in the callee when it
-waits for the task's one signal.
+one could be meant. A lock that no caller can name, inside a function value or an
+interface value that the callee made or was handed, is told by
+`Iron_TaskFact.alone` instead (#3702): each access of the fact is made with the lock
+held that holds the object. `start_uses` gives it to `HolderUse.alone`, and two such
+uses are ordered by the rule for an object in one lock (`lone_use`, below).
+`published_once` ends the window in the callee when it waits for the task's one
+signal.
 
 Refused though correct, as the same code without the callee is: tasks
 kept in a list and all awaited; a call on a value that reaches the object
@@ -4952,6 +4957,14 @@ nothing else reaches (`HiddenRow.held`), then through how many locks
   functions named as values of that type, and of what they may call. No task started
   there, awaited or not, means none is left. The stub of a library in the program, or
   a `drop` or `copy` block that starts a task, makes the answer "it may" for every type.
+- A function that leaves a task running which makes such an access tells its callers so
+  with `alone` set in the task fact (`object_fact`), beside the plain fact of another
+  task that is under no lock. The fact names the type, so the caller asks `lone_named`:
+  no type of the program that the name may stand for is in two locks. The answer needs
+  the whole program, and what a compiled library puts in its locks is not in it. So the
+  text of a summary leaves `alone` out: the stub of a library states the plain fact, and
+  its consumer refuses what it cannot show. (No library can use a lock today: `Mutex`
+  is unknown in one, `E0202`.)
 - Such an access is `shut`: the turns of a parallel `for` that both make one are left
   to the checked modes.
 
@@ -4963,12 +4976,16 @@ a channel, a `copy()`, or is the function that a call returned beside the handle
 captured. A function value that the code does not show, when another lambda of its
 signature (another implementor, for an interface value) reaches the object through two
 locks. A method or a function that leaves a task running which uses such a value,
-called beside another use of it. Two interface values made over one lock. A pool of workers that runs `threadsafe func` jobs from a channel is
+called beside another use of it, when an object of the type may be in two locks. Two
+interface values made over one lock. A pool of workers that runs `threadsafe func` jobs from a channel is
 refused when a job reaches, under a lock, an object that has a handle: two jobs may
 hold one object under two locks. Jobs whose locks hold plain values are not affected.
 
 `inner_lock_matrix.py` (`interfaces`, `functions`) holds the shapes, and
 `thread_fuzz.py --hidden` gives the lock of `--boxed` as a function that captured it.
+The tasks that a call leaves running are in the section `told` of the matrix and in
+`tests/fuzz/left_lock_fuzz.py`: random objects, locks and calls, where the way a program
+is made says whether two uses race, and whether each object is in one lock.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 
