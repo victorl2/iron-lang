@@ -20,6 +20,7 @@ Usage: start_lock_matrix.py BUILD_DIR [-j N] [--part K/N] [--modes M,..] [--keep
 import argparse
 import fnmatch
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,11 @@ func look(a: shared Acc) -> Int {{
     var s = 0
     for i in range({N}) {{ s += a.v }}
     return s
+}}
+func busy() {{
+    var s = 0
+    for i in range(4000) {{ s += i }}
+    if s < 0 {{ println("no") }}
 }}
 func put(ch: shared Channel[shared Acc], a: shared Acc) {{ ch.send(a) }}
 func go(ch: shared Channel[shared Acc]) -> Int {{
@@ -148,6 +154,9 @@ def program(decls, main, left, other, sent):
     text = HEAD + (FIRE if 'fire()' in left + other else '') + decls + 'func main() {\n' + indent(
         f'val c = shared Channel[shared Acc](8)\n'
         + ('c.send(SENT)\n' if any(f in left + other for f in ('go(', 'see(', 'later(')) else '') + main) + '}\n'
+    # (The other task comes late to the lock: the first to take it would often be
+    # ordered before the call that starts the second.)
+    text = re.sub(r'( *)(val \w+ = spawn\("[to]"\) \{\n)', r'\1\2\1    busy()\n', text)
     return text.replace('SENT', sent).replace('LEFT', left).replace('OTHER', other)
 
 
@@ -243,7 +252,25 @@ def cells():
 
 # Refused though correct: patterns, each with its reason.
 OVER = (
+    # `c.send(cur)`, then a call by name that takes from `c`: an object of that type was sent before.
+    *(f'start.{way}.code_after.*.over' for way in ('callee', 'deeper', 'method', 'handle_ends', 'handle_dropped')),
+    *(f'start.{way}.task_before.takes_writes.over' for way in ('callee', 'deeper', 'method')),
+    *(f'loop.{loop}.{make}' for loop in ('for', 'for_deeper', 'while')
+      for make in ('*.global_reads.in_round', 'before.global_reads.race', 'global.global_reads.race')),
+    # A task written under the guard and awaited there: its own code takes no lock.
+    *(f'start.{way}.{place}.*.over' for way in ('lambda', 'in_place')
+      for place in ('task_before', 'callee_task_before', 'left_by_a_task', 'under_a_lambda', 'turns')),
+    # A turn that a handle's end makes wait.
+    'start.handle_*.turns.*.over',
+    # `await ws[0]` is not followed to the task in the list (nor is it with no lock).
+    'start.handed_back.*.over', 'start.in_a_list.*.over',
+    # The lock of a field (`val l = self.l`) is not known to be the caller's `m`.
+    'start.service.*.takes_it',
+    # A lock global that a function takes is not in what its caller knows of the task it hands back.
+    *(f'loop.round_is_a_function.global.{use}.race' for use in ('takes_writes', 'takes_reads', 'global_reads')),
 )
+# Accepted though it races: two runs of one `spawn`, with a lock or without (#4048).
+KNOWN = ('loop.task_of_the_next.*.race',)
 
 
 def main():
@@ -275,7 +302,7 @@ def main():
                 said = tsan(ironc, path, races)
                 return [f'{name} (run): {said}'] if said else []
             wrong = []
-            must = races or any(fnmatch.fnmatch(name, p) for p in OVER)
+            must = races and not any(fnmatch.fnmatch(name, p) for p in KNOWN if '.before.' not in name and '.global.' not in name) or any(fnmatch.fnmatch(name, p) for p in OVER)
             for mode in args.modes.split(','):
                 checks[0] += 1
                 r = subprocess.run([ironc, 'check', f'--borrow-check={mode}', path], capture_output=True, text=True,

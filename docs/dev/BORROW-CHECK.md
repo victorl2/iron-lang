@@ -1421,6 +1421,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/received_places_matrix.py` (`test_received_places_matrix_1`, `_2`) | an object that a callee takes out of a channel (#3968), where the other side is another turn of a parallel `for`, a task that a callee starts, or code that has the object as a parameter: 1122 programs, by where the two meet, how it is taken, which side writes and whether the object is the same, in every mode, with the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/sent_every_turn_matrix.py` (`test_sent_every_turn_matrix`) | one object that every turn of a loop sends (#4005): 180 programs, by the place that is sent, the way it is sent and the loop; the correct twins, where the turn, a method or a callee puts another object there; stages that receive an object and send it on; a channel in a value with no name; the correct ones that are still refused and the ways that are still accepted (#4026); `--tsan` runs each |
 | `tests/integration/global_lock_matrix.py` (`test_global_lock_matrix_1`, `_2`) | an object that a global leads to and that is in a lock too (#3972), a lock that the function made or one of a global: 2,633 programs, by how the object gets into the lock, how the lock is reached, what is done with the object and where the two sides stand (a task and the code beside it, two tasks, turns, a task that a callee leaves running, gives back or waits for), with the ways an object could get out of a lock global; correct twins of each and the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
+| `tests/integration/start_lock_matrix.py` (`test_start_lock_matrix`) | a lock that both sides take and that orders nothing (#4028): it is held only while a call starts a task, or each round of a loop makes another one: 908 programs, by how the task is started, where the other side stands, what the two do, the loop and how its lock comes to be; correct twins of each, the correct ones that are still refused, and one shape that is still accepted (#4048); `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -5004,6 +5005,34 @@ object of its type that the code names (#1318, by the type); an object of its ow
 lock that is in a list, or that a callee fills,
 when a handle to the other global's object is copied somewhere; a lock made in the
 place where it is used, given to a call.
+
+### A lock that is not held, or is another one (#4028)
+
+    if true { val k = m.lock()  bg(c) }          -- the task that `bg` starts runs on
+    for i in range(2) { val m = shared Mutex(0)  .. spawn .. m.lock() ..  }
+
+`uses_meet` takes two uses for ordered when both have one lock. Two of the locks were not
+what the other side has.
+
+**A lock held around a call** (`locks_at`) is held for what the call does itself. The
+uses that the summary of the callee gives have what its tasks do among them, and these run
+on when the guard has ended. So a call with a lock around it is read once more for the tasks
+it leaves (`left_uses`), from the `Left` facts of the callee, with only the locks that the
+task takes itself. These facts are complete when `check_calls` has come to its end: the
+functions that have such a call are then read again (`check_after`), and the loop goes on while that
+finds something for their callers. The lock counts for the task too when it is over before
+the guard ends (`held_to_the_end`): every node of its window is in the block of the guard, and
+the window does not come round to the guard again (`val w = bg(c)  await w`), or its handle is
+a local of that block, or what a statement leaves, whose end waits.
+
+**A lock that a round makes** has the name of the one before it. The window of the task says
+where one of its locks may have been declared again since it started (`Iron_LockRenewed`, from
+the `Renewal` of the rule for `shared` handles, #3703), and a use there has it no longer
+(`drop_renewed`).
+
+**Refused though correct**, each a line of `OVER` in the matrix: a task under the guard whose
+handle is awaited out of a list or an optional, which is not followed with no lock either; a
+task that takes the lock by a field of the caller's object (`val l = self.l`).
 
 ### One object, every turn (#4005)
 

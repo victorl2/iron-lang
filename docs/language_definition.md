@@ -9580,7 +9580,11 @@ the program has ("Values that hide state" below).
   the handle names: `val same = slot`, `slot.weak()`, the field of an object
   made by `App(slot)` when `App` has no `init` of its own. A method called on
   a value, or a function given one, takes the lock the value holds when its
-  type has one `val` path to a lock of that type. An access under a lock is
+  type has one `val` path to a lock of that type. A lock that is held around
+  a call orders what the call does, not a task that it leaves running past the end of
+  the guard: that task takes the lock itself, or is awaited while the guard is
+  held. A lock that a loop makes on each round is another lock on each, and orders
+  no two of them. An access under a lock is
   not ordered against a use of the object by a name outside the lock, or
   under another lock: beside a task that reads `cell`, `slot.put()` is
   `E0379` when what `slot.m` holds may have a handle to `cell`. Nor is it ordered
