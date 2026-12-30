@@ -1,0 +1,2399 @@
+-- sqlite.iron -- Database: SQLite 3 database files, read by an engine
+-- written in Iron (manual 9.19). Experimental: the interface may change.
+--
+--   import sqlite
+--
+--   func total(path: String) -> Result[Float, DbError] {
+--       val db = try Database.open(path)
+--       var rows = try db.scan("trades")
+--       var sum = 0.0
+--       while try rows.next() { sum += try rows.float_or(3, 0.0) }
+--       return Result.Ok(sum)
+--   }
+--
+-- This is not the SQLite library and holds none of its code: it follows
+-- the published description of the file format. What there is today reads
+-- the tables and indexes of a file, row by row or with SELECT statements
+-- (sqlite_sql.iron); there is no writing yet (#3381).
+--
+-- A file that another program writes is read under SQLite's own locks, so
+-- a scan sees one state of the database from its first row to its last.
+-- Nothing in a file is trusted: a number that points somewhere is checked
+-- before it is followed, and a damaged file is DbError.Corrupt, never a
+-- stop and never a row made up. A value that is damaged and still well
+-- formed cannot be told from a good one: the format has no checksums.
+--
+-- Inside, a SqlitePager holds pages of the file in one buffer, a DbRows
+-- walks one B-tree, and the schema is read from the statements kept in the
+-- file. Everything the views of the buffer need is given as an offset, as
+-- a view cannot be kept in a field.
+
+-- Why an operation on a database failed.
+enum DbError {
+    -- The file operation under it failed.
+    Io(IOError),
+    -- The file is not an SQLite 3 database (or it is encrypted).
+    NotADatabase(String),
+    -- The file breaks the rules of the format: the page (0 when it is no
+    -- single page) and what is wrong with it.
+    Corrupt(Int, String),
+    -- Something SQLite allows and this library does not read; the text
+    -- says what.
+    Unsupported(String),
+    -- A program stopped while it was writing, and this file beside the
+    -- database, a journal or a log, holds what is needed to make it whole.
+    -- Opening the database once with a program that writes repairs it.
+    NeedsRecovery(String),
+    -- Another connection is writing the database. Trying again later is
+    -- the answer.
+    Busy,
+    -- The database was closed.
+    Closed,
+    -- There is no table, or no index, of this name.
+    NotFound(String),
+    -- The statement is no SQL that can be read: the byte of it where that
+    -- shows (0 when it is no single place), and what is wrong.
+    Syntax(Int, String),
+    -- The statement or a value of it is larger than the limit named here.
+    TooLarge(String, Int),
+    -- The statement could not go on, as SQLite's could not: a sum of
+    -- integers that leaves their range, for one.
+    Failed(String),
+    -- The value of the column is not what was asked for: the name of the
+    -- column and what it holds.
+    WrongType(String, String),
+}
+
+-- A value as the file stores it. A Blob is a String of any bytes, as
+-- binary data is everywhere in the standard library.
+enum DbValue {
+    Null,
+    Int(Int),
+    Float(Float),
+    Text(String),
+    Blob(String),
+}
+
+-- What a column makes of the values that are stored in it (SQLite's
+-- "type affinity", which follows from the declared type).
+enum DbAffinity {
+    Integer,
+    Real,
+    Numeric,
+    Text,
+    Blob,
+}
+
+-- A column of a table.
+object DbColumn {
+    val name: String
+    -- The type as it was declared, "" when there is none.
+    val declared: String
+    val affinity: DbAffinity
+    val not_null: Bool
+    -- How texts of it are compared: "BINARY", "NOCASE", "RTRIM", or the
+    -- name that is written there.
+    val collation: String
+    -- The place in the primary key, from 1 on; 0 when it is no part of it.
+    val key: Int
+    -- The value of the column in a row that was stored before the column
+    -- was added.
+    val default: DbValue
+    -- What `default` cannot hold, "" when nothing is missing.
+    val default_unread: String
+    -- Where the value lies in the stored row; -1: it is the rowid; -2: it
+    -- is computed and not stored.
+    val field: Int
+}
+
+-- A table of the database.
+object DbTable {
+    val name: String
+    val columns: [DbColumn]
+    -- The statement that made it.
+    val sql: String
+    -- The rows are ordered by the primary key and have no rowid.
+    val without_rowid: Bool
+    val root: Int
+}
+
+-- An index of the database. The indexes SQLite makes for a UNIQUE or
+-- PRIMARY KEY have no statement (`sql` is "").
+object DbIndex {
+    val name: String
+    val table: String
+    val sql: String
+    val root: Int
+}
+
+-- ── Numbers of the format ────────────────────────────────────────────────
+
+//iron:caps none
+func __sqlite_be16(b: Bytes, at: Int) -> Int {
+    return Int(b[at]) << 8 | Int(b[at + 1])
+}
+
+//iron:caps none
+func __sqlite_be32(b: Bytes, at: Int) -> Int {
+    return Int(b[at]) << 24 | Int(b[at + 1]) << 16 | Int(b[at + 2]) << 8 | Int(b[at + 3])
+}
+
+-- A number of 1 to 9 bytes, 7 bits in each and 8 in the ninth, and how
+-- many bytes it takes: 0 when it does not end before `stop`.
+//iron:caps none
+func __sqlite_varint(b: Bytes, at: Int, stop: Int) -> (Int, Int) {
+    if at < 0 or at >= stop { return (0, 0) }
+    val first = Int(b[at])
+    if first < 128 { return (first, 1) }
+    var bits = UInt(first & 127)
+    var i = 1
+    while i < 9 {
+        if at + i >= stop { return (0, 0) }
+        val byte = UInt(b[at + i])
+        if i == 8 { return (Int.from_bits(bits << 8 | byte), 9) }
+        bits = bits << 7 | (byte & 127)
+        i += 1
+        if byte < 128 { return (Int.from_bits(bits), i) }
+    }
+    return (0, 0)
+}
+
+-- The first of the `count` cells of a table page whose rowid is not below
+-- `rowid`, and whether it is that rowid. The pointers of the cells begin at
+-- `heads`. (-1, false) when a cell is damaged.
+//iron:caps none
+func __sqlite_find_rowid(page: Bytes, heads: Int, count: Int, leaf: Bool, rowid: Int) -> (Int, Bool) {
+    val usable = page.len()
+    var low = 0
+    var high = count
+    var exact = false
+    while low < high {
+        val middle = (low + high) >> 1
+        val pointer = heads + 2 * middle
+        var at = Int(page[pointer]) << 8 | Int(page[pointer + 1])
+        if at < heads or at >= usable { return (-1, false) }
+        if leaf {
+            var skip = 1
+            if page[at] >= 128 {
+                val (size, wide) = __sqlite_varint(page, at, usable)
+                skip = wide
+                if skip == 0 { return (-1, false) }
+            }
+            at += skip
+        } else {
+            at += 4
+        }
+        -- (most rowids take one to three bytes; behind the page are zeros,
+        -- and a number that runs into them is left to __sqlite_varint)
+        if at >= usable { return (-1, false) }
+        val word = Int.from_bits(UInt(page.load_u64_le_or(at, 0)))
+        var key = word & 127
+        if (word & 128) != 0 {
+            if (word & 32768) == 0 and at + 2 <= usable {
+                key = key << 7 | word >> 8 & 127
+            } elif (word & 8388608) == 0 and at + 3 <= usable {
+                key = key << 14 | (word >> 8 & 127) << 7 | word >> 16 & 127
+            } else {
+                val (long, wide) = __sqlite_varint(page, at, usable)
+                if wide == 0 { return (-1, false) }
+                key = long
+            }
+        }
+        if key < rowid { low = middle + 1 } else {
+            high = middle
+            exact = key == rowid
+        }
+    }
+    return (low, exact and low < count)
+}
+
+-- The bytes a value of this serial type takes; -1 for the two types no
+-- file may hold.
+//iron:caps none
+func __sqlite_type_size(kind: Int) -> Int {
+    if kind >= 12 { return (kind - 12) / 2 }
+    if kind <= 4 { return kind }
+    if kind == 5 { return 6 }
+    if kind <= 7 { return 8 }
+    if kind <= 9 { return 0 }
+    return -1
+}
+
+-- The integer of serial type 1 to 6 at `at`.
+//iron:caps none
+func __sqlite_int(b: Bytes, at: Int, size: Int) -> Int {
+    var bits = UInt(b[at])
+    if bits >= 128 { bits = bits | ~UInt(255) }
+    for i in range(size - 1) { bits = bits << 8 | UInt(b[at + 1 + i]) }
+    return Int.from_bits(bits)
+}
+
+//iron:caps none
+func __sqlite_float(b: Bytes, at: Int) -> Float {
+    var bits = UInt64(0)
+    for i in range(8) { bits = bits << 8 | UInt64(b[at + i]) }
+    return Float.from_bits(bits)
+}
+
+//iron:caps none
+func __sqlite_string(b: Bytes) -> String {
+    var out = StringBuilder.with_capacity(b.len())
+    out.push_bytes(b)
+    return out.finish()
+}
+
+-- Names are the same when they differ only in the case of ASCII letters.
+//iron:caps none
+func __sqlite_same_name(a: String, b: String) -> Bool {
+    if a.byte_len() != b.byte_len() { return false }
+    return __sqlite_word_is(a.bytes(), b.bytes())
+}
+
+//iron:caps none
+func __sqlite_word_is(a: Bytes, b: Bytes) -> Bool {
+    if a.len() != b.len() { return false }
+    for i in range(a.len()) {
+        var x = a[i]
+        var y = b[i]
+        if x >= 65 and x <= 90 { x = x + 32 }
+        if y >= 65 and y <= 90 { y = y + 32 }
+        if x != y { return false }
+    }
+    return true
+}
+
+-- Whether `text` holds `part`, given in small letters, in any case.
+//iron:caps none
+func __sqlite_has_part(text: Bytes, part: Bytes) -> Bool {
+    for from in range(max(0, text.len() - part.len() + 1)) {
+        if __sqlite_word_is(text.slice(from, from + part.len()), part) { return true }
+    }
+    return false
+}
+
+//iron:caps none
+func __sqlite_affinity(declared: String) -> DbAffinity {
+    val text = declared.bytes()
+    if __sqlite_has_part(text, "int") { return DbAffinity.Integer }
+    if __sqlite_has_part(text, "char") or __sqlite_has_part(text, "clob") or __sqlite_has_part(text, "text") {
+        return DbAffinity.Text
+    }
+    if text.len() == 0 or __sqlite_has_part(text, "blob") { return DbAffinity.Blob }
+    if __sqlite_has_part(text, "real") or __sqlite_has_part(text, "floa") or __sqlite_has_part(text, "doub") {
+        return DbAffinity.Real
+    }
+    return DbAffinity.Numeric
+}
+
+-- ── The pages of the file ────────────────────────────────────────────────
+
+-- SQLite's lock bytes. No page is ever stored there.
+val __SQLITE_PENDING = 1073741824
+val __SQLITE_RESERVED = 1073741825
+val __SQLITE_SHARED = 1073741826
+val __SQLITE_SHARED_LEN = 510
+
+-- A B-tree of more levels than this is damaged: with the smallest pages a
+-- file of the largest size needs fewer.
+val __SQLITE_MAX_DEPTH = 40
+
+-- A view: its name, and the statement that made it.
+object SqliteView {
+    val name: String
+    val sql: String
+}
+
+-- One column of an index as it is written: "" is an expression, and a
+-- `collation` of "" the one of the column.
+object SqliteKeyPart {
+    val name: String
+    val collation: String
+    val reversed: Bool
+}
+
+-- The columns of a UNIQUE or PRIMARY KEY of a table.
+object SqliteUnique {
+    val parts: [SqliteKeyPart]
+    val primary: Bool
+}
+
+-- An order in which rows can be looked up: that of an index, or (`own`)
+-- that of a table without rowid.
+object SqliteKey {
+    val name: String
+    val table: Int
+    val root: Int
+    val own: Bool
+    -- For each part the number of the column in its table, whether it goes
+    -- down, and its collation (numbers of sqlite_sql.iron).
+    val columns: [Int]
+    val reversed: [Bool]
+    val collations: [Int]
+}
+
+patch object SqliteKey {
+    readonly func says_same(other: SqliteKey) -> Bool {
+        if self.columns.len() != other.columns.len() { return false }
+        for i in range(self.columns.len()) {
+            if self.columns[i] != other.columns[i] or self.collations[i] != other.collations[i] { return false }
+        }
+        return true
+    }
+}
+
+-- What entries of an index are compared with. `after`: the place behind
+-- all entries that begin with `cells`, and not the first of them.
+object SqliteProbe {
+    val cells: [SqliteCell]
+    val collations: [Int]
+    val reversed: [Bool]
+    val after: Bool
+}
+
+-- The pages of one open database. `mem` is the page cache, slot after slot
+-- of `page_size` bytes; for a database that is in memory as a whole it is
+-- the database, and page n is slot n - 1.
+nocopy object SqlitePager {
+    val path: String
+    var file: shared FileHandle?
+    val whole: Bool
+    -- Nobody writes the file (the program said so): no locks.
+    val immutable: Bool
+    var closed: Bool
+
+    -- What the first page says. `header` is its first 100 bytes, or empty
+    -- for an empty database.
+    var header: [UInt8]
+    var file_size: Int
+    var page_size: Int
+    var usable: Int
+    var page_count: Int
+
+    var mem: [UInt8]
+    var slot_limit: Int
+    -- Of each slot: the page in it (0: none), how many readers rely on it,
+    -- whether it was used since the clock hand passed, and the next slot
+    -- with the same hash (-1: none).
+    var slot_page: [Int]
+    var slot_pins: [Int]
+    var slot_used: [Bool]
+    var slot_next: [Int]
+    -- The first slot of each hash, -1 for none. Its length is a power of 2.
+    var bucket: [Int]
+    var hand: Int
+
+    -- The scans that are open. The lock is held while there is one.
+    var readers: Int
+    var tables: [DbTable]
+    var indexes: [DbIndex]
+    var keys: [SqliteKey]
+    var views: [SqliteView]
+    var schema_read: Bool
+    -- SQLite counts the changes of the schema; this is its number.
+    var schema_version: Int
+
+    init(path: String, file: shared FileHandle?, immutable: Bool) {
+        self.path = path
+        self.file = file
+        self.whole = file == null
+        self.immutable = immutable
+        self.closed = false
+        self.header = []
+        self.file_size = -1
+        self.page_size = 4096
+        self.usable = 4096
+        self.page_count = 0
+        self.mem = []
+        self.slot_limit = 2048
+        self.slot_page = []
+        self.slot_pins = []
+        self.slot_used = []
+        self.slot_next = []
+        self.bucket = fill(64, -1)
+        self.hand = 0
+        self.readers = 0
+        self.tables = []
+        self.indexes = []
+        self.keys = []
+        self.views = []
+        self.schema_read = false
+        self.schema_version = 0
+    }
+}
+
+patch object SqlitePager {
+    readonly func _io(error: IOError) -> DbError {
+        return match error {
+            IOError.Closed(_) -> DbError.Closed
+            else -> DbError.Io(error)
+        }
+    }
+
+    -- Whether the file `path` + `suffix` holds changes a program left
+    -- behind when it stopped. A journal of zeros is one that was used.
+    func _left_behind(suffix: String) -> Result[Bool, DbError] {
+        match FileHandle.open("{self.path}{suffix}", OpenMode.Read) {
+            Result.Ok(f) -> {
+                var first: [UInt8] = [0]
+                match f.read_into(first.view_mut()) {
+                    Result.Ok(n) -> { return Result.Ok(n == 1 and first[0] != 0) }
+                    Result.Err(e) -> { return Result.Err(DbError.Io(e)) }
+                }
+            }
+            Result.Err(e) -> {
+                match e {
+                    IOError.NotFound(_) -> { return Result.Ok(false) }
+                    else -> { return Result.Err(DbError.Io(e)) }
+                }
+            }
+        }
+    }
+
+    -- SQLite's way to a shared lock: the pending byte is held for a moment
+    -- so that a writer who waits for the readers to leave gets no new ones.
+    func _lock(file: shared FileHandle) -> Result[Void, DbError] {
+        var got = false
+        match file.try_lock_shared(__SQLITE_PENDING, 1) {
+            Result.Ok(yes) -> { got = yes }
+            Result.Err(e) -> { return Result.Err(self._io(e)) }
+        }
+        if not got { return Result.Err(DbError.Busy) }
+        val shared_lock = file.try_lock_shared(__SQLITE_SHARED, __SQLITE_SHARED_LEN)
+        val given_back = file.unlock(__SQLITE_PENDING, 1)
+        match shared_lock {
+            Result.Ok(yes) -> { got = yes }
+            Result.Err(e) -> { return Result.Err(self._io(e)) }
+        }
+        if not got { return Result.Err(DbError.Busy) }
+        match given_back {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> {
+                self._unlock()
+                return Result.Err(self._io(e))
+            }
+        }
+        return Result.Ok()
+    }
+
+    -- A lock that is not given back keeps writers out until the file is
+    -- closed: nothing is lost by it, and there is nobody to tell.
+    func _unlock() {
+        val file = self.file
+        if file != null and not self.immutable {
+            val _ = file.unlock(__SQLITE_SHARED, __SQLITE_SHARED_LEN)
+        }
+    }
+
+    -- One more reader. The first takes the lock and looks whether the file
+    -- is the one the cache knows.
+    func begin() -> Result[Void, DbError] {
+        if self.closed { return Result.Err(DbError.Closed) }
+        if self.readers > 0 {
+            self.readers += 1
+            return Result.Ok()
+        }
+        val file = self.file
+        if file != null and not self.immutable { try self._lock(file) }
+        match self._look() {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> {
+                self._unlock()
+                return Result.Err(e)
+            }
+        }
+        self.readers = 1
+        return Result.Ok()
+    }
+
+    func end() {
+        self.readers -= 1
+        if self.readers == 0 { self._unlock() }
+    }
+
+    func _look() -> Result[Void, DbError] {
+        var fresh: [UInt8] = fill(100, UInt8(0))
+        var size = 0
+        val file = self.file
+        if file == null {
+            size = self.mem.len()
+            if self.file_size == size { return Result.Ok() }
+            val n = min(100, size)
+            fresh.view_mut().slice(0, n).copy_from(self.mem.view().slice(0, n))
+        } else {
+            -- A writer that is at work holds the reserved lock, and with a
+            -- reader here it does not touch the file before it is done.
+            -- Without it the journal belongs to nobody who is alive.
+            if try self._left_behind("-journal") {
+                var writing = false
+                if not self.immutable {
+                    match file.is_locked(__SQLITE_RESERVED, 1) {
+                        Result.Ok(yes) -> { writing = yes }
+                        Result.Err(e) -> { return Result.Err(self._io(e)) }
+                    }
+                }
+                -- (the writer may have ended between the two looks)
+                if not writing and try self._left_behind("-journal") {
+                    return Result.Err(DbError.NeedsRecovery("{self.path}-journal"))
+                }
+            }
+            match file.size() {
+                Result.Ok(n) -> { size = n }
+                Result.Err(e) -> { return Result.Err(self._io(e)) }
+            }
+            match file.read_into_at(0, fresh.view_mut()) {
+                Result.Ok(_) -> {}
+                Result.Err(e) -> { return Result.Err(self._io(e)) }
+            }
+        }
+        if size == self.file_size and self.header.view().equals(fresh.view()) { return Result.Ok() }
+        self._forget()
+        try self._adopt(fresh.view(), size)
+        self.header = fresh.take()
+        self.file_size = size
+        return Result.Ok()
+    }
+
+    -- Nothing read before counts any longer.
+    func _forget() {
+        self.file_size = -1
+        self.schema_read = false
+        self.tables = []
+        self.views = []
+        self.indexes = []
+        self.keys = []
+        self.slot_page = []
+        self.slot_pins = []
+        self.slot_used = []
+        self.slot_next = []
+        self.bucket = fill(64, -1)
+        self.hand = 0
+        if not self.whole { self.mem.clear() }
+    }
+
+    -- Takes the numbers of the first 100 bytes of a file of `size` bytes.
+    func _adopt(head: Bytes, size: Int) -> Result[Void, DbError] {
+        if size == 0 {
+            self.page_count = 0
+            return Result.Ok()
+        }
+        if size < 100 or not head.slice(0, 16).equals("SQLite format 3\0") {
+            return Result.Err(DbError.NotADatabase(self.path))
+        }
+        var page_size = __sqlite_be16(head, 16)
+        if page_size == 1 { page_size = 65536 }
+        if page_size < 512 or (page_size & (page_size - 1)) != 0 {
+            return Result.Err(DbError.NotADatabase(self.path))
+        }
+        val usable = page_size - Int(head[20])
+        if usable < 480 { return Result.Err(DbError.Corrupt(1, "a page of {page_size} bytes with {head[20]} reserved")) }
+        if head[21] != 64 or head[22] != 32 or head[23] != 32 {
+            return Result.Err(DbError.Corrupt(1, "the payload fractions are not 64, 32 and 32"))
+        }
+        if head[19] > 2 { return Result.Err(DbError.Unsupported("a file of format version {head[19]}")) }
+        if head[19] == 2 or head[18] == 2 {
+            if not self.whole and not self.immutable {
+                return Result.Err(DbError.Unsupported("a database in write-ahead mode, unless it is opened with open_immutable"))
+            }
+            if not self.whole and try self._left_behind("-wal") {
+                return Result.Err(DbError.NeedsRecovery("{self.path}-wal"))
+            }
+        }
+        val schema_format = __sqlite_be32(head, 44)
+        if schema_format > 4 { return Result.Err(DbError.Unsupported("schema format {schema_format}")) }
+        val encoding = __sqlite_be32(head, 56)
+        if encoding == 2 or encoding == 3 { return Result.Err(DbError.Unsupported("a database whose text is UTF-16")) }
+        if encoding > 3 { return Result.Err(DbError.Corrupt(1, "text encoding {encoding}")) }
+        val there = size / page_size
+        -- The count in the header holds only when the program that wrote
+        -- the file last knew of it.
+        var count = __sqlite_be32(head, 28)
+        if count == 0 or __sqlite_be32(head, 24) != __sqlite_be32(head, 92) { count = there }
+        if count > there {
+            return Result.Err(DbError.Corrupt(0, "the file has {there} pages and says it has {count}"))
+        }
+        if count == 0 { return Result.Err(DbError.Corrupt(0, "the file is shorter than one page")) }
+        self.page_size = page_size
+        self.usable = usable
+        self.page_count = count
+        return Result.Ok()
+    }
+
+    -- The slot with page `page` in it, which stays there until `release`.
+    func fetch(page: Int) -> Result[Int, DbError] {
+        if page < 1 or page > self.page_count {
+            return Result.Err(DbError.Corrupt(0, "page {page} is named and the database has {self.page_count}"))
+        }
+        if self.whole { return Result.Ok(page - 1) }
+        var slot = self.bucket[page & (self.bucket.len() - 1)]
+        while slot >= 0 {
+            if self.slot_page[slot] == page {
+                self.slot_pins[slot] += 1
+                self.slot_used[slot] = true
+                return Result.Ok(slot)
+            }
+            slot = self.slot_next[slot]
+        }
+        return self._load(page)
+    }
+
+    -- The rows on the leaves below the inner page in `slot`, from its child
+    -- `step` on, and the first child that is not a sound leaf of a table, or
+    -- one behind the last.
+    func _count_leaves(slot: Int, heads: Int, count: Int, step: Int) -> Result[(Int, Int), DbError] {
+        val base = slot * self.page_size
+        var rows = 0
+        for child in range(count + 1 - step) {
+            var at = heads - 4
+            if step + child < count {
+                at = __sqlite_be16(self.mem.view(), base + heads + 2 * (step + child))
+                if at < heads or at + 4 > self.usable { return Result.Ok((rows, step + child)) }
+            }
+            val page = __sqlite_be32(self.mem.view(), base + at)
+            if page < 2 or page > self.page_count { return Result.Ok((rows, step + child)) }
+            val leaf = try self.fetch(page)
+            val head = Int.from_bits(UInt(self.mem.view().load_u64_le_or(leaf * self.page_size, 0)))
+            self.release(leaf)
+            val cells = (head >> 24 & 255) << 8 | head >> 32 & 255
+            if (head & 255) != 13 or 8 + 2 * cells > self.usable { return Result.Ok((rows, step + child)) }
+            rows += cells
+        }
+        return Result.Ok((rows, count + 1))
+    }
+
+    func release(slot: Int) {
+        if self.whole { return }
+        assert(self.slot_pins[slot] > 0, "sqlite: a page is given back twice")
+        self.slot_pins[slot] -= 1
+    }
+
+    -- Reads `page` into a slot that is free, new, or not in use.
+    func _load(page: Int) -> Result[Int, DbError] {
+        if self.closed { return Result.Err(DbError.Closed) }
+        val slot = self._free_slot()
+        val at = slot * self.page_size
+        var got = 0
+        val file = self.file
+        if file == null { return Result.Err(DbError.Closed) }
+        match file.read_into_at((page - 1) * self.page_size, self.mem.view_mut().slice(at, at + self.page_size)) {
+            Result.Ok(n) -> { got = n }
+            Result.Err(e) -> { return Result.Err(self._io(e)) }
+        }
+        if got != self.page_size { return Result.Err(DbError.Corrupt(page, "the file ends inside the page")) }
+        val hash = page & (self.bucket.len() - 1)
+        self.slot_page[slot] = page
+        self.slot_pins[slot] = 1
+        self.slot_used[slot] = true
+        self.slot_next[slot] = self.bucket[hash]
+        self.bucket[hash] = slot
+        return Result.Ok(slot)
+    }
+
+    -- A slot with no page in it. Pages in use are never put out: when all
+    -- are, the cache grows past its limit.
+    func _free_slot() -> Int {
+        val count = self.slot_page.len()
+        if count >= self.slot_limit {
+            for tries in range(2 * count) {
+                val slot = self.hand
+                self.hand = (slot + 1) % count
+                if self.slot_pins[slot] != 0 { continue }
+                if self.slot_used[slot] {
+                    self.slot_used[slot] = false
+                    continue
+                }
+                self._unhash(slot)
+                return slot
+            }
+        }
+        val _ = self.mem.spare(self.page_size)
+        self.mem.commit(self.page_size)
+        self.slot_page.push(0)
+        self.slot_pins.push(0)
+        self.slot_used.push(false)
+        self.slot_next.push(-1)
+        if count + 1 > self.bucket.len() {
+            self.bucket = fill(self.bucket.len() * 4, -1)
+            for slot in range(count) {
+                if self.slot_page[slot] == 0 { continue }
+                val hash = self.slot_page[slot] & (self.bucket.len() - 1)
+                self.slot_next[slot] = self.bucket[hash]
+                self.bucket[hash] = slot
+            }
+        }
+        return count
+    }
+
+    func _unhash(slot: Int) {
+        val page = self.slot_page[slot]
+        if page == 0 { return }
+        val hash = page & (self.bucket.len() - 1)
+        if self.bucket[hash] == slot {
+            self.bucket[hash] = self.slot_next[slot]
+        } else {
+            var before = self.bucket[hash]
+            while self.slot_next[before] != slot { before = self.slot_next[before] }
+            self.slot_next[before] = self.slot_next[slot]
+        }
+        self.slot_page[slot] = 0
+        self.slot_next[slot] = -1
+    }
+}
+
+-- ── Walking a B-tree ─────────────────────────────────────────────────────
+
+-- The rows of a table, or the entries of an index, one at a time: `next`
+-- moves to the next one and says whether there is one, and the other
+-- methods read the row it is on. While it lives other programs cannot
+-- write the database, so let it end when it is done.
+nocopy object DbRows {
+    val pager: shared SqlitePager
+    val columns: [DbColumn]
+    val root: Int
+    -- An index, or a table without rowid: the rows are the keys.
+    val keyed: Bool
+    -- It took the read lock for itself, and gives it back at its end.
+    val counted: Bool
+
+    -- The way from the root to where the scan is. Of each level: the slot
+    -- of its page, the page, how many cells it has, where its cell
+    -- pointers start, whether it is a leaf, and the next step in it: a
+    -- cell of a leaf, a child of a table's inner page, and in an index's
+    -- inner page child 0, cell 0, child 1, cell 1 and so on.
+    var depth: Int
+    var slots: [Int]
+    var pages: [Int]
+    var counts: [Int]
+    var heads: [Int]
+    var leafs: [Bool]
+    var steps: [Int]
+
+    var started: Bool
+    var on_row: Bool
+    -- Pages entered since the scan started. Each belongs to one place of
+    -- the tree, so more of them than the file has is a loop.
+    var entered: Int
+    var has_last: Bool
+    var last_rowid: Int
+
+    -- The row: where its record lies in the page cache, how many bytes of
+    -- it lie there, how many it has, and the first page with the rest.
+    var at: Int
+    var local: Int
+    var size: Int
+    var rest: Int
+    -- The whole record, once something in the rest was asked for.
+    var spill: [UInt8]
+    var spilled: Bool
+
+    -- What has been read of its header: the type of each value and where
+    -- it starts in the record.
+    var types: [Int]
+    var starts: [Int]
+    var header_at: Int
+    var header_end: Int
+    var body_at: Int
+
+    -- (`pager.begin` has been called; the end of the object ends it)
+    init(pager: shared SqlitePager, columns: [DbColumn], root: Int, keyed: Bool, counted: Bool) {
+        self.pager = pager
+        self.columns = columns.copy()
+        self.root = root
+        self.keyed = keyed
+        self.counted = counted
+        self.depth = 0
+        self.slots = fill(__SQLITE_MAX_DEPTH, 0)
+        self.pages = fill(__SQLITE_MAX_DEPTH, 0)
+        self.counts = fill(__SQLITE_MAX_DEPTH, 0)
+        self.heads = fill(__SQLITE_MAX_DEPTH, 0)
+        self.leafs = fill(__SQLITE_MAX_DEPTH, false)
+        self.steps = fill(__SQLITE_MAX_DEPTH, 0)
+        self.started = false
+        self.on_row = false
+        self.entered = 0
+        self.has_last = false
+        self.last_rowid = 0
+        self.at = 0
+        self.local = 0
+        self.size = 0
+        self.rest = 0
+        self.spill = []
+        self.spilled = false
+        self.types = []
+        self.starts = []
+        self.header_at = 0
+        self.header_end = -1
+        self.body_at = 0
+    }
+
+    drop {
+        while self.depth > 0 { self._pop() }
+        if self.counted { self.pager.end() }
+    }
+}
+
+-- The error of the column `name` that holds `value`, which is not what was
+-- asked for.
+//iron:caps none
+func __sqlite_wrong_type(name: String, value: DbValue) -> DbError {
+    return DbError.WrongType(name, match value {
+        DbValue.Null -> "NULL"
+        DbValue.Int(_) -> "an integer"
+        DbValue.Float(_) -> "a float"
+        DbValue.Text(_) -> "a text"
+        DbValue.Blob(_) -> "a blob"
+    })
+}
+
+patch object DbRows {
+    -- Moves to the next row; false after the last one.
+    func next() -> Result[Bool, DbError] {
+        self._leave_row()
+        if not self.started {
+            self.started = true
+            if self.root == 0 { return Result.Ok(false) }
+            try self._enter(self.root)
+        }
+        while self.depth > 0 {
+            val top = self.depth - 1
+            val step = self.steps[top]
+            if self.leafs[top] {
+                if step < self.counts[top] {
+                    self.steps[top] = step + 1
+                    try self._take_cell(top, step)
+                    return Result.Ok(true)
+                }
+            } elif self.keyed {
+                if step <= 2 * self.counts[top] {
+                    self.steps[top] = step + 1
+                    if (step & 1) == 1 {
+                        try self._take_cell(top, step >> 1)
+                        return Result.Ok(true)
+                    }
+                    try self._enter(self._child(top, step >> 1))
+                    continue
+                }
+            } elif step <= self.counts[top] {
+                self.steps[top] = step + 1
+                try self._enter(self._child(top, step))
+                continue
+            }
+            self._pop()
+        }
+        return Result.Ok(false)
+    }
+
+    -- Moves to the row with this rowid and says whether there is one.
+    -- Either way `next` goes on from there, with the first row after it.
+    -- Rows of an index and of a table without rowid have none: a panic.
+    func seek(rowid: Int) -> Result[Bool, DbError] {
+        assert(not self.keyed, "DbRows.seek on rows that have no rowid")
+        if not try self._find(rowid) { return Result.Ok(false) }
+        val top = self.depth - 1
+        val cell = self.steps[top]
+        self.steps[top] = cell + 1
+        try self._take_cell(top, cell)
+        return Result.Ok(true)
+    }
+
+    -- Goes before the first row whose rowid is not below `rowid`, or to the
+    -- end of the leaf where it would be; true when it is the row itself.
+    func _find(rowid: Int) -> Result[Bool, DbError] {
+        if self.depth > 0 and self.leafs[self.depth - 1] {
+            -- it can be on the same leaf as the row before
+            val top = self.depth - 1
+            val (low, exact) = self._find_in_page(top, rowid)
+            if exact or low > 0 and low < self.counts[top] {
+                self._leave_row()
+                self.has_last = false
+                self.steps[top] = low
+                return Result.Ok(exact)
+            }
+        }
+        self._restart()
+        self.started = true
+        if self.root == 0 { return Result.Ok(false) }
+        try self._enter(self.root)
+        while true {
+            val top = self.depth - 1
+            val (low, exact) = self._find_in_page(top, rowid)
+            if low < 0 {
+                -- (one of the cells gives the error)
+                for i in range(self.counts[top]) { val _ = try self._cell_rowid(top, i) }
+                return Result.Err(DbError.Corrupt(self.pages[top], "the cells of the page cannot be searched"))
+            }
+            self.steps[top] = low
+            if self.leafs[top] { return Result.Ok(exact) }
+            self.steps[top] = low + 1
+            try self._enter(self._child(top, low))
+        }
+        return Result.Ok(false)
+    }
+
+    readonly func _find_in_page(top: Int, rowid: Int) -> (Int, Bool) {
+        val base = self.slots[top] * self.pager.page_size
+        return __sqlite_find_rowid(self.pager.mem.view().slice(base, base + self.pager.usable), self.heads[top], self.counts[top], self.leafs[top], rowid)
+    }
+
+    -- How many rows there are.
+    func _count_all() -> Result[Int, DbError] {
+        self._restart()
+        self.started = true
+        var total = 0
+        if self.root == 0 { return Result.Ok(0) }
+        try self._enter(self.root)
+        while self.depth > 0 {
+            val top = self.depth - 1
+            if self.leafs[top] {
+                total += self.counts[top]
+                self._pop()
+                continue
+            }
+            -- the leaves below this page need no place on the way
+            val (rows, step) = try self.pager._count_leaves(self.slots[top], self.heads[top], self.counts[top], self.steps[top])
+            total += rows
+            self.entered += step - self.steps[top]
+            if self.entered > self.pager.page_count {
+                return Result.Err(DbError.Corrupt(self.pages[top], "a B-tree that comes back to a page of its own"))
+            }
+            self.steps[top] = step
+            if step <= self.counts[top] {
+                self.steps[top] = step + 1
+                try self._enter(self._child(top, step))
+            }
+            if self.depth - 1 == top { self._pop() }
+        }
+        return Result.Ok(total)
+    }
+
+    -- Moves an index to the place `probe` says: `next` gives the first
+    -- entry that does not come before it.
+    func _seek_key(probe: SqliteProbe) -> Result[Void, DbError] {
+        self._restart()
+        self.started = true
+        if self.root == 0 { return Result.Ok() }
+        try self._enter(self.root)
+        while true {
+            val top = self.depth - 1
+            var low = 0
+            var high = self.counts[top]
+            while low < high {
+                val middle = (low + high) >> 1
+                try self._take_cell(top, middle)
+                val order = try self._order_to(probe)
+                self._leave_row()
+                if order < 0 or order == 0 and probe.after { low = middle + 1 } else { high = middle }
+            }
+            if self.leafs[top] {
+                self.steps[top] = low
+                return Result.Ok()
+            }
+            -- (the entry of an inner page comes after its child)
+            self.steps[top] = 2 * low + 1
+            try self._enter(self._child(top, low))
+        }
+        return Result.Ok()
+    }
+
+    -- -1, 0 or 1: the entry comes before the cells of `probe`, begins with
+    -- them, or comes after them.
+    func _order_to(probe: SqliteProbe) -> Result[Int, DbError] {
+        for i in range(probe.cells.len()) {
+            val c = __sqlite_cell_order(try self._key_cell(i), probe.cells[i], probe.collations[i])
+            if c != 0 {
+                if probe.reversed[i] { return Result.Ok(-c) }
+                return Result.Ok(c)
+            }
+        }
+        return Result.Ok(0)
+    }
+
+    -- Value `field` of an entry of an index.
+    func _key_cell(field: Int) -> Result[SqliteCell, DbError] {
+        if not try self._read_header(field) {
+            return Result.Err(DbError.Corrupt(self.pages[self.depth - 1], "an entry of an index has too few values"))
+        }
+        return self._stored_cell(field, false)
+    }
+
+    -- As `_stored`, for a slot of a statement.
+    func _stored_cell(field: Int, real: Bool) -> Result[SqliteCell, DbError] {
+        val kind = self.types[field]
+        val length = __sqlite_type_size(kind)
+        var from = self.starts[field]
+        if from + length > self.local { try self._gather() }
+        if self.spilled { return Result.Ok(__sqlite_stored_cell(self.spill.view(), from, kind, length, real)) }
+        from += self.at
+        return Result.Ok(__sqlite_stored_cell(self.pager.mem.view(), from, kind, length, real))
+    }
+
+    -- The scan starts over: `next` gives the first row.
+    func restart() {
+        self._restart()
+    }
+
+    func _restart() {
+        self._leave_row()
+        while self.depth > 0 { self._pop() }
+        self.started = false
+        self.entered = 0
+        self.has_last = false
+    }
+
+    func _leave_row() {
+        self.on_row = false
+        if self.spilled {
+            self.spilled = false
+            self.spill.clear()
+        }
+        self.types.clear()
+        self.starts.clear()
+        self.header_end = -1
+    }
+
+    func _pop() {
+        self.depth -= 1
+        self.pager.release(self.slots[self.depth])
+    }
+
+    -- Goes down to `page`.
+    func _enter(page: Int) -> Result[Void, DbError] {
+        self.entered += 1
+        if self.entered > self.pager.page_count or self.depth >= __SQLITE_MAX_DEPTH {
+            return Result.Err(DbError.Corrupt(page, "a B-tree that comes back to a page of its own"))
+        }
+        val slot = try self.pager.fetch(page)
+        val base = slot * self.pager.page_size
+        var head = 0
+        if page == 1 { head = 100 }
+        val kind = Int(self.pager.mem[base + head])
+        val count = __sqlite_be16(self.pager.mem.view(), base + head + 3)
+        val leaf = kind == 13 or kind == 10
+        var fits = kind == 13 or kind == 5
+        if self.keyed { fits = kind == 10 or kind == 2 }
+        var pointers = head + 12
+        if leaf { pointers = head + 8 }
+        if not fits or pointers + 2 * count > self.pager.usable {
+            self.pager.release(slot)
+            if not fits { return Result.Err(DbError.Corrupt(page, "a page of kind {kind} where another kind belongs")) }
+            return Result.Err(DbError.Corrupt(page, "{count} cells do not fit in the page"))
+        }
+        val top = self.depth
+        self.slots[top] = slot
+        self.pages[top] = page
+        self.counts[top] = count
+        self.heads[top] = pointers
+        self.leafs[top] = leaf
+        self.steps[top] = 0
+        self.depth = top + 1
+        return Result.Ok()
+    }
+
+    -- Where cell `cell` of level `top` lies in its page. It may still
+    -- point past the end of the page or into the cell pointers.
+    readonly func _cell_at(top: Int, cell: Int) -> Int {
+        val base = self.slots[top] * self.pager.page_size
+        return __sqlite_be16(self.pager.mem.view(), base + self.heads[top] + 2 * cell)
+    }
+
+    -- The page number of child `child` of an inner page, 0 when its cell
+    -- is damaged: no page has that number, so entering it is an error.
+    readonly func _child(top: Int, child: Int) -> Int {
+        val base = self.slots[top] * self.pager.page_size
+        if child == self.counts[top] {
+            return __sqlite_be32(self.pager.mem.view(), base + self.heads[top] - 4)
+        }
+        val at = self._cell_at(top, child)
+        if at < self.heads[top] or at + 4 > self.pager.usable { return 0 }
+        return __sqlite_be32(self.pager.mem.view(), base + at)
+    }
+
+    readonly func _damaged_cell(top: Int, cell: Int) -> DbError {
+        return DbError.Corrupt(self.pages[top], "cell {cell} does not lie inside the page")
+    }
+
+    -- The rowid in a cell of a table's page.
+    readonly func _cell_rowid(top: Int, cell: Int) -> Result[Int, DbError] {
+        val base = self.slots[top] * self.pager.page_size
+        val stop = base + self.pager.usable
+        var at = self._cell_at(top, cell)
+        if at < self.heads[top] { return Result.Err(self._damaged_cell(top, cell)) }
+        at += base
+        if self.leafs[top] {
+            val (size, skip) = __sqlite_varint(self.pager.mem.view(), at, stop)
+            if skip == 0 { return Result.Err(self._damaged_cell(top, cell)) }
+            at += skip
+        } else {
+            at += 4
+        }
+        val (rowid, wide) = __sqlite_varint(self.pager.mem.view(), at, stop)
+        if wide == 0 { return Result.Err(self._damaged_cell(top, cell)) }
+        return Result.Ok(rowid)
+    }
+
+    -- Makes cell `cell` of level `top` the row the scan is on.
+    func _take_cell(top: Int, cell: Int) -> Result[Void, DbError] {
+        val usable = self.pager.usable
+        val base = self.slots[top] * self.pager.page_size
+        val stop = base + usable
+        var at = self._cell_at(top, cell)
+        if at < self.heads[top] { return Result.Err(self._damaged_cell(top, cell)) }
+        at += base
+        if not self.leafs[top] { at += 4 }
+        val (size, skip) = __sqlite_varint(self.pager.mem.view(), at, stop)
+        if skip == 0 or size < 0 { return Result.Err(self._damaged_cell(top, cell)) }
+        at += skip
+        if not self.keyed {
+            val (rowid, wide) = __sqlite_varint(self.pager.mem.view(), at, stop)
+            if wide == 0 { return Result.Err(self._damaged_cell(top, cell)) }
+            at += wide
+            if self.has_last and rowid <= self.last_rowid {
+                return Result.Err(DbError.Corrupt(self.pages[top], "rowid {rowid} comes after {self.last_rowid}"))
+            }
+            self.has_last = true
+            self.last_rowid = rowid
+        }
+        -- How much of a record stays in the page is fixed by the format.
+        var most = usable - 35
+        if self.keyed { most = (usable - 12) * 64 / 255 - 23 }
+        var local = size
+        self.rest = 0
+        if size > most {
+            val least = (usable - 12) * 32 / 255 - 23
+            local = least + (size - least) % (usable - 4)
+            if local > most { local = least }
+            if at + local + 4 > stop { return Result.Err(self._damaged_cell(top, cell)) }
+            self.rest = __sqlite_be32(self.pager.mem.view(), at + local)
+            if (size - local) / (usable - 4) > self.pager.page_count {
+                return Result.Err(DbError.Corrupt(self.pages[top], "a row of {size} bytes, more than the file has"))
+            }
+        } elif at + size > stop {
+            return Result.Err(self._damaged_cell(top, cell))
+        }
+        self.at = at
+        self.local = local
+        self.size = size
+        self.on_row = true
+        return Result.Ok()
+    }
+
+    -- Brings the whole record together.
+    func _gather() -> Result[Void, DbError] {
+        if self.spilled { return Result.Ok() }
+        self.spill.clear()
+        val head = self.spill.spare(self.local)
+        head.copy_from(self.pager.mem.view().slice(self.at, self.at + self.local))
+        self.spill.commit(self.local)
+        var page = self.rest
+        while self.spill.len() < self.size {
+            val part = min(self.size - self.spill.len(), self.pager.usable - 4)
+            val slot = try self.pager.fetch(page)
+            val base = slot * self.pager.page_size
+            val room = self.spill.spare(part)
+            room.copy_from(self.pager.mem.view().slice(base + 4, base + 4 + part))
+            self.spill.commit(part)
+            page = __sqlite_be32(self.pager.mem.view(), base)
+            self.pager.release(slot)
+        }
+        self.spilled = true
+        return Result.Ok()
+    }
+
+    -- Reads the header up to value `field`; false when the row has fewer.
+    func _read_header(field: Int) -> Result[Bool, DbError] {
+        assert(self.on_row, "a value is read and the scan is on no row")
+        if field < self.types.len() { return Result.Ok(true) }
+        if self.header_end < 0 {
+            var length = 0
+            var skip = 0
+            if self.local > 0 {
+                val (n, wide) = __sqlite_varint(self.pager.mem.view(), self.at, self.at + self.local)
+                length = n
+                skip = wide
+            }
+            if skip == 0 or length < skip or length > self.size {
+                return Result.Err(self._damaged_row())
+            }
+            if length > self.local { try self._gather() }
+            self.header_at = skip
+            self.header_end = length
+            self.body_at = length
+        }
+        while self.types.len() <= field {
+            if self.header_at >= self.header_end { return Result.Ok(false) }
+            var kind = 0
+            var wide = 0
+            if self.spilled {
+                val (k, w) = __sqlite_varint(self.spill.view(), self.header_at, self.header_end)
+                kind = k
+                wide = w
+            } else {
+                val (k, w) = __sqlite_varint(self.pager.mem.view(), self.at + self.header_at, self.at + self.header_end)
+                kind = k
+                wide = w
+            }
+            if wide == 0 or kind < 0 { return Result.Err(self._damaged_row()) }
+            val length = __sqlite_type_size(kind)
+            if length < 0 or length > self.size - self.body_at { return Result.Err(self._damaged_row()) }
+            self.header_at += wide
+            self.types.push(kind)
+            self.starts.push(self.body_at)
+            self.body_at += length
+        }
+        return Result.Ok(true)
+    }
+
+    readonly func _damaged_row() -> DbError {
+        return DbError.Corrupt(self.pages[self.depth - 1], "the header of a row does not fit the row")
+    }
+
+    -- The stored value `field`, which the header has. `real`: an integer
+    -- in it stands for a float (SQLite stores 2.0 as 2).
+    func _stored(field: Int, real: Bool) -> Result[DbValue, DbError] {
+        val kind = self.types[field]
+        val length = __sqlite_type_size(kind)
+        var from = self.starts[field]
+        if from + length > self.local { try self._gather() }
+        if self.spilled { return Result.Ok(__sqlite_value(self.spill.view(), from, kind, length, real)) }
+        from += self.at
+        return Result.Ok(__sqlite_value(self.pager.mem.view(), from, kind, length, real))
+    }
+
+    -- The number of columns of a table; of an entry of an index, the
+    -- number of its values, the rowid of the row it leads to included.
+    func column_count() -> Result[Int, DbError] {
+        if self.columns.len() > 0 { return Result.Ok(self.columns.len()) }
+        val _ = try self._read_header(32767)
+        return Result.Ok(self.types.len())
+    }
+
+    -- The rowid of the row. A table without rowid has none, and in an
+    -- entry of an index it is the last value: a panic.
+    readonly func rowid() -> Int {
+        assert(self.on_row and not self.keyed, "DbRows.rowid on no row, or on rows without one")
+        return self.last_rowid
+    }
+
+    -- The value of column `column`, counted from 0. A column the table does
+    -- not have is a panic.
+    func value(column: Int) -> Result[DbValue, DbError] {
+        if self.columns.len() == 0 {
+            val there = try self._read_header(column)
+            if not there { assert(false, "the entry of the index has no value {column}") }
+            return self._stored(column, false)
+        }
+        val field = self.columns[column].field
+        if field >= 0 {
+            if try self._read_header(field) {
+                var real = false
+                match self.columns[column].affinity {
+                    DbAffinity.Real -> { real = true }
+                    else -> {}
+                }
+                return self._stored(field, real)
+            }
+            -- stored before the column was added
+            if self.columns[column].default_unread != "" {
+                return Result.Err(DbError.Unsupported(self.columns[column].default_unread))
+            }
+            return Result.Ok(self.columns[column].default)
+        }
+        if field == -1 {
+            assert(self.on_row, "a value is read and the scan is on no row")
+            return Result.Ok(DbValue.Int(self.last_rowid))
+        }
+        return Result.Err(DbError.Unsupported("the generated column {self.columns[column].name}"))
+    }
+
+    readonly func _wrong(column: Int, value: DbValue) -> DbError {
+        var name = "{column}"
+        if column < self.columns.len() { name = self.columns[column].name }
+        return __sqlite_wrong_type(name, value)
+    }
+
+    -- The integer of the column, null for a NULL. Any other value is
+    -- DbError.WrongType: nothing is converted.
+    func int(column: Int) -> Result[Int?, DbError] {
+        val v = try self.value(column)
+        match v {
+            DbValue.Int(n) -> { return Result.Ok(n) }
+            DbValue.Null -> { return Result.Ok(null) }
+            else -> { return Result.Err(self._wrong(column, v)) }
+        }
+    }
+
+    -- The float of the column, null for a NULL. An integer is taken as the
+    -- float it is when it is one exactly.
+    func float(column: Int) -> Result[Float?, DbError] {
+        val v = try self.value(column)
+        match v {
+            DbValue.Float(x) -> { return Result.Ok(x) }
+            DbValue.Int(n) -> {
+                if n >= -9007199254740992 and n <= 9007199254740992 { return Result.Ok(Float(n)) }
+                return Result.Err(self._wrong(column, v))
+            }
+            DbValue.Null -> { return Result.Ok(null) }
+            else -> { return Result.Err(self._wrong(column, v)) }
+        }
+    }
+
+    -- The text of the column, null for a NULL.
+    func text(column: Int) -> Result[String?, DbError] {
+        val v = try self.value(column)
+        match v {
+            DbValue.Text(s) -> { return Result.Ok(s) }
+            DbValue.Null -> { return Result.Ok(null) }
+            else -> { return Result.Err(self._wrong(column, v)) }
+        }
+    }
+
+    -- The bytes of a blob column, null for a NULL.
+    func blob(column: Int) -> Result[String?, DbError] {
+        val v = try self.value(column)
+        match v {
+            DbValue.Blob(s) -> { return Result.Ok(s) }
+            DbValue.Null -> { return Result.Ok(null) }
+            else -> { return Result.Err(self._wrong(column, v)) }
+        }
+    }
+
+    -- The same with a value to take for a NULL. A value of another type is
+    -- still an error.
+    func int_or(column: Int, fallback: Int) -> Result[Int, DbError] {
+        val v = try self.int(column)
+        if v == null { return Result.Ok(fallback) }
+        return Result.Ok(v)
+    }
+
+    func float_or(column: Int, fallback: Float) -> Result[Float, DbError] {
+        val v = try self.float(column)
+        if v == null { return Result.Ok(fallback) }
+        return Result.Ok(v)
+    }
+
+    func text_or(column: Int, fallback: String) -> Result[String, DbError] {
+        val v = try self.text(column)
+        if v == null { return Result.Ok(fallback) }
+        return Result.Ok(v)
+    }
+}
+
+-- The same value as __sqlite_value gives.
+//iron:caps none
+func __sqlite_stored_cell(b: Bytes, at: Int, kind: Int, length: Int, real: Bool) -> SqliteCell {
+    if kind == 0 { return __sqlite_cell_null() }
+    if kind == 7 {
+        val x = __sqlite_float(b, at)
+        if x != x { return __sqlite_cell_null() }
+        return __sqlite_cell_real(x)
+    }
+    if kind >= 12 {
+        val text = __sqlite_string(b.slice(at, at + length))
+        if (kind & 1) == 0 { return SqliteCell(__SQLITE_BLOB, 0, 0.0, text) }
+        return __sqlite_cell_text(text)
+    }
+    var number = kind - 8
+    if kind <= 6 { number = __sqlite_int(b, at, length) }
+    if real { return __sqlite_cell_real(Float(number)) }
+    return __sqlite_cell_int(number)
+}
+
+-- The value of serial type `kind` in the `length` bytes at `at`.
+//iron:caps none
+func __sqlite_value(b: Bytes, at: Int, kind: Int, length: Int, real: Bool) -> DbValue {
+    if kind == 0 { return DbValue.Null }
+    if kind == 7 {
+        val x = __sqlite_float(b, at)
+        -- (SQLite has no NaN: one in a file reads as NULL)
+        if x != x { return DbValue.Null }
+        return DbValue.Float(x)
+    }
+    if kind >= 12 {
+        val text = __sqlite_string(b.slice(at, at + length))
+        if (kind & 1) == 0 { return DbValue.Blob(text) }
+        return DbValue.Text(text)
+    }
+    var number = kind - 8
+    if kind <= 6 { number = __sqlite_int(b, at, length) }
+    if real { return DbValue.Float(Float(number)) }
+    return DbValue.Int(number)
+}
+
+-- ── The statements that made the tables ──────────────────────────────────
+
+-- A word of a statement: where it starts and ends, and what it is.
+enum SqliteToken {
+    -- A name or a keyword.
+    Word(Int, Int),
+    -- A name in "", [] or ``, quotes included.
+    Quoted(Int, Int),
+    -- A text in ''.
+    Text(Int, Int),
+    -- A blob, x'..'.
+    Blob(Int, Int),
+    Number(Int, Int),
+    -- Any other single character.
+    Mark(Int),
+    End,
+}
+
+-- Reads one statement from left to right.
+object SqliteReader {
+    val sql: String
+    -- Where the word after the current one is looked for, which is where
+    -- the current one ends, and where the current one starts.
+    var at: Int
+    var from: Int
+    var token: SqliteToken
+    -- The statement breaks a rule of the language.
+    var broken: Bool
+
+    init(sql: String) {
+        self.sql = sql
+        self.at = 0
+        self.from = 0
+        self.token = SqliteToken.End
+        self.broken = false
+    }
+}
+
+//iron:caps none
+func __sqlite_is_word(c: Int) -> Bool {
+    return c >= 97 and c <= 122 or c >= 65 and c <= 90 or c >= 48 and c <= 57 or c == 95 or c == 36 or c >= 128
+}
+
+patch object SqliteReader {
+    readonly func _byte(at: Int) -> Int {
+        return self.sql.byte_at_or(at, 0)
+    }
+
+    -- Passes over spaces and comments.
+    func _skip() {
+        val stop = self.sql.byte_len()
+        while self.at < stop {
+            val c = self._byte(self.at)
+            if c == 32 or c >= 9 and c <= 13 {
+                self.at += 1
+            } elif c == 45 and self._byte(self.at + 1) == 45 {
+                while self.at < stop and self._byte(self.at) != 10 { self.at += 1 }
+            } elif c == 47 and self._byte(self.at + 1) == 42 {
+                self.at += 2
+                while self.at < stop and not (self._byte(self.at) == 42 and self._byte(self.at + 1) == 47) { self.at += 1 }
+                self.at += 2
+            } else {
+                return
+            }
+        }
+    }
+
+    -- Passes the quoted text that starts at `at` and ends with `close`,
+    -- which stands for itself when it is there twice (not in []).
+    func _quoted(close: Int) {
+        val stop = self.sql.byte_len()
+        self.at += 1
+        while self.at < stop {
+            if self._byte(self.at) == close {
+                if close == 93 or self._byte(self.at + 1) != close {
+                    self.at += 1
+                    return
+                }
+                self.at += 1
+            }
+            self.at += 1
+        }
+        self.broken = true
+    }
+
+    -- Moves to the next word.
+    func advance() {
+        self._skip()
+        val from = self.at
+        self.from = from
+        if from >= self.sql.byte_len() {
+            self.token = SqliteToken.End
+            return
+        }
+        val c = self._byte(from)
+        if (c == 120 or c == 88) and self._byte(from + 1) == 39 {
+            self.at += 1
+            self._quoted(39)
+            self.token = SqliteToken.Blob(from, self.at)
+        } elif c >= 48 and c <= 57 or c == 46 and self._byte(from + 1) >= 48 and self._byte(from + 1) <= 57 {
+            while true {
+                val d = self._byte(self.at)
+                val before = self._byte(self.at - 1)
+                val exponent = (d == 43 or d == 45) and (before == 69 or before == 101) and self.at > from
+                val hex = self._byte(from) == 48 and (self._byte(from + 1) == 120 or self._byte(from + 1) == 88)
+                if not (__sqlite_is_word(d) or d == 46 or exponent and not hex) { break }
+                self.at += 1
+            }
+            self.token = SqliteToken.Number(from, self.at)
+        } elif __sqlite_is_word(c) {
+            while __sqlite_is_word(self._byte(self.at)) { self.at += 1 }
+            self.token = SqliteToken.Word(from, self.at)
+        } elif c == 39 {
+            self._quoted(39)
+            self.token = SqliteToken.Text(from, self.at)
+        } elif c == 34 or c == 96 or c == 91 {
+            var close = c
+            if c == 91 { close = 93 }
+            self._quoted(close)
+            self.token = SqliteToken.Quoted(from, self.at)
+        } else {
+            self.at += 1
+            self.token = SqliteToken.Mark(c)
+        }
+    }
+
+    readonly func at_end() -> Bool {
+        return match self.token {
+            SqliteToken.End -> true
+            else -> false
+        }
+    }
+
+    readonly func at_mark(c: Int) -> Bool {
+        return match self.token {
+            SqliteToken.Mark(m) -> m == c
+            else -> false
+        }
+    }
+
+    -- Whether the word is this keyword, given in small letters.
+    readonly func at_word(word: String) -> Bool {
+        return match self.token {
+            SqliteToken.Word(from, to) -> __sqlite_same_name(self.sql.byte_slice(from, to), word)
+            else -> false
+        }
+    }
+
+    -- Moves on when the word is this keyword.
+    func accept(word: String) -> Bool {
+        if not self.at_word(word) { return false }
+        self.advance()
+        return true
+    }
+
+    func accept_mark(c: Int) -> Bool {
+        if not self.at_mark(c) { return false }
+        self.advance()
+        return true
+    }
+
+    -- The text between the quotes, with doubled ones made single.
+    readonly func _unquoted(from: Int, to: Int) -> String {
+        val quote = self._byte(to - 1)
+        var out = StringBuilder.new()
+        var i = from + 1
+        while i < to - 1 {
+            val c = self._byte(i)
+            out.push_byte(UInt8(c & 255))
+            if c == quote and quote != 93 { i += 1 }
+            i += 1
+        }
+        return out.finish()
+    }
+
+    -- The name at the current word, null when it is none. SQLite takes a
+    -- text in '' for a name where only a name can be.
+    readonly func name_here() -> String? {
+        match self.token {
+            SqliteToken.Word(from, to) -> { return self.sql.byte_slice(from, to) }
+            SqliteToken.Quoted(from, to) -> { return self._unquoted(from, to) }
+            SqliteToken.Text(from, to) -> { return self._unquoted(from, to) }
+            else -> { return null }
+        }
+    }
+
+    func name() -> String {
+        val name = self.name_here()
+        self.advance()
+        if name == null {
+            self.broken = true
+            return ""
+        }
+        return name
+    }
+
+    -- Passes everything up to the ")" that belongs to the "(" the reader
+    -- is on, and gives the place after it.
+    func skip_group() -> Int {
+        var depth = 0
+        while not self.at_end() {
+            if self.at_mark(40) { depth += 1 }
+            if self.at_mark(41) {
+                depth -= 1
+                if depth == 0 {
+                    val after = self.at
+                    self.advance()
+                    return after
+                }
+            }
+            self.advance()
+        }
+        self.broken = true
+        return self.at
+    }
+
+    -- ON CONFLICT and what is to be done.
+    func skip_conflict() {
+        if self.at_word("on") {
+            self.advance()
+            if not self.accept("conflict") { self.broken = true }
+            self.advance()
+        }
+    }
+
+    -- What follows REFERENCES.
+    func skip_reference() {
+        val _ = self.name()
+        if self.at_mark(40) { val _ = self.skip_group() }
+        while true {
+            if self.accept("on") {
+                self.advance()
+                if self.accept("set") or self.accept("no") { self.advance() } else { self.advance() }
+            } elif self.accept("match") {
+                self.advance()
+            } else {
+                break
+            }
+        }
+        self.skip_deferrable()
+    }
+
+    -- ("NOT DEFERRABLE" is the only NOT that is not NOT NULL: the caller
+    -- looks at the word after it)
+    func skip_deferrable() {
+        if self.accept("deferrable") {
+            if self.accept("initially") { self.advance() }
+        }
+    }
+}
+
+-- A column while its table is read.
+object SqliteDraft {
+    val name: String
+    var declared: String
+    var collation: String
+    var not_null: Bool
+    var generated: Bool
+    var stored: Bool
+    var default: DbValue
+    var default_unread: String
+
+    init(name: String) {
+        self.name = name
+        self.declared = ""
+        self.collation = "BINARY"
+        self.not_null = false
+        self.generated = false
+        self.stored = false
+        self.default = DbValue.Null
+        self.default_unread = ""
+    }
+}
+
+-- Reads what follows DEFAULT into `column`.
+func __sqlite_read_default(var r: SqliteReader, var column: SqliteDraft) {
+    column.default = DbValue.Null
+    column.default_unread = "the default value of the column {column.name}, which this row was stored without"
+    var closing = 0
+    while r.accept_mark(40) { closing += 1 }
+    var minus = false
+    var signed = false
+    var strange = false
+    while r.at_mark(45) or r.at_mark(43) {
+        if minus { strange = true }
+        if r.at_mark(45) { minus = true }
+        signed = true
+        r.advance()
+    }
+    var value = DbValue.Null
+    var known = false
+    -- A number is taken as it is written by a text column, and made an
+    -- integer when it can be one where any value is taken as it comes.
+    var affinity = __sqlite_affinity(column.declared)
+    match r.token {
+        SqliteToken.Number(from, to) -> {
+            val text = r.sql.byte_slice(from, to)
+            match text.to_int() {
+                Result.Ok(n) -> {
+                    known = true
+                    if minus { value = DbValue.Int(-n) } else { value = DbValue.Int(n) }
+                }
+                Result.Err(_) -> {
+                    match text.to_float() {
+                        Result.Ok(x) -> {
+                            -- (hexadecimal and "_" are not read)
+                            known = text.index_of("x") == null and text.index_of("X") == null and text.index_of("_") == null
+                            if minus { value = DbValue.Float(-x) } else { value = DbValue.Float(x) }
+                            match affinity {
+                                DbAffinity.Text -> {
+                                    if minus { value = DbValue.Text("-{text}") } else { value = DbValue.Text(text) }
+                                }
+                                DbAffinity.Blob -> { affinity = DbAffinity.Numeric }
+                                else -> {}
+                            }
+                        }
+                        Result.Err(_) -> {}
+                    }
+                }
+            }
+        }
+        SqliteToken.Text(from, to) -> {
+            known = not signed
+            value = DbValue.Text(r._unquoted(from, to))
+        }
+        SqliteToken.Quoted(from, to) -> {
+            known = not signed
+            value = DbValue.Text(r._unquoted(from, to))
+        }
+        SqliteToken.Blob(from, to) -> {
+            val bytes = __sqlite_unhex(r.sql.bytes().slice(from + 2, to - 1))
+            if bytes != null and not signed {
+                known = true
+                value = DbValue.Blob(bytes)
+            }
+        }
+        SqliteToken.Word(from, to) -> {
+            known = not signed
+            if r.at_word("null") {
+                value = DbValue.Null
+            } elif r.at_word("true") {
+                value = DbValue.Int(1)
+            } elif r.at_word("false") {
+                value = DbValue.Int(0)
+            } elif r.at_word("current_time") or r.at_word("current_date") or r.at_word("current_timestamp") {
+                known = false
+            } else {
+                value = DbValue.Text(r.sql.byte_slice(from, to))
+            }
+        }
+        else -> {}
+    }
+    r.advance()
+    if closing > 0 {
+        -- more than a value in the parentheses: an expression
+        while closing > 0 and not r.at_end() {
+            if r.at_mark(40) {
+                val _ = r.skip_group()
+                known = false
+            } elif r.accept_mark(41) {
+                closing -= 1
+            } else {
+                r.advance()
+                known = false
+            }
+        }
+    }
+    if known and not strange {
+        match __sqlite_converted(value, affinity) {
+            Result.Ok(v) -> {
+                column.default = v
+                column.default_unread = ""
+            }
+            Result.Err(_) -> {}
+        }
+    }
+}
+
+//iron:caps none
+func __sqlite_unhex(b: Bytes) -> String? {
+    if (b.len() & 1) != 0 { return null }
+    var out = StringBuilder.new()
+    var high = 0
+    for i in range(b.len()) {
+        val c = Int(b[i])
+        var digit = -1
+        if c >= 48 and c <= 57 { digit = c - 48 }
+        if c >= 97 and c <= 102 { digit = c - 87 }
+        if c >= 65 and c <= 70 { digit = c - 55 }
+        if digit < 0 { return null }
+        if (i & 1) == 0 { high = digit } else { out.push_byte(UInt8((high * 16 + digit) & 255)) }
+    }
+    return out.finish()
+}
+
+-- `value` as a column of this affinity keeps it. The error is a
+-- conversion that is not done: a float to a text, and a number written in
+-- a way SQLite may read differently.
+//iron:caps none
+func __sqlite_converted(value: DbValue, affinity: DbAffinity) -> Result[DbValue, DbError] {
+    match affinity {
+        DbAffinity.Blob -> { return Result.Ok(value) }
+        DbAffinity.Text -> {
+            match value {
+                DbValue.Int(n) -> { return Result.Ok(DbValue.Text("{n}")) }
+                DbValue.Float(_) -> { return Result.Err(DbError.Unsupported("a float as text")) }
+                else -> { return Result.Ok(value) }
+            }
+        }
+        else -> {}
+    }
+    var number = value
+    match value {
+        DbValue.Text(s) -> {
+            if s.byte_len() == 0 { return Result.Ok(value) }
+            var plain = true
+            var digits = false
+            for i in range(s.byte_len()) {
+                val c = s.byte_at(i)
+                if c >= 48 and c <= 57 { digits = true }
+                if not (c >= 48 and c <= 57 or c == 46 or c == 43 or c == 45 or c == 69 or c == 101) { plain = false }
+            }
+            if not plain {
+                -- a word, or a number with something around it
+                if digits { return Result.Err(DbError.Unsupported("a text with digits as a number")) }
+                return Result.Ok(value)
+            }
+            match s.to_int() {
+                Result.Ok(n) -> { number = DbValue.Int(n) }
+                Result.Err(_) -> {
+                    match s.to_float() {
+                        Result.Ok(x) -> { number = DbValue.Float(x) }
+                        Result.Err(_) -> { return Result.Err(DbError.Unsupported("a text as a number")) }
+                    }
+                }
+            }
+        }
+        else -> {}
+    }
+    var real = false
+    match affinity {
+        DbAffinity.Real -> { real = true }
+        else -> {}
+    }
+    match number {
+        DbValue.Int(n) -> {
+            if real { return Result.Ok(DbValue.Float(Float(n))) }
+        }
+        DbValue.Float(x) -> {
+            if not real and x > -9007199254740992.0 and x < 9007199254740992.0 and Float(Int(x)) == x {
+                return Result.Ok(DbValue.Int(Int(x)))
+            }
+        }
+        else -> {}
+    }
+    return Result.Ok(number)
+}
+
+-- The columns of a list in parentheses.
+func __sqlite_read_columns(var r: SqliteReader) -> [SqliteKeyPart] {
+    var parts: [SqliteKeyPart] = []
+    if not r.accept_mark(40) {
+        r.broken = true
+        return parts.take()
+    }
+    while not r.at_end() {
+        val name = r.name_here()
+        r.advance()
+        var plain = name != null
+        var collation = ""
+        var reversed = false
+        if r.accept("collate") { collation = r.name() }
+        if r.at_word("asc") or r.at_word("desc") {
+            reversed = r.at_word("desc")
+            r.advance()
+        }
+        if not r.at_mark(44) and not r.at_mark(41) {
+            plain = false
+            while not r.at_end() and not r.at_mark(44) and not r.at_mark(41) {
+                if r.at_mark(40) { val _ = r.skip_group() } else { r.advance() }
+            }
+        }
+        if plain and name != null {
+            parts.push(SqliteKeyPart(name, collation, reversed))
+        } else {
+            parts.push(SqliteKeyPart("", "", false))
+        }
+        if r.accept_mark(41) { return parts.take() }
+        val _ = r.accept_mark(44)
+    }
+    r.broken = true
+    return parts.take()
+}
+
+-- The columns of the index a CREATE INDEX statement makes; none when it
+-- does not hold every row, or not by columns alone.
+func __sqlite_read_index(sql: String) -> [SqliteKeyPart] {
+    var r = SqliteReader(sql)
+    r.advance()
+    var made = r.accept("create")
+    val _ = r.accept("unique")
+    if not r.accept("index") { made = false }
+    val _ = r.name()
+    if not r.accept("on") { made = false }
+    val _ = r.name()
+    var parts = __sqlite_read_columns(r)
+    val _ = r.accept_mark(59)
+    if not made or r.broken or not r.at_end() { return [] }
+    return parts.take()
+}
+
+-- The key with these parts of table `t`; null when a part is no column of
+-- it, or is compared in a way that is not known here.
+func __sqlite_key(name: String, table: DbTable, t: Int, root: Int, own: Bool, parts: [SqliteKeyPart]) -> SqliteKey? {
+    var columns: [Int] = []
+    var reversed: [Bool] = []
+    var collations: [Int] = []
+    for part in parts {
+        var column = -1
+        for i in range(table.columns.len()) {
+            if __sqlite_same_name(table.columns[i].name, part.name) { column = i }
+        }
+        if column < 0 { return null }
+        var by = part.collation
+        if by == "" { by = table.columns[column].collation }
+        val collation = __sqlite_collation(by)
+        if collation < 0 { return null }
+        columns.push(column)
+        reversed.push(part.reversed)
+        collations.push(collation)
+    }
+    if columns.len() == 0 { return null }
+    return SqliteKey(name, t, root, own, columns.take(), reversed.take(), collations.take())
+}
+
+-- The keys of the UNIQUE and PRIMARY KEY of table `t`, as SQLite numbers
+-- their indexes: one that says the same as an earlier one has none. When
+-- one is not understood the numbers are not known either, and only the
+-- order of the table itself is given.
+func __sqlite_unique_keys(table: DbTable, t: Int, uniques: [SqliteUnique]) -> [SqliteKey] {
+    var keys: [SqliteKey] = []
+    var own: [SqliteKey] = []
+    var known = true
+    for unique in uniques {
+        val key = __sqlite_key("", table, t, table.root, unique.primary and table.without_rowid, unique.parts)
+        if key == null {
+            known = false
+            continue
+        }
+        if key.own { own.push(key.copy()) }
+        var again = false
+        for other in keys {
+            if other.says_same(key) { again = true }
+        }
+        if not again { keys.push(key.copy()) }
+    }
+    if not known { return own.take() }
+    return keys.take()
+}
+
+-- The table a CREATE TABLE statement makes.
+func __sqlite_read_table(name: String, root: Int, sql: String, var uniques: [SqliteUnique]) -> Result[DbTable, DbError] {
+    val damaged = DbError.Corrupt(1, "the statement of the table {name} cannot be read")
+    var r = SqliteReader(sql)
+    r.advance()
+    if not r.accept("create") or not r.accept("table") { return Result.Err(damaged) }
+    val _ = r.name()
+    if not r.accept_mark(40) { return Result.Err(damaged) }
+    var drafts: [SqliteDraft] = []
+    var key: [SqliteKeyPart] = []
+    var key_reversed = false
+    while not r.at_end() {
+        -- a constraint of the table, or a column
+        var constraint = false
+        if r.accept("constraint") {
+            val _ = r.name()
+            constraint = true
+        }
+        if r.accept("primary") {
+            r.advance()
+            key = __sqlite_read_columns(r)
+            uniques.push(SqliteUnique(key.copy(), true))
+            r.skip_conflict()
+            constraint = true
+        } elif r.accept("unique") {
+            uniques.push(SqliteUnique(__sqlite_read_columns(r), false))
+            r.skip_conflict()
+            constraint = true
+        } elif r.accept("check") {
+            val _ = r.skip_group()
+            r.skip_conflict()
+            constraint = true
+        } elif r.accept("foreign") {
+            r.advance()
+            val _ = r.skip_group()
+            if not r.accept("references") { return Result.Err(damaged) }
+            r.skip_reference()
+            if r.accept("not") { r.skip_deferrable() }
+            constraint = true
+        } elif not constraint {
+            var column = SqliteDraft(r.name())
+            var reversed = false
+            if __sqlite_read_column(r, column, reversed, uniques) {
+                key = [SqliteKeyPart(column.name, "", reversed)]
+                key_reversed = reversed
+            }
+            drafts.push(column)
+        }
+        if r.broken { return Result.Err(damaged) }
+        if r.accept_mark(41) { break }
+        -- (SQLite lets the comma between two constraints of a table out)
+        if not r.accept_mark(44) and not constraint { return Result.Err(damaged) }
+    }
+    var without_rowid = false
+    var strict = false
+    while not r.at_end() {
+        if r.accept("without") {
+            if not r.accept("rowid") { return Result.Err(damaged) }
+            without_rowid = true
+        } elif r.accept("strict") {
+            strict = true
+        } elif not r.accept_mark(44) and not r.accept_mark(59) {
+            return Result.Err(damaged)
+        }
+    }
+    if r.broken or drafts.len() == 0 { return Result.Err(damaged) }
+
+    -- where each column stands in the key
+    var places: [Int] = fill(drafts.len(), 0)
+    for k in range(key.len()) {
+        var found = false
+        for i in range(drafts.len()) {
+            if __sqlite_same_name(drafts[i].name, key[k].name) {
+                found = true
+                if places[i] != 0 {
+                    return Result.Err(DbError.Unsupported("the table {name}, whose key names a column twice"))
+                }
+                places[i] = k + 1
+            }
+        }
+        if not found { return Result.Err(damaged) }
+    }
+    if without_rowid and key.len() == 0 { return Result.Err(damaged) }
+
+    -- where each column stands in the stored row
+    var fields: [Int] = fill(drafts.len(), -2)
+    var next = 0
+    if without_rowid {
+        for k in range(key.len()) {
+            for i in range(drafts.len()) {
+                if places[i] == k + 1 { fields[i] = k }
+            }
+        }
+        next = key.len()
+    }
+    for i in range(drafts.len()) {
+        if drafts[i].generated and not drafts[i].stored { continue }
+        if without_rowid and places[i] != 0 { continue }
+        fields[i] = next
+        next += 1
+    }
+    if not without_rowid and key.len() == 1 and not key_reversed {
+        for i in range(drafts.len()) {
+            if places[i] == 1 and __sqlite_same_name(drafts[i].declared, "integer") {
+                fields[i] = -1
+                -- (it has no index)
+                var others: [SqliteUnique] = []
+                for unique in uniques {
+                    if not unique.primary { others.push(unique.copy()) }
+                }
+                uniques.clear()
+                for unique in others { uniques.push(unique.copy()) }
+            }
+        }
+    }
+
+    var columns: [DbColumn] = []
+    for i in range(drafts.len()) {
+        var affinity = __sqlite_affinity(drafts[i].declared)
+        if strict and __sqlite_same_name(drafts[i].declared, "any") { affinity = DbAffinity.Blob }
+        -- (a key may hold NULL in an ordinary table, an old mistake of
+        -- SQLite's that STRICT and WITHOUT ROWID do not repeat)
+        val not_null = drafts[i].not_null or places[i] != 0 and (without_rowid or strict and fields[i] != -1)
+        columns.push(DbColumn(drafts[i].name, drafts[i].declared, affinity, not_null, drafts[i].collation, places[i],
+            drafts[i].default, drafts[i].default_unread, fields[i]))
+    }
+    return Result.Ok(DbTable(name, columns.take(), sql, without_rowid, root))
+}
+
+-- Reads what follows the name of a column. True when it is the primary
+-- key; `reversed` says then that it was declared DESC.
+func __sqlite_read_column(var r: SqliteReader, var column: SqliteDraft, var reversed: Bool, var uniques: [SqliteUnique]) -> Bool {
+    var is_key = false
+    var first = -1
+    var last = -1
+    var head = ""
+    while true {
+        if r.at_word("constraint") or r.at_word("primary") or r.at_word("not") or r.at_word("null") { break }
+        if r.at_word("unique") or r.at_word("check") or r.at_word("default") or r.at_word("collate") { break }
+        if r.at_word("references") or r.at_word("generated") or r.at_word("as") { break }
+        val word = r.name_here()
+        if word == null { break }
+        if first < 0 {
+            first = r.from
+            head = word
+        }
+        last = r.at
+        r.advance()
+    }
+    if first >= 0 and r.at_mark(40) { last = r.skip_group() }
+    -- the type as it was written, spaces and comments included
+    if first >= 0 {
+        column.declared = r.sql.byte_slice(first, last)
+        -- (of a type that starts with a name in quotes SQLite keeps that)
+        if not __sqlite_is_word(r.sql.byte_at(first)) { column.declared = head }
+    }
+    while true {
+        if r.accept("constraint") {
+            val _ = r.name()
+        } elif r.accept("primary") {
+            r.advance()
+            is_key = true
+            if r.accept("desc") { reversed = true } else { val _ = r.accept("asc") }
+            uniques.push(SqliteUnique([SqliteKeyPart(column.name, "", reversed)], true))
+            r.skip_conflict()
+            val _ = r.accept("autoincrement")
+        } elif r.accept("not") {
+            if r.at_word("deferrable") {
+                r.skip_deferrable()
+            } else {
+                r.advance()
+                column.not_null = true
+                r.skip_conflict()
+            }
+        } elif r.accept("null") {
+            r.skip_conflict()
+        } elif r.accept("unique") {
+            uniques.push(SqliteUnique([SqliteKeyPart(column.name, "", false)], false))
+            r.skip_conflict()
+        } elif r.accept("check") {
+            val _ = r.skip_group()
+        } elif r.accept("default") {
+            __sqlite_read_default(r, column)
+        } elif r.accept("collate") {
+            column.collation = r.name()
+        } elif r.accept("references") {
+            r.skip_reference()
+        } elif r.at_word("deferrable") {
+            r.skip_deferrable()
+        } elif r.at_word("generated") or r.at_word("as") {
+            if r.accept("generated") { r.advance() }
+            r.advance()
+            val _ = r.skip_group()
+            column.generated = true
+            if r.accept("stored") { column.stored = true } else { val _ = r.accept("virtual") }
+        } else {
+            break
+        }
+    }
+    return is_key
+}
+
+-- ── A database ───────────────────────────────────────────────────────────
+
+-- An open database. `open` gives it behind a `shared` handle: every copy
+-- of the handle is the same open database, which is closed with the last of
+-- them, or by `close`. It belongs to one task: another task opens the file
+-- for itself.
+//iron:caps io panic
+nocopy object Database {
+    val pager: shared SqlitePager
+}
+
+patch object Database {
+    -- Opens the database in the file `path` for reading. The file has to
+    -- exist. Other programs can write it between two scans.
+    static func open(path: String) -> Result[shared Database, DbError] {
+        return Database._open(path, false)
+    }
+
+    -- Opens a database nobody writes while it is open. No lock is taken,
+    -- so the file can lie where no lock can be had, and a database in
+    -- write-ahead mode can be read once its log is empty. If the file is
+    -- written after all, a scan can see parts of two states of it.
+    static func open_immutable(path: String) -> Result[shared Database, DbError] {
+        return Database._open(path, true)
+    }
+
+    static func _open(path: String, immutable: Bool) -> Result[shared Database, DbError] {
+        match FileHandle.open(path, OpenMode.Read) {
+            Result.Ok(file) -> {
+                return Database._checked(shared SqlitePager(path, file, immutable))
+            }
+            Result.Err(e) -> { return Result.Err(DbError.Io(e)) }
+        }
+    }
+
+    -- The database whose file has the bytes `image`, which are copied.
+    static func from_bytes(image: Bytes) -> Result[shared Database, DbError] {
+        val pager = shared SqlitePager("", null, true)
+        pager.mem = image.to_list()
+        return Database._checked(pager)
+    }
+
+    -- The database of `pager`, once its first page and its schema were read.
+    static func _checked(pager: shared SqlitePager) -> Result[shared Database, DbError] {
+        val db = shared Database(pager)
+        try db._begin()
+        pager.end()
+        return Result.Ok(db)
+    }
+
+    -- Closes the file. A scan that is still open fails with DbError.Closed
+    -- when it needs another page.
+    func close() {
+        self.pager.closed = true
+        val file = self.pager.file
+        if file != null { file.close() }
+    }
+
+    -- How much of the file is kept in memory, at least and as a rule, in
+    -- bytes: 2048 pages when nothing is said. Pages in use are always kept.
+    func set_cache_size(bytes: Int) {
+        assert(bytes >= 0, "Database.set_cache_size with a negative size")
+        self.pager.slot_limit = max(8, bytes / self.pager.page_size)
+    }
+
+    -- The tables, in the order they were made. Views and virtual tables
+    -- are none, and SQLite's own tables (sqlite_sequence, ...) are there.
+    func tables() -> Result[[DbTable], DbError] {
+        try self._begin()
+        var tables = self.pager.tables.copy()
+        self.pager.end()
+        return Result.Ok(tables.take())
+    }
+
+    func indexes() -> Result[[DbIndex], DbError] {
+        try self._begin()
+        var indexes = self.pager.indexes.copy()
+        self.pager.end()
+        return Result.Ok(indexes.take())
+    }
+
+    -- The rows of the table `table`: by rowid, or by primary key in a table
+    -- without rowid. The case of ASCII letters in the name does not matter.
+    func scan(table: String) -> Result[DbRows, DbError] {
+        try self._begin()
+        for i in range(self.pager.tables.len()) {
+            if __sqlite_same_name(self.pager.tables[i].name, table) {
+                return Result.Ok(DbRows(self.pager, self.pager.tables[i].columns,
+                    self.pager.tables[i].root, self.pager.tables[i].without_rowid, true))
+            }
+        }
+        self.pager.end()
+        return Result.Err(DbError.NotFound(table))
+    }
+
+    -- The entries of the index `index`, in its order: the values of its
+    -- columns, then the rowid of the row (in a table without rowid, the
+    -- columns of the primary key the index does not have).
+    func scan_index(index: String) -> Result[DbRows, DbError] {
+        try self._begin()
+        for i in range(self.pager.indexes.len()) {
+            if __sqlite_same_name(self.pager.indexes[i].name, index) {
+                return Result.Ok(DbRows(self.pager, [], self.pager.indexes[i].root, true, true))
+            }
+        }
+        self.pager.end()
+        return Result.Err(DbError.NotFound(index))
+    }
+
+    -- Starts to read, with the schema of the file as it is now.
+    func _begin() -> Result[Void, DbError] {
+        return Database._ready(self.pager)
+    }
+
+    static func _ready(pager: shared SqlitePager) -> Result[Void, DbError] {
+        try pager.begin()
+        if pager.schema_read { return Result.Ok() }
+        match Database._read_schema(pager) {
+            Result.Ok(_) -> {
+                pager.schema_read = true
+                if pager.header.len() >= 44 { pager.schema_version = __sqlite_be32(pager.header.view(), 40) }
+            }
+            Result.Err(e) -> {
+                pager.tables = []
+                pager.indexes = []
+                pager.keys = []
+                pager.views = []
+                pager.end()
+                return Result.Err(e)
+            }
+        }
+        return Result.Ok()
+    }
+
+    static func _read_schema(pager: shared SqlitePager) -> Result[Void, DbError] {
+        val sql = "CREATE TABLE sqlite_schema(type text, name text, tbl_name text, rootpage int, sql text)"
+        var uniques: [SqliteUnique] = []
+        val schema = try __sqlite_read_table("sqlite_schema", 1, sql, uniques)
+        if pager.page_count == 0 {
+            pager.tables = [DbTable(schema.name, schema.columns.copy(), schema.sql, false, 0)]
+            return Result.Ok()
+        }
+        pager.tables = [schema.copy()]
+        try pager.begin()
+        var rows = DbRows(pager, schema.columns, 1, false, true)
+        -- the keys of the tables so far, in the order SQLite numbers them
+        var keys: [SqliteKey] = []
+        while try rows.next() {
+            val kind = try rows.text_or(0, "")
+            val name = try rows.text_or(1, "")
+            val root = try rows.int_or(3, 0)
+            val made = try rows.text_or(4, "")
+            if kind == "view" { pager.views.push(SqliteView(name, made)) }
+            if kind == "index" {
+                if root < 2 or root > pager.page_count { return Result.Err(DbError.Corrupt(1, "the index {name} starts at page {root}")) }
+                pager.indexes.push(DbIndex(name, try rows.text_or(2, ""), made, root))
+            }
+            -- (a virtual table has no page of its own)
+            if kind == "table" and root != 0 {
+                if root < 2 or root > pager.page_count { return Result.Err(DbError.Corrupt(1, "the table {name} starts at page {root}")) }
+                uniques.clear()
+                val table = try __sqlite_read_table(name, root, made, uniques)
+                for key in __sqlite_unique_keys(table, pager.tables.len(), uniques) { keys.push(key.copy()) }
+                pager.tables.push(table.copy())
+            }
+        }
+        for key in keys {
+            if key.own { pager.keys.push(key.copy()) }
+        }
+        for i in range(pager.indexes.len()) {
+            val index = pager.indexes[i]
+            var t = -1
+            for k in range(pager.tables.len()) {
+                if __sqlite_same_name(pager.tables[k].name, index.table) { t = k }
+            }
+            -- (an index of a table without rowid leads to its key, and is
+            -- not used)
+            if t < 0 or pager.tables[t].without_rowid { continue }
+            if index.sql != "" {
+                val key = __sqlite_key(index.name, pager.tables[t], t, index.root, false, __sqlite_read_index(index.sql))
+                if key != null { pager.keys.push(key.copy()) }
+                continue
+            }
+            var number = 0
+            for key in keys {
+                if key.table != t { continue }
+                number += 1
+                if __sqlite_same_name(index.name, "sqlite_autoindex_{pager.tables[t].name}_{number}") {
+                    pager.keys.push(SqliteKey(index.name, t, index.root, false, key.columns.copy(), key.reversed.copy(), key.collations.copy()))
+                }
+            }
+        }
+        return Result.Ok()
+    }
+
+    -- `error` as one line of text, for a log or a message to a person.
+    static func describe(error: DbError) -> String {
+        match error {
+            DbError.Io(inner) -> { return "file error: {inner}" }
+            DbError.NotADatabase(path) -> { return "{path} is not an SQLite 3 database" }
+            DbError.Corrupt(page, what) -> {
+                if page == 0 { return "the database is damaged: {what}" }
+                return "the database is damaged at page {page}: {what}"
+            }
+            DbError.Unsupported(what) -> { return "not supported: {what}" }
+            DbError.NeedsRecovery(path) -> { return "a program stopped while it was writing, and {path} has to be played back" }
+            DbError.Busy -> { return "the database is being written" }
+            DbError.Closed -> { return "the database is closed" }
+            DbError.NotFound(name) -> { return "there is no {name}" }
+            DbError.Syntax(at, what) -> { return "in the statement, at byte {at}: {what}" }
+            DbError.TooLarge(what, limit) -> { return "{what} is over the limit of {limit}" }
+            DbError.Failed(what) -> { return what }
+            DbError.WrongType(column, holds) -> { return "the column {column} holds {holds}" }
+        }
+        return ""
+    }
+}

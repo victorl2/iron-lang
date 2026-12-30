@@ -7,13 +7,13 @@ object Cell {
 object Pair {
     val c: Cell
 }
-object View {
+object CellView {
     val p: *Cell
 }
 // The same parameter is tested twice.
 func same_test(replace: Bool) -> Int {
     var s = shared Pair(Cell(5))
-    val view = View(s.c)
+    val view = CellView(s.c)
     if replace {
         s = shared Pair(Cell(6))
     }
@@ -25,7 +25,7 @@ func same_test(replace: Bool) -> Int {
 // Tested once, then left early on the path that released.
 func early_return(n: Int) -> Int {
     var s = shared Pair(Cell(7))
-    val view = View(s.c)
+    val view = CellView(s.c)
     val big = n > 2
     if big {
         s = shared Pair(Cell(8))
@@ -38,7 +38,7 @@ func early_return(n: Int) -> Int {
 // The negation, and a comparison written twice.
 func negated(n: Int) -> Int {
     var s = shared Pair(Cell(9))
-    val view = View(s.c)
+    val view = CellView(s.c)
     if n == 0 {
         s = shared Pair(Cell(10))
     }
@@ -50,7 +50,7 @@ func negated(n: Int) -> Int {
 // Both sides of an `and` held where the object was released.
 func both(a: Bool, b: Bool) -> Int {
     var s = shared Pair(Cell(11))
-    val view = View(s.c)
+    val view = CellView(s.c)
     if a and b {
         s = shared Pair(Cell(12))
     }
@@ -62,10 +62,10 @@ func both(a: Bool, b: Bool) -> Int {
 // The pointer is taken again from the new object on the path that released.
 func retaken(replace: Bool) -> Int {
     var s = shared Pair(Cell(13))
-    var view = View(s.c)
+    var view = CellView(s.c)
     if replace {
         s = shared Pair(Cell(14))
-        view = View(s.c)
+        view = CellView(s.c)
     }
     return view.p.v
 }
@@ -74,7 +74,7 @@ func per_turn() -> Int {
     var total = 0
     for i in range(3) {
         var s = shared Pair(Cell(i))
-        val view = View(s.c)
+        val view = CellView(s.c)
         if i == 1 {
             s = shared Pair(Cell(20))
         }

@@ -1,10 +1,10 @@
 -- @expect-panic: stale pointer dereference
 object Item { val value: Int }
-object View { val pointer: *Item }
+object CellView { val pointer: *Item }
 
 func main() {
     val item = heap Item(4)
-    val view = View(item)
+    val view = CellView(item)
     println("{view.pointer.value}")
     free item
     println("{view.pointer.value}")

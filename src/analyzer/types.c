@@ -677,19 +677,24 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
              * Not in mangled names (#1215): the wrapper's `items` field has
              * a type only once the instance is materialized, so a name built
              * before that and one built after named the same type twice. The
-             * wrapper's name is fixed when it is requested. */
-            if (!abi && t->rc.inner && t->rc.inner->kind == IRON_TYPE_OBJECT &&
+             * wrapper's name is fixed when it is requested. An unordered
+             * annotation already supplies its element type and must name
+             * a different generic instance from the ordered one (#1675). */
+            if (t->rc.inner && t->rc.inner->kind == IRON_TYPE_OBJECT &&
+                (!abi || t->rc.inner->object.unordered_items) &&
                 t->rc.inner->object.decl && t->rc.inner->object.decl->name &&
                 strncmp(t->rc.inner->object.decl->name, "__RcList__", 10) == 0 &&
                 t->rc.inner->object.decl->field_count > 0) {
                 Iron_Field *f0 = (Iron_Field *)t->rc.inner->object.decl->fields[0];
-                Iron_Type *lt = f0 ? f0->resolved_type : NULL;
+                Iron_Type *lt = t->rc.inner->object.unordered_items;
+                const char *attr = lt ? ", unordered" : "";
+                if (!lt && f0) lt = f0->resolved_type;
                 if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem) {
                     const char *el = type_spelling(lt->array.elem, a, abi);
-                    size_t blen = strlen(prefix) + strlen(el) + sizeof(" []");
+                    size_t blen = strlen(prefix) + strlen(el) + strlen(attr) + sizeof(" []");
                     char *b = (char *)iron_arena_alloc(a, blen, 1);
                     if (!b) return "<oom shared>";
-                    snprintf(b, blen, "%s [%s]", prefix, el);
+                    snprintf(b, blen, "%s [%s%s]", prefix, el, attr);
                     return b;
                 }
             }
