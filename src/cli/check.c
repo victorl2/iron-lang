@@ -8,6 +8,7 @@
 #include <string.h>
 #include <errno.h>
 
+#include "analyzer/check_ifaces.h"
 #include "analyzer/check_reuse.h"
 #include "analyzer/analyzer.h"
 #include "analyzer/borrow.h"
@@ -545,6 +546,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     char *original = (json || witness) ? strdup(source) : NULL;
 
     /* The stdlib prelude, shared with the language server */
+    iron_check_ifaces_expect();
     int stdlib_prepended_lines = iron_stdlib_prepend(&source, source_path, base_dir);
 
     /* 2. Set up arena and diagnostics */
@@ -574,20 +576,48 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     const char *every_pass = getenv("IRON_CHECK_EVERY_PASS");
     iron_analysis_set_diagnostics_only(!report_borrow && !witness && !why &&
                                        !(every_pass && strcmp(every_pass, "1") == 0));
+    bool sliced = false, clean = false;
     if (iron_analysis_diagnostics_only()) {
         size_t library = 0;
         for (int line = 0; line < stdlib_prepended_lines && source[library]; library++)
             if (source[library] == '\n') line++;
         iron_check_reuse_open(source_path, source, library);
+        /* Only what changed, against the interfaces of the rest. */
+        if (target == IRON_TARGET_NATIVE && !json && !verbose && !report_caps && !witness &&
+            !(opts && opts->extern_header))
+            sliced = iron_check_ifaces_begin(source, strlen(source), library);
+    }
+    Iron_AnalyzeResult result;
+    memset(&result, 0, sizeof(result));
+    while (sliced) {
+        size_t len;
+        const char *slice = iron_check_ifaces_slice(&len);
+        iron_check_reuse_slices(true);
+        result = iron_analyze_buffer_for_target(slice, len, source_path, analysis_mode, &arena,
+                                                &diags, NULL, stdlib_prepended_lines + 1, target);
+        IronIfacesNext next = iron_check_ifaces_next(result.program, result.borrow, &diags);
+        iron_check_reuse_slices(false);
+        clean = next == IRON_IFACES_CLEAN && !iron_check_ifaces_verifying();
+        sliced = next == IRON_IFACES_AGAIN;
+        if (clean) break;
+        /* Nothing of a slice stays: not a message, not a type. */
+        memset(&result, 0, sizeof(result));
+        iron_diaglist_free(&diags);
+        iron_arena_free(&arena);
+        arena = iron_arena_create(64 * 1024);
+        diags = iron_diaglist_create();
     }
     iron_borrow_entry_request(report_borrow != 0, opts ? opts->borrow_entry : NULL);
-    Iron_AnalyzeResult result = iron_analyze_buffer_for_target(
-        source, strlen(source), source_path,
-        analysis_mode,
-        &arena, &diags,
-        NULL,
-        stdlib_prepended_lines + 1,
-        target);
+    if (!clean) {
+        result = iron_analyze_buffer_for_target(
+            source, strlen(source), source_path,
+            analysis_mode,
+            &arena, &diags,
+            NULL,
+            stdlib_prepended_lines + 1,
+            target);
+        iron_check_ifaces_whole(result.program, result.borrow, &diags);
+    }
     iron_borrow_entry_request(false, NULL);
 
     /* 4. Print all diagnostics (the excerpts follow the prelude's file
@@ -690,6 +720,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     iron_stdlib_elide_request(false);
     iron_analysis_set_diagnostics_only(false);
     if (!iron_check_reuse_close(&diags)) exit_code = 1;
+    if (!iron_check_ifaces_end()) exit_code = 1;
 
     iron_diaglist_free(&diags);
     iron_arena_free(&arena);

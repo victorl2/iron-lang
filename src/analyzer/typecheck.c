@@ -1991,7 +1991,7 @@ static bool report_private_member(TypeCtx *ctx, bool is_pub, Iron_Span decl_span
  * their own, made with the instance. */
 static bool pub_fields_in_place(const Iron_ObjectDecl *od) {
     return od && od->generic_param_count == 0 && od->name &&
-           iron_origin_is_library_stub(od->span.filename) &&
+           iron_origin_is_other_library(od->span.filename) &&
            !iron_generics_instance_of(od->name, NULL, NULL);
 }
 
@@ -20464,6 +20464,15 @@ static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
 
 /* ── Check function / method declarations ────────────────────────────────── */
 
+/* The type of the initializer of a global. A `spawn` gives the handle of its
+ * task, as in the initializer of a local binding (#3017). */
+static Iron_Type *check_global_init(TypeCtx *ctx, Iron_Node **init, Iron_Type *ann_type,
+                                    const char *name) {
+    if ((*init)->kind != IRON_NODE_SPAWN) return check_expected(ctx, init, ann_type, name, false);
+    check_stmt(ctx, *init);
+    return task_type(ctx, ((Iron_SpawnStmt *)*init)->result_type);
+}
+
 /* Duplicate recovery within a package uses the later signature for
  * diagnostics. A rejected client declaration must never change a symbol
  * shared with the prelude, including a built-in. */
@@ -21100,7 +21109,7 @@ static bool is_builtin_type_name(const char *name) {
  * type's method on it, and the numbers of its own types would change here. */
 static void report_library_interface(TypeCtx *ctx, const Iron_ObjectDecl *od,
                                      const char *name, Iron_Span span) {
-    if (!name || iron_origin_is_library_stub(od->span.filename)) return;
+    if (!name || iron_origin_in_slice() || iron_origin_is_library_stub(od->span.filename)) return;
     Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
     if (!sym || sym->sym_kind != IRON_SYM_INTERFACE || !sym->decl_node ||
         !iron_origin_is_library_stub(sym->decl_node->span.filename)) return;
@@ -22076,7 +22085,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             Iron_Type *ann_type = vd->type_ann
                 ? resolve_type_annotation(&ctx, vd->type_ann) : NULL;
             Iron_Type *init_type = NULL;
-            if (vd->init) init_type = check_expected(&ctx, &vd->init, ann_type, vd->name, false);
+            if (vd->init) init_type = check_global_init(&ctx, &vd->init, ann_type, vd->name);
             if (ann_type && init_type && vd->init)
                 init_type = type_bounded_vector_literal(&ctx, ann_type, init_type, vd->init);
             Iron_Type *decl_type = vd->type_ann ? ann_type
@@ -22110,7 +22119,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             Iron_Type *ann_type = vd->type_ann
                 ? resolve_type_annotation(&ctx, vd->type_ann) : NULL;
             Iron_Type *init_type = NULL;
-            if (vd->init) init_type = check_expected(&ctx, &vd->init, ann_type, vd->name, false);
+            if (vd->init) init_type = check_global_init(&ctx, &vd->init, ann_type, vd->name);
             if (ann_type && init_type && vd->init)
                 init_type = type_bounded_vector_literal(&ctx, ann_type, init_type, vd->init);
             Iron_Type *decl_type = vd->type_ann ? ann_type

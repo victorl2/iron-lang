@@ -14,7 +14,9 @@
 //   e <kind> <values> <offset> <line> <column>
 //   end <offset> <line> <column>
 // and for a case without an error it writes the records with CsvWriter and
-// reads them again; a difference is a line "roundtrip <what>".
+// reads them again; a difference is a line "roundtrip <what>". Every case is
+// also read with fold(), after some records with next(); a difference is a
+// line "fold <what>".
 import csv
 import io
 import os
@@ -93,6 +95,91 @@ func dump(var r: CsvReader, print_all: Bool) -> String? {
     return plain.finish()
 }
 
+// What fold() gives, in the form of `story`.
+object Text impl CsvSink {
+    var out: [String]
+    init() { self.out = [] }
+}
+
+patch object Text {
+    func field(value: Bytes) { self.out.push(hex(value)) }
+    func end_record(fields: Int) { self.out.push("{fields};") }
+}
+
+// The errors of `r`, and the number of records after the last. With `counts`
+// it comes from count(), after `skip` records from next().
+func tally(var r: CsvReader, counts: Bool, skip: Int) -> String {
+    var out = ""
+    var left = skip
+    var records = 0
+    while true {
+        var failed: CsvError? = null
+        if counts and left == 0 {
+            match r.count() {
+                Result.Ok(n) -> { return out + "{n + records} end " + at(r.position()) }
+                Result.Err(e) -> { failed = e }
+            }
+        } else {
+            left -= 1
+            match r.next() {
+                Result.Ok(more) -> {
+                    if not more { return out + "{records} end " + at(r.position()) }
+                    records += 1
+                }
+                Result.Err(e) -> { failed = e }
+            }
+        }
+        if failed != null {
+            out = out + kind(failed) + "|"
+            records = 0
+            left = skip
+            match failed {
+                CsvError.FieldCount(_, _, _) -> {}
+                else -> { return out }
+            }
+        }
+    }
+    return out
+}
+
+// Every error of `r`, then the records after the last one and the place of
+// the end: a sink is gone with an error. With `folds`, `skip` records come
+// from next() and the others up to an error from fold(), again and again.
+func story(var r: CsvReader, folds: Bool, skip: Int) -> String {
+    var errors = ""
+    var text = Text()
+    var left = skip
+    while true {
+        var failed: CsvError? = null
+        if folds and left == 0 {
+            match r.fold(text) {
+                Result.Ok(all) -> { return errors + ",".join(all.out) + " end " + at(r.position()) }
+                Result.Err(e) -> { failed = e }
+            }
+        } else {
+            left -= 1
+            match r.next() {
+                Result.Ok(more) -> {
+                    if not more { return errors + ",".join(text.out) + " end " + at(r.position()) }
+                    for i in range(r.len()) { text.field(r.field(i)) }
+                    text.end_record(r.len())
+                }
+                Result.Err(e) -> { failed = e }
+            }
+        }
+        if failed != null {
+            errors = errors + kind(failed) + "|"
+            text = Text()
+            left = skip
+            match failed {
+                CsvError.FieldCount(_, _, _) -> {}
+                else -> { return errors }
+            }
+        }
+    }
+    return errors
+}
+
 func open(source: Int, path: String, text: String, options: CsvOptions) -> Result[CsvReader, CsvError] {
     if source == 1 { return CsvReader.open_with(path, options) }
     if source == 2 {
@@ -147,6 +234,18 @@ func main(args: [String]) {
         println("case {head[0]}")
         var r = open(numbers[7], path, text, options).expect("the file can be read")
         val plain = dump(r, true)
+        var read = open(numbers[7], path, text, options).expect("the file can be read")
+        val by_next = story(read, false, 0)
+        var walked = open(numbers[7], path, text, options).expect("the file can be read")
+        val by_step = tally(walked, false, 0)
+        for skip in [0, 1, 7] {
+            var counted = open(numbers[7], path, text, options).expect("the file can be read")
+            val by_count = tally(counted, true, skip)
+            if by_count != by_step { println("count after {skip} differs: " + by_count + " and not " + by_step) }
+            var folded = open(numbers[7], path, text, options).expect("the file can be read")
+            val by_fold = story(folded, true, skip)
+            if by_fold != by_next { println("fold after {skip} differs: " + by_fold + " and not " + by_next) }
+        }
         if plain == null { continue }
         var again = open(numbers[7], path, text, options).expect("the file can be read")
         match rewritten(again, options) {
