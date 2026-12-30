@@ -2149,7 +2149,10 @@ each name takes its component (`val (s, n): (String?, Int) = ("x", 1)`
 makes `s` a `String?`).
 
 The initializer of a `val` or `var` may be a `spawn` expression (section
-7.1); `spawn` cannot appear anywhere else inside an expression.
+7.1); `spawn` cannot appear anywhere else inside an expression.<!-- unreleased -->
+The declaration may be a global: its task starts when the global is
+initialized (section 5.7), before `main` and after the globals the body
+reads.<!-- /unreleased -->
 
 ### 4.3 Assignment
 
