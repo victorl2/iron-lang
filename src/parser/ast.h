@@ -1272,6 +1272,8 @@ typedef struct {
     /* Parsed from compiler-generated source (see Iron_MethodCallExpr):
      * may assign a `val` field of a local being built (#455). */
     bool               is_generated;
+    /* A reflected field read x.(f), distinct from x.name in a copied default. */
+    bool               via_reflection;
     /* The parser cannot distinguish `Enum.lowercase_variant` from a static
      * member access. The resolver uses this bit to reinterpret the node once
      * it knows that the receiver names an enum. */
