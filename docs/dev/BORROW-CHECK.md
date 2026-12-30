@@ -3994,8 +3994,8 @@ that a lambda or a task captures is borrowed, a payload that an arm views
 (`iron_type_pattern_views_payload`: a list, an interface value) stays in the
 subject, and a map lends its values of an interface
 (`iron_type_map_value_lends`). Not followed: objects as the keys of a map or in
-a set and `get` of a list with no name (`LEFT` in the matrix), and what `try`
-gave.
+a set, `get` of a list and a field behind a handle that have no name (`LEFT` in
+the matrix), and what `try` gave.
 
 A compound assignment ends what its index was read out of with the block: the
 turn is left there. It is left too at a `copy` block of an unnamed value, a

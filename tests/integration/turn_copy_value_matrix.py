@@ -134,6 +134,13 @@ enum T { Leaf(Cp), Node(T, T) }
 enum R { L([Cp]), O(Cp?), S(Sh) }
 enum R2 { P([Cp]?), Q }
 func app(f: func() -> Int) -> Int { return f() }
+object Dp {
+    val p: Pl
+}
+func mpl(c: Cp) -> Pl { return Pl(Cp(c.k), 0) }
+func mrc(c: Cp) -> shared Pl { return shared Pl(Cp(c.k), 0) }
+func mhl(xs: [Cp]) -> Hl { return Hl(xs) }
+func rfn(k: Int) -> Cp { return mpl(Cp(201)).c }
 func gl(x: [Cp]) -> [Cp] { return x.copy() }
 '''
 
@@ -298,6 +305,22 @@ SHAPES = {
     "rec enum node": "val t = T.Node(T.Leaf(Cp(n + 1)), T.Leaf(Cp(n + 2)))\nmatch t {\n    T.Node(a, b) -> { see(0) }\n    else -> { }\n}",
     "destruct ignored": "val t = (Cp(n + 1), 2)\nval (_, q) = t",
     "destruct ign temp": "val c = Cp(n + 1)\nval (_, q) = (c, 2)",
+    "fnew copy": "val d = Pl(Cp(n + 1), 0).c.copy()",
+    "fnew name": "val d = Pl(Cp(n + 1), 0).c",
+    "fnew list": "val d = [Pl(Cp(n + 1), 0).c]",
+    "fcall copy": "val d = mpl(Cp(n + 1)).c.copy()",
+    "fcall name": "val d = mpl(Cp(n + 1)).c",
+    "fcall lst copy": "val h = mhl([Cp(n + 1)])\nval d = mhl(h.xs).xs.copy()",
+    "frc copy": "val d = mrc(Cp(n + 1)).c.copy()",
+    "frc name": "val d = mrc(Cp(n + 1)).c",
+    "fshared copy": "val d = (shared Pl(Cp(n + 1), 0)).c.copy()",
+    "felem temp copy": "val d = [Pl(Cp(n + 1), 0)][0].c.copy()",
+    "felem temp": "val d = [Pl(Cp(n + 1), 0)][0].c",
+    "fmapget copy": "var m: Map[Int, Cp] = Map()\nm.put(1, Cp(n + 1))\nval d = (m.get(1), 1)",
+    "fdeep copy": "val d = Dp(Pl(Cp(n + 1), 0)).p.c.copy()",
+    "fdeep name": "val d = Dp(Pl(Cp(n + 1), 0)).p.c",
+    "fwr copy": "val d = Wr(n + 1, n + 2).b.copy()",
+    "fret": "val d = rfn(1)",
     "rec enum keep": "val t = T.Leaf(Cp(n + 1))\nmatch t {\n    T.Leaf(x) -> {\n        see(0)\n        val y = x\n    }\n    T.Node(a, b) -> { }\n}",
     "rec enum name": "val t = T.Leaf(Cp(n + 1))\nval u = t",
     "rec enum copy": "val t = T.Node(T.Leaf(Cp(n + 1)), T.Leaf(Cp(n + 2)))\nval u = t.copy()",
@@ -496,10 +519,12 @@ RACES = {
     "defer": "GATE.lock().set(1)\nval xs = [Cp(1)]\ndefer show(xs.copy())",
 }
 
-SAME = ("lret field", "lret elem", "gret", "gret2", "gbl name", "gbl elem", "gbl copy", "gbl for", "elem temp call")
+SAME = ("fret", "lret field", "lret elem", "gret", "gret2", "gbl name", "gbl elem", "gbl copy", "gbl for", "elem temp call")
 # An object as the key of a map or in a set is not told from another one, and
-# `get` of a list with no name is not followed.
-LEFT = ("get temp", "key keys", "key copy", "key for", "set add twice", "set for", "set copy")
+# `get` of a list with no name and a field behind a handle with none are not
+# followed.
+LEFT = ("get temp", "frc copy", "frc name", "fshared copy", "key keys", "key copy", "key for", "set add twice",
+        "set for", "set copy")
 
 COUNTED = "var made = 0\nfunc ev(n: Int) { made += 1 }\n"
 PAGED = """object Page {

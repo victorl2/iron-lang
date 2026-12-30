@@ -594,9 +594,11 @@ static bool some_reach_out(const Run *r, const Iron_Type *t, bool copy) {
 static bool copies_out(const Run *r, const Iron_Type *t) { return some_reach_out(r, t, true); }
 static bool ends_out(const Run *r, const Iron_Type *t) { return some_reach_out(r, t, false); }
 
-/* A name or a part of a value: what keeps it copies it. */
+/* A name, an element, or a field of one: what keeps it copies it. A field of
+ * a new object is moved out of it (`P(x).a`). */
 static bool is_place(const Iron_Node *e) {
-    return e && (e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX);
+    while (e && e->kind == IRON_NODE_FIELD_ACCESS) e = ((const Iron_FieldAccess *)e)->object;
+    return e && (e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_INDEX);
 }
 
 /* Does the list or the map keep the argument `i` of the method, or give it
