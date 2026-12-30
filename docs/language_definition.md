@@ -658,6 +658,13 @@ func main() {
 true
 ```
 
+<!-- unreleased -->
+In a generic declaration, `T?` makes the whole type argument optional.
+When `T` is a function, check the value for `null` before calling it.
+The function's return type stays the same. If `T` is already optional,
+the call or type annotation that supplies it is an error (`E0202`).
+<!-- /unreleased -->
+
 A nullable type may also be the element type of a list, fixed array or
 bounded vector (`[String?]`, `[Int?; 3]`), the value type of a map
 (`Map[String, Int?]`) and the element type of a channel
@@ -3785,6 +3792,17 @@ func main() {
 ```output
 5000000000 true true
 ```
+
+<!-- unreleased -->
+An Iron `object` of scalar fields has the layout of a naturally aligned
+C struct with the corresponding field types in declaration order. This
+includes padding between fields and at the end of the record. The same
+rule applies recursively to a field that is itself such an object. On
+the target's C ABI the record can cross an `extern func` boundary by
+value or through a `*unchecked` pointer. For a packed record or an
+unaligned field, read the data in the C adapter and pass the values to
+Iron. Iron has no packed record declaration.
+<!-- /unreleased -->
 
 `ironc check --extern-header=FILE main.iron` (`iron check
 --extern-header=FILE` in a package) writes a C header for the program's
@@ -13319,6 +13337,16 @@ Methods on `[T]` (and, where noted, on fixed arrays, bounded vectors and
 | `sum() -> T` | sum of an `[Int]` or `[Float]` |
 | `view() -> View[T]`, `view_mut() -> ViewMut[T]` | borrow the elements; the mutable form needs a `var` list |
 | `spare(n) -> ViewMut[T]`, `commit(k)` | reserve and zero `n` scalar elements, then append the first `k` written elements (`k <= n`) |
+<!-- unreleased -->
+
+`xs.sort_by(key)` sorts a dynamic list in place. It calls `key` once per
+element in list order. The function takes an element and returns an `Int`,
+`Float` or `String`. The keys are ordered as for `sort()`, and the sort is
+stable. Equal keys keep their original order, including equal timestamps,
+positive and negative zero, and NaNs. For example,
+`bars.sort_by(func(b: Bar) -> Int { return b.ts })` puts the earliest bars
+first, keeping file order within a timestamp.
+<!-- /unreleased -->
 
 A slice `xs[a..b]` must lie within the list with `a <= b`; anything else
 is an index out of bounds panic, like `xs[i]`. `contains` compares with
@@ -14434,7 +14462,9 @@ the first mapping; every other `SIGBUS` goes to the handler that was there
 before. C code that installs a handler of its own later comes first, and the
 program then stops by that one. What was printed and is still in the buffer of
 standard output is lost. A program that must go on when a file is cut reads it
-with a `FileHandle`.
+with a `FileHandle`. On macOS the mapping can keep the bytes the file had before
+it was cut: the program then reads those to the end and does not stop, so do not
+count on the message there.
 
 `open` on Windows is `PermissionDenied(path)` while another program has the
 file open to write. A program there that mapped the file to write it before

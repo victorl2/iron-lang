@@ -443,6 +443,16 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
             ((Iron_ObjectDecl *)n)->is_generic_instance = true;
             continue;
         }
+        /* A non-generic stub declares its getters with their stamps.
+         * The parser does not synthesize these a second time (#1835). */
+        if (vl == 15 && memcmp(v, "callback_getter", 15) == 0 && !dirs[i].trailing &&
+            n->kind == IRON_NODE_METHOD_DECL && iron_origin_is_library_stub(sp.filename)) {
+            Iron_MethodDecl *md = (Iron_MethodDecl *)n;
+            if (md->is_pub && md->is_readonly && md->is_receiver_form && md->param_count == 1) {
+                md->is_synth_accessor = true;
+                continue;
+            }
+        }
         if (vl == 7 && memcmp(v, "fusible", 7) == 0) {
             if (!dirs[i].trailing && n->kind == IRON_NODE_FUNC_DECL) {
                 ((Iron_FuncDecl *)n)->is_fusible = true;
@@ -1147,7 +1157,9 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
                                "a pointer type takes one leading '?'", NULL);
                 return inner;
             }
-            if (ia->is_pointer) {
+            /* Only the specializer can put a leading '?' on a function.
+             * A trailing one in source still belongs to its result. */
+            if (ia->is_pointer || (p->generic_instance && ia->is_func)) {
                 ia->is_nullable = true;
                 ia->span = iron_span_merge(q_span, ia->span);
                 return inner;
