@@ -7,7 +7,10 @@ the one way they run it; this gate takes every .iron file of tests/ and
 examples/ that `ironc check` accepts and compiles its C two ways:
 
   default   the C of `ironc build`
-  debug     the C of `ironc build --debug`, which names more types
+  debug     the C of `ironc build --debug`, which names more types. It also
+            stops integer overflow, at compile time in a `comptime` call
+            (E0232); a program written to wrap there is built with
+            --no-check-overflow beside --debug.
 
 Nothing is linked or run: clang reads the C with -fsyntax-only and the
 flags of `ironc build`, which finds an undeclared name, a type used before
@@ -39,6 +42,7 @@ import time
 MODES = [("default", []), ("debug", ["--debug"])]
 TIMEOUT = 600
 NO_ML = "needs the ml backend package"
+COMPTIME_OVERFLOW = "error[E0232]: comptime: integer overflow"
 # Those of ironc (src/cli/build.c), without what only an object needs.
 CFLAGS = ["-std=gnu17", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off",
           "-Wno-integer-overflow", "-Wno-tautological-compare", "-Wno-psabi", "-fsyntax-only", "-DIRON_HAVE_OPENSSL=1"]
@@ -95,6 +99,8 @@ def examine(ironc, clang, root, rel):
             rc, out = run([ironc, "build", path, "--emit-c", "-o", mode] + flags, cwd=work)
             if rc != 0 and NO_ML in out:
                 return None, {}
+            if rc != 0 and mode == "debug" and COMPTIME_OVERFLOW in out:
+                rc, out = run([ironc, "build", path, "--emit-c", "-o", mode, "--no-check-overflow"] + flags, cwd=work)
             c = os.path.join(work, ".iron-build", mode + ".c")
             if rc != 0 or not os.path.exists(c):
                 failures[mode] = "no C: " + first_error(out)

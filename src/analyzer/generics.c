@@ -26,6 +26,7 @@ typedef struct {
     Iron_Type  **arg_types;     /* arena copy of the type arguments */
     int          arg_count;
     bool         materialized;
+    Iron_Span    site;          /* where this instance was requested */
 } GenInst;
 
 /* Per thread: the language server analyzes documents on several worker
@@ -147,7 +148,7 @@ static bool has_placeholder(const char *txt) {
 }
 
 const char *iron_generics_request(Iron_Node *decl, Iron_Type **args, int argc,
-                                  Iron_Arena *arena) {
+                                  Iron_Span site, Iron_Arena *arena) {
     const char *name = decl_name(decl);
     if (!name || argc != decl_generic_count(decl) || argc <= 0) return NULL;
     const char **texts = NULL;
@@ -161,7 +162,7 @@ const char *iron_generics_request(Iron_Node *decl, Iron_Type **args, int argc,
             iron_strbuf_free(&sb);
             return NULL;
         }
-        const char *txt = iron_type_to_string(t, arena);
+        const char *txt = iron_type_for_instance(t, arena);
         /* A type not resolved yet inside the argument (`Opt[<error>]` for
          * `Opt.Some(Pair(s, p))` before Pair[String, Pt] exists) prints
          * with angle brackets: the clone would not parse. The next round
@@ -183,7 +184,7 @@ const char *iron_generics_request(Iron_Node *decl, Iron_Type **args, int argc,
     Iron_Type **copy = (Iron_Type **)iron_arena_alloc(arena, sizeof(Iron_Type *) * (size_t)argc,
                                                       _Alignof(Iron_Type *));
     if (copy) memcpy(copy, args, sizeof(Iron_Type *) * (size_t)argc);
-    GenInst gi = { decl, mangled, texts, copy, copy ? argc : 0, false };
+    GenInst gi = { decl, mangled, texts, copy, copy ? argc : 0, false, site };
     arrput(g_insts, gi);
     return mangled;
 }
@@ -208,7 +209,9 @@ const char *iron_generics_prettify(const char *text, Iron_Arena *arena) {
         Iron_StrBuf disp = iron_strbuf_create(64);
         iron_strbuf_appendf(&disp, "%s[", decl_name(gi->decl));
         for (ptrdiff_t k = 0; k < arrlen(gi->arg_texts); k++)
-            iron_strbuf_appendf(&disp, "%s%s", k ? ", " : "", gi->arg_texts[k]);
+            iron_strbuf_appendf(&disp, "%s%s", k ? ", " : "",
+                                k < gi->arg_count ? iron_type_to_string(gi->arg_types[k], arena)
+                                                  : gi->arg_texts[k]);
         iron_strbuf_appendf(&disp, "]");
         Iron_StrBuf next = iron_strbuf_create(cur.len + 16);
         const char *p = hay, *hit;
@@ -263,7 +266,8 @@ static bool is_param_name(Iron_Node **gps, int n, const char *v, int *idx) {
  * identifier after `object` / `func`) becomes the mangled name and loses
  * its `[...]` parameter list; every other identifier token naming a type
  * parameter becomes that argument's source text. */
-static char *rewrite_template(const char *src, GenInst *gi, Iron_Arena *arena) {
+static char *rewrite_template(const char *src, GenInst *gi, Iron_Arena *arena,
+                              Iron_DiagList *diags) {
     Iron_DiagList scratch = iron_diaglist_create();
     Iron_Lexer lexer = iron_lexer_create(src, "<generic>", arena, &scratch);
     Iron_Token *toks = iron_lex_all(&lexer);
@@ -280,6 +284,7 @@ static char *rewrite_template(const char *src, GenInst *gi, Iron_Arena *arena) {
     int ngp = decl_generic_count(gi->decl);
     bool header_done = false;
 
+    bool invalid = false;
     Iron_StrBuf out = iron_strbuf_create(srclen + 256);
     size_t cursor = 0;
     for (int i = 0; i < nt; i++) {
@@ -350,13 +355,30 @@ static char *rewrite_template(const char *src, GenInst *gi, Iron_Arena *arena) {
             continue;
         }
         if (is_param_name(gps, ngp, t->value, &pidx)) {
-            iron_strbuf_appendf(&out, "%.*s%s", (int)(off - cursor), src + cursor,
-                                gi->arg_texts[pidx]);
-            cursor = off + vlen;
+            /* The '?' in T? belongs to the whole substitution. Appending
+             * it to a function changes the result type instead (#1643). */
+            bool optional = src[off + vlen] == '?' && pidx < gi->arg_count;
+            Iron_Type *arg = optional ? gi->arg_types[pidx] : NULL;
+            if (arg && arg->kind == IRON_TYPE_NULLABLE) {
+                Iron_StrBuf msg = iron_strbuf_create(128);
+                iron_strbuf_appendf(&msg,
+                    "cannot form %s? in '%s' because %s is already optional ('%s')",
+                    t->value, name, t->value, iron_type_to_string(arg, arena));
+                iron_diag_emit(diags, arena, IRON_DIAG_ERROR, IRON_ERR_TYPE_MISMATCH,
+                               gi->site, iron_arena_strdup(arena, iron_strbuf_get(&msg), msg.len),
+                               "use a non-optional type argument");
+                iron_strbuf_free(&msg);
+                invalid = true;
+                break;
+            }
+            bool prefix = arg && (arg->kind == IRON_TYPE_FUNC || arg->kind == IRON_TYPE_PTR);
+            iron_strbuf_appendf(&out, "%.*s%s%s", (int)(off - cursor), src + cursor,
+                                prefix ? "?" : "", gi->arg_texts[pidx]);
+            cursor = off + vlen + (prefix ? 1 : 0);
         }
     }
     iron_strbuf_appendf(&out, "%s", src + cursor);
-    char *result = iron_arena_strdup(arena, iron_strbuf_get(&out), out.len);
+    char *result = invalid ? NULL : iron_arena_strdup(arena, iron_strbuf_get(&out), out.len);
     iron_strbuf_free(&out);
     arrfree(line_start);
     arrfree(toks);
@@ -366,53 +388,41 @@ static char *rewrite_template(const char *src, GenInst *gi, Iron_Arena *arena) {
 
 /* ── Instance spans (#594) ──────────────────────────────────────────────── */
 
-/* The instance is parsed from the printed template, laid out unlike the
- * source, so its spans named lines of the template's file that hold other
- * code. The printed tree has the template's shape: walk both in the same
- * order and give each instance node its template node's span. Type
- * annotations are left out of the walk (an argument such as Pair[Int, T]
- * has more nodes than the parameter it replaces). */
-typedef struct { Iron_Node **nodes; } SpanCollect;
-
-static bool span_collect_visit(Iron_Visitor *v, Iron_Node *n) {
-    if (!n || n->kind == IRON_NODE_TYPE_ANNOTATION) return false;
-    SpanCollect *c = (SpanCollect *)v->ctx;
-    arrput(c->nodes, n);
+/* An instance is parsed from the printed template. A substitution can
+ * replace a single name in an expression by an annotation or an index
+ * with children of its own (Box[T](x) with T = [Int] or Gen[Int]).
+ * Match direct children so the change stops at that argument (#2943). */
+static bool set_span_visit(Iron_Visitor *v, Iron_Node *n) {
+    n->span = *(Iron_Span *)v->ctx;
     return true;
 }
 
-static void collect_nodes(Iron_Node *root, SpanCollect *c) {
-    Iron_Visitor v = { .ctx = c, .visit_node = span_collect_visit, .post_visit = NULL };
+static void set_spans(Iron_Node *root, Iron_Span sp) {
+    Iron_Visitor v = { .ctx = &sp, .visit_node = set_span_visit };
     iron_ast_walk(root, &v);
 }
 
-static void set_spans(Iron_Node *root, Iron_Span sp) {
-    SpanCollect c = { NULL };
-    collect_nodes(root, &c);
-    for (ptrdiff_t i = 0; i < arrlen(c.nodes); i++) c.nodes[i]->span = sp;
-    arrfree(c.nodes);
+/* One stack of pending pairs for the whole declaration. The template's
+ * own generic parameters come first and are absent after specialization
+ * (#722). A method of a specialized object can still have its own. */
+typedef struct { Iron_Node *inst, *tmpl; } SpanPair;
+typedef struct {
+    SpanPair *pairs;
+    ptrdiff_t next;
+    int skip;
+} SpanWalk;
+
+static void instance_child(Iron_Node **slot, void *ctx) {
+    SpanWalk *w = ctx;
+    SpanPair pair = { *slot, NULL };
+    arrput(w->pairs, pair);
 }
 
-/* Takes a declaration's own generic parameters out of its collected nodes:
- * the instance of `func id[T](v: T)` is printed without `[T]`. */
-static void drop_generic_params(SpanCollect *c, Iron_Node *decl) {
-    Iron_Node **params = NULL;
-    int count = 0;
-    if (decl->kind == IRON_NODE_FUNC_DECL) {
-        params = ((Iron_FuncDecl *)decl)->generic_params;
-        count = ((Iron_FuncDecl *)decl)->generic_param_count;
-    } else if (decl->kind == IRON_NODE_METHOD_DECL) {
-        params = ((Iron_MethodDecl *)decl)->generic_params;
-        count = ((Iron_MethodDecl *)decl)->generic_param_count;
-    } else if (decl->kind == IRON_NODE_OBJECT_DECL) {
-        params = ((Iron_ObjectDecl *)decl)->generic_params;
-        count = ((Iron_ObjectDecl *)decl)->generic_param_count;
-    }
-    for (int i = 0; i < count; i++) {
-        for (ptrdiff_t k = 0; k < arrlen(c->nodes); k++) {
-            if (c->nodes[k] == params[i]) { arrdel(c->nodes, k); break; }
-        }
-    }
+static void template_child(Iron_Node **slot, void *ctx) {
+    SpanWalk *w = ctx;
+    if (w->skip > 0) { w->skip--; return; }
+    if (w->next < arrlen(w->pairs)) w->pairs[w->next].tmpl = *slot;
+    w->next++;
 }
 
 /* A function whose value matches were rewritten into statements keeps its
@@ -444,26 +454,31 @@ static void exchange_written_bodies(Iron_Node *root) {
 }
 
 static void copy_spans(Iron_Node *inst, Iron_Node *tmpl) {
-    SpanCollect a = { NULL }, b = { NULL };
-    collect_nodes(inst, &a);
     exchange_written_bodies(tmpl);
-    collect_nodes(tmpl, &b);
-    exchange_written_bodies(tmpl);
-    /* The template's `[T]` has no node in the instance: without this every
-     * statement of a generic function's instance took the declaration's
-     * line, and a debugger stepped through it on one line (#722). */
-    if (arrlen(a.nodes) != arrlen(b.nodes)) drop_generic_params(&b, tmpl);
-    bool same = arrlen(a.nodes) == arrlen(b.nodes);
-    for (ptrdiff_t i = 0; same && i < arrlen(a.nodes); i++)
-        same = a.nodes[i]->kind == b.nodes[i]->kind;
-    if (same) {
-        for (ptrdiff_t i = 0; i < arrlen(a.nodes); i++) a.nodes[i]->span = b.nodes[i]->span;
-    } else {
-        /* the shapes differ: the declaration's own line is still right */
-        for (ptrdiff_t i = 0; i < arrlen(a.nodes); i++) a.nodes[i]->span = tmpl->span;
+    SpanWalk w = {0};
+    SpanPair first = { inst, tmpl };
+    arrput(w.pairs, first);
+    while (arrlen(w.pairs)) {
+        SpanPair p = arrpop(w.pairs);
+        if (p.inst->kind != p.tmpl->kind) {
+            set_spans(p.inst, p.tmpl->span);
+            continue;
+        }
+        p.inst->span = p.tmpl->span;
+        ptrdiff_t start = arrlen(w.pairs);
+        iron_ast_visit_children(p.inst, instance_child, &w);
+        w.next = start;
+        w.skip = decl_generic_count(p.tmpl) - decl_generic_count(p.inst);
+        iron_ast_visit_children(p.tmpl, template_child, &w);
+        if (w.next != arrlen(w.pairs)) {
+            /* The nearest corresponding expression still has a source
+             * location. Never shift the spans of its siblings. */
+            arrsetlen(w.pairs, start);
+            set_spans(p.inst, p.tmpl->span);
+        }
     }
-    arrfree(a.nodes);
-    arrfree(b.nodes);
+    arrfree(w.pairs);
+    exchange_written_bodies(tmpl);
 }
 
 static bool same_member(Iron_MethodDecl *x, Iron_MethodDecl *y) {
@@ -597,7 +612,7 @@ static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena
     arrfree(decls);
     if (!printed) return 0;
 
-    char *body = rewrite_template(printed, gi, arena);
+    char *body = rewrite_template(printed, gi, arena, diags);
     if (!body) return 0;
 
     /* Instances keep the template's file so visibility and stdlib
@@ -653,6 +668,10 @@ static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena
         if (d->kind == IRON_NODE_FUNC_DECL) ((Iron_FuncDecl *)d)->is_generic_instance = true;
         if (d->kind == IRON_NODE_METHOD_DECL) ((Iron_MethodDecl *)d)->is_generic_instance = true;
         Iron_Node *t = template_of(program, gi, d);
+        /* Printing the object folds its interface defaults into methods.
+         * The instance keeps their access to its own private members. */
+        if (t && t->kind == IRON_NODE_METHOD_DECL && d->kind == IRON_NODE_METHOD_DECL)
+            ((Iron_MethodDecl *)d)->is_iface_default = ((Iron_MethodDecl *)t)->is_iface_default;
         if (t) copy_spans(d, t);
         else set_spans(d, gi->decl->span);
         if (d->kind == IRON_NODE_OBJECT_DECL && !((Iron_ObjectDecl *)d)->is_patch &&

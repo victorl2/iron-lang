@@ -1,4 +1,4 @@
-<!-- doctest-imports: raylib -->
+<!-- doctest-imports: raylib io -->
 <!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Input reference**
 >
@@ -70,7 +70,7 @@ val c = Keyboard.get_char_pressed()
 ```
 
 <!-- unreleased -->
-`Keyboard.get_name(key: KeyboardKey) -> String` (`GetKeyName`) is what a key types on the keyboard layout in use: `"q"` for `KeyboardKey.A` on an AZERTY keyboard. Show it when you tell a player which key to press. It is empty for a key that types nothing, such as Enter, on the web, and with no window open.
+`Keyboard.get_name(key: KeyboardKey) -> String?` (`GetKeyName`) is what a key types on the keyboard layout in use: `"q"` for `KeyboardKey.A` on an AZERTY keyboard. Show it when you tell a player which key to press. It is `null` for a key that types nothing, such as Enter, on the web, and with no window open.
 <!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2179) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
@@ -171,7 +171,7 @@ if Gamepad.is_available(Int32(0)) { }
 
 Category: [Gamepad](#gamepad) · raylib: `GetGamepadName`
 
-Human-readable gamepad name from OS/SDL mapping database.
+Human-readable gamepad name from OS/SDL mapping database.<!-- unreleased --> Returns `String?`: `null` for a gamepad that is not connected. A gamepad outside 0 to 3 stops the program, here and in the calls below.<!-- /unreleased -->
 
 ```iron
 val name = Gamepad.get_name(Int32(0))
@@ -221,12 +221,20 @@ val lx = Gamepad.get_axis_movement(Int32(0), GamepadAxis.LEFT_X)
 
 Category: [Gamepad](#gamepad) · raylib: `SetGamepadMappings`
 
-Load SDL\_GameControllerDB strings (multiple mappings separated by newlines). Returns count loaded.
+Load SDL\_GameControllerDB strings (multiple mappings separated by newlines). Returns count loaded.<!-- unreleased --> Returns `Result[Void, RaylibError]`, not a count.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val db_string = IO.read_file("assets/gamecontrollerdb.txt").expect("IO.read_file")
+Gamepad.set_mappings(db_string).expect("Gamepad.set_mappings")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val db_string = Files.load_text("assets/gamecontrollerdb.txt")
 Gamepad.set_mappings(db_string)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2276) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
@@ -248,7 +256,7 @@ Gamepad.set_vibration(Int32(0), Float32(1.0), Float32(1.0), Float32(0.25))
 
 Category: [Touch](#touch) · raylib: `GetTouchX / Y / Position / PointId / PointCount`
 
-Multi-touch state (mobile + touch-enabled desktops). Indexed 0..point\_count-1.
+Multi-touch state (mobile + touch-enabled desktops). Indexed 0..point\_count-1.<!-- unreleased --> An index outside 0 to 7 stops the program.<!-- /unreleased -->
 
 raylib tracks 8 touch points. For an index outside 0..7 `get_position` is `(-1, -1)` and `get_point_id` is -1.
 
@@ -267,9 +275,17 @@ Category: [Gestures](#gestures) · raylib: `SetGesturesEnabled`
 
 <!-- unreleased -->The gestures to detect, in place of those enabled before. All are enabled until the first call; an empty list enables none.<!-- /unreleased --><!-- released: The `Gesture` to detect. One per call: Iron enum values do not combine with `|`. -->
 
-```iron
+<!-- released:
+```released iron
 Gestures.set_enabled(Gesture.TAP)
 ```
+-->
+
+<!-- unreleased -->
+```iron
+Gestures.set_enabled([Gesture.TAP, Gesture.DRAG])
+```
+<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron
@@ -323,13 +339,20 @@ if Files.is_dropped() {
 
 Category: [File drop](#filedrop) · raylib: `LoadDroppedFiles`
 
-Get the dropped paths. Access via `FilePathList.get(list, index)`; remember to `Files.unload_dropped(list)`.
+Get the dropped paths. Access via `FilePathList.get(list, index)`; remember to `Files.unload_dropped(list)`.<!-- unreleased --> Returns `[String]`, a list of the program's own, and ends the drop: there is nothing to unload.<!-- /unreleased -->
 
 
+<!-- unreleased -->
 ```iron
+for path in Files.load_dropped() { println(path) }
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val list = Files.load_dropped()
 Files.unload_dropped(list)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2351) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
@@ -337,12 +360,19 @@ Files.unload_dropped(list)
 
 Category: [File drop](#filedrop) · raylib: `UnloadDroppedFiles`
 
-Release memory held by `Files.load_dropped`. Always pair.
+Release memory held by `Files.load_dropped`. Always pair.<!-- unreleased --> Removed: `load_dropped` ends the drop.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val paths = Files.load_dropped()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val list = Files.load_dropped()
 Files.unload_dropped(list)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2353) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 

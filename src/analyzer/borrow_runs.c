@@ -129,7 +129,7 @@ static bool matters_visit(Iron_Visitor *v, Iron_Node *n) {
 /* May the code start a task, or touch an object another thread holds a
  * handle to or a global? By what it says, so that the answer is the same
  * before and after the summaries are inferred. */
-/* A block of a library whose stub says what it touches (format 15). */
+/* A block of a library whose stub says what it touches (format 18). */
 static bool block_is_stated(const Iron_Node *decl) {
     const char *file = decl->span.filename;
     if (!file || !iron_borrow_decl_is_foreign(decl) || !iron_borrow_is_library_stub(file) ||

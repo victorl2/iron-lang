@@ -1,0 +1,49 @@
+== textures
+File
+Unsupported(CMakeLists.txt, .txt)
+Ok
+Empty
+Ok
+Ok
+Rejected(a render texture has at least one pixel)
+exit 0
+== shaders
+Ok
+Ok
+ShaderCompile(vertex), a log: true
+ShaderCompile(fragment), a log: true
+ShaderCompile(fragment), a log: true
+ShaderLink, a log: true
+File
+File
+exit 0
+== models
+File
+Unsupported(CMakeLists.txt, .txt)
+Decode(tests/raylib/assets/bad/magic_only.iqm)
+Ok
+File
+File
+File
+File
+exit 0
+== sounds
+AudioDeviceNotReady
+AudioDeviceNotReady
+File
+Unsupported(CMakeLists.txt, .txt)
+Decode(tests/raylib/assets/bad/no_frames.wav)
+File
+Unsupported(CMakeLists.txt, .txt)
+Ok
+Ok
+exit 0
+== slots
+15 played beside the music, then NoFreeSlot
+exit 0
+== reopened
+File
+Ok
+Ok
+32
+exit 0

@@ -16,6 +16,28 @@ typedef struct {
     bool       *deps;                                     /* [global count] */
 } GoWalk;
 
+/* What iron_global_init_walked gives: of the last pass on this thread. */
+static _Thread_local struct { Iron_Node *key; int value; } *g_walked;
+static _Thread_local bool g_note;
+
+static void note(Iron_Node *decl) {
+    if (g_note) hmput(g_walked, decl, 1);
+}
+
+void iron_global_init_note(bool on) {
+    g_note = on;
+    hmfree(g_walked);
+    g_walked = NULL;
+}
+
+const struct Iron_Node **iron_global_init_walked(void) {
+    const Iron_Node **all = NULL;
+    for (ptrdiff_t i = 0; i < hmlen(g_walked); i++) arrput(all, g_walked[i].key);
+    hmfree(g_walked);
+    g_walked = NULL;
+    return all;
+}
+
 static bool is_global_decl(Iron_Node *d) {
     if (!d) return false;
     if (d->kind == IRON_NODE_VAR_DECL) return ((Iron_VarDecl *)d)->name != NULL;
@@ -44,6 +66,7 @@ static const char *global_name(Iron_Node *d) {
 static void queue_body(GoWalk *w, Iron_Node *decl) {
     if (!decl || hmgeti(w->seen, decl) >= 0) return;
     hmput(w->seen, decl, 1);
+    note(decl);
     arrput(w->pending, decl);
 }
 
@@ -75,7 +98,10 @@ static bool go_visit(Iron_Visitor *v, Iron_Node *node) {
         if (!s || !s->decl_node) return true;
         if (s->sym_kind == IRON_SYM_VARIABLE) {
             ptrdiff_t gi = hmgeti(w->global_index, s->decl_node);
-            if (gi >= 0) w->deps[w->global_index[gi].value] = true;
+            if (gi >= 0) {
+                w->deps[w->global_index[gi].value] = true;
+                note(s->decl_node);
+            }
         } else if (s->sym_kind == IRON_SYM_FUNCTION) {
             queue_body(w, s->decl_node);
         } else if (s->sym_kind == IRON_SYM_TYPE) {
@@ -125,6 +151,8 @@ int iron_global_init_order(Iron_Program *program, Iron_Arena *arena, Iron_DiagLi
                            Iron_Node ***out_order) {
     if (out_order) *out_order = NULL;
     if (!program) return 0;
+    hmfree(g_walked);
+    g_walked = NULL;
     GoWalk w;
     memset(&w, 0, sizeof(w));
     w.program = program;
