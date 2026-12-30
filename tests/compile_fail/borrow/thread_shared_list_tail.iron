@@ -1,0 +1,17 @@
+-- B7: two lists of nodes that end in the same node (#2453).
+object Node {
+    var n: Int
+    var next: shared Node?
+    init(n: Int, next: shared Node?) { self.n = n  self.next = next }
+}
+func grow(l: shared Node, k: Int) { l.next = shared Node(k, l.next) }
+//iron:borrow
+func main() {
+    val c = shared Node(9, null)
+    val a = shared Node(1, c)
+    val b = shared Node(2, c)
+    val t = spawn("t") { for i in range(10) { grow(a, i) } }
+    for i in range(10) { grow(b, i) }
+    await t
+    println("{a.n} {b.n}")
+}

@@ -221,6 +221,12 @@ bool iron_borrow_violation_yield(Iron_BorrowFunc *fn, int code, Iron_Span span) 
     return true;
 }
 
+int iron_borrow_violations_always(const Iron_BorrowFunc *fn) {
+    int n = 0;
+    for (int i = 0; fn->log && i < fn->log->count; i++) n += fn->log->items[i].always;
+    return n;
+}
+
 /* What a violation does to the function's stamp, whatever the enforcement. */
 static void account(Iron_BorrowFunc *fn, Iron_Arena *arena, int code, Iron_Span span,
                     const char *message) {

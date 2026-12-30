@@ -1,0 +1,23 @@
+-- #3835: an error in every build, with the checker off too. Two turns can both
+-- read 0 before one of them sets it, so both write one string at once.
+object Page {
+    var s: String
+    init() { self.s = "" }
+    func set(i: Int) { self.s = "a string long enough to be on the heap {i}" }
+}
+
+val M = Mutex(0)
+val page = shared Page()
+
+func turn(i: Int) {
+    if M.lock().get() == 0 { page.set(i) }
+    M.lock().set(1)
+    M.lock().set(0)
+}
+
+func main() {
+    for i in range(8) parallel {
+        for r in range(200000) { turn(i) }
+    }
+    println("{page.s.len()}")
+}

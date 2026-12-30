@@ -2090,6 +2090,22 @@ static bool first_store(const Iron_Node *decl, const Iron_AssignStmt *as) {
     return false;
 }
 
+void iron_borrow_shown_blocks_at(const Iron_Node *n, Iron_BlockReads *read_in_place,
+                                 const Iron_Node ***out) {
+    const Iron_CaptureEntry *caps;
+    int count;
+    read_blocks();
+    if (captures_of(n, &caps, &count)) {
+        for (int i = 0; i < count; i++)
+            if (!caps[i].is_borrowed && arrlen(blocks_of(caps[i].type)))
+                collect_blocks(caps[i].type, true, false, out, NULL);
+        return;
+    }
+    if (!may_run_blocks(n, read_in_place)) return;
+    const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
+    if (arrlen(blocks_of(t))) collect_blocks(t, true, false, out, NULL);
+}
+
 void iron_borrow_blocks_replaced(const Iron_Node *decl, const Iron_Node *n,
                                  const Iron_Node ***out) {
     if (n->kind != IRON_NODE_ASSIGN) return;
