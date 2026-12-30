@@ -598,7 +598,10 @@ void ilsp_facade_signature_help(struct IronLsp_Server    *server,
             Iron_Symbol *sym = id->resolved_sym;
             Iron_Node *dn = sym ? sym->decl_node : NULL;
             bool in_library = ilsp_facade_is_stdlib_path(doc->uri);
-            if (!in_library && ilsp_vis_library_private(program, dn, NULL)) goto done;
+            /* `n.to_int32_or(` calls a private function of the library too,
+             * but the program wrote a method; it is shown as written below. */
+            if (!in_library && !id->result_method &&
+                ilsp_vis_library_private(program, dn, NULL)) goto done;
             if (id->result_method &&
                 ilsp_builtin_find(ilsp_int_conversion_builtins, id->result_method)) {
                 /* `n.to_int32_or(`: a checked conversion, as it is written
