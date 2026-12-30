@@ -1261,7 +1261,12 @@ Iron_String (Iron_string__substring_from)(Iron_String self, int64_t start,
 #define IRON_PARSE_RANGE  2
 #define IRON_PARSE_AT     3
 
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot iron_parse_status_slot;
+#define iron_parse_status (*(int64_t *)iron_task_slot(&iron_parse_status_slot, sizeof(int64_t)))
+#else
 static _Thread_local int64_t iron_parse_status = IRON_PARSE_OK;
+#endif
 
 int64_t Iron_string__parse_status(void) { return iron_parse_status; }
 

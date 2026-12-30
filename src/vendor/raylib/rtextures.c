@@ -657,6 +657,24 @@ void UnloadImage(Image image)
     RL_FREE(image.data);
 }
 
+// Iron: the bytes of a file that stb_image_write makes piece by piece
+typedef struct ImageBytes { unsigned char *data; int size; int room; } ImageBytes;
+static void AddImageBytes(void *context, void *data, int size)
+{
+    ImageBytes *bytes = (ImageBytes *)context;
+    if (size > INT_MAX/2 - bytes->size) { RL_FREE(bytes->data); bytes->data = NULL; bytes->size = INT_MAX/2; }
+    if ((bytes->size == INT_MAX/2) || (size <= 0)) return;
+    if (bytes->size + size > bytes->room)
+    {
+        bytes->room = (bytes->size + size)*2;
+        unsigned char *grown = (unsigned char *)RL_REALLOC(bytes->data, bytes->room);
+        if (grown == NULL) { RL_FREE(bytes->data); bytes->data = NULL; bytes->size = INT_MAX/2; return; }
+        bytes->data = grown;
+    }
+    memcpy(bytes->data + bytes->size, data, size);
+    bytes->size += size;
+}
+
 // Export image data to file
 // NOTE: File format depends on fileName extension
 bool ExportImage(Image image, const char *fileName)
@@ -692,7 +710,14 @@ bool ExportImage(Image image, const char *fileName)
     }
 #endif
 #if SUPPORT_FILEFORMAT_BMP
-    else if (IsFileExtension(fileName, ".bmp")) result = stbi_write_bmp(fileName, image.width, image.height, channels, imgData);
+    else if (IsFileExtension(fileName, ".bmp"))
+    {
+        // Iron: written as the other formats are, a disk that is full is a failure
+        ImageBytes bmp = { 0 };
+        stbi_write_bmp_to_func(AddImageBytes, &bmp, image.width, image.height, channels, imgData);
+        if (bmp.data != NULL) result = SaveFileData(fileName, bmp.data, bmp.size);
+        RL_FREE(bmp.data);
+    }
 #endif
 #if SUPPORT_FILEFORMAT_TGA
     else if (IsFileExtension(fileName, ".tga")) result = stbi_write_tga(fileName, image.width, image.height, channels, imgData);
@@ -717,7 +742,11 @@ bool ExportImage(Image image, const char *fileName)
             desc.channels = channels;
             desc.colorspace = QOI_SRGB;
 
-            result = qoi_write(fileName, imgData, &desc);
+            // Iron: as above
+            int dataSize = 0;
+            void *fileData = qoi_encode(imgData, &desc, &dataSize);
+            if (fileData != NULL) result = SaveFileData(fileName, fileData, dataSize);
+            QOI_FREE(fileData);
         }
     }
 #endif

@@ -1,0 +1,29 @@
+-- #2584: a type match on an element is lent the value, a nocopy object in
+-- it is one object, and the binding shows it as it was after the arm closed
+-- it where it lies: "usable: true" beside an element that says false.
+nocopy object Conn {
+    var open: Bool
+    init() { self.open = true }
+    func close() { self.open = false }
+    readonly func usable() -> Bool { return self.open }
+}
+interface Link {
+    readonly func usable() -> Bool
+    func close()
+}
+object Tcp impl Link {
+    var c: Conn
+    init() { self.c = Conn() }
+    readonly func usable() -> Bool { return self.c.usable() }
+    func close() { self.c.close() }
+}
+func main() {
+    var xs: [Link] = []
+    xs.push(Tcp())
+    match xs[0] {
+        Tcp(t) -> {
+            xs[0].close()
+            println("binding says usable: {t.usable()}, the element: {xs[0].usable()}")
+        }
+    }
+}

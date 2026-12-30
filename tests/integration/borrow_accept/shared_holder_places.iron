@@ -13,7 +13,7 @@ object Saved {
     val handle: shared Pair
 }
 
-object View {
+object CellView {
     val p: *Cell
 }
 
@@ -21,11 +21,11 @@ object View {
 func element_kept() -> Int {
     var s = shared Pair(Cell(42))
     val keep = s
-    var view = View(s.c)
+    var view = CellView(s.c)
     {
         val saved = [s]
         s = shared Pair(Cell(0))
-        view = View(saved[0].c)
+        view = CellView(saved[0].c)
     }
     return view.p.v + keep.c.v
 }
@@ -34,11 +34,11 @@ func element_kept() -> Int {
 func field_kept() -> Int {
     var s = shared Pair(Cell(42))
     val keep = s
-    var view = View(s.c)
+    var view = CellView(s.c)
     {
         val saved = Saved(s)
         s = shared Pair(Cell(0))
-        view = View(saved.handle.c)
+        view = CellView(saved.handle.c)
     }
     return view.p.v + keep.c.v
 }
@@ -50,7 +50,7 @@ func used_inside() -> Int {
     {
         val saved = [s]
         s = shared Pair(Cell(0))
-        val view = View(saved[0].c)
+        val view = CellView(saved[0].c)
         n = view.p.v
     }
     return n + s.c.v
@@ -60,7 +60,7 @@ func used_inside() -> Int {
 func field_holds() -> Int {
     var s = shared Pair(Cell(3))
     val saved = Saved(s)
-    val view = View(saved.handle.c)
+    val view = CellView(saved.handle.c)
     s = shared Pair(Cell(0))
     return view.p.v
 }
