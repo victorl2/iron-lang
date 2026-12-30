@@ -76,8 +76,8 @@ IronLIR_TypeUse *iron_lir_type_use_new(void);
 void iron_lir_type_use_add(IronLIR_TypeUse *use, const IronLIR_Module *module, const IronLIR_Func *fn);
 /* Whether something may run `fn` without a call that names it, as the code
  * of a value of a type in use: its hook (drop, copy, hash, equals,
- * to_string), or a method an interface in use declares. True also for a
- * hook with no declared type before it. */
+ * to_string), or a method an interface in use declares. True also for
+ * one with no declared type before it, a builtin type's. */
 bool iron_lir_type_use_runs(IronLIR_TypeUse *use, const IronLIR_Func *fn);
 void iron_lir_type_use_free(IronLIR_TypeUse *use);
 

@@ -507,20 +507,21 @@ bool iron_lir_type_use_runs(IronLIR_TypeUse *use, const IronLIR_Func *fn) {
     if (strlen(name) + 1 >= sizeof(key)) return true;
     reach_key(name, key, sizeof(key));
     size_t kl = strlen(key);
-    bool declared = false, hook = false;
+    bool declared = false, code = false;
     for (size_t i = 1; i + 1 < kl; i++) {
         if (key[i] != '_') continue;
         const char *method = key + i + 1;
         bool runs = shgeti(use->types.methods, method) >= 0;
         for (size_t h = 0; h < sizeof(k_hook_methods) / sizeof(k_hook_methods[0]); h++)
-            if (strcmp(method, k_hook_methods[h]) == 0) runs = hook = true;
+            if (strcmp(method, k_hook_methods[h]) == 0) runs = true;
+        code = code || runs;
         key[i] = '\0';
         bool used = runs && shgeti(use->used, key) >= 0;
         declared = declared || shgeti(use->declared, key) >= 0;
         key[i] = '_';
         if (used) return true;
     }
-    return hook && !declared;
+    return code && !declared;
 }
 
 void iron_lir_type_use_free(IronLIR_TypeUse *use) {
