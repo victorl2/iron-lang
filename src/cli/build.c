@@ -849,6 +849,9 @@ static int append_cflags(const char **out) {
 }
 #endif
 
+/* IRON_TASKS=virtual (read_tasks_mode below). */
+static bool s_virtual_tasks;
+
 static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
                            const char *clang_path,
                            const char *c_file, const char *output,
@@ -1186,6 +1189,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.debug_build && !opts.release) {
         argv_buf[ai++] = "-DIRON_DEBUG_ALLOCATOR";
     }
+    if (s_virtual_tasks) argv_buf[ai++] = "-DIRON_TASKS_VIRTUAL=1";
     ai += append_cflags(argv_buf + ai);
     if (opts.use_tls) {
         argv_buf[ai++] = "-DIRON_HAVE_OPENSSL=1";
@@ -1505,6 +1509,7 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
     if (opts.debug_build && !opts.release) {
         argv_buf[ai++] = "-DIRON_DEBUG_ALLOCATOR";
     }
+    if (s_virtual_tasks) argv_buf[ai++] = "-DIRON_TASKS_VIRTUAL=1";
     /* Phase 94: archive members must keep the AST-emitted symbols externally
      * visible so consumers can link them. -fvisibility=default is the clang
      * default, but pinned here for clarity and to forestall future global flag
@@ -2543,6 +2548,31 @@ static int invoke_clang(const char *c_file, const char *output,
 #endif
 }
 
+/* IRON_TASKS: what a task runs on. "threads" (or unset): an OS thread each.
+ * "virtual": a stack of its own on one of a few OS threads
+ * (docs/dev/virtual-threads.md, #3655), so far on Linux for x86-64 only: the
+ * runtime also compiles for arm64, but has not been run there yet. It
+ * is a define of the runtime and the program, so it is in the keys of the
+ * caches like every flag. */
+static bool read_tasks_mode(IronBuildOpts opts) {
+    s_virtual_tasks = false;
+    const char *mode = getenv("IRON_TASKS");
+    if (!mode || !mode[0] || strcmp(mode, "threads") == 0) return true;
+    if (strcmp(mode, "virtual") != 0) {
+        fprintf(stderr, "error: IRON_TASKS is '%s'; it can be 'threads' (the default) or 'virtual'\n", mode);
+        return false;
+    }
+#if defined(__linux__) && defined(__x86_64__)
+    s_virtual_tasks = opts.target == IRON_TARGET_NATIVE;
+#else
+    (void)opts;
+#endif
+    if (!s_virtual_tasks)
+        fprintf(stderr, "error: IRON_TASKS=virtual is available only for a program built on Linux x86-64 "
+                "for that machine; build without it\n");
+    return s_virtual_tasks;
+}
+
 /* Compiles and links the program with `step`: as one file when cutting it
  * into units did not work, which a forced cut reports. */
 static int build_native(int (*step)(const char *, const char *, IronBuildOpts, char **, CutResult *),
@@ -2617,6 +2647,7 @@ static int build_program(const char *source_path, const char *output_path,
         fprintf(stderr, "error: invalid SIMD mode '%s' (choose dispatch, baseline, or off)\n", opts.simd_mode);
         return 1;
     }
+    if (!read_tasks_mode(opts)) return 1;
 #ifdef _WIN32
     char clang_cl_cpu[64];
 #endif
@@ -2859,6 +2890,12 @@ static int build_program(const char *source_path, const char *output_path,
      * backend package (ml_backend.h), which is looked up below. */
     if (iron_detect_import(source, source_path, "ml", &detect_arena)) {
         opts.use_ml = true;
+        if (s_virtual_tasks) {
+            /* libtorch keeps the gradient mode and the like for each OS
+             * thread, and a task would leave them behind. */
+            fprintf(stderr, "error: a program that imports ml cannot be built with IRON_TASKS=virtual yet\n");
+            return 1;
+        }
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/ml.iron",
                                 line_markers);
@@ -3522,6 +3559,7 @@ static int build_program(const char *source_path, const char *output_path,
                                 opts.report_compression);
     } else {
         iron_lir_emit_set_line_directives(opts.debug_info && !opts.release);
+        iron_lir_emit_set_virtual_tasks(s_virtual_tasks);
         iron_lir_emit_set_count_allocations(opts.count_allocations);
         reserve_runtime_symbols();
         iron_lir_emit_set_library_package(opts.emit_archive ? library_package : NULL);

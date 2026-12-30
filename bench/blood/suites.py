@@ -37,6 +37,7 @@ HOT_PATHS = {
     "decompress": _COMPRESS, "compress-1": _COMPRESS, "compress-6": _COMPRESS, "compress-9": _COMPRESS,
     "lz4-block-decompress": _COMPRESS, "lz4-block-compress": _COMPRESS,
     "lz4-frame-decompress": _COMPRESS, "lz4-frame-compress": _COMPRESS,
+    **{f"1brc-{row}": (IRON_SAFE, ["bench/blood/one_billion_rows.iron"]) for row in ("10m-1", "10m-8", "1b-8")},
     "png-photo-decode": _PNG, "png-ui-decode": _PNG, "png-photo-encode": _PNG, "png-ui-encode": _PNG,
     "jpeg-420-decode": _JPEG, "jpeg-444-decode": _JPEG, "jpeg-420-encode": _JPEG, "jpeg-444-encode": _JPEG,
     **{f"sched-{row}": _THREADS_C for row in ("s1", "s2", "s3", "s4", "s5", "s6", "r1", "r2", "r3", "r4", "steady")},
@@ -134,6 +135,15 @@ def sched_workload(row, title, argument, caveats=()):
         p: [f"bin/{binary}", row, "8", argument]
         for p, binary in (("go", "sched-go"), ("c", "sched-c"), ("rust", "sched-rust"), ("blood", "sched-blood"), ("iron", "iron_scheduler"))},
         caveats=caveats)
+
+
+def rows_workload(row, title, data, count, caveats=()):
+    # Blood's program and the C one it is compared with take as many threads as
+    # there are processors, so threads.py gives each program `count` of them.
+    work = workload(f"1brc-{row}", title, [data], {
+        "c": ["bin/1brc-c", data], "blood": ["bin/1brc-blood", data], "c-fastest": ["bin/1brc-c-fastest", data, str(count)],
+        "iron": ["bin/iron_one_billion_rows", data, str(count)]}, caveats=caveats)
+    return {**work, "threads": count, "answer": True}
 
 
 CSV_TITLES = {"parse": "Every field of {}, its ends hashed", "fnv": "Every byte of {} hashed", "sum": "Every byte of {} added"}
@@ -280,6 +290,21 @@ SUITES = {
             lz4_workload("lz4-block-compress", "Compress the Silesia corpus to blocks", 3, "bc"),
             lz4_workload("lz4-frame-decompress", "Decompress the Silesia corpus, frames", 5, "fd_pre"),
             lz4_workload("lz4-frame-compress", "Compress the Silesia corpus to frames", 2, "fc"),
+        ],
+    },
+    "1brc": {
+        "title": "The one billion row challenge",
+        "threads": True,        # as the scheduler suite
+        "programs": {
+            "c": program("C, Blood's reference", "reference", "C", "1brc-c", "-O3 -flto -pthread {march}"),
+            "blood": blood("Blood", "1brc-blood", "--release --lto=thin"),
+            "c-fastest": program("C, austindonisan/1brc", "control", "C", "1brc-c-fastest", "-std=c17 -Ofast {march}"),
+            "iron": iron("iron_one_billion_rows"),
+        },
+        "workloads": [
+            rows_workload("10m-1", "10 million rows, one thread", "data/1brc-10m.txt", 1),
+            rows_workload("10m-8", "10 million rows, eight threads", "data/1brc-10m.txt", 8),
+            rows_workload("1b-8", "One billion rows, eight threads", "data/1brc-1b.txt", 8),
         ],
     },
     "image": {

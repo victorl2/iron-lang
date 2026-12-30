@@ -3,7 +3,8 @@
 [Blood](https://blood-lang.org) is a systems language that publishes
 benchmarks of its standard library and tools. These are the ones it features
 most, with an Iron program for each: the same input, the same work, one
-thread (eight for the scheduler), and the same bytes printed. The figures are the receipts in
+thread (up to eight for the scheduler and the one billion rows), and the same
+bytes printed. The figures are the receipts in
 `results/`, [METHOD.md](METHOD.md) says how they are taken, and
 [RESULTS.md](RESULTS.md) has the notes of earlier runs.
 
@@ -39,6 +40,7 @@ for Linux x86-64
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
 | inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `zlib_files.iron`, `Zlib.compress_into` and `Zlib.decompress_into` |
 | lz4 | `benches/lz4`: the same files as blocks and as frames, 2 to 10 passes, against liblz4 1.10.0 | `lz4_files.iron`, `Lz4.compress_block` and its companions |
+| one billion rows | `benches/1brc`: the lowest, mean and highest temperature of each station of a file of lines, 10 million on one thread and on eight, and one billion on eight, against Blood's C program and the fastest C program | `one_billion_rows.iron`, `Simd`, `MappedFile`, `spawn` |
 | png | `benches/image`: a photo and a screenshot of 3840 x 2160, read into RGBA 5 times and written once, against libpng 1.6.43 with zlib 1.3 | `image_files.iron`, `Png.decode_into` and `Png.encode` |
 | jpeg | `benches/image`: the photo at quality 85 in 4:2:0 and 4:4:4, read into RGBA and written 10 times, against libjpeg-turbo 2.1.5.1 | `image_files.iron`, `Jpeg.decode_into` and `Jpeg.encode` |
 | connections | `benches/http-c10k`: 10,000 and 100,000 connections open at the same moment, HTTP/1.1 and WebSocket, server and client, against C with epoll, Rust and Go | `connections.iron`, `Net.poller` |
@@ -87,6 +89,9 @@ way, with the standard library where it has the piece.
 - **Floats.** `to_float` works on a String, so Iron's program splits the file
   into Strings once and parses those in every pass. Blood's keeps one buffer
   and views of it. The time of both includes reading the file once.
+- **One billion rows.** Every program maps the file into memory. Iron's
+  (`MappedFile`) copies only the last bytes of the file, to where a load may
+  reach past them. The suite runs on Linux.
 - **csv.** The time is of the whole process: the file read or mapped once,
   then 10 passes. Blood's receipts time the passes alone. Its driver and the
   Rust ones print their own times, which `build.sh` takes out so that the
