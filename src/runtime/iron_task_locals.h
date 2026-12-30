@@ -49,7 +49,7 @@ typedef struct IronTaskLocals {
     void      **slots;              /* iron_task_slot */
     uint32_t    nslots;
     uint32_t    foreign;            /* calls into C libraries on the stack */
-    _Atomic bool *in_call;          /* of the carrier that runs the task: foreign != 0 */
+    _Atomic uintptr_t *in_call;     /* of the carrier that runs the task: an IronBlockSite, + 1: iron_block_begin */
 
     uint32_t    opt_pin_count;
     bool        ending_on;
@@ -117,17 +117,35 @@ static inline __attribute__((always_inline)) IronTaskLocals *iron_tl_os(void) {
 typedef struct { _Atomic uint32_t index; } IronTaskSlot;
 void *iron_task_slot(IronTaskSlot *slot, size_t size);
 
+/* A place in the program that calls C code. The monitor writes down that a
+ * task was found asleep there while others had to wait; from then on the
+ * place gives its carrier's work to another at once. Always a static object:
+ * the monitor may write to it after the call has ended. */
+typedef struct IronBlockSite { _Atomic int credit; } IronBlockSite;
+void iron_block_begin(IronTaskLocals *l, IronBlockSite *site);
+void iron_block_end(IronBlockSite *site);
+
 /* A call into a C library: a wait in a callback under it keeps the OS thread,
  * which the library may hold a lock on. Around each such call in generated
- * code. */
-static inline void iron_foreign_enter(void) {
+ * code, and around the calls of the library that may block. */
+static inline void iron_foreign_enter(IronBlockSite *site) {
     IronTaskLocals *l = iron_tl();
-    if (l->foreign++ == 0 && l->in_call) atomic_store_explicit(l->in_call, true, memory_order_relaxed);
+    if (l->foreign++ != 0 || !l->in_call) return;
+    atomic_store_explicit(l->in_call, (uintptr_t)site, memory_order_relaxed);
+    if (atomic_load_explicit(&site->credit, memory_order_relaxed) > 0) iron_block_begin(l, site);
 }
 static inline void iron_foreign_leave(void) {
     IronTaskLocals *l = iron_tl();
-    if (--l->foreign == 0 && l->in_call) atomic_store_explicit(l->in_call, false, memory_order_relaxed);
+    if (--l->foreign != 0 || !l->in_call) return;
+    uintptr_t at = atomic_load_explicit(l->in_call, memory_order_relaxed);
+    atomic_store_explicit(l->in_call, 0, memory_order_relaxed);
+    if (at & 1) iron_block_end((IronBlockSite *)(at - 1));
 }
+#define IRON_FOREIGN_ENTER()                                    \
+    do {                                                        \
+        static IronBlockSite iron_block_site;                   \
+        iron_foreign_enter(&iron_block_site);                   \
+    } while (0)
 
 /* The C library declares that the address of errno never changes, so the
  * compiler may keep it over a wait, after which the task can be on another OS

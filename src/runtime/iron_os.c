@@ -1988,7 +1988,7 @@ bool iron_library_enter(Iron_Library *lib) {
     }
     t_library_calls++;
 #ifdef IRON_TASKS_VIRTUAL
-    iron_foreign_enter();
+    IRON_FOREIGN_ENTER();
 #endif
     return true;
 }

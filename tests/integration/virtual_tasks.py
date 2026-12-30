@@ -4,8 +4,9 @@
 Each program runs with an OS thread for every task and with virtual threads,
 and must do the same. On few carriers, so that tasks do change them: guards,
 the random numbers of a task and the handles it waits for go with it; what
-blocks in C or computes for long does not hold up the others; what a task
-allocates counts for the regions it has open itself; more tasks
+blocks in C or computes for long does not hold up the others, and a call that
+is known to block does not even for a moment; what a task allocates counts for
+the regions it has open itself; more tasks
 than there can be threads wait at the same time; a C function that calls back
 finds its own OS thread again; a stack that is used up says so. Then the same
 programs under schedules chosen by a seed, where the same seed must do the
@@ -192,6 +193,36 @@ func main() {
     var met = 0
     for i in range(60) { met += await tasks[i] }
     println("{met}")
+}
+"""
+
+# Calls that sleep in C, again and again: the place is known after the first,
+# and each later call gives its carrier's other work away at once.
+SLEEPS = """
+import atomic
+
+extern func usleep(us: Int32) -> Int32
+
+//iron:noborrow: it takes a number and keeps nothing
+func block(us: Int32) { usleep(us) }
+
+func main() {
+    var tasks: [Task[Int]] = []
+    val quick = AtomicInt.new(0)
+    for i in range(24) {
+        val t = spawn("sleeps") {
+            for k in range(20) {
+                block(2000)
+                val other = spawn("quick") { quick.add(1) }
+                await other
+            }
+            return 1
+        }
+        tasks.push(t.take())
+    }
+    var n = 0
+    for i in range(24) { n += await tasks[i] }
+    println("{n} {quick.get()}")
 }
 """
 
@@ -531,6 +562,16 @@ def in_both_modes():
     check("a stack that is used up is named", got[0] == -11 and "the task 'bottomless' has used up its stack" in got[2], str(got))
 
 
+def handed_over():
+    ok, log = build("sleeps", SLEEPS)
+    check("sleeps builds", ok, log)
+    for carriers in ("1", "2", "16") if ok else ():
+        code, out, err = run(["./sleeps"], IRON_CARRIERS=carriers, IRON_TASKS_STATS="1")
+        calls = re.search(r"(\d+) calls handed over", err)
+        check(f"calls that sleep are handed over, {carriers} carriers",
+              (code, out) == (0, "24 480\n") and calls and int(calls[1]) >= 100, out + err)
+
+
 def over_and_over():
     ok, log = build("short", SHORT, "virtual", "-DVT_IDLE_NS=300000")
     check("short builds", ok, log)
@@ -638,6 +679,7 @@ if platform.system() != "Linux" or platform.machine() != "x86_64":
 with tempfile.TemporaryDirectory(prefix="iron-virtual-tasks-") as work:
     os.chdir(work)
     in_both_modes()
+    handed_over()
     counted()
     over_and_over()
     reads("as it is", "")

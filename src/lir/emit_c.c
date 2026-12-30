@@ -15438,7 +15438,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * thread: a wait under it must not move the task to another (#3655). */
         if (is_extern_call && g_emit_virtual_tasks) {
             emit_indent(sb, ind);
-            iron_strbuf_appendf(sb, "iron_foreign_enter();\n");
+            iron_strbuf_appendf(sb, "IRON_FOREIGN_ENTER();\n");
         }
         emit_indent(sb, ind);
         if (sret_call) {
