@@ -1412,7 +1412,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 53 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type whose method a generic function of the library calls or that has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
 | `tests/integration/stub_clashes/` (`test_stub_clashes`, `test_stub_clashes_split`) | `//iron:clashes` (#1770): what a library function holds, calls and changes, with one verdict against the stub and against the library's source |
 | `tests/integration/unnamed_global_matrix.py` (`test_unnamed_global_matrix`) | an object that a call reaches through a global (#3856, #3855): 6 kinds of global, 16 ways to it, read and written beside a task, as a race and with an object of its own, from source and against a stub, with the checker off, `on` and `strict`; 20 ways a local object gets to a global unseen, when it is put there, where it comes from, and the correct programs beside them |
-| `tests/integration/held_object_matrix.py` (`test_held_object_matrix_1`, `_2`) | an object that a task's callee uses through a field, beside a call that uses a global's (#3872), and which of them are the function's own (#3873): 1,891 programs, by how it is held, how it gets to the global or does not, what the task does and what the call does, in every mode |
+| `tests/integration/held_object_matrix.py` (`test_held_object_matrix_1`, `_2`) | an object that a task's callee uses through a field, beside a call that uses a global's (#3872), and which of them are the function's own (#3873): 1,941 programs, by how it is held, how it gets to the global or does not, what the task does and what the call does, in every mode |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -4635,9 +4635,18 @@ Both are asked of every name met on the way. A parameter has the values that the
 calls met on the way give it (`Given`), and one that no such call gives is the
 caller's: the answer is no. The `drop` and `copy` blocks of the types that are
 built have the value as their `self`. A value whose type cannot lead to such an
-object is left alone. A name in a lambda, a value handed back by a task, a
-`match` payload, a `var` argument, a destructuring, a function value, and any
-call with no body in view that may keep something, end it with no.
+object is left alone. What the language has built in is known by its table: a
+map, a set, a channel and a lock hold what they are given and hand it out
+(`own_container`, `own_builtin`). A lambda has what it names, so it is followed
+where it goes (`own_captures`); one given to a method of a list is run there, on
+what the list holds (`own_builtin_args`), and so is a function given by name.
+The names of a pattern or of a destructuring may each have any part.
+
+Always the caller's, so no: a parameter or the `self` of the function the
+question is about, even when it calls itself (another run of it has other
+objects under the same names, `own_callers` and `own_bodies`). Not followed, so no
+too: a value handed back by a task, a `var` argument, what a held function value
+returns or is given, a library function whose summary says nothing.
 
 A use made after the task is over is left out as for one object (`after_task`),
 but only while every name on the way is declared inside the loops around the
@@ -4649,7 +4658,12 @@ refuses nothing.
 
 `tests/integration/held_object_matrix.py` crosses 5 ways to hold the object with
 26 ways for it to be the global's and 14 for it to stay the function's own, by what
-the task does and by the call beside it.
+the task does and by the call beside it. `ROUTES` there has the ways for the
+object to get to code with another name for it, each once with code that puts the
+object in the global and once with code that only reads it.
+
+**Left:** what a function given by name to a list method writes (#3897) and what a
+callee takes out of a channel (#3898) are no use of the task, whatever the object.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 
