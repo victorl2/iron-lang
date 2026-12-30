@@ -334,6 +334,10 @@ typedef struct Iron_BorrowSummary {
      * its result, or of a parameter (`hands`, as above). Inferred only (#3972). */
     const Iron_BorrowGlobal *locked_globals;
     int                      locked_global_count;
+    /* What it does, itself or through what it calls, to the objects that locks
+     * of globals have: IRON_BORROW_IN_LOCK_READS and _WRITES (#3972). What a
+     * function value does that nothing shows is not in it. Inferred only. */
+    uint8_t                  global_in_lock;
     /* Globals through a handle of which an object is read, by the function
      * or what it calls: the object may have another name, which a write of
      * it by another function has (#3852). The thread rule's alone. In the

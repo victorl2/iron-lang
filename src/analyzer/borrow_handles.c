@@ -1205,12 +1205,11 @@ static void found(Handles *h, Origin o) {
     if (h->only_received && !o.received) return;
     o.in_lock = h->in_lock && !o.received;
     o.put = h->put && !o.received;
-    /* (What the lock of a global has is not that global's object.) */
-    if (o.in_lock && o.slot < 0) return;
     if (o.received) o.global = NULL;
     for (ptrdiff_t i = 0; i < arrlen(h->found); i++) {
         Origin *f = &h->found[i];
         if (f->slot != o.slot || f->received != o.received || f->in_lock != o.in_lock || f->put != o.put) continue;
+        if (o.in_lock && o.slot < 0) return;
         if (o.received) return;
         if (o.slot >= 0 ? f->shared == o.shared && f->way == o.way
                         : f->way == o.way && f->global->decl == o.global->decl &&
@@ -1224,6 +1223,10 @@ static void found(Handles *h, Origin o) {
 static void found_global(Handles *h, const Iron_Symbol *sym) {
     if (!sym->name) return;
     if (h->received) {
+        found(h, (Origin){ .slot = -1 });
+        return;
+    }
+    if (h->in_lock) {
         found(h, (Origin){ .slot = -1 });
         return;
     }
@@ -1806,10 +1809,11 @@ static void grow(Handles *h, bool *flag) {
     h->changed = true;
 }
 
-/* What was found is of a parameter, and used under a lock. */
+/* What was found is of a parameter, or in a lock of a global, and used under a
+ * lock. */
 static void used_in_lock(Handles *h, const Origin *o, bool write) {
     if (!h->own || o->slot >= h->own->param_count) return;
-    uint8_t *to = &h->own->params[o->slot].in_lock;
+    uint8_t *to = o->slot < 0 ? &h->own->global_in_lock : &h->own->params[o->slot].in_lock;
     uint8_t bit = o->in_lock ? (write ? IRON_BORROW_IN_LOCK_WRITES : IRON_BORROW_IN_LOCK_READS)
                              : (write ? IRON_BORROW_IN_OWN_LOCK_WRITES : IRON_BORROW_IN_OWN_LOCK_READS);
     if (*to & bit) return;
@@ -1828,7 +1832,7 @@ static void written(Handles *h) {
                 h->changed = true;
             continue;
         }
-        if (o->slot >= 0 && (o->in_lock || o->put)) {
+        if (o->in_lock || (o->slot >= 0 && o->put)) {
             used_in_lock(h, o, true);
             continue;
         }
@@ -1946,11 +1950,22 @@ bool iron_borrow_function_writes_given(const Iron_BorrowSummaries *table, const 
 
 bool iron_borrow_global_given_to(const Iron_BorrowGlobal *g, int slot) { return (g->hands & slot_bit(slot)) != 0; }
 
-/* What a function given by its name does under a lock to what it is given. */
-static uint8_t in_lock_of_given(const Handles *h, const Iron_Node *f) {
+static const Iron_BorrowSummary *given_summary(const Handles *h, const Iron_Node *f) {
     const Iron_Node *fn = iron_borrow_function_value(f);
     if (!fn) fn = iron_borrow_global_callee(h->table, f);
-    const Iron_BorrowSummary *s = fn && fn->kind == IRON_NODE_FUNC_DECL ? iron_borrow_summary_of(h->table, fn) : NULL;
+    return fn && fn->kind == IRON_NODE_FUNC_DECL ? iron_borrow_summary_of(h->table, fn) : NULL;
+}
+
+/* A callee's uses of what locks of globals have are the function's. */
+static void global_locks(Handles *h, const Iron_BorrowSummary *s) {
+    if (!h->own || !s || !(s->global_in_lock & ~h->own->global_in_lock)) return;
+    h->own->global_in_lock |= s->global_in_lock;
+    h->changed = true;
+}
+
+/* What a function given by its name does under a lock to what it is given. */
+static uint8_t in_lock_of_given(const Handles *h, const Iron_Node *f) {
+    const Iron_BorrowSummary *s = given_summary(h, f);
     uint8_t uses = 0;
     for (int k = 0; s && k < s->param_count; k++) uses |= s->params[k].in_lock;
     return uses;
@@ -1961,6 +1976,11 @@ static void call_writes(Handles *h, const Iron_Node *n) {
     call_of(h, n, &c);
     ptrdiff_t count = arrlen(c.args);
     const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    global_locks(h, c.s);
+    const Iron_Node *keys[2];
+    if (h->own && iron_borrow_key_methods(h->table, n, keys))
+        for (int i = 0; i < 2; i++)
+            if (keys[i]) global_locks(h, iron_borrow_summary_of(h->table, keys[i]));
     if (mc && c.recv && !orders(type_of(c.recv))) {
         /* (a declared method is a callee: its summary is read below) */
         if (iron_builtin_receiver_use(type_of(c.recv), mc->method) == IRON_RECEIVER_CHANGED)
@@ -1997,6 +2017,7 @@ static void call_writes(Handles *h, const Iron_Node *n) {
         const Iron_Type *ft = bare(type_of(c.args[f].expr));
         if (!ft || ft->kind != IRON_TYPE_FUNC) continue;
         uint8_t uses = in_lock_of_given(h, c.args[f].expr);
+        global_locks(h, given_summary(h, c.args[f].expr));
         for (ptrdiff_t i = 0; uses && i < count; i++)
             if (i != f && !iron_borrow_type_inert(type_of(c.args[i].expr))) use_in_lock(h, c.args[i].expr, uses);
         if (!iron_borrow_function_writes_given(h->table, c.args[f].expr)) continue;
@@ -2076,7 +2097,7 @@ static void was_read(Handles *h) {
             if (iron_borrow_add_received(h->own, o->slot, h->object_name, false, h->arena)) h->changed = true;
             continue;
         }
-        if (o->slot >= 0 && (o->in_lock || o->put)) {
+        if (o->in_lock || (o->slot >= 0 && o->put)) {
             used_in_lock(h, o, false);
             continue;
         }
@@ -2635,7 +2656,7 @@ static void keep(Handles *h, int slot, uint64_t where) {
 static void lock_globals_found(Handles *h, uint64_t where) {
     for (ptrdiff_t i = 0; i < arrlen(h->found); i++) {
         const Origin *o = &h->found[i];
-        if (o->received || o->slot >= 0 || !o->put) continue;
+        if (o->received || o->in_lock || o->slot >= 0 || !o->put) continue;
         Iron_BorrowGlobal g = *o->global;
         g.hands = where;
         if (iron_borrow_summary_lock_global(h->own, &g, h->arena)) h->changed = true;

@@ -3102,6 +3102,9 @@ typedef struct CallAccess {
     bool beside, given;
     /* The callee takes nothing out of the lock (replaced_only). */
     bool stores;
+    /* The lock global that has the object, and its name in it. */
+    const Iron_Node *in_global;
+    const char *global_name;
 } CallAccess;
 
 static int access_role(const CallAccess *a) {
@@ -3387,6 +3390,10 @@ static void global_lock_accesses(const Ctx *c, const Iron_Node *call, CallAccess
         const Iron_Type *t = global_type(locks[g].decl, locks[g].name);
         ptrdiff_t first = arrlen(*out);
         held_accesses((Ctx *)c, NULL, t, locks[g].as, out);
+        for (ptrdiff_t i = first; i < arrlen(*out); i++) {
+            (*out)[i].in_global = locks[g].decl;
+            (*out)[i].global_name = locks[g].name;
+        }
         /* (A default build does not say which lock of a value is taken.) */
         const Iron_Type *own = t && t->kind == IRON_TYPE_RC ? t->rc.inner : t;
         if (!is_named_object(own, "Mutex") && !is_named_object(own, "RWLock"))
@@ -9416,7 +9423,7 @@ void iron_borrow_call_shared_writes(Iron_Program *program, Iron_BorrowFunc *fn,
     call_accesses(&c, call, &acc);
     for (ptrdiff_t i = 0; i < arrlen(acc); i++)
         if (!acc[i].x && !acc[i].reads && acc[i].type)
-            arrput(*objects, ((Iron_SharedObject){ acc[i].type, acc[i].table, acc[i].root }));
+            arrput(*objects, ((Iron_SharedObject){ acc[i].type, acc[i].table, acc[i].root, acc[i].in_global, acc[i].global_name }));
     arrfree(acc);
     ctx_release(&c);
 }
@@ -9425,7 +9432,7 @@ void iron_borrow_type_shared_objects(const Iron_Type *t, Iron_SharedObject **obj
     Reached *found = NULL;
     reached_of(t, false, &found);
     for (ptrdiff_t i = 0; i < arrlen(found); i++)
-        arrput(*objects, ((Iron_SharedObject){ found[i].type, found[i].table, NULL }));
+        arrput(*objects, ((Iron_SharedObject){ .decl = found[i].type, .table = found[i].table }));
     arrfree(found);
 }
 

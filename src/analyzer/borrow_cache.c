@@ -973,7 +973,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, s->handed_globals[i].decl ? 1u : 0u);
         h = mix(h, s->handed_globals[i].hands);
     }
-    h = mix(h, (uint64_t)s->locked_global_count);
+    h = mix(mix(h, (uint64_t)s->locked_global_count), s->global_in_lock);
     for (int i = 0; i < s->locked_global_count; i++) {
         h = mix_str(h, s->locked_globals[i].name);
         h = mix(h, s->locked_globals[i].decl ? 1u : 0u);

@@ -42,6 +42,8 @@ typedef struct {
     const void             *decl;
     const struct Iron_Type *table;
     const Iron_Node        *from;    /* the value a call reaches it from, or NULL */
+    const Iron_Node        *lock;    /* the lock global that has it (`lock_name` of it), or NULL */
+    const char             *lock_name;
 } Iron_SharedObject;
 
 /* The objects a call may write through a `shared` handle that its receiver
