@@ -1,4 +1,4 @@
-<!-- doctest-imports: raylib -->
+<!-- doctest-imports: raylib io -->
 <!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Shader reference**
 >
@@ -35,8 +35,8 @@ Load shader from inline GLSL strings. Useful for embedded/codegen'd shaders.<!--
 
 <!-- unreleased -->
 ```iron
-val vs_src = Files.load_text("assets/effect.vs")
-val fs_src = Files.load_text("assets/effect.fs")
+val vs_src = IO.read_file("assets/effect.vs").expect("IO.read_file")
+val fs_src = IO.read_file("assets/effect.fs").expect("IO.read_file")
 val s = Shader.load_from_memory(vs_src, fs_src).expect("Shader.load_from_memory")
 ```
 <!-- /unreleased -->
@@ -179,7 +179,8 @@ Uniform array setter — write `count` elements of `data_type` starting at `loc`
 ```iron
 val shader = Shader.load("", "assets/effect.fs").expect("Shader.load")
 val loc = Shader.get_location(shader, "u_value")
-val packed: [UInt8] = Files.load_data("assets/colors.bin")
+var data = IO.read_file("assets/colors.bin").expect("IO.read_file")
+val packed = data.bytes().to_list()
 if loc != null { Shader.set_value_v(shader, loc, packed, ShaderUniformDataType.VEC4, Int32(4)) }
 ```
 <!-- /unreleased -->

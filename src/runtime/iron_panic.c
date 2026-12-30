@@ -570,27 +570,30 @@ void iron_panic_no_window(const char *call) {
     abort();
 }
 
-/* A FilePathList read or unloaded after Files.unload_list or
- * Files.unload_dropped freed its paths (#1945).
- * JSON channel:  {"panic":"unloaded_list","call":"FilePathList.get"}
- * Text channel:  iron: FilePathList.get on a list of paths that was unloaded
- *                  hint: ... */
-void iron_panic_unloaded_list(const char *call) {
+/* A format of Text.format_* that does not take the value (#1888): the
+ * program wrote it, and printf would read an argument that is not there.
+ * JSON channel:  {"panic":"text_format","call":"Text.format_i","format":"%s"}
+ * Text channel:  iron: Text.format_i with a format that does not take an Int32
+ *                  format: %s */
+void iron_panic_text_format(const char *call, const char *takes, const char *format) {
     fflush(stdout);  /* the program's earlier output comes first */
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     const char *name = call ? call : "<unknown>";
     if (iron_in_destructor) {
-        iron_destructor_panic("a use of a list of paths that was unloaded", name, 0);
+        iron_destructor_panic("a format that does not take the value", name, 0);
         /* noreturn: abort() inside */
     }
     if (s_iron_panic_format == 1) {
-        fputs("{\"panic\":\"unloaded_list\",\"call\":", stderr);
+        fputs("{\"panic\":\"text_format\",\"call\":", stderr);
         write_json_string(name);
+        fputs(",\"format\":", stderr);
+        write_json_string(format);
         fputs("}\n", stderr);
     } else {
-        fprintf(stderr, "iron: %s on a list of paths that was unloaded\n", name);
-        fputs("  hint: unload the list once, after its last use; "
-              "a path that get() returned stays valid\n", stderr);
+        fprintf(stderr, "iron: %s with a format that does not take %s\n", name, takes);
+        fprintf(stderr, "  format: %s\n", format);
+        fputs("  hint: a format has at most one conversion, of the value's type; "
+              "%% is the percent sign\n", stderr);
     }
     fflush(stdout);
     fflush(stderr);

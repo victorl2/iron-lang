@@ -1,4 +1,4 @@
-<!-- doctest-imports: raylib -->
+<!-- doctest-imports: raylib io -->
 <!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Input reference**
 >
@@ -225,7 +225,7 @@ Load SDL\_GameControllerDB strings (multiple mappings separated by newlines). Re
 
 <!-- unreleased -->
 ```iron
-val db_string = Files.load_text("assets/gamecontrollerdb.txt")
+val db_string = IO.read_file("assets/gamecontrollerdb.txt").expect("IO.read_file")
 Gamepad.set_mappings(db_string).expect("Gamepad.set_mappings")
 ```
 <!-- /unreleased -->
@@ -275,9 +275,17 @@ Category: [Gestures](#gestures) · raylib: `SetGesturesEnabled`
 
 <!-- unreleased -->The gestures to detect, in place of those enabled before. All are enabled until the first call; an empty list enables none.<!-- /unreleased --><!-- released: The `Gesture` to detect. One per call: Iron enum values do not combine with `|`. -->
 
-```iron
+<!-- released:
+```released iron
 Gestures.set_enabled(Gesture.TAP)
 ```
+-->
+
+<!-- unreleased -->
+```iron
+Gestures.set_enabled([Gesture.TAP, Gesture.DRAG])
+```
+<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron
@@ -331,13 +339,20 @@ if Files.is_dropped() {
 
 Category: [File drop](#filedrop) · raylib: `LoadDroppedFiles`
 
-Get the dropped paths. Access via `FilePathList.get(list, index)`; remember to `Files.unload_dropped(list)`.
+Get the dropped paths. Access via `FilePathList.get(list, index)`; remember to `Files.unload_dropped(list)`.<!-- unreleased --> Returns `[String]`, a list of the program's own, and ends the drop: there is nothing to unload.<!-- /unreleased -->
 
 
+<!-- unreleased -->
 ```iron
+for path in Files.load_dropped() { println(path) }
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val list = Files.load_dropped()
 Files.unload_dropped(list)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2351) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
@@ -345,12 +360,19 @@ Files.unload_dropped(list)
 
 Category: [File drop](#filedrop) · raylib: `UnloadDroppedFiles`
 
-Release memory held by `Files.load_dropped`. Always pair.
+Release memory held by `Files.load_dropped`. Always pair.<!-- unreleased --> Removed: `load_dropped` ends the drop.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val paths = Files.load_dropped()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val list = Files.load_dropped()
 Files.unload_dropped(list)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2353) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
