@@ -1416,6 +1416,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/unnamed_code_matrix.py` (`test_unnamed_code_matrix`) | what a function or a task does through a `drop` block, a `copy` block or the `hash` and `equals` of a key (#3934): 1244 programs, each with a verdict, and the correct ones that are still refused |
 | `tests/integration/held_object_matrix.py` (`test_held_object_matrix_1`, `_2`) | an object that a task's callee uses through a field, beside a call that uses a global's (#3872), and which of them are the function's own (#3873): 1,947 programs, by how it is held, how it gets to the global or does not, what the task does and what the call does, in every mode |
 | `tests/integration/received_object_matrix.py` (`test_received_object_matrix`) | an object that a task's callee takes out of a channel it is given, beside a call that uses a global's (#3898): 592 programs, by how it is taken, what is done with it, where the object on the channel comes from and what the call beside does, in every mode; `--tsan` runs each and compares what ThreadSanitizer says |
+| `tests/integration/callee_channel_matrix.py` (`test_callee_channel_matrix`) | a channel that callees use (#3962, #3969): 224 programs, each cell of `lock_own_name_matrix.py` that goes through a channel with the send, the receive or both made by a function, one behind it, a generic one or a method; what a callee does with what it received; what may be used after a call that sends; locks that are filled after they were sent |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -4782,14 +4783,72 @@ Two sides that both take an object out of a channel are not compared: each messa
 goes to one of them, and a use of an object after it was sent is `check_send`'s.
 
 **Left:** the turns of a parallel `for`, a task that a callee starts, and a parameter that
-is the global's object, used by its name beside the task (#3968); an object that a callee
-sends, used by its own name beside the receiver (#3969); an object that a function value
+is the global's object, used by its name beside the task (#3968); an object that a function value
 returns out of a field (#3970).
 
 Refused though correct: a channel that the function got from its caller, that a
 global has, or that a function value kept in a local sends on, an object used under one
 lock on both sides, and what the list above has for `iron_borrow_reach_stays`, when the
 type of the message is also a type that a global used beside the task leads to.
+
+### A channel that callees use (#3962, #3969)
+
+    func snd(ch: shared Channel[shared Cell], c: shared Cell) { ch.send(c) }
+
+**A call that sends is a send where it is written** (`call_sends`, `check_send_call`).
+`sends` of the callee's summary says which argument goes on the channel of which: another
+argument, the same one (`job.go()` with the channel and the object in `job`: its own bit),
+or the channel of a global (`IRON_BORROW_SENDS_GLOBAL`). A function held by a `val`
+(`val f = snd`) is read as the function. The call gets the verdict that `ch.send(x)` in its
+place has, and the matrix holds the two to one another. What differs:
+
+- *A part* (`sends_a_part`). `ch.send(p.c)` in the callee sends no `p`. When no item of the
+  channel can be, or lead to, a value of the type of the argument, only the objects the
+  items lead to count as sent, and `p.n` may be used.
+- *What it returns.* An object that is sent and may be returned too is no new object
+  of the caller.
+- *What is left in the channel* (`runs_on_what_is_left`). The end of the channel that was
+  sent on runs the `drop` blocks of items nobody received. Those runs are no use after
+  the send. A block that is reached in another way too still is.
+- *The next turn* (`sends_after_use`). A call that is reached again uses, before it sends,
+  what an earlier turn sent, if the callee does more with such an object than send it.
+- *A producer* (`replaces_sent`). `self.q.send(self.c)` and `self.c = shared Cell(0)` in the
+  statement after it: what is reached from the value afterwards is the new object,
+  when no other field leads to one of its type. Every store to the field, there and in the
+  caller, puts a new object, the callee does nothing with the value but reach its
+  fields, and the argument is the local itself. With the assignment first, before anything
+  else is done with the value, the call may be made on every turn, when nothing else
+  the callee is given, and no global it uses, leads to such an object.
+  A call through an interface is asked neither question: the body that runs may be another.
+
+**A channel that stays in the function** (`channel_stays_here`): a `val` made with its
+channels, given only to callees that send on it, receive from it and return what they
+received (`callee_only_passes`). A send on it crosses to nobody. What was sent comes
+out again under another name, so
+
+- `store_hops` follows an object that is in a lock through the sends and receives of
+  callees, and through what a callee does with what it received (`received`);
+- `received_accesses`: `work(ch)`, where `work` uses what it takes out, is an access of
+  each object its items lead to, beside a task or after a send on another channel, unless
+  all that was sent on it, here or by a callee, is new and has no other name
+  (`channel_fed_new`, `feeds_new`).
+
+**A lock that was sent** is not private (`lock_leaves`, `locks_new`): not when a field of
+the local is sent (`b.send(l.b)`), when a method sends it, when a call made it and sent
+it, or when a call took it out of a channel. What is put in it later is an object in a
+lock that others have (#3866).
+
+The handle facts are inferred for a program where a function other than `main` sends on a
+channel (`iron_borrow_channel_sends_matter`), also when it has no global.
+
+**Left** (#4005): a function that is given as a parameter and sends, a `drop` block
+that sends, a function value that is not a `val`, an object sent on every turn of a loop, and a compiled library, whose stub
+has no `sends`.
+
+Refused though correct, as with the send in its place: a pipeline stage that uses what it
+received and sends it on in a loop, a `var` that is given a new object after the send, a
+channel of one thread that is in a `var`, a list or a field or has a second name, an object read
+after the `await` of the thread that took it, and an object with a lock of its own.
 
 ### A function given by name to a method of a list (#3897)
 

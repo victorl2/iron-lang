@@ -9543,7 +9543,9 @@ the program has ("Values that hide state" below).
   put in with, or another guard of that lock, is held. A name that is given a new object after
   the store (`self.cur = shared Cell(0)`) may be used. The same holds when the object is
   used under another lock that has it too (`val l = Mutex(c)`, then `l.lock().get().v = 1`), or by the name
-  it is received under after it was sent on a channel of the function. A lock inside what
+  it is received under after it was sent on a channel of the function, by the function itself or by
+  one it calls. A lock that was sent to another thread first is no different: that thread
+  has what is put in the lock later. A lock inside what
   another lock holds is another lock: `val m = pool.lock().get()[i]`, then
   `m.lock()`, is ordered by the inner lock only, and an element has no name.
   An interface value or a function value may have the lock inside
@@ -9731,7 +9733,14 @@ the program has ("Values that hide state" below).
   send that gave it the object. A local holding a new object that is only
   reached through and then sent is handed over: nothing of the sender
   reaches it afterwards. A channel that stays a local of one thread is
-  exempt. **A channel of new objects.** What `ch.recv()` hands out is a
+  exempt.<!-- unreleased --> A call of a function that sends what it is given is a send where
+  the call is written, on a channel it is given or on a global one: after
+  `submit(jobs, order)`, or `desk.submit(order)`, the caller may not use `order`. When the
+  function sends only a part of it (`ch.send(order.fill)`), the caller may use the rest.
+  A method that sends a field and puts a new object there in the next statement
+  (`self.q.send(self.batch)`, `self.batch = shared Batch()`) leaves the object that has the
+  field free to be used. A channel that is given only to functions that send on it, receive from it
+  and return what they received stays a local.<!-- /unreleased --> **A channel of new objects.** What `ch.recv()` hands out is a
   new object, as `shared T(...)` is, when the channel only ever carries
   objects made in the send: `ch` is a local `val` made in this function
   (`Channel[T](n)` or `shared Channel[T](n)`), used in it, its closures

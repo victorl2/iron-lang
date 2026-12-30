@@ -283,8 +283,8 @@ def out():
     late = '    func late() {\n        self.c = shared Cell(5)\n        self.q.send(self.c)\n        self.i += 1\n        self.add()\n    }\n'
     kept = '    func flush() {\n        val k = self.c\n        self.q.send(self.c)\n        self.c = k\n    }\n'
     maybe = '    func pump() {\n        if self.i > 1 { self.c = shared Cell(self.i) }\n        bump(self.c)\n        self.q.send(self.c)\n    }\n'
-    def B(into, name, methods, body):
-        M(into, 'producer.' + name, pr + body, PRODUCER.replace('BODY', methods), times=3)
+    def B(into, name, methods, body, times=3):
+        M(into, 'producer.' + name, pr + body, PRODUCER.replace('BODY', methods), times=times)
     B(ACCEPT, 'flush', flush, turns % 'p.add()\n    p.flush()')
     B(ACCEPT, 'flush_then_use', flush, 'for i in range(3) { p.flush() }\np.add()\nbump(p.c)')
     B(ACCEPT, 'pump', pump, turns % 'p.pump()')
@@ -294,6 +294,20 @@ def out():
     B(REJECT, 'puts_the_same', kept, turns % 'p.flush()\n    p.add()')
     B(REJECT, 'puts_a_new_one_at_times', maybe, turns % 'p.pump()')
     B(REJECT, 'another_name', flush, 'val k = p.c\nfor i in range(3) { p.flush() }\nbump(k)')
+    again = flush.replace('        self.c = shared Cell(1)\n', '        self.c = shared Cell(1)\n        self.c = k\n').replace('        self.q', '        val k = self.c\n        self.q')
+    B(REJECT, 'puts_it_back', again, 'p.flush()\nbump(p.c)', 1)
+    B(REJECT, 'put_back_by_the_caller', flush, 'val k = p.c\np.flush()\np.c = k\nbump(p.c)', 1)
+    keep = 'object Keep {\n    val p: shared Prod\n    val c: shared Cell\n}\n'
+    M(REJECT, 'producer.beside_another_field', pr + 'val h = Keep(p, p.c)\nh.p.flush()\nbump(h.c)', PRODUCER.replace('BODY', flush) + keep)
+    M(REJECT, 'producer.two_in_a_list', o + 'val ps = [shared Prod(ch), shared Prod(ch)]\nps[0].set(o)\nps[1].set(o)\nps[0].flush()\nbump(ps[1].c)', PRODUCER.replace('BODY', flush))
+    old = '    func pump(o: shared Cell) {\n        self.c = shared Cell(0)\n        bump(o)\n        self.q.send(self.c)\n    }\n'
+    B(REJECT, 'given_the_old_one', old, turns % 'val k = p.c\n    p.pump(k)')
+    node = '    func pump(o: shared Nod) {\n        self.c = shared Cell(0)\n        bump(o.c)\n        o.c = self.c\n        self.q.send(self.c)\n    }\n'
+    B(REJECT, 'keeps_it_in_another', node, 'val n = shared Nod(shared Cell(0), 1)\n' + turns % 'p.pump(n)')
+    # The body of the interface is not the one that runs.
+    way = 'interface Way {\n    func go(ch: shared Channel[shared Cell], n: shared Nod) { ch.send(n.c) }\n}\nobject Uses impl Way {\n    val k: Int\n' \
+          '    func go(ch: shared Channel[shared Cell], n: shared Nod) {\n        bump(n.c)\n        ch.send(n.c)\n    }\n}\n'
+    M(REJECT, 'default_body', 'val n = shared Nod(shared Cell(0), 1)\nvar f: Way = Uses(1)\n' + turns % 'f.go(ch, n)', way, times=3)
     B(REJECT, 'given_by_the_caller', flush, o + 'p.set(o)\nfor i in range(3) { p.flush() }\nbump(o)')
 
 
@@ -312,6 +326,10 @@ def local():
     M(REJECT, 'method', 'val p = Pp(shared Channel[shared Cell](4))', C, 'p.put(c)', 'TASK', 'p.work()')
     M(REJECT, 'sent_on', CH, far, 'TASK', C, SND, 'snd(far, c)', 'work(ch)', task='work(far)')
     M(REJECT, 'sent_on_in_place', CH, far, 'TASK', C, SND, 'far.send(c)', 'work(ch)', task='work(far)')
+    fill = 'func feed_in(ch: shared Channel[shared Cell], n: shared Nod) {\n    val c = shared Cell(0)\n    n.c = c\n    ch.send(c)\n}\n'
+    new = 'func feed_in(ch: shared Channel[shared Cell], n: shared Nod) {\n    n.n += 1\n    ch.send(shared Cell(n.n))\n}\n'
+    for name, into, how in (('made_and_kept_by_a_callee', REJECT, fill), ('made_by_a_callee', ACCEPT, new)):
+        M(into, name, CH, 'val n = shared Nod(shared Cell(1), 1)', 'feed_in(ch, n)', 'TASK', 'work(ch)', pre=how, task='bump(n.c)')
     M(ACCEPT, 'both_read', CH, C, SND, 'TASK', 'look(ch)', task='println("{rd(c)}")')
     M(ACCEPT, 'before', CH, C, SND, 'work(ch)', 'TASK')
     M(ACCEPT, 'new_ones', CH, C, 'snd(ch, shared Cell(1))', 'TASK', 'work(ch)')
