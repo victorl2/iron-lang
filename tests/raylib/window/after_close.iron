@@ -14,11 +14,11 @@ import os
 func main() -> Int32 {
     Window.set_trace_log_level(TraceLogLevel.NONE)
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
-    Window.init(Int32(160), Int32(120), "after_close")
+    Window.init(Int32(160), Int32(120), "after_close").expect("Window.init")
     val img = Image.color(Int32(8), Int32(8), RED)
-    val tex = Image.to_texture(img)
-    val rt = RenderTexture.load(Int32(8), Int32(8))
-    val sh = Shader.load("", "tests/assets/shaders/grayscale.fs")
+    val tex = Image.to_texture(img).expect("Image.to_texture")
+    val rt = RenderTexture.load(Int32(8), Int32(8)).expect("RenderTexture.load")
+    val sh = Shader.load("", "tests/assets/shaders/grayscale.fs").expect("Shader.load")
     val model = Model.from_mesh(Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0)))
     println("loaded {tex.is_valid()} {rt.is_valid()} {sh.is_valid()} {model.is_valid()}")
     Window.close()
@@ -36,20 +36,20 @@ func main() -> Int32 {
         Window.close()
         println("closed again")
     }
-    if c == "texture_load" { val t = Texture.load("docs/site/public/raylib/examples/screenshots/pong.png")  t.unload() }
+    if c == "texture_load" { val t = Texture.load("docs/site/public/raylib/examples/screenshots/pong.png").expect("Texture.load")  t.unload() }
     if c == "queries" {
         println("ready {Window.is_ready()} should_close {Window.should_close()} size {Window.get_screen_width()}x{Window.get_screen_height()} focused {Window.is_focused()}")
         println("monitors {Window.get_monitor_count()} key {Keyboard.is_down(KeyboardKey.A)} mouse {Mouse.get_x()}")
     }
     if c == "reopen" {
-        Window.init(Int32(160), Int32(120), "again")
+        Window.init(Int32(160), Int32(120), "again").expect("Window.init")
         println("ready again {Window.is_ready()}")
-        val target = RenderTexture.load(Int32(16), Int32(16))
+        val target = RenderTexture.load(Int32(16), Int32(16)).expect("RenderTexture.load")
         Draw.begin_texture_mode(target)
         Draw.clear(BLUE)
         Draw.text("x", Int32(1), Int32(1), Int32(10), WHITE)
         Draw.end_texture_mode()
-        val shot = Image.from_texture(target.texture)
+        val shot = Image.from_texture(target.texture).expect("Image.from_texture")
         val px = shot.get_color(Int32(14), Int32(14))
         println("drawn {px.r} {px.g} {px.b}")
         shot.unload()

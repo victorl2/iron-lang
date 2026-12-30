@@ -1,8 +1,9 @@
 -- section 7.3 negative: copying a nocopy value
 -- @req: DROP-04
 -- @expected-pass-after: phase-24
--- nocopy types cannot be implicitly copied; assignment triggers move semantics
-nocopy object FileHandle {
+-- @expected-error: E0286
+-- Use a name of our own so the assignment is the error (#1903).
+nocopy object ConfigFile {
     var fd: Int
 
     init(d: Int) {
@@ -10,6 +11,6 @@ nocopy object FileHandle {
     }
 }
 func main() {
-    val a = FileHandle.init(3)
+    val a = ConfigFile.init(3)
     val b = a
 }

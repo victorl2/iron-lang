@@ -1,0 +1,118 @@
+-- sqlite_statement.iron -- a DbStatement from the program's side (#3381):
+-- parameters, the typed reads, the lock and a table that changes between
+-- two runs. sqlite_select.py changes the database at each line that ends in
+-- "?" and compares what is printed.
+import io
+import sqlite
+
+-- Lets the other program act.
+func ask(what: String) {
+    IO.write_stdout("{what}?\n").expect("the output")
+    val _ = IO.read_line()
+}
+
+func show(r: Result[Int?, DbError]) -> String {
+    match r {
+        Result.Ok(n) -> {
+            if n == null { return "null" }
+            return "{n}"
+        }
+        Result.Err(e) -> { return Database.describe(e) }
+    }
+}
+
+func told(r: Result[Bool, DbError]) -> String {
+    match r {
+        Result.Ok(b) -> { return "{b}" }
+        Result.Err(e) -> { return Database.describe(e) }
+    }
+}
+
+func place(s: DbStatement, name: String) -> Int {
+    val n = s.parameter(name)
+    if n == null { return 0 }
+    return n
+}
+
+func refused(db: shared Database, sql: String) {
+    match db.prepare(sql) {
+        Result.Ok(_) -> println("taken: {sql}")
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}
+
+func reads(db: shared Database) -> Result[Void, DbError] {
+    var s = try db.prepare("SELECT id, name, price, data, NULL FROM t WHERE id >= :low AND id <= @high")
+    println("{s.parameter_count()} {place(s, ":low")} {place(s, "@high")} {place(s, "low")}")
+    s.bind(1, DbValue.Int(2))
+    println("rows without a bound @high: {told(s.step())}")
+    s.reset()
+    s.bind_name("@high", DbValue.Int(3))
+    while try s.step() {
+        println("{show(s.int(0))} {try s.text_or(1, "-")} {try s.float_or(2, 0.5)} {s.is_null(3)} {show(s.int(4))}")
+        println("{show(s.int(1))}")
+        println("{try s.int_or(4, 7)} {try s.float_or(0, 0.0)}")
+    }
+    println("after the last: {told(s.step())}")
+    return Result.Ok()
+}
+
+func shares(db: shared Database) -> Result[Void, DbError] {
+    var s = try db.prepare("SELECT id FROM t ORDER BY id")
+    ask("prepared, writing goes")
+    val _ = try s.step()
+    ask("on a row, writing waits")
+    s.reset()
+    ask("reset, writing goes")
+    while try s.step() {}
+    ask("after the last row, writing goes")
+    val _ = try s.step()
+    return Result.Ok()
+}
+
+-- Which conditions are looked up, and by what.
+func ways(db: shared Database) -> Result[Void, DbError] {
+    val asked = ["SELECT * FROM o", "SELECT * FROM o WHERE rowid = 3", "SELECT * FROM o WHERE rowid > 3",
+        "SELECT * FROM o WHERE sym = 'a' AND day > 3", "SELECT day FROM o WHERE sym = 'a'",
+        "SELECT * FROM o WHERE day = 3", "SELECT * FROM o WHERE sym = 'a' OR day = 3",
+        "SELECT * FROM o WHERE sym = 'a' COLLATE NOCASE", "SELECT * FROM o WHERE code BETWEEN 'a' AND 'c'",
+        "SELECT * FROM o WHERE px = 1.5", "SELECT * FROM p WHERE a = 1 AND b = 2",
+        "SELECT p.c, x.px FROM p JOIN o AS x ON x.code = p.c"]
+    for sql in asked {
+        val s = try db.prepare(sql)
+        println(sql)
+        IO.write_stdout(s.explain()).expect("the output")
+    }
+    return Result.Ok()
+}
+
+func changes(db: shared Database) -> Result[Void, DbError] {
+    var s = try db.prepare("SELECT * FROM t WHERE id = 1")
+    println("{s.column_count()} columns")
+    ask("a column is added")
+    println("{try s.step()} {s.column_count()} columns, the last {s.column_name(s.column_count() - 1)}")
+    s.reset()
+    ask("the table goes")
+    println(told(s.step()))
+    s.reset()
+    println(told(s.step()))
+    ask("the table is back")
+    s.reset()
+    println("{told(s.step())} {s.column_count()} columns")
+    return Result.Ok()
+}
+
+func main(args: [String]) {
+    val db = Database.open(args[0]).expect("a database")
+    reads(db).expect("reads")
+    ways(db).expect("ways")
+    shares(db).expect("shares")
+    ask("the statement ended on a row, writing goes")
+    changes(db).expect("changes")
+    refused(db, "SELECT missing FROM t")
+    refused(db, "SELECT 1 FROM missing")
+    refused(db, "SELECT row_number() OVER () FROM t")
+    refused(db, "DELETE FROM t")
+    refused(db, "SELECT (1")
+    refused(db, "")
+}

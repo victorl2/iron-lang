@@ -13,16 +13,16 @@ object Saved {
     val handle: shared Pair
 }
 
-object View {
+object CellView {
     val p: *Cell
 }
 
 //iron:borrow
-func make() -> View {
+func make() -> CellView {
     var s = shared Pair(Cell(1))
     val saved = Saved(s)
     s = shared Pair(Cell(0))
-    return View(saved.handle.c)
+    return CellView(saved.handle.c)
 }
 
 func main() {
