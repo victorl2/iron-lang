@@ -4524,6 +4524,10 @@ nocopy object JsonStream {
     var max_bytes: Int
     var state: Int
     var scratch: [UInt8]
+    // What `Json.decode` found wrong so far, and how many things that were:
+    // the list keeps the first 1000. The steps in C do not see them.
+    var bad: [JsonFieldError]
+    var wrong: Int
 
     init over(text: String, limits: JsonLimits) {
         self.r = JsonReader.unread(text)
@@ -4533,6 +4537,8 @@ nocopy object JsonStream {
         if limits.max_depth > 4096 { self.max_depth = 4096 }
         self.max_bytes = limits.max_bytes
         self.scratch = []
+        self.bad = []
+        self.wrong = 0
         self.state = 0
         if limits.max_bytes >= 0 and text.byte_len() > limits.max_bytes {
             self.r.pos = text.byte_len()
@@ -4551,6 +4557,7 @@ nocopy object JsonStream {
     /// object, and after an error.
     readonly func peek() -> JsonKind {
         if self.state == 2 { JsonStream.used_after_finish() }
+        if self.r.next >= JSON_DONE { return Json.kind_from_op(self._next_op()) }
         return Json.kind_from_op(self.r.next)
     }
 
@@ -4562,7 +4569,9 @@ nocopy object JsonStream {
     /// value is not an object.
     func begin_object() -> Bool {
         if JSON_STEPS_IN_C { return JsonNative.stream_begin_object(self) }
-        return self._begin(JSON_OBJ)
+        if self._open(JSON_OBJ, 123) { return true }
+        self._other()
+        return false
     }
 
     /// The next key of the current object, or null at its end (which
@@ -4571,10 +4580,11 @@ nocopy object JsonStream {
         if JSON_STEPS_IN_C { return JsonNative.stream_next_key(self) }
         if self.r.next != JSON_KEY {
             if self.r.next == JSON_END { self._at_end() }
+            elif self._settled() { return self.next_key() }
             return null
         }
         val key = self._string_at(self.r.pos + 1, self.r.end - 1, self.r.number != 0)
-        self._after_key()
+        self._to_colon()
         return key
     }
 
@@ -4582,118 +4592,99 @@ nocopy object JsonStream {
     /// value is not an array.
     func begin_array() -> Bool {
         if JSON_STEPS_IN_C { return JsonNative.stream_begin_array(self) }
-        return self._begin(JSON_ARR)
+        if self._open(JSON_ARR, 91) { return true }
+        self._other()
+        return false
     }
 
     /// Whether the current array has another element, or the current object
     /// another member; false at its end (which leaves it).
     func next_item() -> Bool {
-        if self.r.next != JSON_END { return true }
-        if JSON_STEPS_IN_C { return JsonNative.stream_next_item(self) }
-        self._at_end()
-        return false
+        if self.r.next < JSON_DONE {
+            if self.r.next != JSON_END { return true }
+            if JSON_STEPS_IN_C { return JsonNative.stream_next_item(self) }
+            self._at_end()
+            return false
+        }
+        if self.r.known == 0 {
+            self._settle()
+            return self.r.next != JSON_END
+        }
+        if (self.r.containers & 1) != 0 { return self._member(125) }
+        if not self._item() { return false }
+        // An element that is no JSON value is not there.
+        if self.r.next == JSON_HERE { self._settle() }
+        return self.r.next != JSON_END
     }
 
     func int() -> Int? {
         if JSON_STEPS_IN_C { return JsonNative.stream_int(self) }
-        if self.r.next != JSON_INT {
-            self._other()
-            return null
-        }
-        val value = self.r.number
-        self._after(self.r.end)
-        return value
+        var value = 0
+        if self._take_int(value) { return value }
+        self._other()
+        return null
     }
 
     /// A Float, or an Int converted to Float.
     func float() -> Float? {
         if JSON_STEPS_IN_C { return JsonNative.stream_float(self) }
         var value = 0.0
-        if self.r.next == JSON_FLOAT {
-            value = Float.from_bits(UInt64(self.r.number))
-        } elif self.r.next == JSON_INT {
-            value = Json.integer_float(self.r.number)
-        } else {
-            self._other()
-            return null
-        }
-        self._after(self.r.end)
-        return value
+        if self._take_float(value) { return value }
+        self._other()
+        return null
     }
 
     func string() -> String? {
         if JSON_STEPS_IN_C { return JsonNative.stream_string(self) }
-        if self.r.next != JSON_STR {
-            self._other()
-            return null
-        }
-        val value = self._string_at(self.r.pos + 1, self.r.end - 1, self.r.number != 0)
-        self._after(self.r.end)
+        val value = self._take_string()
+        if value == null { self._other() }
         return value
     }
 
     func bool() -> Bool? {
         if JSON_STEPS_IN_C { return JsonNative.stream_bool(self) }
-        if self.r.next != JSON_TRUE and self.r.next != JSON_FALSE {
-            self._other()
-            return null
-        }
-        val value = self.r.next == JSON_TRUE
-        self._after(self.r.end)
-        return value
+        if self._take_literal(JSON_TRUE) { return true }
+        if self._take_literal(JSON_FALSE) { return false }
+        self._other()
+        return null
     }
 
     func int_or(fallback: Int) -> Int {
         if JSON_STEPS_IN_C { return JsonNative.stream_int_or(self, fallback) }
-        if self.r.next != JSON_INT {
-            self._other()
-            return fallback
-        }
-        val value = self.r.number
-        self._after(self.r.end)
-        return value
+        var value = 0
+        if self._take_int(value) { return value }
+        self._other()
+        return fallback
     }
 
     func float_or(fallback: Float) -> Float {
         if JSON_STEPS_IN_C { return JsonNative.stream_float_or(self, fallback) }
         var value = 0.0
-        if self.r.next == JSON_FLOAT {
-            value = Float.from_bits(UInt64(self.r.number))
-        } elif self.r.next == JSON_INT {
-            value = Json.integer_float(self.r.number)
-        } else {
-            self._other()
-            return fallback
-        }
-        self._after(self.r.end)
-        return value
+        if self._take_float(value) { return value }
+        self._other()
+        return fallback
     }
 
     func string_or(fallback: String) -> String {
         if JSON_STEPS_IN_C { return JsonNative.stream_string_or(self, fallback) }
-        if self.r.next != JSON_STR {
-            self._other()
-            return fallback
-        }
-        val value = self._string_at(self.r.pos + 1, self.r.end - 1, self.r.number != 0)
-        self._after(self.r.end)
-        return value
+        val value = self._take_string()
+        if value != null { return value }
+        self._other()
+        return fallback
     }
 
     func bool_or(fallback: Bool) -> Bool {
         if JSON_STEPS_IN_C { return JsonNative.stream_bool_or(self, fallback) }
-        if self.r.next != JSON_TRUE and self.r.next != JSON_FALSE {
-            self._other()
-            return fallback
-        }
-        val value = self.r.next == JSON_TRUE
-        self._after(self.r.end)
-        return value
+        if self._take_literal(JSON_TRUE) { return true }
+        if self._take_literal(JSON_FALSE) { return false }
+        self._other()
+        return fallback
     }
 
     /// The next value as a Json tree, or null at the end of an array, of
     /// an object or of the text, and when the value is broken.
     func value() -> Json? {
+        val _new = self._settled()
         val op = self.r.next
         if op == 8 {
             if self.state == 2 { JsonStream.used_after_finish() }
@@ -4716,7 +4707,7 @@ nocopy object JsonStream {
     /// Does nothing at the end of an array or object.
     func skip() {
         if JSON_STEPS_IN_C { JsonNative.stream_skip(self) }
-        elif self.r.next < JSON_ARR { self._after(self.r.end) }
+        elif self.r.next == JSON_KEY { self._pass_member() }
         else { self._other() }
     }
 
@@ -4729,14 +4720,27 @@ nocopy object JsonStream {
     func key_bytes() -> Bytes {
         if JSON_STEPS_IN_C { return JsonNative.stream_key_bytes(self) }
         if self.r.next != JSON_KEY {
+            if self._settled() { return self.key_bytes() }
             self._nothing()
             assert(false, "JsonStream: key_bytes() where there is no key (ask next_item() first)")
         }
         val from = self.r.pos + 1
         val quote = self.r.end - 1
         val escaped = self.r.number != 0
-        self._after_key()
+        self._to_colon()
         return self._text_at(from, quote, escaped)
+    }
+
+    // A read_json that began at `start`, inside `depth` containers, stopped
+    // early: past the rest of its value.
+    //iron:noinline
+    func _pass_rest(depth: Int, start: Int) {
+        val _new = self._settled()
+        while self.state == 0 and self.r.known > depth {
+            if self.r.next == JSON_END { self._leave() } else { self._pass_value() }
+        }
+        assert(self.state != 0 or self.r.known == depth, "JsonDecodable: a read_json read more than its own value")
+        if self.state == 0 and self.r.pos == start { self._pass_value() }
     }
 
     /// The next value, a string, lent as `key_bytes()` lends a key. Stops
@@ -4744,14 +4748,14 @@ nocopy object JsonStream {
     //iron:lends
     func string_bytes() -> Bytes {
         if JSON_STEPS_IN_C { return JsonNative.stream_string_bytes(self) }
-        if self.r.next != JSON_STR {
+        if not self._string_next() {
             self._nothing()
             assert(false, "JsonStream: string_bytes() where the next value is not a string (ask peek() first)")
         }
         val from = self.r.pos + 1
         val quote = self.r.end - 1
         val escaped = self.r.number != 0
-        self._after(self.r.end)
+        self._done(self.r.end)
         return self._text_at(from, quote, escaped)
     }
 
@@ -4772,10 +4776,10 @@ patch object JsonStream {
     /// Consume a null; false (consuming nothing) when the next value is
     /// not null.
     func null() -> Bool {
-        if self.r.next == 0 {
-            self.skip()
-            return true
-        }
+        if self._take_literal(JSON_NULL) { return true }
+        // A text that is broken here ends, so that a loop over the elements
+        // does too.
+        val _looked = self._settled()
         if self.state == 2 { JsonStream.used_after_finish() }
         return false
     }
@@ -4816,6 +4820,14 @@ val JSON_ARR: Int = 6
 val JSON_OBJ: Int = 7
 val JSON_END: Int = 8
 val JSON_KEY: Int = 9
+// What the readers of `Json.decode` leave for the next step to do, in
+// JsonStream only: they know what they expect, and look at the text once.
+// `pos` is behind a value, and what follows it was not looked at (a type's
+// own read_json may see this one, and every step of JsonStream takes it).
+val JSON_DONE: Int = 10
+// `pos` is where a value has to stand; the same behind an opening bracket.
+val JSON_HERE: Int = 11
+val JSON_OPEN: Int = 12
 
 // The numbers are read with the functions behind String.to_float
 // (float_text.iron).
@@ -4873,6 +4885,35 @@ patch object JsonText {
         return (low | (high << 16)) << (63 - gap) == UInt64(1) << 63
     }
 
+    // Past whitespace that is probably `gap` bytes long.
+    //iron:inline
+    static func pass_gap(data: Bytes, at: Int, gap: Int) -> Int {
+        if JsonText.is_gap(data, at, gap) { return at + gap }
+        return JsonText.space_long(data, at)
+    }
+
+    // How many spaces stand between a comma and the next member is kept for
+    // eight containers, one inside the other, in one byte of a number each:
+    // the lowest is of the innermost, which is open.
+    //iron:inline
+    static func with_gap(gaps: Int, gap: Int) -> Int {
+        if JSON_STEPS_IN_C { return min(gap, 255) }
+        return (gaps & ~255) | min(gap, 255)
+    }
+
+    // The same with one more container open, and with one closed.
+    //iron:inline
+    static func deeper(gaps: Int) -> Int {
+        if JSON_STEPS_IN_C { return gaps }
+        return Int((UInt64(gaps) << 8) | (UInt64(gaps) >> 56))
+    }
+
+    //iron:inline
+    static func higher(gaps: Int) -> Int {
+        if JSON_STEPS_IN_C { return gaps }
+        return Int((UInt64(gaps) >> 8) | (UInt64(gaps) << 56))
+    }
+
     // The lanes that are JSON whitespace: 9 and 13 differ in one bit.
     //iron:inline
     static func spaces(v: Simd[UInt8, 16]) -> Mask[UInt8, 16] {
@@ -4883,10 +4924,10 @@ patch object JsonText {
     static func space_long(data: Bytes, at: Int) -> Int {
         var i = at
         while UInt64(i) < UInt64(data.len()) {
-            val v = Simd[UInt8, 16].load_or(data, i, 0)
-            val stop = (~JsonText.spaces(v)).bits()
+            val v = Simd[UInt8, 32].load_or(data, i, 0)
+            val stop = (~((v == 32) | (v == 10) | ((v & 251) == 9))).bits()
             if stop != 0 { return i + stop.trailing_zeros() }
-            i += 16
+            i += 32
         }
         return data.len()
     }
@@ -5098,6 +5139,141 @@ patch object JsonText {
         val bits = __float_tenths(digits, count)
         if bits == 0 { return (0, 0, 0) }
         return (end, JSON_FLOAT, Int(bits | (UInt64(minus) << 63)))
+    }
+
+    // The first byte after the string that opens at `at`, or 0 when it is none.
+    //iron:inline
+    static func string_end(data: Bytes, at: Int) -> Int {
+        if UInt64(at) >= UInt64(data.len()) or data[at] != 34 { return 0 }
+        var stop = JsonText.string_stop(data, at + 1)
+        if stop == at + 17 { stop = JsonText.string_stop(data, stop) }
+        if UInt64(stop) < UInt64(data.len()) and data[stop] == 34 { return stop + 1 }
+        val (quote, _) = JsonText.string_rest(data, at + 1, stop)
+        return quote + 1
+    }
+
+    // The first byte after the number at `at`, or 0 when it is none. The
+    // value of one without an exponent is not asked for: it is in range.
+    //iron:inline
+    static func number_passed(data: Bytes, at: Int) -> Int {
+        if data.len() - at > 40 {
+            val p = at + Int(data[at] == 45)
+            val word = data.load_u64_le_or(p, 0) ^ 0x3030303030303030
+            val stops = __digit_stops(word)
+            val whole = stops.trailing_zeros() >> 3
+            if stops != 0 and whole != 0 and (whole == 1 or (word & 255) != 0) {
+                var end = p + whole
+                val mark = data[end]
+                if mark == 46 {
+                    end += 1
+                    val first = __digit_stops(data.load_u64_le_or(end, 0) ^ 0x3030303030303030)
+                    val count = first.trailing_zeros() >> 3
+                    if first != 0 and count != 0 {
+                        end += count
+                        if (data[end] | 32) != 101 { return end }
+                    }
+                } elif (mark | 32) != 101 {
+                    return end
+                }
+            }
+        }
+        val (end, _, _) = JsonText.any_number(data, at)
+        return end
+    }
+
+    // The first byte after the value at `at` and everything in it, all of it
+    // checked, or 0: when it is broken, and when it nests deeper than `room`.
+    // Which of the two, and where, the steps of JsonStream say.
+    //iron:noinline
+    static func passed(data: Bytes, at: Int, room: Int) -> Int {
+        // One bit for each open container, the innermost lowest: an object?
+        var containers: UInt64 = 0
+        var depth = 0
+        var gaps = 0
+        var i = at
+        while UInt64(i) < UInt64(data.len()) {
+            // At a value.
+            val c = data[i]
+            if c == 34 {
+                i = JsonText.string_end(data, i)
+            } elif (c | 32) == 123 {
+                if depth >= room or depth >= 63 { return 0 }
+                val is_object = c == 123
+                gaps = JsonText.deeper(gaps)
+                i += 1
+                if UInt64(i) >= UInt64(data.len()) { return 0 }
+                if data[i] <= 32 {
+                    val next = JsonText.pass_gap(data, i, gaps & 255)
+                    gaps = JsonText.with_gap(gaps, next - i)
+                    i = next
+                    if UInt64(i) >= UInt64(data.len()) { return 0 }
+                }
+                if data[i] == c + 2 {
+                    gaps = JsonText.higher(gaps)
+                    i += 1
+                } else {
+                    containers = (containers << 1) | UInt64(is_object)
+                    depth += 1
+                    if is_object { i = JsonText.key_passed(data, i) }
+                    if i == 0 { return 0 }
+                    continue
+                }
+            } elif c <= 57 {
+                i = JsonText.number_passed(data, i)
+            } else {
+                val (end, _) = JsonText.literal_end(data, i)
+                i = end
+            }
+            if i == 0 { return 0 }
+            // Behind a value: to the next one.
+            while true {
+                if depth == 0 { return i }
+                if UInt64(i) >= UInt64(data.len()) { return 0 }
+                if data[i] <= 32 {
+                    i = JsonText.pass_gap(data, i, (gaps >> 8) & 255)
+                    if UInt64(i) >= UInt64(data.len()) { return 0 }
+                }
+                val mark = data[i]
+                i += 1
+                if mark == 44 {
+                    if UInt64(i) >= UInt64(data.len()) or data[i] <= 32 {
+                        val next = JsonText.pass_gap(data, i, gaps & 255)
+                        gaps = JsonText.with_gap(gaps, next - i)
+                        i = next
+                    }
+                    if (containers & 1) != 0 { i = JsonText.key_passed(data, i) }
+                    if i == 0 { return 0 }
+                    break
+                }
+                if Int(mark) != 93 + 32 * Int(containers & 1) { return 0 }
+                containers = containers >> 1
+                gaps = JsonText.higher(gaps)
+                depth -= 1
+            }
+        }
+        return 0
+    }
+
+    // Whether JSON writes `name` between quotes as it is.
+    //iron:inline
+    static func is_plain(name: String) -> Bool {
+        val data = name.bytes()
+        var plain = true
+        for i in range(data.len()) {
+            val c = data[i]
+            plain = plain and c != 34 and c != 92 and c >= 32 and c < 128
+        }
+        return plain
+    }
+
+    // From the key at `at` to its value, or 0.
+    //iron:inline
+    static func key_passed(data: Bytes, at: Int) -> Int {
+        val end = JsonText.string_end(data, at)
+        if end == 0 { return 0 }
+        val colon = JsonText.space(data, end)
+        if UInt64(colon) >= UInt64(data.len()) or data[colon] != 58 { return 0 }
+        return JsonText.space_after_colon(data, colon + 1)
     }
 
     // Any digits from `at` on: the first byte after them. `digits` gets the
@@ -5348,13 +5524,9 @@ patch object JsonStream {
         if c == 44 {
             var next = i + 1
             if UInt64(next) >= UInt64(data.len()) or data[next] <= 32 {
-                val gap = self.r.gap
-                if JsonText.is_gap(data, next, gap) {
-                    next += gap
-                } else {
-                    next = JsonText.space_long(data, next)
-                    self.r.gap = next - i - 1
-                }
+                val found = JsonText.pass_gap(data, next, self.r.gap & 255)
+                self.r.gap = JsonText.with_gap(self.r.gap, found - next)
+                next = found
             }
             if is_object { self._to_key(next) } else { self._to_value(next) }
         } elif (is_object and c == 125) or (not is_object and c == 93) {
@@ -5382,15 +5554,12 @@ patch object JsonStream {
         self.r.containers = 0
     }
 
-    // At an opening bracket: into the container.
-    //iron:noinline
-    func _enter() {
-        val is_object = self.r.next == JSON_OBJ
-        if (self.r.known & 63) == 0 and self.r.known > 0 { self._keep_containers() }
-        self.r.containers = (self.r.containers << 1) | UInt64(is_object)
-        self.r.known += 1
+    // The first token of the container whose bracket is before `at`.
+    //iron:inline
+    func _first(at: Int) {
+        val is_object = (self.r.containers & 1) != 0
         val data = self.r.text.bytes()
-        val i = JsonText.space(data, self.r.pos + 1)
+        val i = JsonText.space(data, at)
         var c: UInt8 = 0
         if UInt64(i) < UInt64(data.len()) { c = data[i] }
         if (is_object and c == 125) or (not is_object and c == 93) {
@@ -5402,11 +5571,23 @@ patch object JsonStream {
         }
     }
 
+    // At an opening bracket: into the container.
+    //iron:noinline
+    func _enter() {
+        val is_object = self.r.next == JSON_OBJ
+        if (self.r.known & 63) == 0 and self.r.known > 0 { self._keep_containers() }
+        self.r.containers = (self.r.containers << 1) | UInt64(is_object)
+        self.r.known += 1
+        self.r.gap = JsonText.deeper(self.r.gap)
+        self._first(self.r.pos + 1)
+    }
+
     // At a closing bracket: past it.
     //iron:inline
     func _leave() {
         self.r.containers = self.r.containers >> 1
         self.r.known -= 1
+        self.r.gap = JsonText.higher(self.r.gap)
         if (self.r.known & 63) == 0 and self.r.known > 0 { self.r.containers = self.outer.pop() }
         self._after(self.r.pos + 1)
     }
@@ -5474,21 +5655,370 @@ patch object JsonStream {
     // A read that asks for another type than the next value has.
     //iron:noinline
     func _other() {
-        if self.r.pos >= self.r.text.byte_len() { self._nothing() } else { self._pass_value() }
+        if self.r.next >= JSON_DONE and self.r.next != JSON_HERE { self._settle() }
+        if self.r.pos >= self.r.text.byte_len() and self.r.next != JSON_HERE { self._nothing() } else { self._pass_here() }
+    }
+
+    // Looks at the text where a reader of `Json.decode` left that to the next
+    // step. False when there was nothing to do.
+    //iron:inline
+    func _settled() -> Bool {
+        if self.r.next < JSON_DONE { return false }
+        self._settle()
+        return true
+    }
+
+    //iron:noinline
+    func _settle() {
+        val op = self.r.next
+        val at = self.r.pos
+        if op == JSON_DONE {
+            self._after(at)
+        } elif op == JSON_HERE {
+            self._to_value(at)
+        } else {
+            self._first(at)
+        }
+    }
+
+    // The token that _settle() would make the next one, for peek(), which
+    // changes nothing.
+    //iron:noinline
+    readonly func _next_op() -> Int {
+        val data = self.r.text.bytes()
+        val op = self.r.next
+        var i = JsonText.space(data, self.r.pos)
+        if UInt64(i) >= UInt64(data.len()) { return JSON_END }
+        if op == JSON_DONE {
+            if self.r.known == 0 or data[i] != 44 { return JSON_END }
+            i = JsonText.space(data, i + 1)
+            if UInt64(i) >= UInt64(data.len()) { return JSON_END }
+        }
+        val c = data[i]
+        if op != JSON_HERE and (self.r.containers & 1) != 0 {
+            if JsonText.string_end(data, i) == 0 { return JSON_END }
+            return JSON_KEY
+        }
+        if c == 34 {
+            if JsonText.string_end(data, i) == 0 { return JSON_END }
+            return JSON_STR
+        }
+        if (c | 32) == 123 {
+            if self.r.known >= self.max_depth { return JSON_END }
+            return JSON_ARR + Int(c == 123)
+        }
+        if c <= 57 {
+            val (end, kind, _) = JsonText.any_number(data, i)
+            if end == 0 { return JSON_END }
+            return kind
+        }
+        val (_, kind) = JsonText.literal_end(data, i)
+        return kind
+    }
+
+    // ── The steps of a program that knows what it expects ──
+
+    // The value that ended at `at` is done.
+    //iron:inline
+    func _done(at: Int) {
+        if JSON_STEPS_IN_C {
+            self._after(at)
+        } else {
+            self.r.next = JSON_DONE
+            self.r.pos = at
+        }
+    }
+
+    // Whether the next value opens with `mark`, `{` or `[`; then into it.
+    //iron:inline
+    func _open(op: Int, mark: UInt8) -> Bool {
+        if self.r.next != op {
+            if self.r.next < JSON_DONE { return false }
+            val data = self.r.text.bytes()
+            val at = self.r.pos
+            if self.r.next != JSON_HERE or UInt64(at) >= UInt64(data.len()) or data[at] != mark or self.r.known >= self.max_depth {
+                self._settle()
+                if self.r.next != op { return false }
+            }
+        }
+        if (self.r.known & 63) == 0 and self.r.known > 0 { self._keep_containers() }
+        self.r.containers = (self.r.containers << 1) | UInt64(mark == 123)
+        self.r.known += 1
+        self.r.gap = JsonText.deeper(self.r.gap)
+        if JSON_STEPS_IN_C {
+            // The steps in C know no token that is still to be looked at.
+            self._first(self.r.pos + 1)
+        } else {
+            self.r.next = JSON_OPEN
+            self.r.pos += 1
+        }
+        return true
     }
 
     //iron:inline
-    func _begin(op: Int) -> Bool {
-        if self.r.next != op {
-            self._other()
+    func _close(at: Int) {
+        self.r.containers = self.r.containers >> 1
+        self.r.known -= 1
+        self.r.gap = JsonText.higher(self.r.gap)
+        if (self.r.known & 63) == 0 and self.r.known > 0 { self.r.containers = self.outer.pop() }
+        self._done(at)
+    }
+
+    // To the next element of the array, or key of the object, that `close`
+    // ends; or behind it, which gives false. An element is where `pos` is, a
+    // key is the next token.
+    //iron:noinline
+    func _member(close: UInt8) -> Bool {
+        val op = self.r.next
+        if op < JSON_DONE {
+            if op != JSON_END { return true }
+            if self.r.pos < self.r.text.byte_len() { self._close(self.r.pos + 1) }
             return false
         }
-        self._enter()
+        // Behind a key whose value was not read yet.
+        if op == JSON_HERE { return true }
+        val data = self.r.text.bytes()
+        var i = self.r.pos
+        if UInt64(i) >= UInt64(data.len()) {
+            self._fail()
+            return false
+        }
+        if op == JSON_DONE {
+            // A closing bracket on a line of its own is as far from the last
+            // member as the members outside are from each other.
+            if data[i] <= 32 { i = JsonText.pass_gap(data, i, (self.r.gap >> 8) & 255) }
+            if UInt64(i) >= UInt64(data.len()) {
+                self._fail()
+                return false
+            }
+            val c = data[i]
+            if c != 44 {
+                if c == close { self._close(i + 1) } else { self._fail() }
+                return false
+            }
+            i += 1
+        }
+        if UInt64(i) >= UInt64(data.len()) or data[i] <= 32 {
+            val found = JsonText.pass_gap(data, i, self.r.gap & 255)
+            self.r.gap = JsonText.with_gap(self.r.gap, found - i)
+            i = found
+        }
+        if op == JSON_OPEN and UInt64(i) < UInt64(data.len()) and data[i] == close {
+            self._close(i + 1)
+            return false
+        }
+        if close == 125 {
+            self._to_key(i)
+            return self.state == 0
+        }
+        self.r.next = JSON_HERE
+        self.r.pos = i
+        return true
+    }
+
+    // The same for an array, where the next element nearly always stands
+    // right behind the comma.
+    //iron:inline
+    func _item() -> Bool {
+        if self.r.next == JSON_DONE {
+            val data = self.r.text.bytes()
+            val at = self.r.pos
+            if at >= 0 and at < data.len() - 1 {
+                if data[at] == 44 and data[at + 1] > 32 {
+                    self.r.next = JSON_HERE
+                    self.r.pos = at + 1
+                    return true
+                }
+                if data[at] == 93 {
+                    self._close(at + 1)
+                    return false
+                }
+            }
+        } elif self.r.next == JSON_OPEN {
+            val data = self.r.text.bytes()
+            val at = self.r.pos
+            if UInt64(at) < UInt64(data.len()) and data[at] > 32 and data[at] != 93 {
+                self.r.next = JSON_HERE
+                return true
+            }
+        }
+        return self._member(93)
+    }
+
+    // Behind a value or an opening bracket: whether the next member stands
+    // where the last one at this depth did, and has the key `name`; then to
+    // its value. False says nothing: _member() and _take_key() look again. The
+    // key is not searched for its end, so `name` has to be one that JSON
+    // writes as it is.
+    //iron:inline
+    func _comes(name: String) -> Bool {
+        if self.r.next != JSON_DONE and self.r.next != JSON_OPEN { return false }
+        val data = self.r.text.bytes()
+        val at = self.r.pos + Int(self.r.next == JSON_DONE)
+        val gap = self.r.gap & 255
+        val size = name.byte_len()
+        if at < 1 or data.len() - at < size + 72 { return false }
+        if self.r.next == JSON_DONE and data[at - 1] != 44 { return false }
+        if data[at] <= 32 or gap != 0 {
+            if not JsonText.is_gap(data, at, gap) { return false }
+        }
+        val key = at + gap + 1
+        if data[key - 1] != 34 or data[key + size] != 34 or data[key + size + 1] != 58 { return false }
+        if not data.slice(key, key + size).equals(name.bytes()) or not JsonText.is_plain(name) { return false }
+        self.r.next = JSON_HERE
+        self.r.pos = JsonText.space_after_colon(data, key + size + 2)
+        return true
+    }
+
+    // To the value of the next key when that is `name`; otherwise stays where
+    // it is.
+    //iron:inline
+    func _take_key(name: String) -> Bool {
+        val from = self.r.pos + 1
+        val quote = self.r.end - 1
+        if quote - from != name.byte_len() or self.r.number != 0 {
+            if self.r.number == 0 { return false }
+            return self._take_escaped_key(name)
+        }
+        if not self.r.text.bytes().slice(from, quote).equals(name.bytes()) { return false }
+        self._to_colon()
+        return true
+    }
+
+    // The same for a key with an escape in it.
+    //iron:noinline
+    func _take_escaped_key(name: String) -> Bool {
+        if not self._decode(self.r.pos + 1, self.r.end - 1).equals(name.bytes()) { return false }
+        self._to_colon()
+        return true
+    }
+
+    // From a key to its value.
+    //iron:inline
+    func _to_colon() {
+        val data = self.r.text.bytes()
+        val i = JsonText.space(data, self.r.end)
+        if UInt64(i) >= UInt64(data.len()) or data[i] != 58 {
+            self._fail()
+            return
+        }
+        val value = JsonText.space_after_colon(data, i + 1)
+        if JSON_STEPS_IN_C {
+            self._to_value(value)
+        } else {
+            self.r.next = JSON_HERE
+            self.r.pos = value
+        }
+    }
+
+    // Past a key that is not asked for, and its value.
+    //iron:noinline
+    func _pass_member() {
+        self._to_colon()
+        self._pass_here()
+    }
+
+    //iron:noinline
+    func _pass_here() {
+        if self.r.next == JSON_HERE {
+            val end = JsonText.passed(self.r.text.bytes(), self.r.pos, self.max_depth - self.r.known)
+            if end != 0 {
+                self._done(end)
+                return
+            }
+            self._settle()
+        }
+        if self.r.next != JSON_END { self._pass_value() }
+    }
+
+    // Whether the next value is an integer: then past it, and `value` is it.
+    //iron:inline
+    func _take_int(var value: Int) -> Bool {
+        if self.r.next == JSON_HERE and self.r.pos < self.r.text.byte_len() {
+            val (end, op, number) = JsonText.number_end(self.r.text.bytes(), self.r.pos)
+            if end != 0 and op == JSON_INT {
+                value = number
+                self._done(end)
+                return true
+            }
+        }
+        if self.r.next >= JSON_DONE { self._settle() }
+        if self.r.next != JSON_INT { return false }
+        value = self.r.number
+        self._done(self.r.end)
+        return true
+    }
+
+    // The same for a number, given as a Float.
+    //iron:inline
+    func _take_float(var value: Float) -> Bool {
+        if self.r.next == JSON_HERE and self.r.pos < self.r.text.byte_len() {
+            val (end, op, number) = JsonText.number_end(self.r.text.bytes(), self.r.pos)
+            if end != 0 {
+                if op == JSON_FLOAT { value = Float.from_bits(UInt64(number)) } else { value = Json.integer_float(number) }
+                self._done(end)
+                return true
+            }
+        }
+        if self.r.next >= JSON_DONE { self._settle() }
+        if self.r.next == JSON_FLOAT {
+            value = Float.from_bits(UInt64(self.r.number))
+        } elif self.r.next == JSON_INT {
+            value = Json.integer_float(self.r.number)
+        } else {
+            return false
+        }
+        self._done(self.r.end)
+        return true
+    }
+
+    // Whether the next value is a string: then it is the next token.
+    //iron:inline
+    func _string_next() -> Bool {
+        if self.r.next == JSON_HERE {
+            val data = self.r.text.bytes()
+            val at = self.r.pos
+            if UInt64(at) < UInt64(data.len()) and data[at] == 34 { self._to_string_token(at, JSON_STR) }
+        }
+        if self.r.next >= JSON_DONE { self._settle() }
+        return self.r.next == JSON_STR
+    }
+
+    //iron:inline
+    func _take_string() -> String? {
+        if not self._string_next() { return null }
+        return self._string_here()
+    }
+
+    // The next token, which is a string.
+    //iron:inline
+    func _string_here() -> String {
+        val value = self._string_at(self.r.pos + 1, self.r.end - 1, self.r.number != 0)
+        self._done(self.r.end)
+        return value
+    }
+
+    // Whether the next value is the literal `op`: then past it.
+    //iron:inline
+    func _take_literal(op: Int) -> Bool {
+        if self.r.next == JSON_HERE {
+            val data = self.r.text.bytes()
+            if UInt64(self.r.pos) < UInt64(data.len()) {
+                val (end, found) = JsonText.literal_end(data, self.r.pos)
+                if found != op { return false }
+                self._done(end)
+                return true
+            }
+        }
+        if self.r.next >= JSON_DONE { self._settle() }
+        if self.r.next != op { return false }
+        self._done(self.r.end)
         return true
     }
 
     // Checks what was not read. True when the whole text is a document.
     func _check_rest() -> Bool {
+        val _new = self._settled()
         val size = self.r.text.byte_len()
         if self.r.pos >= size { self._nothing() }
         while self.state == 0 and self.r.pos < size {
@@ -5822,6 +6352,490 @@ interface JsonEncodable {
     readonly func write_json(w: JsonWriter)
 }
 
+/// Why a text could not be read into an object: what `Json.decode` reports.
+/// `Json.describe_decode(e)` is the error as text.
+enum JsonDecodeError {
+    /// The text is not JSON, or beyond the limits.
+    Text(JsonError),
+    /// The text is JSON, but not of the shape that was asked for: every
+    /// field that is wrong or missing, in the order of the text.
+    Fields([JsonFieldError]),
+}
+
+/// One value that is not what its type asks for.
+object JsonFieldError {
+    /// Where, from the value that was decoded: `$.items[2].price_cents`.
+    /// A key that is not a name is written `$.rates["US dollar"]`.
+    val path: String
+    val problem: JsonFieldProblem
+}
+
+/// What is wrong with a value.
+enum JsonFieldProblem {
+    /// The object has no such key, and the field is neither optional nor
+    /// given a value by an `init` without parameters.
+    Missing,
+    /// A value of another type: what was expected ("an integer", "a
+    /// string", "an array", ...), and the type found.
+    Expected(String, JsonKind),
+    /// An integer the type of the field cannot hold: the type and the
+    /// integer.
+    OutOfRange(String, Int),
+    /// What a hand-written `read_json` found wrong, in its own words.
+    Invalid(String),
+}
+
+func json_kind_name(kind: JsonKind) -> String {
+    match kind {
+        JsonKind.Null -> { return "null" }
+        JsonKind.Bool -> { return "bool" }
+        JsonKind.Int -> { return "int" }
+        JsonKind.Float -> { return "float" }
+        JsonKind.String -> { return "string" }
+        JsonKind.Array -> { return "array" }
+        JsonKind.Object -> { return "object" }
+    }
+}
+
+/// A type that is read from JSON with `Json.decode`. `impl JsonDecodable`
+/// is all an object writes; the default below reads its fields:
+///
+///     object Order impl JsonDecodable {
+///         val id: Int
+///         val note: String?          // may be absent or null
+///         val placed_at: String      //json:placedAt
+///         val margin: Float?         //json:skip
+///     }
+///
+/// A type whose JSON has another shape writes `read_json` itself. It reads
+/// one value, the next of `r`, whole; `Json.read[T](r)` reads the parts, and
+/// `JsonDecodeError.Fields` or `Json.invalid(message)` says what is wrong.
+interface JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Self, JsonDecodeError] {
+        var b = Fields[Self]()
+        val first = r.wrong
+        var seen: [Int; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+        comptime for f in fields(Self) {
+            // What this library cannot do is an error now, not a key that no
+            // document has.
+            comptime if f.tag("json") == "" { comptime error("//json: needs the name of the key, or `skip`") }
+            comptime if f.tag("json") == "-" or f.tag("json") == "ignore" {
+                comptime error("json does not know this directive: a field that is not read is marked //json:skip")
+            }
+            comptime if f.tag("json") == "omitnull" or f.tag("json") == "omitempty" or f.tag("json") == "denyunknown" {
+                comptime error("json does not know this directive: it reads //json:NAME, the key of the field, and //json:skip")
+            }
+            comptime if f.tag("json") != "skip" {
+                comptime match f.type {
+                    N? -> {}
+                    [E] -> {}
+                    [E?] -> {}
+                    Map[String, V] -> {}
+                    Map[String, V?] -> {}
+                    Int -> {}
+                    Float -> {}
+                    String -> {}
+                    Bool -> {}
+                    Int8 -> {}
+                    Int16 -> {}
+                    Int32 -> {}
+                    UInt8 -> {}
+                    UInt16 -> {}
+                    UInt32 -> {}
+                    UInt64 -> {}
+                    Float32 -> {}
+                    Json -> {}
+                    JsonDecodable -> {}
+                    else -> comptime error("this field cannot be read from JSON: give its type `impl JsonDecodable`, or mark it //json:skip")
+                }
+            }
+        }
+        comptime if typeinfo(Self).tag("json") != null {
+            comptime error("json knows no directive for a whole object: //json: belongs to a field")
+        }
+        if not r._open(JSON_OBJ, 123) {
+            json_expected(r, "an object")
+            return Result.Err(json_errors(r, first))
+        }
+        // One round asks for every field in the order of the declaration. A
+        // document that has its keys in that order is read in one round, with
+        // one question for each key.
+        var open = true
+        while open {
+            var known = false
+            comptime for f in fields(Self) {
+                comptime if f.tag("json") != "skip" {
+                    var here = false
+                    if open {
+                        comptime if f.tag("json") == null {
+                            here = r._comes(f.name)
+                        } else {
+                            here = r._comes(f.tag("json"))
+                        }
+                        if not here {
+                            if r.r.next != JSON_KEY { open = r._member(125) }
+                            if open {
+                                comptime if f.tag("json") == null {
+                                    here = r._take_key(f.name)
+                                } else {
+                                    here = r._take_key(f.tag("json"))
+                                }
+                            }
+                        }
+                    }
+                    if here {
+                        known = true
+                        if f.index < 512 { seen[f.index >> 6] = seen[f.index >> 6] | (1 << (f.index & 63)) }
+                        val before = r.wrong
+                        comptime match f.type {
+                            String -> {
+                                if r._string_next() { b.(f) = r._string_here() } else { json_expected(r, "a string") }
+                            }
+                            String? -> {
+                                if r._take_literal(JSON_NULL) { b.(f) = null }
+                                elif r._string_next() { b.(f) = r._string_here() }
+                                else { json_expected(r, "a string") }
+                            }
+                            N? -> {
+                                if r._take_literal(JSON_NULL) {
+                                    b.(f) = null
+                                } else {
+                                    var value = json_read_value[N](r)
+                                    if value != null { b.(f) = value.__moved() }
+                                }
+                            }
+                            V -> {
+                                var value = json_read_value[V](r)
+                                if value != null { b.(f) = value.__moved() }
+                            }
+                        }
+                        if r.wrong != before {
+                            comptime if f.tag("json") == null {
+                                json_under_key(r, before, f.name)
+                            } else {
+                                json_under_key(r, before, f.tag("json"))
+                            }
+                        }
+                    }
+                }
+            }
+            if open and not known {
+                if r.r.next != JSON_KEY { open = r._member(125) }
+                if open { r._pass_member() }
+            }
+        }
+        val missing = b.missing()
+        if missing != null {
+            comptime for f in fields(Self) {
+                comptime if not f.is_nullable {
+                    comptime if f.tag("json") == "skip" {
+                        json_skipped_field(f.name)
+                    } else {
+                        if (f.index < 512 and ((seen[f.index >> 6] >> (f.index & 63)) & 1) == 0) or
+                           (f.index >= 512 and missing == f.name) {
+                            comptime if f.tag("json") == null {
+                                json_missing(r, f.name)
+                            } else {
+                                json_missing(r, f.tag("json"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if r.wrong != first { return Result.Err(json_errors(r, first)) }
+        return Result.Ok(b.__moved())
+    }
+}
+
+// The next value is not `what`: says so and passes it.
+//iron:noinline
+func json_expected(var r: JsonStream, what: String) {
+    val _new = r._settled()
+    if r.state == 0 { json_report(r, JsonFieldError("$", JsonFieldProblem.Expected(what, r.peek()))) }
+    r.skip()
+}
+
+// Every error is counted, and kept up to a number no person reads: a hostile
+// text could otherwise make a list far longer than itself.
+//iron:noinline
+func json_report(var r: JsonStream, e: JsonFieldError) {
+    r.wrong += 1
+    if r.bad.len() < 1000 { r.bad.push(e) }
+}
+
+// What was found wrong after the first `known` things, for the one who asked.
+//iron:noinline
+func json_errors(var r: JsonStream, known: Int) -> JsonDecodeError {
+    var out: [JsonFieldError] = []
+    val at = min(known, r.bad.len())
+    if at == 0 {
+        out = r.bad.take()
+    } else {
+        for i in range(r.bad.len() - at) { out.push(r.bad[at + i]) }
+        while r.bad.len() > at { val _last = r.bad.pop() }
+    }
+    r.wrong = known
+    return JsonDecodeError.Fields(out.take())
+}
+
+// The object ended without the key of a field that needs one.
+//iron:noinline
+func json_missing(var r: JsonStream, key: String) {
+    if r.state == 0 { json_report(r, JsonFieldError("$" + json_key_step(key), JsonFieldProblem.Missing)) }
+}
+
+// A field marked //json:skip has nowhere to take its value from. That is a
+// mistake in the program, not in the text.
+//iron:noinline
+func json_skipped_field(name: String) {
+    assert(false, "JsonDecodable: the field '{name}' is marked //json:skip and has no value: make it optional, or give the type an init without parameters")
+}
+
+// A key as a step of a path: `.name`, or `["any text"]`.
+//iron:noinline
+func json_key_step(key: String) -> String {
+    val b = key.bytes()
+    var plain = b.len() > 0
+    for i in range(b.len()) {
+        val c = Int(b[i])
+        if not ((c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95 or (i > 0 and c >= 48 and c <= 57)) { plain = false }
+    }
+    if plain { return "." + key }
+    return "[" + Json.quote(key) + "]"
+}
+
+// Puts the errors from `first` on under the key they were found at.
+//iron:noinline
+func json_under_key(var r: JsonStream, first: Int, key: String) {
+    json_under(r, first, json_key_step(key))
+}
+
+//iron:noinline
+func json_under(var r: JsonStream, first: Int, step: String) {
+    val at = min(first, r.bad.len())
+    for i in range(r.bad.len() - at) {
+        val e = r.bad[at + i]
+        r.bad[at + i] = JsonFieldError("$" + step + e.path.byte_slice(1, e.path.byte_len()), e.problem)
+    }
+}
+
+// The next value by the type's own read_json, which may be the program's: the
+// value is passed, whatever that did.
+func json_read_object[T: JsonDecodable](var r: JsonStream) -> T? {
+    val depth = r.r.known
+    val start = r.r.pos
+    var value: T? = match T.read_json(r) {
+        Result.Ok(good) -> good
+        Result.Err(e) -> json_no_value[T](r, e)
+    }
+    if r.r.known != depth or r.r.pos == start { r._pass_rest(depth, start) }
+    return value
+}
+
+func json_no_value[T](var r: JsonStream, e: JsonDecodeError) -> T? {
+    json_keep_errors(r, e)
+    return null
+}
+
+//iron:noinline
+func json_keep_errors(var r: JsonStream, e: JsonDecodeError) {
+    match e {
+        JsonDecodeError.Fields(list) -> {
+            for x in list { json_report(r, x) }
+            if list.len() == 0 { r.wrong += 1 }
+        }
+        JsonDecodeError.Text(why) -> { json_report(r, JsonFieldError("$", JsonFieldProblem.Invalid(Json.describe(why)))) }
+    }
+}
+
+func json_read_list[E](var r: JsonStream) -> [E]? {
+    if not r._open(JSON_ARR, 91) {
+        json_expected(r, "an array")
+        return null
+    }
+    var out: [E] = []
+    var i = 0
+    while r._item() {
+        val before = r.wrong
+        comptime match E {
+            N? -> {
+                if r._take_literal(JSON_NULL) {
+                    out.push(null)
+                } else {
+                    var value = json_read_value[N](r)
+                    if value != null { out.push(value.__moved()) }
+                }
+            }
+            else -> {
+                var value = json_read_value[E](r)
+                if value != null { out.push(value.__moved()) }
+            }
+        }
+        if r.wrong != before { json_under(r, before, "[{i}]") }
+        i += 1
+    }
+    return out
+}
+
+func json_read_map[E](var r: JsonStream) -> Map[String, E]? {
+    if not r._open(JSON_OBJ, 123) {
+        json_expected(r, "an object")
+        return null
+    }
+    var out: Map[String, E] = Map[String, E]()
+    while r._member(125) {
+        val key: String? = r._string_at(r.r.pos + 1, r.r.end - 1, r.r.number != 0)
+        r._to_colon()
+        if key != null {
+            val before = r.wrong
+            comptime match E {
+                N? -> {
+                    if r._take_literal(JSON_NULL) {
+                        out.put(key, null)
+                    } else {
+                        var value = json_read_value[N](r)
+                        if value != null { out.put(key, value.__moved()) }
+                    }
+                }
+                else -> {
+                    var value = json_read_value[E](r)
+                    if value != null { out.put(key, value.__moved()) }
+                }
+            }
+            if r.wrong != before { json_under_key(r, before, key) }
+        }
+    }
+    return out
+}
+
+// The next value is not an integer, or not one a `type` holds.
+//iron:noinline
+func json_not_in_range(var r: JsonStream, type: String, value: Int) {
+    json_report(r, JsonFieldError("$", JsonFieldProblem.OutOfRange(type, value)))
+}
+
+// The next value as a T, or null when it is not one; then `bad` says why. The
+// value is passed either way.
+func json_read_value[T](var r: JsonStream) -> T? {
+    comptime match T {
+        Int -> {
+            var value = 0
+            if r._take_int(value) { return value }
+            json_expected(r, "an integer")
+            return null
+        }
+        Float -> {
+            var value = 0.0
+            if r._take_float(value) { return value }
+            json_expected(r, "a number")
+            return null
+        }
+        String -> {
+            val value = r._take_string()
+            if value != null { return value }
+            json_expected(r, "a string")
+            return null
+        }
+        Bool -> {
+            if r._take_literal(JSON_TRUE) { return true }
+            if r._take_literal(JSON_FALSE) { return false }
+            json_expected(r, "true or false")
+            return null
+        }
+        Float32 -> {
+            var value = 0.0
+            if r._take_float(value) { return Float32(value) }
+            json_expected(r, "a number")
+            return null
+        }
+        Int8 -> {
+            var n = 0
+            if not r._take_int(n) {
+                json_expected(r, "an integer")
+                return null
+            }
+            if n >= -128 and n <= 127 { return Int8(n) }
+            json_not_in_range(r, "Int8", n)
+            return null
+        }
+        Int16 -> {
+            var n = 0
+            if not r._take_int(n) {
+                json_expected(r, "an integer")
+                return null
+            }
+            if n >= -32768 and n <= 32767 { return Int16(n) }
+            json_not_in_range(r, "Int16", n)
+            return null
+        }
+        Int32 -> {
+            var n = 0
+            if not r._take_int(n) {
+                json_expected(r, "an integer")
+                return null
+            }
+            if n >= -2147483648 and n <= 2147483647 { return Int32(n) }
+            json_not_in_range(r, "Int32", n)
+            return null
+        }
+        UInt8 -> {
+            var n = 0
+            if not r._take_int(n) {
+                json_expected(r, "an integer")
+                return null
+            }
+            if n >= 0 and n <= 255 { return UInt8(n) }
+            json_not_in_range(r, "UInt8", n)
+            return null
+        }
+        UInt16 -> {
+            var n = 0
+            if not r._take_int(n) {
+                json_expected(r, "an integer")
+                return null
+            }
+            if n >= 0 and n <= 65535 { return UInt16(n) }
+            json_not_in_range(r, "UInt16", n)
+            return null
+        }
+        UInt32 -> {
+            var n = 0
+            if not r._take_int(n) {
+                json_expected(r, "an integer")
+                return null
+            }
+            if n >= 0 and n <= 4294967295 { return UInt32(n) }
+            json_not_in_range(r, "UInt32", n)
+            return null
+        }
+        UInt64 -> {
+            var n = 0
+            if not r._take_int(n) {
+                json_expected(r, "an integer")
+                return null
+            }
+            if n >= 0 and n <= 9223372036854775807 { return UInt64(n) }
+            json_not_in_range(r, "UInt64", n)
+            return null
+        }
+        Json -> {
+            val v = r.value()
+            if v == null { json_report(r, JsonFieldError("$", JsonFieldProblem.Invalid("not JSON"))) }
+            return v
+        }
+        [E] -> { return json_read_list[E](r) }
+        [E?] -> { return json_read_list[E?](r) }
+        Map[String, V] -> { return json_read_map[V](r) }
+        Map[String, V?] -> { return json_read_map[V?](r) }
+        JsonDecodable -> { return json_read_object[T](r) }
+        else -> {
+            comptime error("this type cannot be read from JSON: give it `impl JsonDecodable`")
+            return null
+        }
+    }
+}
+
 patch object Json {
     /// `v` as compact JSON text.
     static func encode(v: JsonEncodable) -> String {
@@ -5839,6 +6853,70 @@ patch object Json {
         }
         w.end_array()
         return w.finish()
+    }
+
+    /// The document `text` as a T: a type with `impl JsonDecodable`, or a
+    /// list, a map or a basic type.
+    static func decode[T](text: String) -> Result[T, JsonDecodeError] {
+        return Json.decode_with[T](text, Json.default_limits())
+    }
+
+    /// The same within `limits`.
+    static func decode_with[T](text: String, limits: JsonLimits) -> Result[T, JsonDecodeError] {
+        var r = JsonReader.stream_with_limits(text, limits)
+        var got = Json.read[T](r)
+        match r.finish() {
+            Result.Err(e) -> { return Result.Err(JsonDecodeError.Text(e)) }
+            Result.Ok(_) -> {}
+        }
+        return got.__moved()
+    }
+
+    /// The next value of `r` as a T, for a `read_json` written by hand. The
+    /// value is passed whatever it is. A text that is broken there gives a
+    /// `Fields` error with no fields: `r.finish()` says what is wrong, and
+    /// `Json.decode` reports that.
+    static func read[T](var r: JsonStream) -> Result[T, JsonDecodeError] {
+        val first = r.wrong
+        comptime match T {
+            N? -> {
+                if r.null() { return Result.Ok(null) }
+                var value = json_read_value[N](r)
+                if value != null and r.wrong == first { return Result.Ok(value.__moved()) }
+            }
+            else -> {
+                var value = json_read_value[T](r)
+                if value != null and r.wrong == first { return Result.Ok(value.__moved()) }
+            }
+        }
+        return Result.Err(json_errors(r, first))
+    }
+
+    /// The error of a `read_json` that was given a value it cannot use:
+    /// `return Result.Err(Json.invalid("not a colour"))`. The path is added
+    /// on the way out.
+    static func invalid(message: String) -> JsonDecodeError {
+        return JsonDecodeError.Fields([JsonFieldError("$", JsonFieldProblem.Invalid(message))])
+    }
+
+    /// The error as text, one line for each field: `$.price: expected an
+    /// integer, found string`.
+    static func describe_decode(e: JsonDecodeError) -> String {
+        match e {
+            JsonDecodeError.Text(why) -> { return Json.describe(why) }
+            JsonDecodeError.Fields(list) -> {
+                var lines: [String] = []
+                for x in list {
+                    match x.problem {
+                        JsonFieldProblem.Missing -> { lines.push("{x.path}: missing") }
+                        JsonFieldProblem.Expected(what, found) -> { lines.push("{x.path}: expected {what}, found {json_kind_name(found)}") }
+                        JsonFieldProblem.OutOfRange(type, value) -> { lines.push("{x.path}: {value} is not a value of {type}") }
+                        JsonFieldProblem.Invalid(message) -> { lines.push("{x.path}: {message}") }
+                    }
+                }
+                return "\n".join(lines)
+            }
+        }
     }
 
     /// Every element of the array `v` decoded with `f`, or null when `v` is

@@ -409,6 +409,9 @@ static void check_function_body(UnusedVarCtx *ctx,
     if (!body) return;
     if (body->kind == IRON_NODE_BLOCK && ((Iron_Block *)body)->stmt_count == 0 &&
         iron_stdlib_origin_is_stub_file(body->span.filename)) return;
+    /* The library's code, made for a type of the program: a loop over the
+     * fields of an object without any leaves a `var` nothing writes. */
+    if (iron_stdlib_origin_classify(body->span.filename) == 1) return;
     arrsetlen(ctx->trackers, 0);
 
     /* Collect var params (VAL-06). */

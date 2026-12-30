@@ -12,6 +12,7 @@
 #include "stb_ds.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 
 static Iron_Arena    arena;
@@ -153,6 +154,45 @@ void test_val_05_suggested_val_empty_list_compiles(void) {
     TEST_ASSERT_EQUAL_INT(0, count_with_code(IRON_ERR_EMPTY_LITERAL_NO_TYPE));
     TEST_ASSERT_EQUAL_INT(0, count_with_code(IRON_WARN_UNUSED_VAR));
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+}
+
+/* The method still requires var when the list kind rules it out (#1677).
+ * A read on the same kind of list must leave the warning alone. */
+static void check_rejected_call(const char *type, const char *call, int error, int warns) {
+    char src[512];
+    snprintf(src, sizeof(src),
+             "func f(var ys: [%s]) { ys.%s }\n"
+             "func main() {\n"
+             "    var xs: [%s] = [1, 2, 3]\n"
+             "    xs.%s\n"
+             "    println(\"{xs.len()}\")\n"
+             "}\n", type, call, type, call);
+    iron_diaglist_free(&diags);
+    diags = iron_diaglist_create();
+    analyze_src(src);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, count_with_code(error), src);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, diags.error_count, src);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(warns, count_with_code(IRON_WARN_UNUSED_VAR), src);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(warns, count_with_code(IRON_WARN_UNUSED_VAR_PARAM), src);
+}
+
+void test_rejected_list_mutation_keeps_var(void) {
+    const char *unordered[] = {
+        "reverse()", "remove(0)", "insert(0, 9)", "pop()", "set(0, 8)", "set_unchecked(0, 8)"
+    };
+    for (size_t i = 0; i < sizeof(unordered) / sizeof(unordered[0]); i++)
+        check_rejected_call("Int, unordered", unordered[i], IRON_ERR_UNORDERED_POSITION, 0);
+    check_rejected_call("Int, unordered", "get(0)", IRON_ERR_UNORDERED_POSITION, 1);
+}
+
+void test_rejected_fixed_storage_mutation_keeps_var(void) {
+    const char *fixed[] = {
+        "push(9)", "remove(0)", "insert(0, 9)", "pop()", "clear()", "take()", "free()"
+    };
+    for (size_t i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++)
+        check_rejected_call("Int; 3", fixed[i], IRON_ERR_NO_SUCH_METHOD, 0);
+    check_rejected_call("Int; <= 3", "take()", IRON_ERR_NO_SUCH_METHOD, 0);
+    check_rejected_call("Int; <= 3", "free()", IRON_ERR_NO_SUCH_METHOD, 0);
 }
 
 /* ── VAL-06 (var parameter) ───────────────────────────────────────── */
@@ -342,6 +382,8 @@ int main(void) {
     RUN_TEST(test_val_05_mutating_method_call_keeps_var);
     RUN_TEST(test_val_05_readonly_method_call_still_warns);
     RUN_TEST(test_val_05_suggested_val_empty_list_compiles);
+    RUN_TEST(test_rejected_list_mutation_keeps_var);
+    RUN_TEST(test_rejected_fixed_storage_mutation_keeps_var);
     RUN_TEST(test_val_06_unused_var_param_warn);
     RUN_TEST(test_val_06_param_message);
     RUN_TEST(test_val_06_used_var_param_no_warn);
