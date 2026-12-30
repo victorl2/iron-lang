@@ -188,6 +188,7 @@ typedef struct {
     void                       *write_ctx;
     Iron_Arena                 *arena;
     ValueMap                   *values;  /* stb_ds */
+    bool                        none_yet; /* a block is asked about that ends nothing (replaces_some) */
     const Iron_Node           **returns; /* stb_ds */
     int                        *return_seqs; /* stb_ds, beside `returns` */
     const Iron_Node           **bodies;  /* stb_ds: closures around the node */
@@ -229,7 +230,6 @@ typedef struct {
      * is read through any other is an object made here. */
     DeclSet                    *given;   /* stb_ds */
     int                         judging; /* the scope whose condition is asked about, or -1 */
-    bool                        dropping; /* the call of a `drop` block is asked about: it is no call that the body makes */
     bool                        turns;   /* depends_on(): it says how often a loop turns */
     bool                        odd;     /* what the body does may be up to more than what it is given (`steady`) */
     bool                        moves;   /* the write being looked at may put another handle there */
@@ -1495,7 +1495,7 @@ static uint64_t depends_on_binding(Handles *h, const Iron_Symbol *sym, bool insi
         bool behind = v->how != VALUE_WHOLE && v->how != VALUE_PART;
         if (behind && !inside && v->shared) continue;
         /* What a call changes is changed after its arguments are read. */
-        if (behind && v->call && v->seq == reader_of(h) && !h->dropping && !turns_back(h, v->seq, v->seq, NOWHERE)) continue;
+        if (behind && v->call && v->seq == reader_of(h) && !turns_back(h, v->seq, v->seq, NOWHERE)) continue;
         if (!v->expr && !v->call) return BY_ANY;
         given += !behind;
         if (v->call) by |= depends_on_call(h, v->call);
@@ -2526,7 +2526,7 @@ static void ask_value(Handles *h, const Iron_Node *e, Ask what) {
 static void begin(Handles *h, const void *object) {
     h->object = object;
     h->now = h->asked = h->read = h->seq;
-    h->way = (Way){ .fixed = true, .elem = ELEM_NONE };
+    h->way = (Way){ .fixed = !h->none_yet, .elem = ELEM_NONE };
     hmfree(h->seen);
     h->seen = NULL;
     arrsetlen(h->found, 0);
@@ -3036,6 +3036,43 @@ static void node_reads(Handles *h, const Iron_Node *n) {
         if (args[i] && is_pointer(type_of(args[i]))) read_way(h, args[i], "");
 }
 
+/* `Map()`, `[]`: a table with nothing in it. */
+static bool made_empty(const Iron_Node *e) {
+    if (!e) return false;
+    if (e->kind == IRON_NODE_ARRAY_LIT) return ((const Iron_ArrayLit *)e)->element_count == 0;
+    const Iron_Type *t = type_of(e);
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name ||
+        (strcmp(t->object.decl->name, "Map") != 0 && strcmp(t->object.decl->name, "Set") != 0))
+        return false;
+    return (e->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)e)->arg_count == 0) ||
+           (e->kind == IRON_NODE_CONSTRUCT && ((const Iron_ConstructExpr *)e)->arg_count == 0);
+}
+
+/* The block runs for what the call `n` replaces in a table of the function
+ * (`m.put(k, v)`): had the table anything in it before? With nothing, the
+ * block does not run, and that no argument says which object it is does not
+ * make it one object for every call (#3702). Any doubt is a yes. */
+static bool replaces_some(Handles *h, const Iron_Node *n, const Iron_BlockRun *run) {
+    const Iron_Node *o = run->when == IRON_RUN_AT && n->kind == IRON_NODE_METHOD_CALL && run->run->kind == IRON_NODE_METHOD_CALL
+                             ? ((const Iron_MethodCallExpr *)run->run)->object : NULL;
+    const Iron_Symbol *sym = o && o->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)o)->resolved_sym : NULL;
+    if (!sym || !sym->decl_node || is_global(sym->decl_node) || slot_of(h, sym) >= 0 ||
+        (sym->decl_node->kind != IRON_NODE_VAL_DECL && sym->decl_node->kind != IRON_NODE_VAR_DECL))
+        return true;
+    ptrdiff_t at = hmgeti(h->values, sym->decl_node);
+    if (at < 0) return true;
+    const Value *values = h->values[at].value;
+    bool made = false;
+    for (ptrdiff_t i = 0; i < arrlen(values); i++) {
+        if (values[i].how == VALUE_WHOLE && made_empty(values[i].expr)) { made = true; continue; }
+        /* (Of the call itself, unless a loop or a closure runs it again.) */
+        if (values[i].seq == h->seq && !turns_back(h, h->seq, h->seq, NOWHERE) && scope_at(h, h->seq, SCOPE_LATER) < 0) continue;
+        if (values[i].seq > h->seq && !before(h, values[i].seq, h->seq)) continue;
+        return true;
+    }
+    return !made;
+}
+
 static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
     Handles *h = v->ctx;
     h->seq++;
@@ -3055,13 +3092,10 @@ static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
     }
     /* The blocks that run there. */
     const Iron_BlockRun *runs = iron_borrow_runs_of(n);
-    /* Which values of a map end when one is put into it is not known: with no
-     * other before it, none does. That each is one place is said only when
-     * that holds for the new one too. */
     for (ptrdiff_t i = 0; i < arrlen(runs); i++) {
-        h->dropping = true;
+        h->none_yet = !replaces_some(h, n, &runs[i]);
         call_writes(h, runs[i].run);
-        h->dropping = false;
+        h->none_yet = false;
         if (h->own) node_reads(h, runs[i].run);
     }
     if (h->own) node_reads(h, n);
