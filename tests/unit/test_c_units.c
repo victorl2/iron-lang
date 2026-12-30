@@ -4,6 +4,7 @@
 #include "unity.h"
 #include "cli/c_units.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -199,6 +200,23 @@ static void test_a_small_program_is_one_file(void) {
     TEST_ASSERT_NULL(s_why);
 }
 
+/* The name of a source file is added while the functions are counted, and the
+ * table of names may have to grow for it (#3847). Each number of names before
+ * it, so that the table is full at that point in some of the programs. */
+static void test_a_file_name_that_grows_the_table(void) {
+    for (int names = 0; names < 140; names++) {
+        char text[8192];
+        size_t at = 0;
+        for (int i = 0; i < names; i++)
+            at += (size_t)snprintf(text + at, sizeof(text) - at, "typedef int t%d;\n", i);
+        snprintf(text + at, sizeof(text) - at,
+                 "int f1(int x) {\n#undef IRON_SITE\n#define IRON_SITE \"a.iron\", 9\n return x; }\n");
+        s_units = iron_c_units_cut(text, false, &s_n, &s_why);
+        TEST_ASSERT_NULL(s_units);
+        TEST_ASSERT_NULL(s_why);
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_functions_are_defined_once);
@@ -213,5 +231,6 @@ int main(void) {
     RUN_TEST(test_site_of_a_helper);
     RUN_TEST(test_what_is_not_understood_is_not_cut);
     RUN_TEST(test_a_small_program_is_one_file);
+    RUN_TEST(test_a_file_name_that_grows_the_table);
     return UNITY_END();
 }

@@ -1,17 +1,23 @@
+import io
 import raylib
 
 -- A readonly parameter can lend the same owner to a second binding.
+func bytes_of(path: String) -> [UInt8] {
+    var data = IO.read_file(path).expect("IO.read_file")
+    return data.bytes().to_list()
+}
+
 func red_channel(image: Image) -> UInt8 {
     return image.get_color(Int32(0), Int32(0)).r
 }
 
 -- Supply a font and an animated model to exercise the device-backed path.
 func devices(font_path: String, model_path: String) {
-    Window.init(Int32(128), Int32(128), "resources")
-    Audio.init()
+    Window.init(Int32(128), Int32(128), "resources").expect("Window.init")
+    Audio.init().expect("Audio.init")
 
-    val target = RenderTexture.load(Int32(64), Int32(64))
-    val shader = Shader.load("", "tests/assets/shaders/grayscale.fs")
+    val target = RenderTexture.load(Int32(64), Int32(64)).expect("RenderTexture.load")
+    val shader = Shader.load("", "tests/assets/shaders/grayscale.fs").expect("Shader.load")
     Draw.begin_texture_mode(target)
     Draw.begin_shader_mode(shader)
     Draw.clear(WHITE)
@@ -20,23 +26,25 @@ func devices(font_path: String, model_path: String) {
     shader.unload()
     target.unload()
 
-    val bytes = Files.load_data(font_path)
-    val glyphs = Font.load_data(bytes, Int32(bytes.len()), Int32(16), [Int32(65)], Int32(0))
+    val bytes = bytes_of(font_path)
+    val glyphs = Font.load_data(bytes, Int32(16), [Int32(65)], Int32(0)).expect("Font.load_data")
     println("{glyphs.len()}")
     Font.unload_data(glyphs)
 
-    val font = Font.load(font_path)
+    val font = Font.load(font_path).expect("Font.load")
     val glyph = font.get_glyph_info(Int32(65))
     font.unload()
-    println("{glyph.image.width}")
-    glyph.image.unload()
+    if glyph != null {
+        println("{glyph.image.width}")
+        glyph.image.unload()
+    }
 
     val mesh = Mesh.cube(Float32(1), Float32(1), Float32(1))
     println("{mesh.vertexCount}")
     mesh.unload()
 
-    val model = Model.load(model_path)
-    val animations = ModelAnimation.load(model_path)
+    val model = Model.load(model_path).expect("Model.load")
+    val animations = ModelAnimation.load(model_path).expect("ModelAnimation.load")
     for animation in animations {
         println("{model.animation_valid(animation)}")
     }
@@ -44,22 +52,22 @@ func devices(font_path: String, model_path: String) {
     model.unload()
 
     val image = Image.color(Int32(4), Int32(4), WHITE)
-    val texture = image.to_texture()
+    val texture = image.to_texture().expect("to_texture")
     image.unload()
     var material = Material.default()
     material = Material.set_texture(material, MaterialMapIndex.ALBEDO, texture)
     println("{material.is_valid()}")
     material.unload()
 
-    val wave = Wave.load("tests/assets/bounce.wav")
-    val sound = Sound.from_wave(wave)
+    val wave = Wave.load("tests/assets/bounce.wav").expect("Wave.load")
+    val sound = Sound.from_wave(wave).expect("Sound.from_wave")
     wave.unload()
     println("{sound.is_valid()}")
     sound.unload()
-    val stream = AudioStream.load(UInt32(44100), UInt32(32), UInt32(2))
+    val stream = AudioStream.load(UInt32(44100), UInt32(32), UInt32(2)).expect("AudioStream.load")
     println("{stream.is_valid()}")
     stream.unload()
-    val music = Music.load("tests/assets/loop.ogg")
+    val music = Music.load("tests/assets/loop.ogg").expect("Music.load")
     println("{music.is_valid()}")
     music.unload()
     Audio.close()

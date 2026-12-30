@@ -1665,6 +1665,7 @@ static bool stub_emit_global(FILE *out, const StubGlobal *g) {
     } else {
         stub_emit_leading(out, "", vd->doc_comment, vd->directives, vd->directive_count);
     }
+    stub_emit_borrow(out, "", g->decl);
     if (is_var ? ((Iron_VarDecl *)g->decl)->is_pub : vd->is_pub) fputs("pub ", out);
     fprintf(out, "%s %s: ", is_var ? "var" : "val", g->name);
     if (ann && ann->kind == IRON_NODE_TYPE_ANNOTATION) {
