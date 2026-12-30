@@ -94,6 +94,7 @@ typedef struct {
     const void      *local;    /* ROOT_SHARED: the local, a `var` too, that has the handle */
     Iron_BorrowFunc *fresh_in; /* ... and the function it is a local of */
     const Iron_Symbol *from;   /* ROOT_SHARED: the binding the object is reached from, through fields too */
+    const Iron_Node *from_value; /* ... or the value with no name */
     bool             by_global; /* ROOT_SHARED: what a global leads to, for the callee that names it */
     const Iron_Node *global;   /* ROOT_SHARED: the global `name` whose handle this is */
     bool             unnamed;  /* ROOT_SHARED: whose handle it is was not followed */
@@ -174,7 +175,7 @@ typedef struct {
     bool                        lead, lead_built;   /* a global leads to an object */
     /* Does no global lead to the object of `sym` (`object`: to those of the
      * type that it reaches)? */
-    struct Staying { const Iron_Symbol *sym; const void *object; bool reach, stays; } *staying;   /* stb_ds */
+    struct Staying { const Iron_Symbol *sym; const Iron_Node *value; const void *object; bool reach, stays; } *staying;   /* stb_ds */
     const Iron_Node            *spawn;       /* the task whose pairs are placed, or NULL */
     Iron_Node                 **window;      /* stb_ds: what runs while it may */
     NodeSet                    *made;        /* `val a = f()` -> 1: `f` returns a new object, 2: it may not */
@@ -544,7 +545,7 @@ static const Iron_Node *global_of(const Place *p) {
 
 static bool same_place(const Place *a, const Place *b) {
     if (a->root != b->root || a->id != b->id || a->n != b->n || a->open != b->open || a->fresh != b->fresh || a->local != b->local ||
-        a->from != b->from)
+        a->from != b->from || a->from_value != b->from_value)
         return false;
     if (a->root == ROOT_SHARED && a->type != b->type && !same_type(a->type, b->type)) return false;
     if (a->unnamed != b->unnamed || a->by_global != b->by_global || global_of(a) != global_of(b)) return false;
@@ -1253,7 +1254,8 @@ static void use_reads(Doing *d, const Iron_Node *call) {
         d->text = id ? id->name : "a value it is given";
         read_on(d, type_of(reads[i].value), reads[i].way,
                 (Place){ .name = d->text, .base = id ? id->resolved_sym : NULL,
-                         .from = id ? id->resolved_sym : NULL, .fresh_in = d->c->fn });
+                         .from = id ? id->resolved_sym : NULL, .from_value = id ? NULL : reads[i].value,
+                         .fresh_in = d->c->fn });
         d->text = NULL;
     }
     arrfree(reads);
@@ -1741,7 +1743,7 @@ static void shared_uses(Lent *c, const Iron_Node *n, Use **out) {
         add_use(&d, (Place){ .root = ROOT_SHARED, .id = objects[i].decl, .type = objects[i].table,
                                  .name = "a `shared` object", .open = true, .unnamed = true, .renamed = true,
                                  .by_pointer = true, .by_handle = true, .from = id ? id->resolved_sym : NULL,
-                                 .fresh_in = c->fn },
+                                 .from_value = id ? NULL : objects[i].from, .fresh_in = c->fn },
                 true, false);
     }
     arrfree(objects);
@@ -2083,19 +2085,20 @@ static bool stays_local(Lent *c, const Place *p) {
     for (int reach = 0; reach < 2; reach++) {
         const Iron_Symbol *sym = reach ? p->from : p->local;
         const void *object = reach ? p->id : NULL;
-        if (!sym || !sym->decl_node) continue;
+        const Iron_Node *value = reach && !sym ? p->from_value : NULL;
+        if (!value && (!sym || !sym->decl_node)) continue;
         ptrdiff_t at = 0;
-        while (at < arrlen(c->staying) && (c->staying[at].sym != sym || c->staying[at].object != object ||
+        while (at < arrlen(c->staying) && (c->staying[at].sym != sym || c->staying[at].value != value || c->staying[at].object != object ||
                                            c->staying[at].reach != (reach == 1)))
             at++;
         if (at == arrlen(c->staying)) {
             const Iron_Node *spawn = here ? c->spawn : NULL;
             Iron_Node **window = here ? c->window : NULL;
-            bool stays = reach ? iron_borrow_reach_stays(p->fresh_in, c->program, c->summaries, c->arena, sym, object,
+            bool stays = reach ? iron_borrow_reach_stays(p->fresh_in, c->program, c->summaries, c->arena, sym, value, object,
                                                          spawn, window)
                                : iron_borrow_object_stays(p->fresh_in, c->program, c->summaries, c->arena, sym, spawn,
                                                           window);
-            arrput(c->staying, ((struct Staying){ sym, object, reach == 1, stays }));
+            arrput(c->staying, ((struct Staying){ sym, value, object, reach == 1, stays }));
         }
         if (c->staying[at].stays) return true;
     }

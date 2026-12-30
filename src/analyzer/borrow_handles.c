@@ -1512,7 +1512,37 @@ void iron_borrow_call_reads(const Iron_BorrowSummaries *table, const Iron_Node *
     arrfree(c.args);
 }
 
+/* `xs.forEach(f)`, `map`, `filter`, `reduce` with functions that are named:
+ * does none of them write through a handle it is given? Then the call writes
+ * nothing the elements reach. */
+static bool stage_leaves_shared(const Iron_BorrowSummaries *table, const Iron_MethodCallExpr *mc) {
+    const Iron_Type *list = bare(type_of(mc->object));
+    if (list && list->kind == IRON_TYPE_RC) list = bare(list->rc.inner);
+    if (!list || list->kind != IRON_TYPE_ARRAY || iron_builtin_receiver_use(list, mc->method) != IRON_RECEIVER_READ)
+        return false;
+    bool runs = false, takes = false;
+    for (int i = 0; i < mc->arg_count; i++) {
+        const Iron_Type *t = bare(type_of(mc->args[i]));
+        if (!t) return false;
+        if (t->kind != IRON_TYPE_FUNC) continue;
+        const Iron_Node *f = iron_borrow_function_value(mc->args[i]);
+        if (!f) f = iron_borrow_global_callee(table, mc->args[i]);
+        const Iron_BorrowSummary *s = f && f->kind == IRON_NODE_FUNC_DECL && !iron_borrow_decl_is_foreign(f)
+                                          ? iron_borrow_summary_of(table, f) : NULL;
+        if (!s || s->declared || s->incomplete || s->runs_any || s->runs_unknown || s->unfollowed_call || s->calls_field)
+            return false;
+        for (int k = 0; k < s->param_count; k++)
+            if (s->params[k].shared_writes || s->params[k].calls) return false;
+        runs = true;
+        takes |= s->takes_held;
+    }
+    for (int i = 0; takes && i < mc->arg_count; i++)
+        if (!iron_borrow_type_inert(type_of(mc->args[i])) && bare(type_of(mc->args[i]))->kind != IRON_TYPE_FUNC) return false;
+    return runs && (!takes || iron_borrow_type_inert(list->array.elem));
+}
+
 bool iron_borrow_call_leaves_shared(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    if (n->kind == IRON_NODE_METHOD_CALL && stage_leaves_shared(table, (const Iron_MethodCallExpr *)n)) return true;
     Handles h;
     memset(&h, 0, sizeof(h));
     h.table = table;

@@ -73,10 +73,12 @@ bool iron_borrow_object_stays(Iron_BorrowFunc *fn, Iron_Program *program,
                               const Iron_Symbol *sym, const Iron_Node *spawn, Iron_Node *const *beside);
 /* The same for every object of the declaration `object` (NULL: any) that the
  * local leads to, itself among them: all it was given is new, and no use of it
- * can have put one of them where a global leads to (#3872, #3873). */
+ * can have put one of them where a global leads to (#3872, #3873). With no
+ * `sym`, of the value `value` of an expression that no name holds (#3897). */
 bool iron_borrow_reach_stays(Iron_BorrowFunc *fn, Iron_Program *program,
                              const Iron_BorrowSummaries *summaries, Iron_Arena *arena, const Iron_Symbol *sym,
-                             const void *object, const Iron_Node *spawn, Iron_Node *const *beside);
+                             const Iron_Node *value, const void *object, const Iron_Node *spawn,
+                             Iron_Node *const *beside);
 /* Is the value of `n` a `shared` object made for it: `shared T(..)`, or a call
  * of a function that returns one? */
 bool iron_borrow_makes_object(Iron_Program *program, const Iron_BorrowSummaries *summaries, const Iron_Node *n);

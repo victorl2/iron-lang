@@ -3713,6 +3713,39 @@ static void replaced_only(Ctx *c, const Iron_Node *n, Iron_Node *const *args, in
  * built-in function writes nothing it is given. */
 static void beside_accesses(Ctx *c, const Iron_Node *n, CallAccess **out, ptrdiff_t from);
 
+/* Does the function leave alone what it is given in that parameter, but for
+ * reading it? One that holds no handle leads to no object. */
+static bool given_only_read(const Ctx *c, const Iron_Node *decl, const Iron_Node *param) {
+    const Iron_Type *t = param && param->kind == IRON_NODE_PARAM ? ((const Iron_Param *)param)->resolved_type : NULL;
+    return type_inert(t) || param_only_read(c, decl, param) ||
+           param_only_calls_reads(c->summaries, decl, param);
+}
+
+/* `xs.forEach(f)`, `map`, `filter`, `reduce`: the runtime gives each element
+ * to the function, so the call uses what the elements reach as `f(x)` in a
+ * loop over the list does (#3897). The body of a lambda says that itself,
+ * where it is written. `reduce` gives the function what it returned for the
+ * element before too, which may be that element. */
+static void element_accesses(const Ctx *c, const Iron_MethodCallExpr *mc, CallAccess **out) {
+    for (int i = 0; i < mc->arg_count; i++) {
+        const Iron_Node *f = mc->args[i];
+        const Iron_Type *ft = f ? ((const Iron_ExprNode *)f)->resolved_type : NULL;
+        while (ft && ft->kind == IRON_TYPE_NULLABLE) ft = ft->nullable.inner;
+        if (!ft || ft->kind != IRON_TYPE_FUNC) continue;
+        const Iron_Node *fn = iron_borrow_function_value(f);
+        if (!fn) fn = iron_borrow_global_callee(c->summaries, f);
+        if (fn && fn->kind == IRON_NODE_LAMBDA) continue;
+        bool reads = fn && fn->kind == IRON_NODE_FUNC_DECL;
+        for (int k = 0; reads && k < ((const Iron_FuncDecl *)fn)->param_count; k++)
+            reads = given_only_read(c, fn, ((const Iron_FuncDecl *)fn)->params[k]);
+        ptrdiff_t first = arrlen(*out);
+        value_accesses(c, mc->object, out);
+        /* (A `readonly` method it calls may write what a lock holds.) */
+        for (ptrdiff_t k = first; reads && k < arrlen(*out); k++) (*out)[k].reads |= !(*out)[k].under;
+        return;
+    }
+}
+
 static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
     ptrdiff_t from = arrlen(*out);
     if (iron_borrow_run_block(n)) {
@@ -3759,6 +3792,7 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
          * what the value shows of it (#2553). */
         const Iron_Node *held = NULL;
         if (!recv && !type_name && !container && iron_borrow_value_call(c->summaries, n, &held)) recv = mc->object;
+        if (rt && (rt->kind == IRON_TYPE_RC ? rt->rc.inner : rt)->kind == IRON_TYPE_ARRAY) element_accesses(c, mc, out);
         args = mc->args;
         argc = mc->arg_count;
     } else if (n->kind == IRON_NODE_CALL) {
@@ -6173,8 +6207,7 @@ static bool own_runs_now(const Own *k, const Iron_Node *call, const Iron_Node *f
 
 /* The function an argument names, when its body can be read. */
 static const Iron_FuncDecl *own_named_function(const Own *k, const Iron_Node *a) {
-    const Iron_Symbol *sym = a->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)a)->resolved_sym : NULL;
-    const Iron_Node *d = sym && sym->sym_kind == IRON_SYM_FUNCTION ? sym->decl_node : NULL;
+    const Iron_Node *d = a->kind == IRON_NODE_IDENT ? iron_borrow_function_value(a) : NULL;   /* (`val f = up` too) */
     const Iron_BorrowSummary *s = d && d->kind == IRON_NODE_FUNC_DECL ? iron_borrow_summary_of(k->c->summaries, d) : NULL;
     return s && !s->declared && ((const Iron_FuncDecl *)d)->body && !iron_borrow_decl_is_foreign(d) && d != k->c->fn->decl
                ? (const Iron_FuncDecl *)d : NULL;
@@ -6521,6 +6554,38 @@ static void own_returns_post(Iron_Visitor *v, Iron_Node *n) {
     if (is_closure_node(n)) ((OwnReturns *)v->ctx)->closures--;
 }
 
+/* A value with no name (`[shared Acc(1)].forEach(f)`): what it is made of, and
+ * what is done with it where it is written. */
+typedef struct { Own *k; const Iron_Node *value; bool met; } OwnValue;
+
+static bool own_unnamed_visit(Iron_Visitor *v, Iron_Node *n) {
+    OwnValue *u = v->ctx;
+    if (u->met || u->k->bad) return false;
+    arrput(u->k->parents, (const Iron_Node *)n);
+    if (n == u->value) {
+        u->met = true;
+        if (!own_use(u->k, arrlen(u->k->parents) - 1)) u->k->bad = true;
+    }
+    if (stay_closes(n)) u->k->closures++;
+    return !u->met;
+}
+
+static void own_unnamed_post(Iron_Visitor *v, Iron_Node *n) {
+    Own *k = ((OwnValue *)v->ctx)->k;
+    if (!arrlen(k->parents) || arrlast(k->parents) != n) return;
+    (void)arrpop(k->parents);
+    if (stay_closes(n)) k->closures--;
+}
+
+static bool own_unnamed(Own *k, const Iron_Node *value) {
+    OwnValue u = { .k = k, .value = value };
+    Iron_Visitor v = { &u, own_unnamed_visit, own_unnamed_post };
+    if (own_value(k, value)) iron_ast_walk((Iron_Node *)k->at.body, &v);
+    k->closures = 0;
+    arrsetlen(k->parents, 0);
+    return u.met && !k->bad;
+}
+
 /* Reads the names, and what they lead to, until none is left. */
 static bool own_all(Own *k) {
     ptrdiff_t given = 0, results = 0;
@@ -6568,9 +6633,11 @@ static bool own_all(Own *k) {
 
 bool iron_borrow_reach_stays(Iron_BorrowFunc *fn, Iron_Program *program,
                              const Iron_BorrowSummaries *summaries, Iron_Arena *arena, const Iron_Symbol *sym,
-                             const void *object, const Iron_Node *spawn, Iron_Node *const *beside) {
+                             const Iron_Node *value, const void *object, const Iron_Node *spawn,
+                             Iron_Node *const *beside) {
     const Iron_Node *d = sym ? sym->decl_node : NULL;
-    if (!fn || !fn->decl || !own_followed(d) || d->kind == IRON_NODE_PARAM || d->kind == IRON_NODE_METHOD_DECL) return false;
+    if (!fn || !fn->decl) return false;
+    if (sym ? !own_followed(d) || d->kind == IRON_NODE_PARAM || d->kind == IRON_NODE_METHOD_DECL : !value) return false;
     Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena };
     Stay time = { .c = &c, .spawn = spawn };
     for (ptrdiff_t i = 0; i < arrlen(beside); i++) hmput(time.beside, (const Iron_Node *)beside[i], 1);
@@ -6581,7 +6648,7 @@ bool iron_borrow_reach_stays(Iron_BorrowFunc *fn, Iron_Program *program,
         time.fresh_turn = turn;
         Own k = { .c = &c, .time = &time, .want = object ? type_name_of(object) : NULL };
         k.at = (OwnName){ .body = fn->decl, .own = true };
-        stays = own_name(&k, d, k.at) && own_all(&k);
+        stays = (sym ? own_name(&k, d, k.at) : own_unnamed(&k, value)) && own_all(&k);
         bool again = k.again;
         arrfree(k.names);
         arrfree(k.given);
