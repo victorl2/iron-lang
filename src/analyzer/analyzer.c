@@ -400,6 +400,140 @@ static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
     return result;
 }
 
+/* ── One form of a method call ───────────────────────────────────────────── */
+
+/* `T.m(x, a)` is the call `x.m(a)` (Iron_MethodCallExpr.receiver_is_arg). A
+ * rule that read the first as it is written took `x` for the first parameter
+ * and `a` for the one after it, so a view or a closure in `a` was held to
+ * what the method does with another argument, or to nothing (#3635, #3639).
+ * While the checks run, such a call has its receiver where every other call
+ * has it, and no rule has a second form to forget. Afterwards it is again as
+ * it was written, for comptime, lowering and the editor. */
+typedef struct {
+    Iron_MethodCallExpr *call;
+    Iron_Node           *type_name;
+} NamedCall;
+
+static bool collect_named_call(Iron_Visitor *v, Iron_Node *n) {
+    NamedCall **calls = (NamedCall **)v->ctx;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+        if (mc->receiver_is_arg && mc->arg_count > 0) {
+            NamedCall c = { mc, mc->object };
+            arrput(*calls, c);
+        }
+    }
+    return true;
+}
+
+static NamedCall *named_calls_begin(Iron_Program *program) {
+    NamedCall *calls = NULL;
+    Iron_Visitor v = { &calls, collect_named_call, NULL };
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total; i++)
+        if (program->decls[i]) iron_ast_walk(program->decls[i], &v);
+    for (ptrdiff_t i = 0; i < arrlen(calls); i++) {
+        Iron_MethodCallExpr *mc = calls[i].call;
+        /* A node that two places of the tree share is turned once. */
+        if (mc->object != calls[i].type_name) {
+            calls[i].call = NULL;
+            continue;
+        }
+        mc->object = mc->args[0];
+        mc->args++;
+        mc->arg_count--;
+    }
+    return calls;
+}
+
+static void named_calls_end(NamedCall *calls) {
+    for (ptrdiff_t i = 0; i < arrlen(calls); i++) {
+        Iron_MethodCallExpr *mc = calls[i].call;
+        if (!mc) continue;
+        mc->object = calls[i].type_name;
+        mc->args--;
+        mc->arg_count++;
+    }
+    arrfree(calls);
+}
+
+/* Steps 3b to 5: the checks of a typed program. Returns early when the
+ * analysis is cancelled. */
+static void run_checks(Iron_Program *program, IronAnalysisMode mode, Iron_Arena *arena,
+                       Iron_DiagList *diags, const _Atomic bool *cancel_flag,
+                       Iron_AnalyzeResult *result) {
+    /* Step 3b: Capture analysis — annotate Iron_LambdaExpr.captures[] */
+    iron_capture_analyze(program, result->global_scope, arena, diags, cancel_flag);
+
+    if (iron_cancel_requested(cancel_flag)) return;
+
+    iron_thread_check_stores(program, arena, diags);
+
+    /* Step 3.5: Definite assignment analysis */
+    iron_init_check(program, result->global_scope, arena, diags, cancel_flag);
+
+    if (iron_cancel_requested(cancel_flag)) return;
+
+    /* Step 3.52: a binding moved by take() is not used again (#1473). */
+    iron_take_check(program, arena, diags, cancel_flag);
+
+    /* Step 3.53: a value the library wants ended by a call (a JsonStream by
+     * finish()) is, on every path, and the result is used (#3332). */
+    iron_must_end_check(program, arena, diags, cancel_flag);
+
+    /* Step 3.55: lists get new owners only as fresh values (#174). */
+    iron_list_ownership_check(program, arena, diags, cancel_flag);
+
+    if (iron_cancel_requested(cancel_flag)) return;
+
+    /* Step 3.56: views never escape their block nor outlive a change of
+     * their source (manual 2.15). */
+    iron_view_check(program, result->global_scope, arena, diags, cancel_flag);
+    iron_hint_check(program, arena, diags);
+    iron_align_check(program, arena, diags);
+
+    if (iron_cancel_requested(cancel_flag)) return;
+
+    /* Step 3.57: the borrow checker stamps every function; enforcement
+     * decides which failures are errors (analyzer/borrow.h). */
+    result->borrow = iron_borrow_check_cached(program, arena, diags, cancel_flag,
+                                              mode == IRON_ANALYSIS_MODE_LSP);
+
+    if (iron_cancel_requested(cancel_flag)) return;
+
+    /* Step 3.6: Phase 17 VAL-05/VAL-06 unused-var warning pass.
+     * Pure read pass; no AST mutation. Safe to run unconditionally on any
+     * tree the resolver has seen, including ones with prior errors.
+     * Cancellation polled at per-function boundary inside the pass. */
+    iron_unused_var_check(program, result->global_scope, arena, diags, cancel_flag);
+
+    /* Step 3.7: a Result, or a task that returns one, under a name that is
+     * never read (W0620, #3274). */
+    iron_unread_result_check(program, arena, diags, cancel_flag);
+
+    if (iron_cancel_requested(cancel_flag)) return;
+
+    /* Step 3c: effects through calls: the purity tiers (pure / readonly
+     * methods calling free functions that perform I/O or write globals)
+     * and checked capabilities (`//iron:caps`), on the borrow pass's call
+     * resolution. */
+    result->caps = iron_effects_check(program, result->global_scope,
+                                      result->borrow, arena, diags, cancel_flag, &result->may);
+
+    if (iron_cancel_requested(cancel_flag)) return;
+
+    /* Step 4: Escape analysis */
+    iron_escape_analyze(program, result->global_scope, arena, diags, cancel_flag);
+
+    if (iron_cancel_requested(cancel_flag)) return;
+
+    /* Step 5: Concurrency checks */
+    iron_concurrency_check(program, result->global_scope, arena, diags, cancel_flag);
+
+    /* Lock guards: where one may be held, and a lock taken twice. */
+    iron_guard_rules_check(program, arena, diags);
+}
+
 /* Steps 3a to 6: the passes after type checking, on the program's
  * instances (no generic templates). */
 static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
@@ -422,79 +556,13 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
-    /* Step 3b: Capture analysis — annotate Iron_LambdaExpr.captures[] */
-    iron_capture_analyze(program, result.global_scope, arena, diags, cancel_flag);
+    NamedCall *named = named_calls_begin(program);
+    run_checks(program, mode, arena, diags, cancel_flag, &result);
+    named_calls_end(named);
 
+    /* What a cancelled run checked is not whole: it is not kept. */
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
-
-    iron_thread_check_stores(program, arena, diags);
-
-    /* Step 3.5: Definite assignment analysis */
-    iron_init_check(program, result.global_scope, arena, diags, cancel_flag);
-
-    if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
-
-    /* Step 3.52: a binding moved by take() is not used again (#1473). */
-    iron_take_check(program, arena, diags, cancel_flag);
-
-    /* Step 3.53: a value the library wants ended by a call (a JsonStream by
-     * finish()) is, on every path, and the result is used (#3332). */
-    iron_must_end_check(program, arena, diags, cancel_flag);
-
-    /* Step 3.55: lists get new owners only as fresh values (#174). */
-    iron_list_ownership_check(program, arena, diags, cancel_flag);
-
-    if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
-
-    /* Step 3.56: views never escape their block nor outlive a change of
-     * their source (manual 2.15). */
-    iron_view_check(program, result.global_scope, arena, diags, cancel_flag);
-    iron_hint_check(program, arena, diags);
-    iron_align_check(program, arena, diags);
-
-    if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
-
-    /* Step 3.57: the borrow checker stamps every function; enforcement
-     * decides which failures are errors (analyzer/borrow.h). */
-    result.borrow = iron_borrow_check_cached(program, arena, diags, cancel_flag,
-                                             mode == IRON_ANALYSIS_MODE_LSP);
-
-    if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
-
-    /* Step 3.6: Phase 17 VAL-05/VAL-06 unused-var warning pass.
-     * Pure read pass; no AST mutation. Safe to run unconditionally on any
-     * tree the resolver has seen, including ones with prior errors.
-     * Cancellation polled at per-function boundary inside the pass. */
-    iron_unused_var_check(program, result.global_scope, arena, diags, cancel_flag);
-
-    /* Step 3.7: a Result, or a task that returns one, under a name that is
-     * never read (W0620, #3274). */
-    iron_unread_result_check(program, arena, diags, cancel_flag);
-
-    if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
-
-    /* Step 3c: effects through calls: the purity tiers (pure / readonly
-     * methods calling free functions that perform I/O or write globals)
-     * and checked capabilities (`//iron:caps`), on the borrow pass's call
-     * resolution. */
-    result.caps = iron_effects_check(program, result.global_scope,
-                                     result.borrow, arena, diags, cancel_flag, &result.may);
-
-    if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
-
-    /* Step 4: Escape analysis */
-    iron_escape_analyze(program, result.global_scope, arena, diags, cancel_flag);
-
-    if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
-
-    /* Step 5: Concurrency checks */
-    iron_concurrency_check(program, result.global_scope, arena, diags, cancel_flag);
-
-    /* Lock guards: where one may be held, and a lock taken twice. */
-    iron_guard_rules_check(program, arena, diags);
     iron_check_reuse_end(diags);
-
-    if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
     if (target == IRON_TARGET_WEB) check_web_imports(program, arena, diags);
 

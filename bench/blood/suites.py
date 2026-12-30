@@ -4,7 +4,9 @@ A program has one entry, whatever it is run on:
 
   role     iron, blood, reference (the library or tool Blood compares itself
            with) or control (another program beside them: the same one written
-           in Blood where Blood's own is a general tool, or in a further language)
+           in Blood where Blood's own is a general tool, or in a further language;
+           or Iron's program over the C of its standard library, where that
+           has both)
   written_in  what the code that does the work is written in. For Iron it is
               given for each workload, with the files, in HOT_PATHS
 
@@ -19,7 +21,9 @@ IRON_SAFE, IRON_UNCHECKED, RUNTIME_C = "iron-safe", "iron-unchecked", "runtime-c
 # library, however little Iron calls it. A change that moves such work into
 # Iron changes the entry here.
 _JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
-_GZIP_C = (RUNTIME_C, ["src/stdlib/iron_compress_zlib.c", "src/stdlib/iron_compress_inffast.c"])
+_COMPRESS = (IRON_SAFE, ["src/stdlib/compress.iron"])
+_PNG = (IRON_SAFE, ["src/stdlib/image_png.iron", "src/stdlib/image.iron", "src/stdlib/compress.iron"])
+_CSV = (IRON_SAFE, ["src/stdlib/csv.iron"])
 _LZ4 = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _THREADS_C = (RUNTIME_C, ["src/runtime/iron_threads.c", "src/runtime/iron_os.c"])   # tasks, pools, channels, locks
 _SEARCH = (IRON_SAFE, ["bench/blood/log_search.iron"])
@@ -28,9 +32,15 @@ _TO_FLOAT = (IRON_SAFE, ["src/stdlib/float_text.iron"])
 HOT_PATHS = {
     "log-regex": _REGEX, "log-count": _SEARCH, "json-filter": _JSON_C, "floats-canada": _TO_FLOAT,
     "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON_C, "stream-gsoc-2018": _JSON_C,
-    "decompress": _GZIP_C, "compress-1": _GZIP_C, "compress-6": _GZIP_C, "compress-9": _GZIP_C,
-    "lz4-block-decompress": _LZ4, "lz4-block-compress": _LZ4, "lz4-frame-decompress": _LZ4, "lz4-frame-compress": _LZ4,
+    "typed-twitter": _JSON_C, "typed-citm_catalog": _JSON_C, "typed-canada": _JSON_C,
+    "decompress": _COMPRESS, "compress-1": _COMPRESS, "compress-6": _COMPRESS, "compress-9": _COMPRESS,
+    "lz4-block-decompress": _COMPRESS, "lz4-block-compress": _COMPRESS,
+    "lz4-frame-decompress": _COMPRESS, "lz4-frame-compress": _COMPRESS,
+    **{f"1brc-{row}": (IRON_SAFE, ["bench/blood/one_billion_rows.iron"]) for row in ("10m-1", "10m-8", "1b-8")},
+    "png-photo-decode": _PNG, "png-ui-decode": _PNG, "png-photo-encode": _PNG, "png-ui-encode": _PNG,
     **{f"sched-{row}": _THREADS_C for row in ("s1", "s2", "s3", "s4", "s5", "s6", "r1", "r2", "r3", "r4", "steady")},
+    **{f"csv-{mode}-{name}": _CSV for mode in ("parse", "fnv", "sum", "count")
+       for name in ("plain_ascii", "mixed_quotes", "heavy_escapes", "wide_50col", "unicode_utf8")},
 }
 
 
@@ -61,8 +71,11 @@ def program(name, role, language, binary, flags, allocator="system"):
     return {"name": name, "role": role, "language": language, "binary": f"bin/{binary}", "flags": flags, "allocator": allocator}
 
 
+IRON_FLAGS = "ironc build --release --target-cpu={cpu}"
+
+
 def iron(binary):
-    return program("Iron", "iron", "Iron", binary, "ironc build --release --target-cpu={cpu}")
+    return program("Iron", "iron", "Iron", binary, IRON_FLAGS)
 
 
 def blood(name, binary, flags="--release", role="blood"):
@@ -88,8 +101,9 @@ def zlib_workload(name, title, iters, level, mode):
     return workload(name, title, SILESIA, {
         "libdeflate": run("bin/zlib-libdeflate", "archives"),
         "blood": run("bin/zlib-blood", "archives"),
-        "iron": [a if a != mode else mode[-1] for a in run("bin/iron_gzip_files", "archives")],
-    }, iters, ["Iron reads and writes the gzip container (CRC-32), the others zlib (Adler-32); the deflate data is the same format"])
+        "iron": run("bin/iron_zlib_files", "archives"),
+        "iron-c": [a if a != mode else mode + "s" for a in run("bin/iron_zlib_files", "archives")],
+    }, iters)
 
 
 def lz4_workload(name, title, iters, mode):
@@ -101,6 +115,18 @@ def lz4_workload(name, title, iters, mode):
         for p, binary in (("liblz4", "bin/lz4-c"), ("blood", "bin/lz4-blood"), ("iron", "bin/iron_lz4_files"))}, iters)
 
 
+def image_workload(name, title, iters, file, reference, modes, caveats=()):
+    # The passes are those of Blood's run.sh; it has none for the screenshot as
+    # PNG that is written, which it only compares.
+    theirs, iron_mode = modes
+    path = f"image/{file}"
+    return workload(name, title, [path], {
+        reference: ["bin/image-c", theirs, str(iters), "-", path],
+        "blood": ["bin/image-blood", theirs, str(iters), "-", path],
+        "iron": ["bin/iron_image_files", iron_mode, str(iters), path],
+    }, iters, caveats)
+
+
 def sched_workload(row, title, argument, caveats=()):
     # The arguments are the defaults of Blood's run.sh.
     return workload(f"sched-{row}", title, [], {
@@ -109,9 +135,39 @@ def sched_workload(row, title, argument, caveats=()):
         caveats=caveats)
 
 
+def rows_workload(row, title, data, count, caveats=()):
+    # Blood's program and the C one it is compared with take as many threads as
+    # there are processors, so threads.py gives each program `count` of them.
+    work = workload(f"1brc-{row}", title, [data], {
+        "c": ["bin/1brc-c", data], "blood": ["bin/1brc-blood", data], "c-fastest": ["bin/1brc-c-fastest", data, str(count)],
+        "iron": ["bin/iron_one_billion_rows", data, str(count)]}, caveats=caveats)
+    return {**work, "threads": count, "answer": True}
+
+
+CSV_TITLES = {"parse": "Every field of {}, its ends hashed", "fnv": "Every byte of {} hashed", "sum": "Every byte of {} added"}
+CSV_FILES = ("plain_ascii", "mixed_quotes", "heavy_escapes", "wide_50col", "unicode_utf8")
+
+
+def csv_workload(mode, name):
+    file = f"data/csv/{name}.csv"
+    if mode == "count":
+        return workload(f"csv-count-{name}", f"Records and columns of {name}.csv", [file], {
+            "rust-csv-cli": ["bin/csv_rust_cli", "count", file],
+            "bcsv": ["bin/bcsv", "count", file],
+            "iron-count": ["bin/iron_csv_count", file],
+        }, caveats=["Iron's program does this one job; the others are general tools"])
+    return workload(f"csv-{mode}-{name}", CSV_TITLES[mode].format(name + ".csv"), [file], {
+        "rust-csv-core": ["bin/csv_rust_core", file, mode, "0", "10"],
+        "blood-fold": ["bin/csv_blood_fold", file, mode, "0", "10", "--lazy"],
+        "iron-fold": ["bin/iron_csv_fold", file, mode, "10"],
+    }, 10, ["The time includes reading the file once"])
+
+
 SINGLE_PURPOSE = "Iron's program does this one job; the reference is a general tool that reads its pattern or filter when it starts"
 FIXED_PATTERN = "Iron's program compiles the pattern when it starts, as the reference does, but the pattern is a constant and there are no options"
 JSON_DOCUMENTS = (("twitter", 80), ("citm_catalog", 30), ("canada", 20), ("gsoc-2018", 20))
+# What the programs call the documents that they read into objects.
+TYPED = {"twitter": "twitter", "citm_catalog": "citm", "canada": "canada"}
 
 SUITES = {
     "cli-suite": {
@@ -176,12 +232,42 @@ SUITES = {
             }, iters) for name, iters in JSON_DOCUMENTS
         ],
     },
+    "csv": {
+        "title": "Reading CSV",
+        "programs": {
+            "rust-csv-core": program("csv-core", "reference", "Rust", "csv_rust_core", "cargo build --release (thin LTO, {cpu})"),
+            "blood-fold": blood("Blood fold_all", "csv_blood_fold", "--release --lto=thin"),
+            "iron-fold": iron("iron_csv_fold"),
+            "rust-csv-cli": program("csv crate", "reference", "Rust", "csv_rust_cli", "cargo build --release (thin LTO, {cpu})"),
+            "bcsv": blood("bcsv", "bcsv", "--release --lto=thin"),
+            "iron-count": iron("iron_csv_count"),
+        },
+        "workloads": [csv_workload(mode, name) for mode in ("parse", "fnv", "sum", "count") for name in CSV_FILES],
+    },
+    "json-typed": {
+        "title": "Reading JSON into objects",
+        "programs": {
+            "yyjson": c_library("yyjson, fields taken from its tree", "yyjson_bench", "-O3 -flto=thin {march}"),
+            "blood": blood("Blood", "blood-json-thin", "--release --lto=thin"),
+            "iron": iron("iron_json_typed"),
+        },
+        "workloads": [
+            workload(f"typed-{name}", f"{name}.json", [f"data/{name}.json"], {
+                "yyjson": ["bin/yyjson_bench", f"typed-{TYPED[name]}", f"data/{name}.json", str(iters)],
+                "blood": ["bin/blood-json-thin", f"typed-{TYPED[name]}", f"data/{name}.json", str(iters)],
+                "iron": ["bin/iron_json_typed", TYPED[name], f"data/{name}.json", str(iters)],
+            }, iters, ["The reference parses a tree and takes the fields from it, with the strings left where they are; "
+                       "Iron and Blood make the objects and copy the strings"])
+            for name, iters in JSON_DOCUMENTS if name in TYPED
+        ],
+    },
     "zlib": {
         "title": "Deflate on whole buffers",
         "programs": {
             "libdeflate": c_library("libdeflate", "zlib-libdeflate", "-O3 -DNDEBUG {march}"),
             "blood": blood("Blood", "zlib-blood"),
-            "iron": iron("iron_gzip_files"),
+            "iron": iron("iron_zlib_files"),
+            "iron-c": program("Iron, Zlib in C", "control", "C", "iron_zlib_files", IRON_FLAGS),
         },
         "workloads": [
             zlib_workload("decompress", "Decompress the Silesia corpus", 3, 6, "zd"),
@@ -202,6 +288,35 @@ SUITES = {
             lz4_workload("lz4-block-compress", "Compress the Silesia corpus to blocks", 3, "bc"),
             lz4_workload("lz4-frame-decompress", "Decompress the Silesia corpus, frames", 5, "fd_pre"),
             lz4_workload("lz4-frame-compress", "Compress the Silesia corpus to frames", 2, "fc"),
+        ],
+    },
+    "1brc": {
+        "title": "The one billion row challenge",
+        "threads": True,        # as the scheduler suite
+        "programs": {
+            "c": program("C, Blood's reference", "reference", "C", "1brc-c", "-O3 -flto -pthread {march}"),
+            "blood": blood("Blood", "1brc-blood", "--release --lto=thin"),
+            "c-fastest": program("C, austindonisan/1brc", "control", "C", "1brc-c-fastest", "-std=c17 -Ofast {march}"),
+            "iron": iron("iron_one_billion_rows"),
+        },
+        "workloads": [
+            rows_workload("10m-1", "10 million rows, one thread", "data/1brc-10m.txt", 1),
+            rows_workload("10m-8", "10 million rows, eight threads", "data/1brc-10m.txt", 8),
+            rows_workload("1b-8", "One billion rows, eight threads", "data/1brc-1b.txt", 8),
+        ],
+    },
+    "image": {
+        "title": "Pictures of 3840 x 2160",
+        "programs": {
+            "libpng": c_library("libpng", "image-c", "-O3 -DNDEBUG {march}"),
+            "blood": blood("Blood", "image-blood"),
+            "iron": iron("iron_image_files"),
+        },
+        "workloads": [
+            image_workload("png-photo-decode", "Decode a photo from PNG", 5, "photo_4k.png", "libpng", ("dec", "png")),
+            image_workload("png-ui-decode", "Decode a screenshot from PNG", 5, "ui_4k.png", "libpng", ("dec", "png")),
+            image_workload("png-photo-encode", "Encode a photo as PNG", 1, "photo_4k.rgba", "libpng", ("enc_png", "png-e")),
+            image_workload("png-ui-encode", "Encode a screenshot as PNG", 1, "ui_4k.rgba", "libpng", ("enc_png", "png-e")),
         ],
     },
     "scheduler": {
