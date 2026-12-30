@@ -82,30 +82,57 @@ static const Iron_BorrowBuiltin BUILTINS[] = {
     { SB, "finish",     "",  "restructures(self)" },
 };
 
-/* One list for E0208 (concurrency.c), the thread rule (borrow_threads.c)
- * and the purity tiers (effects.c). Each kept its own and all three lacked
- * the last four (#2323). */
-static const char *const LIST_READS[] = { "len", "get", "get_unchecked", "contains",
-                                          "copy", "view", NULL };
-static const char *const LIST_CHANGES[] = { "push", "pop", "set", "set_unchecked", "insert",
-                                            "remove", "clear", "reverse", "sort", "sort_by", "take",
-                                            "view_mut", "spare", "commit", "free", NULL };
+/* Every method of a list, a map, a set and a StringBuilder that has no
+ * declaration of a body to read, and whether it changes what it is called
+ * on. One list for the type checker, E0208 (concurrency.c), the thread rule
+ * and the summaries it reads (borrow_receiver.h) and the purity tiers
+ * (effects.c): each kept its own, and each lacked some (#2323, #2453). The
+ * type checker knows no method of these types that is not here. */
+static const Iron_BuiltinMethod METHODS[] = {
+    { L, "len", false },          { L, "get", false },     { L, "get_unchecked", false },
+    { L, "contains", false },     { L, "copy", false },    { L, "view", false },
+    /* (declared in list.iron, run by the runtime) */
+    { L, "map", false },          { L, "filter", false },  { L, "reduce", false },
+    { L, "forEach", false },      { L, "sum", false },
+    { L, "push", true },          { L, "pop", true },      { L, "set", true },
+    { L, "set_unchecked", true }, { L, "insert", true },   { L, "remove", true },
+    { L, "clear", true },         { L, "reverse", true },  { L, "sort", true },
+    { L, "sort_by", true },       { L, "take", true },     { L, "view_mut", true },
+    { L, "spare", true },         { L, "commit", true },   { L, "free", true },
+
+    { M, "len", false },  { M, "get", false },    { M, "get_or", false }, { M, "find", false },
+    { M, "has", false },  { M, "keys", false },   { M, "values", false }, { M, "copy", false },
+    { M, "put", true },   { M, "remove", true },  { M, "clear", true },   { M, "take", true },
+
+    { S, "len", false },  { S, "has", false },    { S, "values", false }, { S, "copy", false },
+    { S, "add", true },   { S, "remove", true },  { S, "clear", true },   { S, "take", true },
+
+    { SB, "len", false },       { SB, "bytes", false },
+    { SB, "push_byte", true },  { SB, "push_bytes", true }, { SB, "push_str", true },
+    { SB, "push_int", true },   { SB, "push_uint", true },  { SB, "spare", true },
+    { SB, "commit", true },     { SB, "reserve", true },    { SB, "finish", true },
+    { SB, "clear", true },
+};
+
+const Iron_BuiltinMethod *iron_builtin_methods(int *count) {
+    if (count) *count = (int)(sizeof(METHODS) / sizeof(METHODS[0]));
+    return METHODS;
+}
+
+Iron_ReceiverUse iron_builtin_method_use(Iron_BorrowBuiltinRecv recv, const char *method) {
+    for (size_t i = 0; method && i < sizeof(METHODS) / sizeof(METHODS[0]); i++)
+        if (METHODS[i].recv == recv && strcmp(METHODS[i].method, method) == 0)
+            return METHODS[i].changes ? IRON_RECEIVER_CHANGED : IRON_RECEIVER_READ;
+    return IRON_RECEIVER_UNKNOWN;
+}
 
 bool iron_list_method_changes(const char *method) {
-    for (int i = 0; method && LIST_CHANGES[i]; i++)
-        if (strcmp(method, LIST_CHANGES[i]) == 0) return true;
-    return false;
+    return iron_builtin_method_use(L, method) == IRON_RECEIVER_CHANGED;
 }
 
 bool iron_list_method_stores(const char *method) {
     const Iron_BorrowBuiltin *b = iron_borrow_builtin(L, method);
     return b && strstr(b->summary, "value>self") != NULL;
-}
-
-bool iron_list_method_reads(const char *method) {
-    for (int i = 0; method && LIST_READS[i]; i++)
-        if (strcmp(method, LIST_READS[i]) == 0) return true;
-    return false;
 }
 
 const Iron_BorrowBuiltin *iron_borrow_builtins(int *count) {

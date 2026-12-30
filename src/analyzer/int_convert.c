@@ -153,9 +153,9 @@ size_t iron_float_text_prune(char *text, size_t len,
         if (roots[i] && reads_float(roots[i], root_lens[i])) return len;
     /* The methods are the one `patch object` at the start of the file: it
      * ends with the first line that starts with `}`, and a body is the
-     * lines between a `    readonly func ... {` and a `    }`. Everything
+     * lines between a `    pure func ... {` and a `    }`. Everything
      * outside the methods is comments, helpers and tables. */
-    static const char head[] = "    readonly func ", tail[] = "    }";
+    static const char head[] = "    pure func ", tail[] = "    }";
     const size_t head_len = sizeof head - 1, tail_len = sizeof tail - 1;
     char *line = text, *end = text + len, *out = text;
     bool in_body = false, done = false;

@@ -1,4 +1,4 @@
-// expect: E0379
+// expect: E0379 every build
 // A backtest pass that rescales every bar of a series against a reference
 // bar, in parallel. The reference is reached through a pointer to the
 // series taken before the loop: a second name of the list whose elements

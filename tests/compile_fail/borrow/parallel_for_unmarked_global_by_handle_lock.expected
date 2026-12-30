@@ -1,0 +1,1 @@
+error[E0380]: the parallel `for` calls `turn`, which writes the global `page`, and no one lock is held at every write: turns 0 and 1 both write `page.s`, the first while it holds `left.m` and the second while it holds `right.m`
