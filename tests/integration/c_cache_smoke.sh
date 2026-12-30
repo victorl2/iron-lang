@@ -32,6 +32,23 @@ WANT="hello 6"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+(
+    # A commit that leaves the C and its inputs unchanged must leave the
+    # object key unchanged too. Compile the cache twice under different Iron
+    # version stamps, comparing the code before assembly and linking.
+    cc="$("$IRONC" toolchain path)/bin/clang"
+    if [[ "$(uname -s)" == Darwin && -z ${SDKROOT:-} ]]; then
+        SDKROOT=$(xcrun --show-sdk-path)
+        export SDKROOT
+    fi
+    for stamp in aaaaaaaa bbbbbbbb; do
+        "$cc" -std=gnu17 -I"$SRC_DIR/src" -S -emit-llvm \
+            "-DIRON_VERSION_STRING=\"10.0.0-alpha.dev.1+g$stamp\"" \
+            "$SRC_DIR/src/cli/cc_cache.c" -o "cache-$stamp.ll"
+    done
+    cmp -s cache-aaaaaaaa.ll cache-bbbbbbbb.ll || fail "the C object cache depends on the Iron version stamp"
+)
+
 # build <label> [env...] -- [ironc build flags...]: builds hello, checks the
 # output, and leaves the cache note ("<reused> <compiled>", or "none") in NOTE.
 build() {
