@@ -299,22 +299,24 @@ int main(int argc, char **argv) {
     }
 
     /* ── 6. Writer thread ─────────────────────────────────────────────── */
-    ilsp_writer_start(g_server.writer);
-
-    /* ── 7. Reader thread ─────────────────────────────────────────────── */
-    g_server.reader = ilsp_reader_create(stdin, on_message, &g_server);
-    if (!g_server.reader) {
-        ilsp_log(ILSP_LOG_ERROR, "startup-failure",
-                 "reader allocation failed; exiting");
-        ilsp_writer_shutdown(g_server.writer);
-        ilsp_writer_join(g_server.writer);
-        ilsp_writer_destroy(g_server.writer);
-        ilsp_cancel_registry_destroy(g_server.cancels);
-        ilsp_dyn_register_destroy(g_server.dyn_reg);
-        ilsp_log_close();
-        return 1;
+    int err = ilsp_writer_start(g_server.writer);
+    const char *thread = "writer";
+    if (!err) {
+        /* ── 7. Reader thread ─────────────────────────────────────────── */
+        g_server.reader = ilsp_reader_create(stdin, on_message, &g_server);
+        if (!g_server.reader) {
+            ilsp_log(ILSP_LOG_ERROR, "startup-failure", "reader allocation failed; exiting");
+            goto shutdown_transport;
+        }
+        thread = "reader";
+        err = ilsp_reader_start(g_server.reader);
     }
-    ilsp_reader_start(g_server.reader);
+    if (err) {
+        ilsp_log(ILSP_LOG_ERROR, "startup-failure",
+                 "cannot start %s thread (system error %d)", thread, err);
+        fprintf(stderr, "ironls: cannot start %s thread (system error %d)\n", thread, err);
+        goto shutdown_transport;
+    }
 
     /* ── 8. Block on reader lifetime ──────────────────────────────────── */
     ilsp_log(ILSP_LOG_INFO, "running",
@@ -335,6 +337,7 @@ int main(int argc, char **argv) {
         g_server.documents = NULL;
     }
 
+shutdown_transport:
     /* ── d. Writer teardown ───────────────────────────────────────────── */
     ilsp_log(ILSP_LOG_INFO, "shutdown-writer", "draining + joining writer");
     ilsp_writer_shutdown(g_server.writer);

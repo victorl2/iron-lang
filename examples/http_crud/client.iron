@@ -43,6 +43,7 @@ func http_request(method: String, path: String, body: String) -> String {
             return ""
         }
     }
+    defer { TcpSocket.close(sock) }
     val blen = body.byte_len()
     val req = "{method} {path} HTTP/1.1\u{D}\n"
         + "Host: {g_host}\u{D}\n"
@@ -52,7 +53,6 @@ func http_request(method: String, path: String, body: String) -> String {
         + body
     if TcpSocket.write(sock, req, 3000).is_err() {
         println("send failed")
-        TcpSocket.close(sock)
         return ""
     }
     // The server closes the connection after responding: read until EOF.
@@ -67,10 +67,12 @@ func http_request(method: String, path: String, body: String) -> String {
                     reading = false
                 }
             }
-            Result.Err(_) -> { reading = false }
+            Result.Err(_) -> {
+                println("read failed")
+                return ""
+            }
         }
     }
-    TcpSocket.close(sock)
     return "".join(chunks)
 }
 

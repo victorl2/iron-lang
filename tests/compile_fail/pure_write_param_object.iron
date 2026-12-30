@@ -88,7 +88,7 @@ object P {
         return 1
     }
     pure func to_static(var q: Q) -> Int {
-        Taker.reset(q) // E0242 E0243
+        Taker.reset(q) // E0243
         return 1
     }
     pure func to_init(var q: Q) -> Int {

@@ -237,6 +237,7 @@ void test_shared_pins_are_seen_by_other_threads_until_they_end(void) {
 }
 
 int main(void) {
+    iron_runtime_init(0, NULL);   /* the locks a task start takes: Windows has no static ones */
     UNITY_BEGIN();
     RUN_TEST(test_a_shift_finds_the_elements_that_leave_their_slot);
     RUN_TEST(test_a_shift_finds_what_lies_in_an_element);
@@ -246,5 +247,7 @@ int main(void) {
     RUN_TEST(test_the_newest_entry_that_is_gone_is_named);
     RUN_TEST(test_two_elements_of_one_vector_and_an_entry_that_is_not_the_last);
     RUN_TEST(test_a_deep_nest_moves_to_the_heap_and_back);
-    return UNITY_END();
+    int failed = UNITY_END();
+    iron_runtime_shutdown();
+    return failed;
 }

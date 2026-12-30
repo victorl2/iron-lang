@@ -157,7 +157,7 @@ func main(args: [String]) {
     expect_ok(s.save_to(path))
     val resumed = must(MlGradScaler.new(device))
     expect_ok(resumed.load_from(path))
-    val _ = IO.delete_file(path)
+    val _ = IO.remove(path)
     show_scaler("resumed", resumed)
     println("resumed growth {resumed.get_growth_factor().to_bits()} backoff {resumed.get_backoff_factor().to_bits()} interval {resumed.get_growth_interval()}")
     for i in range(2) {
