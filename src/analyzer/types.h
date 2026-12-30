@@ -318,6 +318,9 @@ bool iron_type_same_value(const Iron_Type *a, const Iron_Type *b);
 /* Stable spelling used in generated C identifiers. */
 const char *iron_type_for_mangling(const Iron_Type *t, Iron_Arena *a);
 const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a);
+/* For parsing a specialized template only. Includes the internal spelling
+ * of an optional function (#1643). */
+const char *iron_type_for_instance(const Iron_Type *t, Iron_Arena *a);
 
 /* Type category predicates */
 bool iron_type_is_void_pointer(const Iron_Type *t);
@@ -368,6 +371,10 @@ bool iron_type_enter(Iron_TypeSeen *seen, const Iron_Type *t);
             return whole;                        \
         }                                        \
     } while (0)
+
+/* Whether `test` is true of an implementor of the interface `t`. True where
+ * they cannot be told: no program is known, or one is generic. */
+bool iron_type_any_implementor(const Iron_Type *t, bool (*test)(const Iron_Type *, void *), void *arg);
 
 /* Is `t` an interface value, or does it hold one by value: in an object
  * field, a tuple part, an optional, an enum payload, or an element of a

@@ -2,8 +2,9 @@
 # A readonly implementor of a method its interface declares as changing the
 # receiver (#2986), declared in a library: the library and the program that
 # links it each write the call their dispatcher makes, and the two do not
-# collide. Called through either, the list of the receiver is kept: the
-# program stops before the buffer the method reads is freed. (Both
+# collide. Called through either, the list of the receiver is kept: the method
+# reads a copy of it, since neither side sees whether the other takes a lock
+# (#3098), or the program stops before the buffer it reads is freed. (Both
 # implementors are the library's: one of the program is #1625.)
 # Usage: library.sh IRON_BIN
 set -uo pipefail
@@ -79,11 +80,11 @@ consumer own_quiet 'ts[0].take(nothing)'
 consumer library_quiet 'ask(ts, nothing)'
 [ "${rc} ${got}" = "0 1" ] || fail "library_quiet: exit ${rc}, ${got}"
 # The checker sees that `ask` runs `grow_all` during a call on `ts` (#3447);
-# without it the program stops when it runs.
+# without it the method reads the receiver as it was at the call.
 rc=refused; refused=1 consumer library_checked 'ask(ts, grow_all)'
 [ "${rc}" = refused ] && grep -q '^error\[E0377\]' build.log || { cat build.log; fail "library_checked: not refused"; }
 for call in 'own ts[0].take(grow_all)' 'library ask(ts, grow_all)'; do
     consumer "${call%% *}" "${call#* }" --borrow-check=off
-    [ "${rc}" -ne 0 ] && grep -q '^iron: ' <<< "${got}" || fail "${call%% *}: exit ${rc}, ${got}"
+    [ "${rc} ${got}" = "0 1" ] || fail "${call%% *}: exit ${rc}, ${got}"
 done
 echo "iface_readonly_implementor_library OK"

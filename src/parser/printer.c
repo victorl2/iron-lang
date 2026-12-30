@@ -1719,6 +1719,11 @@ static void stub_emit_method(FILE *out, Iron_MethodDecl *md) {
     }
     stub_emit_comments(out, "    ", md->doc_comment, md->directives, md->directive_count, md->caps_known);
     stub_emit_borrow(out, "    ", (const Iron_Node *)md);
+    /* The archive supplies the getter. Preserve its identity so a call
+     * uses the stored function's parameters in the client too (#1835). */
+    if (md->is_synth_accessor && md->is_readonly && md->resolved_return_type &&
+        md->resolved_return_type->kind == IRON_TYPE_FUNC)
+        fputs("    //iron:callback_getter\n", out);
     fprintf(out, "    %s", md->is_pub ? "pub " : "");
     if (md->is_init) {
         if (md->init_name) {

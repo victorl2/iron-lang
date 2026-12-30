@@ -4858,11 +4858,11 @@ static bool type_is_rc_list(const Iron_Type *t) {
            strncmp(t->rc.inner->object.decl->name, "__RcList__", 10) == 0;
 }
 
-static Iron_Type *rc_list_type(TypeCtx *ctx, Iron_Type *elem) {
+static Iron_Type *rc_list_type(TypeCtx *ctx, Iron_Type *elem, Iron_Span site) {
     Iron_Symbol *tmpl = iron_scope_lookup(ctx->global_scope, "__RcList");
     if (!tmpl || !tmpl->decl_node || !elem) return iron_type_make_primitive(IRON_TYPE_ERROR);
     Iron_Type *args[1] = { elem };
-    const char *mangled = iron_generics_request(tmpl->decl_node, args, 1, ctx->arena);
+    const char *mangled = iron_generics_request(tmpl->decl_node, args, 1, site, ctx->arena);
     Iron_Symbol *isym = mangled ? iron_scope_lookup(ctx->global_scope, mangled) : NULL;
     if (!isym || !isym->type) return iron_type_make_primitive(IRON_TYPE_ERROR);
     return iron_type_make_rc(ctx->arena, isym->type);
@@ -5061,6 +5061,30 @@ static bool annotation_mentions(const Iron_Node *n, const char *name) {
            annotation_mentions(a->array_elem_ann, name);
 }
 
+/* A fixed payload gives its argument a context even when there is no
+ * expected instance of the enum. */
+static bool enum_payload_fixed(const Iron_EnumDecl *ed, const Iron_Node *ann) {
+    for (int i = 0; i < ed->generic_param_count; i++) {
+        const Iron_Ident *gp = (const Iron_Ident *)ed->generic_params[i];
+        if (gp && gp->name && annotation_mentions(ann, gp->name)) return false;
+    }
+    return true;
+}
+
+static bool enum_argument_fits(TypeCtx *ctx, Iron_EnumConstruct *ec, int j,
+                               Iron_Type *pt, Iron_Type *arg) {
+    if (!pt || !arg || arg->kind == IRON_TYPE_ERROR || pt->kind == IRON_TYPE_ERROR)
+        return false;
+    if (types_assignable(pt, arg) || is_int_literal_narrowing(pt, arg, ec->args[j]))
+        return true;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "argument %d to %s.%s: expected %s but got %s",
+             j + 1, ec->enum_name, ec->variant_name,
+             iron_type_to_string(pt, ctx->arena), iron_type_to_string(arg, ctx->arena));
+    emit_error(ctx, IRON_ERR_ARG_TYPE, ec->span, msg, NULL);
+    return false;
+}
+
 /* May the type parameter `gi` of enum `ed` be Void? Only when every
  * variant that uses it has it as its whole payload (`Ok(T)`): that variant
  * then carries nothing and is built as `Ok()`. A use such as `Pair(T, Int)`,
@@ -5210,7 +5234,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             if (nullable) lt = lt->nullable.inner;
             if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
                 lt->array.elem->kind != IRON_TYPE_ERROR) {
-                Iron_Type *rl = rc_list_type(ctx, lt->array.elem);
+                Iron_Type *rl = rc_list_type(ctx, lt->array.elem, ann_node->span);
                 if (rl && rl->kind == IRON_TYPE_RC && lt->array.is_unordered) {
                     /* Keep the attribute on this use of the wrapper. Changing
                      * the field in __RcList[T] would make every shared list
@@ -5549,7 +5573,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                 if (ctx->program &&
                     iron_generics_is_template(tc_objects(ctx), (Iron_Node *)od)) {
                     const char *mangled = (ac == gc)
-                        ? iron_generics_request((Iron_Node *)od, concrete, gc, ctx->arena)
+                        ? iron_generics_request((Iron_Node *)od, concrete, gc, ann_node->span, ctx->arena)
                         : NULL;
                     Iron_Symbol *isym = mangled
                         ? iron_scope_lookup(ctx->global_scope, mangled) : NULL;
@@ -6954,6 +6978,19 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
             }
             check_array_ext_args(ctx, mc, ext, elem_type, self_off, bind);
         }
+        if (strcmp(method, "sort_by") == 0) {
+            check_array_mutable(ctx, mc->object, mc->span, "sort");
+            if (arr_type->array.size >= 0 || arr_type->array.is_bounded)
+                emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span,
+                           "sort_by needs a dynamic list", "use a list [T]");
+            const Iron_Type *f = ((Iron_ExprNode *)mc->args[0])->resolved_type;
+            const Iron_Type *k = f && f->kind == IRON_TYPE_FUNC ? f->func.return_type : NULL;
+            if (!k || (k->kind != IRON_TYPE_INT && k->kind != IRON_TYPE_FLOAT &&
+                       k->kind != IRON_TYPE_STRING && k->kind != IRON_TYPE_ERROR))
+                emit_error(ctx, IRON_ERR_ARG_TYPE, mc->args[0]->span,
+                           "the key of sort_by must return Int, Float or String", NULL);
+            return iron_type_make_primitive(IRON_TYPE_VOID);
+        }
         /* reduce copies its initial value into the accumulator (a
          * temporary is moved in, #2616) and ends each accumulator the
          * next one replaces (#1841). A nocopy value
@@ -8070,6 +8107,55 @@ static bool receiver_names_type(const Iron_Node *recv) {
     if (!recv || recv->kind != IRON_NODE_IDENT) return false;
     const Iron_Ident *id = (const Iron_Ident *)recv;
     return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE;
+}
+
+/* Calling a callback field reads the function stored there.
+ * The synthesized getter has no parameters of its own. Resolve (o.f)(x)
+ * as a function call before looking for a method named f (#1835, #2644). */
+static Iron_CallExpr *as_field_call(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_Type *recv) {
+    if (!recv || !mc->method || mc->generic_arg_count || receiver_names_type(mc->object))
+        return NULL;
+    if (recv->kind == IRON_TYPE_RC) recv = recv->rc.inner;
+    else if (recv->kind == IRON_TYPE_PTR) recv = recv->ptr.pointee;
+    if (!recv || recv->kind != IRON_TYPE_OBJECT || !recv->object.decl) return NULL;
+    Iron_ObjectDecl *od = recv->object.decl;
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        if (!f || !f->name || strcmp(f->name, mc->method) != 0) continue;
+        Iron_Type *t = f->resolved_type ? f->resolved_type : declared_field_type(ctx, od, f);
+        bool optional = t && t->kind == IRON_TYPE_NULLABLE;
+        if (optional) t = t->nullable.inner;
+        if (!t || t->kind != IRON_TYPE_FUNC) return NULL;
+        /* Keep a method written by the user ahead of a field of the same
+         * name. An accessor synthesized for the field is not such a method. */
+        int count = 0;
+        Iron_MethodDecl **methods = iron_method_index_methods(
+            tc_methods(ctx), od->name, mc->method, &count);
+        for (int j = 0; j < count; j++)
+            if (!methods[j]->is_synth_accessor) return NULL;
+
+        Iron_FieldAccess *field = ARENA_ALLOC(ctx->arena, Iron_FieldAccess);
+        if (!field) iron_oom_abort("function field");
+        *field = (Iron_FieldAccess){ .kind = IRON_NODE_FIELD_ACCESS, .span = mc->span,
+                                    .object = mc->object, .field = mc->method,
+                                    .is_generated = mc->is_generated };
+        Iron_CallExpr call = { .kind = IRON_NODE_CALL, .span = mc->span,
+                               .callee = (Iron_Node *)field, .args = mc->args,
+                               .arg_count = mc->arg_count };
+        _Static_assert(sizeof(call) <= sizeof(*mc), "function call must fit in method call");
+        /* A private field call has its own representation in the
+         * borrow analysis and lowering. Keep it after checking the call.
+         * A getter and a narrowed optional need the field read too. */
+        if (!f->is_pub && !optional) {
+            Iron_CallExpr *tmp = ARENA_ALLOC(ctx->arena, Iron_CallExpr);
+            if (!tmp) iron_oom_abort("function field call");
+            *tmp = call;
+            return tmp;
+        }
+        memcpy(mc, &call, sizeof(call));
+        return (Iron_CallExpr *)mc;
+    }
+    return NULL;
 }
 
 static void report_private_method(TypeCtx *ctx, Iron_MethodDecl *md, Iron_Span at) {
@@ -10865,7 +10951,7 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
     int errs_before = ctx->diags->error_count;
     check_generic_constraints(ctx, gps, ngp, bind, ngp, ce->span);
     if (ctx->diags->error_count != errs_before) return false;
-    const char *mangled = iron_generics_request(tmpl, bind, ngp, ctx->arena);
+    const char *mangled = iron_generics_request(tmpl, bind, ngp, ce->span, ctx->arena);
     if (!mangled) return false;
     Iron_Symbol *isym = iron_scope_lookup(ctx->global_scope, mangled);
     if (!isym) return false;   /* cloned after this round; the round is redone */
@@ -11303,7 +11389,7 @@ static int redirect_generic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     if (all) check_generic_constraints(ctx, gmd->generic_params, ngp, bind, ngp, mc->span);
     if (all && reject_void_binding(ctx, bind, ngp, mc->span)) return -1;
     const char *gm = all
-        ? iron_generics_request((Iron_Node *)gmd, bind, ngp, ctx->arena)
+        ? iron_generics_request((Iron_Node *)gmd, bind, ngp, mc->span, ctx->arena)
         : NULL;
     bool inst_exists = gm && iron_method_index_find(tc_methods(ctx), type_name_mc, gm, NULL);
     if (!all) {
@@ -11713,7 +11799,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_BINARY: {
             Iron_BinaryExpr *be = (Iron_BinaryExpr *)node;
-            Iron_Type *lt = check_expr(ctx, be->left);
+            /* A unit variant has no arguments to evaluate. Check its partner
+             * first so Opt.None gets the same context on either side of ==.
+             * The constructor still checks the variant and any Void payload. */
+            bool equality = be->op == IRON_TOK_EQUALS || be->op == IRON_TOK_NOT_EQUALS;
+            bool defer_left = equality && is_unit_variant(be->left);
+            Iron_Type *lt = defer_left ? NULL : check_expr(ctx, be->left);
             Iron_Type *rt = NULL;
             if ((int)be->op == (int)IRON_TOK_AND || (int)be->op == (int)IRON_TOK_OR) {
                 /* The right operand of `and` runs only when the left one is
@@ -11728,6 +11819,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 ctx->narrowed = saved;
                 ctx->range_facts = saved_ranges;
                 narrowing_reapply_kills(ctx, kill_mark);
+            } else if (defer_left) {
+                rt = check_expr(ctx, be->right);
+                lt = check_expected_value(ctx, be->left, rt);
+            } else if (equality && is_unit_variant(be->right)) {
+                rt = check_expected_value(ctx, be->right, lt);
             } else {
                 rt = check_expr(ctx, be->right);
             }
@@ -13676,6 +13772,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
                 break;
             }
+            Iron_CallExpr *fc = as_field_call(ctx, mc, obj_type_mc);
+            if (fc) {
+                result = check_expr_node(ctx, (Iron_Node *)fc);
+                if ((Iron_Node *)fc != node) mc->resolved_type = result;
+                return result;
+            }
             /* A method of the prelude's Result is a call of the function
              * that stands behind it. (Decided on the one check of the
              * receiver: checking it a second time doubled the cost of
@@ -14635,6 +14737,9 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             if (md->is_init && obj_id->resolved_sym &&
                                 obj_id->resolved_sym->sym_kind == IRON_SYM_TYPE) {
                                 result = obj_id->resolved_sym->type;
+                                /* The freshly constructed value is the receiver.
+                                 * The first argument belongs to the init. */
+                                break;
                             } else if (md->resolved_return_type) {
                                 result = md->resolved_return_type;
                             }
@@ -14797,20 +14902,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             if (f && f->name &&
                                 strcmp(f->name, mc->method) == 0) {
                                 is_field_call = true;
-                                /* The call has the field's signature (#196). */
-                                Iron_Type *fty = f->resolved_type;
-                                if (fty && fty->kind == IRON_TYPE_FUNC) {
-                                    if (mc->arg_count != fty->func.param_count) {
-                                        char msg[256];
-                                        snprintf(msg, sizeof(msg),
-                                                 "expected %d argument(s), got %d",
-                                                 fty->func.param_count, mc->arg_count);
-                                        emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span, msg, NULL);
-                                    }
-                                    result = fty->func.return_type
-                                             ? fty->func.return_type
-                                             : iron_type_make_primitive(IRON_TYPE_VOID);
-                                }
                                 break;
                             }
                         }
@@ -14946,27 +15037,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 bool via_rc_ni = obj_type_mc->kind == IRON_TYPE_RC;
                 Iron_Type *obj_ni = via_rc_ni ? obj_type_mc->rc.inner : obj_type_mc;
                 const char *type_name_ni = obj_ni->object.decl->name;
-                /* A func typed field called through the receiver (#196). */
-                {
-                    Iron_ObjectDecl *od_ni = obj_ni->object.decl;
-                    for (int fi = 0; fi < od_ni->field_count; fi++) {
-                        Iron_Field *f = (Iron_Field *)od_ni->fields[fi];
-                        if (!f || !f->name || !mc->method || strcmp(f->name, mc->method) != 0)
-                            continue;
-                        Iron_Type *fty = f->resolved_type;
-                        if (!fty || fty->kind != IRON_TYPE_FUNC) break;
-                        if (mc->arg_count != fty->func.param_count) {
-                            char msg[256];
-                            snprintf(msg, sizeof(msg), "expected %d argument(s), got %d",
-                                     fty->func.param_count, mc->arg_count);
-                            emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span, msg, NULL);
-                        }
-                        result = fty->func.return_type
-                                 ? fty->func.return_type
-                                 : iron_type_make_primitive(IRON_TYPE_VOID);
-                        break;
-                    }
-                }
                 /* A generic method on such a receiver (`make().m(x)`): the
                  * instance, as for an identifier receiver; the template's
                  * own signature names its type parameters. */
@@ -15434,7 +15504,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         int errs_before = ctx->diags->error_count;
                         check_generic_constraints(ctx, god->generic_params, gn, gargs, gn, ce->span);
                         if (ctx->diags->error_count == errs_before)
-                            mangled = iron_generics_request(sym->decl_node, gargs, gn, ctx->arena);
+                            mangled = iron_generics_request(sym->decl_node, gargs, gn, ce->span, ctx->arena);
                     }
                 }
                 Iron_Symbol *isym = mangled ? iron_scope_lookup(ctx->global_scope, mangled) : NULL;
@@ -15914,7 +15984,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 !inner->array.is_bounded && inner->array.elem &&
                 inner->array.elem->kind != IRON_TYPE_ERROR &&
                 !type_has_hole(inner->array.elem)) {
-                Iron_Type *rt = rc_list_type(ctx, inner->array.elem);
+                Iron_Type *rt = rc_list_type(ctx, inner->array.elem, re->span);
                 if (rt->kind == IRON_TYPE_RC) {
                     Iron_ConstructExpr *ce = ARENA_ALLOC(ctx->arena, Iron_ConstructExpr);
                     Iron_Node **cargs = (Iron_Node **)iron_arena_arr_new(
@@ -16537,8 +16607,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         iron_scope_define(gen_scope, ctx->arena, gsym);
                     }
                 }
-                ctx->global_scope = gen_scope;
-
                 Iron_Type *exp_inst = ctx->enum_construct_expected;
                 ctx->enum_construct_expected = NULL;
                 bool use_exp = exp_inst && exp_inst->kind == IRON_TYPE_ENUM &&
@@ -16549,14 +16617,18 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 bool exp_fits = use_exp;
                 /* Type-check args and infer generic type params */
                 for (int j = 0; j < ec->arg_count; j++) {
-                    Iron_Type *ept = use_exp ? exp_inst->enu.variant_payload_types[vi][j] : NULL;
+                    /* Only the payload annotation sees the enum parameters.
+                     * E in Result.Err(E.Code(9)) belongs to the caller. */
+                    ctx->global_scope = gen_scope;
+                    Iron_Node *ann = ev->payload_type_anns[j];
+                    Iron_Type *expected = resolve_type_annotation(ctx, ann);
+                    ctx->global_scope = saved_gen;
+                    Iron_Type *ept = use_exp ? exp_inst->enu.variant_payload_types[vi][j]
+                                           : enum_payload_fixed(ed, ann) ? expected : NULL;
                     Iron_Type *arg_t = ept ? check_expected(ctx, &ec->args[j], ept, "the element", false)
                                            : check_expr(ctx, ec->args[j]);
-                    if (use_exp && (!ept || !arg_t || arg_t->kind == IRON_TYPE_ERROR ||
-                                    !types_assignable(ept, arg_t)))
+                    if (ept && !enum_argument_fits(ctx, ec, j, ept, arg_t))
                         exp_fits = false;
-                    Iron_Type *expected = resolve_type_annotation(
-                        ctx, ev->payload_type_anns[j]);
                     /* If expected is GENERIC_PARAM, map it to arg_t */
                     if (expected && expected->kind == IRON_TYPE_GENERIC_PARAM) {
                         for (int gi = 0; gi < ed->generic_param_count; gi++) {
@@ -16602,7 +16674,6 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         }
                     }
                 }
-                ctx->global_scope = saved_gen;
                 /* Every argument fits the expected instance's payload: it is
                  * that instance (`Mb.So(null)` where an Mb[Int?] is expected,
                  * not an Mb[Null]). */
@@ -16777,20 +16848,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                  * lambda) and accepts what a parameter of that type would:
                  * an implementor for an interface payload (#261). */
                 Iron_Type *arg_t = check_expected(ctx, &ec->args[j], ptypes ? ptypes[j] : NULL, "the element", false);
-                if (ptypes && ptypes[j] && arg_t &&
-                    arg_t->kind != IRON_TYPE_ERROR && ptypes[j]->kind != IRON_TYPE_ERROR) {
-                    if (!iron_type_equals(arg_t, ptypes[j]) &&
-                        !types_assignable(ptypes[j], arg_t) &&
-                        !is_int_literal_narrowing(ptypes[j], arg_t, ec->args[j])) {
-                        char msg[256];
-                        snprintf(msg, sizeof(msg),
-                                 "argument %d to %s.%s: expected %s but got %s",
-                                 j + 1, ec->enum_name, ec->variant_name,
-                                 iron_type_to_string(ptypes[j], ctx->arena),
-                                 iron_type_to_string(arg_t, ctx->arena));
-                        emit_error(ctx, IRON_ERR_ARG_TYPE, ec->span, msg, NULL);
-                    }
-                }
+                if (ptypes) enum_argument_fits(ctx, ec, j, ptypes[j], arg_t);
             }
             ec->resolved_type = enum_type;
             result = enum_type;
@@ -20693,23 +20751,9 @@ static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
 
 /* ── READ-06: is_readonly_compatible_type — closed whitelist helper ─────── */
 
-/* Determines whether a return type is readonly-compatible per spec §12 step 8.
- * Implements RESEARCH Pattern 4 closed whitelist with:
- *   - Pitfall 6 optimistic-cache for self-referential struct types
- *   - Pitfall 5 -Werror=switch-enum protection via explicit default arm
- *   - Pitfall 3 NULL resolved_type treated as INCOMPATIBLE (fail-safe)
- *
- * Compatible types: primitives (Int/Float/Bool/String + width variants + Void),
- *   IRON_TYPE_ARRAY with size >= 0 (fixed-size), IRON_TYPE_NULLABLE recursing
- *   on inner, IRON_TYPE_TUPLE recursing on elements, IRON_TYPE_OBJECT iff every
- *   field's resolved_type is compatible (transitive struct walk with cache),
- *   IRON_TYPE_ENUM iff every variant payload is compatible (payloadless
- *   C-like enums trivially pass; auto-boxed recursive payloads reject).
- *
- * Incompatible: IRON_TYPE_RC, IRON_TYPE_PTR, IRON_TYPE_FUNC, IRON_TYPE_INTERFACE,
- *   IRON_TYPE_GENERIC_PARAM, IRON_TYPE_ERROR, IRON_TYPE_NULL, and default
- *   (unknown). Dynamic arrays ([T], size == -1) are ALLOWED — see the ARRAY arm.
- */
+/* The result of a readonly method can contain values with their own
+ * storage, including interface values and closures. Check the fields and
+ * payloads of aggregates, breaking cycles with the compatibility cache. */
 static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
     if (!t) return true;  /* void / NULL — OK; void return is always compatible */
 
@@ -20850,9 +20894,12 @@ static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
         case IRON_TYPE_WEAK_RC:
             return is_readonly_compatible_type(t->weak_rc.inner, ctx);
 
-        /* ── All other types — not readonly-compatible ───────────────────── */
+        /* Returning the value does not call its methods or its body.
+         * The usual copy, capture and thread rules still apply. */
         case IRON_TYPE_FUNC:
         case IRON_TYPE_INTERFACE:
+            return true;
+
         case IRON_TYPE_GENERIC_PARAM:
         case IRON_TYPE_ERROR:
         case IRON_TYPE_NULL:
@@ -21130,7 +21177,7 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
                  ts ? ts : "?");
         iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
                        IRON_ERR_READONLY_RETURN_TYPE, fd->span, msg,
-                       "a readonly method returns only numbers, Bool, enums, fixed structs, [T; N], [T; <=N], tuples and T?: drop `readonly` to return other types");
+                       "return a value without pointers or boxed recursive payloads, or drop `readonly`");
     }
 
     /* Resolve param types */
@@ -21340,7 +21387,7 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
                  ts ? ts : "?");
         iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
                        IRON_ERR_READONLY_RETURN_TYPE, md->span, msg,
-                       "a readonly method returns only numbers, Bool, enums, fixed structs, [T; N], [T; <=N], tuples and T?: drop `readonly` to return other types");
+                       "return a value without pointers or boxed recursive payloads, or drop `readonly`");
     }
 
     /* Resolve param types */
@@ -22626,6 +22673,9 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 if (same_n < 2) continue;
                 for (ptrdiff_t b = a + 1; b < arrlen(names); b++) {
                     if (strcmp(names[a].name, names[b].name) != 0) continue;
+                    /* A method and an initializer share the same name even
+                     * across patches. The object scan reports E0201. */
+                    if (names[a].md->is_init != names[b].md->is_init) continue;
                     char msg[256];
                     snprintf(msg, sizeof(msg),
                              "conflicting patch definitions for '%s.%s'",
@@ -22648,22 +22698,37 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
         if (!decl || decl->kind != IRON_NODE_OBJECT_DECL) continue;
-        if (iron_generics_is_template(tc_objects(&ctx), decl)) continue;
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)decl;
+        bool template_decl = iron_generics_is_template(tc_objects(&ctx), decl);
 
         /* Two methods (or static functions) of the same name in one object
-         * body reached lowering as two C functions of one name ("function
-         * body is NULL", #673). A type with patches is covered by the
-         * patch conflict scan above. */
+         * body reached lowering as two C functions of one name (#673).
+         * A written init occupies that name too, including on a template
+         * before its first instantiation and across patches (#2524). */
         if (!od->is_patch && od->name) {
             int pn = 0;
             iron_method_index_patches(tc_methods(&ctx), od->name, &pn);
             bool has_patch = pn > 0;
             int tmn = 0;
             Iron_MethodDecl **tms = iron_method_index_type_methods(tc_methods(&ctx), od->name, &tmn);
-            for (int ma = 0; ma < tmn && !has_patch; ma++) {
+            for (int ma = 0; ma < tmn; ma++) {
                 Iron_MethodDecl *a = tms[ma];
-                if (a->is_init || a->is_drop || a->is_copy || a->is_synth_accessor ||
+                if (a->is_init && !a->is_implicit_init) {
+                    for (int fi = 0; fi < od->field_count; fi++) {
+                        Iron_Field *f = (Iron_Field *)od->fields[fi];
+                        if (!f || !f->name || strcmp(f->name, a->method_name) ||
+                            !f->type_ann || f->type_ann->kind != IRON_NODE_TYPE_ANNOTATION ||
+                            !((Iron_TypeAnnotation *)f->type_ann)->is_func)
+                            continue;
+                        Iron_Span at = a->span;
+                        if (!a->is_patch_member && (f->span.line > at.line ||
+                            (f->span.line == at.line && f->span.col > at.col))) at = f->span;
+                        emit_error(&ctx, IRON_ERR_DUPLICATE_DECL, at,
+                                   "an initializer and a function field have the same name",
+                                   "rename the initializer or the field");
+                    }
+                }
+                if (a->is_implicit_init || a->is_drop || a->is_copy || a->is_synth_accessor ||
                     a->is_iface_default)
                     continue;
                 /* Later declarations of the same name come after a in
@@ -22675,19 +22740,24 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 while (at < sn && same[at] != a) at++;
                 for (int mb = at + 1; mb < sn; mb++) {
                     Iron_MethodDecl *b = same[mb];
-                    if (b->is_init || b->is_drop || b->is_copy || b->is_synth_accessor ||
+                    if (b->is_implicit_init || b->is_drop || b->is_copy || b->is_synth_accessor ||
                         b->is_iface_default)
+                        continue;
+                    if (a->is_init == b->is_init && (a->is_init || has_patch || template_decl))
                         continue;
                     char msg[256];
                     snprintf(msg, sizeof(msg), "'%s' declares '%s' twice", od->name,
                              a->method_name);
                     emit_error(&ctx, IRON_ERR_DUPLICATE_DECL, b->span, msg,
-                               "methods and static functions cannot be overloaded: "
-                               "rename one of them");
+                               a->is_init || b->is_init
+                                   ? "rename the initializer or the method"
+                                   : "methods and static functions cannot be overloaded: rename one of them");
                     break;
                 }
             }
         }
+
+        if (template_decl) continue;
 
         /* Duplicate drop/copy detection.
          * Methods are NOT stored on Iron_ObjectDecl (Plan 86 layout) — scan
