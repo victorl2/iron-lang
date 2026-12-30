@@ -4837,11 +4837,29 @@ facts asks it:
   it. A program with a compiled library, and a library, has others: such a value then
   writes and sends all it is given.
 
+What a function shows is not all there is when other code can put another function there.
+The program has one list of the fields that code outside an `init` gives a function
+(`iron_borrow_function_put`). For a `var` field of that list the value is also any function
+of its type when
+
+- it is behind a handle, whose object has other names (`G = a; set(); a.g(x)`). Of what is
+  behind a parameter the caller is asked instead;
+- its object, or one around it, has a `copy` block, which every copy runs;
+- the `init` of the object calls a method of `self`, or takes a function from anywhere but
+  its parameters (`iron_borrow_init_keeps_given`).
+
+A `val` field keeps its function. In the code of a lambda a captured variable is any function
+of its type, whatever the lambda gives it itself, and a captured channel counts as that of a
+global. What is given *to* a function in a field (`h.k(f)`) is not in the field.
+
+A function and what it is given may be in one argument (`h.g(h.o)`, `h.g(h.channel, a)`, a
+pair): `given` of a parameter then has the bit of the parameter itself.
+
 A lambda is among them through a declaration that stands for its code
 (`iron_borrow_lambda_code`), with a summary of its own; one that is named where it is
 called is read in place as before. `Iron_BorrowSummary` of every function a value may be
 is an edge of the inference (`function_edges`) and part of the key of a cached result
-(`functions_sig`), by the type of each expression.
+(`functions_sig`), by the type of each expression; so is the list of the fields above.
 
 A function that is given to a function value which is not known here is taken to be given
 one that does anything: `k(pass)`, where `k` is a parameter.
@@ -4856,7 +4874,9 @@ global when another function of its type does it; an object sent by a lambda, on
 round of a loop, or by one of two functions that are both given.
 
 `tests/integration/which_function_matrix.py` crosses 67 ways to hold a function with 12
-things it does, in the function that starts the task and in one it calls.
+things it does, in the function that starts the task and in one it calls. Programs that are
+no cell of it (aliases, setters, `copy` blocks, pairs, lambdas in lambdas) are in the tables
+beside it and in `which_function_shapes.txt`, each with its correct twin.
 
 ### A channel that callees use (#3962, #3969)
 
