@@ -423,13 +423,16 @@ func __sqlite_cell_order(a: SqliteCell, b: SqliteCell, collation: Int) -> Int {
 
 -- Equal values (under the collation) have equal hashes.
 //iron:caps none
+func __sqlite_int_hash(n: Int) -> UInt {
+    val h = __sqlite_bits(n) * 11400714819323198485
+    return h ^ (h >> 32)
+}
+
+//iron:caps none
 func __sqlite_cell_hash(c: SqliteCell, collation: Int) -> UInt {
     if c.kind == __SQLITE_NULL { return 7 }
     var h = UInt(1469598103934665603)
-    if c.kind == __SQLITE_INT {
-        h = __sqlite_bits(c.num) * 11400714819323198485
-        return h ^ (h >> 32)
-    }
+    if c.kind == __SQLITE_INT { return __sqlite_int_hash(c.num) }
     if c.kind == __SQLITE_REAL {
         if __sqlite_is_integral(c.real) { return __sqlite_cell_hash(__sqlite_cell_int(Int(c.real)), collation) }
         h = UInt(c.real.to_bits()) * 11400714819323198485
@@ -576,6 +579,62 @@ patch object SqliteStore {
         return row
     }
 
+    -- As `find`, for an integer.
+    readonly func find_int(x: Int) -> Int {
+        if self.count == 0 { return -1 }
+        val h = UInt(17) * 31 + __sqlite_int_hash(x)
+        val mask = self.bucket.len() - 1
+        var at = Int(h & UInt(mask))
+        while self.bucket[at] != 0 {
+            val other = self.bucket[at] - 1
+            if self.hashes[other] == h {
+                val key = other * self.width
+                if self.kinds[key] == __SQLITE_INT {
+                    if self.nums[key] == x { return other }
+                } elif __sqlite_cell_order(self.cell(other, 0), __sqlite_cell_int(x), 0) == 0 { return other }
+            }
+            at = (at + 1) & mask
+        }
+        return -1
+    }
+
+    -- `find_int` for the integers of the rows `pick`: the rows go into
+    -- `found`.
+    readonly func find_ints(pick: View[Int], nums: View[Int], found: ViewMut[Int]) {
+        if self.count == 0 {
+            for k in range(pick.len()) { found[k] = -1 }
+            return
+        }
+        val bucket = self.bucket.view()
+        val hashes = self.hashes.view()
+        val kinds = self.kinds.view()
+        val keys = self.nums.view()
+        val width = self.width
+        val mask = bucket.len() - 1
+        for k in range(pick.len()) {
+            val x = nums[pick[k]]
+            val h = UInt(17) * 31 + __sqlite_int_hash(x)
+            var at = Int(h & UInt(mask))
+            var row = -1
+            while bucket[at] != 0 {
+                val other = bucket[at] - 1
+                if hashes[other] == h {
+                    if kinds[other * width] != __SQLITE_INT {
+                        -- (a float that may be the same number)
+                        row = self.find_int(x)
+                        break
+                    }
+                    if keys[other * width] == x {
+                        row = other
+                        break
+                    }
+                }
+                at = (at + 1) & mask
+            }
+            found[k] = row
+        }
+    }
+
     -- The row whose key is the one value `c`, -1 for none.
     readonly func find(c: SqliteCell) -> Int {
         if self.count == 0 { return -1 }
@@ -616,18 +675,107 @@ patch object SqliteStore {
         self.bucket = bucket.take()
     }
 
+    -- The rows of a batch from its next one on, the columns `wants` of them.
+    func push_batch(batch: SqliteBatch, wants: [Int], page: Bytes) {
+        val pick = batch.pick.view()
+        val rowids = batch.rowids.view()
+        val kinds = batch.kinds.view()
+        val nums = batch.nums.view()
+        for k in range(batch.picked - batch.next) {
+            val row = pick[batch.next + k]
+            for w in range(wants.len()) {
+                if wants[w] < 0 {
+                    self.kinds.push(__SQLITE_INT)
+                    self.nums.push(rowids[row])
+                    continue
+                }
+                val at = wants[w] * batch.count + row
+                val kind = kinds[at]
+                self.kinds.push(kind)
+                if kind >= __SQLITE_TEXT {
+                    self.nums.push(self.texts.len())
+                    self.texts.push(__sqlite_string(page.slice(nums[at], nums[at] + batch.sizes[at])))
+                } else {
+                    self.nums.push(nums[at])
+                }
+            }
+        }
+        self.count += batch.picked - batch.next
+    }
+
+    -- Sorts, and keeps the first `most` rows. Rows that come later go behind
+    -- those they are equal to, as before.
+    func shorten(from: Int, terms: [SqliteTerm], most: Int) {
+        self.sort(from, terms)
+        val count = min(most, self.count)
+        var kept = SqliteStore(self.width)
+        for i in range(count) {
+            for column in range(self.width) { kept.push(self.cell(self.order[i], column)) }
+        }
+        self.kinds = kept.kinds.take()
+        self.nums = kept.nums.take()
+        self.texts = kept.texts.take()
+        self.order.clear()
+        self.count = count
+    }
+
     -- Puts the rows in order by the columns from `from` on, one for each
     -- of `terms`. Rows that compare equal stay in the order they came in.
     func sort(from: Int, terms: [SqliteTerm]) {
         self.order.clear()
         for i in range(self.count) { self.order.push(i) }
-        var other = fill(self.count, 0)
-        var width = 1
-        while width < self.count {
+        if terms.len() == 0 { return }
+        var keys = self._sort_keys(from, terms[0])
+        if keys.len() > 0 {
+            if terms.len() == 1 {
+                __sqlite_sort_keys(keys, self.order)
+                return
+            }
+            -- by the first term, and then the rows it leaves equal
+            __sqlite_sort_keys(keys, self.order)
             var start = 0
             while start < self.count {
-                val middle = min(start + width, self.count)
-                val stop = min(start + 2 * width, self.count)
+                var stop = start + 1
+                while stop < self.count and keys[stop] == keys[start] { stop += 1 }
+                if stop - start > 1 { self._sort_part(start, stop, from, terms) }
+                start = stop
+            }
+            return
+        }
+        self._sort_part(0, self.count, from, terms)
+    }
+
+    -- Integers that are in the order of the first term, when all values are
+    -- integers or all are floats; else none.
+    readonly func _sort_keys(from: Int, term: SqliteTerm) -> [Int] {
+        if self.count == 0 { return [] }
+        val kind = self.kinds[from]
+        if kind != __SQLITE_INT and kind != __SQLITE_REAL { return [] }
+        var keys: [Int] = []
+        for row in range(self.count) {
+            val at = row * self.width + from
+            if self.kinds[at] != kind { return [] }
+            var key = self.nums[at]
+            if kind == __SQLITE_REAL {
+                -- (-0.0 is 0.0; below zero more bits are less)
+                if key == __SQLITE_LEAST { key = 0 }
+                if key < 0 { key = key ^ __SQLITE_MOST }
+            }
+            if term.descending { key = ~key }
+            keys.push(key)
+        }
+        return keys
+    }
+
+    -- Merges the rows `begin` to `end` - 1 of the order.
+    func _sort_part(begin: Int, end: Int, from: Int, terms: [SqliteTerm]) {
+        var other = self.order.copy()
+        var width = 1
+        while width < end - begin {
+            var start = begin
+            while start < end {
+                val middle = min(start + width, end)
+                val stop = min(start + 2 * width, end)
                 var i = start
                 var j = middle
                 for k in range(stop - start) {
@@ -641,9 +789,7 @@ patch object SqliteStore {
                 }
                 start = stop
             }
-            var done = self.order.take()
-            self.order = other.take()
-            other = done.take()
+            for k in range(end - begin) { self.order[begin + k] = other[begin + k] }
             width *= 2
         }
     }
@@ -663,6 +809,573 @@ patch object SqliteStore {
             }
         }
         return 0
+    }
+}
+
+-- Sorts `keys`, and `rows` with them; equal keys stay as they are.
+//iron:caps none
+func __sqlite_sort_keys(var keys: [Int], var rows: [Int]) {
+    var keys_to = fill(keys.len(), 0)
+    var rows_to = fill(keys.len(), 0)
+    var width = 1
+    var there = false
+    while width < keys.len() {
+        if there {
+            __sqlite_merge_keys(keys_to.view(), rows_to.view(), keys.view_mut(), rows.view_mut(), width)
+        } else {
+            __sqlite_merge_keys(keys.view(), rows.view(), keys_to.view_mut(), rows_to.view_mut(), width)
+        }
+        there = not there
+        width *= 2
+    }
+    if there {
+        for i in range(keys.len()) {
+            keys[i] = keys_to[i]
+            rows[i] = rows_to[i]
+        }
+    }
+}
+
+-- One round: the runs of `width` keys become runs of twice as many.
+//iron:caps none
+func __sqlite_merge_keys(keys: View[Int], rows: View[Int], keys_to: ViewMut[Int], rows_to: ViewMut[Int], width: Int) {
+    val count = keys.len()
+    var start = 0
+    while start < count {
+        val middle = min(start + width, count)
+        val stop = min(start + 2 * width, count)
+        var i = start
+        var j = middle
+        for n in range(stop - start) {
+            val k = start + n
+            if i < middle and (j >= stop or keys[i] <= keys[j]) {
+                keys_to[k] = keys[i]
+                rows_to[k] = rows[i]
+                i += 1
+            } else {
+                keys_to[k] = keys[j]
+                rows_to[k] = rows[j]
+                j += 1
+            }
+        }
+        start = stop
+    }
+}
+
+-- ── The rows of a page at once ───────────────────────────────────────────
+
+-- A condition that compares a column of a batch with a value that is the
+-- same for all its rows.
+object SqliteFilter {
+    -- The place of the column in `wants`, -1 for the rowid; its node, and
+    -- the node of the value.
+    val want: Int
+    val column: Int
+    val other: Int
+    -- Which outcomes pass: 1 below, 2 equal, 4 above.
+    val passes: Int
+    val compare: Int
+    val collation: Int
+}
+
+-- The columns a statement uses, of all rows on one leaf of a table. A leaf
+-- where anything is out of the ordinary (a row that goes on in other pages,
+-- one from before a column was added, damage) is not taken: its rows are
+-- then read one by one, and the errors come from there.
+object SqliteBatch {
+    -- The source is read this way; and the arrays hold the rows of the leaf
+    -- its cursor is on.
+    var wanted: Bool
+    var on: Bool
+    -- Only the number of rows is asked for.
+    var counting: Bool
+
+    -- The fields of the record that are read, ascending, which of them hold
+    -- floats that may be stored as integers, and their columns.
+    var wants: [Int]
+    var reals: [Bool]
+    var columns: [Int]
+
+    var count: Int
+    var rowids: [Int]
+    -- Value `want` of row i is at want * count + i: its kind; the integer,
+    -- the bits of the float, or where the text begins; the text's length.
+    var kinds: [UInt8]
+    var nums: [Int]
+    var sizes: [Int]
+    -- For each want the kinds that occur, a bit for each.
+    var shapes: [Int]
+    -- The last headers that were met, by a hash of them: how long a record
+    -- has to be for the columns that are wanted, and for each of these where
+    -- it is, counted from the start of the record, its type and its length.
+    var seen: [UInt]
+    var needs: [Int]
+    var places: [Int]
+    var types: [Int]
+    var lengths: [Int]
+
+    -- The rows that passed the filters, and the next of them.
+    var pick: [Int]
+    var picked: Int
+    var next: Int
+    var row: Int
+    var filters: [SqliteFilter]
+    -- The conditions of the source that are no filters.
+    var others: [Int]
+
+    init() {
+        self.wanted = false
+        self.on = false
+        self.counting = false
+        self.wants = []
+        self.reals = []
+        self.columns = []
+        self.count = 0
+        self.rowids = []
+        self.kinds = []
+        self.nums = []
+        self.sizes = []
+        self.shapes = []
+        self.seen = []
+        self.needs = []
+        self.places = []
+        self.types = []
+        self.lengths = []
+        self.pick = []
+        self.picked = 0
+        self.next = 0
+        self.row = 0
+        self.filters = []
+        self.others = []
+    }
+}
+
+-- The integer of `size` bytes (1 to 8) at `at`.
+//iron:caps none
+//iron:inline
+func __sqlite_wide(b: Bytes, at: Int, size: Int) -> Int {
+    val bits = b.load_u64_le_or(at, 0).byte_swap()
+    return Int.from_bits(UInt(bits)) >> (64 - 8 * size)
+}
+
+-- Reads the types of a header of `head` bytes, of which `codes` are those
+-- behind the first: where each of the fields `wants` lies in the record, its
+-- type and its length. Gives how long the record has to be for them, -1 when
+-- it has no such field or a type that does not exist.
+func __sqlite_places(codes: Int, head: Int, wants: View[Int], places: ViewMut[Int], types: ViewMut[Int], lengths: ViewMut[Int]) -> Int {
+    var rest = codes
+    var body = head
+    var field = 0
+    for w in range(wants.len()) {
+        val want = wants[w]
+        if want > head - 2 { return -1 }
+        while true {
+            val kind = rest & 255
+            val length = __sqlite_type_size(kind)
+            if length < 0 { return -1 }
+            rest = rest >> 8
+            field += 1
+            if field > want {
+                places[w] = body
+                types[w] = kind
+                lengths[w] = length
+                body += length
+                break
+            }
+            body += length
+        }
+    }
+    return body
+}
+
+-- Puts the value of the type `kind` at `body` into place `to` of the arrays;
+-- gives what it is.
+func __sqlite_take_value(page: Bytes, body: Int, kind: Int, length: Int, real: Bool, to: Int, kinds: ViewMut[UInt8], nums: ViewMut[Int], sizes: ViewMut[Int]) -> Int {
+    var sort = 1
+    if kind >= 1 and kind <= 6 {
+        nums[to] = __sqlite_wide(page, body, length)
+    } elif kind >= 12 {
+        sort = 4 - (kind & 1)
+        nums[to] = body
+        sizes[to] = length
+    } elif kind == 0 {
+        sort = 0
+    } elif kind == 7 {
+        sort = 2
+        val bits = __sqlite_wide(page, body, 8)
+        nums[to] = bits
+        val x = Float.from_bits(UInt64(__sqlite_bits(bits)))
+        if x != x { sort = 0 }
+    } else {
+        nums[to] = kind - 8
+    }
+    if sort == 1 and real {
+        sort = 2
+        nums[to] = Int.from_bits(UInt(Float(nums[to]).to_bits()))
+    }
+    kinds[to] = (sort).to_uint8_or(0)
+    return sort
+}
+
+patch object SqliteBatch {
+    -- Reads the cells `first` to `count` - 1 of the leaf `page`, whose
+    -- pointers begin at `heads`. `most`: the longest record that lies in
+    -- the page whole. The rowids have to come after `last` when `after`.
+    func load(page: Bytes, heads: Int, first: Int, count: Int, most: Int, after: Bool, last: Int) -> Bool {
+        val rows = count - first
+        val wide = self.wants.len()
+        self.count = rows
+        if self.rowids.len() < rows { self.rowids = fill(rows, 0) }
+        if self.kinds.len() < rows * wide {
+            self.kinds = fill(rows * wide, UInt8(0))
+            self.nums = fill(rows * wide, 0)
+            self.sizes = fill(rows * wide, 0)
+        }
+        for w in range(wide) { self.shapes[w] = 0 }
+        val rowids = self.rowids.view_mut()
+        val kinds = self.kinds.view_mut()
+        val nums = self.nums.view_mut()
+        val sizes = self.sizes.view_mut()
+        val shapes = self.shapes.view_mut()
+        val wants = self.wants.view()
+        val reals = self.reals.view()
+        val places = self.places.view_mut()
+        val types = self.types.view_mut()
+        val lengths = self.lengths.view_mut()
+        val usable = page.len()
+        var before = last
+        var ordered = after
+        val seen = self.seen.view_mut()
+        val needs = self.needs.view_mut()
+        for i in range(rows) {
+            val pointer = heads + 2 * (first + i)
+            var at = Int(page[pointer]) << 8 | Int(page[pointer + 1])
+            if at < heads or at >= usable { return false }
+            -- the size of the record and the rowid, from one word when they
+            -- are not larger than usual
+            val word = Int.from_bits(UInt(page.load_u64_le_or(at, 0)))
+            var size = word & 255
+            var rowid = word >> 8 & 255
+            if size < 128 and rowid < 128 {
+                at += 2
+            } elif size < 128 and (word >> 16 & 128) == 0 {
+                rowid = (rowid & 127) << 7 | word >> 16 & 255
+                at += 3
+            } elif size < 128 and (word >> 24 & 128) == 0 {
+                rowid = (rowid & 127) << 14 | (word >> 16 & 127) << 7 | word >> 24 & 255
+                at += 4
+            } else {
+                val (n, skip) = __sqlite_varint(page, at, usable)
+                if skip == 0 { return false }
+                size = n
+                at += skip
+                val (id, more) = __sqlite_varint(page, at, usable)
+                if more == 0 { return false }
+                rowid = id
+                at += more
+            }
+            if ordered and rowid <= before { return false }
+            ordered = true
+            before = rowid
+            rowids[i] = rowid
+            if size < 1 or size > most or at + size > usable { return false }
+            if wide == 0 { continue }
+            val header = UInt(page.load_u64_le_or(at, 0))
+            var head = Int(header & 255)
+            var same = UInt(0)
+            if head >= 1 and head <= 8 { same = header << (64 - 8 * head) }
+            if head >= 1 and head <= 8 and (same & 9259542123273814144) == 0 {
+                -- (up to seven columns, each with a type of one byte)
+                val known = Int(same * 11400714819323198485 >> 60)
+                if seen[known] != same {
+                    -- a header that was not there yet: where the columns are
+                    val from = known * wide
+                    val need = __sqlite_places(Int(header >> 8), head, wants, places.slice(from, from + wide),
+                        types.slice(from, from + wide), lengths.slice(from, from + wide))
+                    if need < 0 { return false }
+                    seen[known] = same
+                    needs[known] = need
+                }
+                if needs[known] > size { return false }
+                var to = i
+                for w in range(wide) {
+                    val place = known * wide + w
+                    val kind = types[place]
+                    if kind >= 1 and kind <= 6 and not reals[w] {
+                        nums[to] = __sqlite_wide(page, at + places[place], lengths[place])
+                        kinds[to] = __SQLITE_INT
+                        shapes[w] = shapes[w] | 2
+                    } else {
+                        val sort = __sqlite_take_value(page, at + places[place], kind, lengths[place], reals[w], to, kinds, nums, sizes)
+                        shapes[w] = shapes[w] | 1 << sort
+                    }
+                    to += rows
+                }
+                continue
+            }
+            var h = at + 1
+            if head >= 128 {
+                val (n, skip) = __sqlite_varint(page, at, at + size)
+                if skip == 0 { return false }
+                head = n
+                h = at + skip
+            }
+            if head < h - at or head > size { return false }
+            val stop = at + head
+            val limit = at + size
+            var body = stop
+            var field = 0
+            for w in range(wide) {
+                val want = wants[w]
+                while true {
+                    if h >= stop { return false }
+                    var kind = Int(page[h])
+                    if kind < 128 { h += 1 } else {
+                        val (k, skip) = __sqlite_varint(page, h, stop)
+                        if skip == 0 or k < 0 { return false }
+                        kind = k
+                        h += skip
+                    }
+                    var length = kind
+                    if kind > 4 { length = __sqlite_type_size(kind) }
+                    if length < 0 or length > limit - body { return false }
+                    if field < want {
+                        body += length
+                        field += 1
+                        continue
+                    }
+                    val to = w * rows + i
+                    val sort = __sqlite_take_value(page, body, kind, length, reals[w], to, kinds, nums, sizes)
+                    shapes[w] = shapes[w] | 1 << sort
+                    body += length
+                    field += 1
+                    break
+                }
+            }
+        }
+        return true
+    }
+
+    -- All rows are picked.
+    func pick_all() {
+        val from = self.pick.len()
+        if from < self.count or self.filters.len() > 0 {
+            if from < self.count { self.pick = fill(self.count, 0) }
+            for i in range(self.count) { self.pick[i] = i }
+        }
+        self.picked = self.count
+        self.next = 0
+    }
+
+    -- Takes the rows past `stop` away; the rowids ascend.
+    func cut(stop: Int) {
+        while self.picked > 0 and self.rowids[self.pick[self.picked - 1]] > stop { self.picked -= 1 }
+    }
+
+    -- Keeps the picked rows whose integer compares with `value` as `passes`
+    -- says; NULL never does.
+    func keep_ints(want: Int, value: Int, passes: Int) {
+        val pick = self.pick.view_mut()
+        var out = 0
+        if want < 0 {
+            val rowids = self.rowids.view()
+            for k in range(self.picked) {
+                val row = pick[k]
+                pick[out] = row
+                out += passes >> __sqlite_side(rowids[row], value) & 1
+            }
+            self.picked = out
+            return
+        }
+        val from = want * self.count
+        val nums = self.nums.view().slice(from, from + self.count)
+        if self.shapes[want] == 2 {
+            for k in range(self.picked) {
+                val row = pick[k]
+                pick[out] = row
+                out += passes >> __sqlite_side(nums[row], value) & 1
+            }
+        } else {
+            val kinds = self.kinds.view().slice(from, from + self.count)
+            for k in range(self.picked) {
+                val row = pick[k]
+                pick[out] = row
+                out += (passes >> __sqlite_side(nums[row], value)) & Int(kinds[row])
+            }
+        }
+        self.picked = out
+    }
+
+    -- Keeps the rows whose text is `value`, or those whose is not. `page` is
+    -- the leaf.
+    func keep_texts(page: Bytes, want: Int, value: String, equal: Bool) {
+        val from = want * self.count
+        val length = value.byte_len()
+        var out = 0
+        for k in range(self.picked) {
+            val row = self.pick[k]
+            if self.kinds[from + row] == __SQLITE_NULL { continue }
+            var same = self.sizes[from + row] == length
+            if same {
+                val at = self.nums[from + row]
+                for i in range(length) {
+                    if Int(page[at + i]) != value.byte_at(i) {
+                        same = false
+                        break
+                    }
+                }
+            }
+            if same == equal {
+                self.pick[out] = row
+                out += 1
+            }
+        }
+        self.picked = out
+    }
+
+    -- The same for a column of floats.
+    func keep_reals(want: Int, value: Float, passes: Int) {
+        val pick = self.pick.view_mut()
+        val from = want * self.count
+        val nums = self.nums.view().slice(from, from + self.count)
+        val kinds = self.kinds.view().slice(from, from + self.count)
+        var out = 0
+        for k in range(self.picked) {
+            val row = pick[k]
+            if kinds[row] == __SQLITE_NULL { continue }
+            val x = Float.from_bits(UInt64(__sqlite_bits(nums[row])))
+            var side = 1
+            if x < value { side = 0 } elif x > value { side = 2 }
+            pick[out] = row
+            out += passes >> side & 1
+        }
+        self.picked = out
+    }
+}
+
+-- What some integers of a column come to.
+object SqliteFold {
+    val count: Int
+    val sum: Int
+    -- The sum left the range of Int on its way.
+    val over: Bool
+    val least: Int
+    val greatest: Int
+}
+
+-- Folds the values of the rows `pick`, NULL aside, onto `sum`.
+//iron:caps none
+func __sqlite_fold(pick: View[Int], kinds: Bytes, nums: View[Int], start: Int) -> SqliteFold {
+    var count = 0
+    var sum = start
+    var signs = 0
+    var least = __SQLITE_MOST
+    var greatest = __SQLITE_LEAST
+    for row in pick {
+        if kinds[row] == __SQLITE_NULL { continue }
+        val x = nums[row]
+        val next = sum + x
+        signs = signs | (sum ^ next) & (x ^ next)
+        sum = next
+        count += 1
+        least = min(least, x)
+        greatest = max(greatest, x)
+    }
+    return SqliteFold(count, sum, signs < 0, least, greatest)
+}
+
+-- The same into the groups that `slots` gives for the rows. False when the
+-- values are so large that a sum could leave the range of Int on its way,
+-- which has to be seen at the row where it does.
+//iron:caps none
+func __sqlite_fold_groups(pick: View[Int], kinds: Bytes, nums: View[Int], slots: View[Int], counts: ViewMut[Int], sums: ViewMut[Int]) -> Bool {
+    -- (all bits that the magnitudes have; a page has less than 2^14 rows)
+    var bits = 0
+    for k in range(pick.len()) {
+        val row = pick[k]
+        if kinds[row] == __SQLITE_NULL { continue }
+        val g = slots[k]
+        val x = nums[row]
+        bits = bits | (x ^ (x >> 63))
+        sums[g] = sums[g] + x
+        counts[g] += 1
+    }
+    return bits < 281474976710656
+}
+
+-- 0 when x is below y, 1 when they are equal, 2 when it is above.
+//iron:caps none
+//iron:inline
+func __sqlite_side(x: Int, y: Int) -> Int {
+    var side = 1
+    if x < y { side = 0 }
+    if x > y { side = 2 }
+    return side
+}
+
+patch object DbRows {
+    -- To the leaf that has the next row, before that row; false after the
+    -- last.
+    func _next_leaf() -> Result[Bool, DbError] {
+        self._leave_row()
+        if not self.started {
+            self.started = true
+            if self.root == 0 { return Result.Ok(false) }
+            try self._enter(self.root)
+        }
+        while self.depth > 0 {
+            val top = self.depth - 1
+            val step = self.steps[top]
+            if self.leafs[top] {
+                if step < self.counts[top] { return Result.Ok(true) }
+            } elif step <= self.counts[top] {
+                self.steps[top] = step + 1
+                try self._enter(self._child(top, step))
+                continue
+            }
+            self._pop()
+        }
+        return Result.Ok(false)
+    }
+
+    -- Some rows of the leaf were taken, and not all.
+    readonly func _inside_leaf() -> Bool {
+        if self.depth == 0 { return false }
+        val top = self.depth - 1
+        return self.leafs[top] and self.steps[top] > 0 and self.steps[top] < self.counts[top]
+    }
+
+    readonly func _next_step() -> Int { return self.steps[self.depth - 1] }
+
+    -- Where the page of the leaf begins in the memory of the pager.
+    readonly func _leaf_base() -> Int {
+        return self.slots[self.depth - 1] * self.pager.page_size
+    }
+
+    -- Reads the rows of the leaf that are left into `batch` and goes behind
+    -- them, or leaves everything as it was and gives false.
+    func _load_leaf(var batch: SqliteBatch) -> Bool {
+        return self._load_rows(batch, self.counts[self.depth - 1])
+    }
+
+    -- The same up to the row `count` of the leaf.
+    func _load_rows(var batch: SqliteBatch, count: Int) -> Bool {
+        val top = self.depth - 1
+        val step = self.steps[top]
+        if batch.counting {
+            batch.count = count - step
+            self.steps[top] = count
+            return true
+        }
+        val usable = self.pager.usable
+        val base = self._leaf_base()
+        if not batch.load(self.pager.mem.view().slice(base, base + usable), self.heads[top], step, count, usable - 35, self.has_last, self.last_rowid) {
+            return false
+        }
+        self.steps[top] = count
+        self.has_last = true
+        self.last_rowid = batch.rowids[batch.count - 1]
+        return true
     }
 }
 
@@ -1773,6 +2486,8 @@ object SqliteSource {
     var probe: SqliteProbe
     var last: SqliteCell
     var bounded: Bool
+    -- The rows of a leaf that were read together.
+    var batch: SqliteBatch
 
     init(alias: String, left: Bool) {
         self.alias = alias
@@ -1806,6 +2521,7 @@ object SqliteSource {
         self.probe = SqliteProbe([], [], [], false)
         self.last = __sqlite_cell_null()
         self.bounded = false
+        self.batch = SqliteBatch()
     }
 }
 
@@ -1957,6 +2673,11 @@ patch object SqliteTally {
         } else {
             self.add_real(Float(n))
         }
+    }
+
+    func add_whole(n: Int) {
+        val sum = self.sum + n
+        if self.approximate or ((self.sum ^ sum) & (n ^ sum)) < 0 { self.add(__sqlite_cell_int(n)) } else { self.sum = sum }
     }
 
     -- One more number for sum, total and avg.
@@ -2325,8 +3046,16 @@ patch object SqliteMachine {
         }
         for k in range(core.group.len()) {
             var n = core.group[k]
-            val place = self._ordinal(n, self.plans[plan].results.len())
-            if place >= 0 { n = self._clone(self.plans[plan].results[place]) } else { n = self._bind_alias(n, plan, false) }
+            var inner = n
+            if self._is(n, SqliteOp.Collate) { inner = self.nodes[n].a }
+            val place = self._ordinal(inner, self.plans[plan].results.len())
+            if place < 0 {
+                n = self._bind_alias(n, plan, false)
+            } elif inner == n {
+                n = self._clone(self.plans[plan].results[place])
+            } else {
+                self.nodes[n].a = self._clone(self.plans[plan].results[place])
+            }
             self._bind_expression(n, plan, false)
             if self.failed { return plan }
             if self._has_aggregate(n) { self.fail(DbError.Syntax(0, "an aggregate function in GROUP BY")) }
@@ -2747,6 +3476,12 @@ patch object SqliteMachine {
         val names = __sqlite_functions()
         for i in range(names.len()) {
             if names[i] == self.nodes[n].text { self.nodes[n].compare = i }
+        }
+        if self.nodes[n].text == "likelihood" {
+            val x = self.nodes[n].args[1]
+            if not self._is(x, SqliteOp.Ready) or self.kinds[x] != __SQLITE_REAL or self.reals[x] < 0.0 or self.reals[x] > 1.0 {
+                self.fail(DbError.Syntax(0, "the second argument of likelihood is a number from 0.0 to 1.0"))
+            }
         }
         -- (the first argument that has a collation gives it to min and max)
         for x in self.nodes[n].args.copy() {
@@ -3212,6 +3947,134 @@ patch object SqliteMachine {
     }
 
     -- The same for conditions on the rowid.
+    -- The tables that are gone through from one end are read a leaf at a
+    -- time: which of their columns are used, and which conditions compare
+    -- one of them with a value.
+    func open_batches() {
+        for s in range(self.sources.len()) {
+            val c = self.sources[s].cursor
+            if c < 0 { continue }
+            if self.cursors[c].keyed { continue }
+            var wants: [Int] = []
+            var readable = true
+            var rowid = false
+            for n in range(self.nodes.len()) {
+                if not self._is(n, SqliteOp.Column) or self.nodes[n].a != s { continue }
+                val b = self.nodes[n].b
+                var field = -1
+                if b >= 0 { field = self.cursors[c].columns[b].field }
+                if field < -1 { readable = false }
+                if field == -1 { rowid = true }
+                if field >= 0 and not wants.contains(field) { wants.push(field) }
+            }
+            if not readable { continue }
+            wants.sort()
+            var batch = SqliteBatch()
+            batch.wanted = true
+            batch.counting = wants.len() == 0 and not rowid and self.sources[s].way == 0
+            batch.shapes = fill(wants.len(), 0)
+            batch.seen = fill(16, UInt(0))
+            batch.needs = fill(16, 0)
+            batch.places = fill(16 * wants.len(), 0)
+            batch.types = fill(16 * wants.len(), 0)
+            batch.lengths = fill(16 * wants.len(), 0)
+            batch.reals = fill(wants.len(), false)
+            for n in range(self.nodes.len()) {
+                if not self._is(n, SqliteOp.Column) or self.nodes[n].a != s or self.nodes[n].b < 0 { continue }
+                val field = self.cursors[c].columns[self.nodes[n].b].field
+                if field < 0 { continue }
+                for w in range(wants.len()) {
+                    if wants[w] == field { self.nodes[n].c = w }
+                }
+                match self.cursors[c].columns[self.nodes[n].b].affinity {
+                    DbAffinity.Real -> { batch.reals[self.nodes[n].c] = true }
+                    else -> {}
+                }
+            }
+            batch.wants = wants.take()
+            self.sources[s].batch = batch.take()
+        }
+        for p in range(self.plans.len()) {
+            for i in range(self.plans[p].sources.len()) {
+                val s = self.plans[p].sources[i]
+                if not self.sources[s].batch.wanted { continue }
+                for n in self.sources[s].conditions.copy() {
+                    val leaves = self.sources[s].way == 0 or self.sources[s].way == 2
+                    if self.sources[s].left or not leaves or not self._add_filter(p, i, n) { self.sources[s].batch.others.push(n) }
+                }
+            }
+        }
+    }
+
+    -- Makes the condition `n` of the source `i` of the plan a filter; false
+    -- when it is none.
+    func _add_filter(p: Int, i: Int, n: Int) -> Bool {
+        var passes = 0
+        var turned = 0
+        match self.nodes[n].op {
+            SqliteOp.Between -> {
+                val a = self.nodes[n].a
+                val low = self.nodes[n].args[0]
+                val high = self.nodes[n].args[1]
+                if not self._can_filter(p, i, a, low) or not self._can_filter(p, i, a, high) { return false }
+                val s = self.plans[p].sources[i]
+                for side in range(2) {
+                    val bound = self.nodes[n].args[side]
+                    self.sources[s].batch.filters.push(SqliteFilter(self.nodes[a].c, a, bound, 6 - 3 * side,
+                        __sqlite_comparison(self.nodes[a].affinity, self.nodes[bound].affinity), self._between_collation(a, bound)))
+                }
+                return true
+            }
+            SqliteOp.Eq -> {
+                passes = 2
+                turned = 2
+            }
+            SqliteOp.Ne -> {
+                passes = 5
+                turned = 5
+            }
+            SqliteOp.Lt -> {
+                passes = 1
+                turned = 4
+            }
+            SqliteOp.Le -> {
+                passes = 3
+                turned = 6
+            }
+            SqliteOp.Gt -> {
+                passes = 4
+                turned = 1
+            }
+            SqliteOp.Ge -> {
+                passes = 6
+                turned = 3
+            }
+            SqliteOp.InQuery -> {
+                val a = self.nodes[n].a
+                if self.plans[self.nodes[n].b].correlated or not self._can_filter(p, i, a, -1) { return false }
+                self.sources[self.plans[p].sources[i]].batch.filters.push(SqliteFilter(self.nodes[a].c, a, n, 8, self.nodes[n].compare, 0))
+                return true
+            }
+            else -> { return false }
+        }
+        var a = self.nodes[n].a
+        var b = self.nodes[n].b
+        if not self._can_filter(p, i, a, b) {
+            if not self._can_filter(p, i, b, a) { return false }
+            b = a
+            a = self.nodes[n].b
+            passes = turned
+        }
+        self.sources[self.plans[p].sources[i]].batch.filters.push(SqliteFilter(self.nodes[a].c, a, b, passes,
+            self.nodes[n].compare, self.nodes[n].c))
+        return true
+    }
+
+    readonly func _can_filter(p: Int, i: Int, column: Int, value: Int) -> Bool {
+        if not self._is(column, SqliteOp.Column) or self.nodes[column].a != self.plans[p].sources[i] { return false }
+        return self._last_source(p, value) < i
+    }
+
     func _look_up_rowid(plan: Int, i: Int, conditions: [Int]) -> [Int] {
         var rest: [Int] = []
         for n in conditions {
@@ -3402,6 +4265,7 @@ patch object SqliteMachine {
         self.sources[s].nulled = false
         self.sources[s].at = -1
         self.sources[s].state = 0
+        self.sources[s].batch.on = false
         val c = self.sources[s].cursor
         if c < 0 { return }
         if self.sources[s].way == 0 {
@@ -3566,13 +4430,34 @@ patch object SqliteMachine {
         if index < 0 { return Result.Ok(true) }
         val rowid = try self.cursors[c]._key_cell(self.pager.keys[self.sources[s].chosen].columns.len())
         if rowid.kind == __SQLITE_INT {
-            if try self.cursors[self.sources[s].cursor].seek(rowid.num) { return Result.Ok(true) }
+            if try self._seek_row(s, rowid.num) { return Result.Ok(true) }
         }
         return Result.Err(DbError.Corrupt(0, "an index leads to a row that is not there"))
     }
 
     -- The row with this rowid, if there is one, is the next one: state 1.
+    -- To the one row with this rowid.
+    func _seek_row(s: Int, rowid: Int) -> Result[Bool, DbError] {
+        val c = self.sources[s].cursor
+        if not self.sources[s].batch.wanted { return self.cursors[c].seek(rowid) }
+        self.sources[s].batch.on = false
+        if not try self.cursors[c]._find(rowid) { return Result.Ok(false) }
+        if not self.cursors[c]._load_rows(self.sources[s].batch, self.cursors[c]._next_step() + 1) { return self.cursors[c].seek(rowid) }
+        self.sources[s].batch.pick_all()
+        self.sources[s].batch.row = 0
+        self.sources[s].batch.next = 1
+        self.sources[s].batch.on = true
+        return Result.Ok(true)
+    }
+
     func _seek(s: Int, rowid: Int) {
+        if self.sources[s].way == 1 {
+            match self._seek_row(s, rowid) {
+                Result.Ok(there) -> { if there { self.sources[s].state = 1 } }
+                Result.Err(e) -> { self.fail(e) }
+            }
+            return
+        }
         match self.cursors[self.sources[s].cursor].seek(rowid) {
             Result.Ok(there) -> { if there { self.sources[s].state = 1 } }
             Result.Err(e) -> { self.fail(e) }
@@ -3581,6 +4466,10 @@ patch object SqliteMachine {
 
     -- Moves source `s` to its next row, before anything is asked of it.
     func _advance(s: Int) -> Bool {
+        if self.sources[s].batch.wanted and (self.sources[s].way == 0 or self.sources[s].way == 2) {
+            val step = self._advance_batch(s)
+            if step >= 0 { return step == 1 }
+        }
         val state = self.sources[s].state
         if state == 2 or self.failed { return false }
         val c = self.sources[s].cursor
@@ -3625,6 +4514,149 @@ patch object SqliteMachine {
 
     -- The next row of source `s` that fits the rows of the sources before
     -- it.
+    -- The next row of a source that is read a leaf at a time: 1 for a row,
+    -- 0 at the end, -1 when the rows of this leaf are read one by one.
+    func _advance_batch(s: Int) -> Int {
+        val c = self.sources[s].cursor
+        while not self.failed {
+            if self.sources[s].batch.on {
+                val next = self.sources[s].batch.next
+                if next < self.sources[s].batch.picked {
+                    self.sources[s].batch.next = next + 1
+                    self.sources[s].batch.row = self.sources[s].batch.pick[next]
+                    return 1
+                }
+                self.sources[s].batch.on = false
+            }
+            if self.sources[s].state == 2 { return 0 }
+            if self.sources[s].state == 1 or self.cursors[c]._inside_leaf() { return -1 }
+            match self.cursors[c]._next_leaf() {
+                Result.Ok(there) -> { if not there { self.sources[s].state = 2 } }
+                Result.Err(e) -> { self.fail(e) }
+            }
+            if self.sources[s].state == 2 or self.failed { return 0 }
+            if not self.cursors[c]._load_leaf(self.sources[s].batch) { return -1 }
+            self.sources[s].batch.pick_all()
+            if self.sources[s].way == 2 {
+                self.sources[s].batch.cut(self.sources[s].stop)
+                if self.sources[s].batch.picked < self.sources[s].batch.count { self.sources[s].state = 2 }
+            }
+            self.sources[s].batch.on = true
+            for i in range(self.sources[s].batch.filters.len()) {
+                if self.sources[s].batch.picked > 0 { self._filter(s, i) }
+            }
+        }
+        return 0
+    }
+
+    -- Keeps the picked rows that filter `i` lets pass.
+    func _filter(s: Int, i: Int) {
+        val f = self.sources[s].batch.filters[i]
+        if f.passes == 8 {
+            self._filter_set(s, f)
+            return
+        }
+        self._eval(f.other)
+        val kind = self.kinds[f.other]
+        if kind == __SQLITE_NULL or self.failed {
+            self.sources[s].batch.picked = 0
+            return
+        }
+        var shape = 2
+        if f.want >= 0 { shape = self.sources[s].batch.shapes[f.want] }
+        if kind == __SQLITE_INT and (shape & ~3) == 0 {
+            self.sources[s].batch.keep_ints(f.want, self.nums[f.other], f.passes)
+            return
+        }
+        if (shape & ~5) == 0 {
+            if kind == __SQLITE_REAL {
+                self.sources[s].batch.keep_reals(f.want, self.reals[f.other], f.passes)
+                return
+            }
+            -- (an integer that a float holds exactly)
+            if kind == __SQLITE_INT and self.nums[f.other] >= -9007199254740992 and self.nums[f.other] <= 9007199254740992 {
+                self.sources[s].batch.keep_reals(f.want, Float(self.nums[f.other]), f.passes)
+                return
+            }
+        }
+        if kind == __SQLITE_TEXT and (shape & ~9) == 0 and f.collation == 0 and f.compare < __SQLITE_AFF_NUMERIC and (f.passes == 2 or f.passes == 5) {
+            val base = self.cursors[self.sources[s].cursor]._leaf_base()
+            self.sources[s].batch.keep_texts(self.pager.mem.view().slice(base, base + self.pager.usable), f.want, self.texts[f.other], f.passes == 2)
+            return
+        }
+        var out = 0
+        for k in range(self.sources[s].batch.picked) {
+            val row = self.sources[s].batch.pick[k]
+            self.sources[s].batch.row = row
+            self._eval_batched(f.column, s)
+            if self.kinds[f.column] == __SQLITE_NULL { continue }
+            val order = self._order_of(f.column, f.column, f.other, f.compare, f.collation)
+            var side = 1
+            if order < 0 { side = 0 }
+            if order > 0 { side = 2 }
+            if (f.passes >> side & 1) == 1 {
+                self.sources[s].batch.pick[out] = row
+                out += 1
+            }
+        }
+        self.sources[s].batch.picked = out
+    }
+
+    -- Keeps the rows whose column is in the rows of a query.
+    func _filter_set(s: Int, f: SqliteFilter) {
+        val p = self.nodes[f.other].b
+        self._keep_set(p, f.compare)
+        if self.failed {
+            self.sources[s].batch.picked = 0
+            return
+        }
+        val whole = f.want < 0 or self.sources[s].batch.shapes[f.want] == 2 and f.compare != __SQLITE_AFF_TEXT
+        var out = 0
+        var found: [Int] = []
+        if whole and f.want >= 0 {
+            found = fill(self.sources[s].batch.picked, -1)
+            val from = f.want * self.sources[s].batch.count
+            self.plans[p].keep.find_ints(self.sources[s].batch.pick.view().slice(0, self.sources[s].batch.picked),
+                self.sources[s].batch.nums.view().slice(from, from + self.sources[s].batch.count), found.view_mut())
+        }
+        for k in range(self.sources[s].batch.picked) {
+            val row = self.sources[s].batch.pick[k]
+            var there = false
+            if found.len() > 0 {
+                there = found[k] >= 0
+            } else {
+                self.sources[s].batch.row = row
+                there = self._truth(f.other) == 1
+            }
+            if there {
+                self.sources[s].batch.pick[out] = row
+                out += 1
+            }
+        }
+        self.sources[s].batch.picked = out
+    }
+
+    -- The value of the column node `n` in the row of the batch.
+    func _eval_batched(n: Int, s: Int) {
+        val row = self.sources[s].batch.row
+        val want = self.nodes[n].c
+        if want < 0 {
+            self._set_int(n, self.sources[s].batch.rowids[row])
+            return
+        }
+        val at = want * self.sources[s].batch.count + row
+        val kind = self.sources[s].batch.kinds[at]
+        self.kinds[n] = kind
+        if kind <= __SQLITE_INT {
+            self.nums[n] = self.sources[s].batch.nums[at]
+        } elif kind == __SQLITE_REAL {
+            self.reals[n] = Float.from_bits(UInt64(__sqlite_bits(self.sources[s].batch.nums[at])))
+        } else {
+            val from = self.cursors[self.sources[s].cursor]._leaf_base() + self.sources[s].batch.nums[at]
+            self.texts[n] = __sqlite_string(self.pager.mem.view().slice(from, from + self.sources[s].batch.sizes[at]))
+        }
+    }
+
     func _step_source(s: Int) -> Bool {
         while self._advance(s) {
             if self._all(s, true) {
@@ -3636,6 +4668,7 @@ patch object SqliteMachine {
         if self.sources[s].left and not self.sources[s].matched and not self.failed {
             self.sources[s].matched = true
             self.sources[s].nulled = true
+            self.sources[s].batch.on = false
             self.sources[s].state = 2
             if self._all(s, false) { return true }
         }
@@ -3650,6 +4683,13 @@ patch object SqliteMachine {
                 if self._truth(self.sources[s].on[i]) != 1 { return false }
             }
         } else {
+            if self.sources[s].batch.on {
+                -- (the filters let the row pass)
+                for i in range(self.sources[s].batch.others.len()) {
+                    if self._truth(self.sources[s].batch.others[i]) != 1 { return false }
+                }
+                return true
+            }
             for i in range(self.sources[s].conditions.len()) {
                 if self._truth(self.sources[s].conditions[i]) != 1 { return false }
             }
@@ -3737,19 +4777,51 @@ patch object SqliteMachine {
             if self.plans[p].order.len() == 0 or self.failed { return }
             self.plans[p].sorted.width = width + self.plans[p].order.len()
             self.plans[p].sorted.clear()
+            val copied = self._sorted_columns(p)
+            -- (with LIMIT no more rows are held than it can ask for)
+            var most = __SQLITE_MOST
+            if self.plans[p].left >= 0 and self.plans[p].left < 4611686018427387904 - self.plans[p].skip { most = self.plans[p].left + self.plans[p].skip }
             while self._next_raw(p) {
+                if self.plans[p].sorted.count / 4 >= max(most, 1024) { self.plans[p].sorted.shorten(width, self.plans[p].order, most) }
                 for i in range(width) { self._push_sorted(p, self.plans[p].results[i]) }
                 for i in range(self.plans[p].order.len()) {
                     self._eval(self.plans[p].order[i].node)
                     self._push_sorted(p, self.plans[p].order[i].node)
                 }
                 self.plans[p].sorted.count += 1
+                if copied.len() > 0 { self._sort_batch(p, copied) }
             }
             if self.failed { return }
             self.plans[p].sorted.sort(width, self.plans[p].order)
         }
         self.plans[p].from_store = true
         self.plans[p].next = 0
+    }
+
+    -- When the results and the terms of ORDER BY are columns of the only
+    -- table, and that is read a leaf at a time: which columns they are, by
+    -- their place in the batch. Else nothing.
+    readonly func _sorted_columns(p: Int) -> [Int] {
+        if self.plans[p].grouped or self.plans[p].distinct or self.plans[p].sources.len() != 1 { return [] }
+        val s = self.plans[p].sources[0]
+        if not self.sources[s].batch.wanted or self.sources[s].left or self.sources[s].batch.others.len() > 0 { return [] }
+        var nodes = self.plans[p].results.copy()
+        for i in range(self.plans[p].order.len()) { nodes.push(self.plans[p].order[i].node) }
+        var out: [Int] = []
+        for n in nodes {
+            if not self._is(n, SqliteOp.Column) or self.nodes[n].a != s { return [] }
+            out.push(self.nodes[n].c)
+        }
+        return out
+    }
+
+    -- The rows of the batch behind the one that was taken.
+    func _sort_batch(p: Int, wants: [Int]) {
+        val s = self.plans[p].sources[0]
+        if not self.sources[s].batch.on { return }
+        val base = self.cursors[self.sources[s].cursor]._leaf_base()
+        self.plans[p].sorted.push_batch(self.sources[s].batch, wants, self.pager.mem.view().slice(base, base + self.pager.usable))
+        self.sources[s].batch.next = self.sources[s].batch.picked
     }
 
     func _push_sorted(p: Int, n: Int) {
@@ -3933,36 +5005,11 @@ patch object SqliteMachine {
         }
         self.plans[p].groups.collations = collations.take()
         self.plans[p].groups.clear()
+        val bulk = self._is_bulk(p)
+        if bulk and self.sources[self.plans[p].sources[0]].batch.counting { self._count_rows(p) }
         while self._join(p) {
-            var group = 0
-            val before = self.plans[p].groups.count
-            if by > 0 {
-                for i in range(by) {
-                    val n = self.plans[p].group[i]
-                    self._eval(n)
-                    self.plans[p].groups.push(self.cell(n))
-                }
-                for i in range(held) { self.plans[p].groups.push(__sqlite_cell_null()) }
-                group = self.plans[p].groups.settle()
-            } elif before == 0 {
-                for i in range(held) { self.plans[p].groups.push(__sqlite_cell_null()) }
-                self.plans[p].groups.count = 1
-            }
-            var take = group == before
-            if take {
-                for i in range(each) { self.plans[p].tallies.push(SqliteTally()) }
-            }
-            for i in range(each) {
-                val n = self.plans[p].aggregates[i]
-                if self._tally(p, group * each + i, n) and n == self.plans[p].witness { take = true }
-            }
-            if take {
-                for i in range(held) {
-                    val n = self.plans[p].readers[i]
-                    self._eval(n)
-                    self.plans[p].groups.set(group, by + i, self.cell(n))
-                }
-            }
+            if bulk and self._group_batch(p) { continue }
+            self._group_row(p)
         }
         if self.failed { return }
         if by == 0 and self.plans[p].groups.count == 0 {
@@ -3972,6 +5019,230 @@ patch object SqliteMachine {
         }
         self.plans[p].groups.sort(0, terms)
         self.plans[p].next = 0
+    }
+
+    -- The group of the row the sources are on; a new one takes its columns
+    -- from this row.
+    func _group_of(p: Int) -> Int {
+        val by = self.plans[p].group.len()
+        val held = self.plans[p].held.len()
+        val before = self.plans[p].groups.count
+        var group = 0
+        if by > 0 {
+            for i in range(by) {
+                val n = self.plans[p].group[i]
+                self._eval(n)
+                self.plans[p].groups.push(self.cell(n))
+            }
+            for i in range(held) { self.plans[p].groups.push(__sqlite_cell_null()) }
+            group = self.plans[p].groups.settle()
+        } elif before == 0 {
+            for i in range(held) { self.plans[p].groups.push(__sqlite_cell_null()) }
+            self.plans[p].groups.count = 1
+        }
+        if group == before {
+            for i in range(self.plans[p].aggregates.len()) { self.plans[p].tallies.push(SqliteTally()) }
+            self._hold_row(p, group)
+        }
+        return group
+    }
+
+    func _hold_row(p: Int, group: Int) {
+        val by = self.plans[p].group.len()
+        for i in range(self.plans[p].held.len()) {
+            val n = self.plans[p].readers[i]
+            self._eval(n)
+            self.plans[p].groups.set(group, by + i, self.cell(n))
+        }
+    }
+
+    -- Adds the row the sources are on to its group.
+    func _group_row(p: Int) {
+        val group = self._group_of(p)
+        val each = self.plans[p].aggregates.len()
+        var best = false
+        for i in range(each) {
+            val n = self.plans[p].aggregates[i]
+            if self._tally(p, group * each + i, n) and n == self.plans[p].witness { best = true }
+        }
+        if best { self._hold_row(p, group) }
+    }
+
+    -- Counts the rows of the only table without going through them.
+    func _count_rows(p: Int) {
+        for n in self.plans[p].conditions {
+            if self._truth(n) != 1 { return }
+        }
+        val s = self.plans[p].sources[0]
+        match self.cursors[self.sources[s].cursor]._count_all() {
+            Result.Ok(rows) -> {
+                if rows > 0 {
+                    val group = self._group_of(p)
+                    for i in range(self.plans[p].aggregates.len()) { self.plans[p].tallies[group + i].count += rows }
+                }
+            }
+            Result.Err(e) -> { self.fail(e) }
+        }
+        self.plans[p].level = -2
+    }
+
+    -- The rows of a batch can be added together: one table, no key or one
+    -- column as the key, and aggregates of columns.
+    readonly func _is_bulk(p: Int) -> Bool {
+        if self.plans[p].sources.len() != 1 or self.plans[p].group.len() > 1 { return false }
+        val s = self.plans[p].sources[0]
+        if not self.sources[s].batch.wanted or self.sources[s].batch.others.len() > 0 or self.sources[s].left { return false }
+        if self.plans[p].witness >= 0 and self.plans[p].held.len() > 0 { return false }
+        for n in self.plans[p].group {
+            if not self._is(n, SqliteOp.Column) or self.nodes[n].a != s { return false }
+        }
+        for n in self.plans[p].aggregates {
+            if self.nodes[n].b >= 0 or self.nodes[n].c == 1 or self.nodes[n].args.len() > 1 { return false }
+            for x in self.nodes[n].args {
+                if not self._is(x, SqliteOp.Column) or self.nodes[x].a != s { return false }
+            }
+            val name = self.nodes[n].text
+            if name != "count" and name != "sum" and name != "total" and name != "avg" and name != "min" and name != "max" { return false }
+        }
+        return true
+    }
+
+    -- Adds the row the source is on and all rows of the batch behind it to
+    -- their groups; false when it cannot, and nothing was done.
+    func _group_batch(p: Int) -> Bool {
+        val s = self.plans[p].sources[0]
+        if not self.sources[s].batch.on { return false }
+        val first = self.sources[s].batch.next - 1
+        val rows = self.sources[s].batch.picked - first
+        val each = self.plans[p].aggregates.len()
+        var slots: [Int] = []
+        if self.plans[p].group.len() > 0 {
+            val key = self.nodes[self.plans[p].group[0]].c
+            if key >= 0 and self.sources[s].batch.shapes[key] != 2 { return false }
+            slots = fill(rows, -1)
+            if key >= 0 {
+                val from = key * self.sources[s].batch.count
+                self.plans[p].groups.find_ints(self.sources[s].batch.pick.view().slice(first, first + rows),
+                    self.sources[s].batch.nums.view().slice(from, from + self.sources[s].batch.count), slots.view_mut())
+            }
+            for k in range(rows) {
+                if slots[k] >= 0 { continue }
+                val row = self.sources[s].batch.pick[first + k]
+                var x = 0
+                if key < 0 {
+                    x = self.sources[s].batch.rowids[row]
+                } else {
+                    x = self.sources[s].batch.nums[key * self.sources[s].batch.count + row]
+                }
+                var group = self.plans[p].groups.find_int(x)
+                if group < 0 {
+                    self.sources[s].batch.row = row
+                    group = self._group_of(p)
+                }
+                slots[k] = group
+            }
+        } elif self.plans[p].groups.count == 0 {
+            val _ = self._group_of(p)
+        }
+        self.sources[s].batch.next = self.sources[s].batch.picked
+        for i in range(each) {
+            val n = self.plans[p].aggregates[i]
+            if self.nodes[n].args.len() == 0 {
+                if slots.len() == 0 { self.plans[p].tallies[i].count += rows } else {
+                    val groups = self.plans[p].groups.count
+                    var counts = fill(groups, 0)
+                    for k in range(rows) { counts[slots[k]] += 1 }
+                    for g in range(groups) {
+                        if counts[g] > 0 { self.plans[p].tallies[g * each + i].count += counts[g] }
+                    }
+                }
+                continue
+            }
+            if self._tally_ints(p, i, n, first, slots) { continue }
+            for k in range(rows) {
+                self.sources[s].batch.row = self.sources[s].batch.pick[first + k]
+                var group = 0
+                if slots.len() > 0 { group = slots[k] }
+                val _ = self._tally(p, group * each + i, n)
+            }
+        }
+        return true
+    }
+
+    -- The sums of the aggregate `i` in the groups that `counts` has are far
+    -- from the ends of the range of Int.
+    readonly func _small_sums(p: Int, i: Int, counts: [Int]) -> Bool {
+        val each = self.plans[p].aggregates.len()
+        for g in range(counts.len()) {
+            if counts[g] == 0 { continue }
+            val sum = self.plans[p].tallies[g * each + i].sum
+            if (sum ^ (sum >> 63)) >= 4611686018427387904 or self.plans[p].tallies[g * each + i].approximate { return false }
+        }
+        return true
+    }
+
+    -- Adds a column of integers to the tallies of the aggregate `i`, which
+    -- is the node `n`: to the only group, or for each row to that in
+    -- `slots`. False when a value or a sum asks for more, and nothing was
+    -- done.
+    func _tally_ints(p: Int, i: Int, n: Int, first: Int, slots: [Int]) -> Bool {
+        val s = self.plans[p].sources[0]
+        val want = self.nodes[self.nodes[n].args[0]].c
+        if want < 0 or (self.sources[s].batch.shapes[want] & ~3) != 0 { return false }
+        val each = self.plans[p].aggregates.len()
+        val name = self.nodes[n].text
+        val lowest = name == "min"
+        val extreme = lowest or name == "max"
+        val from = want * self.sources[s].batch.count
+        val rows = self.sources[s].batch.picked - first
+        if slots.len() > 0 {
+            if extreme { return false }
+            val groups = self.plans[p].groups.count
+            if groups <= 2 * rows {
+                -- few groups: the sums of this batch first
+                var counts = fill(groups, 0)
+                var sums = fill(groups, 0)
+                if __sqlite_fold_groups(self.sources[s].batch.pick.view().slice(first, first + rows),
+                    self.sources[s].batch.kinds.view().slice(from, from + self.sources[s].batch.count),
+                    self.sources[s].batch.nums.view().slice(from, from + self.sources[s].batch.count), slots.view(),
+                    counts.view_mut(), sums.view_mut()) and self._small_sums(p, i, counts) {
+                    for g in range(groups) {
+                        if counts[g] == 0 { continue }
+                        self.plans[p].tallies[g * each + i].count += counts[g]
+                        self.plans[p].tallies[g * each + i].add_whole(sums[g])
+                    }
+                    return true
+                }
+            }
+            for k in range(rows) {
+                val at = from + self.sources[s].batch.pick[first + k]
+                if self.sources[s].batch.kinds[at] == __SQLITE_NULL { continue }
+                val t = slots[k] * each + i
+                self.plans[p].tallies[t].count += 1
+                self.plans[p].tallies[t].add_whole(self.sources[s].batch.nums[at])
+            }
+            return true
+        }
+        if self.plans[p].tallies[i].approximate { return false }
+        val best = self.plans[p].tallies[i].best
+        if extreme and best.kind > __SQLITE_INT { return false }
+        val f = __sqlite_fold(self.sources[s].batch.pick.view().slice(first, first + rows),
+            self.sources[s].batch.kinds.view().slice(from, from + self.sources[s].batch.count),
+            self.sources[s].batch.nums.view().slice(from, from + self.sources[s].batch.count), self.plans[p].tallies[i].sum)
+        if f.count == 0 { return true }
+        if extreme {
+            var x = f.greatest
+            if lowest { x = f.least }
+            if best.kind == __SQLITE_INT {
+                if lowest { x = min(x, best.num) } else { x = max(x, best.num) }
+            }
+            self.plans[p].tallies[i].best = __sqlite_cell_int(x)
+        } else {
+            if f.over { return false }
+            self.plans[p].tallies[i].sum = f.sum
+        }
+        self.plans[p].tallies[i].count += f.count
+        return true
     }
 
     func _next_group(p: Int) -> Bool {
@@ -4234,6 +5505,10 @@ patch object SqliteMachine {
     }
 
     func _eval_column(n: Int, s: Int, i: Int) {
+        if self.sources[s].batch.on {
+            self._eval_batched(n, s)
+            return
+        }
         if self.sources[s].nulled {
             self.kinds[n] = __SQLITE_NULL
             return
@@ -4505,6 +5780,9 @@ patch object SqliteMachine {
     }
 
     -- The value of argument `i`, evaluated.
+    -- Argument `i` of a function whose arguments were evaluated.
+    readonly func _value_of(n: Int, i: Int) -> SqliteCell { return self.cell(self.nodes[n].args[i]) }
+
     func _argument(n: Int, i: Int) -> SqliteCell {
         val x = self.nodes[n].args[i]
         self._eval(x)
@@ -4533,26 +5811,29 @@ patch object SqliteMachine {
             self.set(n, self._argument(n, i))
             return
         }
+        -- (all of them, also when the first is NULL: one may fail)
+        for i in range(count) { self._eval(self.nodes[n].args[i]) }
+        if self.failed { return }
         if f == 11 or f == 12 or f == 21 {
             -- likely, unlikely, likelihood
-            self.set(n, self._argument(n, 0))
+            self.set(n, self._value_of(n, 0))
             return
         }
         if f == 5 {
             -- typeof
             val names = ["null", "integer", "real", "text", "blob"]
-            self._set_text(n, names[Int(self._argument(n, 0).kind)])
+            self._set_text(n, names[Int(self._value_of(n, 0).kind)])
             return
         }
         if f == 8 {
-            self._quote(n, self._argument(n, 0))
+            self._quote(n, self._value_of(n, 0))
             return
         }
         if f == 30 {
             -- char: a NULL is the character 0
             var out = StringBuilder.new()
             for i in range(count) {
-                var c = __sqlite_cell_to_int(self._argument(n, i))
+                var c = __sqlite_cell_to_int(self._value_of(n, i))
                 if c < 0 or c > 1114111 { c = 65533 }
                 __sqlite_push_char(out, c)
             }
@@ -4565,7 +5846,7 @@ patch object SqliteMachine {
             var mark = ""
             var from = 0
             if f == 32 {
-                val c = self._argument(n, 0)
+                val c = self._value_of(n, 0)
                 if c.kind == __SQLITE_NULL {
                     self._set_null(n)
                     return
@@ -4575,7 +5856,7 @@ patch object SqliteMachine {
             }
             var some = false
             for i in range(count - from) {
-                val c = self._argument(n, from + i)
+                val c = self._value_of(n, from + i)
                 if c.kind == __SQLITE_NULL { continue }
                 if some { out.push_str(mark) }
                 out.push_str(__sqlite_cell_string(c))
@@ -4586,16 +5867,16 @@ patch object SqliteMachine {
         }
         if f == 18 {
             -- nullif
-            val x = self._argument(n, 0)
-            val y = self._argument(n, 1)
+            val x = self._value_of(n, 0)
+            val y = self._value_of(n, 1)
             if x.kind != __SQLITE_NULL and __sqlite_cell_order(x, y, max(self.nodes[n].c, 0)) == 0 { self._set_null(n) } else { self.set(n, x) }
             return
         }
         if f == 28 or f == 29 {
             -- min, max
-            var best = self._argument(n, 0)
+            var best = self._value_of(n, 0)
             for i in range(count) {
-                val c = self._argument(n, i)
+                val c = self._value_of(n, i)
                 if c.kind == __SQLITE_NULL {
                     self._set_null(n)
                     return
@@ -4612,7 +5893,7 @@ patch object SqliteMachine {
         }
         -- the rest is NULL when an argument is
         for i in range(count) {
-            if self._argument(n, i).kind == __SQLITE_NULL {
+            if self._value_of(n, i).kind == __SQLITE_NULL {
                 if f == 10 { break }
                 if f == 1 {
                     self._set_text(n, "")
@@ -5191,7 +6472,10 @@ patch object DbStatement {
         self.machine.numbers = p.numbers.copy()
         self.machine.uses = p.uses.copy()
         self.plan = self.machine.plan_query(q, -1, -1)
-        if not self.machine.failed { self.machine.open_keys() }
+        if not self.machine.failed {
+            self.machine.open_keys()
+            self.machine.open_batches()
+        }
         if self.machine.failed { return Result.Err(self.machine.failure) }
         self.schema = self.machine.pager.schema_version
         while self.bound.len() < self.machine.parameters { self.bound.push(DbValue.Null) }
@@ -5262,7 +6546,7 @@ patch object DbStatement {
     -- does; one that was given none is NULL. The statement has to be before
     -- its first row: `reset` brings it there.
     func bind(number: Int, value: DbValue) {
-        assert(number >= 1 and number <= self.bound.len(), "the statement has no parameter {number}")
+        if number < 1 or number > self.bound.len() { assert(false, "the statement has no parameter {number}") }
         assert(not self.machine.running, "DbStatement.bind while the statement runs: reset it first")
         self.bound[number - 1] = value
     }
@@ -5534,7 +6818,7 @@ patch object DbStatement {
 
     func _bind_all(values: [DbValue]) {
         self.reset()
-        assert(values.len() == self.bound.len(), "the statement has {self.bound.len()} parameters and was given {values.len()} values")
+        if values.len() != self.bound.len() { assert(false, "the statement has {self.bound.len()} parameters and was given {values.len()} values") }
         for i in range(values.len()) { self.bound[i] = values[i] }
     }
 }

@@ -16284,8 +16284,10 @@ operators of expressions, `CASE`, `CAST`, `LIKE`, `GLOB`; the aggregates
 
 The values follow SQLite's rules: how a text compares with a number, when a
 sum becomes a float, what a cast makes of a text. An answer that is not
-SQLite's is a bug, with one exception: a name in double quotes that is no
-column is an error, where SQLite takes it for a text.
+SQLite's is a bug, with two exceptions: a name in double quotes that is no
+column is an error, where SQLite takes it for a text; and a text such as
+`'1e210'` is read as the nearest float, where some versions of SQLite give the
+one beside it.
 
 **What is refused,** each by its name: right and full joins, joins in
 parentheses, window functions, recursive `WITH`, table functions, `REGEXP`,
@@ -16302,8 +16304,14 @@ index that holds every column the statement uses is read alone. Every other
 condition is asked of each row, and a join without a condition that can be
 looked up goes through each pair. Tables are joined in the order they are
 written. Indexes with a `WHERE`, indexes of expressions and those of a
-`WITHOUT ROWID` table beside its primary key are not used. `ORDER BY`, `GROUP
-BY`, `DISTINCT` and the subqueries keep their rows in memory. `s.explain()`
+`WITHOUT ROWID` table beside its primary key are not used. A table that is
+gone through whole, or by a range of the rowid, is read a page at a time:
+comparisons of its columns with values, and the aggregates of one table
+without a key or grouped by a column of integers, are then worked out for the
+whole page, which is many times faster than row by row; `WHERE a = 1 AND b <
+?` takes part in it, `WHERE a + 1 = 2` does not. `ORDER BY`, `GROUP BY`,
+`DISTINCT` and the subqueries keep their rows in memory, `ORDER BY` with
+`LIMIT` only about as many as it asks for. `s.explain()`
 says what was chosen; its text is for people, and may change:
 
 ```text
