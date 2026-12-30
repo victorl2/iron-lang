@@ -1224,6 +1224,10 @@ typedef struct {
      * program order only for a receiver the method uses where it lives, so
      * the type checker requires one (E0399). */
     bool               receiver_before_match : 1;
+    /* `T.m(x, a)` on an instance method, set by typecheck.c: args[0] is the
+     * receiver. It is the call `x.m(a)`, and the borrow checker reads it as
+     * that one (iron_borrow_check_cached). */
+    bool               receiver_is_arg : 1;
     /* Keep pointer-aligned fields after the compact flags above. Besides
      * saving tail padding, this preserves the resolver's checked in-place
      * rewrite from Iron_EnumConstruct as these nodes gain flags. */
