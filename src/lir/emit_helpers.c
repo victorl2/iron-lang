@@ -6501,7 +6501,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     shfree(ctx->indirect_variants);
     shfree(ctx->emitted_unions);
     shfree(ctx->emitted_structs);
-    hmfree(ctx->layout_overrides);
+    shfree(ctx->layout_overrides);
     shfree(ctx->iface_unordered_lit);
     shfree(ctx->iface_ordered_lit);
     shfree(ctx->iface_order_used);

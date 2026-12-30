@@ -25,11 +25,13 @@ tests/integration/c_cache_smoke.sh 3
 tests/integration/cli_args_smoke.sh 3
 tests/integration/debug/debug_panic_smoke.sh 1
 tests/integration/debug/test_dap_setup.py 1
+tests/integration/filehandle_locks/run.py 1
 tests/integration/foreign_callbacks/adapter.c 2
 tests/integration/ml/data_workers.iron 3
 tests/integration/os_failure/process.iron 1
 tests/integration/os_failure_convention.sh 1
 tests/integration/schedule_seed.py 2
+tests/integration/sqlite/sqlite_read.py 1
 tests/integration/task_group.py 6
 tests/integration/time_failure/signal_awake.iron 1
 tests/integration/time_failure/sleep_signal.iron 6
@@ -48,6 +50,9 @@ tests/integration/v4/regressions/task_handle_end_once.iron 3
 tests/integration/v4/regressions/task_handle_end_waits.iron 2
 tests/integration/v4/regressions/websocket_close_wakes_receive.iron 1
 tests/integration/v4-fail/regressions/stdlib_float_to_int_arg.iron 2
+tests/integration/virtual_tasks/files.iron 1
+tests/integration/virtual_tasks/sockets.iron 5
+tests/integration/virtual_tasks.py 11
 tests/leaks/leak_gen.py 2
 tests/leaks/leak_modules.py 12
 tests/lsp/invariant/test_crash_dump_written.sh 4
