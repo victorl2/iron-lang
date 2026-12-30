@@ -49,10 +49,9 @@ void iron_borrow_call_reads(const Iron_BorrowSummaries *table, const Iron_Node *
 /* Is it known that the call writes no object through a handle in what it is
  * given, beyond the handle that an argument is (#3872)? */
 bool iron_borrow_call_leaves_shared(const Iron_BorrowSummaries *table, const Iron_Node *call);
-/* `xs.forEach(f)`, `map`, `filter`, `reduce` with functions that are named:
- * does none of them write through a handle it is given? Then the call writes
- * nothing the elements reach (#3897). */
-bool iron_borrow_stage_leaves_shared(const Iron_BorrowSummaries *table, const Iron_MethodCallExpr *call);
+/* The same of the function `f`, by its summary: that has nothing of what the
+ * code it does not name does (a `drop` block, a `hash`). */
+bool iron_borrow_function_leaves_shared(const Iron_BorrowSummaries *table, const Iron_Node *f);
 /* The type at the end of a way that names each step; NULL when the types
  * do not show it. */
 const Iron_Type *iron_borrow_way_type(const Iron_Type *t, const char *way);

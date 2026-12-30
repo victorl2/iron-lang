@@ -132,6 +132,24 @@ CAPTURED = HEAD + '''func main() {
     println("{await t}")
 }
 '''
+# What the function does with the object is done by a block or a method that the
+# code does not name. (`o` is captured, so no summary answers for it.)
+def hidden_of(head, use, element='o', kind='shared Acc', beside='o.v += 1'):
+    return (HEAD + head + 'func g(a: ' + kind + ') {\n    ' + use + '\n}\nfunc main() {\n    val o = shared Acc(1)\n'
+            '    val xs = [' + element + ']\n    val t = spawn("t") {\n        xs.forEach(g)\n        return 1\n    }\n'
+            '    for i in range(200000) { ' + beside + ' }\n    println("{await t} {o.v}")\n}\n')
+
+
+BLOCK = 'object Has {\n    val a: shared Acc\n    init(a: shared Acc) { self.a = a }\n    %s\n}\n'
+READS = '{ if self.a.v == -1 { println("x") } }'
+KEY = '''object Key impl Hashable {
+    val a: shared Acc
+    init(a: shared Acc) { self.a = a }
+    pure func hash() -> Int { return self.a.v }
+    pure func equals(other: Hashable) -> Bool { return false }
+}
+'''
+LOCK = 'shared Mutex[shared Acc]'
 # Outside the table: (the program, is it a race?)
 MORE = {
     # The object is new and the function is what gives it to the global.
@@ -165,6 +183,17 @@ MORE = {
     'idle': (more_of('xs.forEach(idle)', head='func idle(a: shared Acc) {}\n', beside='bump()'), False),
     'idle_filter': (more_of('val r = xs.filter(idle)\nsum_of(r)', head='func idle(a: shared Acc) -> Bool { return true }\n'
                             'func sum_of(l: [shared Acc]) { for a in l { up(a) } }\n'), True),
+    'text': (more_of('xs.forEach(say)', head='func say(a: shared Acc) { println("{a.v}") }\n', beside='bump()'), True),
+    'drop_in_function': (hidden_of(BLOCK % ('drop ' + READS), 'val z = Has(a)'), True),
+    'drop_in_channel': (hidden_of(BLOCK % 'drop { self.a.v += 1 }', 'val c = Channel[Has](1)\n    c.send(Has(a))'), True),
+    'drop_in_lock': (hidden_of(BLOCK % 'drop { self.a.v += 1 }',
+                               'val m = Mutex[Has](Has(shared Acc(2)))\n    m.lock().set(Has(a))'), True),
+    'copy_in_function': (hidden_of(BLOCK % ('copy ' + READS), 'val z = a.copy()', 'Has(o)', 'Has'), True),
+    'hash_in_function': (hidden_of(KEY, 'var s = Set[Key]()\n    s.add(Key(a))'), True),
+    'lock_only': (hidden_of('', 'val k = a.lock()', 'shared Mutex[shared Acc](o)', LOCK), False),
+    'lock_replaced': (hidden_of('', 'a.lock().set(shared Acc(2))', 'shared Mutex[shared Acc](shared Acc(4))', LOCK,
+                                'val k = xs[0].lock()\n        k.get().v += 1'), False),
+    'lock_beside': (hidden_of('', 'a.lock().get().v += 1', 'shared Mutex[shared Acc](o)', LOCK), True),
     # A lambda is read where it is written.
     'lambda': (more_of('xs.forEach(func(a: shared Acc) { up(a) })'), True),
     'lambda_read': (more_of('xs.forEach(func(a: shared Acc) { look(a) })'), False),
