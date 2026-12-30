@@ -18830,11 +18830,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                             ? ctx->range_block_end : ctx->range_facts);
                 shfree(ctx->narrowed);
                 ctx->narrowed = saved;
-                narrowing_reapply_kills(ctx, if_kill_mark);
-                /* The rest of the chain runs only when this branch did
-                 * not: what the branch assigned still holds the value it
-                 * had. (The end of the chain ends what any branch
-                 * assigned, and joins what the branches knew.) */
+                /* The next condition follows this condition, never this
+                 * body. Its calls and assignments still count at the join. */
                 ctx->range_facts = saved_ranges;
                 if (track_init) {
                     post[branch_idx++] = ctx->unassigned_fields;
@@ -19317,6 +19314,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
              * them passed as stored on every path, #3241.) */
             InitUnassignedEntry *arm_start = ctx->unassigned_fields;
             InitUnassignedEntry *arm_ends = NULL;
+            int arm_mark = narrowing_mark(ctx);
             if (arm_start) sh_new_strdup(arm_ends);
             for (int i = 0; i <= ms->case_count; i++) {
                 Iron_Node *arm = i < ms->case_count ? ms->cases[i] : ms->else_body;
@@ -19326,9 +19324,18 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 }
                 if (!arm) continue;
                 if (arm_start) init_unassigned_clone(&ctx->unassigned_fields, arm_start);
+                /* Each arm starts after the subject, including the else.
+                 * No arm sees the writes of an earlier one (#2352). */
+                NarrowEntry *before_arm = ctx->narrowed;
+                RangeFact *before_ranges = ctx->range_facts;
+                ctx->narrowed = narrowing_copy(ctx);
                 check_stmt(ctx, arm);
+                shfree(ctx->narrowed);
+                ctx->narrowed = before_arm;
+                ctx->range_facts = before_ranges;
                 if (arm_start) init_unassigned_join(&arm_ends, ctx->unassigned_fields);
             }
+            narrowing_reapply_kills(ctx, arm_mark);
             if (arm_start) {
                 shfree(arm_start);
                 ctx->unassigned_fields = arm_ends;
