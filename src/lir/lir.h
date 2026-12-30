@@ -1182,8 +1182,12 @@ struct IronLIR_Module {
     struct { char *key; uint8_t value; } *user_glue;
     bool               user_glue_known;
     /* A `drop` block may run while the globals are released: the program
-     * has one, or this is a library, whose program may (#2831). */
+     * has one, or this is a library, whose program may (#2831), or a
+     * library it uses may (#3220). */
     bool               ends_run_code;
+    /* One may run after all the globals of this build were released: it
+     * uses a library, or is one. */
+    bool               ends_before_others;
     /* The objects that are an implementor of an interface or lie in the
      * bytes of one, and the other objects the module declares, by
      * declaration (stb_ds maps), for shared_change.c (#2490). Found when
