@@ -223,8 +223,8 @@ typedef struct {
     int           next_type_tag;                 /* starts at 1 */
     int           indent;
 
-    /* Optimization info from iron_lir_optimize() -- carries array_param_modes,
-     * revoked_fill_ids, and per-function tracking maps (stack_array_ids,
+    /* Optimization info from iron_lir_optimize() -- carries array_param_modes
+     * and per-function tracking maps (stack_array_ids,
      * heap_array_ids, escaped_heap_ids) that are reset per function. */
     IronLIR_OptimizeInfo *opt_info;
 
