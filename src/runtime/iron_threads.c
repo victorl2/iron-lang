@@ -2226,6 +2226,36 @@ bool Iron_channel_next(Iron_Channel *ch, void *out) {
     return channel_take(ch, out, "an item in an empty channel (next)");
 }
 
+/* An item or a close can win the race with the timer. Test the queue with
+ * the lock held even on expiry. A wakeup with nothing to take (another
+ * reader got there first) does not start the timeout over. */
+bool Iron_channel_recv_timeout(Iron_Channel *ch, void *out, int64_t ms) {
+    if (!ch) channel_gone("recv_timeout");
+    uint64_t start = ms > 0 ? Iron_monotonic_now_ms() : 0;
+    IRON_MUTEX_LOCK(ch->lock);
+    while (ch->count == 0 && !ch->closed && ms > 0) {
+        uint64_t gone = Iron_monotonic_now_ms() - start;
+        if (gone >= (uint64_t)ms) break;
+        int64_t left = ms - (int64_t)gone;
+        iron_sched_why("an item in an empty channel (recv_timeout)", NULL);
+        ch->receivers++;
+        int rc = iron_cond_timedwait_ms(&ch->not_empty, &ch->lock,
+                                        left > INT_MAX ? INT_MAX : (int)left);
+        ch->receivers--;
+        if (rc == IRON_TIMEDWAIT_EXPIRED && left <= INT_MAX) break;
+        if (rc == IRON_TIMEDWAIT_ERROR) {
+            IRON_MUTEX_UNLOCK(ch->lock);
+            fprintf(stderr, "iron: panic: recv_timeout could not wait on the channel\n");
+            abort();
+        }
+    }
+    bool got = ch->count > 0;
+    bool stop = got ? channel_pop(ch, out) : ch->closed && channel_ended(ch);
+    IRON_MUTEX_UNLOCK(ch->lock);
+    if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
+    return got;
+}
+
 /* Every one that waits looks again: a receiver finds the end once the items
  * are gone, and a sender that its item has no place to go to. */
 void Iron_channel_close(Iron_Channel *ch) {

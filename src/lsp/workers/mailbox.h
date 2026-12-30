@@ -14,7 +14,7 @@
  *   - SHUTDOWN        : set-and-stick. Never coalesced with lower prio.
  *   - (reserved)      : future (hover/definition queues).
  *
- * Dequeue priority: SHUTDOWN > PULL_DIAGNOSTIC > COMPILE.
+ * Dequeue priority: SHUTDOWN > due COMPILE > PULL_DIAGNOSTIC.
  *
  * Thread discipline: the MAILBOX is multi-producer (didChange handlers
  * on the dispatcher thread, the SIGABRT recovery branch via its
@@ -22,10 +22,9 @@
  * queue; we don't reach mailbox from signal context), single-consumer
  * (the doc's ASTWorker). Internal mutex + condvar coordinate wakeups.
  *
- * Debounce: the worker calls ilsp_mailbox_timedwait_ms() AFTER draining
- * a COMPILE message to sleep up to 250 ms for follow-up posts; if a new
- * post arrives, timedwait returns IRON_TIMEDWAIT_OK and the worker
- * re-drains, picking up the coalesced newest version. */
+ * Debounce: keep the latest COMPILE until 150 ms after the last post
+ * or 600 ms after the first, whichever comes first. A pull during the
+ * wait is ready immediately and leaves both deadlines unchanged. */
 
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -82,13 +81,6 @@ void ilsp_mailbox_post_shutdown(IronLsp_Mailbox *m);
  * is available; returns the highest-priority slot and clears it. Never
  * returns kind==NONE (it blocks). */
 IronLsp_MailboxMsg ilsp_mailbox_dequeue(IronLsp_Mailbox *m);
-
-/* Timed wait. Returns IRON_TIMEDWAIT_OK (0) if a new post arrived before
- * timeout, IRON_TIMEDWAIT_EXPIRED (1) on timeout, -1 on error. The
- * worker uses this for debounce: after dequeuing a COMPILE it
- * timedwait_ms(250) to give clients a chance to coalesce; OK return ->
- * re-dequeue; EXPIRED -> run the compile. */
-int ilsp_mailbox_timedwait_ms(IronLsp_Mailbox *m, int timeout_ms);
 
 /* Inspect whether a SHUTDOWN is pending without consuming it. Safe to
  * call without the lock (uses an atomic read). */

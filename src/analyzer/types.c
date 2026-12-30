@@ -960,14 +960,18 @@ void iron_type_set_program(const void *program) {
     iface_cache_forget();
 }
 
-/* The types on the way down to the one a walk is in. */
-typedef struct TypePath {
-    const Iron_Type       *type;
-    const struct TypePath *up;
-} TypePath;
+/* All visits in a walk answer the same question. In particular an
+ * interface in a held value asks about its implementors by value, even
+ * if we reached the interface through a container. That question starts
+ * a separate walk (iface_nocopy_cached). */
+typedef struct {
+    Iron_TypeSeen seen;
+    bool include_handles;
+    int through_containers;
+    bool in_impl;
+} NocopyWalk;
 
-static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
-                                    bool include_handles, int through_containers);
+static const Iron_Type *nocopy_part(const Iron_Type *t, NocopyWalk *walk);
 
 static bool object_names_iface(const Iron_ObjectDecl *od, const char *iface) {
     for (int j = 0; j < od->implements_count; j++)
@@ -1083,8 +1087,7 @@ bool iron_type_may_hold_list_of(const Iron_Type *t, const Iron_Type *elem) {
  * on a patch of it, in this program or a module it imports) that is or
  * holds a nocopy part; NULL when none does. */
 static const Iron_ObjectDecl *iface_nocopy_impl(const Iron_InterfaceDecl *iface,
-                                                const TypePath *up,
-                                                const Iron_Type **part, int through_containers) {
+                                               NocopyWalk *walk) {
     const Iron_Program *p = g_impl_program;
     if (!p || !iface || !iface->name) return NULL;
     int n = p->decl_count + p->prelude_decl_count;
@@ -1100,14 +1103,19 @@ static const Iron_ObjectDecl *iface_nocopy_impl(const Iron_InterfaceDecl *iface,
         memset(&probe, 0, sizeof(probe));
         probe.kind = IRON_TYPE_OBJECT;
         probe.object.decl = (Iron_ObjectDecl *)od;
-        const Iron_Type *r = od->is_nocopy ? NULL
-                           : nocopy_part(&probe, up, false, through_containers);
-        if (od->is_nocopy || r) {
-            if (part) *part = r;
-            return od;
-        }
+        if (od->is_nocopy || nocopy_part(&probe, walk)) return od;
     }
     return NULL;
+}
+
+/* A cached answer must cover the whole interface. Do not inherit visited
+ * types from the path that asked, or cache a partial answer inside a cycle. */
+static const Iron_ObjectDecl *iface_nocopy_walk(const Iron_InterfaceDecl *iface, int level) {
+    NocopyWalk walk = { .through_containers = level, .in_impl = true };
+    iron_seen_enter(&walk.seen, iface);
+    const Iron_ObjectDecl *r = iface_nocopy_impl(iface, &walk);
+    iron_seen_free(&walk.seen);
+    return r;
 }
 
 /* The answer per interface, for the declarations as they are: a generic
@@ -1128,8 +1136,7 @@ static void iface_cache_forget(void) {
     g_iface_cache_decls = 0;
 }
 
-static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *iface,
-                                                  const TypePath *up) {
+static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *iface) {
     const Iron_Program *p = g_impl_program;
     if (!p) return NULL;
     int n = p->decl_count + p->prelude_decl_count;
@@ -1140,7 +1147,7 @@ static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *ifac
     }
     for (size_t i = 0; i < g_iface_cache_n; i++)
         if (g_iface_cache[i].key == iface) return g_iface_cache[i].value;
-    const Iron_ObjectDecl *r = iface_nocopy_impl(iface, up, NULL, 0);
+    const Iron_ObjectDecl *r = iface_nocopy_walk(iface, 0);
     if (g_iface_cache_n == g_iface_cache_cap) {
         size_t cap = g_iface_cache_cap ? g_iface_cache_cap * 2 : 16;
         IfaceNocopyEntry *grown = realloc(g_iface_cache, cap * sizeof(*grown));
@@ -1156,14 +1163,12 @@ static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *ifac
 
 const struct Iron_ObjectDecl *iron_type_iface_nocopy_impl(const Iron_Type *iface) {
     if (!iface || iface->kind != IRON_TYPE_INTERFACE) return NULL;
-    TypePath here = { iface, NULL };
-    return iface_nocopy_cached(iface->interface.decl, &here);
+    return iface_nocopy_cached(iface->interface.decl);
 }
 
 const struct Iron_ObjectDecl *iron_type_iface_keeping_impl(const Iron_Type *iface) {
     if (!iface || iface->kind != IRON_TYPE_INTERFACE) return NULL;
-    TypePath here = { iface, NULL };
-    return iface_nocopy_impl(iface->interface.decl, &here, NULL, 2);
+    return iface_nocopy_walk(iface->interface.decl, 2);
 }
 
 const Iron_Type *iron_type_arena(const Iron_Type *t) {
@@ -1182,24 +1187,22 @@ const Iron_Type *iron_type_arena(const Iron_Type *t) {
  * implementors is or holds one (#1341): its values are move-only. The
  * parameter ABI (include_handles, iron_type_lent_part) leaves interfaces
  * out: an interface parameter stays a value the callee does not drop. */
-static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
-                                    bool include_handles, int through_containers) {
+static const Iron_Type *nocopy_part(const Iron_Type *t, NocopyWalk *walk) {
     if (!t) return NULL;
-    /* Recursive aggregate types are graphs, not trees.  The old depth limit
-     * expanded every payload branch before reaching depth 16, making enums
-     * such as A(T,T) / B(T,T) exponential. */
-    for (const TypePath *p = up; p; p = p->up)
-        if (p->type == t) return NULL;
-    TypePath here = { t, up };
+    /* A tuple can share its children too. Keep the recursion guard for
+     * wrappers that have no declaration of their own. */
+    if (t->kind == IRON_TYPE_TUPLE || t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_ARRAY) {
+        if (!iron_seen_enter(&walk->seen, t)) return NULL;
+    } else if (!iron_type_enter(&walk->seen, t)) return NULL;
     switch ((int)t->kind) {
         case IRON_TYPE_NULLABLE:
-            return nocopy_part(t->nullable.inner, &here, include_handles, through_containers);
+            return nocopy_part(t->nullable.inner, walk);
         case IRON_TYPE_ARRAY:
-            if (t->array.size < 0 && !t->array.is_bounded && !through_containers) return NULL;
-            return nocopy_part(t->array.elem, &here, include_handles, through_containers);
+            if (t->array.size < 0 && !t->array.is_bounded && !walk->through_containers) return NULL;
+            return nocopy_part(t->array.elem, walk);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++) {
-                const Iron_Type *r = nocopy_part(t->tuple.elem_types[i], &here, include_handles, through_containers);
+                const Iron_Type *r = nocopy_part(t->tuple.elem_types[i], walk);
                 if (r) return r;
             }
             return NULL;
@@ -1210,7 +1213,7 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
                 for (int k = 0; k < ev->payload_count; k++) {
                     const Iron_Type *r =
-                        nocopy_part(t->enu.variant_payload_types[v][k], &here, include_handles, through_containers);
+                        nocopy_part(t->enu.variant_payload_types[v][k], walk);
                     if (r) return r;
                 }
             }
@@ -1219,12 +1222,10 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
             if (!t->object.decl) return NULL;
             Iron_ObjectDecl *od = t->object.decl;
             if (od->is_nocopy) return t;
-            if (through_containers && t->object.elem && od->name &&
+            if (walk->through_containers && t->object.elem && od->name &&
                 (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0)) {
-                const Iron_Type *r = nocopy_part(t->object.elem, &here,
-                                                 include_handles, through_containers);
-                return r ? r : nocopy_part(t->object.elem2, &here,
-                                           include_handles, through_containers);
+                const Iron_Type *r = nocopy_part(t->object.elem, walk);
+                return r ? r : nocopy_part(t->object.elem2, walk);
             }
             for (int i = 0; i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
@@ -1232,31 +1233,28 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
                  * owner, as one that holds a lock has (#1872). */
                 const Iron_Type *r = f ? iron_type_arena(f->resolved_type) : NULL;
                 if (r) return r;
-                r = f ? nocopy_part(f->resolved_type, &here, include_handles,
-                                    through_containers) : NULL;
+                r = f ? nocopy_part(f->resolved_type, walk) : NULL;
                 if (r) return r;
             }
             return NULL;
         }
-        case IRON_TYPE_INTERFACE: {
-            if (include_handles || !t->interface.decl) return NULL;
-            bool nested = false;
-            for (const TypePath *p = up; p; p = p->up)
-                if (p->type->kind == IRON_TYPE_INTERFACE) {
-                    if (p->type->interface.decl == t->interface.decl) return NULL;
-                    nested = true;
-                }
-            /* (level 2: an implementor that keeps the part in a list, a
-             * map or a set counts as well, #2400; not cached, the cache
-             * answers for the part held by value) */
-            if (nested || through_containers == 2)
-                return iface_nocopy_impl(t->interface.decl, &here, NULL,
-                                         through_containers == 2 ? 2 : 0) ? t : NULL;
-            return iface_nocopy_cached(t->interface.decl, &here) ? t : NULL;
-        }
+        case IRON_TYPE_INTERFACE:
+            if (walk->include_handles || !t->interface.decl) return NULL;
+            /* Level 2 follows containers in implementors too (#2400).
+             * Only the by-value answer belongs in the cache. */
+            if (walk->in_impl || walk->through_containers == 2)
+                return iface_nocopy_impl(t->interface.decl, walk) ? t : NULL;
+            return iface_nocopy_cached(t->interface.decl) ? t : NULL;
         default:
             return NULL;
     }
+}
+
+static const Iron_Type *find_nocopy_part(const Iron_Type *t, bool include_handles, int level) {
+    NocopyWalk walk = { .include_handles = include_handles, .through_containers = level };
+    const Iron_Type *r = nocopy_part(t, &walk);
+    iron_seen_free(&walk.seen);
+    return r;
 }
 
 /* A type that holds an interface value by value (an object field, a tuple
@@ -1704,15 +1702,15 @@ bool iron_type_reaches_builder(const Iron_Type *t) {
 }
 
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t) {
-    return nocopy_part(t, NULL, false, 0);
+    return find_nocopy_part(t, false, 0);
 }
 
 const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t) {
-    return nocopy_part(t, NULL, false, 1);
+    return find_nocopy_part(t, false, 1);
 }
 
 const Iron_Type *iron_type_kept_nocopy_part(const Iron_Type *t) {
-    return nocopy_part(t, NULL, false, 2);
+    return find_nocopy_part(t, false, 2);
 }
 
 bool iron_type_name_is_runtime_provided(const char *name) {
@@ -1755,7 +1753,7 @@ bool iron_type_has_columns(const Iron_Type *e) {
 /* Reference-counted resource handles also lend at a parameter boundary.
  * Their separate closure-capture convention retains a handle instead. */
 const Iron_Type *iron_type_lent_part(const Iron_Type *t) {
-    return nocopy_part(t, NULL, true, 0);
+    return find_nocopy_part(t, true, 0);
 }
 
 bool iron_type_lends_plain(const Iron_Type *t) {
