@@ -95,10 +95,16 @@ if [ ! -f "$work/builtins/lib/linux/libclang_rt.builtins-$arch.a" ] && \
    [ ! -f "$work/builtins/lib/$triple/libclang_rt.builtins.a" ]; then
     echo "== compiler-rt builtins $llvm for $triple"
     src=${LLVM_SRC:-$work/llvm-project}
+    # Standalone compiler-rt needs LLVM's own CMake modules when there is
+    # no installed LLVM package. Refresh an older sparse tree we created,
+    # but never change the checkout a caller supplies through LLVM_SRC.
     if [ ! -d "$src/compiler-rt" ]; then
         git clone --depth 1 --branch "llvmorg-$llvm" --filter=blob:none --sparse \
             https://github.com/llvm/llvm-project.git "$src" >/dev/null 2>&1
-        ( cd "$src" && git sparse-checkout set compiler-rt cmake third-party >/dev/null 2>&1 )
+    fi
+    if [ ! -d "$src/compiler-rt" ] ||
+       { [ -z "${LLVM_SRC:-}" ] && [ ! -d "$src/llvm/cmake/modules" ]; }; then
+        ( cd "$src" && git sparse-checkout set compiler-rt cmake third-party llvm/cmake/modules )
     fi
     cmake -S "$src/compiler-rt/lib/builtins" -B "$work/builtins-build" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
