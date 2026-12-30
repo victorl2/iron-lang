@@ -1733,7 +1733,7 @@ static bool task_set_name(const char *name) {
 
 /* ── What a task keeps under a name ──────────────────────────────────────── */
 
-void *iron_task_slot(IronTaskSlot *slot, size_t size) {
+void *iron_task_slot_make(IronTaskSlot *slot, size_t size) {
     static _Atomic uint32_t used;
     uint32_t i = atomic_load_explicit(&slot->index, memory_order_acquire);
     if (__builtin_expect(i == 0, 0)) {

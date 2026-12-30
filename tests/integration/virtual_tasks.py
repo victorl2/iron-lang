@@ -622,6 +622,28 @@ def sockets(under, flags, carriers, command=(), times=1):
                 check(f"{exe} on {n}, run {i}", got == (0, out, ""), str(got))
 
 
+FILES_OUT = """files 1240
+names 30
+answers 300
+holds 200, late too late in pool, next 200
+last 200, closed 8
+served 303
+"""
+
+
+def files(under, flags, carriers, command=()):
+    """Files, names and the shared connections of an HTTP client."""
+    source = (tests / "integration/virtual_tasks/files.iron").read_text()
+    for mode in ("threads", "virtual") if not flags and not command else ("virtual",):
+        exe = f"files_{mode}_{under.replace(' ', '_')}"
+        ok, log = build(exe, source, mode, flags)
+        check(f"{exe} builds", ok, log)
+        for n in carriers if ok and mode == "virtual" else ("1",) if ok else ():
+            os.makedirs("some_files", exist_ok=True)
+            got = run([*command, f"./{exe}", "some_files"], IRON_CARRIERS=n)
+            check(f"{exe} on {n}", got == (0, FILES_OUT, ""), str(got))
+
+
 def switch():
     ok, log = build("odd", "func main() {}\n", "green")
     check("another value is refused", not ok and "'threads' (the default) or 'virtual'" in log, log)
@@ -659,16 +681,19 @@ def sanitized():
             check("kept has no race", got == (0, KEPT_OUT, ""), str(got))
         reads("the thread sanitizer", tsan)
         sockets("the thread sanitizer", tsan, ("2", "8"))
+        files("the thread sanitizer", tsan, ("2", "8"))
     ok, log = build("kept_asan", KEPT, "virtual", "-fsanitize=address -g -O1")
     if ok:
         got = run(["./kept_asan"], IRON_CARRIERS="4")
         check("kept under the address sanitizer", got == (0, KEPT_OUT, ""), str(got))
         reads("the address sanitizer", "-fsanitize=address -g -O1")
         sockets("the address sanitizer", "-fsanitize=address -g -O1", ("4",))
+        files("the address sanitizer", "-fsanitize=address -g -O1", ("4",))
     if shutil.which("valgrind"):
         got = run(["valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full", "./kept_virtual"], IRON_CARRIERS="4")
         check("kept under valgrind", got == (0, KEPT_OUT, ""), str(got))
         sockets("valgrind", "", ("4",), ("valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full"))
+        files("valgrind", "", ("4",), ("valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full"))
         got = run(["valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full", "./ending_virtual"], IRON_CARRIERS="4")
         check("ending under valgrind", got == (0, ENDING_OUT, ""), str(got))
 
@@ -684,6 +709,7 @@ with tempfile.TemporaryDirectory(prefix="iron-virtual-tasks-") as work:
     over_and_over()
     reads("as it is", "")
     sockets("as it is", "", ("1", "2", "16"), times=5)
+    files("as it is", "", ("1", "2", "16"))
     switch()
     schedules()
     sanitized()

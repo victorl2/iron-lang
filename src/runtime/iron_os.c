@@ -402,7 +402,13 @@ Iron_String Iron_filehandle__error_message(void) {
 
 static void fh_register(int fd, int mode, const char *path, size_t len);
 
+/* The functions of file handles that go to the disk (iron_task_locals.h). */
+#ifndef IRON_TASKS_VIRTUAL
+#define IRON_MAY_BLOCK
+#endif
+
 int iron_filehandle_open(const char *path, size_t len, int mode) {
+    IRON_MAY_BLOCK
     if (!path || len == 0 || memchr(path, '\0', len) != NULL ||
         mode < IRON_FH_READ || mode > IRON_FH_READ_WRITE) {
         iron_io_error_set(IRON_ERR_IO_INVALID_ARGUMENT, 0, 0);
@@ -597,6 +603,7 @@ int64_t Iron_filehandle__open_fd(Iron_String path, int64_t mode) {
  * `forget`, the handle is going away too: nothing will ask for the path
  * of this stamp again. */
 static void fh_close(int fd, int64_t stamp, bool forget) {
+    IRON_MAY_BLOCK
     if (fd < 0 || stamp == 0) return;
     bool owned = false;
     char *path = NULL;
@@ -767,6 +774,7 @@ static void fh_fail(int saved, int64_t count) {
  * it is not negative (without moving the position). Returns the bytes
  * read, 0 at the end, -1 with errno set. */
 static int64_t fh_read_some(int fd, char *into, size_t room, int64_t offset) {
+    IRON_MAY_BLOCK
 #ifdef _WIN32
     unsigned int ask = room > (size_t)(1u << 30) ? (1u << 30) : (unsigned int)room;
     if (offset < 0) return (int64_t)_read(fd, into, ask);
@@ -978,6 +986,7 @@ static int64_t fh_write(int64_t fd64, int64_t stamp, int64_t offset, Iron_String
 }
 
 static int64_t fh_write_open(int fd, int64_t offset, Iron_String data) {
+    IRON_MAY_BLOCK
     const char *bytes = iron_string_cstr(&data);
     size_t length = iron_string_byte_len(&data);
     size_t done = 0;
@@ -1043,6 +1052,7 @@ int64_t Iron_filehandle__write_at(int64_t fd, int64_t stamp, int64_t offset,
  * macOS's fsync leaves them in the drive's cache; F_FULLFSYNC is the call
  * that waits for the drive, where the file system has it. */
 int64_t Iron_filehandle__sync(int64_t fd64, int64_t stamp) {
+    IRON_MAY_BLOCK
     int fd;
     if (!fh_begin(fd64, stamp, FH_NEED_NOTHING, &fd, NULL)) return iron_io_error_code();
     int result;
@@ -1063,6 +1073,7 @@ int64_t Iron_filehandle__sync(int64_t fd64, int64_t stamp) {
 /* truncate: the file is `size` bytes long afterwards; what is added reads
  * as zero bytes. The position does not move. */
 int64_t Iron_filehandle__truncate(int64_t fd64, int64_t stamp, int64_t size) {
+    IRON_MAY_BLOCK
     if (size < 0) iron_panic_filehandle_argument("truncate", "size", size);
     int fd;
     if (!fh_begin(fd64, stamp, FH_NEED_WRITE, &fd, NULL)) return iron_io_error_code();

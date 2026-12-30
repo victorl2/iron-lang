@@ -23,7 +23,7 @@ promised about tasks, locks, channels, guards and stops holds in both.
 
 | Waits that let another task run | Waits that keep the OS thread |
 |---|---|
-| channels, `Mutex`, `RWLock`, `await`, groups, `Time.sleep`; connect, accept, read and write of a socket, `NetPoller.wait`, and TLS, WebSocket, MySQL and the HTTP server above them | files, name lookup, C functions; the HTTP client's wait for a request of its pool |
+| channels, `Mutex`, `RWLock`, `await`, groups, `Time.sleep`; connect, accept, read and write of a socket, `NetPoller.wait`, and TLS, WebSocket, MySQL, the HTTP server and the HTTP client above them | files, name lookup, C functions: another OS thread takes the ready tasks over |
 
 An import of `ml` is refused: libtorch keeps state for each OS thread.
 
@@ -54,7 +54,9 @@ An import of `ml` is refused: libtorch keeps state for each OS thread.
   on a count of the reports. Up to two idle carriers sleep in the set instead
   of on their own; carriers between two tasks look into it every 10 us or so,
   and the monitor does when all are busy. A close, and a group that is asked to
-  stop, wake the task themselves, so its wait is not cut into slices. Under a
+  stop, wake the task themselves, so its wait is not cut into slices. While
+  another carrier is idle, a task first sleeps up to a millisecond in `poll`
+  itself, which saves a round through the set when the answer comes soon. Under a
   schedule, on other OS threads and for what epoll does not take, the wait is
   the `poll` of a build without the switch.
 - **The monitor.** A task in a C function that blocks, or that computes for
@@ -69,7 +71,8 @@ An import of `ml` is refused: libtorch keeps state for each OS thread.
   processors, and for any number after 100 ms. At most 1,024
   (`IRON_CARRIERS_MAX`); they end after five idle seconds.
 - **Calls that block.** Generated code tells of each call into a C library
-  where in the program it is (`IronBlockSite`). When the monitor finds a
+  where in the program it is (`IronBlockSite`), and so does the library at a
+  file operation and a name lookup (`IRON_MAY_BLOCK`). When the monitor finds a
   carrier asleep in such a call while tasks wait, it writes that down for the
   place; from then on the place gives the ready tasks of its carrier to
   another one at once instead of after the monitor's next look, and a carrier

@@ -115,7 +115,13 @@ static inline __attribute__((always_inline)) IronTaskLocals *iron_tl_os(void) {
 /* State that is used rarely, or belongs to one module of the library: `size`
  * zeroed bytes for each task that asks, freed when it ends. */
 typedef struct { _Atomic uint32_t index; } IronTaskSlot;
-void *iron_task_slot(IronTaskSlot *slot, size_t size);
+void *iron_task_slot_make(IronTaskSlot *slot, size_t size);
+static inline void *iron_task_slot(IronTaskSlot *slot, size_t size) {
+    const IronTaskLocals *l = iron_tl();
+    uint32_t i = atomic_load_explicit(&slot->index, memory_order_acquire) - 1;    /* (0: none yet) */
+    void *at = __builtin_expect(i < l->nslots, 1) ? l->slots[i] : NULL;
+    return __builtin_expect(at != NULL, 1) ? at : iron_task_slot_make(slot, size);
+}
 
 /* A place in the program that calls C code. The monitor writes down that a
  * task was found asleep there while others had to wait; from then on the
@@ -146,6 +152,14 @@ static inline void iron_foreign_leave(void) {
         static IronBlockSite iron_block_site;                   \
         iron_foreign_enter(&iron_block_site);                   \
     } while (0)
+
+/* The rest of the function around it may sleep in the system, and waits for
+ * nothing that another task does. Written without a semicolon, so that it is
+ * nothing at all in other builds. */
+static inline void iron_block_scope_end(const char *unused) { (void)unused; iron_foreign_leave(); }
+#define IRON_MAY_BLOCK                                                              \
+    __attribute__((cleanup(iron_block_scope_end), unused)) const char iron_block_scope = 0; \
+    IRON_FOREIGN_ENTER();
 
 /* The C library declares that the address of errno never changes, so the
  * compiler may keep it over a wait, after which the task can be on another OS
@@ -185,6 +199,7 @@ bool iron_task_sleep_ns(int64_t ns);
  * keeps `fd` open for the whole wait. */
 enum {
     IRON_FD_SYSTEM,     /* no virtual task, or not such a descriptor: ask poll */
+    IRON_FD_READY,      /* poll said so a moment ago */
     IRON_FD_LOOK,       /* it is probably ready: try, and wait again if not */
     IRON_FD_LATE,       /* the time is over */
     IRON_FD_OVER        /* `over`, or the task was asked to stop */
