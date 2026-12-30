@@ -353,7 +353,7 @@ func hex_of(data: Bytes) -> String {
 func fuzz(count: Int, seed: Int, dir: String) {
     var random = Random(UInt64(seed))
     var files: [String] = []
-    for name in IO.list_files(dir).expect("the directory of archives").split("\n") {
+    for name in IO.list_dir(dir).expect("the directory of archives") {
         if name.ends_with(".lz4") { files.push(IO.read_file("{dir}/{name}").expect("an archive")) }
     }
     val room = 9437184
