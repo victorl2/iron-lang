@@ -12,6 +12,12 @@ callees (#3962, #3969).
   passes   what else a callee does with the channel or with what it received;
   sent     what a function sends on a channel that another thread has may not be
            used afterwards, as after a `send` in place;
+  out      the ways a callee has to send it: on the channel of a global, given
+           both in one value, by another name of the function, with what it
+           returns; only a part of what it is given; and a producer that puts a
+           new object in the place of the one it sent;
+  local    what a callee takes out of a channel of the function is the object
+           the function sent, which a task or another channel has too;
   filled   a lock is sent on a channel first and an object is put in it later.
 
   reject, accept, over: as in lock_own_name_matrix.py. Each `over` cell says why.
@@ -199,6 +205,120 @@ func snd_new(ch: shared Channel[shared Cell], c: shared Cell) { ch.send(shared C
     M(ACCEPT, 'sent_a_new_one', o, 'snd_new(ch, o)', more, t, 'bump(o)', end)
 
 
+OUT = PRE + '''val GC = shared Channel[shared Cell](64)
+object Nod {
+    var c: shared Cell
+    var n: Int
+    init(c: shared Cell, n: Int) {
+        self.c = c
+        self.n = n
+    }
+}
+object Job {
+    val q: shared Channel[shared Cell]
+    val c: shared Cell
+    val n: Int
+    readonly func go() { self.q.send(self.c) }
+    readonly func again() { self.go() }
+}
+func work(ch: shared Channel[shared Cell]) { bump(ch.recv()) }
+func work_g() { bump(GC.recv()) }
+func snd_g(c: shared Cell) { GC.send(c) }
+func snd_g2(c: shared Cell) { snd_g(c) }
+func part_g(p: shared Nod) { GC.send(p.c) }
+func part(ch: shared Channel[shared Cell], p: shared Nod) { ch.send(p.c) }
+func back(ch: shared Channel[shared Cell], c: shared Cell) -> shared Cell {
+    ch.send(c)
+    return c
+}
+func count(ch: shared Channel[shared Cell], c: shared Cell) -> Int {
+    ch.send(c)
+    return 3
+}
+'''
+PRODUCER = '''object Prod {
+    val q: shared Channel[shared Cell]
+    var c: shared Cell
+    var i: Int
+    init(q: shared Channel[shared Cell]) {
+        self.q = q
+        self.c = shared Cell(0)
+        self.i = 0
+    }
+    func add() { bump(self.c) }
+    func set(c: shared Cell) { self.c = c }
+BODY}
+'''
+
+
+def out():
+    def M(into, name, body, pre='', takes='work(ch)', times=1):
+        into['out.' + name] = own.HEAD + OUT + pre + 'func main() {\n    val ch = shared Channel[shared Cell](64)\n    val t = spawn("t") {\n' + \
+            f'        for i in range({times}) {{ {takes} }}\n        return 1\n    }}\n' + \
+            ''.join('    ' + s + '\n' for s in body.split('\n')) + '    println("{await t}")\n}\n'
+    o, nd = 'val o = shared Cell(0)\n', 'val o = shared Cell(0)\nval p = shared Nod(o, 1)\n'
+    for name, body in (('global', o + 'snd_g(o)'), ('global_deep', o + 'snd_g2(o)'), ('global_part', nd + 'part_g(p)')):
+        M(REJECT, name, body + '\nbump(o)', takes='work_g()')
+        M(ACCEPT, name + '_before', body.replace('snd_g', 'bump(o)\nsnd_g').replace('part_g', 'bump(o)\npart_g'), takes='work_g()')
+    M(ACCEPT, 'global_part_other_field', nd + 'part_g(p)\np.n += 1\nprintln("{p.n}")', takes='work_g()')
+    M(REJECT, 'part', nd + 'part(ch, p)\nbump(p.c)')
+    M(REJECT, 'part_other_name', nd + 'part(ch, p)\nbump(o)')
+    M(ACCEPT, 'part_other_field', nd + 'part(ch, p)\np.n += 1\nprintln("{p.n}")')
+    M(ACCEPT, 'part_of_a_list', 'val xs = [shared Cell(0)]\nfirst(ch, xs)\nprintln("{xs.len()}")',
+      'func first(ch: shared Channel[shared Cell], xs: [shared Cell]) { ch.send(xs[0]) }\n')
+    M(REJECT, 'job', o + 'val j = Job(ch, o, 1)\nj.go()\nbump(o)')
+    M(REJECT, 'job_deep', o + 'val j = Job(ch, o, 1)\nj.again()\nbump(j.c)')
+    M(ACCEPT, 'job_other_field', o + 'val j = Job(ch, o, 1)\nj.go()\nprintln("{j.n}")')
+    M(ACCEPT, 'job_another', o + 'val e = shared Cell(4)\nval j = Job(ch, o, 1)\nj.go()\nbump(e)')
+    M(REJECT, 'returned', 'val p = back(ch, shared Cell(1))\nbump(p)')
+    M(REJECT, 'returned_named', o + 'val p = back(ch, o)\nbump(o)')
+    M(ACCEPT, 'returned_number', o + 'val n = count(ch, shared Cell(1))\nbump(o)\nprintln("{n}")')
+    M(REJECT, 'function_in_a_val', o + 'val f = snd\nf(ch, o)\nbump(o)')
+    M(ACCEPT, 'function_in_a_val_unused', o + 'val f = snd\nbump(o)\nf(ch, o)')
+    # What it sends on every turn, it used on the turn before, or not.
+    turns, pr = 'for i in range(3) {\n    %s\n}', 'val p = shared Prod(ch)\n'
+    flush = '    func flush() {\n        self.q.send(self.c)\n        self.c = shared Cell(1)\n    }\n'
+    pump = '    func pump() {\n        self.i += 1\n        self.c = shared Cell(self.i)\n        bump(self.c)\n        self.q.send(self.c)\n    }\n'
+    step = '    func step() {\n        bump(self.c)\n        self.q.send(self.c)\n    }\n'
+    late = '    func late() {\n        self.c = shared Cell(5)\n        self.q.send(self.c)\n        self.i += 1\n        self.add()\n    }\n'
+    kept = '    func flush() {\n        val k = self.c\n        self.q.send(self.c)\n        self.c = k\n    }\n'
+    maybe = '    func pump() {\n        if self.i > 1 { self.c = shared Cell(self.i) }\n        bump(self.c)\n        self.q.send(self.c)\n    }\n'
+    def B(into, name, methods, body):
+        M(into, 'producer.' + name, pr + body, PRODUCER.replace('BODY', methods), times=3)
+    B(ACCEPT, 'flush', flush, turns % 'p.add()\n    p.flush()')
+    B(ACCEPT, 'flush_then_use', flush, 'for i in range(3) { p.flush() }\np.add()\nbump(p.c)')
+    B(ACCEPT, 'pump', pump, turns % 'p.pump()')
+    B(REJECT, 'pump_then_use', pump, turns % 'p.pump()' + '\np.add()')
+    B(REJECT, 'step', step, turns % 'p.step()')
+    B(REJECT, 'late', late, turns % 'p.late()')
+    B(REJECT, 'puts_the_same', kept, turns % 'p.flush()\n    p.add()')
+    B(REJECT, 'puts_a_new_one_at_times', maybe, turns % 'p.pump()')
+    B(REJECT, 'another_name', flush, 'val k = p.c\nfor i in range(3) { p.flush() }\nbump(k)')
+    B(REJECT, 'given_by_the_caller', flush, o + 'p.set(o)\nfor i in range(3) { p.flush() }\nbump(o)')
+
+
+def local():
+    pipe = 'object Pp {\n    val q: shared Channel[shared Cell]\n    readonly func put(c: shared Cell) { self.q.send(c) }\n    readonly func work() { bump(self.q.recv()) }\n}\n'
+    look = 'func look(ch: shared Channel[shared Cell]) { println("{rd(ch.recv())}") }\n'
+
+    def M(into, name, *lines, pre='', task='bump(c)'):
+        into['local.' + name] = own.HEAD + OUT + pipe + look + pre + 'func main() {\n' + ''.join(
+            '    ' + s + '\n' for l in lines for s in l.replace('TASK', 'val t = spawn("t") {\n    ' + task + '\n    return 1\n}').rstrip('\n').split('\n')) + \
+            '    println("{await t}")\n}\n'
+    far = 'val far = shared Channel[shared Cell](4)'
+    M(REJECT, 'task', CH, C, SND, 'TASK', 'work(ch)')
+    M(REJECT, 'task_reads', CH, C, SND, 'TASK', 'work(ch)', task='println("{rd(c)}")')
+    M(REJECT, 'callee_reads', CH, C, SND, 'TASK', 'look(ch)')
+    M(REJECT, 'method', 'val p = Pp(shared Channel[shared Cell](4))', C, 'p.put(c)', 'TASK', 'p.work()')
+    M(REJECT, 'sent_on', CH, far, 'TASK', C, SND, 'snd(far, c)', 'work(ch)', task='work(far)')
+    M(REJECT, 'sent_on_in_place', CH, far, 'TASK', C, SND, 'far.send(c)', 'work(ch)', task='work(far)')
+    M(ACCEPT, 'both_read', CH, C, SND, 'TASK', 'look(ch)', task='println("{rd(c)}")')
+    M(ACCEPT, 'before', CH, C, SND, 'work(ch)', 'TASK')
+    M(ACCEPT, 'new_ones', CH, C, 'snd(ch, shared Cell(1))', 'TASK', 'work(ch)')
+    M(ACCEPT, 'a_name_each', CH, C, 'val e = shared Cell(1)\nsnd(ch, e)', 'TASK', 'work(ch)')
+    M(ACCEPT, 'sent_on_before', CH, far, 'TASK', C, SND, 'work(ch)', 'snd(far, c)', task='work(far)')
+
+
 def filled():
     """The lock `l` goes to the other thread, and `c` into the lock after it."""
     mk = dict(mk='val b = shared Channel[shared Bx](32)')
@@ -220,6 +340,20 @@ def filled():
     L(REJECT, 'taken_deep', lk + C + 'b.send(l)\n' + st + 'bump(c)', deep, see='usep2(b)')
     L(REJECT, 'taken_from_a_field', lk + C + 'b.q.send(l)\n' + st + 'bump(c)', field, sig='b: shared Hb',
       mk='val b = shared Hb(shared Channel[shared Bx](32))', see='useh(b)')
+    by_ = 'object By {\n    val b: shared Bx\n    readonly func put(c: shared Cell) { self.b.m.lock().set(c) }\n    readonly func give(p: shared Channel[shared Bx]) { p.send(self.b) }\n}\n'
+    ly = 'val l = shared By(shared Bx(Mutex(shared Cell(0))))\n'
+    L(REJECT, 'a_field_of_it', ly + C + 'b.send(l.b)\nl.put(c)\nbump(c)', by_)
+    L(REJECT, 'a_field_of_it_in_place', ly + C + 'b.send(l.b)\nl.b.m.lock().set(c)\nbump(c)', by_)
+    L(REJECT, 'given_by_a_method', ly + C + 'l.give(b)\nl.put(c)\nbump(c)', by_)
+    L(ACCEPT, 'a_field_used_first', ly + C + 'bump(c)\nb.send(l.b)\nl.put(c)', by_)
+    make = 'func make(p: shared Channel[shared Bx]) -> shared Bx {\n    val l = shared Bx(Mutex(shared Cell(0)))\n    p.send(l)\n    return l\n}\n'
+    L(REJECT, 'made_and_sent', C + 'val l = make(b)\n' + st + 'bump(c)', make)
+    L(REJECT, 'made_and_sent_store_callee', C + 'val l = make(b)\nstole(l, c)\nbump(c)', make + own.ST.replace('store', 'stole'))
+    L(ACCEPT, 'made_and_sent_used_first', C + 'val l = make(b)\nbump(c)\n' + st.strip(), make)
+    pipe = 'func sb(q: shared Channel[shared Bx], l: shared Bx) { q.send(l) }\nfunc rb(q: shared Channel[shared Bx]) -> shared Bx { return q.recv() }\n'
+    through = 'val q = shared Channel[shared Bx](4)\n' + C + 'sb(q, b)\nval l = rb(q)\n'
+    P(REJECT, 'filled.out_of_a_channel', F(through + st + 'bump(c)', pre=pipe))
+    P(ACCEPT, 'filled.out_of_a_channel_used_first', F(through + 'bump(c)\n' + st.strip(), pre=pipe))
     L(ACCEPT, 'used_first', lk + C + 'bump(c)\nb.send(l)\n' + st.strip())
     L(ACCEPT, 'used_before_the_store', lk + C + 'b.send(l)\nbump(c)\n' + st.strip())
     L(ACCEPT, 'under_the_guard', lk + C + 'b.send(l)\nval g = l.m.lock()\ng.set(c)\nbump(c)')
@@ -228,7 +362,7 @@ def filled():
 def cells():
     own.REJECT.clear()
     own.ACCEPT.clear()
-    for part in (hops, passes, sent, filled):
+    for part in (hops, passes, sent, out, local, filled):
         part()
     return [(want, name, text) for want, group in (('reject', REJECT), ('accept', ACCEPT), ('over', OVER)) for name, text in group.items()]
 

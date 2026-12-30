@@ -5420,6 +5420,12 @@ static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep) {
     }
 }
 
+/* What a call sends of what it is given, and on which channel (call_sends): on
+ * what it is given as `channel`, or NULL, the channel of a global. `returned`:
+ * it may return it too. */
+typedef struct { const Iron_Node *value, *channel, *callee; bool returned; int slot; } CallSend;
+static void call_sends(const Ctx *c, const Iron_Node *n, CallSend **out);
+
 /* Every use of one binding keeps its object to itself. */
 typedef struct {
     Ctx *c;
@@ -5446,6 +5452,9 @@ typedef struct {
     /* The use that hands the object over, which is not asked about
      * (named_before). */
     const Iron_Node *handed;
+    /* It is asked where the locks that the binding leads to go (lock_leaves):
+     * `b.send(l.b)` hands one on, though a lock is no handle to an object. */
+    bool locks;
 } Confine;
 
 /* A value put into what the binding reaches, or given to a call beside
@@ -5522,6 +5531,17 @@ static bool holds_no_handle(const Iron_Node *n) {
     return t && !iron_thread_unsafe_type(t, false, false, &part);
 }
 
+/* Is there a lock around an object in the value, or may one be hidden in it? */
+static bool holds_a_lock(Ctx *c, const Iron_Node *n) {
+    const Iron_Type *t = n ? ((const Iron_ExprNode *)n)->resolved_type : NULL;
+    if (!t || type_hides(t, 0)) return true;
+    CallAccess *held = NULL;
+    held_accesses(c, n, t, NULL, &held);
+    bool locks = arrlen(held) > 0;
+    arrfree(held);
+    return locks;
+}
+
 /* The identifier at the top of the parent stack names the binding: does
  * this use keep the object where it is? */
 static bool use_confined(Confine *k) {
@@ -5554,6 +5574,14 @@ static bool use_confined(Confine *k) {
         const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)parent;
         const Iron_Node *other = b->left == child ? b->right : b->left;
         if (other && other->kind == IRON_NODE_NULL_LIT) return true;
+    }
+    if (k->locks && parent) {
+        CallSend *sends = NULL;
+        call_sends(k->c, parent, &sends);
+        bool sent = false;
+        for (ptrdiff_t s = 0; !sent && s < arrlen(sends); s++) sent = sends[s].value == child;
+        arrfree(sends);
+        if (sent) return false;
     }
     if (parent && (parent->kind == IRON_NODE_CALL || parent->kind == IRON_NODE_METHOD_CALL)) {
         /* The handle sent by the send under examination is handed over. */
@@ -5605,6 +5633,9 @@ static bool use_confined(Confine *k) {
         ((const Iron_MethodCallExpr *)parent)->object == child && deep_table_call_ok(k, parent, child))
         return true;
     if (k->deep) return place && inert(k->c, ((const Iron_ExprNode *)child)->resolved_type);
+    if (k->locks && place && !(parent && parent->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)parent)->object == child) &&
+        holds_a_lock(k->c, child))
+        return false;
     return place && holds_no_handle(child);
 }
 
@@ -12303,7 +12334,7 @@ static void handed_on_post(Iron_Visitor *v, Iron_Node *n) {
 static bool lock_leaves(Names *k, const Iron_Node *d, const Iron_Node ***out) {
     if (!d || d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->is_global || ((const Iron_ValDecl *)d)->binding_count)
         return false;
-    HandedOn l = { k->c, d, { .c = k->c, .decl = d, .anywhere = true, .in_lambda = true }, NULL };
+    HandedOn l = { k->c, d, { .c = k->c, .decl = d, .anywhere = true, .in_lambda = true, .locks = true }, NULL };
     Iron_Visitor v = { &l, handed_on_visit, handed_on_post };
     iron_ast_walk((Iron_Node *)k->c->fn->decl, &v);
     arrfree(l.k.parents);
@@ -12315,21 +12346,18 @@ static bool lock_leaves(Names *k, const Iron_Node *d, const Iron_Node ***out) {
 static bool makes_lock(const Ctx *c, const Iron_Node *n);
 static bool channel_stays_local(Ctx *c, const Iron_Node *receiver);
 
-/* What a call sends of what it is given, and on which channel (call_sends): on
- * what it is given as `channel`, or NULL, the channel of a global. `returned`:
- * it may return it too. */
-typedef struct { const Iron_Node *value, *channel, *callee; bool returned; int slot; } CallSend;
-static void call_sends(const Ctx *c, const Iron_Node *n, CallSend **out);
 static bool channel_stays_here(Ctx *c, const Iron_Node *v);
+
+static bool channel_of_locks(const Iron_Type *t);
+static void sent_types(const Iron_Type *t, Reached **out, int depth);
 
 /* Is every lock around an object that the value leads to made with it? */
 static bool locks_new(Ctx *c, const Iron_Node *e, int depth) {
     if (!e || depth > 32) return false;
-    CallAccess *held = NULL;
-    held_accesses(c, e, node_type(e), NULL, &held);
-    bool locks = arrlen(held) > 0;
-    arrfree(held);
-    if (!locks && !type_hides(node_type(e), 0)) return true;
+    /* (What a call takes out of a channel it is given is no new lock, nor one it
+     * makes and sends there.) */
+    if (channel_of_locks(node_type(e)) && !makes_channel(e)) return false;
+    if (!holds_a_lock(c, e)) return true;
     if (e->kind == IRON_NODE_RC) return locks_new(c, ((const Iron_RcExpr *)e)->inner, depth + 1);
     if (e->kind == IRON_NODE_ARRAY_LIT) {
         const Iron_ArrayLit *a = (const Iron_ArrayLit *)e;
@@ -13986,6 +14014,22 @@ static bool type_leads_to(const Iron_Type *t, const Iron_Type *to, const void *d
     arrfree(k.seen);
     arrfree(k.seen_items);
     return leads;
+}
+
+/* Do the items of a channel in a value of the type lead to a lock? */
+static bool channel_of_locks(const Iron_Type *t) {
+    Reached *open = NULL, *all = NULL;
+    sent_types(t, &open, 0);
+    items_reached(t, &all);
+    bool locks = arrlen(all) > arrlen(open);
+    for (ptrdiff_t i = 0; !locks && i < arrlen(all); i++) {
+        bool had = false;
+        for (ptrdiff_t j = 0; !had && j < arrlen(open); j++) had = reached_same(&open[j], &all[i]);
+        locks = !had;
+    }
+    arrfree(open);
+    arrfree(all);
+    return locks;
 }
 
 /* The same of the items of `channel`; NULL: of a channel some global has. */
