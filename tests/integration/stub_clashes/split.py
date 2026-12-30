@@ -52,6 +52,11 @@ KNOWN = {
     # of a method without a body as lent.
     'operand_deep_plain_type': 'on', 'structural_clash_near_misses': 'on',
     'view_beside_near_misses': 'on',
+    # The same for a method that runs a callback from a field (#3078).
+    # These fixtures can be split now that the hook can be public (#1835).
+    'for_loop_guard_near_misses': 'on', 'for_round_drop_parts': 'on',
+    'for_round_parked_under_arm': 'on', 'for_round_parked_whole': 'on',
+    'function_value_field_list': 'on',
     # The same for a function value that is given a view beside a function (#3218).
     'view_given_near_misses': 'on',
     # A view a callee left in a `var` view parameter, and the caller replaced

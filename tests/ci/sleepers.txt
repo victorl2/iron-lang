@@ -6,7 +6,6 @@
 # pace a loop that polls for a condition and may be a lower bound on a
 # wait; it may not put two threads in order, and it may not stand for "long
 # enough" where the result changes when it was not.
-tests/ci/test_mysql_server.py 3
 tests/ci/test_opt_parity_scheduling.py 5
 tests/compile_fail/borrow/match_view_task_reads.iron 1
 tests/conventional/reject/tasks/await_of_another_task_with_the_same_name.iron 2
@@ -22,6 +21,7 @@ tests/fuzz/pf_net.py 2
 tests/fuzz/pf_ws.py 1
 tests/http/conformance.c 2
 tests/integration/c_cache_smoke.sh 3
+tests/integration/channel_timeout.py 1
 tests/integration/cli_args_smoke.sh 3
 tests/integration/debug/debug_panic_smoke.sh 1
 tests/integration/debug/test_dap_setup.py 1
