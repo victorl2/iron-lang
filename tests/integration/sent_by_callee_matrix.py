@@ -228,6 +228,8 @@ def apart():
     A('drop_map', END, o, 'if true {\n    var m = Map[String, End]()\n    m.put("a", End(shared Acc(1), c))\n    m.put("b", End(shared Acc(2), c))\n}', 'use(o)')
     A('drop_pushed_and_cleared', END, o, 'var xs: [End] = []\nfor i in range(3) {\n    xs.push(End(shared Acc(i), c))\n    xs.clear()\n}', 'use(o)')
     A('drop_var_of_a_turn', END, o, 'for i in range(3) {\n    var r = shared Acc(i)\n    use(r)\n    val k = End(r, c)\n}', 'use(o)')
+    # Before the receiver starts: as after `c.send(cur)` in place.
+    OVER['apart.global_object_before_the_receiver'] = program(cur, f'val c = {CH}(4)', 'put(c)', 'use(cur)', 'val t = spawn("t") { return work(c) }', 'println("{await t}")')
     # `b` is kept and not sent; the summary says of a block only that it sends of what it has.
     kept = END.replace('var a: shared Acc', 'var a: shared Acc\n    val b: shared Acc').replace('init(a: shared Acc', 'init(a: shared Acc, b: shared Acc').replace('self.a = a', 'self.a = a\n        self.b = b')
     A('drop_beside_what_it_keeps', kept, o, 'if true { val k = End(shared Acc(1), o, c) }', 'use(o)', into=OVER)
@@ -237,8 +239,8 @@ def apart():
     # The channel is in a value that has the object too: it is not followed.
     A('one_thread_drop', END, o, 'if true { val k = End(o, c) }', 'use(o)', into=OVER, one_thread=True)
     A('one_thread_method', HUB, o, 'var g = Hub(o, c)', 'g.go()', 'use(o)', into=OVER, one_thread=True)
-    # As after `c.send(cur)` in place: nothing says which object it was.
-    A('global_object_boxed', cur, 'val n = shared Nd(shared Acc(0))', 'put(c)', 'use(n.a)', into=OVER)
+    A('global_object_boxed', cur, 'val n = shared Nd(shared Acc(0))', 'put(c)', 'use(n.a)')
+    A('global_object_listed', cur, 'val xs = [shared Acc(0)]', 'put(c)', 'for x in xs { use(x) }')
 
 
 def cells():

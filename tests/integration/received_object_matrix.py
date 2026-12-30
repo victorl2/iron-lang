@@ -205,7 +205,7 @@ MORE = {
         'val c = shared Channel[shared Acc](2)\nc.send(shared Acc(1))\nc.send(shared Acc(2))\nvar z = 0\nval t = spawn("t") { return go(c) }\nval u = spawn("u") { return go(c) }\n' + BUSY + 'println("{await t} {await u} {z >= 0}")'), False),
 }
 # The ways for a local of the code beside the task to have the global's object
-# `h`, sent by a callee, so that nothing else refuses the program.
+# `h`, sent by a callee. (That callee's send refuses `cur.v` after it, #3969.)
 LOCALS = {
     'initialized': 'val h = cur', 'assigned': 'var h = shared Acc(0)\nh = cur',
     'tuple': 'val (h, n) = (cur, 1)\nprintln("{n}")', 'list': 'val l = [cur]\nval h = l[0]',
@@ -217,7 +217,7 @@ LOCALS = {
     'lambda_given': 'val b = shared Msg(shared Acc(1))\nwith_cur(func(x: shared Acc) { b.a = x })\nval h = b.a',
     'error': 'val b = shared Msg(shared Acc(1))\nmatch again() {\n    Result.Ok(n) -> { println("{n}") }\n    Result.Err(e) -> { match e { Bad.Bad(x) -> { b.a = x } } }\n}\nval h = b.a',
     'own_alias': 'val b = shared Msg(shared Acc(1))\nval b2 = b\nb2.a = shared Acc(2)\nval h = b.a',
-    'own': 'val h = shared Acc(cur.v)', 'own_list': 'val l = [shared Acc(1)]\nval h = l[0]',
+    'own': 'val h = shared Acc(4)', 'own_list': 'val l = [shared Acc(1)]\nval h = l[0]',
     'own_made': 'val h = fresh()', 'reply': 'val back = shared Channel[shared Acc](1)\nback.send(shared Acc(1))\nval h: shared Acc = back.recv()',
 }
 # Every take is crossed with these; the other uses and origins with two takes.

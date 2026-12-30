@@ -1283,6 +1283,8 @@ typedef struct Window {
     /* (With `beside`.) Set when the start is reached again while the window is
      * open. */
     bool *again;
+    /* What was sent is an object that a global leads to. */
+    bool from_global;
     /* (With `holders`.) Only what is reached from this local counts. */
     const Iron_Symbol *only_from;
     /* The start is a store in a lock: the `await` of the task that made it
@@ -4179,6 +4181,13 @@ static bool holds_nothing(const Iron_Node *e) {
 }
 
 /* What the node does to the locals whose end runs a block. */
+/* Is every object of the declaration `type` that `e` is or leads to the
+ * function's own, and never where a global leads to? */
+static bool global_never_had(Ctx *c, const Iron_Node *e, const void *type) {
+    const Iron_Symbol *of = e ? root_symbol(e) : NULL;
+    return e && iron_borrow_reach_stays(c->fn, c->program, c->summaries, c->arena, of, of ? NULL : e, type, NULL, NULL);
+}
+
 static void window_owners(const Window *w, WindowState *s, const Iron_Node *n) {
     if (!arrlen(w->owners)) return;
     if (n->kind == IRON_NODE_RETURN) {
@@ -4476,6 +4485,8 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
             if (u && from_value && (!lock || acc[i].under) && !iron_borrow_run_block(n) &&
                 (fresh_in(w->c, from_value, 0, true) || (w->by_call && made_of_new(w->c, from_value))))
                 u = NULL;
+            /* What was sent is what a global leads to, and this never was. */
+            if (u && w->from_global && global_never_had(w->c, y ? y : acc[i].root, acc[i].type)) u = NULL;
             /* The callee's task has its objects from one value that keeps
              * them, or this access is made through another such value: two
              * services, each with objects of its own (#2555). */
@@ -14842,7 +14853,7 @@ static bool check_sent_holders(Ctx *c, const Iron_Node *send, const Iron_Node *a
     if (arrlen(h.uses)) {
         Window w = { .c = c, .start = send, .holders = &h, .by_call = by != NULL, .replaced_in = part && !returned && arg->kind == IRON_NODE_IDENT && !dispatched(c, send) && replaces_sent(c, by, true) &&
                                             only_new_put(c, node_type(arg)) ? root_symbol(arg) : NULL,
-                     .sent_on = by ? by->channel : NULL, .only_from = only_from, .own = only_from };
+                     .sent_on = by ? by->channel : NULL, .only_from = only_from, .own = only_from, .from_global = !arg };
         c->holder_hit = NULL;
         c->holder_starter = NULL;
         other = run_window(w, NULL).found;
