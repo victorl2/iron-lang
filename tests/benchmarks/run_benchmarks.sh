@@ -181,27 +181,8 @@ read_config() {
     fi
 }
 
-# ── Extract "Total time: X" (ns preferred, ms fallback) ──────────────────
-# Phase 58: Iron benchmarks print BOTH a ns line and an ms line; C benchmarks
-# print only a decimal ms line. This helper prefers the ns line when present
-# (sub-ms precision, eliminates integer-ms quantization) and normalizes the
-# result to float ms internally so the rest of the runner compares apples
-# to apples against C's "%.3f ms" output.
-extract_time_ms() {
-    local output="$1"
-    # 1) First preference: "Total time: <integer> ns" line (Iron Phase 58+)
-    local ns_val
-    ns_val=$(echo "$output" | grep -oE 'Total time: [0-9]+ ns' | \
-        grep -oE '[0-9]+' | head -1)
-    if [ -n "$ns_val" ]; then
-        # Normalize ns -> ms with 6-decimal precision (microsecond granularity)
-        awk "BEGIN { printf \"%.6f\", $ns_val / 1000000.0 }"
-        return 0
-    fi
-    # 2) Fallback: "Total time: <number> ms" line (C reference, pre-Phase-58 Iron)
-    echo "$output" | grep -oE 'Total time: [0-9]+(\.[0-9]+)? ms' | \
-        grep -oE '[0-9]+(\.[0-9]+)?' | head -1
-}
+# shellcheck source=tests/benchmarks/benchmark_output.sh
+. "$SCRIPT_DIR/benchmark_output.sh"
 
 # ── Median of a list of floats (passed as positional args) ────────────────
 # Sorts numerically and returns the middle element, or average of the two
@@ -240,20 +221,6 @@ benchmark_matches_group() {
         parallel) is_parallel_benchmark "$name" ;;
         sequential) if is_parallel_benchmark "$name"; then return 1; else return 0; fi ;;
     esac
-}
-
-# ── Verify correctness against expected_output.txt ─────────────────────────
-check_correctness() {
-    local actual_output="$1"
-    local expected_file="$2"
-    while IFS= read -r expected_line; do
-        [ -z "$expected_line" ] && continue
-        if ! echo "$actual_output" | grep -qF "$expected_line"; then
-            echo "  CORRECTNESS FAILURE: expected line not found: $expected_line"
-            return 1
-        fi
-    done < "$expected_file"
-    return 0
 }
 
 # ── Main benchmark loop ──────────────────────────────────────────────────
@@ -449,7 +416,7 @@ for problem_dir in "$PROBLEMS_DIR"/*/; do
                 echo "[ERROR] $problem_name: Iron output incorrect"
                 if [ $VERBOSE -eq 1 ]; then
                     echo "  Iron output:"
-                    echo "$iron_output" | head -5
+                    head -5 <<< "$iron_output"
                 fi
                 sample_status="correctness_fail"
                 break
@@ -677,8 +644,8 @@ if [ $CHECK_REGRESSION -eq 1 ]; then
             current_ratio=""
             if [ "${#results[@]}" -gt 0 ]; then
                 for r in "${results[@]}"; do
-                    if echo "$r" | grep -q "$problem_name"; then
-                        current_ratio=$(echo "$r" | grep -oE '[0-9]+\.[0-9]+x speed' | grep -oE '[0-9]+\.[0-9]+' | head -1)
+                    if [[ $r == *"] $problem_name: "* && $r =~ ([0-9]+\.[0-9]+)x\ speed ]]; then
+                        current_ratio=${BASH_REMATCH[1]}
                         break
                     fi
                 done

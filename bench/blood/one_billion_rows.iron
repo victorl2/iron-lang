@@ -1,0 +1,557 @@
+-- The one billion row challenge: the lowest, the mean and the highest
+-- temperature of every station of a file of lines `station;temperature`, in
+-- the order of the names.
+--
+--     one_billion_rows measurements.txt [tasks]
+--
+-- The file is mapped, and every task takes shares of it until none is left. A
+-- share is taken in pieces. A piece is cut into eight parts at the ends of
+-- lines, and a line of each part is taken at a time, so the eight do not wait
+-- for each other. It is safe Iron and holds for every file of the challenge:
+-- up to 10,000 names of 1 to 100 bytes. A file with any other line, and one
+-- that changes while it is read, end the program with status 2.
+import atomic
+import io
+import os
+
+val PIECE = 262144         -- bytes of the file in one piece
+val BUFFER = 262272        -- and what a load may reach past them
+val SHARE = 4194304        -- bytes of the file a task takes at a time
+val LONGEST = 107          -- the bytes of the longest line: `<100 bytes>;-12.3` and its end
+val SLOTS = 32768
+val WIDE = 32              -- a name shorter than this is compared as one vector
+
+-- A station whose name is shorter than WIDE, with its lines of one share.
+-- The temperatures are in tenths. (The sum of the lines of a share fits: a
+-- line has 6 bytes at least.)
+object Slot {
+    var name: Simd[UInt8, 32]      -- with the `;` after it, then zeros; all `;` in an empty slot
+    var count: Int32
+    var low: Int32
+    var sum: Int32
+    var high: Int32
+    var station: Int               -- its place in `stations`
+    var rest: Int                  -- one slot takes one cache line
+
+    init() {
+        self.name = Simd[UInt8, 32].splat(59)
+        self.count = 0
+        self.sum = 0
+        self.low = 1000
+        self.high = -1000
+        self.station = 0
+        self.rest = 0
+    }
+}
+
+-- The same for a name of WIDE to 100 bytes.
+object LongSlot {
+    var a: Simd[UInt8, 32]
+    var b: Simd[UInt8, 32]
+    var c: Simd[UInt8, 32]
+    var d: Simd[UInt8, 32]
+    var count: Int
+    var sum: Int
+    var low: Int
+    var high: Int
+    var station: Int
+
+    init() {
+        self.a = Simd[UInt8, 32].splat(59)
+        self.b = Simd[UInt8, 32].zero()
+        self.c = Simd[UInt8, 32].zero()
+        self.d = Simd[UInt8, 32].zero()
+        self.station = 0
+        self.count = 0
+        self.sum = 0
+        self.low = 1000
+        self.high = -1000
+    }
+}
+
+object Station {
+    val name: String
+    var count: Int
+    var sum: Int
+    var low: Int
+    var high: Int
+
+    init(name: String) {
+        self.name = name
+        self.count = 0
+        self.sum = 0
+        self.low = 1000
+        self.high = -1000
+    }
+
+    func add(count: Int, sum: Int, low: Int, high: Int) {
+        self.count += count
+        self.sum += sum
+        if low < self.low { self.low = low }
+        if high > self.high { self.high = high }
+    }
+}
+
+-- The stations of a task: the slots hold the names, `stations` all of them
+-- with what was added to them so far.
+object Found {
+    var stations: [Station]
+    var index: Map[String, Int]
+    var used: [Int]      -- the slots in use
+    var long: [LongSlot] -- none until there is a long name
+    var used_long: [Int]
+    var good: Bool
+
+    init() {
+        self.stations = []
+        self.index = Map[String, Int]()
+        self.used = []
+        self.long = []
+        self.used_long = []
+        self.good = true
+    }
+
+    -- The place of the station.
+    func add(name: String, count: Int, sum: Int, low: Int, high: Int) -> Int {
+        var at = self.index.get_or(name, -1)
+        if at < 0 {
+            at = self.stations.len()
+            self.index.put(name, at)
+            self.stations.push(Station(name))
+        }
+        self.stations[at].add(count, sum, low, high)
+        return at
+    }
+
+    -- Adds what the slots hold, and empties them of it.
+    func add_slots(slots: ViewMut[Slot]) {
+        for i in self.used {
+            if slots[i].count == 0 { continue }
+            self.stations[slots[i].station].add(Int(slots[i].count), Int(slots[i].sum), Int(slots[i].low), Int(slots[i].high))
+            slots[i].count = 0
+            slots[i].sum = 0
+        }
+        for i in self.used_long {
+            val slot = self.long[i]
+            if slot.count == 0 { continue }
+            self.stations[slot.station].add(slot.count, slot.sum, slot.low, slot.high)
+            self.long[i].count = 0
+            self.long[i].sum = 0
+        }
+    }
+}
+
+-- A temperature at the start of a word, `-1.2`, `1.2`, `-12.3` or `12.3` and
+-- a line end, in the form `12.3` with the line end after it; and above bit 56
+-- the bytes it takes with the line end, with bit 48 for a minus.
+func line_up(words: Simd[UInt64, 4]) -> Simd[UInt64, 4] {
+    val minus = ((words & 255) == 45).select(Simd[UInt64, 4].splat(8), Simd[UInt64, 4].zero())
+    val plain = words >> minus
+    val short = ((plain >> 8) & 255) == 46
+    val same = short.select((plain << 8) | 48, plain) & 0xffffffffff
+    val size = short.select(Simd[UInt64, 4].splat(4), Simd[UInt64, 4].splat(5)) + (minus >> 3)
+    return same | (size << 56) | (minus << 45)
+}
+
+func word_at(text: Bytes, at: Int) -> UInt64 {
+    return Simd[UInt8, 8].load(text, at).bitcast[Simd[UInt64, 1]]()[0]
+}
+
+-- The bytes of a name up to the first `;`, which is one of them. A name with
+-- no `;` in its first WIDE bytes stays whole and is like none in a slot.
+func name_length(line: Simd[UInt8, 32]) -> Int {
+    return ((line == 59).bits() | 0x80000000).trailing_zeros()
+}
+
+func first_slot(name: Simd[UInt8, 32]) -> Int {
+    return Int((name.bitcast[Simd[UInt64, 4]]()[0] * 0x9e3779b97f4a7c15) >> 49)
+}
+
+func long_slot(a: Simd[UInt8, 32], b: Simd[UInt8, 32], c: Simd[UInt8, 32], d: Simd[UInt8, 32]) -> Int {
+    val words = a.bitcast[Simd[UInt64, 4]]() + b.bitcast[Simd[UInt64, 4]]() * 3 + c.bitcast[Simd[UInt64, 4]]() * 5 + d.bitcast[Simd[UInt64, 4]]() * 7
+    val mixed = words[0] * 0x9e3779b97f4a7c15 + words[1] * 0xc2b2ae3d27d4eb4f + words[2] * 0x165667b19e3779f9 + words[3] * 0xd6e8feb86659fd93
+    return Int((mixed ^ (mixed >> 32)) * 0x9e3779b97f4a7c15 >> 49)
+}
+
+-- A temperature as `line_up` has it, or 0 when it is not one with a line end.
+func checked(word: UInt64) -> UInt64 {
+    val tens = (word & 255) - 48
+    val ones = ((word >> 8) & 255) - 48
+    val part = ((word >> 24) & 255) - 48
+    if tens > 9 or ones > 9 or part > 9 or ((word >> 16) & 255) != 46 or ((word >> 32) & 255) != 10 { return 0 }
+    return word
+}
+
+-- The tenths of what `checked` gave.
+func tenths_of(word: UInt64) -> Int {
+    val tenths = Int(((word & 255) - 48) * 100 + (((word >> 8) & 255) - 48) * 10 + ((word >> 24) & 255) - 48)
+    if ((word >> 48) & 1) == 1 { return -tenths }
+    return tenths
+}
+
+-- The mask of the 32 bytes from `at` of a name that ends at `len`.
+func mask_at(masks: View[UInt8], at: Int, len: Int) -> Simd[UInt8, 32] {
+    var from = 31 + at - len
+    if from < 0 { from = 0 }
+    if from > WIDE { from = WIDE }
+    return Simd[UInt8, 32].load(masks, from)
+}
+
+-- `add_line` for a name of WIDE to 100 bytes.
+//iron:noinline
+func add_long(text: Bytes, start: Int, slots: ViewMut[LongSlot], masks: View[UInt8]) -> Int {
+    if text.len() != BUFFER or slots.len() != SLOTS or masks.len() != 2 * WIDE or start < 0 or start >= PIECE { return -1 }
+    val a = Simd[UInt8, 32].load(text, start)
+    val b = Simd[UInt8, 32].load(text, start + 32)
+    val c = Simd[UInt8, 32].load(text, start + 64)
+    val d = Simd[UInt8, 32].load(text, start + 96)
+    if (a == 59).any() { return -1 }
+    var len = 32 + name_length(b)
+    if not (b == 59).any() {
+        len = 64 + name_length(c)
+        if not (c == 59).any() { len = 96 + name_length(d) }
+    }
+    if len > 100 { return -1 }
+    val b1 = b & mask_at(masks, 32, len)
+    val c1 = c & mask_at(masks, 64, len)
+    val d1 = d & mask_at(masks, 96, len)
+    var place = long_slot(a, b1, c1, d1)
+    while not ((slots[place].a == a) & (slots[place].b == b1) & (slots[place].c == c1) & (slots[place].d == d1)).all() {
+        if (slots[place].a == 59).all() { return -1 }
+        place = (place + 1) & (SLOTS - 1)
+    }
+    val word = checked(line_up(Simd[UInt64, 4].splat(word_at(text, start + len + 1)))[0])
+    if word == 0 { return -1 }
+    val value = tenths_of(word)
+    slots[place].count += 1
+    slots[place].sum += value
+    if value < slots[place].low { slots[place].low = value }
+    if value > slots[place].high { slots[place].high = value }
+    return start + len + 1 + Int(word >> 56)
+}
+
+-- Adds the line at `start` if its name has a slot and it is right. Where the
+-- next line starts, or -1.
+//iron:noinline
+func add_line(text: Bytes, start: Int, slots: ViewMut[Slot], masks: View[UInt8]) -> Int {
+    if text.len() != BUFFER or slots.len() != SLOTS or masks.len() != 2 * WIDE or start < 0 or start >= PIECE { return -1 }
+    val line = Simd[UInt8, 32].load(text, start)
+    val len = name_length(line)
+    val name = line & Simd[UInt8, 32].load(masks, 31 - len)
+    var place = first_slot(name)
+    -- a name that is not in its first slot is in one after it, or has none
+    while not (slots[place].name == name).all() {
+        if (slots[place].name == 59).all() { return -1 }
+        place = (place + 1) & (SLOTS - 1)
+    }
+    val word = checked(line_up(Simd[UInt64, 4].splat(word_at(text, start + len + 1)))[0])
+    if word == 0 { return -1 }
+    val value = Int32(tenths_of(word))
+    slots[place].count += 1
+    slots[place].sum += value
+    if value < slots[place].low { slots[place].low = value }
+    if value > slots[place].high { slots[place].high = value }
+    return start + len + 1 + Int(word >> 56)
+}
+
+-- Adds the line at the start of `text`, and gives its name a slot when it has
+-- none, is short enough and the slots are not half full. The bytes it takes,
+-- or 0 when it is not `station;temperature`.
+//iron:noinline
+func add_new(text: Bytes, slots: ViewMut[Slot], var found: Found) -> Int {
+    if slots.len() != SLOTS { return 0 }
+    val size = text.index_of(10)
+    if size == null { return 0 }
+    val line = text.slice(0, size)
+    val len = line.index_of(59)
+    if len == null or len == 0 or len > 100 { return 0 }
+    var digits = line.slice(len + 1, size)
+    val minus = digits.len() > 0 and digits[0] == 45
+    if minus { digits = digits.slice(1, digits.len()) }
+    if digits.len() < 3 or digits.len() > 4 or digits[digits.len() - 2] != 46 { return 0 }
+    var value = 0
+    for i in range(digits.len()) {
+        if i == digits.len() - 2 { continue }
+        if digits[i] < 48 or digits[i] > 57 { return 0 }
+        value = 10 * value + Int(digits[i]) - 48
+    }
+    if minus { value = -value }
+    val station = found.add(line.slice(0, len).to_string(), 1, value, value, value)
+    if len < WIDE and found.used.len() < SLOTS / 2 {
+        var bytes = Simd[UInt8, 32].zero().to_array()
+        for i in range(len + 1) { bytes[i] = line[i] }
+        val name = Simd[UInt8, 32].load(bytes, 0)
+        var place = first_slot(name)
+        while not (slots[place].name == 59).all() {
+            if (slots[place].name == name).all() { return size + 1 }
+            place = (place + 1) & (SLOTS - 1)
+        }
+        slots[place].name = name
+        slots[place].station = station
+        found.used.push(place)
+    }
+    if len >= WIDE and found.used_long.len() < SLOTS / 2 {
+        if found.long.len() == 0 { found.long = fill(SLOTS, LongSlot()) }
+        var bytes = fill(128, UInt8(0))
+        for i in range(len + 1) { bytes[i] = line[i] }
+        val a = Simd[UInt8, 32].load(bytes, 0)
+        val b = Simd[UInt8, 32].load(bytes, 32)
+        val c = Simd[UInt8, 32].load(bytes, 64)
+        val d = Simd[UInt8, 32].load(bytes, 96)
+        var place = long_slot(a, b, c, d)
+        while not (found.long[place].a == 59).all() {
+            val slot = found.long[place]
+            if ((slot.a == a) & (slot.b == b) & (slot.c == c) & (slot.d == d)).all() { return size + 1 }
+            place = (place + 1) & (SLOTS - 1)
+        }
+        found.long[place].station = station
+        found.long[place].a = a
+        found.long[place].b = b
+        found.long[place].c = c
+        found.long[place].d = d
+        found.used_long.push(place)
+    }
+    return size + 1
+}
+
+-- Adds the lines of eight parts of `text`: a line of each at a time while
+-- every part surely has one, then what is left of each. Part k goes from
+-- `starts[k]` to `starts[k + 1]`. False when a line is not `station;temperature`.
+func add_lines(text: Bytes, starts: [Int; 9], slots: ViewMut[Slot], masks: View[UInt8], var found: Found) -> Bool {
+    if text.len() != BUFFER or slots.len() != SLOTS or masks.len() != 2 * WIDE { return false }
+    val most = Simd[UInt32, 8].splat(0x09000909).bitcast[Simd[UInt8, 32]]()
+    var wrong = Simd[UInt8, 32].zero()
+    var now: [Int; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    for k in range(8) { now[k] = starts[k] }
+    while true {
+        var room = PIECE
+        for k in range(8) {
+            if starts[k + 1] - now[k] < room { room = starts[k + 1] - now[k] }
+        }
+        if room < LONGEST { break }
+        for turn in range(room / LONGEST) {
+            var next: [Int; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+            var words: [UInt64; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+            var places: [Int; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+            var same = Simd[UInt8, 32].zero() == 0
+            for k in range(8) {
+                val start = now[k] & (PIECE - 1)
+                val line = Simd[UInt8, 32].load(text, start)
+                val len = name_length(line)
+                val name = line & Simd[UInt8, 32].load(masks, 31 - len)
+                val place = first_slot(name)
+                same = same & (slots[place].name == name)
+                places[k] = place
+                next[k] = start + len + 1
+                words[k] = word_at(text, start + len + 1)
+            }
+            if Hint.unlikely(not same.all()) {
+                -- a name is not in its first slot: these lines one after the other
+                for k in range(8) {
+                    var end = add_line(text, now[k], slots, masks)
+                    if end < 0 { end = add_long(text, now[k], found.long.view_mut(), masks) }
+                    if end >= 0 {
+                        now[k] = end
+                        continue
+                    }
+                    val size = add_new(text.slice(now[k], PIECE), slots, found)
+                    if size == 0 { return false }
+                    now[k] += size
+                }
+                continue
+            }
+            val a = line_up(Simd[UInt64, 4](words[0], words[1], words[4], words[5])).bitcast[Simd[UInt32, 8]]()
+            val b = line_up(Simd[UInt64, 4](words[2], words[3], words[6], words[7])).bitcast[Simd[UInt32, 8]]()
+            val digits = Simd.shuffle(a, b, [0, 2, 8, 10, 4, 6, 12, 14]) ^ 0x302e3030
+            val more = Simd.shuffle(a, b, [1, 3, 9, 11, 5, 7, 13, 15])
+            wrong = wrong | digits.bitcast[Simd[UInt8, 32]]().sub_sat(most) | ((more & 255) ^ 10).bitcast[Simd[UInt8, 32]]()
+            val tenths = (digits & 255) * 100 + ((digits >> 8) & 255) * 10 + (digits >> 24)
+            val minus = (more & 0x10000) != 0
+            val values = minus.select(Simd[UInt32, 8].zero() - tenths, tenths).bitcast[Simd[Int32, 8]]()
+            val sizes = (more >> 24).to_array()
+            for k in range(8) {
+                now[k] = next[k] + Int(sizes[k])
+                val place = places[k]
+                val value = values[k]
+                slots[place].count += 1
+                slots[place].sum += value
+                if value < slots[place].low { slots[place].low = value }
+                if value > slots[place].high { slots[place].high = value }
+            }
+        }
+    }
+    for k in range(8) {
+        var at = now[k]
+        while at < starts[k + 1] {
+            var end = add_line(text, at, slots, masks)
+            if end < 0 { end = add_long(text, at, found.long.view_mut(), masks) }
+            if end >= 0 {
+                at = end
+                continue
+            }
+            val size = add_new(text.slice(at, starts[k + 1]), slots, found)
+            if size == 0 { return false }
+            at += size
+        }
+    }
+    return (wrong == 0).all()
+}
+
+-- Takes the lines of the first `size` bytes of `text`, up to `room` bytes, into
+-- `found`: those that start before `room`. The bytes they take, or 0 when one
+-- of them is not a line of the challenge.
+func add_piece(text: Bytes, size: Int, room: Int, slots: ViewMut[Slot], masks: View[UInt8],
+               var found: Found) -> Int {
+    -- the lines that start at `room` or after it belong to the next share
+    var stop = size
+    if room < size {
+        val last = text.slice(room - 1, size).index_of(10)
+        if last != null { stop = room + last }
+    }
+    while stop > 0 and text[stop - 1] != 10 { stop -= 1 }
+    if stop == 0 { return 0 }
+    -- eight parts of about the same size, each from the start of a line
+    var starts: [Int; 9] = [0, 0, 0, 0, 0, 0, 0, 0, stop]
+    for k in range(7) {
+        val cut = stop * (k + 1) / 8
+        val end = text.slice(cut, stop).index_of(10)
+        starts[k + 1] = stop
+        if end != null { starts[k + 1] = cut + end + 1 }
+    }
+    if not add_lines(text, starts, slots, masks, found) { return 0 }
+    return stop
+}
+
+-- Takes the lines that start in [from, to) of the file into `found`. False
+-- when one of them is not a line of the challenge.
+func add_share(file: Bytes, from: Int, to: Int, var end: [UInt8], slots: ViewMut[Slot],
+               masks: View[UInt8], var found: Found) -> Bool {
+    var at = from
+    if from > 0 {
+        -- the line that is under way at `from` belongs to the share before
+        var stop = from - 1 + PIECE
+        if stop > file.len() { stop = file.len() }
+        val first = file.slice(from - 1, stop).index_of(10)
+        if first == null { return stop == file.len() }
+        at = from + first
+    }
+    while at < to {
+        var taken = 0
+        if at + BUFFER <= file.len() {
+            taken = add_piece(file.slice(at, at + BUFFER), PIECE, to - at, slots, masks, found)
+        } else {
+            -- the end of the file is copied to where a load may reach past it
+            -- and a last line without an end can be given one
+            var size = file.len() - at
+            if size > PIECE { size = PIECE }
+            end.view_mut().slice(0, size).copy_from(file.slice(at, at + size))
+            if at + size == file.len() and size < PIECE and end[size - 1] != 10 {
+                end[size] = 10
+                size += 1
+            }
+            taken = add_piece(end.view(), size, to - at, slots, masks, found)
+        }
+        if taken == 0 { return false }
+        at += taken
+    }
+    return true
+}
+
+-- Takes shares of the file until none is left. False when a line is not one
+-- of the challenge.
+func add_all(file: shared MappedFile, next: AtomicInt, var found: Found) -> Bool {
+    var end = fill(BUFFER, UInt8(0))
+    var slots = fill(SLOTS, Slot())
+    var masks = fill(2 * WIDE, UInt8(0))
+    for i in range(WIDE) { masks[i] = 255 }
+    while true {
+        val from = next.add(SHARE) - SHARE
+        if from >= file.len() { break }
+        var to = from + SHARE
+        if to > file.len() { to = file.len() }
+        file.preload(from, to)
+        if not add_share(file.bytes(), from, to, end, slots.view_mut(), masks.view(), found) { return false }
+        file.unload(from, to)
+        found.add_slots(slots.view_mut())
+    }
+    return true
+}
+
+func put_tenths(var out: StringBuilder, value: Int) {
+    var n = value
+    if n < 0 {
+        out.push_byte(45)
+        n = -n
+    }
+    out.push_int(n / 10)
+    out.push_byte(46)
+    out.push_int(n % 10)
+}
+
+-- sum / count, a half rounded towards the higher value.
+func mean(sum: Int, count: Int) -> Int {
+    val n = 2 * sum + count
+    val d = 2 * count
+    val q = n / d
+    if n % d < 0 { return q - 1 }
+    return q
+}
+
+func print_all(all: Found) {
+    var names: [String] = []
+    for s in all.stations { names.push(s.name) }
+    names.sort()
+    var out = StringBuilder.with_capacity(16384)
+    out.push_str("\{")
+    for i in range(names.len()) {
+        if i > 0 { out.push_str(", ") }
+        val at = all.index.get(names[i])
+        out.push_str(names[i])
+        out.push_byte(61)
+        put_tenths(out, all.stations[at].low)
+        out.push_byte(47)
+        put_tenths(out, mean(all.stations[at].sum, all.stations[at].count))
+        out.push_byte(47)
+        put_tenths(out, all.stations[at].high)
+    }
+    out.push_str("}")
+    println(out.finish())
+}
+
+func main(args: [String]) {
+    var path = "measurements.txt"
+    var tasks = OS.cpu_count()
+    if args.len() > 0 { path = args[0] }
+    if args.len() > 1 { tasks = args[1].to_int_or(1) }
+    val opened = MappedFile.open(path)
+    if opened.is_err() {
+        val _ = IO.write_stderr("one_billion_rows: {path} cannot be read\n")
+        OS.exit(2)
+    }
+    val file = opened.expect("it is mapped")
+    val next = AtomicInt.new(0)
+    var running: [Task[Found]] = []
+    for i in range(tasks) {
+        val task = spawn("lines") {
+            var found = Found()
+            found.good = add_all(file, next, found)
+            return found
+        }
+        running.push(task.take())
+    }
+    var all = Found()
+    for i in range(tasks) {
+        val found = await running[i]
+        if not found.good { all.good = false }
+        for s in found.stations { val _ = all.add(s.name, s.count, s.sum, s.low, s.high) }
+    }
+    if file.close().is_err() {
+        val _ = IO.write_stderr("one_billion_rows: {path} changed while it was read\n")
+        OS.exit(2)
+    }
+    if not all.good {
+        val _ = IO.write_stderr("one_billion_rows: {path} holds a line that is not `station;temperature`\n")
+        OS.exit(2)
+    }
+    print_all(all)
+}
