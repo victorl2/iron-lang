@@ -179,6 +179,14 @@ typedef struct {
     Iron_Type   *value; /* the in-progress or completed mono type */
 } MonoRegistryEntry;
 
+/* While resolving a payload, the arguments that got us here are written
+ * in terms of the enclosing enum's parameters. A constructor has none. */
+typedef struct EnumExpansion {
+    const Iron_EnumDecl        *decl;
+    Iron_Node                 **args;
+    const struct EnumExpansion *parent;
+} EnumExpansion;
+
 /* Phase 85 INIT: branch-local definite-assignment set entry. stb_ds
  * string-set where presence of a key means the named field is still
  * unassigned on the current control-flow path. value is a sentinel (always
@@ -336,6 +344,7 @@ typedef struct {
     const Iron_Node   *try_chain_recv;       /* receiver of the chain a 'try' is applied to */
     bool               try_in_lambda;
     Iron_Type         *try_outer_return;
+    const EnumExpansion *expansion;
     MonoRegistryEntry *mono_registry;        /* stb_ds map: mangled_name -> mono Iron_Type* (cycle detection + caching) */
     /* Phase 87-02 SELF-01/02/03: name of the enclosing ObjectDecl when
      * checking a method body or resolving a method's return type. Set at
@@ -4898,21 +4907,21 @@ static int enum_param_named(const Iron_EnumDecl *ed, const Iron_Node *n) {
 }
 
 /* Does annotation `n` mention the type parameter `name` anywhere? */
-static bool annotation_mentions(const Iron_Node *n, const char *name, int depth) {
-    if (!n || n->kind != IRON_NODE_TYPE_ANNOTATION || depth > 24) return false;
+static bool annotation_mentions(const Iron_Node *n, const char *name) {
+    if (!n || n->kind != IRON_NODE_TYPE_ANNOTATION) return false;
     const Iron_TypeAnnotation *a = (const Iron_TypeAnnotation *)n;
     if (a->name && strcmp(a->name, name) == 0 && !a->is_func && !a->is_tuple) return true;
     for (int i = 0; i < a->generic_arg_count; i++)
-        if (annotation_mentions(a->generic_args[i], name, depth + 1)) return true;
+        if (annotation_mentions(a->generic_args[i], name)) return true;
     for (int i = 0; i < a->func_param_count; i++)
-        if (annotation_mentions(a->func_params[i], name, depth + 1)) return true;
+        if (annotation_mentions(a->func_params[i], name)) return true;
     for (int i = 0; i < a->tuple_elem_count; i++)
-        if (annotation_mentions(a->tuple_elems[i], name, depth + 1)) return true;
-    return annotation_mentions(a->func_return, name, depth + 1) ||
-           annotation_mentions(a->pointer_pointee, name, depth + 1) ||
-           annotation_mentions(a->weak_rc_inner, name, depth + 1) ||
-           annotation_mentions(a->rc_inner, name, depth + 1) ||
-           annotation_mentions(a->array_elem_ann, name, depth + 1);
+        if (annotation_mentions(a->tuple_elems[i], name)) return true;
+    return annotation_mentions(a->func_return, name) ||
+           annotation_mentions(a->pointer_pointee, name) ||
+           annotation_mentions(a->weak_rc_inner, name) ||
+           annotation_mentions(a->rc_inner, name) ||
+           annotation_mentions(a->array_elem_ann, name);
 }
 
 /* May the type parameter `gi` of enum `ed` be Void? Only when every
@@ -4926,12 +4935,43 @@ static bool enum_param_may_be_void(const Iron_EnumDecl *ed, int gi) {
         const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[v];
         if (!ev) continue;
         for (int k = 0; k < ev->payload_count; k++) {
-            if (!annotation_mentions(ev->payload_type_anns[k], gp->name, 0)) continue;
+            if (!annotation_mentions(ev->payload_type_anns[k], gp->name)) continue;
             if (ev->payload_count != 1 || enum_param_named(ed, ev->payload_type_anns[k]) != gi)
                 return false;
         }
     }
     return true;
+}
+
+/* Trace one argument backwards along the active payloads. An argument
+ * carried back to its own position inside another type grows every trip
+ * around the cycle. A permutation of bare parameters does not grow, and
+ * an argument independent of them (even Opt[Int]) ends the trace. Walk
+ * the finite annotations, not the possibly recursive resolved types. */
+static bool growing_enum_arg(const EnumExpansion *at, const Iron_Node *arg,
+                             const Iron_EnumDecl *target, int position, bool wrapped) {
+    if (!at || !arg) return false;
+    const Iron_EnumDecl *ed = at->decl;
+    int bare = enum_param_named(ed, arg);
+    for (int i = 0; i < ed->generic_param_count; i++) {
+        const Iron_Ident *p = (const Iron_Ident *)ed->generic_params[i];
+        if (!p || !p->name) continue;
+        if (bare >= 0 ? i != bare : !annotation_mentions(arg, p->name)) continue;
+        bool grows = wrapped || bare < 0;
+        if (ed == target && i == position && grows) return true;
+        if (at->args && growing_enum_arg(at->parent, at->args[i], target, position, grows))
+            return true;
+    }
+    return false;
+}
+
+static Iron_Type *resolve_enum_payload(TypeCtx *ctx, Iron_EnumDecl *ed,
+                                       Iron_Node **args, Iron_Node *payload) {
+    EnumExpansion here = {ed, args, ctx->expansion};
+    ctx->expansion = &here;
+    Iron_Type *t = resolve_type_annotation(ctx, payload);
+    ctx->expansion = here.parent;
+    return t;
 }
 
 /* A type parameter of a generic function, method or object bound to Void
@@ -5467,6 +5507,25 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                         }
                     }
 
+                    /* The cache stops Tree[T] -> Tree[T]. It cannot stop
+                     * N[T] -> N[Opt[T]]: each key would be new (#1696). */
+                    for (const EnumExpansion *e = ctx->expansion; e; e = e->parent) {
+                        if (e->decl != ed) continue;
+                        for (int i = 0; i < ed->generic_param_count; i++) {
+                            if (!growing_enum_arg(ctx->expansion, ann->generic_args[i],
+                                                  ed, i, false)) continue;
+                            const Iron_Ident *p = (const Iron_Ident *)ed->generic_params[i];
+                            char msg[256];
+                            snprintf(msg, sizeof(msg),
+                                     "recursive enum '%s' keeps growing type argument '%s'",
+                                     ed->name, p->name);
+                            emit_error(ctx, IRON_ERR_CIRCULAR_TYPE, ann->span, msg,
+                                       "use the same type arguments in the recursive payload");
+                            return iron_type_make_primitive(IRON_TYPE_ERROR);
+                        }
+                        break;
+                    }
+
                     /* Build monomorphized Iron_Type */
                     Iron_Type *mono = iron_arena_alloc(ctx->arena, sizeof(Iron_Type),
                         _Alignof(Iron_Type));
@@ -5529,8 +5588,8 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                         for (int k = 0; k < ev->payload_count; k++) {
                             /* T is already bound to the concrete type arg in gen_scope,
                              * so no post-substitution is needed. */
-                            row[k] = resolve_type_annotation(
-                                ctx, ev->payload_type_anns[k]);
+                            row[k] = resolve_enum_payload(
+                                ctx, ed, ann->generic_args, ev->payload_type_anns[k]);
                         }
                         vpt[j] = row;
                     }
@@ -16391,7 +16450,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     for (int kk = 0; kk < vev->payload_count; kk++) {
                         /* T is bound to concrete inferred_args[i] in gen2 scope,
                          * so no post-substitution needed. */
-                        row[kk] = resolve_type_annotation(ctx, vev->payload_type_anns[kk]);
+                        row[kk] = resolve_enum_payload(ctx, ed, NULL, vev->payload_type_anns[kk]);
                     }
                     vpt[vj] = row;
                 }
