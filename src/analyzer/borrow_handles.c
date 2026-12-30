@@ -411,6 +411,8 @@ typedef struct {
     /* It is a method of an interface, and the summary is that of every
      * implementor together. */
     bool                      joined;
+    /* `T(a, f)` with no `init`: the fields are filled, and nothing runs. */
+    bool                      plain;
     const Iron_Node          *recv;    /* the value a method is called on */
     Arg                      *args;    /* stb_ds, the receiver first */
 } Call;
@@ -475,6 +477,7 @@ static void call_of(const Handles *h, const Iron_Node *n, Call *c) {
         if (c->recv) arrput(c->args, ((Arg){ c->recv, iron_borrow_summary_self_slot(c->s) }));
     }
     c->joined = c->s && is_signature(c, n);
+    c->plain = !c->decl && makes_object(h, n);
     int first = c->decl && c->decl->kind == IRON_NODE_METHOD_DECL
                     ? iron_method_recv_count((const Iron_MethodDecl *)c->decl) : 0;
     for (int i = skip; i < argc; i++)
@@ -850,7 +853,12 @@ static void functions_left(Handles *h, const Iron_Node *n, const Call *c) {
         bool writes = p ? p->shared_writes || p->changes || c->args[i].slot < 0 || iron_borrow_summary_writes_slot(c->s, c->args[i].slot)
                         : value || c->decl;
         bool var = c->decl && x->kind == IRON_NODE_UNARY;
-        if (writes || var) store_into(h, x, (Value){ .how = VALUE_INTO, .shared = true, .any_function = true }, false);
+        if (!writes && !var) continue;
+        /* (Some code has to put one there.) */
+        const bool list = t && t->kind == IRON_TYPE_ARRAY ? true : t && t->kind == IRON_TYPE_OBJECT && t->object.elem;
+        if (list ? !iron_borrow_function_put(h->table, "") && !iron_borrow_functions_move(h->table, t, NULL, true)
+                 : t && t->kind == IRON_TYPE_OBJECT && !iron_borrow_functions_move(h->table, t, NULL, true)) continue;
+        store_into(h, x, (Value){ .how = VALUE_INTO, .shared = true, .any_function = true }, false);
     }
 }
 
@@ -1124,6 +1132,7 @@ static void spread(Handles *h) {
                 if (!same) to.field = NULL;
                 const Iron_Node *decl = s.out[i]->decl_node;
                 ptrdiff_t have = hmgeti(h->values, decl);
+                if (to.any_function && decl == it.decl) continue;   /* (it has it, and says in which field) */
                 if (have >= 0 && has_value(h->values[have].value, &to)) continue;
                 int seq = h->seq;
                 h->seq = to.seq;
@@ -1969,28 +1978,32 @@ static void fns_of_binding(Handles *h, const Iron_Symbol *sym, const Iron_Type *
 
 /* The functions that the value `e`, or with `field` that field of it, is or
  * holds. */
-/* Does the value of the type have a handle in it, in the object of the outer
- * one when it is a handle itself? */
-static bool handle_inside(const Handles *h, const Iron_Type *t) {
-    return iron_borrow_type_shares_function(h->table, is_handle(t) ? behind(t) : t);
-}
-
 /* May the function that the value has be another one by now, put there by a
  * name of the object that is not followed: `G = a`, and `G.g = bump` in a
- * callee? */
+ * callee? (Of what this function is given the caller is asked, for all the
+ * program does.) */
 static bool changed_elsewhere(const Handles *h, const Iron_Node *e, const char *field) {
     if (!iron_borrow_function_put(h->table, NULL)) return false;
-    if (handle_inside(h, type_of(e))) return true;
-    bool put = iron_borrow_function_put(h->table, field), shared = is_handle(type_of(e));
-    for (const Iron_Node *x = e; x && !shared;) {
+    bool put = field && iron_borrow_function_field_moves(h->table, type_of(e), field);
+    bool shared = is_handle(type_of(e)) || is_pointer(type_of(e));
+    const Iron_Node *x = e;
+    while (x && (x->kind == IRON_NODE_FIELD_ACCESS || x->kind == IRON_NODE_INDEX || x->kind == IRON_NODE_UNARY)) {
         if (x->kind == IRON_NODE_FIELD_ACCESS) {
-            put |= iron_borrow_function_put(h->table, ((const Iron_FieldAccess *)x)->field);
-            x = ((const Iron_FieldAccess *)x)->object;
-        } else if (x->kind == IRON_NODE_INDEX) x = ((const Iron_IndexExpr *)x)->object;
-        else break;
-        shared = is_handle(type_of(x)) || is_pointer(type_of(x));
+            const Iron_FieldAccess *fa = (const Iron_FieldAccess *)x;
+            put = put || iron_borrow_function_field_moves(h->table, type_of(fa->object), fa->field);
+            x = fa->object;
+        } else if (x->kind == IRON_NODE_INDEX) {
+            put = put || iron_borrow_function_put(h->table, "");
+            x = ((const Iron_IndexExpr *)x)->object;
+        } else {
+            x = ((const Iron_UnaryExpr *)x)->operand;
+        }
+        shared = shared || is_handle(type_of(x)) || is_pointer(type_of(x));
     }
-    return shared && put;
+    const Iron_Symbol *sym = x && x->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)x)->resolved_sym : NULL;
+    if (h->decl && sym && sym->decl_node && (sym->decl_node->kind == IRON_NODE_PARAM || sym->decl_node == h->decl) && slot_of(h, sym) >= 0)
+        return false;
+    return (shared && put) || iron_borrow_functions_move(h->table, type_of(e), field, shared);
 }
 
 static void fns_at(Handles *h, const Iron_Node *e, const char *field, Fns *out, FnSeen **seen) {
@@ -2143,7 +2156,7 @@ static uint64_t given_to(const Call *c, ptrdiff_t i, ptrdiff_t f) {
 
 /* Does the callee give argument `i` to a function in argument `f`? */
 static bool gives(const Call *c, ptrdiff_t i, ptrdiff_t f) {
-    if (i == f) return false;
+    if (i == f || c->plain) return false;
     if (says_received(c)) return (given_to(c, i, f) & slot_bit(c->args[f].slot)) != 0 || (!c->told && is_function(type_of(c->args[f].expr)));
     return is_function(type_of(c->args[f].expr));
 }

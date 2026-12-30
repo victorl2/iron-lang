@@ -628,8 +628,13 @@ bool iron_borrow_functions_open(const Iron_BorrowSummaries *table);
 /* May a value of the type be a function, or lead to one? An interface value
  * may be of any type that implements it. */
 bool iron_borrow_type_may_run(const Iron_BorrowSummaries *table, const struct Iron_Type *t);
-/* Has a value of the type a handle or a pointer in it that leads to one? */
-bool iron_borrow_type_shares_function(const Iron_BorrowSummaries *table, const struct Iron_Type *t);
+/* May the functions in a value of the type (with `field`, in that field of it) be
+ * replaced by another name of an object that a handle in it leads to? `behind`:
+ * the value is itself reached through one. */
+bool iron_borrow_functions_move(const Iron_BorrowSummaries *table, const struct Iron_Type *t, const char *field, bool behind);
+/* May that field of an object of the type, or behind a handle to one, be given
+ * another? A `val` is not. */
+bool iron_borrow_function_field_moves(const Iron_BorrowSummaries *table, const struct Iron_Type *t, const char *field);
 /* May code outside an `init` put a function, or a value with one, in a field of
  * that name (NULL: of any)? An object behind a handle may be the one. */
 bool iron_borrow_function_put(const Iron_BorrowSummaries *table, const char *field);

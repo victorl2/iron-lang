@@ -1354,13 +1354,14 @@ typedef struct {
     const Iron_Type **types;
     const void      **seen;
     bool              open;
-    bool              again;    /* a declaration was met a second time */
-    bool              handle;   /* a function is behind a handle or a pointer in it */
+    bool              behind;   /* what is walked is behind a handle or a pointer */
+    bool              walk_all; /* past what is open */
+    bool              moves;    /* a place there may be given another function */
 } RunTypes;
 
 static bool run_seen(RunTypes *r, const void *decl) {
     for (ptrdiff_t i = 0; i < arrlen(r->seen); i++)
-        if (r->seen[i] == decl) return r->again = true;
+        if (r->seen[i] == decl) return true;
     arrput(r->seen, decl);
     return false;
 }
@@ -1368,10 +1369,21 @@ static bool run_seen(RunTypes *r, const void *decl) {
 static void run_types(RunTypes *r, const Iron_Type *t, int depth);
 
 static void run_behind(RunTypes *r, const Iron_Type *t, int depth) {
+    /* (An object is another matter there: each way is walked once.) */
+    const void **seen = r->seen;
+    bool was = r->behind;
+    if (!was) r->seen = NULL;
+    r->behind = true;
+    /* `shared [F]`: `l.push(f)` by any of its names. */
     ptrdiff_t had = arrlen(r->types);
-    r->again = false;
     run_types(r, t, depth);
-    r->handle |= r->open || r->again || arrlen(r->types) > had;
+    if (t && (t->kind == IRON_TYPE_ARRAY || (t->kind == IRON_TYPE_OBJECT && t->object.elem)) &&
+        (r->open || arrlen(r->types) > had) && r->table && (r->table->fn_open || r->table->fn_put_any))
+        r->moves = true;
+    r->behind = was;
+    if (was) return;
+    arrfree(r->seen);
+    r->seen = seen;
 }
 
 static void run_fields(RunTypes *r, const Iron_ObjectDecl *od, int depth) {
@@ -1380,7 +1392,12 @@ static void run_fields(RunTypes *r, const Iron_ObjectDecl *od, int depth) {
     if (od->extends_name || od->is_patch) r->open = true;
     for (int i = 0; i < od->field_count; i++) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
-        if (f && f->kind == IRON_NODE_FIELD) run_types(r, f->resolved_type, depth + 1);
+        if (!f || f->kind != IRON_NODE_FIELD) continue;
+        ptrdiff_t had = arrlen(r->types);
+        run_types(r, f->resolved_type, depth + 1);
+        if (r->behind && f->is_var && (r->open || arrlen(r->types) > had || iron_borrow_type_may_run(r->table, f->resolved_type)) &&
+            iron_borrow_function_put(r->table, f->name))
+            r->moves = true;
     }
 }
 
@@ -1396,7 +1413,7 @@ static void run_interface(RunTypes *r, const Iron_Node *decl, int depth) {
 }
 
 static void run_types(RunTypes *r, const Iron_Type *t, int depth) {
-    if (!t || r->open) return;
+    if (!t || (r->open && !r->walk_all)) return;
     if (depth > 64) { r->open = true; return; }
     switch ((int)t->kind) {
         case IRON_TYPE_FUNC:          arrput(r->types, t); return;
@@ -1504,13 +1521,32 @@ static bool functions_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
-bool iron_borrow_type_shares_function(const Iron_BorrowSummaries *table, const Iron_Type *t) {
-    RunTypes r = { .table = table };
+/* The field of that name of an object of the type, or behind a handle to one. */
+static const Iron_Field *function_field(const Iron_Type *t, const char *name) {
+    while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || t->kind == IRON_TYPE_PTR))
+        t = t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t->kind == IRON_TYPE_RC ? t->rc.inner
+          : t->kind == IRON_TYPE_WEAK_RC  ? t->weak_rc.inner  : t->ptr.pointee;
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT && name ? t->object.decl : NULL;
+    for (int i = 0; od && i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f && f->kind == IRON_NODE_FIELD && f->name && strcmp(f->name, name) == 0) return f;
+    }
+    return NULL;
+}
+
+bool iron_borrow_function_field_moves(const Iron_BorrowSummaries *table, const Iron_Type *t, const char *field) {
+    const Iron_Field *f = function_field(t, field);
+    return (!f || f->is_var) && iron_borrow_function_put(table, field);
+}
+
+bool iron_borrow_functions_move(const Iron_BorrowSummaries *table, const Iron_Type *t, const char *field, bool behind) {
+    const Iron_Field *f = function_field(t, field);
+    if (f) t = f->resolved_type;
+    RunTypes r = { .table = table, .behind = behind, .walk_all = true };
     run_types(&r, t, 0);
-    bool shares = r.open || (r.handle && arrlen(r.types) > 0);
     arrfree(r.types);
     arrfree(r.seen);
-    return shares;
+    return r.moves;
 }
 
 typedef struct { Iron_BorrowSummaries *table; bool init; } ReadPuts;
