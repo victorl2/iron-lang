@@ -309,13 +309,15 @@ typedef struct {
     size_t                  cursor;
     Iron_Node              *best;
     size_t                  best_paren;
+    const char *path;
 } FindCallCtx;
 
 static bool find_call_visit(Iron_Visitor *v, Iron_Node *n) {
     FindCallCtx *c = (FindCallCtx *)v->ctx;
     if (n->kind == IRON_NODE_ERROR) return false;
     if (n->span.line == 0) return true;
-    if (n->span.filename && c->doc->uri && strcmp(n->span.filename, c->doc->uri) != 0)
+    if (n->span.filename && c->path && strcmp(n->span.filename, c->path) != 0 &&
+        strcmp(n->span.filename, c->doc->uri) != 0)
         return true;
     size_t from;
     /* A method the checker turned into a call of a library function
@@ -509,7 +511,7 @@ void ilsp_facade_signature_help(struct IronLsp_Server    *server,
 
     Iron_Arena walk_arena = iron_arena_create(64 * 1024);
     Iron_DiagList diags   = iron_diaglist_create();
-    IronLsp_CompileRequest req = { .version = doc->version,
+    IronLsp_CompileRequest req = { .server = server, .version = doc->version,
                                     .cancel_flag = cancel };
     Iron_Program *program = ilsp_facade_compile_for_nav(
         doc, &req, &walk_arena, &diags);
@@ -518,7 +520,7 @@ void ilsp_facade_signature_help(struct IronLsp_Server    *server,
 
     size_t cursor_byte = pos_to_byte(doc, pos, enc);
 
-    FindCallCtx ctx = { doc, cursor_byte, NULL, 0 };
+    FindCallCtx ctx = { doc, cursor_byte, NULL, 0, ilsp_nav_uri_to_path(doc->uri, &walk_arena) };
     Iron_Visitor v = { .ctx = &ctx, .visit_node = find_call_visit, .post_visit = NULL };
     for (int i = 0; i < program->decl_count; i++) {
         if (program->decls[i]) iron_ast_walk(program->decls[i], &v);

@@ -251,7 +251,7 @@ void ilsp_facade_nav_implementation(IronLsp_Server             *server,
     /* Analyze the doc via the single nav seam. */
     Iron_Arena    walk_arena = iron_arena_create(64 * 1024);
     Iron_DiagList walk_diags = iron_diaglist_create();
-    IronLsp_CompileRequest req = { .version = doc->version,
+    IronLsp_CompileRequest req = { .server = server, .version = doc->version,
                                     .cancel_flag = cancel };
     Iron_Program *program = ilsp_facade_compile_for_nav(
         doc, &req, &walk_arena, &walk_diags);
