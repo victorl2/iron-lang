@@ -105,11 +105,14 @@ programs; and #1901 made file operations return a `Result`, which showed
 that two run fixtures had always failed to write under `/tmp` on Windows.
 The Windows job takes most of an hour and nobody waits for it.
 
-Three tests find these kinds on Linux. The second and the third are in the
-subset. The first was, until 2026-12-29: it takes all four processors for 40
+Four tests find these kinds on Linux. The last two are in the
+subset. `test_windows_syntax` was, until 2026-12-29: it takes all four processors for 40
 to 57 s, and the full suite runs it before anything is merged (#3775). Run it
 yourself after a change to C code that Windows builds.
 
+- `test_portable_c` (`tests/unit/portable_c.py`, in the full suite) refuses
+  `sprintf`, which stops the macOS build, and `small` or `hyper` as a name in
+  a file that includes the Windows SDK, whose headers define them.
 - `test_windows_syntax` (`scripts/ci/windows_syntax.py`) configures the
   tree for Windows with the MinGW-w64 cross compiler, which makes CMake
   take every `if(WIN32)` branch, and runs the compile command of every C
