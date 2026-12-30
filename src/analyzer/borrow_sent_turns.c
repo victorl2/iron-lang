@@ -109,11 +109,13 @@ typedef struct {
     int               open;     /* sends that a later turn can follow */
     int               not_new;  /* of them, those of what may be an earlier object */
     int               made, steps, limit, loops, depth;
+    int               lent;     /* steps of the bodies that were run, which are not taken from the others */
+    int               unsure;   /* branches around that are not known */
     int               branch;   /* a list of an earlier one is kept as it is */
     int               guess;    /* conditions around, that are not known and may tell the turns apart */
     bool              may_leave;   /* the way may have ended at something that is not known */
     bool              exact, stop, long_range;
-    bool              same_object, same_part, same_place, sure, again, meets;
+    bool              same_object, same_part, same_place, sure, certain, again, meets;
     bool              has_last;
     Val               last;
 } Run;
@@ -665,11 +667,13 @@ static void reach(Run *r) {
         for (ptrdiff_t i = 0; !part && i < arrlen(parts); i++) part = counted(r->parts, (uint64_t)parts[i]) || counted(r->objects, (uint64_t)parts[i]);
         if (part && !r->guess) {
             r->same_part = r->meets = true;
+            if (!r->may_leave && !r->unsure) r->certain = true;
             if (!r->may_leave && r->exact) r->sure = true;
         }
         r->again = true;
         if (!r->guess && v.kind == V_OBJECT && counted(r->objects, (uint64_t)v.n)) {
             r->same_object = r->meets = true;
+            if (!r->may_leave && !r->unsure) r->certain = true;
             if (!r->may_leave && r->exact) r->sure = true;
         }
         for (ptrdiff_t i = 0; v.kind == V_OBJECT && !r->meets && i < arrlen(r->sent); i++)
@@ -694,31 +698,58 @@ static void close_from(Run *r, ptrdiff_t from, bool loop) {
         }
 }
 
-/* Does the expression run code that may put another object in a field? */
+static bool given_function(const Iron_MethodCallExpr *mc) {
+    for (int i = 0; i < mc->arg_count; i++) {
+        const Iron_Type *t = type_of(mc->args[i]);
+        if (!t || t->kind == IRON_TYPE_FUNC) return true;
+    }
+    return false;
+}
+
+/* What is in a field was seen by code that is not read here, which may do
+ * something with it later: it is not a new object any more. */
+static void untrust_fields(Run *r) {
+    for (ptrdiff_t i = 0; i < arrlen(r->fields); i++) r->fields[i].val.is_new = false;
+}
+
+/* What the node runs may put another object in a field: a call that is not
+ * read, and a `drop` or `copy` block. */
 static bool calls_visit(Iron_Visitor *v, Iron_Node *n) {
     Run *r = v->ctx;
-    if (n->kind == IRON_NODE_SPAWN && r->ask->task(r->ask->ctx, n)) return false;
-    bool calls = n->kind == IRON_NODE_CALL ? !callee_named(n, "len") && !callee_named(n, "range") && !callee_named(n, "println")
-                                           : n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT || n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_AWAIT;
-    if (n->kind == IRON_NODE_LAMBDA) calls = true;
-    if (n->kind == IRON_NODE_METHOD_CALL) {
-        const Iron_Type *t = type_of(((const Iron_MethodCallExpr *)n)->object);
+    if (r->ask->ends(r->ask->ctx, n, false)) drop_fields(r);
+    if (n->kind == IRON_NODE_SPAWN) {
+        if (r->ask->quiet(r->ask->ctx, n)) return false;
+        drop_fields(r);
+    } else if (n->kind == IRON_NODE_AWAIT || n->kind == IRON_NODE_LAMBDA) {
+        drop_fields(r);
+    } else if (n->kind == IRON_NODE_INTERP_STRING) {
+        const Iron_InterpString *in = (const Iron_InterpString *)n;
+        for (int i = 0; i < in->part_count; i++) {
+            const Iron_Type *t = type_of(in->parts[i]);
+            if (!t || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_OBJECT || t->kind == IRON_TYPE_INTERFACE) drop_fields(r);   /* (`to_string`) */
+        }
+    } else if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_CONSTRUCT) {
+        if (!callee_named(n, "len") && !callee_named(n, "range") && !callee_named(n, "println") && !r->ask->quiet(r->ask->ctx, n)) drop_fields(r);
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        const Iron_Type *t = type_of(mc->object);
         while (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
-        /* (A list and a channel run nothing of the program.) */
-        if (t && (t->kind == IRON_TYPE_ARRAY || (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name && strcmp(t->object.decl->name, "Channel") == 0)))
-            {
-            calls = false;
-            const char *m = ((const Iron_MethodCallExpr *)n)->method;
-            if (t->kind == IRON_TYPE_ARRAY && m && !reads_list(m)) drop_fields_in(r, NULL);
+        const char *m = mc->method;
+        bool channel = t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name && strcmp(t->object.decl->name, "Channel") == 0;
+        if (t && t->kind == IRON_TYPE_ARRAY && m && !given_function(mc)) {
+            if (!reads_list(m)) drop_fields_in(r, NULL);
+        } else if (channel && m && (strncmp(m, "send", 4) == 0 || strcmp(m, "len") == 0 || strcmp(m, "close") == 0)) {
+            untrust_fields(r);
+        } else if (!r->ask->quiet(r->ask->ctx, n)) {
+            drop_fields(r);   /* (`recv` too: a task may have done something before it sent) */
         }
     }
-    if (calls && r->ask->is_new(r->ask->ctx, n)) return false;
-    if (calls) drop_fields(r);
     return arrlen(r->fields) != 0;
 }
 
 static void visit_calls(Run *r, const Iron_Node *n) {
-    if (!n || !arrlen(r->fields)) return;
+    /* (A `defer` runs when its block is left.) */
+    if (!n || n->kind == IRON_NODE_DEFER || !arrlen(r->fields)) return;
     Iron_Visitor v = { r, calls_visit, NULL };
     iron_ast_walk((Iron_Node *)n, &v);
 }
@@ -781,7 +812,7 @@ static const Iron_Node *body_of(const Iron_Node *d) {
  * changed is known any more. */
 static bool run_body(Run *r, const Iron_Node *call, const Val *self, Val *out) {
     Iron_SentCall c;
-    if (arrlen(r->calls) >= CALLS_MAX || r->steps > r->limit / 2 || !r->ask->call(r->ask->ctx, call, &c)) return false;
+    if (arrlen(r->calls) >= CALLS_MAX || r->lent > STEPS_MAX / 2 || !r->ask->call(r->ask->ctx, call, &c)) return false;
     const Iron_Node *body = body_of(c.decl);
     if (!body || c.decl == r->decl) return false;
     for (ptrdiff_t i = 0; i < arrlen(r->calls); i++)
@@ -810,11 +841,15 @@ static bool run_body(Run *r, const Iron_Node *call, const Val *self, Val *out) {
     r->self = on;
     r->ret = (Val){ 0 };
     r->depth = 0;
-    if (r->steps + CALL_STEPS < limit) r->limit = r->steps + CALL_STEPS;
+    int from = r->steps;
+    r->limit = arrlen(r->calls) ? (from + CALL_STEPS < limit ? from + CALL_STEPS : limit) : from + CALL_STEPS;
+    bool outer = !arrlen(r->calls);
     arrput(r->calls, c.decl);
     if (c.self) set_slot(r, c.self, on);
     for (int i = 0; i < c.count; i++) set_slot(r, c.params[i], given[i]);
     (void)run(r, body);
+    for (int i = 0; i < c.count; i++)
+        if (r->ask->ends(r->ask->ctx, c.params[i], true)) drop_fields(r);
     arrsetlen(r->calls, arrlen(r->calls) - 1);
     bool done = r->exact && !r->stop;
     if (out) *out = done ? r->ret : (Val){ 0 };
@@ -822,6 +857,11 @@ static bool run_body(Run *r, const Iron_Node *call, const Val *self, Val *out) {
     r->ret = was_ret;
     r->exact = exact;
     r->may_leave = may_leave;
+    if (outer) {
+        /* What the body cost is counted on its own. */
+        r->lent += r->steps - from;
+        r->steps = from;
+    }
     r->limit = limit;
     r->loops = loops;
     r->depth = depth;
@@ -937,6 +977,7 @@ static void maybe(Run *r, const Iron_Node *body, bool guess) {
     }
     if (!in_set(r->on_way, body)) return;
     r->guess += guess;
+    r->unsure++;
     r->branch++;
     Slot *before = NULL;
     for (ptrdiff_t i = 0; i < arrlen(r->env); i++) arrput(before, r->env[i]);
@@ -948,6 +989,7 @@ static void maybe(Run *r, const Iron_Node *body, bool guess) {
     arrfree(r->env);
     r->env = before;
     r->guess -= guess;
+    r->unsure--;
     r->branch++;
     arrfree(r->fields);
     r->fields = fields;
@@ -1054,10 +1096,12 @@ static After run_for(Run *r, const Iron_ForStmt *f) {
         }
         if (!f->var_name2) set_slot(r, d, range ? number(i) : list.kind == V_LIST ? r->lists[list.n].items[i] : (Val){ 0 });
         a = run(r, f->body);
+        if (arrlen(r->fields) && r->ask->ends(r->ask->ctx, d, true)) drop_fields(r);
         /* (The turns of a parallel `for` do not see each other's end.) */
         if (f->is_parallel) a = NEXT;
     }
     if (!known) forget(r, f->body);
+    if (r->ask->ends(r->ask->ctx, d, true)) drop_fields(r);
     r->long_range = was;
     return loop_ends(r, known ? a : NEXT, from);
 }
@@ -1163,6 +1207,9 @@ static After run(Run *r, const Iron_Node *n) {
     bool ran = call && run_body(r, call, NULL, &got), is_got = ran;
     if (r->stop) return LEAVE;
     if (n == r->at && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL)) {
+        bool call = n->kind == IRON_NODE_CALL;
+        int args = call ? ((const Iron_CallExpr *)n)->arg_count : ((const Iron_MethodCallExpr *)n)->arg_count;
+        for (int i = 0; i < args; i++) visit_calls(r, call ? ((const Iron_CallExpr *)n)->args[i] : ((const Iron_MethodCallExpr *)n)->args[i]);
         /* `snd(ch, x)`: `x` is sent as it is before the call, and the body may
          * then change what `x` leads to. */
         reach(r);
@@ -1185,11 +1232,15 @@ static After run(Run *r, const Iron_Node *n) {
     switch ((int)n->kind) {
         case IRON_NODE_BLOCK: {
             const Iron_Block *b = (const Iron_Block *)n;
-            for (int i = 0; i < b->stmt_count && !r->stop; i++) {
-                After a = run(r, b->stmts[i]);
-                if (a != NEXT) return a;
-            }
-            return NEXT;
+            After a = NEXT;
+            int reached = 0;
+            for (; reached < b->stmt_count && !r->stop && a == NEXT; reached++) a = run(r, b->stmts[reached]);
+            /* What it put off, the last first, and what its values do when they end. */
+            for (int i = reached - 1; i >= 0 && !r->stop; i--)
+                if (b->stmts[i] && b->stmts[i]->kind == IRON_NODE_DEFER) (void)run(r, ((const Iron_DeferStmt *)b->stmts[i])->expr);
+            for (int i = 0; i < b->stmt_count && arrlen(r->fields); i++)
+                if (b->stmts[i] && r->ask->ends(r->ask->ctx, b->stmts[i], true)) drop_fields(r);
+            return a;
         }
         case IRON_NODE_VAL_DECL:
         case IRON_NODE_VAR_DECL: {
@@ -1224,13 +1275,18 @@ static After run(Run *r, const Iron_Node *n) {
         }
         case IRON_NODE_MATCH: {
             const Iron_MatchStmt *m = (const Iron_MatchStmt *)n;
+            if (r->ask->ends(r->ask->ctx, n, true)) drop_fields(r);
             if (m->subject && in_set(r->on_way, m->subject)) (void)reach_in(r, m->subject);
             Val on = m->subject ? eval(r, m->subject) : (Val){ 0 };
             bool known = on.kind == V_INT;
             for (int i = 0; i < m->case_count; i++) {
                 const Iron_MatchCase *mc = m->cases[i] && m->cases[i]->kind == IRON_NODE_MATCH_CASE ? (const Iron_MatchCase *)m->cases[i] : NULL;
                 Val at = known && mc && mc->pattern && mc->pattern->kind == IRON_NODE_INT_LIT ? eval(r, mc->pattern) : (Val){ 0 };
-                if (at.kind == V_INT && at.n == on.n) return run(r, mc->body);
+                if (at.kind == V_INT && at.n == on.n) {
+                    After a = run(r, mc->body);
+                    if (r->ask->ends(r->ask->ctx, n, true)) drop_fields(r);
+                    return a;
+                }
                 known &= at.kind == V_INT;
             }
             if (known) return m->else_body ? run(r, m->else_body) : NEXT;
@@ -1391,7 +1447,7 @@ static void run_free(Run *r) {
 typedef struct { const Iron_Node *decl, *at, *arg; const Iron_SentGiven *given; const Iron_SentAsk *ask; } Question;
 
 /* One run, in the world that is given. `value`, `worlds`: NULL when not asked for. */
-static Iron_SentTurns ask_in(const Question *q, World world, int *steps, Iron_SentGiven *value, World **worlds) {
+static Iron_SentTurns ask_in(const Question *q, World world, bool certain, int *steps, Iron_SentGiven *value, World **worlds) {
     Iron_SentTurns out = { 0 };
     Run r = { .decl = q->decl, .at = q->at, .arg = q->arg, .ask = q->ask, .exact = true, .world = world,
               .limit = *steps < STEPS_MAX ? *steps : STEPS_MAX };
@@ -1406,18 +1462,21 @@ static Iron_SentTurns ask_in(const Question *q, World world, int *steps, Iron_Se
                 if (o > r.made) r.made = o;
             }
             if (in->kind == IRON_SENT_LIST) set_slot(&r, in->param, new_list(&r, items));
+            else if (in->kind == IRON_SENT_BOOL) set_slot(&r, in->param, truth(in->number != 0));
             else if (in->kind == IRON_SENT_NUMBER) set_slot(&r, in->param, number(in->number));
         }
         (void)run(&r, body_of(q->decl));
-        *steps -= r.steps < *steps ? r.steps : *steps;
-        out.same_object = r.same_object;
-        out.same_part = r.same_part;
+        int cost = r.steps + r.lent / 8;
+        *steps -= cost < *steps ? cost : *steps;
+        out.same_object = r.same_object && (r.certain || !certain);
+        out.same_part = r.same_part && (r.certain || !certain);
         out.surely = r.sure;
         out.same_place = r.same_place;
         bool all = r.exact && !r.stop;
         out.once = one_turn(&r) || (all && !r.again);
         out.apart = out.once || (all && !r.meets);
         if (value && r.has_last && !r.stop && r.last.kind == V_INT && !hmlen(r.assumed)) *value = (Iron_SentGiven){ .kind = IRON_SENT_NUMBER, .number = r.last.n };
+        if (value && r.has_last && !r.stop && r.last.kind == V_BOOL && !hmlen(r.assumed)) *value = (Iron_SentGiven){ .kind = IRON_SENT_BOOL, .number = r.last.n };
         if (value && r.has_last && !r.stop && r.last.kind == V_LIST) {
             const Val *items = r.lists[r.last.n].items;
             value->kind = IRON_SENT_LIST;
@@ -1439,12 +1498,13 @@ Iron_SentTurns iron_borrow_sent_turns(const Iron_Node *decl, const Iron_Node *at
     if (!body_of(decl) || !at || !arg) return out;
     Question q = { decl, at, arg, given, ask };
     World *worlds = NULL;
-    out = ask_in(&q, (World){ 0 }, steps, value, &worlds);
+    out = ask_in(&q, (World){ 0 }, false, steps, value, &worlds);
     /* `if c { xs[1] = xs[0] }` before the loop: what is so when it is done, and
      * when it is not. One condition at a time: two of them may never hold
      * together. */
     for (ptrdiff_t i = 0; i < arrlen(worlds) && !value && !given && !out.once && !out.same_object && !out.same_part && *steps > 4 * STEPS_MAX; i++) {
-        Iron_SentTurns in = ask_in(&q, worlds[i], steps, NULL, NULL);
+        /* (A condition around the send may be the same one.) */
+        Iron_SentTurns in = ask_in(&q, worlds[i], true, steps, NULL, NULL);
         out.same_object |= in.same_object;
         out.same_part |= in.same_part;
     }

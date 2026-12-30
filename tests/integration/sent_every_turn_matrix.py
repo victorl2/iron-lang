@@ -411,6 +411,69 @@ def bodies():
     A('name.new_by_the_other', turns('b.a = o\ne.a = shared Acc(i)\nch.send(b.a)'), OBJ + '\n' + BOX + '\nval e = b')
     boxes = f'ch: {CH}, b: shared Nd, e: shared Nd, o: shared Acc'
     ACCEPT['body.name.two_parameters'] = function(boxes, turns('b.a = o\ne.a = shared Acc(i)\nch.send(b.a)'), 'ch, b, b, o', OBJ + '\n' + BOX)
+    # What is not read may change a field too (found in review): `b.a` is what
+    # `b.s` was, or a new one, whatever was put there before.
+    fld = '''object Bx {
+    var a: shared Acc
+    var s: shared Acc
+    init(a: shared Acc, s: shared Acc) {
+        self.a = a
+        self.s = s
+    }
+    func back() { self.a = %s }
+    func back_with(i: Int) { self.a = %s }
+}
+interface Bk { func go(b: shared Bx) }
+object By impl Bk {
+    val n: Int
+    func go(b: shared Bx) { b.a = %s }
+}
+object Up {
+    val n: Int
+    init(b: shared Bx) {
+        self.n = 1
+        b.a = %s
+    }
+}
+object Dd {
+    val b: shared Bx
+    drop { self.b.a = %s }
+}
+func num(b: shared Bx) -> Int {
+    b.a = %s
+    return 1
+}
+func rec(b: shared Bx, k: Int) {
+    if k > 0 {
+        rec(b, k - 1)
+        return
+    }
+    b.a = %s
+}
+func put(b: shared Bx) { b.a = %s }
+'''
+    old, new = [], []
+    for value, into in (('.s', old), ('new', new)):
+        v = lambda who: f'{who}.s' if value == '.s' else 'shared Acc(6)'
+        into.append(fld % (v('self'), v('self'), v('b'), v('b'), v('self.b'), v('b'), v('b'), v('b')))
+    for name, how in (('method', 'b.back()'), ('method_given_a_number', 'b.back_with(1)'), ('printed', 'println("{num(b)}")'), ('asked', 'if num(b) == 9 { println("x") }'),
+                      ('counted', 'val k = num(b) + 1\nprintln("{k}")'), ('matched', 'match num(b) {\n    1 -> { println("1") }\n    else -> { println("2") }\n}'),
+                      ('recursive', 'rec(b, 2)'), ('function_value', 'val f = put\nf(b)'), ('interface', 'var k: Bk = By(1)\nk.go(b)'), ('init', 'println("{Up(b).n}")'),
+                      ('each', 'val bs = [b]\nbs.forEach(put)'), ('scope', 'if true {\n    val d = Dd(b)\n    println("{d.b.a.v}")\n}'),
+                      ('cleared', 'var ds = [Dd(b)]\nds.clear()'), ('replaced', 'var ds = [Dd(b)]\nds = []\nprintln("{ds.len()}")')):
+        setup = 'val b = shared Bx(shared Acc(0), shared Acc(1))'
+        after = f'\n{how}\nval ys = [z, b.a]\nfor c in ys {{ ch.send(c) }}' + '\nfor i in range(2) { ch.send(shared Acc(i)) }'
+        R('unread.' + name, 'b.a = shared Acc(2)\nb.s = shared Acc(3)\nval z = b.s' + after, setup, old[0])
+        A('unread.' + name + '.new', 'val z = b.a' + after.replace('for c in ys { ch.send(c) }', 'for i in range(2) { ch.send(ys[i]) }'), setup, new[0])
+    for name, value, into in (('same', 'b.s', R), ('new', 'shared Acc(6)', A)):
+        text = 'for c in ys { ch.send(c) }' if into is R else 'for i in range(2) { ch.send(ys[i]) }'
+        into(f'unread.deferred.{name}', f'b.a = shared Acc(2)\nb.s = shared Acc(3)\nval z = b.{"s" if into is R else "a"}\nif true {{ defer b.a = {value} }}\nval ys = [z, b.a]\n{text}'
+             '\nfor i in range(2) { ch.send(shared Acc(i)) }', 'val b = shared Bx(shared Acc(0), shared Acc(1))', old[0])
+    # A condition that comes again, and a number that is a `Bool`.
+    A('if.and_then_not', 'val c = odd(1)\nif c { xs[1] = xs[0] }\nif not c { for i in range(2) { ch.send(xs[i]) } }', two + REST.replace('range(3)', 'range(4)'), odd)
+    gb = f'func g(ch: {CH}, xs: {LIST}, b: Bool) {{ for i in range(2) {{ if b {{ ch.send(xs[i]) }} }} }}\n'
+    ACCEPT['body.given.not_asked_for'] = function(f'ch: {CH}, xs: {LIST}', 'g(ch, xs, false)', 'ch, [o, o]', decls=gb, rest='\nfor i in range(4) { ch.send(shared Acc(i)) }')
+    REJECT['body.given.asked_for'] = function(f'ch: {CH}, xs: {LIST}', 'g(ch, xs, true)', 'ch, [o, o]', decls=gb, rest='\nfor i in range(2) { ch.send(shared Acc(i)) }')
     # Two objects that are new, and lead to one.
     nds = HEAD.replace('use(ch.recv())', 'use(ch.recv().a)').replace('func work(ch: shared Channel[shared Acc])', 'func work(ch: shared Channel[shared Nd])')
 

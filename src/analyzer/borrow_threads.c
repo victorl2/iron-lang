@@ -15379,6 +15379,7 @@ static bool sent_call(void *ctx, const Iron_Node *call, Iron_SentCall *out) {
     if (!call || (!call_node(call) && call->kind != IRON_NODE_CONSTRUCT) || dispatched(c, call)) return false;
     CallArgs a = call_args(c->summaries, call);
     if (!a.decl || iron_borrow_decl_is_foreign(a.decl)) return false;
+    if (iron_borrow_runs_any(c->summaries)) iron_borrow_runs_read(c->summaries, a.decl);
     memset(out, 0, sizeof(*out));
     out->decl = a.decl;
     out->params = a.params;
@@ -15386,8 +15387,9 @@ static bool sent_call(void *ctx, const Iron_Node *call, Iron_SentCall *out) {
     out->count = a.count;
     const Iron_MethodDecl *md = a.decl->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)a.decl : NULL;
     /* (An argument that is left out is a default: not looked at.) */
-    if (a.count != (md ? md->param_count - a.first : ((const Iron_FuncDecl *)a.decl)->param_count)) return false;
-    if (md && a.first > 0) out->self = md->params[0];
+    int own = md ? iron_method_recv_count(md) : 0;
+    if (a.count != (md ? md->param_count - own : ((const Iron_FuncDecl *)a.decl)->param_count)) return false;
+    if (own > 0) out->self = md->params[0];
     if (call->kind == IRON_NODE_METHOD_CALL) out->receiver = iron_call_receiver(call, a.decl);
     return true;
 }
@@ -15422,11 +15424,37 @@ static bool task_reach_visit(Iron_Visitor *v, Iron_Node *n) {
     return !k->other;
 }
 
-static bool sent_task(void *ctx, const Iron_Node *spawn) {
-    TaskReach k = { ctx, false };
-    Iron_Visitor v = { &k, task_reach_visit, NULL };
-    if (((const Iron_SpawnStmt *)spawn)->body) iron_ast_walk(((const Iron_SpawnStmt *)spawn)->body, &v);
-    return !k.other;
+static bool sent_quiet(void *ctx, const Iron_Node *n) {
+    const Ctx *c = ctx;
+    if (n->kind == IRON_NODE_SPAWN) {
+        TaskReach k = { c, false };
+        Iron_Visitor v = { &k, task_reach_visit, NULL };
+        if (((const Iron_SpawnStmt *)n)->body) iron_ast_walk(((const Iron_SpawnStmt *)n)->body, &v);
+        return !k.other;
+    }
+    /* A call: the callee touches no global, and is given nothing that leads to
+     * an object which was there. */
+    const Iron_Node *d = iron_borrow_call_target(c->summaries, n);
+    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
+    const Iron_Symbol *f = n->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)n)->callee && ((const Iron_CallExpr *)n)->callee->kind == IRON_NODE_IDENT
+                               ? ((const Iron_Ident *)((const Iron_CallExpr *)n)->callee)->resolved_sym : NULL;
+    bool makes = n->kind == IRON_NODE_CONSTRUCT || (f && f->sym_kind == IRON_SYM_TYPE);
+    if (!d && makes) return true;   /* (each argument is put in its place) */
+    if (!s || dispatched(c, n) || s->incomplete || s->detaches || !reads_plain_globals(s) || s->writes_globals || s->written_global_count ||
+        s->changed_global_count || s->touches_guarded || s->runs_unknown)
+        return false;
+    StartArgs a = start_args(n);
+    for (int i = 0; i < a.count; i++)
+        if (!a.args[i] || (!type_inert(node_type(a.args[i])) && !fresh_in(ctx, a.args[i], 0, true))) return false;
+    return n->kind != IRON_NODE_METHOD_CALL || type_inert(node_type(((const Iron_MethodCallExpr *)n)->object));
+}
+
+static bool sent_ends(void *ctx, const Iron_Node *n, bool later) {
+    (void)ctx;
+    const Iron_BlockRun *runs = iron_borrow_runs_of(n);
+    for (ptrdiff_t i = 0; i < arrlen(runs); i++)
+        if ((runs[i].when == IRON_RUN_SCOPE || runs[i].when == IRON_RUN_LEFT) == later) return true;
+    return false;
 }
 
 static bool sent_matters(void *ctx, const Iron_Type *t) {
@@ -15437,7 +15465,7 @@ static bool sent_matters(void *ctx, const Iron_Type *t) {
 
 static Iron_SentTurns ask_turns(Ctx *c, const Iron_Node *decl, const Iron_Node *at, const Iron_Node *arg, const Iron_SentGiven *given,
                                 Iron_SentGiven *value) {
-    Iron_SentAsk ask = { c, new_object, sent_call, sent_task, sent_matters };
+    Iron_SentAsk ask = { c, new_object, sent_call, sent_quiet, sent_ends, sent_matters };
     return iron_borrow_sent_turns(decl, at, arg, given, &ask, sent_steps(c), value);
 }
 
@@ -15876,7 +15904,7 @@ static bool given_twice(Ctx *c, const Iron_Node *in, const Iron_SentGiven *known
     bool twice = false;
     for (int k = 0; k < to.count; k++) {
         const Iron_Type *t = to.args[k] ? node_type(to.args[k]) : NULL;
-        if (!t || (t->kind != IRON_TYPE_INT && !(t->kind == IRON_TYPE_ARRAY && object_of_type(t->array.elem)))) continue;
+        if (!t || (t->kind != IRON_TYPE_INT && t->kind != IRON_TYPE_BOOL && !(t->kind == IRON_TYPE_ARRAY && object_of_type(t->array.elem)))) continue;
         Iron_SentGiven value;
         (void)ask_turns(c, in, call, to.args[k], known, &value);
         value.param = to.params[k];

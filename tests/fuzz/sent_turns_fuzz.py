@@ -15,7 +15,10 @@ known to be.
 
 `--against OLD` adds conditions that a function answers, which the rule does not
 look into. What such a loop sends is not known, so not every race is seen: a hole
-is then one that the compiler OLD refuses and IRONC accepts.
+is then one that the compiler OLD refuses and IRONC accepts. With `--more`, so is
+one with a call that the rule does not read (in an expression, or recursive) or a
+`drop` block: what these may have changed is not known after them, and the program
+may be accepted as it was.
 """
 import argparse
 import concurrent.futures
@@ -53,6 +56,22 @@ func other(i: Int) -> shared Acc {
     return shared Acc(0)
 }
 func each_of(ch: shared Channel[shared Acc], xs: [shared Acc], n: Int) { each(ch, xs, n) }
+func num(n: shared Nd, a: shared Acc) -> Int {
+    n.a = a
+    return 1
+}
+func down(n: shared Nd, a: shared Acc, k: Int) {
+    if k > 0 {
+        down(n, a, k - 1)
+        return
+    }
+    n.a = a
+}
+object Dd {
+    val n: shared Nd
+    val a: shared Acc
+    drop { self.n.a = self.a }
+}
 '''
 METHODS = '''    func renew(i: Int) { self.a = shared Acc(i) }
     func keep(a: shared Acc) {
@@ -82,6 +101,8 @@ class Return(Exception):
 
 
 class Case:
+    unread = False   # it has code that the rule does not read
+
     def __init__(self, seed, opaque=False):
         self.opaque = opaque
         self.r = random.Random(seed * 7919 + 13)
@@ -483,10 +504,15 @@ class More(Case):
         def give(e):
             x = v(e)
             m(e)['a'] = x
-        if pick < 0.72:
+        if pick < 0.66:
             return [f'{q}.a = {w}'], give
         if pick < 0.79:
-            return [r.choice([f'give({q}, {w})', f'{q}.keep({w})'])], give
+            # (Some of these are not run: what they may change is not known then.)
+            y = self.name('y')
+            how = r.choice([[f'give({q}, {y})'], [f'{q}.keep({y})'], [f'println("{{num({q}, {y})}}")'], [f'if num({q}, {y}) == 7 {{ println("x") }}'],
+                                                 [f'down({q}, {y}, 2)'], [f'if true {{ defer {q}.a = {y} }}'], ['if true {', f'    val d{y} = Dd({q}, {y})', f'    println("{{d{y}.a.v}}")', '}']])
+            self.unread |= any(x in line for line in how for x in ('num(', 'down(', 'Dd('))
+            return [f'val {y} = {w}'] + how, give
         if pick < 0.84:
             u, k = self.place()
 
@@ -606,13 +632,13 @@ def main():
             return hits, other
         with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
             answers = list(pool.map(one, range(0, len(cases), PER_FILE)))
-    holes, over, wrong, counts = [], [], [], {}
+    holes, over, wrong, unread, counts = [], [], [], [], {}
     for got, other in answers:
         wrong += other
         for seed, c, refused in got:
             counts[(c.twice, refused)] = counts.get((c.twice, refused), 0) + 1
             if c.twice and not refused:
-                holes.append((seed, c))
+                (unread if c.unread and not a.against else holes).append((seed, c))
             if refused and not c.twice:
                 over.append((seed, c))
     for what, group in (('sent twice, and accepted', holes), ('correct, and refused', over), ('correct, and refused by this one alone', worse)):
@@ -622,6 +648,8 @@ def main():
         print('-- not read:', w)
     print(f'sent_turns_fuzz: {len(cases)} programs; sent twice: {counts.get((True, True), 0)} refused, {len(holes)} accepted; '
           f'correct: {counts.get((False, False), 0)} accepted, {len(over)} refused')
+    if unread:
+        print(f'{len(unread)} more that send twice are accepted, with code that is not read before the send: seeds {" ".join(str(s) for s, _ in unread[:8])}')
     if a.against:
         print(f'{len(worse)} correct programs are refused and were not')
     return 1 if holes or wrong or (a.over >= 0 and len(over) > a.over) else 0

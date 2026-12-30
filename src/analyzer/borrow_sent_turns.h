@@ -29,17 +29,20 @@ typedef struct {
     void *ctx;
     Iron_SentNew (*is_new)(void *ctx, const Iron_Node *e);
     bool (*call)(void *ctx, const Iron_Node *call, Iron_SentCall *out);
-    /* Is the task one that changes no object the code around it has? */
-    bool (*task)(void *ctx, const Iron_Node *spawn);
+    /* Does the task, or the call, change no object that was there before it? */
+    bool (*quiet)(void *ctx, const Iron_Node *n);
+    /* Does a block of the program run at the node, since a value ends or is
+     * copied there? `later`: when what the node declares, or enters, ends. */
+    bool (*ends)(void *ctx, const Iron_Node *n, bool later);
     /* May two threads not both have a handle of the type? */
     bool (*matters)(void *ctx, const Iron_Type *t);
 } Iron_SentAsk;
 
-/* What a call gives a parameter: a number, or a list by a number for each
+/* What a call gives a parameter: a number, a `Bool` (0 or 1), or a list by a number for each
  * object, -1 for one that is not known. */
 typedef struct {
     const Iron_Node *param;
-    enum { IRON_SENT_UNKNOWN, IRON_SENT_NUMBER, IRON_SENT_LIST } kind;
+    enum { IRON_SENT_UNKNOWN, IRON_SENT_NUMBER, IRON_SENT_BOOL, IRON_SENT_LIST } kind;
     long long number;
     int      *objects;   /* stb_ds */
 } Iron_SentGiven;
