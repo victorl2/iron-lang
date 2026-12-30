@@ -1,6 +1,7 @@
 /* stdlib_reach.c -- analyze only the standard library a program can reach
  * (#1288). See stdlib_reach.h. */
 #include "analyzer/stdlib_reach.h"
+#include "analyzer/channel_methods.h"
 #include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 
@@ -270,8 +271,12 @@ static bool collect_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
-/* Does a body write a lambda or take a function's value (a function named
- * other than as the callee of a call)? */
+/* Does the borrow checker read this body whether or not the program reaches
+ * it? One that writes a lambda or takes a function's value (a function named
+ * other than as the callee of a call), and one that sends on a channel: a
+ * send anywhere decides whether the facts about handles are inferred for the
+ * program (iron_borrow_channel_sends_matter, #3962). Types are not known yet,
+ * so every method of the name of a send counts. */
 typedef struct {
     Reach            *r;
     const Iron_Node **callees;   /* stb_ds */
@@ -283,6 +288,9 @@ static bool value_visit(Iron_Visitor *v, Iron_Node *n) {
     if (s->found) return false;
     if (n->kind == IRON_NODE_LAMBDA) {
         s->found = true;
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        const char *method = ((Iron_MethodCallExpr *)n)->method;
+        if (method && iron_channel_sends(method)) s->found = true;
     } else if (n->kind == IRON_NODE_CALL) {
         arrput(s->callees, ((Iron_CallExpr *)n)->callee);
     } else if (n->kind == IRON_NODE_IDENT) {
@@ -297,7 +305,7 @@ static bool value_visit(Iron_Visitor *v, Iron_Node *n) {
     return !s->found;
 }
 
-static bool takes_values(Reach *r, Iron_Node *body) {
+static bool always_read(Reach *r, Iron_Node *body) {
     ValueScan s = { r, NULL, false };
     Iron_Visitor v = { &s, value_visit, NULL };
     iron_ast_walk(body, &v);
@@ -424,7 +432,7 @@ int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
                            ? ((Iron_FuncDecl *)d)->generic_param_count > 0
                            : ((Iron_MethodDecl *)d)->generic_param_count > 0;
         bool candidate = has_statements(*slot) && !generic;
-        if (candidate && !all) candidate = !takes_values(&r, *slot);
+        if (candidate && !all) candidate = !always_read(&r, *slot);
         if (!candidate && !all) { keep(&r, i); continue; }
         if (d->kind == IRON_NODE_FUNC_DECL) {
             const char *name = ((Iron_FuncDecl *)d)->name;
