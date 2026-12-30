@@ -13,8 +13,8 @@ Checks, without the Windows SDK:
     also when wineserver is missing and wine is not;
   - scripts/ci/self-hosted/check-image.sh names every missing program of
     its list and a missing IRON_WINSDK, its list holds the programs the
-    Wine tests run, and the runner image installs the package `wine` and
-    runs the check after it sets IRON_WINSDK.
+    Wine tests run, and the pre-merge image runs the check with both
+    directories set and the tests required.
 With IRON_WINSDK set (the CI runner image), also:
   - the installed SDK is the pinned one, by its stamp and by its digest;
   - build_windows_bundle.sh refuses a directory that is not the pinned SDK.
@@ -36,7 +36,7 @@ ROOT = HERE.parents[1]
 WINSDK = ROOT / "scripts/rt/winsdk.py"
 PINS = ROOT / "src/cli/toolchain_pins.h"
 CHECK_IMAGE = ROOT / "scripts/ci/self-hosted/check-image.sh"
-CONTAINERFILE = ROOT / "scripts/ci/self-hosted/Containerfile"
+CONTAINERFILE = ROOT / "scripts/ci/premerge/Containerfile"
 sys.path.insert(0, str(HERE))
 import winrt  # noqa: E402
 
@@ -281,19 +281,17 @@ def check_image(work):
     expect(out.returncode != 0 and "iron-winsdk.txt" in out.stderr,
            f"check-image.sh passes an SDK directory the installer did not fill: {out.stderr}")
 
-    # The image installs the package that puts wine and wineserver on PATH
-    # (wine64 alone has neither) and runs the check once IRON_WINSDK is set.
+    # The base image supplies Wine. Check it at image build time, and
+    # keep the tests mandatory for every invocation of CTest in the image.
     text = CONTAINERFILE.read_text()
     lines = text.replace("\\\n", " ").splitlines()
-    installs = [line for line in lines if "apt-get install" in line]
-    expect(any(re.search(r"(?<![\w-])wine(?![\w-])", line) for line in installs),
-           "the Containerfile does not install the package wine")
     expect(re.search(r"^COPY\s.*scripts/ci/self-hosted/check-image\.sh\s", text, re.M),
            "the Containerfile does not copy check-image.sh")
     at = lambda pattern: next((i for i, line in enumerate(lines) if re.search(pattern, line)), None)
-    sets, checks, entry = at(r"^ENV\s.*IRON_WINSDK="), at(r"^RUN\s.*check-image"), at(r"^ENTRYPOINT")
-    expect(None not in (sets, checks, entry) and sets < checks < entry,
-           f"the Containerfile does not run check-image after IRON_WINSDK is set: {sets} {checks} {entry}")
+    sets = at(r"^ENV\s.*IRON_WINSDK=\S+\s+IRON_WINDOWS_BUILTINS=\S+\s+IRON_WINDOWS_TESTS_REQUIRED=1(?:\s|$)")
+    checks = at(r"^RUN\s.*check-image")
+    expect(None not in (sets, checks) and sets < checks,
+           f"the pre-merge image does not require Wine with both inputs: {sets} {checks}")
 
     # The tests themselves ask for wineserver as well as wine.
     if winrt.WINDOWS:
