@@ -154,6 +154,7 @@ typedef struct {
     bool        may_point;    /* crosses something other than a shared handle:
                                * a pointer or a view, which can name a local */
     bool        fixed;        /* in the storage of a `val` of this function */
+    bool        local_var;    /* in the storage of a `var` of this function */
     bool        type_test;    /* narrowed by `is`, not by a null check */
     bool        shadowed;     /* two bindings of this function share the root's name */
     bool        var_param;    /* not a path: a `var` parameter, the caller's variable */
@@ -960,6 +961,7 @@ static Iron_Symbol *tc_define(TypeCtx *ctx, const char *name, Iron_SymbolKind ki
             if (strncmp(k, name, nl) == 0 && k[nl] == '.') {
                 ctx->narrow_paths[i].value.shadowed = true;
                 ctx->narrow_paths[i].value.fixed = false;
+                ctx->narrow_paths[i].value.local_var = false;
                 ctx->narrow_paths[i].value.leaves_root = true;
                 ctx->narrow_paths[i].value.may_point = true;
             }
@@ -4179,6 +4181,7 @@ static NarrowPathFacts *narrow_path_facts(TypeCtx *ctx, const char *key) {
 /* Narrow a place by a test in a condition. For a field path, keep what the
  * rules above need to know about it. */
 static bool is_own_local_val(TypeCtx *ctx, Iron_Ident *id);
+static bool is_own_local_var(TypeCtx *ctx, Iron_Ident *id);
 
 static void narrowing_set_place(TypeCtx *ctx, const char *key, Iron_Node *place, Iron_Type *ty,
                                 bool type_test) {
@@ -4202,6 +4205,7 @@ static void narrowing_set_place(TypeCtx *ctx, const char *key, Iron_Node *place,
     f->leaves_root = !is_path || pp.leaves_root || f->shadowed;
     f->may_point = !is_path || pp.may_point || f->shadowed;
     f->fixed = is_path && !pp.leaves_root && !f->shadowed && is_own_local_val(ctx, pp.root);
+    f->local_var = !f->leaves_root && is_own_local_var(ctx, pp.root);
     f->type_test = type_test;
     f->ended = false;
     f->ended_node = NULL;
@@ -4354,6 +4358,16 @@ static void narrowing_end_paths_for_write(TypeCtx *ctx, Iron_Node *target,
         return;
     }
     bool own = !tp.leaves_root && is_own_local_var(ctx, tp.root);
+    /* A place in the caller or a global cannot contain a local that
+     * came into existence in this function (#2371). A pattern binding
+     * or loop variable can be a view of that local. */
+    Iron_Symbol *root = tc_lookup(ctx, tp.root->name);
+    if (!root) root = tp.root->resolved_sym;
+    bool outside = !tp.leaves_root && root &&
+        (root->sym_kind == IRON_SYM_PARAM ||
+         (root->decl_node && root->decl_node->kind == IRON_NODE_METHOD_DECL) ||
+         (root->decl_node && root->decl_node->kind == IRON_NODE_VAR_DECL &&
+          ((Iron_VarDecl *)root->decl_node)->is_global));
     size_t rl = strlen(tp.root->name);
     const char **keys = NULL;
     for (int i = 0; i < n; i++) {
@@ -4371,7 +4385,8 @@ static void narrowing_end_paths_for_write(TypeCtx *ctx, Iron_Node *target,
         else
             /* A `var` of this function is on its stack: a path that leaves
              * its root only through shared handles ends in the heap. */
-            apart = own && (!leaves || !narrow_path_facts(ctx, k)->may_point);
+            apart = (own && (!leaves || !narrow_path_facts(ctx, k)->may_point)) ||
+                    (outside && narrow_path_facts(ctx, k)->local_var);
         if (!apart) arrput(keys, k);
     }
     for (ptrdiff_t i = 0; i < arrlen(keys); i++) {
