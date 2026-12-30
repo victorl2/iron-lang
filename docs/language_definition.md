@@ -15002,6 +15002,11 @@ result gives the same fields. `Url.resolve` follows RFC 3986 section 5.2;
 an empty query or authority counts as absent (a `Url` cannot tell them
 apart), and an empty reference gives the base without its fragment.
 
+<!-- unreleased -->
+Both `Url.build(u)` and the builder's `build()` panic if the port is below
+0 or above 65535. Use `null` to leave the port out.
+<!-- /unreleased -->
+
 `Url.parse`, `Url.resolve`, `Url.percent_decode` and `Url.parse_port`
 return a `Result` (section 9.1.1) whose error is the enum `UrlError`. The
 variant names the component and the payload is a position in the text
