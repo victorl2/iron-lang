@@ -45,7 +45,7 @@ object Holder {
     val nums: [Int]
     val cells: [Int; 3]
 }
-object Bytes {
+object ByteRow {
     val raw: [UInt8; 3]
     val text: String
 }
@@ -64,7 +64,7 @@ func small(i: Int, n: Int) -> Small {
     for k in range(n) { xs.push(s(i + k)) }
     return Small(xs)
 }
-func raw(i: Int) -> Bytes { return Bytes([UInt8(1), UInt8(2), UInt8(3)], s(i)) }
+func raw(i: Int) -> ByteRow { return ByteRow([UInt8(1), UInt8(2), UInt8(3)], s(i)) }
 '''
 
 TEXT = ("View[UInt8]", "v.to_string()")
@@ -162,9 +162,9 @@ SOURCES = {
     "builder": ("var g: StringBuilder = StringBuilder()", "g.bytes()", TEXT, "s1", {
         "clear": ("g.clear() g.push_str(\"xx\")", True)}),
     # Bytes that are no text: the view reads the array that is there.
-    "raw": ("var g: [Bytes] = [raw(1), raw(1)]", "g[0].raw.view()", RAW, "1", {
+    "raw": ("var g: [ByteRow] = [raw(1), raw(1)]", "g[0].raw.view()", RAW, "1", {
         "reverse": ("g.reverse()", False), "assign": ("g[0] = raw(1)", False)}),
-    "raw_text": ("var g: [Bytes] = [raw(1), raw(2)]", "g[0].text.bytes()", TEXT, "s1", {
+    "raw_text": ("var g: [ByteRow] = [raw(1), raw(2)]", "g[0].text.bytes()", TEXT, "s1", {
         "reverse": ("g.reverse()", True), "assign": ("g[0] = raw(2)", True)}),
     "few": ("var g: [Few] = [Few([1, 2]), Few([1, 2])]", "g[0].xs.view()", NUMBERS, "1", {
         # (The row that comes may be shorter, #3167; this one is not.)
