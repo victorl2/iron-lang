@@ -34,10 +34,10 @@ typedef enum IronLsp_EnqueueResult {
 IronLsp_Writer *ilsp_writer_create(FILE *sink);
 void            ilsp_writer_destroy(IronLsp_Writer *w);
 
-/* Spawn the writer thread. After start(), all enqueues will be drained
- * asynchronously by the thread. Without start(), callers can use
+/* Return zero when running, or the system error if creation failed.
+ * After start(), enqueues drain asynchronously. Otherwise callers can use
  * ilsp_writer_drain_one synchronously (primarily for tests). */
-void ilsp_writer_start(IronLsp_Writer *w);
+int ilsp_writer_start(IronLsp_Writer *w);
 
 /* Signal the writer thread to drain its queue and exit. */
 void ilsp_writer_shutdown(IronLsp_Writer *w);

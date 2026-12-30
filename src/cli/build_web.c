@@ -448,7 +448,7 @@ static int run_emcc(const char *const *argv, int *exit_code) {
         return 1;
     }
     size_t pos = 0;
-    pos += (size_t)sprintf(cmd + pos, "cmd.exe /S /C \"");
+    pos += (size_t)snprintf(cmd + pos, need - pos, "cmd.exe /S /C \"");
     for (int i = 0; argv[i]; i++) {
         if (i > 0) cmd[pos++] = ' ';
         bool quote = strchr(argv[i], ' ') != NULL;

@@ -200,20 +200,39 @@ void iron_closure_retain(Iron_Closure c) {
     (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED((((IronClosureEnvHdr *)c.env) - 1)->rc, 1);
 }
 
+/* Gives up one share of an env that may be part of a cycle (#246) and returns
+ * the count before. With two shares left, the other one may belong to a capture
+ * cell that this env alone holds: the pair is then unreachable, and cycle_break
+ * empties the cell, which releases the cell's share. It is asked while this
+ * share is still held: the other share may as well be another thread's, and
+ * once this one is given up that thread can free the env (#3870). The exchange
+ * gives the share up only from the count that was looked at, so the release
+ * that leaves one share has always asked first. */
+static uint64_t closure_share_leave(IronClosureEnvHdr *h, void *env) {
+    uint64_t n = IRON_ATOMIC_U64_LOAD_ACQUIRE(h->rc);
+    for (;;) {
+        if (n == 2) {
+            h->cycle_break(env);
+            n = IRON_ATOMIC_U64_LOAD_ACQUIRE(h->rc);
+        }
+        if (atomic_compare_exchange_strong_explicit(&h->rc, &n, n - 1,
+                                                    memory_order_acq_rel, memory_order_acquire))
+            return n;
+    }
+}
+
 void iron_closure_release(Iron_Closure c) {
     if (!c.env) return;
     IronClosureEnvHdr *h = ((IronClosureEnvHdr *)c.env) - 1;
     IRON_HB_BEFORE(&h->rc);
-    uint64_t prev = IRON_ATOMIC_U64_FETCH_SUB_RELEASE(h->rc, 1);
-    if (prev == 1) {
-        IRON_ATOMIC_FENCE_ACQUIRE();
-        IRON_HB_AFTER(&h->rc);
-        if (h->drop) h->drop(c.env); else iron_closure_env_free(c.env);
-    } else if (prev == 2 && h->cycle_break) {
-        /* One share left: if it is a capture cell this env alone holds,
-         * and that cell holds this closure, the pair is unreachable (#246). */
-        h->cycle_break(c.env);
-    }
+    uint64_t prev = h->cycle_break ? closure_share_leave(h, c.env)
+                                   : IRON_ATOMIC_U64_FETCH_SUB_RELEASE(h->rc, 1);
+    /* Unless it was the last share, another thread may have freed the env by
+     * now: nothing of it is read from here on. */
+    if (prev != 1) return;
+    IRON_ATOMIC_FENCE_ACQUIRE();
+    IRON_HB_AFTER(&h->rc);
+    if (h->drop) h->drop(c.env); else iron_closure_env_free(c.env);
 }
 
 void iron_closure_end(Iron_Closure *place) {

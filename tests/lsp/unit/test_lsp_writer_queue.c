@@ -24,6 +24,21 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef TEST_REFUSE_THREAD
+#include "runtime/iron_runtime.h"
+
+/* Refuse one start and then allow the retry on the same transport. */
+static bool refuse_start;
+int __real_iron_thread_create(iron_thread_t *, void *(*)(void *), void *);
+int __wrap_iron_thread_create(iron_thread_t *t, void *(*fn)(void *), void *arg) {
+    if (refuse_start) {
+        refuse_start = false;
+        return EAGAIN;
+    }
+    return __real_iron_thread_create(t, fn, arg);
+}
+#endif
+
 void setUp(void)    {}
 void tearDown(void) {}
 
@@ -198,7 +213,11 @@ static void test_writer_thread_drains_on_shutdown(void) {
     FILE *sink = open_memstream(&sink_buf, &sink_len);
     IronLsp_Writer *w = ilsp_writer_create(sink);
 
-    ilsp_writer_start(w);
+#ifdef TEST_REFUSE_THREAD
+    refuse_start = true;
+    TEST_ASSERT_EQUAL_INT(EAGAIN, ilsp_writer_start(w));
+#endif
+    TEST_ASSERT_EQUAL_INT(0, ilsp_writer_start(w));
     size_t len;
     char *body = dup_body("HELLO", &len);
     TEST_ASSERT_EQUAL_INT(ILSP_ENQUEUE_OK,
@@ -242,7 +261,11 @@ static void test_reader_feeds_framer(void) {
     IronLsp_Reader *r = ilsp_reader_create(src, reader_on_message, &rc);
     TEST_ASSERT_NOT_NULL(r);
 
-    ilsp_reader_start(r);
+#ifdef TEST_REFUSE_THREAD
+    refuse_start = true;
+    TEST_ASSERT_EQUAL_INT(EAGAIN, ilsp_reader_start(r));
+#endif
+    TEST_ASSERT_EQUAL_INT(0, ilsp_reader_start(r));
     ilsp_reader_join(r);  /* blocks until feof drains */
 
     TEST_ASSERT_EQUAL_INT(1, rc.call_count);
