@@ -19,6 +19,7 @@
 #   MUSL_SHA256      SHA-256 of that release's tarball (required for a
 #                    MUSL_VERSION other than the default)
 #   OPENSSL_VERSION  OpenSSL release for TLS (default 3.5.9)
+#   OPENSSL_SHA256   required for a different OpenSSL release
 #   LLVM_SRC         llvm-project checkout for compiler-rt (cloned when unset)
 #   JOBS             parallel jobs (default: nproc)
 #   IRON_COMMIT      the short commit hash recorded in the manifest (default: git rev-parse --short=8 HEAD)
@@ -121,18 +122,20 @@ builtins=$(find "$work/builtins/lib" -name 'libclang_rt.builtins*.a' | head -1)
 # 3. OpenSSL, static, against the same musl. OPENSSLDIR only seeds the
 #    default trust path; iron_tls.c also probes the distributions' CA
 #    bundles. no-async: it needs ucontext, which musl lacks.
-openssl=${OPENSSL_VERSION:-3.5.9}
+. "$here/scripts/rt/openssl_source.sh"
 ossl_prefix="$work/openssl"
-if [ ! -f "$ossl_prefix/lib/libssl.a" ] && [ ! -f "$ossl_prefix/lib64/libssl.a" ]; then
+if ! openssl_cached "$ossl_prefix" ||
+   { [ ! -f "$ossl_prefix/lib/libssl.a" ] && [ ! -f "$ossl_prefix/lib64/libssl.a" ]; }; then
     echo "== openssl $openssl"
-    rm -rf "$work/openssl-$openssl"
-    curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-$openssl/openssl-$openssl.tar.gz" | tar -xz -C "$work"
+    unpack_openssl "$work"
+    rm -rf "$ossl_prefix"
     case "$arch" in x86_64) ossl_target=linux-x86_64;; aarch64) ossl_target=linux-aarch64;; esac
     ( cd "$work/openssl-$openssl" &&
       CC="$clang --target=$triple --sysroot=$musl_prefix" AR="$tc/bin/llvm-ar" RANLIB="$tc/bin/llvm-ranlib" \
       ./Configure "$ossl_target" no-shared no-tests no-docs no-apps no-dso no-engine no-async \
           no-afalgeng no-ktls no-module no-secure-memory -fPIC --prefix="$ossl_prefix" --openssldir=/etc/ssl >/dev/null &&
       make -j "$jobs" build_libs >/dev/null && make install_dev >/dev/null )
+    record_openssl_source "$ossl_prefix"
 fi
 ossl_lib=$(dirname "$(find "$ossl_prefix" -name libssl.a | head -1)")
 
@@ -150,7 +153,7 @@ sources=$(cd "$here" && ls src/util/stb_ds_impl.c src/util/arena.c src/util/strb
     src/runtime/iron_os.c \
     src/stdlib/iron_math.c src/stdlib/iron_io.c src/stdlib/iron_time.c src/stdlib/iron_log.c \
     src/stdlib/iron_hint.c src/stdlib/iron_net.c src/stdlib/iron_http.c src/stdlib/iron_websocket.c \
-    src/stdlib/iron_encoding.c src/stdlib/iron_json.c src/stdlib/iron_regex.c src/stdlib/iron_testing.c \
+    src/stdlib/iron_encoding.c src/stdlib/iron_json.c src/stdlib/iron_testing.c \
     src/stdlib/iron_compress.c src/stdlib/iron_compress_zstd.c src/stdlib/iron_compress_lz4.c \
     src/stdlib/iron_compress_zlib.c src/stdlib/iron_compress_inflate.c \
     src/stdlib/iron_compress_inftrees.c src/stdlib/iron_compress_inffast.c)

@@ -1,0 +1,72 @@
+-- #2073. A statement, a value and an assignment inside a loop.
+func f(n: Int) -> Int {
+    match n {
+        0 -> return 1
+        else -> return 2
+    }
+}
+
+func classify(n: Int) -> Int {
+    return match n {
+        -1 -> 7
+        1 << 3 -> 9
+        else -> 11
+    }
+}
+
+func wide(n: UInt64) -> Int {
+    return match n { 18446744073709551615 -> 1 else -> 0 }
+}
+
+enum Part { First, Last }
+enum Pair { Both(Int, Int) }
+enum Number { Zero, Count(Int), With(Pair), Values([Int]) }
+
+func part(p: Part) -> Int {
+    match p {
+        First -> return 3
+        Part.Last -> return 4
+    }
+}
+
+func read(n: Number) -> Int {
+    return match n {
+        Number.Zero -> 0
+        Count(x) -> x + 1
+        Number.With(Pair.Both(_, y)) -> y
+        Number.Values(items) -> items[0]
+    }
+}
+
+func make(i: Int) -> Number {
+    return Number.Count(i)
+}
+
+func table() -> [Int] {
+    val size = match Part.First { First -> 4 else -> 0 }
+    var out = fill(size, 0)
+    for i in range(4) {
+        match make(i) {
+            Number.Count(x) -> { out[i] = classify(x - 1) }
+            else -> { out[i] = 10 / i }
+        }
+    }
+    return out
+}
+
+val t = comptime f(0)
+val u = comptime f(1)
+val a = comptime classify(8)
+val b = comptime wide(18446744073709551615)
+val c = comptime part(Part.First)
+val d = comptime part(Part.Last)
+val e = comptime read(Number.Zero)
+val g = comptime read(Number.Count(2))
+val h = comptime read(Number.With(Pair.Both(5, 6)))
+val xs = comptime table()
+val k = comptime read(Number.Values([13]))
+
+func main() {
+    println("{t} {u} {a} {b} {c} {d} {e} {g} {h} {k} {read(Number.Values([13]))}")
+    println("{xs[0]} {xs[1]} {xs[2]} {xs[3]}")
+}
