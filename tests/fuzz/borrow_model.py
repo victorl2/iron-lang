@@ -630,6 +630,9 @@ class ParamFacts:
         self.calls = False
         self.then_uses = set()
         self.writes = False
+        # changed by a call that no body shows (#2453): a fact for the thread
+        # rule, apart from `writes`
+        self.changes = False
         self.replaces = set()
         # not in the text: a list parameter the function iterates with
         # `for` while it may call a function parameter (B3 at the caller)
@@ -698,6 +701,8 @@ class Summary:
                 items.append(f'calls({p.name}' + (': ' + ' '.join(uses) if uses else '') + ')')
             if p.writes:
                 items.append(f'writes({p.name})')
+            if p.changes:
+                items.append(f'changes({p.name})')
             for q in names:
                 if q in p.replaces:
                     items.append(f'replaces({p.name}>{q})')
@@ -1532,6 +1537,12 @@ class Analysis:
             raise Outside(f'task method {m}')
         if base.startswith('Box'):
             self.ev(recv, st, scope, deref=False)
+            if m == 'free':
+                # native, neither `readonly` nor `pure`, and with no
+                # declared summary: it changes its object
+                b = self.root_bind(recv, scope)
+                if b is not None:
+                    self.change(b)
             return frozenset(), False
         key = f'{base}.{m}'
         if key in self.prog.funcs:
@@ -1696,6 +1707,8 @@ class Analysis:
                 if b.glob:
                     self.summary.read_global(b.name)
                     self.summary.write_global(b.name)
+            if p.changes and b is not None:
+                self.change(b)
         for g in S.read_globals:
             self.summary.read_global(g)
         for g in S.written_globals:
@@ -1851,6 +1864,12 @@ class Analysis:
         if save is not None and save.uid in st.saves:
             allocs = allocs - st.saves[save.uid][1]
         st.ended = st.ended | allocs
+
+    def change(self, b):
+        if b.glob:
+            raise Outside('a global changed by a native method')
+        if b.param and not self.init:
+            self.summary.param(b.name).changes = True
 
     def release(self, b, st, line):
         if b.param:

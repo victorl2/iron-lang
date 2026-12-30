@@ -1,6 +1,5 @@
 -- B7: another send on the channel can be the value the `recv` takes, so
 -- it does not show that the task is done with the object.
-import atomic
 
 object Cell {
     var v: Int
