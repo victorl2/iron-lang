@@ -294,11 +294,201 @@ EXACT = {
 }
 
 
+# Where the function was put: aliases, setters, callees that change the object,
+# captured variables, recursion. `@` as above.
+PLACED = {
+    'var_param_set': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc set(var h: Hook) { h.g = @ }\nfunc run(h: Hook) { h.g(get()) }\n',
+        'var h = Hook(nop)\nset(h)', 'run(h)'),
+    'var_param_set_in': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc set(var h: Hook) { h.g = @ }\nfunc run() {\n var h = Hook(nop)\n set(h)\n h.g(get()) }\n',
+        '', 'run()'),
+    'alias': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc run() {\n val a = shared Hook(nop)\n val b = a\n b.g = @\n a.g(get()) }\n',
+        '', 'run()'),
+    'alias_callee': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc set(h: shared Hook) { h.g = @ }\nfunc run() {\n val a = shared Hook(nop)\n set(a)\n a.g(get()) }\n',
+        '', 'run()'),
+    'alias_global': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nvar G = shared Hook(nop)\nfunc set() { G.g = @ }\nfunc run() {\n val a = shared Hook(nop)\n G = a\n set()\n a.g(get()) }\n',
+        '', 'run()'),
+    'setter': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n    func set_g(g: func(shared Acc) -> Void) { self.g = g }\n    func fire() { self.g(get()) }\n}\nfunc run() {\n var h = Hook(nop)\n h.set_g(@)\n h.g(get()) }\n',
+        '', 'run()'),
+    'setter_param': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n    func set_g(g: func(shared Acc) -> Void) { self.g = g }\n    func fire() { self.g(get()) }\n}\nfunc run(g: func(shared Acc) -> Void) {\n var h = Hook(nop)\n h.set_g(g)\n h.fire() }\n',
+        '', 'run(@)'),
+    'fire': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n    func set_g(g: func(shared Acc) -> Void) { self.g = g }\n    func fire() { self.g(get()) }\n}\nfunc run(var h: Hook) { h.fire() }\n',
+        'var h = Hook(@)', 'run(h)'),
+    'captured_var': (
+        'func run() {\n var f = nop\n val s = func() { f = @ }\n s()\n f(get()) }\n',
+        '', 'run()'),
+    'nested_set': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nobject Out {\n var h: Hook\n init(h: Hook) { self.h = h }\n}\nfunc run() {\n var o = Out(Hook(nop))\n o.h.g = @\n o.h.g(get()) }\n',
+        '', 'run()'),
+    'nested_copy': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nobject Out {\n var h: Hook\n init(h: Hook) { self.h = h }\n}\nfunc run(o: Out) {\n val h = o.h\n h.g(get()) }\n',
+        '', 'run(Out(Hook(@)))'),
+    'list_l_push': (
+        'func run() {\n var l: [func(shared Acc) -> Void] = [nop]\n l.push(@)\n l[1](get()) }\n',
+        '', 'run()'),
+    'list_l_0': (
+        'func run() {\n var l: [func(shared Acc) -> Void] = [nop]\n l[0] = @\n l[0](get()) }\n',
+        '', 'run()'),
+    'list_l_set': (
+        'func run() {\n var l: [func(shared Acc) -> Void] = [nop]\n l.set(0, @)\n l[0](get()) }\n',
+        '', 'run()'),
+    'list_l_insert': (
+        'func run() {\n var l: [func(shared Acc) -> Void] = [nop]\n l.insert(0, @)\n l[0](get()) }\n',
+        '', 'run()'),
+    'list_val_v_l_view': (
+        'func run() {\n var l: [func(shared Acc) -> Void] = [nop]\n val v = l.view_mut()\n v[0] = @\n l[0](get()) }\n',
+        '', 'run()'),
+    'init_default': (
+        'object Hook {\n var g: func(shared Acc) -> Void\n init() { self.g = @ }\n}\nfunc run(h: Hook) { h.g(get()) }\n',
+        '', 'run(Hook())'),
+    'drop_block': (
+        'object Hook {\n val g: func(shared Acc) -> Void\n drop { self.g(get()) }\n}\nfunc run() { val h = Hook(@) }\n',
+        '', 'run()'),
+    'drop_block_param': (
+        'object Hook {\n val g: func(shared Acc) -> Void\n drop { self.g(get()) }\n}\nfunc run(f: func(shared Acc) -> Void) { val h = Hook(f) }\n',
+        '', 'run(@)'),
+    'iface_default': (
+        'interface Runs {\n func hook(a: shared Acc)\n func go() { self.hook(get()) }\n}\nobject One impl Runs {\n val g: func(shared Acc) -> Void\n func hook(a: shared Acc) { self.g(a) }\n}\nfunc run(var r: Runs) { r.go() }\n',
+        'var r: Runs = One(@)', 'run(r)'),
+    'generic': (
+        'interface Runs { func go() }\nobject One impl Runs {\n val g: func(shared Acc) -> Void\n func go() { self.g(get()) }\n}\nfunc run[T: Runs](var r: T) { r.go() }\n',
+        'var r = One(@)', 'run(r)'),
+    'generic_box': (
+        'object Bx[T] { val v: T }\nfunc run(b: Bx[func(shared Acc) -> Void]) { b.v(get()) }\n',
+        '', 'run(Bx(@))'),
+    'tuple_ret': (
+        'func two() -> (func(shared Acc) -> Void, Int) { return (@, 1) }\nfunc run() {\n val (f, n) = two()\n f(get()) }\n',
+        '', 'run()'),
+    'mutex': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nval M = Mutex[Hook](Hook(@))\nfunc run() {\n val g = M.lock()\n val f = g.get().g\n f(get()) }\n',
+        '', 'run()'),
+    'two_params': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc run(a: Hook, b: Hook) {\n var h = a\n h = b\n h.g(get()) }\n',
+        '', 'run(Hook(nop), Hook(@))'),
+    'swap': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc run(var a: Hook, var b: Hook) {\n val t = a.g\n a.g = b.g\n b.g = t\n a.g(get()) }\n',
+        'var a = Hook(nop)\nvar b = Hook(@)', 'run(a, b)'),
+    'alias_global_field': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nobject Out { val h: shared Hook }\nvar G = shared Hook(nop)\nfunc set() { G.g = @ }\nfunc low(o: Out) { o.h.g(get()) }\nfunc run() {\n val a = shared Hook(nop)\n G = a\n set()\n low(Out(a)) }\n',
+        '', 'run()'),
+    'alias_global_list': (
+        'var G: shared [func(shared Acc) -> Void] = shared [nop]\nfunc set() { G[0] = @ }\nfunc run() {\n val a: shared [func(shared Acc) -> Void] = shared [nop]\n G = a\n set()\n a[0](get()) }\n',
+        '', 'run()'),
+    'alias_nested': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nobject Out {\n var h: Hook\n init(h: Hook) { self.h = h }\n}\nvar G = shared Out(Hook(nop))\nfunc set() { G.h = Hook(@) }\nfunc run() {\n val a = shared Out(Hook(nop))\n G = a\n set()\n val b = a.h\n b.g(get()) }\n',
+        '', 'run()'),
+    'alias_varparam': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nvar G = shared Hook(nop)\nfunc put(var f: func(shared Acc) -> Void) { f = @ }\nfunc set() { put(G.g) }\nfunc run() {\n val a = shared Hook(nop)\n G = a\n set()\n a.g(get()) }\n',
+        '', 'run()'),
+    'alias_param': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nvar G = shared Hook(nop)\nfunc set() { G.g = @ }\nfunc run(a: shared Hook) {\n G = a\n set()\n a.g(get()) }\n',
+        '', 'run(shared Hook(nop))'),
+    'alias_captured': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc run() {\n val a = shared Hook(nop)\n val s = func() { a.g = @ }\n s()\n a.g(get()) }\n',
+        '', 'run()'),
+    'alias_method': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n    func set_g(g: func(shared Acc) -> Void) { self.g = g }\n    func fire() { self.g(get()) }\n}\nfunc run() {\n val a = shared Hook(nop)\n val b = a\n b.set_g(@)\n a.fire() }\n',
+        '', 'run()'),
+    'alias_obj': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nobject Out { val h: shared Hook\n func set() { self.h.g = @ } }\nfunc run() {\n val a = shared Hook(nop)\n var o = Out(a)\n o.set()\n a.g(get()) }\n',
+        '', 'run()'),
+    'recursion': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc run(h: Hook, n: Int) {\n if n == 0 { h.g(get()) } else { run(h, n - 1) } }\n',
+        '', 'run(Hook(@), 3)'),
+    'mutual': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc ra(h: Hook, n: Int) { if n == 0 { h.g(get()) } else { rb(n - 1, h) } }\nfunc rb(n: Int, k: Hook) { ra(k, n) }\n',
+        '', 'ra(Hook(@), 3)'),
+    'two_fields_swap': (
+        'object Two {\n val a: func(shared Acc) -> Void\n val b: func(shared Acc) -> Void\n}\nfunc low(t: Two) { t.a(get()) }\nfunc run(t: Two) { low(Two(t.b, t.a)) }\n',
+        '', 'run(Two(nop, @))'),
+    'two_fields_both': (
+        'object Two {\n val a: func(shared Acc) -> Void\n val b: func(shared Acc) -> Void\n}\nfunc run(t: Two) {\n t.a(get())\n t.b(get()) }\n',
+        '', 'run(Two(nop, @))'),
+    'two_fields_deep': (
+        'object Two {\n val a: func(shared Acc) -> Void\n val b: func(shared Acc) -> Void\n}\nobject Wrap { val t: Two }\nfunc low(t: Two) { t.b(get()) }\nfunc run(w: Wrap) { low(w.t) }\n',
+        '', 'run(Wrap(Two(nop, @)))'),
+    'field_view': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc run(l: View[Hook]) { l[0].g(get()) }\n',
+        'val l = [Hook(@)]', 'run(l.view())'),
+    'for_hooks': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc run(l: [Hook]) { for h in l { h.g(get()) } }\n',
+        'val l = [Hook(nop), Hook(@)]', 'run(l)'),
+    'given_result': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc pick(h: Hook) -> func(shared Acc) -> Void { return h.g }\nfunc run(h: Hook) { pick(h)(get()) }\n',
+        '', 'run(Hook(@))'),
+    'given_result2': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc pick(h: Hook) -> func(shared Acc) -> Void { return h.g }\nfunc run(h: Hook) {\n val f = pick(h)\n f(get()) }\n',
+        '', 'run(Hook(@))'),
+    'obj_result': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc mk(f: func(shared Acc) -> Void) -> Hook { return Hook(f) }\nfunc run(f: func(shared Acc) -> Void) { mk(f).g(get()) }\n',
+        '', 'run(@)'),
+    'init_swapped': (
+        'object Two {\n var a: func(shared Acc) -> Void\n var b: func(shared Acc) -> Void\n init(b: func(shared Acc) -> Void, a: func(shared Acc) -> Void) {\n self.a = a\n self.b = b\n }\n}\nfunc run(t: Two) { t.a(get()) }\n',
+        '', 'run(Two(nop, @))'),
+    'named_init': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n init of(n: Int, g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc run(h: Hook) { h.g(get()) }\n',
+        '', 'run(Hook.of(1, @))'),
+    'later_field': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc run(h: Hook) { h.g(get()) }\n',
+        'var h = Hook(nop)\nh.g = @', 'run(h)'),
+    'loop_carried': (
+        'func run() {\n var f = nop\n for i in range(2) {\n f(get())\n f = @ } }\n',
+        '', 'run()'),
+    'defer': (
+        'object Hook {\n    var g: func(shared Acc) -> Void\n    init(g: func(shared Acc) -> Void) { self.g = g }\n}\nfunc run(h: Hook) { defer h.g(get()) }\n',
+        '', 'run(Hook(@))'),
+}
+
+# A lambda that sends what it is given on a channel it captured (SEND).
+CAPTURED = {
+    'mk': (
+        'func mk(ch: shared Channel[shared Acc]) -> func(shared Acc) -> Void { return func(a: shared Acc) { SEND } }\n',
+        'val f = mk(ch)', 'f(o)'),
+    'mk_field': (
+        'object K { val f: func(shared Acc) -> Void }\nfunc run(k: K, o: shared Acc) { k.f(o) }\n',
+        'val k = K(func(a: shared Acc) { SEND })', 'run(k, o)'),
+    'mk_alias': (
+        'func mk(ch0: shared Channel[shared Acc]) -> func(shared Acc) -> Void { return func(a: shared Acc) {\n val ch = ch0\n SEND } }\n',
+        'val f = mk(ch)', 'f(o)'),
+    'mk_holder': (
+        'object Q { val c: shared Channel[shared Acc] }\nfunc mk(q: Q) -> func(shared Acc) -> Void { return func(a: shared Acc) {\n val ch = q.c\n SEND } }\n',
+        'val f = mk(Q(ch))', 'f(o)'),
+    'mk_list': (
+        'func mk(ch: shared Channel[shared Acc]) -> func(shared Acc) -> Void { return func(a: shared Acc) { SEND } }\n',
+        'val f = [mk(ch)]', 'f[0](o)'),
+    'mk_two': (
+        'func mk(ch: shared Channel[shared Acc]) -> func(shared Acc) -> Void { return func(a: shared Acc) { SEND } }\nfunc low(f: func(shared Acc) -> Void, a: shared Acc) { f(a) }\nfunc run(f: func(shared Acc) -> Void, a: shared Acc) { low(f, a) }\n',
+        'val f = mk(ch)', 'run(f, o)'),
+    'mk_method': (
+        'object B {\n val ch: shared Channel[shared Acc]\n func mk() -> func(shared Acc) -> Void {\n val ch = self.ch\n return func(a: shared Acc) { SEND } }\n}\n',
+        'var b = B(ch)\nval f = b.mk()', 'f(o)'),
+    'mk_wrap': (
+        'object W { val a: shared Acc }\nfunc mk(ch: shared Channel[shared Acc]) -> func(W) -> Void { return func(w: W) {\n val a = w.a\n SEND } }\n',
+        'val f = mk(ch)', 'f(W(o))'),
+    'mk_run': (
+        'func mk(ch: shared Channel[shared Acc]) -> func(shared Acc) -> Void { return func(a: shared Acc) { SEND } }\nfunc run(f: func(shared Acc) -> Void, a: shared Acc) { f(a) }\n',
+        '', 'run(mk(ch), o)'),
+}
+
+
 def exact():
-    for name, (decls, setup, call) in EXACT.items():
+    for name, (decls, setup, call) in {**EXACT, **PLACED}.items():
         for kind in ('race', 'own'):
             text = PRELUDE + 'func nop(a: shared Acc) { }\n' + decls + main_with(setup, call)
             yield kind, 'exact.' + name, text.replace('@', 'bump' if kind == 'race' else 'nop').replace('$', 'get' if kind == 'race' else 'fresh')
+    for name, (decls, setup, call) in CAPTURED.items():
+        for kind in ('race', 'own'):
+            text = (PRELUDE + decls + 'func main() {\n    val ch = shared Channel[shared Acc](4)\n    val o = shared Acc(0)\n' +
+                    (pad(setup) + '\n' if setup else '') + pad(call) + '\n' + ('' if kind == 'race' else '    ch.send(shared Acc(1))\n') +
+                    '    val t = spawn("t") {\n        work(ch)\n        return 0\n    }\n    bump(o)\n    await t\n}\n')
+            yield kind, 'captured.' + name, text.replace('SEND', 'ch.send(a)' if kind == 'race' else 'bump(a)')
 
 
 # The correct programs that are refused: no name in the code says which
