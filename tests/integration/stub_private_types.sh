@@ -281,9 +281,7 @@ func main() {
     println("made")
 }
 IRON
-# Known gap, pinned: a private object or enum named in a type annotation
-# from another file is accepted, between files of a package as through a
-# stub (#1595, the owner's question).
+# An annotation names the private type in either form of the library (#1595).
 cat > annotated.iron <<'IRON'
 func main() {
     val l: ?*PrivateLeaf = null
@@ -308,7 +306,7 @@ expect variant "      1 error[E0320]"
 # On main this program was accepted with the library's field typed by the
 # consumer's own object: a wrong layout.
 expect own "      1 error[E0201]"
-expect annotated ""
+expect annotated "      1 error[E0320]"
 pack lib/target/envl.iron-stub own.iron
 out="$(check)"; grep -qF '`envl.iron-stub` already declares' <<< "${out}" || { echo "${out}"; fail "own: E0201 does not name the stub"; }
 

@@ -45,7 +45,8 @@ OPS = {
     "push": "L.push(V)", "pop": "L.pop()", "set": "L.set(0, V)",
     "set_unchecked": "L.set_unchecked(0, V)", "insert": "L.insert(0, V)",
     "remove": "L.remove(0)", "clear": "L.clear()", "reverse": "L.reverse()",
-    "sort": "L.sort()", "take": "val taken = L.take()\n    println(\"{taken.len()}\")",
+    "sort": "L.sort()", "sort_by": "L.sort_by(rank)",
+    "take": "val taken = L.take()\n    println(\"{taken.len()}\")",
     "free": "L.free()", "index": "L[0] = V", "assign": "L = W",
 }
 # Accepted near misses that an open issue holds: checked like the others and
@@ -53,13 +54,13 @@ OPS = {
 # element "" is any. Take the entry out when the issue is closed.
 HELD = {}
 # (they change the length, or need a list with storage of its own)
-NOT_FIXED = {"push", "pop", "insert", "remove", "clear", "take", "free"}
-NOT_BOUNDED = {"take", "free"}                                      # E0211, E0220: a plain value
+NOT_FIXED = {"push", "pop", "insert", "remove", "clear", "take", "free", "sort_by"}
+NOT_BOUNDED = {"take", "free", "sort_by"}                           # E0211, E0220: a plain value
 
 ELEMENTS = {
     "String": dict(first="[name(1), name(2)]", other="[name(3), name(4)]", v="name(7)",
-                   w="[name(8), name(9)]"),
-    "Int": dict(first="[1, 2]", other="[3, 4]", v="7", w="[8, 9]"),
+                   w="[name(8), name(9)]", rank="String { return x }"),
+    "Int": dict(first="[1, 2]", other="[3, 4]", v="7", w="[8, 9]", rank="Int { return 0 - x }"),
 }
 VIEWS = {"bytes": ("String", "[0].bytes()"), "view": ("String", ".view()"),
          "numbers": ("Int", ".view()")}
@@ -71,6 +72,7 @@ def head(elem, methods=""):
     e = ELEMENTS[elem]
     return f"""func name(i: Int) -> String {{ return "name number {{i}} long enough for the heap" }}
 func run(f: func() -> Void) {{ f() }}
+func rank(x: {elem}) -> {e['rank']}
 object Row {{
     var items: [{elem}]
     init(items: [{elem}]) {{ self.items = items.copy() }}

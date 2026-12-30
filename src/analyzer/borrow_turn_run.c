@@ -1073,6 +1073,7 @@ typedef enum {
     USE_VALUE,
     USE_LENT,      /* an argument, or what a method is called on */
     USE_PART,      /* a part of it is read */
+    USE_PLACE,     /* a call is lent a part of it, which stays where it is */
     USE_UNSURE
 } Use;
 
@@ -1081,6 +1082,8 @@ static Val eval_as(Run *r, const Iron_Node *e, Use use) {
     return eval(r, e);
 }
 static Val given(Run *r, const Iron_Node *e);
+static bool lent_in_list(const Iron_Node *e);
+static bool by_number(const Iron_Node *e);
 
 /* ── Locks ───────────────────────────────────────────────────────────────── */
 
@@ -2037,7 +2040,7 @@ static const char *field_name(Run *r, const char *field) {
 }
 
 /* The place `e` names; false when it is not followed (the turn is left). */
-static bool place_of(Run *r, const Iron_Node *e, Place *p) {
+static bool place_in(Run *r, const Iron_Node *e, Place *p, Use part) {
     e = without_address(e);
     if (!e || r->left) return false;
     if (e->kind == IRON_NODE_IDENT) {
@@ -2062,14 +2065,14 @@ static bool place_of(Run *r, const Iron_Node *e, Place *p) {
         }
     } else if (e->kind == IRON_NODE_FIELD_ACCESS && ((const Iron_FieldAccess *)e)->field) {
         const Iron_FieldAccess *f = (const Iron_FieldAccess *)e;
-        Val in = eval_as(r, f->object, USE_PART);
+        Val in = eval_as(r, f->object, part);
         if (!r->left && (in.kind == V_REF || in.kind == V_OBJ)) {
             *p = (Place){ .at = in.obj, .name = field_name(r, f->field) };
             return true;
         }
     } else if (e->kind == IRON_NODE_INDEX) {
         const Iron_IndexExpr *x = (const Iron_IndexExpr *)e;
-        Val in = eval_as(r, x->object, USE_PART), at = eval(r, x->index);
+        Val in = eval_as(r, x->object, part), at = eval(r, x->index);
         if (in.kind == V_VIEW) {
             if (r->left || at.kind != V_INT || at.n < 0 || at.n >= in.count) {
                 (void)stop(r);
@@ -2090,6 +2093,9 @@ static bool place_of(Run *r, const Iron_Node *e, Place *p) {
     }
     (void)stop(r);
     return false;
+}
+static bool place_of(Run *r, const Iron_Node *e, Place *p) {
+    return place_in(r, e, p, USE_PART);
 }
 
 static Val read_place(Run *r, Place p, const Iron_Type *type) {
@@ -3113,7 +3119,9 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     if (is_task(type_of(object))) return strcmp(mc->method, "take") == 0 && argc == 0 ? eval(r, without_address(object)) : stop(r);
     if (orders(type_of(object))) return object == mc->object ? lock_method(r, mc) : stop(r);
     ptrdiff_t temps = arrlen(r->temps);
-    Val recv = eval_as(r, without_address(object), mc->moves_binding || mc->moves_payload || mc->moves_match_result ? USE_UNSURE : USE_LENT);
+    /* `copy` reads an element out of its list, as a name does. */
+    bool read = mc->method && strcmp(mc->method, "copy") == 0 && lent_in_list(object);
+    Val recv = eval_as(r, without_address(object), read || mc->moves_binding || mc->moves_payload || mc->moves_match_result ? USE_UNSURE : USE_LENT);
     if (r->left) return unknown(0);
     /* A view of all of a list is the list, for as long as it is used. */
     if ((mc->intrinsic == IRON_INTR_LIST_VIEW || mc->intrinsic == IRON_INTR_LIST_VIEW_MUT) && argc == 0 &&
@@ -3172,8 +3180,10 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     if (mc->is_builtin_copy && !seen) {
         if (recv.kind != V_OBJ) return stop(r);
         Val own = copied(r, recv, true);
-        /* What a part was copied out of ends there, the last one first. */
-        while (arrlen(r->temps) > temps && !r->left) {
+        /* What a part was copied out of ends there. It was made last, and what
+         * was lent to make it lasts as long as the whole expression. */
+        if (arrlen(r->temps) > temps + 1 && by_number(object)) return stop(r);
+        if (arrlen(r->temps) > temps) {
             Temp t = arrpop(r->temps);
             if (!t.late || t.odd || t.guard || iron_type_nocopy_part(t.type)) return stop(r);
             arrput(r->temps, ((Temp){ .v = own, .guard = true }));
@@ -3416,6 +3426,22 @@ static void way_to(const Iron_Node *e, bool *handle, bool *element, int *deep) {
     }
 }
 
+/* Is there an element on the way to the place? Its number is worked out after
+ * what it lies in was made. */
+static bool by_number(const Iron_Node *e) {
+    for (e = without_address(e); e && e->kind == IRON_NODE_FIELD_ACCESS;) e = without_address(((const Iron_FieldAccess *)e)->object);
+    return e && e->kind == IRON_NODE_INDEX;
+}
+
+/* Is it a part of a list with no name that a call is lent where it lies? A
+ * handle on the way is copied out of the list. */
+static bool lent_in_list(const Iron_Node *e) {
+    int deep;
+    bool handle, element;
+    way_to(e, &handle, &element, &deep);
+    return element && !handle && !is_string(type_of(e));
+}
+
 /* `v` was read out of a value with no name: the temporaries from `from` on
  * (see "Where values end"). */
 static Val part_of_temporary(Run *r, const Iron_Node *e, Val v, ptrdiff_t from, Use use) {
@@ -3458,6 +3484,13 @@ static bool only_asked(const Iron_Node *e, const Iron_Node *other) {
     const Iron_MethodCallExpr *mc = e && e->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)e : NULL;
     const Iron_Type *t = mc ? behind(type_of(mc->object)) : NULL;
     return t && t->kind == IRON_TYPE_ARRAY && other && other->kind == IRON_NODE_NULL_LIT && mc->method && (strcmp(mc->method, "get") == 0 || strcmp(mc->method, "find") == 0) &&
+           iron_builtin_receiver_use(type_of(mc->object), mc->method) != IRON_RECEIVER_UNKNOWN;
+}
+
+/* `get` of a list, which gives an element. */
+static bool reads_element(const Iron_MethodCallExpr *mc) {
+    const Iron_Type *t = behind(type_of(mc->object));
+    return t && t->kind == IRON_TYPE_ARRAY && mc->method && strcmp(mc->method, "get") == 0 &&
            iron_builtin_receiver_use(type_of(mc->object), mc->method) != IRON_RECEIVER_UNKNOWN;
 }
 
@@ -3542,8 +3575,10 @@ static Val eval(Run *r, const Iron_Node *e) {
             if (f && f->object && f->object->kind != IRON_NODE_IDENT && !behind(type_of(f->object))) return stop(r);
             Place p;
             ptrdiff_t temps = arrlen(r->temps);
-            Val v = place_of(r, e, &p) ? read_place(r, p, type_of(e)) : unknown(0);
-            return r->left || arrlen(r->temps) == temps ? v : part_of_temporary(r, e, v, temps, use);
+            bool lent = use == USE_LENT && lent_in_list(e);
+            Val v = place_in(r, e, &p, lent || use == USE_PLACE ? USE_PLACE : USE_PART) ? read_place(r, p, type_of(e)) : unknown(0);
+            if (lent) for (ptrdiff_t i = temps; i < arrlen(r->temps); i++) r->temps[i].late = true;
+            return r->left || arrlen(r->temps) == temps || lent || use == USE_PLACE ? v : part_of_temporary(r, e, v, temps, use);
         }
         case IRON_NODE_UNARY: {
             const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)e;
@@ -3640,6 +3675,14 @@ static Val eval(Run *r, const Iron_Node *e) {
             if (runs_blocks(r, type_of(e)) && !r->left) {
                 const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
                 if (mc->is_builtin_copy && v.kind == V_OBJ && to == from + 1 && temp_of(r, v) == from) return v;   /* (moved) */
+                /* `list.get(i)` reads the element where it is, as `list[i]`
+                 * does: what keeps it makes the copy. That of a list with no
+                 * name outlives the list and never ends. */
+                if (v.kind == V_OBJ && reads_element(mc)) {
+                    for (ptrdiff_t i = from; i < to; i++)
+                        if (!r->temps[i].late) return stop(r);
+                    return v;
+                }
                 /* A method that gives its receiver (`copy` of a handle) makes a handle more. */
                 if (v.kind == V_OBJ && temp_of(r, v) >= from) return stop(r);
                 made_one(r, v, type_of(e));
@@ -3714,7 +3757,9 @@ static Val eval(Run *r, const Iron_Node *e) {
  *     last one ends first, before the body when it is in a header.
  *
  * What is read by its number out of a list with no name, or behind a handle
- * with none, is copied out, and the list or the handle ends there.
+ * with none, is copied out, and the list or the handle ends there. A call
+ * that is lent it has the element in the list, which ends with the whole
+ * expression (#2201).
  *
  * The object behind a handle ends with the last handle to it. Who has one is
  * looked up when one ends (kept_by). */

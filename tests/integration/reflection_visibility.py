@@ -496,12 +496,11 @@ func main() {
     rc, errors, at, _ = check({"lib.iron": ZERO, "third.iron": third, "main.iron": main})
     expect("#1594: a private field type of a third file",
            (sorted(set(e0320(errors))), sorted(set(at))),
-           (["private symbol 'Hid' (declared in src/third.iron) is not visible from src/main.iron"],
+           (["object 'Hid' is private to src/third.iron and not visible from src/main.iron",
+             "private symbol 'Hid' (declared in src/third.iron) is not visible from src/main.iron"],
             ["src/main.iron"]))
-    # A patch of a private object of another file is not an interface
-    # default: `Self` in it is still judged by the patch's file in the
-    # second round. This pins what main does; the owner's answer on #1595
-    # may change it.
+    # The header names Row. The Self in the patch still denotes it
+    # after a generic triggers another resolve round (#1595).
     lib = """patch object Row {
     pub static func again() -> Int { return Self.seven() }
 }
@@ -515,8 +514,124 @@ func main() {
 }
 """
     rc, errors, at, _ = check({"lib.iron": lib, "main.iron": main}, lines=True)
-    expect("#1594: Self in a patch of another file (unchanged, #1595)",
-           (e0320(errors), at), ([row_symbol()], ["src/lib.iron:2"]))
+    expect("#1595: patch header in another file",
+           (e0320(errors), at), (["object 'Row' is private to src/main.iron and not visible from src/lib.iron"], ["src/lib.iron:1"]))
+
+
+def written_types():
+    # A use in a type is checked where the name was written, before
+    # substituting the type arguments of a caller (#1595).
+    other = OTHER + """
+pub func make() -> Hidden { return Hidden(4) }
+pub func keep[T](x: T) -> T { return x }
+pub object Container[T] { pub val x: T }
+"""
+    hidden = "object 'Hidden' " + PRIVATE
+    for top, stmt, want in [
+        ("", "val h: Hidden = make()", [hidden]),
+        ("", "val xs: [Hidden] = []", [hidden]),
+        ("", "val h: Map[String, Hidden] = Map[String, Hidden]()", [hidden] * 2),
+        ("", "val xs: [[Hidden]] = []", [hidden]),
+        ("", "val h: ?*Hidden = null", [hidden]),
+        ("", "val h = make()  if h is Hidden { println(1) }", [hidden]),
+        ("", "val r = Rec(3)  if r is HidI { println(1) }", ["interface 'HidI' " + PRIVATE]),
+        ("func f(x: Hidden) -> Hidden { return x }", "", [hidden] * 2),
+        ("func f(x: (Int, Hidden)) {}", "", [hidden]),
+        ("func f(x: shared Hidden) {}", "", [hidden]),
+        ("object O { val f: func(Hidden) -> Hidden }", "", [hidden] * 2),
+        ("object O { val h: Hidden }", "", [hidden]),
+        ("enum E { V(Hidden) }", "", [hidden]),
+        ("interface I { func f(x: Hidden) }", "", [hidden]),
+        ("func f[T](x: Hidden, y: T) {}", "", [hidden]),
+        ("func f[Hidden](x: Hidden) -> Hidden { return x }", 'println("{f(3)}")', []),
+        ("", "val x = keep(make())  val y = Container(x)", []),
+    ]:
+        main = "import other\n" + top + "\nfunc main() { " + stmt + " }\n"
+        rc, errors, _, _ = check({"other.iron": other, "main.iron": main})
+        expect(top + stmt, e0320(errors), sorted(want))
+        if not want:
+            expect(top + stmt + " accepted", (rc, errors), (0, []))
+
+    # The resolver rejects the declaration. The other file still names
+    # the built-in type, including when it has no symbol (#1729).
+    for decl, annotation in [
+        ("object Simd { val n: Int }", "Simd[UInt8, 16]"),
+        ("enum Mask { A }", "Mask[UInt8, 16]"),
+        ("interface View { func f() }", "View[Int]"),
+        ("object Int { val n: Bool }", "Int"),
+    ]:
+        main = f"func read(x: {annotation}) {{}}\nfunc main() {{}}\n"
+        rc, errors, _, _ = check({"other.iron": decl + "\n", "main.iron": main})
+        expect(decl, (rc, [code for code, _ in errors]), (1, ["E0201"]))
+
+
+def default_members():
+    # Defaults keep their own implementor, even after specialization
+    # (#1706 and #1708). Other objects have ordinary visibility.
+    lib = """pub interface Mk {
+    readonly func twice() -> Int {
+        val a = Self.make()
+        val b = Self()
+        return a.v() + b.v()
+    }
+    readonly func v() -> Int
+}
+"""
+    main = """import lib
+pub object Bx[T] impl Mk {
+    var a: Int
+    var t: T?
+    init() {
+        self.a = 5
+        self.t = null
+    }
+    init make() {
+        self.a = 7
+        self.t = null
+    }
+    readonly func v() -> Int { return self.a }
+}
+func main() {
+    println("{Bx[Int]().twice()}")
+}
+"""
+    rc, errors, _, out = check({"main.iron": main, "lib.iron": lib}, "run")
+    expect("generic default inits", (rc, errors, out.strip().splitlines()[-1:]), (0, [], ["12"]))
+    for generic in (False, True):
+        param = "[T]" if generic else ""
+        arg = "[Int]" if generic else ""
+        src = """import other
+import lib
+pub object Row%s impl Peek { val a: Int }
+func main() { println("{Row%s(2).peek()}") }
+""" % (param, arg)
+        lib = """pub interface Peek {
+    readonly func peek() -> Int {
+        val i: HidI? = null
+        val r = Rec.named_priv()
+        return r.priv_m() + r.hid + self.a
+    }
+}
+"""
+        rc, errors, _, _ = check({"other.iron": OTHER, "lib.iron": lib, "main.iron": src})
+        wanted = ["interface 'HidI'", "init 'Rec.named_priv'", "method 'Rec.priv_m'",
+                  "field 'hid' of 'Rec'"]
+        expect("default members " + arg, e0320(errors),
+               sorted(m + " " + PRIVATE.replace("main.iron", "lib.iron") for m in wanted))
+    case = """import other
+interface Sum {
+    func sum() -> Int {
+        val r = Rec(1)
+        var n = 0
+        comptime for f in fields(Rec) { n += r.(f) }
+        return n
+    }
+}
+object X impl Sum { val a: Int }
+func main() { println("{X(1).sum()}") }
+"""
+    rc, errors, _, out = check({"main.iron": case, "other.iron": OTHER}, "run")
+    expect("default reflection", (rc, errors, out.strip().splitlines()[-1:]), (0, [], ["8"]))
 
 
 def issue_program():
@@ -571,6 +686,8 @@ generated_forms()
 generic_function()
 interface_default()
 default_private_implementor()
+written_types()
+default_members()
 issue_program()
 if failures:
     print("\n".join(failures))

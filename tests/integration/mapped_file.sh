@@ -77,6 +77,19 @@ false
 status 0'
 fi
 
+# macOS keeps the bytes of a mapping when the file is cut: all of them are read
+# as they were, and there is nothing to stop for.
+cut_stops=1
+if [ "$(uname -s)" = Darwin ]; then
+    build "${HERE}/cut.iron" -o probe
+    if [ "$(./probe 2>&1)" = 'not reached 2100000' ]; then
+        echo "mapped_file: this system keeps the bytes of a file that was cut"
+        cut_stops=0
+        cut='not reached 2100000
+status 0'
+    fi
+fi
+
 for name in basic cut closed snapshot tasks replaced; do
     for mode in off on strict; do
         # The checker refuses what replaces the file under the view.
@@ -113,8 +126,10 @@ done
 
 # The text of the panic for tools.
 build "${HERE}/cut.iron" -o cut
-expect "{\"panic\":\"mapped_file_read\",\"path\":\"mapped_cut.txt\",\"at\":${page},\"shorter\":true}
+if [ "${cut_stops}" -eq 1 ]; then
+    expect "{\"panic\":\"mapped_file_read\",\"path\":\"mapped_cut.txt\",\"at\":${page},\"shorter\":true}
 status 134" "cut as JSON" env IRON_PANIC_FORMAT=json ./cut
+fi
 
 if [ "$(uname -s)" = Linux ]; then
     tc="$("${IRONC}" toolchain path)/bin"

@@ -14,5 +14,5 @@ func main() {
   println("{IO.read_file("iron_test_io_missing.txt").is_err()}")
 
   -- Clean up
-  IO.delete_file("/tmp/iron_test_io_read.txt")
+  IO.remove("/tmp/iron_test_io_read.txt")
 }
