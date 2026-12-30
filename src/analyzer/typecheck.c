@@ -20743,23 +20743,9 @@ static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
 
 /* ── READ-06: is_readonly_compatible_type — closed whitelist helper ─────── */
 
-/* Determines whether a return type is readonly-compatible per spec §12 step 8.
- * Implements RESEARCH Pattern 4 closed whitelist with:
- *   - Pitfall 6 optimistic-cache for self-referential struct types
- *   - Pitfall 5 -Werror=switch-enum protection via explicit default arm
- *   - Pitfall 3 NULL resolved_type treated as INCOMPATIBLE (fail-safe)
- *
- * Compatible types: primitives (Int/Float/Bool/String + width variants + Void),
- *   IRON_TYPE_ARRAY with size >= 0 (fixed-size), IRON_TYPE_NULLABLE recursing
- *   on inner, IRON_TYPE_TUPLE recursing on elements, IRON_TYPE_OBJECT iff every
- *   field's resolved_type is compatible (transitive struct walk with cache),
- *   IRON_TYPE_ENUM iff every variant payload is compatible (payloadless
- *   C-like enums trivially pass; auto-boxed recursive payloads reject).
- *
- * Incompatible: IRON_TYPE_RC, IRON_TYPE_PTR, IRON_TYPE_FUNC, IRON_TYPE_INTERFACE,
- *   IRON_TYPE_GENERIC_PARAM, IRON_TYPE_ERROR, IRON_TYPE_NULL, and default
- *   (unknown). Dynamic arrays ([T], size == -1) are ALLOWED — see the ARRAY arm.
- */
+/* The result of a readonly method can contain values with their own
+ * storage, including interface values and closures. Check the fields and
+ * payloads of aggregates, breaking cycles with the compatibility cache. */
 static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
     if (!t) return true;  /* void / NULL — OK; void return is always compatible */
 
@@ -20900,9 +20886,12 @@ static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
         case IRON_TYPE_WEAK_RC:
             return is_readonly_compatible_type(t->weak_rc.inner, ctx);
 
-        /* ── All other types — not readonly-compatible ───────────────────── */
+        /* Returning the value does not call its methods or its body.
+         * The usual copy, capture and thread rules still apply. */
         case IRON_TYPE_FUNC:
         case IRON_TYPE_INTERFACE:
+            return true;
+
         case IRON_TYPE_GENERIC_PARAM:
         case IRON_TYPE_ERROR:
         case IRON_TYPE_NULL:
@@ -21180,7 +21169,7 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
                  ts ? ts : "?");
         iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
                        IRON_ERR_READONLY_RETURN_TYPE, fd->span, msg,
-                       "a readonly method returns only numbers, Bool, enums, fixed structs, [T; N], [T; <=N], tuples and T?: drop `readonly` to return other types");
+                       "return a value without pointers or boxed recursive payloads, or drop `readonly`");
     }
 
     /* Resolve param types */
@@ -21377,8 +21366,6 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
      * Skip init methods (their return type is Self, always compatible). */
     if (md->is_readonly && !md->is_init && ret_type &&
         ret_type->kind != IRON_TYPE_VOID &&
-        /* The getter reads the stored callback without invoking it. */
-        !(md->is_synth_accessor && ret_type->kind == IRON_TYPE_FUNC) &&
         !is_readonly_compatible_type(ret_type, ctx)) {
         const char *ts = iron_type_to_string(ret_type, ctx->arena);
         char msg[256];
@@ -21392,7 +21379,7 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
                  ts ? ts : "?");
         iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
                        IRON_ERR_READONLY_RETURN_TYPE, md->span, msg,
-                       "a readonly method returns only numbers, Bool, enums, fixed structs, [T; N], [T; <=N], tuples and T?: drop `readonly` to return other types");
+                       "return a value without pointers or boxed recursive payloads, or drop `readonly`");
     }
 
     /* Resolve param types */
