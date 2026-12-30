@@ -436,6 +436,7 @@ typedef struct {
     struct { char *key; const char *value; } *specialization_registry;
         /* maps "func_name:concrete_type" -> emitted C function name */
         /* prevents duplicate function body emission for same specialization */
+    struct { char *key; bool value; } *assert_callers;
     /* The last `IRON_SITE` definition emitted (see emit_instr): the buffer,
      * function and source line it named. */
     const void      *site_sb;
