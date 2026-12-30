@@ -31,9 +31,17 @@ if(NOT WIN32)
     add_test(NAME test_json_stream_unfinished
         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/unfinished.sh $<TARGET_FILE:ironc>)
     set_tests_properties(test_json_stream_unfinished PROPERTIES LABELS "stdlib")
+    # Json.decode (#3565): what it reads and says, and against the tree reader.
+    foreach(program decode decode_fuzz)
+        file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${program})
+        add_test(NAME test_json_${program}
+            COMMAND $<TARGET_FILE:ironc> run --release ${CMAKE_CURRENT_SOURCE_DIR}/${program}.iron
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${program})
+        set_tests_properties(test_json_${program} PROPERTIES LABELS "stdlib")
+    endforeach()
     # The same with the steps of the readers that the library does not use:
     # they are written in Iron and in C (#3456).
-    foreach(program reader stream)
+    foreach(program reader stream decode decode_fuzz)
         file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${program}_c)
         add_test(NAME test_json_${program}_other_steps
             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/other_steps.sh

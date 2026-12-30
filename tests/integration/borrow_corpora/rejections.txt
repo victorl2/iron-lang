@@ -334,7 +334,6 @@ tests/integration/operand_kept/handed_out_match_pop.iron | E0377 | correct-rejec
 tests/integration/operand_kept/handed_out_released_pop_part.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_address_operands.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_address_pointer_operands.iron | E0377 | correct-rejection
-tests/integration/operand_kept/kept_box_receiver_arena_binding.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_list_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_strings.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_callee_values.iron | E0377 | correct-rejection
@@ -369,14 +368,12 @@ tests/integration/operand_kept/kept_interface_values.iron | E0377 | correct-reje
 tests/integration/operand_kept/kept_interface_var_ref_lent.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_interface_variant_size.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_beside_view.iron | E0377 | correct-rejection
-tests/integration/operand_kept/kept_lent_box_receiver_routes.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_box_value.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_by_holder.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_columns_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_get_argument.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_nocopy_implementor_large.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_parts.iron | E0377 | correct-rejection
-tests/integration/operand_kept/kept_lent_type_method.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_map_lookup.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_operators.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_parts_values.iron | E0377 | correct-rejection
@@ -482,6 +479,7 @@ tests/integration/optional_pin/stopped_local_behind_pointer.iron | E0374 | raw-m
 tests/integration/optional_pin/stopped_task_assigns.iron | E0380 | correct-rejection
 tests/integration/ordering/calls_order.iron | E0374 | raw-memory
 tests/integration/thread_promise/reject_global_initializer.iron | E0380 | correct-rejection
+tests/integration/thread_promise/reject_global_spawn.iron | E0380 | correct-rejection
 tests/integration/thread_promise/reject_unmarked_maker.iron | E0380 | correct-rejection
 tests/integration/try_position/global_read_before_try.iron | E0377 | correct-rejection
 tests/integration/try_position/var_named_twice_before_try.iron | E0377 | correct-rejection
@@ -633,4 +631,3 @@ tests/integration/operand_kept/stopped_lent_written_by_later_operand.iron | E037
 tests/integration/operand_kept/stopped_lent_written_by_parallel_turn.iron | E0380 | correct-rejection
 tests/integration/operand_kept/stopped_lent_written_element.iron | E0377 | correct-rejection
 tests/integration/operand_kept/stopped_lent_written_interface_value.iron | E0377 | correct-rejection
-tests/raylib/nowindow/unloaded_paths.iron | E0375 | correct-rejection

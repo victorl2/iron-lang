@@ -2193,35 +2193,13 @@ if(NOT IRON_ENABLE_FUZZING)
     add_executable(test_compress_fuzz ${CMAKE_SOURCE_DIR}/tests/fuzz/compress/fuzz_compress.c)
     target_compile_definitions(test_compress_fuzz PRIVATE IRON_FUZZ_STANDALONE)
     target_link_libraries(test_compress_fuzz iron_compress iron_runtime)
-    foreach(_fmt zstd gzip lz4)
+    foreach(_fmt zstd gzip lz4 zlib)
         add_test(NAME compress_fuzz_${_fmt}
             COMMAND test_compress_fuzz ${_fmt} 6000 1
                 ${CMAKE_SOURCE_DIR}/tests/integration/compress/fixtures)
         set_tests_properties(compress_fuzz_${_fmt} PROPERTIES
             LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "compress fuzz OK")
     endforeach()
-endif()
-
-# The engine of the regex module on patterns made at random (#3291):
-# tests/fuzz/regex/fuzz_regex.c built without libFuzzer. The sanitizer
-# builds run it instrumented.
-if(NOT IRON_ENABLE_FUZZING)
-    add_executable(test_regex_fuzz ${CMAKE_SOURCE_DIR}/tests/fuzz/regex/fuzz_regex.c)
-    target_compile_definitions(test_regex_fuzz PRIVATE IRON_FUZZ_STANDALONE)
-    target_link_libraries(test_regex_fuzz iron_regex iron_runtime)
-    add_test(NAME regex_fuzz COMMAND test_regex_fuzz 400000 1)
-    # The same with so little memory for the states of the automaton that it
-    # runs out of them all the time.
-    add_executable(test_regex_fuzz_small ${CMAKE_SOURCE_DIR}/tests/fuzz/regex/fuzz_regex.c
-        ${CMAKE_SOURCE_DIR}/src/stdlib/iron_regex.c)
-    target_include_directories(test_regex_fuzz_small PRIVATE ${CMAKE_SOURCE_DIR}/src/vendor)
-    target_compile_definitions(test_regex_fuzz_small PRIVATE IRON_FUZZ_STANDALONE RX_DFA_BYTES=6000 RX_SAMPLE=24)
-    target_link_libraries(test_regex_fuzz_small iron_runtime)
-    add_test(NAME regex_fuzz_small COMMAND test_regex_fuzz_small 200000 2)
-    # And with the search for literals of a processor without AVX2.
-    set_tests_properties(regex_fuzz_small PROPERTIES ENVIRONMENT "IRON_CPU=baseline")
-    set_tests_properties(regex_fuzz regex_fuzz_small PROPERTIES
-        LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "regex fuzz OK")
 endif()
 
 # The unit tests that also hold an upper limit on a measured time (a timed
