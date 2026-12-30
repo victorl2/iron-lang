@@ -1072,6 +1072,13 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
                                                         : iron_token_span(p, weak_tok));
         outer->is_weak_rc   = true;
         outer->weak_rc_inner = inner_ann;
+        if (inner_ann && inner_ann->kind == IRON_NODE_TYPE_ANNOTATION &&
+            ((Iron_TypeAnnotation *)inner_ann)->is_nullable) {
+            iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR,
+                           IRON_ERR_RC_BAD_POSITION, outer->span,
+                           "a weak handle cannot be optional",
+                           "use `weak T` and write `weak null` for an empty handle");
+        }
         return (Iron_Node *)outer;
     }
 
