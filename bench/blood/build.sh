@@ -265,6 +265,22 @@ for s in 420 444; do
     cmp "$dir/image/c.out" "$dir/image/iron.out"
     rm "$dir/image/c.out" "$dir/image/iron.out"
 done
+# WebP: the pixels are those of libwebp, and so are those of the lossless
+# files, which are not the same for each program.
+"$bin/image-c" dec_lossy 1 "$dir/image/c.out" "$dir/image/photo_4k_vp8_q80.webp" > /dev/null
+"$bin/iron_image_files" webp 1 "$dir/image/photo_4k_vp8_q80.webp" "$dir/image/iron.out" > /dev/null
+cmp "$dir/image/c.out" "$dir/image/iron.out"
+want=$("$bin/image-c" dec 1 - "$dir/image/ui_4k_vp8l.webp")
+[ "$("$bin/iron_image_files" webp-l 1 "$dir/image/ui_4k_vp8l.webp")" = "$want" ] || { echo "build.sh: Iron reads another picture from ui_4k_vp8l.webp" >&2; exit 1; }
+"$bin/image-c" enc_webp 1 "$dir/image/c.out" "$dir/image/ui_4k.rgba" > /dev/null 2>&1
+"$bin/iron_image_files" webp-e 1 "$dir/image/ui_4k.rgba" "$dir/image/iron.out" > /dev/null 2>&1
+[ ! -x "$bin/image-blood" ] || "$bin/image-blood" enc_webp 1 "$dir/image/blood.out" "$dir/image/ui_4k.rgba" > /dev/null 2>&1
+for p in c iron blood; do
+    [ -f "$dir/image/$p.out" ] || continue
+    [ "$("$bin/image-c" dec 1 - "$dir/image/$p.out")" = "$want" ] || { echo "build.sh: the lossless WebP of $p is another picture" >&2; exit 1; }
+    echo "build.sh: the screenshot as lossless WebP of $p: $(wc -c < "$dir/image/$p.out") bytes"
+    rm "$dir/image/$p.out"
+done
 
 iron_version=$("$IRONC" --version | sed -n '1s/^ironc //p')
 IRON_VERSION=$iron_version C_VERSION=$("$CC" --version | sed -n 1p) MARCH=$march CPU=$CPU IRON_CPU=$IRON_CPU \
@@ -274,7 +290,7 @@ e = os.environ
 c = re.search(r"version (\S+)", e["C_VERSION"])[1]
 json.dump({"iron_version": e["IRON_VERSION"].split()[0], "cpu": e["CPU"], "iron_cpu": e["IRON_CPU"], "march": e["MARCH"],
            "versions": {"iron": e["IRON_VERSION"], "blood": e["BLOOD_VERSION"].removeprefix("blood "), "c": f"clang {c}",
-                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "liblz4": "1.10.0", "libpng": "1.6.43 with zlib 1.3", "libjpeg-turbo": "2.1.5.1", "fast_float": "9.0.1", "simdjson": "5.4.1", "yyjson": "0.13.0",
+                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "liblz4": "1.10.0", "libpng": "1.6.43 with zlib 1.3", "libjpeg-turbo": "2.1.5.1", "libwebp": "1.3.2", "fast_float": "9.0.1", "simdjson": "5.4.1", "yyjson": "0.13.0",
                         "ripgrep": "16.0.0", "jq": "1.8.2", "csv": "1.4.0", "csv-core": "0.1.13",
                         "rust": e["RUST_VERSION"]}}, open(sys.argv[1], "w"), indent=1)
 PY
