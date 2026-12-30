@@ -35,8 +35,8 @@ static void test_every_kind_is_classified(void) {
 
 /* The kinds that run code, and how. */
 static const struct { Iron_NodeKind kind; Iron_UnseenCode cls; } runs[] = {
-    { IRON_NODE_CALL,           IRON_UNSEEN_ALWAYS },
-    { IRON_NODE_METHOD_CALL,    IRON_UNSEEN_ALWAYS },
+    { IRON_NODE_CALL,           IRON_UNSEEN_METHOD },
+    { IRON_NODE_METHOD_CALL,    IRON_UNSEEN_METHOD },
     { IRON_NODE_AWAIT,          IRON_UNSEEN_ALWAYS },
     { IRON_NODE_SLICE,          IRON_UNSEEN_ALWAYS },
     { IRON_NODE_HEAP,           IRON_UNSEEN_ALWAYS },

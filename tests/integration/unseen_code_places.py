@@ -24,6 +24,7 @@ class: a new place that runs code comes with its program.
 Usage: unseen_code_places.py IRONC REPO_ROOT
 """
 import concurrent.futures
+from pathlib import Path
 import os
 import re
 import subprocess
@@ -31,7 +32,7 @@ import sys
 import tempfile
 
 RUNNING = {'IRON_UNSEEN_ALWAYS', 'IRON_UNSEEN_BY_VALUE', 'IRON_UNSEEN_LATER',
-           'IRON_UNSEEN_AGAIN'}
+           'IRON_UNSEEN_AGAIN', 'IRON_UNSEEN_METHOD'}
 MODES = ['--borrow-check=off', '--borrow-check=on', '--borrow-check=strict']
 
 # What every program declares. `reset()` is the code the function cannot
@@ -53,6 +54,9 @@ func reset() -> Int {
     val h = gh
     if h != null { h.p = null }
     return 1
+}
+patch object String {
+    readonly func clear_slot() -> Int { return reset() }
 }
 object M {
     var k: Int
@@ -86,6 +90,9 @@ enum N {
 PLACES = {
     'IRON_NODE_CALL': [('a call', '', 'reset()', 'E0204')],
     'IRON_NODE_METHOD_CALL': [
+        ('a user patch on a String', 'val s = "a"', 'val i = s.clear_slot()', 'E0204'),
+        ('a list argument', 'val a = ["x"]', 'val joined = "-".join(a)', 'E0204'),
+        ('a call in an argument', 'val s = "a"', 'val r = s.repeat(reset())', 'E0204'),
         ('a method call', 'var m = M()', 'm.go()', 'E0204'),
     ],
     'IRON_NODE_AWAIT': [
@@ -233,8 +240,62 @@ def run_case(args):
     return fails
 
 
+def scalar_calls(ironc, work):
+    path = os.path.join(work, 'scalar_methods.iron')
+    with open(path, 'w') as f:
+        f.write('''object Row {
+    var tag: String?
+    init() { self.tag = "open" }
+}
+func describe(row: Row) -> String {
+    if row.tag != null and row.tag.len() > 0 {
+        return "#" + row.tag
+    }
+    return ""
+}
+func show(var tag: String?, n: Int, b: Bool, x: Float) {
+    if tag != null {
+        val converted = n.to_uint8_or(0)
+        println("{n.to_string()} {b.to_string()} {x.to_fixed(1)} {tag.upper()} {tag.len()}")
+    }
+}
+func main() {
+    var row = Row()
+    println(describe(row))
+    if row.tag != null {
+        println("{row.tag.upper()} ({row.tag.len()})")
+    }
+    show(row.tag, 2, true, 1.5)
+}
+''')
+    exe = os.path.join(work, 'scalar_methods')
+    for mode in MODES:
+        subprocess.run([ironc, 'build', mode, path, '-o', exe], check=True)
+        out = subprocess.check_output([exe], text=True)
+        if out != '#open\nOPEN (4)\n2 true 1.5 OPEN 4\n':
+            sys.exit(f'{mode}: scalar methods printed {out!r}')
+
+
+def scalar_parameters(root):
+    """Keep new ways a scalar method might run caller code under review."""
+    scalar = r'(?:String|Bool|U?Int(?:8|16|32|64)?|Float(?:32|64)?)'
+    other = []
+    for path in (Path(root) / 'src/stdlib').glob('*.iron'):
+        text = path.read_text()
+        for match in re.finditer(r'^patch object (' + scalar + r')\s*\{(.*?)^\}', text, re.M | re.S):
+            owner, body = match.groups()
+            for name, params in re.findall(r'\bfunc (\w+)(?:\[.*?\])?\s*\(([^)]*)\)', body):
+                for param in params.split(','):
+                    if param.strip() and not re.fullmatch(scalar, param.partition(':')[2].strip()):
+                        other.append((owner, name, param.strip()))
+    # join already takes a list and ends a check, as its PLACES case requires.
+    if other != [('String', 'join', 'parts: [String]')]:
+        sys.exit(f'check scalar methods for calls of user code: {other}')
+
+
 def main():
     ironc, root = sys.argv[1], sys.argv[2]
+    scalar_parameters(root)
     table = classes(root)
     fails = []
     for kind, cls in sorted(table.items()):
@@ -245,6 +306,7 @@ def main():
             fails.append(f'PLACES has a program for {kind}, which is '
                          f'{table.get(kind, "not classified")} in unseen_code.h')
     work = tempfile.mkdtemp(prefix='unseen_places_')
+    scalar_calls(ironc, work)
     for kind, (reason, before, place, code) in sorted(NO_PROGRAM.items()):
         if PLACES.get(kind) or table.get(kind) not in RUNNING:
             fails.append(f'NO_PROGRAM lists {kind}, which has a program or no class that runs code')

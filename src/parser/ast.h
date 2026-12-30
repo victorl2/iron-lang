@@ -1142,6 +1142,9 @@ typedef struct {
     Iron_Node         *callee;
     Iron_Node        **args;
     int                arg_count;
+    /* A checked integer method rewritten into its standard library
+     * function, or the widening of its receiver (#2370). */
+    bool               is_integer_method;
     bool               is_primitive_cast; /* true when Float(x), Int(x), etc. */
     /* Set by typecheck.c when the callee is a runtime-backed stdlib
      * container (`Channel[Int](4)`, `Box(v)`, `Arena(n)`): the namespace
