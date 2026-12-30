@@ -665,7 +665,8 @@ static int set(Iron_TurnNumbers *t, const Iron_Node *target, int value, int befo
     if (!target || !is_scalar(type_of(target))) return -1;
     const Iron_Symbol *sym = name_of(target);
     int at = sym ? local_of(t, sym) : -1;
-    if (sym && sym->decl_node->kind != IRON_NODE_VAR_DECL && !(at >= 0 && t->locals[at].leads)) return -1;
+    bool lent = sym && sym->decl_node->kind == IRON_NODE_PARAM && ((const Iron_Param *)sym->decl_node)->is_var;   /* to the function that has the loop */
+    if (sym && sym->decl_node->kind != IRON_NODE_VAR_DECL && !lent && !(at >= 0 && t->locals[at].leads)) return -1;
     if (at >= 0 && !t->locals[at].leads) return op_of(t, OP_SET, at, value, NULL);
     Path p;
     int cell = cell_of(t, target, &p, depth + 1);
@@ -769,18 +770,18 @@ static bool statement(Iron_TurnNumbers *t, const Iron_Node *s, int *op, int dept
             int from, to;
             const Iron_Type *type = type_of(without_address(f->iterable)), *elem = elem_of(type);
             Path p;
-            int list = f->is_comptime || f->is_parallel || !f->var_name || f->var_name2 || !is_rows(type, 0) || is_rows(elem, 0) ? -1
+            int list = f->is_comptime || f->is_parallel || !f->var_name || f->var_name2 || !is_rows(type, 0) ? -1
                      : place_of(t, f->iterable, &p, depth);
             if (list >= 0) {   /* (what it goes over when the list changes is not asked) */
                 int item = new_local(t, s, f->var_name), before = t->writes, list_before = t->list_writes;
-                bool object = is_object(elem), copy = object && !is_handle(elem);
-                if (object) {
+                bool leads = !is_scalar(elem), row = leads && !is_object(elem) && !is_handle(elem), copy = leads && !row && !is_handle(elem);
+                if (leads) {
                     if (!step_to(&p, ELEMENT, elem) || (copy && !plain_copy(elem, 0))) return false;
                     t->locals[item].leads = true;
                     t->locals[item].at = p;
                 }
                 int in = statements(t, f->body, depth + 1);
-                if (in == -2) return false;
+                if (in == -2 || (row && (t->list_writes != list_before || (!is_list(elem) && t->writes != before)))) return false;   /* (a list of a list is as it is, or as it was) */
                 /* It goes over one of a fixed length as it was. What it goes
                  * over when another one changes is not asked (Node.looped),
                  * nor what the rounds before the first one here did. */
@@ -1505,21 +1506,28 @@ Iron_NumbersEnd iron_turn_numbers_run(Iron_TurnNumbers *t, const Iron_NumberSour
     return ended(t);
 }
 
-Iron_NumbersEnd iron_turn_numbers_each(Iron_TurnNumbers *t, const Iron_NumberSource *from, const Iron_ListNumber *in, Iron_ListNumber *so_far, Iron_ListNumber **gives, long long *left) {
+Iron_NumbersEnd iron_turn_numbers_each(Iron_TurnNumbers *t, const Iron_NumberSource *from, int obj, const Iron_Type *list, Iron_ListNumber *so_far,
+                                       Iron_ListNumber **in, Iron_ListNumber **gives, long long *left) {
     begin(t, from, left);
+    const long long of = node_of(t, obj, list).n;
+    if (!node(t, of)->known) return IRON_NUMBERS_NO;
+    node(t, of)->looped++;   /* (a call that writes it is seen by the next one, which is not asked) */
     const Function f = t->functions[1];
-    for (ptrdiff_t k = 0; k < arrlen(in) && !over(t); k++) {
+    for (ptrdiff_t k = 0; k < arrlen(node(t, of)->in) && !over(t); k++) {
         int slot = 0;
+        Iron_ListNumber at = node(t, of)->in[k];
+        arrput(*in, at);
         arrsetlen(t->slots, 0);
         for (int i = 0; i < f.slots; i++) arrput(t->slots, NOTHING);
         if (so_far) t->slots[slot++] = of_list(*so_far);
-        t->slots[slot] = of_list(in[k]);
+        t->slots[slot] = of_list(at);
         t->result = NOTHING;
         (void)run(t, f.body, 0);
         drop_copies(t, 0);
         if (so_far) *so_far = to_list(t->result);
         else arrput(*gives, to_list(t->result));
     }
+    node(t, of)->looped--;
     return ended(t);
 }
 

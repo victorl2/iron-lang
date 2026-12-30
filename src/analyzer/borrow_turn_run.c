@@ -2563,7 +2563,8 @@ static Val view_method(Run *r, const Iron_MethodCallExpr *mc, Val recv) {
                 Iron_Type list = { .kind = IRON_TYPE_ARRAY };
                 list.array.elem = (Iron_Type *)s.elem;
                 list.array.size = -1;
-                bool there = numbers_of(r, s.obj, &list, &in) && (fill || numbers_of(r, from.obj, &list, &by));
+                bool there = numbers_of(r, s.obj, &list, &in) && (fill || numbers_of(r, from.obj, &list, &by)) && s.from + s.count <= (long long)arrlen(in) &&
+                             (fill || from.from + from.count <= (long long)arrlen(by));
                 for (long long k = 0; k < (fill ? s.count : from.count) && there; k++) in[s.from + k] = fill ? as_number(args[0]) : by[from.from + k];
                 if (there) put_numbers(r, s.obj, in, true, &list);
                 arrfree(in);
@@ -2597,8 +2598,9 @@ static bool stage_of_numbers(Run *r, const Iron_MethodCallExpr *mc, int obj, con
     if (!t) return false;
     Iron_ListNumber *in = NULL, *gives = NULL, *out = NULL, sum = as_number(so_far);
     const Iron_NumberSource source = numbers_source(r);
-    Iron_NumbersEnd end = numbers_of(r, obj, type, &in) ? iron_turn_numbers_each(t, &source, in, reduce ? &sum : NULL, &gives, &r->numbers) : IRON_NUMBERS_NO;
+    Iron_NumbersEnd end = iron_turn_numbers_each(t, &source, obj, type, reduce ? &sum : NULL, &in, &gives, &r->numbers);
     bool done = !r->left && end != IRON_NUMBERS_NO && put_back(r, t), sure = end == IRON_NUMBERS_DONE;
+    const int count = r->objs[obj].len;
     iron_turn_numbers_free(t);
     *v = reduce && sure && is_number(result) ? from_number(sum, result) : unknown(0);
     if (done && (map || filter) && !r->left) {
@@ -2607,7 +2609,7 @@ static bool stage_of_numbers(Run *r, const Iron_MethodCallExpr *mc, int obj, con
             if (gives[k].known && gives[k].n) arrput(out, in[k]);
         }
         const Iron_Type *made = behind(result);
-        for (ptrdiff_t k = 0; k < arrlen(in) && map; k++) arrput(out, sure ? gives[k] : ((Iron_ListNumber){ 0, false }));
+        for (int k = 0; k < count && map; k++) arrput(out, sure ? gives[k] : ((Iron_ListNumber){ 0, false }));
         int at = new_obj(r, true);
         put_numbers(r, at, out, map || sure, made);
         *v = (Val){ .kind = V_OBJ, .obj = at };

@@ -246,8 +246,23 @@ LONG = {
     "a long loop or list, long list in global handle": ('object Q { var xs: [Int]\n    init() { self.xs = [] } }\nval G = shared Q()\nval H = G', 'for k in range(30011) { G.xs.push(k) }\nG.xs.reverse()\nval p = H.xs.pop()\nif G.xs[7] + H.xs[2] + p + H.xs.len() == 90021 { COUNT.set(1) }'),
     "a long loop or list, handles in a global list, lists in them": ('object Q { var xs: [Int]\n    init() { self.xs = [0, 0] } }\nval GQ = [shared Q(), shared Q()]', 'for k in range(30011) { GQ[k % 2].xs[k % 2] += k }\nif GQ[1].xs[1] == 225150025 { COUNT.set(1) }'),
     "a long loop or list, floats in list": ('', 'var fs: [Float] = []\nfor k in range(30011) { fs.push(1.5) }\nif fs.len() == 30011 { COUNT.set(1) }'),
+    "a long loop or list, map other": ('var YS = [0, 0]', 'var xs: [Int] = []\nfor k in range(300) { xs.push(k) }\nval ys = xs.map(func(x: Int) -> Int {\n    YS[x % 2] += x\n    return x + YS[1] })\nif ys[50] + YS[1] == 23175 { COUNT.set(1) }'),
+    "a long loop or list, var param": ('func w(var a: Int) { for k in range(30011) { a = (a * 3 + k) % 1009 } }', 'var z = 4\nw(z)\nif z == 496 { COUNT.set(1) }'),
+    "a long loop or list, var param element": ('func w(var a: Int) { for k in range(30011) { a = (a * 3 + k) % 1009 } }', 'var zs = [1, 4]\nw(zs[1])\nif zs[1] + zs[0] == 497 { COUNT.set(1) }'),
+    "a long loop or list, var param field": (ACC + 'func w(var a: Int) { for k in range(30011) { a = (a * 3 + k) % 1009 } }', 'var q = Acc()\nw(q.c)\nif q.c == 685 { COUNT.set(1) }'),
+    "a long loop or list, rows": ('', 'val g = [[1, 2], [3, 4, 5]]\nvar t = 0\nfor k in range(9011) { for r in g { t = (t * 3 + r[k % 2] + r.len()) % 1009 } }\nif t == 983 { COUNT.set(1) }'),
+    "a long loop or list, copied": ('', 'var xs: [Int] = []\nfor k in range(300) { xs.push(k) }\nvar ys = xs.copy()\nfor k in range(30011) { ys[k % 300] += k }\nys.sort()\nif ys[7] + xs[7] == 1486825 { COUNT.set(1) }'),
+    "a long loop or list, copied by hand": ('', 'var xs: [Int] = []\nfor k in range(300) { xs.push(k) }\nvar ys = xs.copy()\nfor k in range(30011) { ys[k % 300] += xs[k % 7] }\nif ys[7] + xs[7] == 319 { COUNT.set(1) }'),
     "a map of values that is cleared": (ENDS + "\nfunc wipe(p: shared Page) { p.n = 0 }", 'var h: Map[Int, Ends] = Map()\nfor k in range(5) { h.put(k, Ends(0)) }\nh.clear()\nwipe(pages[0])\nif true { COUNT.set(1) }'),
     "a loop over a map": ("", 'var h: Map[Int, Int] = Map()\nfor k in range(5) { h.put(k, 0) }\nfor v in h.values() { page.id = v }\nif true { COUNT.set(1) }'),
+}
+# These write the list that is gone over, and what comes of that is not told: a
+# number that was there before may not be believed (#3996).
+NOT_TOLD = {
+    "a long loop or list, map writes": ('', 'var xs: [Int] = []\nfor k in range(300) { xs.push(k) }\nval ys = xs.map(func(x: Int) -> Int {\n    xs[50] = 5\n    return x })\nif ys[50] == 5 { COUNT.set(1) }'),
+    "a long loop or list, reduce writes": ('', 'var xs: [Int] = []\nfor k in range(300) { xs.push(k) }\nval z = xs.reduce(0, func(a: Int, x: Int) -> Int {\n    xs[50] = 5\n    return a + x })\nif z == 44805 { COUNT.set(1) }'),
+    "a long loop or list, filter writes": ('', 'var xs: [Int] = []\nfor k in range(300) { xs.push(k) }\nval ys = xs.filter(func(x: Int) -> Bool {\n    xs[50] = 5\n    return x % 5 == 0 })\nif ys.len() == 60 { COUNT.set(1) }'),
+    "a long loop or list, foreach writes": ('var XS: [Int] = []\nvar T = 0', 'for k in range(300) { XS.push(k) }\nXS.forEach(func(x: Int) {\n    T += x\n    XS.reverse() })\nif T == 44700 { COUNT.set(1) }'),
 }
 # Where values end (#3879): the races, each with %s for the element. With `i`
 # there the turns keep apart.
@@ -626,6 +641,8 @@ OWN["beside a value that only the checked modes report"] = (HELD % "i", INLINE, 
 for name, (decls, body, count) in MEET.items():
     RACES[name] = (decls, body.replace("%s", "i % 2"))
     OWN[name] = (decls, body.replace("%s", "i"), count)
+for name, (decls, before) in NOT_TOLD.items():
+    OWN["after " + name] = (decls, "if COUNT.get() == 1 { put(pages[i]) } else { put(pages[i % 2]) }", 8, "", before)
 for name, (decls, before) in LONG.items():
     RACES["after " + name] = (decls, "if COUNT.get() == 1 { put(pages[i % 2]) }", before)
     OWN["after " + name] = (decls, "if COUNT.get() == 1 { put(pages[i]) } else { put(pages[i % 2]) }", 8, "", before)

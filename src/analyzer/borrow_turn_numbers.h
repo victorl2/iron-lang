@@ -75,11 +75,12 @@ Iron_NumbersEnd iron_turn_numbers_run(Iron_TurnNumbers *t, const Iron_NumberSour
 void iron_turn_numbers_left(const Iron_TurnNumbers *t, Iron_NumberLeft **numbers, Iron_ListLeft **lists);
 
 /* The function that `map`, `filter`, `forEach` or `reduce` (`params`: 2) runs
- * for each number of a list, read and run like a loop. `so_far`: that of
- * `reduce`; else what each call returned is put into `gives` (stb_ds). */
+ * for each number of a list, read and run like a loop over the list `obj`,
+ * which the function does not write. `so_far`: that of `reduce`; else what each
+ * call returned is put into `gives`, and what it was given into `in` (stb_ds). */
 Iron_TurnNumbers *iron_turn_numbers_stage(const Iron_BorrowSummaries *table, const Iron_Node *fn, int params);
-Iron_NumbersEnd iron_turn_numbers_each(Iron_TurnNumbers *t, const Iron_NumberSource *source, const Iron_ListNumber *in, Iron_ListNumber *so_far,
-                                       Iron_ListNumber **gives, long long *left);
+Iron_NumbersEnd iron_turn_numbers_each(Iron_TurnNumbers *t, const Iron_NumberSource *source, int obj, const struct Iron_Type *list, Iron_ListNumber *so_far,
+                                       Iron_ListNumber **in, Iron_ListNumber **gives, long long *left);
 
 /* ── Methods of a list of numbers ────────────────────────────────────────── */
 
