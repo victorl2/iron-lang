@@ -1419,7 +1419,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/callee_channel_matrix.py` (`test_callee_channel_matrix`) | a channel that callees use (#3962, #3969): 224 programs, each cell of `lock_own_name_matrix.py` that goes through a channel with the send, the receive or both made by a function, one behind it, a generic one or a method; what a callee does with what it received; what may be used after a call that sends; locks that are filled after they were sent |
 | `tests/integration/sent_by_callee_matrix.py` (`test_sent_by_callee_matrix`) | every other way to a send (#3969): 155 programs, by how the function, the `drop` block or the value that sends gets the object and the channel, in a task, on every turn of a loop, and one object given to two values whose blocks send it; correct twins of each, the correct ones that are still refused, and the four ways that are still accepted (#4022); `--tsan` runs each |
 | `tests/integration/received_places_matrix.py` (`test_received_places_matrix_1`, `_2`) | an object that a callee takes out of a channel (#3968), where the other side is another turn of a parallel `for`, a task that a callee starts, or code that has the object as a parameter: 1122 programs, by where the two meet, how it is taken, which side writes and whether the object is the same, in every mode, with the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
-| `tests/integration/sent_every_turn_matrix.py` (`test_sent_every_turn_matrix`) | one object that every turn of a loop sends (#4005, #4026): 354 programs, by the place that is sent, the way it is sent and the loop; the correct twins, where the turn, a method or a callee puts another object there; stages that receive an object and send it on; a channel in a value with no name; numbers that come back, lists that have one object twice, objects that are put back, and sends that one turn alone makes; what a method of the list, a function, a lambda, a condition or another name changes on the way, and two objects that lead to one; the correct ones that are still refused and the ways that are still accepted (#4026); `--tsan` runs each |
+| `tests/integration/sent_every_turn_matrix.py` (`test_sent_every_turn_matrix`) | one object that every turn of a loop sends (#4005, #4026): 387 programs, by the place that is sent, the way it is sent and the loop; the correct twins, where the turn, a method or a callee puts another object there; stages that receive an object and send it on; a channel in a value with no name; numbers that come back, lists that have one object twice, objects that are put back, and sends that one turn alone makes; what a method of the list, a function, a lambda, a condition or another name changes on the way, and two objects that lead to one; the correct ones that are still refused and the ways that are still accepted (#4026); `--tsan` runs each |
 | `tests/fuzz/sent_turns_fuzz.py` (`test_sent_turns_fuzz`, `test_sent_turns_more_fuzz`) | random loops that send elements, fields and locals (#4026), with `--more` also what functions, methods and every change of a list do on the way, and objects that lead to others, run in the generator with a number for each object: one that sends an object twice is refused, and the correct ones that are refused are counted |
 | `tests/integration/global_lock_matrix.py` (`test_global_lock_matrix_1`, `_2`) | an object that a global leads to and that is in a lock too (#3972), a lock that the function made or one of a global: 2,633 programs, by how the object gets into the lock, how the lock is reached, what is done with the object and where the two sides stand (a task and the code beside it, two tasks, turns, a task that a callee leaves running, gives back or waits for), with the ways an object could get out of a lock global; correct twins of each and the correct ones that are still refused; `--tsan` runs each and compares what ThreadSanitizer says |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
@@ -5102,11 +5102,15 @@ What is run on the way to the send, beside the numbers:
   `copy`. Any other method leaves it unknown.
 - *A field* of an object is what was put there or read from it last (`Run.fields`). A write to
   a field of that name in another object ends it, unless both objects were made here, since two
-  names may be of one object. So does code that is not read.
+  names may be of one object. So does everything that runs code which is not read: a call in an
+  expression, a recursive one, a function value, an interface method, a list method that is
+  given a function, `recv`, `await`, and a `drop` or `copy` block, which runs where borrow_runs.h
+  files it. A `defer` is run where its block is left. Only a call that is given nothing which
+  was there before, and touches no global, leaves the fields as they are (`sent_quiet`).
 - *A function* that a statement calls is run on what it is given (`run_body`): `fill(xs, o)`,
   `b.renew(i)`, `val xs = make(o)`, and the `init` of a new object. It is run to its end or not
   at all: with a loop or a `return` that rests on something not known, a lambda, a task or a
-  `defer` in it, what it may have changed is not known after the call. An object that it makes
+  `defer` in it, or past its own limit of steps, what it may have changed is not known after the call. An object that it makes
   is known to be another one, and is never called new, so nothing is `apart` because of it.
 - *`xs.forEach(func(c: ..) { ch.send(c) })`* (and `map`, `filter`) is a loop over the list.
 - *`same_part`*: two objects that were given one object (`ns[1].a = ns[0].a`,
@@ -5114,11 +5118,12 @@ What is run on the way to the send, beside the numbers:
   channel, an atomic.
 - *A condition before the loops* that is not known is tried each way (`World`):
   `if c { xs[1] = xs[0] }`. One condition at a time, since two may never hold together, and only
-  for what is one object then.
+  for what is one object then, where no other condition that is not known is around the send.
 
 Left (#4026), accepted though one object is sent twice: a list that is changed by a lambda or a
-task, or, in a function or in a loop, under a condition that is not known; objects in a list
-that is given to a function, which lead to one object; and a stage behind such a sender.
+task, or, in a function or in a loop, under a condition that is not known; a field that
+code which is not read gave an object that is there already; objects in a list that is given to
+a function, which lead to one object; and a stage behind such a sender.
 Refused though correct: `xs[i % n]` in a range that is no longer than an `n` which is not known
 there; `for c in xs { ch.send(c) }` over a parameter; a new object that is put there under a
 condition the program always meets, unless it is known by its numbers; an object that a method
