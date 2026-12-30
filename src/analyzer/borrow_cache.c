@@ -1,8 +1,10 @@
 /* borrow_cache.c — keys, table and storage of the borrow checker's result
  * cache (#959). See borrow_cache.h for what a key covers and why. */
+#include "analyzer/borrow_turn_run.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/channel_methods.h"
 #include "hir/stdlib_origin.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/method_index.h"
@@ -875,6 +877,16 @@ static uint64_t take_sig(uint64_t h, const Iron_BorrowTake *t) {
     return h;
 }
 
+static uint64_t mix_fixed(uint64_t h, const Iron_BorrowFixedSet *set) {
+    h = mix(h, (uint64_t)set->count);
+    for (int i = 0; i < set->count; i++) {
+        const Iron_BorrowFixed *f = &set->items[i];
+        h = mix(mix(mix(h, (uint64_t)f->what), f->by), f->when);
+        h = mix(mix_str(mix_str(h, f->at), f->field), (uint64_t)f->element | (uint64_t)f->inside << 1);
+    }
+    return h;
+}
+
 /* Everything a rule reads from a summary but the positions of its causes,
  * which only appear in the text of a diagnostic (iron_borrow_key_layout). */
 static uint64_t summary_sig(const Iron_BorrowSummary *s) {
@@ -884,11 +896,14 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->writes_globals ? 8u : 0u) | (s->detaches ? 16u : 0u) |
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
                    (s->handle_lock ? 4096u : 0u) | (s->runs_unknown ? 8192u : 0u) |
-                   (s->calls_foreign ? 16384u : 0u) | (s->all_in_view ? 32768u : 0u) |
+                   (s->calls_foreign ? 16384u : 0u) | (s->runs_any ? 1048576u : 0u) | (s->takes_held ? 2097152u : 0u) | (s->all_in_view ? 32768u : 0u) |
+                   (s->locks ? 65536u : 0u) | (s->by_hand ? 131072u : 0u) |
+                   (s->shared_lock ? 262144u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
-                   (s->returns_pointer_arg ? 2048u : 0u));
+                   (s->returns_pointer_arg ? 2048u : 0u) | (s->steady ? 524288u : 0u));
     /* The label is in the text of the report. */
+    h = mix(h, s->block_touches);
     h = mix_str(h, s->calls_field);
     h = mix(h, (uint64_t)s->take_count);
     h = mix(h, s->takes_only);
@@ -912,9 +927,10 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->replaces ^ 0x7265706c61636573ull);
         h = mix(h, p->then_uses + (p->calls ? 0x9e3779b97f4a7c15ull : 0u));
         h = mix(h, p->changes ? 0x6368616e676573ull : 0u);
-        h = mix(h, p->shared_writes);
+        h = mix(h, (uint64_t)p->shared_writes | (uint64_t)p->moves << 8);
         h = mix(h, p->hands);
         if (p->hands_field) h = mix_str(h, p->hands_field);
+        h = mix_fixed(h, &p->fixed);
     }
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *fact = &s->task_facts[i];
@@ -929,6 +945,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(h, s->read_globals[i].name);
         h = mix_str(h, s->read_globals[i].in);
         h = mix(h, s->read_globals[i].decl ? 1u : 0u);
+        h = mix(h, s->read_globals[i].open);
     }
     h = mix(h, (uint64_t)s->written_global_count);
     for (int i = 0; i < s->written_global_count; i++) {
@@ -936,18 +953,22 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(h, s->written_globals[i].in);
         h = mix(h, s->written_globals[i].decl ? 1u : 0u);
         h = mix(h, s->written_globals[i].assigned ? 1u : 0u);
+        h = mix(h, s->written_globals[i].open);
     }
     h = mix(h, (uint64_t)s->changed_global_count);
     for (int i = 0; i < s->changed_global_count; i++) {
         h = mix_str(h, s->changed_globals[i].name);
         h = mix_str(h, s->changed_globals[i].in);
         h = mix(h, (s->changed_globals[i].decl ? 1u : 0u) | (s->changed_globals[i].renamed ? 2u : 0u));
+        h = mix_fixed(h, &s->changed_globals[i].fixed);
+        h = mix(h, s->changed_globals[i].open);
     }
     h = mix(h, (uint64_t)s->handed_global_count);
     for (int i = 0; i < s->handed_global_count; i++) {
         h = mix_str(h, s->handed_globals[i].name);
         h = mix(h, s->handed_globals[i].decl ? 1u : 0u);
         h = mix(h, s->handed_globals[i].hands);
+        h = mix_fixed(h, &s->handed_globals[i].fixed);
     }
     return h;
 }
@@ -1144,6 +1165,9 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
             iron_borrow_operand_blocks_of(((const Iron_ExprNode *)node)->resolved_type);
         for (int i = 0; i < (int)arrlen(blocks); i++)
             if (blocks[i] != k->funcs[k->cur].decl) k->h = mix(k->h, callee_sig(k, blocks[i]));
+        /* (And which of them one value runs, #3673.) */
+        if (arrlen(blocks) > 0)
+            k->h = mix(k->h, iron_borrow_operand_ways_hash(((const Iron_ExprNode *)node)->resolved_type));
     }
     /* Those of the value an assignment or the end of a block ends: for an
      * interface value the blocks of its implementors, which another object
@@ -1217,6 +1241,12 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
                 else k->h = mix(k->h, callee_sig(k, sym->decl_node));
                 if (callee_gives_to_task(k, sym->decl_node)) k->cur_has_task = true;
             }
+            /* A global that holds functions: what they do. */
+            const Iron_Node *code = iron_borrow_global_code(k->summaries, node);
+            if (code) {
+                k->h = mix(k->h, callee_sig(k, code));
+                if (callee_gives_to_task(k, code)) k->cur_has_task = true;
+            }
             break;
         }
         case IRON_NODE_METHOD_CALL: {
@@ -1227,6 +1257,12 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
             const Iron_Type *rt = mc->object && is_typed_expr(mc->object->kind)
                                       ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+            /* What a read guard hands out may hold an interface value, and
+             * whether a method of it can write is for its implementors to
+             * say (guard_use_writes). */
+            if (rt && rt->kind == IRON_TYPE_OBJECT && rt->object.decl && rt->object.decl->name &&
+                strcmp(rt->object.decl->name, "RWReadGuard") == 0)
+                k->cur_has_task = true;
             name_method(k, rt, mc->method);
             /* What the rules read at this call: for an interface receiver
              * the signature in the interface, whose summary joins those
@@ -1317,11 +1353,13 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
         k->h = mix(k->h, k->global_writes);
         /* And what interface values and closures reach. */
         if (!k->hidden_reach_known) {
-            k->hidden_reach = iron_borrow_hidden_reach_hash(k->program);
+            k->hidden_reach = iron_borrow_hidden_reach_hash(k->program, k->summaries);
             k->hidden_reach = mix(k->hidden_reach, iron_borrow_interface_locks_hash(k->program));
             k->hidden_reach_known = true;
         }
         k->h = mix(k->h, k->hidden_reach);
+        /* And what its loops do in the bodies of what they call (#3818). */
+        k->h = mix(k->h, iron_borrow_turn_run_hash(k->summaries, k->program, d));
     }
     k->local[u] = k->h;
 }
@@ -1447,6 +1485,15 @@ Iron_BorrowKeys *iron_borrow_keys_build(Iron_Program *program, Iron_BorrowFunc *
                      (d->kind == IRON_NODE_FUNC_DECL &&
                       iron_origin_is_stub_changes_types(d->span.filename, ((const Iron_FuncDecl *)d)->name));
         if (block) k->library_blocks = mix(mix(k->library_blocks, 0xb10c), iron_borrow_structural_effects_hash(d));
+        /* What a library's closures capture (iron_loan_rc_local_call). */
+        Iron_StubClosure closure = iron_borrow_stub_closure(d);
+        if (closure != IRON_STUB_NO_CLOSURE) k->library_blocks = mix(k->library_blocks, 0xc105 + (uint64_t)closure);
+        bool stated = closure == IRON_STUB_ONE_CLOSURE ||
+                      (d->kind == IRON_NODE_FUNC_DECL &&
+                       iron_origin_is_stub_changes_types(d->span.filename, ((const Iron_FuncDecl *)d)->name));
+        for (int p = 0; stated && p < ((const Iron_FuncDecl *)d)->param_count; p++)
+            k->library_blocks = mix(k->library_blocks,
+                                    type_sig(k, ((const Iron_Param *)((const Iron_FuncDecl *)d)->params[p])->resolved_type, 0));
     }
     for (int u = 0; u < count; u++) {
         const Iron_Node *d = funcs[u].decl;

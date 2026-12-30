@@ -78,7 +78,7 @@ bool iron_borrow_decl_is_library_block(const Iron_Node *d) {
     if (!d || d->kind != IRON_NODE_METHOD_DECL) return false;
     const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
     return (md->is_drop || md->is_copy) && empty_block(md->body) &&
-           iron_borrow_is_library_stub(md->span.filename);
+           iron_origin_is_other_library(md->span.filename);
 }
 
 static bool decl_is_unit(const Iron_Node *d) {
@@ -219,6 +219,12 @@ bool iron_borrow_violation_yield(Iron_BorrowFunc *fn, int code, Iron_Span span) 
         }
     }
     return true;
+}
+
+int iron_borrow_violations_always(const Iron_BorrowFunc *fn) {
+    int n = 0;
+    for (int i = 0; fn->log && i < fn->log->count; i++) n += fn->log->items[i].always;
+    return n;
 }
 
 /* What a violation does to the function's stamp, whatever the enforcement. */
@@ -782,7 +788,7 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         const Iron_BorrowSummary *summary = iron_borrow_summary_of(result->summaries, f->decl);
         for (int j = 0; summary && j < summary->task_fact_count; j++) {
             const Iron_TaskFact *fact = &summary->task_facts[j];
-            if (fact->kind != IRON_TASK_TYPE)
+            if (fact->kind != IRON_TASK_TYPE && !iron_task_fact_object(fact->kind))
                 fprintf(out, "            note: %s `%s` reaches a task (line %u)\n",
                         fact->kind == IRON_TASK_FIELD ? "field" : "interface", fact->name, fact->at.line);
         }

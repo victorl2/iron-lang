@@ -1,0 +1,31 @@
+-- #3829: an error in every build, with the checker off too. Each turn holds a
+-- lock when it writes the global, and the even turns hold another one than the
+-- odd turns: updates are lost.
+import mutex
+
+var total: Int = 0
+val a: Mutex[Int] = Mutex(0)
+val b: Mutex[Int] = Mutex(0)
+
+func bump() { total += 1 }
+
+func under_a() {
+    val g = a.lock()
+    bump()
+}
+
+func under_b() {
+    val g = b.lock()
+    bump()
+}
+
+func main() {
+    for i in range(400000) parallel {
+        if i % 2 == 0 {
+            under_a()
+        } else {
+            under_b()
+        }
+    }
+    println("{total}")
+}

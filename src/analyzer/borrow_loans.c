@@ -70,6 +70,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_places.h"
 #include "analyzer/borrow_rc.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_places.h"
 #include "analyzer/borrow_why.h"
 #include "analyzer/list_ownership.h"
@@ -641,43 +642,68 @@ static bool can_carry(const Iron_Type *t, int depth) {
 
 /* Can a value of this type hold a pointer, a function value or an
  * interface value, looking inside enums too? (can_carry answers yes for
- * every enum with a payload; this is for the operand of `try`, a Result.) */
-static bool may_hold_borrow(const Iron_Type *t, int depth) {
+ * every enum with a payload, in an object too; this is for the operand of
+ * `try`, a Result.) */
+typedef struct HeldType {
+    const Iron_Type *type;
+    const struct HeldType *outer;
+} HeldType;
+
+static bool may_hold_in(const Iron_Type *t, const HeldType *outer, int depth) {
     if (!t) return false;
-    if (depth > 6) return true;
+    if (depth > 32) return true;
     switch ((int)t->kind) {
         case IRON_TYPE_PTR: case IRON_TYPE_VIEW: case IRON_TYPE_FUNC:
         case IRON_TYPE_INTERFACE: case IRON_TYPE_GENERIC_PARAM:
             return true;
-        case IRON_TYPE_NULLABLE: return may_hold_borrow(t->nullable.inner, depth);
-        case IRON_TYPE_ARRAY:    return may_hold_borrow(t->array.elem, depth);
-        case IRON_TYPE_RC:       return may_hold_borrow(t->rc.inner, depth + 1);
-        case IRON_TYPE_WEAK_RC:  return may_hold_borrow(t->weak_rc.inner, depth + 1);
+        case IRON_TYPE_NULLABLE: return may_hold_in(t->nullable.inner, outer, depth);
+        case IRON_TYPE_ARRAY:    return may_hold_in(t->array.elem, outer, depth);
+        case IRON_TYPE_RC:       return may_hold_in(t->rc.inner, outer, depth);
+        case IRON_TYPE_WEAK_RC:  return may_hold_in(t->weak_rc.inner, outer, depth);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (may_hold_borrow(t->tuple.elem_types[i], depth)) return true;
+                if (may_hold_in(t->tuple.elem_types[i], outer, depth)) return true;
             return false;
-        case IRON_TYPE_ENUM: {
-            const Iron_EnumDecl *ed = t->enu.decl;
-            if (!ed) return true;
-            if (!ed->has_payloads) return false;
-            if (!t->enu.variant_payload_types) return true;
-            for (int i = 0; i < ed->variant_count; i++) {
-                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
-                if (!ev || !t->enu.variant_payload_types[i]) continue;
-                for (int k = 0; k < ev->payload_count; k++) {
-                    const Iron_Type *pt = t->enu.variant_payload_types[i][k];
-                    if (pt == t) continue;
-                    if (!pt || may_hold_borrow(pt, depth + 1)) return true;
-                }
-            }
-            return false;
-        }
-        case IRON_TYPE_OBJECT: return can_carry(t, depth);
+        case IRON_TYPE_ENUM: case IRON_TYPE_OBJECT:
+            break;
         default:
             return false;
     }
+    /* A type inside itself (a list of its own kind) adds nothing. */
+    for (const HeldType *h = outer; h; h = h->outer)
+        if (h->type == t || iron_type_equals(h->type, t)) return false;
+    const HeldType here = { t, outer };
+    if (t->kind == IRON_TYPE_ENUM) {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed) return true;
+        if (!ed->has_payloads) return false;
+        if (!t->enu.variant_payload_types) return true;
+        for (int i = 0; i < ed->variant_count; i++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
+            if (!ev || !t->enu.variant_payload_types[i]) continue;
+            for (int k = 0; k < ev->payload_count; k++) {
+                const Iron_Type *pt = t->enu.variant_payload_types[i][k];
+                if (!pt || may_hold_in(pt, &here, depth + 1)) return true;
+            }
+        }
+        return false;
+    }
+    if (may_hold_in(t->object.elem, &here, depth + 1) ||
+        may_hold_in(t->object.elem2, &here, depth + 1)) return true;
+    const Iron_ObjectDecl *od = t->object.decl;
+    if (!od) return can_carry(t, 0);
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Node *fn = od->fields[i];
+        if (!fn || fn->kind != IRON_NODE_FIELD) continue;
+        const Iron_Field *fd = (const Iron_Field *)fn;
+        const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
+        if (!ft && fd->type_ann) return true;   /* not resolved: assume it can */
+        if (may_hold_in(ft, &here, depth + 1)) return true;
+    }
+    return false;
 }
+
+static bool may_hold_borrow(const Iron_Type *t) { return may_hold_in(t, NULL, 0); }
 
 /* An object with a field declared as a view. The declaration is E0369 on
  * every build, so what such a value is stored in is not reported again. */
@@ -4723,6 +4749,8 @@ static void scan_call(Loans *c, Iron_Node *n) {
     if (c->infer && c->own && !c->own->runs_unknown &&
         iron_borrow_call_runs_unknown(c->summaries, n, c->root))
         own_flag(c, &c->own->runs_unknown);
+    if (c->infer && c->own && !c->own->runs_any && iron_borrow_call_runs_any(c->summaries, n, c->root))
+        own_flag(c, &c->own->runs_any);
     bool field_call = !c->infer && !k.decl && iron_borrow_field_call(c->summaries, n);
     if (!c->infer && ((k.s && k.s->calls_field) || field_call)) {
         Iron_Node *lambda = field_call ? iron_borrow_field_call_lambda(c->root, n, c->summaries)
@@ -4745,7 +4773,9 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (k.s->detaches) own_flag(c, &c->own->detaches);
         if (k.s->touches_guarded) own_flag(c, &c->own->touches_guarded);
         if (k.s->handle_lock) own_flag(c, &c->own->handle_lock);
+        if (k.s->takes_held) own_flag(c, &c->own->takes_held);
         if (k.s->runs_unknown) own_flag(c, &c->own->runs_unknown);
+        if (k.s->runs_any) own_flag(c, &c->own->runs_any);
         /* Not through `AtomicInt` and `AtomicBool`: what orders two
          * threads there is the object, which its type shows where it is
          * shared, and one a function makes for itself orders nothing. */
@@ -5324,6 +5354,25 @@ bool iron_loan_rc_table_call(const Iron_Node *call, const Iron_Node *id) {
     return !r || !iron_thread_unsafe_type(r, false, false, &part);
 }
 
+/* May a closure of the library keep a handle it was given? The summary of a
+ * library function says where the function puts a handle (`hands`), but not
+ * that a closure it makes captured it (#3712). The closure may be one that a
+ * library below made for it. */
+static bool library_closure_keeps(const Iron_Node *callee) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    if (!iron_borrow_is_library_stub(callee->span.filename)) return false;
+    for (int i = 0; program && i < program->decl_count + program->prelude_decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        Iron_StubClosure is = iron_borrow_stub_closure(d);
+        if (is == IRON_STUB_ANY_CLOSURE) return true;
+        for (int k = 0; is == IRON_STUB_ONE_CLOSURE && k < ((const Iron_FuncDecl *)d)->param_count - 1; k++) {
+            bool var, heap;
+            if (holds_handle(iron_borrow_stub_capture(d, k, &var, &heap), 0)) return true;
+        }
+    }
+    return false;
+}
+
 /* Loan summaries describe the pointers carried by a value. For an inferred
  * summary, a handle to a pointer-free object need not appear in those
  * facts at all. Also require that there is nowhere to put a handle. */
@@ -5351,7 +5400,11 @@ bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node 
             return false;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k.s, slot);
         return !p->escapes && !p->to_param && !p->to_result &&
-               (k.s->declared || rc_call_keeps_sole(k, call, id));
+               /* (A library says that it leaves the handle somewhere, and that
+                * it runs a function it does not name, which may.) */
+               (k.s->declared && (p->hands || k.s->unfollowed_call || !library_closure_keeps(k.decl))
+                    ? !p->hands && !k.s->unfollowed_call
+                    : rc_call_keeps_sole(k, call, id));
     }
     return false;
 }
@@ -5533,7 +5586,9 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl, bool fields) {
     if (s->detaches) own_flag(c, &c->own->detaches);
     if (s->touches_guarded) own_flag(c, &c->own->touches_guarded);
     if (s->handle_lock) own_flag(c, &c->own->handle_lock);
+    if (s->takes_held) own_flag(c, &c->own->takes_held);
     if (s->runs_unknown) own_flag(c, &c->own->runs_unknown);
+    if (s->runs_any) own_flag(c, &c->own->runs_any);
     if (s->calls_foreign || iron_borrow_callee_foreign(s, decl)) own_flag(c, &c->own->calls_foreign);
     if (s->unfollowed_call && !c->own->unfollowed_call) {
         c->own->unfollowed_call = s->unfollowed_call;
@@ -5573,6 +5628,7 @@ static void block_effects(Loans *c, const Iron_Node *n) {
 static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     Loans *c = (Loans *)v->ctx;
     if (c->blocks) block_effects(c, n);
+    if (c->infer && c->own && iron_borrow_takes_held(n)) own_flag(c, &c->own->takes_held);
     if (n->kind == IRON_NODE_FOR && !c->infer && ((const Iron_ForStmt *)n)->iterable)
         hmput(c->for_iterable, (const Iron_Node *)((const Iron_ForStmt *)n)->iterable, (const Iron_Node *)n);
     if (!c->infer && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL))
@@ -5696,7 +5752,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
              * Result that can hold no borrow is exact; any other is
              * reported rather than accepted. */
             if ((int)u->op == IRON_TOK_TRY && u->operand &&
-                may_hold_borrow(((const Iron_ExprNode *)u->operand)->resolved_type, 0)) {
+                may_hold_borrow(((const Iron_ExprNode *)u->operand)->resolved_type)) {
                 emit(c, u->span,
                      "the borrow checker does not follow a borrow through 'try' yet: this Result "
                      "can hold a pointer, a function value or an interface value",

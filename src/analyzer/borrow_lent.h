@@ -51,6 +51,10 @@ void iron_borrow_call_shared_writes(Iron_Program *program, Iron_BorrowFunc *fn,
                                     const Iron_Node *call, Iron_SharedObject **objects);
 /* The same for whatever a value of type `t` holds. */
 void iron_borrow_type_shared_objects(const struct Iron_Type *t, Iron_SharedObject **objects);
+/* May a `shared` handle to a `a` and one to a `b`, two declarations of an
+ * object or an interface type, share one object? While the hidden table is
+ * on (iron_borrow_hidden_table). */
+bool iron_borrow_objects_meet(const void *a, const void *b);
 /* What tells the global `name` from every other: its declaration, or its
  * place among the names of a destructuring. Compared, never read. */
 const Iron_Node *iron_borrow_global_key(const Iron_Node *g, const char *name);

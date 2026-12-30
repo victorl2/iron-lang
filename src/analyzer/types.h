@@ -81,6 +81,9 @@ typedef struct Iron_Type {
             /* Map[K, V]: the value type (elem is the key type). NULL for
              * every other object type. */
             struct Iron_Type          *elem2;
+            /* The items type of a shared [T, unordered] handle. Its
+             * __RcList[T] declaration is shared with ordered lists. */
+            struct Iron_Type          *unordered_items;
         } object;
 
         /* IRON_TYPE_INTERFACE */
@@ -315,6 +318,9 @@ bool iron_type_same_value(const Iron_Type *a, const Iron_Type *b);
 /* Stable spelling used in generated C identifiers. */
 const char *iron_type_for_mangling(const Iron_Type *t, Iron_Arena *a);
 const char *iron_type_to_string(const Iron_Type *t, Iron_Arena *a);
+/* For parsing a specialized template only. Includes the internal spelling
+ * of an optional function (#1643). */
+const char *iron_type_for_instance(const Iron_Type *t, Iron_Arena *a);
 
 /* Type category predicates */
 bool iron_type_is_void_pointer(const Iron_Type *t);

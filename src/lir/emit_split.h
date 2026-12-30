@@ -15,10 +15,9 @@
 
 #include "lir/emit_helpers.h"
 
-/* Pre-scan all functions for interface-typed ARRAY_LITs to identify
- * split collections. Populates ctx->split_collection_ids, runs
- * layout analysis and value range analysis. */
-void emit_prescan_split_collections(EmitCtx *ctx);
+/* Analyze value ranges and list layouts. Return whether the module
+ * has a split list literal for the single-implementor scans. */
+bool emit_prescan_split_collections(EmitCtx *ctx);
 
 /* Emit arena-tracked allocation helpers (_iron_sl_track,
  * _iron_sl_realloc_tracked, _iron_sl_free_all) as static inline

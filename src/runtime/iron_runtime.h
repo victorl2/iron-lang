@@ -20,6 +20,9 @@
 #include <stdatomic.h>
 
 #include "runtime/iron_errors.h"
+#ifdef IRON_TASKS_VIRTUAL
+#include "runtime/iron_task_locals.h"
+#endif
 
 /* ── Alignment ───────────────────────────────────────────────────────────────
  * `//iron:align=cacheline`: 128 on Apple arm64 (its cores prefetch 128-byte
@@ -445,7 +448,11 @@ void     iron_narrow_unpin(const void *addr);
  * `parallel` loop returns (the first point at which it can see what
  * another task wrote without a race). The thread rule rejects such a
  * write without a lock where it runs (E0380). */
+#ifdef IRON_TASKS_VIRTUAL
+#define iron_opt_pin_count (iron_tl()->opt_pin_count)
+#else
 extern _Thread_local uint32_t iron_opt_pin_count;
+#endif
 void     iron_opt_pin(const void *flag);
 bool     iron_opt_pinned_null(void);
 /* An element of a bounded vector that a call is using where it is (#2483):
@@ -472,7 +479,12 @@ bool     iron_opt_pinned_null(void);
  * a short one. A deeper nest of calls goes out of line. */
 typedef struct IronOptPin { const void *flag; uint32_t need; } IronOptPin;
 #define IRON_OPT_PINS_INLINE 32
+#ifdef IRON_TASKS_VIRTUAL
+#define iron_opt_pins_first ((IronOptPin *)(void *)iron_tl()->opt_pins_first)
+_Static_assert(sizeof(IronOptPin) * IRON_OPT_PINS_INLINE <= sizeof(((IronTaskLocals *)0)->opt_pins_first), "pins fit");
+#else
 extern _Thread_local IronOptPin iron_opt_pins_first[IRON_OPT_PINS_INLINE];
+#endif
 void     iron_opt_pin_slow(const void *flag, uint32_t need);
 void     iron_opt_unpin_slow(const void *flag);
 bool     iron_opt_pinned_was_element(void);
@@ -635,7 +647,11 @@ void     iron_glue_changed_panic(void);
  * assignment of such a value, which would release it a second time, stops
  * the program (IRON_ENDING_CHECK). Only the thread that releases the
  * globals keeps the notes; before that point each of these is one test. */
+#ifdef IRON_TASKS_VIRTUAL
+#define iron_ending_on (iron_tl()->ending_on)
+#else
 extern _Thread_local bool iron_ending_on;
+#endif
 void     iron_ending_begin(void);
 size_t   iron_ending_enter(const void *place, size_t size, const char *type);
 void     iron_ending_leave(size_t at);
@@ -860,7 +876,11 @@ void   iron_match_moved_slow(const void *from, const void *to, size_t size);
  * check of the address it left: a guard on more than the value that moved
  * stays where it is. IRON_REPLACED_END is after the release: the guards
  * that moved with the value end with it, before the slot holds another. */
+#ifdef IRON_TASKS_VIRTUAL
+#define iron_lent_left_count (iron_tl()->lent_left_count)
+#else
 extern _Thread_local size_t iron_lent_left_count;
+#endif
 void   iron_replaced_slow(const void *from, const void *to, size_t size, const void *slot);
 void   iron_lent_left_end(const void *slot);
 #define IRON_REPLACED_END(slot)                                                     \
@@ -1144,15 +1164,27 @@ IRON_NORETURN void iron_lent_list_changed_panic(void);
  * The check is one comparison of the address with the bounds of the
  * thread's entries, which no address meets while nothing is lent that
  * way; an address inside the bounds asks the entries. */
+#ifdef IRON_TASKS_VIRTUAL
+#define iron_lent_walk_key    (iron_tl()->lent_walk_key)
+#define iron_lent_range_count (iron_tl()->lent_range_count)
+#define iron_lent_range_lo    (iron_tl()->lent_range_lo)
+#define iron_lent_range_span  (iron_tl()->lent_range_span)
+#else
 extern _Thread_local const void *iron_lent_walk_key;
 extern _Thread_local uint32_t  iron_lent_range_count;
 extern _Thread_local uintptr_t iron_lent_range_lo;
 extern _Thread_local uintptr_t iron_lent_range_span;
+#endif
 void iron_lent_range_pin(const void *key, const void *addr, size_t size);
 void iron_lent_ranges_end(const void *key);
 bool iron_lent_range_hit(const void *addr);
+#ifdef IRON_TASKS_VIRTUAL
+#define iron_lent_task_awaited (iron_tl()->lent_task_awaited)
+#define iron_lent_written_by   (iron_tl()->lent_written_by)
+#else
 extern _Thread_local bool iron_lent_task_awaited;
 extern _Thread_local const char *iron_lent_written_by;  /* for the text of the stop, or NULL */
+#endif
 #define IRON_LENT_BY_TASK    "written by a task that was waited for here"
 #define IRON_LENT_BY_MESSAGE "written by a task before the channel let this one go on here"
 /* What this thread knows, for another one: NULL when that is nothing, and
@@ -1513,6 +1545,9 @@ int    iron_mem_cmp(const void *a, const void *b, size_t n);
 unsigned iron_simd_cpu_features(void);
 size_t iron_cstr_len(const char *s);
 int    iron_cstr_cmp(const char *a, const char *b);
+void   iron_sort_by(void *rows, int64_t count, size_t stride, const void *tracked,
+                    const void *keys, int64_t key_count, size_t width,
+                    int (*compare)(const void *, const void *));
 void   iron_sort(void *base, size_t count, size_t size,
                  int (*cmp)(const void *, const void *));
 /* Allocation failure in a runtime container (iron_oom.c): reports `where`
@@ -2164,15 +2199,28 @@ uint64_t iron_heap_next_gen(void);
  * IRON_STACK_DEPTH_MAX are recorded; a scope deeper than 0xFFFF is found
  * by its key. */
 #define IRON_STACK_TAG        (1ULL << 63)
+#ifdef IRON_TASKS_VIRTUAL
+/* (more tasks than threads: 20 bits of number, and 27 of id) */
+#define IRON_STACK_ID_BITS    27
+#define IRON_STACK_THREADS    (1u << 20)
+#define IRON_STACK_ID_MASK    ((1ULL << IRON_STACK_ID_BITS) - 1)
+#else
 #define IRON_STACK_ID_MASK    ((1ULL << 35) - 1)
+#endif
 #define IRON_STACK_KEY_MASK   ((1ULL << 47) - 1)   /* thread number and id */
+#ifdef IRON_TASKS_VIRTUAL
+#define IRON_STACK_THREAD(g)  ((uint32_t)(((g) >> IRON_STACK_ID_BITS) & (IRON_STACK_THREADS - 1)))
+#else
 #define IRON_STACK_THREAD(g)  ((uint32_t)(((g) >> 35) & 0xFFF))
+#endif
 #define IRON_STACK_DEPTH(g)   ((uint32_t)(((g) >> 47) & 0xFFFF))
 #define IRON_STACK_GEN_INIT   IRON_STACK_TAG
 #define IRON_STACK_CHUNK      1024u
 #define IRON_STACK_CHUNKS     1024u
 #define IRON_STACK_DEPTH_MAX  (IRON_STACK_CHUNK * IRON_STACK_CHUNKS - 1)
+#ifndef IRON_STACK_THREADS
 #define IRON_STACK_THREADS    4096u
+#endif
 /* A thread's scope state, in one thread-local block so the hot paths
  * (entering and leaving a scope, checking a pointer of this thread) touch
  * no other memory. ids[d] is the key of the scope open at depth d (0 when
@@ -2197,7 +2245,12 @@ typedef struct IronStackTLS {
     _Atomic(iron_stack_chunk_ptr *) more;   /* chunk pointers for depths >= 1024 */
     iron_atomic_u64  ids[IRON_STACK_CHUNK];
 } IronStackTLS;
+#ifdef IRON_TASKS_VIRTUAL
+#define iron_stk (*(IronStackTLS *)(void *)iron_tl()->stk)
+_Static_assert(sizeof(IronStackTLS) <= sizeof(((IronTaskLocals *)0)->stk), "stack scopes fit");
+#else
 extern _Thread_local IronStackTLS iron_stk;
+#endif
 /* At the start of a function with `var` parameters: takes what its caller
  * handed over, so that no later call reads it. A program in which no call
  * hands any defines this away (emit_pin_questions in emit_c.c). */
@@ -2229,7 +2282,11 @@ IRON_CHECK_FN uint64_t iron_stack_enter(void) {
     if (!t->tno) iron_stack_attach();
     uint32_t d = atomic_load_explicit(&t->depth, memory_order_relaxed) + 1;
     if (t->next_id >= IRON_STACK_ID_MASK) iron_stack_renumber();
+#ifdef IRON_TASKS_VIRTUAL
+    uint64_t key = ((uint64_t)t->tno << IRON_STACK_ID_BITS) | ++t->next_id;
+#else
     uint64_t key = ((uint64_t)t->tno << 35) | ++t->next_id;   /* an id is never 0 */
+#endif
     if (d < IRON_STACK_CHUNK) atomic_store_explicit(&t->ids[d], key, memory_order_relaxed);
     else iron_stack_set_deep(d, key);
     atomic_store_explicit(&t->depth, d, memory_order_relaxed);
@@ -2372,12 +2429,12 @@ __attribute__((noreturn))
 #endif
 void iron_panic_no_window(const char *call);
 
-/* A raylib list of paths used after its unload (#1945). Called by the
- * shims of src/stdlib/iron_raylib.c. Definition in iron_panic.c. */
+/* A format of Text.format_* that does not take the value (#1888). Called by
+ * the shims of src/stdlib/iron_raylib.c. Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
-void iron_panic_unloaded_list(const char *call);
+void iron_panic_text_format(const char *call, const char *takes, const char *format);
 
 /* IO.read_range with a negative offset or a negative max_bytes (#1851):
  * `what` names the argument. Called by src/stdlib/iron_io.c. Definition
@@ -2430,12 +2487,23 @@ void iron_panic_test_input(const char *what);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
-void iron_panic_short_pixels(const char *call, int64_t need, int64_t have);
+void iron_panic_short_pixels(const char *call, bool pixels, int64_t need, int64_t have);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
 void iron_panic_rectangle_outside(const char *call, bool whole, int64_t x, int64_t y, int64_t width,
                                   int64_t height, int64_t in_width, int64_t in_height);
+/* A rectangle with no pixel on its image, and an index, an offset or a
+ * count outside its range (#1888). Called by src/stdlib/iron_raylib.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_rectangle_beside(const char *call, double x, double y, double width, double height,
+                                 int64_t in_width, int64_t in_height);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_argument_range(const char *call, const char *what, int64_t value, int64_t low, int64_t high);
 
 /* A shift by a negative count. Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -2611,8 +2679,13 @@ static inline void iron_fill_heap_free(void **buf) {
  * sets it around xs.pop() / remove / insert / set / get, whose runtime
  * bodies have no source span of their own, so their panics can name the
  * caller's line instead of the runtime function. Line 0: no call recorded. */
+#ifdef IRON_TASKS_VIRTUAL
+#define iron_list_call_file (iron_tl()->list_call_file)
+#define iron_list_call_line (iron_tl()->list_call_line)
+#else
 extern _Thread_local const char *iron_list_call_file;
 extern _Thread_local int         iron_list_call_line;
+#endif
 static inline void iron_list_call_site(const char *file, int line) {
     iron_list_call_file = file;
     iron_list_call_line = line;
@@ -2900,9 +2973,15 @@ typedef struct IronInitCleanupEntry {
     struct IronInitCleanupEntry *prev;
 } IronInitCleanupEntry;
 #endif /* IRON_INIT_CLEANUP_ENTRY_DEFINED */
+#ifdef IRON_TASKS_VIRTUAL
+#define iron_init_cleanup_top      (iron_tl()->init_cleanup_top)
+#define iron_in_destructor         (iron_tl()->in_destructor)
+#define iron_current_dropping_type (iron_tl()->current_dropping_type)
+#else
 extern _Thread_local IronInitCleanupEntry *iron_init_cleanup_top;
 extern _Thread_local bool iron_in_destructor;
 extern _Thread_local const char *iron_current_dropping_type;
+#endif
 void iron_init_cleanup_register(IronInitCleanupEntry *entry,
                                  void (*drop_fn)(void *), void *field_ptr);
 void iron_init_cleanup_run_and_clear(void);
@@ -3537,10 +3616,34 @@ static inline int64_t Iron_min(int64_t a, int64_t b) { return a < b ? a : b; }
 static inline int64_t Iron_max(int64_t a, int64_t b) { return a > b ? a : b; }
 static inline int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi) { return val < lo ? lo : val > hi ? hi : val; }
 static inline int64_t Iron_abs(int64_t val) { return val < 0 ? -val : val; }
+/* An assertion in the library names the program's call into it (#2459).
+ * A callback can call the library again. Keep the previous site in the
+ * calling frame and the current one on the task, even across a yield. */
+typedef struct { const char *file; int line; } Iron_AssertSite;
+#ifdef IRON_TASKS_VIRTUAL
+#define iron_assert_file (iron_tl()->assert_file)
+#define iron_assert_line (iron_tl()->assert_line)
+#else
+extern _Thread_local const char *iron_assert_file;
+extern _Thread_local int iron_assert_line;
+#endif
+static inline Iron_AssertSite iron_assert_site(const char *file, int line) {
+    Iron_AssertSite old = { iron_assert_file, iron_assert_line };
+    iron_assert_file = file;
+    iron_assert_line = line;
+    return old;
+}
 void    Iron_assert(bool cond, Iron_String msg);
 /* `assert(cond, "text")`: a test where the call stands. The String is made
  * only for the message of a program that stops. */
 #define iron_assert_text(cond, text, len)                                       \
+    do {                                                                        \
+        if (!IRON_LIKELY(cond)) {                                               \
+            iron_assert_site(IRON_SITE);                                         \
+            iron_assert_text_failed((text), (len));                              \
+        }                                                                       \
+    } while (0)
+#define iron_library_assert_text(cond, text, len)                                       \
     do {                                                                        \
         if (!IRON_LIKELY(cond)) iron_assert_text_failed((text), (len));         \
     } while (0)
@@ -3551,7 +3654,7 @@ IRON_COLD_FN _Noreturn void iron_assert_text_failed(const char *text, size_t len
 #endif
 #ifdef IRON_DEBUG_TRAPS_ON
 IRON_CHECK_FN void iron_dbg_assert(bool cond, Iron_String msg) {
-    if (!cond && iron_debug_panic_stop(0, 0, "assertion failed: %s", iron_string_cstr(&msg)))
+    if (!cond && iron_debug_panic_stop(iron_assert_file, iron_assert_line, "assertion failed: %s", iron_string_cstr(&msg)))
         IRON_DEBUG_BREAK();
     Iron_assert(cond, msg);
 }
@@ -3607,6 +3710,8 @@ Iron_String (Iron_float_to_fixed)(double f, int64_t decimals,
  * Float32.  out must hold IRON_FMT_FLOAT_BUF bytes; returns out. */
 #define IRON_FMT_FLOAT_BUF 40
 const char *iron_fmt_float(double v, bool is_f32, char *out);
+/* Finite, nonzero magnitude. The mantissa excludes the leading bit. */
+uint64_t iron_ryu_digits(uint64_t mantissa, int exponent, bool is_f32, bool nearest, int *decimal);
 /* Decimal form of an integer for interpolation of nullable integers (the
  * plain ones go through the format string). out must hold
  * IRON_FMT_INT_BUF bytes; returns out. */
@@ -3818,7 +3923,11 @@ void     IronTaskGroupClose(uint8_t *group);
 void     IronTaskGroupCancel(uint8_t *group);
 /* The group of the next bound spawn of this thread, set by generated code
  * right before it starts the task. */
+#ifdef IRON_TASKS_VIRTUAL
+#define iron_task_group_next (iron_tl()->task_group_next)
+#else
 extern _Thread_local IronTaskGroup *iron_task_group_next;
+#endif
 
 /* Was the task this thread runs asked to stop? False outside a group. */
 bool iron_task_cancelled(void);
@@ -3865,6 +3974,7 @@ Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
 #define Iron_channel_create_of(...) (Iron_channel_create_of)(__VA_ARGS__, IRON_SITE)
 bool          Iron_channel_put(Iron_Channel *ch, const void *item);
 bool          Iron_channel_take(Iron_Channel *ch, void *out);
+bool          Iron_channel_recv_timeout(Iron_Channel *ch, void *out, int64_t ms);
 bool          Iron_channel_next(Iron_Channel *ch, void *out);   /* take, for `ch.next()` */
 /* No item goes in any more, and those that wait are woken (#3611). put then
  * answers false, its item still the caller's; take does once the items that
@@ -4042,7 +4152,8 @@ uint64_t iron_cell_ptr_gen(void *value);
  * more: the cell's closure is cleared and released (which releases the
  * env's share) before this share goes. The env side of the same cycle
  * (the last outside copy of the closure released while the cell still
- * holds it) is handled by the env's cycle_break companion. */
+ * holds it) is handled by the env's cycle_break companion, which
+ * iron_closure_release calls before it gives up its own share. */
 void  iron_cell_release_closure(void *value);
 void  iron_closure_retain(Iron_Closure c);
 void  iron_closure_release(Iron_Closure c);
@@ -4925,6 +5036,12 @@ int64_t               Iron_filehandle__truncate(int64_t fd, int64_t stamp, int64
 int64_t               Iron_filehandle__seek(int64_t fd, int64_t stamp, int64_t offset);
 int64_t               Iron_filehandle__position(int64_t fd, int64_t stamp);
 int64_t               Iron_filehandle__size(int64_t fd, int64_t stamp);
+int64_t               Iron_filehandle__try_lock_range(int64_t fd, int64_t stamp, int64_t offset,
+                                                      int64_t length, bool shared);
+int64_t               Iron_filehandle__unlock_range(int64_t fd, int64_t stamp, int64_t offset,
+                                                    int64_t length);
+int64_t               Iron_filehandle__range_is_locked(int64_t fd, int64_t stamp, int64_t offset,
+                                                       int64_t length);
 int64_t               Iron_linereader__newline_at(Iron_String text, int64_t from);
 int64_t               Iron_filehandle__error_code(void);
 int64_t               Iron_filehandle__error_errno(void);

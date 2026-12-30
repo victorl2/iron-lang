@@ -122,7 +122,10 @@
   } DIR;
   static inline DIR *opendir(const char *path) {
       char pattern[MAX_PATH + 4];
-      snprintf(pattern, sizeof(pattern), "%s\\*", path);
+      if (snprintf(pattern, sizeof(pattern), "%s\\*", path) >= (int)sizeof(pattern)) {
+          errno = ENAMETOOLONG;
+          return NULL;
+      }
       DIR *d = (DIR *)calloc(1, sizeof(DIR));
       if (!d) return NULL;
       d->h = FindFirstFileA(pattern, &d->data);
@@ -150,7 +153,10 @@
   static inline struct dirent *readdir(DIR *d) {
       if (!d) return NULL;
       if (d->first) d->first = false;
-      else if (!FindNextFileA(d->h, &d->data)) return NULL;
+      else if (!FindNextFileA(d->h, &d->data)) {
+          if (GetLastError() != ERROR_NO_MORE_FILES) errno = EIO;
+          return NULL;
+      }
       strncpy(d->ent.d_name, d->data.cFileName, MAX_PATH - 1);
       d->ent.d_name[MAX_PATH - 1] = '\0';
       return &d->ent;

@@ -553,7 +553,7 @@ func run_bars(bars: [Bar], directory: String, fast: Int, slow: Int) {
 }
 
 func write_outcome(bars: [Bar], result: Outcome, directory: String, fast: Int, slow: Int) {
-    match IO.create_dir(directory) {
+    match IO.make_dir(directory, false) {
         Result.Ok(_) -> {}
         Result.Err(e) -> { fail("cannot create the directory {io_reason(e)}") }
     }

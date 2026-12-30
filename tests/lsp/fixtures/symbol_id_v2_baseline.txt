@@ -787,7 +787,7 @@ smoke_test.iron	smoke_test.test_stdlib	FUNCTION
 smoke_test.iron	smoke_test.test_structs	FUNCTION
 soa_fusion_compressed.iron	soa_fusion_compressed.Chore	TYPE
 soa_fusion_compressed.iron	soa_fusion_compressed.Job	TYPE
-soa_fusion_compressed.iron	soa_fusion_compressed.Task	INTERFACE
+soa_fusion_compressed.iron	soa_fusion_compressed.WorkItem	INTERFACE
 soa_fusion_compressed.iron	soa_fusion_compressed.main	FUNCTION
 soa_fusion_dead_field.iron	soa_fusion_dead_field.Entry	INTERFACE
 soa_fusion_dead_field.iron	soa_fusion_dead_field.Ledger	TYPE

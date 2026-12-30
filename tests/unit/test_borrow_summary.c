@@ -149,6 +149,131 @@ void test_handle_items_are_inferred(void) {
     TEST_ASSERT_EQUAL_INT(0, summary(res, "other")->changed_global_count);
 }
 
+/* The item for `what` at the part `at`, or NULL. */
+static const Iron_BorrowFixed *way(const Iron_BorrowFixedSet *set, Iron_BorrowFixedKind what, const char *at) {
+    for (int i = 0; i < set->count; i++) {
+        const Iron_BorrowFixed *f = &set->items[i];
+        if (f->what == what && (at ? f->at && strcmp(f->at, at) == 0 : !f->at)) return f;
+    }
+    return NULL;
+}
+
+/* Which of these writes are of one place on every call (#3788): by fields
+ * alone, with no index, no new value and nothing stored in between. */
+void test_fixed_ways_are_inferred(void) {
+    Iron_BorrowResult *res = analyze(
+        "object Cell { var v: Int\n var xs: [Int]\n init() { self.v = 0\n self.xs = [0] }\n"
+        " func add() { self.v += 1 }\n func put(i: Int) { self.xs[i] = 1 } }\n"
+        "object Two { var a: shared Cell\n var b: shared Cell\n"
+        " init(x: shared Cell, y: shared Cell) { self.a = x\n self.b = y }\n"
+        " readonly func fill() { val h = self.a\n h.v = 1 }\n"
+        " func renew() { self.a = shared Cell() } }\n"
+        "val g = shared Cell()\n"
+        "val t = Two(shared Cell(), shared Cell())\n"
+        "val cs: [shared Cell] = [shared Cell()]\n"
+        "func poke(c: shared Cell) { c.v = 1 }\n"
+        "func part(c: shared Cell, i: Int) { c.xs[i] = 1 }\n"
+        "func get() -> shared Cell { return g }\n"
+        "func at(i: Int) -> shared Cell { return cs[i] }\n"
+        "func f1() { val n = g\n n.v = 1 }\n"
+        "func f2() { poke(t.a) }\n"
+        "func f3() { get().v = 1 }\n"
+        "func f4() { t.fill() }\n"
+        "func f5() { val n = g\n n.add() }\n"
+        "func f6() { val w = Two(g, shared Cell())\n w.fill() }\n"
+        "func n1(i: Int) { val n = cs[i]\n n.v = 1 }\n"
+        "func n2(i: Int) { at(i).v = 1 }\n"
+        "func n3(i: Int) { part(g, i) }\n"
+        "func n4(i: Int) { val n = g\n n.put(i) }\n"
+        /* An element is one place unless a parameter chooses it (#3794). */
+        "func poke_if(c: shared Cell, i: Int) { if i == 1 { c.v = 1 } }\n"
+        "func f7() { for c in cs { c.v = 1 } }\n"
+        "func f8() { val n = cs[0]\n n.v = 1 }\n"
+        "func f9() { for c in cs { poke(c) } }\n"
+        "func n5(i: Int) { for c in cs { if c.v == i { c.v = 1 } } }\n"
+        "func poke_is(c: shared Cell, k: Int, i: Int) { if k == i { c.v = 1 } }\n"
+        "func n7(i: Int) { for k in range(4) { poke_is(cs[k], k, i) } }\n"
+        "func n8(i: Int) { var k = 0\n while k < i { k += 1 }\n val n = cs[k]\n n.v = 1 }\n"
+        "func n9(i: Int) { val n = if_first(i)\n n.v = 1 }\n"
+        "func if_first(i: Int) -> shared Cell { if i > 0 { return cs[i] }\n return cs[0] }\n"
+        "func n6() { var w = t\n w.renew()\n w.a.v = 1 }\n"
+        "func main() {}\n",
+        "app.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    const Iron_BorrowFixed *f = way(&summary(res, "Cell.add")->params[0].fixed, IRON_BORROW_FIXED_STORAGE, NULL);
+    TEST_ASSERT_TRUE(f && !f->by && !f->when);
+    /* `xs[i]`: one place for the callers that give one `i`. */
+    f = way(&summary(res, "Cell.put")->params[0].fixed, IRON_BORROW_FIXED_STORAGE, NULL);
+    TEST_ASSERT_TRUE(f && f->by == 2u);
+    f = way(&summary(res, "part")->params[0].fixed, IRON_BORROW_FIXED_OWN, NULL);
+    TEST_ASSERT_TRUE(f && f->by == 2u);
+    f = way(&summary(res, "poke")->params[0].fixed, IRON_BORROW_FIXED_OWN, NULL);
+    TEST_ASSERT_TRUE(f && !f->by && !f->when);
+    f = way(&summary(res, "poke_if")->params[0].fixed, IRON_BORROW_FIXED_OWN, NULL);
+    TEST_ASSERT_TRUE(f && !f->by && f->when == 2u);
+    f = way(&summary(res, "Two.fill")->params[0].fixed, IRON_BORROW_FIXED_WITHIN, NULL);
+    TEST_ASSERT_TRUE(f && !f->by);
+    TEST_ASSERT_EQUAL_STRING("a", f->field);
+    TEST_ASSERT_NOT_NULL(way(&summary(res, "Two.init")->params[1].fixed, IRON_BORROW_FIXED_SELF, "a"));
+    f = way(&summary(res, "get")->handed_globals[0].fixed, IRON_BORROW_FIXED_RESULT, NULL);
+    TEST_ASSERT_TRUE(f && !f->by);
+    f = way(&summary(res, "at")->handed_globals[0].fixed, IRON_BORROW_FIXED_RESULT, NULL);
+    TEST_ASSERT_TRUE(f && f->by == 1u);
+    static const char *const one[] = { "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9" };
+    static const char *const own[] = { "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9" };
+    for (int i = 0; i < 9; i++) {
+        const Iron_BorrowSummary *s = summary(res, one[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, s->changed_global_count, one[i]);
+        TEST_ASSERT_TRUE_MESSAGE(iron_borrow_global_is_one_place(&s->changed_globals[0]), one[i]);
+        s = summary(res, own[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, s->changed_global_count, own[i]);
+        TEST_ASSERT_FALSE_MESSAGE(iron_borrow_global_is_one_place(&s->changed_globals[0]), own[i]);
+    }
+}
+
+/* Which part of a result a handle is in, which parameters choose it, and
+ * which functions do the same when they are given the same (#3806). */
+void test_parts_and_choices_are_inferred(void) {
+    Iron_BorrowResult *res = analyze(
+        "object Cell { var v: Int\n init() { self.v = 0 } }\n"
+        "object Two { var a: shared Cell\n var b: shared Cell\n"
+        " init(x: shared Cell, y: shared Cell) { self.a = x\n self.b = y } }\n"
+        "val cs: [shared Cell] = [shared Cell()]\n"
+        "func both(c: shared Cell) -> (shared Cell, shared Cell) { return (c, shared Cell()) }\n"
+        "func swap(c: shared Cell, d: shared Cell) -> (shared Cell, shared Cell) { return (d, c) }\n"
+        "func wrap(c: shared Cell) -> Two { return Two(shared Cell(), c) }\n"
+        "func pick(xs: [shared Cell], k: Int) -> shared Cell { return xs[k] }\n"
+        "func far(xs: [shared Cell], q: Int, k: Int) -> shared Cell { return pick(xs, k + 1) }\n"
+        "func poke_at(k: Int) { pick(cs, k).v = 1 }\n"
+        "func poke_two(j: Int, k: Int) { poke_at(j)\n poke_at(k) }\n"
+        "func again(k: Int, j: Int) { if k == 0 { pick(cs, j).v = 1 } else { again(k - 1, j + 1) } }\n"
+        "func call(f: func(Int) -> Int) -> Int { return f(1) }\n"
+        "func main() {}\n",
+        "app.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    const Iron_BorrowSummary *s = summary(res, "both");
+    TEST_ASSERT_NOT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, "0"));
+    TEST_ASSERT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, "1"));
+    TEST_ASSERT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, NULL));
+    s = summary(res, "swap");
+    TEST_ASSERT_NOT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, "1"));
+    TEST_ASSERT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, "0"));
+    s = summary(res, "wrap");
+    TEST_ASSERT_NOT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, "b"));
+    TEST_ASSERT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, "a"));
+    const Iron_BorrowFixed *f = way(&summary(res, "far")->params[0].fixed, IRON_BORROW_FIXED_OUT_OF, NULL);
+    TEST_ASSERT_TRUE(f && f->by == 4u);
+    f = way(&summary(res, "poke_at")->changed_globals[0].fixed, IRON_BORROW_FIXED_STORAGE, NULL);
+    TEST_ASSERT_TRUE(f && f->by == 1u);
+    TEST_ASSERT_EQUAL_INT(2, summary(res, "poke_two")->changed_globals[0].fixed.count);
+    /* How often it calls itself says which element it is in the end. */
+    f = way(&summary(res, "again")->changed_globals[0].fixed, IRON_BORROW_FIXED_STORAGE, NULL);
+    TEST_ASSERT_TRUE(f && f->by == 3u);
+    TEST_ASSERT_TRUE(summary(res, "poke_two")->steady);
+    TEST_ASSERT_FALSE(summary(res, "again")->steady);
+    TEST_ASSERT_FALSE(summary(res, "call")->steady);
+}
+
 /* `replaces(a>b)`: the store replaces all `b` held. Declared for a stub,
  * and read off a setter whose receiver has one field that can hold a
  * borrow and that assigns it last, on every path. */
@@ -1277,6 +1402,20 @@ void test_a_method_that_assigns_a_field_writes_the_global_it_is_called_on(void) 
     expect_summary(res, "Counter.init", "none");
 }
 
+void test_what_a_block_of_a_library_touches(void) {
+    Iron_BorrowResult *res = analyze(
+        "//iron:summary touches(r)\n"
+        "extern func reads(n: Int)\n"
+        "//iron:summary detaches, touches(w)\n"
+        "extern func writes(n: Int)\n"
+        "func main() {}\n",
+        STDLIB_FILE);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_BLOCK_READS, summary(res, "reads")->block_touches);
+    TEST_ASSERT_EQUAL_INT(IRON_BORROW_BLOCK_WRITES, summary(res, "writes")->block_touches);
+    TEST_ASSERT_EQUAL_STRING("detaches, touches(w)", find(res, "writes")->summary);
+}
+
 void test_declared_globals_by_name(void) {
     Iron_BorrowResult *res = analyze(
         "var seed = 1\n"
@@ -1489,6 +1628,78 @@ void test_callback_order_includes_scope_exit(void) {
     TEST_ASSERT_EQUAL_STRING("calls(f: p)", find(res, "late")->summary);
 }
 
+/* The objects a task left running reaches (#2555, #2557): declared on a
+ * stub, and inferred for a function by how the task has them. */
+void test_task_objects_are_read_and_printed(void) {
+    static const char text[] = "task-reads(A), task-writes(B), task-locked(C), result-reads(D), "
+                               "result-writes(E), result-locked(F)";
+    char source[400];
+    snprintf(source, sizeof(source),
+             "//iron:summary %s\n"
+             "extern func go(a: Int)\n"
+             "//iron:summary task-reads()\n"
+             "extern func bad(a: Int)\n"
+             "func main() {}\n", text);
+    Iron_BorrowResult *res = analyze(source, STDLIB_FILE);
+    TEST_ASSERT_EQUAL_INT(1, diags.error_count);
+    TEST_ASSERT_TRUE(has_message("invalid task fact `task-reads()`"));
+    TEST_ASSERT_EQUAL_STRING(text, iron_borrow_summary_text(summary(res, "go"), &arena));
+}
+
+void test_task_objects_are_inferred(void) {
+    Iron_BorrowResult *res = infer(
+        "object Cell {\n    var v: Int\n    init() {\n        self.v = 0\n    }\n}\n"
+        "object H {\n    val c: shared Cell\n}\n"
+        "func reads(h: H) {\n"
+        "    val c = h.c\n"
+        "    spawn(\"a\") {\n        return c.v\n    }\n"
+        "}\n"
+        "func writes(h: H) {\n"
+        "    val c = h.c\n"
+        "    spawn(\"b\") {\n        c.v = 1\n        return 0\n    }\n"
+        "}\n"
+        "func relays(h: H) {\n    writes(h)\n}\n"
+        "func hands(h: H) -> Task[Int] {\n"
+        "    val c = h.c\n"
+        "    val t = spawn(\"c\") {\n        return c.v\n    }\n"
+        "    return t.take()\n"
+        "}\n"
+        "func waits(h: H) {\n"
+        "    val c = h.c\n"
+        "    val t = spawn(\"d\") {\n        return c.v\n    }\n"
+        "    val v = await t\n"
+        "}\n"
+        "func hands_and_waits(h: H) {\n"
+        "    val t = hands(h)\n"
+        "    val v = await t\n"
+        "}\n"
+        "func hands_and_leaves(h: H) {\n"
+        "    val t = hands(h)\n"
+        "}\n"
+        "func own() {\n"
+        "    val c = shared Cell()\n"
+        "    spawn(\"e\") {\n        c.v = 1\n        return 0\n    }\n"
+        "}\n"
+        "func relays_own() {\n    writes(H(shared Cell()))\n}\n"
+        "func main() {}\n");
+    static const struct { const char *name; Iron_TaskFactKind kind; bool has; } want[] = {
+        { "reads", IRON_TASK_READS, true },          { "reads", IRON_TASK_WRITES, false },
+        { "writes", IRON_TASK_WRITES, true },        { "relays", IRON_TASK_WRITES, true },
+        { "hands", IRON_TASK_RESULT_READS, true },   { "hands", IRON_TASK_READS, false },
+        { "waits", IRON_TASK_READS, false },         { "waits", IRON_TASK_RESULT_READS, false },
+        { "hands_and_waits", IRON_TASK_READS, false },
+        { "hands_and_leaves", IRON_TASK_READS, true },
+        { "own", IRON_TASK_WRITES, false },          { "relays_own", IRON_TASK_WRITES, false },
+    };
+    for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+        const Iron_BorrowSummary *s = summary(res, want[i].name);
+        bool has = false;
+        for (int k = 0; k < s->task_fact_count; k++)
+            has |= s->task_facts[k].kind == want[i].kind && strcmp(s->task_facts[k].name, "Cell") == 0;
+        TEST_ASSERT_EQUAL_MESSAGE(want[i].has, has, want[i].name);
+    }
+}
+
 /* `detaches` (6.9.9): a task the function does not await on every way out
  * (#1140). The await must run in the body the spawn is written in. */
 void test_detaches_needs_a_task_not_awaited_on_some_way_out(void) {
@@ -1562,6 +1773,8 @@ void test_detaches_needs_a_task_not_awaited_on_some_way_out(void) {
 
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_task_objects_are_read_and_printed);
+    RUN_TEST(test_task_objects_are_inferred);
     RUN_TEST(test_detaches_needs_a_task_not_awaited_on_some_way_out);
     RUN_TEST(test_literal_short_circuit_callback);
     RUN_TEST(test_high_callback_preserves_uses_of_slot_zero);
@@ -1604,8 +1817,11 @@ int main(void) {
     RUN_TEST(test_writes_and_lent_are_read_and_printed);
     RUN_TEST(test_handle_items_are_read_and_printed);
     RUN_TEST(test_handle_items_are_inferred);
+    RUN_TEST(test_fixed_ways_are_inferred);
+    RUN_TEST(test_parts_and_choices_are_inferred);
     RUN_TEST(test_replaces_is_read_printed_and_inferred);
     RUN_TEST(test_result_into_a_function_without_a_result_is_rejected);
+    RUN_TEST(test_what_a_block_of_a_library_touches);
     RUN_TEST(test_declared_globals_by_name);
     RUN_TEST(test_calls_unfollowed_is_read_printed_and_inferred);
     RUN_TEST(test_function_values_are_pessimistic);

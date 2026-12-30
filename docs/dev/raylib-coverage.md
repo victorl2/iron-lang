@@ -5,13 +5,13 @@
 
 The vendored raylib (`src/vendor/raylib/raylib.h`) declares 600 public functions.
 A function counts as bound when a shim of `src/stdlib/iron_raylib.c` calls it;
-the binding (`src/stdlib/raylib.iron`) declares 699 methods, which also cover
+the binding (`src/stdlib/raylib.iron`) declares 670 methods, which also cover
 raymath and helpers that have no single raylib function behind them.
 
 | | functions |
 |---|---|
-| bound | 553 |
-| not bound, on purpose | 47 |
+| bound | 528 |
+| not bound, on purpose | 72 |
 | not bound | 0 |
 
 raygui is not vendored and not bound: there is no immediate-mode widget
@@ -25,12 +25,12 @@ text field from `Draw`, `Mouse` and `Keyboard`.
 
 | module | declared | bound | on purpose | not bound |
 |---|---|---|---|---|
-| core | 208 | 175 | 33 | 0 |
+| core | 208 | 162 | 46 | 0 |
 | rgestures | 8 | 8 | 0 | 0 |
 | rcamera | 2 | 2 | 0 | 0 |
 | shapes | 69 | 66 | 3 | 0 |
 | textures | 115 | 113 | 2 | 0 |
-| text | 59 | 51 | 8 | 0 |
+| text | 59 | 39 | 20 | 0 |
 | models | 73 | 72 | 1 | 0 |
 | audio | 66 | 66 | 0 | 0 |
 
@@ -43,17 +43,19 @@ None: every function that is not bound has its reason below.
 - `MemAlloc`, `MemRealloc`: raw memory: Iron manages memory itself.
 - `SetTraceLogCallback`: printf-style variadic logging and its callback: use `println` and `import log`.
 - `SetLoadFileDataCallback`, `SetSaveFileDataCallback`, `SetLoadFileTextCallback`, `SetSaveFileTextCallback`: C callbacks that replace raylib's file access.
-- `UnloadUTF8`, `UnloadModelAnimations`: frees a buffer the binding already copied into an Iron list or string.
-- `TextAppend`: write into a caller's C buffer: use Iron strings.
-- `ComputeMD5`, `ComputeSHA1`, `ComputeSHA256`: raw buffers: use `import encoding` and `import crypto`.
+- `SaveFileData`: raw file buffers: use `import io`.
+- `UnloadDirectoryFiles`, `UnloadUTF8`, `UnloadModelAnimations`: frees a buffer the binding already copied into an Iron list or string.
+- `TextCopy`, `TextAppend`: write into a caller's C buffer: use Iron strings.
+- `EncodeDataBase64`, `DecodeDataBase64`, `ComputeMD5`, `ComputeSHA1`, `ComputeSHA256`: raw buffers: use `import encoding` and `import crypto`.
 - `GetWindowHandle`: returns the platform's raw window pointer.
 - `GetPixelColor`, `SetPixelColor`: read and write a pixel through a raw address: use `Image.get_color` and `Image.draw_pixel`.
 - `BeginVrStereoMode`, `EndVrStereoMode`, `LoadVrStereoConfig`, `UnloadVrStereoConfig`: VR stereo rendering.
 - `LoadAutomationEventList`, `UnloadAutomationEventList`, `ExportAutomationEventList`, `SetAutomationEventList`, `SetAutomationEventBaseFrame`, `StartAutomationEventRecording`, `StopAutomationEventRecording`, `PlayAutomationEvent`: raylib's input recording and replay.
 - `SwapScreenBuffer`, `PollInputEvents`: custom frame control: `Draw.end()` does both.
-- `FileRename`, `FileRemove`, `FileCopy`, `FileMove`: the standard library has them, with an error that says what failed: `IO.move_file`, `delete_file` and `copy_file`.
+- `FileRename`, `FileRemove`, `FileCopy`, `FileMove`: the standard library has them, with an error that says what failed: `IO.move_file`, `remove` and `copy_file`.
 - `FileTextReplace`, `FileTextFindIndex`: a whole file read for one text operation: `IO.read_file`, then `replace` or `index_of`, and `IO.write_file`.
-- `GetDirectoryFileCount`, `GetDirectoryFileCountEx`: reads the directory as `Files.list` and `list_ex` do: take the `count()` of the list.
+- `FileExists`, `DirectoryExists`, `GetFileLength`, `GetFileModTime`, `GetDirectoryPath`, `GetPrevDirectoryPath`, `MakeDirectory`, `LoadDirectoryFiles`, `LoadDirectoryFilesEx`, `GetDirectoryFileCount`, `GetDirectoryFileCountEx`: the standard library has them, with an error that says what failed: `IO.read_file`, `write_file`, `file_exists`, `is_dir`, `file_info`, `extension`, `basename`, `dirname`, `make_dir` and `list_dir`.
 - `LoadTextLines`, `UnloadTextLines`: lines in raylib's own memory: use `text.split`, or `IO.read_lines` for a file.
+- `TextIsEqual`, `TextLength`, `TextSubtext`, `TextReplace`, `TextReplaceAlloc`, `TextJoin`, `TextSplit`, `TextToUpper`, `TextToLower`, `TextToInteger`, `TextToFloat`: an operation of an Iron string: `==`, `byte_len`, `byte_slice`, `replace`, `join`, `split`, `upper`, `lower`, `to_int` and `to_float`.
 - `TextRemoveSpaces`, `GetTextBetween`, `TextReplaceBetween`, `TextReplaceBetweenAlloc`: one or two calls on an Iron string, which has no fixed buffer to fit: `replace`, `index_of` and `substring`.
 - `SetShapesTexture`, `GetShapesTexture`, `GetShapesTextureRectangle`: raylib would go on drawing every shape with a texture after the program unloaded it, and give it back as if it were a second one to unload.

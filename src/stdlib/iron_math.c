@@ -74,8 +74,16 @@ double Iron_rng_next_float(Iron_RNG *rng) {
  * A portable IRON_THREAD_LOCAL macro should be defined in iron_runtime.h
  * and used here instead. */
 
+#ifdef IRON_TASKS_VIRTUAL
+/* (of the task: a run with a seed repeats, whichever threads it was on) */
+typedef struct { Iron_RNG rng; int init; } MathRng;
+static IronTaskSlot s_math_slot;
+#define s_math_rng      (((MathRng *)iron_task_slot(&s_math_slot, sizeof(MathRng)))->rng)
+#define s_math_rng_init (((MathRng *)iron_task_slot(&s_math_slot, sizeof(MathRng)))->init)
+#else
 static __thread Iron_RNG s_math_rng;
 static __thread int      s_math_rng_init = 0;
+#endif
 
 static void s_math_rng_lazy_init(void) {
     struct timespec ts;
