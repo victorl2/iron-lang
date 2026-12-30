@@ -70,12 +70,22 @@ Category: [Modes](#modes) · raylib: `BeginTextureMode / EndTextureMode`
 
 Route subsequent draws to an offscreen `RenderTexture`. Core pattern for post-FX pipelines.
 
+<!-- unreleased -->
 ```iron
+val rt = RenderTexture.load(Int32(800), Int32(600)).expect("RenderTexture.load")
+Draw.begin_texture_mode(rt)
+Draw.clear(RAYWHITE)
+Draw.end_texture_mode()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val rt = RenderTexture.load(Int32(800), Int32(600))
 Draw.begin_texture_mode(rt)
 Draw.clear(RAYWHITE)
 Draw.end_texture_mode()
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2470) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
@@ -85,7 +95,19 @@ Category: [Modes](#modes) · raylib: `BeginShaderMode / EndShaderMode`
 
 Subsequent draws go through `shader`'s fragment stage. See [Shaders](/raylib/reference/shader.html).
 
+<!-- unreleased -->
 ```iron
+val fx = Shader.load("", "assets/effect.fs").expect("Shader.load")
+val rt = RenderTexture.load(Int32(800), Int32(600)).expect("RenderTexture.load")
+val src_rec = Rectangle(Float32(0.0), Float32(0.0), Float32(800.0), Float32(-600.0))
+val pos = Vector2(Float32(100.0), Float32(100.0))
+Draw.begin_shader_mode(fx)
+Texture.draw_rec(rt.texture, src_rec, pos, WHITE)
+Draw.end_shader_mode()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val fx = Shader.load("", "assets/effect.fs")
 val rt = RenderTexture.load(Int32(800), Int32(600))
 val src_rec = Rectangle(Float32(0.0), Float32(0.0), Float32(800.0), Float32(-600.0))
@@ -94,6 +116,7 @@ Draw.begin_shader_mode(fx)
 Texture.draw_rec(rt.texture, src_rec, pos, WHITE)
 Draw.end_shader_mode()
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2474) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 

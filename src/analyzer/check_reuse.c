@@ -56,6 +56,7 @@ static _Thread_local struct {
     int              mark;        /* diags->attempts when `current` started */
     int              begin_attempts;
     bool             quiet;       /* the passes reported nothing at all */
+    bool             slices, any_task;
 } S;
 
 /* The parts of the key by name, for `ironc_reuse_mutant`, a compiler only the
@@ -127,6 +128,19 @@ static bool digest_compiler(Iron_Digest *d) {
 }
 #endif
 
+bool iron_check_reuse_compiler(Iron_Digest *compiler) {
+#ifdef _WIN32
+    (void)compiler;
+    return false;
+#else
+    Iron_Digest d = iron_digest_start(REUSE_FORMAT);
+    iron_digest_str(&d, IRON_VERSION_STRING);
+    if (!digest_compiler(&d)) return false;
+    *compiler = iron_digest_end(d);
+    return true;
+#endif
+}
+
 /* False when something the key has to name cannot be named. */
 static bool make_config(const char *source_path, const char *library, size_t library_len) {
 #ifdef _WIN32
@@ -162,7 +176,9 @@ static bool make_config(const char *source_path, const char *library, size_t lib
     }
     Iron_Digest vars = { 0, 0 };
     for (char **e = environ; *e; e++) {
-        if (strncmp(*e, "IRON_", 5) != 0 || strncmp(*e, "IRON_CHECK_REUSE", 16) == 0) continue;
+        if (strncmp(*e, "IRON_", 5) != 0 || strncmp(*e, "IRON_CHECK_REUSE", 16) == 0 ||
+            strncmp(*e, "IRON_CHECK_IFACES", 17) == 0)
+            continue;
         Iron_Digest v = iron_digest_start(4);
         iron_digest_str(&v, *e);
         if (IN_KEY("environment")) iron_digest_add(&vars, iron_digest_end(v));
@@ -282,6 +298,21 @@ void iron_check_reuse_open(const char *source_path, const char *source, size_t l
     S.verify = set_to("IRON_CHECK_REUSE", "verify");
     S.trace = getenv("IRON_CHECK_REUSE_TRACE") != NULL;
     S.open = true;
+}
+
+void iron_check_reuse_slices(bool on) {
+    S.slices = on;
+    iron_origin_set_slice(on);
+}
+bool iron_check_reuse_any_task(void) { return S.any_task; }
+
+bool iron_check_reuse_config(Iron_Digest *config, const char **dir, int *argc, char ***argv) {
+    if (!S.open) return false;
+    *config = S.config;
+    *dir = S.dir;
+    *argc = S.argc;
+    *argv = S.argv;
+    return true;
 }
 
 bool iron_check_reuse_wanted(void) { return S.open; }
@@ -599,11 +630,23 @@ static void forget(void) {
 
 void iron_check_reuse_begin(Iron_Program *program, const Iron_DiagList *diags) {
     forget();
+    S.any_task = true;
     if (!S.open || !program || !program->texts) return;
     int bodies = 0;
     for (int i = 0; i < program->decl_count; i++)
         if (state_of(program->decls[i]) && !iron_decl_body_elided(program->decls[i])) bodies++;
-    if (bodies < iron_borrow_cache_min_funcs() || !make_keys(program)) return;
+    if ((!S.slices && bodies < iron_borrow_cache_min_funcs()) || !make_keys(program)) return;
+    S.any_task = false;
+    for (ptrdiff_t i = 0; i < arrlen(S.all) && !S.any_task; i++)
+        S.any_task = S.all[i].task &&
+                     iron_stdlib_origin_classify(S.all[i].decl->span.filename) != 1;
+    if (S.slices) {
+        /* Every function is looked at, and no other table is asked. */
+        arrfree(S.all);
+        S.all = NULL;
+        S.active = true;
+        return;
+    }
     table_load();
     for (ptrdiff_t i = 0; i < arrlen(S.all); i++) {
         bool has = table_has(S.all[i].key);
