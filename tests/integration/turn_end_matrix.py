@@ -437,13 +437,13 @@ val n = adder(D(c, 1))() + num(c, 3)|c.add(715)
 var f = adder(D(c, 1))|f = adder(D(c, 2))|c.add(715 + f())
 var m: Map[Int, func() -> Int] = Map()|m.put(1, adder(D(c, 1)))|val f = m.get(1)|m.clear()|c.add(715 + f())
 var m: Map[Int, func() -> Int] = Map()|m.put(1, adder(D(c, 1)))|val n = m.get(1)() + num(c, 3)|c.add(715)
+val i: [Sh] = [S1(c, 1), S1(c, 2)]|for x in i { c.add(714 + x.id()) }|c.add(715)
+val n = see(D(c, 1).copy()) + num(c, 3)|c.add(n)
 '''
 
 # Accepted though the turns race: the order is not said by the language, or
 # the end of the value is not followed.
 LEFT = r'''
-val i: [Sh] = [S1(c, 1), S1(c, 2)]|for x in i { c.add(714 + x.id()) }|c.add(715)
-val n = see(D(c, 1).copy()) + num(c, 3)|c.add(n)
 var m: Map[Int, D] = Map()|m.put(1, D(c, 1))|m.put(2, D(c, 2))|c.add(715)
 val x = heap D(c, 1)|c.add(715)|free x|c.add(716)
 val n = abs(D(c, 1).k) + num(c, 3)|c.add(n)

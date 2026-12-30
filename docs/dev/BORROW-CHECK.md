@@ -3945,16 +3945,44 @@ does. The order below was measured on compiled programs, and
   are.
   What a task returns ends with its handle, or belongs to who awaits it.
 
-Values of an interface lie in a list by type and end in that order, and a
-compound assignment ends what its index was read out of with the block: the
-turn is left there. It is left too at a copy of an unnamed value
-(`D(1).copy()`), a `match` on an interface value in a list or an object, a
-`try` after an argument that was read out of an unnamed value, at an unnamed
-list that is lent to a view (#2705), at a `nocopy` element read out of one
-(#2543), and at a lambda with two captured values that have a block.
+- `D(1).copy()` hands on the value it was called on, and one end is left. What
+  a *part* is copied out of (`K(D(1)).d.copy()`) ends right at the copy, and
+  what was lent to make that with the whole expression.
+- Values of an interface lie in a list by type, so they end by type, in the
+  alphabetical order of the names, and by place within one (`end_by_type`).
+- The values of a map end in an order that the language does not say, and so do
+  the elements of a list of an interface after some of them were moved about
+  (`Obj.stirred`: `sort`, `reverse`, an `insert` or `remove` in the middle, an
+  element replaced by one of another type). Where the order can be asked, the
+  turn is followed in each; where it cannot, only what holds in any order is
+  said (`end_in_any_order`, #3901). An atomic, a lock or a channel after more
+  than three such values is not followed.
+
+A compound assignment ends what its index was read out of with the block: the
+turn is left there. It is left too at a `copy` block of an unnamed value, a
+`match` on an interface value in a list or an object, a `try` after an argument
+that was read out of an unnamed value, at an unnamed list that is lent to a
+view (#2705), at a `nocopy` element read out of one (#2543), and at a lambda
+with two captured values that have a block.
+
+*Numbers with a point* (`Val.real`, #3901) are compared as the program does it:
+`index_of`, `contains`, `starts_with`, `ends_with` and `equals` of a view look
+for the same bits, and an answer that differs between `Float` and `Float32` is
+unknown.
+
+*Loops that only calculate* (`borrow_turn_numbers.c`, #3901). `for k in
+range(30000) { t = (t * 3 + k) % 1000 }` uses up every budget node by node. A
+loop whose body only reads and sets numbers in variables, with `if`, `break`,
+`continue`, loops and calls of functions that do no more, is turned into a list
+of operations and run from that (at most 2000000 of them before the loop of
+`main`, 1000000 in all turns). When that is not enough the variables it sets
+are unknown afterwards, and the rest is followed. An operation that would stop
+the program ends the reading. `turn_number_fuzz.py` holds the results against
+compiled programs.
 
 *What `main` did before the loop* (`run_main`). When `main` has the loop, its
-statements up to there are run first (at most 20000 nodes), and the turns that
+statements up to there are run first (at most 20000 nodes, and the loops that
+only calculate apart from these), and the turns that
 are run against each other start from what they left: `ON.set(1)`, a list that
 `main` filled, a flag. Where `main` does something that is not followed, or has
 the loop where it may not come to it, the turns start from the declared values
@@ -4051,7 +4079,7 @@ are correct, which are run.
 Still accepted by a build without the checker though the turns race: what needs
 an order that is not tried (three turns that each stop half way), a lock that
 other code changes and that the turns count with, a fifth turn, and what lies
-behind code out of view. #3901 has more of them, each with a program.
+behind code out of view. #3937 has more of them, each with a program.
 `turn_end_fuzz.py` writes random functions that make, lend, move, replace and
 drop values. Each writes what happens into one number, and is checked with the
 number that a run came to.

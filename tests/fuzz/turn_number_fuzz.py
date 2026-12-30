@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Loops that only calculate with numbers, against the program that is run
+(#3901).
+
+A build without the checker runs such a loop of a turn, or of `main`, from a
+short list of operations (borrow_turn_numbers.c). Here random ones are run by
+the compiled program, and turn_end_matrix.py writes the number that each comes
+to into a correct program, which must be accepted, and into a racing one. A
+number that the pass has wrong refuses the first.
+
+A second stream has loops of `main` that call functions which write a global,
+also from within a string, an index and an argument. What the global comes to
+decides which element the turns write.
+
+Usage: turn_number_fuzz.py IRONC WORKDIR [--seed N] [--count N] [--jobs N]
+"""
+import argparse
+import concurrent.futures
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "integration"))
+import turn_end_matrix as ends  # noqa: E402
+
+PER_PROGRAM = 25
+
+
+class Function:
+    """One function of a number, whose loops are longer than what is followed
+    node by node. `helpers`: what it may call: (name, how many parameters)."""
+
+    ticks = False   # calls functions that write the global T
+
+    def __init__(self, rnd, name, params, helpers, long_loops):
+        self.rnd, self.name, self.params, self.helpers = rnd, name, params, helpers
+        self.vars, self.fixed, self.flags = [], ["p%d" % k for k in range(params)], []
+        self.count, self.long = 0, long_loops
+        self.lines = []
+
+    def fresh(self, kind):
+        self.count += 1
+        return "%s%d" % (kind, self.count)
+
+    def number(self, depth=0):
+        r = self.rnd
+        k = r.randrange(12 if depth < 3 else 3)
+        names = self.vars + self.fixed
+        if k < 2 and names:
+            return r.choice(names)
+        if k < 3:
+            return str(r.choice([0, 1, 2, 3, 5, 7, 10, 31, 64, 255, 1000, 65537, 9223372036854775807]) if r.random() < 0.9 else r.randrange(1 << 40))
+        a, b = self.number(depth + 1), self.number(depth + 1)
+        if k < 7:
+            return "(%s %s %s)" % (a, r.choice(["+", "-", "*", "+", "-", "&", "|", "^"]), b)
+        if k == 7:
+            return "(%s %s %d)" % (a, r.choice(["%", "/"]), r.choice([1, 2, 3, 7, 10, 97, 1000]))
+        if k == 8:
+            return "%s(%s, %s)" % (r.choice(["min", "max"]), a, b)
+        if k == 9:
+            return r.choice(["(-%s)", "(~%s)"]) % a
+        if k == 10 and self.helpers:
+            name, params = r.choice(self.helpers)
+            return "%s(%s)" % (name, ", ".join(self.number(depth + 1) for _ in range(params)))
+        if k == 11:
+            return r.choice(["Int(Int32(%s %% 1000))", "Int(UInt8(%s & 127))", "((%s & 1023) << 3)", "((%s & 65535) >> 2)"]) % a
+        return a
+
+    def truth(self, depth=0):
+        r = self.rnd
+        k = r.randrange(8 if depth < 2 else 5)
+        if k == 0 and self.flags:
+            return r.choice(self.flags)
+        if k < 5:
+            return "%s %s %s" % (self.number(2), r.choice(["==", "!=", "<", "<=", ">", ">="]), self.number(2))
+        if k == 5:
+            return "not (%s)" % self.truth(depth + 1)
+        return "(%s) %s (%s)" % (self.truth(depth + 1), r.choice(["and", "or"]), self.truth(depth + 1))
+
+    def put(self, depth, text):
+        self.lines.append("    " * (depth + 1) + text)
+
+    def block(self, depth, loops, size):
+        scope = len(self.vars), len(self.fixed), len(self.flags)
+        for _ in range(size):
+            self.statement(depth, loops)
+        self.vars, self.fixed, self.flags = self.vars[:scope[0]], self.fixed[:scope[1]], self.flags[:scope[2]]
+
+    def statement(self, depth, loops):
+        r = self.rnd
+        if self.ticks and r.random() < 0.4:
+            tick = "tick%d(%s)" % (r.randrange(2), self.number(2))
+            name = self.fresh("w")
+            return self.put(depth, r.choice([
+                tick, "val %s = %s" % (name, tick), 'val %s = "{%s}"' % (name, tick), "val %s = GA[%s %% 3]" % (name, tick),
+                "val %s = GG[%s %% 2].len()" % (name, tick), 'print("{%s}")' % tick, 'val %s = "a" + "{%s}"' % (name, tick),
+                "val %s = GG[%s %% 2][%s %% 2]" % (name, tick, tick), "T += %s" % tick, "T = T ^ %s" % tick,
+                "if %s %% 3 == 0 { T += 1 }" % tick, "val %s = min(%s, T)" % (name, tick)]))
+        k = r.randrange(14)
+        if k < 2:
+            name = self.fresh("v")
+            self.put(depth, "var %s = %s" % (name, self.number()))
+            self.vars.append(name)
+        elif k == 2:
+            name = self.fresh("w")
+            self.put(depth, "val %s = %s" % (name, self.number()))
+            self.fixed.append(name)
+        elif k == 3:
+            name = self.fresh("b")
+            self.put(depth, "var %s = %s" % (name, self.truth()))
+            self.flags.append(name)
+        elif k == 4 and self.flags:
+            self.put(depth, "%s = %s" % (r.choice(self.flags), self.truth()))
+        elif k < 9 and self.vars:
+            self.put(depth, "%s %s %s" % (r.choice(self.vars), r.choice(["=", "=", "+=", "-=", "*=", "^="]), self.number()))
+        elif k < 11 and depth < 4:
+            self.put(depth, "if %s {" % self.truth())
+            self.block(depth + 1, loops, r.randrange(1, 3))
+            if r.random() < 0.3:
+                self.put(depth, "} elif %s {" % self.truth())
+                self.block(depth + 1, loops, r.randrange(1, 3))
+            if r.random() < 0.5:
+                self.put(depth, "} else {")
+                self.block(depth + 1, loops, r.randrange(1, 3))
+            self.put(depth, "}")
+        elif k == 11 and loops and depth > 1:
+            self.put(depth, "if %s { %s }" % (self.truth(), r.choice(["break", "continue"])))
+        elif k == 12 and loops < 2 and depth < 4:
+            self.loop(depth, loops, r.randrange(1, 5))
+        elif self.helpers and r.random() < 0.3:
+            name, params = r.choice(self.helpers)
+            self.put(depth, "%s(%s)" % (name, ", ".join(self.number(2) for _ in range(params))))
+
+    def loop(self, depth, loops, rounds):
+        r = self.rnd
+        name = self.fresh("k")
+        if r.random() < 0.65:
+            self.put(depth, "for %s in range(%d) {" % (name, rounds))
+            self.fixed.append(name)
+            self.block(depth + 1, loops + 1, r.randrange(1, 5))
+            self.fixed.remove(name)
+        else:
+            self.put(depth, "var %s = 0" % name)
+            self.put(depth, "while %s < %d {" % (name, rounds))
+            self.put(depth + 1, "%s += 1" % name)
+            self.fixed.append(name)
+            self.block(depth + 1, loops + 1, r.randrange(1, 5))
+            self.fixed.remove(name)
+        self.put(depth, "}")
+
+    def text(self):
+        for _ in range(2):
+            name = self.fresh("v")
+            self.put(0, "var %s = %s" % (name, self.number(2)))
+            self.vars.append(name)
+        for _ in range(self.rnd.randrange(1, 3)):
+            if self.long:
+                self.loop(0, 0, self.rnd.choice([70, 130, 400, 1500]))
+            else:
+                self.statement(0, 0)
+        self.put(0, "return %s" % " ^ ".join(self.vars))
+        return "func %s(%s) -> Int {\n%s\n}\n" % (self.name, ", ".join("p%d: Int" % k for k in range(self.params)), "\n".join(self.lines))
+
+
+def program(seed):
+    """The declarations, and the shapes for turn_end_matrix.py."""
+    rnd = random.Random(seed)
+    head, shapes, helpers = [], [], []
+    for k in range(4):
+        params = rnd.randrange(3)
+        head.append(Function(rnd, "help%d" % k, params, list(helpers), False).text())
+        helpers.append(("help%d" % k, params))
+    for k in range(PER_PROGRAM):
+        head.append(Function(rnd, "sum%d" % k, 0, helpers, True).text())
+        shapes.append("c.add(sum%d() %% 1000)" % k)
+    return "".join(head), shapes
+
+
+GLOBALS = """object Page { var n: Int
+    init() { self.n = 0 } }
+val P: [shared Page] = [shared Page(), shared Page()]
+val GA = [4, 5, 6]
+val GG = [[1, 2], [3, 4, 5]]
+var T = 0
+func hit(p: shared Page) { p.n += 1 }
+func tick0(k: Int) -> Int { T = (T * 5 + (k & 1023)) % 100003
+    return T }
+func tick1(k: Int) -> Int { if k > 2 { T += 7 }
+    return T & 65535 }
+"""
+IN_MAIN = 4
+
+
+def in_main(args):
+    """What loops of `main` leave in globals."""
+    ironc, workdir, seed = args
+    rnd = random.Random("main%d" % seed)
+    text = GLOBALS + "".join("var R%d = 0\n" % k for k in range(IN_MAIN))
+    for k in range(IN_MAIN):
+        f = Function(rnd, "work%d" % k, 0, [], True)
+        f.ticks = True
+        text += f.text()
+    first = "".join("    R%d = work%d()\n    R%d = (R%d ^ T) & 1048575\n" % (k, k, k, k) for k in range(IN_MAIN))
+    path = os.path.join(workdir, "main%d" % seed)
+
+    def write(end, turn):
+        with open(path + end, "w") as out:
+            out.write(text + "func turn(i: Int) {\n%s}\nfunc main() {\n%s    for i in range(2) parallel { turn(i) }\n    println(\"\")\n    println(\"%s\")\n}\n"
+                      % (turn, first, " ".join("{R%d}" % k for k in range(IN_MAIN))))
+        return path + end
+    b = ends.run([ironc, "build", "--borrow-check=off", write(".iron", "    hit(P[i])\n"), "-o", path])
+    if b.returncode:
+        return seed, 0, 0, ["seed %d of main: does not build: %s" % (seed, (b.stdout + b.stderr)[:1500])]
+    got = ends.run([path])
+    if got.returncode:
+        return seed, 0, 0, ["seed %d of main: does not run: %s" % (seed, got.stderr[:500])]
+    want = got.stdout.strip().split("\n")[-1].split()
+    ask = "    if R%d == %s { hit(P[%s]) } else { hit(P[%s]) }\n"
+    own = ends.run([ironc, "check", "--borrow-check=off",
+                    write("_own.iron", "".join(ask % (k, want[k], "i", "i / 4") for k in range(IN_MAIN)))])
+    race = ends.run([ironc, "check", "--borrow-check=off", write("_race.iron", ask % (seed % IN_MAIN, want[seed % IN_MAIN], "i / 4", "i"))])
+    bad = ["seed %d of main: %s" % (seed, own.stdout[:300] + own.stderr[:600])] if own.returncode else []
+    if race.returncode and "E0380" not in race.stdout + race.stderr:
+        bad.append("seed %d of main, race: %s" % (seed, (race.stdout + race.stderr)[:600]))
+    if not bad:
+        for end in ("", ".iron", "_own.iron", "_race.iron"):
+            os.remove(path + end)
+    return seed, 1, int(race.returncode != 0), bad
+
+
+def judge(args):
+    ironc, workdir, seed = args
+    head, shapes = program(seed)
+    name = "numbers%d" % seed
+    got, why = ends.numbers(ironc, workdir, shapes, name, ends.HEAD + head)
+    if got is None:
+        return seed, 0, 0, ["seed %d: does not run: %s" % (seed, why[:1500])]
+    own, why = ends.refused(ironc, workdir, shapes, got, False, name, ends.HEAD + head)
+    race, why2 = ends.refused(ironc, workdir, shapes, got, True, name, ends.HEAD + head)
+    if own is None or race is None:
+        return seed, 0, 0, ["seed %d: %s" % (seed, why or why2)]
+    if not own:
+        for end in ("", ".iron", "_own.iron", "_race.iron"):
+            path = os.path.join(workdir, name + end)
+            if os.path.exists(path):
+                os.remove(path)
+    return seed, len(shapes), len(race), ["seed %d: sum%d has another number in the pass" % (seed, k) for k in sorted(own)]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("ironc")
+    ap.add_argument("workdir")
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--count", type=int, default=8)
+    ap.add_argument("--jobs", type=int, default=2)
+    a = ap.parse_args()
+    os.makedirs(a.workdir, exist_ok=True)
+    work = [(os.path.abspath(a.ironc), a.workdir, seed) for seed in range(a.seed, a.seed + a.count)]
+    with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
+        got = list(pool.map(judge, work)) + list(pool.map(in_main, work))
+    bad = [b for _, _, _, x in got for b in x]
+    for b in bad:
+        print(b)
+    count, followed = sum(x[1] for x in got), sum(x[2] for x in got)
+    if not bad and followed * 3 < count:
+        bad.append("")
+        print("only %d of %d functions are followed" % (followed, count))
+    print("turn_number_fuzz %s: %d functions of %d programs, %d followed, %d wrong"
+          % ("FAILED" if bad else "OK", count, len(work), followed, len(bad)))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

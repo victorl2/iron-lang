@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import turn_end_matrix as ends  # noqa: E402
 
 FUNCTIONS = 60
+LATER = 30      # and so many more with the kinds of #3901
 MORE = """object N { val c: shared Log
     val k: Int
     val s: String
@@ -42,14 +43,38 @@ func has(e: En, c: shared Log) -> D { match e { En.Has(d) -> { return d }
 func first(m: Map[Int, D], c: shared Log) -> D { for (k, v) in m { return v }
     return D(c, 8) }
 func call(f: func() -> Int) -> Int { return f() }
-func poly(s: Sh) -> Int { match s { S1(y) -> { return y.k } }
+func poly(s: Sh) -> Int { match s { S1(y) -> { return y.k }
+        else -> {} }
     return 0 }
+object S0 impl Sh { val c: shared Log
+    val k: Int
+    readonly func id() -> Int { return self.k + 1 }
+    drop { self.c.add(self.k + 600) } }
+object SA impl Sh { val k: Int
+    init(c: shared Log, k: Int) { self.k = k }
+    readonly func id() -> Int { return self.k + 2 } }
+func many(c: shared Log, xs: [Sh]) -> [Sh] { c.add(xs.len())
+    return xs.copy() }
+func long(a: Int, b: Int) -> Int { var t = a
+    for k in range(700) { if t % 3 == 0 { t += k } else { t = (t * 7 - b) % 10007 } }
+    return t }
+func wherei(xs: [Int], x: Int) -> Int { val v = xs.view()
+    val at = v.index_of(x)
+    if at == null { return 9 }
+    return at }
+func wheref(xs: [Float], x: Float) -> Int { val v = xs.view()
+    val at = v.index_of(x)
+    if at == null { return 9 }
+    return at }
+func wheres(xs: [String], x: String) -> Int { if xs.contains(x) { return 1 }
+    return 2 }
 """
 KINDS = ("int", "d", "vard", "u", "ds", "sh", "varsh", "hs", "en", "opt", "tup", "f", "m", "xs", "h")
 
 
 class Gen:
-    def __init__(self, rng, wide=False):
+    def __init__(self, rng, wide=False, later=False):
+        self.later = later
         self.wide = wide     # (more kinds, of which more are left)
         self.r = rng
         self.n = 0
@@ -81,6 +106,7 @@ class Gen:
         if d <= 0 or r.random() < 0.15:
             n = self.any("int")
             return n if n and r.random() < 0.5 else str(r.randrange(1, 9))
+        if self.later and r.random() < 0.2: return self.later_num(d)
         k = r.randrange(33 if self.wide else 24)
         if k == 24: return "Int(%s.k)" % self.dval(d - 1)
         if k == 25: return "(%s + %s).len()" % (self.string(d - 1), self.string(d - 1))
@@ -129,6 +155,7 @@ class Gen:
     def made(self, d):
         """A value with no name."""
         r = self.r
+        if self.later and d > 0 and r.random() < 0.2: return self.copy(d)
         k = r.randrange(12 if self.wide else 9)
         if d > 0 and k == 9: return "has(%s, c)" % r.choice(("En.Has(%s)" % self.dval(d - 1), "En.Two(%s, %s)" % (self.dval(d - 1), self.dval(d - 1)), "En.No"))
         if k == 10 and self.any("m"): return "first(%s, c)" % self.any("m")
@@ -166,6 +193,74 @@ class Gen:
         if x and self.len.get(x, 0) > 0 and r.random() < 0.5: return "%s[0]" % x
         return ("mksh(c, %s)" if read else r.choice(("shared D(c, %s)", "mksh(c, %s)"))) % self.num(d - 1)
 
+    # ── What came later (#3901): `copy()`, lists of an interface with more than
+    # one type, maps of several values, views, long loops ──
+
+    def copy(self, d):
+        r = self.r
+        k = r.randrange(6)
+        if k == 0: return "H(%s, %s).%s.copy()" % (self.made(d - 1), self.made(d - 1), r.choice("de"))
+        if k == 1: return "mkl(c, %s)[%d].copy()" % (self.num(d - 1), r.randrange(2))
+        if k == 2: return "K(%s).d.copy()" % self.made(d - 1)
+        return "%s.copy()" % self.dval(d - 1)
+
+    def later_num(self, d):
+        r = self.r
+        k = r.randrange(9)
+        if k == 0: return "%s.copy().len()" % r.choice(("mkl(c, %s)" % self.num(d - 1), "[%s, %s]" % (self.made(d - 1), self.made(d - 1))))
+        if k == 1: return "seesh(%s.copy())" % self.handle(d - 1)
+        if k == 2: return "idn(%s.k.copy())" % self.dval(d - 1)
+        if k == 3: return "long(%s, %d)" % (self.num(d - 1), r.randrange(1000))
+        if k == 4: return "wherei([%s], %s)" % (", ".join(str(r.randrange(4)) for _ in range(r.randrange(1, 5))), r.randrange(4))
+        if k == 5: return "wheref([%s], %s)" % (", ".join(r.choice(("0.1", "1.5", "2.50", "-3.25")) for _ in range(r.randrange(1, 5))), r.choice(("0.1", "0.10", "2.5", "-3.25", "7.0")))
+        if k == 6: return "wheres([%s], %s)" % (", ".join(r.choice(('"a"', '"b"', '"ab"')) for _ in range(r.randrange(1, 5))), r.choice(('"a"', '"b"', '"a" + "b"')))
+        if k == 7: return "many(c, [%s]).len()" % ", ".join(self.shape(d - 1) for _ in range(r.randrange(1, 4)))
+        return "%s.k" % self.copy(d - 1)
+
+    def shape(self, d):
+        return "%s(c, %s)" % (self.r.choice(("S1", "S1", "S0", "SA")), self.small(d))
+
+    def later_statement(self, v):
+        r = self.r
+        k = r.randrange(8)
+        if k == 0:
+            self.put("val %s = %s" % (v, self.copy(2)))
+            self.have("d", v)
+        elif k == 1:
+            self.put("%s" % self.copy(2))
+        elif k == 2:
+            self.put("var %s: Map[Int, D] = Map()" % v)
+            for n in range(r.randrange(2, 6)): self.put("%s.put(%d, %s)" % (v, n, self.dval(1)))
+            if r.random() < 0.5: self.put("c.add(%s.len())" % v)
+        elif k == 3:
+            self.put("for %s in range(%d) { if %s == %d { c.add(5) } }" % (v, r.randrange(3, 90), v, r.randrange(80)))
+        else:
+            n = r.randrange(1, 5)
+            self.put("var %s: [Sh] = [%s]" % (v, ", ".join(self.shape(1) for _ in range(n))))
+            for _ in range(r.randrange(0, 4)):
+                what = r.randrange(9)
+                if what == 0:
+                    self.put("%s.push(%s)" % (v, self.shape(1)))
+                    n += 1
+                elif what == 1 and n > 1:
+                    self.put("%s.pop()" % v)
+                    n -= 1
+                elif what == 2 and n > 1:
+                    self.put("%s.remove(%d)" % (v, r.randrange(n)))
+                    n -= 1
+                elif what == 3 and n:
+                    self.put("%s[%d] = %s" % (v, r.randrange(n), self.shape(1)))
+                elif what == 4:
+                    self.put("%s.insert(%d, %s)" % (v, r.randrange(n + 1), self.shape(1)))
+                    n += 1
+                elif what == 5:
+                    self.put("%s.clear()" % v)
+                    n = 0
+                elif what == 6: self.put("val %s = %s.copy()" % (self.new(), v))
+                elif what == 7: self.put("c.add(%s.filter(func(s: Sh) -> Bool { return s.id() > 3 }).len())" % v)
+                elif r.random() < 0.3: self.put("%s.reverse()" % v)
+            if r.random() < 0.5: self.put("for %sx in %s { c.add(%sx.id()) }" % (v, v, v))
+
     # ── Statements ──
 
     def block(self, n):
@@ -180,8 +275,9 @@ class Gen:
 
     def statement(self):
         r = self.r
-        k = r.randrange(50 if self.wide else 41)
         v = self.new()
+        if self.later and r.random() < 0.3: return self.later_statement(v)
+        k = r.randrange(50 if self.wide else 41)
         deep = self.tab > 3
         if k < 4:
             self.put("c.add(%s)" % self.num(3))
@@ -315,7 +411,7 @@ class Gen:
         elif k == 42:
             self.put("val %s: [Sh] = [%s]" % (v, ", ".join("S1(c, %s)" % self.num(1) for _ in range(r.randrange(1, 3)))))
             if r.random() < 0.5: self.put("c.add(%s[0].id())" % v)
-            elif r.random() < 0.5: self.put("match %s[0] { S1(y) -> { c.add(y.k) } }" % v)
+            elif r.random() < 0.5: self.put("match %s[0] { S1(y) -> { c.add(y.k) }\n        else -> {} }" % v)
         elif k == 43:
             x = self.any("m")
             if x: self.put("if %s.%s %s null { c.add(5) }" % (x, r.choice(("get(1)", "find(1)", "find(2)")), r.choice(("==", "!="))))
@@ -356,14 +452,14 @@ class Gen:
 
 
 def write(seed, k):
-    g = Gen(random.Random(seed * 1000 + k), k % 3 == 0)
+    g = Gen(random.Random(seed * 1000 + k), k % 3 == 0, k >= FUNCTIONS)
     for _ in range(g.r.randrange(1, 5) if g.wide else g.r.randrange(3, 9)): g.statement()
     return "|".join(g.lines) or "c.add(1)"
 
 
 def judge(args):
     ironc, workdir, seed = args
-    shapes = [write(seed, k) for k in range(FUNCTIONS)]
+    shapes = [write(seed, k) for k in range(FUNCTIONS + LATER)]
     name = "s%d" % seed
     got, why = ends.numbers(ironc, workdir, shapes, name, ends.HEAD + MORE)
     if got is None: return seed, ["does not run: " + why[:1500]], 0
@@ -385,7 +481,7 @@ def main():
             followed += n
             bad += len(why)
             for w in why: print("seed %d: %s" % (seed, w))
-    print("turn_end_fuzz %s: %d functions, %d followed to the end, %d wrong" % ("FAILED" if bad else "OK", count * FUNCTIONS, followed, bad))
+    print("turn_end_fuzz %s: %d functions, %d followed to the end, %d wrong" % ("FAILED" if bad else "OK", count * (FUNCTIONS + LATER), followed, bad))
     return 1 if bad else 0
 
 
