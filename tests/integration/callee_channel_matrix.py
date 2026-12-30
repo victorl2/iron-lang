@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""An object that is in a lock, or was sent, where the channel is used by
+callees (#3962, #3969).
+
+`lock_own_name_matrix.py` follows an object through a channel whose `send` and
+`recv` are written in the function. Here a call makes them:
+
+  hops     every cell of `through_a_channel` there, with the send, the receive
+           or both made by a function, by one that calls another, by a generic
+           one, or by a method of an object that has the channel. The answer is
+           the one of the cell;
+  passes   what else a callee does with the channel or with what it received;
+  sent     what a function sends on a channel that another thread has may not be
+           used afterwards, as after a `send` in place;
+  filled   a lock is sent on a channel first and an object is put in it later.
+
+  reject, accept, over: as in lock_own_name_matrix.py. Each `over` cell says why.
+The options and the runner are those of inner_lock_matrix.py.
+"""
+import re
+import sys
+
+import inner_lock_matrix as runner
+import lock_own_name_matrix as own
+
+REJECT, ACCEPT, OVER = {}, {}, {}
+P, F, C, S = own.P, own.F, own.C, own.S
+
+# How the callee is written: its declarations, and a send, a receive and a new
+# channel (`%s`: the channel, the value).
+FORMS = {
+    'call': ('''func snd(ch: shared Channel[shared Cell], c: shared Cell) { ch.send(c) }
+func rcv(ch: shared Channel[shared Cell]) -> shared Cell {
+    val d: shared Cell = ch.recv()
+    return d
+}
+''', 'snd(%s, %s)', 'rcv(%s)'),
+    'deep': ('''func snd0(c: shared Cell, ch: shared Channel[shared Cell]) { ch.send(c) }
+func rcv0(ch: shared Channel[shared Cell]) -> shared Cell { return ch.recv() }
+func snd(ch: shared Channel[shared Cell], c: shared Cell) { snd0(c, ch) }
+func rcv(ch: shared Channel[shared Cell]) -> shared Cell { return rcv0(ch) }
+''', 'snd(%s, %s)', 'rcv(%s)'),
+    'generic': ('''func snd[T](ch: shared Channel[T], c: T) { ch.send(c) }
+func rcv[T](ch: shared Channel[T]) -> T { return ch.recv() }
+''', 'snd(%s, %s)', 'rcv(%s)'),
+    'method': ('''object Pipe {
+    val q: shared Channel[shared Cell]
+    readonly func put(c: shared Cell) { self.q.send(c) }
+    readonly func take() -> shared Cell { return self.q.recv() }
+}
+''', '%s.put(%s)', '%s.take()'),
+}
+# Their channel is not only of Cells, or is used in some other way.
+OTHER = ('channel_next', 'channel_or_stop', 'channel_of_lists', 'channel_of_nodes')
+# With a channel that a call is given, a `send` in place is the send rule's.
+IN_PLACE = re.compile(r'\b(ch|c2)\.send\(((?:[^()]|\([^()]*\))*)\)')
+
+
+def rewrite(text, form, sends, takes):
+    decls, send, take = FORMS[form]
+    head, body = text[:len(own.HEAD)], text[len(own.HEAD):]
+    # (An object given to a function that sends it on a plain `Channel` is
+    # refused whatever comes after it: borrow_tasks.c.)
+    body = re.sub(r'(?<!shared )Channel\[', 'shared Channel[', body)
+    if form == 'method':
+        body = body.replace('shared Channel[shared Cell](4)', 'shared Pipe(shared Channel[shared Cell](4))')
+        body = body.replace('ch: shared Channel[shared Cell]', 'ch: shared Pipe')
+    if sends:
+        body = IN_PLACE.sub(lambda m: send % (m[1], m[2]), body)
+    if takes:
+        body = re.sub(r'\b(ch|c2)\.recv\(\)', lambda m: take % m[1], body)
+    return head + decls + body
+
+
+def hops():
+    before = [set(own.REJECT), set(own.ACCEPT)]
+    own.through_a_channel()
+    for kind, group, had in ((REJECT, own.REJECT, before[0]), (ACCEPT, own.ACCEPT, before[1])):
+        for name in [n for n in group if n not in had]:
+            text, want = group.pop(name), kind
+            if name in OTHER:
+                continue
+            # A call that is given the object counts as a use of it, whatever
+            # it does: here it is in the lock by then, or a task of the
+            # function takes the lock.
+            if name in ('channel_stored_again', 'other_channel', 'worker', 'worker_task'):
+                want = OVER
+            for form in FORMS:
+                want[f'{name}.{form}.both'] = rewrite(text, form, True, True)
+            want[f'{name}.call.send'] = rewrite(text, 'call', True, False)
+            # (A `send` in place on a channel that a call has too.)
+            if group is own.REJECT:
+                want[f'{name}.call.recv'] = rewrite(text, 'call', False, True)
+
+
+CH = 'val ch = shared Channel[shared Cell](4)\n'
+SND, RCV = 'snd(ch, c)\n', 'val d = rcv(ch)\n'
+PRE = FORMS['call'][0]
+
+
+def passes():
+    G = lambda body, more='', **kw: F(body, pre=PRE + more, **kw)
+    # The issue's program: used under the lock it was in before.
+    lk = 'val l = shared Bx(Mutex(shared Cell(0)))\n'
+    P(REJECT, 'other_lock', G(lk + CH + C + 'l.m.lock().set(c)\n' + SND + RCV + 'b.m.lock().set(d)\nsee(l)'))
+    P(ACCEPT, 'other_lock_unused', G(lk + CH + C + 'l.m.lock().set(c)\nsee(l)\n' + SND + RCV + 'b.m.lock().set(d)'))
+    P(ACCEPT, 'other_lock_has_another', G(lk + CH + C + 'see(l)\n' + SND + RCV + 'b.m.lock().set(d)\nsee(l)'))
+    P(ACCEPT, 'one_thread', G(CH + C + SND + RCV + 'bump(d)\nbump(c)\n' + S))
+    # What the callee does with what it took out.
+    work = 'func work(ch: shared Channel[shared Cell]) {\n    val d: shared Cell = ch.recv()\n    bump(d)\n}\n'
+    P(REJECT, 'callee_uses', G(CH + C + SND + S + 'work(ch)', work))
+    P(REJECT, 'callee_uses_stored_first', G(CH + C + S + SND + 'work(ch)', work))
+    P(ACCEPT, 'callee_uses_before', G(CH + C + SND + 'work(ch)\n' + S, work))
+    P(ACCEPT, 'callee_uses_another', G(CH + C + 'snd(ch, shared Cell(1))\n' + S + 'work(ch)', work))
+    look = work.replace('bump(d)', 'println("{rd(d)}")').replace('work', 'look')
+    P(REJECT, 'callee_reads', G(CH + C + SND + S + 'look(ch)', look))
+    drain = 'func drain(ch: shared Channel[shared Cell], b: shared Bx) {\n    val d: shared Cell = ch.recv()\n    b.m.lock().set(d)\n}\n'
+    P(REJECT, 'callee_stores', G(CH + C + SND + 'drain(ch, b)\nbump(c)', drain))
+    P(ACCEPT, 'callee_stores_unused', G(CH + C + 'bump(c)\n' + SND + 'drain(ch, b)', drain))
+    both = 'func swap(ch: shared Channel[shared Cell], c: shared Cell) -> shared Cell {\n    ch.send(c)\n    return ch.recv()\n}\n'
+    P(REJECT, 'callee_swaps', G(CH + C + 'val d = swap(ch, c)\nb.m.lock().set(d)\nbump(c)', both))
+    P(REJECT, 'callee_swaps_stored', G(CH + C + S + 'val d = swap(ch, c)\nbump(d)', both))
+    P(ACCEPT, 'callee_swaps_unused', G(CH + C + 'val d = swap(ch, c)\nb.m.lock().set(d)', both))
+    boxed = 'func boxed(ch: shared Channel[shared Cell]) -> shared Bx { return shared Bx(Mutex(ch.recv())) }\n'
+    far = 'func far(b: shared Channel[shared Bx]) {\n    val q: shared Bx = b.recv()\n    see(q)\n}\n'
+    bxs = dict(mk='val b = shared Channel[shared Bx](32)', see='far(b)')
+    P(REJECT, 'callee_gives_a_lock', G(CH + C + SND + 'val l = boxed(ch)\nb.send(l)\nbump(c)', boxed + far, sig='b: shared Channel[shared Bx]'), **bxs)
+    fwd = 'func fwd(a: shared Channel[shared Cell], z: shared Channel[shared Cell]) { z.send(a.recv()) }\n'
+    P(REJECT, 'callee_forwards', G(CH + 'val c2 = shared Channel[shared Cell](4)\n' + C + SND + 'fwd(ch, c2)\nval d = rcv(c2)\nb.m.lock().set(d)\nbump(c)', fwd))
+    keeps = 'object Kp {\n    var c: shared Cell\n    init(c: shared Cell) { self.c = c }\n}\nfunc drop_in(ch: shared Channel[shared Cell], k: shared Kp) { k.c = ch.recv() }\n'
+    P(REJECT, 'callee_fills', G(CH + C + SND + 'val k = shared Kp(shared Cell(0))\ndrop_in(ch, k)\nb.m.lock().set(k.c)\nbump(c)', keeps))
+    # Lists, and objects that have it.
+    ls = 'func put_all(ch: shared Channel[[shared Cell]], xs: [shared Cell]) { ch.send(xs.copy()) }\nfunc one(ch: shared Channel[[shared Cell]]) -> [shared Cell] { return ch.recv() }\n'
+    P(REJECT, 'lists', G('val ch = shared Channel[[shared Cell]](4)\n' + C + S + 'put_all(ch, [c])\nval d = one(ch)\nbump(d[0])', ls))
+    nd = 'func put_nd(ch: shared Channel[Nd], n: Nd) { ch.send(n) }\nfunc one(ch: shared Channel[Nd]) -> Nd { return ch.recv() }\n'
+    P(REJECT, 'nodes', G('val ch = shared Channel[Nd](4)\n' + C + S + 'put_nd(ch, Nd(c))\nval d = one(ch)\nbump(d.c)', nd))
+    mk = 'func put_nd(ch: shared Channel[Nd], c: shared Cell) { ch.send(Nd(c)) }\nfunc one(ch: shared Channel[Nd]) -> shared Cell {\n    val n: Nd = ch.recv()\n    return n.c\n}\n'
+    P(REJECT, 'node_of_the_callee', G('val ch = shared Channel[Nd](4)\n' + C + S + 'put_nd(ch, c)\nbump(one(ch))', mk))
+    opt = 'func maybe(ch: shared Channel[shared Cell]) -> shared Cell? { return ch.recv_or_stop() }\n'
+    P(REJECT, 'optional', G(CH + C + S + SND + 'val d = maybe(ch)\nif d != null { bump(d) }', opt))
+    # The channel gets a second name, or another thread.
+    P(REJECT, 'second_name', G(CH + 'val e = ch\n' + C + SND + 'val d = rcv(e)\nb.m.lock().set(d)\nbump(c)'))
+    P(REJECT, 'taken_by_a_task', G(CH + 'val u = spawn("u") {\n    b.m.lock().set(rcv(ch))\n    return 1\n}\n' + C + SND + 'bump(c)\nprintln("{await u}")'))
+    P(ACCEPT, 'taken_by_a_task_unused', G(CH + 'val u = spawn("u") {\n    b.m.lock().set(rcv(ch))\n    return 1\n}\n' + C + 'bump(c)\n' + SND + 'println("{await u}")'))
+    iface = '''interface Port { readonly func give(c: shared Cell) }
+object Po impl Port {
+    val q: shared Channel[shared Cell]
+    readonly func give(c: shared Cell) { self.q.send(c) }
+}
+func via(p: Port, c: shared Cell) { p.give(c) }
+'''
+    P(REJECT, 'interface', G(CH + 'val p: Port = Po(ch)\n' + C + 'via(p, c)\n' + RCV + 'b.m.lock().set(d)\nbump(c)', iface))
+
+
+def sent():
+    """`o` is sent by a function; a task takes it out and uses it."""
+    work = PRE + '''func work(ch: shared Channel[shared Cell]) {
+    val a = rcv(ch)
+    bump(a)
+}
+object Hub {
+    val q: shared Channel[shared Cell]
+    readonly func give(c: shared Cell) { self.q.send(c) }
+}
+func snd_all(ch: shared Channel[shared Cell], xs: [shared Cell]) { ch.send(xs[0]) }
+func snd_new(ch: shared Channel[shared Cell], c: shared Cell) { ch.send(shared Cell(c.v)) }
+'''
+
+    go = '''func go(o: shared Cell, ch: shared Channel[shared Cell]) {
+    snd(ch, o)
+    bump(o)
+}
+'''
+    go_before = '''func go_before(o: shared Cell, ch: shared Channel[shared Cell]) {
+    bump(o)
+    snd(ch, o)
+}
+'''
+
+    def M(into, name, *lines, pre=''):
+        into['sent.' + name] = own.HEAD + work + pre + 'func main() {\n    val ch = shared Channel[shared Cell](64)\n' + \
+            ''.join('    ' + s + '\n' for line in lines for s in line.split('\n')) + '}\n'
+    t = 'val t = spawn("t") {\n    for i in range(20) { work(ch) }\n    return 1\n}'
+    end = 'println("{await t}")'
+    more = 'for i in range(19) { snd(ch, shared Cell(i)) }'
+    o = 'val o = shared Cell(0)'
+    M(REJECT, 'used', o, 'snd(ch, o)', more, t, 'bump(o)', end)
+    M(REJECT, 'read', o, 'snd(ch, o)', more, t, 'println("{rd(o)}")', end)
+    M(REJECT, 'other_name', o, 'val p = o', 'snd(ch, o)', more, t, 'bump(p)', end)
+    M(REJECT, 'method', o, 'val h = Hub(ch)', 'h.give(o)', more, t, 'bump(o)', end)
+    M(REJECT, 'from_a_list', 'val xs = [shared Cell(0)]', 'snd(ch, xs[0])', more, t, 'bump(xs[0])', end)
+    M(REJECT, 'list', 'val xs = [shared Cell(0)]', 'snd_all(ch, xs)', more, t, 'bump(xs[0])', end)
+    M(REJECT, 'parameter', t, 'for i in range(20) { go(shared Cell(0), ch) }', end, pre=go)
+    M(REJECT, 'turns', o, t, 'for i in range(20) {\n    bump(o)\n    snd(ch, o)\n}', end)
+    M(ACCEPT, 'before', o, 'bump(o)', 'snd(ch, o)', more, t, end)
+    M(ACCEPT, 'parameter_before', t, 'for i in range(20) { go_before(shared Cell(0), ch) }', end, pre=go_before)
+    M(ACCEPT, 'turns_of_their_own', t, 'for i in range(20) {\n    val o = shared Cell(i)\n    bump(o)\n    snd(ch, o)\n}', end)
+    M(ACCEPT, 'made_there', 'val o = shared Cell(0)', t, 'for i in range(20) { snd(ch, shared Cell(i)) }', 'bump(o)', end)
+    M(ACCEPT, 'sent_a_new_one', o, 'snd_new(ch, o)', more, t, 'bump(o)', end)
+
+
+def filled():
+    """The lock `l` goes to the other thread, and `c` into the lock after it."""
+    mk = dict(mk='val b = shared Channel[shared Bx](32)')
+    sig = 'b: shared Channel[shared Bx]'
+    use = 'func usep(p: shared Channel[shared Bx]) {\n    val q: shared Bx = p.recv()\n    see(q)\n}\n'
+    give = 'func give(p: shared Channel[shared Bx], l: shared Bx) { p.send(l) }\n'
+    lk = 'val l = shared Bx(Mutex(shared Cell(0)))\n'
+    st, by = 'l.m.lock().set(c)\n', own.ST.replace('b', 'l')
+    deep = 'func next(p: shared Channel[shared Bx]) -> shared Bx { return p.recv() }\nfunc usep2(p: shared Channel[shared Bx]) { see(next(p)) }\n'
+    field = 'object Hb { val q: shared Channel[shared Bx] }\nfunc useh(h: shared Hb) { see(h.q.recv()) }\n'
+
+    def L(into, name, body, pre='', **kw):
+        P(into, 'filled.' + name, F(body, sig=kw.pop('sig', sig), pre=use + pre), **dict(dict(mk, see='usep(b)'), **kw))
+    L(REJECT, 'after', lk + C + 'b.send(l)\n' + st + 'bump(c)')
+    L(REJECT, 'before', lk + C + st + 'b.send(l)\nbump(c)')
+    L(REJECT, 'read', lk + C + 'b.send(l)\n' + st + 'println("{rd(c)}")')
+    L(REJECT, 'store_callee', lk + C + 'b.send(l)\nstole(l, c)\nbump(c)', own.ST.replace('store', 'stole'))
+    L(REJECT, 'send_callee', lk + C + 'give(b, l)\n' + st + 'bump(c)', give)
+    L(REJECT, 'taken_deep', lk + C + 'b.send(l)\n' + st + 'bump(c)', deep, see='usep2(b)')
+    L(REJECT, 'taken_from_a_field', lk + C + 'b.q.send(l)\n' + st + 'bump(c)', field, sig='b: shared Hb',
+      mk='val b = shared Hb(shared Channel[shared Bx](32))', see='useh(b)')
+    L(ACCEPT, 'used_first', lk + C + 'bump(c)\nb.send(l)\n' + st.strip())
+    L(ACCEPT, 'used_before_the_store', lk + C + 'b.send(l)\nbump(c)\n' + st.strip())
+    L(ACCEPT, 'under_the_guard', lk + C + 'b.send(l)\nval g = l.m.lock()\ng.set(c)\nbump(c)')
+
+
+def cells():
+    own.REJECT.clear()
+    own.ACCEPT.clear()
+    for part in (hops, passes, sent, filled):
+        part()
+    return [(want, name, text) for want, group in (('reject', REJECT), ('accept', ACCEPT), ('over', OVER)) for name, text in group.items()]
+
+
+if __name__ == '__main__':
+    runner.cells = cells
+    sys.exit(runner.main())

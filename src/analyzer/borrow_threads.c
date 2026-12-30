@@ -13872,7 +13872,7 @@ static bool stays_here_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
         const Iron_BorrowSummary *sum = d ? iron_borrow_summary_of(s->c->summaries, d) : NULL;
         /* (`ch.weak()` is another handle to it: #1405.) */
-        if (!d && mc && mc->object && is_named_object(node_type(mc->object), "Channel") && mc->method && strcmp(mc->method, "weak") != 0)
+        if (mc && mc->object && is_named_object(node_type(mc->object), "Channel") && mc->method && strcmp(mc->method, "weak") != 0)
             arrput(s->fine, mc->object);
         for (int i = 0; sum && i < sum->param_count; i++) {
             const Iron_Node *arg = arg_of_slot(s->c, n, i);
