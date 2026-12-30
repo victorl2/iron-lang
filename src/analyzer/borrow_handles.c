@@ -2182,6 +2182,15 @@ static bool is_function(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_FUNC;
 }
 
+/* `func() -> T` is given nothing by whoever calls it. */
+static bool takes_nothing(const Iron_Type *t) {
+    t = bare(t);
+    return t && t->kind == IRON_TYPE_FUNC && t->func.param_count == 0;
+}
+
+/* And `func() -> Void` gives nothing to whoever is given it. */
+static bool does_only(const Iron_Type *t) { return takes_nothing(t) && !given_back(t); }
+
 /* The summary comes from a text, which has no `given`. */
 static bool from_text(const Call *c) {
     return c->s && (c->s->declared || (c->decl && iron_origin_is_library_stub(c->decl->span.filename)));
@@ -2196,7 +2205,7 @@ static uint64_t given_to(const Call *c, ptrdiff_t i, ptrdiff_t f) {
 
 /* Does the callee give argument `i` to a function in argument `f`? */
 static bool gives(const Call *c, ptrdiff_t i, ptrdiff_t f) {
-    if (c->plain) return false;
+    if (c->plain || takes_nothing(type_of(c->args[f].expr)) || does_only(type_of(c->args[i].expr))) return false;
     /* `h.g(h.o)` in the callee: the function and the object are in one argument. */
     if (i == f) return says_received(c) && (iron_borrow_summary_param(c->s, c->args[i].slot)->given & slot_bit(c->args[f].slot)) != 0;
     if (says_received(c)) return (given_to(c, i, f) & slot_bit(c->args[f].slot)) != 0 || (!c->told && is_function(type_of(c->args[f].expr)));
@@ -2363,7 +2372,7 @@ static void give_functions(Handles *h, const FnParam *param, uint8_t does) {
 
 /* The same of the value `e`. */
 static void give(Handles *h, const FnParam *param, const Iron_Node *e) {
-    if (!h->own) return;
+    if (!h->own || takes_nothing(param_type(h, param->decl)) || does_only(type_of(e))) return;
     bool function = is_function(param_type(h, param->decl));
     begin(h, NULL);
     ask(h, e, ASK_ITSELF);
