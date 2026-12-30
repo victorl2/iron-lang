@@ -1555,10 +1555,16 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
             else report_nocopy_capture(ctx, &arr[ci], nc, NOCOPY_CAPTURE_CLOSURE, le->span);
         }
 
-        /* Readonly closures cannot capture mutable bindings. */
+        /* A local var belongs to this invocation, even when a nested
+         * lambda reaches it through another lambda's capture. A mutable
+         * parameter or a global still belongs to the caller or program. */
         if (ctx->readonly_context) {
             for (int ci = 0; ci < count; ci++) {
                 if (arr[ci].is_mutable) {
+                    const Iron_Node *decl = arr[ci].sym ? arr[ci].sym->decl_node : NULL;
+                    if (decl && decl->kind == IRON_NODE_VAR_DECL &&
+                        !((const Iron_VarDecl *)decl)->is_global)
+                        continue;
                     char cap_msg[256];
                     snprintf(cap_msg, sizeof(cap_msg),
                              "cannot capture mutable binding '%s' in readonly closure",
@@ -1566,7 +1572,7 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
                     iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
                                    IRON_ERR_READONLY_PARAM_MUTATION,
                                    le->span, cap_msg,
-                                   "a closure in a readonly method cannot capture a var binding: capture a val copy instead");
+                                   "a closure in a readonly method can only change a local var: capture a val copy instead");
                 }
             }
         }

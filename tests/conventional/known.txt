@@ -21,9 +21,6 @@ accept/closures/pub_callback_field.iron rejected:strict:E0280 #1835
 accept/objects/signal_factory.iron rejected:off:E0280 #1834
 accept/objects/signal_factory.iron rejected:on:E0280 #1834
 accept/objects/signal_factory.iron rejected:strict:E0280 #1834
-accept/closures/readonly_summaries.iron rejected:off:E0277 #1836
-accept/closures/readonly_summaries.iron rejected:on:E0277 #1836
-accept/closures/readonly_summaries.iron rejected:strict:E0277 #1836
 accept/enums/quote_cache.iron rejected:off:E0202 #1695
 accept/enums/quote_cache.iron rejected:on:E0202 #1695
 accept/enums/quote_cache.iron rejected:strict:E0202 #1695
