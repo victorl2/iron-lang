@@ -581,7 +581,7 @@ val _ = Music.play(bgm)
 
 Category: [Files](#files) · raylib: `struct FilePathList`
 
-Directory listing — count + path array. Returned by `Files.list` / `Files.list_ex`; remember to `Files.unload_list(list)`. `FilePathList.count(list)` is the number of paths and `FilePathList.get(list, index)` is one of them.<!-- unreleased --> Removed: `Files.load_dropped` returns `[String]`, and `IO.list_files` lists a directory.<!-- /unreleased -->
+Directory listing — count + path array. Returned by `Files.list` / `Files.list_ex`; remember to `Files.unload_list(list)`. `FilePathList.count(list)` is the number of paths and `FilePathList.get(list, index)` is one of them.<!-- unreleased --> Removed: `Files.load_dropped` returns `[String]`, and `IO.list_dir` lists a directory.<!-- /unreleased -->
 
 
 <!-- unreleased -->

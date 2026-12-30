@@ -46,5 +46,5 @@ func main() {
         Result.Ok(piece) -> { println("after-ctrl-z {piece}") }
         Result.Err(_) -> { println("after-ctrl-z error") }
     }
-    IO.delete_file(path).expect("the probe file is removed")
+    IO.remove(path).expect("the probe file is removed")
 }

@@ -32,6 +32,6 @@ func main() {
         again.push(FileHandle.open("iron_lh_b.txt", OpenMode.ReadWrite))
         println("reused: {fd_of(again[0]) == fds[0] and fd_of(again[1]) == fds[1]}")
     }
-    IO.delete_file("iron_lh_a.txt")
-    IO.delete_file("iron_lh_b.txt")
+    IO.remove("iron_lh_a.txt")
+    IO.remove("iron_lh_b.txt")
 }

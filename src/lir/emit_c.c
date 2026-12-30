@@ -21385,7 +21385,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                         strcmp(fn->value_table[fptr]->func_ref.func_name,
                                "__builtin_fill") == 0) {
                         /* Skip if revoked by escape analysis */
-                        if (hmgeti(ctx->opt_info->revoked_fill_ids, instr->id) < 0) {
+                        if (!instr->call.fill_requires_heap) {
                             hmput(sa_pre, instr->id, instr->id);
                         }
                     }
