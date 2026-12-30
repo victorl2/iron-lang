@@ -189,6 +189,17 @@ SPELLINGS = {
     "map_copy": "var m: Map[Int, Cp] = Map()\nm.put(1, Cp(1))\nval n = m.copy()",
     "tuple_copy": "val t = (Cp(1), 2)\nval u = t.copy()",
     "enum_copy": "val e = E.A(Cp(1))\nval f = e.copy()",
+    "field_of_new": "val d = In(Cp(1)).c",
+    "field_of_new_by_fields": "val d = Pl(Cp(1)).c",
+    "copy_field_of_new": "val d = Pl(Cp(1)).c.copy()",
+    "elem_of_new": "val d = [Cp(1)][0]",
+    "map_put": C + "var m: Map[Int, Cp] = Map()\nm.put(1, c)",
+    "push_field": "val h = Pl(Cp(1))\nvar xs: [Cp] = []\nxs.push(h.c)",
+    "store_new": "var h = Pl(Cp(1))\nvar g = Cp(2)\ng = Cp(3)",
+    "lent_field": "val h = Pl(Cp(1))\nval z = look(h.c)",
+    "shared_of": C + "val h = shared Pl(c)",
+    "iface_of_name": "val q = Square(1)\nval s: Shape = q",
+    "lambda_gives_back": C + "val f = func(x: Cp) -> Cp { return x }\nval d = f(c)",
 }
 
 # Where the lock is. `W` is the spelling.
@@ -217,6 +228,7 @@ KNOWN = {
     "enum_copy": ONLY_SOME,
     "match_bind": ALL,
     "filter": ALL,
+    "lambda_gives_back": ALL,
 }
 REFUSED = {
     # #4044: the function that gives a new object is taken to copy it.
