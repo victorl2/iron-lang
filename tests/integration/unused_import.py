@@ -1,4 +1,5 @@
 """An import serves every file of the package, but not the prelude (#1988)."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -45,3 +46,44 @@ with tempfile.TemporaryDirectory() as d:
     p = subprocess.run([sys.argv[2], "check"], cwd=root, text=True, capture_output=True)
     assert p.returncode == 0 and "unused import 'math'" not in p.stderr, p.stderr
     assert "unused import 'time'" in p.stderr, p.stderr
+
+    # A check of the files that changed knows what the others use: an import
+    # whose only use is in a file that did not change is no reason to check
+    # the whole package (check_ifaces.h, which Windows does not have).
+    if os.name != "nt":
+        files = {
+            "a": "import json\n\npub func one() -> Int { return 1 }\n",
+            "b": 'pub func known(x: String) -> Bool { return Json.parse(x).is_ok() }\n',
+            "c": 'pub func rest() { println("a file with nothing of the module in it") }\n',
+        }
+        env = dict(os.environ, IRON_BORROW_CACHE_MIN_FUNCS="0", IRON_CHECK_IFACES_TRACE="1")
+        env.pop("IRON_CHECK_IFACES", None)
+
+        def package(**change):
+            files.update(change)
+            (root / "all.iron").write_text("".join(
+                '// @file: "src/%s.iron" @line: 1 @lines: %d\n%s\n' % (n, t.count("\n") + 1, t)
+                for n, t in files.items()))
+            p = subprocess.run([sys.argv[1], "check", "--packed-source", "--borrow-check=on",
+                                "--borrow-cache-dir=" + str(root / "kept"), "all.iron"],
+                               cwd=root, env=env, text=True, capture_output=True)
+            assert p.returncode == 0, p.stderr
+            return p.stderr
+
+        said = package()
+        assert "check-ifaces: kept" in said and "W0611" not in said, said
+        said = package(a="import json\n\npub func one() -> Int { return 2 }\n")
+        assert "nothing to report" in said and "whole program" not in said, said
+        # What another version of the format kept is not read.
+        kept = root / "kept" / "ifaces-v1.bin"
+        old = kept.read_bytes()
+        assert old[:8] == b"IRIFACE3", old[:8]
+        kept.write_bytes(b"IRIFACE2" + old[8:])
+        said = package(a="import json\n\npub func one() -> Int { return 3 }\n")
+        assert "no interfaces are kept" in said and "W0611" not in said, said
+        # The last use goes from another file: reported, and by each check after.
+        for body in ("true", "false"):
+            said = package(b="pub func known(x: String) -> Bool { return %s }\n" % body)
+            assert said.count("unused import 'json'") == 1, said
+        said = package(b='pub func known(x: String) -> Bool { return Json.parse(x).is_err() }\n')
+        assert "W0611" not in said, said

@@ -2655,15 +2655,41 @@ static const char *prelude_file_module(const char *file) {
  * and patterns. The prelude's own dependencies do not count. */
 typedef struct {
     Iron_Scope *global;
-    bool used[sizeof k_import_modules / sizeof k_import_modules[0]];
+    uint64_t    used;       /* iron_module_bit of each */
 } ImportUses;
+
+_Static_assert(sizeof k_import_modules / sizeof k_import_modules[0] <= 65,
+               "one bit for each module");
+
+uint64_t iron_module_bit(const char *name, size_t len) {
+    for (int i = 0; k_import_modules[i]; i++)
+        if (strlen(k_import_modules[i]) == len && memcmp(k_import_modules[i], name, len) == 0)
+            return (uint64_t)1 << i;
+    return 0;
+}
+
+static _Thread_local struct {
+    bool            on, known;
+    Iron_ModuleUse *files;  /* stb_ds string map */
+} g_module_uses;
+
+void iron_module_uses_note(bool on) {
+    shfree(g_module_uses.files);
+    g_module_uses.files = NULL;
+    g_module_uses.known = false;
+    g_module_uses.on = on;
+}
+
+bool iron_module_uses(const Iron_ModuleUse **files, int *count) {
+    *files = g_module_uses.files;
+    *count = (int)shlen(g_module_uses.files);
+    return g_module_uses.known;
+}
 
 static void use_import(ImportUses *uses, const Iron_Symbol *sym) {
     if (!sym || !sym->decl_node || !in_prelude(sym->span.filename)) return;
     const char *module = prelude_file_module(sym->span.filename);
-    if (!module) return;
-    for (int i = 0; k_import_modules[i]; i++)
-        if (strcmp(k_import_modules[i], module) == 0) uses->used[i] = true;
+    if (module) uses->used |= iron_module_bit(module, strlen(module));
 }
 
 static void use_type(ImportUses *uses, const char *name) {
@@ -2729,11 +2755,34 @@ static bool visit_import_use(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
-static void warn_unused_imports(ResolveCtx *ctx, Iron_Program *program) {
-    if (ctx->diags->error_count || iron_stdlib_origin_classify(NULL) < 0) return;
+/* The modules the package names; noted for each file when that is asked. */
+static uint64_t modules_used(ResolveCtx *ctx, Iron_Program *program) {
     ImportUses uses = { .global = ctx->global_scope };
     Iron_Visitor visitor = { .ctx = &uses, .visit_node = visit_import_use };
-    bool scanned = false;
+    uint64_t all = 0;
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *user = program->decls[i];
+        if (!user || in_prelude(user->span.filename)) continue;
+        uses.used = 0;
+        iron_ast_walk(user, &visitor);
+        all |= uses.used;
+        if (!g_module_uses.on || !user->span.filename || !uses.used) continue;
+        if (!g_module_uses.files) sh_new_strdup(g_module_uses.files);
+        uint64_t before = shget(g_module_uses.files, user->span.filename);
+        shput(g_module_uses.files, user->span.filename, before | uses.used);
+    }
+    g_module_uses.known = g_module_uses.on;
+    return all;
+}
+
+static void warn_unused_imports(ResolveCtx *ctx, Iron_Program *program) {
+    iron_module_uses_note(g_module_uses.on);
+    if (ctx->diags->error_count || iron_stdlib_origin_classify(NULL) < 0) return;
+    bool scanned = g_module_uses.on;
+    uint64_t used = scanned ? modules_used(ctx, program) : 0;
+    /* A slice does not have every file: check_ifaces.c asks what the others
+     * use, and has the whole program checked when no file uses an import. */
+    if (iron_origin_in_slice()) return;
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *d = program->decls[i];
         if (!d || d->kind != IRON_NODE_IMPORT_DECL || iron_stdlib_origin_classify(d->span.filename) != 0)
@@ -2742,17 +2791,11 @@ static void warn_unused_imports(ResolveCtx *ctx, Iron_Program *program) {
         if (!imp->path || imp->alias) continue;
         /* A local import documents a dependency. Only these standard
          * modules require an import to make their declarations visible. */
-        int m = 0;
-        while (k_import_modules[m] && strcmp(k_import_modules[m], imp->path) != 0) m++;
-        if (!k_import_modules[m]) continue;
-        if (!scanned) {
-            for (int j = 0; j < program->decl_count; j++) {
-                Iron_Node *user = program->decls[j];
-                if (user && !in_prelude(user->span.filename)) iron_ast_walk(user, &visitor);
-            }
-            scanned = true;
-        }
-        if (uses.used[m]) continue;
+        uint64_t module = iron_module_bit(imp->path, strlen(imp->path));
+        if (!module) continue;
+        if (!scanned) used = modules_used(ctx, program);
+        scanned = true;
+        if (used & module) continue;
         char msg[128];
         snprintf(msg, sizeof(msg), "unused import '%s'", imp->path);
         iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_WARNING, IRON_WARN_UNUSED_IMPORT,
