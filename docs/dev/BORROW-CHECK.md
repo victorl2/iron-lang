@@ -1858,6 +1858,11 @@ like a disagreement with the run time, and the counts are in
 - A global handed to a `var` parameter counts as written. A named
   function passed as a value contributes its globals, shared list types
   and tasks to the summary of the function that passes it.
+- A native method of the library that is neither `readonly` nor `pure` and
+  declares no summary changes its object (#2453). Of those, the programs
+  the model reads call one: `free()` of a `Box`. (`is_null()` is
+  `readonly`, `unwrap()` declares a summary.) A function that calls it on a
+  parameter, or passes the parameter to one that does, `changes` it.
 - `detaches`: a task handle is `running` from its spawn until an
   `await` of it in the same body (the function's, a lambda's or a task's)
   and `lost` when its spawn runs again while it may still be running.
@@ -12379,14 +12384,91 @@ the walk and the record above did not reach.
   ended. A write inside the bounds that meets no entry remembers the bytes
   around it that are free (`s_gap_lo`), so a loop that writes beside a
   value with many inner lists searches once.
-- **Left: a lock and an atomic (#3098).** Who takes a lock does not wait
-  for a certain other holder, so whether the write was before or after is a
-  matter of speed, and so would be the stop. The cells `gap_task_lock_*`
-  and `gap_task_atomic_*` hold it.
+- **A lock and an atomic (#3098).** Who takes a lock does not wait for a
+  certain other holder, so whether the write was before or after is a
+  matter of speed, and so would be the stop. The operation is given a copy
+  instead.
+  - **Where.** `iron_lir_order_compute` (`shared_change.c`) says of every
+    function whether it, or what it calls, may take a lock or load an
+    atomic. A function value, the dispatcher of an interface method and an
+    `extern` function count (`ORDER_UNSEEN`); a native of the standard
+    library is known and does not. A wait for a task, a message or a pool
+    (`ORDER_FOLLOWED`) counts in a program that has a lock or an atomic:
+    the task waited for may have been let on by one, and the record would
+    not know (`order_handed_on_*`). A request to stop a task (`cancel`,
+    `await_within`, `all` and `race` of a `TaskGroup`) is an atomic, and
+    what notices one is a load of it: `Tasks.cancelled()`, the two
+    `_or_stop` of a channel, a sleep, a wait of the network libraries
+    (`native_notices_cancel`; a native that comes to end early for a request
+    belongs in that list). A program with a request and nothing that
+    notices it orders nothing by it. The prelude and the imported modules
+    are in the module whether they are used or not, so a function of the
+    standard library counts only where a function of the program reaches it
+    (`program_orders_unseen`): by its name, as the body of a task or of a
+    function value one of them makes, or as a hook or an interface method
+    of a type one of them uses (`iron_lir_type_use_runs`). A lock in a
+    library that is imported and not used changes nothing
+    (`unused_code.py`, `test_ml_prune_parity`). A release, a copy, a table and a text
+    that may run code of a value count where any `drop`, `copy`, `hash`,
+    `equals` or `to_string` the program can run counts; so do the end of a `Box`,
+    a lock and a channel, `set` and `get` of a guard and an assignment in a
+    list of interface values, by what they hold (`native_ends_element`). The table is empty for a
+    program that starts no task, or has no lock, no atomic and no `extern`
+    function; a library build and a program that uses one take everything
+    to be there, so a value lent across that boundary is copied where one
+    build would stop (`*_lent_list_copied*.iron`).
+  - **How.** `copy_lent_where_ordered` (`lir_optimize.c`, the first pass of
+    `iron_lir_prune_stack_scopes`) walks from each keep to its ends. Where
+    something between counts, the keep and its ends get
+    `call.lent_copies`, and the operation reads the slot. The passes that
+    prune pins and holds leave such a keep alone, and
+    `emit_prescan_lent_ranges` counts it only for a block it leaves shared
+    (below), which is pinned and recorded.
+  - **The variable of a loop over an array** of fixed size or a bounded
+    vector, and a part of it, is kept for a call as an element of a list is
+    (`operand_of_pinned_copy`, `hir_to_lir.c`). The loop pins the buffers
+    of the array and no operand was kept beside that, so there was nothing
+    to copy; and a function of the program that wrote the array itself was
+    not stopped either: the callee read `703` where the loop over a list
+    stopped (`around_named_in_*_loop*`, `order_array_loops`).
+  - **The copy** (`emit_lent_copy_value`) is made of bytes, block by block:
+    `<T>_lent_copy` and `<T>_lent_uncopy` for each object, interface, enum
+    and list of interface values, written on first use. Counted parts are
+    retained. No `copy` and no `drop` block runs. A block whose elements
+    are or hold a file, an object with a `drop` block or one declared
+    `nocopy` stays shared, pinned and recorded (`lent_block_shared`): only the code
+    of such an object knows what it owns, and a copy of its bytes would
+    keep nothing alive. One that lies in the bytes of the value, or in the
+    cell of a large implementor, is guarded against its release as for a
+    value that is shared (`emit_type_lent_code`). A lock and a channel are
+    counted by the copy and need no guard.
+  - **Written by the callee.** A parameter given by value is read-only but
+    for what a pointer reaches: `v.b.unwrap().n += 1`, `Ptr.of(v.xs[0])`, a
+    list handed to an `extern` function. That write is the caller's to see,
+    and a pointer that is kept has to stay good, so a value that owns such
+    an element or cell is lent, with its record, when a function the
+    operation hands it to does it (`lent_blocks_written`,
+    `iron_lir_lent_written_inside`; a function value, a method of an
+    interface and an `extern` function may run any). The write of the callee
+    then stops as in a program without a lock, and what a lock orders in
+    that value is not seen. A function of a library is not looked into.
+  - **Not copied:** an operation whose result or `var` argument may hold a
+    pointer or a view (it may give back a place inside the value), the
+    subject of a match, the round of a loop and an enum held by its place.
+    A list, a map or a set given on its own (`$hold_pin`, `__hash.pin`) is
+    lent and not read by value (manual 6.4): copying it would hide what the
+    callee, or a function it is given, writes there, and only in programs
+    that hold a lock somewhere (`walks_arm.iron` of
+    `library_iface_elements` caught that).
+  - The cells `order_` hold it: the lock by 28 kinds of value and 7 ways
+    the value is given, and the other ways to order the two by four kinds;
+    all must run and read the value as it was
+    (`test_lent_ordered_matrix`, `test_lent_ordered_memcheck`;
+    `lent_ordered_fuzz` does the same for values of random types).
 - **The gate.** The cells `table_` (13 kinds of map by place and way: 273
   must stop, 234 must run; `test_lent_table_written_matrix` runs one in
-  four), `task_` (38 ways by three kinds of memory: 84 must stop, 30 must
-  run; two more ways are held by #3098) and `lock_` of the same matrix.
+  four), `task_` (47 ways by three kinds of memory: 99 must stop, 42 must
+  run) and `lock_` of the same matrix.
 
 
 **An object converted to an interface at the call (#2572).** An object of

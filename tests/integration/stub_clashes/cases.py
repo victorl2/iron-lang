@@ -192,7 +192,9 @@ pub func reads_first(v: View[String]) {
 
 OK, NO = 'ok', 'E0377'
 # One element more fits in the buffer the list has: the loop goes on.
-RUNS = {'loop_calls_grows'}
+# And a value given to a call into a library is copied, since neither side
+# sees whether the other takes a lock (#3098): the call reads it as it was.
+RUNS = {'loop_calls_grows', 'view_by_value', 'view_by_value_calls_named', 'view_by_value_calls_lambda'}
 # name: (declarations, body of main, with the checker off, with the checker on)
 CASES = {
     # A loop: it stops at run time, so only the checker says it before.

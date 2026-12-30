@@ -29,10 +29,12 @@
 # after a method changed them, and one is stopped where the one-source
 # build runs.
 #
-# Four programs stop, as they do within one build: wares_stops_pop.iron by
-# the pin of the loop, and the three *_stops_lent_list*.iron because a
-# method writes inside the list of a value that a call on the other side
-# of the boundary reads by value (#2384).
+# One program stops, as it does within one build: wares_stops_pop.iron, by
+# the pin of the loop. In the three *_lent_list_copied*.iron a method writes
+# inside the list of a value that a call on the other side of the boundary
+# reads by value. Within one build that stops (#2384); neither side sees
+# whether the other takes a lock, so here the call is given a copy and
+# reads the value as it was (#3098).
 # Usage: library_iface_elements_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -86,15 +88,6 @@ for f in "${src}"/*.iron; do
             wares_stops_pop)
                 stop='list changed while a pointer to one of its elements is in use'
                 before='L:name number 1 long enough for the heap\n' ;;
-            wares_stops_lent_list)
-                stop='a value that is in use was changed'
-                before='L:name number 1 long enough for the heap\nL:name number 1 long enough for the heap\nM:name number 2 long enough for the heap 10 3\n' ;;
-            walks_stops_lent_list)
-                stop='a value that is in use was changed'
-                before='L:name number 1 long enough for the heap\n' ;;
-            walks_stops_lent_list_by_the_library)
-                stop='a value that is in use was changed'
-                before='' ;;
             *) fail "a program that stops has no expectation here: ${f}" ;;
             esac
             [ "${rc}" -ne 0 ] && [ "${rc}" -ne 77 ] ||
@@ -116,6 +109,6 @@ for f in "${src}"/*.iron; do
     ran=$((ran + 1))
 done
 [ "${ran}" -ge 20 ] || fail "only ${ran} programs found"
-[ "${stopped_runs}" -eq 16 ] || fail "${stopped_runs} runs of the four programs that stop, 16 expected"
+[ "${stopped_runs}" -eq 4 ] || fail "${stopped_runs} runs of the program that stops, 4 expected"
 
-echo "library_iface_elements_memcheck OK (${ran} programs that read an element on one side of a library boundary while the other side changes it: 16 run clean in four builds, 4 stop as within one build)"
+echo "library_iface_elements_memcheck OK (${ran} programs that read an element on one side of a library boundary while the other side changes it: 19 run clean in four builds, 1 stops as within one build)"
