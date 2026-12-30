@@ -29,6 +29,12 @@
  * field a handle was stored in is kept for the first field below a local
  * and for an object made of its fields; elsewhere it is not.
  *
+ * A read through a handle is followed the same way (#3852). With it goes
+ * the way from the value asked about to the handle that is read
+ * (`Handles.way`), so that a summary says which of the handles in a
+ * parameter, or in a global, the function reads through and which it
+ * leaves alone. Where the way is lost, the name of the object is kept.
+ *
  * A lock, a channel or an atomic orders its users: what comes out of one is
  * not followed, as a global that is one is not listed (I4). */
 
@@ -46,6 +52,7 @@
 #include "vendor/stb_ds.h"
 
 #include <limits.h>
+#include <stdio.h>
 #include <string.h>
 
 /* ── What a local may hold ───────────────────────────────────────────────── */
@@ -75,7 +82,14 @@ typedef struct { const Iron_Node *key; Value *value; } ValueMap;
 typedef struct { const Iron_Type *key; bool value; } TypeMemo;
 
 typedef enum { ASK_ITSELF, ASK_WITHIN, ASK_STORAGE } Ask;
-typedef struct { const Iron_Node *decl; const char *name; const char *field; int ask; int seq; } SeenKey;
+typedef struct {
+    const Iron_Node *decl;
+    const char      *name, *field;
+    const char      *way;
+    int              ask, seq;
+    const void      *object;        /* of READ_ALL: whose reads the question is for */
+    const char      *object_name;
+} SeenKey;
 typedef struct { SeenKey key; int value; } SeenMap;
 
 /* Where a handle came from. */
@@ -83,7 +97,11 @@ typedef struct {
     int                      slot;     /* a parameter, or -1: a global */
     uint8_t                  shared;   /* of a parameter: IRON_BORROW_SHARED_*, 0 for its own storage */
     const Iron_BorrowGlobal *global;
+    const char              *way;      /* of a read: from the parameter to the handle */
 } Origin;
+
+typedef struct { char *key; int value; } WayMap;
+typedef struct { const Iron_Node *key; int value; } DeclSet;
 
 typedef struct {
     const Iron_Node            *decl;
@@ -108,6 +126,23 @@ typedef struct {
     int                         now;     /* where the question is asked; NOWHERE: order is not looked at */
     int                         asked;   /* the same, of the value being read */
     const Iron_Node            *at;      /* the write being looked at */
+    /* Of a read: from the value being asked about to the handle that is
+     * read, as in a summary (`shared_reads`). NULL: a write, or what is
+     * handed on. The strings are the keys of `ways`, one of each. */
+    const char                 *way;
+    bool                        of_function;  /* asked is what a function value returns */
+    WayMap                     *ways;    /* stb_ds */
+    const char                 *object_name;  /* of the object read; "" when it is not known */
+    /* A read is asked with the order of the statements for as long as the
+     * reads of the function have not met this many bindings together. After
+     * that the order is left out, which only finds more, and what one read
+     * has met is not met again by the next. */
+#define READ_STEPS_MAX 20000
+    int                         read_steps;
+    SeenMap                    *seen_all;    /* stb_ds */
+    /* The locals that may hold something of a parameter or a global: what
+     * is read through any other is an object made here. */
+    DeclSet                    *given;   /* stb_ds */
     bool                        changed;
 } Handles;
 
@@ -154,6 +189,8 @@ static bool orders(const Iron_Type *t) {
  * function value captured is not: the body of a lambda is read where it is
  * written. */
 static bool carries(Handles *h, const Iron_Type *t) {
+    /* Of a read: a function value leads to what it returns. */
+    while (h->way && bare(t) && bare(t)->kind == IRON_TYPE_FUNC) t = bare(t)->func.return_type;
     if (!t) return false;
     ptrdiff_t at = hmgeti(h->carries, t);
     if (at < 0) {
@@ -163,6 +200,86 @@ static bool carries(Handles *h, const Iron_Type *t) {
         at = hmgeti(h->carries, t);
     }
     return h->carries[at].value && (!h->object || iron_borrow_type_may_hold(t, h->object));
+}
+
+/* ── The way to a handle that is read ────────────────────────────────────── */
+
+static const char *way_of(Handles *h, const char *text) {
+    if (!h->ways) sh_new_strdup(h->ways);
+    ptrdiff_t at = shgeti(h->ways, text);
+    if (at < 0) {
+        shput(h->ways, text, 1);
+        at = shgeti(h->ways, text);
+    }
+    return h->ways[at].key;
+}
+
+/* What is asked about next holds the handle somewhere. */
+static void way_any(Handles *h) {
+    if (!h->way) return;
+    char text[160];
+    int n = snprintf(text, sizeof(text), "*%s", h->object_name);
+    h->way = way_of(h, n < (int)sizeof(text) ? text : IRON_BORROW_ANY_FIELD);
+}
+
+/* What is asked about next is the value `step` is a part of. */
+static void way_in(Handles *h, const char *step) {
+    if (!h->way) return;
+    char text[400];
+    const char *way = h->way;
+    int steps = 1;
+    for (const char *p = way; *p; p++) steps += *p == '.';
+    if (steps >= IRON_BORROW_READ_STEPS) {
+        /* Only what the first steps say is kept. */
+        const char *old = h->way;
+        way_any(h);
+        const char *star = h->way;
+        const char *end = old;
+        for (int k = 0; *end && k < IRON_BORROW_READ_STEPS - 2; k++) end += strcspn(end, ".") + 1;
+        int n = snprintf(text, sizeof(text), "%s.%.*s%s", step ? step : "", (int)(end - old), old, star);
+        h->way = step && *step && n < (int)sizeof(text) ? way_of(h, text) : star;
+        return;
+    }
+    int n = snprintf(text, sizeof(text), *way ? "%s.%s" : "%s", step ? step : "", way);
+    if (step && *step && n < (int)sizeof(text)) h->way = way_of(h, text);
+    else way_any(h);
+}
+
+/* `h.value` is the object of the handle, not a field of it. */
+static bool is_whole_object(const Iron_FieldAccess *fa) {
+    const Iron_Type *t = type_of((const Iron_Node *)fa);
+    return is_handle(type_of(fa->object)) && fa->field && strcmp(fa->field, "value") == 0 && t &&
+           iron_type_equals(bare(t), behind(type_of(fa->object)));
+}
+
+const char *iron_borrow_object_name(const Iron_Type *t) {
+    t = bare(t);
+    if (t && t->kind == IRON_TYPE_ARRAY) return IRON_BORROW_READ_ITEM;
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name ? t->object.decl->name : "";
+}
+
+const Iron_Type *iron_borrow_way_type(const Iron_Type *t, const char *way) {
+    while (*way) {
+        size_t n = strcspn(way, ".");
+        const Iron_Type *in = bare(t), *next = NULL;
+        while (in && (is_handle(in) || in->kind == IRON_TYPE_PTR)) in = is_handle(in) ? behind(in) : bare(in->ptr.pointee);
+        if (!in || *way == '*') return NULL;
+        if (strncmp(way, IRON_BORROW_READ_ITEM, n) == 0) {
+            next = in->kind == IRON_TYPE_ARRAY ? in->array.elem : in->kind == IRON_TYPE_VIEW ? in->view.elem : NULL;
+        } else if (in->kind == IRON_TYPE_OBJECT && in->object.decl && !in->object.elem && !in->object.elem2) {
+            const Iron_ObjectDecl *od = in->object.decl;
+            for (int i = 0; i < od->field_count && !next; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                if (f && f->name && strlen(f->name) == n && strncmp(f->name, way, n) == 0)
+                    next = f->resolved_type ? f->resolved_type : f->field_type_cached;
+            }
+        }
+        if (!next || (bare(next) && bare(next)->kind == IRON_TYPE_GENERIC_PARAM)) return NULL;
+        t = next;
+        way += n;
+        if (*way == '.') way++;
+    }
+    return t;
 }
 
 /* ── Calls ───────────────────────────────────────────────────────────────── */
@@ -658,11 +775,13 @@ static void spread(Handles *h) {
 static void ask(Handles *h, const Iron_Node *e, Ask what);
 
 static void found(Handles *h, Origin o) {
+    o.way = h->way;
     for (ptrdiff_t i = 0; i < arrlen(h->found); i++) {
         Origin *f = &h->found[i];
         if (f->slot != o.slot) continue;
-        if (o.slot >= 0 ? f->shared == o.shared
-                        : f->global->decl == o.global->decl && strcmp(f->global->name, o.global->name) == 0)
+        if (o.slot >= 0 ? f->shared == o.shared && f->way == o.way
+                        : f->way == o.way && f->global->decl == o.global->decl &&
+                              strcmp(f->global->name, o.global->name) == 0)
             return;
     }
     arrput(h->found, o);
@@ -703,8 +822,17 @@ static bool first_time(Handles *h, const Iron_Node *decl, const char *name, cons
     k.decl = decl;
     k.name = name;
     k.field = field;
-    k.ask = (int)what;
+    k.way = h->way;
+    k.ask = (int)what + (h->of_function ? 16 : 0);
     k.seq = h->asked;
+    if (h->way && h->read_steps >= READ_STEPS_MAX) {
+        k.object = h->object;
+        k.object_name = h->object_name;
+        if (hmgeti(h->seen_all, k) >= 0) return false;
+        hmput(h->seen_all, k, 1);
+        return true;
+    }
+    if (h->way) h->read_steps++;
     if (hmgeti(h->seen, k) >= 0) return false;
     hmput(h->seen, k, 1);
     return true;
@@ -728,11 +856,15 @@ static void ask_values(Handles *h, const Iron_Node *decl, const char *name, cons
             continue;
         }
         int asked = h->asked;
+        const char *way = h->way;
         if (asked != NOWHERE) h->asked = v.seq;
+        if (v.how == VALUE_PART && decl->kind == IRON_NODE_FOR) way_in(h, IRON_BORROW_READ_ITEM);
+        else if (v.how != VALUE_WHOLE || v.global) way_any(h);
         if (v.global) found(h, (Origin){ .slot = -1, .global = v.global });
         else if (field && v.how == VALUE_WHOLE) ask_field(h, v.expr, field, what);
         else ask(h, v.expr, v.how == VALUE_WHOLE ? what : ASK_WITHIN);
         h->asked = asked;
+        h->way = way;
     }
 }
 
@@ -760,6 +892,8 @@ static void ask_field(Handles *h, const Iron_Node *object, const char *field, As
         Call c;
         call_of(h, e, &c);
         bool told = c.told && iron_borrow_summary_self_slot(c.s) == 0;
+        const char *way = h->way;
+        if (told) way_any(h);
         for (ptrdiff_t i = 0; told && i < arrlen(c.args); i++) {
             const Iron_BorrowParamSummary *p = iron_borrow_summary_param(c.s, c.args[i].slot);
             if ((p->hands & slot_bit(0)) &&
@@ -769,10 +903,22 @@ static void ask_field(Handles *h, const Iron_Node *object, const char *field, As
         for (int g = 0; told && g < c.s->handed_global_count; g++)
             if (c.s->handed_globals[g].hands & slot_bit(0))
                 found(h, (Origin){ .slot = -1, .global = &c.s->handed_globals[g] });
+        h->way = way;
         arrfree(c.args);
         if (told) return;
     }
     ask(h, object, ASK_WITHIN);
+}
+
+/* The globals whose handles a function with the summary `s` gives back, in
+ * one of the places `where`. Which handle of the global it is, is not said. */
+static void handed_out(Handles *h, const Iron_BorrowSummary *s, uint64_t where) {
+    const char *way = h->way;
+    way_any(h);
+    for (int g = 0; s && g < s->handed_global_count; g++)
+        if (s->handed_globals[g].hands & where)
+            found(h, (Origin){ .slot = -1, .global = &s->handed_globals[g] });
+    h->way = way;
 }
 
 /* The binding `sym` names. `what` is ASK_STORAGE only for a pointer or a
@@ -780,11 +926,17 @@ static void ask_field(Handles *h, const Iron_Node *object, const char *field, As
 static void ask_binding(Handles *h, const Iron_Symbol *sym, const Iron_Type *t, Ask what) {
     const Iron_Node *d = sym->decl_node;
     if (!d) return;
+    if (d->kind == IRON_NODE_FUNC_DECL) {
+        if (h->way) handed_out(h, iron_borrow_summary_of(h->table, d), IRON_BORROW_HANDS_RESULT | IRON_BORROW_HANDS_IN_RESULT);
+        return;
+    }
     if (is_global(d)) {
         found_global(h, sym);
         return;
     }
     int slot = d->kind == IRON_NODE_PARAM || d == h->decl ? slot_of(h, sym) : -1;
+    /* What a function that was given returns is the caller's to say. */
+    if (slot >= 0 && h->of_function) return;
     ptrdiff_t given = slot >= 0 ? hmgeti(h->values, d) : -1;
     if (slot >= 0 && (given < 0 || holds_at(h, h->values[given].value, sym->name, NOWHERE, h->asked)))
         found(h, (Origin){ .slot = slot,
@@ -812,7 +964,10 @@ static void ask_place(Handles *h, const Iron_Node *e, bool renamed) {
                 const Iron_Symbol *sym = in->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)in)->resolved_sym : NULL;
                 bool direct = sym && (is_global(sym->decl_node) ||
                                       (is_pointer(type_of(in)) && slot_of(h, sym) >= 0));
+                const char *way = h->way;
+                if (way && *way) way_any(h);
                 if (!direct || renamed) ask(h, in, is_handle(type_of(in)) ? ASK_ITSELF : ASK_STORAGE);
+                h->way = way;
                 return;
             }
             e = in;
@@ -871,6 +1026,7 @@ static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
     }
     Call c;
     call_of(h, n, &c);
+    const char *way = h->way;
     if (c.recv && orders(type_of(c.recv))) {
         arrfree(c.args);
         return;
@@ -893,13 +1049,18 @@ static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
                 if (what == ASK_STORAGE) ask_storage(h, c.args[i].expr, true);
                 else ask(h, c.args[i].expr, what);
             }
+            way_any(h);
             if (!makes && (hands & IRON_BORROW_HANDS_OUT_OF)) ask(h, c.args[i].expr, ASK_WITHIN);
             if ((hands & within) && any) ask(h, c.args[i].expr, ASK_WITHIN);
+            h->way = way;
         }
-        for (int g = 0; g < c.s->handed_global_count; g++)
-            if ((c.s->handed_globals[g].hands & itself) ||
-                ((c.s->handed_globals[g].hands & within) && any))
-                found(h, (Origin){ .slot = -1, .global = &c.s->handed_globals[g] });
+        handed_out(h, c.s, itself | (any ? within : 0));
+        /* `run(func() -> shared Cell { return q }).n` */
+        way_any(h);
+        for (ptrdiff_t i = 0; h->way && i < arrlen(c.args); i++) {
+            const Iron_Type *t = bare(type_of(c.args[i].expr));
+            if (t && t->kind == IRON_TYPE_FUNC) ask(h, c.args[i].expr, ASK_WITHIN);
+        }
     } else if (mc && c.recv && !c.decl && is_handle(type_of(c.recv)) && same_object_method(mc->method)) {
         ask(h, c.recv, what);
     } else if (what == ASK_STORAGE && c.recv) {
@@ -908,13 +1069,34 @@ static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
     } else {
         /* Built in, or not Iron: what comes out is some part of what goes
          * in. */
+        way_any(h);
         for (ptrdiff_t i = 0; i < arrlen(c.args); i++) ask(h, c.args[i].expr, ASK_WITHIN);
+        /* `F()` of a function value: what that returns. */
+        if (h->way && n->kind == IRON_NODE_CALL && !c.decl) ask(h, ((const Iron_CallExpr *)n)->callee, ASK_WITHIN);
     }
+    h->way = way;
     arrfree(c.args);
 }
 
+static void ask_value(Handles *h, const Iron_Node *e, Ask what);
+
 static void ask(Handles *h, const Iron_Node *e, Ask what) {
     if (!e) return;
+    bool of_function = h->of_function;
+    if (e->kind == IRON_NODE_LAMBDA) {
+        /* Of a function value: what it returns. */
+        if (!h->way || !carries(h, type_of(e))) return;
+        h->of_function = false;
+        ask_values(h, e, NULL, NULL, ASK_WITHIN);
+    } else {
+        if (h->way && e->kind != IRON_NODE_SPAWN && bare(type_of(e)) && bare(type_of(e))->kind == IRON_TYPE_FUNC)
+            h->of_function = true;
+        ask_value(h, e, what);
+    }
+    h->of_function = of_function;
+}
+
+static void ask_value(Handles *h, const Iron_Node *e, Ask what) {
     if (e->kind == IRON_NODE_SPAWN) {
         /* `val t = spawn ...`: what the task returned. */
         ask_values(h, e, NULL, NULL, what);
@@ -931,17 +1113,35 @@ static void ask(Handles *h, const Iron_Node *e, Ask what) {
             if (sym) ask_binding(h, sym, type_of(e), what);
             return;
         }
-        case IRON_NODE_FIELD_ACCESS:
-            ask_field(h, ((const Iron_FieldAccess *)e)->object, ((const Iron_FieldAccess *)e)->field, what);
+        case IRON_NODE_FIELD_ACCESS: {
+            const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
+            if (h->way && is_whole_object(fa)) {
+                ask(h, fa->object, ASK_WITHIN);
+                return;
+            }
+            const char *way = h->way;
+            way_in(h, fa->field);
+            ask_field(h, fa->object, fa->field, what);
+            h->way = way;
             return;
-        case IRON_NODE_INDEX:        ask(h, ((const Iron_IndexExpr *)e)->object, ASK_WITHIN); return;
+        }
+        case IRON_NODE_INDEX: {
+            const char *way = h->way;
+            way_in(h, IRON_BORROW_READ_ITEM);
+            ask(h, ((const Iron_IndexExpr *)e)->object, ASK_WITHIN);
+            h->way = way;
+            return;
+        }
         case IRON_NODE_SLICE:        ask(h, ((const Iron_SliceExpr *)e)->object, what); return;
         case IRON_NODE_UNARY: {
             const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)e;
+            const char *way = h->way;
+            if (u->op != (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) way_any(h);
             if (u->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS && what != ASK_ITSELF)
                 ask_storage(h, u->operand, true);
             if (what != ASK_STORAGE)
                 ask(h, u->operand, u->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS ? what : ASK_WITHIN);
+            h->way = way;
             return;
         }
         case IRON_NODE_BINARY:
@@ -975,14 +1175,22 @@ static void ask(Handles *h, const Iron_Node *e, Ask what) {
         case IRON_NODE_HEAP:
             if (what == ASK_WITHIN) ask(h, ((const Iron_HeapExpr *)e)->inner, what);
             return;
-        case IRON_NODE_ARRAY_LIT:
+        case IRON_NODE_ARRAY_LIT: {
+            const char *way = h->way;
+            way_any(h);
             for (int i = 0; what == ASK_WITHIN && i < ((const Iron_ArrayLit *)e)->element_count; i++)
                 ask(h, ((const Iron_ArrayLit *)e)->elements[i], what);
+            h->way = way;
             return;
-        case IRON_NODE_ENUM_CONSTRUCT:
+        }
+        case IRON_NODE_ENUM_CONSTRUCT: {
+            const char *way = h->way;
+            way_any(h);
             for (int i = 0; what == ASK_WITHIN && i < ((const Iron_EnumConstruct *)e)->arg_count; i++)
                 ask(h, ((const Iron_EnumConstruct *)e)->args[i], what);
+            h->way = way;
             return;
+        }
         default:
             return;
     }
@@ -1133,6 +1341,214 @@ static void call_writes(Handles *h, const Iron_Node *n) {
     arrfree(c.args);
 }
 
+/* ── Reads ───────────────────────────────────────────────────────────────── */
+
+/* May the value of `e` hold something of a parameter or a global? What a
+ * closure or a task gives is not looked at. */
+typedef struct { const Handles *h; bool given; } Given;
+
+static bool given_visit(Iron_Visitor *v, Iron_Node *n) {
+    Given *g = v->ctx;
+    if (g->given) return false;
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) g->given = true;
+    const Iron_Node *d = NULL;
+    if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+        d = sym && sym->sym_kind != IRON_SYM_TYPE && sym->sym_kind != IRON_SYM_FUNCTION ? sym->decl_node : NULL;
+        if (sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node) {
+            /* `xs.map(pick)`, where `pick` gives back a handle of a global. */
+            const Iron_BorrowSummary *s = iron_borrow_summary_of(g->h->table, sym->decl_node);
+            g->given = g->given || (s && s->handed_global_count);
+        }
+        g->given = g->given || (d && (is_global(d) || d == g->h->decl || d->kind == IRON_NODE_PARAM ||
+                                      hmgeti(((Handles *)g->h)->given, d) >= 0));
+    } else if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT) {
+        const Iron_Node *f = iron_borrow_call_target(g->h->table, n);
+        const Iron_BorrowSummary *s = f ? iron_borrow_summary_of(g->h->table, f) : NULL;
+        g->given = g->given || (s && s->handed_global_count) || iron_borrow_value_call(g->h->table, n, NULL);
+    }
+    return !g->given;
+}
+
+static bool is_given(const Handles *h, const Iron_Node *e) {
+    Given g = { h, false };
+    Iron_Visitor v = { &g, given_visit, NULL };
+    if (e) iron_ast_walk((Iron_Node *)e, &v);
+    return g.given;
+}
+
+static void given_locals(Handles *h) {
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (ptrdiff_t i = 0; i < hmlen(h->values); i++) {
+            if (hmgeti(h->given, h->values[i].key) >= 0) continue;
+            bool yes = false;
+            for (ptrdiff_t k = 0; !yes && k < arrlen(h->values[i].value); k++) {
+                const Value *v = &h->values[i].value[k];
+                yes = v->global || is_given(h, v->expr);
+            }
+            if (yes) {
+                hmput(h->given, h->values[i].key, 1);
+                grew = true;
+            }
+        }
+    }
+}
+
+/* What `e` holds on the way `way` is read, for the parameters and the
+ * globals it came from. */
+static void read_way(Handles *h, const Iron_Node *e, const char *way) {
+    const Iron_Type *t = type_of(e);
+    bool own = *way == '\0';
+    if ((own && !is_handle(t) && !is_pointer(t)) || !is_given(h, e)) return;
+    const char *star = strchr(way, '*');
+    const Iron_Type *to = star ? NULL : iron_borrow_way_type(t, way);
+    begin(h, object_behind(to));
+    h->object_name = way_of(h, star ? star + 1 : is_handle(to) ? iron_borrow_object_name(behind(to)) : "");
+    if (h->read_steps >= READ_STEPS_MAX) h->now = h->asked = NOWHERE;
+    h->way = way_of(h, way);
+    /* `m.n` of a local: what is in its field `m`. */
+    size_t n = strcspn(way, ".");
+    if (own) {
+        ask(h, e, is_handle(t) ? ASK_ITSELF : ASK_STORAGE);
+    } else if (*way == '*' || *way == '[' || n >= 128) {
+        ask(h, e, ASK_WITHIN);
+    } else {
+        char field[128];
+        memcpy(field, way, n);
+        field[n] = '\0';
+        ask_field(h, e, way_of(h, field), way[n] ? ASK_WITHIN : ASK_ITSELF);
+    }
+    h->way = NULL;
+    for (ptrdiff_t i = 0; i < arrlen(h->found); i++) {
+        const Origin *o = &h->found[i];
+        if (o->slot < 0) {
+            if (iron_borrow_summary_read_through(h->own, o->global, o->way, h->arena)) h->changed = true;
+            continue;
+        }
+        /* (its own storage is not behind a handle; a type parameter may
+         * be a handle and not look like one) */
+        if (o->slot >= h->own->param_count || !o->shared) continue;
+        const char *from = *o->way || o->shared == IRON_BORROW_SHARED_OWN ? o->way : IRON_BORROW_ANY_FIELD;
+        if (iron_borrow_ways_add(&h->own->params[o->slot].reads, from, h->arena)) h->changed = true;
+    }
+}
+
+static void reads_of(const Iron_Node *value, const Iron_BorrowWays *ways, Iron_BorrowCallRead **out) {
+    for (int k = 0; k < ways->count; k++) arrput(*out, ((Iron_BorrowCallRead){ value, ways->list[k] }));
+}
+
+/* Is the callee the signature of an interface method, whose summary is
+ * that of the methods it can run? */
+static bool is_signature(const Call *c, const Iron_Node *n) {
+    if (!c->decl || !c->recv || n->kind != IRON_NODE_METHOD_CALL) return false;
+    return iron_borrow_interface_signature(behind(type_of(c->recv)), ((const Iron_MethodCallExpr *)n)->method) == c->decl;
+}
+
+/* `cells.map(look)`: a built-in operation gives the function what it is
+ * called on and with. Which part the function is given is not known; which
+ * objects it reads is. The body of a lambda is read by itself. */
+static void given_function_reads(const Iron_BorrowSummaries *table, Iron_Arena *arena, const Call *c,
+                                 Iron_BorrowCallRead **out) {
+    for (ptrdiff_t f = 0; f < arrlen(c->args); f++) {
+        const Iron_Type *ft = bare(type_of(c->args[f].expr));
+        if (!ft || ft->kind != IRON_TYPE_FUNC) continue;
+        const Iron_Node *fn = iron_borrow_function_value(c->args[f].expr);
+        if (fn && fn->kind == IRON_NODE_LAMBDA) continue;
+        const Iron_BorrowSummary *s = fn && fn->kind == IRON_NODE_FUNC_DECL ? iron_borrow_summary_of(table, fn) : NULL;
+        Iron_BorrowWays any = { NULL, 0 };
+        if (!s) iron_borrow_ways_add(&any, IRON_BORROW_ANY_FIELD, arena);
+        for (int k = 0; s && k < ((const Iron_FuncDecl *)fn)->param_count; k++) {
+            const Iron_BorrowWays *w = &iron_borrow_summary_param(s, iron_borrow_summary_slot(s, fn, k))->reads;
+            const Iron_Type *t = ((const Iron_Param *)((const Iron_FuncDecl *)fn)->params[k])->resolved_type;
+            for (int i = 0; i < w->count; i++) {
+                const char *star = strchr(w->list[i], '*');
+                const Iron_Type *to = star ? NULL : iron_borrow_way_type(t, w->list[i]);
+                char text[160];
+                int n = snprintf(text, sizeof(text), "*%s",
+                                 star ? star + 1 : is_handle(to) ? iron_borrow_object_name(behind(to)) : "");
+                iron_borrow_ways_add(&any, n < (int)sizeof(text) ? text : IRON_BORROW_ANY_FIELD, arena);
+            }
+        }
+        for (ptrdiff_t i = 0; i < arrlen(c->args); i++)
+            if (i != f) reads_of(c->args[i].expr, &any, out);
+    }
+}
+
+void iron_borrow_call_reads(const Iron_BorrowSummaries *table, const Iron_Node *n, Iron_Arena *arena,
+                            Iron_BorrowCallRead **out) {
+    static const char *const ITSELF[] = { "" }, *const ANYTHING[] = { IRON_BORROW_ANY_FIELD };
+    const Iron_BorrowWays itself = { ITSELF, 1 }, anything = { ANYTHING, 1 };
+    Handles h;
+    memset(&h, 0, sizeof(h));
+    h.table = table;
+    Call c;
+    call_of(&h, n, &c);
+    const Iron_Node *held = NULL;
+    bool value = !c.decl && iron_borrow_value_call(table, n, &held);
+    bool signature = is_signature(&c, n);
+    /* What the summary does not say: a type that implements the interface
+     * may not be in view; a declared summary was not compared with the
+     * body (that of a stub was inferred); a body that is not Iron reads the
+     * handle it is given, and calls the functions. */
+    bool open = signature ? !c.s || !c.s->all_in_view
+                          : c.told && c.s->declared && !iron_origin_is_library_stub(c.decl->span.filename);
+    for (ptrdiff_t i = 0; i < arrlen(c.args); i++) {
+        const Iron_Node *x = c.args[i].expr;
+        if (c.s && c.args[i].slot >= 0) reads_of(x, &iron_borrow_summary_param(c.s, c.args[i].slot)->reads, out);
+        if (open) {
+            reads_of(x, &anything, out);
+        } else if (c.decl && !c.told && !signature) {
+            reads_of(x, &itself, out);
+        } else if (value && x != c.recv) {
+            if (held && held->kind == IRON_NODE_LAMBDA) continue;
+            const Iron_BorrowSummary *s = held && held->kind == IRON_NODE_FUNC_DECL ? iron_borrow_summary_of(table, held) : NULL;
+            int slot = s ? iron_borrow_summary_slot(s, held, (int)i - (c.recv ? 1 : 0)) : -1;
+            reads_of(x, s && slot >= 0 ? &iron_borrow_summary_param(s, slot)->reads : &anything, out);
+        }
+    }
+    if (!value && !c.told && !signature) given_function_reads(table, arena, &c, out);
+    arrfree(c.args);
+}
+
+/* `h.weak()` and `w.shared()` make another handle and leave the object. */
+static bool makes_handle(const Handles *h, const Iron_Node *n) {
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    return mc->arg_count == 0 && mc->method && !iron_borrow_call_target(h->table, n) &&
+           (strcmp(mc->method, "weak") == 0 || strcmp(mc->method, "shared") == 0);
+}
+
+static void node_reads(Handles *h, const Iron_Node *n) {
+    const Iron_Node *of = n->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)n)->object
+                        : n->kind == IRON_NODE_INDEX        ? ((const Iron_IndexExpr *)n)->object
+                        : n->kind == IRON_NODE_SLICE        ? ((const Iron_SliceExpr *)n)->object
+                        : n->kind == IRON_NODE_METHOD_CALL  ? ((const Iron_MethodCallExpr *)n)->object
+                        : n->kind == IRON_NODE_FOR          ? ((const Iron_ForStmt *)n)->iterable : NULL;
+    if (of && !is_type_name(of) && !orders(type_of(of)) &&
+        !(n->kind == IRON_NODE_METHOD_CALL && makes_handle(h, n))) {
+        const Iron_Type *t = bare(type_of(of));
+        read_way(h, of, "");
+        /* `x.len()` of a type parameter: what it is, and what its method
+         * reads, are not known here. */
+        if (n->kind == IRON_NODE_METHOD_CALL && t && t->kind == IRON_TYPE_GENERIC_PARAM)
+            read_way(h, of, IRON_BORROW_ANY_FIELD);
+    }
+    if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL && n->kind != IRON_NODE_CONSTRUCT) return;
+    Iron_BorrowCallRead *reads = NULL;
+    iron_borrow_call_reads(h->table, n, h->arena, &reads);
+    for (ptrdiff_t i = 0; i < arrlen(reads); i++) read_way(h, reads[i].value, reads[i].way);
+    arrfree(reads);
+    /* A pointer given to a call is read through there. */
+    Iron_Node *const *args = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->args
+                           : n->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)n)->args
+                                                              : ((const Iron_ConstructExpr *)n)->args;
+    int argc = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->arg_count
+             : n->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)n)->arg_count
+                                                : ((const Iron_ConstructExpr *)n)->arg_count;
+    for (int i = 0; i < argc; i++)
+        if (args[i] && is_pointer(type_of(args[i]))) read_way(h, args[i], "");
+}
+
 static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
     Handles *h = v->ctx;
     h->seq++;
@@ -1146,6 +1562,7 @@ static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
     /* The blocks that run there. */
     const Iron_BlockRun *runs = iron_borrow_runs_of(n);
     for (ptrdiff_t i = 0; i < arrlen(runs); i++) call_writes(h, runs[i].run);
+    if (h->own) node_reads(h, n);
     return true;
 }
 
@@ -1241,6 +1658,7 @@ static void run(Handles *h) {
     spread(h);
     h->seq = 0;
     Iron_Visitor writes = { h, writes_visit, NULL };
+    if (h->own) given_locals(h);
     iron_ast_walk(body, &writes);
     if (h->own) handed(h);
     for (ptrdiff_t i = 0; i < hmlen(h->values); i++) arrfree(h->values[i].value);
@@ -1253,6 +1671,9 @@ static void run(Handles *h) {
     for (ptrdiff_t i = 0; i < arrlen(h->named); i++) free(h->named[i]);
     arrfree(h->named);
     hmfree(h->seen);
+    hmfree(h->seen_all);
+    shfree(h->ways);
+    hmfree(h->given);
     arrfree(h->found);
 }
 

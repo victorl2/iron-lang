@@ -3621,6 +3621,117 @@ One fixture of the tree changed its verdict: `ptr_iface_payload_task_reads`
 (#2339), which stops at a stale pointer on every run. The rule does not ask
 whether a channel puts the write before the read, as for a captured `var`.
 
+### What a task reads of a shared table (#3706)
+
+`borrow_lent.c` counted a read through a handle in two cases: where the
+place went on behind the handle (`c.n`, and `xs.len()` of a list, whose
+receiver the type checker writes as the value of the handle), and where the
+method called on the handle was written in Iron. A method the language has
+for a map or a set has no declaration, and its receiver is the handle
+itself, so `a.len()`, `a.has(k)`, `a.get(k)` and a `for` over a set read
+nothing. With `val a = M` in the task and a function beside it that calls
+`M.put(..)`, the program was accepted in every mode while `put` moved the
+storage under the reader.
+
+**The rule.** Every method called on a handle, and a `for` over one, reads
+what the handle shares (`use_name`), but for `weak()` and `shared()`, which
+make a handle (`handle_method`).
+
+**A handle no binding names.** `use_name` starts at a name, so `pick().n`,
+`pick()[0]`, `row().c.peek()` and `o.get(1).len()` were reads of nothing for
+every type. `use_nameless` reads them, and `shared_by` gives such a handle
+the place a local gets that is given the result of a call: any object of its
+type.
+
+**Which table, and which object.** All maps are one declaration. The writes
+of a global and of what a call reaches carry the type of the table now
+(`Iron_SharedObject`), so a `Map[Int, Bool]` is not a `Map[Int, String]`
+here either. A local declared with `shared T(..)` is not the object of a
+global `val` declared with one, also when the global has other names
+(`makes_its_object`); before, one copy of the global's handle was enough to
+refuse it, for objects and lists as well. That needs a `T` from which no
+handle can be reached, which would lead to other objects of the type:
+`leads_to_handle` also follows pointers, which the question about handles
+alone (`iron_borrow_type_shared_objects`) does not. `sole_handle` asks it
+too: an object the global reaches through a pointer (`G.p.c`) was taken for
+none of the global's.
+
+**Refused without a race,** as for objects and lists: a table made by a
+function (`val c = load()`) beside a write of a global of the same type that
+has a second name, and two sides that hold one lock, where the function
+beside the task takes it itself (`locks_at` sees the locks taken around the
+call).
+
+`test_shared_reads_matrix` has every reading method of the table in
+`borrow_builtins.c` by the ways to have the handle, with the write by the
+name of the global and under another, and the neighbours that must be
+accepted. `lent_names_fuzz.py --tables` writes the programs of the next
+section with each value in a shared map: of seeds 1 to 6000, 193 races were
+accepted before and none are, and 759 programs without a race are newly
+refused, because two maps of one type are told apart only where both are
+declared new.
+
+### What a callee reads through a handle it is given (#3852)
+
+`v.m.has(i)` in a task is a read of the table, and `v.known(i)`, whose body
+is `self.m.has(i)`, was a read of nothing: the summary of a function said
+what it writes through the handles in a parameter (`writes-within`) and
+not what it reads. A task that called it beside a function that writes the
+object was accepted in every mode. So was a function that reads through a
+handle a global holds (`val B = [G]`, `B[0].n`), or that names the object by
+another global (`val B = G`): its summary had `B`, the writer's had `G`.
+
+**The fact.** For a parameter and for a global, the *ways* from the value to
+the handles whose objects the function reads, itself or through what it
+calls (`Iron_BorrowWays`): `reads-shared(a)` when `a` is the handle,
+`reads-within(a.book.levels)`, `reads-within(a.[])` for an element, and
+`globals(t: g g.m)` for globals. `borrow_handles.c` finds them with the walk
+that follows a write (`node_reads`, `read_way`); `Handles.way` is the way
+from the value being asked about to the handle that is read, and grows at
+each field and element. A way has at most four steps. Past that, and where
+a handle comes out of a call, a tuple, a pattern or a literal, the end is
+`*Cell`, any handle beneath to an object of that name, and `*` when the name
+is not known (a type parameter, an interface value). A parameter keeps sixteen
+ways, then `*`. The items cross a library in its stub (borrow format 17).
+
+**At a call** (`use_reads` in `borrow_lent.c`) the types along the way give
+the object, and the use is the one `v.m.has(i)` would be, so the call is
+refused exactly where the read written in the task is. `v.away()`, which
+leaves the handle alone, is accepted.
+
+**What is taken to read anything it is given:** a function value nothing
+shows (`f(v)` with a parameter `f`, also when the caller gives it a function
+that reads nothing), an interface method when a type that implements it may
+be out of view (a library), an Iron function whose summary is declared. A
+built-in operation gives a function named to it (`xs.map(top)`) whatever it
+is called on, and the objects are those the function reads.
+
+**Two globals,** each declared `val g = shared T(..)` with nothing in a `T`
+that leads to a handle, are two objects under whatever names (`two_made`).
+
+A function that gives back a handle out of a global does not say which one,
+so the end is `*Cell` there too. What a function value returns is looked at
+for a lambda, a function given by name and one a global holds.
+
+**Not followed.** What a function given as a parameter returns (`f().n` in the
+callee, #3699), what a lock holds, when the object is also named outside the
+lock (#3700), and the `drop`, `copy`, `hash` and `equals` the compiler calls
+(#3684): a write made there is missed too. A stub of an older format says
+nothing, and a call of its functions is accepted, as it was.
+
+**Cost.** Nothing for a program with no global that holds a handle. What is
+read through a local that holds nothing of a parameter or a global is not
+asked about (`given_locals`), and after 20,000 steps in one function the
+order of the statements is left out, which only finds more.
+
+`test_callee_reads_matrix` has the ways to hold a handle by the ways a
+callee comes to it. `lent_names_fuzz.py --callees` writes the programs of the
+next section with the other side reading in a callee: of seeds 1 to 6000,
+181 races were accepted before and none are, and 597 programs without a race
+are newly refused. In seeds 1 to 1500 the verdict is that of the read
+written in place, but for 5 programs without a race that only the callee's
+form is accepted for.
+
 ### The object of a global under another name (#3664, #1731)
 
 `g.v = 3` is a write of `g` in the summary of the function that makes it.

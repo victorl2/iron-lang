@@ -3,6 +3,7 @@
 #define IRON_BORROW_HANDLES_H
 
 #include "analyzer/borrow_summary.h"
+#include "analyzer/types.h"
 
 /* Can a write through a handle matter to the thread rule at all? Only when
  * the program has a global that can be written or that holds a handle, or
@@ -35,5 +36,21 @@ bool iron_borrow_function_writes_given(const Iron_BorrowSummaries *table, const 
 /* Does the callee of summary `s` give a handle of its global `g` to the
  * function it is given in `slot`? */
 bool iron_borrow_global_given_to(const Iron_BorrowGlobal *g, int slot);
+/* What a call reads through the handles in the values it is given (#3852):
+ * the receiver or an argument, and the way from it to a handle whose object
+ * is read, as in the `reads` of a parameter. */
+typedef struct {
+    const Iron_Node *value;
+    const char      *way;
+} Iron_BorrowCallRead;
+/* (stb_ds, added to `*out`; the ways are the summaries' or in `arena`) */
+void iron_borrow_call_reads(const Iron_BorrowSummaries *table, const Iron_Node *call, Iron_Arena *arena,
+                            Iron_BorrowCallRead **out);
+/* The type at the end of a way that names each step; NULL when the types
+ * do not show it. */
+const Iron_Type *iron_borrow_way_type(const Iron_Type *t, const char *way);
+/* What a way calls the object of a handle, in `m.*Cell`; "" when it has no
+ * name there. */
+const char *iron_borrow_object_name(const Iron_Type *t);
 
 #endif /* IRON_BORROW_HANDLES_H */

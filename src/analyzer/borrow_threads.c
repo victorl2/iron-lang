@@ -6913,20 +6913,23 @@ const Iron_Node *iron_borrow_call_receiver(Iron_Program *program,
 
 void iron_borrow_call_shared_writes(Iron_Program *program, Iron_BorrowFunc *fn,
                                     const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
-                                    const Iron_Node *call, const void ***objects) {
+                                    const Iron_Node *call, Iron_SharedObject **objects) {
     Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena };
     CallAccess *acc = NULL;
     call_accesses(&c, call, &acc);
     for (ptrdiff_t i = 0; i < arrlen(acc); i++)
-        if (!acc[i].x && !acc[i].reads && acc[i].type) arrput(*objects, acc[i].type);
+        if (!acc[i].x && !acc[i].reads && acc[i].type)
+            arrput(*objects, ((Iron_SharedObject){ acc[i].type, acc[i].table }));
     arrfree(acc);
     ctx_release(&c);
 }
 
-void iron_borrow_type_shared_objects(const Iron_Type *t, const void ***objects) {
-    const void **seen = NULL;
-    reach_types(t, objects, &seen, 0);
-    arrfree(seen);
+void iron_borrow_type_shared_objects(const Iron_Type *t, Iron_SharedObject **objects) {
+    Reached *found = NULL;
+    reached_of(t, false, &found);
+    for (ptrdiff_t i = 0; i < arrlen(found); i++)
+        arrput(*objects, ((Iron_SharedObject){ found[i].type, found[i].table }));
+    arrfree(found);
 }
 
 const Iron_Node *iron_borrow_global_key(const Iron_Node *g, const char *name) { return global_key(g, name); }

@@ -98,6 +98,11 @@
  * In a stub of an older format a block may write what its value reaches,
  * and starts nothing.
  *
+ * Format 17 adds what a function reads through the handles it is given
+ * (#3852): `reads-shared(a)`, `reads-within(a.m)`, `globals(t: g g.m)`. In a
+ * stub of an older format it says nothing of that, and a call of it is
+ * accepted, as it was.
+ *
  * Format 18 adds what the library's closures capture (#3712), which no
  * declaration of the stub shows: for each lambda with captures the function
  *
