@@ -167,7 +167,7 @@ func main(args: [String]) {
         }
     }
     println("loader batches run on the gpu: {batches == 3}")
-    IO.delete_file(model_path)
-    IO.delete_file(opt_path)
-    IO.delete_file(cpu_path)
+    IO.remove(model_path)
+    IO.remove(opt_path)
+    IO.remove(cpu_path)
 }

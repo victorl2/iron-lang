@@ -23,6 +23,11 @@ func [T].forEach(f: func(T) -> Void) {}
 @fusible
 func [T].sum() -> T {}
 
+-- Sort in place by ascending key. Equal keys keep their order.
+//iron:caps none
+//iron:summary calls(key)
+func [T].sort_by[K](key: func(T) -> K) {}
+
 -- `shared [T]` is sugar for `shared __RcList[T]`: a shared, counted list. Every
 -- copy of the handle reaches the same list, which is freed with the last
 -- handle. The checker rewrites `xs.push(v)`, `xs[i]`, `xs.len()` and

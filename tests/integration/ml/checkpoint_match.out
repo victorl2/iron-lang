@@ -73,6 +73,10 @@ RMSprop: the file of one that has not stepped: loaded, steps as a new one: true
 RMSprop: other sizes: InvalidArgument: the archive does not match the optimizer: square_avg of parameter 0 of group 0 is [2, 5] Float in the archive, and the parameter is [3, 4] Float
 RMSprop: sizes refused, count refused, type refused, fewer refused
 RMSprop: its file loads into: RMSprop
+LBFGS: its own file: loaded, the next step is the same: true
+LBFGS: the file of one that has not stepped: loaded, steps as a new one: true
+LBFGS: other sizes: InvalidArgument: the archive does not match the optimizer: d is [12] Float in the archive, and the parameters have 15 elements of Float
+LBFGS: sizes refused, count refused, type refused, fewer refused
 LBFGS: its file loads into: LBFGS
 -- files of another kind
 a module's file into an optimizer: InvalidArgument: the archive does not hold the state of an optimizer: it has no key 'pytorch_version' (the format of LibTorch before 1.5 is not read)

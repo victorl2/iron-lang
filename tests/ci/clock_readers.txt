@@ -23,6 +23,7 @@ tests/integration/borrow_why.py 2
 tests/integration/borrow_why_time.py 2
 tests/integration/caps/bounds.iron 1
 tests/integration/caps_smoke.sh 1
+tests/integration/channel_timeout.py 2
 tests/integration/cli_args_smoke.sh 2
 tests/integration/cli_strict_args_smoke.sh 1
 tests/integration/debug/dap_client.py 2
