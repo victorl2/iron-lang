@@ -79,7 +79,7 @@ static char *json_escape(const char *s) {
     for (; *s; s++) {
         unsigned char c = (unsigned char)*s;
         if (c == '"' || c == '\\') { *o++ = '\\'; *o++ = (char)c; }
-        else if (c < 0x20) o += sprintf(o, "\\u%04x", c);
+        else if (c < 0x20) o += snprintf(o, 7, "\\u%04x", c);
         else *o++ = (char)c;
     }
     *o = '\0';
@@ -298,7 +298,8 @@ static char *redact(const char *value) {
             break;
         }
         if (start && absolute_at(s)) {
-            o += sprintf(o, "<path>");
+            memcpy(o, "<path>", 6);
+            o += 6;
             if (*s != '/') s += 2;                 /* the drive's colon */
             while (*s && !strchr(" \t:;,=", *s)) s++;
             start = false;
@@ -531,8 +532,9 @@ static bool is_float_option(const char *w) {
 
 static void append_word(char **text, const char *word) {
     size_t have = *text ? strlen(*text) : 0;
-    *text = need(realloc(*text, have + strlen(word) + 2));
-    sprintf(*text + have, "%s%s", have ? " " : "", word);
+    size_t cap = have + strlen(word) + 2;
+    *text = need(realloc(*text, cap));
+    snprintf(*text + have, cap - have, "%s%s", have ? " " : "", word);
 }
 
 /* The -ffp-contract a word of the C compiler's options leaves in force, or
