@@ -6874,8 +6874,8 @@ static Iron_Type *array_ext_param_type(TypeCtx *ctx, Iron_Node *ann, Iron_Method
 
 /* The arguments of a list method (`map`, `filter`, `reduce`, `forEach`)
  * against its declaration, as for any call: T is the list's element type,
- * a method type parameter is what the arguments bind, in order (`reduce`'s
- * init binds U; `map`'s U comes from the function passed). A lambda that
+ * the function argument binds U before the initial value of `reduce`
+ * is checked. A lambda that
  * leaves out its types (`xs.filter(func(x) { return x > 1 })`) takes them
  * from the parameter first. A return type only the lambda could decide
  * (map's U) has to be written. */
@@ -6896,8 +6896,13 @@ static void check_array_ext_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             if (fn != (pass == 0)) continue;
             if (lambda_omits_types(mc->args[i]))
                 unify_lambda_written_types(ctx, ann, mc->args[i], ext->generic_params, ngp, bind);
-            else
-                unify_generic(ann, check_expr(ctx, mc->args[i]), ext->generic_params, ngp, bind);
+            else {
+                /* The first pass can give even an empty initial list
+                 * its element type. With no such binding, infer as usual. */
+                Iron_Type *pt = fn ? NULL : array_ext_sig_type(ctx, ann, ext, elem, bind);
+                Iron_Type *at = check_expected_value(ctx, mc->args[i], pt);
+                unify_generic(ann, at, ext->generic_params, ngp, bind);
+            }
         }
     }
     for (int i = 0; i < mc->arg_count; i++) {
