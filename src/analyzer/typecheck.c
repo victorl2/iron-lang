@@ -1156,7 +1156,9 @@ static const char *type_match_arm_name(Iron_MatchCase *mc) {
     if (!mc || !mc->pattern) return NULL;
     if (mc->pattern->kind == IRON_NODE_PATTERN) {
         Iron_Pattern *p = (Iron_Pattern *)mc->pattern;
-        return p->enum_name ? NULL : p->variant_name;
+        /* After the resolver's error on Sh.Sq(c), still type c as Sq
+         * and count Sq for exhaustiveness (#1600). */
+        return p->enum_name && !p->interface_qualifier ? NULL : p->variant_name;
     }
     if (mc->pattern->kind == IRON_NODE_IDENT) return ((Iron_Ident *)mc->pattern)->name;
     return NULL;
@@ -2198,7 +2200,8 @@ static void report_private_enum(TypeCtx *ctx, Iron_EnumDecl *ed, Iron_Span use_s
 static void report_unknown_type(TypeCtx *ctx, const char *name, Iron_Span span) {
     char msg[256];
     snprintf(msg, sizeof(msg), "unknown type '%s'", name);
-    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg, NULL);
+    const char *candidate = iron_best_type_candidate(ctx->global_scope, ctx->arena, name, span.filename);
+    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg, iron_did_you_mean(ctx->arena, candidate));
 }
 
 /* A method that implements an interface method is as visible as the
@@ -4540,6 +4543,24 @@ static void narrowing_end_paths_for_write(TypeCtx *ctx, Iron_Node *target,
     arrfree(keys);
 }
 
+/* A library method on a number, Bool or String with only such arguments
+ * cannot run code of the caller (#2370). Its operands are checked for
+ * calls of their own. A patch from the program or a library can do
+ * anything, even on a primitive receiver. */
+static bool scalar_library_call(TypeCtx *ctx, Iron_MethodCallExpr *mc) {
+    if (!mc->object || !mc->method) return false;
+    const Iron_Type *recv = ((Iron_ExprNode *)mc->object)->resolved_type;
+    if (!iron_unseen_scalar(recv)) return false;
+    for (int i = 0; i < mc->arg_count; i++) {
+        Iron_Node *arg = mc->args[i];
+        if (!arg || !iron_unseen_scalar(((Iron_ExprNode *)arg)->resolved_type)) return false;
+    }
+    if (mc->is_builtin_to_string) return true;
+    Iron_MethodDecl *md = iron_method_index_find(tc_methods(ctx), iron_type_to_string(recv, ctx->arena),
+                                                 mc->method, NULL);
+    return md && iron_origin_is_standard(md->span.filename);
+}
+
 /* What a checked expression or statement runs besides itself, or NULL: the
  * reason the narrowing of a field path, or of a `var` parameter, does not
  * last across it. The classes are those of unseen_code.h; what is decided
@@ -4554,6 +4575,11 @@ static const char *node_runs_unseen_code(TypeCtx *ctx, Iron_Node *node) {
         case IRON_UNSEEN_NOTHING:
         case IRON_UNSEEN_AGAIN:      /* ended where the loop is entered */
             return NULL;
+        case IRON_UNSEEN_METHOD:
+            if (node->kind == IRON_NODE_CALL) {
+                if (((Iron_CallExpr *)node)->is_integer_method) return NULL;
+            } else if (scalar_library_call(ctx, (Iron_MethodCallExpr *)node)) return NULL;
+            return iron_unseen_code_name(node->kind);
         case IRON_UNSEEN_ALWAYS:
             return iron_unseen_code_name(node->kind);
         case IRON_UNSEEN_LATER:
@@ -10845,6 +10871,7 @@ static int rewrite_int_conversion(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
         widen->callee = (Iron_Node *)to;
         widen->args = wargs;
         widen->arg_count = 1;
+        widen->is_integer_method = true;
         args[0] = (Iron_Node *)widen;
         callee->recv_widened = true;
     }
@@ -10858,6 +10885,7 @@ static int rewrite_int_conversion(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
     ce->callee = (Iron_Node *)callee;
     ce->args = args;
     ce->arg_count = argc;
+    ce->is_integer_method = iron_origin_is_standard(sym->span.filename);
     return 1;
 }
 
