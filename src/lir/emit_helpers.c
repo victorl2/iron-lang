@@ -6494,6 +6494,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     hmfree(ctx->lent_param_scans);
     shfree(ctx->lent_range_types);
     hmfree(ctx->capture_alias_map);
+    hmfree(ctx->assert_texts);
     hmfree(ctx->fusion_dead);
     shfree(ctx->mono_registry);
     hmfree(ctx->param_alias_ids);
