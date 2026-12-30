@@ -705,8 +705,10 @@ nobody
 true null false
 ```
 
-Nullable pointers are written `?*T` (section 6.4), and a nullable weak
-reference `weak T?` (section 6.3).
+<!-- unreleased -->Nullable pointers are written `?*T` (section 6.4). A weak
+handle already has an empty value, `weak null`. Write its type as
+`weak T` (section 6.3).<!-- /unreleased --><!-- released: Nullable pointers are written `?*T` (section 6.4), and a nullable weak
+reference `weak T?` (section 6.3). -->
 
 ### 2.3 Lists, fixed arrays and bounded vectors
 
@@ -1278,7 +1280,7 @@ These types are part of the memory model and are described in section 6:
 | `?*T` | a nullable checked pointer |
 | `*unchecked T` | an unchecked (raw) pointer for FFI and `Box` |
 | `shared T` | a strong reference-counted handle to a shared `T` |
-| `weak T`, `weak T?` | a weak handle that does not keep the `T` alive |
+| <!-- unreleased -->`weak T`<!-- /unreleased --><!-- released: `weak T`, `weak T?` --> | a weak handle that does not keep the `T` alive |
 | `shared [T]` | a shared, reference-counted list |
 | `Box[T]` | an owned heap cell that hands out unchecked pointers |
 
