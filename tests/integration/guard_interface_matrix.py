@@ -289,6 +289,104 @@ val safe = shared Mutex(shared Cell(0))
                             ('accept', 'gives.frozen', 'val f = m.lock().get().last()\nif f.n < 0 { return }'),
                             ('over', 'given.lock', 'm.lock().get().keep(safe)')):
         yield want, name, program(HEAD + given, 'Mutex[shared Out]', 'lx()', use)
+    # A global object that changes: read, or a way for an object to go in or out.
+    for want, name, use in (
+            ('accept', 'read', 'self.c.v += conf.n + conf.names.len()'),
+            ('accept', 'read_deep', 'self.c.v += conf.spare.v'),
+            ('over', 'taken', 'self.c = conf.spare'),
+            ('over', 'taken_by_local', 'val x = conf\n        self.c = x.spare'),
+            ('over', 'taken_by_function', 'self.c = spare_of(conf)'),
+            ('over', 'taken_by_nothing_named', 'self.c = spare()'),
+            ('over', 'taken_from_list', 'self.c = conf.all[0]'),
+            ('over', 'function_value', 'self.c = pick()'),
+            ('over', 'stored', 'conf.spare = self.c'),
+            ('over', 'stored_by_local', 'val x = conf\n        x.spare = self.c'),
+            ('over', 'stored_by_function', 'stash(conf, self.c)'),
+            ('over', 'stored_in_list', 'conf.all.push(self.c)'),
+            ('over', 'sent', 'conf.out.send(self.c)')):
+        t = f'''object Conf {{
+    val names: [String]
+    val n: Int
+    var spare: shared Cell
+    var all: [shared Cell]
+    val out: shared Channel[shared Cell]
+    init() {{
+        self.names = ["a"]
+        self.n = 1
+        self.spare = shared Cell(0)
+        self.all = [shared Cell(0)]
+        self.out = shared Channel[shared Cell](100000)
+    }}
+}}
+val conf = shared Conf()
+val pick: func() -> shared Cell = spare
+func spare() -> shared Cell {{ return conf.spare }}
+func spare_of(f: shared Conf) -> shared Cell {{ return f.spare }}
+func stash(f: shared Conf, c: shared Cell) {{ f.spare = c }}
+interface Out {{ func out() }}
+object Lx impl Out {{
+    var c: shared Cell
+    init() {{ self.c = shared Cell(0) }}
+    func out() {{
+        {use}
+    }}
+}}
+func lx() -> shared Out {{
+    val x: Out = Lx()
+    return shared x.take()
+}}
+'''
+        yield want, 'conf.' + name, program(HEAD + t, 'Mutex[shared Out]', 'lx()', 'm.lock().get().out()')
+    # A channel in a field is a way out as a global one is.
+    pipe = '''interface Out { func snd() }
+object Lx impl Out {
+    val q: shared Channel[shared Cell]
+    var c: shared Cell
+    init(q: shared Channel[shared Cell]) {
+        self.q = q
+        self.c = shared Cell(0)
+    }
+    func snd() { self.q.send(self.c) }
+}
+func lx() -> shared Out {
+    val x: Out = Lx(pipe)
+    return shared x.take()
+}
+val pipe = shared Channel[shared Cell](100000)
+'''
+    yield 'reject', 'pipe.interface', program(HEAD + pipe, 'Mutex[shared Out]', 'lx()', 'm.lock().get().snd()\nbump(pipe.recv())')
+    yield 'reject', 'pipe.object', program(HEAD + pipe, 'Mutex[shared Lx]', 'shared Lx(pipe)', 'm.lock().get().snd()\nbump(pipe.recv())')
+    # A `readonly` method on a part of what a read guard hands out may write behind
+    # a handle in it.
+    part = '''interface Tick {
+    readonly func tick()
+    readonly func look() -> Int
+}
+object Sub impl Tick {
+    var c: shared Cell
+    init() { self.c = shared Cell(0) }
+    readonly func tick() { hit(self.c) }
+    readonly func look() -> Int { return self.c.v }
+}
+func hit(c: shared Cell) { c.v += 1 }
+func sub() -> shared Tick {
+    val x: Tick = Sub()
+    return shared x.take()
+}
+object Nd {
+    val b: shared Sub
+    val t: shared Tick
+}
+'''
+    one, many = ('RWLock[shared Nd]', 'shared Nd(shared Sub(), sub())'), ('RWLock[[shared Nd]]', '[shared Nd(shared Sub(), sub())]')
+    read = 'val g = m.read()\nval x = g.get()\n'
+    for name, lock, use in (('field', one, 'x.b.%s()'), ('interface', one, 'x.t.%s()'), ('index', many, 'x[0].t.%s()'),
+                            ('loop', many, 'for s in x { s.b.%s() }'), ('loop_interface', many, 'for s in x { s.t.%s() }'),
+                            ('temporary', one, 'm.read().get().t.%s()')):
+        yield 'reject', 'part.tick_' + name, program(HEAD + part, *lock, read + 'for i in range(20000) { ' + use % 'tick' + ' }').replace('val gone = shared Cell(0)\n', '')
+        # (With no global that holds a handle, few programs need these facts.)
+        look = use.replace('%s()', 'look()').replace('{ s', '{ if s').replace('look() }', 'look() < 0 { return } }')
+        yield 'accept', 'part.look_' + name, program(HEAD + part, *lock, read + (look if 'for ' in look else f'if {look} < 0 {{ return }}'))
     # By value, in an object and in a handle to one.
     held = 'object Crate {\n    var s: Sh\n    init() { self.s = Cs(shared Cell(0)) }\n}\n'
     by = 'Mutex[shared Crate]'

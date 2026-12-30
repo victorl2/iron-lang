@@ -4730,9 +4730,16 @@ static bool type_inert_in(const Iron_Type *t, bool closed, const void ***seen, i
     if (!t) return false;
     if (depth > 32) return false;
     switch ((int)t->kind) {
-        case IRON_TYPE_PTR: case IRON_TYPE_VIEW: case IRON_TYPE_FUNC:
+        case IRON_TYPE_PTR: case IRON_TYPE_VIEW:
         case IRON_TYPE_INTERFACE: case IRON_TYPE_GENERIC_PARAM:
             return false;
+        case IRON_TYPE_FUNC:
+            /* (It reaches objects only under locks. Given one, it could put
+             * it in such a lock, and it could return one.) */
+            for (int i = 0; closed && i < t->func.param_count; i++)
+                if (!type_inert_in(t->func.param_types[i], closed, seen, depth + 1)) return false;
+            return closed && t->func.is_threadsafe &&
+                   (!t->func.return_type || type_inert_in(t->func.return_type, closed, seen, depth + 1));
         case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC: {
             Iron_ThreadPart part;
             return closed && !iron_thread_unsafe_type(t, false, false, &part) &&
@@ -4971,10 +4978,22 @@ static bool reads_plain_globals(const Iron_BorrowSummary *s) {
     return !s->reads_globals && all_plain(s->read_globals, s->read_global_count, false);
 }
 
-/* No handle can come from a global it uses, or go to one. */
+/* No object can come from a global it uses, or go to one. */
 static bool uses_plain_globals(const Iron_BorrowSummary *s) {
-    return !s->reads_globals && !s->writes_globals && !s->guarded_open &&
-           all_plain(s->read_globals, s->read_global_count, true) &&
+    /* (Read alone, an object goes nowhere: nothing of it is handed on.) */
+    for (int i = 0; i < s->read_global_count; i++) {
+        const Iron_BorrowGlobal *g = &s->read_globals[i];
+        /* (A function in a global is no reason to infer what is handed on.) */
+        const Iron_Type *t = g->decl ? global_type(g->decl, g->name) : NULL;
+        while (t && (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_RC))
+            t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->nullable.inner;
+        bool handed = !t || t->kind == IRON_TYPE_FUNC;
+        for (int k = 0; !handed && k < s->handed_global_count; k++)
+            handed = !s->handed_globals[k].decl || (s->handed_globals[k].decl == g->decl &&
+                                                    strcmp(s->handed_globals[k].name, g->name) == 0);
+        if (handed && !all_plain(g, 1, true)) return false;
+    }
+    return !s->reads_globals && !s->writes_globals && !s->moves_open &&
            all_plain(s->written_globals, s->written_global_count, true) &&
            all_plain(s->changed_globals, s->changed_global_count, true);
 }
@@ -5147,7 +5166,7 @@ static bool deep_call_ok(Confine *k, const Iron_Node *call, const Iron_Node *chi
          !(k->scan ? uses_plain_globals(s)
                    : !s->reads_globals && !s->writes_globals && !s->written_global_count &&
                          !s->changed_global_count && !s->read_global_count && !s->touches_guarded) ||
-         s->handle_lock || (s->runs_unknown && k->tasks)))
+         s->moves_open || s->handle_lock || (s->runs_unknown && k->tasks)))
         return false;
     if (!kept_apart(k, ((const Iron_ExprNode *)call)->resolved_type)) return false;
     Iron_Node **args = NULL;
@@ -6202,6 +6221,15 @@ static bool each_lock_alone(const Iron_Type *t, const void *want, const void ***
         if (f && !each_lock_alone(f->resolved_type, want, seen, depth + 1)) return false;
     }
     return true;
+}
+
+bool iron_borrow_sends_open(const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    if (!mc->object || !mc->method || !iron_channel_sends(mc->method) || mc->arg_count < 1 || !mc->args[0] ||
+        !is_named_object(((const Iron_ExprNode *)mc->object)->resolved_type, "Channel"))
+        return false;
+    return !type_closed(((const Iron_ExprNode *)mc->args[0])->resolved_type);
 }
 
 bool iron_borrow_takes_held(const Iron_Node *n) {
@@ -9851,6 +9879,14 @@ static bool reached_open(const Iron_Node *x, const void *want) {
     return object_of_type(t) == want || type_reaches(t, want, LOCKS_CLOSED);
 }
 
+/* May the method write an object behind a handle its receiver is, or leads
+ * to? One that is `readonly` may (#3871). */
+static bool writes_behind(const Ctx *c, const Iron_Node *method) {
+    const Iron_BorrowSummary *s = method ? iron_borrow_summary_of(c->summaries, method) : NULL;
+    int self = s ? iron_borrow_summary_self_slot(s) : -1;
+    return method && (!s || s->incomplete || (self >= 0 && iron_borrow_summary_param(s, self)->shared_writes));
+}
+
 /* Does the use of a handle at the top of `parents` write the object, or
  * hand it to something that may? With `guarded`, for a handle a read guard
  * hands out: what all of that reaches only under locks of its own is
@@ -9885,9 +9921,10 @@ static bool handle_use_writes(Ctx *c, const Iron_Node **parents, bool guarded) {
         while ((written = next_write(&w)))
             if (written == child) return true;
         if (parent->kind != IRON_NODE_METHOD_CALL || iron_call_receiver(parent, d) != child) return false;
+        if (d && d->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)d)->is_static) return false;
+        if (guarded && writes_behind(c, d)) return true;
         if (d && d->kind == IRON_NODE_METHOD_DECL)
-            return !((const Iron_MethodDecl *)d)->is_static &&
-                   !((const Iron_MethodDecl *)d)->is_readonly && !((const Iron_MethodDecl *)d)->is_pure;
+            return !((const Iron_MethodDecl *)d)->is_readonly && !((const Iron_MethodDecl *)d)->is_pure;
         return changed_receiver(c, parent, d) == child;
     }
     CallAccess *acc = NULL;

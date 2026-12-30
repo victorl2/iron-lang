@@ -4328,13 +4328,25 @@ its methods may then neither give a handle out nor be given one from outside
 not `threadsafe` cannot be shared with a task.
 
 The same scan refused correct programs for an object, and would now have for an
-interface value. It accepts them for both: a callee that uses globals whose type holds
-no handle (`uses_plain_globals`), a built-in method of the list that `get()` gave
-(`g.get().len()`), and a plain `for` over a list bound under a held guard, when each turn
-keeps its element to itself (`loop_confined`; not under a read guard, where a write in
-the loop would have to be found too). Still refused though correct: a method given a
-lambda, a method that uses another global lock or an atomic, `swap(new) -> old`, and
-under a read guard a `readonly` method of a value with handles in it.
+interface value. It accepts them for both:
+
+- a value that carries no object that changes (`type_closed`) may go in or come out: what
+  is inert, a handle to an object that never changes, and a lock, a channel or an atomic
+  of such values;
+- a callee may use globals of such types (`uses_plain_globals`). A global lock is in no
+  list of a summary, so `moves_open` says that one the function uses may hold more
+  (`own_guarded`; a summary that declares `globals(guarded)` says it too). A global
+  object that changes may be read when no handle of it is handed on (`handed_globals`)
+  and nothing in it is written;
+- a built-in method of the list that `get()` gave (`g.get().len()`);
+- a plain `for` over a list bound under a held guard, when each turn keeps its element to
+  itself (`loop_confined`). Under a read guard a write in the loop is looked for as well
+  (`read_guard_write`).
+
+Still refused though correct: a method given a lambda, two elements of one list given to
+one call, an object that leaves the lock and is only used while the guard is held,
+`swap(new) -> old`, and under a read guard a `readonly` method of a value with handles in
+it. An interface is as open as its most open implementor, whichever one is in the lock.
 `tests/integration/guard_interface_matrix.py` writes each use with the interface and with
 its implementor in the lock, and the two must agree.
 

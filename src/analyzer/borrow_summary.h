@@ -225,10 +225,11 @@ typedef struct Iron_BorrowSummary {
      * syntax `globals(guarded)`. Only B1's "one local alone holds the
      * handle" reads it. */
     bool                     touches_guarded;
-    /* One of those may hold an object that can be written, or a handle to
-     * one, so an object can go into it or come out (#3871). Inferred; a
-     * summary that says `globals(guarded)` says this too. */
-    bool                     guarded_open;
+    /* An object that can be written may go through a lock or a channel: one
+     * of those globals may hold it, or it is sent on a channel, whoever holds
+     * that (#3871). Inferred; a summary that says `globals(guarded)` says
+     * this too. */
+    bool                     moves_open;
     /* It uses, itself or through what it calls, a global `Mutex` or
      * `RWLock` whose contents hold a `shared` or `weak` handle
      * (iron_borrow_global_holds_handle). Inferred only; B7 reads it: a

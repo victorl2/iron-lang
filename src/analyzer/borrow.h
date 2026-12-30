@@ -414,6 +414,8 @@ bool iron_borrow_global_holds_handle(const Iron_Node *global_decl, const char *n
 /* Does `n` take a value with a handle in it out of a guard, a channel or a
  * task (Iron_BorrowSummary.takes_held)? */
 bool iron_borrow_takes_held(const Iron_Node *n);
+/* Does the call send a value that may lead to an object that can be written? */
+bool iron_borrow_sends_open(const Iron_Node *n);
 
 /* What each function can reach, once every stamp is known: sets
  * fully_verified and unverified_path, counts the foreign boundary, and in a

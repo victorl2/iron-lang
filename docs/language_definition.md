@@ -9518,10 +9518,11 @@ the program has ("Values that hide state" below).
   and a method called on it or a function given it takes besides it only
   such values, returns a value with no handle in it, touches no global
   and no other lock, and leaves no task running. Anything else is
-  `E0379`.<!-- unreleased --> A global whose type holds no handle (a number, a text, a list
-  of them) may be used. A list bound by `val xs = g.get()` may be looped over with a
-  plain `for x in xs` when `x` is used in the same way, and not under a read
-  guard. For an interface value, what it reaches and what a call does are those of
+  `E0379`.<!-- unreleased --> Such a value may also be a handle to an object that never
+  changes, or a lock, a channel or an atomic that holds only such values, and a global
+  of one of these types may be used: a counter in a global `Mutex[Int]`, a table of
+  names. A list bound by `val xs = g.get()` may be looped over with a plain
+  `for x in xs` when `x` is used in the same way. For an interface value, what it reaches and what a call does are those of
   every type that implements the interface: with a `Mutex[shared Shape]`,
   `g.get().area()` is accepted, and `val c = g.get().cell()` is `E0379` when `cell()`
   returns a handle.<!-- /unreleased -->

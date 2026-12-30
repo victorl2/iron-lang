@@ -1293,6 +1293,33 @@ static bool global_matters(const Iron_Node *d, const char *name, bool is_var) {
                       t->kind == IRON_TYPE_ENUM);
 }
 
+/* `l.read()` of an `RWLock`: a `readonly` method called on what it holds may
+ * write behind a handle, which only these facts say (#3871). */
+static bool reads_lock_visit(Iron_Visitor *v, Iron_Node *n) {
+    bool *found = v->ctx;
+    if (*found) return false;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        const Iron_Type *t = mc->method && mc->object && strcmp(mc->method, "read") == 0
+                                 ? bare(((const Iron_ExprNode *)n)->resolved_type) : NULL;
+        *found = t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+                 strcmp(t->object.decl->name, "RWReadGuard") == 0;
+    }
+    return !*found;
+}
+
+static bool reads_lock(const Iron_Program *program) {
+    bool found = false;
+    Iron_Visitor v = { &found, reads_lock_visit, NULL };
+    for (int i = 0; i < program->decl_count && !found; i++) {
+        Iron_Node *d = program->decls[i];
+        if (d && (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) &&
+            iron_stdlib_origin_classify(d->span.filename) == 0)
+            iron_ast_walk(d, &v);
+    }
+    return found;
+}
+
 bool iron_borrow_handles_matter(const Iron_Program *program) {
     bool has_main = false;
     int total = program ? program->decl_count + program->prelude_decl_count : 0;
@@ -1310,5 +1337,5 @@ bool iron_borrow_handles_matter(const Iron_Program *program) {
                 if (global_matters(d, v->binding_count ? v->binding_names[k] : v->name, false)) return true;
         }
     }
-    return !has_main;
+    return !has_main || reads_lock(program);
 }

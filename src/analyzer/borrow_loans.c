@@ -4147,7 +4147,7 @@ static void own_guarded(Loans *c, const Iron_Symbol *sym) {
     if (!iron_borrow_global_is_guarded(sym->decl_node, sym->name)) return;
     own_flag(c, &c->own->touches_guarded);
     if (!iron_borrow_type_closed(iron_borrow_global_type(sym->decl_node, sym->name)))
-        own_flag(c, &c->own->guarded_open);
+        own_flag(c, &c->own->moves_open);
 }
 
 /* The function reads (or writes) the global `ident` names. */
@@ -4754,7 +4754,7 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (k.s->writes_globals) own_flag(c, &c->own->writes_globals);
         if (k.s->detaches) own_flag(c, &c->own->detaches);
         if (k.s->touches_guarded) own_flag(c, &c->own->touches_guarded);
-        if (k.s->guarded_open) own_flag(c, &c->own->guarded_open);
+        if (k.s->moves_open) own_flag(c, &c->own->moves_open);
         if (k.s->handle_lock) own_flag(c, &c->own->handle_lock);
         if (k.s->takes_held) own_flag(c, &c->own->takes_held);
         if (k.s->runs_unknown) own_flag(c, &c->own->runs_unknown);
@@ -5547,7 +5547,7 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl, bool fields) {
     if (s->writes_globals) own_flag(c, &c->own->writes_globals);
     if (s->detaches) own_flag(c, &c->own->detaches);
     if (s->touches_guarded) own_flag(c, &c->own->touches_guarded);
-    if (s->guarded_open) own_flag(c, &c->own->guarded_open);
+    if (s->moves_open) own_flag(c, &c->own->moves_open);
     if (s->handle_lock) own_flag(c, &c->own->handle_lock);
     if (s->takes_held) own_flag(c, &c->own->takes_held);
     if (s->runs_unknown) own_flag(c, &c->own->runs_unknown);
@@ -5592,6 +5592,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     Loans *c = (Loans *)v->ctx;
     if (c->blocks) block_effects(c, n);
     if (c->infer && c->own && iron_borrow_takes_held(n)) own_flag(c, &c->own->takes_held);
+    if (c->infer && c->own && iron_borrow_sends_open(n)) own_flag(c, &c->own->moves_open);
     if (n->kind == IRON_NODE_FOR && !c->infer && ((const Iron_ForStmt *)n)->iterable)
         hmput(c->for_iterable, (const Iron_Node *)((const Iron_ForStmt *)n)->iterable, (const Iron_Node *)n);
     if (!c->infer && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL))
