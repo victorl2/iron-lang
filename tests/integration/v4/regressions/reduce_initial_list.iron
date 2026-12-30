@@ -15,8 +15,8 @@ func main() {
     val none: [String] = []
     val empty = none.reduce([], append)
     val f = append
-    val copy = words.reduce([], f)
-    println("{empty.len()} {copy.len()} {copy[1]}")
+    val copied = words.reduce([], f)
+    println("{empty.len()} {copied.len()} {copied[1]}")
     val inferred = words.reduce([], func(acc, w) -> [String] { return append(acc, w) })
     println("{inferred[1]}")
 }
