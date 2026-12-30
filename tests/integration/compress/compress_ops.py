@@ -12,7 +12,8 @@ case; it does one operation per run and prints its outcome.
      do not compress, 5 MiB that do, a line longer than any buffer), at
      the lowest, the default and the highest level: whole buffers and
      writers, read back whole and through readers with pieces of 1 byte to
-     3 MiB. Python's gzip module checks every gzip result; the zstd, gzip
+     3 MiB. Python's gzip and zlib modules check every gzip and zlib
+     result, and write the zlib streams of others; the zstd, gzip
      and lz4 tools check and produce archives when they are installed
      (ZSTD, GZIP_TOOL, LZ4 name them; PATH otherwise).
   3. A reader on a pipe that delivers a few bytes at a time (POSIX).
@@ -24,7 +25,7 @@ case; it does one operation per run and prints its outcome.
      finished is Truncated for the tools too.
   5. Every input changed at random (fixed seeds): no run crashes, the
      whole-buffer and the reader results agree, and what Python's zlib
-     accepts or refuses is what Gzip accepts or refuses.
+     accepts or refuses is what Gzip and Zlib accept or refuse.
   6. Use after close and after finish is Io(Closed) with the path; a
      level outside the range and a negative max_bytes stop the program
      with a message.
@@ -58,6 +59,7 @@ import gzip
 import hashlib
 import os
 import random
+import re
 import shutil
 import struct
 import subprocess
@@ -68,9 +70,9 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures")
-FORMATS = ("zstd", "gzip", "lz4")
-EXT = {"zstd": "zst", "gzip": "gz", "lz4": "lz4"}
-LEVELS = {"zstd": (1, 3, 22), "gzip": (1, 6, 9), "lz4": (1, 3, 12)}
+FORMATS = ("zstd", "gzip", "lz4", "zlib")
+EXT = {"zstd": "zst", "gzip": "gz", "lz4": "lz4", "zlib": "zz"}
+LEVELS = {"zstd": (1, 3, 22), "gzip": (1, 6, 9), "lz4": (1, 3, 12), "zlib": (1, 6, 9)}
 MOD = 1000000007
 
 failures = []
@@ -145,6 +147,11 @@ def gnu_gzip(path):
 def reference_decode(tools, fmt, path):
     """The bytes the reference tool reads from the archive, or None when it
     refuses it; False when there is no tool for the format."""
+    if fmt == "zlib":
+        try:
+            return zlib_strict(read(path))
+        except Exception:
+            return None
     if fmt == "gzip" and not tools.get("gzip"):
         try:
             return gzip.decompress(read(path))
@@ -159,6 +166,9 @@ def reference_decode(tools, fmt, path):
 
 
 def reference_encode(tools, fmt, source, target, args=()):
+    if fmt == "zlib":
+        write(target, deflated(read(source), *args, wrapper=0))
+        return True
     binary = tools.get(fmt)
     if not binary:
         if fmt != "gzip":
@@ -217,6 +227,7 @@ def fixtures(tool, work):
         ("lz4", "text.txt.lz4", plain["text"]), ("lz4", "text-hc.lz4", plain["text"]),
         ("lz4", "text-bd.lz4", plain["text"]), ("lz4", "empty.txt.lz4", b""),
         ("lz4", "two-frames.lz4", plain["text"] * 2), ("lz4", "skippable.lz4", plain["text"]),
+        ("zlib", "text.txt.zz", plain["text"]), ("zlib", "empty.txt.zz", b""),
     ]
     out = os.path.join(work, "fixture.out")
     for fmt, name, expect in cases:
@@ -238,6 +249,8 @@ def fixtures(tool, work):
     for op in ("unpack", "count"):
         got = tool.out("zstd", op, os.path.join(FIXTURES, "text-dict.zst"), out)
         check(got == "err Unsupported(a zstd frame that needs a dictionary)", "zstd dictionary %s: %s" % (op, got))
+        got = tool.out("zlib", op, os.path.join(FIXTURES, "text-dict.zz"), out)
+        check(got == "err Unsupported(a zlib stream that needs a dictionary)", "zlib dictionary %s: %s" % (op, got))
 
 
 def round_trips(tool, tools, work, sets, paths, quick):
@@ -294,6 +307,8 @@ def round_trips(tool, tools, work, sets, paths, quick):
             "zstd": ([], ["-19"], ["--long=27"], ["--no-check"], ["-B4096"] if False else ["--fast=3"]),
             "gzip": ([], ["-9"], ["-1", "-n"]),
             "lz4": ([], ["-9"], ["-BD", "-B4"], ["--no-frame-crc"], ["-BX"]),
+            # level, bits of the window, memory, strategy
+            "zlib": ([], [9], [1], [0], [6, 9, 1], [6, 15, 8, zlib.Z_FIXED]),
         }[fmt]
         for name in ("text", "noise", "large", "longline"):
             if name not in sets:
@@ -303,16 +318,18 @@ def round_trips(tool, tools, work, sets, paths, quick):
                 if reference_encode(tools, fmt, paths[name], archive, args) is False:
                     continue
                 back = os.path.join(work, "back")
-                tag = "%s of the tool (%s) %s" % (fmt, " ".join(args), name)
+                tag = "%s of the tool (%s) %s" % (fmt, " ".join(map(str, args)), name)
                 got = tool.out(fmt, "unpack", archive, back)
                 check(got == "ok %d" % len(sets[name]) and read(back) == sets[name], tag + " unpack: " + got)
                 got = tool.out(fmt, "stream", archive, back, chunk=100000)
                 check(got == "ok %d" % len(sets[name]) and read(back) == sets[name], tag + " stream: " + got)
-                # Three archives in a row are one stream.
+                # Three archives in a row are one stream, except for zlib,
+                # where a stream is all there is.
                 triple = os.path.join(work, "triple")
                 write(triple, read(archive) * 3)
                 got = tool.out(fmt, "count", triple, chunk=1 << 20)
-                check(got == "ok %d" % (3 * len(sets[name])), tag + " three frames: " + got)
+                want = "err Corrupt after %d" % len(sets[name]) if fmt == "zlib" else "ok %d" % (3 * len(sets[name]))
+                check(got == want, tag + " three frames: " + got)
 
 
 def pipe_reader(tool, work, sets, paths):
@@ -321,7 +338,8 @@ def pipe_reader(tool, work, sets, paths):
     for fmt in FORMATS:
         packed = os.path.join(work, "pipe.packed")
         tool.out(fmt, "pack", paths["text"], packed)
-        data = read(packed) * 2
+        copies = 1 if fmt == "zlib" else 2
+        data = read(packed) * copies
         fifo = os.path.join(work, "fifo")
         if os.path.exists(fifo):
             os.remove(fifo)
@@ -341,7 +359,7 @@ def pipe_reader(tool, work, sets, paths):
         back = os.path.join(work, "pipe.back")
         got = tool.out(fmt, "lines", fifo, back)
         feeder.join()
-        check(got.startswith("ok ") and read(back) == as_lines(sets["text"] * 2),
+        check(got.startswith("ok ") and read(back) == as_lines(sets["text"] * copies),
               "%s lines from a pipe: %s" % (fmt, got))
 
 
@@ -363,7 +381,8 @@ def sweep(tool, fmt, work, inputs, chunk=4096):
         return None
     for line in out.splitlines():
         index, _, rest = line.partition(" whole ")
-        whole, _, stream = rest.partition(" stream ")
+        # (the text of an error may hold the word too)
+        whole, stream = re.match(r"(.*?) stream ((?:ok|err) .*)", rest).groups()
         results.append((whole, stream))
     check(len(results) == len(inputs), "%s sweep: %d results for %d inputs" % (fmt, len(results), len(inputs)))
     return results if len(results) == len(inputs) else None
@@ -377,7 +396,8 @@ def failures_are_values(tool, tools, work, sets, paths):
     text = read(os.path.join(FIXTURES, "text.txt"))
     archives = {"zstd": read(os.path.join(FIXTURES, "text.txt.zst")),
                 "gzip": read(os.path.join(FIXTURES, "text.txt.gz")),
-                "lz4": read(os.path.join(FIXTURES, "text.txt.lz4"))}
+                "lz4": read(os.path.join(FIXTURES, "text.txt.lz4")),
+                "zlib": read(os.path.join(FIXTURES, "text.txt.zz"))}
     for fmt in FORMATS:
         whole = archives[fmt]
         # Cut at every length: never the data, never a crash.
@@ -388,7 +408,8 @@ def failures_are_values(tool, tools, work, sets, paths):
                 check(a == "err Truncated", "%s cut at %d of %d, whole: %s" % (fmt, n, len(whole), a))
                 check(b.startswith("err Truncated"), "%s cut at %d of %d, stream: %s" % (fmt, n, len(whole), b))
         # Two frames cut inside the second: the first frame's bytes come, then the error.
-        results = sweep(tool, fmt, work, [whole + whole[:len(whole) // 2]], chunk=64)
+        # (zlib has no second: below, with the bytes after a frame.)
+        results = fmt != "zlib" and sweep(tool, fmt, work, [whole + whole[:len(whole) // 2]], chunk=64)
         if results:
             check(results[0][0] == "err Truncated", "%s second frame cut, whole: %s" % (fmt, results[0][0]))
             check(results[0][1].startswith("err Truncated after "),
@@ -405,6 +426,8 @@ def failures_are_values(tool, tools, work, sets, paths):
                  b"\0" * 300000 + b"x", b"\0" * 512 + whole]
         if fmt != "gzip":
             after += zeros
+        if fmt == "zlib":
+            after += [whole, whole[:len(whole) // 2], b"\0", b"\x78"]
         results = sweep(tool, fmt, work, [whole + tail for tail in after])
         if results:
             for n, (a, b) in enumerate(results):
@@ -459,12 +482,12 @@ def failures_are_values(tool, tools, work, sets, paths):
                     # Decoded to other data without an error: only where
                     # the format has no check over the changed byte.
                     good += 1
-                if fmt == "gzip":
+                if fmt in STRICT:
                     try:
-                        ref = expect_ok(gzip_strict(changed[n]))
+                        ref = expect_ok(STRICT[fmt](changed[n]))
                     except Exception:
                         ref = "err"
-                    check(a.startswith(ref), "gzip byte %d changed: zlib says %s, Gzip says %s" % (n // 2, ref, a))
+                    check(a.startswith(ref), "%s byte %d changed: zlib says %s, Iron says %s" % (fmt, n // 2, ref, a))
             check(good == 0, "%s: %d changed archives decoded to other data without an error" % (fmt, good))
 
     # The checksums, by position in each format.
@@ -475,8 +498,11 @@ def failures_are_values(tool, tools, work, sets, paths):
     zs_changed = zs[:-1] + bytes([zs[-1] ^ 1])
     lz = archives["lz4"]
     lz_changed = lz[:-1] + bytes([lz[-1] ^ 1])
+    zz = archives["zlib"]
+    zz_changed = zz[:-1] + bytes([zz[-1] ^ 1])
     for fmt, data, what in (("gzip", crc_changed, "CRC"), ("gzip", size_changed, "length"),
-                            ("zstd", zs_changed, "checksum"), ("lz4", lz_changed, "checksum")):
+                            ("zstd", zs_changed, "checksum"), ("lz4", lz_changed, "checksum"),
+                            ("zlib", zz_changed, "checksum")):
         results = sweep(tool, fmt, work, [data])
         if results:
             check(results[0][0] == "err BadChecksum", "%s with a changed %s, whole: %s" % (fmt, what, results[0][0]))
@@ -524,7 +550,7 @@ def checksum_kernels(tool, work):
 
 def random_changes(tool, work, sets, paths, rounds):
     """Random edits of valid archives: the program survives all of them and
-    its two ways of decoding agree; Python's zlib agrees on gzip."""
+    its two ways of decoding agree; Python's zlib agrees on gzip and zlib."""
     for fmt in FORMATS:
         seeds = []
         # Small data: the tool hashes every result in Iron code.
@@ -567,12 +593,12 @@ def random_changes(tool, work, sets, paths, rounds):
             agree = (a.startswith("ok ") and a == b) or \
                     (a.startswith("err ") and (b == a or b.startswith(a + " after ")))
             check(agree, "%s random change %d: whole %s, stream %s" % (fmt, n, a, b))
-            if fmt == "gzip":
+            if fmt in STRICT:
                 try:
-                    ref = expect_ok(gzip_strict(inputs[n]))
+                    ref = expect_ok(STRICT[fmt](inputs[n]))
                 except Exception:
                     ref = "err"
-                check(a.startswith(ref), "gzip random change %d: zlib says %s, Gzip says %s" % (n, ref, a))
+                check(a.startswith(ref), "%s random change %d: zlib says %s, Iron says %s" % (fmt, n, ref, a))
 
 
 def gzip_strict(data):
@@ -592,6 +618,18 @@ def gzip_strict(data):
             raise ValueError("truncated")
         data = d.unused_data
     return out
+
+
+def zlib_strict(data):
+    """The one zlib stream that `data` is, with nothing after it."""
+    d = zlib.decompressobj()
+    out = d.decompress(data)
+    if not d.eof or d.unused_data:
+        raise ValueError("truncated, or bytes after the stream")
+    return out
+
+
+STRICT = {"gzip": gzip_strict, "zlib": zlib_strict}
 
 
 def edge_data():
@@ -623,9 +661,10 @@ def edge_data():
                                                  8199, 32767, 32768, 32769, 65535, 65536, 65537)})
 
 
-def deflated(data, level=6, wbits=15, memory=8, strategy=zlib.Z_DEFAULT_STRATEGY, flush=None):
-    """A gzip member from zlib; with `flush`, flushed that way every 5000 bytes."""
-    c = zlib.compressobj(level, zlib.DEFLATED, 16 + wbits, memory, strategy)
+def deflated(data, level=6, wbits=15, memory=8, strategy=zlib.Z_DEFAULT_STRATEGY, flush=None, wrapper=16):
+    """A gzip member from zlib, or with wrapper 0 a zlib stream; with
+    `flush`, flushed that way every 5000 bytes."""
+    c = zlib.compressobj(level, zlib.DEFLATED, wrapper + wbits, memory, strategy)
     if flush is None:
         return c.compress(data) + c.flush()
     out = b""
@@ -742,7 +781,7 @@ def closed_and_panics(tool, work, paths):
         for level in (0, high + 1, -1):
             for op, name in (("pack", "compress"), ("write", "writer")):
                 code, out, err = tool.run(fmt, op, paths["text"], target, level=level, plain=True)
-                kind = {"zstd": "Zstd", "gzip": "Gzip", "lz4": "Lz4"}[fmt]
+                kind = {"zstd": "Zstd", "gzip": "Gzip", "lz4": "Lz4", "zlib": "Zlib"}[fmt]
                 want = "iron: %s.%s with a level outside 1 to %d\n  level: %d\n" % (kind, name, high, level)
                 check(code != 0 and err == want and out == "",
                       "%s %s at level %d: exit %d, %r" % (fmt, op, level, code, err))
@@ -769,6 +808,8 @@ def tasks_and_embedded(tool, work, sets, paths):
         check(inside.startswith(b"head") and inside.endswith(b"tail"), fmt + ": the bytes around the archive")
         if fmt == "gzip":
             check(gzip.decompress(inside[4:-4]) == data, "gzip: the archive inside the file")
+        if fmt == "zlib":
+            check(zlib_strict(inside[4:-4]) == data, "zlib: the stream inside the file")
 
 
 def web_refusal(ironc, work):
@@ -816,6 +857,28 @@ def lz4_buffers(ironc, work, env, extra_env, quick):
               "lz4_buffers %s: status %d, %s" % (args[0], run.returncode, said[-2000:]))
 
 
+def zlib_buffers(ironc, work, env, extra_env, quick, paths):
+    """Zlib on the program's own buffers, written in Iron, beside the zlib
+    behind Zlib.compress and Zlib.decompress (zlib_buffers.iron)."""
+    binary = os.path.join(work, "zlib_buffers")
+    built = subprocess.run([ironc, "build", os.path.join(HERE, "zlib_buffers.iron"), "-o", binary],
+                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+    if built.returncode != 0 or not os.path.exists(binary):
+        check(False, "zlib_buffers builds: " + built.stdout.decode("utf-8", "replace"))
+        return
+    rounds = "3000" if quick else "30000"
+    for args, expected in (
+            (["edges"], "edges OK 1960"),
+            (["malformed"], "malformed OK"),
+            (["fuzz", rounds, "1"], "fuzz OK " + rounds),
+            (["files", *(paths[name] for name in sorted(paths))], "files OK")):
+        run = subprocess.run([binary, *args], env=dict(os.environ, **extra_env), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, timeout=3000)
+        said = run.stdout.decode("utf-8", "replace")
+        check(run.returncode == 0 and said.rstrip("\n").split("\n")[-1].startswith(expected),
+              "zlib_buffers %s: status %d, %s" % (args[0], run.returncode, said[-2000:]))
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     flags = {a for a in sys.argv[1:] if a.startswith("--")}
@@ -825,7 +888,7 @@ def main():
     ironc = os.path.abspath(args[0])
     quick = "--quick" in flags
     tools = {"zstd": find_tool("ZSTD", "zstd"), "gzip": find_tool("GZIP_TOOL", "gzip"),
-             "lz4": find_tool("LZ4", "lz4")}
+             "lz4": find_tool("LZ4", "lz4"), "zlib": "Python's zlib " + zlib.ZLIB_RUNTIME_VERSION}
     work = tempfile.mkdtemp(prefix="iron-compress-")
     # A sweep writes each of its inputs to a scratch file, several
     # thousand small files in all: in memory where the system has such a
@@ -890,6 +953,7 @@ def main():
             ("closed and panics", lambda: closed_and_panics(tool, work, paths)),
             ("tasks and embedded", lambda: tasks_and_embedded(tool, work, sets, paths)),
             ("lz4 buffers", lambda: windows or lz4_buffers(ironc, work, env, extra_env, quick)),
+            ("zlib buffers", lambda: windows or zlib_buffers(ironc, work, env, extra_env, quick, paths)),
             ("web target", lambda: web_refusal(ironc, work)),
         ]
         for label, stage in stages:

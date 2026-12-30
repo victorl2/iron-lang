@@ -9,6 +9,7 @@
  * with no prelude at all, and reported Map, String methods and every
  * imported module as undefined). Moved from src/cli/check.c. */
 
+#include "analyzer/check_ifaces.h"
 #include "analyzer/stdlib_prepend.h"
 #include "analyzer/int_convert.h"
 #include "analyzer/ml_prune.h"
@@ -441,7 +442,11 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
     bool line_markers = check_prepend_user_line_marker(source_io, source_path, packed) == 1;
     if (line_markers) stdlib_prepended_lines += 1;
     Prelude pre = { NULL, NULL, NULL, &detect_arena, source_path };
-    prelude_scan(&pre, *source_io);
+    /* `iron check` knows them of the files that did not change. */
+    const char *own = line_markers ? strchr(*source_io, '\n') : NULL;
+    if (!iron_check_ifaces_imports(*source_io, own ? (size_t)(own + 1 - *source_io) : 0,
+                                   &detect_arena, &pre.names))
+        prelude_scan(&pre, *source_io);
 
     if (prelude_imports(&pre, "raylib")) {
         stdlib_prepended_lines +=
@@ -455,7 +460,9 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
-    if (prelude_imports(&pre, "io")) {
+    /* csv.iron reads a MappedFile, so importing csv seats io.iron too. */
+    bool imports_csv = prelude_imports(&pre, "csv");
+    if (imports_csv || prelude_imports(&pre, "io")) {
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/io.iron",
                                       line_markers);
@@ -593,17 +600,39 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
+    /* csv.iron is pure Iron (#3377). */
+    if (imports_csv) {
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/csv.iron",
+                                      line_markers);
+    }
+
     /* compress.iron (#2694): its runtime is linked by cli/build.c. */
-    if (prelude_imports(&pre, "compress")) {
+    bool imports_image = prelude_imports(&pre, "image");
+    if (prelude_imports(&pre, "compress") || imports_image) {
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/compress.iron",
                                       line_markers);
     }
 
-    /* sqlite.iron is pure Iron (#3381). */
+    /* The image module (#3374) is pure Iron over the deflate of
+     * compress.iron, in one file for each format. */
+    if (imports_image) {
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/image.iron",
+                                      line_markers);
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/image_png.iron",
+                                      line_markers);
+    }
+
+    /* sqlite.iron and sqlite_sql.iron are pure Iron (#3381). */
     if (prelude_imports(&pre, "sqlite")) {
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/sqlite.iron",
+                                      line_markers);
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/sqlite_sql.iron",
                                       line_markers);
     }
 

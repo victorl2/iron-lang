@@ -1,0 +1,19 @@
+-- B7 (#3017): the task is started by the initializer of a global, and it and
+-- `main` write the same global. The initializer is checked when the checker
+-- is on for the file.
+var hits = 0
+
+val t = spawn("counter") {
+    for i in range(20000) {
+        hits = hits + 1
+    }
+    return 0
+}
+
+func main() {
+    for i in range(20000) {
+        hits = hits + 1
+    }
+    await t
+    println("{hits > 0}")
+}
