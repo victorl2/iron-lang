@@ -1856,6 +1856,11 @@ like a disagreement with the run time, and the counts are in
 - A global handed to a `var` parameter counts as written. A named
   function passed as a value contributes its globals, shared list types
   and tasks to the summary of the function that passes it.
+- A native method of the library that is neither `readonly` nor `pure` and
+  declares no summary changes its object (#2453). Of those, the programs
+  the model reads call one: `free()` of a `Box`. (`is_null()` is
+  `readonly`, `unwrap()` declares a summary.) A function that calls it on a
+  parameter, or passes the parameter to one that does, `changes` it.
 - `detaches`: a task handle is `running` from its spawn until an
   `await` of it in the same body (the function's, a lambda's or a task's)
   and `lost` when its spawn runs again while it may still be running.
