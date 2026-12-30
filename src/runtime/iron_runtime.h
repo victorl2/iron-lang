@@ -4125,7 +4125,8 @@ uint64_t iron_cell_ptr_gen(void *value);
  * more: the cell's closure is cleared and released (which releases the
  * env's share) before this share goes. The env side of the same cycle
  * (the last outside copy of the closure released while the cell still
- * holds it) is handled by the env's cycle_break companion. */
+ * holds it) is handled by the env's cycle_break companion, which
+ * iron_closure_release calls before it gives up its own share. */
 void  iron_cell_release_closure(void *value);
 void  iron_closure_retain(Iron_Closure c);
 void  iron_closure_release(Iron_Closure c);
