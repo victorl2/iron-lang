@@ -9720,16 +9720,16 @@ static void unify_generic(Iron_Node *ann_node, Iron_Type *actual,
 }
 
 /* Infer a generic object's type arguments from constructor arguments:
- * against the anonymous init's parameters when it has one, otherwise
+ * against the selected init's parameters when it has one, otherwise
  * against the fields in declaration order (the field-wise constructor). */
 static bool arg_waits_for_param(TypeCtx *ctx, Iron_Node *n);
 static void unify_lambda_written_types(TypeCtx *ctx, Iron_Node *ann, Iron_Node *arg,
                                        Iron_Node **gps, int ngp, Iron_Type **bind);
 
 static void infer_object_generic_args(TypeCtx *ctx, Iron_ObjectDecl *od,
-                                      Iron_Node **args, int argc,
+                                      const char *init_name, Iron_Node **args, int argc,
                                       Iron_Type **bind) {
-    Iron_MethodDecl *init = iron_find_init_by_name(ctx, od->name, NULL);
+    Iron_MethodDecl *init = iron_find_init_by_name(ctx, od->name, init_name);
     for (int i = 0; i < argc; i++) {
         Iron_Node *ann = NULL;
         if (init) {
@@ -9777,7 +9777,7 @@ static Iron_ObjectDecl *expected_instance_of(Iron_Node *tmpl, Iron_Type *expd,
  * takes its type from its parameter (a lambda leaving out its types, an
  * open generic construction) is checked against the instance later. */
 static void prefer_expected_instance(TypeCtx *ctx, Iron_Node *tmpl, Iron_Type *expd,
-                                     Iron_Node **args, int argc,
+                                     const char *init_name, Iron_Node **args, int argc,
                                      Iron_Type **bind, int ngp) {
     Iron_Type **iargs = NULL;
     int iargc = 0;
@@ -9787,7 +9787,7 @@ static void prefer_expected_instance(TypeCtx *ctx, Iron_Node *tmpl, Iron_Type *e
     for (int i = 0; i < ngp; i++)
         if (!bind[i] || !iargs[i] || !iron_type_equals(bind[i], iargs[i])) differs = true;
     if (!differs) return;
-    Iron_MethodDecl *init = iron_find_init_by_name(ctx, inst->name, NULL);
+    Iron_MethodDecl *init = iron_find_init_by_name(ctx, inst->name, init_name);
     if (init ? init->param_count - 1 != argc : inst->field_count != argc) return;
     for (int i = 0; i < argc; i++) {
         Iron_Node *ann = init
@@ -10597,7 +10597,8 @@ static int rewrite_int_conversion(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv
  * object (`f(x)`, `f[Int](x)`, `C[Int](x)`): request the instance and, once
  * it exists, point the callee at it so the call is checked as an ordinary
  * call. Returns false when the call is not generic. */
-static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *expd) {
+static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *expd,
+                                  const char *init_name) {
     if (!ctx->program || !ce->callee) return false;
     Iron_Node *base = ce->callee;
     Iron_Node *explicit_arg = NULL;
@@ -10656,7 +10657,7 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
             if (p) unify_generic(p->type_ann, at, gps, ngp, bind);
         }
     } else {
-        infer_object_generic_args(ctx, (Iron_ObjectDecl *)tmpl, ce->args,
+        infer_object_generic_args(ctx, (Iron_ObjectDecl *)tmpl, init_name, ce->args,
                                   ce->arg_count, bind);
     }
     /* What the arguments left open comes from the expected type (#626):
@@ -10671,7 +10672,8 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
             unify_generic(((Iron_FuncDecl *)tmpl)->return_type, return_expd,
                           gps, ngp, bind);
         } else {
-            prefer_expected_instance(ctx, tmpl, expd, ce->args, ce->arg_count, bind, ngp);
+            prefer_expected_instance(ctx, tmpl, expd, init_name, ce->args,
+                                     ce->arg_count, bind, ngp);
             bind_from_expected_instance(tmpl, expd, bind, ngp);
         }
     }
@@ -10716,6 +10718,39 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
 
 static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node);
 
+/* A call through the name of an object template, never through a
+ * binding of the same name. A call checked again with an expected type
+ * can revisit an inferred receiver, but never replace a written one. */
+static Iron_ObjectDecl *generic_init_target(TypeCtx *ctx, Iron_MethodCallExpr *mc,
+                                           const char **init_name) {
+    if (!mc->method || !ctx->program || mc->generic_arg_count) return NULL;
+    Iron_Node *base = mc->object;
+    if (base && base->kind == IRON_NODE_INDEX) base = ((Iron_IndexExpr *)base)->object;
+    if (!base || base->kind != IRON_NODE_IDENT) return NULL;
+    Iron_Ident *id = (Iron_Ident *)base;
+    if (!id->name) return NULL;
+    Iron_Symbol *sym = id->resolved_sym ? id->resolved_sym
+                                       : iron_scope_lookup(ctx->current_scope, id->name);
+    if (!sym || sym->sym_kind != IRON_SYM_TYPE) return NULL;
+    Iron_Node *tmpl = id->inferred_init
+        ? iron_generics_instance_of(id->name, NULL, NULL) : sym->decl_node;
+    if (!tmpl || tmpl->kind != IRON_NODE_OBJECT_DECL ||
+        !iron_generics_is_template(tc_objects(ctx), tmpl)) return NULL;
+    Iron_ObjectDecl *od = (Iron_ObjectDecl *)tmpl;
+    const char *name = strcmp(mc->method, "init") == 0 ? NULL : mc->method;
+    if (!iron_find_init_by_name(ctx, od->name, name)) return NULL;
+    *init_name = name;
+    return od;
+}
+
+static bool takes_constructor_context(TypeCtx *ctx, Iron_Node *node) {
+    if (!node) return false;
+    if (node->kind == IRON_NODE_CALL || node->kind == IRON_NODE_CONSTRUCT) return true;
+    const char *name;
+    return node->kind == IRON_NODE_METHOD_CALL &&
+           generic_init_target(ctx, (Iron_MethodCallExpr *)node, &name);
+}
+
 /* A method call defers its empty list literal arguments to the check
  * against the parameter type; one that no path typed is checked here and
  * reports E0229. */
@@ -10725,13 +10760,29 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node);
  * open (#626, #688). */
 static bool is_open_generic_construct(TypeCtx *ctx, Iron_Node *n) {
     const char *name = NULL;
+    const char *init_name = NULL;
+    Iron_Node **args;
+    int argc;
     if (n && n->kind == IRON_NODE_CALL) {
-        Iron_Node *cb = ((Iron_CallExpr *)n)->callee;
+        Iron_CallExpr *ce = (Iron_CallExpr *)n;
+        Iron_Node *cb = ce->callee;
         if (cb && cb->kind == IRON_NODE_IDENT) name = ((Iron_Ident *)cb)->name;
+        args = ce->args;
+        argc = ce->arg_count;
+    } else if (n && n->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+        Iron_ObjectDecl *od = generic_init_target(ctx, mc, &init_name);
+        if (!od || mc->object->kind == IRON_NODE_INDEX) return false;
+        name = od->name;
+        args = mc->args;
+        argc = mc->arg_count;
     } else if (n && n->kind == IRON_NODE_CONSTRUCT &&
                ((Iron_ConstructExpr *)n)->generic_arg_count == 0) {
-        name = ((Iron_ConstructExpr *)n)->type_name;
-    }
+        Iron_ConstructExpr *ce = (Iron_ConstructExpr *)n;
+        name = ce->type_name;
+        args = ce->args;
+        argc = ce->arg_count;
+    } else return false;
     if (!name) return false;
     /* These containers never carry their omitted type arguments in their
      * constructor arguments. */
@@ -10754,10 +10805,6 @@ static bool is_open_generic_construct(TypeCtx *ctx, Iron_Node *n) {
         : ((Iron_ObjectDecl *)tmpl)->generic_param_count;
     if (ngp <= 0 || ngp > 16) return false;
 
-    Iron_Node **args = n->kind == IRON_NODE_CALL
-        ? ((Iron_CallExpr *)n)->args : ((Iron_ConstructExpr *)n)->args;
-    int argc = n->kind == IRON_NODE_CALL
-        ? ((Iron_CallExpr *)n)->arg_count : ((Iron_ConstructExpr *)n)->arg_count;
     Iron_Type *bind[16] = {0};
     if (tmpl->kind == IRON_NODE_FUNC_DECL) {
         Iron_FuncDecl *fd = (Iron_FuncDecl *)tmpl;
@@ -10768,7 +10815,7 @@ static bool is_open_generic_construct(TypeCtx *ctx, Iron_Node *n) {
             if (p) unify_generic(p->type_ann, at, gps, ngp, bind);
         }
     } else {
-        infer_object_generic_args(ctx, (Iron_ObjectDecl *)tmpl, args, argc, bind);
+        infer_object_generic_args(ctx, (Iron_ObjectDecl *)tmpl, init_name, args, argc, bind);
     }
     for (int i = 0; i < ngp; i++)
         if (!bind[i]) return true;
@@ -12061,7 +12108,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     ? iron_scope_lookup(ctx->global_scope, ((Iron_Ident *)gb)->name) : NULL;
                 if (gs && gs->decl_node && ctx->program &&
                     iron_generics_is_template(tc_objects(ctx), gs->decl_node) &&
-                    !redirect_generic_call(ctx, ce, expd)) {
+                    !redirect_generic_call(ctx, ce, expd, NULL)) {
                     /* An argument that takes its type from the parameter
                      * waits for the instance: typed now, `shared [A(3)]`
                      * became an `__RcList[A]` for good, and a later round
@@ -12865,6 +12912,27 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
                 mc->resolved_type = result;
                 break;
+            }
+            /* B.of(v) and B.init(v) infer the instance just as B(v) does.
+             * Keep the method call for the ordinary init checks and lowering.
+             * The instance may only become available in the next round. */
+            const char *init_name = NULL;
+            Iron_ObjectDecl *target = generic_init_target(ctx, mc, &init_name);
+            bool written = mc->object && mc->object->kind == IRON_NODE_INDEX;
+            if (target && (written || !((Iron_Ident *)mc->object)->inferred_init ||
+                           ctx->expected_node == node)) {
+                Iron_Ident base = {.kind = IRON_NODE_IDENT, .name = target->name,
+                                   .span = mc->object->span};
+                Iron_CallExpr call = {.kind = IRON_NODE_CALL, .span = mc->span,
+                                      .callee = written ? mc->object : (Iron_Node *)&base,
+                                      .args = mc->args,
+                                      .arg_count = mc->arg_count};
+                if (!redirect_generic_call(ctx, &call, take_expected(ctx, node), init_name)) {
+                    result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    break;
+                }
+                mc->object = call.callee;
+                ((Iron_Ident *)mc->object)->inferred_init = !written;
             }
             /* `Simd[UInt8, 64].load(v, 0)` (#1506): the receiver becomes
              * an identifier bound to the type, checked below. */
@@ -14394,7 +14462,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
                                 break;
                             }
-                            if (md->resolved_return_type) {
+                            /* Type.init(args) constructs the same value as Type(args). */
+                            if (md->is_init && obj_id->resolved_sym &&
+                                obj_id->resolved_sym->sym_kind == IRON_SYM_TYPE) {
+                                result = obj_id->resolved_sym->type;
+                            } else if (md->resolved_return_type) {
                                 result = md->resolved_return_type;
                             }
                             /* Phase 80 MUT-04: if callee is a receiver-form method
@@ -15177,8 +15249,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             gargs[gi] = ga ? resolve_type_annotation(ctx, ga) : NULL;
                         }
                     } else {
-                        infer_object_generic_args(ctx, god, ce->args, ce->arg_count, gargs);
-                        prefer_expected_instance(ctx, sym->decl_node, expd, ce->args,
+                        infer_object_generic_args(ctx, god, NULL, ce->args, ce->arg_count, gargs);
+                        prefer_expected_instance(ctx, sym->decl_node, expd, NULL, ce->args,
                                                  ce->arg_count, gargs, gn);
                         bind_from_expected_instance(sym->decl_node, expd, gargs, gn);
                     }
@@ -16688,8 +16760,7 @@ static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
     /* A generic construction or call takes the type arguments it leaves
      * open from the expected type (#626); under `rc`, from the handle's
      * pointee. */
-    if (node && expected && (node->kind == IRON_NODE_CALL || node->kind == IRON_NODE_CONSTRUCT ||
-                             is_box_null_call(node))) {
+    if (expected && (takes_constructor_context(ctx, node) || is_box_null_call(node))) {
         ctx->expected_node = node;
         ctx->expected_type = expected;
         Iron_Type *t = check_expr(ctx, node);
@@ -16709,9 +16780,7 @@ static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
             re->inner = re->list_literal;
     }
     if (node && expected && node->kind == IRON_NODE_RC && expected->kind == IRON_TYPE_RC &&
-        expected->rc.inner && ((Iron_RcExpr *)node)->inner &&
-        (((Iron_RcExpr *)node)->inner->kind == IRON_NODE_CALL ||
-         ((Iron_RcExpr *)node)->inner->kind == IRON_NODE_CONSTRUCT)) {
+        expected->rc.inner && takes_constructor_context(ctx, ((Iron_RcExpr *)node)->inner)) {
         ctx->expected_node = ((Iron_RcExpr *)node)->inner;
         ctx->expected_type = expected->rc.inner;
         Iron_Type *t = check_expr(ctx, node);
