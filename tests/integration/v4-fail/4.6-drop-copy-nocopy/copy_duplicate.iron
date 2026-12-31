@@ -16,7 +16,6 @@ object Buffer {
     }
 }
 
-func main() -> Int {
+func main() {
     val b = Buffer(0)
-    return 0
 }

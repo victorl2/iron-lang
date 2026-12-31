@@ -12,7 +12,7 @@ func picture(c: Color) -> Texture {
     return Image.color(Int32(8), Int32(8), c).to_texture().expect("to_texture")
 }
 
-func main() -> Int32 {
+func main() {
     Window.set_trace_log_level(TraceLogLevel.NONE)
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
     Window.init(Int32(64), Int32(64), "freed_gpu_resources").expect("Window.init")
@@ -101,5 +101,4 @@ func main() -> Int32 {
         model.unload()
     }
     println("returned")
-    return Int32(0)
 }

@@ -21154,6 +21154,16 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
                        "main takes no parameters or the command-line arguments",
                        "write `func main()` or `func main(args: [String])`");
     }
+    /* What `main` returned was dropped: the status was 0 whatever it was
+     * (#1986). `-> Void` says the same as no arrow. */
+    if (fd->name && strcmp(fd->name, "main") == 0 && !fd->is_extern && fd->return_type) {
+        Iron_Type *rt = resolve_type_annotation(ctx, fd->return_type);
+        if (rt && rt->kind != IRON_TYPE_VOID && rt->kind != IRON_TYPE_ERROR)
+            emit_error(ctx, IRON_ERR_MAIN_RESULT, fd->return_type->span,
+                       "`main` has no result type: nothing receives the value it returns",
+                       "write `func main()`; the program ends with status 0 when `main` "
+                       "returns, and `OS.exit(code)` (`import os`) ends it with another");
+    }
     /* Phase 33 OQ-02 unblock: register method-/func-level generic params
      * (`func Box.new[T]() -> Box[T]`, `func Box.unwrap[T]() -> *unchecked T`)
      * as in-scope IRON_TYPE_GENERIC_PARAM type symbols BEFORE resolving the
