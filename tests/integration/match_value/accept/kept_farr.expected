@@ -79,6 +79,15 @@ drop res 1
 drop res 10
 drop res 1
 drop res 10
+-- field_generic
+kept
+copy res 1
+copy res 10
+got 1
+drop res 1
+drop res 10
+drop res 1
+drop res 10
 -- payload
 kept
 copy res 1

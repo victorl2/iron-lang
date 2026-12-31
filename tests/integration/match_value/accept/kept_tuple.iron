@@ -54,6 +54,9 @@ object Keep2 {
 object Outer {
     val k: Keep
 }
+object Cell[E] {
+    val v: E
+}
 enum Carry {
     Has((Res, Int)),
     Nothing,
@@ -127,6 +130,16 @@ func at_field_nested() {
     }, 3))
     println("kept {h.k.n}")
     val (sa, sb) = h.k.v
+    println("got {sa.n} {sb}")
+}
+func at_field_generic() {
+    val k = 1
+    val h = Cell[(Res, Int)](match k {
+        1 -> (Res(1), 1)
+        else -> (Res(2), 2)
+    })
+    println("kept")
+    val (sa, sb) = h.v
     println("got {sa.n} {sb}")
 }
 func at_payload() {
@@ -274,6 +287,8 @@ func main() {
     at_field_two()
     println("-- field_nested")
     at_field_nested()
+    println("-- field_generic")
+    at_field_generic()
     println("-- payload")
     at_payload()
     println("-- result_ok")

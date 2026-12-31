@@ -42,7 +42,17 @@ func fact(n: Int) -> Int {
     }
 }
 
+object Cell[E] {
+    val v: E
+}
+
+func identity[T](x: T) -> T { return x }
+
 func main() {
+    val key = 1
+    val cell = Cell[Int](match key { 1 -> 5 else -> 6 })
+    val n = identity[Int](match key { 1 -> 7 else -> 8 })
+    println("{cell.v} {n}")
     val a: Opt[Int] = Opt.Some(4)
     val b: Opt[String] = Opt.None
     println("{pick(a, 0)} {pick(b, "none")}")

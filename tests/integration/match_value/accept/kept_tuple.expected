@@ -22,6 +22,12 @@ copy res 1
 got 1 1
 drop res 1
 drop res 1
+-- field_generic
+kept
+copy res 1
+got 1 1
+drop res 1
+drop res 1
 -- payload
 kept
 copy res 1

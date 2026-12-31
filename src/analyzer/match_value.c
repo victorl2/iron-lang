@@ -509,6 +509,17 @@ static void order_error(Ctx *c, Iron_Node *e) {
           "`val m = match ...`");
 }
 
+/* Until type checking, the parser writes both Cell[Int] and fs[i] as
+ * an index. Only a function or type name can take written type arguments.
+ * A local with the same name, or a global holding a list, is a real read. */
+static bool is_type_application(Ctx *c, Iron_Node *e) {
+    if (!e || e->kind != IRON_NODE_INDEX) return false;
+    Iron_Node *base = ((Iron_IndexExpr *)e)->object;
+    if (!base || base->kind != IRON_NODE_IDENT) return false;
+    const char *name = ((Iron_Ident *)base)->name;
+    return name && !lookup(c, name) && global_kind(c, name) == G_CONST;
+}
+
 /* Children of one expression in program order. `kids[i]` evaluated before a
  * match in `kids[j]`, j > i, must read the same value after it. */
 typedef struct { Iron_Node **slot; bool place; } Kid;
@@ -625,9 +636,10 @@ static bool lower_expr(Ctx *c, Iron_Node **slot) {
             Kid *k = NULL;
             /* The name of a function is not evaluated; a binding that holds
              * a function is. */
-            if (ce->callee && !(ce->callee->kind == IRON_NODE_IDENT &&
-                                ((Iron_Ident *)ce->callee)->name &&
-                                !lookup(c, ((Iron_Ident *)ce->callee)->name))) {
+            if (ce->callee && !is_type_application(c, ce->callee) &&
+                !(ce->callee->kind == IRON_NODE_IDENT &&
+                  ((Iron_Ident *)ce->callee)->name &&
+                  !lookup(c, ((Iron_Ident *)ce->callee)->name))) {
                 Kid kc = { &ce->callee, false };
                 arrput(k, kc);
             }
@@ -639,8 +651,10 @@ static bool lower_expr(Ctx *c, Iron_Node **slot) {
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)e;
             Kid *k = NULL;
-            Kid kr = { &mc->object, true };
-            arrput(k, kr);
+            if (!is_type_application(c, mc->object)) {
+                Kid kr = { &mc->object, true };
+                arrput(k, kr);
+            }
             for (int i = 0; i < mc->arg_count; i++) { Kid ka = { &mc->args[i], false }; arrput(k, ka); }
             bool r = lower_kids(c, e, k, (int)arrlen(k));
             arrfree(k);
