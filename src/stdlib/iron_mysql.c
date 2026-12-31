@@ -823,6 +823,7 @@ typedef struct MyConn {
     iron_mutex_t pend_lock;
     uint32_t *pend;                /* statement ids waiting for COM_STMT_CLOSE */
     int npend, pend_cap;
+    int live_stmts;                /* each has room for a close in pend */
     int pend_taken;                /* leading ids whose close is queued in w */
     atomic_int pend_count;         /* npend, readable without the lock */
     atomic_uint_fast64_t gen;      /* bumped when a pooled connection is released */
@@ -1347,6 +1348,8 @@ static int cmd_begin(MyConn *c, MyErr *e, size_t *at) {
 
 /* Parse an OK packet (0x00 or 0xfe header) into the set's summary and the
  * connection status. */
+/* One for a complete OK, zero for a malformed packet and -1 when the
+ * result cannot keep the server's info text (#1928). */
 static int parse_ok(MyConn *c, const uint8_t *p, size_t n, MySet *s) {
     Rd r = { p, n, 1, 0 };
     int affected_null = 0, insert_null = 0;
@@ -1366,7 +1369,8 @@ static int parse_ok(MyConn *c, const uint8_t *p, size_t n, MySet *s) {
         s->warnings = warnings;
         if (r.i < n) {
             free(s->info);
-            s->info = dup_bytes(p + r.i, n - r.i);
+            s->info = test_growth_fails() ? NULL : dup_bytes(p + r.i, n - r.i);
+            if (!s->info) return -1;
         }
     }
     return 1;
@@ -2172,7 +2176,8 @@ static int read_results(MyConn *c, MyResult *res, int binary, int discard,
         if (p[0] == 0x00) {
             MySet *s = discard && res->nsets ? res_set(res, 0) : result_add_set(res);
             if (!s) return conn_fail(c, e, IRON_ERR_MYSQL_NO_MEMORY);
-            if (!parse_ok(c, p, n, s)) return conn_fail(c, e, IRON_ERR_MYSQL_PROTOCOL);
+            int ok = parse_ok(c, p, n, s);
+            if (ok <= 0) return conn_fail(c, e, ok < 0 ? IRON_ERR_MYSQL_NO_MEMORY : IRON_ERR_MYSQL_PROTOCOL);
         } else if (p[0] == 0xff) {
             if (!err_from_packet(e, p, n, c->caps))
                 return conn_fail(c, e, IRON_ERR_MYSQL_PROTOCOL);
@@ -2214,9 +2219,10 @@ static int read_results(MyConn *c, MyResult *res, int binary, int discard,
                 rc = conn_read_packet(c, &p, &n, e);
                 if (rc) { if (discard) set_free(&scratch); return rc; }
                 if (is_terminator(c, p, n)) {
-                    if (!parse_terminator(c, p, n, s)) {
+                    int ok = parse_terminator(c, p, n, s);
+                    if (ok <= 0) {
                         if (discard) set_free(&scratch);
-                        return conn_fail(c, e, IRON_ERR_MYSQL_PROTOCOL);
+                        return conn_fail(c, e, ok < 0 ? IRON_ERR_MYSQL_NO_MEMORY : IRON_ERR_MYSQL_PROTOCOL);
                     }
                     break;
                 }
@@ -2342,6 +2348,38 @@ static int simple_command(MyConn *c, uint8_t cmd, const char *arg, size_t arg_le
 
 /* ── Prepared statements ────────────────────────────────────────────────── */
 
+/* Only the command in progress can add a live statement. Releases may
+ * run on other threads, moving an id from live to pending. Make room
+ * before PREPARE goes out so that releasing never allocates (#1928). */
+static int reserve_stmt_close(MyConn *c) {
+    iron_mutex_lock(&c->pend_lock);
+    if (c->npend + c->live_stmts == c->pend_cap) {
+        int cap = c->pend_cap == 0 ? 8 :
+                  c->pend_cap <= INT_MAX / 2 ? 2 * c->pend_cap : INT_MAX;
+        uint32_t *p = NULL;
+        if (cap > c->pend_cap && (size_t)cap <= SIZE_MAX / sizeof(*p) && !test_growth_fails())
+            p = (uint32_t *)realloc(c->pend, (size_t)cap * sizeof(*p));
+        if (!p) {
+            iron_mutex_unlock(&c->pend_lock);
+            return 0;
+        }
+        c->pend = p;
+        c->pend_cap = cap;
+    }
+    iron_mutex_unlock(&c->pend_lock);
+    return 1;
+}
+
+static void release_stmt_id(MyConn *c, uint32_t id, int close_on_server) {
+    iron_mutex_lock(&c->pend_lock);
+    c->live_stmts--;
+    if (close_on_server) {
+        c->pend[c->npend++] = id;
+        atomic_store_explicit(&c->pend_count, c->npend, memory_order_release);
+    }
+    iron_mutex_unlock(&c->pend_lock);
+}
+
 static int prepare_stmt(MyConn *c, const char *sql, size_t len, MyPrep *out, MyErr *e) {
     memset(out, 0, sizeof(*out));
     int rc = check_payload(c, (uint64_t)len + 1, e);
@@ -2349,6 +2387,7 @@ static int prepare_stmt(MyConn *c, const char *sql, size_t len, MyPrep *out, MyE
     size_t at;
     rc = cmd_begin(c, e, &at);
     if (rc) return rc;
+    if (!reserve_stmt_close(c)) return cmd_no_memory(c, e);
     if (!buf_u8(&c->w, COM_STMT_PREPARE) || !buf_put(&c->w, sql, len)) return cmd_no_memory(c, e);
     rc = pkt_send(c, at, e);
     if (rc) return rc;
@@ -2368,23 +2407,18 @@ static int prepare_stmt(MyConn *c, const char *sql, size_t len, MyPrep *out, MyE
     rc = read_columns(c, NULL, out->nparams, NULL, e);
     if (!rc) rc = read_columns(c, NULL, out->ncols, NULL, e);
     if (rc) return rc;
+    iron_mutex_lock(&c->pend_lock);
+    c->live_stmts++;
+    iron_mutex_unlock(&c->pend_lock);
     if (out->nparams) {
-        out->types = (uint8_t *)calloc(out->nparams, 2);
-        if (!out->types) { err_set(e, IRON_ERR_MYSQL_NO_MEMORY); return IRON_ERR_MYSQL_NO_MEMORY; }
+        out->types = test_growth_fails() ? NULL : (uint8_t *)calloc(out->nparams, 2);
+        if (!out->types) {
+            release_stmt_id(c, out->id, 1);
+            err_set(e, IRON_ERR_MYSQL_NO_MEMORY);
+            return IRON_ERR_MYSQL_NO_MEMORY;
+        }
     }
     return 0;
-}
-
-static void queue_stmt_close(MyConn *c, uint32_t id) {
-    iron_mutex_lock(&c->pend_lock);
-    if (c->npend == c->pend_cap) {
-        int cap = c->pend_cap ? c->pend_cap * 2 : 8;
-        uint32_t *p = (uint32_t *)realloc(c->pend, (size_t)cap * sizeof(uint32_t));
-        if (p) { c->pend = p; c->pend_cap = cap; }
-    }
-    if (c->npend < c->pend_cap) c->pend[c->npend++] = id;
-    atomic_store_explicit(&c->pend_count, c->npend, memory_order_release);
-    iron_mutex_unlock(&c->pend_lock);
 }
 
 static int dt_ok(const Iron_MysqlDateTime *d) {
@@ -2536,7 +2570,7 @@ static int execute_stmt(MyConn *c, MyPrep *st, const Iron_MysqlValueList *params
 
 /* Statement cache: one LRU per connection, keyed by SQL text. */
 static void cache_remove(MyConn *c, int i, int close_on_server) {
-    if (close_on_server) queue_stmt_close(c, c->cache[i].prep.id);
+    release_stmt_id(c, c->cache[i].prep.id, close_on_server);
     free(c->cache[i].sql);
     prep_free(&c->cache[i].prep);
     c->cache[i] = c->cache[--c->ncache];
@@ -2570,7 +2604,7 @@ static MyPrep *cache_get(MyConn *c, const char *sql, size_t len, MyErr *e) {
     if (!c->cache) {
         c->cache = (MyCacheEnt *)calloc(STMT_CACHE_MAX, sizeof(MyCacheEnt));
         if (!c->cache) {
-            queue_stmt_close(c, prep.id);
+            release_stmt_id(c, prep.id, 1);
             prep_free(&prep);
             err_set(e, IRON_ERR_MYSQL_NO_MEMORY);
             return NULL;
@@ -2585,7 +2619,7 @@ static MyPrep *cache_get(MyConn *c, const char *sql, size_t len, MyErr *e) {
     MyCacheEnt *ent = &c->cache[c->ncache];
     ent->sql = dup_bytes(sql, len);
     if (!ent->sql) {
-        queue_stmt_close(c, prep.id);
+        release_stmt_id(c, prep.id, 1);
         prep_free(&prep);
         err_set(e, IRON_ERR_MYSQL_NO_MEMORY);
         return NULL;
@@ -3779,8 +3813,8 @@ static void stmt_close(MyStmt *st) {
     if (!st || st->closed) return;
     st->closed = 1;
     if (st->conn) {
-        if (atomic_load(&st->conn->gen) == st->gen && st->conn->open && !st->conn->broken)
-            queue_stmt_close(st->conn, st->prep.id);
+        int valid = atomic_load(&st->conn->gen) == st->gen && st->conn->open && !st->conn->broken;
+        release_stmt_id(st->conn, st->prep.id, valid);
         conn_unref(st->conn);
         st->conn = NULL;
     }
@@ -4522,7 +4556,7 @@ int64_t iron_mysql_test_statement_exchange(const uint8_t *wire, size_t wire_len,
     int rc = prepare_stmt(c, sql, sql_len, &prep, &e);
     if (!rc) rc = execute_stmt(c, &prep, params, res);
     if (!rc) {
-        queue_stmt_close(c, prep.id);
+        release_stmt_id(c, prep.id, 1);
         MyErr ping_error;
         err_clear(&ping_error);
         rc = simple_command(c, COM_PING, "", 0, &ping_error);
@@ -4590,7 +4624,7 @@ Iron_MysqlFailure iron_mysql_test_abandoned_execute(const uint8_t *wire, size_t 
     err_clear(&e);
     int rc = prepare_stmt(c, sql, sql_len, &prep, &e);
     if (!rc) {
-        queue_stmt_close(c, released_id);
+        release_stmt_id(c, released_id, 1);
         rc = execute_stmt(c, &prep, params, res);
         if (rc) e = res->err;
     }

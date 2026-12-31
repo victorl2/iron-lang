@@ -176,6 +176,7 @@ typedef struct tagBITMAPINFOHEADER {
 #include "external/miniaudio.h"         // Audio device initialization and management
 #undef PlaySound                        // Win32 API: windows.h > mmsystem.h defines PlaySound macro
 
+#include <limits.h>                     // Required for: INT_MAX (Iron)
 #include <stdlib.h>                     // Required for: malloc(), free()
 #include <stdio.h>                      // Required for: FILE, fopen(), fclose(), fread()
 #include <string.h>                     // Required for: strcmp() [Used in IsFileExtension(), LoadWaveFromMemory(), LoadMusicStreamFromMemory()]
@@ -614,7 +615,15 @@ AudioBuffer *LoadAudioBuffer(ma_format format, ma_uint32 channels, ma_uint32 sam
         return NULL;
     }
 
-    if (sizeInFrames > 0) audioBuffer->data = (unsigned char *)RL_CALLOC(sizeInFrames*channels*ma_get_bytes_per_sample(format), 1);
+    if (sizeInFrames > 0) audioBuffer->data = (unsigned char *)RL_CALLOC((size_t)sizeInFrames*channels*ma_get_bytes_per_sample(format), 1);
+
+    // Iron: without its data a buffer would be written through NULL
+    if ((sizeInFrames > 0) && (audioBuffer->data == NULL))
+    {
+        TRACELOG(LOG_WARNING, "AUDIO: Failed to allocate memory for buffer");
+        RL_FREE(audioBuffer);
+        return NULL;
+    }
 
     // Audio data runs through a format converter
     ma_data_converter_config converterConfig = ma_data_converter_config_init(format, AUDIO_DEVICE_FORMAT, channels, AUDIO_DEVICE_CHANNELS, sampleRate, AUDIO.System.device.sampleRate);
@@ -1030,7 +1039,15 @@ Sound LoadSoundFromWave(Wave wave)
         ma_format formatIn = ((wave.sampleSize == 8)? ma_format_u8 : ((wave.sampleSize == 16)? ma_format_s16 : ma_format_f32));
         ma_uint32 frameCountIn = wave.frameCount;
 
-        ma_uint32 frameCount = (ma_uint32)ma_convert_frames(NULL, 0, AUDIO_DEVICE_FORMAT, AUDIO_DEVICE_CHANNELS, AUDIO.System.device.sampleRate, NULL, frameCountIn, formatIn, wave.channels, wave.sampleRate);
+        // Iron: the frames after the conversion are counted in 64 bits, and the mixer counts their bytes in 32
+        ma_uint64 frameCountOut = ma_convert_frames(NULL, 0, AUDIO_DEVICE_FORMAT, AUDIO_DEVICE_CHANNELS, AUDIO.System.device.sampleRate, NULL, frameCountIn, formatIn, wave.channels, wave.sampleRate);
+        if (frameCountOut > 0xffffffffu/ma_get_bytes_per_frame(AUDIO_DEVICE_FORMAT, AUDIO_DEVICE_CHANNELS))
+        {
+            TRACELOG(LOG_WARNING, "SOUND: Wave is too long for a sound");
+            return sound;
+        }
+
+        ma_uint32 frameCount = (ma_uint32)frameCountOut;
         if (frameCount == 0) TRACELOG(LOG_WARNING, "SOUND: Failed to get frame count for format conversion");
 
         AudioBuffer *audioBuffer = LoadAudioBuffer(AUDIO_DEVICE_FORMAT, AUDIO_DEVICE_CHANNELS, AUDIO.System.device.sampleRate, frameCount, AUDIO_BUFFER_USAGE_STATIC);
@@ -1137,12 +1154,19 @@ void UpdateSound(Sound sound, const void *data, int frameCount)
     }
 }
 
+// Iron: bytes of the first frames of a wave, a 32 bit product wraps from 512 MB
+static size_t GetWaveDataSize(Wave wave, unsigned int frames)
+{
+    return (size_t)frames*wave.channels*(wave.sampleSize/8);
+}
+
 // Export wave data to file
 bool ExportWave(Wave wave, const char *fileName)
 {
     bool result = false;
 
-    if (false) { }
+    // Iron: a file is written with its size in int, a WAV with its header
+    if (GetWaveDataSize(wave, wave.frameCount) > INT_MAX - 1024) TRACELOG(LOG_WARNING, "FILEIO: [%s] Wave is too long for a file", fileName);
 #if SUPPORT_FILEFORMAT_WAV
     else if (IsFileExtension(fileName, ".wav"))
     {
@@ -1189,7 +1213,7 @@ bool ExportWave(Wave wave, const char *fileName)
     {
         // Export raw sample data (without header)
         // NOTE: It's up to the user to track wave parameters
-        result = SaveFileData(fileName, wave.data, wave.frameCount*wave.channels*wave.sampleSize/8);
+        result = SaveFileData(fileName, wave.data, (int)GetWaveDataSize(wave, wave.frameCount));
     }
 
     if (result) TRACELOG(LOG_INFO, "FILEIO: [%s] Wave data exported successfully", fileName);
@@ -1356,12 +1380,12 @@ Wave WaveCopy(Wave wave)
 {
     Wave newWave = { 0 };
 
-    newWave.data = RL_MALLOC(wave.frameCount*wave.channels*wave.sampleSize/8);
+    newWave.data = RL_MALLOC(GetWaveDataSize(wave, wave.frameCount));
 
     if (newWave.data != NULL)
     {
         // NOTE: Size must be provided in bytes
-        memcpy(newWave.data, wave.data, wave.frameCount*wave.channels*wave.sampleSize/8);
+        memcpy(newWave.data, wave.data, GetWaveDataSize(wave, wave.frameCount));
 
         newWave.frameCount = wave.frameCount;
         newWave.sampleRate = wave.sampleRate;
@@ -1380,9 +1404,9 @@ void WaveCrop(Wave *wave, int initFrame, int finalFrame)
     {
         int frameCount = finalFrame - initFrame;
 
-        void *data = RL_MALLOC(frameCount*wave->channels*wave->sampleSize/8);
+        void *data = RL_MALLOC(GetWaveDataSize(*wave, frameCount));
 
-        memcpy(data, (unsigned char *)wave->data + (initFrame*wave->channels*wave->sampleSize/8), frameCount*wave->channels*wave->sampleSize/8);
+        memcpy(data, (unsigned char *)wave->data + GetWaveDataSize(*wave, initFrame), GetWaveDataSize(*wave, frameCount));
 
         RL_FREE(wave->data);
         wave->data = data;
@@ -1396,11 +1420,11 @@ void WaveCrop(Wave *wave, int initFrame, int finalFrame)
 // NOTE 2: Sample data allocated should be freed with UnloadWaveSamples()
 float *LoadWaveSamples(Wave wave)
 {
-    float *samples = (float *)RL_MALLOC(wave.frameCount*wave.channels*sizeof(float));
+    float *samples = (float *)RL_MALLOC((size_t)wave.frameCount*wave.channels*sizeof(float));
 
     // NOTE: sampleCount is the total number of interlaced samples (including channels)
 
-    for (unsigned int i = 0; i < wave.frameCount*wave.channels; i++)
+    for (size_t i = 0; i < (size_t)wave.frameCount*wave.channels; i++)
     {
         if (wave.sampleSize == 8) samples[i] = (float)(((unsigned char *)wave.data)[i] - 128)/128.0f;
         else if (wave.sampleSize == 16) samples[i] = (float)(((short *)wave.data)[i])/32768.0f;
