@@ -7659,7 +7659,17 @@ typedef struct {
     bool             all;       /* nothing is left out that has to do with that */
 } Claims;
 
-static void claim(Claims *c, uint64_t of, int op, long long n, bool value) { c->claims[c->count++] = (Iron_TurnClaim){ .of = of, .op = op, .n = n, .value = value }; }
+static void claim(Claims *c, uint64_t of, int op, long long n, bool value) {
+    for (int i = 0; i < c->count; i++) {
+        Iron_TurnClaim *was = &c->claims[i];
+        if (was->of != of || was->op != op || was->value != value) continue;
+        if (was->n == n) return;
+        if (op != IRON_TOK_GREATER || !value) continue;
+        was->n = n > was->n ? n : was->n;   /* (each turn says that there are more than its own number) */
+        return;
+    }
+    c->claims[c->count++] = (Iron_TurnClaim){ .of = of, .op = op, .n = n, .value = value };
+}
 
 /* Is it told what the answer is about? */
 static bool claim_answer(Run *r, Claims *c, const Assumed *x) {
@@ -7746,7 +7756,7 @@ static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
     for (int known = 1; known >= 0 && c.all && c.count && !meet; known--) {
         Iron_TurnPinned *pinned = NULL;
         bool open = true;
-        const Iron_Node *given = NULL;
+        const Iron_Node **given = NULL;   /* stb_ds */
         for (ptrdiff_t i = 0; i < arrlen(c.places) && open; i++) {
             const Iron_TurnTerm t = hmget(r->terms, c.places[i]);
             Iron_TurnPinned p = { .key = c.places[i] };
@@ -7754,9 +7764,11 @@ static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
                 arrput(pinned, p);
                 continue;
             }
-            open = any_may_be_given(r, t.decl) && (!given || are_apart(r, given, t.decl));
-            given = t.decl;
+            open = any_may_be_given(r, t.decl);
+            for (ptrdiff_t k = 0; k < arrlen(given) && open; k++) open = are_apart(r, given[k], t.decl);
+            arrput(given, t.decl);
         }
+        arrfree(given);
         meet = open && meeting(r, &c, pinned) == IRON_CLAIMS_MEET;
         const bool only = arrlen(pinned) > 0 && comes_once(r);
         arrfree(pinned);
