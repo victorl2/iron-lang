@@ -12588,6 +12588,8 @@ static int try_names(IronHIR_Expr *e, IronHIR_VarId vid, int depth) {
     return n > 2 ? 2 : n;
 }
 
+static IronHIR_Expr *view_source_handle(IronHIR_Expr *e);
+
 /* `e` runs no code and is read where it is used, after the `try`s to its
  * right. Program order (manual 7.5.1) holds when it reads the same value
  * there: a literal, a binding that nothing but a statement naming it can
@@ -12626,6 +12628,23 @@ static bool try_stable(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth) {
 
 static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole,
                              bool as_place, bool call_part);
+
+/* The place `e` of a receiver, an indexed list or the object of a field
+ * read is read when the operation runs, after the tried call. The `shared`
+ * handle it is reached through is read before it, where it is written: a
+ * tried call that gives `g` another object left `g.plus(try may(k))` with
+ * the new one (#2063). The handle waits, retained until the statement ends
+ * as any operand in use is (#1522). */
+static void try_hold_place_handle(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    IronHIR_Expr *h = view_source_handle(e);
+    if (!h || !iron_hir_expr_is_place(h) || try_stable(ctx, h, 0)) return;
+    IronLIR_ValueId v = lower_expr(ctx, h);
+    if (v == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+        block_is_terminated(ctx->current_block)) return;
+    emit_rc_retain_for_type(ctx, h->type, v, h->span);
+    register_statement_temp(ctx, h->type, v, h->span);
+    try_wait(ctx, h, v, h->type, false, true, h->span);
+}
 
 static void try_walk(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole) {
     try_walk_operand(ctx, e, whole, false, false);
@@ -12681,6 +12700,8 @@ static void try_walk_operand(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, bool whole,
                 /* A string, a list or an object that could change before
                  * it is read: refused rather than read out of order. */
                 try_order_error(ctx, e->span);
+            } else {
+                try_hold_place_handle(ctx, e);
             }
             return;
         }
