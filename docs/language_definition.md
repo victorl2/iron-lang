@@ -9991,8 +9991,17 @@ func main() {
 ACME 4
 ```
 
-A `Hasher` and a `JsonWriter` are written by their methods, whatever
-their fields say: share one under a lock.
+Some types of the standard library keep what their methods change in C
+code, where no field shows it. Such a type counts as written, like an object with a `var` field: a `Hasher`, a `JsonWriter`, a
+`MysqlConn`, a `MysqlStmt`, a `MysqlResult`, an `MlOptimizer`, an
+`MlGenerator`, a raylib `Font`. Share one under a lock. Those that lock their
+own state are declared `threadsafe object` in the library, and tasks share
+them as they are: files (`FileHandle`, `MappedFile`, `CompressReader`,
+`CompressWriter`), sockets and their pollers, the HTTP servers, connections
+and `HttpClient`, `WebSocket`, `MysqlPool`, and raylib's `Image`, `Wave`,
+`Sound`, `Music` and `AudioStream`. A `Tensor` and an `MlModule` are not
+checked this way: tasks may compute with one, and the program must see to it
+that none changes it in place (`add_`, an optimizer's step) meanwhile.
 
 A `val` field of an interface type holds one of the types that implement
 the interface. When one of them has a `var` field, and the interface has a

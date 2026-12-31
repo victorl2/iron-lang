@@ -1,0 +1,63 @@
+-- The sockets of the net module and its poller are numbers the runtime
+-- looks up under its own lock: two tasks may read, write and accept on one,
+-- and add to, wait on and wake one poller (#4177).
+import net
+
+object Ends {
+    val listener: TcpListener
+    val client: TcpSocket
+    val server: TcpSocket
+    val udp: UdpSocket
+    val poller: NetPoller
+}
+
+val WAIT = 20000
+
+func work(e: shared Ends, port: Int) -> Int {
+    var got = 0
+    val home = IPv4Addr.parse("127.0.0.1").expect("address")
+    val udp_port = UdpSocket.port(e.udp).expect("udp port")
+    for i in range(100) {
+        TcpSocket.write(e.client, "abcd", WAIT).expect("write")
+        var need = 4
+        while need > 0 {
+            val part = TcpSocket.read(e.server, need, WAIT).expect("read")
+            if part != null {
+                need -= part.byte_len()
+                got += part.byte_len()
+            } else { return -1 }
+        }
+        Net.udp_sendto_v4(e.udp, "ping", home, udp_port, WAIT).expect("send")
+        got += UdpSocket.recvfrom(e.udp, 64, WAIT).expect("receive").data.byte_len()
+        if i % 20 == 0 {
+            val c = Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
+            e.poller.add(c, i, NetInterest.Write).expect("add")
+            e.poller.wake()
+            val _ = e.poller.wait(0)
+            e.poller.change(c, NetInterest.Read).expect("change")
+            val count = e.poller.count()
+            e.poller.remove(c)
+            val s = TcpListener.accept(e.listener, WAIT).expect("accept")
+            TcpSocket.close(s)
+            TcpSocket.close(c)
+            if count < 1 { return -2 }
+        }
+    }
+    return got
+}
+
+func main() {
+    val listener = Net.tcp_listen("127.0.0.1", 0).expect("listen")
+    val port = TcpListener.port(listener).expect("port")
+    val client = Net.tcp_dial("127.0.0.1", port, WAIT).expect("dial")
+    val server = TcpListener.accept(listener, WAIT).expect("accept")
+    val ends = shared Ends(listener, client, server, Net.udp_bind("127.0.0.1", 0).expect("udp"), Net.poller().expect("poller"))
+    val other = spawn("other") { return work(ends, port) }
+    val mine = work(ends, port)
+    println("{mine + await other}")
+    ends.poller.close()
+    TcpSocket.close(client)
+    TcpSocket.close(server)
+    UdpSocket.close(ends.udp)
+    TcpListener.close(listener)
+}

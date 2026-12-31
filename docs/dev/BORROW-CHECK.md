@@ -2344,9 +2344,15 @@ written. It is asked with types alone:
   place, `param_only_read`, did follow it, and a parallel `for` whose
   default method reads was accepted with an implementation that writes.
 - Some types of the standard library keep their state in C behind a number,
-  so no field shows it (`native_state`). `Hasher` and `JsonBuffer`
-  (`JsonWriter`) count as written. The rest do so only inside a list, a map
-  or a set, as before this change; alone they are #4177.
+  so no field shows it (`native_state`). They count as written unless the
+  declaration says `threadsafe object`, which it does where the C code locks
+  its own state (#4177). `tests/integration/native_state_matrix.py` finds
+  every such type in the sources, fails for one that has no answer yet, and
+  checks the answer in six shapes; the types declared `threadsafe` are run by
+  two tasks at once in `borrow_accept/thread_native_*.iron` under the thread
+  sanitizer, and the audio types in `test_raylib_audio_threads`. The owners
+  of a tensor and of a module count only inside a list, a map or a set: some
+  of their methods write and most do not, and the type cannot say which.
 
 `holds_handle` (borrow_loans.c) says whether the result of a call can carry
 off a handle the call was given. An enum with a payload, a map and a set
