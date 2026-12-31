@@ -4307,12 +4307,21 @@ static void ls_stmt_inner(Iron_Flow *f, void *state, Iron_Node *n) {
         note_store(c, f, idx, loans, n->span);
         /* (`b.inner.p = v`: the field `inner` holds it.) */
         int part = frow_of(c, idx, c->store_field);
-        if (part >= 0) or_into(c, row_loans_mut(c, state, part), loans);
+        const Iron_Node *in = a->target->kind == IRON_NODE_FIELD_ACCESS
+                                  ? ((const Iron_FieldAccess *)a->target)->object : NULL;
+        if (part >= 0 && in && in->kind == IRON_NODE_FIELD_ACCESS &&
+            ((const Iron_FieldAccess *)in)->object->kind == IRON_NODE_IDENT && !ambiguous_fields(expr_type(in))) {
+            /* The one pointer `inner` can hold: it holds this one now. */
+            if (can_carry(expr_type(a->target), 0)) rebind(c, state, part, loans);
+        } else if (part >= 0) {
+            or_into(c, row_loans_mut(c, state, part), loans);
+        }
         if (c->last_via.callee) c->via[idx] = c->last_via;
         if (c->kind[idx] != KIND_ARENA_VALUE && a->value &&
             (a->value->kind == IRON_NODE_NULL_LIT || can_carry(expr_type(a->target), 0))) {
             clear(dang_some(c, state), idx);
             clear(dang_all(c, state), idx);
+            agree_fields(c, state);   /* (another field may be stale still) */
         }
     } else if (n->kind == IRON_NODE_RETURN) {
         if (c->inside_known_lambda) return;  /* the invocation has its own return value */

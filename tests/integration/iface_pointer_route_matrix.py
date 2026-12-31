@@ -575,12 +575,28 @@ func put_copy(var b: Book, var o: Book) { b = o.copy() }
 
 # Two values, and a pointer into each: (lines, stale).
 PAIR = """
+object Inner {
+    var p: ?*Cell
+    var n: Int
+    init() {
+        self.p = null
+        self.n = 1
+    }
+    func count() -> Int { return self.n }
+    func read() -> Int {
+        val q = self.p
+        if q != null { return q.v }
+        return 0
+    }
+}
 object Pair {
+    var inner: Inner
     var a: Shape
     var b: Shape
     var p: ?*Cell
     var q: ?*Cell
     init() {
+        self.inner = Inner()
         self.a = mk(1)
         self.b = mk(2)
         self.p = null
@@ -602,6 +618,9 @@ func step(var d: Pair, k: Int) {
         d.q = d.b.cell()
     }
 }
+func drops(var d: Pair) { d.inner.p = null }
+func puts(var d: Pair) { d.inner.p = d.a.cell() }
+func turns(var d: Pair) { d.a = mk(5) }
 func cross(var d: Pair, k: Int) {
     if k % 2 == 0 { d.a = mk(k) } else { d.b = mk(k) }
     d.p = d.a.cell()
@@ -609,6 +628,13 @@ func cross(var d: Pair, k: Int) {
 """
 PAIRS = {
     "each with its own": (["for i in range(4) {", "    step(d, i)", "    println(\"{d.sum()}\")", "}"], False),
+    "in an inner object, taken out": (["d.inner.p = d.a.cell()", "d.a = mk(5)", "d.inner.p = null", "println(\"{d.inner.count()}\")"], False),
+    "in an inner object, made again": (["d.inner.p = d.a.cell()", "d.a = mk(5)", "d.inner.p = d.a.cell()", "println(\"{d.inner.read()}\")"], False),
+    "in an inner object, taken out by a function": (["d.inner.p = d.a.cell()", "d.a = mk(5)", "drops(d)", "println(\"{d.inner.count()}\")"], False),
+    "in an inner object, put by a function": (["puts(d)", "d.a = mk(5)", "println(\"{d.inner.read()}\")"], True),
+    "in an inner object, put by a function, then replaced": (["d.inner.p = null", "puts(d)", "turns(d)", "println(\"{d.inner.read()}\")"], True),
+    "in an inner object, left": (["d.inner.p = d.a.cell()", "d.a = mk(5)", "println(\"{d.inner.read()}\")"], True),
+    "in an inner object, another left": (["d.p = d.a.cell()", "d.inner.p = d.a.cell()", "d.a = mk(5)", "d.inner.p = null", "println(\"{d.sum()}\")"], True),
     "one left behind": (["step(d, 0)", "step(d, 1)", "cross(d, 3)", "println(\"{d.sum()}\")"], True),
 }
 

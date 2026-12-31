@@ -918,6 +918,23 @@ static bool own_storage(const Fields *x, const Iron_Node *e) {
                  (d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global));
 }
 
+/* `self.inner.p`, when `p` is all of `inner` that can hold a pointer: the
+ * field `inner` takes another one. */
+static uint32_t only_pointer(const Fields *x, const Iron_Node *e) {
+    if (!e || e->kind != IRON_NODE_FIELD_ACCESS || !may_point(type_of(e), 0)) return 0;
+    const Iron_Node *in = ((const Iron_FieldAccess *)e)->object;
+    const Iron_Type *t = type_of(in);
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    if (!od || od->extends_name || t->object.elem || t->object.elem2) return 0;
+    int holders = 0;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f && f->kind == IRON_NODE_FIELD)
+            holders += may_point(f->resolved_type ? f->resolved_type : f->field_type_cached, 0);
+    }
+    return holders == 1 ? own_field(x, in) : 0;
+}
+
 /* `Book(3)`. */
 static bool makes_object(const Iron_Node *e) {
     if (e->kind == IRON_NODE_CONSTRUCT) return true;
@@ -950,6 +967,7 @@ static void statement(Fields *x, Iron_Node *n, At *at) {
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *a = (Iron_AssignStmt *)n;
             uint32_t bit = a->op == IRON_TOK_ASSIGN ? own_field(x, a->target) : 0;
+            if (!bit && a->op == IRON_TOK_ASSIGN) bit = only_pointer(x, a->target);
             if (!bit && a->op == IRON_TOK_ASSIGN && is_bare_field(x, a->target))
                 bit = field_bit(x, ((const Iron_Ident *)a->target)->name);
             uint32_t from = leaf(x, a->value, at), open = ~at->set, stored = at->stored;

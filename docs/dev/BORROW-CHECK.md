@@ -17375,7 +17375,7 @@ hides what it reaches, so an object with one was left out. Where the whole
 program is in view, the types that implement the interface tell: if none
 can hold a handle, neither can the value (`may_hold_handle`).
 
-`tests/integration/iface_pointer_route_matrix.py` runs 280 programs: every
+`tests/integration/iface_pointer_route_matrix.py` runs 287 programs: every
 way to make the pointer by every change, each built with the checker off to
 see whether the pointer is really stale.
 
