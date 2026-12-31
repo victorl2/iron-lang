@@ -2038,7 +2038,21 @@ void emit_val(Iron_StrBuf *sb, IronLIR_ValueId id) {
     if (lent_params_func && id > 0 && id <= (IronLIR_ValueId)lent_params_func->param_count &&
         lent_params_func->param_is_lent && lent_params_func->param_is_lent[id - 1]) {
         const Iron_Type *pt = lent_params_func->params[id - 1].type;
-        if (lent_params_ctx && iron_type_lends_plain(pt))
+        bool optional = iron_type_lends_plain(pt);
+        const Iron_Type *ot = optional ? pt->nullable.inner : pt;
+        const char *row = lent_params_ctx && ot && ot->kind == IRON_TYPE_OBJECT && ot->object.decl
+            ? emit_object_in_columns(lent_params_ctx, ot->object.decl->name) : NULL;
+        /* The place may be a row lent out of a list in columns: what lies
+         * behind the address was gathered for the call and only names it,
+         * so the value is gathered again where it is read (#3240). */
+        if (row && optional)
+            iron_strbuf_appendf(sb, "(IRON_LENT_IS_PLAIN(%s) ? (%s){ .value = Iron_List_%s_read_ref("
+                                "(%s *)&IRON_LENT_PLACE(%s)->value), .has_value = true } : *%s)",
+                                emit_vname(id), emit_type_to_c(pt, lent_params_ctx), row, row,
+                                emit_vname(id), emit_vname(id));
+        else if (row)
+            iron_strbuf_appendf(sb, "(*Iron_List_%s_seen_ref((%s *)%s, &(%s){0}))", row, row, emit_vname(id), row);
+        else if (lent_params_ctx && optional)
             iron_strbuf_appendf(sb, "IRON_LENT_READ(%s, %s)",
                                 emit_type_to_c(pt, lent_params_ctx), emit_vname(id));
         else

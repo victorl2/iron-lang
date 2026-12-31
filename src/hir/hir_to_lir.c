@@ -2984,6 +2984,28 @@ static bool operand_read_as_copy(const IronHIR_Expr *e) {
     return false;
 }
 
+/* Whether operand `e` is an element of a list laid out in columns, or a
+ * part of one in its bytes (the walk of operand_read_as_copy). */
+static bool operand_in_columns(const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 256; guard++) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            const IronHIR_Expr *base = e->field_access.object;
+            if (!base || !base->type ||
+                (base->type->kind != IRON_TYPE_OBJECT && base->type->kind != IRON_TYPE_TUPLE))
+                return false;
+            e = base;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
+            if (!at || at->kind != IRON_TYPE_ARRAY) return false;
+            if (at->array.size < 0 && !at->array.is_bounded) return at->array.layout_hint == 1;
+            e = e->index.array;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
 /* Whether the place `e` lies in an element of a view: `v[0]`, `v[0].tag`,
  * `v[i].rows[1]`, `v[i].items[0]`. A view names a buffer and no list, so
  * the place cannot be found again once the list has left that buffer. */
@@ -3041,6 +3063,11 @@ static HoldKind operand_keep_kind(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     HoldKind kind = operand_hold_kind(ctx, e);
     Iron_Type *t = e ? e->type : NULL;
     if (kind != HOLD_NONE || !t || !type_needs_drop(t, ctx->program)) return kind;
+    /* An element of a list in columns that its parameter borrows, or such a
+     * part of one, is lent where it lies: the callee reads the row in the
+     * columns (#3240). It is guarded as one in rows is, and a kept copy
+     * would show the callee no change of it. */
+    if (operand_in_columns(e) && iron_type_lent_part(t)) return kind;
     if (operand_read_as_copy(e)) return HOLD_LENT;
     if (hold_kind(ctx, t) == HOLD_PLACE && place_in_view(e)) return HOLD_PLACE;
     return kind;
@@ -4187,28 +4214,6 @@ static bool place_in_bounded_vector(const IronHIR_Expr *e) {
              * takes their records along) */
             if (at && at->kind == IRON_TYPE_ARRAY && at->array.is_bounded && !at->array.was_fixed)
                 return true;
-            e = e->index.array;
-        } else {
-            return false;
-        }
-    }
-    return false;
-}
-
-/* Whether operand `e` is an element of a list laid out in columns, or a
- * part of one in its bytes (the walk of operand_read_as_copy). */
-static bool operand_in_columns(const IronHIR_Expr *e) {
-    for (int guard = 0; e && guard < 256; guard++) {
-        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
-            const IronHIR_Expr *base = e->field_access.object;
-            if (!base || !base->type ||
-                (base->type->kind != IRON_TYPE_OBJECT && base->type->kind != IRON_TYPE_TUPLE))
-                return false;
-            e = base;
-        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
-            const Iron_Type *at = e->index.array ? e->index.array->type : NULL;
-            if (!at || at->kind != IRON_TYPE_ARRAY) return false;
-            if (at->array.size < 0 && !at->array.is_bounded) return at->array.layout_hint == 1;
             e = e->index.array;
         } else {
             return false;
