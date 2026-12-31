@@ -435,6 +435,69 @@ object Kc impl Hashable {
         }
     }
 }
+object Ks impl Hashable {
+    var k: Int
+    val by: Int
+    init(k: Int, by: Int) {
+        self.k = k
+        self.by = by
+    }
+    copy {
+        hits += 1
+        self.k = self.k / self.by
+    }
+    pure func hash() -> Int { return self.k % 2 }
+    pure func equals(o: Hashable) -> Bool {
+        match o {
+            Ks(x) -> { return x.k == self.k }
+            else -> { return false }
+        }
+    }
+}
+object Near impl Hashable {
+    val k: Int
+    init(k: Int) { self.k = k }
+    pure func hash() -> Int { return 0 }
+    pure func equals(o: Hashable) -> Bool {
+        match o {
+            Near(x) -> { return x.k - self.k < 2 and self.k - x.k < 2 }
+            else -> { return false }
+        }
+    }
+}
+func merged(by: Int) -> Int {
+    val g = GATE.lock()
+    var s: Set[Ks] = Set()
+    s.add(Ks(0, by))
+    s.add(Ks(1, by))
+    val z = s.copy()
+    return z.len()
+}
+func merged_map(by: Int) -> Int {
+    val g = GATE.lock()
+    var m: Map[Ks, Int] = Map()
+    m.put(Ks(0, by), 1)
+    m.put(Ks(1, by), 2)
+    val z = m.copy()
+    return z.len()
+}
+func second_of(by: Int) -> Int {
+    val g = GATE.lock()
+    var m: Map[Ks, Int] = Map()
+    m.put(Ks(0, by), 1)
+    m.put(Ks(1, by), 2)
+    var last = 0
+    for (k, v) in m { if v > last { last = v } }
+    return last
+}
+func near_one() -> Int {
+    var m: Map[Near, Int] = Map()
+    m.put(Near(1), 1)
+    m.put(Near(3), 3)
+    m.remove(Near(1))
+    m.put(Near(5), 5)
+    return m.get(Near(4))
+}
 object Kn impl Hashable {
     val k: Int
     init(k: Int) { self.k = k }
@@ -560,6 +623,10 @@ OWN = {
     "outer late": "GATE.lock().set(1)\nval w = [Over(0)]\nif i == 0 { val p = w.copy() }",
     "key equal": "GATE.lock().set(1)\nvar m: Set[Kn] = Set()\nm.add(Kn(i + 1))\nm.add(Kn(1 + i))\nif m.len() == 2 { bump() }",
     "key held": "val g = GATE.lock()\nvar m: Map[Kc, Int] = Map()\nm.put(Kc(1), 1)\nval p = m.copy()",
+    "keys merged": "if merged(2) == 2 { bump() }",
+    "keys merged map": "if merged_map(2) == 2 { bump() }",
+    "key of each": "if second_of(2) == 2 { bump() }",
+    "key near two": "GATE.lock().set(1)\nif near_one() == 3 { bump() }",
     "count values": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nif m.values()[0].n == 0 { bump() }",
     "count each": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nfor (k, v) in m { if v.n == 0 { bump() } }",
     "count copy": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nval p = m.copy()\nif p.get(1).n == 1 { bump() }",
@@ -596,6 +663,9 @@ RACES = {
     "try ok": "GATE.lock().set(1)\nval r = tried(i / 2 + 1)\nmatch r {\n    Result.Ok(k) -> { bump() }\n    Result.Err(e) -> { }\n}",
     "try copy": "GATE.lock().set(1)\nval r = tried(1)",
     "closure": "GATE.lock().set(1)\nvar c = Cond(1)\nval f = func() { c = Cond(i / 2) }\nf()\nval d = c",
+    "keys apart": "if merged(1) == 2 { bump() }",
+    "keys apart map": "if merged_map(1) == 2 { bump() }",
+    "key of each": "if second_of(1) == 2 { bump() }",
     "count each": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nfor (k, v) in m { if v.n == 1 { bump() } }",
     "count copy": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nval p = m.copy()\nif p.get(1).n == 2 { bump() }",
 }

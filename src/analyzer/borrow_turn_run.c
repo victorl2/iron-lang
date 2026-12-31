@@ -3090,14 +3090,18 @@ static const char *entry_of(Run *r, const Iron_Node *call, int obj, const Iron_T
     if (!od || !od->name || od->extends_name || od->generic_param_count > 0 || !r->program || !iron_borrow_whole_program(r->program) || o.shared || o.given ||
         r->in_main || r->declaring || r->apart.on || ends_out(r, key) || !is_whole(r, obj) || arrlen(o.slots) > LIST_MAX)
         return NULL;
+    const char *found = NULL;
     for (ptrdiff_t i = 0; o.keys && i < arrlen(r->objs[o.keys - 1].slots) && !r->left; i++) {
         const Slot in = r->objs[o.keys - 1].slots[i];
         const Val same = key_method(r, call, od, "equals", in.v, &at);
         if (r->left || same.kind != V_BOOL) return NULL;
         if (!same.n) continue;
+        if (found) return NULL;   /* equal to two that are not equal: the one the table meets first */
         const Val a = key_method(r, call, od, "hash", in.v, NULL), b = r->left ? unknown(0) : key_method(r, call, od, "hash", at, NULL);
-        return !r->left && a.kind == V_INT && b.kind == V_INT && a.n == b.n ? in.name : NULL;
+        if (r->left || a.kind != V_INT || b.kind != V_INT || a.n != b.n) return NULL;
+        found = in.name;
     }
+    if (r->left || found) return r->left ? NULL : found;
     char s[32];
     snprintf(s, sizeof(s), "[@%d]", ++r->orders);
     return iron_arena_strdup(r->arena, s, strlen(s));
@@ -3472,6 +3476,22 @@ static void put_entries(Run *r, int obj, int in) {
 }
 
 /* Runs the `copy` blocks in `v`, of the type `t`, which is the new one. */
+/* A copied table puts each copied key in: those the blocks made equal are one
+ * entry there. */
+static void keys_apart(Run *r, const Iron_Node *call, int in) {
+    const int count = r->objs[in].len;
+    if (count < 2 || r->left) return;
+    if (count > 16 || r->objs[in].lost) (void)stop(r);
+    for (int i = 0; i < count; i++)
+        for (int k = 0; k < count && !r->left; k++) {
+            const Val a = r->objs[in].slots[i].v, b = r->objs[in].slots[k].v;
+            if (i == k) continue;
+            const Iron_ObjectDecl *od = a.kind == V_OBJ && b.kind == V_OBJ ? r->objs[a.obj].type : NULL;
+            const Val same = od && od->name ? key_method(r, call, od, "equals", a, &b) : unknown(0);
+            if (same.kind != V_BOOL || same.n) (void)stop(r);
+        }
+}
+
 static void copy_parts(Run *r, const Iron_Node *call, Val v, const Iron_Type *t, int depth) {
     if (r->left || !has_copy_block(r, t)) return;
     t = bare(t);
@@ -3492,6 +3512,7 @@ static void copy_parts(Run *r, const Iron_Node *call, Val v, const Iron_Type *t,
             if (!has_copy_block(r, part)) continue;
             const Val in = entries_of(r, v.obj, keys, true);
             if (!r->left) copy_each(r, call, in.obj, part, depth);
+            if (keys) keys_apart(r, call, in.obj);
             if (!r->left) put_entries(r, keys ? r->objs[v.obj].keys - 1 : v.obj, in.obj);
         }
         return;
@@ -4806,9 +4827,17 @@ static bool rounds_of(Run *r, const Iron_ForStmt *f, Rounds *q) {
         Val of = eval(r, f->iterable);
         if (r->left || of.kind != V_OBJ || !is_whole(r, of.obj) || (arrlen(r->temps) && temp_of(r, of) >= 0) || !t->object.elem2 != !f->var_name2) return false;
         q->table = of.obj;
-        q->list = entries_of(r, of.obj, true, copies_out(r, t->object.elem));
+        /* The value of a turn is what the table has for the copied key. */
+        const bool runs = f->var_name2 ? has_copy_block(r, t->object.elem) : copies_out(r, t->object.elem);
+        q->list = entries_of(r, of.obj, true, runs);
         q->elem = t->object.elem;
-        if (!r->left && copies_out(r, q->elem)) copy_each(r, f->iterable, q->list.obj, q->elem, 0);
+        if (!r->left && runs) copy_each(r, f->iterable, q->list.obj, q->elem, 0);
+        for (ptrdiff_t i = 0; !r->left && runs && f->var_name2 && i < arrlen(r->objs[of.obj].slots); i++) {
+            const Val k = i < arrlen(r->objs[q->list.obj].slots) ? r->objs[q->list.obj].slots[i].v : unknown(0);
+            const char *name = k.kind == V_OBJ ? entry_of(r, f->iterable, of.obj, t, k) : NULL;
+            const Slot *was = name && r->objs[of.obj].keys ? slot_in(r, r->objs[of.obj].keys - 1, name) : NULL;
+            if (!was || was->v.kind != V_OBJ || was->v.obj != r->objs[k.obj].base) (void)stop(r);
+        }
         if (f->var_name2) q->values = entries_of(r, of.obj, false, false);
         q->value = t->object.elem2;
         return true;
