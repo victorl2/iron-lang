@@ -12373,7 +12373,11 @@ apart from the check the error is about (6.9.14).
 - `xs[i]`: the list, then the index, then the bounds check;
 - `place = value`: the value first, then the expressions inside the place
   (the receiver, the index), then the store; `place op= value`: the place's
-  expressions first, once, then the value;
+  expressions first, once, then the value;<!-- unreleased --> an
+  index of the place, and a handle, a pointer or a view it is reached
+  through, keeps the value it had before `value` ran, so the element or the
+  object that is read is the one that is written (`xs[n] += next()` where
+  `next` changes `n`);<!-- /unreleased -->
 - `return e`: `e` first, then the exit of each block it leaves.
 
 When a block exits (falling off its end, `return`, `break`, `continue`) its
