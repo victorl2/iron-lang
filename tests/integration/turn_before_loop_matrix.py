@@ -173,9 +173,8 @@ WHOLE = {
     "a sum of many clocks": ("func work(n: Int, b: W) {\n    var on = 0\n    for k in range(n) {\n" + MOST % "on == 1" + "        on = 1\n    }\n}\nfunc main() {\n    var s = 0\n    for i in range(300) { s += Time.now_ms() % 2 }\n    work(s, W(shared Page()))\n}\n", True),
     "a global of another": ("var G: Int = 0\nfunc work(b: W) {\n" + MOST % "G > i" + "}\nfunc bump() -> Int {\n    G += %d\n    return 1\n}\nval Z: Int = bump()\nfunc main() {\n    work(W(shared Page()))\n    println(\"{Z}\")\n}\n" % 2, True),
 }
-# #4203: a number that was read out of a lock, more turns or more answers than are
-# followed, what a global is declared with, and a list with more elements than turns are followed.
-GAPS = {"a number out of a lock", "turns after many", "a global of another", "elements for q in range(Time.now_ms() % 400) { m.push(Item(q)) }; work(m, b)"}
+# A list with more elements than turns are followed.
+GAPS = {"elements for q in range(Time.now_ms() % 400) { m.push(Item(q)) }; work(m, b)"}
 
 
 def lines(text):

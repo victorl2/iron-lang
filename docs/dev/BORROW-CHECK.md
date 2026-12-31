@@ -4201,9 +4201,49 @@ start. So the program is run up to the loop, once, when two turns ask for the fi
 At most `PATHS_MAX` ways with `PATH_ASKS` questions each are followed, and `STEPS_PATHS`
 steps in all.
 
-What is not told (#4203): a number that comes out of a lock or an atomic, what a function did that
-a global is declared with, turns after the `TURNS_DEEP` first, and a list that may be longer
-than that. A race that only another caller of the function would have is no error where
+When there are more ways than that, `PATHS_OTHER` others are followed too, with answers from
+`other_answer`. They only add findings.
+
+*Late turns (#4203).* `if i >= 300`: the turns after the first `TURNS_MAX` (or `TURNS_DEEP`) are
+not all followed. The numbers that the program names say which of them may do something else:
+`late_turns` takes the turns beside each of these, beside twice and half of it and beside the
+product of two, and the last two where it is known how many there are. They are followed after
+the first ones. A pair with a late turn is left out when it never writes together on any way.
+
+*What `main` starts with (#4203).* `val Z = bump()`, where `bump` changes the global `G`:
+`starts_plain` says no, and each way begins with the initializers, in the order of their
+declarations (`run_initializers`), from the first one that is not plain on. Of a global that is no
+number or flag it is not told then what it holds.
+
+*From each way (#4203).* When all of this found nothing, two turns are run against each other
+from what each way to the loop left (`from_each_way`), with the locks and atomics as they are
+there. `if i == 7 { on.set(2) }` and `if on.get() > i { val c = b }`:
+
+- `turns_from_way` runs each of the first `WAY_TURNS` turns, and the late ones, alone. Those that
+  write one place are held against each other, `WAY_PAIRS` of them, by the runs of two turns that
+  were there before (`run_pairs`).
+- A turn that leaves something else under a lock or in an atomic (`stirred`) is one that others
+  find something of. Each such turn runs before the two, or between them, then each two of them,
+  then the first 2, 4, 8 .. turns of the loop.
+- What the turns ask is answered both ways while there are few questions (`next_world`), and then
+  by values that are drawn for the clocks on the way (`draw_values`).
+- A race is only said when `so_on_way` finds values for which the program comes that way, gets
+  these answers, and has as many turns as ran. The drawn values choose what is looked at. They
+  prove nothing.
+- The turns of an earlier loop, or the tasks, that use a lock ran in one order (`turns_in_order`).
+  That is an order they may run in, so these ways are kept for this (`Run.in_order`). They say
+  nothing of what never happens, unless no turn changed anything under a lock: then every order
+  leaves the same.
+  A task has no such exception: what comes after its `spawn` may change what it reads.
+- What a block did not do on one way, or for the first of two calls, says nothing of the others.
+  So a copy is not `quiet` for it, and the loop is not `told`.
+
+What is not told (#4215): a race for which a turn has to be interrupted in more than one place, or for
+which more than two turns that change a lock have to run in some other order; what
+is behind a handle that such an initializer made; turns after the `TURNS_DEEP` first that no number
+of the program names; a list that may be longer than that. A correct loop is refused where a turn
+asks an atomic or a lock for a value that it never has (a caller may have put it there), and where
+a number is told by more ways than are followed. A race that only another caller of the function would have is no error where
 `main` is told: the program is what is compiled.
 
 A loop over a map of unknown length comes to the entries that are named, and then
@@ -4215,6 +4255,9 @@ with `--wide` also those that ask about elements and calculated numbers.
 to the copy and with values for which one does.
 `turn_before_loop_matrix.py` has what may stand before the loop, and
 `turn_answers_fuzz.py --before` writes numbers that change there.
+`turn_shared_matrix.py` has turns that depend on what others change, late turns and
+initializers, and `turn_shared_fuzz.py` follows every order of the steps of such turns to
+know which race.
 
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
 followed to its end, or that asked more than whether a value holds anything
