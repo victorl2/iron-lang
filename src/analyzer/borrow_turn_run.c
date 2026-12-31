@@ -448,6 +448,7 @@ typedef struct {
     int                         came;       /* how often this way came to the loop */
     Path                       *from_main, *from_home;   /* stb_ds */
     Path                      **paths;      /* the one that is being filled */
+    bool                        paths_known;
     bool                        main_told, home_told;    /* these are all the ways that there are */
     long long                   turn_count; /* how many turns the loop has; -1: not known */
     int                         turns_max;  /* how many are followed */
@@ -8187,6 +8188,9 @@ static bool follow_paths(Run *r, const Iron_Node *fn, Path **out) {
 }
 
 static void ways_to_loop(Run *r) {
+    if (r->paths_known) return;
+    r->paths_known = true;
+    r->path_tries = TRIED_PATHS;
     const Iron_Node *home = home_of(r, (const Iron_Node *)r->loop), *fn = NULL;
     for (int i = 0; i < r->program->decl_count && !fn; i++) {
         const Iron_FuncDecl *f = (const Iron_FuncDecl *)r->program->decls[i];
@@ -8196,6 +8200,8 @@ static void ways_to_loop(Run *r) {
     const Run was = *r;
     const bool meets = *r->meets;
     r->quiet = NULL;
+    r->worlds = false, r->deep = true, r->pair = NULL;
+    memset(&r->start, 0, sizeof(r->start));
     r->joint = r->trusts = r->in_main = r->ahead = true;
     r->steps_max = STEPS_MAIN;
     forget(r);
@@ -8211,9 +8217,13 @@ static void ways_to_loop(Run *r) {
     r->leaves = was.leaves, r->ended = was.ended, r->unsaid = was.unsaid, r->told = was.told, r->cut_short = was.cut_short;
     r->vague = was.vague, r->vague_paths = was.vague_paths, r->wrote = was.wrote, r->events = was.events, r->reached = was.reached;
     r->asks_more = was.asks_more, r->asks_apart = was.asks_apart, r->whole_used = was.whole_used, r->tired = was.tired;
-    r->total = was.total, r->turn = was.turn, r->counted = was.counted;
+    r->total = was.total, r->turn = was.turn, r->counted = was.counted, r->turn_count = was.turn_count;
+    r->worlds = was.worlds, r->deep = was.deep, r->ways = was.ways, r->pair = was.pair;
+    r->start = was.start;
+    const Turns turns = was.turns;
     *r->meets = meets;
     forget(r);
+    r->turns = turns;
 }
 
 typedef enum { LEFT_KNOWN, LEFT_AS_IT_WAS, LEFT_UNKNOWN } LeftThere;
@@ -8476,6 +8486,19 @@ static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
     return meet;
 }
 
+/* Is it proved of each way to the loop that the two do not write together there?
+ * `val few = less(n)`, which gives 0 or 1, `for i in range(few) { if n != i { ... } }`. */
+static bool never_on_paths(Run *r, const Write *a, const Write *b) {
+    if ((!a->assumed_count && !b->assumed_count && !a->turns.of) || !few_enough(a, b)) return false;
+    ways_to_loop(r);
+    Claims c = { .count = 0 };
+    bool extra[2][ASSUMED_MAX] = { { false } }, never = false;
+    claims_of(r, a, b, &c, extra);
+    if (c.count) (void)on_some_path(r, &c, a, b, &never);
+    arrfree(c.places);
+    return never && all_followed(r, &a->turns);
+}
+
 /* May what the two assumed be so at once? Where both assumed the same it may,
  * where they asked of one number, and where only one of them asked: `if i == 0 {
  * if n > 3 { val c = b } } else { val c = b }`. (Of a flag that one asked and
@@ -8484,7 +8507,7 @@ static bool share_answers(Run *r, const Write *a, const Write *b) {
     bool first = false, second = false;
     if (possible(r, a, b) &&
         ((within(a, b) && within(b, a)) || (r->deep && agrees(r, a, b, &first) && agrees(r, b, a, &second) && !(first && second))))
-        return !never_so(r, a, b);
+        return !never_so(r, a, b) && !never_on_paths(r, a, b);
     return r->weighs && sum_of_answers(r, a, b);
 }
 
@@ -8637,7 +8660,7 @@ static void in_every_world(Run *r, long long *values, Iron_TurnClash **out) {
             any = false;
             break;
         }
-        if (never_so(r, &one, &other)) continue;   /* (what is answered here is never so where there are two) */
+        if (never_so(r, &one, &other) || never_on_paths(r, &one, &other)) continue;   /* (what is answered here is never so where there are two) */
         if (!any) a = one, b = other, first = values[a.turn], second = values[b.turn];
         any = true;
     } while (next_world(r));
@@ -9023,7 +9046,7 @@ static void run_worlds(Run *r, bool reads, Iron_TurnClash **out) {
             if (!sure && strcmp(a->path, a->global_name) == 0) sure = within(a, b) || within(b, a);
             else if (!sure) sure = ended && share_answers(r, a, b) && in_no_other_place(all, &all[i], a->turn, a->path) &&
                                    in_no_other_place(all, &all[i], b->turn, b->path);
-            if (sure) report(r, a, b, values[a->turn], values[b->turn], out);
+            if (sure && !never_on_paths(r, a, b)) report(r, a, b, values[a->turn], values[b->turn], out);
         }
     for (ptrdiff_t i = 0; i < arrlen(all); i++) {
         for (int t = 0; t < PAIR_TURNS; t++) arrfree(all[i].alone[t]);
@@ -9219,7 +9242,6 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
         read_deep(&r, true);
         r.weighs = true;
         r.tries = TRIED_ALL;
-        r.path_tries = TRIED_PATHS;
         ways_to_loop(&r);
         r.proved = true;
         start_over(&r);

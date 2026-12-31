@@ -25,7 +25,15 @@ the `x` of `for x in m`, and about numbers that were calculated before the loop:
 `val a = n * 2`, `val z = a + 1`. An element may be any number, whatever the
 others are.
 
-Usage: turn_answers_fuzz.py IRONC OUT_DIR FIRST LAST [-jN] [--wide] [--mode off|on|strict] [--list]
+With --before (#4187) the numbers have their names from more than one `val`: a
+`var` that is changed, on one way or on each, what a function gives, a sum over the
+rounds of a loop. The list is one that the function fills itself, or that `main`
+fills with as many as a clock says, once or for two calls.
+
+`main` is followed too. So a race that another caller could bring about and this one
+never does, may be accepted (`others`).
+
+Usage: turn_answers_fuzz.py IRONC OUT_DIR FIRST LAST [-jN] [--wide | --before] [--mode off|on|strict] [--list]
 """
 import argparse
 import concurrent.futures
@@ -79,6 +87,19 @@ VALUES = [("n", lambda n, l: n)] * 4 + [("m.len()", lambda n, l: l)] * 4 + [
 NAMED = [("a", "n * 2", lambda n, l: n * 2), ("z", "a + 1", lambda n, l: n * 2 + 1), ("h", "n / 2", lambda n, l: quotient(n, 2)),
          ("o", "n % 3", lambda n, l: n - 3 * quotient(n, 3)), ("w", "n", lambda n, l: n), ("last", "n - 1", lambda n, l: n - 1),
          ("e", "m.len() / 2", lambda n, l: l // 2), ("t", "10 - n", lambda n, l: 10 - n), ("y", "n + m.len()", lambda n, l: n + l)]
+# The same in more than one step: what is before the loop, and what the number is then.
+CHANGED = [("a", ["var a = n * 2", "a += 1"], lambda n, l: n * 2 + 1),
+           ("z", ["var z = 0", "if n > 3 {", "    z = 5", "}"], lambda n, l: 5 if n > 3 else 0),
+           ("h", ["var h = n", "if h < 0 {", "    h = 0", "} else {", "    h = h + 1", "}"], lambda n, l: 0 if n < 0 else n + 1),
+           ("o", ["var o = 1", "if n % 2 == 0 {", "    o = 2", "}", "o *= 2"], lambda n, l: 4 if n % 2 == 0 else 2),
+           ("w", ["val w = less(n)"], lambda n, l: n - 1), ("e", ["val e = few(n)"], lambda n, l: 1 if n > 2 else 0),
+           ("t", ["var t = 0", "for q in range(3) {", "    t += n", "}"], lambda n, l: 3 * n),
+           ("y", ["var y = 0", "for q in range(n) {", "    y += 1", "}"], lambda n, l: max(n, 0)),
+           ("last", ["var last = m.len()", "if last > 4 {", "    last = 4", "}"], lambda n, l: min(l, 4))]
+FUNCTIONS = "func less(n: Int) -> Int { return n - 1 }\nfunc few(n: Int) -> Int {\n    if n > 2 { return 1 }\n    return 0\n}\n"
+# What is at `k` in the list that `main` fills, or the function itself: the text, and what it is.
+FILLED = [("k", lambda k, n: k), ("k % 3", lambda k, n: k % 3), ("k / 2", lambda k, n: k // 2), ("k * 2 + 1", lambda k, n: k * 2 + 1)]
+OWN_FILLED = FILLED + [("k + n", lambda k, n: k + n), ("n", lambda k, n: n), ("n - k", lambda k, n: n - k)]
 OPERATORS = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b, ">=": lambda a, b: a >= b,
              "==": lambda a, b: a == b, "!=": lambda a, b: a != b}
 # The other side, for the turn `i`.
@@ -90,11 +111,20 @@ TURNS = [("range(%d)" % k, lambda n, l, k=k: k) for k in (2, 2, 3, 4, 8)] + [
 
 
 ELEMENTS = range(-3, 8)
+MAIN_NUMBERS = range(-2, 9)     # what `main` gives
 
 
 class Loop:
-    def __init__(self, seed, wide=False):
-        self.r = random.Random("%s %d" % ("answers wide" if wide else "answers", seed))
+    def __init__(self, seed, wide=False, before=False):
+        self.r = random.Random("%s %d" % ("answers before" if before else "answers wide" if wide else "answers", seed))
+        self.before = before
+        self.named = CHANGED if before else NAMED
+        self.filled = self.fills = None     # what the list has, and who fills it
+        self.twice = before and self.r.random() < .2
+        if before:
+            self.fills = self.r.choice(["main", "main", "work"])
+            self.filled = self.r.choice(OWN_FILLED if self.fills == "work" else FILLED)
+        wide = wide or before
         self.wide = wide
         self.block = self.r.choice(BLOCKS)
         self.turns = self.r.choice(TURNS)
@@ -102,8 +132,8 @@ class Loop:
         if self.own:
             self.turns = ("range(m.len())", lambda n, l: l)
         elif wide and self.r.random() < .3:
-            name = self.r.choice(NAMED)
-            self.turns = ("range(%s)" % name[0], name[2])
+            name = self.r.choice(self.named)
+            self.turns = ("range(%s)" % name[0], name[-1])
         self.names = 0
         self.body = self.statements(0, False)
 
@@ -112,8 +142,8 @@ class Loop:
         if self.wide and self.r.random() < .6:
             op, (bound, at) = self.r.choice(list(OPERATORS)), self.r.choice(BOUNDS)
             if not self.own:
-                name = self.r.choice(NAMED)
-                return "%s %s %s" % (name[0], op, bound), lambda i, n, l, f, x: OPERATORS[op](name[2](n, l), at(i))
+                name = self.r.choice(self.named)
+                return "%s %s %s" % (name[0], op, bound), lambda i, n, l, f, x: OPERATORS[op](name[-1](n, l), at(i))
             value, add = self.r.choice([("m[i]", 0), ("m[i]", 0), ("m[i] + 1", 1)])
             if self.r.random() < .3:
                 return "n %s %s" % (op, value), lambda i, n, l, f, x: OPERATORS[op](n, x + add)
@@ -162,7 +192,19 @@ def program(loop):
             used += " " + how
     if loop.own and not re.search(r"\bi\b", body.replace("m[i]", "")):
         head, body = "x in m", body.replace("m[i]", "x")
-    return PROGRAM % (loop.block, before, head, body)
+    if not loop.before:
+        return PROGRAM % (loop.block, before, head, body)
+    before = "".join("    %s\n" % line for name, how, _ in CHANGED if re.search(r"\b%s\b" % name, used) for line in how)
+    whole = PROGRAM.replace("func work(", FUNCTIONS.replace("%", "%%") + "func work(")
+    if loop.fills == "work":     # (it has as many as the list that it was given)
+        before = "    var l: [Int] = []\n    for k in range(m.len()) { l.push(%s) }\n" % loop.filled[0] + before
+        head = re.sub(r"\bm$", "l", head)
+        body = body.replace("m[i]", "l[i]")
+    else:
+        whole = whole.replace("for i in range(Time.now_ms() %% 9) { m.push(i) }", "for k in range(Time.now_ms() %%%% 9) { m.push(%s) }" % loop.filled[0].replace("%", "%%"))
+    if loop.twice:
+        whole = whole.replace("    work(m, W(", "    work(m, W(shared Page()), 0, false)\n    work(m, W(")
+    return whole % (loop.block, before, head, body)
 
 
 def text(body, by):
@@ -200,19 +242,23 @@ def writes(body, held, world, met):
     return out
 
 
-def races(loop, met):
-    # What no turn asks about need not be tried. (Of two lists, the longer one has the turns of the other.)
+def races(loop, met, here=False):
+    """Do two turns race for some number, length and flag? `here`: for one that `main`
+    gives."""
     asked = program(loop).split("func work")[1].split("func main")[0].split("\n", 1)[1]
-    numbers = NUMBERS if re.search(r"\bn\b", asked) else (0,)
-    lengths = LENGTHS if "m.len()" in asked.replace("range(m.len())", "") or not loop.own else LENGTHS[-1:]
+    # What no turn asks about need not be tried. (Of two lists, the longer one has the turns of the other.)
+    numbers = (MAIN_NUMBERS if here else NUMBERS) if re.search(r"\bn\b", asked) else (0,)
+    lengths = LENGTHS if "m.len()" in asked.replace("range(m.len())", "") or not loop.own or here else LENGTHS[-1:]
     flags = (False, True) if re.search(r"\bf\b", asked) else (False,)
+    known = loop.own and (loop.fills == "work" or here)     # it is told what the elements are
+    at = loop.filled[1] if loop.filled else lambda k, n: k
     for n in numbers:
         for l in lengths:
             for f in flags:
                 before = set()
                 for i in range(max(0, loop.turns[1](n, l))):
                     now = set()
-                    for x in ELEMENTS if loop.own else (0,):
+                    for x in (at(i, n),) if known else ELEMENTS if loop.own else (0,):
                         now |= writes(loop.body, frozenset(), (i, n, l, f, x), met)
                     if any(not (a & b) for a in before for b in now):
                         return True
@@ -240,13 +286,14 @@ def main():
     ap.add_argument("-j", type=int, default=2)
     ap.add_argument("--mode", default="off")
     ap.add_argument("--wide", action="store_true")
+    ap.add_argument("--before", action="store_true")
     ap.add_argument("--list", action="store_true", help="the seeds of the races that are accepted")
     a = ap.parse_args()
     ironc = os.path.abspath(a.ironc)
     os.makedirs(a.out, exist_ok=True)
 
     def one(seed):
-        loop = Loop(seed, a.wide)
+        loop = Loop(seed, a.wide, a.before)
         path = os.path.join(a.out, "%d.iron" % seed)
         with open(path, "w") as f:
             f.write(program(loop))
@@ -254,6 +301,7 @@ def main():
         codes = set(re.findall(r"error\[(E\d+)\]", p.stdout + p.stderr))
         met = set()
         race = races(loop, met)
+        others = race and not races(loop, set(), True)     # another caller could
         if (p.returncode != 0) != bool(codes) or not codes <= {"E0379"}:
             return seed, "bad", (p.stdout + p.stderr)[:600]
         if codes and not race and (told_apart(loop) or len(met) < len(re.findall(r"val v", text(loop.body, 0)))):
@@ -261,20 +309,20 @@ def main():
         if codes and not race:
             return seed, "bad", "a correct program is refused, for i in %s, %s:\n%s" % (loop.turns[0], loop.block, text(loop.body, 4))
         os.remove(path)
-        return seed, "refused" if codes else "missed" if race else "accepted", ""
+        return seed, "refused" if codes else "others" if others else "missed" if race else "accepted", ""
 
     with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
         found = list(ex.map(one, range(a.first, a.last + 1)))
     bad = ["seed %d: %s" % (seed, why) for seed, how, why in found if how == "bad"]
-    n = {how: [seed for seed, h, _ in found if h == how] for how in ("refused", "missed", "accepted", "dead")}
+    n = {how: [seed for seed, h, _ in found if h == how] for how in ("refused", "missed", "others", "accepted", "dead")}
     if len(n["missed"]) * 100 > MISSED * (len(n["missed"]) + len(n["refused"])):
         bad.append("too many races are accepted: seeds %s" % n["missed"])
     if a.list:
         print("accepted races:", *n["missed"])
     for b in bad:
         print(b)
-    print("turn_answers_fuzz %s: %d races refused, %d accepted, %d correct loops accepted, %d wrong, %d refused for what is not told"
-          % ("FAILED" if bad else "OK", len(n["refused"]), len(n["missed"]), len(n["accepted"]), len(bad), len(n["dead"])))
+    print("turn_answers_fuzz %s: %d races refused, %d accepted, %d correct loops accepted, %d wrong, %d refused for what is not told, %d races of other callers accepted"
+          % ("FAILED" if bad else "OK", len(n["refused"]), len(n["missed"]), len(n["accepted"]), len(bad), len(n["dead"]), len(n["others"])))
     return 1 if bad else 0
 
 
