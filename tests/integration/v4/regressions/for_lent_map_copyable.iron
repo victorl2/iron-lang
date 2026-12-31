@@ -1,0 +1,44 @@
+-- #1628. The loop copies each value once, without cloning the table.
+object Item {
+    val n: Int
+    copy { println("copy {self.n}") }
+}
+
+func one(n: Int) -> Map[String, Item] {
+    var m = Map[String, Item]()
+    m.put("k", Item(n))
+    return m
+}
+
+func tables() -> [Map[String, Item]] {
+    var xs: [Map[String, Item]] = []
+    xs.push(one(4))
+    return xs
+}
+
+func first(m: Map[String, Map[String, Item]]) -> Int {
+    for (k, v) in m.get("a") { return v.n }
+    return -1
+}
+
+func main() {
+    var xs = tables()
+    for (k, v) in xs[0] { println("{k} {v.n}") }
+    for (k, v) in xs.get(0) {
+        println("{k} {v.n}")
+        break
+    }
+    xs[0].put("b", Item(6))
+    xs.clear()
+    for (k, v) in tables().get(0) { println("{k} {v.n}") }
+
+    var m = Map[String, Map[String, Item]]()
+    m.put("a", one(7))
+    println("{first(m)}")
+    for (k, v) in m.get("a") {
+        if v.n == 7 { continue }
+        println("not reached")
+    }
+    m.remove("a")
+    println("done")
+}

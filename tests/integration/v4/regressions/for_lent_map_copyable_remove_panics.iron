@@ -1,0 +1,12 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- The lending map keeps the entry for the whole loop.
+func main() {
+    var m = Map[String, Map[String, Int]]()
+    var inner = Map[String, Int]()
+    inner.put("b", 4)
+    m.put("a", inner.take())
+    for (k, v) in m.get("a") {
+        m.remove("a")
+        println("{k} {v}")
+    }
+}

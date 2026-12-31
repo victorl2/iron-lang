@@ -1,0 +1,12 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- Copyable entries do not make a loop take a snapshot of the table.
+func main() {
+    var xs: [Map[String, Int]] = []
+    var inner = Map[String, Int]()
+    inner.put("b", 4)
+    xs.push(inner.take())
+    for (k, v) in xs[0] {
+        xs[0].put("b", 5)
+        println("{k} {v}")
+    }
+}
