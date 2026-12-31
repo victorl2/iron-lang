@@ -1,0 +1,73 @@
+-- #2034. Both loops can use the constructed point itself.
+-- The other cells expose identity, escape or have a destructor.
+object Point {
+    val x: Int
+    val y: Int
+}
+
+func local_sum(n: Int) -> Int {
+    var s = 0
+    for i in range(n) {
+        val p = shared Point(i, i + 1)
+        s += p.x + p.y
+    }
+    return s
+}
+
+object Holder {
+    val p: shared Point
+}
+
+func held_sum(n: Int) -> Int {
+    val p = shared Point(7, 8)
+    var s = 0
+    for i in range(n) {
+        val h = Holder(p)
+        s += h.p.x
+    }
+    return s
+}
+
+object Observed {
+    val p: shared Point
+    drop { println("held {self.p.y}") }
+}
+
+func keep_drop() {
+    val p = shared Point(2, 3)
+    val h = Observed(p)
+    println("{h.p.x}")
+}
+
+func expired() -> weak Point {
+    val p = shared Point(3, 4)
+    return p.weak()
+}
+
+func stored() -> [shared Point] {
+    var xs: [shared Point] = []
+    xs.push(shared Point(1, 2))
+    return xs
+}
+
+object Mark {
+    val n: Int
+    drop { println("drop {self.n}") }
+}
+
+func marked() {
+    val a = shared Mark(5)
+    val b = shared Mark(6)
+    println("sum {a.n + b.n}")
+}
+
+func main() {
+    println("{local_sum(10)}")
+    println("{held_sum(10)}")
+    keep_drop()
+    val w = expired()
+    if w.shared() == null { println("expired") }
+    val xs = stored()
+    println("{xs[0].y}")
+    marked()
+}

@@ -5154,6 +5154,151 @@ void lower_genchecks(IronLIR_Module *module) {
     }
 }
 
+/* A shared allocation whose only visible use is reading scalar fields
+ * of a freshly constructed value (#2034). No address, identity, weak
+ * handle or finalizer can be observed. Use the constructed value itself.
+ * The constructor remains at its old position and has only this owner. */
+static const Iron_ObjectDecl *rc_plain_decl(IronLIR_Module *module, const IronLIR_Instr *value) {
+    if (!value || value->kind != IRON_LIR_CONSTRUCT || !value->type ||
+        value->type->kind != IRON_TYPE_OBJECT || value->type->object.elem ||
+        value->type->object.elem2 || !module->user_glue_known) return NULL;
+    const Iron_ObjectDecl *od = value->type->object.decl;
+    if (!od || !od->name || od->is_nocopy || od->generic_param_count || od->extends_name ||
+        od->field_count == 0 || shgeti(module->user_glue, od->name) >= 0) return NULL;
+    return od;
+}
+
+static bool rc_plain_cell(IronLIR_Module *module, const IronLIR_Instr *value) {
+    const Iron_ObjectDecl *od = rc_plain_decl(module, value);
+    if (!od) return false;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        const Iron_Type *t = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+        if (!t || (t->kind != IRON_TYPE_BOOL && !iron_type_is_numeric(t))) return false;
+    }
+    return true;
+}
+
+typedef struct {
+    int uses;
+    bool escapes;
+    bool released;
+    bool discard;
+    IronLIR_ValueId replace;
+    const IronLIR_Instr *field;
+    const IronLIR_Instr *holder;
+    const IronLIR_Instr *drop;
+    IronLIR_ValueId stored;
+} RcCellUse;
+
+static const char *call_callee_name(IronLIR_Func *fn, IronLIR_Instr *in);
+
+/* A second local name for a handle can be the only field of an
+ * otherwise empty object. Account for *all* uses of the object and its
+ * slot: one field read, one store, one compiler drop. That drop can do
+ * nothing except release this same cell. Only scalar reads may follow
+ * the field, as for a direct use. Neither object can leave the function. */
+static bool rc_local_holder(IronLIR_Module *module, IronLIR_Func *fn, RcCellUse *use,
+                            const IronLIR_Instr *holder, IronLIR_ValueId source) {
+    const Iron_ObjectDecl *od = rc_plain_decl(module, holder);
+    if (!od || od->field_count != 1 || holder->construct.field_count != 1) return false;
+    RcCellUse *h = &use[holder->id];
+    IronLIR_ValueId slot = h->stored;
+    if (h->uses != 2 || !h->field || !slot_is_own_variable(fn, slot, false) ||
+        use[slot].uses != 2 || !use[slot].drop) return false;
+    const IronLIR_Instr *read = h->field;
+    if (!read->type || read->type->kind != IRON_TYPE_RC ||
+        use[read->id].uses != 1 || !use[read->id].field || use[read->id].escapes) return false;
+    use[slot].discard = true;
+    h->discard = true;
+    use[read->id].discard = true;
+    use[read->id].replace = source;
+    return true;
+}
+
+static bool rc_local_cells(IronLIR_Module *module, IronLIR_Func *fn) {
+    size_t n = (size_t)arrlen(fn->value_table);
+    bool any = false;
+    for (size_t v = 0; v < n; v++) {
+        const IronLIR_Instr *in = fn->value_table[v];
+        if (in && in->kind == IRON_LIR_RC_ALLOC) { any = true; break; }
+    }
+    if (!any) return false;
+    RcCellUse *use = (RcCellUse *)calloc(n, sizeof(*use));
+    if (!use) iron_oom_abort("rc_local_cells");
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *b = fn->blocks[bi];
+        for (int ii = 0; ii < b->instr_count; ii++) {
+            const IronLIR_Instr *in = b->instrs[ii];
+            IronLIR_Operands operands = iron_lir_operands(in);
+            IronLIR_ValueId v;
+            while (iron_lir_next_operand(&operands, &v)) {
+                if (v >= n || !fn->value_table[v]) continue;
+                use[v].uses++;
+                const IronLIR_Instr *def = fn->value_table[v];
+                if (in->kind == IRON_LIR_GET_FIELD) use[v].field = in;
+                if (in->kind == IRON_LIR_STORE && in->store.value == v)
+                    use[v].stored = in->store.ptr;
+                if (def->kind == IRON_LIR_ALLOCA && in->kind == IRON_LIR_CALL &&
+                    in->call.arg_count == 1 && in->call.args[0] == v) {
+                    const char *name = call_callee_name(fn, b->instrs[ii]);
+                    if (name && !strcmp(name, "$drop")) use[v].drop = in;
+                }
+                if (def->kind == IRON_LIR_RC_ALLOC) {
+                    if (in->kind == IRON_LIR_RC_RELEASE) use[v].released = true;
+                    else if (in->kind == IRON_LIR_CONSTRUCT && !use[v].holder)
+                        use[v].holder = in;
+                    else if (in->kind != IRON_LIR_RC_RETAIN && in->kind != IRON_LIR_GET_FIELD)
+                        use[v].escapes = true;
+                } else if (def->kind == IRON_LIR_GET_FIELD && def->field.object < n) {
+                    /* A field can itself name storage (an address, a var
+                     * argument, a capture). Only admit reads of its bits. */
+                    if ((in->kind >= IRON_LIR_ADD && in->kind <= IRON_LIR_BNOT) ||
+                        in->kind == IRON_LIR_RETURN ||
+                        (in->kind == IRON_LIR_STORE && in->store.ptr != v)) continue;
+                    use[def->field.object].escapes = true;
+                }
+            }
+        }
+    }
+    bool changed = false;
+    for (size_t v = 0; v < n; v++) {
+        const IronLIR_Instr *in = fn->value_table[v];
+        if (!in || in->kind != IRON_LIR_RC_ALLOC || use[v].escapes || !use[v].released) continue;
+        IronLIR_ValueId source = in->rc_alloc.inner_val;
+        if (!source || source >= n || use[source].uses != 1 ||
+            !rc_plain_cell(module, fn->value_table[source])) continue;
+        if (use[v].holder && !rc_local_holder(module, fn, use, use[v].holder, source)) continue;
+        use[v].discard = true;
+        use[v].replace = source;
+        changed = true;
+    }
+    for (int bi = 0; changed && bi < fn->block_count; bi++) {
+        IronLIR_Block *b = fn->blocks[bi];
+        int kept = 0;
+        for (int ii = 0; ii < b->instr_count; ii++) {
+            IronLIR_Instr *in = b->instrs[ii];
+            if ((in->id < n && use[in->id].discard) ||
+                (in->kind == IRON_LIR_STORE && in->store.ptr < n && use[in->store.ptr].discard) ||
+                (in->kind == IRON_LIR_CALL && in->call.arg_count == 1 &&
+                 in->call.args[0] < n && use[in->call.args[0]].drop == in && use[in->call.args[0]].discard)) {
+                if (in->id && in->id < n) fn->value_table[in->id] = NULL;
+                continue;
+            }
+            if (in->kind == IRON_LIR_RC_RETAIN && in->rc_retain.target < n &&
+                use[in->rc_retain.target].replace) continue;
+            if (in->kind == IRON_LIR_RC_RELEASE && in->rc_release.target < n &&
+                use[in->rc_release.target].replace) continue;
+            if (in->kind == IRON_LIR_GET_FIELD && in->field.object < n && use[in->field.object].replace)
+                in->field.object = use[in->field.object].replace;
+            b->instrs[kept++] = in;
+        }
+        b->instr_count = kept;
+    }
+    free(use);
+    return changed;
+}
+
 bool run_rc_pair_elimination(IronLIR_Module *module, IronLIR_ElisionStat *stat) {
     if (stat) stat->pairs_eliminated = 0;
     if (!module) return false;
@@ -14741,7 +14886,13 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
      * verify discipline above). */
     if (elision_enabled) {
         IronLIR_ElisionStat elision_stat = {0};
-        if (!lir_pass_skipped("rcpe")) run_rc_pair_elimination(module, &elision_stat);
+        if (!lir_pass_skipped("rcpe")) {
+            run_rc_pair_elimination(module, &elision_stat);
+            for (int fi = 0; fi < module->func_count; fi++) {
+                IronLIR_Func *fn = module->funcs[fi];
+                if (!fn->is_extern && fn->block_count) any_changed |= rc_local_cells(module, fn);
+            }
+        }
         if (dump_passes) {
             char *ir_text = iron_lir_print(module, true);
             if (ir_text) {

@@ -81,6 +81,41 @@ This is the **data source for OPT-08** — the benchmark that will inform the de
 
 Static thread-confined elision (the technique an `arc` policy would unlock) would require a region/capability system Iron lacks; it is deferred alongside OQ-07.
 
+## Local shared objects (#2034)
+
+The second step of `rcpe` runs on the caller after inlining. It looks at
+all operands in all blocks. The constructor must feed just this allocation.
+The declared fields must all be numbers or booleans. There can be no
+inheritance, generic layout, runtime resource, `nocopy`, copy block or drop
+block. A declaration with unknown glue is left alone.
+
+Direct uses of the handle may be field reads, retains and releases. The pass needs
+a release. A field must be used as a value, for instance as an operand of
+arithmetic. Even a numeric field passed by address would let a callee
+observe the storage. The pass rejects such uses. It redirects the reads to
+the original construction, leaving its arguments evaluated once, and
+deletes the allocation and every adjustment of that handle's count.
+Nothing can run on the last release. No thread can hold another handle,
+so there is no count to make non-atomic. A surviving count stays atomic.
+
+One local store can be followed through a second object. The handle
+must be its only field, with no user copy or drop. The object must have
+just two uses, a field read and a store to a local slot. The slot must
+have that store and the compiler's drop as its only uses. The read must
+itself feed just a scalar field read. The pass removes that intermediate
+object and its drop together with the cell. The drop would only release
+the cell, whose last release cannot run user code.
+
+Any other store of the handle, a return, a weak reference, an identity comparison
+or a capture keeps the cell. So does a remaining call, including one to
+a library stub, an interface method, a function value or an extern. A
+summary saying that a call lends a value cannot establish that the callee
+never uses the cell header. A container can in turn be copied, so proving
+the same fact for a handle pushed into a list would require following all
+uses of that container. The separate [copy-to-keep pass](KEEP-MOVE.md)
+still requires a proof about when the destination may be dropped before
+it can transfer values containing handles.
+
 ## Cross-References
 
 - [RC-LAYOUT.md](RC-LAYOUT.md) — `Iron_RcHeader` ABI lock + retain/release/upgrade runtime semantics.

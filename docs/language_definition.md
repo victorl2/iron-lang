@@ -4598,6 +4598,14 @@ not a binding (a call's result) is bound first. A weak handle cannot be
 dereferenced directly (`E0299`). Weak handles break reference cycles, for
 example a child that points back to its parent.
 
+<!-- unreleased -->
+An optimized build can use the constructed value directly when a local
+`shared` object contains only numbers and booleans and the program only
+reads those fields. In that case it needs no separate allocation or
+reference count. Taking a `weak` handle or giving the object a `drop`
+block keeps the cell. The order of visible drops stays the same.
+<!-- /unreleased -->
+
 `shared` describes ownership. It does not make concurrent writes safe.
 When tasks can write the same object, guard access as described in section
 6.9.8.
