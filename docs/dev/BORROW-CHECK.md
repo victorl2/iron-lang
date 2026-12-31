@@ -4099,7 +4099,7 @@ to a turn that did not ask what is in `m`.
 
 A condition is taken to be true for some value that a caller may give, also when
 the one caller in the program never does: `copy { if self.id == 1 { hit(self.p) } }`
-with a list whose element has the id 0 is refused. So are `if m.len() > 3` and
+with a list whose element has the id 0 is refused (#4165). So are `if m.len() > 3` and
 any other condition on a parameter.
 
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
@@ -4124,7 +4124,7 @@ nothing relates to `m` chooses between a copy under a lock and one without, and
 one that needs more than `WAYS_BITS` answers: a clock, another clock, and a block
 that asks twice. Also a copy under a condition on the entry of a map that a loop
 comes to (`for (k, v) in m { if v.id == 1 { val c = v } }`) and a `drop` block
-that asks, when a lock is taken between two copies.
+that asks, when a lock is taken between two copies (#4164).
 `turn_unknown_fuzz.py --wide` writes turns with clocks and such blocks, and
 `turn_past_clock_matrix.py` has each block with each way to copy.
 

@@ -161,7 +161,7 @@ func main() {
 }
 '''
 
-GAPS = {"a condition on the entry"}
+GAPS = {"a condition on the entry"}   # #4164
 
 
 def indent(body, by):
