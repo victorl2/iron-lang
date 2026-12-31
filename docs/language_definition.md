@@ -15090,11 +15090,17 @@ is not called on a copy that shares nothing with the table (`E0235`,
 section 5.3).
 `for (k, v) in m` visits every entry with read-only copies of the key and
 the value, except that a value holding an interface (also inside a list,
-a map or a set) or a `nocopy` part is lent to the body. The body cannot change the table while it lends the
+a map or a set) or a `nocopy` part is lent to the body. <!-- unreleased -->A loop reads the map in place, including one reached
+through a getter or subscript (`for (k, v) in m.get(a)`, `in ms[i]`,
+`in ms.get(i).items`). As with a list, changing the map while the loop
+reads it is an error. The map stays pinned until the loop ends. Changing
+it, removing it from a lending table or dropping it from a list that
+holds it causes a panic if the compiler has not already refused the
+change.<!-- /unreleased --><!-- released: The body cannot change the table while it lends the
 value. A map of such values that belongs to something else (`for (k, v) in
 m.get(a)`, `in ms[i]`, `in m.get(a).items`) is read where it is, never
 copied: until the loop ends the body cannot change it, change the table
-that lends it, or drop it from the list that holds it (the same panic). The map of a loop is evaluated once, and a
+that lends it, or drop it from the list that holds it (the same panic). --> The map of a loop is evaluated once, and a
 temporary it is read from (`for (k, v) in make().items`) lives until the
 loop is left. `for x in s` visits every item. When keys hold an interface value,
 request their snapshot explicitly with `m.keys()` or `s.values()`

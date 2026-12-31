@@ -7554,12 +7554,15 @@ static bool hash_method_lends_arg(const char *method, int arg_index) {
  * when every operation given the value is given a copy (#3098). */
 static void pin_map_get(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr, IronLIR_ValueId receiver,
                         IronLIR_ValueId lent, TempOwned *temps, bool by_addr, Iron_Span span) {
-    if (!iron_hir_map_get_lends(expr)) return;
+    /* The snapshot of a map loop needs the table for every following
+     * lookup, even when the lookup returns a copy (#1628). */
+    bool loop = expr->method_call.scoped_loan && !strcmp(expr->method_call.method, "keys");
+    if (!loop && !iron_hir_map_get_lends(expr)) return;
     keep_getter_temps(ctx, temps, expr->method_call.scoped_loan, span);
     Iron_Type *token_t = iron_type_make_ptr(ctx->lir_arena, iron_type_make_primitive(IRON_TYPE_UINT8), true);
     IronLIR_ValueId token = intr_call(ctx, "__hash.pin", NULL, &receiver, 1, token_t, by_addr, span);
     IronLIR_Instr *pin = ctx->current_func->value_table[token];
-    if (pin) pin->call.pin_for_key = lent;
+    if (pin && !loop) pin->call.pin_for_key = lent;
     if (expr->method_call.scoped_loan) {
         IronLIR_DropEntry entry = {0};
         entry.alloca_id = token;
@@ -16065,10 +16068,12 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0, NULL, 0, 0, 0 };
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
             }
-        } else if (type && type->kind == IRON_TYPE_INTERFACE) {
-            /* Interface-typed immutable val: use ALLOCA+STORE to preserve
-             * the interface type for dispatch. Direct binding would lose the
-             * interface type info (the init value has the concrete type). */
+        } else if (type && (type->kind == IRON_TYPE_INTERFACE || stmt->let.map_loop_view)) {
+            /* A slot preserves an interface binding's type for dispatch.
+             * For a map loop it holds the descriptor of the pinned table.
+             * The address of an index read names the original row, which
+             * can move, and would need a fresh row pin per lookup (#1628).
+             * Only the table's owner drops the descriptor. */
             const char *name = iron_hir_var_name(ctx->hir, vid);
             /* (A value made with `heap` or in an arena is stored as its
              * handle, and is not dropped at the end of the scope.) */

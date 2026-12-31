@@ -288,6 +288,9 @@ struct IronHIR_Stmt {
             /* A match pattern's payload binding: a view of the subject's
              * payload, which the subject keeps owning. */
             bool           borrows;
+            /* A map loop keeps a borrowed table descriptor in a slot.
+             * Its getters must never follow the original index again. */
+            bool           map_loop_view;
             /* The view an arm of a type match has of its subject (#2019):
              * `init` names the subject, a local binding, and `view_uses`
              * are the reads of the arm's binding, each an identifier of

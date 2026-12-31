@@ -1,0 +1,12 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- Clearing the parent would free the borrowed table.
+func main() {
+    var xs: [Map[String, Int]] = []
+    var inner = Map[String, Int]()
+    inner.put("b", 4)
+    xs.push(inner.take())
+    for (k, v) in xs.get(0) {
+        xs.clear()
+        println("{k} {v}")
+    }
+}

@@ -1385,6 +1385,29 @@ static IronHIR_Expr **made_handle_of(IronHIR_Expr **place) {
     }
 }
 
+/* A loop over a map reads through the getters on its way to the
+ * table, including those of maps whose values would normally be copied.
+ * A temporary at the start of the path owns the tables until loop exit.
+ * Do not walk through an explicit copy or any other ordinary call. */
+static IronHIR_Expr **for_map_owner(IronHIR_Expr **at) {
+    for (;;) {
+        IronHIR_Expr *e = *at;
+        if (e->kind == IRON_HIR_EXPR_METHOD_CALL && e->method_call.method &&
+            !strcmp(e->method_call.method, "get") && e->method_call.object &&
+            iron_type_owns_list_storage(e->type)) {
+            const Iron_Type *t = e->method_call.object->type;
+            if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+            if (t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+                !strcmp(t->object.decl->name, "Map") && t->object.elem2)
+                e->method_call.scoped_loan = true;
+        }
+        IronHIR_Expr **next = subject_path_step(e);
+        if (!next || type_is_view_or_pointer((*next)->type)) return at;
+        at = next;
+        if ((*at)->type && (*at)->type->kind == IRON_TYPE_RC) return at;
+    }
+}
+
 /* The same path of fields from the same binding, as an expression of its
  * own; NULL when `e` is anything else. */
 static IronHIR_Expr *field_path_again(IronHIR_Module *mod, const IronHIR_Expr *e) {
@@ -2357,6 +2380,8 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 Iron_Type *key_t = it_t->object.elem;
                 Iron_Type *list_t = iron_type_make_array(mod->arena, key_t, -1, false);
                 if (it_map) {
+                    /* The pin taken with the snapshot belongs to this loop. */
+                    loop_blk = iron_hir_block_create(mod);
                     /* A binding or a field of one is read where it is, by
                      * the snapshot and by every lookup. Anything else is
                      * evaluated once: a call on the way (`make().items`,
@@ -2375,39 +2400,23 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                          * temporary for as long as it is read: the loop
                          * holds it in a block of its own and drops it when
                          * it is left. */
-                        IronHIR_Expr **handle = made_handle_of(&iterable);
-                        IronHIR_Expr **owner = handle ? handle : place_start(&iterable);
-                        /* A table of the object behind a handle a call made
-                         * whose copy runs a block of the program is read
-                         * where the object has it, like the table of a
-                         * named handle (#2579). */
-                        bool in_place = handle &&
-                                        !iron_type_map_value_lends(it_t->object.elem2) &&
-                                        type_copy_runs_block(ctx, it_t);
-                        if (owner != &iterable && (*owner)->type &&
-                            !iron_hir_expr_is_place(iterable)) {
-                            loop_blk = iron_hir_block_create(mod);
+                        IronHIR_Expr **owner = for_map_owner(&iterable);
+                        if (owner != &iterable && (*owner)->type && !iron_hir_expr_is_place(*owner))
                             bind_place_start(ctx, owner, "__for_owner", loop_blk, span);
-                        }
-                        if (in_place) map_again = field_path_again(mod, iterable);
+                        map_again = field_path_again(mod, iterable);
                         if (!map_again) {
                             const char *nm = for_temp_name(mod, "__for_map", ctx->lift_counter++);
                             Iron_Type *bind_t = iterable->type;
                             IronHIR_VarId mv = iron_hir_alloc_var(mod, nm, bind_t, false);
                             IronHIR_Stmt *let = iron_hir_stmt_let(mod, mv, bind_t, iterable, false, span);
-                            /* A table that cannot be copied (its values are
-                             * lent, 9.10) and that belongs to something else
-                             * (`m.get(k)`, `xs[i]`, `xs.get(i).items`) is read
-                             * in place: the binding views it and neither copies
-                             * nor drops it. A copy duplicated nocopy values,
-                             * which were then dropped twice (#1572). Every
-                             * table that lends on the way stays pinned until
-                             * the loop is left. */
-                            if (it_t == bind_t && iron_type_map_value_lends(it_t->object.elem2) &&
-                                iron_hir_expr_is_place(iterable)) {
+                            /* A view of an existing table, never a clone.
+                             * Keep each lending getter pinned too (#1572,
+                             * #1628). A call that returns its own map still
+                             * gives the loop an owner to drop. */
+                            if (it_t == bind_t && iron_hir_expr_is_place(iterable)) {
                                 let->let.borrows = true;
-                                if (iron_hir_scope_map_loans(iterable) && loop_blk == blk)
-                                    loop_blk = iron_hir_block_create(mod);
+                                let->let.map_loop_view = true;
+                                iron_hir_scope_map_loans(iterable);
                             }
                             iron_hir_block_add_stmt(loop_blk, let);
                             iterable = iron_hir_expr_ident(mod, mv, nm, bind_t, span);
@@ -2417,6 +2426,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 }
                 iterable = iron_hir_expr_method_call(mod, iterable, it_map ? "keys" : "values",
                                                      NULL, 0, list_t, span);
+                if (it_map) iterable->method_call.scoped_loan = true;
                 for (ptrdiff_t vi = arrlen(mod->name_table) - 1; vi >= 0; vi--) {
                     if (mod->name_table[vi].id == loop_var) {
                         mod->name_table[vi].type = key_t;
