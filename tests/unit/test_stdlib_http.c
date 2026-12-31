@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "support/peer_close_test.h"
+
 #ifdef _WIN32
   #include <windows.h>
   typedef HANDLE HTTP_THREAD;
@@ -775,11 +777,19 @@ static void *stale_post_server(void *arg) {
         accepted, response, true, TEST_IO_TIMEOUT_MS);
     Iron_httpresponse_dispose(response);
     Iron_httprequest_dispose(request);
+    if (!ctx->error) {
+        /* The POST arrives on the same connection and gets no answer. */
+        request = Iron_httpconnection__read_request(
+            accepted, 16384, 1024, TEST_IO_TIMEOUT_MS);
+        ctx->error = iron_http_last_code();
+        if (!ctx->error) ctx->requests++;
+        Iron_httprequest_dispose(request);
+    }
     Iron_httpconnection_close(accepted);
     if (ctx->error) return NULL;
 
-    /* A POST attempted on the stale pooled socket must not be replayed onto a
-     * new connection. A short accept timeout provides the negative oracle. */
+    /* A POST the server has read must not be replayed onto a new
+     * connection. A short accept timeout provides the negative oracle. */
     Iron_HttpConnection replay = Iron_httpserver__accept(ctx->server, 300);
     int64_t replay_error = iron_http_last_code();
     if (replay_error == 0) {
@@ -821,6 +831,80 @@ void test_http_client_does_not_retry_stale_post(void) {
     Iron_httpresponse_dispose(post);
     Iron_httpserver_close(server.server);
 }
+
+#ifndef _WIN32
+typedef struct AnswerOnce {
+    Iron_HttpServer server;
+    const char *wire;
+    bool stays_open;
+    Iron_HttpConnection accepted;
+    char target[32];
+    int64_t error;
+} AnswerOnce;
+
+/* One connection, one request, the answer as it stands, and a close. */
+static void *answer_once(void *pointer) {
+    AnswerOnce *once = (AnswerOnce *)pointer;
+    once->accepted = Iron_httpserver__accept(once->server, TEST_IO_TIMEOUT_MS);
+    once->error = iron_http_last_code();
+    if (once->error) return NULL;
+    Iron_HttpRequest request = Iron_httpconnection__read_request(
+        once->accepted, 16384, 1024, TEST_IO_TIMEOUT_MS);
+    once->error = iron_http_last_code();
+    if (!once->error) {
+        snprintf(once->target, sizeof(once->target), "%s", iron_string_cstr(&request.target));
+        Iron_TcpSocket socket = { once->accepted.fd, 0 };
+        once->error = Iron_net_tcp_send_bytes(
+            socket, (const uint8_t *)once->wire, (int64_t)strlen(once->wire),
+            TEST_IO_TIMEOUT_MS).v1.code;
+    }
+    Iron_httprequest_dispose(request);
+    if (!once->stays_open) Iron_httpconnection_close(once->accepted);
+    return NULL;
+}
+
+/* A connection the server closed after its answer, or sent more on than
+ * the answer, is not written to: the POST that comes next goes out on a
+ * new one, once (#1910). */
+static void posts_twice(const char *wire, bool stays_open) {
+    int64_t port = 0;
+    Iron_HttpServer server = make_server(&port);
+    char origin[128];
+    snprintf(origin, sizeof(origin), "http://127.0.0.1:%lld", (long long)port);
+    Iron_HttpClient client = Iron_httpclient__open(
+        istr(origin), istr(""), false, 1, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT64(0, iron_http_last_code());
+    static const char *const targets[] = { "/first", "/order" };
+    AnswerOnce once[2];
+    for (int turn = 0; turn < 2; turn++) {
+        once[turn] = (AnswerOnce){ .server = server, .wire = wire, .stays_open = stays_open };
+        HTTP_THREAD thread;
+        TEST_ASSERT_EQUAL_INT(0, thread_start(&thread, answer_once, &once[turn]));
+        Iron_HttpResponse response = Iron_httpclient__request(
+            client, istr("POST"), istr(targets[turn]), istr(""), istr("body"),
+            1024, TEST_IO_TIMEOUT_MS);
+        TEST_ASSERT_EQUAL_INT64(0, iron_http_last_code());
+        TEST_ASSERT_EQUAL_INT64(200, response.status);
+        Iron_httpresponse_dispose(response);
+        TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
+        TEST_ASSERT_EQUAL_INT64(0, once[turn].error);
+        TEST_ASSERT_EQUAL_STRING(targets[turn], once[turn].target);
+        if (!stays_open) TEST_ASSERT_TRUE(peer_close_arrived(port, TEST_IO_TIMEOUT_MS));
+    }
+    Iron_httpclient_close(client);
+    for (int turn = 0; turn < 2 && stays_open; turn++)
+        Iron_httpconnection_close(once[turn].accepted);
+    Iron_httpserver_close(server);
+}
+
+void test_http_client_replaces_a_connection_the_server_closed(void) {
+    posts_twice("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", false);
+}
+
+void test_http_client_replaces_a_connection_with_unasked_bytes(void) {
+    posts_twice("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 500 No\r\n\r\n", true);
+}
+#endif
 
 enum { POOLED_REQUESTS = 12, POOL_LIMIT = 4 };
 typedef struct PoolServer {
@@ -1261,6 +1345,10 @@ int main(void) {
     RUN_TEST(test_http_client_reuses_one_connection_sequentially);
     RUN_TEST(test_http_client_retries_stale_get_connection);
     RUN_TEST(test_http_client_does_not_retry_stale_post);
+#ifndef _WIN32
+    RUN_TEST(test_http_client_replaces_a_connection_the_server_closed);
+    RUN_TEST(test_http_client_replaces_a_connection_with_unasked_bytes);
+#endif
     RUN_TEST(test_http_client_pool_bounds_concurrent_connections);
     RUN_TEST(test_http_client_closed_twice_then_used);
     RUN_TEST(test_http_client_close_under_requests_in_other_threads);

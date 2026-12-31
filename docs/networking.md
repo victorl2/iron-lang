@@ -748,6 +748,16 @@ than ignored. Requests accept only origin-form targets beginning with `/`.
 `max_connections` bounds concurrent sockets and `idle_timeout` retires old idle entries. A stale
 reused connection is retried once only for bodyless GET or HEAD. POST and other
 potentially non-idempotent requests are never replayed automatically.
+<!-- unreleased -->
+
+Before a connection is used again the client looks whether the server has closed
+it since its last answer, and if so opens a new one, so a POST after a pause does
+not fail for that reason. The close can still arrive while the request is on its
+way: that request ends with `HttpError.Truncated(0, 0)`, `Receive` or `Send`, and
+the server may have acted on it or never have seen it. For an operation that must
+not happen twice, set `idle_timeout` below the server's own, and ask the server
+about the operation before sending it again.
+<!-- /unreleased -->
 
 Servers opt into persistence per response. Use `request.keep_alive` (which
 implements HTTP/1.1 and HTTP/1.0 Connection-token rules), an idle timeout on

@@ -3086,6 +3086,29 @@ static void http_client_slot_close(HttpClientSlot *slot) {
     slot->last_used_ms = 0;
 }
 
+/* Whether the connection an earlier request left open can carry the next
+ * one. A server may close it at any time after its answer, and a request
+ * written to a closed connection fails in a way that does not say whether
+ * the server saw it (#1910). Nothing is waited for: a close that has not
+ * arrived yet is not seen. Bytes that no request asked for make the
+ * connection unusable too, for the next answer would begin with them. */
+static bool http_client_slot_usable(const HttpClientSlot *slot) {
+    Iron_TcpSocket socket = slot->transport.socket;
+    if (http_pending_has(socket.fd, socket.stamp)) return false;
+    if (slot->transport.tls) return iron_tls_stream_is_idle(slot->transport.tls);
+    char byte;
+#ifdef _WIN32
+    return recv((SOCKET)socket.fd, &byte, 1, MSG_PEEK) < 0 &&
+           WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+    ssize_t got;
+    do {
+        got = recv((int)socket.fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+    } while (got < 0 && errno == EINTR);
+    return got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+#endif
+}
+
 static HttpClientSlot *http_client_acquire(HttpClientState *client,
                                            Iron_Deadline deadline,
                                            int64_t *error) {
@@ -3284,6 +3307,7 @@ static int64_t http_client_request(
     int64_t acquire_error = 0;
     HttpClientSlot *slot = http_client_acquire(client, deadline, &acquire_error);
     if (!slot) return acquire_error;
+    if (slot->connected && !http_client_slot_usable(slot)) http_client_slot_close(slot);
     int retry_safe = body_length == 0 &&
         (ascii_ieq_n(method, method_length, "GET", 3) ||
          ascii_ieq_n(method, method_length, "HEAD", 4));

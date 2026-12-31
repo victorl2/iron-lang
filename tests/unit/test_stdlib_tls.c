@@ -7,6 +7,7 @@
 #include "stdlib/iron_tls.h"
 #include "stdlib/iron_websocket.h"
 #include "support/websocket_test.h"
+#include "support/peer_close_test.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -809,6 +810,63 @@ void test_https_connection_close_under_a_read_in_another_thread(void) {
     Iron_httpsserver_close(reader.server);
 }
 
+#ifndef _WIN32
+/* An HTTPS connection the server closed after its answer is not written
+ * to: the POST that comes next goes out on a new one, once (#1910). One
+ * that is still open is used again. */
+typedef struct HttpsAnswers {
+    Iron_HttpsServer server;
+    int requests;       /* to answer on one connection, which is then closed */
+    int64_t error;
+} HttpsAnswers;
+
+static void *answer_https(void *pointer) {
+    HttpsAnswers *test = (HttpsAnswers *)pointer;
+    Iron_HttpsConnection accepted = Iron_httpsserver__accept(test->server, TEST_IO_TIMEOUT_MS);
+    test->error = iron_http_last_code();
+    for (int i = 0; i < test->requests && !test->error; i++) {
+        Iron_HttpRequest request = Iron_httpsconnection__read_request(
+            accepted, 16384, 1024, TEST_IO_TIMEOUT_MS);
+        test->error = iron_http_last_code();
+        if (!test->error) {
+            Iron_HttpResponse response = Iron_http__text_response(200, request.target);
+            test->error = Iron_httpsconnection__send(accepted, response, true, TEST_IO_TIMEOUT_MS);
+            Iron_httpresponse_dispose(response);
+        }
+        Iron_httprequest_dispose(request);
+    }
+    Iron_httpsconnection_close(accepted);
+    return NULL;
+}
+
+void test_https_client_replaces_a_connection_the_server_closed(void) {
+    int64_t port = 0;
+    HttpsAnswers answers = { make_tls_server(&port), 2, 0 };
+    char origin[128];
+    snprintf(origin, sizeof(origin), "https://localhost:%lld", (long long)port);
+    Iron_HttpClient client = Iron_httpclient__open(
+        istr(origin), istr(certificate_path), false, 1, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT64(0, iron_http_last_code());
+    for (int turn = 0; turn < 2; turn++) {
+        TLS_THREAD thread;
+        TEST_ASSERT_EQUAL_INT(0, thread_start(&thread, answer_https, &answers));
+        for (int i = 0; i < answers.requests; i++) {
+            Iron_HttpResponse response = Iron_httpclient__request(
+                client, istr("POST"), istr("/order"), istr(""), istr("body"),
+                1024, TEST_IO_TIMEOUT_MS);
+            TEST_ASSERT_EQUAL_INT64(0, iron_http_last_code());
+            TEST_ASSERT_EQUAL_STRING("/order", iron_string_cstr(&response.body));
+            Iron_httpresponse_dispose(response);
+        }
+        TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
+        TEST_ASSERT_EQUAL_INT64(0, answers.error);
+        TEST_ASSERT_TRUE(peer_close_arrived(port, TEST_IO_TIMEOUT_MS));
+    }
+    Iron_httpclient_close(client);
+    Iron_httpsserver_close(answers.server);
+}
+#endif
+
 void test_wss_verified_upgrade_and_message_roundtrip(void) {
     int64_t port = 0;
     TlsServerCase server;
@@ -976,6 +1034,9 @@ int main(void) {
     RUN_TEST(test_https_connection_closed_twice_then_used);
     RUN_TEST(test_https_server_close_wakes_accept_in_another_thread);
     RUN_TEST(test_https_connection_close_under_a_read_in_another_thread);
+#ifndef _WIN32
+    RUN_TEST(test_https_client_replaces_a_connection_the_server_closed);
+#endif
     RUN_TEST(test_wss_verified_upgrade_and_message_roundtrip);
     RUN_TEST(test_wss_concurrent_reader_and_writers);
     RUN_TEST(test_wss_close_and_abort_wake_a_receive_in_another_thread);
