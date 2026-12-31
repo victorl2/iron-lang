@@ -112,9 +112,9 @@ enum {
     PACK_AFTER = 128,    /* objects that the rounds of a loop of `main` made, before the ones that nothing leads to are left out */
     ALIKE_AFTER = 64,    /* rounds of a loop that only fills a list or a channel, before the rest is counted */
     TRIED_ALL = 400000,  /* values that are tried for what two turns assumed (borrow_turn_answers.c), in all */
-    PATHS_MAX = 128,     /* ways to the loop that are followed, of `main` and of the function that has it (follow_paths) */
-    PATH_ASKS = 96,      /* questions on one of them */
-    PATH_ROUNDS = 64,    /* rounds of a loop that nothing says the end of, there (as many as TURNS_MAX) */
+    PATHS_MAX = 512,     /* ways to the loop that are followed, of `main` and of the function that has it (follow_paths) */
+    PATH_ASKS = 160,      /* questions on one of them */
+    PATH_ROUNDS = 128,   /* rounds of a loop that nothing says the end of, there (no fewer than TURNS_MAX) */
     PATH_OBJS = 8192,    /* objects and places that one of them may have made */
     TRIED_PATHS = 2000000,  /* values that are tried for what they leave, in all */
     STEPS_PATHS = 300000,   /* nodes looked at on all of them */
@@ -453,7 +453,9 @@ typedef struct {
     bool                       *answers;    /* stb_ds: those of this way */
     bool                        guessed;    /* Path.guessed */
     bool                        never;      /* no number makes the answers of this way right */
-    bool                        one_order;  /* turns or tasks ran on it, one after the other: they may do so in another order */
+    bool                        around;     /* the loop is in another one of its function */
+    bool                        by_global;  /* what a global is declared with may come to the loop, before `main` */
+    bool                        one_order;  /* turns or tasks that use a lock, an atomic or a channel ran on it, one after the other: they may do so in another order */
     bool                        was_ordered;   /* ... on the way of Run.was */
     int                         came;       /* how often this way came to the loop */
     Path                       *from_main, *from_home;   /* stb_ds */
@@ -4855,8 +4857,7 @@ static bool is_dynamic_list(const Iron_Type *t) {
 
 static bool captured_own(Run *r, const Iron_CaptureEntry *c, int i, Val v, bool copied_now, int *own);
 
-static Val run_task(Run *r, const Iron_SpawnStmt *t) {
-    r->one_order = true;
+static Val task_done(Run *r, const Iron_SpawnStmt *t) {
     if (!t->body || r->declaring || r->frames == NULL || arrlen(r->frames) >= CALLS_MAX) return stop(r);
     if (t->pool_expr && t->pool_expr->kind != IRON_NODE_IDENT) return stop(r);
     /* It has a copy of a `val` that it names, which ends with it, and handles.
@@ -4916,6 +4917,15 @@ static Val run_task(Run *r, const Iron_SpawnStmt *t) {
     ends_now(r, (const Iron_Node *)t, copy, copy_type);
     r->result = before;
     return r->left ? unknown(0) : handle;
+}
+
+/* What tasks do in another order is only seen by who uses a lock, an atomic or a
+ * channel: nothing else is written by one and read by another (E0208). */
+static Val run_task(Run *r, const Iron_SpawnStmt *t) {
+    const int events = r->events;
+    const Val v = task_done(r, t);
+    r->one_order |= r->events != events;
+    return v;
 }
 
 /* `val n = m.len()`, `val none = m == null`, before the loop: asked in a turn
@@ -6884,7 +6894,6 @@ static bool many_more(Run *r, const Iron_ForStmt *f) {
 }
 
 static Go run_loop(Run *r, const Iron_ForStmt *f) {
-    r->one_order |= f->is_parallel;
     const Iron_Node *s = (const Iron_Node *)f;
     Rounds q;
     ptrdiff_t held = arrlen(r->held), temps = arrlen(r->temps);
@@ -7094,7 +7103,7 @@ static void came_to_loop(Run *r) {
         (void)stop(r);
         return;
     }
-    if (r->at_home || (++r->came >= times_come(r) && times_come(r) > 0)) {
+    if ((r->at_home && !r->around) || (++r->came >= times_come(r) && times_come(r) > 0)) {
         r->never = true;   /* (nothing more of this way matters) */
         (void)stop(r);
     } else {
@@ -7257,7 +7266,10 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 came_to_loop(r);
                 return GO_ON;
             }
-            return run_loop(r, (const Iron_ForStmt *)s);
+            const int events = r->events;
+            const Go go = run_loop(r, (const Iron_ForStmt *)s);
+            r->one_order |= ((const Iron_ForStmt *)s)->is_parallel && r->events != events;
+            return go;
         }
         case IRON_NODE_MATCH: {
             const Iron_MatchStmt *m = (const Iron_MatchStmt *)s;
@@ -7837,13 +7849,16 @@ typedef struct { const Iron_Node *of; int times; } Times;   /* stb_ds */
  * never run. */
 static int times_run(Run *r, const Iron_Node *of, Times **known, int depth) {
     const char *name = of->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)of)->method_name : ((const Iron_FuncDecl *)of)->name;
-    if (!name || depth > 16 || called_by_itself(of, name)) return MANY_TIMES;
+    if (!name || depth > 16 || called_by_itself(of, name)) {
+        r->by_global = true;   /* (it is not looked up who does) */
+        return MANY_TIMES;
+    }
     for (ptrdiff_t i = 0; i < arrlen(*known); i++)
         if ((*known)[i].of == of) return (*known)[i].times;
     const ptrdiff_t at = arrlen(*known);
     arrput(*known, ((Times){ of, MANY_TIMES }));   /* (one that calls itself) */
     int times = of->kind == IRON_NODE_FUNC_DECL && strcmp(name, "main") == 0;
-    for (int i = 0; i < r->program->decl_count && times < MANY_TIMES; i++) {
+    for (int i = 0; i < r->program->decl_count; i++) {
         Iron_Node *d = r->program->decls[i];
         if (!d) continue;
         Callers c = { .r = r, .of = of, .name = name, .first = -1, .second = -1 };
@@ -7851,9 +7866,10 @@ static int times_run(Run *r, const Iron_Node *of, Times **known, int depth) {
         iron_ast_walk(d, &v);
         if (!c.named && !c.calls) continue;
         const bool plain = d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL;
+        r->by_global |= !plain;
         const int around = plain && d != of ? times_run(r, d, known, depth + 1) : MANY_TIMES;
         if (around == 0) continue;
-        times = c.named != c.calls || c.repeated || around >= MANY_TIMES || c.calls >= MANY_TIMES ? MANY_TIMES : times + c.calls * around;
+        times = c.named != c.calls || c.repeated || around >= MANY_TIMES || c.calls >= MANY_TIMES || times >= MANY_TIMES ? MANY_TIMES : times + c.calls * around;
     }
     if (times > MANY_TIMES) times = MANY_TIMES;
     (*known)[at].times = times;
@@ -7869,6 +7885,7 @@ static int times_come(Run *r) {
     BeforeLoop b = { .loop = r->loop };
     Iron_Visitor v = { &b, find_loop_visit, find_loop_after };
     if (home) iron_ast_walk((Iron_Node *)home, &v);
+    r->around = b.around != NULL;
     if (!b.found || b.around || in_closure(r, home)) return MANY_TIMES;
     Times *known = NULL;
     r->reached_once = times_run(r, home, &known, 0);
@@ -8231,6 +8248,7 @@ static bool follow_paths(Run *r, const Iron_Node *fn, Path **out) {
     long long steps = 0;
     r->paths = out;
     arrsetlen(r->answers, 0);
+    r->numbers = NUMBERS_MAIN / 8;   /* (for all of them) */
     for (int k = 0;; k++) {
         if (k == PATHS_MAX || steps > STEPS_PATHS) {
             told = false;
@@ -8239,7 +8257,6 @@ static bool follow_paths(Run *r, const Iron_Node *fn, Path **out) {
         forget(r);
         r->guessed = r->never = r->one_order = false;
         r->came = 0;
-        r->numbers = NUMBERS_MAIN / 8;
         if (r->at_home) (void)run_block(r, body);
         else (void)run_function(r, fn, (Val){ .kind = V_FUNC, .func = fn, .frame = -1 }, NULL, NULL, 0);
         steps += r->steps + 16;
@@ -8269,7 +8286,12 @@ static void ways_to_loop(Run *r) {
     r->joint = r->trusts = r->in_main = r->ahead = true;
     r->steps_max = STEPS_MAIN;
     forget(r);
-    if (starts_plain(r)) r->main_told = follow_paths(r, fn, &r->from_main);
+    r->ahead = false;
+    const bool plain = starts_plain(r);
+    free_start(r);
+    r->ahead = true;
+    (void)times_come(r);
+    if (plain) r->main_told = follow_paths(r, fn, &r->from_main) && !r->by_global;
     if (home != fn && !in_closure(r, home)) {
         r->at_home = true;
         r->trusts = false;   /* (what globals hold when it is called is not known) */
@@ -8345,6 +8367,17 @@ static LeftThere look_at(Run *r, const Path *p, const Iron_TurnTerm *t, Iron_Tur
     return LEFT_AS_IT_WAS;
 }
 
+typedef struct { uint64_t key; unsigned by; } Base;   /* a place, and which of the turns asked about it (a bit for each) */
+
+/* In a function that calls itself, what the inner call has is made of what the
+ * outer one has, and both have one name: `n` is `n - 1`. */
+static bool names_itself(const Iron_TurnPinned *pinned, const Base *base) {
+    for (ptrdiff_t i = 0; i < arrlen(base); i++)
+        for (ptrdiff_t k = 0; k < arrlen(pinned); k++)
+            if (base[i].key == pinned[k].key) return true;
+    return false;
+}
+
 static const AtPlace *left_on(Run *r, Path *p, uint64_t place) {
     ptrdiff_t at = hmgeti(p->at, place);
     if (at < 0) {
@@ -8362,7 +8395,6 @@ static const AtPlace *left_on(Run *r, Path *p, uint64_t place) {
  * `home`: the parameters of the function may be any two values that no call makes
  * of one. NEVER is said only when all is told of this way. */
 static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by, Path *p, bool home) {
-    typedef struct { uint64_t key; unsigned by; } Base;
     Claims c = *claims;
     Base *base = NULL;     /* stb_ds: what the places were calculated from */
     Iron_TurnPinned *pinned = NULL;
@@ -8395,11 +8427,12 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by,
     arrfree(lost);
     for (ptrdiff_t i = 0; i < arrlen(base); i++) c.mask |= bit_of(base[i].key);
     /* (mostly the turns alone say enough) */
-    if (c.count && meeting(r, &c, pinned, &r->path_tries) == IRON_CLAIMS_NEVER) {
+    bool circle = names_itself(pinned, base);
+    if (circle || (c.count && meeting(r, &c, pinned, &r->path_tries) == IRON_CLAIMS_NEVER)) {
         arrfree(base);
         arrfree(pinned);
         arrfree(c.places);
-        return IRON_CLAIMS_NEVER;
+        return circle ? IRON_CLAIMS_NOT_TOLD : IRON_CLAIMS_NEVER;
     }
     /* What was answered on the way about these. */
     bool taken[PATH_ASKS + 8] = { false };
@@ -8422,6 +8455,7 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by,
     for (ptrdiff_t i = 0; i < arrlen(p->assumed) && i < PATH_ASKS + 8 && told; i++) {
         if (!taken[i] && (p->assumed[i].mask & c.mask) && !p->about[i]) open = false;   /* (it may say otherwise) */
     }
+    circle |= names_itself(pinned, base);
     c.all &= told;
     /* Each number may be there, whatever the others are. */
     int clocks = 0;
@@ -8446,7 +8480,7 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by,
         }
     }
     open &= clocks < 2 || rests;   /* (of two clocks the later one says more) */
-    Iron_ClaimsMeet is = !c.count ? IRON_CLAIMS_NOT_TOLD : meeting(r, &c, pinned, &r->path_tries);
+    Iron_ClaimsMeet is = !c.count || circle ? IRON_CLAIMS_NOT_TOLD : meeting(r, &c, pinned, &r->path_tries);
     if (is == IRON_CLAIMS_MEET && (!open || !c.all)) is = IRON_CLAIMS_NOT_TOLD;
     arrfree(base);
     arrfree(pinned);
