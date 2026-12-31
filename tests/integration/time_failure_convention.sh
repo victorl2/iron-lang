@@ -76,6 +76,32 @@ thread_named() {
     done
 }
 
+# The main thread can sleep before the new task has set its name.
+# Keep the tid from the successful observation for tgkill below.
+ready_to_signal() {
+    local name=$1 pid=$2
+    grep -qx ready out.txt || return 1
+    if [ "$name" = signal_awake ]; then return 0; fi
+    [ "$(thread_state "$pid")" = S ] || return 1
+    if [ "$name" = sleep_signal_task ]; then
+        tid="$(thread_named "$pid" poller)"
+        [ -n "$tid" ] && [ "$tid" != "$pid" ] || return 1
+    fi
+    return 0
+}
+
+# A ready main thread alone must not end the wait (#3627).
+(
+    echo ready > out.txt
+    thread_state() { echo S; }
+    thread_named() { echo "$visible"; }
+    for visible in "" 42; do
+        if ready_to_signal sleep_signal_task 42; then exit 1; fi
+    done
+    visible=43
+    ready_to_signal sleep_signal_task 42 && [ "$tid" = 43 ]
+) || { echo "FAIL: poller readiness"; exit 1; }
+
 # Send SIGTERM to one thread of a process (tgkill): what a system does that
 # gives a signal sent to the process to another thread than the main one.
 signal_thread() {
@@ -109,8 +135,7 @@ for name in sleep_signal sleep_signal_task signal_awake; do
         pid=$!
         ready=0
         while kill -0 "${pid}" 2> /dev/null; do
-            # signal_awake does not sleep before its signal.
-            if grep -qx "ready" out.txt && { [ "${name}" = "signal_awake" ] || [ "$(thread_state "${pid}")" = "S" ]; }; then ready=1; break; fi
+            if ready_to_signal "$name" "$pid"; then ready=1; break; fi
             sleep 0.05
         done
         if [ "${ready}" != "1" ]; then
@@ -119,12 +144,6 @@ for name in sleep_signal sleep_signal_task signal_awake; do
             continue
         fi
         if [ "${name}" = "sleep_signal_task" ]; then
-            tid="$(thread_named "${pid}" poller)"
-            if [ -z "${tid}" ] || [ "${tid}" = "${pid}" ]; then
-                note "${name} (${build}): no thread named poller beside the main thread"
-                kill -KILL "${pid}"; wait "${pid}" 2> /dev/null || true; pid=""
-                continue
-            fi
             if ! signal_thread "${pid}" "${tid}"; then note "${name} (${build}): the signal was not sent"; fi
         else
             kill -TERM "${pid}"
