@@ -247,6 +247,9 @@ CASES = {
                                  '    each_of(h, func() { o.pages.clear() })', OK, OK),
     'loop_behind_handle_given': ('func f() { vbook.pages.clear() }\n', 'each_vbook(f)', OK, NO),
     'loop_behind_handle_given_moved': ('', 'val keep = vbook\n    each_vbook(renew)\n    println("{keep.pages.len()}")', OK, OK),
+    'loop_behind_handle_given_lambda': ('', 'each_vbook(func() { vbook.pages.clear() })', OK, NO),
+    'loop_behind_handle_given_lambda_moved': ('', 'val keep = vbook\n    each_vbook(func() {\n        vbook = shared Book()\n'
+                                              '        vbook.pages.clear()\n    })\n    println("{keep.pages.len()}")', OK, OK),
     'loop_fills_parameter': ('', 'each_with(shared Book(), turn)', OK, NO),
     'loop_fills_parameter_lambda': ('', 'val h = shared Book()\n    each_with(h, func(o: shared Book) { o.pages.clear() })', OK, NO),
     'loop_fills_parameter_near': ('func f(o: shared Book) { o.other.clear() }\n', 'val h = shared Book()\n    each_with(h, f)', OK, OK),

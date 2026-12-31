@@ -3055,8 +3055,11 @@ void iron_borrow_operand_write_visit(const Iron_BorrowSummaries *table, const Ir
 
 typedef struct {
     const Iron_Node *global;
+    const Iron_Node *but_params;
     bool             found;
 } AssignSink;
+
+static bool function_shown(const Iron_Node *decl, const Iron_Node *d);
 
 static void assign_sink(void *ctx, const Change *ch) {
     AssignSink *s = ctx;
@@ -3068,15 +3071,36 @@ static void assign_sink(void *ctx, const Change *ch) {
         /* A lambda written at the call is part of the tree the caller
          * reads, and what a function named there changes was listed with
          * the call. */
-        if (!ch->arg_known) s->found = true;
-    } else {
-        /* Some global, anything, or code of another program. */
+        if (ch->arg_known) return;
+        /* (A lambda bound to a `val` is read by the caller, by its name; of a
+         * function bound to one the changes are not listed with the call.) */
+        const Iron_Node *d = ch->fn_decl;
+        for (int guard = 0; d && d->kind == IRON_NODE_VAL_DECL && guard < 64; guard++) {
+            const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+            if (vd->is_global || vd->binding_count > 0 || !vd->init) break;
+            if (vd->init->kind == IRON_NODE_LAMBDA) return;
+            if (vd->init->kind != IRON_NODE_IDENT) break;
+            const Iron_Symbol *sym = ((const Iron_Ident *)vd->init)->resolved_sym;
+            d = sym ? sym->decl_node : NULL;
+            if (d && d->kind == IRON_NODE_FUNC_DECL && sym->sym_kind == IRON_SYM_FUNCTION) {
+                if (iron_borrow_operand_writes_assign_global(iron_borrow_structural_writes_of(d),
+                                                             s->global, false))
+                    s->found = true;
+                return;
+            }
+        }
+        if (s->but_params && ch->fn_decl && function_shown(s->but_params, ch->fn_decl)) return;
+        s->found = true;
+    } else if (ch->kind != IRON_OPW_CALLS && ch->kind != IRON_OPW_BLOCKS) {
+        /* Some global, or anything. (That a library runs methods and blocks
+         * it does not name says nothing by itself: what those of this
+         * program do is in the list, stub_far_changes.) */
         s->found = true;
     }
 }
 
 bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Iron_Node *n,
-                                           const Iron_Node *global) {
+                                           const Iron_Node *global, const Iron_Node *but_params) {
     if (!n || !global) return true;
     if (n->kind != IRON_NODE_ASSIGN && !is_expression(n)) return false;
     if (n->kind == IRON_NODE_ASSIGN) {
@@ -3087,9 +3111,50 @@ bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Ir
                                      ? ((const Iron_Ident *)t)->resolved_sym : NULL;
         if (sym && sym->decl_node == global) return true;
     }
-    AssignSink s = { global, false };
+    AssignSink s = { global, but_params, false };
     node_changes(NULL, table, n, assign_sink, &s);
     return s.found;
+}
+
+static void assign_local_sink(void *ctx, const Change *ch) {
+    AssignSink *s = ctx;
+    if (ch->kind == IRON_OPW_PARAM && ch->path.decl == s->global && ch->path.depth == 0 &&
+        !ch->path.self)
+        s->found = true;
+}
+
+bool iron_borrow_operand_assigns_local(const Iron_BorrowSummaries *table, Iron_Node *n,
+                                       const Iron_Node *local) {
+    if (!n || !local || (n->kind != IRON_NODE_ASSIGN && !is_expression(n))) return false;
+    AssignSink s = { local, NULL, false };
+    node_changes(NULL, table, n, assign_local_sink, &s);
+    return s.found;
+}
+
+bool iron_borrow_operand_writes_assign_global(const Iron_OperandWrite *writes,
+                                              const Iron_Node *global, bool but_params) {
+    for (int i = 0; i < (int)arrlen(writes); i++) {
+        const Iron_OperandWrite *w = &writes[i];
+        switch (w->kind) {
+            case IRON_OPW_GLOBAL:
+                if (w->depth == 0 && (!w->global || w->global == global)) return true;
+                break;
+            /* Under what the caller gives, and what is no change. */
+            case IRON_OPW_PARAM: case IRON_OPW_SELF: case IRON_OPW_HANDLE:
+            case IRON_OPW_LENDS: case IRON_OPW_HELD: case IRON_OPW_GIVES: case IRON_OPW_PASSES:
+                break;
+            case IRON_OPW_UNKNOWN:
+                if (!but_params || w->index < 0) return true;
+                break;
+            /* (As in assign_sink.) */
+            case IRON_OPW_CALLS: case IRON_OPW_BLOCKS:
+                break;
+            /* Some global, or anything. */
+            case IRON_OPW_GLOBALS: case IRON_OPW_ALL:
+                return true;
+        }
+    }
+    return false;
 }
 
 /* ── Does a node run a function value of an origin the code does not show? ─ */

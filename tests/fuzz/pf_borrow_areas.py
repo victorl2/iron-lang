@@ -159,11 +159,11 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            the global is assigned between the copy and the loop (itself,
            in a function, through a `var` parameter, in a lambda, through
            a `val` bound to a function), the copy is of a new object, the
-           other list is changed, the change comes after the loop. Listed
-           gaps (`global_handle_copy`): the global is assigned later in
-           the block, a lambda mentions the copy, the loop runs a function
-           parameter, the handle is read out of a field of a global;
-           drawn only when PF_BORROW_AREAS names it.
+           other list is changed, the change comes after the loop. Breaks
+           too (#1826): the global is assigned later in the block, a lambda
+           mentions the copy, the loop runs a function parameter. Listed
+           gap (`global_handle_copy`): the handle is read out of a field
+           of a global; drawn only when PF_BORROW_AREAS names it.
 
   carried   a value the callee does not hold itself (an interface value,
            an optional one, a recursive enum, an object holding one, a
@@ -2421,14 +2421,12 @@ KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds',
 #                 reaches the caller through a method of the object the
 #                 place is a field of: the summary does not say that the
 #                 result lies in that value (B1, #2124)
-#   global_handle_copy  a local copy of a global handle that B3 does not
-#                 follow: the global is assigned later in the copy's block,
-#                 a lambda mentions the copy, the loop runs a function
-#                 parameter, or the handle was read out of a field of a
-#                 global (#1769, #1731)
+#   global_handle_copy  a local copy of a handle that B3 does not follow:
+#                 the handle was read out of a field of a global (#1769,
+#                 #1731)
 def area_gap(tags):
     t = set(tags)
-    if 'hcopy' in t and t & {'late_assign', 'lambda_names_copy', 'fn_param', 'field_handle'}:
+    if 'hcopy' in t and 'field_handle' in t:
         return 'global_handle_copy'
     if 'payload_getter' in t:
         return 'payload_getter'
@@ -8550,12 +8548,12 @@ def area_hcopy(g):
     (`repoint`: itself, in a function, through a `var` parameter, in a
     lambda a callee runs, through a `val` bound to the function), the copy
     is of a new object (`fresh`), the other list is changed (`other`), the
-    change comes after the loop (`after`). Breaks the rule does not follow
-    (area_gap, `global_handle_copy`): `hh` is assigned after the loop in
-    the same block (`late_assign`), a lambda mentions the copy
-    (`lambda_names_copy`), the loop runs a function parameter
-    (`fn_param`), the handle is read out of a field of a global
-    (`field_handle`)."""
+    change comes after the loop (`after`). Breaks that are followed since
+    #1826: `hh` is assigned after the loop in the same block
+    (`late_assign`), a lambda mentions the copy (`lambda_names_copy`), the
+    loop runs a function parameter (`fn_param`). One the rule does not
+    follow (area_gap, `global_handle_copy`): the handle is read out of a
+    field of a global (`field_handle`)."""
     g.family = 'hcopy'
     where = g.pick('body', 'body', 'body', 'callee', 'callee', 'walk', 'walk', 'each')
     copy = g.pick('one', 'one', 'chain')

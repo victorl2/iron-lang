@@ -70,6 +70,7 @@ CHANGES = {
     "read": {"list": 'println("{@.xs.len()}")', "row": 'println("{@.rows.len()}")', "map": 'println("{@.m.len()}")'},
 }
 WIPE = "func wipe(o: shared H) { o.xs.clear()\n    o.rows[0].clear()\n    o.m.clear() }\n"
+WIPE += "func reset(var o: shared H) { o = shared H() }\nfunc now(f: func() -> Void) { f() }\n"
 # Where the handle is: (globals, start of main or of the function, name).
 HOLDERS = {
     "val": ("", "val h = shared H()\n    ", "h"),
@@ -169,13 +170,22 @@ def programs():
             for route, call in ROUTES.items():
                 for change, order in (("another object, then change", ("h = shared H()", clear.replace("@", "h"))),
                                       ("change, then another object", (clear.replace("@", "h"), "h = shared H()"))):
-                    lam = "func() { %s\n        %s }" % order
-                    body = "val keep = h\n    %s\n    println(\"{keep.ys.len()}\")" % (call % ("h", lam))
-                    yield (kind, change, holder, route, "lambda"), whole(kind, holder, body), None
-                    if holder == "global var":
-                        body = "val keep = h\n    %s\n    println(\"{keep.ys.len()}\")" % (call % ("h", "does"))
-                        yield ((kind, change, holder, route, "named"),
-                               whole(kind, holder, body, "func does() { %s\n    %s }\n" % order), None)
+                    # By name, in a callee's `var` parameter, and in a lambda that runs there.
+                    for how, sets in (("", "h = shared H()"), (" by reset", "reset(h)"),
+                                      (" by a lambda", "now(func() { h = shared H() })")):
+                        steps = tuple(sets if o == "h = shared H()" else o for o in order)
+                        lam = "func() { %s\n        %s }" % steps
+                        body = "val keep = h\n    %s\n    println(\"{keep.ys.len()}\")" % (call % ("h", lam))
+                        yield (kind, change, holder, route, "lambda" + how), whole(kind, holder, body), None
+                        if holder == "global var":
+                            body = "val keep = h\n    %s\n    println(\"{keep.ys.len()}\")" % (call % ("h", "does"))
+                            yield ((kind, change, holder, route, "named" + how),
+                                   whole(kind, holder, body, "func does() { %s\n    %s }\n" % steps), None)
+        # A lambda that is not run by the call assigns the handle.
+        for how, sets in (("", "h = shared H()"), (" by reset", "reset(h)")):
+            for route, call in ROUTES.items():
+                body = "val r = func() { %s }\n    %s\n    r()" % (sets, call % ("h", "func() { %s }" % clear.replace("@", "h")))
+                yield (kind, "assigned by another lambda" + how, "var", route, "lambda"), whole(kind, "var", body), None
 
 
 # (A map whose entries are gone stops at the key the loop asks for.)
