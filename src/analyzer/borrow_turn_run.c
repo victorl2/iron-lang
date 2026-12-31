@@ -3122,7 +3122,10 @@ static Val run_stage(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_
         size_t assumed = arrlenu(r->assumed);
         if (!round_at(r, &q, k, false, &v) || r->left) break;
         const Trace before = trace_round(r);
-        if (k >= ROUNDS_MAX && arrlenu(r->assumed) > assumed) (void)stop(r);
+        if (k >= ROUNDS_MAX && arrlenu(r->assumed) > assumed) {
+            r->tired = !r->left;
+            (void)stop(r);
+        }
         Val args[2] = { reduce ? so_far : v, v };
         ptrdiff_t held = arrlen(r->held);
         Val got = run_with(r, (const Iron_Node *)mc, f, NULL, NULL, args, reduce ? 2 : 1);

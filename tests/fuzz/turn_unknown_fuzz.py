@@ -13,10 +13,14 @@ turn writes and under which locks, for each length that `m` may have:
     two facts that are not known the checker may miss it, so up to MISSED of
     a hundred may be accepted.
 
+With --wide the same loops also call a clock, the log and `Math`, ask a clock
+whether to do something, name the entry of a map with the number of the turn,
+and have a block that writes only when it finds some number (#4155).
+
 The interpreter is held against the program first: loops are compiled with
 turns that run one after the other, and each page has the count that it says.
 
-Usage: turn_unknown_fuzz.py IRONC OUT_DIR FIRST LAST [-jN] [--mode off|on|strict] [--list]
+Usage: turn_unknown_fuzz.py IRONC OUT_DIR FIRST LAST [-jN] [--mode off|on|strict] [--wide] [--list]
 """
 import argparse
 import concurrent.futures
@@ -30,6 +34,8 @@ MISSED = 5      # of a hundred
 COUNTED = 60    # programs that are run
 
 HEAD = '''import time
+import math
+import log
 object Page {
     var n: Int
     init() { self.n = 0 }
@@ -49,7 +55,7 @@ object W {
         self.p = p
         self.id = id
     }
-    %(block)s { hit(self.p) }
+    %(block)s { %(hit)s }
 }
 enum E {
     A(W),
@@ -98,6 +104,13 @@ USES = {
     "enum": [("val %(z)s = m", ALL, True),
              ("match m {\n    E.A(%(z)sw) -> { val %(z)s = %(z)sw }\n    E.B -> { }\n}", ALL, False)],
 }
+# What --wide adds. A block that writes, but asks first:
+ASKS = ["if self.p.n >= 0 { hit(self.p) }", "if self.p.n % 2 == 0 { hit(self.p) }", "val was = self.p.n\n        if was < 1000000 { self.p.n = was + 1 }"]
+# calls that order nothing, %(z)s is a new name:
+CALLS = ["val %(z)s = Time.now_ms()", "Time.sleep(0)", "val %(z)s = Math.sqrt(2.0)", "val %(z)s = Math.random_int(0, 9)", "Log.debug(\"turn\")"]
+# and conditions that may be so in any turn.
+MAYBE = ["Time.now_ms() % 2 == 0", "Time.now_ns() - m0 > 1000", "Math.random_int(0, 1) == 0"]
+OWN_ENTRY = ("if m.len() > i { val %(z)s = m.get(i) }", OWN, False)
 CONDITIONS = {
     "is": ("i == %d", lambda i, n, k: i == k), "from": ("i >= %d", lambda i, n, k: i >= k),
     "to": ("i < %d", lambda i, n, k: i < k), "half": ("i %% 2 == %d", lambda i, n, k: i % 2 == k),
@@ -109,7 +122,7 @@ CONDITIONS = {
 class Loop:
     """A loop: what a turn does, as a tree."""
 
-    def __init__(self, seed):
+    def __init__(self, seed, wide=False):
         self.r = random.Random(seed)
         self.kind = self.r.choice(list(TYPES))
         self.block = self.r.choice(["copy", "drop"])
@@ -117,6 +130,26 @@ class Loop:
         self.param = self.r.random() < .5
         self.names = 0
         self.body = self.statements(0, False)
+        self.asks, self.maybes = None, 0
+        if wide:
+            self.r = random.Random("wide %d" % seed)
+            self.asks = self.r.choice([None] + ASKS)
+            self.body = self.widened(self.body)
+
+    def widened(self, body):
+        out = []
+        for s in body:
+            if self.r.random() < .35:
+                out.append(("call", self.r.choice(CALLS), self.name()))
+            if s[0] == "use" and self.kind == "map" and self.r.random() < .3:
+                s = ("use", OWN_ENTRY, s[2])
+            elif s[0] != "defer":
+                s = tuple(self.widened(p) if isinstance(p, list) and p else p for p in s)
+            if s[0] in ("use", "if", "for", "block") and self.maybes < 3 and self.r.random() < .2:
+                s = ("maybe", self.maybes, self.r.choice(MAYBE), [s])
+                self.maybes += 1
+            out.append(s)
+        return out
 
     def name(self):
         self.names += 1
@@ -174,6 +207,10 @@ def text(body, by):
             t = s[1][0] % {"z": s[2]}
         elif k == "touch":
             t = s[1] + ".lock().set(1)"
+        elif k == "call":
+            t = s[1] % {"z": s[2]} if "%(" in s[1] else s[1]
+        elif k == "maybe":
+            t = "if %s {\n%s}" % (s[2], text(s[3], 4))
         elif k == "lock":
             t = "val %s = %s.lock()" % (s[2], s[1])
         elif k == "fresh":
@@ -198,8 +235,8 @@ class Run:
     """What the turn `i` does when `m` holds `n` values: the pages it writes,
     each with the locks that are held then."""
 
-    def __init__(self, loop, i, n):
-        self.loop, self.i, self.n, self.wrote, self.held = loop, i, n, [], []
+    def __init__(self, loop, i, n, answers=0):
+        self.loop, self.i, self.n, self.wrote, self.held, self.answers = loop, i, n, [], [], answers
         self.run(loop.body)
 
     def hit(self, pages):
@@ -225,6 +262,8 @@ class Run:
                 self.run(s[2] if CONDITIONS[s[1][0]][1](self.i, self.n, s[1][1]) else s[3])
             elif k == "block":
                 self.run(s[1])
+            elif k == "maybe" and (self.answers >> s[1]) & 1:   # (in a `for` it is one answer for all rounds: they all may)
+                self.run(s[3])
             elif k == "for":
                 for _ in range(s[2]):
                     self.run(s[3])
@@ -255,7 +294,7 @@ def doubled(loop, use):
 
 def races(loop):
     for n in (0, 1, 2, 3, 5) if loop.kind in ("list", "map") else (0, 1):
-        turns = [Run(loop, i, n).wrote for i in range(loop.turns)]
+        turns = [[w for a in range(1 << loop.maybes) for w in Run(loop, i, n, a).wrote] for i in range(loop.turns)]
         for a in range(len(turns)):
             for b in range(a):
                 if any(p == q and not (h & k) for p, h in turns[a] for q, k in turns[b]):
@@ -265,17 +304,19 @@ def races(loop):
 
 def program(loop):
     turns = "    for i in range(%d) parallel {\n%s    }\n" % (loop.turns, text(loop.body, 8))
-    out = HEAD % {"block": loop.block, "keep": ""}
+    out = HEAD % {"block": loop.block, "keep": "", "hit": loop.asks or "hit(self.p)"}
     make = "    val m = mk%s(Time.now_ms() %% 9)\n" % loop.kind
+    if loop.maybes:
+        turns = "    val m0 = Time.now_ns()\n" + turns
     if loop.param:
         return out + "func work(m: %s) {\n%s}\nfunc main() {\n%s    work(m)\n}\n" % (TYPES[loop.kind], turns, make)
     return out + "func main() {\n%s%s}\n" % (make, turns)
 
 
-def counts(ironc, out, block):
+def counts(ironc, out, block, wide):
     """The pages of COUNTED loops, as compiled and as Run has them."""
-    loops = [l for l in map(Loop, range(COUNTED * 4)) if l.block == block][:COUNTED]
-    source, want = HEAD % {"block": block, "keep": "    PAGES.push(p)\n"}, []
+    loops = [l for l in (Loop(k, wide) for k in range(COUNTED * 8)) if l.block == block and not l.maybes][:COUNTED]
+    source, want = HEAD % {"block": block, "keep": "    PAGES.push(p)\n", "hit": ASKS[0] if wide else "hit(self.p)"}, []
     for at, l in enumerate(loops):
         n = at % 3 if l.kind in ("list", "map") else at % 2
         source += "func f%d() {\n    PAGES.clear()\n    val m = mk%s(%d)\n    for p in PAGES { p.n = 0 }\n    for i in range(%d) {\n%s    }\n" % (
@@ -308,13 +349,14 @@ def main():
     ap.add_argument("last", type=int)
     ap.add_argument("-j", type=int, default=2)
     ap.add_argument("--mode", default="off")
+    ap.add_argument("--wide", action="store_true")
     ap.add_argument("--list", action="store_true", help="the seeds of the races that are accepted")
     a = ap.parse_args()
     ironc = os.path.abspath(a.ironc)
     os.makedirs(a.out, exist_ok=True)
 
     def one(seed):
-        loop = Loop(seed)
+        loop = Loop(seed, a.wide)
         path = os.path.join(a.out, "%d.iron" % seed)
         with open(path, "w") as f:
             f.write(program(loop))
@@ -329,7 +371,7 @@ def main():
         return seed, "refused" if codes else "missed" if race else "accepted", ""
 
     with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
-        ran = [ex.submit(counts, ironc, a.out, block) for block in ("copy", "drop")]
+        ran = [ex.submit(counts, ironc, a.out, block, a.wide) for block in ("copy", "drop")]
         found = list(ex.map(one, range(a.first, a.last + 1)))
         bad = [b for r in ran for b in r.result()]
     bad += ["seed %d: %s" % (seed, why) for seed, how, why in found if how == "bad"]
@@ -340,8 +382,8 @@ def main():
         print("accepted races:", *n["missed"])
     for b in bad:
         print(b)
-    print("turn_unknown_fuzz %s: %d races refused, %d accepted, %d correct loops accepted, %d wrong"
-          % ("FAILED" if bad else "OK", len(n["refused"]), len(n["missed"]), len(n["accepted"]), len(bad)))
+    print("turn_unknown_fuzz %s%s: %d races refused, %d accepted, %d correct loops accepted, %d wrong"
+          % ("--wide " if a.wide else "", "FAILED" if bad else "OK", len(n["refused"]), len(n["missed"]), len(n["accepted"]), len(bad)))
     return 1 if bad else 0
 
 

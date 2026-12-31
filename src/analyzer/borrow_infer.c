@@ -228,10 +228,6 @@ static void lock_facts(Infer *x, Iron_Program *program, const int *order,
     iron_method_index_free(methods);
 }
 
-static bool is_plain_type(const Iron_Type *t) {
-    return !t || t->kind == IRON_TYPE_VOID || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_STRING || iron_type_is_numeric(t);
-}
-
 /* Iron_BorrowSummary.passes. The capabilities say that it does no more than ask
  * a clock or for a random number. The log writes a line, which orders nothing
  * either. `AtomicNative` has none, and does order (iron_borrow_callee_foreign). */
@@ -239,11 +235,10 @@ static bool passes_by(const Iron_Node *d, const char *type, bool steady, bool st
     if (d->kind != IRON_NODE_METHOD_DECL || !type || !stated || strcmp(type, "AtomicNative") == 0) return false;
     const Iron_MethodDecl *m = (const Iron_MethodDecl *)d;
     if (!steady && (caps & ~(IRON_CAP_PANIC | IRON_CAP_TIME | IRON_CAP_RANDOM)) && !(strcmp(type, "Log") == 0 && caps == IRON_CAP_IO)) return false;
-    for (int i = 0; i < m->param_count; i++) {
-        const Iron_Param *p = (const Iron_Param *)m->params[i];
-        if (!p || p->kind != IRON_NODE_PARAM || p->is_var || !p->resolved_type || !is_plain_type(p->resolved_type)) return false;
-    }
-    return is_plain_type(m->resolved_return_type);
+    /* (what it is given and gives must be plain values, which a call shows) */
+    for (int i = 0; i < m->param_count; i++)
+        if (!m->params[i] || m->params[i]->kind != IRON_NODE_PARAM || ((const Iron_Param *)m->params[i])->is_var) return false;
+    return true;
 }
 
 /* A function of the standard library with no Iron body does the same when it
