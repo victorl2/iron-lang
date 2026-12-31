@@ -2355,9 +2355,9 @@ written. It is asked with types alone:
   the thread sanitizer, and `HttpsConnection` in `https_two_senders.py`.
   `test_raylib_audio_threads` runs the audio types, without a sanitizer:
   raylib is compiled apart, and `IRON_CFLAGS` does not reach it. `Wave`,
-  `HttpsServer` and `HttpsPendingConnection` have no such test. The owners of a tensor and of a module count
-  only inside a list, a map or a set: some of their methods write and most do
-  not, and the type cannot say which (#4184).
+  `HttpsServer` and `HttpsPendingConnection` have no such test. The owners of
+  a tensor and of a module count only inside a list, a map or a set: some of
+  their methods write and most do not, and the type cannot say which (#4184).
 
 `holds_handle` (borrow_loans.c) says whether the result of a call can carry
 off a handle the call was given. An enum with a payload, a map and a set
