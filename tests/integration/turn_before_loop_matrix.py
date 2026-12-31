@@ -121,7 +121,16 @@ DEAD = "func dead(m: [Item], b: W) { work(m, b) }\n"
 
 MOST = "    for i in range(8) parallel {\n        if %s { val c = b }\n    }\n"
 CELL = "object Cell {\n    var k: Int\n    init() { self.k = 1 }\n}\n"
+# More answers than there are ways that are followed: what comes before is passed over.
+NOISE = "func noise() {\n    var s = 0\n" + "".join("    if Time.now_ms() %% %d == 1 { s += %d }\n" % (k + 2, k) for k in range(12)) + "    println(\"{s}\")\n}\n"
+K = "func work(k: Int, b: W) {\n" + MOST % "k > i" + "}\n"
 WHOLE = {
+    "a global after a call that is passed over": (NOISE + K + "var G: Int = 1\nfunc bump() { G = 5 }\nfunc main() {\n    noise()\n    bump()\n    work(G, W(shared Page()))\n}\n", True),
+    "a global in a call that is passed over": (NOISE + K + "var G: [Int] = [1]\nfunc bump() {\n    noise()\n    G[0] = 5\n}\nfunc main() {\n    bump()\n    work(G[0], W(shared Page()))\n}\n", True),
+    "a slice from where the clock says": (K + "func main() {\n    var out = [1, 1, 1]\n    val v = out.view_mut().slice(Time.now_ms() % 2, 3)\n    for i in range(2) parallel { v[i] = 5 }\n    work(out[1], W(shared Page()))\n}\n", True),
+    "a slice for a call that is passed over": (NOISE + K + "func refill(v: ViewMut[Int]) {\n    noise()\n    v[0] = 5\n}\nfunc main() {\n    var out = [1, 1, 1]\n    val v = out.view_mut().slice(1, 2)\n    refill(v)\n    work(out[1], W(shared Page()))\n}\n", True),
+    "a call that is passed over": (NOISE + K + "func main() {\n    val k = 1\n    noise()\n    work(k, W(shared Page()))\n}\n", False),
+    "out of a lock that main has": ("func work(n: Int, b: W) {\n    var q = 1\n    if n == 3 { q = 5 }\n" + MOST % "q > i" + "}\nfunc main() {\n    val m = Mutex(1)\n    work(m.lock().get(), W(shared Page()))\n}\n", False),
     # The turns of another loop ran in one order, and may run in another one.
     "an order of turns": ("func work(k: Int, b: W) {\n" + MOST % "k > i" + "}\nfunc main() {\n    val last = Mutex(0)\n    for i in range(2) parallel {\n"
                           "        if i == 0 { last.lock().set(5) } else { last.lock().set(1) }\n    }\n    work(last.lock().get(), W(shared Page()))\n}\n", True),
