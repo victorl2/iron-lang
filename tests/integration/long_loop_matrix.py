@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The matrix of #4012: a long loop of `main` makes objects, lists, tuples,
-maps or views, or lends values, before a parallel `for` whose turns do
+"""The matrix of #4012 and #4030: a long loop of `main` makes objects, lists,
+tuples, maps or views, or lends values, before a parallel `for` whose turns do
 different things for what the loop came to.
 
 Each shape has the number that it comes to when it runs. With
@@ -313,7 +313,7 @@ var GT = [5, 6]
 object B { var xs: [Int]
     init() { self.xs = [1, 2, 3, 4] } }
 val GB = shared B()
-func un(k: Int) -> Int { return (k >> 4) & 3 }
+func un(k: Int) -> Int { return Int(Float(k) * 0.0 + 3.7) & 3 }
 """
 
 LISTS = r"""
@@ -388,6 +388,171 @@ var GF: [P; 4] = [P(1), P(2), P(3), P(4)]
 var GR = [[1, 2], [3, 4], [5, 6], [7, 8]]
 val GH = shared Hs()
 func hundred(var p: P) { p.n = 100 }
+"""
+
+# What #4030 added: functions that call themselves, `init`s with a name, maps
+# with objects, sums over a map and functions given to a stage.
+CARRY = MORE + r"""
+func five() -> Int { G.t = (G.t + 5) % 700
+    return 1 }
+func two(a: Acc, k: Int) -> Int { return a.t + k }
+func recm(k: Int) -> Acc { if k <= 0 { return Acc() }
+    var a = recm(k - 1)
+    a.add(k)
+    return a }
+func depth(xs: [Int], k: Int) -> Int { if k <= 0 { return xs.sum() }
+    var ys = [k, xs[0]]
+    return depth(ys, k - 1) + 1 }
+func fibs(k: Int) -> Int { if k < 2 { return k }
+    return fibs(k - 1) + fibs(k - 2) }
+object St { var n: Int
+    init(k: Int) { self.n = k }
+    init twice(k: Int) { self.n = k * 2 }
+    static func of(k: Int) -> St { return St(k + 1) }
+    static func me(k: Int) -> Self { return Self(k + 3) }
+    static func pl(k: Int) -> Int { return k * 2 } }
+var MS: [Map[Int, Int]] = [Map(), Map()]
+var MO: Map[Int, Acc] = Map()
+var F4: [Int; 4] = [1, 2, 3, 4]
+var AL: [Acc] = [Acc(), Acc(), Acc()]
+func chgel(var xs: [Acc], k: Int) { xs[k % 3].t = (xs[k % 3].t + k) % 91 }
+func seeel(xs: [Acc], k: Int) -> Int { return xs[k % 3].t }
+func sum4(a: [Int; 4]) -> Int { return a[0] + a[1] * 2 + a[2] * 3 + a[3] * 5 }
+"""
+
+DEEP = CARRY + r"""
+func hrec(k: Int) -> shared Acc { if k <= 0 { return GS }
+    return hrec(k - 1) }
+func lrec(k: Int) -> [shared Acc] { if k <= 0 { return [GS] }
+    var xs = lrec(k - 1)
+    xs.push(GS)
+    return xs }
+func even(k: Int) -> [Int] { if k <= 0 { return [0] }
+    var xs = odd(k - 1)
+    xs.push(k)
+    return xs }
+func odd(k: Int) -> [Int] { if k <= 0 { return [1] }
+    var xs = even(k - 1)
+    xs.push(k * 2)
+    return xs }
+func addto(var n: Int, m: Map[Int, Int]) { for (k, v) in m { n += v + G.t } }
+func apply(k: Int, xs: [Int]) -> Int { return xs.map(func(x: Int) -> Int { return x * k }).sum() }
+func early(xs: [Int]) -> Int { return xs.reduce(1, func(a: Int, x: Int) -> Int { if x > 5 { return a }
+        for j in range(3) { if j == x { return a + j } }
+        return a * 2 % 1000 }) }
+object Bx { var m: Map[Int, Int]
+    var ys: [Int]
+    init() { self.m = Map()
+        self.ys = [1, 2, 3] } }
+var BX = Bx()
+var MH: Map[Int, shared Acc] = Map()
+var MSO: Map[String, Acc] = Map()
+nocopy object Ncc { var n: Int
+    var a: Acc
+    init(k: Int) { self.n = k
+        self.a = Acc() }
+    func go(k: Int) -> Int { self.n = (self.n + k) % 97
+        self.a.add(k)
+        return self.n } }
+var NG = Ncc(1)
+func seen(a: Ncc, k: Int) -> Int { NG.n = k % 50
+    return a.n }
+func mkn(k: Int) -> Ncc { return Ncc(k) }
+"""
+
+COUNTED = DEEP + r"""
+func uf(k: Int) -> Int { return Int(Float(k) * 0.0 + 3.7) }
+object Pr { val h: shared Acc
+    var n: Int
+    init(h: shared Acc, n: Int) { self.h = h
+        self.n = n } }
+var MP: Map[Int, Pr] = Map()
+val GA = shared Acc()
+val GB2 = shared Acc()
+func own(k: Int) -> Int { var n = 0
+    val f = func() -> Int { n += 1
+        return n }
+    return f() + f() * k }
+"""
+
+KINDS = r"""
+object Dr { var n: Int
+    init(k: Int) { self.n = k }
+    drop { println("d") } }
+var ENDS = 0
+object Dg { var n: Int
+    init(k: Int) { self.n = k }
+    drop { ENDS = (ENDS * 3 + self.n) % 1009 } }
+object Cp { var n: Int
+    init(k: Int) { self.n = k }
+    copy { ENDS = (ENDS + 1) % 1009 } }
+nocopy object Nc { var n: Int
+    init(k: Int) { self.n = k }
+    func add(k: Int) { self.n = (self.n + k) % 77 } }
+object Gen[T] { var v: T
+    var n: Int
+    init(v: T) { self.v = v
+        self.n = 1 } }
+enum Col { Red, Green, Blue }
+enum Opt { Non, Som(Int) }
+interface Shape { readonly func area() -> Int }
+object Sq impl Shape { val s: Int
+    readonly func area() -> Int { return self.s * self.s } }
+object Ci impl Shape { val s: Int
+    readonly func area() -> Int { return self.s * 3 } }
+object Fld { var c: Col
+    var n: Int
+    init(k: Int) { self.c = Col.Red
+        self.n = k } }
+object Nul { var h: shared Acc?
+    var n: Int
+    init(k: Int) { self.h = null
+        self.n = k } }
+object Sh { var s: Shape
+    init(s: Shape) { self.s = s.copy() } }
+object Fn { var f: func(Int) -> Int
+    init(f: func(Int) -> Int) { self.f = f } }
+func dbl(k: Int) -> Int { return k * 2 }
+"""
+
+LENT_ELEMENT = r"""
+object Ob { var n: Int
+    init(n: Int) { self.n = n } }
+object Oh { var o: [Ob; 3]
+    init() { self.o = [Ob(1), Ob(2), Ob(3)] } }
+var FA: [Int; 4] = [1, 2, 3, 4]
+var OB: [Ob; 3] = [Ob(1), Ob(2), Ob(3)]
+var RW: [[Int; 2]; 2] = [[1, 2], [3, 4]]
+var OH = Oh()
+val HS = shared Oh()
+func by_name(var s: Int) -> Int {
+    var q = 0
+    for k in range(3000) {
+        q = 0
+        s = k % 1009
+        for x in FA { s = (s + x) % 1009
+            q = (q * 2 + x) % 1009 }
+    }
+    return q + s }
+func by_name_each(var s: Int) -> Int {
+    var q = 0
+    for k in range(3000) {
+        q = 0
+        s = k % 1009
+        FA.forEach(func(x: Int) { s = (s + x) % 1009
+            q = (q * 2 + x) % 1009 })
+    }
+    return q + s }
+func both(var s: Int, var ys: [Int; 4]) -> Int {
+    var q = 0
+    for k in range(3000) {
+        val f = func(x: Int) -> Int { return x + 1 }
+        s = (s + k) % 1009
+        q = f(q + ys[2]) % 1009
+        for x in ys { s = (s + x) % 1009
+            q = (q * 2 + x + ys[2]) % 1009 }
+    }
+    return q + s }
 """
 
 # name: (declarations, what `main` does, the number, what it comes to)
@@ -652,10 +817,6 @@ SHAPES = {
         "t", 275),
     "replaced": (LENDS, "val q: Ask = One(1)\nvar a = Acc()\nvar t = 0\nvar h = shared Acc()\nfor k in range(250) {\n    val o = h\n    h = shared Acc()\n    h.add(look(a, q.ask(o.t)))\n}",
         "h.t", 250),
-}
-
-# Not followed (see docs/dev/BORROW-CHECK.md).
-GAPS = {
     "by value changed": (MORE, "var t = 0\nfor k in range(9011) {\n    t = (t * 3 + lookg(G, k)) % 1000\n}",
         "t", 257),
     "recursive list": (MORE, "var t = 0\nfor k in range(3011) {\n    val xs = rec(k % 5)\n    t = (t * 3 + xs.sum() + xs.len()) % 1000\n}",
@@ -664,101 +825,397 @@ GAPS = {
         "xs[99] * 1000 + s.t", 7858),
     "foreach reads later": (MORE, "var xs: [Int] = []\nfor k in range(100) { xs.push(k) }\nval s = shared Acc()\nxs.forEach(func(x: Int) { if x < 9 { xs[99] = 7 }\n    s.add(1) })",
         "s.t", 100),
+    "#4030 lent: later arg": (CARRY, "var t = 0\nfor k in range(9011) { t = (t * 3 + two(G, five())) % 1000 }",
+        "t", 78),
+    "#4030 lent: G after": (CARRY, "var t = 0\nfor k in range(9011) { t = (t * 3 + lookg(G, k)) % 1000 }",
+        "G.t", 10),
+    "#4030 recursive: rec obj": (CARRY, "var t = 0\nfor k in range(3011) {\n    val a = recm(k % 5)\n    t = (t * 3 + a.t) % 1000\n}",
+        "t", 24),
+    "#4030 recursive: rec given": (CARRY, "var t = 0\nfor k in range(3011) { t = (t * 3 + depth([k, 1], k % 4)) % 1000 }",
+        "t", 807),
+    "#4030 recursive: rec num": (CARRY, "var t = 0\nfor k in range(3011) { t = (t * 3 + fibs(k % 7)) % 1000 }",
+        "t", 912),
+    "#4030 stage: map writes": (CARRY, "var xs: [Int] = []\nfor k in range(100) { xs.push(k) }\nval ys = xs.map(func(x: Int) -> Int { xs[(x + 3) % 100] = 7\n    return x + 1 })",
+        "ys.sum()", 2942),
+    "#4030 stage in a loop: map sum": (CARRY, "var xs = [1, 2, 3]\nvar t = 0\nfor k in range(3011) { xs[k % 3] = k % 10\n    t = (t * 3 + xs.map(func(x: Int) -> Int { return x * 2 }).sum()) % 1000 }",
+        "t", 476),
+    "#4030 stage in a loop: filter len": (CARRY, "var xs = [1, 2, 3]\nvar t = 0\nfor k in range(3011) { xs[k % 3] = k % 10\n    t = (t * 3 + xs.filter(func(x: Int) -> Bool { return x > 4 }).len()) % 1000 }",
+        "t", 24),
+    "#4030 stage in a loop: reduce": (CARRY, "var xs = [1, 2, 3]\nvar t = 0\nfor k in range(3011) { xs[k % 3] = k % 10\n    t = xs.reduce(t, func(a: Int, x: Int) -> Int { return (a * 3 + x) % 1000 }) }",
+        "t", 638),
+    "#4030 stage in a loop: foreach": (CARRY, "var xs = [1, 2, 3]\nval s = shared Acc()\nfor k in range(3011) { xs[k % 3] = k % 10\n    xs.forEach(func(x: Int) { s.add(x) }) }",
+        "s.t", 634),
+    "#4030 stage in a loop: map named": (CARRY + 'func dd(k: Int) -> Int { return k * 2 }\n', "var xs = [1, 2, 3]\nvar t = 0\nfor k in range(3011) { xs[k % 3] = k % 10\n    t = (t * 3 + xs.map(dd).sum()) % 1000 }",
+        "t", 476),
+    "#4030 made: static of": (CARRY, "var t = 0\nfor k in range(9011) { val s = St.of(k)\n    t = (t * 3 + s.n) % 1000 }",
+        "t", 354),
+    "#4030 made: static me": (CARRY, "var t = 0\nfor k in range(9011) { val s = St.me(k)\n    t = (t * 3 + s.n) % 1000 }",
+        "t", 500),
+    "#4030 made: static num": (CARRY, "var t = 0\nfor k in range(9011) { t = (t * 3 + St.pl(k)) % 1000 }",
+        "t", 562),
+    "#4030 made: named init": (CARRY, "var t = 0\nfor k in range(9011) { val s = St.twice(k)\n    t = (t * 3 + s.n) % 1000 }",
+        "t", 562),
+    "#4030 maps: list of maps": (CARRY, "for k in range(9011) { MS[k % 2].put(k % 5, k % 100) }",
+        "MS[0].get(3) * 100 + MS[1].get(2)", 807),
+    "#4030 maps: map of obj": (CARRY, "for k in range(9011) { G.t = k % 50\n    MO.put(k % 5, G) }",
+        "MO.get(3).t * 100 + MO.len()", 805),
+    "#4030 maps: map get obj": (CARRY, "MO.put(1, G)\nvar t = 0\nfor k in range(9011) { G.t = k % 50\n    MO.put(k % 3, G)\n    t = (t * 3 + MO.get(1).t) % 1000 }",
+        "t", 426),
+    "#4030 compound: bump set": (CARRY, "var xs = [0, 0, 0]\nfor k in range(9011) { xs[N % 3] = bump() % 9 }",
+        "xs[0] * 100 + xs[1] * 10 + xs[2]", 12),
+    "#4030 fixed: fixed assign": (CARRY, "var a: [Int; 4] = [1, 2, 3, 4]\nfor k in range(9011) { a = F4\n    F4[k % 4] = (a[(k + 1) % 4] + k) % 100 }",
+        "a[0] * 1000 + F4[1]", 19020),
+    "#4030 fixed: list obj var": (CARRY, "for k in range(9011) { chgel(AL, k) }",
+        "AL[0].t * 100 + AL[1].t", 1),
+    "#4030 fixed: list obj see": (CARRY, "var t = 0\nfor k in range(9011) { AL[k % 3].t = k % 10\n    t = (t * 3 + seeel(AL, k + 1)) % 1000 }",
+        "t", 416),
+    "#4030 fixed: fixed given": (CARRY, "var t = 0\nfor k in range(9011) { F4[k % 4] = k % 10\n    t = (t * 3 + sum4(F4)) % 1000 }",
+        "t", 540),
+    "#4030 entries: keys len": (CARRY, "var t = 0\nfor j in range(3011) { GM.put(j % 50, j % 11)\n    t = (t * 3 + GM.keys().len()) % 1000 }",
+        "t", 633),
+    "#4030 entries: values sum": (CARRY, "var t = 0\nfor j in range(3011) { GM.put(j % 5, j % 11)\n    t = (t * 3 + GM.values().sum()) % 1000 }",
+        "t", 195),
+    "#4030 entries: closure": (CARRY, "var t = 0\nfor k in range(3011) { val f = func(x: Int) -> Int { return x + k }\n    t = (t * 3 + f(2)) % 1000 }",
+        "t", 927),
+    "#4030 entries: wrap u8": (CARRY, "var b: UInt8 = 1\nfor k in range(9011) { b = b * 3 + 1 }",
+        "Int(b)", 8),
+    "#4030 entries: wrap u32": (CARRY, "var b: UInt32 = 1\nfor k in range(9011) { b = b * 1664525 + 1013904223 }",
+        "Int(b % 1000)", 614),
+    "#4030 entries: wrap i32": (CARRY, "var b: Int32 = 1\nfor k in range(9011) { b = b * 1664525 + 1013904223 }",
+        "Int(b % 1000)", -682),
+    "#4030 kind: nocopy": (KINDS, "var t = 0\nfor k in range(9011) { var d = Nc(k % 7)\n    d.add(k)\n    t = (t * 3 + d.n) % 1000 }",
+        "t", 970),
+    "#4030 kind: generic": (KINDS, "var t = 0\nfor k in range(9011) { val d = Gen(k % 7)\n    t = (t * 3 + d.v + d.n) % 1000 }",
+        "t", 993),
+    "#4030 kind: enum": (KINDS, "var t = 0\nfor k in range(9011) { val d = Fld(k % 7)\n    t = (t * 3 + d.n) % 1000 }",
+        "t", 420),
+    "#4030 kind: nullable": (KINDS, "var t = 0\nfor k in range(9011) { val d = Nul(k % 7)\n    t = (t * 3 + d.n) % 1000 }",
+        "t", 420),
+    "#4030 negative shift: neg shift": (CARRY, "var v = -3\nval k = (v >> 4) & 3",
+        "k", 3),
+    "#4030 negative shift: neg shift loop": (CARRY, "var v = -30001\nvar t = 0\nfor k in range(9011) { t = (t * 3 + (((v + k) >> 2) & 7)) % 1000 }",
+        "t", 547),
+    "#4030 mapped: len": (CARRY, "var xs: [Int] = []\nfor k in range(100) { xs.push(k) }\nval ys = xs.map(func(x: Int) -> Int { xs[(x + 3) % 100] = 7\n    return x + 1 })",
+        "ys.len()", 100),
+    "#4030 mapped: y0": (CARRY, "var xs: [Int] = []\nfor k in range(100) { xs.push(k) }\nval ys = xs.map(func(x: Int) -> Int { xs[(x + 3) % 100] = 7\n    return x + 1 })",
+        "ys[0]", 1),
+    "#4030 mapped: y3": (CARRY, "var xs: [Int] = []\nfor k in range(100) { xs.push(k) }\nval ys = xs.map(func(x: Int) -> Int { xs[(x + 3) % 100] = 7\n    return x + 1 })",
+        "ys[3]", 8),
+    "#4030 mapped: y50": (CARRY, "var xs: [Int] = []\nfor k in range(100) { xs.push(k) }\nval ys = xs.map(func(x: Int) -> Int { xs[(x + 3) % 100] = 7\n    return x + 1 })",
+        "ys[50]", 51),
+    "#4030 mapped: x3": (CARRY, "var xs: [Int] = []\nfor k in range(100) { xs.push(k) }\nval ys = xs.map(func(x: Int) -> Int { xs[(x + 3) % 100] = 7\n    return x + 1 })",
+        "xs[3]", 7),
+    "#4030 mapped: x50": (CARRY, "var xs: [Int] = []\nfor k in range(100) { xs.push(k) }\nval ys = xs.map(func(x: Int) -> Int { xs[(x + 3) % 100] = 7\n    return x + 1 })",
+        "xs[50]", 50),
+    "#4030 mapped: x99": (CARRY, "var xs: [Int] = []\nfor k in range(100) { xs.push(k) }\nval ys = xs.map(func(x: Int) -> Int { xs[(x + 3) % 100] = 7\n    return x + 1 })",
+        "xs[99]", 7),
+    "#4030 mapped: xsum": (CARRY, "var xs: [Int] = []\nfor k in range(100) { xs.push(k) }\nval ys = xs.map(func(x: Int) -> Int { xs[(x + 3) % 100] = 7\n    return x + 1 })",
+        "xs.sum()", 2855),
+    "#4030 mapped: small": (CARRY, "var xs: [Int] = []\nfor k in range(10) { xs.push(k) }\nval ys = xs.map(func(x: Int) -> Int { xs[(x + 3) % 10] = 7\n    return x + 1 })",
+        "ys.sum()", 62),
+    "#4030 lent: loop3": (CARRY, "var t = 0\nfor k in range(3) { t = (t * 3 + lookg(G, k)) % 1000 }",
+        "t", 1),
+    "#4030 lent: unset": (CARRY, "val t = lookg(G, 7)",
+        "t", 0),
+    "#4030 lent: local": (CARRY, "var t = 0\nvar L = Acc()\nfor k in range(3) { L.t = k\n    t = (t * 3 + two(L, k)) % 1000 }",
+        "t", 10),
+    "#4030 once: later arg once": (CARRY, "val t = two(G, five())",
+        "t", 1),
+    "#4030 once: later arg after": (CARRY, "val t = two(G, five())\nval u = two(G, five())",
+        "u", 6),
+    "#4030 once: list later": (CARRY + 'func pk() -> Int { GL[0] = 50\n    return 1 }\nfunc suml(a: [Int], k: Int) -> Int { return a[0] + k }\n', "val t = suml(GL, pk())",
+        "t", 51),
+    "#4030 once: set idx": (CARRY, "var xs = [0, 0, 0]\nxs[N] = bump()",
+        "xs[0] * 10 + xs[1]", 1),
+    "#4030 once: add calm": (CARRY, "var xs = [0, 0, 0]\nfor k in range(3011) { xs[k % 3] += bump() % 9 }",
+        "xs[0] * 1000 + xs[1]", 4018017),
+    "#4030 once: for live": (CARRY, "var xs = [1, 2, 3]\nvar s = 0\nfor x in xs { xs[2] = 9\n    s += x }",
+        "s", 12),
+    "#4030 once: foreach live": (CARRY, "var xs = [1, 2, 3]\nval s = shared Acc()\nxs.forEach(func(x: Int) { xs[2] = 9\n    s.add(x) })",
+        "s.t", 12),
+    "#4030 once: long for live": (CARRY, "var xs: [Int] = []\nfor k in range(100) { xs.push(k) }\nvar s = 0\nfor x in xs { xs[99] = 9\n    s += x }",
+        "s", 4860),
+    "#4030 once: loop for live": (CARRY, "var xs = [1, 2, 3]\nvar s = 0\nfor k in range(9001) { for x in xs { xs[2] = k % 9\n    s = (s + x) % 1000 } }",
+        "s", 3),
+    "#4030 once: named init once": (CARRY, "val s = St.twice(4)",
+        "s.n", 8),
+    "#4030 once: map objs once": (CARRY, "G.t = 7\nMO.put(1, G)\nG.t = 8",
+        "MO.get(1).t", 7),
+    "#4030 once: list maps once": (CARRY, "MS[1].put(1, 5)",
+        "MS[1].get(1)", 5),
+    "#4030 once: list map keys": (CARRY, "GM.put(1, 5)\nGM.put(2, 5)",
+        "GM.keys().len()", 2),
+    "#4030 once: vals sum": (CARRY, "GM.put(1, 5)\nGM.put(2, 6)",
+        "GM.values().sum()", 11),
+    "#4030 once: closure once": (CARRY, "val f = func(x: Int) -> Int { return x + 3 }",
+        "f(2)", 5),
+    "#4030 once: fixed copy": (CARRY, "var a: [Int; 4] = [1, 2, 3, 4]\na = F4\nF4[1] = 9",
+        "a[1] * 10 + F4[1]", 29),
+    "#4030 once: enum": (KINDS, "val d = Fld(4)",
+        "d.n", 4),
+    "#4030 once: null": (KINDS, "val d = Nul(4)",
+        "d.n", 4),
+    "#4030 once: iface": (KINDS, "val d = Sh(Sq(4))",
+        "d.s.area()", 16),
+    "#4030 once: drop": (KINDS, "for k in range(3) { val d = Dg(k + 1) }",
+        "ENDS", 18),
+    "#4030 deep: mutual": (DEEP, "var t = 0\nfor k in range(3011) { t = (t * 3 + even(k % 6).sum()) % 1000 }",
+        "t", 476),
+    "#4030 deep: sum local": (DEEP, "var n = 0\nfor k in range(3011) { GM.put(k % 5, k % 9)\n    for (a, b) in GM { n += a * b }\n    n = n % 1000 }",
+        "n", 200),
+    "#4030 deep: sum if": (DEEP, "var n = 0\nvar c = 0\nfor k in range(3011) { GM.put(k % 5, k % 9)\n    for (a, b) in GM { if a > 2 and b < 7 { n += b } else { c -= a } }\n    n = n % 1000 }",
+        "n * 1000 + c", 43317),
+    "#4030 deep: keys sum": (DEEP, "var n = 0\nfor k in range(3011) { GM.put(k % 5, k % 9)\n    for a in GM.keys() { n += a }\n    for b in GM.values() { n += b * 2 }\n    n = n % 1000 }",
+        "n", 360),
+    "#4030 deep: keys str": (DEEP, "var s: Map[String, Int] = Map()\nvar n = 0\nfor k in range(3011) { s.put(\"a\", k % 7)\n    s.put(\"b\", k % 9)\n    for (a, b) in s { n += b }\n    n = n % 1000 }",
+        "n", 64),
+    "#4030 deep: cap param": (DEEP, "var t = 0\nfor k in range(3011) { t = (t * 3 + apply(k % 7, [1, k % 3])) % 1000 }",
+        "t", 370),
+    "#4030 deep: early ret": (DEEP, "var t = 0\nfor k in range(3011) { t = (t * 3 + early([k % 7, 2, k % 5])) % 1000 }",
+        "t", 91),
+    "#4030 deep: nested stage": (DEEP, "var t = 0\nvar xs = [1, 2, 3]\nfor k in range(3011) { xs[k % 3] = k % 5\n    t = (t * 3 + xs.map(func(x: Int) -> Int { return xs.filter(func(y: Int) -> Bool { return y >= x }).len() }).sum()) % 1000 }",
+        "t", 438),
+    "#4030 deep: stage writes": (DEEP, "var t = 0\nvar xs = [1, 2, 3]\nfor k in range(3011) { t = (t * 3 + xs.map(func(x: Int) -> Int { xs[(x + 1) % 3] = (x + k) % 6\n        return x }).sum()) % 1000 }",
+        "t", 901),
+    "#4030 deep: filter writes": (DEEP, "var t = 0\nvar xs = [1, 2, 3]\nfor k in range(3011) { t = (t * 3 + xs.filter(func(x: Int) -> Bool { xs[k % 3] = (x + k) % 6\n        return x > 1 }).sum()) % 1000 }",
+        "t", 532),
+    "#4030 deep: field stage": (DEEP, "var t = 0\nfor k in range(3011) { BX.ys[k % 3] = k % 11\n    BX.m.put(k % 4, k % 5)\n    t = (t * 3 + BX.ys.map(func(x: Int) -> Int { return x + BX.m.len() }).sum() + BX.m.values().sum()) % 1000 }",
+        "t", 598),
+    "#4030 deep: map handle": (DEEP, "for k in range(3011) { MH.put(k % 3, GS)\n    MH.get(k % 3).add(1) }",
+        "GS.t * 10 + MH.len()", 113),
+    "#4030 deep: map handle after": (DEEP, "for k in range(3011) { MH.put(k % 3, GS)\n    GS.add(k) }\nMH.get(1).add(5)",
+        "GS.t", 560),
+    "#4030 deep: map obj late": (DEEP, "for k in range(3011) { MO.put(k % 3, mk(k)) }\nvar a = MO.get(1)\na.add(3)",
+        "MO.get(1).t * 1000 + a.t", 10013),
+    "#4030 deep: map obj str": (DEEP, "for k in range(3011) { MSO.put(\"q\", mk(k))\n    G.t = MSO.get(\"q\").t }",
+        "G.t", 10),
+    "#4030 deep: map obj then loop": (DEEP, "for k in range(3011) { MO.put(k % 3, mk(k)) }\nvar t = 0\nfor k in range(3000) { t = (t * 3 + MO.get(k % 3).t) % 1000 }",
+        "t", 0),
+    "#4030 deep: map obj remove": (DEEP, "for k in range(3011) { MO.put(k % 3, mk(k))\n    if k % 4 == 0 { MO.remove(k % 3) } }",
+        "MO.len()", 2),
+    "#4030 deep: map obj then node": (DEEP, "for k in range(3011) { MO.put(k % 3, mk(k)) }\nMO.put(1, mk(4))\nMO.remove(0)",
+        "MO.get(1).t * 1000 + MO.get(2).t + MO.len()", 4010),
+    "#4030 deep: map obj local": (DEEP, "var t = 0\nfor k in range(3011) { var m: Map[Int, Acc] = Map()\n    for j in range(3) { m.put(j, mk(j + k)) }\n    t = (t * 3 + m.get(2).t + m.len()) % 1000 }",
+        "t", 646),
+    "#4030 deep: nc global": (DEEP, "var t = 0\nfor k in range(3011) { t = (t * 3 + NG.go(k)) % 1000 }",
+        "t * 1000 + NG.a.t", 639555),
+    "#4030 deep: nc lent": (DEEP, "var t = 0\nfor k in range(3011) { t = (t * 3 + seen(NG, k)) % 1000 }",
+        "t", 781),
+    "#4030 deep: nc ret": (DEEP, "var t = 0\nfor k in range(3011) { var n = mkn(k % 9)\n    t = (t * 3 + n.go(k)) % 1000 }",
+        "t", 64),
+    "#4030 deep: idx wrote val": (DEEP, "var xs = [0, 0, 0]\nfor k in range(3011) { xs[N % 3] = bump() % 50 + xs[N % 3] % 7 }",
+        "xs[0] * 10000 + xs[1] * 100 + xs[2]", 111512),
+    "#4030 deep: name add": (DEEP, "for k in range(3011) { N += bump()\n    N = N % 1000 }",
+        "N", 47),
+    "#4030 deep: name add once": (DEEP, "N = 3\nN += bump()",
+        "N", 7),
+    "#4030 deep: field add": (DEEP, "for k in range(3011) { G.t += five()\n    G.t = G.t % 800 }",
+        "G.t", 611),
+    "#4030 deep: field add once": (DEEP, "G.t = 3\nG.t += five()",
+        "G.t", 4),
+    "#4030 deep: lam": (DEEP, "var t = 0\nfor k in range(3011) { var q = k % 5\n    val f = func(x: Int) -> Int { return x + q }\n    q += 2\n    t = (t * 3 + f(k % 3) + f(f(1))) % 1000 }",
+        "t", 445),
+    "#4030 deep: lam writes": (DEEP, "var t = 0\nvar q = 0\nfor k in range(3011) { val f = func(x: Int) { q = (q + x) % 77 }\n    f(k)\n    f(2)\n    t = (t * 3 + q) % 1000 }",
+        "t", 539),
+    "#4030 deep: lam obj": (DEEP, "var t = 0\nvar a = Acc()\nfor k in range(3011) { val f = func(x: Int) -> Int { a.add(x)\n        return a.t }\n    t = (t * 3 + f(k)) % 1000 }",
+        "t", 894),
+    "#4030 deep: fixed swap": (DEEP, "var a: [Int; 4] = [9, 8, 7, 6]\nfor k in range(3011) { val b = a\n    a = F4\n    F4 = b\n    a[k % 4] = k % 10 }",
+        "a[0] * 1000 + a[1] * 100 + F4[2] * 10 + F4[3]", 8277),
+    "#4030 deep: named init two": (DEEP, "val a = St.twice(3)\nval b = St.twice(a.n)",
+        "a.n * 100 + b.n", 612),
+    "#4030 deep: fixed later": (DEEP, "val b = F4\nF4[2] = 50\nval c = F4",
+        "b[2] * 100 + c[2] + b[1]", 352),
+    "#4030 deep: bool xor": (DEEP, "var b: UInt8 = 200\nvar t = 0\nfor k in range(3011) { b = (b << 1) ^ (b >> 3) ^ 5\n    t = (t * 3 + Int(b)) % 1000 }",
+        "t", 760),
+    "#4030 compound: elem add": (DEEP + 'func fx() -> Int { GL[1] = GL[1] * 2 + 3\n    return 1 }\n', "GL[1] += fx()",
+        "GL[1]", 3),
+    "#4030 compound: elem add loop": (DEEP + 'func fx() -> Int { GL[1] = (GL[1] * 2 + 3) % 500\n    return 1 }\n', "for k in range(3011) { GL[k % 3] += fx()\n    GL[1] = GL[1] % 700 }",
+        "GL[1]", 222),
+    "#4030 compound: rows add loop": (DEEP + 'func fx() -> Int { AL[1].t = (AL[1].t * 2 + 3) % 500\n    return 1 }\n', "for k in range(3011) { AL[k % 3].t += fx()\n    AL[1].t = AL[1].t % 700 }",
+        "AL[1].t", 466),
+    "#4030 top: top sum": (DEEP, "for k in range(40) { GM.put(k % 7, k) }\nvar n = 0\nfor (a, b) in GM { n += a * b }",
+        "n", 749),
+    "#4030 top: top keys": (DEEP, "for k in range(40) { GM.put(k % 7, k) }\nvar n = 0\nfor a in GM.keys() { n -= a }",
+        "n", -21),
+    "#4030 top: top name": (DEEP, "for k in range(40) { GM.put(k % 7, k) }\nfor a in GM.values() { N += a }",
+        "N", 252),
+    "#4030 top: top long": (DEEP, "for k in range(400) { GM.put(k, k) }\nvar n = 0\nfor (a, b) in GM { n += a * b }",
+        "n", 21253400),
+    "#4030 own local": (COUNTED, "var t = 0\nvar xs = [0, 0, 0, 0]\nfor k in range(3000) { xs[own(1)] += 1\n    t = (t * 3 + own(k)) % 1000 }",
+        "t * 10 + xs[3]", 3000),
+    # An element of a fixed-length array is written by another name while a
+    # loop goes over the array, which has it as it was.
+    "#4030 fixed: var number is an element": (LENT_ELEMENT, "val z = by_name(FA[2])", "z", 1933),
+    "#4030 fixed: var number is an element, forEach": (LENT_ELEMENT, "val z = by_name_each(FA[2])", "z", 1933),
+    "#4030 fixed: var number and var array": (LENT_ELEMENT, "val z = both(FA[2], FA)", "z", 525),
+    "#4030 fixed: var number and var array of main": (LENT_ELEMENT, "var a: [Int; 4] = [1, 2, 3, 4]\nval z = both(a[2], a)", "z", 525),
+    "#4030 fixed: field of an element of a global": (LENT_ELEMENT, "var q = 0\nfor x in OB { OB[2].n = 50\n    q = q * 7 + x.n }", "q", 66),
+    "#4030 fixed: field of an element of an object": (LENT_ELEMENT, "var q = 0\nfor x in OH.o { OH.o[2].n = 50\n    q = q * 7 + x.n }", "q", 66),
+    "#4030 fixed: field of an element behind a handle": (LENT_ELEMENT, "var q = 0\nfor x in HS.o { HS.o[2].n = 50\n    q = q * 7 + x.n }", "q", 66),
+    "#4030 fixed: row of a global": (LENT_ELEMENT, "var q = 0\nfor x in RW { RW[1][0] = 50\n    q = q * 7 + x[0] }", "q", 10),
+    "#4030 own local two": (COUNTED, "var t = 0\nfor k in range(3000) { t = (t * 3 + own(k)) % 1000 }",
+        "t", 0),
+}
+
+# Not followed (see docs/dev/BORROW-CHECK.md).
+GAPS = {
+    "#4030 compound: bump index": (CARRY, "var xs = [0, 0, 0]\nfor k in range(9011) { xs[N % 3] += bump() % 9 }",
+        "xs[0] * 1000 + xs[1]", 36072037),
+    "#4030 entries: for kv": (CARRY, "GM.put(1, 2)\nGM.put(2, 5)\nvar t = 0\nfor j in range(3011) { GM.put(j % 5, j % 11)\n    for (k, v) in GM { t = (t + k * v) % 1000 } }",
+        "t", 232),
+    "#4030 entries: keys": (CARRY, "GM.put(1, 2)\nvar t = 0\nfor j in range(3011) { GM.put(j % 5, j % 11)\n    for k in GM.keys() { t = (t + k) % 1000 } }",
+        "t", 81),
+    "#4030 kind: drop": (KINDS, "var t = 0\nfor k in range(3011) { val d = Dg(k % 7)\n    t = (t * 3 + d.n + ENDS) % 1000 }",
+        "t", 943),
+    "#4030 kind: copy": (KINDS, "var t = 0\nfor k in range(3011) { val d = Cp(k % 7)\n    val e = d\n    t = (t * 3 + d.n + e.n + ENDS) % 1000 }",
+        "t", 825),
+    "#4030 kind: iface": (KINDS, "var t = 0\nfor k in range(9011) { val d = Sh(Sq(k % 7))\n    t = (t * 3 + d.s.area()) % 1000 }",
+        "t", 646),
+    "#4030 kind: fn field": (KINDS, "var t = 0\nval d = Fn(dbl)\nfor k in range(9011) { t = (t * 3 + d.f(k)) % 1000 }",
+        "t", 562),
+    "#4030 once: fnf": (KINDS, "val d = Fn(dbl)",
+        "d.f(4)", 8),
+    "#4030 deep: lrec": (DEEP, "var t = 0\nfor k in range(3011) { val hs = lrec(k % 4)\n    hs[0].add(1)\n    t = (t * 3 + hs.len()) % 1000 }",
+        "t * 1000 + GS.t", 930011),
+    "#4030 deep: hrec": (DEEP, "var t = 0\nfor k in range(3011) { hrec(k % 4).add(1) }",
+        "GS.t", 11),
+    "#4030 deep: sum alias": (DEEP, "for k in range(3011) { GM.put(k % 5, k % 9)\n    addto(G.t, GM)\n    G.t = G.t % 1000 }",
+        "G.t", 470),
+    "#4030 deep: sum order": (DEEP, "var n = 0\nfor k in range(3011) { GM.put(k % 5, k % 9)\n    for (a, b) in GM { if n < 100 { n += b } }\n    n = n % 101 }",
+        "n", 100),
+    "#4030 deep: stage fixed": (DEEP, "var t = 0\nfor k in range(3011) { t = (t * 3 + F4.map(func(x: Int) -> Int { F4[(x + 1) % 4] = (x + k) % 6\n        return x }).sum()) % 1000 }",
+        "t", 83),
+    "#4030 deep: map made handle": (DEEP, "for k in range(3011) { val h = shared Acc()\n    h.add(k)\n    MH.put(k % 3, h) }",
+        "MH.get(1).t", 10),
+    "#4030 deep: idx wrote": (DEEP, "var xs = [0, 0, 0]\nfor k in range(3011) { xs[bump() % 3] = (xs[(k + 1) % 3] + k) % 100 }",
+        "xs[0] * 10000 + xs[1] * 100 + xs[2]", 151822),
+    "#4030 deep: list maps": (DEEP, "var t = 0\nfor k in range(3011) { MS[k % 2].put(k % 5, k % 100)\n    for m in MS { t = (t * 3 + m.len()) % 1000 } }",
+        "t", 215),
+    "#4030 deep: fixed forEach": (DEEP, "var q = 0\nF4.forEach(func(x: Int) { F4[3] = 50\n    q += x })",
+        "q", 10),
+    "#4030 deep: view fixed": (DEEP, "val v = F4.view_mut()\nvar q = 0\nfor x in v { v[3] = 50\n    q += x }",
+        "q", 56),
+    "#4030 top: top global": (DEEP, "for k in range(40) { GM.put(k % 7, k) }\nfor a in GM.values() { G.t += 1 }",
+        "G.t", 7),
+    "#4030 top: top last": (DEEP, "for k in range(40) { GM.put(k % 7, k) }\nvar n = 0\nfor (a, b) in GM { n = b }",
+        "n", 35),
+    "#4030 lost handle": (COUNTED, "MH.put(1, GA)\nfor k in range(9000) { MH.get(1).t += 1\n    if k > 8000 { if uf(k) == 3 { MH.put(1, GB2) } } }",
+        "GB2.t", 998),
+    "#4030 lost handle in object": (COUNTED, "MP.put(1, Pr(GA, 2))\nfor k in range(9000) { MP.get(1).h.t += 1\n    if k > 8000 { if uf(k) == 3 { MP.put(1, Pr(GB2, 2)) } } }",
+        "GB2.t", 998),
+    "#4030 index once": (COUNTED, "var xs = [0, 0, 0, 0]\nfor k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    xs[f()] += 1 }",
+        "xs[1] + xs[2] * 10000", 3000),
+    "#4030 index once, field": (COUNTED, "for k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    AL[f()].t += 1 }",
+        "AL[1].t + AL[2].t * 10000", 3000),
+    "#4030 index once, stage": (COUNTED, "var xs = [0, 0, 0, 0]\nfor k in range(3000) { var n = 0\n    xs[[1].map(func(x: Int) -> Int { n += x\n        return n }).sum()] += 1 }",
+        "xs[1] + xs[2] * 10000", 3000),
+    "#4030 row then value": (COUNTED, "var xs = [[0], [0]]\nfor k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    xs[n].push(f()) }",
+        "xs[0].len() + xs[1].len() * 10000", 13001),
+    "#4030 row then value, global": (COUNTED, "var xs = [[0], [0]]\nfor k in range(3000) { N = 0\n    xs[N].push(bump() % 2) }",
+        "xs[0].len() + xs[1].len() * 10000", 13001),
+    "#4030 row contains": (COUNTED, "var c = 0\nvar xs = [[1], [0]]\nfor k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    if xs[n].contains(f()) { c += 1 } }",
+        "c", 3000),
+    "#4030 map then key": (COUNTED, "for k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    MS[n % 2].put(f(), k) }",
+        "MS[0].len() + MS[1].len() * 100", 1),
+    "#4030 map then has": (COUNTED, "MS[0].put(1, 1)\nvar c = 0\nfor k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    if MS[n % 2].has(f()) { c += 1 } }",
+        "c", 3000),
+    "#4030 slice": (COUNTED, "var c = 0\nvar xs = [[1, 2], [5, 6]]\nfor k in range(3000) { var n = 0\n    val f = func() -> Int { n += 1\n        return n }\n    c += xs[n][0..f()].sum() }",
+        "c", 3000),
 }
 
 # Nor are these, in which a number that was there before must not be believed.
 UNTOLD = {
-    "in an element of unknown index, a field": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGP[k].n = 100",
+    "in an element of unknown index, a field": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGP[k].n = 100",
         "GP[3].n", 100),
-    "in an element of unknown index, a field added to": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGP[k].n += 100",
+    "in an element of unknown index, a field added to": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGP[k].n += 100",
         "GP[3].n", 104),
-    "in an element of unknown index, a method": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGP[k].add(5)",
+    "in an element of unknown index, a method": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGP[k].add(5)",
         "GP[3].n", 9),
-    "in an element of unknown index, lent to a `var`": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nhundred(GP[k])",
+    "in an element of unknown index, lent to a `var`": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nhundred(GP[k])",
         "GP[3].n", 100),
-    "in an element of unknown index, a field, then a loop": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGP[k].n = 100\nvar t = 0\nfor p in GP { t += p.n }",
+    "in an element of unknown index, a field, then a loop": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGP[k].n = 100\nvar t = 0\nfor p in GP { t += p.n }",
         "t", 106),
-    "in an element of unknown index, a field, then a copy": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGP[k].n = 100\nval c = GP.copy()",
+    "in an element of unknown index, a field, then a copy": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGP[k].n = 100\nval c = GP.copy()",
         "c[3].n", 100),
-    "in an element of unknown index, a field after a long loop": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nfor j in range(9000) { GP[j % 4].n = j }\nGP[k].n = 100",
+    "in an element of unknown index, a field after a long loop": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nfor j in range(9000) { GP[j % 4].n = j }\nGP[k].n = 100",
         "GP[3].n", 100),
-    "in an element of unknown index, a row": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGR[k][0] = 100",
+    "in an element of unknown index, a row": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGR[k][0] = 100",
         "GR[3][0]", 100),
-    "in an element of unknown index, a row pushed to": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGR[k].push(9)",
+    "in an element of unknown index, a row pushed to": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGR[k].push(9)",
         "GR[3].len()", 3),
-    "in an element of unknown index, a row summed": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGR[k][0] = 100",
+    "in an element of unknown index, a row summed": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGR[k][0] = 100",
         "GR[3].sum()", 108),
-    "in an element of unknown index, a row cleared": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGR[k].clear()\nGR[3].push(1)",
+    "in an element of unknown index, a row cleared": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGR[k].clear()\nGR[3].push(1)",
         "GR[k].len()", 1),
-    "in an element of unknown index, a row known, then not": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGR[3][1] = 6\nGR[k][1] = 5",
+    "in an element of unknown index, a row known, then not": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGR[3][1] = 6\nGR[k][1] = 5",
         "GR[3][1]", 5),
-    "in an element of unknown index, a row not known, then known": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGR[k][1] = 6\nGR[3][1] = 5",
+    "in an element of unknown index, a row not known, then known": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGR[k][1] = 6\nGR[3][1] = 5",
         "GR[k][1]", 5),
-    "in an element of unknown index, a fixed array": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGF[k].n = 100",
+    "in an element of unknown index, a fixed array": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGF[k].n = 100",
         "GF[3].n", 100),
-    "in an element of unknown index, a row in a shared object": (ROWS, "var v = -3\nval k = (v >> 4) & 3\nGH.rows[k].push(1)",
+    "in an element of unknown index, a row in a shared object": (ROWS, "var v = 3.7\nval k = Int(v * 1.0) & 3\nGH.rows[k].push(1)",
         "GH.rows[3].len()", 3),
-    "unknown index, read elem": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100",
+    "unknown index, read elem": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100",
         "l9[3]", 100),
-    "unknown index, contains old": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nvar t = 0\nif l9.contains(4) { t = 1 }",
+    "unknown index, contains old": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nvar t = 0\nif l9.contains(4) { t = 1 }",
         "t", 0),
-    "unknown index, contains new": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nvar t = 0\nif l9.contains(100) { t = 1 }",
+    "unknown index, contains new": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nvar t = 0\nif l9.contains(100) { t = 1 }",
         "t", 1),
-    "unknown index, sort": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nl9.sort()",
+    "unknown index, sort": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nl9.sort()",
         "l9[4]", 100),
-    "unknown index, reverse": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nl9.reverse()",
+    "unknown index, reverse": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nl9.reverse()",
         "l9[1]", 100),
-    "unknown index, pop": (INDEX, "var v2 = -3\nl9[((v2 >> 4) & 3) + 1] = 100\nval p = l9.pop()",
+    "unknown index, pop": (INDEX, "var v2 = 3.7\nl9[(Int(v2 * 1.0) & 3) + 1] = 100\nval p = l9.pop()",
         "p", 100),
-    "unknown index, remove": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval p = l9.remove(3)",
+    "unknown index, remove": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nval p = l9.remove(3)",
         "p", 100),
-    "unknown index, insert": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nl9.insert(0, 4)",
+    "unknown index, insert": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nl9.insert(0, 4)",
         "l9[4]", 100),
-    "unknown index, for": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nvar t = 0\nfor x in l9 { t += x }",
+    "unknown index, for": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nvar t = 0\nfor x in l9 { t += x }",
         "t", 111),
-    "unknown index, long for": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nvar t = 0\nfor k in range(9000) { t = (t + l9[k % 5]) % 1000 }",
+    "unknown index, long for": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nvar t = 0\nfor k in range(9000) { t = (t + l9[k % 5]) % 1000 }",
         "t", 800),
-    "unknown index, long for in": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nvar t = 0\nfor k in range(9000) { for x in l9 { t = (t + x) % 1000 } }",
+    "unknown index, long for in": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nvar t = 0\nfor k in range(9000) { for x in l9 { t = (t + x) % 1000 } }",
         "t", 0),
-    "unknown index, map": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9.map(func(x: Int) -> Int { return x + 1 })",
+    "unknown index, map": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nval ys = l9.map(func(x: Int) -> Int { return x + 1 })",
         "ys[3]", 101),
-    "unknown index, filter": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9.filter(func(x: Int) -> Bool { return x > 3 })",
+    "unknown index, filter": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nval ys = l9.filter(func(x: Int) -> Bool { return x > 3 })",
         "ys[0]", 100),
-    "unknown index, reduce": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval y = l9.reduce(0, func(a: Int, x: Int) -> Int { return a + x })",
+    "unknown index, reduce": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nval y = l9.reduce(0, func(a: Int, x: Int) -> Int { return a + x })",
         "y", 111),
-    "unknown index, copy": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9.copy()",
+    "unknown index, copy": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nval ys = l9.copy()",
         "ys[3]", 100),
-    "unknown index, copy sum": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9.copy()",
+    "unknown index, copy sum": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nval ys = l9.copy()",
         "ys.sum()", 111),
-    "unknown index, slice": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9[1..5]",
+    "unknown index, slice": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nval ys = l9[1..5]",
         "ys[2]", 100),
-    "unknown index, view": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9.view()",
+    "unknown index, view": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nval ys = l9.view()",
         "ys[3]", 100),
-    "unknown index, view sum": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nval ys = l9.view()\nvar t = 0\nfor x in ys { t += x }",
+    "unknown index, view sum": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nval ys = l9.view()\nvar t = 0\nfor x in ys { t += x }",
         "t", 111),
-    "unknown index, field": (INDEX, "var v2 = -3\nGB.xs[(v2 >> 4) & 3] = 100",
+    "unknown index, field": (INDEX, "var v2 = 3.7\nGB.xs[Int(v2 * 1.0) & 3] = 100",
         "GB.xs.sum()", 106),
-    "unknown index, field two": (INDEX, "var v2 = -3\nval h = GB\nh.xs[(v2 >> 4) & 3] = 100",
+    "unknown index, field two": (INDEX, "var v2 = 3.7\nval h = GB\nh.xs[Int(v2 * 1.0) & 3] = 100",
         "GB.xs.sum()", 106),
-    "unknown index, map val": (INDEX, "var v2 = -3\nGM.put(3, 5)\nGM.put((v2 >> 4) & 3, 7)",
+    "unknown index, map val": (INDEX, "var v2 = 3.7\nGM.put(3, 5)\nGM.put(Int(v2 * 1.0) & 3, 7)",
         "GM.get(3) + GM.len()", 8),
-    "unknown index, map vals": (INDEX, "var v2 = -3\nGM.put(3, 5)\nGM.put((v2 >> 4) & 3, 7)\nvar t = 0\nfor v in GM.values() { t += v }",
+    "unknown index, map vals": (INDEX, "var v2 = 3.7\nGM.put(3, 5)\nGM.put(Int(v2 * 1.0) & 3, 7)\nvar t = 0\nfor v in GM.values() { t += v }",
         "t", 7),
-    "unknown index, map remove": (INDEX, "var v2 = -3\nGM.put(3, 5)\nGM.put(2, 5)\nGM.remove((v2 >> 4) & 3)",
+    "unknown index, map remove": (INDEX, "var v2 = 3.7\nGM.put(3, 5)\nGM.put(2, 5)\nGM.remove(Int(v2 * 1.0) & 3)",
         "GM.len()", 1),
-    "unknown index, grow": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 100\nl9.push(3)",
+    "unknown index, grow": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 100\nl9.push(3)",
         "l9.sum()", 114),
-    "unknown index, long write": (LISTS, "for k in range(300) { X.push(k) }\nvar v2 = -3\nX[(v2 >> 4) & 3] = 1000",
+    "unknown index, long write": (LISTS, "for k in range(300) { X.push(k) }\nvar v2 = 3.7\nX[Int(v2 * 1.0) & 3] = 1000",
         "X.sum()", 45847),
-    "unknown index, asked before": (INDEX, "var v2 = -3\nval a = l9[(v2 >> 4) & 3]\nl9[3] = 9\nval b = l9[(v2 >> 4) & 3]\nvar t = 0\nif a == b { t = 1 }",
+    "unknown index, asked before": (INDEX, "var v2 = 3.7\nval a = l9[Int(v2 * 1.0) & 3]\nl9[3] = 9\nval b = l9[Int(v2 * 1.0) & 3]\nvar t = 0\nif a == b { t = 1 }",
         "t", 0),
-    "unknown index, asked after": (INDEX, "var v2 = -3\nl9[(v2 >> 4) & 3] = 7\nl9[3] = 9\nval b = l9[(v2 >> 4) & 3]",
+    "unknown index, asked after": (INDEX, "var v2 = 3.7\nl9[Int(v2 * 1.0) & 3] = 7\nl9[3] = 9\nval b = l9[Int(v2 * 1.0) & 3]",
         "b", 9),
-    "unknown index, read then written": (INDEX, "var v2 = -3\nval a = l9[3]\nl9[(v2 >> 4) & 3] = 7",
+    "unknown index, read then written": (INDEX, "var v2 = 3.7\nval a = l9[3]\nl9[Int(v2 * 1.0) & 3] = 7",
         "l9[3] * 10 + a", 74),
-    "unknown index, copied before": (INDEX, "var v2 = -3\nval ys = l9.copy()\nl9[(v2 >> 4) & 3] = 7",
+    "unknown index, copied before": (INDEX, "var v2 = 3.7\nval ys = l9.copy()\nl9[Int(v2 * 1.0) & 3] = 7",
         "ys[3] * 10 + l9[3]", 47),
-    "unknown index, handles": (BEFORE, "var v2 = -3\na.add(3)\nhs[(v2 >> 4) & 1] = a\nhs[1].add(4)",
+    "unknown index, handles": (BEFORE, "var v2 = 3.7\na.add(3)\nhs[Int(v2 * 1.0) & 1] = a\nhs[1].add(4)",
         "b.t * 10 + a.t", 7),
     "call in a compound target": (NEXT, "for k in range(9011) { next().n += 1 }",
         "calls", 9011),
@@ -781,16 +1238,16 @@ UNTOLD = {
 # What a turn does under the lock, and what it reads then: the same in every
 # turn, so that none meets another when it is another number.
 IN_TURN = {
-    "a number, not known": ("val v = -3\nval k = (v >> 4) & 3\nGN[k] = 5", "GN[3]", 5),
-    "a number, known and then not": ("val v = -3\nval k = (v >> 4) & 3\nGN[3] = 6\nGN[k] = 5", "GN[3]", 5),
-    "a number, not known and then known": ("val v = -3\nval k = (v >> 4) & 3\nGN[k] = 6\nGN[3] = 5", "GN[k]", 5),
-    "a sum": ("val v = -3\nval k = (v >> 4) & 3\nGN[0] = 1\nGN[1] = 1\nGN[2] = 1\nGN[3] = 1\nGN[k] = 5", "GN.sum()", 8),
-    "a field": ("val v = -3\nval k = (v >> 4) & 3\nGP[k].n = 5", "GP[3].n", 5),
-    "a field, known and then not": ("val v = -3\nval k = (v >> 4) & 3\nGP[3].n = 6\nGP[k].n = 5", "GP[3].n", 5),
-    "a field, not known and then known": ("val v = -3\nval k = (v >> 4) & 3\nGP[k].n = 6\nGP[3].n = 5", "GP[k].n", 5),
-    "a field, in a function": ("val v = -3\nval k = (v >> 4) & 3\nGP[3].n = 6\nhundred(GP[k])", "GP[3].n", 100),
-    "a row": ("val v = -3\nval k = (v >> 4) & 3\nGR[3][1] = 6\nGR[k][1] = 5", "GR[3][1]", 5),
-    "a row that is cleared": ("val v = -3\nval k = (v >> 4) & 3\nGR[k].clear()\nGR[3].push(1)", "GR[k].len()", 1),
+    "a number, not known": ("val v = 3.7\nval k = Int(v * 1.0) & 3\nGN[k] = 5", "GN[3]", 5),
+    "a number, known and then not": ("val v = 3.7\nval k = Int(v * 1.0) & 3\nGN[3] = 6\nGN[k] = 5", "GN[3]", 5),
+    "a number, not known and then known": ("val v = 3.7\nval k = Int(v * 1.0) & 3\nGN[k] = 6\nGN[3] = 5", "GN[k]", 5),
+    "a sum": ("val v = 3.7\nval k = Int(v * 1.0) & 3\nGN[0] = 1\nGN[1] = 1\nGN[2] = 1\nGN[3] = 1\nGN[k] = 5", "GN.sum()", 8),
+    "a field": ("val v = 3.7\nval k = Int(v * 1.0) & 3\nGP[k].n = 5", "GP[3].n", 5),
+    "a field, known and then not": ("val v = 3.7\nval k = Int(v * 1.0) & 3\nGP[3].n = 6\nGP[k].n = 5", "GP[3].n", 5),
+    "a field, not known and then known": ("val v = 3.7\nval k = Int(v * 1.0) & 3\nGP[k].n = 6\nGP[3].n = 5", "GP[k].n", 5),
+    "a field, in a function": ("val v = 3.7\nval k = Int(v * 1.0) & 3\nGP[3].n = 6\nhundred(GP[k])", "GP[3].n", 100),
+    "a row": ("val v = 3.7\nval k = Int(v * 1.0) & 3\nGR[3][1] = 6\nGR[k][1] = 5", "GR[3][1]", 5),
+    "a row that is cleared": ("val v = 3.7\nval k = Int(v * 1.0) & 3\nGR[k].clear()\nGR[3].push(1)", "GR[k].len()", 1),
 }
 
 

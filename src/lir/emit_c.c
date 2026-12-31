@@ -2766,8 +2766,14 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
             emit_expr_to_buf(sb, vid, fn, ctx, use_block_id, 0);
             return;
         }
-        if (emit_is_optional_unwrap(fn, uw) &&
-            emit_vid_is_storage_path(fn, uw->cast.value)) {
+        /* The optional keeps a pointer (`p.m()`, `p` a null-checked `?*T`):
+         * the receiver is what the pointer refers to, as below for a `*T`,
+         * and not the pointer in the optional (#3843). */
+        Iron_Type *kept = emit_is_optional_unwrap(fn, uw) ? uw->cast.target_type : NULL;
+        bool points = !pointer_slot && kept && kept->kind == IRON_TYPE_PTR && kept->ptr.pointee &&
+                      (kept->ptr.pointee->kind == IRON_TYPE_OBJECT ||
+                       kept->ptr.pointee->kind == IRON_TYPE_INTERFACE);
+        if (kept && !points && emit_vid_is_storage_path(fn, uw->cast.value)) {
             iron_strbuf_appendf(sb, "&((*");
             emit_value_addr(sb, fn, ctx, uw->cast.value, use_block_id, false);
             iron_strbuf_appendf(sb, ").value)");

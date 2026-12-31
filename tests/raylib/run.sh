@@ -57,7 +57,9 @@ SHOTS="${ROOT}/docs/site/public/raylib/examples/screenshots"
 # signals xvfb-run a second time. On a busy machine the signal arrives while
 # xvfb-run cleans up, and xvfb-run then exits with 5 instead of the program's
 # status (7 of 16 runs of a program that panics, with 16 busy loops on 4
-# processors; 0 of 32 with -noreset, #1825).
+# processors; 0 of 32 with -noreset, #1825). A program that closes its window
+# and opens another is such a last client too: the second window found no
+# server in 286 of 300 runs without it (#2055).
 SCREEN="-screen 0 1280x800x24 -noreset"
 # Ends a program that hangs (exit status 124). The longest takes about
 # 15 s on an idle machine; a busy one must not fail the test (#1825).
@@ -67,6 +69,8 @@ WORK="$(mktemp -d -t iron-raylib-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 # Where a test program writes its files.
 export IRON_RAYLIB_WORK="${WORK}"
+# Where it keeps the number of frames it has drawn, for xinject's by-frames.
+export IRON_RAYLIB_FRAME_COUNT="${WORK}/frame-count"
 PASS=0; FAIL=0; SKIP=0
 
 hung_note() {  # what exit status 124 of `timeout` means
@@ -178,6 +182,7 @@ run_program() {  # run_program MODE SRC
 "${WORK}/xinject" ${inject} | "\$@"
 EOF
             chmod +x "${WORK}/${name}/with_input.sh"
+            rm -f "${IRON_RAYLIB_FRAME_COUNT}"
             (cd "${ROOT}" && IRON_RAYLIB_EXIT_AFTER_FRAMES=3000 timeout "${TIMEOUT_S}" \
                 xvfb-run -a -s "${SCREEN}" "${WORK}/${name}/with_input.sh" "${bin}" >"${out}" 2>"${err}") || status=$?
         else
@@ -219,14 +224,16 @@ run_example() {  # run_example EXAMPLE [PICTURE FRAMES ACTION...]
     if [ -n "${inject}" ]; then
         cat > "${WORK}/${example}/with_input.sh" <<EOF
 #!/bin/sh
-"${WORK}/xinject" ${inject} &
-exec "\$@"
+"${WORK}/xinject" ${inject} | "\$@"
 EOF
         chmod +x "${WORK}/${example}/with_input.sh"
+        rm -f "${IRON_RAYLIB_FRAME_COUNT}"   # the frames of the program before
         runner="${WORK}/${example}/with_input.sh ${WORK}/${example}/${example}"
     fi
     (cd "${ROOT}" && IRON_RAYLIB_EXIT_AFTER_FRAMES="${frames}" IRON_RAYLIB_SCREENSHOT="${shot}" timeout "${TIMEOUT_S}" \
         xvfb-run -a -s "${SCREEN}" ${runner} >"${WORK}/${example}/stdout" 2>"${WORK}/${example}/stderr") || status=$?
+    # What xinject could not send makes a picture of something else.
+    if grep -h '^xinject: ' "${WORK}/${example}/stdout" "${WORK}/${example}/stderr"; then status=1; fi
     if [ "${status}" != "0" ] || [ ! -s "${shot}" ]; then
         echo "FAIL ${name}: exit status ${status}$(hung_note "${status}"), screenshot $([ -s "${shot}" ] && echo written || echo missing)"
         tail -15 "${WORK}/${example}/stdout" "${WORK}/${example}/stderr" | sed 's/^/    /'

@@ -20,6 +20,11 @@
  * so on, are added to the slice, and it is analyzed again until nothing more
  * differs.
  *
+ * An import that no file uses (W0611) is a question about every file. What is
+ * kept of a file says which modules of the library it uses, so a slice knows
+ * without the others, and ends in the check of the whole program only when
+ * there is an import to report.
+ *
  * Two answers are taken from a slice: that there is nothing to report, and
  * errors of the type checker in the changed files (reports_hold), after which
  * nothing is kept. A slice with any other diagnostic, and everything below
