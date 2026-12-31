@@ -6,9 +6,10 @@
 #include "analyzer/borrow_summary.h"
 #include "util/arena.h"
 
-/* Two turns that write one place of a global. */
+/* Two turns that write one place of a global, or of what the function has. */
 typedef struct {
-    const Iron_Node *global;    /* its declaration, and which of its names */
+    const Iron_Node *global;    /* its declaration, and which of its names; of a name from outside the
+                                 * loop that is no global, when the place lies behind a handle in it */
     const char      *name;
     const Iron_Node *call;      /* the call in the body of the loop that does it, in the later turn */
     const Iron_Node *callee;    /* the function, or the lambda, that call runs */
@@ -22,9 +23,12 @@ typedef struct {
 
 /* Follows the first turns of `loop`, one after the other and each on its
  * own, for as long as it is known what they do. Appends the writes that two
- * of them make of one place to `out` (stb_ds), one for each global. */
-void iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_ForStmt *loop,
-                          Iron_Arena *arena, Iron_TurnClash **out);
+ * of them make of one place to `out` (stb_ds), one for each global. False: no
+ * turn was followed to its end whatever it asked, so that what a value holds
+ * may have been what stopped it. `quiet` (stb_ds, or NULL): the copies in
+ * the loop of a value whose blocks are known to do nothing there. */
+bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_ForStmt *loop,
+                          Iron_Arena *arena, Iron_TurnClash **out, const Iron_Node ***quiet);
 
 /* The same as a number, for the key of the function that has the loops. */
 uint64_t iron_borrow_turn_run_hash(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_Node *decl);

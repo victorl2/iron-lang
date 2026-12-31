@@ -157,7 +157,8 @@ typedef struct {
     bool             shared;
     const char      *path;
     const Iron_Node *global;
-    const char      *global_name;
+    const Iron_Node *outer;     /* no global: the name from outside the loop that leads there (#4129) */
+    const char      *global_name;   /* of either */
     const Iron_Node *root;      /* the declaration whose value its slot "" is */
     bool             list;
     bool             fixed;     /* a list of a fixed length, which is copied as an object is */
@@ -328,6 +329,9 @@ typedef struct {
     bool                        set_by_hand;   /* and that is an atomic or a channel */
     bool                        asks;       /* something was assumed at all */
     bool                        leaves;     /* a turn was left somewhere */
+    bool                        ended;      /* a turn was followed to its end, with each answer; or there are no two */
+    bool                        cut_short;  /* one of a world was not */
+    const Iron_Node          ***quiet;      /* stb_ds, the caller's: copies whose blocks ran and did nothing, whatever is asked; NULL */
     struct Pair                *pair;       /* two turns that are run against each other */
     SlotName                   *stores;     /* stb_ds: changes of what is shared */
     SlotName                   *redone;     /* stb_ds: elements of a fixed length that changed while a loop goes over them */
@@ -750,6 +754,7 @@ static Val shared_at(Run *r, int obj, const char *name, const Iron_Type *type) {
     o->shared = true;
     o->path = path;
     o->global = of.global;
+    o->outer = of.outer;
     o->global_name = of.global_name;
     o->reach = reach;
     /* Come to while a lock is held: what others may change under it is not known. */
@@ -1698,8 +1703,11 @@ static Val by_hand(Run *r, const Iron_MethodCallExpr *mc) {
 
 static void pair_wrote(Run *r, const Obj *o, const char *path);
 
+/* Whose name every turn comes to the object by; NULL: a turn made it. */
+static const Iron_Node *holder_of(const Obj *o) { return o->global ? o->global : o->outer; }
+
 static bool write_made(Run *r, const Obj *o, const char *path, Write *w) {
-    *w = (Write){ .path = path, .global = o->global, .call = r->call, .callee = r->callee, .global_name = o->global_name,
+    *w = (Write){ .path = path, .global = holder_of(o), .call = r->call, .callee = r->callee, .global_name = o->global_name,
                   .times = 1, .turn = r->turn, .way = (int)arrlen(r->followed), .assumed_count = (int)arrlen(r->assumed) };
     size_t bytes = (size_t)(w->assumed_count + 1) * sizeof(Assumed);
     w->assumed = iron_arena_alloc(r->arena, bytes, _Alignof(Assumed));
@@ -1712,7 +1720,7 @@ static bool write_made(Run *r, const Obj *o, const char *path, Write *w) {
 /* A write of the slot, or of all of the object (NULL). */
 static void wrote(Run *r, int obj, const char *name) {
     const Obj *o = &r->objs[obj];
-    if (r->left || !o->shared || !o->global || !r->call || r->in_main) return;
+    if (r->left || !o->shared || !holder_of(o) || !r->call || r->in_main) return;
     r->wrote++;
     if (arrlen(r->writes) - r->written >= WRITES_MAX) {
         (void)stop(r);
@@ -1940,6 +1948,7 @@ static int root_of(Run *r, const Iron_Symbol *sym, const Iron_Type *type) {
     o->path = is_global(d) ? sym->name : joined(r, "outer ", sym->name);
     r->objs[at].root = d;
     o->global = is_global(d) ? d : NULL;
+    o->outer = is_global(d) ? NULL : d;
     o->global_name = sym->name;
     o->reach = made_there(d) || (is_global(d) && !orders(behind(type))) ? REACH_SURE : REACH_UNKNOWN;
     o->lost = !r->joint && arrlen(r->held) > 0 && !stays(r, at);
@@ -2049,13 +2058,14 @@ static void swap_objects(Run *r) {
 
 /* Names what the declaration made by the way that leads there from it, which
  * is one name for every turn, whichever way it comes. */
-static void name_made(Run *r, Val v, const char *path, const Iron_Node *global, const char *name) {
+static void name_made(Run *r, Val v, const char *path, const Iron_Node *decl, const char *name) {
     if ((v.kind != V_REF && v.kind != V_OBJ && v.kind != V_LOCK && v.kind != V_SYNC) || r->made[v.obj].path) return;
     r->made[v.obj].path = path;
-    r->made[v.obj].global = global;
+    if (is_global(decl)) r->made[v.obj].global = decl;
+    else r->made[v.obj].outer = decl;
     r->made[v.obj].global_name = name;
     for (ptrdiff_t i = 0; i < arrlen(r->made[v.obj].slots); i++)
-        name_made(r, r->made[v.obj].slots[i].v, path_of(r, &r->made[v.obj], r->made[v.obj].slots[i].name), global, name);
+        name_made(r, r->made[v.obj].slots[i].v, path_of(r, &r->made[v.obj], r->made[v.obj].slots[i].name), decl, name);
 }
 
 /* The value that the declaration gave the name. */
@@ -2089,7 +2099,7 @@ static bool declared_of(Run *r, const Iron_Symbol *sym, Val *v) {
         if (outside) swap_objects(r);
         if (!outside) swap_objects(r);
         if (known && (made.kind == V_LOCK || made.kind == V_SYNC) && !r->made[made.obj].path) r->made[made.obj].root = d;
-        if (known) name_made(r, made, is_global(d) ? sym->name : joined(r, "outer ", sym->name), is_global(d) ? d : NULL, sym->name);
+        if (known) name_made(r, made, is_global(d) ? sym->name : joined(r, "outer ", sym->name), d, sym->name);
         if (!outside) swap_objects(r);
         r->total += r->steps / 8;
         turn_back(r, &turn);
@@ -2204,6 +2214,7 @@ static bool from_declared(Run *r, int obj, const char *name, const Iron_Type *ty
         o->from = made;
         o->path = was.path;
         o->global = was.global;
+        o->outer = was.outer;
         o->global_name = was.global_name;
         if (kind == V_LOCK || kind == V_SYNC) o->root = was.root;
         o->reach = handle || kind == V_SYNC || (kind == V_LOCK && of.reach == REACH_UNKNOWN) ? REACH_OWN : of.reach;
@@ -3403,6 +3414,7 @@ static bool copy_parts(Run *r, const Iron_Node *call, Val v, const Iron_Type *t,
 static void copy_made(Run *r, const Iron_Node *call, Val v, const Iron_Type *t) {
     if (r->left || !copies_out(r, t)) return;
     if (!copy_parts(r, call, v, t, -1, 0)) (void)stop(r);
+    else if (r->quiet && !r->left && !r->in_main && !arrlen(r->assumed) && !arrlen(r->world)) arrput(*r->quiet, call);
 }
 
 /* What `e` gave is kept in another place. */
@@ -5318,7 +5330,7 @@ static void free_start(Run *r) {
 
 /* An object that `main` made is found by a turn where a global holds it, and
  * is named by the way there. No two have one name. */
-static void name_kept(Run *r, Val v, const char *path, const Iron_Node *global, const char *name, int depth) {
+static void name_kept(Run *r, Val v, const char *path, const Iron_Node *decl, const char *name, int depth) {
     if ((v.kind != V_REF && v.kind != V_OBJ && v.kind != V_LOCK && v.kind != V_SYNC) || depth > 64) return;
     Obj *o = &r->objs[v.obj];
     if (o->shared) return;
@@ -5326,14 +5338,32 @@ static void name_kept(Run *r, Val v, const char *path, const Iron_Node *global, 
         if (r->objs[i].path && strcmp(r->objs[i].path, path) == 0) path = joined(r, path, "#"), i = -1;
     o->shared = true;
     o->path = path;
-    o->global = global;
+    if (is_global(decl)) o->global = decl;
+    else o->outer = decl;
     o->global_name = name;
     o->reach = REACH_OWN;
     o->from = -1;
     o->by_hand = v.kind == V_SYNC;
     for (ptrdiff_t i = 0; i < arrlen(r->objs[v.obj].slots); i++) {
         const Slot s = r->objs[v.obj].slots[i];
-        name_kept(r, s.v, path_of(r, &r->objs[v.obj], s.name), global, name, depth + 1);
+        name_kept(r, s.v, path_of(r, &r->objs[v.obj], s.name), decl, name, depth + 1);
+    }
+}
+
+/* An object that a handle in a value of `main` leads to: every turn that has
+ * the value, or a copy of it, comes to that one. The value itself is a turn's
+ * to read only (E0208), and is not named. */
+static void name_behind(Run *r, Val v, const char *path, const Iron_Node *decl, const char *name, int depth) {
+    if (v.kind == V_REF && r->objs[v.obj].heap) {
+        name_kept(r, v, path, decl, name, depth);
+        return;
+    }
+    if (v.kind != V_OBJ || r->objs[v.obj].shared || depth > 16) return;
+    Obj at = r->objs[v.obj];
+    at.path = path;
+    for (ptrdiff_t i = 0; i < arrlen(r->objs[v.obj].slots); i++) {
+        const Slot s = r->objs[v.obj].slots[i];
+        name_behind(r, s.v, path_of(r, &at, s.name), decl, name, depth + 1);
     }
 }
 
@@ -5359,6 +5389,12 @@ static void keep_start(Run *r) {
             name_kept(r, s.v, path_of(r, &r->objs[i], s.name), r->objs[i].global, r->objs[i].global_name, 0);
         }
     }
+    /* What only the names around the loop lead to. */
+    for (ptrdiff_t i = 0; i < arrlen(r->envs); i++)
+        for (ptrdiff_t k = 0; k < arrlen(r->envs[i].bindings); k++) {
+            const Binding *b = &r->envs[i].bindings[k];
+            if (b->decl && b->name) name_behind(r, b->v, b->name, b->decl, b->name, 0);
+        }
     r->start.env = arrlast(r->frames).id;
     for (ptrdiff_t i = 0; i < arrlen(r->objs); i++) {
         Obj o = r->objs[i];
@@ -5874,7 +5910,9 @@ static bool run_turn(Run *r, long long *value) {
     forget(r);
     Rounds q;
     Val v;
-    if (!rounds_of(r, r->loop, &q) || !round_at(r, &q, r->turn, true, &v) || r->left) return false;
+    const bool any = rounds_of(r, r->loop, &q);
+    if (any) r->counted = q.range && q.from.kind == V_INT && q.to.kind == V_INT;   /* (there may be none) */
+    if (!any || !round_at(r, &q, r->turn, true, &v) || r->left) return false;
     arrsetlen(r->held, 0);
     arrsetlen(r->taken, 0);
     *value = v.kind == V_INT ? v.n : r->turn;
@@ -5947,6 +5985,7 @@ static bool both_happen(const Run *r, const Write *a, const Write *b) {
 
 /* The place as the message has it. */
 static const char *shown(Run *r, const char *path) {
+    if (strncmp(path, "outer ", 6) == 0) path += 6;
     char *s = iron_arena_strdup(r->arena, path, strlen(path));
     char *to = s;
     for (const char *p = s; p && *p; p++) {
@@ -5967,7 +6006,7 @@ static const char *shown(Run *r, const char *path) {
 static const char *lock_shown(Run *r, const Write *w) {
     for (int i = 0; i < w->held_count; i++) {
         const char *path = w->held[i].path;
-        if (path) return shown(r, strncmp(path, "outer ", 6) == 0 ? path + 6 : path);
+        if (path) return shown(r, path);
     }
     return NULL;
 }
@@ -6107,7 +6146,7 @@ static void pair_wrote(Run *r, const Obj *o, const char *path) {
         if (s < 0 || !(p->shared[s].value & (p->shared[s].value - 1)) || p->writes++ != p->wait_at) return;
         p->waits = write_made(r, o, path, &p->waiting);
         if (!r->apart.on) (void)stop(r);
-    } else if (p->waits && !p->met && p->waiting.global == o->global && strcmp(p->waiting.path, path) == 0) {
+    } else if (p->waits && !p->met && p->waiting.global == holder_of(o) && strcmp(p->waiting.path, path) == 0) {
         p->met = write_made(r, o, path, &p->second);
         if (!r->apart.on) (void)stop(r);
     }
@@ -6230,11 +6269,16 @@ static void note_paths(Pair *p, int turn) {
 static bool look_at_turns(Run *r, World *w) {
     Pair *p = r->pair;
     p->inner = -1;
-    if (!begin_run(r) || p->turns < 2) return false;
+    if (!begin_run(r)) {
+        r->cut_short = true;
+        return false;
+    }
+    if (p->turns < 2) return false;
     int turns = p->turns;
     for (int t = 0; t < turns; t++) {
         if (t && !begin_run(r)) return false;
         w->whole[t] = run_whole(r, t, -1, 0);
+        r->cut_short |= !w->whole[t];
         note_paths(p, t);
         w->alone[t] = p->log;
         p->log = NULL;
@@ -6370,7 +6414,9 @@ static void against_each_other(Run *r, Iron_TurnClash **out) {
     r->unsure = r->set_by_hand = false;
     if (run_main(r)) {
         r->trusts = true;
+        r->cut_short = false;
         run_worlds(r, out);
+        r->ended |= !r->cut_short;
         r->trusts = false;
         free_start(r);
     }
@@ -6398,7 +6444,11 @@ static void on_their_own(Run *r, long long *values, Iron_TurnClash **out) {
         int first = (int)arrlen(r->writes);
         r->ways = 0;
         if (!run_turn(r, &values[r->turn])) break;
+        const ptrdiff_t way = arrlen(r->followed) - 1;
         while (other_way(r, arrlen(r->assumed), WAYS_BITS) && run_turn(r, &values[r->turn])) {}
+        bool whole = true;
+        for (ptrdiff_t i = way; i < arrlen(r->followed); i++) whole &= r->followed[i].whole;
+        r->ended |= whole;
         for (ptrdiff_t i = first; i < arrlen(r->writes); i++) {
             const Write *w = &r->writes[i];
             ptrdiff_t at = shgeti(last, w->path);
@@ -6415,18 +6465,20 @@ static void on_their_own(Run *r, long long *values, Iron_TurnClash **out) {
             }
         }
     }
+    r->ended |= r->turn < 2 && r->counted;
     shfree(last);
     arrfree(next);
 }
 
-void iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_ForStmt *loop,
-                          Iron_Arena *arena, Iron_TurnClash **out) {
-    if (!loop || !loop->body || !loop->iterable) return;
+bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_ForStmt *loop,
+                          Iron_Arena *arena, Iron_TurnClash **out, const Iron_Node ***quiet) {
+    if (!loop || !loop->body || !loop->iterable) return false;
     Run r;
     memset(&r, 0, sizeof(r));
     r.table = table;
     r.program = program;
     r.loop = loop;
+    r.quiet = quiet;
     r.arena = arena;
     r.blocks = iron_borrow_operand_any_blocks();
     r.steps_max = STEPS_TURN;
@@ -6466,6 +6518,7 @@ void iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     arrfree(r.held);
     arrfree(r.taken);
     arrfree(r.used);
+    return r.ended;
 }
 
 typedef struct { const Iron_BorrowSummaries *table; const Iron_Program *program; uint64_t h; } HashLoops;
@@ -6475,7 +6528,10 @@ static bool hash_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind != IRON_NODE_FOR || !((const Iron_ForStmt *)n)->is_parallel) return true;
     Iron_Arena scratch = iron_arena_create(8192);
     Iron_TurnClash *found = NULL;
-    iron_borrow_turn_run(h->table, h->program, (const Iron_ForStmt *)n, &scratch, &found);
+    const Iron_Node **quiet = NULL;
+    h->h = hash_u64(h->h, iron_borrow_turn_run(h->table, h->program, (const Iron_ForStmt *)n, &scratch, &found, &quiet));
+    for (ptrdiff_t i = 0; i < arrlen(quiet); i++) h->h = hash_u64(hash_u64(h->h, quiet[i]->span.line), quiet[i]->span.col);
+    arrfree(quiet);
     h->h = hash_u64(h->h, (uint64_t)arrlen(found));
     for (ptrdiff_t i = 0; i < arrlen(found); i++) {
         h->h = hash_str(hash_str(h->h, found[i].name), found[i].place);

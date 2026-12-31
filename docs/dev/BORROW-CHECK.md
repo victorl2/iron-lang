@@ -4004,6 +4004,31 @@ that was read out of an unnamed value, at an unnamed list that is lent to a
 view (#2705), at a `nocopy` element read out of one (#2543), and at a lambda
 with two captured values that have a block.
 
+**What a value from outside the loop has a handle to (#4129).** Every turn that
+copies `m`, a local or a parameter of the function around the loop, comes to the
+objects behind the handles in `m`, as it does to those of a global, and a `copy`
+or a `drop` block may write them where the text of the loop shows no write. They
+are places with an owner too (`Obj.outer`, beside `Obj.global`): by the name
+that leads there (`m[0].p.n`) when a turn is followed on its own, and by the
+objects that `main` made when it is followed to the loop (`name_behind`). Two
+turns that write one are `E0379`, since no global is involved. Only what lies
+behind a handle is named: the value itself is a turn's to read (`E0208`).
+
+What the value holds may not be known, as with `m: [W]` that is a parameter: the
+turn is left at a list that may be empty. `turn_outer_copies` (borrow_threads.c)
+runs when no turn could be followed to its end, and takes the block from its
+summary: a copy of
+a part of `m` that is the same in every turn, which each turn comes to where no
+lock can order it (`IRON_OPEN_ALWAYS`), and a block with `shared_writes` that
+takes no lock and puts no other handle there (`moves`). For a `drop` block the
+loop has no lock at all and the copy is a `val`, since where the copy ends, and
+with which handle, is not looked up. A copy whose block was followed and did
+nothing (`Run.quiet`) is left out. So the facts
+about handles are inferred for each program with such a block
+(`iron_borrow_handles_matter`), also when no global has a handle.
+`turn_outer_handle_matrix.py` has each kind of value with each way to copy it;
+its `GAPS` are #4135.
+
 *Numbers with a point* (`Val.real`, #3901) are compared as the program does it:
 `index_of`, `contains`, `starts_with`, `ends_with` and `equals` of a view look
 for the same bits, and an answer that differs between `Float` and `Float32` is
