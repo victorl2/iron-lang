@@ -190,6 +190,7 @@ typedef struct {
     int              of_name, of_frame;   /* what a lambda captured: the binding it is a copy of, and its frame (0: none) */
     bool             task;      /* what a task returned is in it, until it is awaited */
     bool             part;      /* a name from outside the loop that is no global, or what lies in its value: no turn writes it (E0208) */
+    bool             picked;    /* a list of parts of what is shared, whose length is not known */
     int              order;     /* of a map or a set, and of a list of its entries: the order they are in has this number (0: none) */
     int              room, head;   /* of a channel: how many it takes; the first one is "[head]", `len` the count */
     const Iron_ListNumber *many;   /* arena: a long list of numbers, `many_count` of them, where it has no slot (#3937) */
@@ -3010,6 +3011,7 @@ static Val run_stage(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_
     apart_end(r, jumbled, &around);
     if (out < 0) return reduce ? so_far : unknown(0);
     r->objs[out].len = count;
+    r->objs[out].picked = filter && count < 0 && counted_by(r, obj) >= 0;
     r->objs[out].jumbled = jumbled && count > 1;
     return (Val){ .kind = V_OBJ, .obj = out };
 }
@@ -3136,6 +3138,7 @@ static Val first_entry(Run *r, int obj, const Iron_Type *type) {
     if (!some) return (Val){ .kind = V_OBJ, .obj = out };
     const Val v = type ? lent_copy(r, slot_get(r, obj, FIRST_ENTRY, type), true) : unknown(0);
     r->objs[out].len = -1;
+    r->objs[out].picked = true;
     arrput(r->objs[out].slots, ((Slot){ "[0]", v }));
     return (Val){ .kind = V_OBJ, .obj = out };
 }
@@ -4481,6 +4484,26 @@ static Keeper kept_by(Run *r, int obj) {
 
 static void end_val(Run *r, const Iron_Node *call, Val v, const Iron_Type *t, int depth);
 
+/* The first element of `obj`, of the type `t`, has ended, and how many end
+ * after it is not known. Each runs the block that this one ran, on what others
+ * have: so what is shared may hold anything by then, as after a lock (take_lock).
+ * Where the block may do more than write there, the turn is left. */
+static void others_end(Run *r, int obj, const Iron_Type *t) {
+    const Iron_Node **run = r->left ? NULL : iron_borrow_operand_blocks_of(t);
+    if (!r->left && (r->joint || r->in_main || r->apart.on || (counted_by(r, obj) < 0 && !r->objs[obj].picked))) (void)stop(r);
+    for (ptrdiff_t i = 0; !r->left && i < arrlen(run); i++) {
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(r->table, run[i]);
+        if (!s || !s->steady || s->locks || s->by_hand || s->touches_guarded || s->writes_globals || s->incomplete || s->runs_unknown ||
+            s->unfollowed_call || s->calls_foreign || s->written_global_count > 0 || s->changed_global_count > 0)
+            (void)stop(r);
+    }
+    for (ptrdiff_t i = 0; !r->left && i < arrlen(r->objs); i++) {
+        if (r->objs[i].shared ? r->objs[i].lost || stays(r, (int)i) : !r->objs[i].given) continue;
+        arrsetlen(r->objs[i].slots, 0);
+        r->objs[i].lost = true;
+    }
+}
+
 /* A slot of an object that ends: what it had is taken out, and ends. */
 static void end_slot(Run *r, const Iron_Node *call, int obj, const char *name, const Iron_Type *t, int depth) {
     if (r->left || !runs_blocks(r, t)) return;
@@ -4550,7 +4573,7 @@ static void end_object(Run *r, const Iron_Node *call, int obj, const Iron_Type *
         if (len < 0 && !r->left && !t->array.is_unordered && t->array.elem && t->array.elem->kind != IRON_TYPE_INTERFACE) {
             if (has_element(r, obj, 0)) {
                 end_slot(r, call, obj, "[0]", t->array.elem, depth);
-                (void)stop(r);   /* (nor how many there are) */
+                others_end(r, obj, t->array.elem);
             }
         } else if (len < 0 || t->array.is_unordered) {
             (void)stop(r);
@@ -4588,7 +4611,7 @@ static void end_object(Run *r, const Iron_Node *call, int obj, const Iron_Type *
     } else if (is_table(t) && !r->left && t->object.elem2 && is_open(r, obj)) {
         if (has_entry(r, obj)) {
             end_slot(r, call, obj, FIRST_ENTRY, t->object.elem2, depth);
-            (void)stop(r);
+            others_end(r, obj, t->object.elem2);
         }
     } else if (is_table(t)) {
         int at[3] = { 0, 1, 2 }, count = (int)arrlen(r->objs[obj].slots);

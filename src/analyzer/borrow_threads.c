@@ -7155,9 +7155,17 @@ static const Iron_Node *copied_place(const Iron_Node *n) {
     }
     if (n->kind != IRON_NODE_METHOD_CALL) return n;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
-    if (mc->method && strcmp(mc->method, "copy") == 0) return mc->object;
+    if (mc->method && (strcmp(mc->method, "copy") == 0 || strcmp(mc->method, "values") == 0)) return mc->object;
     /* `get`: of a key or a number that is the same in every turn. */
     return mc->arg_count == 1 && same_in_every_turn(mc->args[0]) ? mc->object : NULL;
+}
+
+/* `values()` of a map, which copies each of them. */
+static bool copies_values(const Iron_Node *n) {
+    const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    const Iron_Type *t = mc && mc->object && mc->arg_count == 0 && mc->method && strcmp(mc->method, "values") == 0
+                             ? iron_receiver_type(((const Iron_ExprNode *)mc->object)->resolved_type) : NULL;
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.elem2 && iron_builtin_receiver_use(t, "values") != IRON_RECEIVER_UNKNOWN;
 }
 
 static bool outer_copy_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -7169,7 +7177,7 @@ static bool outer_copy_visit(Iron_Visitor *v, Iron_Node *n) {
     const Iron_Node **blocks = NULL;
     iron_borrow_shown_blocks_at(n, c->block_reads, &blocks);
     for (ptrdiff_t i = 0; !o->at && i < arrlen(blocks); i++) {
-        if (blocks[i] == c->fn->decl || blocks[i]->kind != IRON_NODE_METHOD_DECL || !iron_borrow_copied_at(n, c->block_reads)) continue;
+        if (blocks[i] == c->fn->decl || blocks[i]->kind != IRON_NODE_METHOD_DECL || !(iron_borrow_copied_at(n, c->block_reads) || copies_values(n))) continue;
         if (((const Iron_MethodDecl *)blocks[i])->is_drop && (n != o->named || iron_lock_places_any(o->places))) continue;
         const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, blocks[i]);
         const Iron_BorrowParamSummary *self = s && s->has_self ? iron_borrow_summary_param(s, 0) : NULL;
