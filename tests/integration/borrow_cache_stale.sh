@@ -637,6 +637,43 @@ grep -q 'E0377' plain.txt || { cat plain.txt; fail "ended: uncached, no E0377"; 
 "${IRON}" check > warm.txt 2>&1 && fail "ended: a warm cache accepted"
 cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "ended: warm and uncached differ"; }
 
+# ── An object that implements an interface gets a function in it (#4122) ───
+# `t` gives a lambda to `appi`, whose result is a `Step`. While no `Step` can
+# hold the lambda, the result holds what the lambda returns; `D` is not named
+# in `t`.
+wrapped_with() {   # $1: the type of `D.f`
+    cat > src/main.iron <<IRON
+interface Step { readonly func run() -> Int }
+object D impl Step {
+    val f: $1
+    readonly func run() -> Int { return 1 }
+}
+object C impl Step {
+    val n: Int
+    readonly func run() -> Int { return self.n }
+}
+object H {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+func direct(p: *H) -> *H { return p }
+func appi(f: func() -> Step) -> Step { return f() }
+func t() -> Step {
+    val l = H(3)
+    val r = direct(l)
+    return appi(func() -> Step { return C(r.n) })
+}
+func main() { println("{t().run()}") }
+IRON
+}
+wrapped_with "Int"
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "wrapped: the first program was rejected"; }
+wrapped_with "func() -> Int"
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "wrapped: uncached, accepted"
+grep -q 'E0376' plain.txt || { cat plain.txt; fail "wrapped: uncached, no E0376"; }
+"${IRON}" check > warm.txt 2>&1 && fail "wrapped: a warm cache accepted"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "wrapped: warm and uncached differ"; }
+
 # ── Only the command line changes ─────────────────────────────────────────
 # The program is accepted with the checker off, and has an error with it on.
 ended_with "impl Step "

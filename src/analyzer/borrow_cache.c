@@ -2,6 +2,7 @@
  * cache (#959). See borrow_cache.h for what a key covers and why. */
 #include "analyzer/borrow_turn_run.h"
 #include "analyzer/borrow_cache.h"
+#include "analyzer/borrow_loans.h"
 #include "analyzer/channel_methods.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_summary.h"
@@ -839,6 +840,8 @@ static uint64_t type_sig(Iron_BorrowKeys *k, const Iron_Type *t, int depth) {
         case IRON_TYPE_INTERFACE:
             h = mix(h, t->interface.decl && t->interface.decl->is_threadsafe);
             h = mix_str(h, t->interface.decl ? t->interface.decl->name : NULL);
+            /* (Decided by the objects that implement it, #4122.) */
+            h = mix(h, k->program && iron_borrow_interface_holds_function(k->program, t));
             break;
         case IRON_TYPE_GENERIC_PARAM:
             h = mix(h, t->generic_param.is_threadsafe);

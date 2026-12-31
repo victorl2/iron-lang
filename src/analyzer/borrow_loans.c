@@ -244,7 +244,7 @@ typedef struct {
     int                 bound_steps; /* how many bodies run_bound_lambda has read */
     int                *cells;       /* stb_ds: the `var`s the function's lambdas capture */
     int                 cells_read;  /* 0 not read, 1 no lambda stores a pointer, 2 one may */
-    int                 iface_fns;   /* implementor_holds_function: 0 not asked, 1 no, 2 yes */
+    const char        **ifaces_asked; /* stb_ds: implementor_holds_function */
     struct { const Iron_Node *key; BoundRun value; } *bound_runs; /* inferring */
     const Iron_Node   **running;     /* inferring: the bound lambdas being followed */
     NodeSet            *copy_addr;   /* `&x` in a lambda that captured `x` by value */
@@ -662,7 +662,7 @@ typedef struct HeldType {
     const struct HeldType *outer;
 } HeldType;
 
-static bool implementor_holds_function(Loans *c);
+static bool implementor_holds_function(Loans *c, const char *name);
 
 /* `fns`: only a function value counts, and what may be one (a `T`). */
 static bool may_hold_in(const Iron_Type *t, const HeldType *outer, int depth, Loans *fns) {
@@ -672,7 +672,7 @@ static bool may_hold_in(const Iron_Type *t, const HeldType *outer, int depth, Lo
         case IRON_TYPE_PTR:
             return !fns || may_hold_in(t->ptr.pointee, outer, depth + 1, fns);
         case IRON_TYPE_INTERFACE:
-            return !fns || implementor_holds_function(fns);
+            return !fns || implementor_holds_function(fns, t->interface.decl ? t->interface.decl->name : NULL);
         case IRON_TYPE_VIEW: case IRON_TYPE_FUNC: case IRON_TYPE_GENERIC_PARAM:
             return true;
         case IRON_TYPE_NULLABLE: return may_hold_in(t->nullable.inner, outer, depth, fns);
@@ -722,29 +722,48 @@ static bool may_hold_in(const Iron_Type *t, const HeldType *outer, int depth, Lo
     return false;
 }
 
-/* May an object that implements an interface hold a function value? */
-static bool implementor_holds_function(Loans *c) {
-    if (c->iface_fns) return c->iface_fns == 2;
-    c->iface_fns = 1;   /* (an interface in an implementor asks this again) */
-    int total = c->program ? c->program->decl_count + c->program->prelude_decl_count : 0;
-    bool found = !c->program;
-    for (int i = 0; i < total && !found; i++) {
+/* May a value of the interface `name` be an object that holds a function
+ * value? Each interface on the way is asked once: a second time adds
+ * nothing. An object that extends another counts for every interface. */
+static bool implementor_holds_function(Loans *c, const char *name) {
+    if (!name || !c->program) return true;
+    for (int i = 0; i < (int)arrlen(c->ifaces_asked); i++)
+        if (strcmp(c->ifaces_asked[i], name) == 0) return false;
+    arrput(c->ifaces_asked, name);
+    int total = c->program->decl_count + c->program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
         const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)c->program->decls[i];
-        if (!od || od->kind != IRON_NODE_OBJECT_DECL || (!od->implements_names && od->implements_count == 0 && od->patch_implements_count == 0 &&
-             !od->extends_name))
-            continue;
-        for (int k = 0; k < od->field_count && !found; k++) {
+        if (!od || od->kind != IRON_NODE_OBJECT_DECL) continue;
+        bool one = od->extends_name != NULL;
+        for (int k = 0; !one && od->implements_names && k < od->implements_count; k++) {
+            /* (`Src` for an instance of a generic `Src[T]` as well.) */
+            const char *n = od->implements_names[k];
+            size_t len = n ? strlen(n) : 0, own = strlen(name);
+            one = n && strncmp(n, name, len < own ? len : own) == 0;
+        }
+        for (int k = 0; one && k < od->field_count; k++) {
             const Iron_Field *fd = (const Iron_Field *)od->fields[k];
             if (!fd || fd->kind != IRON_NODE_FIELD) continue;
             const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
-            found = !ft || may_hold_in(ft, NULL, 0, c);
+            if (!ft || may_hold_in(ft, NULL, 0, c)) return true;
         }
     }
-    c->iface_fns = found ? 2 : 1;
-    return found;
+    return false;
 }
 
-static bool may_hold_function(Loans *c, const Iron_Type *t) { return !t || may_hold_in(t, NULL, 0, c); }
+static bool may_hold_function(Loans *c, const Iron_Type *t) {
+    arrsetlen(c->ifaces_asked, 0);
+    return !t || may_hold_in(t, NULL, 0, c);
+}
+
+bool iron_borrow_interface_holds_function(Iron_Program *program, const Iron_Type *iface) {
+    Loans c;
+    memset(&c, 0, sizeof(c));
+    c.program = program;
+    bool holds = may_hold_function(&c, iface);
+    arrfree(c.ifaces_asked);
+    return holds;
+}
 
 static bool may_hold_borrow(const Iron_Type *t) { return may_hold_in(t, NULL, 0, NULL); }
 
@@ -6555,6 +6574,7 @@ static void loans_free(Loans *c) {
     hmfree(c->arg_lambdas);
     arrfree(c->running);
     arrfree(c->cells);
+    arrfree(c->ifaces_asked);
     hmfree(c->param_lambda);
     hmfree(c->bound_runs);
     hmfree(c->kept_calls);

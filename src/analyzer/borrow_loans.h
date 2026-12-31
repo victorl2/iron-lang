@@ -75,6 +75,12 @@ bool iron_loan_rc_factory(const Iron_BorrowSummaries *table, const Iron_Node *va
 /* The argument index that stands for the receiver of a method call. */
 #define IRON_LOAN_RECEIVER (-1)
 
+/* May a value of the interface type `iface` hold a function value, in an
+ * object that implements it? What the result of a call that is given a lambda
+ * holds depends on it (#4122), and the calling function names no such object:
+ * it is in the key of a cached result (type_sig). */
+bool iron_borrow_interface_holds_function(Iron_Program *program, const struct Iron_Type *iface);
+
 /* Infers the summary of one function or method from its body, with its
  * parameters as origins, and joins what it finds into the function's entry
  * of `summaries`, reading the entries of its callees. Reports nothing.
