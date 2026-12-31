@@ -12873,7 +12873,8 @@ or copy per iteration. The rule, in `borrow_structural.c`:
   steps up to the last element of a growable list, and a change behind a
   second one (`for g in gs { gs[0].rows[1].name = n }`) is no hit, since
   `g` copied the header of `rows` and the loop reads nothing behind it
-  without an index of its own. Fixed arrays are stored in place and do
+  without an index of its own (`tests/integration/loop_row_cell` runs every
+  kind of cell under valgrind, #2331). Fixed arrays are stored in place and do
   count. A write of a number, a Bool or a plain enum is no hit.
 - **A fixed array or a bounded vector.** A loop over one whose elements
   own memory starts a hold too (`Hold.fixed`), hit by the same element
