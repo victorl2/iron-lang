@@ -81,8 +81,11 @@
 enum {
     TURNS_MAX = 64,      /* turns that are followed */
     WAYS_BITS = 3,       /* the first conditions that are taken both ways */
+    ASSUMED_MAX = 32,    /* answers of a way that are weighed against those of another turn */
+    WAYS_DEEP = 7,       /* the same in a second reading, when a turn asked more and nothing was found */
     STEPS_TURN = 4000,   /* nodes looked at in one turn, and for the loop */
     STEPS_LOOP = 60000,
+    STEPS_DEEP = 150000, /* and for the loop in a second reading */
     CALLS_MAX = 48,      /* calls inside each other */
     ROUNDS_MAX = 24,     /* of a loop that nothing says the end of */
     LOCKS_MAX = 256,     /* taken by one turn */
@@ -136,6 +139,8 @@ typedef struct {
     bool             raw;       /* V_UNKNOWN: what a place held before the loop, and not computed */
     bool             drawn;     /* V_UNKNOWN: computed from what a clock or a random number was, which each turn asks for itself (read_out_of) */
     uint64_t         mask;      /* V_UNKNOWN: the places it was computed from, a bit for each; 0: any */
+    uint64_t         from;      /* V_UNKNOWN: it is `n` more than the `Int` with this name (0: not told), ... */
+    bool             from_raw;  /* ... which is `raw` */
     const Iron_Node *func;
     int              frame;     /* V_FUNC, a lambda: the frame it was written in */
     int              own;       /* V_FUNC, a lambda: the object that has the copies of what it captured which their `copy` blocks changed, plus one (0: none) */
@@ -195,6 +200,7 @@ typedef struct {
     bool             task;      /* what a task returned is in it, until it is awaited */
     bool             part;      /* a name from outside the loop that is no global, or what lies in its value: no turn writes it (E0208) */
     bool             picked;    /* a list of parts of what is shared, whose length is not known */
+    uint64_t         as_many;   /* ... the name of that length; 0: not told */
     int              order;     /* of a map or a set, and of a list of its entries: the order they are in has this number (0: none) */
     int              room, head;   /* of a channel: how many it takes; the first one is "[head]", `len` the count */
     const Iron_ListNumber *many;   /* arena: a long list of numbers, `many_count` of them, where it has no slot (#3937) */
@@ -292,6 +298,9 @@ typedef struct {
     int              held_count, taken_count;
     const char      *global_name;
     int              turn, way;   /* `way`: of Run.followed */
+    uint64_t         turns_of;    /* there are more than `turns_over` of what has this name, since there is this turn; 0: nothing says so */
+    long long        turns_over;
+    uint64_t         turns_mask;  /* the places that the number of turns was computed from */
     int              times;       /* on this way; the rest is of the first */
     Assumed         *assumed;   /* arena */
     int              assumed_count;
@@ -299,7 +308,7 @@ typedef struct {
 
 /* One way of a turn: its writes, and whether it was followed to the end with
  * every condition of it taken the other way too. */
-typedef struct { int turn, first, end; bool whole, empty, absent, tired; } Way;   /* `empty`: a value held nothing (holds_some); `absent`: one was null; `tired`: it was left for its length alone */
+typedef struct { int turn, first, end; bool whole, empty, absent, tired; Assumed *assumed; int assumed_count; } Way;   /* `empty`: a value held nothing (holds_some); `absent`: one was null; `tired`: it was left for its length alone */
 
 /* What a global was declared with: a value of Run.made. */
 typedef struct { const Iron_Node *decl; const char *name; bool known, busy; Val v; } Declared;
@@ -390,7 +399,11 @@ typedef struct {
     int                         turn;
     uint64_t                    turns_of;   /* what says how many turns there are, when it is not known: */
     long long                   turns_over; /* more than this, since this turn is run */
+    uint64_t                    turns_mask; /* mask_of() that number */
     int                         ways;       /* how the first conditions are taken, a bit each */
+    int                         bits;       /* how many of them are: WAYS_BITS or WAYS_DEEP */
+    bool                        deep;       /* the second reading of the loop: it asks more, and weighs sums (Val.from) */
+    bool                        asks_more;  /* the first one was left at what the second one follows */
     int                         frame_ids, orders;
     PathName                   *asked_for;  /* stb_ds: elements and entries that a turn named, of values that are not known */
     bool                        walks;      /* has_element is asked for a copy or an end of all, and not of the one that the program reads */
@@ -446,6 +459,32 @@ static Val computed(uint64_t key, Val a, Val b) {
     v.mask = mask_of(a) | mask_of(b);
     v.drawn = a.drawn || b.drawn;
     return v;
+}
+
+/* Is it a number with a name, and nothing else that is told of it? */
+static bool is_named_number(Val v) { return v.kind == V_UNKNOWN && v.key && !v.literal && !v.real && !v.negated && !v.capped; }
+
+/* `x + by`: `by` is added to what `x` was computed from by adding. */
+static bool added(Val x, long long by, Val *out) {
+    long long n;
+    if (!is_named_number(x) || __builtin_add_overflow(x.from ? x.n : 0, by, &n)) return false;
+    const uint64_t from = x.from ? x.from : x.key;
+    const bool raw = x.from ? x.from_raw : x.raw;
+    Val v = unknown(n ? name_of(61, from, (uint64_t)n) : from);
+    v.mask = mask_of(x);
+    v.drawn = x.drawn;
+    v.raw = !n && raw;
+    if (n) v.from = from, v.n = n, v.from_raw = raw;
+    *out = v;
+    return true;
+}
+
+/* The same in the first reading: only that it is a sum is kept. */
+static Val as_computed(Val sum, uint64_t key) {
+    sum.key = key;
+    sum.raw = false;
+    sum.from = key;
+    return sum;
 }
 static Val number(long long n) { return (Val){ .kind = V_INT, .n = n }; }
 static Val truth_of(bool b) { return (Val){ .kind = V_BOOL, .n = b }; }
@@ -1794,15 +1833,22 @@ static void pair_wrote(Run *r, const Obj *o, const char *path);
 /* Whose name every turn comes to the object by; NULL: a turn made it. */
 static const Iron_Node *holder_of(const Obj *o) { return o->global ? o->global : o->outer; }
 
+/* What this way of the turn assumed until now. */
+static Assumed *keep_assumed(Run *r) {
+    const size_t count = arrlenu(r->assumed), bytes = (count + 1) * sizeof(Assumed);
+    Assumed *all = iron_arena_alloc(r->arena, bytes, _Alignof(Assumed));
+    if (!all) return NULL;
+    memset(all, 0, bytes);
+    for (size_t i = 0; i < count; i++) all[i] = r->assumed[i];
+    return all;
+}
+
 static bool write_made(Run *r, const Obj *o, const char *path, Write *w) {
     *w = (Write){ .path = path, .global = holder_of(o), .call = r->call, .callee = r->callee, .global_name = o->global_name,
-                  .times = 1, .turn = r->turn, .way = (int)arrlen(r->followed), .assumed_count = (int)arrlen(r->assumed) };
-    size_t bytes = (size_t)(w->assumed_count + 1) * sizeof(Assumed);
-    w->assumed = iron_arena_alloc(r->arena, bytes, _Alignof(Assumed));
-    if (!w->assumed) return false;
-    memset(w->assumed, 0, bytes);
-    for (int i = 0; i < w->assumed_count; i++) w->assumed[i] = r->assumed[i];
-    return keep_locks(r, w);
+                  .times = 1, .turn = r->turn, .way = (int)arrlen(r->followed),
+                  .turns_of = r->turns_of, .turns_over = r->turns_over, .turns_mask = r->turns_mask, .assumed_count = (int)arrlen(r->assumed) };
+    w->assumed = keep_assumed(r);
+    return w->assumed && keep_locks(r, w);
 }
 
 /* A write of the slot, or of all of the object (NULL). */
@@ -1881,11 +1927,35 @@ static bool is_free(const Run *r, About of) {
     return true;
 }
 
+static bool has_assumed(const Run *r, uint64_t key) {
+    for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++)
+        if (r->assumed[i].key == key) return true;
+    return false;
+}
+
+/* The turn goes by what was answered about `of`, also where another turn was
+ * the one that asked. */
+static void knows_of(Run *r, uint64_t of) {
+    for (ptrdiff_t i = 0; i < arrlen(r->world); i++)
+        if (r->world[i].ask != ASK_YES && r->world[i].of == of && !has_assumed(r, r->world[i].key)) arrput(r->assumed, r->world[i]);
+}
+
 /* A question about a value that is not known: the answer that this way of
  * the turn assumes. `of` and `n`: the value and the constant it is held
  * against, for one that is no ASK_YES. */
 static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long n, About place) {
+    const bool own = !key && r->deep && !r->worlds && !r->left && !r->declaring && !r->in_main;
+    if (own) {
+        /* What others left there, under a lock: the turn finds the one or the
+         * other, and no other turn knows which. What it writes after that is
+         * held against nothing, but the ways are followed to their end. */
+        key = name_of(62, (uint64_t)r->turn + 1, (uint64_t)arrlen(r->assumed) + 1);
+        ask = ASK_YES;
+        of = 0, n = 0;
+        place = about_place(key);
+    }
     if (!key || r->left || r->declaring || r->in_main) {
+        r->asks_more |= !key && !r->worlds;
         (void)stop(r);
         return false;
     }
@@ -1898,11 +1968,14 @@ static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long 
         }
     bool ends = n == LLONG_MIN || n == LLONG_MAX;
     int known = ask == ASK_YES || ends ? -1 : settled(r, of, ask, n);
-    if (known >= 0) return known;
+    if (known >= 0) {
+        if (r->deep && r->worlds) knows_of(r, of);
+        return known;
+    }
     r->asks = true;
     r->unsaid |= !r->content;
     ptrdiff_t k = r->worlds ? arrlen(r->world) : arrlen(r->assumed);
-    int bits = r->worlds ? WORLD_BITS : WAYS_BITS;
+    int bits = r->worlds ? WORLD_BITS : r->bits;
     if (r->worlds && (k >= bits || !is_free(r, place))) {
         (void)stop(r);
         return false;
@@ -1919,6 +1992,7 @@ static bool assume_of(Run *r, uint64_t key, AskKind ask, uint64_t of, long long 
     a.content = r->content;
     a.there = r->there;
     a.value = k >= bits || !((r->ways >> k) & 1);
+    r->asks_more |= k >= bits;
     arrput(r->assumed, a);
     if (r->worlds) arrput(r->world, a);
     return a.value;
@@ -1975,6 +2049,16 @@ static Val length_of(const Run *r, int obj) { return datum(name_of(10, hash_str(
 /* Has the list, whose length is not known, an element with this number? */
 static bool has_element(Run *r, int obj, long long k) {
     if ((k == 0 || r->objs[obj].picked) && slot_in(r, obj, element_name(r, k))) return true;
+    const uint64_t as_many = r->objs[obj].picked ? r->objs[obj].as_many : 0;
+    if (as_many) {
+        /* A map has the entries that are named here, and it may be others. What
+         * is in those is not known: that way is left for its length alone. */
+        if (holds(r, compute(r, IRON_TOK_LESS, number(k), datum(as_many), NULL)) && !r->left) {
+            r->tired = true;
+            (void)stop(r);
+        }
+        return false;
+    }
     const int of = counted_by(r, obj);
     if (of < 0) {
         (void)stop(r);
@@ -2202,7 +2286,7 @@ typedef struct {
     Lock *held, *taken, *others;
     Deferred *defers;
     int turn, steps, depth, how, bound_at, held_before;
-    uint64_t turns_of;
+    uint64_t turns_of, turns_mask;
     long long turns_over;
     int task_objs, oldest, own_from, readings;
     const Iron_Type *gives;
@@ -2221,7 +2305,7 @@ static int loop_env(const Run *r) { return r->start.known ? r->start.env : -1; }
 /* Puts the turn aside, for another one or for an initializer. */
 static TurnState turn_aside(Run *r, int below) {
     TurnState t = { r->bindings, r->frames, r->assumed, r->held, r->taken, r->others, r->defers,
-                    r->turn, r->steps, r->depth, r->how, r->bound_at, r->held_before, r->turns_of, r->turns_over,
+                    r->turn, r->steps, r->depth, r->how, r->bound_at, r->held_before, r->turns_of, r->turns_mask, r->turns_over,
                     r->task_objs, r->oldest, r->own_from, r->readings, r->gives, r->gave, r->closures, r->left, r->tried,
                     r->apart, r->ends, r->temps, r->redone, r->call, r->callee, r->result, r->bound };
     r->ends = NULL;
@@ -2238,7 +2322,7 @@ static TurnState turn_aside(Run *r, int below) {
     r->gives = NULL;
     r->gave = r->closures = r->left = r->tried = false;
     r->call = r->callee = NULL;
-    r->turns_of = 0;
+    r->turns_of = r->turns_mask = 0;
     arrput(r->frames, ((Frame){ .first = 0, .id = ++r->frame_ids, .below = below, .temps = (int)arrlen(r->temps) }));
     return t;
 }
@@ -2261,7 +2345,7 @@ static void turn_back(Run *r, const TurnState *t) {
     r->held = t->held, r->taken = t->taken, r->others = t->others, r->defers = t->defers;
     r->turn = t->turn, r->steps = t->steps, r->depth = t->depth;
     r->how = t->how, r->bound_at = t->bound_at, r->held_before = t->held_before;
-    r->turns_of = t->turns_of, r->turns_over = t->turns_over;
+    r->turns_of = t->turns_of, r->turns_mask = t->turns_mask, r->turns_over = t->turns_over;
     r->gave = t->gave, r->closures = t->closures, r->left = t->left, r->tried = t->tried;
     r->call = t->call, r->callee = t->callee, r->result = t->result, r->bound = t->bound;
 }
@@ -2671,17 +2755,38 @@ static Val compute(Run *r, int op, Val a, Val b, const Iron_Type *type) {
         const char *x = text_of(r, a, NULL, 0), *y = text_of(r, b, NULL, 0);
         if (x && y) return written(r, joined(r, x, y), strlen(x) + strlen(y));
     }
+    Val sum;
+    if (type && type->kind == IRON_TYPE_INT && ((op == IRON_TOK_PLUS && b.kind == V_INT && added(a, b.n, &sum)) || (op == IRON_TOK_PLUS && a.kind == V_INT && added(b, a.n, &sum)) ||
+                                                (op == IRON_TOK_MINUS && b.kind == V_INT && b.n > LLONG_MIN && added(a, -b.n, &sum))))
+        return r->deep ? sum : as_computed(sum, name_of(100 + (uint64_t)op, asked_key(r, a), asked_key(r, b)));
+    /* Two that are so much more than the same number. */
+    if (r->deep && (op == IRON_TOK_EQUALS || op == IRON_TOK_LESS) && (a.from || b.from) && is_named_number(a) && is_named_number(b) &&
+        (a.from ? a.from : a.key) == (b.from ? b.from : b.key)) {
+        const long long x = a.from ? a.n : 0, y = b.from ? b.n : 0;
+        return truth_of(op == IRON_TOK_EQUALS ? x == y : x < y);
+    }
     /* Two strings or two numbers as they are written. */
     int told = op == IRON_TOK_EQUALS || op == IRON_TOK_LESS ? compared(a, b, op == IRON_TOK_LESS) : -1;
     if (told >= 0) return truth_of(told);
     if (op == IRON_TOK_EQUALS || op == IRON_TOK_LESS) {
         bool swap = a.kind == V_INT || a.literal;
         Val of = swap ? b : a, c = swap ? a : b;
+        About place = about(of);
+        long long less;
+        r->asks_more |= of.from && !r->deep;
+        if (r->deep && of.from && c.kind == V_INT && !__builtin_sub_overflow(c.n, of.n, &less) && less > LLONG_MIN && less < LLONG_MAX) {
+            /* `x + 1 < 3` is `x < 2` */
+            place = (About){ of.from, mask_of(of), of.from_raw };
+            of = unknown(of.from);
+            c = number(less);
+            a = swap ? c : of;
+            b = swap ? of : c;
+        }
         uint64_t key = name_of(100 + (uint64_t)op, asked_key(r, a), asked_key(r, b));
         if (of.kind == V_UNKNOWN && !of.literal && !of.negated && key &&
             (c.kind == V_INT || (c.literal && !c.real && op == IRON_TOK_EQUALS)))
             return truth_of(assume_of(r, key, op == IRON_TOK_EQUALS ? ASK_EQUAL : swap ? ASK_MORE : ASK_LESS, of.key,
-                                      c.kind == V_INT ? c.n : (long long)(c.key >> 2), about(of)));
+                                      c.kind == V_INT ? c.n : (long long)(c.key >> 2), place));
     }
     return computed(name_of(100 + (uint64_t)op, asked_key(r, a), asked_key(r, b)), a, b);
 }
@@ -3269,7 +3374,7 @@ static uint64_t may_ask(Run *r, uint64_t what, int order, int questions) {
     uint64_t of = name_of(what, name_of(51, (uint64_t)order + 1, 1), r->worlds && !one ? (uint64_t)r->turn + 1 : 1);
     for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++)
         if (r->assumed[i].key == name_of(52, of, 1)) return of;
-    if ((int)(r->worlds ? arrlen(r->world) : arrlen(r->assumed)) + questions > (r->worlds ? WORLD_BITS : WAYS_BITS)) return 0;
+    if ((int)(r->worlds ? arrlen(r->world) : arrlen(r->assumed)) + questions > (r->worlds ? WORLD_BITS : r->bits)) return 0;
     for (int q = 1; r->worlds && q <= questions; q++)
         if (!is_free(r, about_place(name_of(52, of, (uint64_t)q)))) return 0;
     return of;
@@ -3355,8 +3460,10 @@ static Val first_entry(Run *r, int obj, const Iron_Type *type, const Iron_Type *
     const Val v = type ? lent_copy(r, slot_get(r, obj, FIRST_ENTRY, type), true) : unknown(0);
     r->objs[out].len = -1;
     r->objs[out].picked = true;
+    const int counts = counted_by(r, obj);
+    if (counts >= 0) r->objs[out].as_many = length_of(r, counts).key;
     arrput(r->objs[out].slots, ((Slot){ "[0]", v }));
-    const int of = named ? counted_by(r, obj) : -1;
+    const int of = named ? counts : -1;
     r->whole_used = true;
     for (ptrdiff_t i = 0; of >= 0 && i < arrlen(r->asked_for); i++) {
         const PathName is = r->asked_for[i];
@@ -6673,21 +6780,35 @@ static void forget(Run *r) {
     r->result = (Val){ .kind = V_NULL };
     r->left = r->tried = r->closures = r->gave = r->tired = false;
     r->call = r->callee = NULL;
-    r->turns_of = 0;
+    r->turns_of = r->turns_mask = 0;
 }
 
 static void enter_turn(Run *r, const Rounds *q, Val v) {
     bind(r, (const Iron_Node *)r->loop, r->loop->var_name, v);
-    r->turns_of = 0;
+    r->turns_of = r->turns_mask = 0;
     if (q->range && v.kind == V_INT && q->to.kind == V_UNKNOWN && !q->to.negated && v.n < LLONG_MAX) {
         r->turns_of = q->to.key;
         r->turns_over = v.n;
+        if (r->deep && q->to.from) {   /* `range(n - 1)`: that many more of `n` */
+            r->turns_of = __builtin_sub_overflow(v.n, q->to.n, &r->turns_over) ? 0 : q->to.from;
+            if (r->turns_over == LLONG_MAX) r->turns_of = 0;
+        }
     }
+    r->turns_mask = q->range ? mask_of(q->from) | mask_of(q->to) : 0;
+    if (q->range || q->list.kind == V_VIEW || r->objs[q->list.obj].len >= 0) return;
+    const int of = counted_by(r, q->list.obj);
+    if (of < 0) {
+        r->turns_mask = ~(uint64_t)0;
+        return;
+    }
+    r->turns_of = length_of(r, of).key;
+    r->turns_over = r->turn;
+    r->turns_mask = bit_of(r->turns_of);
 }
 
 /* Was each question taken both ways? (What a value holds need not be.) */
-static bool all_asked(const Assumed *a, int count) {
-    for (int i = WAYS_BITS; i < count; i++)
+static bool all_asked(const Run *r, const Assumed *a, int count) {
+    for (int i = r->bits; i < count; i++)
         if (!a[i].content) return false;
     return true;
 }
@@ -6763,7 +6884,7 @@ static bool run_turn(Run *r, long long *value) {
         for (int k = 0; k < r->writes[i].held_count; k++) r->writes[i].held[k].kept = !r->writes[i].held[k].path;
         for (int k = 0; k < r->writes[i].taken_count; k++) r->writes[i].taken[k].kept = !r->writes[i].taken[k].path;
     }
-    arrput(r->followed, ((Way){ r->turn, r->written, (int)arrlen(r->writes), !r->left && all_asked(r->assumed, (int)arrlen(r->assumed)), held_nothing(r->assumed, arrlen(r->assumed)), was_absent(r->assumed, arrlen(r->assumed)), r->left && (r->tired || r->steps > r->steps_max) }));
+    arrput(r->followed, ((Way){ r->turn, r->written, (int)arrlen(r->writes), !r->left && all_asked(r, r->assumed, (int)arrlen(r->assumed)), held_nothing(r->assumed, arrlen(r->assumed)), was_absent(r->assumed, arrlen(r->assumed)), r->left && (r->tired || r->steps > r->steps_max), r->deep ? keep_assumed(r) : NULL, (int)arrlen(r->assumed) }));
     return true;
 }
 
@@ -6785,6 +6906,109 @@ static bool within(const Write *a, const Write *b) {
     return true;
 }
 
+/* Is there a number for which all that the two assumed about it is so? Each
+ * turn that there is says that the loop has more than that many. */
+static bool some_number(const Write *a, const Write *b, uint64_t of) {
+    const Write *both[2] = { a, b };
+    long long low = LLONG_MIN, high = LLONG_MAX;
+    for (int w = 0; w < 2; w++) {
+        if (both[w]->turns_of == of && both[w]->turns_over >= low) low = both[w]->turns_over + 1;
+        for (int i = 0; i < both[w]->assumed_count; i++) {
+            const Assumed *x = &both[w]->assumed[i];
+            if (x->ask == ASK_YES || x->of != of || (x->ask == ASK_EQUAL && !x->value)) continue;
+            /* (n is neither end of the numbers: assume_of) */
+            const long long from = x->ask == ASK_EQUAL ? x->n : x->ask == ASK_LESS ? (x->value ? LLONG_MIN : x->n) : (x->value ? x->n + 1 : LLONG_MIN);
+            const long long to = x->ask == ASK_EQUAL ? x->n : x->ask == ASK_LESS ? (x->value ? x->n - 1 : LLONG_MAX) : (x->value ? LLONG_MAX : x->n);
+            low = from > low ? from : low;
+            high = to < high ? to : high;
+        }
+    }
+    for (bool out = true; out && low <= high;) {
+        out = false;
+        for (int w = 0; w < 2 && !out; w++)
+            for (int i = 0; i < both[w]->assumed_count && !out; i++) {
+                const Assumed *x = &both[w]->assumed[i];
+                out = x->ask == ASK_EQUAL && x->of == of && !x->value && x->n == low;
+            }
+        if (out && low++ == high) return false;
+    }
+    return low <= high;
+}
+
+/* Is the answer `x` of `a` one that the turn of `b` did not give? `if m.len() >
+ * i { val c = m[i] }`: each turn asks something else, about one number, and both
+ * can be so (#4164). That holds for the number itself, and what is so much more
+ * than it (Val.from): of `n * 2` and `n / 2` it is not told which numbers they can
+ * be, nor what they say of `n`. `apart`: the two can never both be right. */
+static bool is_extra(const Assumed *x, const Write *a, const Write *b, bool *apart) {
+    bool number = x->ask != ASK_YES && (a->turns_of == x->of || b->turns_of == x->of), other = false;
+    for (int k = 0; k < b->assumed_count; k++) {
+        const Assumed *y = &b->assumed[k];
+        if (x->key == y->key) {
+            *apart |= x->value != y->value;
+            return false;
+        }
+        if (x->ask != ASK_YES && y->ask != ASK_YES && x->of == y->of) number = true;
+        else other |= (x->mask & y->mask) != 0;
+    }
+    other |= (number && !x->raw) || (a->turns_of != x->of && (a->turns_mask & x->mask)) || (b->turns_of != x->of && (b->turns_mask & x->mask));
+    return other || (!number && !(x->content && x->value));
+}
+
+/* Did the turn of `a` ask something about a number that the other one did not?
+ * The second reading weighs that. */
+static bool asked_else(const Write *a, const Write *b) {
+    for (int i = 0; i < a->assumed_count; i++) {
+        bool same = a->assumed[i].ask == ASK_YES || !a->assumed[i].raw;
+        for (int k = 0; k < b->assumed_count && !same; k++) same = a->assumed[i].key == b->assumed[k].key;
+        if (!same) return true;
+    }
+    return false;
+}
+
+/* Does the turn make the write whatever is so of the answers in `extra`? Each
+ * way of it on which the other ones are the same must come to the place, where no
+ * lock keeps it from the write of the other turn. */
+static bool writes_anyway(const Run *r, const Write *w, const Write *other, const bool *extra) {
+    if (!r->deep || !all_asked(r, w->assumed, w->assumed_count)) return false;
+    for (ptrdiff_t i = 0; i < arrlen(r->followed); i++) {
+        const Way *o = &r->followed[i];
+        bool elsewhere = o->turn != w->turn, comes = false;
+        for (int k = 0; k < w->assumed_count && !elsewhere; k++)
+            for (int q = 0; !extra[k] && q < o->assumed_count; q++)
+                elsewhere |= o->assumed[q].key == w->assumed[k].key && o->assumed[q].value != w->assumed[k].value;
+        for (int k = o->first; k < o->end && !elsewhere && !comes; k++)
+            comes = strcmp(r->writes[k].path, w->path) == 0 && can_meet(&r->writes[k], other);
+        if (!elsewhere && (!comes || !o->assumed)) return false;
+    }
+    return true;
+}
+
+/* Is all that `a` assumed and `b` did not so beside it, or no matter to `a`? */
+static bool agrees(const Run *r, const Write *a, const Write *b) {
+    bool extra[ASSUMED_MAX] = { false }, any = false, apart = false;
+    if (a->assumed_count > ASSUMED_MAX) return false;
+    for (int i = 0; i < a->assumed_count; i++) any |= extra[i] = is_extra(&a->assumed[i], a, b, &apart);
+    return !apart && (!any || writes_anyway(r, a, b, extra));
+}
+
+/* Is there a number for each that either of them asked about? `for i in range(n)
+ * { if n - 1 <= i { ... } }`: that n is 1 is no answer beside turn 1. */
+static bool possible(const Write *a, const Write *b) {
+    for (int w = 0; w < 2; w++) {
+        const Write *of = w ? b : a;
+        for (int i = 0; i < of->assumed_count; i++)
+            if (of->assumed[i].ask != ASK_YES && !some_number(a, b, of->assumed[i].of)) return false;
+    }
+    return true;
+}
+
+/* May what the two assumed be so at once? Where both assumed the same it may,
+ * and where they asked of one number. */
+static bool share_answers(const Run *r, const Write *a, const Write *b) {
+    return possible(a, b) && ((within(a, b) && within(b, a)) || (r->deep && agrees(r, a, b) && agrees(r, b, a)));
+}
+
 /* How often the way writes the place. */
 static int writes_in(const Run *r, const Way *w, const char *path) {
     int times = 0;
@@ -6797,7 +7021,7 @@ static int writes_in(const Run *r, const Way *w, const char *path) {
  * every other way it makes it as well, or writes nothing in its stead. */
 static bool only_whether(const Run *r, const Write *w) {
     if (w->assumed_count == 0) return true;
-    if (!all_asked(w->assumed, w->assumed_count)) return false;
+    if (!all_asked(r, w->assumed, w->assumed_count)) return false;
     const bool empty = held_nothing(w->assumed, w->assumed_count);
     const Way *own = &r->followed[w->way];
     for (ptrdiff_t i = 0; i < arrlen(r->followed); i++) {
@@ -6828,7 +7052,7 @@ static bool asks_type(const Write *w) {
 static bool both_happen(const Run *r, const Write *a, const Write *b) {
     if (asks_type(a) || asks_type(b) || in_doubt(r, a) || in_doubt(r, b)) return false;
     if (strcmp(a->path, a->global_name) == 0) return within(a, b) || within(b, a);
-    return within(a, b) && within(b, a) && only_whether(r, a) && only_whether(r, b);
+    return share_answers(r, a, b) && only_whether(r, a) && only_whether(r, b);
 }
 
 /* The place as the message has it. */
@@ -7255,7 +7479,7 @@ static void run_worlds(Run *r, Iron_TurnClash **out) {
             if (!sure && (asks_type(a) || asks_type(b) || may_deny(a->assumed, a->assumed_count) || may_deny(b->assumed, b->assumed_count))) continue;
             if (!sure && holds_one(a->assumed, a->assumed_count) && meets_no_other(all, &all[i], a)) continue;   /* (in_doubt) */
             if (!sure && strcmp(a->path, a->global_name) == 0) sure = within(a, b) || within(b, a);
-            else if (!sure) sure = ended && within(a, b) && within(b, a) && in_no_other_place(all, &all[i], a->turn, a->path) &&
+            else if (!sure) sure = ended && share_answers(r, a, b) && in_no_other_place(all, &all[i], a->turn, a->path) &&
                                    in_no_other_place(all, &all[i], b->turn, b->path);
             if (sure) report(r, a, b, values[a->turn], values[b->turn], out);
         }
@@ -7310,12 +7534,17 @@ static void against_each_other(Run *r, Iron_TurnClash **out) {
 static void on_their_own(Run *r, long long *values, Iron_TurnClash **out) {
     int *next = NULL;        /* stb_ds, beside `writes`: an earlier one of the same place, or -1 */
     PathMap *last = NULL;    /* stb_ds */
-    for (r->turn = 0; r->turn < TURNS_MAX && r->total < STEPS_LOOP; r->turn++) {
+    for (r->turn = 0; r->turn < TURNS_MAX && r->total < (r->deep ? STEPS_DEEP : STEPS_LOOP); r->turn++) {
         int first = (int)arrlen(r->writes);
         r->ways = 0;
         if (!run_turn(r, &values[r->turn])) break;
         const ptrdiff_t way = arrlen(r->followed) - 1;
-        while (other_way(r, arrlen(r->assumed), WAYS_BITS) && run_turn(r, &values[r->turn])) {}
+        bool more = other_way(r, arrlen(r->assumed), r->bits);
+        while (more && (!r->deep || r->total < STEPS_DEEP) && run_turn(r, &values[r->turn])) more = other_way(r, arrlen(r->assumed), r->bits);
+        if (r->deep && more) {   /* what it does on the other ways is not known */
+            arrsetlen(r->writes, first);
+            break;
+        }
         bool whole = true;
         for (ptrdiff_t i = way; i < arrlen(r->followed); i++) whole &= r->followed[i].whole;
         r->ended |= whole;
@@ -7328,8 +7557,12 @@ static void on_their_own(Run *r, long long *values, Iron_TurnClash **out) {
             for (int k = before; k >= 0; k = next[k]) {
                 const Write *o = &r->writes[k];
                 if (o->turn == w->turn || o->global != w->global || strcmp(o->global_name, w->global_name) != 0 ||
-                    !can_meet(o, w) || !both_happen(r, o, w))
+                    !can_meet(o, w))
                     continue;
+                if (!both_happen(r, o, w)) {
+                    r->asks_more |= !r->deep && (asked_else(o, w) || asked_else(w, o));
+                    continue;
+                }
                 report(r, o, w, values[o->turn], values[w->turn], out);
                 break;
             }
@@ -7340,12 +7573,42 @@ static void on_their_own(Run *r, long long *values, Iron_TurnClash **out) {
     arrfree(next);
 }
 
+static void start_over(Run *r) {
+    arrsetlen(r->writes, 0);
+    arrsetlen(r->followed, 0);
+    r->total = 0;
+}
+
+static void each_on_its_own(Run *r, long long *values, Iron_TurnClash **out) {
+    on_their_own(r, values, out);
+    /* A later turn may have asked for an entry of what an earlier one copied. */
+    for (ptrdiff_t named = 0, k = 0; k < 2 && !arrlen(*out) && r->whole_used && arrlen(r->asked_for) > named; k++) {
+        named = arrlen(r->asked_for);
+        start_over(r);
+        on_their_own(r, values, out);
+    }
+}
+
+static void read_deep(Run *r, bool deep) {
+    r->deep = deep;
+    r->bits = deep ? WAYS_DEEP : WAYS_BITS;
+}
+
+/* The turns with one answer for all of them, and in one state. */
+static void together(Run *r, long long *values, Iron_TurnClash **out) {
+    const bool leaves = r->leaves;
+    if (!arrlen(*out) && r->asks) in_every_world(r, values, out);
+    r->leaves = leaves;
+    if (!arrlen(*out) && (leaves || r->asks || r->vague)) against_each_other(r, out);
+}
+
 bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program *program, const Iron_ForStmt *loop,
                           Iron_Arena *arena, Iron_TurnClash **out, const Iron_Node ***quiet) {
     if (!loop || !loop->body || !loop->iterable) return false;
     Run r;
     memset(&r, 0, sizeof(r));
     r.made_of = -1;
+    r.bits = WAYS_BITS;
     r.table = table;
     r.program = program;
     r.loop = loop;
@@ -7355,19 +7618,22 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     r.steps_max = STEPS_TURN;
     r.numbers = NUMBERS_TURNS;
     long long values[TURNS_MAX];
-    on_their_own(&r, values, out);
-    /* A later turn may have asked for an entry of what an earlier one copied. */
-    for (ptrdiff_t named = 0, k = 0; k < 2 && !arrlen(*out) && r.whole_used && arrlen(r.asked_for) > named; k++) {
-        named = arrlen(r.asked_for);
-        arrsetlen(r.writes, 0);
-        arrsetlen(r.followed, 0);
-        r.total = 0;
-        on_their_own(&r, values, out);
+    each_on_its_own(&r, values, out);
+    if (!arrlen(*out) && r.asks_more) {
+        read_deep(&r, true);
+        start_over(&r);
+        each_on_its_own(&r, values, out);
+        read_deep(&r, false);
     }
+    r.asks_more = false;
     bool leaves = r.leaves;
-    if (!arrlen(*out) && r.asks) in_every_world(&r, values, out);
+    together(&r, values, out);
     r.leaves = leaves;
-    if (!arrlen(*out) && (leaves || r.asks || r.vague)) against_each_other(&r, out);
+    if (!arrlen(*out) && r.asks_more) {
+        read_deep(&r, true);
+        together(&r, values, out);
+        read_deep(&r, false);
+    }
     free_start(&r);
     forget(&r);
     for (ptrdiff_t i = 0; i < arrlen(r.made); i++) arrfree(r.made[i].slots);
