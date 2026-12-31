@@ -343,9 +343,11 @@ def example_errors(compiler: Path, work: Path) -> list[str]:
         if result.returncode != 0 or result.stdout != expected:
             errors.append(f"docs/examples/{name}.iron: exit {result.returncode}, printed {result.stdout!r}, "
                           f"the pages show {expected!r}; {result.stderr[-400:]}")
-    others = [(path, path) for path in sorted((REPO / "docs" / "examples").glob("*.iron")) if path.stem not in EXAMPLES]
-    # The site shows a sample as the release tag has it (released_docs.released_sample).
-    for path in sorted((SITE / "content" / "samples").glob("*.iron")):
+    others = []
+    # The site shows a sample, and llms/examples.md an example, as the
+    # release tag has it (released_docs.released_sample).
+    examples = [path for path in sorted((REPO / "docs" / "examples").glob("*.iron")) if path.stem not in EXAMPLES]
+    for path in examples + sorted((SITE / "content" / "samples").glob("*.iron")):
         released = scratch / f"sample_{path.name}"
         released.write_text(released_docs.released_sample(path), encoding="utf-8")
         others.append((path, released))
