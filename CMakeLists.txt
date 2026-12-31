@@ -362,6 +362,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_why.c
     src/analyzer/unused_var.c
     src/analyzer/unread_result.c
+    src/analyzer/no_effect.c
     src/analyzer/unseen_code.c
     src/analyzer/caps.c
     src/analyzer/effects.c

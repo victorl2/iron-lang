@@ -24,6 +24,7 @@
  * Narrowing map: stb_ds hash map from symbol name to narrowed type.
  */
 
+#include "analyzer/no_effect.h"
 #include "analyzer/int_convert.h"
 #include "lir/c_names.h"
 #include "analyzer/channel_methods.h"
@@ -17578,20 +17579,26 @@ static void check_match_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
 
 static void check_stmt_node(TypeCtx *ctx, Iron_Node *node);
 
+/* Has this warning been given for this place? */
+static bool warned_here(const TypeCtx *ctx, int code, Iron_Span span) {
+    for (int i = 0; i < ctx->diags->count; i++) {
+        const Iron_Diagnostic *o = &ctx->diags->items[i];
+        if (o->code == code && o->level == IRON_DIAG_WARNING &&
+            o->span.line == span.line && o->span.col == span.col &&
+            o->span.end_line == span.end_line && o->span.end_col == span.end_col &&
+            (o->span.filename == span.filename ||
+             (o->span.filename && span.filename && strcmp(o->span.filename, span.filename) == 0)))
+            return true;
+    }
+    return false;
+}
+
 /* W0620, once for a place: the body of a generic function is checked once
  * for each instance, and each names another Result. The first one is kept.
  * `fmt` takes the type. */
 static void warn_result_lost(TypeCtx *ctx, Iron_Span span, const char *fmt, const Iron_Type *type,
                              const char *help) {
-    for (int i = 0; i < ctx->diags->count; i++) {
-        const Iron_Diagnostic *o = &ctx->diags->items[i];
-        if (o->code == IRON_WARN_RESULT_DISCARDED && o->level == IRON_DIAG_WARNING &&
-            o->span.line == span.line && o->span.col == span.col &&
-            o->span.end_line == span.end_line && o->span.end_col == span.end_col &&
-            (o->span.filename == span.filename ||
-             (o->span.filename && span.filename && strcmp(o->span.filename, span.filename) == 0)))
-            return;
-    }
+    if (warned_here(ctx, IRON_WARN_RESULT_DISCARDED, span)) return;
     char msg[512];
     snprintf(msg, sizeof(msg), fmt, iron_type_to_string(type, ctx->arena));
     emit_warning(ctx, IRON_WARN_RESULT_DISCARDED, span, msg, help);
@@ -20408,7 +20415,9 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 /* A Result that nothing reads (#2078): the failure it may
                  * carry is lost without a trace. Only Result; `val _ = e`
                  * is the way to drop one on purpose. */
+                int errs_before = ctx->diags->error_count;
                 Iron_Type *st = check_expr(ctx, node);
+                const char *help = NULL, *idle = NULL;
                 if (is_prelude_result(st)) {
                     bool call = node->kind == IRON_NODE_CALL || node->kind == IRON_NODE_METHOD_CALL;
                     warn_result_lost(ctx, node->span,
@@ -20425,6 +20434,11 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     warn_result_lost(ctx, node->span,
                                      "nothing awaits this task, so the '%s' it returns is not used",
                                      st->object.elem, IRON_HELP_TASK_RESULT_LOST);
+                } else if (st && st->kind != IRON_TYPE_ERROR &&
+                           ctx->diags->error_count == errs_before &&
+                           (idle = iron_no_effect_message(node, ctx->arena, &help)) != NULL &&
+                           !warned_here(ctx, IRON_WARN_NO_EFFECT, node->span)) {
+                    emit_warning(ctx, IRON_WARN_NO_EFFECT, node->span, idle, help);
                 }
             }
             if (box_lacks_element(((Iron_ExprNode *)node)->resolved_type, 0))
