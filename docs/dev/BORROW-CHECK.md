@@ -4027,6 +4027,14 @@ anything is no reason to accept the loop. What the program itself asks,
 is null, and that was left with no write until then, as in a long loop that
 takes a lock, is taken to write nothing: `Assumed.there`.)
 
+A condition of the program may say the same in other words, and then "the list is
+empty, and it has an element" is no way that a turn takes. `val n = m.len()` and
+`val none = m == null` before the loop are asked in the turn as what they are
+(`says_how_many`). An answer about something calculated from the length counts
+against the write (`may_deny`), and so does any other question when the turn
+copies the value on both of its ways and holds a lock on one (`in_doubt`):
+`if none { val z = m.copy() } else { val g = GATE.lock(); val z = m.copy() }`.
+
 Of a list there is the element `[0]`, of a map the entry that a loop comes to
 first (`FIRST_ENTRY`), which is the same one for every turn and may have any key.
 `values()`, `filter` and `map` give a list of unknown length that has a first
@@ -4053,7 +4061,8 @@ what may stand around the copy. `turn_unknown_fuzz.py` writes random turns over
 one such value; an interpreter of its own, held against the compiled program,
 says which of them race. Still accepted: a race after a copy whose `copy` block
 did something (the last thing that is followed), one that needs two lengths at
-once, two ways to one entry of a map (`m.get(0)` in one turn, `m.values()` in
+once, one where a flag that nothing relates to `m` chooses between a copy under a
+lock and one without, two ways to one entry of a map (`m.get(0)` in one turn, `m.values()` in
 another), a `copy` block that writes only for some values of what it finds, and
 a copy under a condition after a call of code that is not in view.
 
