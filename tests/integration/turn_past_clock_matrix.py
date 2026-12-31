@@ -130,7 +130,42 @@ BESIDE = {
     "a lock in the block": (LOCKS, N, L, 4, "val c = m.copy()", False),
     "a lock in the block, other": (LOCKS, N, L, 2, "{ val c = m.copy() }\nval d = m.filter(func(w: W) -> Bool { return true })\nval e = b", True),
     "a condition on the entry": (ASKS, N, M, 8, "for (k, v) in m { if v.id == 1 { val c = v } }", True),
+    "a condition on the entry, held": (ASKS, N, M, 8, "val g = GATE.lock()\nfor (k, v) in m { if v.id == 1 { val c = v } }", False),
+    "a condition on the entry, once": (ASKS, N, M, 8, "if i == 3 { for (k, v) in m { if v.id == 1 { val c = v } } }", False),
     "a condition on the element": (ASKS, N, L, 8, "for v in m { if v.id == 1 { val c = v } }", True),
+}
+# Two turns ask different things about one number, a turn asks more than three
+# things, or asks again what others changed under a lock (#4164).
+FILTER, MAYBE = "val d = m.filter(func(w: W) -> Bool { return true })", "if Time.now_ms() %% 2 == 0 {\n    if Time.now_ns() %% 3 == 0 {\n        if Time.now_ms() %% 5 == 0 { %s }\n    }\n}"
+BESIDE.update({
+    "two lengths": (N, N, L, 2, "if m.len() > i { val c = m[i] }\n" + FILTER, True),
+    "two lengths, that asks": (ASKS, N, L, 2, "if m.len() > i { val c = m[i] }\n" + FILTER, True),
+    "two lengths, other": (N, N, M, 2, "if m.len() > i { val c = b }", True),
+    "two lengths plus": (N, N, L, 2, "if m.len() + 1 > i { val c = b }", True),
+    "one length each": (N, N, L, 8, "if m.len() == i { val c = b }", False),
+    "one length each, plus": (N, N, L, 8, "if m.len() + 1 == i { val c = b }", False),
+    "one length each, a span": (N, N, L, 8, "if m.len() > i { if m.len() < i + 2 { val c = b } }", False),
+    "short or long": (N, N, L, 2, "if i == 0 { if m.len() < 4 { val c = b } } else { if m.len() > 3 { val c = b } }", False),
+    "short or long, plus": (N, N, L, 2, "if i == 0 { if m.len() + 1 < 5 { val c = b } } else { if m.len() - 1 > 2 { val c = b } }", False),
+    "twice no odd number": (N, N, L, 2, "if i == 0 { if m.len() * 2 < 2 { val c = b } } else { if m.len() * 2 > 0 { if m.len() * 2 < 2 { val c = b } } }", False),
+    "the last turn": (N, N, L, "m.len()", "if m.len() - 1 <= i { val c = b }", False),
+    "the last turn, shorter": (N, N, L, "m.len() - 1", "if m.len() - 2 <= i { val c = b }", False),
+    "not the last turn": (N, N, L, "m.len()", "if m.len() - 1 > i { val c = b }", True),
+    "four answers": (ASKS, N, L, 8, MAYBE % "val c = m.copy()", True),
+    "four answers, held": (ASKS, N, L, 8, "val g = GATE.lock()\n" + MAYBE % "val c = m.copy()", False),
+    "four answers, once": (ASKS, N, L, 8, "if i == 2 {\n%s\n}" % (MAYBE % "val c = m.copy()"), False),
+    "four answers, own": (ASKS, N, L, 8, MAYBE % "if m.len() > i { val c = m[i] }", False),
+    "a lock before": (N, ASKS, L, 8, "GATE.lock().set(1)\nval c = b", True),
+    "claimed under a lock": (N, N, L, 8, "var mine = false\n{\n    val g = GATE.lock()\n    if g.get() == 0 {\n        g.set(1)\n        mine = true\n    }\n}\nif mine { val c = b }", False),
+    "counted under a lock": (N, N, L, 8, "var at = 0\n{\n    val g = GATE.lock()\n    at = g.get() + 1\n    g.set(at)\n}\nif at + 1 == 2 { val c = b }", False),
+    "another answer, no matter": (N, N, L, 2, "if i == 1 { if m.len() > 2 { val t = Time.now_ms() } }\nval c = b", True),
+})
+# The same with a `drop` block, and what is another matter there.
+DROPS = {
+    "lock between": (ASKS, N, L, 8, "val v = b\nval g = GATE.lock()\nval u = b", True),
+    "lock before": (ASKS, N, L, 8, "val g = GATE.lock()\nval v = b\nval u = b", False),
+    "a lock for each": (ASKS, N, L, 8, "{\n    val g = GATE.lock()\n    val v = b\n}\n{\n    val g = GATE.lock()\n    val u = b\n}", False),
+    "two lengths": (N, N, L, 2, "if m.len() > i { val c = b }", True),
 }
 BESIDE_HEAD = HEAD[:HEAD.index("object W {")] + '''val GATE = Mutex(0)
 object W {
@@ -150,7 +185,7 @@ object X {
     copy { %s }
 }
 func work(m: %s, b: X) {
-    for i in range(%d) parallel {
+    for i in range(%s) parallel {
 %s
     }
 }
@@ -161,7 +196,7 @@ func main() {
 }
 '''
 
-GAPS = {"a condition on the entry"}
+GAPS = set()
 
 
 def indent(body, by):
@@ -207,6 +242,9 @@ def beside():
     for name, (w, x, of, turns, body, race) in BESIDE.items():
         fill = ("Map()", "m.put(i, W(shared Page(), i))") if of == M else ("[]", "m.push(W(shared Page(), i))")
         yield name, BESIDE_HEAD % ((w, x, of, turns, indent(body, 8), of) + fill), race, ("off",)
+    for name, (w, x, of, turns, body, race) in DROPS.items():
+        text = BESIDE_HEAD % (w, w, of, turns, indent(body, 8), of, "[]", "m.push(W(shared Page(), i))")
+        yield "drop, " + name, text.replace("copy {", "drop {"), race, ("off",)
 
 
 def main():

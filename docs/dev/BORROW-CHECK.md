@@ -4102,10 +4102,40 @@ the one caller in the program never does: `copy { if self.id == 1 { hit(self.p) 
 with a list whose element has the id 0 is refused. So are `if m.len() > 3` and
 any other condition on a parameter.
 
+*Two answers about one number (#4164).* `if m.len() > i { val c = b }`: turn 0
+asks `m.len() > 0` and turn 1 `m.len() > 1`. Both can be so, and then they race.
+When the first reading of a loop found nothing and was left at something of this
+kind (`Run.asks_more`), the turns are read a second time (`Run.deep`). It only adds
+findings, and it asks more:
+
+- `WAYS_DEEP` conditions are taken both ways, and not `WAYS_BITS`. A turn whose
+  ways are not all followed after `STEPS_DEEP` steps says nothing.
+- *Sums.* `x + 1` is so much more than `x` (`Val.from`), so `x + 1 < 3` is the
+  question `x < 2`. A page whose number a block raised can be asked again.
+- *Under a lock.* What others left there has no name. The turn takes both answers
+  and goes on, but no other turn knows which it was, so what is written only for
+  one of them (`if mine { ... }`, claimed under a lock) is held against nothing.
+- *Two turns* are compared when there is a number for which all is so that both
+  assumed about it (`some_number`). That a turn is there says that a range or a
+  list has as many (`Turns`), and no length is less than none: with
+  `for i in range(n) { if n - 1 <= i { ... } }` only the last turn comes there.
+- An answer that only one of the two asked for is no matter when that turn writes
+  the place either way (`writes_anyway`), or when the other one asked nothing of
+  the kind: `if i == 0 { if n > 3 { val c = b } } else { val c = b }`.
+
+What is not told: what `n * 2`, `n / 2`, `n % 3` or `n + k` says of `n`. Two turns
+that asked different things about one of these are not compared. Two flags, one
+asked by each turn, are not either: `f` and `not f` may be what they are.
+
+A loop over a map of unknown length comes to the entries that are named, and then
+asks whether there are more (`Obj.as_many`). That way is left for its length.
+
+`turn_answers_fuzz.py` writes such turns and tries every number to know which race.
+
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
 followed to its end, or that asked more than whether a value holds anything
-(`Run.unsaid`): two turns that each asked something else, `m.len() > 0` and
-`m.len() > 1`, are not compared, and both may copy `b` whatever the answers are.
+(`Run.unsaid`): two turns that each asked something else may not have been
+compared, and both may copy `b` whatever the answers are.
 It takes the block from its summary: a copy of a part of `m` that is the same in every turn, which each turn comes to where no
 lock can order it (`IRON_OPEN_ALWAYS`), and a block with `shared_writes` that
 takes no lock and puts no other handle there (`moves`). For a `drop` block the
@@ -4118,13 +4148,10 @@ about handles are inferred for each program with such a block
 `turn_outer_handle_matrix.py` has each kind of value with each way to copy it and
 what may stand around the copy. `turn_unknown_fuzz.py` writes random turns over
 one such value; an interpreter of its own, held against the compiled program,
-says which of them race. Still accepted: a race that needs two lengths at once
-(`if m.len() > i { val c = m[i] }` beside `m.filter(...)`), one where a flag that
-nothing relates to `m` chooses between a copy under a lock and one without, and
-one that needs more than `WAYS_BITS` answers: a clock, another clock, and a block
-that asks twice. Also a copy under a condition on the entry of a map that a loop
-comes to (`for (k, v) in m { if v.id == 1 { val c = v } }`) and a `drop` block
-that asks, when a lock is taken between two copies.
+says which of them race. Still accepted: a race where a flag that nothing relates to `m` chooses between
+a copy under a lock and one without, one that needs more than `WAYS_DEEP`
+answers or more than `STEPS_DEEP` steps, most of those that need the order in
+which others changed a page under a lock, and those in "what is not told" below.
 `turn_unknown_fuzz.py --wide` writes turns with clocks and such blocks, and
 `turn_past_clock_matrix.py` has each block with each way to copy.
 
