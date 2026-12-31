@@ -5069,7 +5069,11 @@ on it may be the caller's own.
 **Refused though correct**, each a line of `OVER` in the matrix, as the same two uses in two tasks
 are: a lock that is held around the call of a lambda which takes the object out; a channel that a
 global has, or that is a parameter of a lambda, though every object on it is new. A handle that is
-moved and still ends in its round (`js.push(t.take())` with the list awaited there). And uses that no
+moved and still ends in its round (`js.push(t.take())` with the list awaited there, or a `var` that
+a lambda or a task awaits which is over in the round). A lock that is a parameter or a field
+(`val m = self.m`) around an object of its own, where a run also reads a global of that type: the
+caller is not asked, as it is for a channel. The object used by its global's name while the lock around
+it is held. And uses that no
 two runs make: `if i == 0 { go(c)  peek() }`, or runs that wait for each other by a channel.
 
 ### One object, every turn (#4005)
