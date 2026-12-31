@@ -1076,6 +1076,79 @@ static void test_local_infile_refusal_stops_at_every_failed_growth(void) {
     free(wire.p);
 }
 
+/* A close is already paid for when prepare succeeds. Fill the first
+ * eight slots, refuse the growth for the ninth, then try again. No
+ * allocation may be needed to release all nine ids (#1928). */
+static void test_statement_close_needs_no_allocation(void) {
+    Buf wire = { 0 };
+    for (int i = 0; i < 9; i++) {
+        uint8_t reply[12] = { 0, (uint8_t)(i + 1) };
+        packet(&wire, 1, reply, sizeof(reply));
+    }
+    ok_packet(&wire, 1);
+    int64_t c = iron_mysql_test_conn(wire.p, wire.n, wire.n, -1, 0);
+    Iron_String sql = S("SELECT 1");
+    int64_t st[9];
+    for (int i = 0; i < 9; i++) {
+        if (i == 8) {
+            (void)iron_mysql_test_fail_growth(0);
+            int64_t refused = Iron_mysqlnative_prepare(c, sql);
+            TEST_ASSERT_EQUAL_INT64(-1, iron_mysql_test_fail_growth(-1));
+            Iron_MysqlFailure e = Iron_mysqlnative_stmt_error(refused);
+            TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_NO_MEMORY, e.code);
+            err_free(&e);
+            Iron_mysqlnative_stmt_free(refused);
+        }
+        st[i] = Iron_mysqlnative_prepare(c, sql);
+        Iron_MysqlFailure e = Iron_mysqlnative_stmt_error(st[i]);
+        TEST_ASSERT_EQUAL_INT64(0, e.code);
+        err_free(&e);
+    }
+    (void)iron_mysql_test_fail_growth(0);
+    for (int i = 0; i < 9; i++) Iron_mysqlnative_stmt_free(st[i]);
+    TEST_ASSERT_EQUAL_INT64(0, iron_mysql_test_fail_growth(-1));
+    Iron_MysqlFailure ping = Iron_mysqlnative_command(c, 0, sql);
+    TEST_ASSERT_EQUAL_INT64(0, ping.code);
+    err_free(&ping);
+    Iron_MysqlTestBytes sent;
+    iron_mysql_test_conn_written(c, &sent);
+    size_t off = 0, n;
+    uint8_t seq;
+    const uint8_t *p;
+    for (int i = 0; i < 18; i++) {
+        off = next_packet(&sent, off, &seq, &p, &n);
+        TEST_ASSERT_EQUAL_UINT8(i < 9 ? 0x16 : 0x19, p[0]);
+        if (i >= 9) TEST_ASSERT_EQUAL_UINT8(i - 8, p[1]);
+    }
+    off = next_packet(&sent, off, &seq, &p, &n);
+    TEST_ASSERT_EQUAL_UINT8(0x0e, p[0]);
+    TEST_ASSERT_EQUAL_size_t(sent.len, off);
+    iron_mysql_test_bytes_free(&sent);
+    iron_mysql_test_conn_free(c);
+    iron_string_release(&sql);
+    free(wire.p);
+}
+
+/* The last allocation of this OK packet keeps its info text. */
+static void test_ok_info_out_of_memory(void) {
+    Buf wire = { 0 };
+    uint8_t ok[] = { 0, 0, 0, 2, 0, 0, 0, 'a', 'b', 'c' };
+    packet(&wire, 1, ok, sizeof(ok));
+    int failures = 0;
+    for (int i = 0; i < 16; i++) {
+        (void)iron_mysql_test_fail_growth(i);
+        int64_t code = result_error(&wire, CLIENT_PROTOCOL_41);
+        if (iron_mysql_test_fail_growth(-1) >= 0) {
+            TEST_ASSERT_EQUAL_INT64(0, code);
+            break;
+        }
+        TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_NO_MEMORY, code);
+        failures++;
+    }
+    TEST_ASSERT_TRUE(failures >= 2 && failures < 16);
+    free(wire.p);
+}
+
 static Buf prepare_ok_wire(void) {
     Buf wire = { 0 }, p = { 0 };
     u8(&p, 0); u32(&p, 0x78563412); u16(&p, 0); u16(&p, 1); u8(&p, 0); u16(&p, 0);
@@ -1093,6 +1166,8 @@ static void assert_close_then_ping(const Iron_MysqlTestBytes *written, size_t of
     TEST_ASSERT_EQUAL_UINT8(0x19, payload[0]);
     TEST_ASSERT_EQUAL_UINT8((uint8_t)id, payload[1]);
     TEST_ASSERT_EQUAL_UINT8((uint8_t)(id >> 8), payload[2]);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)(id >> 16), payload[3]);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)(id >> 24), payload[4]);
     off = next_packet(written, off, &seq, &payload, &n);
     TEST_ASSERT_EQUAL_size_t(1, n);
     TEST_ASSERT_EQUAL_UINT8(0x0e, payload[0]);
@@ -1139,7 +1214,7 @@ static void test_execute_out_of_memory_keeps_the_session_and_the_close(void) {
     param.data.Text._0 = S(text);
     Iron_MysqlValueList params = { .items = &param, .count = 1, .capacity = 1 };
     const char sql[] = "SELECT ?";
-    int abandoned = 0;
+    int abandoned = 0, after_prepare = 0;
     for (int64_t n = 0; ; n++) {
         TEST_ASSERT_TRUE(n < 64);
         int64_t ping = -1;
@@ -1158,11 +1233,18 @@ static void test_execute_out_of_memory_keeps_the_session_and_the_close(void) {
         }
         TEST_ASSERT_EQUAL_size_t(written.len, off);
         if (code == IRON_ERR_MYSQL_NO_MEMORY && ping == 0 && first == 0x16) {
-            /* Prepared, then the execute was given up before it was sent. */
-            abandoned++;
             TEST_ASSERT_EQUAL_size_t(3, packets);
             off = next_packet(&written, 0, &seq, &payload, &len);
-            assert_close_then_ping(&written, off, 0x0701);
+            /* No parameter types: close the id the server just returned.
+             * A later failure while encoding the execute must still send
+             * the close already queued for the other statement. */
+            if (!after_prepare) {
+                assert_close_then_ping(&written, off, 0x78563412);
+                after_prepare++;
+            } else {
+                assert_close_then_ping(&written, off, 0x0701);
+                abandoned++;
+            }
         }
         iron_mysql_test_bytes_free(&written);
         if (code != IRON_ERR_MYSQL_NO_MEMORY) {
@@ -1175,6 +1257,7 @@ static void test_execute_out_of_memory_keeps_the_session_and_the_close(void) {
     }
     /* The parameter does not fit the first allocation, so at least one
      * growth fails in the middle of the execute packet. */
+    TEST_ASSERT_EQUAL_INT(1, after_prepare);
     TEST_ASSERT_TRUE(abandoned >= 1);
     iron_string_release(&param.data.Text._0);
     free(wire.p);
@@ -1246,6 +1329,8 @@ int main(void) {
     RUN_TEST(test_handshake_response_stops_at_every_failed_growth);
     RUN_TEST(test_tls_request_stops_at_every_failed_growth);
     RUN_TEST(test_local_infile_refusal_stops_at_every_failed_growth);
+    RUN_TEST(test_statement_close_needs_no_allocation);
+    RUN_TEST(test_ok_info_out_of_memory);
     RUN_TEST(test_refused_execute_keeps_the_pending_statement_close);
     RUN_TEST(test_execute_out_of_memory_keeps_the_session_and_the_close);
     return UNITY_END();

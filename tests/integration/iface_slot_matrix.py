@@ -207,8 +207,6 @@ func main() {
 
 
 def program(slot, value, kind):
-    if (slot, value, kind) == ('tuple', 'self', 'plain'):
-        return None             # `self` as a component does not build (#3356)
     t = KINDS[kind]
     v, pre, post = {
         'fresh': ('{T}(3)', '', ''),
