@@ -2070,17 +2070,18 @@ static Val by_hand(Run *r, const Iron_MethodCallExpr *mc) {
         return v;
     }
     if (!named_sync(t, "AtomicInt") && !named_sync(t, "AtomicBool")) return stop(r);
-    Iron_Type cell = { .kind = named_sync(t, "AtomicInt") ? IRON_TYPE_INT : IRON_TYPE_BOOL };
-    Val was = slot_get(r, at, IN_LOCK, &cell);
+    static const Iron_Type number_in = { .kind = IRON_TYPE_INT }, flag_in = { .kind = IRON_TYPE_BOOL };   /* (what its value was made of keeps the type: Run.terms) */
+    const Iron_Type *cell = named_sync(t, "AtomicInt") ? &number_in : &flag_in;
+    Val was = slot_get(r, at, IN_LOCK, cell);
     if (strcmp(m, "get") == 0 && argc == 0) return was;
     if (strcmp(m, "compare_and_set") == 0 && argc == 2) {
-        bool same = holds(r, compute(r, IRON_TOK_EQUALS, was, args[0], &cell));
+        bool same = holds(r, compute(r, IRON_TOK_EQUALS, was, args[0], cell));
         if (same) slot_put(r, at, IN_LOCK, args[1]);
         return truth_of(same);
     }
     bool sum = strcmp(m, "add") == 0;
     if (argc != 1 || (!sum && strcmp(m, "set") != 0 && strcmp(m, "swap") != 0)) return stop(r);
-    Val now = sum ? compute(r, IRON_TOK_PLUS, was, args[0], &cell) : args[0];
+    Val now = sum ? compute(r, IRON_TOK_PLUS, was, args[0], cell) : args[0];
     slot_put(r, at, IN_LOCK, now);
     return sum ? now : was;
 }
