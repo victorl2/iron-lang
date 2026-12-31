@@ -2697,6 +2697,36 @@ static Number on_stage(Iron_TurnNumbers *t, const Op op, int frame) {
     return made >= 0 ? (Number){ .n = -made - 1, .is = IS_NODE } : s.is == STAGE_REDUCE ? so_far : NOTHING;
 }
 
+/* The function of `op` is run: a: which, b: the first argument (Op.next). */
+static Number run_call(Iron_TurnNumbers *t, const Op op, int frame) {
+    const Function f = t->functions[op.a];
+    int first = (int)arrlen(t->slots), slot = first;
+    if (t->calls >= CALLS_MAX) {
+        t->lost = t->endless = true;   /* (it may not come back) */
+        return NOTHING;
+    }
+    ptrdiff_t copies = arrlen(t->copies);
+    for (int i = 0; i < f.slots; i++) arrput(t->slots, NOTHING);
+    for (int a = op.b; a >= 0; a = t->ops[a].next) {
+        Number in = value(t, a, frame);
+        t->slots[slot++] = in;
+    }
+    for (int i = 0; i < f.params; i++)
+        if (t->slots[first + i].is == IS_CELL) node(t, t->slots[first + i].of)->pinned++;
+    t->calls++;
+    t->result = NOTHING;
+    if (!over(t)) (void)run(t, f.body, first);
+    t->calls--;
+    for (int i = 0; i < f.params; i++)
+        if (t->slots[first + i].is == IS_CELL) node(t, t->slots[first + i].of)->pinned--;
+    if (op.n) t->result = t->slots[first];
+    drop_copies(t, copies);
+    arrsetlen(t->slots, first);
+    Number result = t->result;
+    t->result = NOTHING;
+    return result;
+}
+
 /* The function is read now that it is known. It is given nothing but numbers,
  * and is one that writes nothing outside, so what was read before it holds. */
 static Number called(Iron_TurnNumbers *t, const Op op, int frame) {
@@ -2718,11 +2748,7 @@ static Number called(Iron_TurnNumbers *t, const Op op, int frame) {
         t->stops = true;
         return NOTHING;
     }
-    /* (as OP_CALL, whose number is not known before) */
-    const int at = add(t, (Op){ .kind = OP_CALL, .a = fn, .b = op.b, .c = -1, .type = op.type });
-    const Number gives = value(t, at, frame);
-    arrsetlen(t->ops, at);
-    return gives;
+    return run_call(t, (Op){ .kind = OP_CALL, .a = fn, .b = op.b, .c = -1, .next = -1, .type = op.type }, frame);
 }
 
 /* What the operation comes to. */
@@ -2900,34 +2926,7 @@ static Number value(Iron_TurnNumbers *t, int at, int frame) {
             return gave;
         }
         case OP_CALL_VALUE: return called(t, op, frame);
-        case OP_CALL: {
-            const Function f = t->functions[op.a];
-            int first = (int)arrlen(t->slots), slot = first;
-            if (t->calls >= CALLS_MAX) {
-                t->lost = t->endless = true;   /* (it may not come back) */
-                return NOTHING;
-            }
-            ptrdiff_t copies = arrlen(t->copies);
-            for (int i = 0; i < f.slots; i++) arrput(t->slots, NOTHING);
-            for (int a = op.b; a >= 0; a = t->ops[a].next) {
-                Number in = value(t, a, frame);
-                t->slots[slot++] = in;
-            }
-            for (int i = 0; i < f.params; i++)
-                if (t->slots[first + i].is == IS_CELL) node(t, t->slots[first + i].of)->pinned++;
-            t->calls++;
-            t->result = NOTHING;
-            if (!over(t)) (void)run(t, f.body, first);
-            t->calls--;
-            for (int i = 0; i < f.params; i++)
-                if (t->slots[first + i].is == IS_CELL) node(t, t->slots[first + i].of)->pinned--;
-            if (op.n) t->result = t->slots[first];
-            drop_copies(t, copies);
-            arrsetlen(t->slots, first);
-            Number result = t->result;
-            t->result = NOTHING;
-            return result;
-        }
+        case OP_CALL: return run_call(t, op, frame);
         case OP_UNKNOWN:
             for (int a = op.b; a >= 0; a = t->ops[a].next) (void)value(t, a, frame);
             return NOTHING;
