@@ -7452,6 +7452,22 @@ static void emit_hash_lookup(EmitCtx *ctx, const char *table, const Iron_Type *t
                         opt_c, key, table, k_c);
 }
 
+/* `<table>_walk_get` and `<table>_walk_lend` name the line of their loop, as
+ * `<table>_get` does the line of its call. */
+static void emit_hash_walk(EmitCtx *ctx, const char *table) {
+    char key[512];
+    snprintf(key, sizeof(key), "%s_walk", table);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_hash_lists); i++)
+        if (strcmp(ctx->emitted_hash_lists[i], key) == 0) return;
+    char *kcopy = iron_arena_strdup(ctx->arena, key, strlen(key));
+    if (!kcopy) iron_oom_abort("emit_helpers.c:emit_hash_walk");
+    arrput(ctx->emitted_hash_lists, kcopy);
+    iron_strbuf_appendf(&ctx->struct_bodies,
+        "#define %s_get(m, ...) %s_get_at((m), (__VA_ARGS__), IRON_SITE)\n"
+        "#define %s_lend(m, ...) %s_lend_at((m), (__VA_ARGS__), IRON_SITE)\n",
+        key, key, key, key);
+}
+
 void emit_resolve_hash_calls(EmitCtx *ctx) {
     if (!ctx || !ctx->module) return;
     for (int fi = 0; fi < ctx->module->func_count; fi++) {
@@ -7475,6 +7491,7 @@ void emit_resolve_hash_calls(EmitCtx *ctx) {
             if (strcmp(method, "keys") == 0 || strcmp(method, "values") == 0)
                 emit_hash_list_builder(ctx, tc, recv, method);
             if (strcmp(method, "lookup") == 0) emit_hash_lookup(ctx, tc, recv);
+            if (strcmp(method, "walk") == 0) emit_hash_walk(ctx, tc);
             size_t n = strlen(tc) + strlen(method) + 2;
             char *out = (char *)iron_arena_alloc(ctx->arena, n, 1);
             if (!out) iron_oom_abort("emit_helpers.c:emit_resolve_hash_calls");

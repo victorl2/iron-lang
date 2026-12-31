@@ -639,6 +639,7 @@ typedef struct HttpHead {
     uint8_t *data;
     size_t len;
     size_t marker;
+    size_t continue_sent;   /* of the 100 Continue of a request read again */
     int64_t error;
 } HttpHead;
 
@@ -662,12 +663,18 @@ typedef struct HttpTransport {
  * same connection. An entry is named by the descriptor and the stamp of
  * its registration (0 for the connections this file owns by a handle), so
  * what one connection left is never read, or dropped, as another's that
- * got the number later (#1970). */
+ * got the number later (#1970).
+ *
+ * A read_request that ran out of time in the middle of a request leaves
+ * what it had read here too, so that the next one reads that request from
+ * its beginning (#2458): such an entry is `partial`. */
 typedef struct HttpPendingInput {
     int64_t fd;
     int64_t stamp;
     uint8_t *data;
     size_t len;
+    bool partial;           /* the message needs more bytes than these */
+    size_t continue_sent;   /* bytes of its 100 Continue that went out */
     struct HttpPendingInput *next;
 } HttpPendingInput;
 
@@ -690,23 +697,30 @@ static void http_pending_lock_release(void) {
 }
 #endif
 
-static void http_pending_store(int64_t fd, int64_t stamp, uint8_t *data, size_t len) {
-    if (len == 0) { free(data); return; }
+/* Takes over `data`. False when there is no memory to keep it. */
+static bool http_pending_store(int64_t fd, int64_t stamp, uint8_t *data, size_t len,
+                               bool partial, size_t continue_sent) {
+    if (len == 0) { free(data); return true; }
     HttpPendingInput *entry = (HttpPendingInput *)malloc(sizeof(*entry));
-    if (!entry) { free(data); return; }
+    if (!entry) { free(data); return false; }
     entry->fd = fd;
     entry->stamp = stamp;
     entry->data = data;
     entry->len = len;
+    entry->partial = partial;
+    entry->continue_sent = continue_sent;
     http_pending_lock_acquire();
     entry->next = http_pending_inputs;
     http_pending_inputs = entry;
     http_pending_lock_release();
+    return true;
 }
 
-uint8_t *iron_http_pending_take(int64_t fd, int64_t stamp, size_t *len) {
+static uint8_t *http_pending_take(int64_t fd, int64_t stamp, size_t *len,
+                                  size_t *continue_sent) {
     uint8_t *data = NULL;
     *len = 0;
+    *continue_sent = 0;
     http_pending_lock_acquire();
     HttpPendingInput **link = &http_pending_inputs;
     while (*link) {
@@ -715,6 +729,7 @@ uint8_t *iron_http_pending_take(int64_t fd, int64_t stamp, size_t *len) {
             *link = entry->next;
             data = entry->data;
             *len = entry->len;
+            *continue_sent = entry->continue_sent;
             free(entry);
             break;
         }
@@ -724,12 +739,19 @@ uint8_t *iron_http_pending_take(int64_t fd, int64_t stamp, size_t *len) {
     return data;
 }
 
-/* Whether input read ahead on `fd` is waiting for its next reader. */
+uint8_t *iron_http_pending_take(int64_t fd, int64_t stamp, size_t *len) {
+    size_t unused = 0;
+    return http_pending_take(fd, stamp, len, &unused);
+}
+
+/* Whether input read ahead on `fd` is waiting for its next reader. The
+ * beginning of a request whose rest has not come is not: what is missing
+ * will make the connection readable. */
 static int http_pending_has(int64_t fd, int64_t stamp) {
     int found = 0;
     http_pending_lock_acquire();
     for (HttpPendingInput *entry = http_pending_inputs; entry; entry = entry->next) {
-        if (entry->fd == fd && entry->stamp == stamp) { found = 1; break; }
+        if (entry->fd == fd && entry->stamp == stamp) { found = !entry->partial; break; }
     }
     http_pending_lock_release();
     return found;
@@ -1102,7 +1124,8 @@ static HttpHead receive_head(HttpTransport transport, size_t max_header,
         return h;
     }
     http_last.limit = (int64_t)max_header;
-    h.data = iron_http_pending_take(transport.socket.fd, transport.socket.stamp, &h.len);
+    h.data = http_pending_take(transport.socket.fd, transport.socket.stamp, &h.len,
+                               &h.continue_sent);
     /* Most heads fit in one small read: start with a buffer for that and
      * grow toward max_header only for the ones that do not. Pending bytes
      * from a pipelined read may already include the whole next message. */
@@ -1191,6 +1214,9 @@ typedef struct HttpReader {
     int eof;
     size_t base;        /* bytes of the message before the body (the head) */
     size_t taken;       /* bytes of the body handed out */
+    int keeps;          /* a body cut by the time limit is kept (a request) */
+    uint8_t *kept;      /* the body so far, as it can be read again */
+    size_t kept_len;
 } HttpReader;
 
 /* Why a reader gave fewer bytes than asked: its transport failed, or the
@@ -1199,6 +1225,49 @@ static int64_t reader_stopped(HttpReader *r) {
     if (r->error) return r->error;
     http_last.count = (int64_t)(r->base + r->taken);
     return IRON_ERR_HTTP_TRUNCATED_MESSAGE;
+}
+
+/* The task ran out of time, or was asked to stop, with the connection as
+ * it was: a read may go on from there. */
+static bool http_cut_short(int64_t code) {
+    return code == IRON_ERR_NET_TIMEOUT || code == IRON_ERR_NET_CANCELLED;
+}
+
+/* A body ended before its last byte: when that was the time limit, keeps
+ * what was read of it in `kept`, in a form that says the same to the next
+ * reader: `lead` (the size line of a chunk), the decoded `body`, and
+ * `tail`, the bytes after them that belong to no whole element yet. */
+static int64_t reader_keep(HttpReader *r, const char *lead, const uint8_t *body,
+                           size_t body_len, const char *tail, size_t tail_len) {
+    int64_t error = reader_stopped(r);
+    if (!r->keeps || !http_cut_short(error)) return error;
+    size_t lead_len = strlen(lead);
+    r->kept_len = lead_len + body_len + tail_len;
+    r->kept = (uint8_t *)malloc(r->kept_len + 1);
+    if (!r->kept) return IRON_ERR_NET_NO_MEMORY;
+    memcpy(r->kept, lead, lead_len);
+    if (body_len) memcpy(r->kept + lead_len, body, body_len);
+    if (tail_len) memcpy(r->kept + lead_len + body_len, tail, tail_len);
+    return error;
+}
+
+/* The same between two chunks: the `used` bytes decoded so far are one
+ * chunk, and the line that was being read follows it. */
+static int64_t reader_keep_chunks(HttpReader *r, const uint8_t *body, size_t used,
+                                  const char *zero, const char *line, size_t line_len) {
+    char lead[32] = "";
+    char tail[160];
+    size_t at = 0;
+    if (used > 0) {
+        snprintf(lead, sizeof(lead), "%zx\r\n", used);
+        memcpy(tail, "\r\n", 2);
+        at = 2;
+    }
+    size_t zero_len = strlen(zero);
+    memcpy(tail + at, zero, zero_len);
+    at += zero_len;
+    if (line_len) memcpy(tail + at, line, line_len);
+    return reader_keep(r, lead, body, used, tail, at + line_len);
 }
 
 static int reader_refill(HttpReader *r) {
@@ -1264,17 +1333,24 @@ static void reader_save_pending(HttpReader *r) {
         memcpy(data, r->prefix + r->prefix_pos, prefix_left);
     if (buffer_left)
         memcpy(data + prefix_left, r->buf + r->pos, buffer_left);
-    http_pending_store(r->transport.socket.fd, r->transport.socket.stamp, data, total);
+    (void)http_pending_store(r->transport.socket.fd, r->transport.socket.stamp, data, total,
+                             false, 0);
     r->prefix_pos = r->prefix_len;
     r->pos = r->len;
 }
 
+/* One line without its CRLF: 1. 0 when the input ended first, with what
+ * there was of the line, and -1 for a line that is not one. */
 static int reader_line(HttpReader *r, char *line, size_t cap, size_t *len_out) {
     size_t n = 0;
     int saw_cr = 0;
     for (;;) {
         uint8_t b = 0;
-        if (!reader_byte(r, &b)) return 0;
+        if (!reader_byte(r, &b)) {
+            if (saw_cr) line[n++] = '\r';
+            *len_out = n;
+            return 0;
+        }
         if (saw_cr) {
             if (b != '\n') return -1;
             line[n] = 0;
@@ -1353,7 +1429,8 @@ static int read_chunked_body(HttpReader *reader, size_t max_body,
         size_t line_len = 0;
         int lr = reader_line(reader, line, sizeof(line), &line_len);
         if (lr <= 0) {
-            *error_out = lr < 0 ? http_malformed("chunk") : reader_stopped(reader);
+            *error_out = lr < 0 ? http_malformed("chunk")
+                : reader_keep_chunks(reader, body, used, "", line, line_len);
             free(body);
             return 0;
         }
@@ -1371,8 +1448,10 @@ static int read_chunked_body(HttpReader *reader, size_t max_body,
             for (;;) {
                 lr = reader_line(reader, line, sizeof(line), &line_len);
                 if (lr <= 0) {
+                    /* (the trailers before it were valid and are handed
+                     * to nobody) */
                     *error_out = lr < 0 ? http_malformed("trailer")
-                                        : reader_stopped(reader);
+                        : reader_keep_chunks(reader, body, used, "0\r\n", line, line_len);
                     free(body);
                     return 0;
                 }
@@ -1403,15 +1482,20 @@ static int read_chunked_body(HttpReader *reader, size_t max_body,
             free(body);
             return 0;
         }
-        if (reader_copy(reader, body + used, chunk) != chunk) {
-            *error_out = reader_stopped(reader);
+        /* Kept, the chunks so far and this one are one chunk. */
+        char size_line[32];
+        snprintf(size_line, sizeof(size_line), "%zx\r\n", used + chunk);
+        size_t got = reader_copy(reader, body + used, chunk);
+        if (got != chunk) {
+            *error_out = reader_keep(reader, size_line, body, used + got, NULL, 0);
             free(body);
             return 0;
         }
         used += chunk;
         uint8_t crlf[2];
-        if (reader_copy(reader, crlf, 2) != 2) {
-            *error_out = reader_stopped(reader);
+        got = reader_copy(reader, crlf, 2);
+        if (got != 2) {
+            *error_out = reader_keep(reader, size_line, body, used, (const char *)crlf, got);
             free(body);
             return 0;
         }
@@ -1427,8 +1511,9 @@ static int read_fixed_body(HttpReader *reader, size_t len, Iron_String *body_out
                            int64_t *error_out) {
     uint8_t *body = (uint8_t *)malloc(len + 1);
     if (!body) { *error_out = IRON_ERR_NET_NO_MEMORY; return 0; }
-    if (reader_copy(reader, body, len) != len) {
-        *error_out = reader_stopped(reader);
+    size_t got = reader_copy(reader, body, len);
+    if (got != len) {
+        *error_out = reader_keep(reader, "", body, got, NULL, 0);
         free(body);
         return 0;
     }
@@ -2291,6 +2376,31 @@ Iron_String Iron_http__header(Iron_String headers, Iron_String name) {
 
 bool Iron_http__header_absent(void) { return http_header_absent; }
 
+/* A request that was cut by the time limit is given back to the
+ * connection: its head, and what was read of its body in `rest`. The next
+ * read_request reads it from the beginning and goes on where this one
+ * stopped (#2458). Returns `error`, the reason of the cut. */
+static int64_t request_give_back(HttpTransport transport, HttpHead *h, size_t head_len,
+                                 const uint8_t *rest, size_t rest_len,
+                                 size_t continue_sent, int64_t error) {
+    uint8_t *data = h->data;
+    h->data = NULL;
+    if (rest_len) {
+        uint8_t *grown = (uint8_t *)realloc(data, head_len + rest_len);
+        if (!grown) {
+            free(data);
+            return IRON_ERR_NET_NO_MEMORY;
+        }
+        data = grown;
+        memcpy(data + head_len, rest, rest_len);
+    }
+    return http_pending_store(transport.socket.fd, transport.socket.stamp, data,
+                              head_len + rest_len, true, continue_sent)
+        ? error : IRON_ERR_NET_NO_MEMORY;
+}
+
+#define HTTP_CONTINUE "HTTP/1.1 100 Continue\r\n\r\n"
+
 /* Reads one request into *out. The code, with the cause recorded; on a
  * failure *out is left empty. */
 static int64_t read_request_into(HttpTransport transport,
@@ -2308,11 +2418,15 @@ static int64_t read_request_into(HttpTransport transport,
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     HttpHead h = receive_head(transport, (size_t)max_header_bytes, deadline);
     if (h.error) {
+        if (http_cut_short(h.error) && h.len > 0)
+            return request_give_back(transport, &h, h.len, NULL, 0, 0, h.error);
         free(h.data);
         return h.error;
     }
     const char *data = (const char *)h.data;
     int64_t error = 0;
+    /* A request read again after a cut: its 100 Continue may be out. */
+    size_t continue_sent = h.continue_sent;
     /* The start line ends at the first CRLF, which is the one at the
      * marker itself when the message has no header lines. */
     size_t line_end = find_crlf(data, 0, h.marker + 2);
@@ -2375,15 +2489,20 @@ static int64_t read_request_into(HttpTransport transport,
         if (expect_count > 0 && !expect_continue) error = http_malformed("expect");
     }
     if (!error && expect_continue &&
-        (chunked || (content_present && content_len > 0))) {
+        (chunked || (content_present && content_len > 0)) &&
+        continue_sent < strlen(HTTP_CONTINUE)) {
         http_last.phase = "send";
         error = send_all(
-            transport, (const uint8_t *)"HTTP/1.1 100 Continue\r\n\r\n",
-            strlen("HTTP/1.1 100 Continue\r\n\r\n"), deadline);
-        http_last.phase = "receive";
+            transport, (const uint8_t *)HTTP_CONTINUE + continue_sent,
+            strlen(HTTP_CONTINUE) - continue_sent, deadline);
         if (error) {
             /* The phase of the failure is the one it happened in. */
-            http_last.phase = "send";
+            if (http_cut_short(error))
+                return request_give_back(transport, &h, h.len, NULL, 0,
+                                         continue_sent + (size_t)http_last.count, error);
+        } else {
+            continue_sent = strlen(HTTP_CONTINUE);
+            http_last.phase = "receive";
         }
     }
     if (error) {
@@ -2398,6 +2517,7 @@ static int64_t read_request_into(HttpTransport transport,
     reader.prefix_len = h.len - (h.marker + 4);
     reader.deadline = deadline;
     reader.base = h.marker + 4;
+    reader.keeps = 1;
     if (chunked) {
         iron_string_release(&body);
         if (!read_chunked_body(&reader, (size_t)max_body_bytes,
@@ -2410,6 +2530,10 @@ static int64_t read_request_into(HttpTransport transport,
     }
     if (error) {
         iron_string_release(&body);
+        if (http_cut_short(error))
+            error = request_give_back(transport, &h, h.marker + 4, reader.kept,
+                                      reader.kept_len, continue_sent, error);
+        free(reader.kept);
         free(h.data);
         return error;
     }
@@ -3836,7 +3960,8 @@ static void http_poller_set_socket_options(int64_t fd) {
 /* The next connection of the listen queue, or -1: *sys is 0 when the
  * queue is empty (or the connection went away before it was taken) and
  * the system's error number when accept failed (no descriptor left, no
- * memory). */
+ * memory) or when the connection could not be made non-blocking: a read
+ * of it would then not keep its time limit, so it is closed (#1907). */
 static int64_t http_poller_accept_one(int64_t listen_fd, int *sys) {
     *sys = 0;
 #if defined(_WIN32)
@@ -3848,7 +3973,11 @@ static int64_t http_poller_accept_one(int64_t listen_fd, int *sys) {
         return -1;
     }
     u_long mode = 1;
-    ioctlsocket(fd, FIONBIO, &mode);
+    if (ioctlsocket(fd, FIONBIO, &mode) != 0) {
+        *sys = (int)WSAGetLastError();
+        closesocket(fd);
+        return -1;
+    }
     return (int64_t)fd;
 #else
     int fd = accept((int)listen_fd, NULL, NULL);
@@ -3862,8 +3991,12 @@ static int64_t http_poller_accept_one(int64_t listen_fd, int *sys) {
         return -1;
     }
     int flags = fcntl(fd, F_GETFL, 0);
-    if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 ||
+        fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+        *sys = errno;
+        close(fd);
+        return -1;
+    }
     return fd;
 #endif
 }

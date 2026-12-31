@@ -366,6 +366,10 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
     if (in->call.arg_count == 1 &&
         (strcmp(name, "__hash.pin") == 0 || strcmp(name, "iron_list_iter_unpin") == 0))
         return true;
+    /* The walk of a loop over a map by entry, and its end (#4081). */
+    if (in->call.arg_count == 1 &&
+        (strcmp(name, "__hash.walk") == 0 || strcmp(name, "iron_table_unwalk") == 0))
+        return true;
     /* The keep of the arena a view lies in, and its end (#3157): a count. */
     if (in->call.arg_count == 1 &&
         (strcmp(name, "$arena_keep") == 0 || strcmp(name, "$arena_unkeep") == 0))

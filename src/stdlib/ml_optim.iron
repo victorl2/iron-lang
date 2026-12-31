@@ -742,6 +742,7 @@ patch object MlNative {
     static func optimizer_group_params(o: Int, group: Int) -> ([Int], Int, String) {}
     static func optimizer_zero_grad(o: Int, set_to_none: Bool) -> (Int, String) {}
     static func optimizer_step(o: Int) -> (Int, String) {}
+    //iron:summary calls(closure)
     static func optimizer_step_closure(o: Int, closure: func() -> Int) -> (Float, Int, String) {}
     static func optimizer_save(o: Int, a: Int) -> (Int, String) {}
     static func optimizer_load(o: Int, a: Int) -> (Int, String) {}
