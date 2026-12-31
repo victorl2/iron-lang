@@ -1,0 +1,14 @@
+-- The spelling of the receiver cannot turn it into a type reference (#2271).
+func show(int: Int) -> String { return int.to_string() }
+func main() {
+    val float = 1.5
+    val s = float.to_string()
+    println(s)
+    val int = 15
+    var int32: Int32 = 7
+    int32 += 1
+    val string = "iron"
+    println("{int.to_string()} {int32.to_string()} {string.upper()}")
+    val read = func() -> String { return float.to_fixed(2) }
+    println("{read()} {show(int)} {String.from_byte(65)}")
+}

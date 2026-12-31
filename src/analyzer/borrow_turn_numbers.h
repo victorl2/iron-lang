@@ -20,6 +20,10 @@ uint64_t iron_turn_text_key(const char *s, size_t n);
 bool iron_turn_literal(const char *s, long long *n);
 /* `x op y` in the type; false for what is not calculated here. */
 bool iron_turn_calculated(int op, long long x, long long y, const struct Iron_Type *type, long long *n);
+/* `-x`, `~x` and `T(x)` in the type. */
+bool iron_turn_changed_sign(long long x, const struct Iron_Type *type, long long *n);
+bool iron_turn_complement(long long x, const struct Iron_Type *type, long long *n);
+bool iron_turn_converted(long long x, const struct Iron_Type *type, long long *n);
 /* `+` for `+=`, and so on; IRON_TOK_EOF for one that is not calculated. */
 int iron_turn_plain_operator(int op);
 
@@ -32,7 +36,8 @@ typedef struct { bool local; int at; const char *name; } Iron_NumberPlace;
 typedef enum {
     IRON_NUMBER_UNKNOWN,
     IRON_NUMBER_KNOWN,    /* `n`; a `Bool` is 0 or 1 */
-    IRON_NUMBER_OBJECT    /* the object or the list `obj`, or a handle to it */
+    IRON_NUMBER_OBJECT,   /* the object or the list `obj`, or a handle to it */
+    IRON_NUMBER_MADE      /* what the loop left there: an object that it made (iron_turn_numbers_made of `n`) */
 } Iron_NumberKind;
 /* `count`: -1, or for a view so many elements of the list `obj` from `first` on. */
 typedef struct { Iron_NumberKind kind; long long n; int obj; long long first, count; } Iron_NumberValue;
@@ -89,10 +94,14 @@ Iron_NumbersEnd iron_turn_numbers_run(Iron_TurnNumbers *t, const Iron_NumberSour
  * them until `t` is freed). */
 void iron_turn_numbers_left(const Iron_TurnNumbers *t, Iron_NumberLeft **numbers, Iron_ListLeft **lists);
 
+/* The field with this number of an object that the loop made; false after the
+ * last one. One that is not among them is not known. */
+bool iron_turn_numbers_made(const Iron_TurnNumbers *t, long long made, int field, const char **name, const struct Iron_Type **type, Iron_NumberValue *v);
+
 /* The function that `map`, `filter`, `forEach` or `reduce` (`params`: 2) runs
  * for each number of a list, read and run like a loop over the list `obj`,
- * which the function does not write. `so_far`: that of `reduce`; else what each
- * call returned is put into `gives`, and what it was given into `in` (stb_ds). */
+ * which has the same length all the time. `so_far`: that of `reduce`; else what each
+ * call returned is put into `gives`, and the element after it into `in` (stb_ds). */
 Iron_TurnNumbers *iron_turn_numbers_stage(const Iron_BorrowSummaries *table, const Iron_Node *fn, int params);
 Iron_NumbersEnd iron_turn_numbers_each(Iron_TurnNumbers *t, const Iron_NumberSource *source, int obj, const struct Iron_Type *list, Iron_ListNumber *so_far,
                                        Iron_ListNumber **in, Iron_ListNumber **gives, long long *left);
