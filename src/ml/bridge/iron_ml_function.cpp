@@ -1,6 +1,8 @@
 // iron_ml_function.cpp -- Iron callbacks inside autograd: tensor hooks
-// (upstream Tensor::register_hook) and custom functions (upstream
-// torch::autograd::Function<T>), for stdlib/ml_autograd.iron.
+// (upstream Tensor::register_hook), hooks on an autograd node and on a
+// leaf after its gradient is accumulated, callbacks queued for the end of
+// a backward, and custom functions (upstream torch::autograd::Function<T>),
+// for stdlib/ml_autograd.iron.
 //
 // A callback the bridge keeps (a hook, a custom backward) is a Kept: the
 // Iron side's function pointer, context and release. The last owner of a
@@ -16,19 +18,32 @@
 
 #include "iron_ml_bridge_internal.h"
 
+#include <torch/csrc/autograd/engine.h>
+#include <torch/csrc/autograd/function_hook.h>
+#include <torch/csrc/autograd/variable.h>
+
 #include <algorithm>
+#include <mutex>
 
 using namespace iron_ml;
 using torch::autograd::AutogradContext;
 using torch::autograd::variable_list;
 
-// One call of a custom function's forward or backward.
+// One call of a custom function's forward or backward, or of a node's hook
+// (no ctx then; outputs only for a hook that runs after the node).
 struct IronMlFunctionCall {
     AutogradContext *ctx = nullptr;
     bool backward = false;
     std::vector<at::Tensor> inputs;
+    std::vector<at::Tensor> outputs;
     std::vector<at::Tensor> results;
     bool has_results = false;
+};
+
+struct IronMlNode {
+    std::atomic<int64_t> refs{1};
+    c10::intrusive_ptr<torch::autograd::Node> node;
+    explicit IronMlNode(c10::intrusive_ptr<torch::autograd::Node> n) : node(std::move(n)) {}
 };
 
 namespace {
@@ -80,6 +95,12 @@ IronMlFunctionCall *live(IronMlFunctionCall *c) {
         throw ArgumentError{"the autograd context is used outside the forward or backward call it was "
                             "given to"};
     return c;
+}
+
+IronMlFunctionCall *with_context(IronMlFunctionCall *c) {
+    IronMlFunctionCall *call = live(c);
+    if (!call->ctx) throw ArgumentError{"a node's hook has no autograd context"};
+    return call;
 }
 
 std::vector<at::Tensor> defined_list(IronMlTensor *const *items, int64_t n) {
@@ -162,6 +183,179 @@ struct IronFunction : torch::autograd::Function<IronFunction> {
     }
 };
 
+// The hooks of one kind on one node or leaf, in the order they were
+// registered. LibTorch walks its own vectors of hooks while they run, so a
+// hook that added or removed one there would change a vector in use: it
+// gets one dispatcher, which stays, and the hooks live here. A run calls
+// the hooks that were registered when it started.
+class HookList {
+public:
+    int64_t add(std::shared_ptr<Kept> hook) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        items_.emplace_back(next_, std::move(hook));
+        return next_++;
+    }
+    void remove(int64_t id) {
+        std::shared_ptr<Kept> gone;  // released after the lock
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (id < 0 || id >= next_) throw ArgumentError{"no hook " + std::to_string(id)};
+        for (auto it = items_.begin(); it != items_.end(); ++it) {
+            if (it->first != id) continue;
+            gone = std::move(it->second);
+            items_.erase(it);
+            return;
+        }
+    }
+    std::vector<std::shared_ptr<Kept>> now() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<std::shared_ptr<Kept>> v;
+        v.reserve(items_.size());
+        for (const auto &item : items_) v.push_back(item.second);
+        return v;
+    }
+
+private:
+    std::mutex mutex_;
+    int64_t next_ = 0;
+    std::vector<std::pair<int64_t, std::shared_ptr<Kept>>> items_;
+};
+
+// What a node's hook returned in place of `was`: as many gradients, each of
+// the sizes, element type and device of the one it replaces, and defined
+// where that one is (what torch.autograd checks of a Python hook). The
+// node, or the next one, reads them without looking again.
+variable_list replaced(const variable_list &was, std::vector<at::Tensor> now) {
+    if (now.size() != was.size())
+        throw CallbackError(IRON_ML_ERR_ARGUMENT, "the node's hook returned " + std::to_string(now.size()) +
+                                                      " gradients for " + std::to_string(was.size()));
+    for (size_t i = 0; i < now.size(); i++) {
+        const std::string which = "the node's hook returned gradient " + std::to_string(i);
+        if (now[i].defined() != was[i].defined())
+            throw CallbackError(IRON_ML_ERR_ARGUMENT,
+                                which + (was[i].defined() ? " as null for a defined one" : " for a null one"));
+        if (!now[i].defined()) continue;
+        if (now[i].sizes() != was[i].sizes()) {
+            std::ostringstream os;
+            os << which << " of sizes " << now[i].sizes() << " for " << was[i].sizes();
+            throw CallbackError(IRON_ML_ERR_ARGUMENT, os.str());
+        }
+        if (now[i].scalar_type() != was[i].scalar_type())
+            throw CallbackError(IRON_ML_ERR_ARGUMENT, which + " of " + c10::toString(now[i].scalar_type()) +
+                                                          " for " + c10::toString(was[i].scalar_type()));
+        if (now[i].device() != was[i].device())
+            throw CallbackError(IRON_ML_ERR_ARGUMENT,
+                                which + " on " + now[i].device().str() + " for " + was[i].device().str());
+        if (now[i].layout() != was[i].layout())
+            throw CallbackError(IRON_ML_ERR_ARGUMENT, which + " of another layout");
+    }
+    return now;
+}
+
+struct NodePreHooks : torch::autograd::FunctionPreHook {
+    std::shared_ptr<HookList> hooks = std::make_shared<HookList>();
+    variable_list operator()(const variable_list &grads) override {
+        variable_list v = grads;
+        for (const auto &k : hooks->now()) {
+            IronMlFunctionCall call;
+            call.backward = true;
+            call.inputs = v;
+            {
+                CallScope scope(&call);
+                run(k->fn, k->ctx, static_cast<int64_t>(reinterpret_cast<intptr_t>(&call)), "the node's hook");
+            }
+            if (call.has_results) v = replaced(v, std::move(call.results));
+        }
+        return v;
+    }
+};
+
+struct NodePostHooks : torch::autograd::FunctionPostHook {
+    std::shared_ptr<HookList> hooks = std::make_shared<HookList>();
+    variable_list operator()(const variable_list &outputs, const variable_list &inputs) override {
+        variable_list v = outputs;
+        for (const auto &k : hooks->now()) {
+            IronMlFunctionCall call;
+            call.backward = true;
+            call.inputs = inputs;
+            call.outputs = v;
+            {
+                CallScope scope(&call);
+                run(k->fn, k->ctx, static_cast<int64_t>(reinterpret_cast<intptr_t>(&call)), "the node's hook");
+            }
+            if (call.has_results) v = replaced(v, std::move(call.results));
+        }
+        return v;
+    }
+};
+
+struct PostAccumulateHooks : torch::autograd::PostAccumulateGradHook {
+    std::shared_ptr<HookList> hooks = std::make_shared<HookList>();
+    void operator()(const at::Tensor &leaf) override {
+        // The hook may replace the leaf's hooks: keep what this uses.
+        auto run_now = hooks->now();
+        at::Tensor t = leaf;
+        for (const auto &k : run_now) {
+            std::unique_ptr<IronMlTensor, void (*)(IronMlTensor *)> h(new_handle(t), iron_ml_tensor_release);
+            run(k->fn, k->ctx, static_cast<int64_t>(reinterpret_cast<intptr_t>(h.get())),
+                "the post-accumulate hook");
+        }
+    }
+};
+
+// LibTorch keeps the hooks of a node and of a tensor in plain vectors and
+// pointers, so two threads that register the first hook of one at the same
+// time corrupt them. Held while the bridge looks for its list there, or adds
+// it; the list has its own lock. No code of the program runs under it: what
+// a hook captured is let go after it (TensorHook). A backward that runs
+// through the node meanwhile reads them without this lock: a hook is
+// registered before the backward that is to run it.
+std::mutex g_registration;
+
+// What LibTorch's list of a tensor's hooks holds. While a hook is removed,
+// t_removed is set and takes what the hook captured, to be let go when
+// g_registration is free: it can take a lock of the program's, which
+// another thread holds while it registers a hook.
+thread_local std::vector<std::shared_ptr<Kept>> *t_removed = nullptr;
+
+struct TensorHook {
+    std::shared_ptr<Kept> kept;
+    explicit TensorHook(std::shared_ptr<Kept> k) : kept(std::move(k)) {}
+    TensorHook(const TensorHook &) = default;
+    TensorHook &operator=(const TensorHook &) = delete;
+    ~TensorHook() {
+        // iron_ml_tensor_remove_hook has reserved the room.
+        if (t_removed && t_removed->size() < t_removed->capacity()) t_removed->push_back(std::move(kept));
+    }
+};
+
+template <typename Mine, typename Base>
+Mine *find_hooks(const std::vector<std::unique_ptr<Base>> &all) {
+    for (const auto &h : all)
+        if (auto *mine = dynamic_cast<Mine *>(h.get())) return mine;
+    return nullptr;
+}
+
+// A callback handed over by the Iron side, owned from here on: released at
+// once when there is no memory to keep it.
+std::shared_ptr<Kept> keep(IronMlCallbackFn fn, void *ctx, IronMlReleaseFn release) {
+    try {
+        return std::make_shared<Kept>(fn, ctx, release);
+    } catch (...) {
+        if (release) release(ctx);
+        return nullptr;
+    }
+}
+
+PostAccumulateHooks *leaf_hooks(const at::Tensor &t, bool make) {
+    auto &slot = torch::autograd::impl::post_acc_grad_hooks(t);
+    if (!slot) {
+        if (!make) return nullptr;
+        torch::autograd::impl::set_post_acc_grad_hooks(t, std::make_unique<PostAccumulateHooks>());
+        return static_cast<PostAccumulateHooks *>(torch::autograd::impl::post_acc_grad_hooks(t).get());
+    }
+    return dynamic_cast<PostAccumulateHooks *>(slot.get());
+}
+
 IronMlStatus list_out(IronMlTensor ***out, int64_t *count, char **message,
                       const std::function<std::vector<at::Tensor>()> &make) {
     int64_t n = 0;
@@ -204,10 +398,10 @@ IronMlStatus iron_ml_tensor_register_hook(IronMlTensor *t, IronMlCallbackFn fn, 
     return produce_value(id, message, [&]() -> int64_t {
         if (!t || !t->tensor.defined()) throw ArgumentError{"the receiver is undefined"};
         if (!fn) throw ArgumentError{"no hook given"};
-        auto hook = [kept](const at::Tensor &grad) -> at::Tensor {
+        auto hook = [held = TensorHook(kept)](const at::Tensor &grad) -> at::Tensor {
             // The hook may remove itself, which frees this lambda: keep
             // what it uses on the stack.
-            std::shared_ptr<Kept> k = kept;
+            std::shared_ptr<Kept> k = held.kept;
             // The callback borrows the handle and may take references of
             // its own, so it goes by count.
             std::unique_ptr<IronMlTensor, void (*)(IronMlTensor *)> g(new_handle(grad),
@@ -220,6 +414,7 @@ IronMlStatus iron_ml_tensor_register_hook(IronMlTensor *t, IronMlCallbackFn fn, 
             iron_ml_tensor_release(h);
             return out;
         };
+        std::lock_guard<std::mutex> lock(g_registration);
         return static_cast<int64_t>(t->tensor.register_hook(std::move(hook)));
     });
 }
@@ -228,8 +423,162 @@ IronMlStatus iron_ml_tensor_remove_hook(IronMlTensor *t, int64_t id, char **mess
     return checked(message, [&] {
         if (!t || !t->tensor.defined()) throw ArgumentError{"the receiver is undefined"};
         if (id < 0) throw ArgumentError{"no hook " + std::to_string(id)};
+        std::vector<std::shared_ptr<Kept>> removed;  // let go after the lock
+        removed.reserve(4);
+        std::lock_guard<std::mutex> lock(g_registration);
+        struct Collect {
+            explicit Collect(std::vector<std::shared_ptr<Kept>> *v) { t_removed = v; }
+            ~Collect() { t_removed = nullptr; }
+        } collect(&removed);
         t->tensor.remove_hook(static_cast<unsigned>(id));
     });
+}
+
+// ── Autograd nodes ──────────────────────────────────────────────────────────
+
+IronMlStatus iron_ml_tensor_grad_fn(const IronMlTensor *t, IronMlNode **out, char **message) {
+    if (out) *out = nullptr;
+    std::unique_ptr<IronMlNode> made;
+    IronMlStatus st = checked(message, [&] {
+        if (!out) throw ArgumentError{"no output slot"};
+        if (!t || !t->tensor.defined()) throw ArgumentError{"the receiver is undefined"};
+        const auto &fn = t->tensor.grad_fn();
+        if (fn) made.reset(new IronMlNode(fn));
+    });
+    if (st == IRON_ML_OK) *out = made.release();
+    return st;
+}
+
+void iron_ml_node_release(IronMlNode *n) {
+    if (n && n->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) delete n;
+}
+
+char *iron_ml_node_name(const IronMlNode *n) {
+    try {
+        return n ? copy_message(n->node->name()) : nullptr;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+IronMlStatus iron_ml_node_next_functions(const IronMlNode *n, IronMlNode ***out, int64_t *count,
+                                         char **message) {
+    if (out) *out = nullptr;
+    if (count) *count = 0;
+    std::vector<std::unique_ptr<IronMlNode>> made;
+    IronMlStatus st = checked(message, [&] {
+        if (!n) throw ArgumentError{"the receiver is not a node"};
+        if (!out || !count) throw ArgumentError{"no output slot"};
+        for (const auto &edge : n->node->next_edges())
+            made.emplace_back(edge.is_valid() ? new IronMlNode(edge.function) : nullptr);
+    });
+    if (st != IRON_ML_OK) return st;
+    auto **items = static_cast<IronMlNode **>(std::malloc(sizeof(IronMlNode *) * (made.size() + 1)));
+    if (!items) return fail(message, IRON_ML_ERR_OUT_OF_MEMORY, "out of memory");
+    for (size_t i = 0; i < made.size(); i++) items[i] = made[i].release();
+    *out = items;
+    *count = static_cast<int64_t>(made.size());
+    return st;
+}
+
+void iron_ml_nodes_free(IronMlNode **items) { std::free(items); }
+
+IronMlStatus iron_ml_node_register_hook(IronMlNode *n, int32_t post, IronMlCallbackFn fn, void *ctx,
+                                        IronMlReleaseFn release, int64_t *id, char **message) {
+    if (id) *id = -1;
+    std::shared_ptr<Kept> kept = keep(fn, ctx, release);
+    if (!kept) return fail(message, IRON_ML_ERR_OUT_OF_MEMORY, "out of memory");
+    return produce_value(id, message, [&]() -> int64_t {
+        if (!n) throw ArgumentError{"the receiver is not a node"};
+        if (!fn) throw ArgumentError{"no hook given"};
+        std::lock_guard<std::mutex> lock(g_registration);
+        if (post) {
+            auto *mine = find_hooks<NodePostHooks>(n->node->post_hooks());
+            if (!mine) {
+                auto made = std::make_unique<NodePostHooks>();
+                mine = made.get();
+                n->node->add_post_hook(std::move(made));
+            }
+            return mine->hooks->add(std::move(kept));
+        }
+        auto *mine = find_hooks<NodePreHooks>(n->node->pre_hooks());
+        if (!mine) {
+            auto made = std::make_unique<NodePreHooks>();
+            mine = made.get();
+            n->node->add_pre_hook(std::move(made));
+        }
+        return mine->hooks->add(std::move(kept));
+    });
+}
+
+IronMlStatus iron_ml_node_remove_hook(IronMlNode *n, int32_t post, int64_t id, char **message) {
+    return checked(message, [&] {
+        if (!n) throw ArgumentError{"the receiver is not a node"};
+        std::shared_ptr<HookList> hooks;
+        {
+            std::lock_guard<std::mutex> lock(g_registration);
+            if (post) {
+                if (auto *mine = find_hooks<NodePostHooks>(n->node->post_hooks())) hooks = mine->hooks;
+            } else {
+                if (auto *mine = find_hooks<NodePreHooks>(n->node->pre_hooks())) hooks = mine->hooks;
+            }
+        }
+        if (!hooks) throw ArgumentError{"no hook " + std::to_string(id)};
+        hooks->remove(id);
+    });
+}
+
+IronMlStatus iron_ml_tensor_register_post_accumulate_grad_hook(IronMlTensor *t, IronMlCallbackFn fn,
+                                                               void *ctx, IronMlReleaseFn release,
+                                                               int64_t *id, char **message) {
+    if (id) *id = -1;
+    std::shared_ptr<Kept> kept = keep(fn, ctx, release);
+    if (!kept) return fail(message, IRON_ML_ERR_OUT_OF_MEMORY, "out of memory");
+    return produce_value(id, message, [&]() -> int64_t {
+        if (!t || !t->tensor.defined()) throw ArgumentError{"the receiver is undefined"};
+        if (!fn) throw ArgumentError{"no hook given"};
+        // The two conditions of torch.Tensor.register_post_accumulate_grad_hook.
+        if (!t->tensor.requires_grad())
+            throw ArgumentError{"cannot register a hook on a tensor that doesn't require gradient"};
+        if (t->tensor.grad_fn())
+            throw ArgumentError{"post accumulate grad hooks cannot be registered on non-leaf tensors"};
+        std::lock_guard<std::mutex> lock(g_registration);
+        auto *mine = leaf_hooks(t->tensor, true);
+        if (!mine) throw ArgumentError{"the tensor has a post-accumulate hook of another library"};
+        return mine->hooks->add(std::move(kept));
+    });
+}
+
+IronMlStatus iron_ml_tensor_remove_post_accumulate_grad_hook(IronMlTensor *t, int64_t id, char **message) {
+    return checked(message, [&] {
+        if (!t || !t->tensor.defined()) throw ArgumentError{"the receiver is undefined"};
+        std::shared_ptr<HookList> hooks;
+        {
+            std::lock_guard<std::mutex> lock(g_registration);
+            // A tensor that had a hook has autograd's record, whether it
+            // requires a gradient now or not (a parameter frozen since).
+            if (torch::autograd::impl::get_autograd_meta(t->tensor))
+                if (auto *mine = leaf_hooks(t->tensor, false)) hooks = mine->hooks;
+        }
+        if (!hooks) throw ArgumentError{"no hook " + std::to_string(id)};
+        hooks->remove(id);
+    });
+}
+
+IronMlStatus iron_ml_queue_callback(IronMlCallbackFn fn, void *ctx, IronMlReleaseFn release,
+                                    char **message) {
+    std::shared_ptr<Kept> kept = keep(fn, ctx, release);
+    if (!kept) return fail(message, IRON_ML_ERR_OUT_OF_MEMORY, "out of memory");
+    return checked(message, [&] {
+        if (!fn) throw ArgumentError{"no callback given"};
+        torch::autograd::Engine::get_default_engine().queue_callback(
+            [kept] { run(kept->fn, kept->ctx, 0, "the queued callback"); });
+    });
+}
+
+IronMlStatus iron_ml_call_outputs(IronMlFunctionCall *c, IronMlTensor ***out, int64_t *count,
+                                  char **message) {
+    return list_out(out, count, message, [&] { return live(c)->outputs; });
 }
 
 IronMlStatus iron_ml_function_apply(IronMlCallbackFn forward, void *fwd_ctx, IronMlCallbackFn backward,
@@ -281,7 +630,7 @@ IronMlStatus iron_ml_call_set_results(IronMlFunctionCall *c, IronMlTensor *const
 IronMlStatus iron_ml_call_save_for_backward(IronMlFunctionCall *c, IronMlTensor *const *items,
                                             int64_t n, char **message) {
     return checked(message, [&] {
-        IronMlFunctionCall *call = live(c);
+        IronMlFunctionCall *call = with_context(c);
         if (call->backward) throw ArgumentError{"save_for_backward is for forward"};
         call->ctx->save_for_backward(defined_list(items, n));
     });
@@ -290,7 +639,7 @@ IronMlStatus iron_ml_call_save_for_backward(IronMlFunctionCall *c, IronMlTensor 
 IronMlStatus iron_ml_call_saved(IronMlFunctionCall *c, IronMlTensor ***out, int64_t *count,
                                 char **message) {
     return list_out(out, count, message, [&] {
-        IronMlFunctionCall *call = live(c);
+        IronMlFunctionCall *call = with_context(c);
         if (!call->backward) throw ArgumentError{"saved tensors are read in backward"};
         return call->ctx->get_saved_variables();
     });
@@ -299,7 +648,7 @@ IronMlStatus iron_ml_call_saved(IronMlFunctionCall *c, IronMlTensor ***out, int6
 IronMlStatus iron_ml_call_mark_dirty(IronMlFunctionCall *c, IronMlTensor *const *items, int64_t n,
                                      char **message) {
     return checked(message, [&] {
-        IronMlFunctionCall *call = live(c);
+        IronMlFunctionCall *call = with_context(c);
         if (call->backward) throw ArgumentError{"mark_dirty is for forward"};
         call->ctx->mark_dirty(defined_list(items, n));
     });
@@ -308,7 +657,7 @@ IronMlStatus iron_ml_call_mark_dirty(IronMlFunctionCall *c, IronMlTensor *const 
 IronMlStatus iron_ml_call_mark_non_differentiable(IronMlFunctionCall *c, IronMlTensor *const *items,
                                                   int64_t n, char **message) {
     return checked(message, [&] {
-        IronMlFunctionCall *call = live(c);
+        IronMlFunctionCall *call = with_context(c);
         if (call->backward) throw ArgumentError{"mark_non_differentiable is for forward"};
         call->ctx->mark_non_differentiable(defined_list(items, n));
     });
@@ -316,7 +665,7 @@ IronMlStatus iron_ml_call_mark_non_differentiable(IronMlFunctionCall *c, IronMlT
 
 IronMlStatus iron_ml_call_set_materialize_grads(IronMlFunctionCall *c, int32_t on, char **message) {
     return checked(message, [&] {
-        IronMlFunctionCall *call = live(c);
+        IronMlFunctionCall *call = with_context(c);
         if (call->backward) throw ArgumentError{"set_materialize_grads is for forward"};
         call->ctx->set_materialize_grads(on != 0);
     });
@@ -325,7 +674,7 @@ IronMlStatus iron_ml_call_set_materialize_grads(IronMlFunctionCall *c, int32_t o
 IronMlStatus iron_ml_call_needs_input_grad(IronMlFunctionCall *c, int64_t i, int32_t *out,
                                            char **message) {
     return produce_value(out, message, [&]() -> int32_t {
-        IronMlFunctionCall *call = live(c);
+        IronMlFunctionCall *call = with_context(c);
         if (!call->backward) throw ArgumentError{"needs_input_grad is for backward"};
         auto holder = call->ctx->saved_data[kBackwardKey].toCapsule();
         int64_t n = static_cast<KeptBackward *>(holder.get())->inputs;
@@ -338,7 +687,7 @@ IronMlStatus iron_ml_call_needs_input_grad(IronMlFunctionCall *c, int64_t i, int
 IronMlStatus iron_ml_call_set_data(IronMlFunctionCall *c, const char *key, int64_t key_len, int32_t kind,
                                    int64_t i, double f, const char *s, int64_t s_len, char **message) {
     return checked(message, [&] {
-        IronMlFunctionCall *call = live(c);
+        IronMlFunctionCall *call = with_context(c);
         std::string k = user_key(key, key_len);
         switch (kind) {
             case IRON_ML_DATA_INT: call->ctx->saved_data[k] = c10::IValue(i); break;
@@ -362,7 +711,7 @@ IronMlStatus iron_ml_call_data(IronMlFunctionCall *c, const char *key, int64_t k
     std::string text;
     int32_t found = IRON_ML_DATA_NONE;
     IronMlStatus st = checked(message, [&] {
-        IronMlFunctionCall *call = live(c);
+        IronMlFunctionCall *call = with_context(c);
         if (!kind || !i || !f || !s || !s_len) throw ArgumentError{"no output slot"};
         auto it = call->ctx->saved_data.find(user_key(key, key_len));
         if (it == call->ctx->saved_data.end()) return;

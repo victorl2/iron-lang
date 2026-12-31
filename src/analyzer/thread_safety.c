@@ -755,7 +755,8 @@ void iron_thread_check_stores(Iron_Program *program, Iron_Arena *arena, Iron_Dia
 
 bool iron_thread_native_decl(const Iron_ObjectDecl *od) {
     static const char *const names[] = { "MlTensorOwner", "MlModuleOwner", "MlOptimizerOwner", "MlSchedulerOwner",
-                                         "MlGradScalerOwner", "MlInputArchiveOwner", "MlOutputArchiveOwner", NULL };
+                                         "MlGradScalerOwner", "MlInputArchiveOwner", "MlOutputArchiveOwner",
+                                         "MlNodeOwner", "MlIValueOwner", "MlScriptModuleOwner", NULL };
     if (!od || !od->name || strncmp(od->name, "Ml", 2) != 0 || !iron_origin_is_standard(od->span.filename)) return false;
     for (int i = 0; names[i]; i++)
         if (strcmp(od->name, names[i]) == 0) return true;

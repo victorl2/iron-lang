@@ -97,6 +97,46 @@ patch object Tensor {
         return MlSupport.status(code, message, "Tensor.remove_hook")
     }
 
+    // Calls hook with this leaf after a backward has accumulated its
+    // gradient, so that t.grad() is the new total (upstream
+    // Tensor.register_post_accumulate_grad_hook): an optimizer step of this
+    // tensor alone, or its gradient freed, before the backward ends. The
+    // result is the hook's id for remove_post_accumulate_grad_hook. It runs
+    // on the thread a register_hook of the tensor runs on, and an error it
+    // returns ends the backward. A tensor that needs no gradient or that
+    // has a grad_fn is an error. A backward inside the hook that reaches
+    // this tensor runs the hook again.
+    readonly func register_post_accumulate_grad_hook(hook: threadsafe func(Tensor) -> MlError?) -> MlResult[Int] {
+        val (id, code, message) = MlNative.register_post_accumulate_grad_hook(self.owner.raw, func(t: Int) -> Int {
+            return MlNodeSupport.outcome(hook(MlSupport.adopt(MlNative.tensor_retain(t))))
+        })
+        return MlSupport.int_result(id, code, message, "Tensor.register_post_accumulate_grad_hook")
+    }
+
+    // Unregister a hook by the id register_post_accumulate_grad_hook gave.
+    readonly func remove_post_accumulate_grad_hook(id: Int) -> MlError? {
+        val (code, message) = MlNative.remove_post_accumulate_grad_hook(self.owner.raw, id)
+        return MlSupport.status(code, message, "Tensor.remove_post_accumulate_grad_hook")
+    }
+
+    // The autograd node that made this tensor (upstream grad_fn), or null
+    // for a leaf or a tensor made without gradient tracking. A view whose
+    // base was changed in place in a way autograd does not follow has a
+    // node that cannot be made: an error, as reading grad_fn is in PyTorch.
+    readonly func grad_fn() -> MlResult[MlNode?] {
+        val (h, code, message) = MlNative.grad_fn(self.owner.raw)
+        if code != 0 {
+            val err: MlResult[MlNode?] = MlResult.Err(MlSupport.error(code, "Tensor.grad_fn", message))
+            return err
+        }
+        var node: MlNode? = null
+        if h != 0 {
+            node = MlNodeSupport.adopt(h)
+        }
+        val ok: MlResult[MlNode?] = MlResult.Ok(node)
+        return ok
+    }
+
     // The name of the autograd node that made this tensor ("MulBackward0"),
     // or null for a leaf or a tensor made without gradient tracking.
     readonly func grad_fn_name() -> String? {
@@ -105,6 +145,143 @@ patch object Tensor {
             return name
         }
         return null
+    }
+}
+
+nocopy object MlNodeOwner {
+    val raw: Int
+
+    drop {
+        MlNative.node_release(self.raw)
+    }
+}
+
+// A node of the autograd graph (upstream torch::autograd::Node), from
+// Tensor.grad_fn or next_functions. Copies are the same node. It keeps the
+// graph behind it alive.
+object MlNode {
+    val owner: shared MlNodeOwner
+
+    // The operation it is the backward of ("MulBackward0"), or
+    // "torch::autograd::AccumulateGrad" for the node that adds to a leaf's
+    // gradient.
+    readonly func name() -> String {
+        return MlNative.node_name(self.owner.raw)
+    }
+
+    // The nodes this one's gradients go to, one per input of the operation
+    // (upstream next_edges, next_functions in Python); null for an input
+    // that needs no gradient.
+    readonly func next_functions() -> [MlNode?] {
+        val (hs, code, message) = MlNative.node_next_functions(self.owner.raw)
+        assert(code == 0, "MlNode.next_functions: {message}")
+        var out: [MlNode?] = []
+        for h in hs {
+            if h == 0 {
+                out.push(null)
+            } else {
+                out.push(MlNodeSupport.adopt(h))
+            }
+        }
+        return out.take()
+    }
+
+    // Calls hook after the node has run in a backward, with the gradients
+    // it computed for its inputs (grad_inputs) and the ones it was given
+    // (grad_outputs); null is an undefined gradient (upstream
+    // Node::add_post_hook, grad_fn.register_hook in Python). A non-null
+    // result replaces grad_inputs: as many gradients, null where they are
+    // null, each of the same sizes, element type and device. Hooks run in
+    // the order they were registered, each with what the one before it
+    // returned, on the thread the node runs on. An error ends the backward.
+    // The result is the hook's id for remove_hook.
+    readonly func register_hook(hook: threadsafe func([Tensor?], [Tensor?]) -> MlResult[[Tensor?]?]) -> MlResult[Int] {
+        val (id, code, message) = MlNative.node_register_hook(self.owner.raw, true, func(c: Int) -> Int {
+            val (gis, icode, imessage) = MlNative.call_outputs(c)
+            val (gos, ocode, omessage) = MlNative.call_inputs(c)
+            val inputs = MlCallbackSupport.adopt_optional(gis)
+            val outputs = MlCallbackSupport.adopt_optional(gos)
+            if icode != 0 {
+                return MlCallbackSupport.fail(MlSupport.error(icode, "MlNode", imessage))
+            }
+            if ocode != 0 {
+                return MlCallbackSupport.fail(MlSupport.error(ocode, "MlNode", omessage))
+            }
+            return MlNodeSupport.answer(c, hook(inputs, outputs))
+        })
+        return MlSupport.int_result(id, code, message, "MlNode.register_hook")
+    }
+
+    // Calls hook before the node runs in a backward, with the gradients it
+    // is given (upstream Node::add_pre_hook, grad_fn.register_prehook in
+    // Python). A non-null result replaces them, under the same conditions.
+    // The id is for remove_prehook.
+    readonly func register_prehook(hook: threadsafe func([Tensor?]) -> MlResult[[Tensor?]?]) -> MlResult[Int] {
+        val (id, code, message) = MlNative.node_register_hook(self.owner.raw, false, func(c: Int) -> Int {
+            val (gos, code, message) = MlNative.call_inputs(c)
+            if code != 0 {
+                return MlCallbackSupport.fail(MlSupport.error(code, "MlNode", message))
+            }
+            return MlNodeSupport.answer(c, hook(MlCallbackSupport.adopt_optional(gos)))
+        })
+        return MlSupport.int_result(id, code, message, "MlNode.register_prehook")
+    }
+
+    // Unregister a hook by its id. Removing one that is gone does nothing;
+    // an id register_hook never gave is an error.
+    readonly func remove_hook(id: Int) -> MlError? {
+        val (code, message) = MlNative.node_remove_hook(self.owner.raw, true, id)
+        return MlSupport.status(code, message, "MlNode.remove_hook")
+    }
+
+    readonly func remove_prehook(id: Int) -> MlError? {
+        val (code, message) = MlNative.node_remove_hook(self.owner.raw, false, id)
+        return MlSupport.status(code, message, "MlNode.remove_prehook")
+    }
+}
+
+// Not part of the API.
+//iron:caps none
+object MlNodeSupport {
+    static func adopt(h: Int) -> MlNode {
+        return MlNode(shared MlNodeOwner(h))
+    }
+
+    // What a callback with nothing else to return tells the bridge.
+    static func outcome(e: MlError?) -> Int {
+        if e == null {
+            return 0
+        }
+        MlNative.callback_fail(MlCallbackSupport.code(e.kind), e.to_string())
+        return -1
+    }
+
+    // What a node's hook returned, for the call c it was made for.
+    static func answer(c: Int, r: MlResult[[Tensor?]?]) -> Int {
+        match r {
+            MlResult.Ok(gs) -> {
+                if gs == null {
+                    return 0
+                }
+                val (code, message) = MlNative.call_set_results(c, MlSupport.opt_handles(gs))
+                return MlNodeSupport.outcome(MlSupport.status(code, message, "MlNode"))
+            }
+            MlResult.Err(e) -> return MlCallbackSupport.fail(e)
+        }
+    }
+}
+
+patch object Ml {
+    // Calls callback once the backward that is running on this thread has
+    // computed every gradient, before backward returns (upstream
+    // Engine::queue_callback). Only a hook or a custom backward can queue
+    // one: elsewhere it is an error. An error the callback returns is the
+    // backward's. Callbacks run in the order they were queued.
+    static func queue_callback(callback: threadsafe func() -> MlError?) -> MlError? {
+        val (code, message) = MlNative.queue_callback(func(unused: Int) -> Int {
+            return MlNodeSupport.outcome(callback())
+        })
+        return MlSupport.status(code, message, "Ml.queue_callback")
     }
 }
 
@@ -586,6 +763,25 @@ patch object MlNative {
     static func remove_hook(t: Int, id: Int) -> (Int, String) {}
     //iron:summary calls(forward), hands-part(inputs>result)
     static func function_apply(forward: func(Int) -> Int, backward: threadsafe func(Int) -> Int, inputs: [Int]) -> ([Int], Int, String) {}
+    //iron:summary hands-part(t>result)
+    static func grad_fn(t: Int) -> (Int, Int, String) {}
+    //iron:summary none
+    static func node_release(n: Int) {}
+    //iron:summary none
+    static func node_name(n: Int) -> String {}
+    //iron:summary hands-part(n>result)
+    static func node_next_functions(n: Int) -> ([Int], Int, String) {}
+    //iron:summary writes-within(n)
+    static func node_register_hook(n: Int, post: Bool, hook: threadsafe func(Int) -> Int) -> (Int, Int, String) {}
+    //iron:summary writes-within(n)
+    static func node_remove_hook(n: Int, post: Bool, id: Int) -> (Int, String) {}
+    //iron:summary writes-within(t)
+    static func register_post_accumulate_grad_hook(t: Int, hook: threadsafe func(Int) -> Int) -> (Int, Int, String) {}
+    //iron:summary writes-within(t)
+    static func remove_post_accumulate_grad_hook(t: Int, id: Int) -> (Int, String) {}
+    static func queue_callback(callback: threadsafe func(Int) -> Int) -> (Int, String) {}
+    //iron:summary none
+    static func call_outputs(c: Int) -> ([Int], Int, String) {}
     //iron:summary none
     static func call_inputs(c: Int) -> ([Int], Int, String) {}
     //iron:summary none
