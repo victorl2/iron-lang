@@ -4019,8 +4019,7 @@ static int64_t iron_rl_mipmap_bytes(int64_t width, int64_t height, int64_t pixel
     RL_USE(Image, image, name, &(value), call); \
     if (!iron_rl_image_pixels(&(value), call)) return value
 
-struct Iron_Image Iron_image_color(struct Iron_Image self, int32_t width, int32_t height, struct Iron_Color color) {
-    (void)self;
+struct Iron_Image Iron_image_color(int32_t width, int32_t height, struct Iron_Color color) {
     Color col;
     memcpy(&col, &color, sizeof(Color));
     Image src = { 0 };
@@ -4028,9 +4027,8 @@ struct Iron_Image Iron_image_color(struct Iron_Image self, int32_t width, int32_
     return hold_image(src);
 }
 
-struct Iron_Image Iron_image_gradient_linear(struct Iron_Image self, int32_t width, int32_t height, int32_t direction,
+struct Iron_Image Iron_image_gradient_linear(int32_t width, int32_t height, int32_t direction,
                                               struct Iron_Color start, struct Iron_Color finish) {
-    (void)self;
     Color a, b;
     memcpy(&a, &start,  sizeof(Color));
     memcpy(&b, &finish, sizeof(Color));
@@ -4041,9 +4039,8 @@ struct Iron_Image Iron_image_gradient_linear(struct Iron_Image self, int32_t wid
     return hold_image(src);
 }
 
-struct Iron_Image Iron_image_gradient_radial(struct Iron_Image self, int32_t width, int32_t height, float density,
+struct Iron_Image Iron_image_gradient_radial(int32_t width, int32_t height, float density,
                                               struct Iron_Color inner, struct Iron_Color outer) {
-    (void)self;
     Color i, o;
     memcpy(&i, &inner, sizeof(Color));
     memcpy(&o, &outer, sizeof(Color));
@@ -4052,9 +4049,8 @@ struct Iron_Image Iron_image_gradient_radial(struct Iron_Image self, int32_t wid
     return hold_image(src);
 }
 
-struct Iron_Image Iron_image_gradient_square(struct Iron_Image self, int32_t width, int32_t height, float density,
+struct Iron_Image Iron_image_gradient_square(int32_t width, int32_t height, float density,
                                               struct Iron_Color inner, struct Iron_Color outer) {
-    (void)self;
     Color i, o;
     memcpy(&i, &inner, sizeof(Color));
     memcpy(&o, &outer, sizeof(Color));
@@ -4063,9 +4059,8 @@ struct Iron_Image Iron_image_gradient_square(struct Iron_Image self, int32_t wid
     return hold_image(src);
 }
 
-struct Iron_Image Iron_image_checked(struct Iron_Image self, int32_t width, int32_t height, int32_t checks_x, int32_t checks_y,
+struct Iron_Image Iron_image_checked(int32_t width, int32_t height, int32_t checks_x, int32_t checks_y,
                                       struct Iron_Color c1, struct Iron_Color c2) {
-    (void)self;
     Color a, b;
     memcpy(&a, &c1, sizeof(Color));
     memcpy(&b, &c2, sizeof(Color));
@@ -4077,16 +4072,14 @@ struct Iron_Image Iron_image_checked(struct Iron_Image self, int32_t width, int3
     return hold_image(src);
 }
 
-struct Iron_Image Iron_image_white_noise(struct Iron_Image self, int32_t width, int32_t height, float factor) {
-    (void)self;
+struct Iron_Image Iron_image_white_noise(int32_t width, int32_t height, float factor) {
     Image src = { 0 };
     if (iron_rl_image_size(width, height)) src = GenImageWhiteNoise((int)width, (int)height, factor);
     return hold_image(src);
 }
 
-struct Iron_Image Iron_image_perlin_noise(struct Iron_Image self, int32_t width, int32_t height, int32_t offset_x,
+struct Iron_Image Iron_image_perlin_noise(int32_t width, int32_t height, int32_t offset_x,
                                            int32_t offset_y, float scale) {
-    (void)self;
     Image src = { 0 };
     if (iron_rl_image_size(width, height)) {
         src = GenImagePerlinNoise((int)width, (int)height, (int)offset_x, (int)offset_y, scale);
@@ -4094,8 +4087,7 @@ struct Iron_Image Iron_image_perlin_noise(struct Iron_Image self, int32_t width,
     return hold_image(src);
 }
 
-struct Iron_Image Iron_image_cellular(struct Iron_Image self, int32_t width, int32_t height, int32_t tile_size) {
-    (void)self;
+struct Iron_Image Iron_image_cellular(int32_t width, int32_t height, int32_t tile_size) {
     /* The tile size divides the width and the height. */
     Image src = { 0 };
     if (iron_rl_image_size(width, height) && tile_size >= 1) {
@@ -4107,8 +4099,7 @@ struct Iron_Image Iron_image_cellular(struct Iron_Image self, int32_t width, int
 /* GenImageText(width, height, text) — grayscale bitmap from text using
  * the default font. Requires Window.init() first (default font isn't
  * loaded until the raylib context is up; RESEARCH Pitfall 4). */
-struct Iron_Image Iron_image_text(struct Iron_Image self, int32_t width, int32_t height, Iron_String text) {
-    (void)self;
+struct Iron_Image Iron_image_text(int32_t width, int32_t height, Iron_String text) {
     const char *ctext = iron_string_cstr(&text);
     Image src = { 0 };
     if (iron_rl_image_size(width, height)) src = GenImageText((int)width, (int)height, ctext ? ctext : "");
@@ -4869,10 +4860,9 @@ static bool iron_rl_font_for_image_text(Font *f) {
     return f->glyphs && f->recs && f->glyphCount > 0;
 }
 
-struct Iron_Image Iron_image_text_ex(struct Iron_Image self, const struct Iron_Font *font, Iron_String text,
+struct Iron_Image Iron_image_text_ex(const struct Iron_Font *font, Iron_String text,
                                       float font_size, float spacing,
                                       struct Iron_Color tint) {
-    (void)self;
     Color c;
     RL_USE(Font, font, f, font, "Image.text_ex");
     memcpy(&c, &tint, sizeof(Color));
@@ -5229,8 +5219,7 @@ void Iron_texture_draw_n_patch(struct Iron_Texture tex, struct Iron_NPatchInfo n
  *   Unblocks when Iron_List_uint8_t lands in iron_runtime.h.
  * ══════════════════════════════════════════════════════════════════════ */
 
-struct Iron_Font Iron_font_default(struct Iron_Font self) {
-    (void)self;
+struct Iron_Font Iron_font_default(void) {
     Font rl = GetFontDefault();
     return hold_font(rl);
 }
@@ -5365,9 +5354,8 @@ bool Iron_font__export_as_code(struct Iron_Font font, Iron_String file_name) {
  */
 
 Iron_Tuple_Image__Rectangle_
-Iron_font_gen_image_atlas(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs, int32_t font_size,
+Iron_font_gen_image_atlas(Iron_List_Iron_GlyphInfo glyphs, int32_t font_size,
                            int32_t padding, int32_t pack_method) {
-    (void)self;
     Rectangle *recs_out = NULL;
     Image rl = { 0 };
     /* What cannot be packed gives the empty image and no rectangles, as
@@ -5415,8 +5403,7 @@ Iron_font_gen_image_atlas(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs
     return out;
 }
 
-void Iron_font_unload_data(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs) {
-    (void)self;
+void Iron_font_unload_data(Iron_List_Iron_GlyphInfo glyphs) {
     /* Iron drops the list buffer. Each glyph owns its image. */
     for (int64_t i = 0; i < glyphs.count; i++) {
         RL_TAKE(Image, image, glyph, &glyphs.items[i].image, "Font.unload_data");
@@ -6889,8 +6876,7 @@ void Iron_audiostream_set_pan(struct Iron_AudioStream stream, float pan) {
     SetAudioStreamPan(rl, pan);
 }
 
-void Iron_audiostream_set_buffer_size_default(struct Iron_AudioStream self, int32_t size) {
-    (void)self;
+void Iron_audiostream_set_buffer_size_default(int32_t size) {
     /* The next stream's buffer is 2*size frames, sized in 32 bits; a
      * negative or very large size gives a buffer smaller than what is
      * written to it, or none. Such a size is not taken (#1944). 0 is
@@ -7386,9 +7372,8 @@ struct Iron_Model Iron_model__load(Iron_String file_name) {
     return (struct Iron_Model){0};
 }
 
-struct Iron_Model Iron_model_from_mesh(struct Iron_Model self, const struct Iron_Mesh *mesh) {
+struct Iron_Model Iron_model_from_mesh(const struct Iron_Mesh *mesh) {
     IRON_RL_NEED_WINDOW("Model.from_mesh");
-    (void)self;
     RL_USE(Mesh, mesh, rm, mesh, "Model.from_mesh");
     Model rl = LoadModelFromMesh(rm);
     /* The mesh is now the model's, and is freed with it: one number. */
@@ -7640,9 +7625,8 @@ void Iron_mesh_draw_instanced(struct Iron_Mesh mesh, const struct Iron_Material 
  * the Iron struct return.
  */
 
-struct Iron_Mesh Iron_mesh_cube(struct Iron_Mesh self, float width, float height, float length) {
+struct Iron_Mesh Iron_mesh_cube(float width, float height, float length) {
     IRON_RL_NEED_WINDOW("Mesh.cube");
-    (void)self;
     Mesh rl = GenMeshCube(width, height, length);
     return hold_mesh(rl);
 }
@@ -7667,73 +7651,64 @@ static bool iron_rl_mesh_grid(int32_t a, int32_t b, int32_t least) {
            ((int64_t)a + 1) * ((int64_t)b + 1) <= iron_rl_mesh_points;
 }
 
-struct Iron_Mesh Iron_mesh_poly(struct Iron_Mesh self, int32_t sides, float radius) {
+struct Iron_Mesh Iron_mesh_poly(int32_t sides, float radius) {
     IRON_RL_NEED_WINDOW("Mesh.poly");
-    (void)self;
     Mesh rl = { 0 };
     if (sides <= iron_rl_mesh_sides) rl = GenMeshPoly((int)sides, radius);
     return hold_mesh(rl);
 }
 
-struct Iron_Mesh Iron_mesh_plane(struct Iron_Mesh self, float width, float length, int32_t res_x, int32_t res_z) {
+struct Iron_Mesh Iron_mesh_plane(float width, float length, int32_t res_x, int32_t res_z) {
     IRON_RL_NEED_WINDOW("Mesh.plane");
-    (void)self;
     Mesh rl = { 0 };
     if (iron_rl_mesh_grid(res_x, res_z, 1)) rl = GenMeshPlane(width, length, (int)res_x, (int)res_z);
     return hold_mesh(rl);
 }
 
-struct Iron_Mesh Iron_mesh_sphere(struct Iron_Mesh self, float radius, int32_t rings, int32_t slices) {
+struct Iron_Mesh Iron_mesh_sphere(float radius, int32_t rings, int32_t slices) {
     IRON_RL_NEED_WINDOW("Mesh.sphere");
-    (void)self;
     Mesh rl = { 0 };
     if (iron_rl_mesh_grid(rings, slices, 3)) rl = GenMeshSphere(radius, (int)rings, (int)slices);
     return hold_mesh(rl);
 }
 
-struct Iron_Mesh Iron_mesh_hemi_sphere(struct Iron_Mesh self, float radius, int32_t rings, int32_t slices) {
+struct Iron_Mesh Iron_mesh_hemi_sphere(float radius, int32_t rings, int32_t slices) {
     IRON_RL_NEED_WINDOW("Mesh.hemi_sphere");
-    (void)self;
     Mesh rl = { 0 };
     if (iron_rl_mesh_grid(rings, slices, 3)) rl = GenMeshHemiSphere(radius, (int)rings, (int)slices);
     return hold_mesh(rl);
 }
 
-struct Iron_Mesh Iron_mesh_cylinder(struct Iron_Mesh self, float radius, float height, int32_t slices) {
+struct Iron_Mesh Iron_mesh_cylinder(float radius, float height, int32_t slices) {
     IRON_RL_NEED_WINDOW("Mesh.cylinder");
-    (void)self;
     Mesh rl = { 0 };
     if (slices <= iron_rl_mesh_slices) rl = GenMeshCylinder(radius, height, (int)slices);
     return hold_mesh(rl);
 }
 
-struct Iron_Mesh Iron_mesh_cone(struct Iron_Mesh self, float radius, float height, int32_t slices) {
+struct Iron_Mesh Iron_mesh_cone(float radius, float height, int32_t slices) {
     IRON_RL_NEED_WINDOW("Mesh.cone");
-    (void)self;
     Mesh rl = { 0 };
     if (slices <= iron_rl_mesh_slices) rl = GenMeshCone(radius, height, (int)slices);
     return hold_mesh(rl);
 }
 
-struct Iron_Mesh Iron_mesh_torus(struct Iron_Mesh self, float radius, float size, int32_t rad_seg, int32_t sides) {
+struct Iron_Mesh Iron_mesh_torus(float radius, float size, int32_t rad_seg, int32_t sides) {
     IRON_RL_NEED_WINDOW("Mesh.torus");
-    (void)self;
     Mesh rl = { 0 };
     if (iron_rl_mesh_grid(rad_seg, sides, 3)) rl = GenMeshTorus(radius, size, (int)rad_seg, (int)sides);
     return hold_mesh(rl);
 }
 
-struct Iron_Mesh Iron_mesh_knot(struct Iron_Mesh self, float radius, float size, int32_t rad_seg, int32_t sides) {
+struct Iron_Mesh Iron_mesh_knot(float radius, float size, int32_t rad_seg, int32_t sides) {
     IRON_RL_NEED_WINDOW("Mesh.knot");
-    (void)self;
     Mesh rl = { 0 };
     if (iron_rl_mesh_grid(rad_seg, sides, 3)) rl = GenMeshKnot(radius, size, (int)rad_seg, (int)sides);
     return hold_mesh(rl);
 }
 
-struct Iron_Mesh Iron_mesh_heightmap(struct Iron_Mesh self, const struct Iron_Image *heightmap, struct Iron_Vector3 size) {
+struct Iron_Mesh Iron_mesh_heightmap(const struct Iron_Image *heightmap, struct Iron_Vector3 size) {
     IRON_RL_NEED_WINDOW("Mesh.heightmap");
-    (void)self;
     Vector3 sz;
     RL_USE(Image, image, hm, heightmap, "Mesh.heightmap");
     memcpy(&sz, &size,      sizeof(Vector3));
@@ -7748,9 +7723,8 @@ struct Iron_Mesh Iron_mesh_heightmap(struct Iron_Mesh self, const struct Iron_Im
     return hold_mesh(rl);
 }
 
-struct Iron_Mesh Iron_mesh_cubicmap(struct Iron_Mesh self, const struct Iron_Image *cubicmap, struct Iron_Vector3 cube_size) {
+struct Iron_Mesh Iron_mesh_cubicmap(const struct Iron_Image *cubicmap, struct Iron_Vector3 cube_size) {
     IRON_RL_NEED_WINDOW("Mesh.cubicmap");
-    (void)self;
     Vector3 sz;
     RL_USE(Image, image, cm, cubicmap, "Mesh.cubicmap");
     memcpy(&sz, &cube_size, sizeof(Vector3));
@@ -7810,9 +7784,8 @@ Iron_List_Iron_Material Iron_material__load(Iron_String file_name) {
     return out;
 }
 
-struct Iron_Material Iron_material_default(struct Iron_Material self) {
+struct Iron_Material Iron_material_default(void) {
     IRON_RL_NEED_WINDOW("Material.default");
-    (void)self;
     Material rl = LoadMaterialDefault();
     return hold_material(rl);
 }
@@ -7967,8 +7940,7 @@ void Iron_modelanimation_unload(struct Iron_ModelAnimation anim) {
     unload_animation(&anim, "ModelAnimation.unload");
 }
 
-void Iron_modelanimation_unload_all(struct Iron_ModelAnimation self, Iron_List_Iron_ModelAnimation anims) {
-    (void)self;
+void Iron_modelanimation_unload_all(Iron_List_Iron_ModelAnimation anims) {
     for (int64_t i = 0; i < anims.count; i++) unload_animation(&anims.items[i], "ModelAnimation.unload_all");
 }
 
