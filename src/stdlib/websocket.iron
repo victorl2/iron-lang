@@ -34,7 +34,7 @@ import http
 -- through any copy, every operation on it fails with
 -- WebSocketError.Closed.
 //iron:caps net
-object WebSocket {
+threadsafe object WebSocket {
     val handle: Int
 }
 

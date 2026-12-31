@@ -25,6 +25,8 @@ typedef struct {
     int              depth;
     /* IRON_THREAD_PART_HIDDEN: what a value of the type may hide. */
     const char      *hidden;
+    /* The library type in it that keeps what its methods write in C. */
+    const char      *native;
 } Iron_ThreadPart;
 
 /* What a function value or an interface value may hide (#1467). Its type
@@ -50,6 +52,7 @@ bool iron_thread_holds_pointer(const Iron_Type *t, Iron_ThreadPart *out);
 
 
 bool iron_sync_type(const Iron_Type *t);
+bool iron_thread_written_by_value(const Iron_Type *t);
 /* Is `inner` a lock, a channel, an atomic, an arena or a pool: what a
  * `shared` or `weak` handle may name on any thread (#1405)? */
 bool iron_sync_handle_target(const Iron_Type *inner);
