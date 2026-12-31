@@ -2394,7 +2394,9 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
             hmput(table->entries, d, s);
             if (d->kind == IRON_NODE_METHOD_DECL) {
                 const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
-                if (md->type_name && md->method_name)
+                /* (A `copy` or `drop` block is not what a call of that name
+                 * runs.) */
+                if (md->type_name && md->method_name && !md->is_copy && !md->is_drop)
                     table->methods[table->method_count++] = (MethodEntry){
                         md->type_name, md->method_name, d, md->is_init,
                         md->param_count - iron_method_recv_count(md) };
