@@ -1,0 +1,13 @@
+-- The local moves to the caller, which drops it once (#2786).
+nocopy object Token {
+    val id: Int
+    drop { println("drop {self.id}") }
+}
+func make() -> Token {
+    val t = Token(1)
+    return t
+}
+func main() {
+    val token = make()
+    println("{token.id}")
+}

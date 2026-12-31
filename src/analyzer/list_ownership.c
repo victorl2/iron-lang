@@ -317,37 +317,6 @@ static void report_reallocating_list_borrow(ListOwnCtx *c, Iron_Node *address,
                    "pass a copy of the list or copy the element into a binding first");
 }
 
-bool iron_narrowed_optional_local(Iron_Node *value) {
-    if (!value || value->kind != IRON_NODE_IDENT) return false;
-    const Iron_Ident *id = (const Iron_Ident *)value;
-    const Iron_Symbol *sym = id->resolved_sym;
-    const Iron_Node *d = sym ? sym->decl_node : NULL;
-    if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || !d || !id->resolved_type) return false;
-    /* (the declaration holds the type the binding was declared with; a
-     * part of a destructuring `val` is a local as well, of the type of
-     * its place in the tuple) */
-    const Iron_Type *declared = NULL;
-    if (d->kind == IRON_NODE_VAL_DECL) {
-        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
-        if (!vd->is_global) declared = vd->declared_type;
-        if (declared && vd->binding_count > 0) {
-            const Iron_Type *whole = declared;
-            declared = NULL;
-            for (int i = 0; i < vd->binding_count && id->name; i++) {
-                if (!vd->binding_names[i] || strcmp(vd->binding_names[i], id->name) != 0) continue;
-                if (whole->kind == IRON_TYPE_TUPLE && i < whole->tuple.elem_count)
-                    declared = whole->tuple.elem_types[i];
-                break;
-            }
-        }
-    } else if (d->kind == IRON_NODE_VAR_DECL) {
-        const Iron_VarDecl *vd = (const Iron_VarDecl *)d;
-        if (!vd->is_global) declared = vd->declared_type;
-    }
-    return declared && declared->kind == IRON_TYPE_NULLABLE &&
-           iron_type_equals(declared->nullable.inner, id->resolved_type);
-}
-
 Iron_Param *iron_lent_parameter(Iron_Node *value) {
     if (!iron_type_lent_part(node_type(value))) return NULL;
     Iron_Node *root = value;
@@ -420,9 +389,9 @@ const char *iron_keep_through_shared_help(Iron_Arena *arena, const char *name,
 }
 
 /* A nocopy value (or one holding a nocopy field) that already has an
- * owner, given a second one: its drop would run for each (#512). `val b =
- * a` and `return a` of a nocopy object itself are reported by the type
- * checker; `tc_covers` skips those. */
+ * owner, given a second one: its drop would run for each (#512). The type
+ * checker reports `val b = a` of a nocopy object itself, which tc_covers
+ * skips. Returns are checked here once captures are known (#2786). */
 static void require_fresh_nocopy_part(ListOwnCtx *c, Iron_Node *value, bool tc_covers,
                                       const char *operation, const char *help, bool kept) {
     if (!value) return;
@@ -586,9 +555,8 @@ static bool is_top_level_decl(ListOwnCtx *c, Iron_Node *decl) {
     return hmgeti(c->top_level, decl) >= 0;
 }
 
-/* Has the type checker reported E0286 at `value`? It does for a nocopy
- * object returned where the function returns that type; not where the
- * result is an optional or an interface, nor in the body of a spawn. */
+/* A captured return is visited both from the enclosing lambda or
+ * spawn and from the return itself. Report it once. */
 static bool nocopy_already_reported(ListOwnCtx *c, const Iron_Node *value) {
     for (int i = 0; i < c->diags->count; i++) {
         const Iron_Diagnostic *o = &c->diags->items[i];
@@ -712,7 +680,6 @@ typedef struct {
     ListOwnCtx *c;
     const Iron_CaptureEntry *caps;
     int count;
-    bool in_lambda;
 } CapturedReturnWalk;
 
 static const Iron_CaptureEntry *captured_entry(const CapturedReturnWalk *w, const Iron_Ident *id) {
@@ -754,12 +721,6 @@ static bool captured_return_visit(Iron_Visitor *v, Iron_Node *n) {
     if (nc && t->kind == IRON_TYPE_NULLABLE && iron_type_is_shared_handle(strip_nullable(t)))
         return true;
     if (nc) {
-        /* (the type checker reports a nocopy object itself in a lambda,
-         * but not a narrowed optional local, which moves where it is the
-         * function's own) */
-        if (w->in_lambda && t == nc && nc->kind == IRON_TYPE_OBJECT &&
-            !iron_narrowed_optional_local(value))
-            return true;
         iron_report_nocopy(w->c->diags, w->c->arena, value, value->span, t == nc, nc, "return",
                            "return a fresh value, or return a shared reference to share ownership");
         return true;
@@ -774,9 +735,9 @@ static bool captured_return_visit(Iron_Visitor *v, Iron_Node *n) {
 }
 
 static void check_captured_returns(ListOwnCtx *c, Iron_Node *body, const Iron_CaptureEntry *caps,
-                                   int count, bool in_lambda) {
+                                   int count) {
     if (!body || !caps || count <= 0) return;
-    CapturedReturnWalk w = { c, caps, count, in_lambda };
+    CapturedReturnWalk w = { c, caps, count };
     Iron_Visitor v = { &w, captured_return_visit, NULL };
     iron_ast_walk(body, &v);
 }
@@ -811,9 +772,6 @@ static void check_deferred_return(ListOwnCtx *c, Iron_Node *value) {
     const Iron_Type *nc = iron_type_nocopy_part(t);
     if (!nc) nc = iron_type_kept_nocopy_part(t);
     if (!nc) return;
-    /* (the type checker reports a nocopy object itself, but not a narrowed
-     * optional local, which moves where no deferred block names it) */
-    if (t == nc && nc->kind == IRON_TYPE_OBJECT && !iron_narrowed_optional_local(value)) return;
     /* (a copy of an optional lock or channel takes a count of its own,
      * #1871: the caller gets one, and the local is dropped after the
      * deferred block) */
@@ -1184,12 +1142,12 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             break;
         case IRON_NODE_LAMBDA: {
             Iron_LambdaExpr *le = (Iron_LambdaExpr *)n;
-            check_captured_returns(c, le->body, le->captures, le->capture_count, true);
+            check_captured_returns(c, le->body, le->captures, le->capture_count);
             break;
         }
         case IRON_NODE_SPAWN: {
             Iron_SpawnStmt *ss = (Iron_SpawnStmt *)n;
-            check_captured_returns(c, ss->body, ss->captures, ss->capture_count, false);
+            check_captured_returns(c, ss->body, ss->captures, ss->capture_count);
             break;
         }
         /* `try r` takes the value or the error out of r: of a Result that

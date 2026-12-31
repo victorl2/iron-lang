@@ -210,8 +210,20 @@ static float stb__perlin_grad(int grad_idx, float x, float y, float z)
    return grad[0]*x + grad[1]*y + grad[2]*z;
 }
 
+// Iron: the noise repeats every 256 along each axis, so a coordinate that
+// does not fit int has an equal one that does; 0 for one that is no number
+static float stb__perlin_fit(float a)
+{
+   if (a > -2147483648.0f && a < 2147483648.0f) return a;
+   return isfinite(a) ? fmodf(a, 256.0f) : 0.0f;
+}
+
 float stb_perlin_noise3_internal(float x, float y, float z, int x_wrap, int y_wrap, int z_wrap, unsigned char seed)
 {
+   x = stb__perlin_fit(x);
+   y = stb__perlin_fit(y);
+   z = stb__perlin_fit(z);
+
    float u,v,w;
    float n000,n001,n010,n011,n100,n101,n110,n111;
    float n00,n01,n10,n11;

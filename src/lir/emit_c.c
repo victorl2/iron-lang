@@ -426,6 +426,45 @@ static Iron_IfaceEntry *emit_dispatcher_of(EmitCtx *ctx, const char *ir_name,
     return NULL;
 }
 
+/* The type of parameter `i` of what `call` calls: a function or a method,
+ * written in Iron or declared `extern`, the dispatcher of an interface
+ * method (whose first parameter is the receiver, of that interface), or a
+ * function value. NULL where the callee does not say. One answer for every
+ * place that converts an argument (#3150, #4043, #3667). `*receiver_of`: the
+ * interface the receiver of a dispatcher is converted to. */
+static Iron_Type *emit_callee_param_type(EmitCtx *ctx, IronLIR_Func *fn, const IronLIR_Instr *call,
+                                         int i, Iron_IfaceEntry **receiver_of) {
+    *receiver_of = NULL;
+    const char *name = NULL;
+    if (call->call.func_decl) {
+        name = call->call.func_decl->name;
+    } else {
+        IronLIR_Instr *ref = emit_def_instr(fn, call->call.func_ptr);
+        if (ref && ref->kind == IRON_LIR_FUNC_REF) {
+            name = ref->func_ref.func_name;
+        } else {
+            Iron_Type *ft = emit_get_value_type(fn, call->call.func_ptr);
+            return ft && ft->kind == IRON_TYPE_FUNC && i < ft->func.param_count
+                   ? ft->func.param_types[i] : NULL;
+        }
+    }
+    if (!name) return NULL;
+    /* (A dispatcher is generated, never a module function: `shape_twice(x:
+     * Sq)` next to `interface Shape` had its argument wrapped, #672.) */
+    IronLIR_Func *callee = emit_find_ir_func(ctx, name);
+    if (callee) return i < callee->param_count ? callee->params[i].type : NULL;
+    Iron_FuncDecl *sig = NULL;
+    Iron_IfaceEntry *ent = emit_dispatcher_of(ctx, name, &sig);
+    if (!ent) return NULL;
+    if (i == 0) {
+        *receiver_of = ent;
+        return ent->iface_type;
+    }
+    if (!sig || i - 1 >= sig->param_count) return NULL;
+    Iron_Param *p = (Iron_Param *)sig->params[i - 1];
+    return p ? p->resolved_type : NULL;
+}
+
 /* A method of a table that reads the key it is given and keeps nothing of
  * it (iron_runtime.h: has, get, lend, lookup, get_or and remove look the
  * key up; put and add take it). */
@@ -799,6 +838,19 @@ void emit_drop_lvalue(Iron_StrBuf *sb, int ind, EmitCtx *ctx, Iron_Type *t, cons
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "%s_drop(&%s);\n", emit_type_to_c(t, ctx), lv);
     }
+}
+
+static bool type_is_box(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+           strcmp(t->object.decl->name, "Box") == 0 && t->object.elem;
+}
+
+/* End the `Box` in `lv`: its value and the cell it is in. One that was given
+ * back already (`b.free()`) is empty. */
+static void emit_box_end(Iron_StrBuf *sb, int ind, EmitCtx *ctx, Iron_Type *t, const char *lv) {
+    emit_ensure_box(ctx, t->object.elem);
+    emit_indent(sb, ind);
+    iron_strbuf_appendf(sb, "%s_free(&%s);\n", emit_type_to_c(t, ctx), lv);
 }
 
 /* End the value in `lv` (a C lvalue of type `t`) that owns what it holds:
@@ -2727,8 +2779,14 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
             emit_expr_to_buf(sb, vid, fn, ctx, use_block_id, 0);
             return;
         }
-        if (emit_is_optional_unwrap(fn, uw) &&
-            emit_vid_is_storage_path(fn, uw->cast.value)) {
+        /* The optional keeps a pointer (`p.m()`, `p` a null-checked `?*T`):
+         * the receiver is what the pointer refers to, as below for a `*T`,
+         * and not the pointer in the optional (#3843). */
+        Iron_Type *kept = emit_is_optional_unwrap(fn, uw) ? uw->cast.target_type : NULL;
+        bool points = !pointer_slot && kept && kept->kind == IRON_TYPE_PTR && kept->ptr.pointee &&
+                      (kept->ptr.pointee->kind == IRON_TYPE_OBJECT ||
+                       kept->ptr.pointee->kind == IRON_TYPE_INTERFACE);
+        if (kept && !points && emit_vid_is_storage_path(fn, uw->cast.value)) {
             iron_strbuf_appendf(sb, "&((*");
             emit_value_addr(sb, fn, ctx, uw->cast.value, use_block_id, false);
             iron_strbuf_appendf(sb, ").value)");
@@ -14134,21 +14192,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * its runtime type and the address of the actual payload. */
         bool *iface_refs = NULL;
         if (instr->call.args_by_addr && ctx->iface_reg) {
-            const char *cn = NULL;
-            if (instr->call.func_decl) {
-                cn = instr->call.func_decl->name;
-            } else {
-                IronLIR_ValueId fp0 = instr->call.func_ptr;
-                if (fp0 != IRON_LIR_VALUE_INVALID &&
-                    fp0 < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                    fn->value_table[fp0] &&
-                    fn->value_table[fp0]->kind == IRON_LIR_FUNC_REF)
-                    cn = fn->value_table[fp0]->func_ref.func_name;
-            }
-            IronLIR_Func *cf = cn ? emit_find_ir_func(ctx, cn) : NULL;
-            for (int i = 0; cf && i < instr->call.arg_count && i < cf->param_count; i++) {
+            for (int i = 0; i < instr->call.arg_count; i++) {
                 if (!instr->call.args_by_addr[i]) continue;
-                Iron_Type *pt = cf->params[i].type;
+                Iron_IfaceEntry *receiver_of = NULL;
+                Iron_Type *pt = emit_callee_param_type(ctx, fn, instr, i, &receiver_of);
                 if (!pt || pt->kind != IRON_TYPE_INTERFACE || !pt->interface.decl ||
                     !pt->interface.decl->name) continue;
                 IronLIR_ValueId sv = instr->call.args[i];
@@ -16261,81 +16308,22 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     bool wrapped = false;
                     if (arg_t2 && arg_t2->kind == IRON_TYPE_OBJECT &&
                         arg_t2->object.decl && ctx->iface_reg) {
-                        /* Check callee parameter type — look up the IR function */
-                        Iron_Type *param_iface_t = NULL;
-                        /* The interface the parameter has, when it is known.
-                         * An object that implements several interfaces was
-                         * converted to the first of them in the registry
-                         * whatever the parameter's type was. */
-                        const char *param_iface_name = NULL;
-                        if (callee_code_name) {
-                            IronLIR_Func *callee_fn2 = emit_find_ir_func(ctx, callee_code_name);
-                            if (callee_fn2 && i < callee_fn2->param_count) {
-                                Iron_Type *pt2 = callee_fn2->params[i].type;
-                                if (pt2 && pt2->kind == IRON_TYPE_INTERFACE &&
-                                    pt2->interface.decl) {
-                                    param_iface_t = pt2;
-                                    param_iface_name = pt2->interface.decl->name;
-                                }
-                            }
-                        }
-                        /* A function value: its type gives the parameter's.
-                         * The object was passed as it is, and the C did not
-                         * compile. */
-                        if (!param_iface_t && !callee_code_name && has_env_arg) {
-                            Iron_Type *fvt = emit_get_value_type(fn, instr->call.func_ptr);
-                            if (fvt && fvt->kind == IRON_TYPE_FUNC && i < fvt->func.param_count) {
-                                Iron_Type *pt3 = fvt->func.param_types[i];
-                                if (pt3 && pt3->kind == IRON_TYPE_INTERFACE &&
-                                    pt3->interface.decl && pt3->interface.decl->name) {
-                                    param_iface_t = pt3;
-                                    param_iface_name = pt3->interface.decl->name;
-                                }
-                            }
-                        }
-                        /* Also check dispatch function name pattern (a
-                         * dispatcher is generated, never a module function:
-                         * `shape_twice(x: Sq)` next to `interface Shape`
-                         * had its argument wrapped, #672). */
-                        if (!param_iface_t &&
-                            !(callee_code_name && emit_find_ir_func(ctx, callee_code_name))) {
-                            const char *callee_resolved = NULL;
-                            IronLIR_ValueId fp = instr->call.func_ptr;
-                            if (fp != IRON_LIR_VALUE_INVALID &&
-                                fp < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                                fn->value_table[fp] &&
-                                fn->value_table[fp]->kind == IRON_LIR_FUNC_REF) {
-                                callee_resolved = fn->value_table[fp]->func_ref.func_name;
-                            }
-                            Iron_FuncDecl *ms = NULL;
-                            Iron_IfaceEntry *ent = emit_dispatcher_of(ctx, callee_resolved, &ms);
-                            if (ent) {
-                                param_iface_t = ent->iface_type;
-                                if (!param_iface_t && ent->iface_decl) {
-                                    /* Use interface name to find the type */
-                                    param_iface_t = (Iron_Type *)1; /* sentinel */
-                                }
-                                /* The receiver is the dispatcher's
-                                 * interface; another argument has the
-                                 * type the method's signature gives. */
-                                if (i == 0) {
-                                    param_iface_name = ent->iface_name;
-                                } else if (ms && i - 1 < ms->param_count) {
-                                    Iron_Param *mp = (Iron_Param *)ms->params[i - 1];
-                                    Iron_Type *mt = mp ? mp->resolved_type : NULL;
-                                    if (mt && mt->kind == IRON_TYPE_INTERFACE &&
-                                        mt->interface.decl)
-                                        param_iface_name = mt->interface.decl->name;
-                                }
-                            }
-                        }
-                        if (param_iface_t) {
+                        /* The interface the parameter has. An object that
+                         * implements several interfaces was converted to
+                         * the first of them in the registry whatever the
+                         * parameter's type was. */
+                        Iron_IfaceEntry *receiver_of = NULL;
+                        Iron_Type *param_t = emit_callee_param_type(ctx, fn, instr, i, &receiver_of);
+                        const char *param_iface_name = receiver_of ? receiver_of->iface_name : NULL;
+                        if (!receiver_of && param_t && param_t->kind == IRON_TYPE_INTERFACE &&
+                            param_t->interface.decl)
+                            param_iface_name = param_t->interface.decl->name;
+                        if (param_iface_name) {
                             /* Find which interface this object implements:
                              * the parameter's when the object implements
                              * it, the first that lists the object if not. */
                             bool named = false;
-                            for (int ri2 = 0; param_iface_name && !named &&
-                                              ri2 < (int)shlen(ctx->iface_reg->map); ri2++) {
+                            for (int ri2 = 0; !named && ri2 < (int)shlen(ctx->iface_reg->map); ri2++) {
                                 Iron_IfaceEntry *ent = &ctx->iface_reg->map[ri2].value;
                                 if (strcmp(ent->iface_name, param_iface_name) != 0) continue;
                                 for (int ji2 = 0; ji2 < ent->impl_count; ji2++)
@@ -16779,12 +16767,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (n > 0 && (size_t)n < sizeof(drop_fn_name_buf)) {
                 drop_fn_arg = drop_fn_name_buf;
             }
-        } else if (!od && instr->type && instr->type->kind == IRON_TYPE_RC &&
-                   instr->type->rc.inner) {
+        } else if (instr->type && instr->type->kind == IRON_TYPE_RC && instr->type->rc.inner &&
+                   (!od || type_is_box(instr->type->rc.inner))) {
             /* `shared x` of an interface value, an enum, a tuple, an
-             * optional, a string: the last reference drops the value the cell
-             * holds, as a binding's scope exit would (#1280: the cell took
-             * a copy and never let it go). */
+             * optional, a string, a function value (#3045) or a `Box`
+             * (#3370): the last reference drops the value the cell holds, as
+             * a binding's scope exit would (#1280: the cell took a copy and
+             * never let it go). */
             Iron_Type *in = instr->type->rc.inner;
             const char *esc = emit_elem_c_escaped(ctx, in);
             char lv[320];
@@ -16798,6 +16787,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     Iron_StrBuf body = iron_strbuf_create(128);
                     if (in->kind == IRON_TYPE_STRING)
                         iron_strbuf_appendf(&body, "    iron_string_release(&%s);\n", lv);
+                    else if (in->kind == IRON_TYPE_FUNC)
+                        iron_strbuf_appendf(&body, "    iron_closure_release(%s);\n", lv);
+                    else if (type_is_box(in))
+                        emit_box_end(&body, 1, ctx, in, lv);
                     else
                         emit_drop_lvalue(&body, 1, ctx, in, lv);
                     char *key = iron_arena_strdup(ctx->arena, drop_fn_name_buf, (size_t)n);
@@ -17051,7 +17044,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         struct Iron_ObjectDecl *od = (vt && vt->kind == IRON_TYPE_OBJECT) ? vt->object.decl : NULL;
         /* The cell is checked before its value is dropped: a second `free`
          * ran the drop on the cell the first one gave back (#2978). */
-        if (od && (iron_type_is_shared_handle(vt) || od_needs_drop(ctx, od))) {
+        if (od && (iron_type_is_shared_handle(vt) || type_is_box(vt) || od_needs_drop(ctx, od))) {
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "iron_heap_free_check(");
             emit_expr_to_buf(sb, instr->free_instr.value, fn, ctx, ctx->current_block_id, 0);
@@ -17081,7 +17074,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             (void)arena_c;
             break;
         }
-        if (od && iron_type_is_shared_handle(vt)) {
+        if (type_is_box(vt)) {
+            /* `heap Box(v)`: the cell holds the only `Box` (#3370). */
+            Iron_StrBuf at = iron_strbuf_create(64);
+            iron_strbuf_appendf(&at, "(*(%s *)(", emit_type_to_c(vt, ctx));
+            emit_expr_to_buf(&at, instr->free_instr.value, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(&at, ").addr)");
+            emit_box_end(sb, ind, ctx, vt, iron_strbuf_get(&at));
+            iron_strbuf_free(&at);
+        } else if (od && iron_type_is_shared_handle(vt)) {
             /* `heap Mutex(v)`: the cell holds the only handle (#1871). */
             Iron_StrBuf at = iron_strbuf_create(64);
             iron_strbuf_appendf(&at, "(*(%s *)(", emit_type_to_c(vt, ctx));

@@ -1,6 +1,5 @@
 // Records read into objects with CsvDecodable (#3377).
 import csv
-import io
 
 object Trade impl CsvDecodable {
     val symbol: String

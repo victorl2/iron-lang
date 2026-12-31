@@ -8,7 +8,6 @@
 --   stop WHAT                    does something that must stop the program
 import encoding
 import io
-import os
 import regex
 
 func field(text: String) -> String {

@@ -1,0 +1,4 @@
+nocopy object Token { val id: Int }
+val t = Token(1)
+func bad() -> Token { return t }
+func main() {}
