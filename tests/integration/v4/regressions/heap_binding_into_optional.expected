@@ -1,0 +1,11 @@
+param 70
+val 70
+var 70
+assigned 70
+result 4
+arena 6
+param a text too long to lie inside the string itself, 70
+val a text too long to lie inside the string itself, 70
+var a text too long to lie inside the string itself, 70
+assigned a text too long to lie inside the string itself, 70
+result a text too long to lie inside the string itself, 4
