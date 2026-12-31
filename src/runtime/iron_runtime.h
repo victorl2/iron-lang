@@ -3863,6 +3863,7 @@ bool           Iron_poolwait_completed(Iron_PoolWait *w);
 int            Iron_poolwait_wait_ms(Iron_PoolWait *w, int timeout_ms);
 /* Test hook: wakes who waits on `w` without completing it. */
 void           iron_poolwait_test_wake(Iron_PoolWait *w);
+uint64_t       iron_pool_test_starts(void);
 bool           Iron_poolwait_set_abandoned(Iron_PoolWait *w);
 void           Iron_poolwait_worker_finish(Iron_PoolWait *w,
                                            void *result,
