@@ -770,6 +770,9 @@ typedef struct {
     const char  **binding_names;   /* stb_ds array; NULL entries = wildcard _ */
     Iron_Node   **nested_patterns; /* stb_ds array; NULL entries = simple binding */
     int           binding_count;
+    /* The resolver diagnosed an interface used as an enum qualifier.
+     * Check the rest of the arm as written without the qualifier. */
+    bool          interface_qualifier;
 } Iron_Pattern;
 
 typedef struct {
@@ -1142,6 +1145,9 @@ typedef struct {
     Iron_Node         *callee;
     Iron_Node        **args;
     int                arg_count;
+    /* A checked integer method rewritten into its standard library
+     * function, or the widening of its receiver (#2370). */
+    bool               is_integer_method;
     bool               is_primitive_cast; /* true when Float(x), Int(x), etc. */
     /* Set by typecheck.c when the callee is a runtime-backed stdlib
      * container (`Channel[Int](4)`, `Box(v)`, `Arena(n)`): the namespace

@@ -891,15 +891,22 @@ subject of #1888.
 ## Running without a person
 
 A program with the usual `while not Window.should_close()` loop can be run
-by a test or on a build machine with two environment variables, read when
+by a test or on a build machine with<!-- released:  two--> environment variables, read when
 the window opens:
 
 - `IRON_RAYLIB_EXIT_AFTER_FRAMES=N` makes `Window.should_close()` true once
   `N` frames have been drawn (`Draw.end()` counts them).
 - `IRON_RAYLIB_SCREENSHOT=path.png` writes frame `N` to that file, exactly
   as the program drew it; with no frame count it is the first frame.
+<!-- unreleased -->
+- `IRON_RAYLIB_FRAME_COUNT=path` keeps the number of frames drawn so far in
+  that file. A script that sends keys and clicks to the program waits for
+  the number to grow by three between a press and its release, and before the
+  next step: a wait in milliseconds is too short on a busy machine, where one
+  frame may see the press and the release together, or neither.
+<!-- /unreleased -->
 
-With neither set nothing changes. On a machine without a screen, Xvfb with
+With <!-- unreleased -->none<!-- /unreleased --><!-- released: neither--> set nothing changes. On a machine without a screen, Xvfb with
 Mesa's software OpenGL is a complete display:
 
 ```sh

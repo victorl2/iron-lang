@@ -480,6 +480,9 @@ patch object Url {
                 out += h
             }
             if port != null {
+                if port < 0 or port > 65535 {
+                    assert(false, "Url.build: port {port} is outside 0..65535")
+                }
                 val pstr = Url.int_to_string(port)
                 out += ":{pstr}"
             }

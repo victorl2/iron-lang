@@ -10888,67 +10888,28 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 type_name = obj_type->interface.decl->name;
             }
         }
-        /* Detect static method calls: receiver is a type reference, not an instance.
-         * Static calls like Time.now_ms() have the object as a FUNC_REF or IDENT
-         * referring to the type name itself, with no instance value to pass.
-         *
-         * Phase 59 P05: also recognise builtin-type receivers (String, Int,
-         * Float, Bool). For these the type_name was already lowercased (e.g.
-         * "string" for IRON_TYPE_STRING) so a strict strcmp against the IDENT
-         * name "String" fails. Compare case-insensitively for the builtin
-         * path so `String.from_byte(b)` correctly resolves as a static call.
-         */
-        if (expr->method_call.object) {
-            IronHIR_ExprKind ok = expr->method_call.object->kind;
-
-            /* FUNC_REF(TypeName) — most common for type-level method calls */
-            if (ok == IRON_HIR_EXPR_FUNC_REF) {
-                const char *ref_name = expr->method_call.object->func_ref.func_name;
-                if (ref_name && strcmp(ref_name, type_name) == 0) {
-                    is_static_call = true;
-                }
-                /* Builtin-type case: type_name is lowercased ("string") but
-                 * the FUNC_REF still carries the source name ("String"). */
-                if (!is_static_call && ref_name) {
-                    size_t i = 0;
-                    bool match = true;
-                    for (; ref_name[i] && type_name[i]; i++) {
-                        char a = ref_name[i];
-                        char b = type_name[i];
-                        if (a >= 'A' && a <= 'Z') a = (char)(a + ('a' - 'A'));
-                        if (b >= 'A' && b <= 'Z') b = (char)(b + ('a' - 'A'));
-                        if (a != b) { match = false; break; }
-                    }
-                    if (match && ref_name[i] == '\0' && type_name[i] == '\0') {
-                        is_static_call = true;
-                    }
-                }
+        /* A type receiver lowers to FUNC_REF. An IDENT is a value,
+         * including a local named like the runtime prefix (float, int,
+         * int32 or string), and must be passed as the receiver (#2271). */
+        if (expr->method_call.object && expr->method_call.object->kind == IRON_HIR_EXPR_FUNC_REF) {
+            const char *ref_name = expr->method_call.object->func_ref.func_name;
+            if (ref_name && strcmp(ref_name, type_name) == 0) {
+                is_static_call = true;
             }
-            /* IDENT(TypeName) — alternative representation */
-            else if (ok == IRON_HIR_EXPR_IDENT) {
-                IronHIR_VarId vid = expr->method_call.object->ident.var_id;
-                const char *obj_name = NULL;
-                if (vid != IRON_HIR_VAR_INVALID && ctx->hir &&
-                    (ptrdiff_t)vid < arrlen(ctx->hir->name_table)) {
-                    obj_name = ctx->hir->name_table[vid].name;
+            /* Builtin-type case: type_name is lowercased ("string") but
+             * the FUNC_REF still carries the source name ("String"). */
+            if (!is_static_call && ref_name) {
+                size_t i = 0;
+                bool match = true;
+                for (; ref_name[i] && type_name[i]; i++) {
+                    char a = ref_name[i];
+                    char b = type_name[i];
+                    if (a >= 'A' && a <= 'Z') a = (char)(a + ('a' - 'A'));
+                    if (b >= 'A' && b <= 'Z') b = (char)(b + ('a' - 'A'));
+                    if (a != b) { match = false; break; }
                 }
-                if (obj_name && strcmp(obj_name, type_name) == 0) {
+                if (match && ref_name[i] == '\0' && type_name[i] == '\0') {
                     is_static_call = true;
-                }
-                /* Fallback: IDENT with no alloca/val/param mapping = type ref.
-                 * EXCEPT a module-global marker ident (2026-07 remediation):
-                 * that is an instance receiver backed by a file-scope static. */
-                if (!is_static_call) {
-                    ptrdiff_t ai = hmgeti(ctx->var_alloca_map, vid);
-                    ptrdiff_t vi = hmgeti(ctx->val_binding_map, vid);
-                    ptrdiff_t pi = hmgeti(ctx->param_map, vid);
-                    bool is_global_recv =
-                        vid == IRON_HIR_VAR_INVALID &&
-                        find_module_global(ctx,
-                            expr->method_call.object->ident.name) != NULL;
-                    if (ai < 0 && vi < 0 && pi < 0 && !is_global_recv) {
-                        is_static_call = true;
-                    }
                 }
             }
         }

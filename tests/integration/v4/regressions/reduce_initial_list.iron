@@ -1,0 +1,22 @@
+-- A list literal takes the accumulator type from the function (#1845).
+func append(acc: [String], w: String) -> [String] {
+    var next = acc.copy()
+    next.push(w)
+    return next
+}
+func main() {
+    val words = ["a", "b", "a"]
+    val all = words.reduce([], func(acc: [String], w: String) -> [String] {
+        var next = acc.copy()
+        next.push(w + "!")
+        return next
+    })
+    println("{all.len()} {all[2]}")
+    val none: [String] = []
+    val empty = none.reduce([], append)
+    val f = append
+    val copied = words.reduce([], f)
+    println("{empty.len()} {copied.len()} {copied[1]}")
+    val inferred = words.reduce([], func(acc, w) -> [String] { return append(acc, w) })
+    println("{inferred[1]}")
+}
