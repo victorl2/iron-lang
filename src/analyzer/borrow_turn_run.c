@@ -464,6 +464,7 @@ typedef struct {
     int                         came;       /* how often this way came to the loop */
     Path                       *from_main, *from_home;   /* stb_ds */
     Path                      **paths;      /* the one that is being filled */
+    struct { uint64_t key; unsigned char *value; } *alone;   /* stb_ds, the values in the arena: alone_on */
     struct { uint64_t key; int value; } *on_paths;   /* stb_ds: what came of the answers of two turns (on_some_path) */
     Write                       met[2];     /* the two that run_worlds reported last */
     Write                       aside[2];   /* two writes that were not reported (set_aside) */
@@ -8713,6 +8714,35 @@ static Iron_ClaimsMeet said_before(Run *r, const Write *a, const Write *b) {
     return at < 0 ? IRON_CLAIMS_NOT_TOLD : (Iron_ClaimsMeet)r->on_paths[at].value;
 }
 
+/* On which ways does the turn alone never make its write (2)? 1: it may, 0: that was
+ * not looked up. Of many turns few pairs are left then. */
+static unsigned char *alone_on(Run *r, const Write *w, bool home) {
+    const uint64_t key = hash_u64(hash_u64(answers_of_both(w, w), 0x616c6f6e), home);
+    const ptrdiff_t at = hmgeti(r->alone, key);
+    if (at >= 0) return r->alone[at].value;
+    unsigned char *is = iron_arena_alloc(r->arena, (size_t)arrlen(home ? r->from_home : r->from_main) + 1, 1);
+    if (is) memset(is, 0, (size_t)arrlen(home ? r->from_home : r->from_main) + 1);
+    hmput(r->alone, key, is);
+    return is;
+}
+
+static bool never_alone(Run *r, const Write *w, Path *p, bool home, unsigned char *known) {
+    if (!known) return false;
+    if (!*known) {
+        Claims c = { .count = 0 };
+        bool extra[2][ASSUMED_MAX] = { { false } };
+        unsigned *by = NULL;   /* stb_ds */
+        claims_of(r, w, w, &c, extra);
+        for (ptrdiff_t i = 0; i < arrlen(c.places); i++) arrput(by, 3u);
+        r->path_tries -= 4 + 2 * (long long)c.count;
+        const bool never = on_path(r, &c, by, p, home) == IRON_CLAIMS_NEVER;
+        *known = never && r->path_tries > 0 ? 2 : 1;
+        arrfree(by);
+        arrfree(c.places);
+    }
+    return *known == 2;
+}
+
 /* Is there a way to the loop on which both turns make their write? `never`: it is
  * proved for each that there is that they do not. */
 static bool on_some_path(Run *r, const Claims *c, const Write *a, const Write *b, bool *never) {
@@ -8729,7 +8759,10 @@ static bool on_some_path(Run *r, const Claims *c, const Write *a, const Write *b
     for (int home = 0; home < 2 && meets == IRON_CLAIMS_NOT_TOLD; home++) {
         Path *all = home ? r->from_home : r->from_main;
         bool none = arrlen(all) > 0 && (home ? r->home_told : r->main_told);   /* (else the program never comes to the loop) */
+        unsigned char *one = alone_on(r, a, home), *other = alone_on(r, b, home);
         for (ptrdiff_t i = 0; i < arrlen(all) && r->path_tries > 0 && meets == IRON_CLAIMS_NOT_TOLD; i++) {
+            r->path_tries--;
+            if (never_alone(r, a, &all[i], home, one ? one + i : NULL) || never_alone(r, b, &all[i], home, other ? other + i : NULL)) continue;
             r->path_tries -= 4 + 2 * (long long)c->count;
             const Iron_ClaimsMeet is = on_path(r, c, by, &all[i], home);
             if (is == IRON_CLAIMS_MEET) meets = is;
@@ -8763,6 +8796,11 @@ static bool all_followed(Run *r, const Turns *t) {
     if (r->beyond < 0) {
         const bool all = turns_there(r, t, TURNS_MAX), deep = !all && turns_there(r, t, TURNS_DEEP);
         r->turns_max = deep ? TURNS_DEEP : TURNS_MAX;
+        for (int most = deep ? TURNS_MAX + 32 : 8; (all || deep) && most < r->turns_max; most += most < 32 ? most : 32) {   /* (each turn more costs steps) */
+            if (!turns_there(r, t, most)) continue;
+            r->turns_max = most;
+            break;
+        }
         r->beyond = !all && !deep;
     }
     return !r->beyond;
@@ -9672,6 +9710,7 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     free_paths(&r.from_home);
     arrfree(r.answers);
     arrfree(r.leading);
+    hmfree(r.alone);
     hmfree(r.on_paths);
     /* Where a turn asked more than whether there is anything, it may be for an
      * answer that two turns were not taken to share that nothing was found. */
