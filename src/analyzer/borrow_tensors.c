@@ -2195,11 +2195,17 @@ static uint32_t does_with_any(Iron_Tensors *t, const Iron_Node *f) {
 static const Iron_Type *result_type(const Iron_Node *decl);
 static bool may_run(const Iron_Type *type);
 
+/* Does the function return a function value, and so say apart what it does
+ * itself (`writes-now(a)`, `uses-now(a)`) and what running the value does? */
+static bool says_now(const Iron_Node *decl) {
+    return decl && !iron_origin_is_standard(decl->span.filename) && may_run(result_type(decl));
+}
+
 /* Does the call change what it gives the parameter `p`? A function that
  * returns a function value says apart what it does before that is run. */
 static bool changes_param(const Call *c, const Iron_BorrowParamSummary *p) {
     if (!p) return false;
-    if (says_graph(c) && may_run(result_type(c->decl))) return p->behind & IRON_BORROW_TENSOR_WRITES_NOW;
+    if (c->told && says_now(c->decl)) return p->behind & IRON_BORROW_TENSOR_WRITES_NOW;
     return p->shared_writes || p->updates;
 }
 
@@ -2277,7 +2283,7 @@ static void uses_of(Iron_Tensors *t, const Iron_Node *n, const Iron_Node *at, in
         if (!c.by_value && c.makes && (!c.s || !c.told)) continue;
         bool write = writes || (!c.by_value && !c.told) || changes_param(&c, c.args[i].p);
         if (c.by_value && c.recv && i == 0) continue;
-        if (says_graph(&c) && c.args[i].p && may_run(result_type(c.decl)) && !(c.args[i].p->behind & IRON_BORROW_TENSOR_USES_NOW))
+        if (c.told && c.args[i].p && says_now(c.decl) && !(c.args[i].p->behind & IRON_BORROW_TENSOR_USES_NOW))
             continue;
         const ptrdiff_t before = arrlen(*uses);
         if (c.told) add_told_use(t, at, c.args[i].expr, write, uses);
@@ -3106,6 +3112,14 @@ bool iron_tensors_runs_given(const Iron_Node *decl, const Iron_BorrowSummary *ow
 /* Does the call, or the name of a global, bring what iron_tensors_infer says
  * of a function? */
 bool iron_tensors_tells(const Iron_BorrowSummary *s, const Iron_Node *n) {
+    /* (`MlEmbeddingBag.new_with(o)`: what it returns may change when it is run) */
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        const Iron_Node *of = mc->object;
+        const char *type = of && of->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)of)->name : NULL;
+        for (int i = 0; type && mc->method && strcmp(mc->method, "new_with") == 0 && OPTIONAL[i].type; i++)
+            if (strcmp(OPTIONAL[i].type, type) == 0) return true;
+    }
     if (n->kind == IRON_NODE_IDENT) {
         const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
         const Iron_Node *d = sym ? sym->decl_node : NULL;
@@ -3167,7 +3181,9 @@ static void tell_use(Found *f, const Iron_TensorUse *u, const From *from) {
             if (u->write && (from->way.run || from->way.layer || from->way.caught) && !p->shared_writes && !p->updates)
                 p->updates = f->changed = true;
             bits &= ~(uint32_t)(2 * IRON_BORROW_BEHIND_OPEN_WRITES - 1);
-            bits |= u->write ? IRON_BORROW_TENSOR_WRITES_NOW | IRON_BORROW_TENSOR_USES_NOW : IRON_BORROW_TENSOR_USES_NOW;
+            /* (asked of a function that returns a function value: changes_param) */
+            if (says_now(f->t->decl))
+                bits |= u->write ? IRON_BORROW_TENSOR_WRITES_NOW | IRON_BORROW_TENSOR_USES_NOW : IRON_BORROW_TENSOR_USES_NOW;
         }
         f->changed |= grown32(&p->behind, bits);
     } else if (of_global(from)) {

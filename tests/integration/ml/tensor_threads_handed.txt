@@ -6087,3 +6087,41 @@ eachs1(u.copy(), bump_t)
 == ok box own @again
 --
 eachb1(LB([zeros(), zeros()]), bump_t)
+
+:: unneeded
+func emb2() -> MlEmbeddingBag? {
+    var o = MlEmbeddingBagOptions.of(10, 4)
+    o.max_norm = 1.0
+    val r = MlEmbeddingBag.new_with(o)
+    match r {
+        MlResult.Ok(m) -> return m
+        MlResult.Err(e) -> return null
+    }
+}
+func emb3() -> MlEmbeddingBag? { return emb2() }
+
+== race an option layer out of a match @unneeded
+--
+val m = emb2()
+val x = ok(Ml.from_ints([1, 2, 3, 4], [2, 2], MlDevice.cpu()))
+if m != null {
+    val t = spawn("w") {
+        val y1 = ok(m.forward(x))
+        return 0
+    }
+    val y = ok(m.forward(x))
+    val r = await t
+}
+
+== race an option layer handed on @unneeded
+--
+val m = emb3()
+val x = ok(Ml.from_ints([1, 2, 3, 4], [2, 2], MlDevice.cpu()))
+if m != null {
+    val t = spawn("w") {
+        val y1 = ok(m.forward(x))
+        return 0
+    }
+    val y = ok(m.forward(x))
+    val r = await t
+}

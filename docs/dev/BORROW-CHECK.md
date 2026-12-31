@@ -2544,10 +2544,10 @@ with the tensors behind it; `iron_tensors_infer` finds it.
   at once), `reads-given(a)` or `reads-given-each(a)` (it gives each element of a
   list to the function `a`, on threads of their own), and the call that gives it
   one tensor for both is refused, or says the same of its own parameters.
-- *Now and later.* `writes-now(a)` and `uses-now(a)` are what a function that
-  leaves a task running does itself before it returns. The task is said by its
-  own facts, so that a second call is compared with the task of the first and
-  with the code of the call apart. `runs-locked`, `adds-gradients-locked` and
+- *Now and later.* A function that returns a function value says apart what it
+  does itself, `writes-now(a)` and `uses-now(a)`, and what running the value
+  does, `hands-run(a>result)`. The call is then no use of `a` when only the
+  value uses it. `runs-locked`, `adds-gradients-locked` and
   `gradient-locked` are done under a lock of the parameter.
 - *Tasks left running.* The facts `MlTensorOwner.run`, `.gradient`, `.global`,
   `.locked` and `.unlocked` stand beside `MlTensorOwner`. A task that runs a

@@ -10481,7 +10481,7 @@ given, and the caller is checked against that:
 | `locked(a)`, `locked-writes(a)`; `unlocked(a)`, `unlocked-writes(a)`; `open(a)`, `open-writes(a)` | it uses, or changes, tensors that `a` keeps in a lock: under the lock; after they left it, or came out of a channel; and those `a` has beside the lock |
 | `hands-locked(a>b)`, `hands-locked(a>result)` | a tensor from `a` may be put in a lock or a channel of `b`, or taken out of one and returned |
 | `runs(a)`, `adds-gradients(a)`, `gradient(a)`; `runs-locked(a)`, `adds-gradients-locked(a)`, `gradient-locked(a)` | it may run a function value or a layer in `a`; `backward` may add to the gradients of the tensors `a` was computed from; it uses the gradient of a tensor in `a`; `-locked`: under a lock of `a` |
-| `writes-now(a)`, `uses-now(a)` | beside a task that it leaves running: what it does itself with the tensors of `a` before it returns |
+| `writes-now(a)`, `uses-now(a)` | of a function that returns a function value: it changes, or uses, a tensor of `a` itself, not only when that value is run |
 | `hands-graph(a>b)`, `hands-graph(a>result)` | `backward` of what `b`, or the result, holds may add to the gradients of the tensors in `a` |
 | `hands-run(a>b)`, `hands-caught(a>b)`, and both with `-locked` | a function value found in `b` (or in `result`) may change a tensor of `a` when it is run, or use one; `-locked`: under the lock of `a` |
 | `gains(a)`, `result-gains`, `result-writes-given`, `result-tangled` | `a`, or the result, may have a function value or a layer that changes a tensor of its own when it is run; one that changes a tensor it is given; one tensor both in a lock and beside it |

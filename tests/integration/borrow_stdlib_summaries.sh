@@ -119,7 +119,7 @@ DECLARED_ML=2
 rows="$(report "${TESTS}/integration/borrow_stdlib/ml.iron")" || { echo "${rows}"; exit 1; }
 expect "${rows}" "MlNative.function_apply"         "calls(forward), hands-part(inputs>result)"
 expect "${rows}" "MlNative.optimizer_step_closure" "writes-within(o), calls(closure)"
-grep -F '"name": "MlOptimizer.step_with",' <<< "${rows}" | grep -qF '"summary": "calls(closure)"' ||
+grep -F '"name": "MlOptimizer.step_with",' <<< "${rows}" | grep -qF '"summary": "calls(closure), runs(closure)"' ||
     fail "MlOptimizer.step_with does not say that it calls its closure"
 n="$(grep -F '"name": "MlNative.' <<< "${rows}" | grep -c 'calls(')"
 [ "${n}" -eq "${DECLARED_ML}" ] || fail "${n} ml stubs say that they call a function, expected ${DECLARED_ML}"
