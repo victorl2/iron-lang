@@ -377,6 +377,14 @@ func at_returned_tuple() {
     val (ta, tb) = both(k)
     println("kept {tb}")
 }
+func at_shared_cell() {
+    val k = 1
+    val h = shared match k {
+        1 -> counter(1)
+        else -> counter(2)
+    }
+    println("kept")
+}
 func at_heap_cell() {
     val k = 1
     val h = heap match k {
@@ -506,6 +514,8 @@ func main() {
     at_block_arm()
     println("-- returned_tuple")
     at_returned_tuple()
+    println("-- shared_cell")
+    at_shared_cell()
     println("-- heap_cell")
     at_heap_cell()
     println("-- box")

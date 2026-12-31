@@ -331,7 +331,6 @@ FIXTURE_SKIP[('opt', 'optional_push')] = 'an optional of an optional'
 FIXTURE_SKIP[('opt', 'shared_cell')] = 'a handle to an optional (E0302)'
 FIXTURE_SKIP[('closure', 'optional_field')] = 'an optional function value in a field'
 FIXTURE_SKIP[('closure', 'optional_push')] = 'a list of optional function values'
-FIXTURE_SKIP[('closure', 'shared_cell')] = 'a function value in a shared cell is never released (#3045)'
 for _k in ('list', 'iface', 'tok', 'bag'):
     FIXTURE_SKIP[(_k, 'tuple_literal')] = 'taking a tuple binding apart copies its elements (E0286, E0328)'
     FIXTURE_SKIP[(_k, 'reduce_start')] = FIXTURE_SKIP[(_k, 'reduce_start_run')] = \

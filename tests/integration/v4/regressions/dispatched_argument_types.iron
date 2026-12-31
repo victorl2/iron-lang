@@ -1,0 +1,140 @@
+// The arguments of a method called through an interface have the types the method
+// declares: an object stays an object also when its type implements an interface
+// (#3150), and one given to a `var` parameter of interface type is changed in its
+// own storage (#4043).
+interface I {
+    readonly func ik() -> Int
+    func set(n: Int)
+}
+interface K { readonly func kk() -> Int }
+object Both impl K, I {
+    var k: Int
+    init(n: Int) { self.k = n }
+    readonly func ik() -> Int { return self.k }
+    readonly func kk() -> Int { return self.k + 1000 }
+    func set(n: Int) { self.k = n }
+}
+object Big impl I {
+    var k: Int
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    init(n: Int) {
+        self.k = n
+        self.a = 1
+        self.b = 2
+        self.c = 3
+        self.d = 4
+        self.e = 5
+        self.f = 6
+        self.g = 7
+    }
+    readonly func ik() -> Int { return self.k + self.g }
+    func set(n: Int) { self.k = n }
+}
+object Text impl I {
+    var k: String
+    init(n: Int) { self.k = "a text too long to lie inside the string itself {n}" }
+    readonly func ik() -> Int { return self.k.len() }
+    func set(n: Int) { self.k = "short {n}" }
+}
+object Other impl K {
+    var k: Int
+    init(n: Int) { self.k = n }
+    readonly func kk() -> Int { return self.k + 2000 }
+}
+object Bare {
+    var k: Int
+    init(n: Int) { self.k = n }
+}
+interface J {
+    readonly func both(x: Both, y: Int) -> Int
+    readonly func other(x: Other, y: Int) -> Int
+    readonly func bare(x: Bare, y: Int) -> Int
+    readonly func text(x: Text, y: Int) -> Int
+    readonly func face(y: Int, x: I) -> Int
+    readonly func face_k(x: K, y: Int) -> Int
+    readonly func maybe(x: I?, y: Int) -> Int
+    readonly func maybe_both(x: Both?, y: Int) -> Int
+    func vface(var x: I, y: Int)
+    func vboth(var x: Both, y: Int)
+    func vother(var x: Other, y: Int)
+}
+object JA impl J {
+    var q: Int
+    init() { self.q = 1 }
+    readonly func both(x: Both, y: Int) -> Int { return x.k + y * 100 }
+    readonly func other(x: Other, y: Int) -> Int { return x.k + y * 100 }
+    readonly func bare(x: Bare, y: Int) -> Int { return x.k + y * 100 }
+    readonly func text(x: Text, y: Int) -> Int { return x.k.len() + y * 100 }
+    readonly func face(y: Int, x: I) -> Int { return x.ik() + y * 100 }
+    readonly func face_k(x: K, y: Int) -> Int { return x.kk() + y * 100 }
+    readonly func maybe(x: I?, y: Int) -> Int {
+        if x == null { return y }
+        return x.ik() + y * 100
+    }
+    readonly func maybe_both(x: Both?, y: Int) -> Int {
+        if x == null { return y }
+        return x.k + y * 100
+    }
+    func vface(var x: I, y: Int) { x.set(y) }
+    func vboth(var x: Both, y: Int) { x.k = y }
+    func vother(var x: Other, y: Int) { x.k = y }
+}
+object JB impl J {
+    var q: Int
+    init() { self.q = 2 }
+    readonly func both(x: Both, y: Int) -> Int { return 0 }
+    readonly func other(x: Other, y: Int) -> Int { return 0 }
+    readonly func bare(x: Bare, y: Int) -> Int { return 0 }
+    readonly func text(x: Text, y: Int) -> Int { return 0 }
+    readonly func face(y: Int, x: I) -> Int { return 0 }
+    readonly func face_k(x: K, y: Int) -> Int { return 0 }
+    readonly func maybe(x: I?, y: Int) -> Int { return 0 }
+    readonly func maybe_both(x: Both?, y: Int) -> Int { return 0 }
+    func vface(var x: I, y: Int) { x.set(0) }
+    func vboth(var x: Both, y: Int) { x.k = 0 }
+    func vother(var x: Other, y: Int) { x.k = 0 }
+}
+object Holder {
+    var o: Both
+    val t: Text
+    init() {
+        self.o = Both(30)
+        self.t = Text(1)
+    }
+}
+func main() {
+    var o = Both(1)
+    var b = Big(2)
+    var t = Text(3)
+    var z = Other(4)
+    val n = Bare(5)
+    var h = Holder()
+    var xs = [Both(40), Both(41)]
+    var j: J = JA()
+    if o.k == 7 { j = JB() }
+    println("objects {j.both(o, 4)} {j.both(Both(8), 4)} {j.both(h.o, 4)} {j.both(xs[1], 4)}")
+    println("objects {j.other(z, 4)} {j.bare(n, 4)} {j.text(t, 4)} {j.text(h.t, 4)}")
+    println("interfaces {j.face(4, o)} {j.face(4, b)} {j.face(4, t)} {j.face(4, Big(9))} {j.face(4, xs[0])}")
+    println("interfaces {j.face_k(o, 4)} {j.face_k(z, 4)}")
+    println("optionals {j.maybe(o, 4)} {j.maybe(b, 4)} {j.maybe(null, 4)} {j.maybe_both(o, 4)}")
+    j.vface(o, 11)
+    j.vface(b, 12)
+    j.vface(t, 13)
+    j.vface(h.o, 14)
+    j.vface(xs[1], 15)
+    println("written {o.k} {b.k} {t.k} {h.o.k} {xs[1].k}")
+    j.vboth(o, 21)
+    j.vboth(h.o, 24)
+    j.vboth(xs[1], 25)
+    j.vother(z, 26)
+    println("written {o.k} {h.o.k} {xs[1].k} {z.k}")
+    var i: I = Both(50)
+    j.vface(i, 51)
+    println("value {i.ik()} {j.face(1, i)}")
+}
