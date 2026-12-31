@@ -92,8 +92,8 @@ BODIES = {
     "leaves": ("    if seen() == 2 { break }\n", ("off", "on", "strict")),
     "returns": ("    if seen() == 2 { return }\n", ("off", "on", "strict")),
     # Two loops walk one table, and it grows under both.
-    "nested": ("    for (a, b) in $m { if num(a) > 50 { n += 1 } }\n", ("off", "on", "strict")),
-    "nested grows": ("    var c = 0\n    for (a, b) in $m {\n        c += 1\n        $m.put(K(c + n * 10 + 1000), %V(7))\n    }\n"
+    "nested": ("    for (p, q) in $m { if num(p) > 50 { n += 1 } }\n", ("off", "on", "strict")),
+    "nested grows": ("    var c = 0\n    for (p, q) in $m {\n        c += 1\n        $m.put(K(c + n * 10 + 1000), %V(7))\n    }\n"
                      "    n += 1\n", ("off", "on")),
 }
 
