@@ -31,7 +31,8 @@ its name or through a `var` parameter of the type of the object.
                     place of the interface type the assignment of it by its
                     name: the twin the other routes must agree with
   size    small     the interface value keeps the object in its own bytes
-          large     it keeps it behind a pointer
+          large     it keeps it behind a pointer (not for every place: the
+                    object itself lies there as a small one does)
 
 A function value makes the assignment, which no rule of the checker follows, so
 the program must stop by itself, before the old object is read again, exactly
@@ -263,7 +264,8 @@ def main():
     failed, jobs = [], []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs)) as pool:
         programs = [(os.path.abspath(a.ironc), work, p, z, a.flag) for p in PLACES for z in ('small', 'large')
-                    if a.only.startswith(f'{p}_{z}') or not a.only.startswith(tuple(f'{q}_' for q in PLACES))]
+                    if (z == 'small' or p in ('global', *OF_IFACE)) and
+                    (a.only.startswith(f'{p}_{z}') or not a.only.startswith(tuple(f'{q}_' for q in PLACES)))]
         k, n = (int(x) for x in a.part.split('/'))
         programs = programs[k::n]
         for name, exe, cells, error in pool.map(build, programs):
@@ -281,7 +283,7 @@ def main():
     print(f'iface_var_assign_matrix: {len(jobs)} cells, {len(failed)} failed')
     if a.expect_broken:
         return 0 if jobs and failed else 1
-    if not a.only and len(jobs) < 1200 // n:
+    if not a.only and len(jobs) < 800 // n:
         print('iface_var_assign_matrix FAILED: cells are missing')
         return 1
     return 1 if failed or not jobs else 0
