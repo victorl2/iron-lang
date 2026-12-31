@@ -5036,10 +5036,13 @@ static bool put_back(Run *r, const Iron_TurnNumbers *t, bool all) {
 static bool calculates(Run *r, const Iron_Node *loop, long long from, long long to, bool lasts, bool all) {
     if (r->left || r->declaring) return false;
     Iron_TurnNumbers *t = iron_turn_numbers(r->table, loop);
+    if (getenv("DBG")) fprintf(stderr, "DBG line %u read %d\n", loop->span.line, t != NULL);
     if (!t) return false;
     const Iron_NumberSource source = numbers_source(r);
     Iron_NumbersEnd end = iron_turn_numbers_run(t, &source, from, to, &r->numbers);
+    if (getenv("DBG")) fprintf(stderr, "DBG end %d left %lld\n", (int)end, r->numbers);
     bool done = !r->left && (end == IRON_NUMBERS_DONE || (end == IRON_NUMBERS_LOST && lasts)) && put_back(r, t, all);
+    if (getenv("DBG")) fprintf(stderr, "DBG done %d left %d\n", done, (int)r->left);
     iron_turn_numbers_free(t);
     return done;
 }
