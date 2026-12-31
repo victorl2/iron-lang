@@ -1392,6 +1392,24 @@ static Iron_Type *handle_cell_type(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
 
 static bool type_keeps_array_inline(const Iron_Type *t, Iron_TypeSeen *seen);
 
+/* `self` of a method or an init that is given its receiver by address is a
+ * pointer in the C (value 1 of the function). Where the object is stored or
+ * given as a value, the bytes it has now are read into a slot: each writer of
+ * a list, a tuple, a field, a payload or an optional wrote the pointer, and a
+ * binding read what the method did to `self` later (#3356). Any other value
+ * is returned as it is. */
+static IronLIR_ValueId read_self_pointer(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v, Iron_Span span) {
+    IronLIR_Func *fn = ctx->current_func;
+    if (v != 1 || !fn || fn->param_count < 1 || !(fn->is_mut_receiver_method || fn->is_init) ||
+        !ctx->current_block || block_is_terminated(ctx->current_block))
+        return v;
+    Iron_Type *t = fn->params[0].type;
+    if (!t || t->kind != IRON_TYPE_OBJECT) return v;
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, t, "__self", span);
+    iron_lir_store(fn, ctx->current_block, slot, v, span);
+    return iron_lir_load(fn, ctx->current_block, slot, t, span)->id;
+}
+
 /* A value about to be owned by a new holder (field, element, return
  * value) that has no slot of its own yet: when it was copied out of a
  * place, spill it, fix the copy up, and hand back the fixed-up value. */
@@ -1409,8 +1427,9 @@ static IronLIR_ValueId copy_for_new_owner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *src
         v = iron_lir_ptr_load(ctx->current_func, ctx->current_block,
                               v, gen_source, t, span)->id;
     }
-    if (!iron_hir_expr_is_place(src) || !type_needs_copy_fixup(t, ctx->program))
-        return v;
+    if (!iron_hir_expr_is_place(src)) return v;
+    bool fixup = type_needs_copy_fixup(t, ctx->program);
+    if (!fixup) return read_self_pointer(ctx, v, span);
     if (!ctx->current_block || block_is_terminated(ctx->current_block)) return v;
     IronLIR_ValueId tmp = emit_alloca_in_entry(ctx, t, "__copy", span);
     iron_lir_store(ctx->current_func, ctx->current_block, tmp, v, span);
@@ -7351,6 +7370,7 @@ static IronLIR_ValueId coerce_to_optional(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v
         target->nullable.inner->kind == IRON_TYPE_OBJECT &&
         fat_handle_value_source(ctx, v, &gen_source))
         v = iron_lir_ptr_load(fn, ctx->current_block, v, gen_source, vt, span)->id;
+    v = read_self_pointer(ctx, v, span);
     return iron_lir_cast(fn, ctx->current_block, v, target, span)->id;
 }
 
@@ -7894,9 +7914,12 @@ static IronLIR_ValueId read_handle_argument(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **
     Iron_Type *t = ops[i] ? ops[i]->type : NULL;
     IronLIR_GenSource source = IRON_LIR_GEN_HEAP;
     if (!t || t->kind != IRON_TYPE_OBJECT || !ctx->current_block ||
-        block_is_terminated(ctx->current_block) || !fat_handle_value_source(ctx, v, &source))
+        block_is_terminated(ctx->current_block))
         return v;
+    bool handle = fat_handle_value_source(ctx, v, &source);
+    if (!handle && v != 1) return v;
     if (!through_value && !optional && !later_operand_runs(ctx, ops, n, i)) return v;
+    if (!handle) return read_self_pointer(ctx, v, span);   /* (`self`, given by address) */
     return iron_lir_ptr_load(ctx->current_func, ctx->current_block, v, source, t, span)->id;
 }
 
