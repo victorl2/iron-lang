@@ -2338,7 +2338,11 @@ written. It is asked with types alone:
   what it reads is never written (`task_reads_plainly`). The verdict then
   depends on the body of the callee, so the result cache keys on the fact.
   A copy of the handle, a `var`, a method called on the object and a use
-  of the field itself are not let through.
+  of the field itself are not let through. A method called through an
+  interface may run another body than the default one in view, so it is not
+  followed (`iron_borrow_runs_that_body`); the older question of the same
+  place, `param_only_read`, did follow it, and a parallel `for` whose
+  default method reads was accepted with an implementation that writes.
 - Some types of the standard library keep their state in C behind a number,
   so no field shows it (`native_state`). `Hasher` and `JsonBuffer`
   (`JsonWriter`) count as written. The rest do so only inside a list, a map

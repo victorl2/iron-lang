@@ -242,6 +242,32 @@ STARTS = ('func %s@(m: shared M@) -> Int {\n    val t = spawn("w") {\n        va
 ok('IfaceBesideStarts', BESIDE + STARTS % ('two', 'm.n[0]', 'm.n[0]'), 'shared M@(Mut@(1), [3])', 'two@(m)')
 race('IfaceBesideStartsRuns', BESIDE + STARTS % ('two', 'm.n[0]', 'm.f.step()'), 'shared M@(Mut@(1), [3])',
      'two@(m)')
+# The same through a method, where the receiver comes first: the parameter the
+# task runs is the second one, then the first (its neighbour is only read).
+TWICE = BESIDE + 'object T@ {\n    val z: Int\n' + ''.join(
+    '    ' + l + '\n' for l in (STARTS % ('two', '%s.n[0]', '%s')).replace('two@(m: shared M@)', 'two@(a: shared M@, b: shared M@)')
+    .splitlines()) + '}\n'
+ok('IfaceBesideMethod', TWICE % ('a', 'b.n[0]'), 'shared M@(Mut@(1), [3])', 'T@(1).two@(m, m)')
+race('IfaceBesideMethodSecond', TWICE % ('a', 'b.f.step()'), 'shared M@(Mut@(1), [3])', 'T@(1).two@(m, m)')
+race('IfaceBesideMethodFirst', TWICE % ('b', 'a.f.step()'), 'shared M@(Mut@(1), [3])', 'T@(1).two@(m, m)')
+# A task that calls a function that reads, left running by the callee.
+LEFT = BESIDE + ('func in@(m: shared M@) -> Int {\n    return %s\n}\nfunc left@(m: shared M@) -> Task[Int] {\n'
+                 '    val t = spawn("w") {\n        var n = 0\n        for i in range(2000) {\n'
+                 '            n += in@(m)\n        }\n        return n\n    }\n    return t.take()\n}\n'
+                 'func both@(m: shared M@) -> Int {\n    val t = left@(m)\n    var k = 0\n'
+                 '    for i in range(2000) {\n        k += in@(m)\n    }\n    return k + await t\n}\n')
+ok('IfaceBesideLeft', LEFT % 'm.n[0]', 'shared M@(Mut@(1), [3])', 'both@(m)')
+race('IfaceBesideLeftRuns', LEFT % 'm.f.step()', 'shared M@(Mut@(1), [3])', 'both@(m)')
+# Every turn of a parallel `for` holds the handle.
+TURNS = BESIDE + ('func in@(m: shared M@) -> Int {\n    return %s\n}\nfunc turns@(m: shared M@) -> Int {\n'
+                  '    for i in range(64) parallel {\n        val q = in@(m)\n    }\n    return in@(m)\n}\n')
+ok('IfaceBesideTurns', TURNS % 'm.n[0]', 'shared M@(Mut@(1), [3])', 'turns@(m)')
+# The default body reads, the one that runs does not.
+race('IfaceBesideDefault', BESIDE + 'interface Go@ {\n    readonly func go(m: shared M@) -> Int {\n'
+     '        return m.n[0]\n    }\n}\nobject A@ impl Go@ {\n    val z: Int\n'
+     '    readonly func go(m: shared M@) -> Int {\n        return m.f.step()\n    }\n}\n'
+     'object B@ impl Go@ {\n    val z: Int\n}\nfunc run@(g: Go@, m: shared M@) -> Int {\n    return g.go(m)\n}\n',
+     'shared M@(Mut@(1), [3])', 'run@(A@(1), m)')
 race('IfaceBesideCalleeRuns', BESIDE + 'func in@(m: shared M@) -> Int {\n    return m.f.step()\n}\n'
      'func out@(m: shared M@) -> Int {\n    return in@(m) + 1\n}\n', 'shared M@(Mut@(1), [3])', 'out@(m)')
 race('IfaceBesideKept', BESIDE + 'func in@(m: shared M@) -> Int {\n    val a = m\n    return a.f.step()\n}\n',

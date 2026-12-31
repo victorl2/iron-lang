@@ -2259,9 +2259,11 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
     for (int i = 0; i < argc; i++) {
         ptrdiff_t first = arrlen(*out);
         value_accesses(args[i], out);
-        /* A function that only reads through its `shared` parameter. */
-        if (ca.decl && i < ca.count && arrlen(*out) > first &&
-            param_only_read(c, ca.decl, ca.params[i]))
+        /* A function that only reads through its `shared` parameter. In
+         * `T.m(x, a)` the first argument is the receiver. */
+        ptrdiff_t at = iron_borrow_runs_that_body(n, ca.decl) ? (args + i) - ca.args : -1;
+        if (at >= 0 && at < ca.count && arrlen(*out) > first &&
+            (param_only_read(c, ca.decl, ca.params[at]) || param_plainly_read(c, ca.decl, ca.params[at])))
             for (ptrdiff_t k = first; k < arrlen(*out); k++) (*out)[k].reads = true;
     }
     global_lock_accesses(c, n, out);
@@ -7484,6 +7486,7 @@ typedef struct {
     Ctx *c;
     const Iron_Node *param;
     const Iron_Node **parents;    /* stb_ds */
+    const Iron_Node **plain;      /* stb_ds, parameters plainly_read answered yes for */
     int closures;
     bool bad;
 } OnlyRead;
@@ -7570,11 +7573,19 @@ static bool plainly_read_visit(Iron_Visitor *v, Iron_Node *n) {
     }
     if (child == n) {
         o->bad = true;
-        if (i <= 0 || up->kind != IRON_NODE_CALL) return false;
-        const Iron_CallExpr *ce = (const Iron_CallExpr *)up;
+        if (i <= 0 || (up->kind != IRON_NODE_CALL && up->kind != IRON_NODE_METHOD_CALL)) return false;
         CallArgs ca = call_args(o->c->summaries, up);
-        for (int a = 0; ca.decl && a < ce->arg_count && a < ca.count; a++)
-            if (ce->args[a] == n) o->bad = !param_plainly_read(o->c, ca.decl, ca.params[a]);
+        if (!iron_borrow_runs_that_body(up, ca.decl)) return false;
+        for (int a = 0; a < ca.count; a++) {
+            if (ca.args[a] != n) continue;
+            /* A function called at many places is walked once. */
+            for (ptrdiff_t k = 0; k < arrlen(o->plain) && o->bad; k++)
+                if (o->plain[k] == ca.params[a]) o->bad = false;
+            if (o->bad && param_plainly_read(o->c, ca.decl, ca.params[a])) {
+                arrput(o->plain, ca.params[a]);
+                o->bad = false;
+            }
+        }
         return !o->bad;
     }
     Confine k = { .c = o->c, .parents = o->parents };
@@ -7601,6 +7612,7 @@ static bool plainly_read(Ctx *c, const Iron_Node *body, const Iron_Node *d) {
     Iron_Visitor v = { &o, plainly_read_visit, plainly_read_post };
     iron_ast_walk((Iron_Node *)body, &v);
     arrfree(o.parents);
+    arrfree(o.plain);
     return !o.bad;
 }
 
