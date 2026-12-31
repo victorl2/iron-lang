@@ -673,6 +673,7 @@ test_emsdk_pin_discipline_phase7
 test_free_leak_target_check
 test_grammar_keyword_drift_textmate
 test_grammar_keyword_drift_tree_sitter
+test_grammar_try_match
 test_hard_refuse_v3
 test_help_registry
 test_iron_build_no_deps_still_works
