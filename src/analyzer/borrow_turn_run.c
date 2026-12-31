@@ -233,7 +233,9 @@ typedef struct { Val v; const Iron_Type *type; bool late, odd, guard; } Temp;
  * values that lie in a table, which are as old as the table is. */
 typedef struct { int objs, bindings, stores, taken, writes; bool on, clash, ends; } Apart;
 
-typedef struct { int obj; const char *name; } SlotName;
+/* `was`: what was in it when the one loop that goes over the list began
+ * (`told`). */
+typedef struct { int obj; const char *name; bool told; Val was; } SlotName;
 
 /* What `main` left when it came to the loop. */
 typedef struct {
@@ -793,6 +795,13 @@ static void slot_add(Run *r, int obj, const char *name, Val v) {
  * So what other declarations made must be the same at any time: is it? */
 static bool same_at_any_time(Run *r, int obj, const char *name, const Iron_Type *type);
 
+/* The element that changed while a loop goes over the list; NULL. */
+static const SlotName *redone_of(const Run *r, int obj, const char *name) {
+    for (ptrdiff_t i = 0; i < arrlen(r->redone); i++)
+        if (r->redone[i].obj == obj && strcmp(r->redone[i].name, name) == 0) return &r->redone[i];
+    return NULL;
+}
+
 static Val slot_get(Run *r, int obj, const char *name, const Iron_Type *type) {
     if (!same_at_any_time(r, obj, name, type) || r->objs[obj].ended) return stop(r);
     Slot *s = slot_in(r, obj, name);
@@ -970,7 +979,7 @@ static void blur(Run *r, int obj, const char *name) {
 
 /* The slot of something shared is written, here or where it may be too. */
 static void stored(Run *r, int obj, const char *name) {
-    arrput(r->stores, ((SlotName){ obj, name }));
+    arrput(r->stores, ((SlotName){ .obj = obj, .name = name }));
     const char *path = r->objs[obj].path;
     for (int i = 0; r->vague_paths && path && i < (int)arrlen(r->objs); i++)
         if (i != obj && r->objs[i].shared && r->objs[i].path && may_be_one(path, r->objs[i].path)) blur(r, i, name);
@@ -1026,15 +1035,19 @@ static void slot_put(Run *r, int obj, const char *name, Val v) {
         r->objs[obj].lost = true;
     }
     Slot *s = slot_in(r, obj, name);
+    if (!s && r->objs[obj].looped > 0 && r->objs[obj].fixed && r->objs[obj].elem && !is_vague(name) && is_scalar(bare(r->objs[obj].elem))) {
+        (void)slot_get(r, obj, name, r->objs[obj].elem);   /* (it was not asked for until now) */
+        if (r->left) return;
+        s = slot_in(r, obj, name);
+    }
     if (r->objs[obj].looped > 0) {
         /* A round reads the element that a list has then (manual 6.9). One of a
-         * fixed length is gone over as it was: where that is no copy, the loop
-         * does not know the element any more. */
+         * fixed length is gone over as it was, and through a view as it is. */
         const Iron_Type any = { .kind = IRON_TYPE_INT };
         Val old;
         bool plain = v.kind <= V_BOOL && (s ? s->v.kind <= V_BOOL : among_many(&r->objs[obj], name, &any, &old));
         if (!r->objs[obj].list || !plain) (void)stop(r);
-        else if (r->objs[obj].fixed) arrput(r->redone, ((SlotName){ obj, name }));
+        else if (r->objs[obj].fixed && !redone_of(r, obj, name)) arrput(r->redone, ((SlotName){ obj, name, s && r->objs[obj].looped == 1, s ? s->v : v }));
     }
     if (s) {
         /* One of another type lies elsewhere, and leaves a hole. */
@@ -2649,11 +2662,12 @@ static bool moves_elements(Run *r, const Iron_MethodCallExpr *mc, int obj, const
     return true;
 }
 
-/* What a loop goes over. `lent`: its elements are read where they are. */
-typedef struct { Val from, to, list, values; const Iron_Type *elem, *value; int table; bool range, lent; } Rounds;
+/* What a loop goes over. `lent`: its elements are read where they are. `within`:
+ * a round begins with the loop itself counted (Obj.looped). */
+typedef struct { Val from, to, list, values; const Iron_Type *elem, *value; int table; bool range, lent, view, within; } Rounds;
 
 static bool round_at(Run *r, const Rounds *q, long long k, bool sure, Val *v);
-static Val element_at(Run *r, int obj, long long k, const Iron_Type *elem);
+static Val element_at(Run *r, int obj, long long k, const Iron_Type *elem, const Rounds *q);
 static void loop_done(Run *r, int obj);
 static void apart_begin(Run *r, bool jumbled, const Iron_Node *body, Apart *was);
 static void apart_round(Run *r, bool jumbled, bool leaves);
@@ -2872,7 +2886,7 @@ static Val run_stage(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_
     if (r->left || f.kind != V_FUNC || iron_borrow_decl_is_foreign(f.func)) return stop(r);
     Val all;
     if ((fn->kind == IRON_NODE_LAMBDA || f.func->kind == IRON_NODE_FUNC_DECL) && stage_of_numbers(r, mc, obj, f.func, so_far, &all)) return all;
-    Rounds q = { .list = { .kind = V_REF, .obj = obj }, .elem = elem, .table = -1, .lent = true };
+    Rounds q = { .list = { .kind = V_REF, .obj = obj }, .elem = elem, .table = -1, .lent = true, .within = true };
     bool jumbled = r->objs[obj].jumbled;
     if (jumbled && reduce) return stop(r);
     int out = map || filter ? new_obj(r, true) : -1, count = 0;
@@ -2892,7 +2906,7 @@ static Val run_stage(Run *r, const Iron_MethodCallExpr *mc, int obj, const Iron_
         if (reduce) so_far = got;
         bool in = !filter || holds(r, got);
         if (filter && in) {
-            got = element_at(r, obj, k, elem);
+            got = element_at(r, obj, k, elem, &q);
             copy_made(r, (const Iron_Node *)mc, got, elem);
             got = copied(r, got, true);
         }
@@ -3419,7 +3433,7 @@ static void copy_kept(Run *r, const Iron_Node *e, Val v) {
 
 static void copy_span(Run *r, const Iron_Node *call, const Span *s) {
     if (r->left || !copies_out(r, s->elem) || s->count > INT_MAX) return;
-    Rounds q = { .list = { .kind = V_VIEW, .obj = s->obj, .n = s->from, .count = (int)s->count }, .elem = s->elem, .table = -1 };
+    Rounds q = { .list = { .kind = V_VIEW, .obj = s->obj, .n = s->from, .count = (int)s->count }, .elem = s->elem, .table = -1, .view = true };
     if (!copy_each(r, call, &q, 0)) (void)stop(r);
 }
 
@@ -4602,7 +4616,7 @@ static bool rounds_of(Run *r, const Iron_ForStmt *f, Rounds *q) {
     if (t->kind == IRON_TYPE_ARRAY && t->array.is_unordered) return false;   /* (nor is it said which is first) */
     q->list = eval_as(r, f->iterable, USE_UNSURE);
     q->elem = t->kind == IRON_TYPE_VIEW ? t->view.elem : t->array.elem;
-    q->lent = t->kind == IRON_TYPE_VIEW;
+    q->lent = q->view = t->kind == IRON_TYPE_VIEW;
     if (q->list.kind >= V_REF && !same_at_any_time(r, q->list.obj, "[0]", q->elem)) (void)stop(r);
     /* It goes over one of a fixed length as it was. */
     if (!r->left && !q->lent && q->list.kind == V_OBJ && r->objs[q->list.obj].fixed && (!r->objs[q->list.obj].shared || has_parts(q->elem)))
@@ -4612,10 +4626,10 @@ static bool rounds_of(Run *r, const Iron_ForStmt *f, Rounds *q) {
 
 /* The element that a round of a loop has. Of a list whose order is not known
  * each round has another one, which is all that is said of it. */
-static Val element_at(Run *r, int obj, long long k, const Iron_Type *elem) {
+static Val element_at(Run *r, int obj, long long k, const Iron_Type *elem, const Rounds *q) {
     const char *name = element_name(r, k);
-    for (ptrdiff_t i = 0; i < arrlen(r->redone); i++)
-        if (r->redone[i].obj == obj && strcmp(r->redone[i].name, name) == 0) return unknown(0);
+    const SlotName *was = q->view ? NULL : redone_of(r, obj, name);
+    if (was) return was->told && r->objs[obj].looped == q->within && (was->was.kind == V_INT || was->was.kind == V_BOOL) ? was->was : unknown(0);
     bool jumbled = r->objs[obj].jumbled;
     if (r->apart.on) r->objs[obj].jumbled = false;
     Val v = slot_get(r, obj, name, elem);
@@ -5104,7 +5118,7 @@ static bool round_at(Run *r, const Rounds *q, long long k, bool sure, Val *v) {
         if (o->shared) place.mask |= bit_of(name_of(10, hash_str(11, o->path) | 1, 1));   /* (how many there are) */
         if (!assume(r, name_of(30, of, key_of(r, number(k))), place)) return false;
     }
-    Val in = element_at(r, q->list.obj, part ? q->list.n + k : k, q->elem);
+    Val in = element_at(r, q->list.obj, part ? q->list.n + k : k, q->elem, q);
     r->either = q->lent;
     *v = lent_copy(r, in, false);
     r->either = false;
@@ -5527,7 +5541,9 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
     int first = jumbled && !r->apart.on && may_leave(f->body, false) ? first_of(r, r->objs[q.list.obj].order, r->objs[q.list.obj].len) : -1;
     if (first >= 0) jumbled = false;
     apart_begin(r, jumbled, f->body, &around);
-    if (counts && !r->closures && at_once(f->body, 0) && calculates(r, s, q.from.n, q.to.n, false, false)) {
+    /* (what it comes to may be lost in a round that is followed node by node) */
+    const bool at_first = counts && !r->closures && (at_once(f->body, 0) || (r->in_main && q.to.n - q.from.n > ALIKE_AFTER && !jumbled));
+    if (at_first && calculates(r, s, q.from.n, q.to.n, false, !at_once(f->body, 0))) {
         apart_end(r, jumbled, &around);
         return GO_ON;
     }
@@ -5566,7 +5582,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         bind(r, s, f->var_name, v);
         named_at = r->bound_at;
         if (f->var_name2) {
-            Val in = first >= 0 ? entry_at(r, q.values.obj, k) : element_at(r, q.values.obj, k, q.value);
+            Val in = first >= 0 ? entry_at(r, q.values.obj, k) : element_at(r, q.values.obj, k, q.value, &q);
             bind(r, s, f->var_name2, in);
             if (runs_blocks(r, q.value)) {   /* a copy, which ends with the round */
                 if (!iron_type_map_value_lends(q.value)) copy_made(r, s, in, q.value);
