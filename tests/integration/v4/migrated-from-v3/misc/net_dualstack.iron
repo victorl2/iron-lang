@@ -30,6 +30,7 @@ func main() {
     -- #1904).
     match Net.tcp_listen("::", 0) {
         Result.Ok(listener) -> {
+            assert(TcpListener.port(listener).expect("bound port") > 0, "port")
             match TcpListener.accept(listener, 50) {
                 Result.Ok(_) -> println("unexpected")
                 Result.Err(e) -> {

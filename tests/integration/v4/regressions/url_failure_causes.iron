@@ -131,6 +131,8 @@ func main() {
     println(Url.builder().set_scheme("http").set_host("h").set_port(81).build())
     println(Url.builder().set_scheme("http").set_host("h").set_port(81).set_port(null).build())
     println(Url.builder().set_port(0).build())
+    println(Url.builder().set_host("h").set_port(65535).build())
+    println(Url.builder().set_host("h").set_port(-1).set_port(null).build())
 
     println("-- resolve")
     val base = Url.parse("http://a/b/c/d;p?q#frag").expect("it parses")

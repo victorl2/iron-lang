@@ -157,6 +157,15 @@ patch object Net {
 }
 
 patch object TcpListener {
+    -- The local port, including the one the system chose for port 0.
+    static func port(l: TcpListener) -> Result[Int, NetError] {
+        val port = TcpListener._port(l)
+        if Net._error_kind() != 0 { return Result.Err(Net._error("", "", 0)) }
+        return Result.Ok(port)
+    }
+
+    static func _port(l: TcpListener) -> Int {}
+
     -- The next connection. No client within the budget is
     -- NetError.TimedOut; a listener another task closed meanwhile is
     -- NetError.Closed, which is how an accept loop is told to stop.
@@ -281,6 +290,15 @@ patch object Net {
 }
 
 patch object UdpSocket {
+    -- The local port, including the one the system chose for port 0.
+    static func port(s: UdpSocket) -> Result[Int, NetError] {
+        val port = UdpSocket._port(s)
+        if Net._error_kind() != 0 { return Result.Err(Net._error("", "", 0)) }
+        return Result.Ok(port)
+    }
+
+    static func _port(s: UdpSocket) -> Int {}
+
     -- Receives one datagram. `max_bytes` must be positive. No datagram
     -- within the budget is NetError.TimedOut; a datagram of length zero
     -- is a packet whose `data` is "".

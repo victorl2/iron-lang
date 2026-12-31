@@ -79,6 +79,30 @@ func moved_by(m: MlLinear, before: (Tensor, Tensor), lr: Float) -> Bool {
     return w_ok and b_ok
 }
 
+// An LBFGS has one group (#3245): a second one is refused, and the optimizer
+// steps as it did. No add_param_group_* takes LBFGS options, so one with
+// options is refused for their kind.
+func lbfgs_group(a: MlLinear, b: MlLinear) {
+    val opt = must(MlOptimizer.lbfgs(a.parameters(), MlLBFGSOptions.defaults()))
+    for e in [opt.add_param_group(b.parameters()), opt.add_param_group_sgd(b.parameters(), MlSGDOptions.of(0.5))] {
+        if e == null {
+            println("FAIL a second group of an LBFGS")
+        } else {
+            println("a second group of an LBFGS is an invalid argument: {e.kind == MlErrorKind.InvalidArgument}, {e.to_string()}")
+        }
+    }
+    val before = copies(a)
+    val loss = must(opt.step_with(func() -> MlResult[Tensor] {
+        val _ = opt.zero_grad()
+        val w = must(must(a.parameters()[0].square()).sum())
+        val l = must(w.add_tensor(must(must(a.parameters()[1].square()).sum())))
+        val _ = l.backward()
+        return MlResult.Ok(l)
+    }))
+    val (w, _) = before
+    println("it has one group and steps: {opt.group_count() == 1 and loss > 0.0 and not must(a.parameters()[0].equal(w))}")
+}
+
 func groups(device: MlDevice) {
     println("-- parameter groups")
     Ml.manual_seed(5)
@@ -142,6 +166,7 @@ func groups(device: MlDevice) {
     expect_ok(rmsprop.add_param_group_rmsprop(b.parameters(), r))
     println("rmsprop group: {rmsprop.group_count() == 2 and must(rmsprop.lr(1)) == 0.5}")
     // Options of another optimizer are refused.
+    lbfgs_group(a, b)
     println("sgd options on adam are an error: {adam.add_param_group_sgd(c.parameters(), MlSGDOptions.of(0.5)) != null}")
 }
 
