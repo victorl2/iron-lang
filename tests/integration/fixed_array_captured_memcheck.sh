@@ -14,7 +14,9 @@
 #       interface values given by value beside a function value, the turns
 #       of a parallel `for`, a task. Each builds in the default and the
 #       release build, prints its .expected, and runs under valgrind with
-#       no memory error and no leak.
+#       no memory error and no leak. (Built with --borrow-check=off: the
+#       checker refuses the array given beside a function value that
+#       changes it, E0377, and what is built without it must run right.)
 # Usage: fixed_array_captured_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"

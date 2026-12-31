@@ -27,14 +27,14 @@ This writes one program for every combination that makes sense of
 and requires of each that `check` accepts it in the three modes, that it
 builds with the thread sanitizer at -O0 (where no copy is optimised away)
 and runs without a report, and that it prints what the same program
-without `parallel` prints in a default build.
+without `parallel` prints.
 
 Two groups are rejected today and may stay so (may_be_rejected): a turn
 that writes its element of a global, which the thread rule rejects where
-it is applied (E0380 with --borrow-check=on and strict) and the default
-mode accepts, and a turn that writes a field or an element of its own
+it is applied (E0380 with --borrow-check=on and strict) and
+--borrow-check=off accepts, and a turn that writes a field or an element of its own
 element (`xs[i].v = k`, `xs[i][0] = k`: E0208 in every mode). What the
-default mode accepts is built and has to run clean like the rest
+build without the checker accepts is built and has to run clean like the rest
 (`clean-off-only`).
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]

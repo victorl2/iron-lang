@@ -3449,6 +3449,10 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
      * it carries its operands' checks there. Filled in program order, so an
      * operand is decided before its user. */
     struct { IronLIR_ValueId key; bool value; } *stops = NULL;
+    /* The ones among them that carry a check of a place read where it lies
+     * (place_read below), which would otherwise stand where the place was
+     * copied: the place itself and every value it is folded into. */
+    struct { IronLIR_ValueId key; bool value; } *carries_place = NULL;
 
     /* Pass 2: mark eligible instructions */
     for (int bi = 0; bi < fn->block_count; bi++) {
@@ -3457,12 +3461,15 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->id == IRON_LIR_VALUE_INVALID) continue;
             bool may_stop = instr_may_stop(fn, in);
-            if (!may_stop) {
+            bool moves_place = false;   /* a place read where it lies is folded into it */
+            {
                 IronLIR_Operands ops = iron_lir_operands(in);
                 IronLIR_ValueId op;
-                while (iron_lir_next_operand(&ops, &op))
-                    if (hmgeti(stops, op) >= 0 && hmgeti(info->inline_eligible, op) >= 0)
-                        may_stop = true;
+                while (iron_lir_next_operand(&ops, &op)) {
+                    if (hmgeti(info->inline_eligible, op) < 0) continue;
+                    if (hmgeti(stops, op) >= 0) may_stop = true;
+                    if (hmgeti(carries_place, op) >= 0) moves_place = true;
+                }
             }
             if (may_stop) hmput(stops, in->id, true);
 
@@ -3561,12 +3568,14 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                         if (k->id != IRON_LIR_VALUE_INVALID && hmgeti(asked_reads, k->id) >= 0) continue;
                         if (instr_mutates_memory(k->kind)) {
                             hazard = true;
-                        } else if (may_stop && place_read && k->kind == IRON_LIR_GET_INDEX &&
+                        } else if (may_stop && (place_read || moves_place) && k->kind == IRON_LIR_GET_INDEX &&
                                    k->index.bounds_elide && !k->index.bounds_unchecked) {
                             /* A read whose check was left out because a
                              * check before it covers it: that check may be
                              * one this place carries, which must come first
-                             * (`shelves[i].xs[shelves[i].k] = v`). */
+                             * (`shelves[i].xs[shelves[i].k] = v`). The same
+                             * for what the place is folded into: the element
+                             * and its field take the check with them. */
                             hazard = true;
                         } else if (may_stop &&
                                    (instr_may_stop(fn, k) ||
@@ -3650,6 +3659,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
 
             if (eligible) {
                 hmput(info->inline_eligible, in->id, true);
+                if (may_stop && (place_read || moves_place)) hmput(carries_place, in->id, true);
             }
         }
     }
@@ -3667,6 +3677,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
     hmfree(use_site_pos);
     hmfree(excluded);
     hmfree(stops);
+    hmfree(carries_place);
 }
 
 /* ── Strength reduction pass (Phase 17-02) ───────────────────────────────── */

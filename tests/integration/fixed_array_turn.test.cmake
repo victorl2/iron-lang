@@ -11,6 +11,15 @@ if(NOT WIN32)
     set_tests_properties(test_fixed_array_turn_matrix PROPERTIES
         LABELS "integration;codegen;tsan" PROCESSORS 4 TIMEOUT 1800
         PASS_REGULAR_EXPRESSION "fixed_array_turn_matrix (OK|SKIPPED)")
+    # The check of a list index in the place of such an array comes before
+    # every later read that it covers: each program stops at the line of the
+    # first read, at -O0 and at the default level.
+    add_test(NAME test_fixed_array_order_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/fixed_array_place_check/order_matrix.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/fixed_array_order_matrix -j 4)
+    set_tests_properties(test_fixed_array_order_matrix PROPERTIES
+        LABELS "integration;codegen" PROCESSORS 4 TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "fixed_array_order_matrix OK")
     # An element of a captured array of fixed size or bounded vector, or of
     # one given as a parameter, read where the array lies (#1768, #2295,
     # #2330, #2428): every program of the issues builds, prints what it
