@@ -320,6 +320,16 @@ bool iron_borrow_task_arg_refused(const struct Iron_BorrowSummaries *summaries, 
 bool iron_borrow_task_objects_infer(const Iron_Node *decl, Iron_Program *program,
                                     struct Iron_BorrowSummaries *table, Iron_Arena *arena,
                                     const _Atomic bool *cancel_flag);
+/* The spawns and parallel `for` loops of `decl` whose tasks are over when it
+ * returns, and beside which it runs no code that is not in view. An stb_ds
+ * array of the caller's. */
+const Iron_Node **iron_borrow_joined_tasks(const Iron_Node *decl, Iron_Program *program,
+                                           const struct Iron_BorrowSummaries *table, Iron_Arena *arena,
+                                           const _Atomic bool *cancel_flag);
+/* May the summary of `decl` leave `task(param)` out for those tasks: a
+ * parameter whose value reaches others through `shared` and `weak` handles
+ * only, where no other parameter can be a place in what it shares? */
+bool iron_borrow_joined_param(const Iron_Node *decl, const Iron_Node *param);
 void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
                               const struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               Iron_DiagList *diags, const _Atomic bool *cancel_flag);

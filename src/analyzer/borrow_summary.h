@@ -732,8 +732,9 @@ void iron_borrow_replaces_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
  * whatever its stamp, and the join for every interface method: a fixed
  * point over the call graph (borrow_infer.c). Declared summaries are left
  * as stated. */
-bool iron_borrow_task_infer(const Iron_Node *decl, Iron_Node *body, Iron_BorrowSummaries *table,
-                            Iron_Arena *arena, bool symbolic);
+bool iron_borrow_task_infer(const Iron_Node *decl, Iron_Node *body, Iron_Program *program,
+                            Iron_BorrowSummaries *table, Iron_Arena *arena, bool symbolic,
+                            const _Atomic bool *cancel_flag);
 /* Is the task `spawn` starts, held by the `val` declared by `handle`,
  * awaited on every way out of `root` (the function, lambda or task body
  * the spawn is written in)? False when unsure: `detaches` (6.9.9). */
