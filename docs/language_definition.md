@@ -4343,7 +4343,11 @@ temporary.<!-- unreleased --> A method called on a part of a temporary
 (`show(make().orders[1])`) use the part where it lies in the temporary: a
 change the method makes is made there, nothing is copied, and the
 temporary lives until the full expression is done, since what the call
-returns may still read it. A value read through several steps
+returns may still read it. A list or a String made in an expression whose
+view is taken there (`make().view()[0]`, `name().bytes().len()`,
+`total([1.5, 2.5])` with a `View` parameter) is dropped when the statement
+ends, or when the loop is left for one a `for` loop reads a part of
+(`for s in rows().view()[0]`). A value read through several steps
 (`make().desk.lead.id`) is read where it lies too: only that value is
 copied out. The same holds for a part of the object behind a `shared`
 handle a call returns (`show(session().user)`, `session().desk.lead.id`,
