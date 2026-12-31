@@ -915,12 +915,14 @@ static int inlined(Iron_TurnNumbers *t, const Iron_LambdaExpr *l, const Iron_Cal
  * write nothing; one that does is not followed when it is come to. */
 static int call_value(Iron_TurnNumbers *t, const Iron_Node *e, int which, Iron_Node *const *args, int argc, int depth) {
     Parts given = NO_PARTS;
+    const int before = t->writes;
     if (which < 0 || !is_scalar(type_of(e))) return -1;
     for (int i = 0; i < argc; i++) {
         const int a = is_scalar(type_of(args[i])) ? expression(t, args[i], depth + 1) : -1;
         if (a < 0) return -1;
         part(t, &given, a);
     }
+    if (t->ops[which].kind != OP_LOCAL && t->writes > before) return -1;   /* (which may have put another function there) */
     return add(t, (Op){ .kind = OP_CALL_VALUE, .a = which, .b = given.first, .c = argc, .type = type_of(e) });
 }
 

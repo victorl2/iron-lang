@@ -3564,6 +3564,22 @@ static const Iron_Type *function_in_field(const Iron_Type *t, const char *name) 
     return NULL;
 }
 
+static bool calls_visit(Iron_Visitor *v, Iron_Node *n) {
+    *(bool *)v->ctx |= n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL;
+    return true;
+}
+
+/* May what is given to the call put another function where `callee` is? It is
+ * asked for before the arguments here, and the program calls what is there then. */
+static bool replaced_by(const Iron_Node *callee, Iron_Node *const *args, int argc) {
+    const Iron_Ident *id = callee && callee->kind == IRON_NODE_IDENT ? (const Iron_Ident *)callee : NULL;
+    if (id && id->resolved_sym && !id->resolved_sym->is_mutable) return false;
+    bool calls = false;
+    Iron_Visitor v = { &calls, calls_visit, NULL };
+    for (int i = 0; i < argc; i++) iron_ast_walk(args[i], &v);
+    return calls;
+}
+
 static Val eval_method(Run *r, const Iron_Node *e) {
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
     const Iron_Node *decl = iron_borrow_call_target(r->table, e);
@@ -3605,7 +3621,7 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     if (field) {   /* `d.f(k)` */
         if ((recv.kind != V_OBJ && recv.kind != V_REF) || recv.may_be_null) return stop(r);
         const Val f = slot_get(r, recv.obj, field_name(r, mc->method), field);
-        return r->left || !names_function(f) || iron_borrow_decl_is_foreign(f.func) ? stop(r) : run_function(r, e, f, NULL, args, argc);
+        return r->left || !names_function(f) || iron_borrow_decl_is_foreign(f.func) || replaced_by(NULL, args, argc) ? stop(r) : run_function(r, e, f, NULL, args, argc);
     }
     /* A view of all of a list is the list, for as long as it is used. */
     if ((mc->intrinsic == IRON_INTR_LIST_VIEW || mc->intrinsic == IRON_INTR_LIST_VIEW_MUT) && argc == 0 &&
@@ -3769,7 +3785,7 @@ static Val eval_call(Run *r, const Iron_Node *e, Use use) {
         return prints ? unknown(0) : least || most ? unknown(key) : stop(r);
     }
     Val f = eval(r, ce->callee);
-    if (r->left || f.kind != V_FUNC || iron_borrow_decl_is_foreign(f.func)) return stop(r);
+    if (r->left || f.kind != V_FUNC || iron_borrow_decl_is_foreign(f.func) || replaced_by(without_address(ce->callee), ce->args, ce->arg_count)) return stop(r);
     return run_function(r, e, f, NULL, ce->args, ce->arg_count);
 }
 
