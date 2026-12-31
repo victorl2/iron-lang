@@ -38,7 +38,8 @@ typedef struct { bool local; int at; const char *name; } Iron_NumberPlace;
 
 typedef enum {
     IRON_NUMBER_UNKNOWN,
-    IRON_NUMBER_KNOWN,    /* `n`; a `Bool` is 0 or 1, an enum the number of its variant (iron_turn_variant) */
+    IRON_NUMBER_KNOWN,    /* `n`; a `Bool` is 0 or 1, an enum the number of its variant (iron_turn_variant),
+                           * a function that has a name its declaration */
     IRON_NUMBER_OBJECT,   /* the object or the list `obj`, or a handle to it */
     IRON_NUMBER_MADE      /* what the loop left there: an object that it made (iron_turn_numbers_made of `n`) */
 } Iron_NumberKind;

@@ -182,6 +182,7 @@ typedef enum {
     OP_STAGE,      /* `map`, `filter`, `reduce`, `forEach`. a: the slot of what the function is given, b: the list, c: `reduce`: what it begins with, n: the Stage */
     OP_INLINE,     /* a function that is written in the loop. a: the slot of its first parameter, b: the first argument (Op.next), n: the body */
     OP_CALL,       /* a: the function, b: the first argument (Op.next), n: it is an `init`, and gives that one */
+    OP_CALL_VALUE, /* a: which function it is, b: the first argument (Op.next), c: how many. It may write nothing: it is read when it is known */
     OP_SET,        /* a: the slot, b */
     OP_STORE,      /* a: the cell, b */
     OP_ADD,        /* `a op= b`, where b may write something, or (c: 1) what leads to the place, which is asked once; n: the operator */
@@ -549,8 +550,10 @@ static bool plain_copy(const Iron_Type *t, int depth) {
     return true;
 }
 
-/* A field that is only carried along: which function it has, or that it is null,
- * is not told, and nothing ends with it. */
+static bool is_function(const Iron_Type *t) { return t && t->kind == IRON_TYPE_FUNC; }
+
+/* A field that is only carried along: that it is null is not told, and which
+ * function it has only when that has a name. Nothing ends with it. */
 static bool is_carried(const Iron_Type *t) {
     if (!t) return false;
     if (t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_FUNC) return true;
@@ -579,6 +582,26 @@ static bool is_plain_carried(const Iron_Node *e) {
     return sym && sym->sym_kind == IRON_SYM_FUNCTION;
 }
 
+/* A call of a function that is written in the loop and has a name there. Its
+ * body is read where it is called: it finds what it captured, a `var` as it is
+ * now and a `val` as it always was. */
+static const Iron_LambdaExpr *written_here(const Iron_TurnNumbers *t, const Iron_Symbol *sym) {
+    const Iron_ValDecl *v = sym && sym->decl_node && sym->decl_node->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)sym->decl_node : NULL;
+    return v && !v->is_global && !v->binding_count && v->init && v->init->kind == IRON_NODE_LAMBDA && local_of(t, sym) >= 0 ? (const Iron_LambdaExpr *)v->init : NULL;
+}
+
+
+/* The function that is put there: by its name, or a parameter that has it. */
+static int function_value(Iron_TurnNumbers *t, const Iron_Node *e) {
+    const Iron_Symbol *sym = e && e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
+    if (!sym || !is_function(type_of(e))) return -1;
+    if (sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node && sym->decl_node->kind == IRON_NODE_FUNC_DECL)
+        return add(t, (Op){ .kind = OP_CONST, .n = (long long)(intptr_t)sym->decl_node });
+    const int at = sym->decl_node && sym->name ? local_of(t, sym) : -1;
+    const bool named = at >= 0 && (sym->decl_node->kind == IRON_NODE_PARAM || sym->decl_node->kind == IRON_NODE_VAL_DECL) && !written_here(t, sym);
+    return !named ? -1 : op_of(t, OP_LOCAL, at, -1, NULL);
+}
+
 /* Can the loop make one? No block runs for it, and all that is in it can be
  * told. */
 static bool can_hold(const Iron_Type *t, int depth) {
@@ -602,7 +625,27 @@ static bool can_hold(const Iron_Type *t, int depth) {
     return true;
 }
 
-static bool can_make(const Iron_Type *t) { return can_hold(t, 0) && !arrlen(iron_borrow_operand_blocks_of(t)); }
+/* Does one that is made here run a block? A function that it has got is one
+ * with a name (function_value), which has captured nothing. */
+static bool runs_block(const Iron_Type *t, int depth) {
+    if (!arrlen(iron_borrow_operand_blocks_of(t)) || is_function(t)) return false;
+    if (depth > PATH_MAX_STEPS) return true;
+    if (is_handle(t)) return runs_block(t->rc.inner, depth + 1);
+    const Iron_ObjectDecl *od = t->kind == IRON_TYPE_OBJECT && !t->object.elem ? t->object.decl : NULL;
+    if (!od || od->extends_name) return true;
+    const Iron_Node **all = iron_borrow_operand_blocks_of(t);
+    for (ptrdiff_t i = 0; i < arrlen(all); i++) {
+        const Iron_MethodDecl *m = (const Iron_MethodDecl *)all[i];
+        if (!m || m->kind != IRON_NODE_METHOD_DECL || !m->type_name || strcmp(m->type_name, od->name) == 0) return true;
+    }
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (runs_block(f->resolved_type ? f->resolved_type : f->field_type_cached, depth + 1)) return true;
+    }
+    return false;
+}
+
+static bool can_make(const Iron_Type *t) { return can_hold(t, 0) && !runs_block(t, 0); }
 
 static bool has_blocks(const Iron_Type *t) { return arrlen(iron_borrow_operand_blocks_of(t)) != 0; }
 
@@ -769,6 +812,8 @@ static int call_of(Iron_TurnNumbers *t, const Iron_Node *e, const Iron_Node *dec
         int value = -1;
         if (is_scalar(type) && !p->is_var) {
             value = is_scalar(type_of(args[i])) ? expression(t, args[i], depth + 1) : -1;
+        } else if (is_function(type) && !p->is_var) {
+            value = function_value(t, without_address(args[i]));
         } else if (is_view(type) && is && is->kind == IRON_TYPE_ARRAY && is_rows(is, 0)) {   /* (`see(xs)`) */
             in.leads = true;
             int of = place_of(t, args[i], &in.at, depth);
@@ -800,14 +845,6 @@ static int call_of(Iron_TurnNumbers *t, const Iron_Node *e, const Iron_Node *dec
     for (ptrdiff_t i = 0; fn >= 0 && (early || t->writes > within) && i < arrlen(lent); i++) t->ops[lent[i]].b = LENT_COPY;
     arrfree(lent);
     return fn < 0 ? -1 : add(t, (Op){ .kind = OP_CALL, .a = fn, .b = values.first, .c = -1, .n = makes != NULL, .type = type_of(e) });
-}
-
-/* A call of a function that is written in the loop and has a name there. Its
- * body is read where it is called: it finds what it captured, a `var` as it is
- * now and a `val` as it always was. */
-static const Iron_LambdaExpr *written_here(const Iron_TurnNumbers *t, const Iron_Symbol *sym) {
-    const Iron_ValDecl *v = sym && sym->decl_node && sym->decl_node->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)sym->decl_node : NULL;
-    return v && !v->is_global && !v->binding_count && v->init && v->init->kind == IRON_NODE_LAMBDA && local_of(t, sym) >= 0 ? (const Iron_LambdaExpr *)v->init : NULL;
 }
 
 static bool is_global_name(const Iron_Symbol *sym) {
@@ -872,6 +909,19 @@ static int inlined(Iron_TurnNumbers *t, const Iron_LambdaExpr *l, const Iron_Cal
     return body == -2 ? -1 : add(t, (Op){ .kind = OP_INLINE, .a = names, .b = given.first, .c = -1, .n = body });
 }
 
+/* A call of the function that `which` comes to. Every one of them is taken to
+ * write nothing; one that does is not followed when it is come to. */
+static int call_value(Iron_TurnNumbers *t, const Iron_Node *e, int which, Iron_Node *const *args, int argc, int depth) {
+    Parts given = NO_PARTS;
+    if (which < 0 || !is_scalar(type_of(e))) return -1;
+    for (int i = 0; i < argc; i++) {
+        const int a = is_scalar(type_of(args[i])) ? expression(t, args[i], depth + 1) : -1;
+        if (a < 0) return -1;
+        part(t, &given, a);
+    }
+    return add(t, (Op){ .kind = OP_CALL_VALUE, .a = which, .b = given.first, .c = argc, .type = type_of(e) });
+}
+
 static int call(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
     const Iron_CallExpr *c = (const Iron_CallExpr *)e;
     if (c->desugared) return -1;
@@ -884,6 +934,8 @@ static int call(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
     if (!id || !id->name || !id->resolved_sym) return -1;
     const Iron_LambdaExpr *l = written_here(t, id->resolved_sym);
     if (l) return inlined(t, l, c, depth);
+    if (is_function(type_of(c->callee)) && id->resolved_sym->sym_kind != IRON_SYM_FUNCTION && id->resolved_sym->decl_node && local_of(t, id->resolved_sym) >= 0)
+        return call_value(t, e, function_value(t, c->callee), c->args, c->arg_count, depth);
     if (id->resolved_sym->decl_node) {
         const Iron_Node *decl = iron_borrow_call_target(t->table, e);
         return call_of(t, e, decl ? decl : iron_borrow_bound_callee(e), NULL, NULL, c->args, c->arg_count, depth);
@@ -1019,6 +1071,7 @@ static int construct(Iron_TurnNumbers *t, const Iron_Node *e, const Iron_Type *t
  * that is its own; -1. */
 static int kept_value(Iron_TurnNumbers *t, const Iron_Node *e, const Iron_Type *type, int depth) {
     const Iron_Type *is = type_of(without_address(e));
+    if (is_function(type)) return function_value(t, without_address(e));
     if (is_carried(type)) return is_plain_carried(without_address(e)) ? op_of(t, OP_UNKNOWN, -1, -1, NULL) : -1;
     if (!type || !is) return -1;
     if (is_scalar(type)) return is_scalar(is) ? expression(t, e, depth) : -1;
@@ -1241,6 +1294,19 @@ static int method(Iron_TurnNumbers *t, const Iron_Node *e, int depth) {
         return m->moves_binding || m->moves_payload || m->moves_match_result ? -1
                : call_of(t, e, decl, named_type(m->object) ? NULL : m->object, NULL, m->args, m->arg_count, depth);
     const Iron_Type *type = type_of(without_address(m->object));
+    if (!decl && m->method && is_object(type) && !named_type(m->object)) {   /* `d.f(k)`, a function in a field */
+        const Iron_ObjectDecl *od = (is_handle(type) ? type->rc.inner : type)->object.decl;
+        for (int i = 0; i < od->field_count; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            const Iron_Type *is = f->resolved_type ? f->resolved_type : f->field_type_cached;
+            if (!f->name || strcmp(f->name, m->method) != 0 || !is_function(is)) continue;
+            Path p;
+            const int of = place_of(t, m->object, &p, depth);
+            if (of < 0 || !step_to(&p, f->name, is)) return -1;
+            const int cell = add(t, (Op){ .kind = OP_FIELD, .a = of, .b = -1, .c = -1, .n = name_at(t, f->name), .type = is });
+            return call_value(t, e, op_of(t, OP_LOAD, cell, -1, NULL), m->args, m->arg_count, depth);
+        }
+    }
     if (m->method && is_stage(m)) {
         const bool each = strcmp(m->method, "forEach") == 0;
         return each || (m->arg_count == 2 && is_scalar(type_of(e))) ? stage(t, m, depth) : -1;
@@ -1447,7 +1513,7 @@ static bool carries(const Iron_TurnNumbers *t, const Iron_AssignStmt *a) {
     const Iron_Node *in = t->function ? t->functions[t->function].decl : NULL;
     if (a->op != (Iron_OpKind)IRON_TOK_ASSIGN || !in || in->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)in)->is_init) return false;
     const Iron_Symbol *self = target && target->kind == IRON_NODE_FIELD_ACCESS ? name_of(((const Iron_FieldAccess *)target)->object) : NULL;
-    return self && local_of(t, self) == 0 && !t->around && is_carried(type_of(target)) && is_plain_carried(without_address(a->value));
+    return self && local_of(t, self) == 0 && !t->around && is_carried(type_of(target)) && (is_function(type_of(target)) || is_plain_carried(without_address(a->value)));
 }
 
 /* `val (a, b) = two(k)` */
@@ -1794,6 +1860,12 @@ static bool statement(Iron_TurnNumbers *t, const Iron_Node *s, int *op, int dept
                 return true;
             }
             const Iron_Type *is = type_of(without_address(init));
+            if (val && is_function(is)) {   /* `val g = twice` */
+                const int which = function_value(t, without_address(init));
+                if (which < 0) return false;
+                *op = op_of(t, OP_SET, new_local(t, s, name), which, NULL);
+                return true;
+            }
             Blocks blocks;
             if (is_object(is) && (!type || type->kind == is->kind) && (!is_handle(is) || init_makes(init)) && own_blocks(is_handle(is) ? is->rc.inner : is, &blocks)) return names_ending(t, s, name, init, is, &blocks, op, depth);
             if (is_thing(is) && (!type || type->kind == is->kind)) {
@@ -1821,7 +1893,14 @@ static bool statement(Iron_TurnNumbers *t, const Iron_Node *s, int *op, int dept
                 *op = set_thing(t, a, depth);
                 return *op >= 0;
             }
-            if (carries(t, a)) return true;
+            if (carries(t, a)) {
+                if (!is_function(type_of(without_address(a->target)))) return true;
+                Path p;
+                const int is = function_value(t, without_address(a->value)), cell = is < 0 ? -1 : cell_of(t, a->target, &p, depth + 1);
+                if (cell < 0) return false;
+                *op = op_of(t, OP_STORE, cell, is, NULL);
+                return true;
+            }
             long long mod;
             const Iron_Node *with = t->any_order ? wraps_at(a, &mod) : NULL;
             int value = !is_scalar(type_of(a->value)) ? -1 : expression(t, with ? with : a->value, depth + 1);
@@ -2155,7 +2234,7 @@ static Number found(Iron_TurnNumbers *t, bool there, Iron_NumberValue v, const I
         return (Number){ .n = arrlen(t->nodes) - 1, .is = IS_NODE };
     }
     if (v.kind == IRON_NUMBER_OBJECT) return there && is_thing(type) && v.count < 0 ? node_of(t, v.obj, type) : NOTHING;
-    return v.kind == IRON_NUMBER_KNOWN && is_scalar(type) ? known(v.n) : NOTHING;
+    return v.kind == IRON_NUMBER_KNOWN && (is_scalar(type) || is_function(type)) ? known(v.n) : NOTHING;
 }
 
 /* The field of the object, as a cell. */
@@ -2336,7 +2415,7 @@ static Number copy_of(Iron_TurnNumbers *t, Number of, const Iron_Type *type, boo
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
         const Iron_Type *is = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
         (*t->left)--;
-        if (!f || !f->name || !is || !(is_scalar(is) || is_thing(is))) continue;
+        if (!f || !f->name || !is || !(is_scalar(is) || is_thing(is) || is_function(is))) continue;
         Number in = copy_of(t, in_cell(t, field_of(t, of.n, f->name, 0, is)), is, own, depth + 1);
         arrput(t->copies[by].fields, ((Field){ .name = f->name, .type = is, .v = in }));
     }
@@ -2616,6 +2695,34 @@ static Number on_stage(Iron_TurnNumbers *t, const Op op, int frame) {
     return made >= 0 ? (Number){ .n = -made - 1, .is = IS_NODE } : s.is == STAGE_REDUCE ? so_far : NOTHING;
 }
 
+/* The function is read now that it is known. It is given nothing but numbers,
+ * and is one that writes nothing outside, so what was read before it holds. */
+static Number called(Iron_TurnNumbers *t, const Op op, int frame) {
+    const Number which = value(t, op.a, frame);
+    const Iron_FuncDecl *f = which.is == IS_NUMBER ? (const Iron_FuncDecl *)(intptr_t)which.n : NULL;
+    if (!f) t->lost = t->endless = true;   /* (it may do anything) */
+    if (over(t)) return NOTHING;
+    Local *given = NULL;
+    bool plain = f->kind == IRON_NODE_FUNC_DECL && f->param_count == op.c && !iron_borrow_decl_is_foreign((const Iron_Node *)f) && is_scalar(op.type);
+    for (int i = 0; i < f->param_count && plain; i++) {
+        const Iron_Param *p = (const Iron_Param *)f->params[i];
+        plain = p && p->kind == IRON_NODE_PARAM && p->name && !p->is_var && is_scalar(p->resolved_type);
+        if (plain) arrput(given, ((Local){ .decl = f->params[i], .name = p->name }));
+    }
+    int fn = -1;
+    if (plain) fn = function_of(t, (const Iron_Node *)f, f->body, given, 0);
+    else arrfree(given);
+    if (fn < 0 || t->failed || t->functions[fn].writes) {
+        t->stops = true;
+        return NOTHING;
+    }
+    /* (as OP_CALL, whose number is not known before) */
+    const int at = add(t, (Op){ .kind = OP_CALL, .a = fn, .b = op.b, .c = -1, .type = op.type });
+    const Number gives = value(t, at, frame);
+    arrsetlen(t->ops, at);
+    return gives;
+}
+
 /* What the operation comes to. */
 static Number value(Iron_TurnNumbers *t, int at, int frame) {
     const Op op = t->ops[at];
@@ -2790,6 +2897,7 @@ static Number value(Iron_TurnNumbers *t, int at, int frame) {
             drop_copies(t, copies);
             return gave;
         }
+        case OP_CALL_VALUE: return called(t, op, frame);
         case OP_CALL: {
             const Function f = t->functions[op.a];
             int first = (int)arrlen(t->slots), slot = first;
@@ -3012,7 +3120,7 @@ static Way run(Iron_TurnNumbers *t, int at, int frame) {
                 return RETURNED;
             case OP_DO: (void)value(t, op.a, frame); break;
             case OP_CONST: case OP_UNKNOWN: case OP_LOCAL: case OP_ROOT: case OP_FIELD: case OP_AT: case OP_LOAD: case OP_LEND: case OP_BINARY: case OP_WRAPS: case OP_PUSH: case OP_ENDS: case OP_TAKEN: case OP_MINUS:
-            case OP_NOT: case OP_TILDE: case OP_CAST: case OP_AND: case OP_OR: case OP_LEAST: case OP_MOST: case OP_LIST: case OP_CALL: case OP_STAGE: case OP_INLINE:
+            case OP_NOT: case OP_TILDE: case OP_CAST: case OP_AND: case OP_OR: case OP_LEAST: case OP_MOST: case OP_LIST: case OP_CALL: case OP_CALL_VALUE: case OP_STAGE: case OP_INLINE:
             case OP_MAKE: case OP_LISTED: case OP_VIEW: case OP_SLICE: case OP_TABLE:
                 break;
         }

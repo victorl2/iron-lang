@@ -593,6 +593,8 @@ static bool some_reach_out(const Run *r, const Iron_Type *t, bool copy) {
     }
     return false;
 }
+static bool names_function(Val v) { return v.kind == V_FUNC && !v.count && v.func && v.func->kind == IRON_NODE_FUNC_DECL; }
+
 static bool copies_out(const Run *r, const Iron_Type *t) { return some_reach_out(r, t, true); }
 static bool ends_out(const Run *r, const Iron_Type *t) { return some_reach_out(r, t, false); }
 
@@ -3349,6 +3351,7 @@ static bool copy_parts(Run *r, const Iron_Node *call, Val v, const Iron_Type *t,
     t = bare(t);
     if (!r->left && t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC)) return true;   /* a handle more */
     if (!r->left && !is_there(r, v)) return true;
+    if (!r->left && names_function(v)) return true;   /* (which has captured nothing) */
     if (r->left || v.kind != V_OBJ || !t || !r->program || depth > 16 || r->objs[v.obj].ended || orders(t)) {
         (void)stop(r);
         return false;
@@ -3548,6 +3551,19 @@ static bool same_length(Run *r, int obj, const Iron_Type *elem) {
     return same_at_any_time(r, obj, elem ? "[0]" : "", elem);
 }
 
+/* The type of the field of the object that has this name and a function in it;
+ * NULL. */
+static const Iron_Type *function_in_field(const Iron_Type *t, const char *name) {
+    t = behind(t);
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT && !t->object.elem ? t->object.decl : NULL;
+    for (int i = 0; od && i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        const Iron_Type *is = f->resolved_type ? f->resolved_type : f->field_type_cached;
+        if (is && is->kind == IRON_TYPE_FUNC && f->name && strcmp(f->name, name) == 0) return is;
+    }
+    return NULL;
+}
+
 static Val eval_method(Run *r, const Iron_Node *e) {
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
     const Iron_Node *decl = iron_borrow_call_target(r->table, e);
@@ -3585,6 +3601,12 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     bool read = mc->method && strcmp(mc->method, "copy") == 0 && lent_in_list(object);
     Val recv = eval_as(r, without_address(object), read || mc->moves_binding || mc->moves_payload || mc->moves_match_result ? USE_UNSURE : USE_LENT);
     if (r->left) return unknown(0);
+    const Iron_Type *field = decl ? NULL : function_in_field(type_of(object), mc->method);
+    if (field) {   /* `d.f(k)` */
+        if ((recv.kind != V_OBJ && recv.kind != V_REF) || recv.may_be_null) return stop(r);
+        const Val f = slot_get(r, recv.obj, field_name(r, mc->method), field);
+        return r->left || !names_function(f) || iron_borrow_decl_is_foreign(f.func) ? stop(r) : run_function(r, e, f, NULL, args, argc);
+    }
     /* A view of all of a list is the list, for as long as it is used. */
     if ((mc->intrinsic == IRON_INTR_LIST_VIEW || mc->intrinsic == IRON_INTR_LIST_VIEW_MUT) && argc == 0 &&
         (recv.kind == V_REF || recv.kind == V_OBJ) && r->objs[recv.obj].list && !r->objs[recv.obj].lost)
@@ -4743,6 +4765,7 @@ static Iron_NumberValue for_numbers(const Run *r, Val v, const Iron_Type *type) 
         const int at = v.kind == V_OBJ && !r->objs[v.obj].lost ? iron_turn_variant(type, r->objs[v.obj].variant) : -1;
         return (Iron_NumberValue){ .kind = at >= 0 ? IRON_NUMBER_KNOWN : IRON_NUMBER_UNKNOWN, .n = at };
     }
+    if (names_function(v)) return (Iron_NumberValue){ .kind = IRON_NUMBER_KNOWN, .n = (long long)(intptr_t)v.func };
     if ((v.kind == V_REF || v.kind == V_OBJ) && !v.may_be_null && !v.weak) return (Iron_NumberValue){ .kind = IRON_NUMBER_OBJECT, .obj = v.obj, .count = -1 };
     if (v.kind == V_VIEW) return (Iron_NumberValue){ .kind = IRON_NUMBER_OBJECT, .obj = v.obj, .first = v.n, .count = v.count };
     bool known = v.kind == (type && type->kind == IRON_TYPE_BOOL ? V_BOOL : V_INT);
@@ -4858,6 +4881,7 @@ static int by_key(const void *a, const void *b) {
 
 /* A number that such a loop left, as a value of the type. */
 static Val value_from(Run *r, long long n, const Iron_Type *type) {
+    if (type && type->kind == IRON_TYPE_FUNC) return (Val){ .kind = V_FUNC, .func = (const Iron_Node *)(intptr_t)n, .frame = -1 };
     if (!iron_turn_is_choice(type)) return type && type->kind == IRON_TYPE_BOOL ? truth_of(n != 0) : number(n);
     const int obj = new_obj(r, false);
     r->objs[obj].variant = ((const Iron_EnumVariant *)type->enu.decl->variants[n])->name;
@@ -5036,13 +5060,10 @@ static bool put_back(Run *r, const Iron_TurnNumbers *t, bool all) {
 static bool calculates(Run *r, const Iron_Node *loop, long long from, long long to, bool lasts, bool all) {
     if (r->left || r->declaring) return false;
     Iron_TurnNumbers *t = iron_turn_numbers(r->table, loop);
-    if (getenv("DBG")) fprintf(stderr, "DBG line %u read %d\n", loop->span.line, t != NULL);
     if (!t) return false;
     const Iron_NumberSource source = numbers_source(r);
     Iron_NumbersEnd end = iron_turn_numbers_run(t, &source, from, to, &r->numbers);
-    if (getenv("DBG")) fprintf(stderr, "DBG end %d left %lld\n", (int)end, r->numbers);
     bool done = !r->left && (end == IRON_NUMBERS_DONE || (end == IRON_NUMBERS_LOST && lasts)) && put_back(r, t, all);
-    if (getenv("DBG")) fprintf(stderr, "DBG done %d left %d\n", done, (int)r->left);
     iron_turn_numbers_free(t);
     return done;
 }
