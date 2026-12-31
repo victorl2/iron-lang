@@ -4,6 +4,7 @@
 # by the release workflow), which passes:
 #   CMAKE_PREFIX_PATH    the unpacked LibTorch distribution
 #   IRON_ML_STDLIB_DIR   the directory holding iron_ml_abi.h
+#   IRON_ML_BRIDGE_SOURCES  the digest of the bridge's sources (#4019)
 #   IRON_ML_HOST         Iron's name for the host (linux-x86_64, macos-arm64)
 #   IRON_ML_TRIPLE       the target triple
 #   IRON_ML_FLAVOR       cpu, or the CUDA flavor of the archive (cu132)
@@ -106,11 +107,15 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   set(IRON_ML_CXX_ABI "libstdc++-cxx11")
 endif()
 
+if(NOT IRON_ML_BRIDGE_SOURCES)
+  set(IRON_ML_BRIDGE_SOURCES "unknown")
+endif()
 set(_lib "lib/${CMAKE_SHARED_LIBRARY_PREFIX}iron_ml_bridge${CMAKE_SHARED_LIBRARY_SUFFIX}")
 string(CONCAT _manifest
   "iron-ml-backend 1\n"
   "bridge-abi ${IRON_ML_ABI}\n"
   "ops-digest ${IRON_ML_OPS_DIGEST}\n"
+  "bridge-sources ${IRON_ML_BRIDGE_SOURCES}\n"
   "libtorch ${IRON_ML_LIBTORCH_VERSION}\n"
   "libtorch-hash ${IRON_ML_LIBTORCH_HASH}\n"
   "backend ${IRON_ML_KIND}\n"
