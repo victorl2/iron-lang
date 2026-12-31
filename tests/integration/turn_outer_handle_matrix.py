@@ -15,13 +15,13 @@ value and a way to copy it, and is checked in each mode as
     held       one lock is held at every copy: accepted
     once       only one turn copies: accepted
 
-`race` and `beside` stand for each of the PLACES. That a way runs the block at
+`race` and `beside` stand for each of the PLACES. In the place "not called"
+nothing says what the value holds, if anything; there each way also stands in
+each of AROUND, where two turns still come to it (#4135). That a way runs the block at
 all is not taken for granted: each one runs once in a compiled program, which
 prints what the page of the value has afterwards.
 
-`beside` of GAPS is accepted: what the value holds is not known, and nor is
-whether its `drop` block runs under the lock (#4135). So is `race` where the
-copy is made only when the value is there. Take a line off with the fix.
+Those of GAPS are accepted. Take a line off with the fix.
 
 OTHER are single programs, with what is expected of them.
 
@@ -104,6 +104,9 @@ WAYS = {
     "loop": ("[W]", "[W(p)]", "for w in m { val z = w }"),
     "map": ("Map[Int, W]", "table(p)", "val z = m.copy()"),
     "map get": ("Map[Int, W]", "table(p)", "val z = m.get(1)"),
+    "map values": ("Map[Int, W]", "table(p)", "val z = m.values()"),
+    "filter": ("[W]", "[W(p)]", "val z = m.filter(func(w: W) -> Bool { return true })"),
+    "mapped": ("[W]", "[W(p)]", "val z = m.map(func(w: W) -> W { return w })"),
     "map loop": ("Map[Int, W]", "table(p)", "for (k, v) in m { val z = v }"),
     "optional": ("W?", "some(p)", "val z = m"),
     "optional, asked": ("W?", "some(p)", "if m != null { val z = m }"),
@@ -113,8 +116,20 @@ WAYS = {
     "enum payload": ("E", "E.A(W(p))", "match m {\n    E.A(w) -> { val z = w }\n    E.B -> { }\n}"),
 }
 
-# With a `drop` block, in the place "not called".
-GAPS = {"a handle in a list", "list", "map", "map loop", "optional", "optional, asked", "enum"}
+# What is around the copy, in the place "not called".
+AROUND = {
+    "a condition that several meet": "if i > 2 {\n%s\n}",
+    "one branch or the other": "if i % 2 == 0 {\n%s\n} else {\n%s\n}",
+    "defer": "defer {\n%s\n}",
+    "while": "var rounds = 0\nwhile rounds < 1 {\n%s\n    rounds += 1\n}",
+    "for": "for k in range(2) {\n%s\n}",
+    "a lock taken after it": "%s\nGATE.lock().set(1)",
+    "a lock after it in a condition": "if i > 2 {\n%s\n}\nGATE.lock().set(1)",
+    "a task": "val t = spawn(\"t\") {\n%s\n}\nawait t",
+}
+
+# (the block, the way, what is around it)
+GAPS = set()
 
 # What is around the loop: %(type)s, %(make)s, %(turn)s.
 LOOP = "    for i in range(8) parallel {\n        val q = i\n%(turn)s    }\n"
@@ -412,9 +427,10 @@ def main():
                     text = head + frame % {"type": kind, "make": make, "turn": indent(body, 8)}
                     cells.append(("%s, %s, %s" % (block, name, what), text, want, modes))
                 for place, frame in PLACES.items():
-                    gap = block == "drop" and place == "not called" and name in GAPS
-                    cell("race, " + place, frame, turn, None if gap and name == "optional, asked" else True)
-                    cell("beside, " + place, frame, "GATE.lock().set(1)\n" + turn, None if gap else True)
+                    cell("race, " + place, frame, turn, True)
+                    cell("beside, " + place, frame, "GATE.lock().set(1)\n" + turn, True)
+                for around, body in AROUND.items():
+                    cell(around, PLACES["not called"], body.replace("%s", turn), None if (block, name, around) in GAPS else True)
                 cell("own", OWN, turn, False, ("off",))
                 if name != "pushed" and name != "returned":   # (E0379 since #2216: what a call may write)
                     cell("held", PLACES["a local"], "{\n    val g = GATE.lock()\n" + indent(turn, 4) + "}", False)

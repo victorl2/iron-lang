@@ -2429,7 +2429,9 @@ static void write_place(Run *r, Place p, Val v, const Iron_Type *type) {
             return;
         }
         if (!same_value(old, v)) r->oldest = -1;
-        if (r->task_objs && (v.kind > V_BOOL || old.kind > V_BOOL)) {
+        /* (one that the task, or what it calls, declared is its own) */
+        const bool own = p.at < IN_ENV && p.at >= arrlast(r->frames).first;
+        if (r->task_objs && !own && (v.kind > V_BOOL || old.kind > V_BOOL)) {
             (void)stop(r);
             return;
         }
