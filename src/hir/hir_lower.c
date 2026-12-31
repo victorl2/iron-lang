@@ -1276,21 +1276,21 @@ static const char *for_temp_name(IronHIR_Module *mod, const char *prefix, int n)
  * or a `drop` block of the program: the type has one, or a part of it by
  * value or in a list, a map or a set it owns does. An interface value
  * counts when one of its implementors does. Behind a `shared` handle the
- * object is not copied. */
+ * object is not copied. `drops`: a `drop` block counts. */
 static bool type_copy_runs_block_in(const Iron_Program *p, const Iron_Type *t,
-                                    Iron_TypeSeen *seen) {
+                                    bool drops, Iron_TypeSeen *seen) {
     if (!t || !p) return false;
-    IRON_TYPE_WALK_START(bool, seen, type_copy_runs_block_in(p, t, &start));
+    IRON_TYPE_WALK_START(bool, seen, type_copy_runs_block_in(p, t, drops, &start));
     if (!iron_type_enter(seen, t)) return false;
     int n = p->decl_count;
     switch ((int)t->kind) {
         case IRON_TYPE_NULLABLE:
-            return type_copy_runs_block_in(p, t->nullable.inner, seen);
+            return type_copy_runs_block_in(p, t->nullable.inner, drops, seen);
         case IRON_TYPE_ARRAY:
-            return type_copy_runs_block_in(p, t->array.elem, seen);
+            return type_copy_runs_block_in(p, t->array.elem, drops, seen);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (type_copy_runs_block_in(p, t->tuple.elem_types[i], seen)) return true;
+                if (type_copy_runs_block_in(p, t->tuple.elem_types[i], drops, seen)) return true;
             return false;
         case IRON_TYPE_ENUM:
             if (!t->enu.decl || !t->enu.variant_payload_types) return false;
@@ -1298,7 +1298,7 @@ static bool type_copy_runs_block_in(const Iron_Program *p, const Iron_Type *t,
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
                 for (int k = 0; k < ev->payload_count; k++)
-                    if (type_copy_runs_block_in(p, t->enu.variant_payload_types[v][k], seen))
+                    if (type_copy_runs_block_in(p, t->enu.variant_payload_types[v][k], drops, seen))
                         return true;
             }
             return false;
@@ -1309,16 +1309,16 @@ static bool type_copy_runs_block_in(const Iron_Program *p, const Iron_Type *t,
                 const Iron_Node *d = p->decls[i];
                 if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
                 const Iron_MethodDecl *m = (const Iron_MethodDecl *)d;
-                if ((m->is_drop || m->is_copy) && m->type_name && strcmp(m->type_name, od->name) == 0)
+                if (((drops && m->is_drop) || m->is_copy) && m->type_name && strcmp(m->type_name, od->name) == 0)
                     return true;
             }
             for (int i = 0; i < od->field_count; i++) {
                 const Iron_Field *f = (const Iron_Field *)od->fields[i];
                 const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-                if (type_copy_runs_block_in(p, ft, seen)) return true;
+                if (type_copy_runs_block_in(p, ft, drops, seen)) return true;
             }
-            return type_copy_runs_block_in(p, t->object.elem, seen) ||
-                   type_copy_runs_block_in(p, t->object.elem2, seen);
+            return type_copy_runs_block_in(p, t->object.elem, drops, seen) ||
+                   type_copy_runs_block_in(p, t->object.elem2, drops, seen);
         }
         case IRON_TYPE_INTERFACE: {
             const char *in = t->interface.decl ? t->interface.decl->name : NULL;
@@ -1344,7 +1344,7 @@ static bool type_copy_runs_block_in(const Iron_Program *p, const Iron_Type *t,
                 memset(&impl, 0, sizeof(impl));
                 impl.kind = IRON_TYPE_OBJECT;
                 impl.object.decl = (Iron_ObjectDecl *)od;
-                if (type_copy_runs_block_in(p, &impl, seen)) return true;
+                if (type_copy_runs_block_in(p, &impl, drops, seen)) return true;
             }
             return false;
         }
@@ -1354,7 +1354,13 @@ static bool type_copy_runs_block_in(const Iron_Program *p, const Iron_Type *t,
 }
 
 static bool type_copy_runs_block(const IronHIR_LowerCtx *ctx, const Iron_Type *t) {
-    return type_copy_runs_block_in(ctx->program, t, NULL);
+    return type_copy_runs_block_in(ctx->program, t, true, NULL);
+}
+
+/* The same of a `copy` block alone: a copy may then differ from what it was
+ * made of. */
+static bool type_copy_runs_copy_block(const IronHIR_LowerCtx *ctx, const Iron_Type *t) {
+    return type_copy_runs_block_in(ctx->program, t, false, NULL);
 }
 
 /* The expression a place starts at: where `*place` holds it. */
@@ -1549,6 +1555,22 @@ static bool list_get_reads_handle(const Iron_MethodCallExpr *mc, const IronHIR_E
     const Iron_Type *t = lt->array.elem;
     if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     return t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC);
+}
+
+/* Is `mc` a `get_unchecked` of an array of fixed size or a bounded vector
+ * that is a temporary (`fx().get_unchecked(1)`), or a part of one? It is
+ * lowered as the subscript as well, which keeps the temporary until its
+ * statement ends and reads the element where it lies: as a call it handed
+ * out a copy of the element that nothing owned, a method that changed it
+ * changed the copy, and neither the array nor what the copy had grown was
+ * released (#2914). */
+static bool unchecked_get_of_temporary(const Iron_MethodCallExpr *mc, const IronHIR_Expr *list,
+                                       int arg_count) {
+    return mc->method && !mc->intrinsic && arg_count == 1 && list &&
+           strcmp(mc->method, "get_unchecked") == 0 && list->type &&
+           list->type->kind == IRON_TYPE_ARRAY &&
+           (list->type->array.size >= 0 || list->type->array.is_bounded) &&
+           !iron_hir_expr_is_place(list);
 }
 
 /* Lower `node` once, bind the result to a synthetic immutable temp (LET is
@@ -2446,6 +2468,11 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                           strcmp(it_t->object.decl->name, "Set") == 0;
             IronHIR_Expr *map_again = NULL;   /* the map, for the per-key lookup */
             IronHIR_Block *loop_blk = blk;    /* where the loop goes */
+            /* A `copy` block may make the copied key equal to another key or
+             * to none: such a loop finds each value by the entry its key was
+             * copied from, which a walk of the table keeps track of (#4081). */
+            IronHIR_VarId walk = IRON_HIR_VAR_INVALID;
+            Iron_Type *walk_t = NULL;
             if (it_map || it_set) {
                 Iron_Type *key_t = it_t->object.elem;
                 Iron_Type *list_t = iron_type_make_array(mod->arena, key_t, -1, false);
@@ -2507,6 +2534,15 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                             map_again = iron_hir_expr_ident(mod, mv, nm, bind_t, span);
                         }
                     }
+                }
+                if (map_again && fs->var_name2 && type_copy_runs_copy_block(ctx, key_t)) {
+                    IronHIR_Expr *walked = field_path_again(mod, map_again);
+                    if (!walked) walked = lower_expr_hir(ctx, fs->iterable);
+                    walk_t = iron_type_make_ptr(mod->arena, iron_type_make_primitive(IRON_TYPE_UINT8), true);
+                    walk = iron_hir_alloc_var(mod, "__for_walk", walk_t, false);
+                    if (loop_blk == blk) loop_blk = iron_hir_block_create(mod);
+                    iron_hir_block_add_stmt(loop_blk, iron_hir_stmt_let(mod, walk, walk_t,
+                        iron_hir_expr_method_call(mod, walked, "walk", NULL, 0, walk_t, span), false, span));
                 }
                 iterable = iron_hir_expr_method_call(mod, iterable, it_map ? "keys" : "values",
                                                      NULL, 0, list_t, span);
@@ -2589,8 +2625,11 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 IronHIR_Expr **gargs = (IronHIR_Expr **)iron_arena_alloc(
                     mod->arena, sizeof(IronHIR_Expr *), _Alignof(IronHIR_Expr *));
                 if (!gargs) iron_oom_abort("hir_lower.c:for map get");
-                gargs[0] = iron_hir_expr_ident(mod, loop_var, fs->var_name, it_t->object.elem, span);
+                bool by_walk = walk != IRON_HIR_VAR_INVALID;
+                gargs[0] = by_walk ? iron_hir_expr_ident(mod, walk, "__for_walk", walk_t, span)
+                                   : iron_hir_expr_ident(mod, loop_var, fs->var_name, it_t->object.elem, span);
                 IronHIR_Expr *get = iron_hir_expr_method_call(mod, map_again, "get", gargs, 1, val_t, span);
+                get->method_call.by_walk = by_walk;
                 IronHIR_Stmt *let = iron_hir_stmt_let(mod, vv, val_t, get, false, span);
                 /* A value holding an interface or nocopy part is lent to the body, as a
                  * list element is: the table keeps owning it (#1313). */
@@ -3761,7 +3800,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         }
         /* `hs.get(i)` of a list of handles reads the element `hs[i]` is
          * (#2549). */
-        if (list_get_reads_handle(mc, obj, arg_count)) {
+        if (list_get_reads_handle(mc, obj, arg_count) ||
+            unchecked_get_of_temporary(mc, obj, arg_count)) {
             IronHIR_Expr *elem = iron_hir_expr_index(mod, obj, args[0], mc->resolved_type, span);
             elem->index.unchecked = strcmp(mc->method, "get_unchecked") == 0;
             arrfree(args);

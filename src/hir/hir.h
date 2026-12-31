@@ -478,6 +478,7 @@ struct IronHIR_Expr {
             int            arg_count;
             int            intrinsic;  /* Iron_Intrinsic (analyzer/intrinsics.h), 0 = none */
             bool scoped_loan; /* getter lent to a loop binding or match arm */
+            bool by_walk;     /* `get` of the entry a loop is at: args[0] is its walk (#4081) */
         } method_call;
 
         /* IRON_HIR_EXPR_FIELD_ACCESS */

@@ -1214,8 +1214,9 @@ func main() {
 value is written `(a, b)`; its elements are any expressions, other tuple
 literals and generic constructions with written type arguments included
 (`((Box[Int?](1), false), 2)`). Tuples are used to return several values; they
-are taken apart with a destructuring `val` (section 4.2); `t.copy()` is the
-only other operation (there is no positional access). A list cannot hold tuples
+are taken apart with a destructuring `val` (section 4.2); `t.copy()` <!-- unreleased -->copies a
+tuple. Tuples also compare element by element (section 3.2)<!-- /unreleased --><!-- released: is the
+only other operation --> (there is no positional access). A list cannot hold tuples
 (`E0202`), wherever the list comes from: an annotation, a literal, `map`,
 `fill(n, v)` and the `keys()` / `values()` of a table (section 9.10) alike,
 and an optional tuple is no more an element than a tuple is. An optional
@@ -1744,7 +1745,9 @@ content), enum values and `null`.<!-- unreleased --> Two pointers or two
 handles of the same type are equal when they refer to the same storage.
 Two nullable pointers or handles are also equal when both are `null`.
 A nullable pointer or handle compares equal to its non-nullable form
-when both refer to the same storage.<!-- /unreleased --> Two enum values are equal when they are
+when both refer to the same storage. Two tuples of the same type compare
+when every element type has equality. They are equal when all corresponding
+elements are equal. This rule applies to nested tuples too.<!-- /unreleased --> Two enum values are equal when they are
 the same variant with equal payloads; an enum with an object or list in a
 payload compares only against a unit variant (`shape == Shape.Empty`).
 Objects and lists have no `==`: compare their fields or elements.
@@ -5137,7 +5140,8 @@ after the arena was reset, restored past it or left is a compile error
 
 An object body may contain a `drop { ... }` block, run once when each
 instance is destroyed (stack scope exit, `free`, last `shared` handle released,
-list cleared), with `self` bound to the dying value. It may contain a
+list cleared), with `self` bound to the dying value.<!-- unreleased --> A block has no name
+to call it by: `x.drop()` is an error, unless the object has a method `drop`.<!-- /unreleased --> It may contain a
 `copy { ... }` block, run after each implicit or explicit copy of the value
 (`x.copy()` copies an object explicitly, retaining its `shared` fields and
 cloning its list fields; on an interface value it is the same copy of the
@@ -9590,7 +9594,8 @@ the program has ("Values that hide state" below).
   itself, one that is given to a function that takes it, a `defer` and a
   `drop` block are left to the checked modes when the turn uses any lock.
   Unless two turns are seen, with the numbers and the locks they have, to
-  write the global at once: turn 0 under a guard of `a` and turn 1 under one
+  write the global at once, or one to write what the other one reads (an
+  object of the global that it took out of a channel): turn 0 under a guard of `a` and turn 1 under one
   of `b`, both under locks of their own, or both behind
   `for k in range(m.lock().get())`, whose guard has ended when the body runs.
   The message names the turns, and the locks when they hold different ones.<!-- /unreleased --><!-- released: A function that is not borrow-checked does not
@@ -14680,7 +14685,11 @@ Ctrl+Break or the closing of the console), the main thread leaves its
 end. This holds on every system and whichever thread the system gives the
 signal to. Only a sleep the main thread is in when the signal arrives is
 cut: a signal that arrived
-while it was awake cuts no later sleep, and a sleep in another thread runs
+while it was awake cuts no later sleep<!-- unreleased -->, except one that
+`OS.shutdown_signal()` has not returned to the program yet, which ends the next
+sleep of the main thread as it begins (one sleep, not every later one), so the
+loop does not sleep through a signal that came between its poll and its
+sleep<!-- /unreleased -->, and a sleep in another thread runs
 to its end, so a task that must notice a shutdown quickly sleeps in short
 steps<!-- unreleased -->, or is started in a `TaskGroup` that `main` cancels: a sleep in a
 task that is asked to stop ends at once (section 7.6)<!-- /unreleased -->.
@@ -15094,7 +15103,9 @@ is not called on a copy that shares nothing with the table (`E0235`,
 section 5.3).
 `for (k, v) in m` visits every entry with read-only copies of the key and
 the value, except that a value holding an interface (also inside a list,
-a map or a set) or a `nocopy` part is lent to the body. The body cannot change the table while it lends the
+a map or a set) or a `nocopy` part is lent to the body. <!-- unreleased -->The value of a turn
+is the one of the entry whose key was copied, also when the `copy` block of
+the key made the copy equal to another key or to none.<!-- /unreleased --> The body cannot change the table while it lends the
 value. A map of such values that belongs to something else (`for (k, v) in
 m.get(a)`, `in ms[i]`, `in m.get(a).items`) is read where it is, never
 copied: until the loop ends the body cannot change it, change the table
