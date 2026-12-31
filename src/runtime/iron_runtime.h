@@ -1557,7 +1557,6 @@ IRON_NORETURN void iron_oom_abort(const char *where);
 void   iron_out_write(const char *bytes, size_t n);
 void   iron_err_write(const char *bytes, size_t n);
 void   iron_out_flush(void);
-IRON_NORETURN void iron_exit(int code);
 IRON_NORETURN void iron_abort(void);
 /* printf-style formatting into a freshly allocated C string (iron_fmt.c);
  * the caller frees it with iron_mem_free. */
