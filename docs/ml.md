@@ -766,30 +766,32 @@ code beside it, or another task, uses. What counts as a change:
 - `step` of an optimizer, of a scheduler and of a gradient scaler, for the
   tensors it was made of;
 - `train`, `eval`, `to`, `load` and `load_from` of a module;
-- `forward` of an `MlBatchNorm` layer, which updates its running statistics.
-  The compiler does not know whether `eval()` was called, so this holds for
-  inference too: give each task a model of its own, or keep it in a `Mutex`.
+- `forward` of an `MlBatchNorm` layer, which updates its running statistics,
+  of an `MlInstanceNorm` made with `track_running_stats`, and of an
+  `MlEmbeddingBag` made with a `max_norm`, also when the layer is in an
+  `MlSequential` or is called through `MlLayer`. The compiler does not know
+  whether `eval()` was called, so this holds for inference too: give each task
+  a model of its own, or keep it in a `Mutex`.
 
 Everything else reads. Tasks may run `forward` of one model at once, and
 `backward` of losses of one model: LibTorch adds up the gradients of a
-parameter under a lock of its own. A view (`narrow`, `detach`, `reshape`), the
+parameter under a lock of its own. `backward` beside code that clears, sets or
+reads those gradients, or changes the parameters (`zero_grad`, `grad`, `step`),
+is refused. A view (`narrow`, `detach`, `reshape`), the
 tensors of `parameters()` and a copy of a `Tensor` are the tensor they came
 from; `clone()` makes another.
 
 To share a tensor that changes, keep it in a `Mutex[Tensor]` and use it while
 the guard is alive, or send it on a `Channel` and do not use it after that.
 
+A function value counts as what it captured: running one that changes a
+tensor changes it, wherever the value was stored, returned or sent.
+
 The compiler does not see these, and the program must order them itself:
 
-- `backward` beside code that clears or reads the gradients it adds to;
-- a function value that is stored, returned or passed on, and changes a tensor
-  it is given or has captured;
-- a tensor that a function takes out of a lock kept in a global;
-- an object with one tensor both in its lock and beside it, where a function
-  only sees the object as its parameter;
-- a layer with `inplace` set, `MlEmbedding` with a `max_norm`, an
-  `MlBatchNorm` inside an `MlSequential` or behind `MlLayer`, and an
-  `MlInstanceNorm` that tracks statistics.
+- a function that takes a tensor out of the lock of one global and puts it in
+  the lock of another, when two tasks then use one lock each;
+- a function value that another function made and that runs `backward`.
 
 It refuses some programs that are correct, because it does not see what keeps
 the two sides apart: tasks that each change their own part of one tensor

@@ -27,9 +27,14 @@
  *
  * The way there counts too (`Way`): two uses under one lock are ordered as
  * long as the guard is alive, a task that was awaited is over, and two
- * elements of a list are two tensors when each was made for the list. What a
- * callee does behind a lock or a channel of its parameter is in its summary
- * (`behind`, `behind_hands`; iron_tensors_behind finds it). */
+ * elements of a list are two tensors when each was made for the list.
+ *
+ * What a callee does with tensors its caller does not see it use is in its
+ * summary (iron_tensors_infer finds it): behind a lock or a channel of a
+ * parameter or of a global (`behind`, `tensor_globals`), by running a function
+ * value or a layer (`run_hands`, `caught_hands`), by adding to gradients. When
+ * it runs two parameters at once the caller is asked whether they are one
+ * (`beside`, iron_tensors_demand). docs/dev/BORROW-CHECK.md has the rule. */
 
 #include "analyzer/borrow_tensors.h"
 

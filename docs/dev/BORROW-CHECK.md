@@ -2506,16 +2506,49 @@ its block; a list of handles is awaited by a loop over all of it. A task that a
 callee leaves behind is `task-writes(MlTensorOwner)` for the tensors the caller
 may hold and `task-writes(MlTensorOwner.result)` for those in the result.
 
-**Not followed**, and so accepted: the leaves whose gradients `backward`
-adds to; what a function value that is not in view does with a tensor it is
-given or captured (most only compute, and counting them refuses every loader
-over a dataset with a transform); a tensor that a function takes out of a
-global's lock; `updates` through an interface (one `MlBatchNorm`
-anywhere would refuse each model called through `MlLayer`); options of a layer
-that make it write (`inplace`, `max_norm`).
+**What a function reaches without being given it** (#4196). The summary of a
+function says, for each parameter and for each global it leads to, what is done
+with the tensors behind it; `iron_tensors_infer` finds it.
 
-`tests/integration/ml/tensor_threads.py` and the
-`tensor_threads_shapes.txt` beside it have the cells (`gap`: accepted and
+- *The lock of a global.* `tensors(g: locked-writes hands-locked>result)` has
+  for the global `g` the words that a parameter has. A caller that holds a
+  tensor out of that lock, or runs the function beside another use of it, reads
+  them from there. `gets>i` says that the argument `i` is put in it.
+- *Function values.* A closure that writes what it captured is written when it
+  is run. `hands-run(a>b)` says that `b` (or the result) has a function value
+  that changes `a` when it is run, `hands-caught(a>b)` one that uses it, with
+  `-locked` when it does so under its lock; `runs(a)` says that the function
+  runs what is in `a`. `result-gains` and `gains(a)` are for one that changes
+  something it was made with, as a counter does. On the way back to where a
+  storage was made these are `Way.run` and `Way.caught`. What was sent on a
+  channel says at the send what the receiver changes by running it
+  (`changes_it`).
+- *Gradients.* `adds-gradients(a)`: `backward` adds to the gradients of every
+  tensor that went into the calls that made `a` (`Origins.graph`), up to a
+  `detach`. That clashes with a write of one and with a use of its gradient
+  (`gradient(a)`), not with a read and not with another `backward`.
+- *Layers.* A type with a method that has `updates(self)` changes when it is
+  run through an interface as well: `MlSequential` and `MlLayer` are followed to
+  the layers put in them. For a layer that writes because of an option the
+  constructor call is read (`makes_changing`); an option that is not in view
+  counts as set.
+- *Two things at once.* A function that starts a task with one parameter and
+  uses another beside it is right or wrong by what it is given. It says
+  `beside(a>b)`, `apart(a)` (the lock of `a` and what `a` has beside it are used
+  at once) or `reads-given(a)`, and the call that gives it one tensor for both is
+  refused, or says the same of its own parameters.
+- *Tasks left running.* The facts `MlTensorOwner.run`, `.gradient` and `.global`
+  stand beside `MlTensorOwner`. A task that runs a function value nobody knows
+  is still over after its `await` as far as tensors go.
+
+**Not followed**, and so accepted: a tensor that a function moves from the
+lock of one global to that of another (the fact would hold for the whole
+program, not for the call); a function value made by another function that runs
+`backward`. The graph is wider than LibTorch's: every tensor given to a call
+counts, with or without `requires_grad`, and `no_grad` is not seen.
+
+`tests/integration/ml/tensor_threads.py` and the `tensor_threads_shapes.txt`
+and `tensor_threads_hidden.txt` beside it have the cells (`gap`: accepted and
 wrong, `over`: refused and correct), and `native_facts.py` checks the
 declarations.
 

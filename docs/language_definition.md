@@ -10480,6 +10480,11 @@ given, and the caller is checked against that:
 | `updates(a)` | a layer of the ml library in `a` may update the running statistics it keeps |
 | `locked(a)`, `locked-writes(a)`; `unlocked(a)`, `unlocked-writes(a)`; `open(a)`, `open-writes(a)` | it uses, or changes, tensors that `a` keeps in a lock: under the lock; after they left it, or came out of a channel; and those `a` has beside the lock |
 | `hands-locked(a>b)`, `hands-locked(a>result)` | a tensor from `a` may be put in a lock or a channel of `b`, or taken out of one and returned |
+| `runs(a)`, `adds-gradients(a)`, `gradient(a)` | it may run a function value or a layer in `a`; `backward` may add to the gradients of the tensors `a` was computed from; it uses the gradient of a tensor in `a` |
+| `hands-run(a>b)`, `hands-caught(a>b)`, and both with `-locked` | a function value found in `b` (or in `result`) may change a tensor of `a` when it is run, or use one; `-locked`: under the lock of `a` |
+| `gains(a)`, `result-gains`, `result-writes-given`, `result-tangled` | `a`, or the result, may have a function value or a layer that changes a tensor of its own when it is run; one that changes a tensor it is given; one tensor both in a lock and beside it |
+| `beside(a>b)`, `apart(a)`, `reads-given(a)` | it uses `a` in one thread while another uses `b`; what `a` has in a lock while another uses what it has beside the lock; what it gives the function `a` while another thread uses it. The call is refused when the two are one tensor and one side changes it |
+| `tensors(g: ..)` | the words above for the tensors behind the global `g` |
 <!-- /unreleased -->
 | `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |
 | `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |
