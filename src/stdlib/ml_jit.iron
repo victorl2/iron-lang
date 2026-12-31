@@ -304,7 +304,8 @@ object MlIValue {
         return MlNative.ivalue_describe(self.owner.raw, 2)
     }
 
-    // The value as upstream prints it.
+    // The value as upstream prints it; a value that contains itself, or
+    // nests more than 1000 levels deep, is named and not printed.
     readonly func to_string() -> String {
         return MlNative.ivalue_describe(self.owner.raw, 1)
     }
@@ -466,13 +467,17 @@ object MlScriptModule {
         return MlNative.script_is_training(self.owner.raw)
     }
 
-    // Move the parameters and buffers to device (upstream to(device)).
+    // Move the parameters and buffers to device (upstream to(device)),
+    // and their gradients, as PyTorch does.
     readonly func to(device: MlDevice) -> MlError? {
         val (code, message) = MlNative.script_to(self.owner.raw, true, MlSupport.device_type(device), device.index, false, 0)
         return MlSupport.status(code, message, "MlScriptModule.to")
     }
 
-    // Convert the floating point parameters and buffers to dtype.
+    // Convert the floating point and complex parameters and buffers, and
+    // their gradients, to dtype, a floating point or complex type, as
+    // PyTorch does. Integer and Bool buffers (a step count, indices) stay
+    // as they are; upstream's C++ to(dtype) converts them too.
     readonly func to_dtype(dtype: MlDtype) -> MlError? {
         val (code, message) = MlNative.script_to(self.owner.raw, false, 0, -1, true, MlSupport.dtype_code(dtype))
         return MlSupport.status(code, message, "MlScriptModule.to_dtype")
@@ -486,14 +491,18 @@ object MlScriptModule {
         return MlSupport.status(code, message, "MlScriptModule.save")
     }
 
-    // Another module with copies of the parameters and buffers (upstream
-    // clone()).
+    // Another module with copies of the parameters and buffers, and a
+    // class of its own (upstream clone()). Its parameters are leaves that
+    // require gradients as the module's do, so it trains on its own; made
+    // by upstream with grad mode on, they are results computed from the
+    // module's, and training the copy adds to the module's gradients. A
+    // weight two submodules share stays shared, as in deepcopy.
     readonly func clone() -> MlResult[MlScriptModule] {
         return MlJitSupport.transform(self, 0, "MlScriptModule.clone")
     }
 
     // Another module with copies of every value, aliases kept (upstream
-    // deepcopy()).
+    // deepcopy()). Its parameters train on their own, as clone's do.
     readonly func deepcopy() -> MlResult[MlScriptModule] {
         return MlJitSupport.transform(self, 1, "MlScriptModule.deepcopy")
     }

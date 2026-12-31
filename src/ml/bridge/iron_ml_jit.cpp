@@ -12,7 +12,9 @@
 #include <torch/csrc/jit/serialization/export.h>
 #include <torch/script.h>
 
+#include <algorithm>
 #include <sstream>
+#include <unordered_map>
 
 struct IronMlIValue {
     std::atomic<int64_t> refs{1};
@@ -76,6 +78,178 @@ const char *kind_name(int32_t kind) {
         case IRON_ML_IVALUE_LIST: return "List";
         case IRON_ML_IVALUE_DICT: return "Dict";
         default: return "value of another kind";
+    }
+}
+
+bool is_container(const c10::IValue &v) {
+    return v.isTuple() || v.isList() || v.isGenericDict() || v.isObject();
+}
+
+// The containers a container holds: elements, keys and values, and an
+// object's slots.
+std::vector<c10::IValue> inner_containers(const c10::IValue &v) {
+    std::vector<c10::IValue> out;
+    auto add = [&](const c10::IValue &e) {
+        if (is_container(e)) out.push_back(e);
+    };
+    if (v.isTuple()) {
+        for (const auto &e : v.toTupleRef().elements()) add(e);
+    } else if (v.isList()) {
+        for (const auto &e : v.toListRef()) add(e);
+    } else if (v.isGenericDict()) {
+        for (const auto &entry : v.toGenericDict()) {
+            add(entry.key());
+            add(entry.value());
+        }
+    } else if (v.isObject()) {
+        for (const auto &e : v.toObjectRef().slots()) add(e);
+    }
+    return out;
+}
+
+// Upstream prints, copies and pickles a value by recursion with no limit,
+// so a value that contains itself (a TorchScript method can return one:
+// `a: List[Any] = []; a.append(a)`) or that nests very deep overflows the
+// stack and ends the process. This walk has its own stack and answers what
+// is wrong with v, or nothing. A container met twice is walked once.
+constexpr size_t kMaxNesting = 1000;
+
+std::string nesting_problem(const c10::IValue &root) {
+    if (!is_container(root)) return std::string();
+    struct Frame {
+        c10::IValue value;
+        std::vector<c10::IValue> inner;
+        size_t next = 0;
+        size_t height = 1;
+    };
+    // The levels below a walked container, 0 while it is on the path.
+    std::unordered_map<c10::IValue, size_t, c10::IValue::HashIdentityIValue, c10::IValue::CompIdentityIValues>
+        heights;
+    std::vector<Frame> path;
+    auto enter = [&](const c10::IValue &v) {
+        heights.emplace(v, 0);
+        path.push_back(Frame{v, inner_containers(v)});
+    };
+    enter(root);
+    while (!path.empty()) {
+        Frame &top = path.back();
+        if (top.next == top.inner.size()) {
+            size_t height = top.height;
+            heights[top.value] = height;
+            path.pop_back();
+            if (!path.empty()) path.back().height = std::max(path.back().height, height + 1);
+            continue;
+        }
+        c10::IValue v = top.inner[top.next++];
+        auto known = heights.find(v);
+        if (known != heights.end() && known->second == 0) return "contains itself";
+        size_t below = known == heights.end() ? 1 : known->second;
+        if (path.size() + below > kMaxNesting)
+            return "is nested more than " + std::to_string(kMaxNesting) + " levels deep";
+        if (known == heights.end())
+            enter(v);
+        else
+            top.height = std::max(top.height, below + 1);
+    }
+    return std::string();
+}
+
+void check_nesting(const c10::IValue &v, const char *what) {
+    std::string problem = nesting_problem(v);
+    if (!problem.empty()) throw ArgumentError{std::string(what) + " " + problem};
+}
+
+// upstream deepcopy copies each tensor with clone(), an operation of
+// autograd: with grad mode on, the parameters of the copy are results
+// computed from the original's (not leaves), so training the copy gives it
+// no gradients and adds them to the original; with grad mode off they do
+// not require one. The copy here is made with grad mode off, and
+// restore_requires_grad gives each tensor of it what its original has.
+void restore_requires_grad(const c10::IValue &original, const c10::IValue &copy) {
+    std::vector<std::pair<c10::IValue, c10::IValue>> todo{{original, copy}};
+    c10::IValue::HashIdentityIValues seen;
+    while (!todo.empty()) {
+        auto [from, to] = todo.back();
+        todo.pop_back();
+        if (from.isTensor() && to.isTensor()) {
+            const at::Tensor &a = from.toTensor();
+            at::Tensor b = to.toTensor();
+            if (a.defined() && b.defined() && a.requires_grad() && !b.requires_grad() && !b.is_inference())
+                b.set_requires_grad(true);
+            continue;
+        }
+        if (!is_container(from) || from.tagKind() != to.tagKind() || !seen.insert(from).second) continue;
+        auto pair_up = [&](const auto &x, const auto &y) {
+            if (x.size() != y.size()) return;
+            for (size_t i = 0; i < x.size(); i++) todo.emplace_back(x[i], y[i]);
+        };
+        if (from.isTuple()) {
+            pair_up(from.toTupleRef().elements(), to.toTupleRef().elements());
+        } else if (from.isList()) {
+            pair_up(from.toListRef(), to.toListRef());
+        } else if (from.isObject()) {
+            pair_up(from.toObjectRef().slots(), to.toObjectRef().slots());
+        } else {
+            // Both dicts keep insertion order.
+            auto x = from.toGenericDict();
+            auto y = to.toGenericDict();
+            if (x.size() != y.size()) continue;
+            for (auto i = x.begin(), j = y.begin(); i != x.end(); ++i, ++j) {
+                todo.emplace_back(i->key(), j->key());
+                todo.emplace_back(i->value(), j->value());
+            }
+        }
+    }
+}
+
+// A module of its own with copies of every value of m, aliases kept; its
+// tensors require no gradient. new_class gives it a class of its own too
+// (upstream clone). upstream clone() copies each submodule by itself, which
+// unties a weight two submodules share; its in-place form shares the
+// values, and the deep copy after it keeps the ties.
+torch::jit::Module copy_of(const torch::jit::Module &m, bool new_class) {
+    check_nesting(c10::IValue(m._ivalue()), "the module holds a value that");
+    torch::NoGradGuard no_grad;
+    return new_class ? m.clone(/*inplace=*/true).deepcopy() : m.deepcopy();
+}
+
+torch::jit::Module trainable_copy_of(const torch::jit::Module &m, bool new_class) {
+    torch::jit::Module copy = copy_of(m, new_class);
+    restore_requires_grad(c10::IValue(m._ivalue()), c10::IValue(copy._ivalue()));
+    return copy;
+}
+
+// PyTorch's Module.to(dtype): the floating point and complex parameters and
+// buffers, and their gradients, become dtype. upstream's C++ to(dtype)
+// converts integer and Bool tensors too (an index buffer then fails where
+// it is used, and a large count loses digits), and leaves the gradients.
+void to_dtype(torch::jit::Module &m, at::ScalarType dtype) {
+    if (!c10::isFloatingType(dtype) && !c10::isComplexType(dtype))
+        throw ArgumentError{std::string("to_dtype takes a floating point or complex element type, not ") +
+                            c10::toString(dtype)};
+    torch::NoGradGuard no_grad;
+    auto convert = [&](at::Tensor t) {
+        if (!t.defined() || !(t.is_floating_point() || t.is_complex())) return;
+        if (t.scalar_type() != dtype) t.set_data(t.to(dtype));
+        if (t.grad().defined() && t.grad().scalar_type() != dtype) {
+            at::Tensor grad = t.grad().to(dtype);
+            t.mutable_grad() = grad;
+        }
+    };
+    for (const auto &p : m.parameters(/*recurse=*/true)) convert(p);
+    for (const auto &b : m.buffers(/*recurse=*/true)) convert(b);
+}
+
+// upstream to(device) moves the parameters and buffers and leaves their
+// gradients where they were, and an optimizer then fails on the two
+// devices; PyTorch moves both.
+void to_device(torch::jit::Module &m, const c10::Device &device) {
+    m.to(device);
+    torch::NoGradGuard no_grad;
+    for (at::Tensor p : m.parameters(/*recurse=*/true)) {
+        if (!p.defined() || !p.grad().defined() || p.grad().device() == p.device()) continue;
+        at::Tensor grad = p.grad().to(p.device());
+        p.mutable_grad() = grad;
     }
 }
 
@@ -214,6 +388,10 @@ int32_t iron_ml_ivalue_kind(const IronMlIValue *v) {
 char *iron_ml_ivalue_describe(const IronMlIValue *v, int32_t what) {
     try {
         if (!v) return nullptr;
+        if (what != 0) {
+            std::string problem = nesting_problem(v->value);
+            if (!problem.empty()) return copy_message("<" + v->value.tagKind() + " that " + problem + ">");
+        }
         switch (what) {
             case 0: return copy_message(v->value.tagKind());
             case 1: {
@@ -230,14 +408,15 @@ char *iron_ml_ivalue_describe(const IronMlIValue *v, int32_t what) {
 }
 
 IronMlStatus iron_ml_ivalue_scalar(const IronMlIValue *v, int32_t want, int64_t *i, double *f, char **s,
-                                   char **message) {
+                                   int64_t *s_len, char **message) {
     if (s) *s = nullptr;
+    if (s_len) *s_len = 0;
     int64_t iv = 0;
     double fv = 0.0;
     std::string sv;
     IronMlStatus st = checked(message, [&] {
         require_value(v, "the receiver");
-        if (!i || !f || !s) throw ArgumentError{"no output slot"};
+        if (!i || !f || !s || !s_len) throw ArgumentError{"no output slot"};
         int32_t kind = kind_of(v->value);
         TORCH_CHECK_TYPE(kind == want, "the value is a ", v->value.tagKind(), ", not a ", kind_name(want));
         switch (kind) {
@@ -251,7 +430,11 @@ IronMlStatus iron_ml_ivalue_scalar(const IronMlIValue *v, int32_t want, int64_t 
     if (st == IRON_ML_OK) {
         *i = iv;
         *f = fv;
-        if (want == IRON_ML_IVALUE_STRING) *s = copy_message(sv);
+        if (want == IRON_ML_IVALUE_STRING) {
+            // The bytes and their count: a string may hold zero bytes.
+            *s = copy_message(sv);
+            *s_len = static_cast<int64_t>(sv.size());
+        }
     }
     return st;
 }
@@ -497,12 +680,8 @@ IronMlStatus iron_ml_script_to(IronMlScriptModule *m, int32_t has_device, int32_
                                int64_t device_index, int32_t has_dtype, int32_t dtype, char **message) {
     return checked(message, [&] {
         require_script(m);
-        if (has_device && has_dtype)
-            m->module.to(device_of(device_type, device_index), dtype_of(dtype));
-        else if (has_device)
-            m->module.to(device_of(device_type, device_index));
-        else if (has_dtype)
-            m->module.to(dtype_of(dtype));
+        if (has_dtype) to_dtype(m->module, dtype_of(dtype));
+        if (has_device) to_device(m->module, device_of(device_type, device_index));
     });
 }
 
@@ -511,6 +690,7 @@ IronMlStatus iron_ml_script_save(IronMlScriptModule *m, const char *path, int64_
     return checked(message, [&] {
         require_script(m);
         std::string p = archive_path(path, path_len);
+        check_nesting(c10::IValue(m->module._ivalue()), "the module holds a value that");
         write_archive_file(p, [&](const ArchiveWriter &writer) { torch::jit::ExportModule(m->module, writer); });
     });
 }
@@ -523,8 +703,8 @@ IronMlStatus iron_ml_script_transform(IronMlScriptModule *m, int32_t what, IronM
         require_script(m);
         if (!out) throw ArgumentError{"no output slot"};
         switch (what) {
-            case IRON_ML_SCRIPT_CLONE: made.reset(new IronMlScriptModule(m->module.clone())); break;
-            case IRON_ML_SCRIPT_DEEPCOPY: made.reset(new IronMlScriptModule(m->module.deepcopy())); break;
+            case IRON_ML_SCRIPT_CLONE: made.reset(new IronMlScriptModule(trainable_copy_of(m->module, true))); break;
+            case IRON_ML_SCRIPT_DEEPCOPY: made.reset(new IronMlScriptModule(trainable_copy_of(m->module, false))); break;
             case IRON_ML_SCRIPT_FREEZE: {
                 // upstream freeze works on an in-place clone that shares the
                 // receiver's attribute lists, and its optimizations replace
@@ -532,7 +712,7 @@ IronMlStatus iron_ml_script_transform(IronMlScriptModule *m, int32_t what, IronM
                 // its parameters, so training the receiver afterwards gives
                 // them no gradients (Python's torch.jit.freeze does the same).
                 // A deep copy is frozen, and the receiver stays as it was.
-                torch::jit::Module copy = m->module.deepcopy();
+                torch::jit::Module copy = copy_of(m->module, false);
                 made.reset(new IronMlScriptModule(torch::jit::freeze(copy)));
                 break;
             }
@@ -540,7 +720,7 @@ IronMlStatus iron_ml_script_transform(IronMlScriptModule *m, int32_t what, IronM
                 // upstream optimize_for_inference works on the module it is
                 // given; the receiver stays as it was, as in Python, where
                 // it freezes a copy first.
-                torch::jit::Module copy = m->module.deepcopy();
+                torch::jit::Module copy = copy_of(m->module, false);
                 made.reset(new IronMlScriptModule(torch::jit::optimize_for_inference(copy)));
                 break;
             }

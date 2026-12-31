@@ -8,6 +8,7 @@
 //                                 gpu/jit_pytorch_cuda.out)
 //   jit checks DIR DEVICE WORK    the rest of the surface: errors, copies,
 //                                 saving, freezing, attributes, values (jit.out)
+//   jit loops DIR DEVICE          values that contain themselves (jit_loops.out)
 //
 // The parameters and inputs have few binary digits, so every result is
 // exact and the same on every machine and device (see the script).
@@ -444,9 +445,168 @@ func copies(dir: String, device: MlDevice, work: String) {
     println("moved to the cpu: agrees {show(ok(t.forward_tensors([xc]))) == tb}")
 }
 
+func grads(m: MlScriptModule) -> String {
+    var n = 0
+    for p in m.parameters() {
+        if p.grad() != null {
+            n += 1
+        }
+    }
+    return "{n} of {m.parameters().len()}"
+}
+
+func clear_grads(m: MlScriptModule) {
+    for p in m.parameters() {
+        expect_ok(p.set_grad(null))
+    }
+}
+
+// One forward and backward; the parameters of m that then have a gradient.
+func step(m: MlScriptModule, x: Tensor) {
+    expect_ok(ok(ok(ok(m.forward_tensors([x])).square()).sum()).backward())
+}
+
+func leaves(m: MlScriptModule) -> String {
+    var n = 0
+    for p in m.parameters() {
+        if ok(p.is_leaf()) and p.requires_grad() {
+            n += 1
+        }
+    }
+    return "{n} of {m.parameters().len()}"
+}
+
+// A copy trains as the module does and leaves the module's gradients alone,
+// whatever the grad mode it was made in.
+func trained_copy(label: String, m: MlScriptModule, c: MlScriptModule, x: Tensor) {
+    clear_grads(m)
+    println("{label}: trainable leaves {leaves(c)}")
+    step(c, x)
+    println("{label}: copy has gradients {grads(c)}, the module {grads(m)}")
+    step(m, x)
+    var same = true
+    val ours = m.parameters()
+    val theirs = c.parameters()
+    var i = 0
+    while i < ours.len() {
+        val a = ours[i].grad()
+        val b = theirs[i].grad()
+        if a == null or b == null {
+            same = false
+        } else {
+            if show(a) != show(b) {
+                same = false
+            }
+        }
+        i += 1
+    }
+    println("{label}: the gradients agree {same}")
+    clear_grads(m)
+}
+
+func trained_copies(dir: String, device: MlDevice) {
+    val lstm = load(dir, "jit_lstm_2_15.pt", device)
+    expect_ok(lstm.train())
+    val seq = ok(ok(Ml.ones([3, 5, 4])).to_device(device, MlDtype.Float32))
+    trained_copy("lstm clone", lstm, ok(lstm.clone()), seq)
+    trained_copy("lstm deepcopy", lstm, ok(lstm.deepcopy()), seq)
+    var quiet = lstm
+    {
+        val off = MlNoGradGuard.new()
+        quiet = ok(lstm.deepcopy())
+    }
+    trained_copy("lstm deepcopy under no_grad", lstm, quiet, seq)
+
+    // A frozen weight stays frozen in the copy.
+    expect_ok(ok(lstm.parameters()[0].requires_grad_with_(MlRequiresGradOpOptions(false))).set_grad(null))
+    println("one parameter frozen: clone {leaves(ok(lstm.clone()))} deepcopy {leaves(ok(lstm.deepcopy()))}")
+
+    // The weight first and second share is one tensor in the copies too.
+    val v = load(dir, "jit_values_2_15.pt", device)
+    val x = input([1.0, -0.5, 0.25, 2.0], [2, 2], device)
+    for how in ["clone", "deepcopy"] {
+        var c = v
+        if how == "clone" {
+            c = ok(v.clone())
+        } else {
+            c = ok(v.deepcopy())
+        }
+        trained_copy("tied {how}", v, c, x)
+        var tensors: [Tensor] = []
+        for p in c.named_parameters() {
+            if p.name.ends_with(".weight") {
+                tensors.push(p.tensor)
+            }
+        }
+        val flat = all(ok(c.attr("flat")).to_tensor_list())
+        println("tied {how}: weights {tensors.len()} shared {tensors[0].is_alias_of(tensors[1])}, the bias in the list {flat[0].is_alias_of(ok(ok(c.attr("bias")).to_tensor()))}")
+    }
+}
+
+// to_dtype converts what is floating point, with its gradients, and leaves
+// the integer buffer: 2^53 + 1 keeps its last digit and still indexes.
+func dtypes(dir: String, device: MlDevice) {
+    val m = load(dir, "jit_values_2_15.pt", device)
+    val x = input([1.0, -0.5, 0.25, 2.0], [2, 2], device)
+    step(m, x)
+    val before = show(ok(ok(m.forward_tensors([x])).to_dtype(MlDtype.Float64)))
+    expect_ok(m.to_dtype(MlDtype.Float64))
+    for b in m.named_buffers() {
+        println("after to_dtype: buffer {b.name} {show(b.tensor)}")
+    }
+    for p in m.named_parameters() {
+        val g = p.tensor.grad()
+        if g == null {
+            println("after to_dtype: {p.name} has no gradient")
+        } else {
+            println("after to_dtype: {p.name} {p.tensor.dtype_name()} gradient {g.dtype_name()}")
+        }
+    }
+    val xd = ok(x.to_dtype(MlDtype.Float64))
+    println("after to_dtype: forward agrees {show(ok(m.forward_tensors([xd]))) == before} pick {show(ok(ok(m.run_method("pick", [tv(xd)])).to_tensor()))}")
+    step(m, xd)
+    println("after to_dtype: a step gives gradients {grads(m)}")
+    refused_status("to_dtype of an integer type", m.to_dtype(MlDtype.Int64), "floating point")
+}
+
+// Values upstream's recursion does not survive, and a string with a zero
+// byte.
+func odd_values(dir: String, device: MlDevice, work: String) {
+    val m = load(dir, "jit_values_2_15.pt", device)
+    val deep = ok(m.run_method("deep_list", [MlIValue.from_int(5000)]))
+    println("a deep list: {deep.to_string()}")
+    val shallow = ok(m.run_method("deep_list", [MlIValue.from_int(3)]))
+    println("a shallow list: {shallow.to_string()}")
+    // One list twice is not a list inside itself.
+    val twice = ok(MlIValue.tuple([shallow, shallow]))
+    println("the same list twice: {twice.to_string()}")
+
+    val s = ok(ok(m.run_method("zero_byte", [MlIValue.from_string("ab"), MlIValue.from_string("cd")])).to_string_ref())
+    println("a zero byte: {s.len()} bytes, starts with ab {s.starts_with("ab")}, ends with cd {s.ends_with("cd")}")
+    println("given back to a method: {ok(ok(m.run_method("zero_byte", [MlIValue.from_string(s), MlIValue.from_string(s)])).to_string_ref()).len()} bytes")
+    val path = IO.join_path(work, "zero.pt")
+    val a = MlOutputArchive.new()
+    expect_ok(a.write_string("name", s))
+    expect_ok(a.save_to(path))
+    println("through an archive: the same {ok(ok(MlInputArchive.load_from(path)).read_string("name")) == s}")
+}
+
+// ── jit loops ───────────────────────────────────────────────────────────
+
+// A list that contains itself. Its references form a ring, so nothing frees
+// it, here as in C++: this mode runs without the leak check.
+func loops(dir: String, device: MlDevice) {
+    val m = load(dir, "jit_values_2_15.pt", device)
+    val own = ok(m.run_method("own_list", []))
+    val items = all(own.to_list())
+    println("a list that contains itself: {own.kind()} items {items.len()} first {items[0].to_string()} printed {own.to_string()} type {own.type_str()}")
+    val held = ok(MlIValue.tuple([MlIValue.from_int(1), own]))
+    println("a tuple that holds it: {held.to_string()}")
+}
+
 func main(args: [String]) {
     if args.len() < 3 {
-        println("usage: jit pytorch|checks DIR DEVICE [WORK]")
+        println("usage: jit pytorch|checks|loops DIR DEVICE [WORK]")
         OS.exit(2)
     }
     var device = MlDevice.cpu()
@@ -455,11 +615,16 @@ func main(args: [String]) {
     }
     if args[0] == "pytorch" {
         pytorch(args[1], device)
+    } elif args[0] == "loops" {
+        loops(args[1], device)
     } else {
         values()
         errors(args[1], device, args[3])
         methods(args[1], device)
         copies(args[1], device, args[3])
+        trained_copies(args[1], device)
+        dtypes(args[1], device)
+        odd_values(args[1], device, args[3])
         println("live tensors at exit: {Ml.live_tensors()}")
     }
 }

@@ -30,6 +30,15 @@ static Iron_String take_message(char *message) {
     return s;
 }
 
+/* The same for a string the bridge gives with its length: it may hold zero
+ * bytes, which end what str_c reads. */
+static Iron_String take_bytes(char *bytes, int64_t len) {
+    if (!bytes) return str_c(NULL);
+    Iron_String s = iron_string_from_cstr(bytes, (size_t)len);
+    iron_ml_string_free(bytes);
+    return s;
+}
+
 static Iron_MlHandleResult handle_result(IronMlStatus st, IronMlTensor *t, char *message) {
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(t) : 0;
@@ -711,7 +720,7 @@ Iron_MlValueResult Iron_mlnative_call_data(int64_t c, Iron_String key, int64_t w
     Iron_MlValueResult r;
     r.v0 = i;
     r.v1 = f;
-    r.v2 = take_message(s);
+    r.v2 = take_bytes(s, s_len);
     r.v3 = st == IRON_ML_OK && kind == IRON_ML_DATA_NONE ? -1 : st;
     r.v4 = take_message(message);
     return r;
@@ -814,12 +823,13 @@ Iron_MlValueResult Iron_mlnative_input_archive_read_value(int64_t a, Iron_String
     int64_t i = 0;
     double f = 0.0;
     char *s = NULL;
+    int64_t s_len = 0;
     IronMlStatus st = ABI_GATED(iron_ml_input_archive_read_value(AS_IN_ARC(a), STR_ARG(key), (int32_t)kind,
-                                                       &i, &f, &s, &message));
+                                                       &i, &f, &s, &s_len, &message));
     Iron_MlValueResult r;
     r.v0 = st == IRON_ML_OK ? i : 0;
     r.v1 = st == IRON_ML_OK ? f : 0.0;
-    r.v2 = take_message(s);
+    r.v2 = take_bytes(s, s_len);
     r.v3 = st;
     r.v4 = take_message(message);
     return r;
@@ -1348,11 +1358,12 @@ Iron_MlValueResult Iron_mlnative_ivalue_scalar(int64_t v, int64_t want) {
     int64_t i = 0;
     double f = 0.0;
     char *s = NULL;
-    IronMlStatus st = ABI_GATED(iron_ml_ivalue_scalar(AS_IVALUE(v), (int32_t)want, &i, &f, &s, &message));
+    int64_t s_len = 0;
+    IronMlStatus st = ABI_GATED(iron_ml_ivalue_scalar(AS_IVALUE(v), (int32_t)want, &i, &f, &s, &s_len, &message));
     Iron_MlValueResult r;
     r.v0 = i;
     r.v1 = f;
-    r.v2 = take_message(s);
+    r.v2 = take_bytes(s, s_len);
     r.v3 = st;
     r.v4 = take_message(message);
     return r;

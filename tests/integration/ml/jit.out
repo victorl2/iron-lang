@@ -75,4 +75,36 @@ frozen: agrees true parameters 0 module keeps 4
 optimize_for_inference: agrees true module keeps 4
 trained after freeze: 8 of 8 parameters have a gradient; the frozen copy has 0
 moved to the cpu: agrees true
+lstm clone: trainable leaves 8 of 8
+lstm clone: copy has gradients 8 of 8, the module 0 of 8
+lstm clone: the gradients agree true
+lstm deepcopy: trainable leaves 8 of 8
+lstm deepcopy: copy has gradients 8 of 8, the module 0 of 8
+lstm deepcopy: the gradients agree true
+lstm deepcopy under no_grad: trainable leaves 8 of 8
+lstm deepcopy under no_grad: copy has gradients 8 of 8, the module 0 of 8
+lstm deepcopy under no_grad: the gradients agree true
+one parameter frozen: clone 7 of 8 deepcopy 7 of 8
+tied clone: trainable leaves 3 of 3
+tied clone: copy has gradients 3 of 3, the module 0 of 3
+tied clone: the gradients agree true
+tied clone: weights 2 shared true, the bias in the list true
+tied deepcopy: trainable leaves 3 of 3
+tied deepcopy: copy has gradients 3 of 3, the module 0 of 3
+tied deepcopy: the gradients agree true
+tied deepcopy: weights 2 shared true, the bias in the list true
+after to_dtype: buffer steps Long [2] 9007199254740993 1
+after to_dtype: buffer scale Double [2] 4611686018427387904 4602678819172646912
+after to_dtype: first.weight Double gradient Double
+after to_dtype: second.weight Double gradient Double
+after to_dtype: bias Double gradient Double
+after to_dtype: forward agrees true pick Double [2,1] 13826050856027422720 4611686018427387904
+after to_dtype: a step gives gradients 3 of 3
+to_dtype of an integer type: InvalidArgument MlScriptModule.to_dtype names 'floating point': true
+a deep list: <GenericList that is nested more than 1000 levels deep>
+a shallow list: [[[[]]]]
+the same list twice: ([[[[]]]], [[[[]]]])
+a zero byte: 5 bytes, starts with ab true, ends with cd true
+given back to a method: 11 bytes
+through an archive: the same true
 live tensors at exit: 0

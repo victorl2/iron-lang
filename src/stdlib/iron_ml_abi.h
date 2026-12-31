@@ -560,11 +560,11 @@ IRON_ML_API IronMlStatus iron_ml_input_archive_read_archive(IronMlInputArchive *
                                                             IronMlInputArchive **out,
                                                             char **message);
 /* A value of the given kind; another kind is a TYPE error. *s (String) is
- * owned by the caller. */
+ * owned by the caller, with its *s_len bytes (it may hold zero bytes). */
 IRON_ML_API IronMlStatus iron_ml_input_archive_read_value(IronMlInputArchive *a, const char *key,
                                                           int64_t key_len, int32_t kind,
                                                           int64_t *i, double *f, char **s,
-                                                          char **message);
+                                                          int64_t *s_len, char **message);
 
 /* Upstream torch::save / torch::load of a tensor list. */
 IRON_ML_API IronMlStatus iron_ml_save_tensors(IronMlTensor *const *items, int64_t n,
@@ -977,9 +977,11 @@ IRON_ML_API int32_t iron_ml_ivalue_kind(const IronMlIValue *v);
  * on failure. */
 IRON_ML_API char   *iron_ml_ivalue_describe(const IronMlIValue *v, int32_t what);
 /* The value of a want-kind value: a Bool or Int (*i), a Double (*f) or a
- * String (*s, the caller's); a value of another kind is a TYPE error. */
+ * String (*s, the caller's, and its *s_len bytes); a value of another kind
+ * is a TYPE error. */
 IRON_ML_API IronMlStatus iron_ml_ivalue_scalar(const IronMlIValue *v, int32_t want, int64_t *i,
-                                               double *f, char **s, char **message);
+                                               double *f, char **s, int64_t *s_len,
+                                               char **message);
 IRON_ML_API IronMlStatus iron_ml_ivalue_tensor(const IronMlIValue *v, IronMlTensor **out,
                                                char **message);
 /* The elements of a tuple or a list. */
@@ -1029,7 +1031,9 @@ IRON_ML_API IronMlStatus iron_ml_script_named_children(IronMlScriptModule *m, in
 IRON_ML_API void iron_ml_script_modules_free(IronMlScriptModule **items);
 IRON_ML_API IronMlStatus iron_ml_script_train(IronMlScriptModule *m, int32_t on, char **message);
 IRON_ML_API int32_t iron_ml_script_is_training(IronMlScriptModule *m);
-/* upstream to(device), to(dtype) or to(device, dtype). */
+/* PyTorch's Module.to: every parameter and buffer to a device, the floating
+ * point and complex ones to an element type (one of those; upstream's C++
+ * to(dtype) converts integer tensors too), and their gradients with them. */
 IRON_ML_API IronMlStatus iron_ml_script_to(IronMlScriptModule *m, int32_t has_device,
                                            int32_t device_type, int64_t device_index,
                                            int32_t has_dtype, int32_t dtype, char **message);
@@ -1037,7 +1041,8 @@ IRON_ML_API IronMlStatus iron_ml_script_to(IronMlScriptModule *m, int32_t has_de
  * renamed over the target, every write checked). */
 IRON_ML_API IronMlStatus iron_ml_script_save(IronMlScriptModule *m, const char *path,
                                              int64_t path_len, char **message);
-/* A new module made from m: upstream clone(), deepcopy(),
+/* A new module made from m: upstream clone(), deepcopy() (the copy's
+ * parameters are leaves that require gradients as m's do),
  * torch::jit::freeze(m) (m in evaluation mode) or
  * torch::jit::optimize_for_inference(m) (of a frozen copy). */
 enum {

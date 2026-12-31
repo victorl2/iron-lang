@@ -859,7 +859,7 @@ func main() {
             match Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(2.0), Float32(0.25)], [1, 4], MlDevice.cpu()) {
                 MlResult.Ok(x) -> {
                     match model.forward_tensors([x]) {
-                        MlResult.Ok(y) -> println("prediction {y.sizes()}")
+                        MlResult.Ok(y) -> println("a prediction of {y.numel()} values")
                         MlResult.Err(err) -> println(err.to_string())
                     }
                 }
@@ -918,8 +918,23 @@ writes a file `torch.jit.load` in Python reads. Copies of an
 `MlScriptModule` share the module, as upstream's `Module` does (it is a
 reference): a submodule from `named_children` changes the parent's,
 and `clone()` and `deepcopy()` make a module of their own with copies of
-its tensors (`deepcopy` also copies its other values and keeps which of
-them alias each other).
+its values, keeping which of them alias each other (a weight two
+submodules share stays one tensor). The parameters of such a copy are
+leaves that require gradients as the module's do, so the copy trains on
+its own. Upstream's `clone` and `deepcopy` copy with autograd recording:
+made with grad mode on, their parameters are results computed from the
+original's, and training the copy adds to the original's gradients.
+
+`to_dtype` converts the floating point and complex parameters and buffers
+and their gradients, as PyTorch's `Module.to` does, and takes only such
+types; an integer buffer (a step count, indices) keeps its type and its
+digits. LibTorch's C++ `Module::to(dtype)` converts those too.
+
+A method can return a list that contains itself. Such a value, and one
+nested more than 1000 levels deep, prints as `<GenericList that contains
+itself>`, and a module that holds one is an `InvalidArgument` error of
+`save`, `clone`, `deepcopy` and `freeze`: upstream's recursion over it
+ends the process.
 
 **Files.** `load` and `load_to` check the archive's stored records against
 their checksums first, as `MlInputArchive` does, so a damaged file is an

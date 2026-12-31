@@ -599,8 +599,11 @@ jit_checks() {
     cp "$F/jit_model_2_15.pt" "$d/damaged.pt"
     byte=$(od -An -tu1 -j70 -N1 "$d/damaged.pt" | tr -d ' ')
     printf "$(printf '\\%03o' $(((byte + 1) % 256)))" | dd of="$d/damaged.pt" bs=1 seek=70 conv=notrunc 2>/dev/null
-    for mode in pytorch:"$2" checks:"$3"; do
-        (cd / && OMP_NUM_THREADS=1 ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" \
+    for mode in pytorch:"$2" checks:"$3" loops:"$HERE/jit_loops.out"; do
+        asan="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}"
+        # A list that contains itself is never freed, in C++ neither.
+        case "$mode" in loops:*) asan="${asan:+$asan:}detect_leaks=0" ;; esac
+        (cd / && OMP_NUM_THREADS=1 ASAN_OPTIONS="$asan" \
             "$WORK/elsewhere/jit" "${mode%%:*}" "$F" "$1" "$d") >"$WORK/jit.actual" 2>"$WORK/jit.stderr"
         rc=$?
         if [ $rc -eq 0 ] && diff -u "${mode#*:}" "$WORK/jit.actual"; then
