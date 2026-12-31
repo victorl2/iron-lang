@@ -4991,9 +4991,10 @@ static Keeper kept_by(Run *r, int obj) {
 static void end_val(Run *r, const Iron_Node *call, Val v, const Iron_Type *t, int depth);
 
 /* The first element of `obj`, of the type `t`, has ended, or was copied
- * (`copy`), and how many come after it is not known. Each runs the block that this one ran, on what others
- * have: so what is shared may hold anything by then, as after a lock (take_lock).
- * Where the block may do more than write there, the turn is left. */
+ * (`copy`), and how many come after it is not known. Each runs the block that
+ * this one ran, on what others have: so what is shared may hold anything by
+ * then, as after a lock (take_lock). Where the block may do more than write
+ * there, the turn is left. */
 static void others_run(Run *r, int obj, const Iron_Type *t, bool copy) {
     const Iron_Node **run = r->left ? NULL : iron_borrow_operand_blocks_of(t);
     if (!r->left && (r->joint || r->in_main || r->apart.on || (counted_by(r, obj) < 0 && !r->objs[obj].picked))) (void)stop(r);

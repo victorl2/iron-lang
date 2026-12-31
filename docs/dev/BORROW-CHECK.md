@@ -4059,15 +4059,43 @@ Of a list there is the element `[0]`, of a map the entry that a loop comes to
 first (`FIRST_ENTRY`), which is the same one for every turn and may have any key.
 `values()`, `filter` and `map` give a list of unknown length that has a first
 element (`Obj.picked`). After the first one ended the others end too: what is
-shared is not known from there on (`others_end`), as after a lock. The value
+shared is not known from there on (`others_run`), as after a lock. The value
 itself stays what it is under a lock, since no turn writes it (`Obj.part`,
 E0208). A task has a copy of what it captures, and of a list it reads the one
 that is there (`run_task`).
 
-`turn_outer_copies` (borrow_threads.c) is for a turn that could not be followed
-to its end, for another reason too: a call of code that is not in view before the
-copy. It takes the block from its summary: a copy of
-a part of `m` that is the same in every turn, which each turn comes to where no
+The first element of a list of unknown length is copied as any other. When its
+block did something, or asked something, the ones after it may have done so too:
+what is shared is not known from there on (`others_run`, also for a copy). A turn
+that took no lock and used no atomic until then finds there what every other turn
+finds, or they race on that place already, so what it reads of it has one new name
+for all turns (`Obj.again`), and what the turns ask about it is one question.
+
+A copy block that writes for some values only, `if self.p.n >= 0 { self.p.n += 1 }`,
+asks about the page, and both answers are followed (#4155). In a loop with more
+rounds than are followed (`ROUNDS_MAX`), a round that asks something new ends
+the turn there. Such a way was left for its length and not for what it does, so
+it says nothing against a write (`Way.tired`), as a way that ran out of steps.
+
+*Code that is not in view (#4155).* A native of the standard library that touches
+nothing of the program, but gives something else each time, `passes`
+(borrow_summary.h): what it declares is at most `panic`, `time` and `random`, or
+it is of `Log` and does `io`. The turn goes on after such a call. What a clock or
+a random number gives is not known, and the k-th reading of a turn is one question
+for all turns (`read_out_of`): two turns may read the same, and `if Time.now_ms()
+% 2 == 0` is a condition like any other. Nothing else is told from it: two
+elements that such a number picks may be one or two (`Val.drawn`).
+
+*Two ways to one entry (#4155).* `m.get(0)` in one turn, `m.values()` in another.
+Whoever goes over all of `m` comes to the entry 0 too, when it is there. The
+entries that any turn asks for by name are kept (`Run.asked_for`, `NAMED_MAX` of
+them), and a copy, a loop or an end of `m` runs them before the entry that stands
+for the others. A turn that ran before another one asked for a new name runs
+again. `within` lets one of the two know more: that `m` has an entry is no matter
+to a turn that did not ask what is in `m`.
+
+`turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
+followed to its end. It takes the block from its summary: a copy of a part of `m` that is the same in every turn, which each turn comes to where no
 lock can order it (`IRON_OPEN_ALWAYS`), and a block with `shared_writes` that
 takes no lock and puts no other handle there (`moves`). For a `drop` block the
 loop has no lock at all and the copy is a `val`, since where the copy ends, and
@@ -4079,12 +4107,12 @@ about handles are inferred for each program with such a block
 `turn_outer_handle_matrix.py` has each kind of value with each way to copy it and
 what may stand around the copy. `turn_unknown_fuzz.py` writes random turns over
 one such value; an interpreter of its own, held against the compiled program,
-says which of them race. Still accepted: a race after a copy whose `copy` block
-did something (the last thing that is followed), one that needs two lengths at
-once, one where a flag that nothing relates to `m` chooses between a copy under a
-lock and one without, two ways to one entry of a map (`m.get(0)` in one turn, `m.values()` in
-another), a `copy` block that writes only for some values of what it finds, and
-a copy under a condition after a call of code that is not in view.
+says which of them race. Still accepted: a race that needs two lengths at once
+(`if m.len() > i { val c = m[i] }` beside `m.filter(...)`), one where a flag that
+nothing relates to `m` chooses between a copy under a lock and one without, and
+one that needs more than `WAYS_BITS` answers: a clock, another clock, and a block that asks twice.
+`turn_unknown_fuzz.py --wide` writes turns with clocks and such blocks, and
+`turn_past_clock_matrix.py` has each block with each way to copy.
 
 *Numbers with a point* (`Val.real`, #3901) are compared as the program does it:
 `index_of`, `contains`, `starts_with`, `ends_with` and `equals` of a view look

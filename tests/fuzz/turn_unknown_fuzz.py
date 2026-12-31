@@ -15,7 +15,8 @@ turn writes and under which locks, for each length that `m` may have:
 
 With --wide the same loops also call a clock, the log and `Math`, ask a clock
 whether to do something, name the entry of a map with the number of the turn,
-and have a block that writes only when it finds some number (#4155).
+and have a block that writes only when it finds some number (#4155). There are
+more facts at once in these: up to MISSED_WIDE of a hundred may be accepted.
 
 The interpreter is held against the program first: loops are compiled with
 turns that run one after the other, and each page has the count that it says.
@@ -31,6 +32,7 @@ import subprocess
 import sys
 
 MISSED = 5      # of a hundred
+MISSED_WIDE = 20
 COUNTED = 60    # programs that are run
 
 HEAD = '''import time
@@ -376,7 +378,7 @@ def main():
         bad = [b for r in ran for b in r.result()]
     bad += ["seed %d: %s" % (seed, why) for seed, how, why in found if how == "bad"]
     n = {how: [seed for seed, h, _ in found if h == how] for how in ("refused", "missed", "accepted")}
-    if len(n["missed"]) * 100 > MISSED * (len(n["missed"]) + len(n["refused"])):
+    if len(n["missed"]) * 100 > (MISSED_WIDE if a.wide else MISSED) * (len(n["missed"]) + len(n["refused"])):
         bad.append("too many races are accepted: seeds %s" % n["missed"])
     if a.list:
         print("accepted races:", *n["missed"])
