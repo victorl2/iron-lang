@@ -11,11 +11,10 @@ prints its destructor there, once: where the binding's block ends (in
 reverse order of declaration), where the statement ends for a value that
 is an argument or is not used, where a `var` is assigned again (also by a
 closure, which puts the binding in a counted cell), and never for the
-binding of a match whose arm returned before giving a value.
+binding of a match whose arm returned or left the loop before giving a value.
 expect() on an Err ends the program with its message. The programs that
-must not build: an arm that leaves with `continue` (E0327), a Result kept
-in a binding (E0286 / E0328), and a payload used by a deferred block after
-it moved (E0337).
+must not build: a Result kept in a binding (E0286 / E0328) and a payload
+used by a deferred block after it moved (E0337).
 
 `check_modes` makes prog_fuzz ask `ironc check` with the borrow checker on
 and strict for the same verdict as the build.
@@ -504,15 +503,17 @@ class ResMoveGen(ProbeGen):
                       '})', f'println("{{{t}}}")', 'println("after")']
         return Probe(code, [label(v), 'after'] + v.drop())
 
-    # ── what must not build ──────────────────────────────────────────────
-
-    def e_loop_arm(self):
+    def p_loop_arm(self):
         kind = self.r.choice(['j', 'w'])
         b = self.fresh('b')
-        code = ['for i in range(2) {', f'    val {b} = match rm_{kind}("{self.t()}", i == 0) {{',
-                '        Result.Ok(x) -> x', '        Result.Err(_) -> continue', '    }',
+        v = Val(kind, self.t())
+        leave = self.r.choice(['break', 'continue'])
+        code = ['for i in range(3) {', f'    val {b} = match rm_{kind}("{v.name}", i != 1) {{',
+                '        Result.Ok(x) -> x', f'        Result.Err(_) -> {leave}', '    }',
                 f'    println("{{rm_name_{kind}({b})}}")', '}']
-        return Probe(code, [], errors={'E0327'})
+        return Probe(code, ([label(v)] + v.drop()) * (1 if leave == 'break' else 2))
+
+    # ── what must not build ──────────────────────────────────────────────
 
     def e_kept_result(self):
         r = self.r
@@ -538,13 +539,14 @@ class ResMoveGen(ProbeGen):
 
     def probe_kinds(self):
         return [(3, self.p_expect_bind), (2, self.p_expect_arg), (1, self.p_expect_loop),
-                (5, self.p_match_func), (2, self.p_match_inline), (1, self.p_match_arg)]
+                (5, self.p_match_func), (2, self.p_match_inline), (1, self.p_match_arg),
+                (2, self.p_loop_arm)]
 
     def panic_kinds(self):
         return [self.p_expect_err]
 
     def error_kinds(self):
-        return [self.e_loop_arm, self.e_kept_result, self.e_deferred_use]
+        return [self.e_kept_result, self.e_deferred_use]
 
 
 def generate(rng):

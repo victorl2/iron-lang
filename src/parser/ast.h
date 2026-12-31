@@ -863,10 +863,6 @@ typedef struct {
     /* With match_result: an arm was rejected (E0397) and stores nothing,
      * so the binding is not reported as possibly unset as well. */
     bool               match_arm_error;
-    /* With match_result: an arm leaves with `break` or `continue`. A type
-     * with a destructor is given only by a match whose arms give the value
-     * or leave the function (E0327, #2245). */
-    bool               match_arm_leaves_loop;
 } Iron_VarDecl;
 
 /* What the type checker proved about the operand that can make an operation

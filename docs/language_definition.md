@@ -2614,13 +2614,16 @@ the match and move it with `take()`. --> The
 bindings of an arm are views or copies of the subject exactly as in the
 statement (section 6.9.7), and the subject and the temporaries of the
 arms are dropped as they are there. A binding declared with `val` cannot
-be assigned after its match (`E0203`). Two limits follow from the binding
+be assigned after its match (`E0203`). <!-- unreleased -->A match can give a value of a type with
+a destructor. If an arm leaves with `return`, `break` or `continue` before
+the binding receives a value, no destructor runs for that binding.
+A match is not a place:<!-- /unreleased --><!-- released: Two limits follow from the binding
 being unset until an arm has run. Its type can have a destructor only
 when every arm gives the value or leaves the function with `return`, so
 that the binding holds a value wherever it can be named; the destructor
 does not run for a binding no arm has stored into. With an arm that
 leaves with `break` or `continue` such a type is `E0327` (`return match
-...` has no such binding and no such limit). And a match is not a place:
+...` has no such binding and no such limit). And a match is not a place: -->
 nothing can be stored into it.
 
 **Order.** The subject is evaluated once, then the one arm that matches.
