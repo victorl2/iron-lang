@@ -63,7 +63,9 @@
  * iron_ml_manual_seed a status, takes a failure a callback reported
  * whatever the callback returned, and refuses an undefined loss before
  * the step (#1926). 27 saves an LBFGS that has stepped (#2829): a
- * program built for it must not get a bridge that refuses that save. */
+ * program built for it must not get a bridge that refuses that save.
+ * 28 refuses a second group of an LBFGS (#3245): a program built for it
+ * must not get a bridge that takes the group and then fails every step. */
 
 #include <stdint.h>
 
@@ -71,7 +73,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 27
+#define IRON_ML_ABI_VERSION 28
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)

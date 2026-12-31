@@ -18,9 +18,13 @@
 #   signal_awake.iron   SIGTERM arrives while the main thread is awake:
 #                       it is recorded and the sleep after it is whole
 #
+#   signal_unread.iron  the same, but the program has not read the signal
+#                       when it sleeps: that sleep of an hour ends, and the
+#                       one after it is whole (#2531)
+#
 # Each program is checked with the borrow checker on and strict (no
 # diagnostic allowed), built in debug and with --release, started, sent
-# SIGTERM when it has printed "ready" and (but for signal_awake) its main
+# SIGTERM when it has printed "ready" and (but for signal_*) its main
 # thread is asleep (the
 # state in /proc/PID/stat: after "ready" the main thread blocks nowhere but
 # in the sleep), and its output is compared with the .expected file. Nothing
@@ -89,7 +93,7 @@ if libc.syscall(number, int(sys.argv[1]), int(sys.argv[2]), 15) != 0:
 }
 
 runs=0
-for name in sleep_signal sleep_signal_task signal_awake; do
+for name in sleep_signal sleep_signal_task signal_awake signal_unread; do
     file="${SRC}/${name}.iron"
     for mode in on strict; do
         if ! "${IRONC}" check "--borrow-check=${mode}" "${file}" > check.log 2>&1 || [ -s check.log ]; then
@@ -109,8 +113,8 @@ for name in sleep_signal sleep_signal_task signal_awake; do
         pid=$!
         ready=0
         while kill -0 "${pid}" 2> /dev/null; do
-            # signal_awake does not sleep before its signal.
-            if grep -qx "ready" out.txt && { [ "${name}" = "signal_awake" ] || [ "$(thread_state "${pid}")" = "S" ]; }; then ready=1; break; fi
+            # signal_awake and signal_unread do not sleep before their signal.
+            if grep -qx "ready" out.txt && { [ "${name#signal_}" != "${name}" ] || [ "$(thread_state "${pid}")" = "S" ]; }; then ready=1; break; fi
             sleep 0.05
         done
         if [ "${ready}" != "1" ]; then
@@ -140,7 +144,7 @@ for name in sleep_signal sleep_signal_task signal_awake; do
         runs=$((runs + 1))
     done
 done
-if [ "${runs}" -lt 6 ]; then note "only ${runs} of 6 builds ran"; fi
+if [ "${runs}" -lt 8 ]; then note "only ${runs} of 8 builds ran"; fi
 
 if [ "${fail}" != "0" ]; then exit 1; fi
-echo "time_failure_convention OK (${runs} builds: clocks, sleep of zero or less, a trapped SIGTERM ends the sleep of the main thread, also when another thread got it; one that came while awake cuts no sleep)"
+echo "time_failure_convention OK (${runs} builds: clocks, sleep of zero or less, a trapped SIGTERM ends the sleep of the main thread, also when another thread got it; one that came while awake cuts no sleep, or the next one when it was not read)"
