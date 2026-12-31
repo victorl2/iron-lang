@@ -1826,6 +1826,16 @@ the pinned archive and installs a package, by default in `~/.iron/ml`:
 sh src/ml/build_backend.sh --flavor cpu --archive libtorch-shared-with-deps-2.15.0+cpu.zip --prefix DIR
 ```
 
+<!-- unreleased -->
+A package is found by its bridge ABI number, so a change of the bridge
+raises `IRON_ML_ABI_VERSION` in `src/stdlib/iron_ml_abi.h` and runs
+`sh scripts/ml/bridge_sources.sh . --record`. The manifest of a package names
+the digest of the sources it was built from (`bridge-sources`), and the ml
+tests fail on a package built from other sources than the tree's. A change
+that an installed package will do for, such as one of a comment, says so with
+`--same-abi "why"`.
+<!-- /unreleased -->
+
 Without `--archive` it downloads the archive itself. The release workflow
 builds the published bridges with `scripts/ml/release_bridge.sh`: the
 same build, in the `manylinux_2_28` image on Linux (glibc 2.28), with the
