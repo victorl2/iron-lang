@@ -5351,6 +5351,8 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
         globals[gi].is_pub     = decl->kind == IRON_NODE_VAR_DECL
                                      ? ((Iron_VarDecl *)decl)->is_pub
                                      : vd->is_pub;
+        /* (Not a name the library's stub declares: each side has its own.) */
+        if (iron_stdlib_origin_classify(vd->span.filename) == 1) globals[gi].is_pub = false;
         if (g_stub_globals && shgeti(g_stub_globals, nm) >= 0)
             globals[gi].is_pub = true;
         {
