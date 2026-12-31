@@ -309,19 +309,63 @@ static bool honored_marker_on_line(Iron_FileMarkerGate *gate, const char *line,
  * when a later marker resets the line number or repeats a filename. */
 typedef struct { const char *start; bool marker; } SourceLine;
 typedef struct { uint32_t key, value; } LineEntry;
-typedef struct { char *key; LineEntry *lines; } FileEntry;
+typedef struct { uint32_t logical, physical, count; } LineRange;
+typedef struct {
+    LineRange *ranges;
+    size_t remaining;
+    LineEntry *lines;
+} LineMap;
+typedef struct { char *key; LineMap map; } FileEntry;
 typedef struct Iron_DiagSource {
     SourceLine *physical;
     FileEntry *files;
-    LineEntry *any_file;  /* spans without a filename */
+    LineMap any_file;  /* spans without a filename */
     uint32_t unnamed;     /* lines before the first marker match any file */
 } SourceIndex;
+
+/* Consecutive lines between two markers need only one entry. Appending
+ * in source order preserves the first occurrence after an @line reset. */
+static void add_range(LineMap *map, LineRange range) {
+    arrput(map->ranges, range);
+    map->remaining += range.count;
+}
+
+/* Spend at most one comparison per source line across all lookups before
+ * building the full index. A single excerpt never needs it, and neither
+ * many resets nor many diagnostics can force repeated full scans. */
+static uint32_t lookup_line(LineMap *map, uint32_t logical) {
+    if (map->lines) return hmget(map->lines, logical);
+    for (ptrdiff_t i = 0; i < arrlen(map->ranges); i++) {
+        if (!map->remaining) {
+            for (ptrdiff_t j = 0; j < arrlen(map->ranges); j++) {
+                LineRange r = map->ranges[j];
+                for (uint32_t k = 0; k < r.count; k++) {
+                    uint32_t key = r.logical + k;
+                    if (hmgeti(map->lines, key) < 0)
+                        hmput(map->lines, key, r.physical + k);
+                }
+            }
+            arrfree(map->ranges);
+            return hmget(map->lines, logical);
+        }
+        map->remaining--;
+        LineRange r = map->ranges[i];
+        uint32_t offset = logical - r.logical;
+        if (offset < r.count) return r.physical + offset;
+    }
+    return 0;
+}
+
+static void free_map(LineMap *map) {
+    arrfree(map->ranges);
+    hmfree(map->lines);
+}
 
 static void index_source(SourceIndex *src, const char *text) {
     Iron_FileMarkerGate gate = iron_file_marker_gate(g_diag_user_start_line);
     char *name = NULL;
     FileEntry *file = NULL;
-    uint32_t logical = 1;
+    LineRange range = {0};
     sh_new_arena(src->files);
     const char *p = text;
     for (;;) {
@@ -332,25 +376,25 @@ static void index_source(SourceIndex *src, const char *text) {
         bool marker = honored_marker_on_line(&gate, p, len, phys, &m);
         SourceLine line = { p, marker };
         arrput(src->physical, line);
+        if (file && !marker && *p) range.count++;
+        if (file && (marker || !eol) && range.count) {
+            add_range(&file->map, range);
+            add_range(&src->any_file, range);
+        }
         if (marker) {
             arrsetlen(name, m.name_len + 1);
             memcpy(name, m.name, m.name_len);
             name[m.name_len] = '\0';
             ptrdiff_t i = shgeti(src->files, name);
             if (i < 0) {
-                FileEntry entry = { name, NULL };
+                FileEntry entry = { .key = name };
                 shputs(src->files, entry);
                 i = shgeti(src->files, name);
             }
             file = &src->files[i];
-            logical = m.line_reset ? m.line_reset : phys + 1;
-        } else if (*p) {
-            if (!file) src->unnamed = phys;
-            else if (hmgeti(file->lines, logical) < 0)
-                hmput(file->lines, logical, phys);
-            if (hmgeti(src->any_file, logical) < 0)
-                hmput(src->any_file, logical, phys);
-            logical++;
+            range = (LineRange){ m.line_reset ? m.line_reset : phys + 1, phys + 1, 0 };
+        } else if (!file && *p) {
+            src->unnamed = phys;
         }
         if (!eol) break;
         p = eol + 1;  /* include the empty line after a final newline */
@@ -359,22 +403,22 @@ static void index_source(SourceIndex *src, const char *text) {
 }
 
 static void free_index(SourceIndex *src) {
-    for (ptrdiff_t i = 0; i < shlen(src->files); i++) hmfree(src->files[i].lines);
+    for (ptrdiff_t i = 0; i < shlen(src->files); i++) free_map(&src->files[i].map);
     shfree(src->files);
-    hmfree(src->any_file);
+    free_map(&src->any_file);
     arrfree(src->physical);
+}
+
+static uint32_t find_physical_line(SourceIndex *src, const char *filename, uint32_t logical) {
+    if (logical <= src->unnamed) return logical;
+    if (!filename) return lookup_line(&src->any_file, logical);
+    ptrdiff_t i = shgeti(src->files, filename);
+    return i < 0 ? 0 : lookup_line(&src->files[i].map, logical);
 }
 
 static uint32_t resolve_physical_line(SourceIndex *src, const char *filename,
                                       uint32_t logical) {
-    if (logical <= src->unnamed) return logical;
-    LineEntry *lines = src->any_file;
-    if (filename) {
-        ptrdiff_t i = shgeti(src->files, filename);
-        if (i < 0) return logical;
-        lines = src->files[i].lines;
-    }
-    uint32_t phys = lines ? hmget(lines, logical) : 0;
+    uint32_t phys = find_physical_line(src, filename, logical);
     return phys ? phys : logical;
 }
 
@@ -394,13 +438,7 @@ void iron_diag_source_close(Iron_DiagSource *src) {
 const char *iron_diag_source_line(Iron_DiagSource *src, const char *filename, uint32_t line,
                                   size_t *len) {
     if (!src || line == 0) return NULL;
-    uint32_t phys = line;
-    if (line > src->unnamed) {
-        ptrdiff_t i = filename ? shgeti(src->files, filename) : -1;
-        if (filename && i < 0) return NULL;
-        LineEntry *lines = filename ? src->files[i].lines : src->any_file;
-        phys = lines ? hmget(lines, line) : 0;
-    }
+    uint32_t phys = find_physical_line(src, filename, line);
     if (phys == 0 || phys > arrlenu(src->physical)) return NULL;
     const char *p = src->physical[phys - 1].start;
     *len = strcspn(p, "\n");
