@@ -15080,7 +15080,9 @@ is not called on a copy that shares nothing with the table (`E0235`,
 section 5.3).
 `for (k, v) in m` visits every entry with read-only copies of the key and
 the value, except that a value holding an interface (also inside a list,
-a map or a set) or a `nocopy` part is lent to the body. The body cannot change the table while it lends the
+a map or a set) or a `nocopy` part is lent to the body. <!-- unreleased -->The value of a turn
+is the one of the entry whose key was copied, also when the `copy` block of
+the key made the copy equal to another key or to none.<!-- /unreleased --> The body cannot change the table while it lends the
 value. A map of such values that belongs to something else (`for (k, v) in
 m.get(a)`, `in ms[i]`, `in m.get(a).items`) is read where it is, never
 copied: until the loop ends the body cannot change it, change the table
