@@ -2021,7 +2021,9 @@ def operand_parts(g, b):
     given a function that replaces the list or the element, a callee that
     runs its function parameter as a later operand of its own call. Near
     misses: the change is of a value that cannot hold the part (an object
-    of numbers), of another list, of another string."""
+    of numbers), of another list, of another string. A string that may be a part
+    of what is replaced is kept by a retain for the operation, so those two
+    are correct programs as well (#1540)."""
     g.tag('parts')
     kind = g.pick('var_part', 'self_global', 'drop', 'foreach', 'foreach_elem', 'callee_operand')
     near = g.chance(0.4)
@@ -2075,8 +2077,8 @@ def operand_parts(g, b):
         target = 't' if near else 's'
         b.line(f'val total = o_use(s, func() -> Int {{\n    {target} = oname(7)\n    return 1\n}})')
         b.line('println("{total} {t.len()}")')
-    g.safe = near
-    g.must = not near
+    g.safe = near or kind in ('var_part', 'self_global')
+    g.must = not g.safe
     return b
 
 
