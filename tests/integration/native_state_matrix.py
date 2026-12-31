@@ -2,7 +2,7 @@
 when what their methods change is in C and not in a field (#4177).
 
 Such a type holds a number (`handle`, `fd`, `raw`, `map`, `_data`), so its
-fields say nothing of what is written. One whose C code locks its own state is
+fields say nothing of what is written. One that two threads may use at once is
 declared `threadsafe object`, and is shared freely; every other counts as
 written, like an object with a `var` field.
 
@@ -49,9 +49,8 @@ ANSWER = {
     "MysqlResult": (WRITTEN, "MysqlResult", "mysql"),
     "Hasher": (WRITTEN, "Hasher", "crypto"),
     "JsonBuffer": (WRITTEN, "JsonWriter", "json"),
-    # Changed in place only by a method that consumes the value, which a
-    # shared one cannot be.
-    "Image": (SAFE, "Image", "raylib"),
+    # Its draw methods write the pixels in place, through a shared handle too.
+    "Image": (WRITTEN, "Image", "raylib"),
     "Wave": (SAFE, "Wave", "raylib"),
     "Sound": (SAFE, "Sound", "raylib"),
     "Music": (SAFE, "Music", "raylib"),

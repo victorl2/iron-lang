@@ -713,7 +713,7 @@ patch object RaylibFailure {
 -- hidden behind the underscore convention. `format` carries a
 -- `PixelFormat` enum value (defined in Plan 60-07); stored as Int32
 -- here and tightened to the enum type in a follow-up cleanup. (TYPE-07)
-threadsafe nocopy object Image {
+nocopy object Image {
     val _data: Int
     val width: Int32
     val height: Int32

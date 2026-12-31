@@ -9992,14 +9992,14 @@ ACME 4
 ```
 
 Some types of the standard library keep what their methods change in C
-code, where no field shows it. Such a type counts as written, like an object with a `var` field: a `Hasher`, a `JsonWriter`, a
-`MysqlConn`, a `MysqlStmt`, a `MysqlResult`, an `MlOptimizer`, an
-`MlGenerator`, a raylib `Font`. Share one under a lock. Those that lock their
-own state are declared `threadsafe object` in the library, and tasks share
-them as they are: files (`FileHandle`, `MappedFile`, `CompressReader`,
+code, where no field shows it. Such a type counts as written, like an object
+with a `var` field: a `Hasher`, a `JsonWriter`, a `MysqlConn`, a `MysqlStmt`,
+a `MysqlResult`, an `MlOptimizer`, an `MlGenerator`, a raylib `Image` or
+`Font`. Share one under a lock. Those that two tasks may use at once are
+declared `threadsafe object` in the library, and tasks share them as they are: files (`FileHandle`, `MappedFile`, `CompressReader`,
 `CompressWriter`), sockets and their pollers, the HTTP servers, connections
-and `HttpClient`, `WebSocket`, `MysqlPool`, and raylib's `Image`, `Wave`,
-`Sound`, `Music` and `AudioStream`. A `Tensor` and an `MlModule` are not
+and `HttpClient`, `WebSocket`, `MysqlPool`, and raylib's `Wave`, `Sound`,
+`Music` and `AudioStream`. A `Tensor` and an `MlModule` are not
 checked this way: tasks may compute with one, and the program must see to it
 that none changes it in place (`add_`, an optimizer's step) meanwhile.
 

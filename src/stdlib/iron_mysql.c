@@ -2377,13 +2377,17 @@ static int reserve_stmt_close(MyConn *c) {
     return 1;
 }
 
-static void release_stmt_id(MyConn *c, uint32_t id, int close_on_server) {
-    iron_mutex_lock(&c->pend_lock);
+static void release_stmt_id_locked(MyConn *c, uint32_t id, int close_on_server) {
     c->live_stmts--;
     if (close_on_server) {
         c->pend[c->npend++] = id;
         atomic_store_explicit(&c->pend_count, c->npend, memory_order_release);
     }
+}
+
+static void release_stmt_id(MyConn *c, uint32_t id, int close_on_server) {
+    iron_mutex_lock(&c->pend_lock);
+    release_stmt_id_locked(c, id, close_on_server);
     iron_mutex_unlock(&c->pend_lock);
 }
 
@@ -3526,6 +3530,7 @@ static void pool_give_back(MyConn *c) {
     MyPool *p = c->pool;
     /* (a statement of this connection may be running in another task: it is
      * let finish, and finds its generation over from here on) */
+    int reset = 0;
     iron_mutex_lock(&c->use_lock);
     if (c->open && !c->broken && (c->status & SERVER_STATUS_IN_TRANS)) {
         MyErr e;
@@ -3535,11 +3540,20 @@ static void pool_give_back(MyConn *c) {
         MyErr e;
         if (simple_command(c, COM_RESET_CONNECTION, "", 0, &e)) c->broken = 1;
         else {
+            reset = 1;
             cache_clear(c, 0);
             if (conn_run_init(c, &p->cfg, &e)) c->broken = 1;
         }
     }
+    /* (a statement closed since the reset has queued an id that the next
+     * session may give to a statement of its own) */
+    iron_mutex_lock(&c->pend_lock);
+    if (reset) {
+        c->npend = 0;
+        atomic_store_explicit(&c->pend_count, 0, memory_order_release);
+    }
     atomic_fetch_add(&c->gen, 1);
+    iron_mutex_unlock(&c->pend_lock);
     iron_mutex_unlock(&c->use_lock);
     MyConn *stale = NULL;
     iron_mutex_lock(&p->lock);
@@ -3861,8 +3875,10 @@ static void stmt_close(MyStmt *st) {
     if (st->conn) {
         /* Not under use_lock: a drop does not wait for a command of another
          * task. The id has its room, and goes nowhere on a closed session. */
-        int valid = atomic_load(&st->conn->gen) == st->gen;
-        release_stmt_id(st->conn, st->prep.id, valid);
+        iron_mutex_lock(&st->conn->pend_lock);
+        release_stmt_id_locked(st->conn, st->prep.id,
+                               atomic_load(&st->conn->gen) == st->gen);
+        iron_mutex_unlock(&st->conn->pend_lock);
         conn_unref(st->conn);
         st->conn = NULL;
     }
