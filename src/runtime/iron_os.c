@@ -183,7 +183,9 @@ void iron_sort_by(void *rows, int64_t count, size_t stride, const void *tracked,
                   const void *keys, int64_t key_count, size_t width,
                   int (*compare)(const void *, const void *)) {
     if (count != key_count) {
+        fflush(stdout);  /* the program's earlier output comes first */
         fprintf(stderr, "iron: panic: the list changed while sort_by computed its keys\n");
+        fflush(stderr);
         abort();
     }
     if (count < 2) return;
