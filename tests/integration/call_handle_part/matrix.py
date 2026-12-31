@@ -282,10 +282,6 @@ REJECTED = {
 
 def held(way, use):
     """(issue, how it ends) for a cell an open issue holds."""
-    if use == 'for_view':
-        # A view of a list of the object is made of a copy of the list,
-        # which nothing releases.
-        return ('#2705', 'leak')
     return None
 
 
