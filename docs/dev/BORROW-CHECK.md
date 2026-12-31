@@ -4201,7 +4201,7 @@ start. So the program is run up to the loop, once, when two turns ask for the fi
 At most `PATHS_MAX` ways with `PATH_ASKS` questions each are followed, and `STEPS_PATHS`
 steps in all.
 
-What is not told: a number that comes out of a lock or an atomic, what a function did that
+What is not told (#4203): a number that comes out of a lock or an atomic, what a function did that
 a global is declared with, turns after the `TURNS_DEEP` first, and a list that may be longer
 than that. A race that only another caller of the function would have is no error where
 `main` is told: the program is what is compiled.
