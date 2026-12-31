@@ -454,6 +454,9 @@ typedef struct {
     bool                        guessed;    /* Path.guessed */
     bool                        never;      /* no number makes the answers of this way right */
     bool                        around;     /* the loop is in another one of its function */
+    bool                        by_value;   /* a function value may come to it */
+    const Iron_Node           **leading;    /* stb_ds: the functions that may, and this one (times_come) */
+    bool                        passes, passed;   /* the turns of other loops are not run on the way (pass_turns); there are such loops */
     bool                        by_global;  /* what a global is declared with may come to the loop, before `main` */
     bool                        one_order;  /* turns or tasks that use a lock, an atomic or a channel ran on it, one after the other: they may do so in another order */
     bool                        was_ordered;   /* ... on the way of Run.was */
@@ -7027,16 +7030,65 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
     return go == GO_RETURN ? go : GO_ON;
 }
 
+typedef struct { Run *r; Val *in; bool more; } PutInto;   /* `in`: stb_ds */
+
+/* `out[i] = 1`, `out[i].step()`, `step(out[i])`: a turn may write an element of what
+ * a name around the loop has. */
+static void put_into(PutInto *p, const Iron_Node *e) {
+    bool element = false;
+    e = without_address(e);
+    while (e && (e->kind == IRON_NODE_INDEX || e->kind == IRON_NODE_FIELD_ACCESS)) {
+        element |= e->kind == IRON_NODE_INDEX;
+        e = without_address(e->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)e)->object : ((const Iron_FieldAccess *)e)->object);
+    }
+    if (!element || !e) return;
+    const Iron_Symbol *sym = e->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)e)->resolved_sym : NULL;
+    if (!sym || !sym->decl_node || !sym->name) {
+        p->more = true;
+        return;
+    }
+    const int at = is_global(sym->decl_node) ? OUTSIDE : binding_of(p->r, sym);
+    if (at >= 0) {
+        const Binding *b = binding_at(p->r, at);
+        const Place in = b->is_place ? b->place : (Place){ .local = true, .at = at };
+        if (in.at < 0) p->more = true;
+        else arrput(p->in, in.local ? binding_at(p->r, in.at)->v : ((Val){ .kind = V_OBJ, .obj = in.at }));
+    } else {   /* (a global, a name that the function was given, or one of the turn) */
+        arrput(p->in, ((Val){ .kind = V_OBJ, .obj = root_of(p->r, sym, type_of(e)) }));
+    }
+}
+
+static bool put_into_visit(Iron_Visitor *v, Iron_Node *n) {
+    PutInto *p = v->ctx;
+    if (n->kind == IRON_NODE_ASSIGN) put_into(p, ((const Iron_AssignStmt *)n)->target);
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *c = (const Iron_MethodCallExpr *)n;
+        put_into(p, c->object);
+        for (int i = 0; i < c->arg_count; i++) put_into(p, c->args[i]);
+    }
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *c = (const Iron_CallExpr *)n;
+        for (int i = 0; i < c->arg_count; i++) put_into(p, c->args[i]);
+    }
+    return true;
+}
+
 /* What the turns may change is not known after the loop: all that a handle, a
- * global or a lock leads to. The value of a name around the loop is the same
- * (E0208). */
-static void turns_were_there(Run *r) {
+ * global or a lock leads to, and a list that they write elements of. The value
+ * of another name around the loop is the same (E0208). */
+static void turns_were_there(Run *r, const Iron_ForStmt *f) {
+    PutInto put = { .r = r };
+    Iron_Visitor v = { &put, put_into_visit, NULL };
+    if (f) iron_ast_walk(f->body, &v);
     const size_t n = arrlenu(r->objs);
-    unsigned char *seen = calloc(n ? n : 1, 1);
+    unsigned char *seen = put.more ? NULL : calloc(n ? n : 1, 1);
     if (!seen) {
+        arrfree(put.in);
         (void)stop(r);
         return;
     }
+    for (ptrdiff_t i = 0; i < arrlen(put.in); i++) leads_to(r, put.in[i], seen);
+    arrfree(put.in);
     for (size_t i = 0; i < n; i++)
         if (r->objs[i].heap || r->objs[i].shared || r->objs[i].by_hand) leads_to(r, (Val){ .kind = V_OBJ, .obj = (int)i }, seen);
     for (size_t i = 0; i < n; i++) {
@@ -7107,12 +7159,95 @@ static void came_to_loop(Run *r) {
         r->never = true;   /* (nothing more of this way matters) */
         (void)stop(r);
     } else {
-        turns_were_there(r);
+        turns_were_there(r, r->loop);
     }
+}
+
+/* Is it a name, a number, or a part or a sum of such? Nothing else happens then
+ * where it is read. */
+static bool only_reads(const Iron_Node *e, int depth) {
+    e = without_address(e);
+    if (!e || depth > 8) return false;
+    switch ((int)e->kind) {
+        case IRON_NODE_IDENT:
+        case IRON_NODE_INT_LIT: return true;
+        case IRON_NODE_FIELD_ACCESS: return only_reads(((const Iron_FieldAccess *)e)->object, depth + 1);
+        case IRON_NODE_BINARY: return only_reads(((const Iron_BinaryExpr *)e)->left, depth + 1) && only_reads(((const Iron_BinaryExpr *)e)->right, depth + 1);
+        case IRON_NODE_CALL: {   /* (`for x in m parallel` counts to `len(m)`) */
+            const Iron_CallExpr *c = (const Iron_CallExpr *)e;
+            const Iron_Type *t = c->arg_count == 1 ? bare(type_of(c->args[0])) : NULL;
+            const Iron_Ident *to = c->callee && c->callee->kind == IRON_NODE_IDENT ? (const Iron_Ident *)c->callee : NULL;
+            return t && t->kind == IRON_TYPE_ARRAY && to && strcmp(to->name, "len") == 0 && is_built_in(to) && only_reads(c->args[0], depth + 1);
+        }
+        case IRON_NODE_METHOD_CALL: {
+            const Iron_MethodCallExpr *c = (const Iron_MethodCallExpr *)e;
+            const Iron_Type *t = bare(type_of(c->object));
+            return t && t->kind == IRON_TYPE_ARRAY && c->arg_count == 0 && strcmp(c->method, "len") == 0 && only_reads(c->object, depth + 1);
+        }
+        default: return false;
+    }
+}
+
+typedef struct { const Run *r; bool leads; } LeadsHere;
+
+static bool leads_here_visit(Iron_Visitor *v, Iron_Node *n) {
+    LeadsHere *l = v->ctx;
+    l->leads |= n == (const Iron_Node *)l->r->loop;
+    const Iron_Node *to = n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ? iron_borrow_call_target(l->r->table, n) : NULL;
+    for (ptrdiff_t i = 0; to && i < arrlen(l->r->leading); i++) l->leads |= l->r->leading[i] == to;
+    return !l->leads;
+}
+
+/* The turns of another loop on the way are not run: they may ask much, and all
+ * that is said of it after is what they cannot change. */
+static bool pass_turns(Run *r, const Iron_ForStmt *f) {
+    LeadsHere l = { .r = r };
+    Iron_Visitor v = { &l, leads_here_visit, NULL };
+    if (r->by_value || r->by_global || r->apart.on || arrlen(r->held)) return false;
+    if (builtin_range(f->iterable)) {
+        const Iron_CallExpr *c = (const Iron_CallExpr *)f->iterable;
+        for (int i = 0; i < c->arg_count; i++)
+            if (!only_reads(c->args[i], 0)) return false;
+    } else if (!only_reads(f->iterable, 0)) {
+        return false;
+    }
+    iron_ast_walk(f->body, &v);
+    if (l.leads) return false;
+    r->passed = true;
+    if (!r->passes) return false;
+    turns_were_there(r, f);
+    return true;
+}
+
+/* `show(m, n)` on the way, of a function that gives nothing back and has no `var`
+ * parameter: like the turns of a loop, it changes what a handle, a global or a lock
+ * leads to and nothing else that is there after it. */
+static bool pass_call(Run *r, const Iron_Node *s) {
+    /* (a lambda that it is given, or finds, may write what it captured) */
+    if (s->kind != IRON_NODE_CALL || r->by_value || r->by_global || r->apart.on || arrlen(r->held) || arrlen(r->captured)) return false;
+    const Iron_CallExpr *c = (const Iron_CallExpr *)s;
+    const Iron_Node *to = iron_borrow_call_target(r->table, s);
+    const Iron_Type *gives = bare(type_of(s));
+    if (!to || to->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)to)->body || (gives && gives->kind != IRON_TYPE_VOID)) return false;
+    const Iron_FuncDecl *of = (const Iron_FuncDecl *)to;
+    if (of->param_count != c->arg_count) return false;
+    for (int i = 0; i < c->arg_count; i++)
+        if ((!only_reads(c->args[i], 0) && !is_scalar(type_of(c->args[i]))) || ((const Iron_Param *)of->params[i])->is_var) return false;
+    for (ptrdiff_t i = 0; i < arrlen(r->leading); i++)
+        if (r->leading[i] == to) return false;
+    r->passed = true;
+    if (!r->passes) return false;
+    const ptrdiff_t temps = arrlen(r->temps);
+    for (int i = 0; i < c->arg_count; i++)
+        if (is_scalar(type_of(c->args[i]))) (void)eval(r, c->args[i]);
+    if (arrlen(r->temps) > temps) (void)stop(r);
+    if (!r->left) turns_were_there(r, NULL);
+    return true;
 }
 
 static Go run_one(Run *r, const Iron_Node *s) {
     r->made_of = -1;
+    if (r->ahead && pass_call(r, s)) return GO_ON;
     switch ((int)s->kind) {
         case IRON_NODE_BLOCK: return run_block(r, s);
         case IRON_NODE_VAL_DECL: {
@@ -7266,6 +7401,7 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 came_to_loop(r);
                 return GO_ON;
             }
+            if (r->ahead && ((const Iron_ForStmt *)s)->is_parallel && pass_turns(r, (const Iron_ForStmt *)s)) return GO_ON;
             const int events = r->events;
             const Go go = run_loop(r, (const Iron_ForStmt *)s);
             r->one_order |= ((const Iron_ForStmt *)s)->is_parallel && r->events != events;
@@ -7659,6 +7795,8 @@ typedef struct {
     const Iron_Node *of;         /* the function or the method */
     const char      *name;
     int              named, calls, inside;   /* `named`: also where it is no call; `inside`: loops, lambdas and tasks around what is visited */
+    int              lambdas;    /* ... of these the lambdas */
+    bool             kept;       /* a call is in a lambda */
     bool             repeated;
     const Iron_Node *call;       /* the last one */
     int              first, second;    /* two parameters, ... */
@@ -7781,6 +7919,7 @@ static const Iron_Node *home_of(const Run *r, const Iron_Node *n) {
 static bool callers_visit(Iron_Visitor *v, Iron_Node *n) {
     Callers *c = v->ctx;
     c->inside += runs_again(n);
+    c->lambdas += n->kind == IRON_NODE_LAMBDA;
     if (n->kind == IRON_NODE_IDENT) {
         const Iron_Ident *id = (const Iron_Ident *)n;
         c->named += id->resolved_sym ? id->resolved_sym->decl_node == c->of : strcmp(id->name, c->name) == 0;
@@ -7794,6 +7933,7 @@ static bool callers_visit(Iron_Visitor *v, Iron_Node *n) {
     c->calls++;
     c->call = n;
     c->repeated |= c->inside > 0;
+    c->kept |= c->lambdas > 0;
     if (c->first < 0 || c->second < 0) return true;
     const Iron_CallExpr *call = mc ? NULL : (const Iron_CallExpr *)n;
     const int count = mc ? mc->arg_count : call->arg_count;
@@ -7803,7 +7943,10 @@ static bool callers_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
-static void callers_after(Iron_Visitor *v, Iron_Node *n) { ((Callers *)v->ctx)->inside -= runs_again(n); }
+static void callers_after(Iron_Visitor *v, Iron_Node *n) {
+    ((Callers *)v->ctx)->inside -= runs_again(n);
+    ((Callers *)v->ctx)->lambdas -= n->kind == IRON_NODE_LAMBDA;
+}
 
 static void look_for_calls(const Run *r, Callers *c) {
     Iron_Visitor v = { c, callers_visit, callers_after };
@@ -7867,6 +8010,7 @@ static int times_run(Run *r, const Iron_Node *of, Times **known, int depth) {
         if (!c.named && !c.calls) continue;
         const bool plain = d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL;
         r->by_global |= !plain;
+        r->by_value |= c.named != c.calls || c.kept;
         const int around = plain && d != of ? times_run(r, d, known, depth + 1) : MANY_TIMES;
         if (around == 0) continue;
         times = c.named != c.calls || c.repeated || around >= MANY_TIMES || c.calls >= MANY_TIMES || times >= MANY_TIMES ? MANY_TIMES : times + c.calls * around;
@@ -7886,10 +8030,13 @@ static int times_come(Run *r) {
     Iron_Visitor v = { &b, find_loop_visit, find_loop_after };
     if (home) iron_ast_walk((Iron_Node *)home, &v);
     r->around = b.around != NULL;
-    if (!b.found || b.around || in_closure(r, home)) return MANY_TIMES;
+    if (!b.found) return MANY_TIMES;
     Times *known = NULL;
-    r->reached_once = times_run(r, home, &known, 0);
+    const int times = times_run(r, home, &known, 0);
+    for (ptrdiff_t i = 0; i < arrlen(known); i++) arrput(r->leading, known[i].of);
     arrfree(known);
+    if (in_closure(r, home)) r->by_value = true;
+    else if (!b.around) r->reached_once = times;
     return r->reached_once;
 }
 
@@ -8240,8 +8387,7 @@ static bool next_path(Run *r) {
     return true;
 }
 
-/* Are these all the ways from the start of `fn`? */
-static bool follow_paths(Run *r, const Iron_Node *fn, Path **out) {
+static bool all_paths(Run *r, const Iron_Node *fn, Path **out) {
     Iron_Node *body = fn->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)fn)->body : ((const Iron_FuncDecl *)fn)->body;
     if (!body) return false;
     bool told = true;
@@ -8265,6 +8411,20 @@ static bool follow_paths(Run *r, const Iron_Node *fn, Path **out) {
     }
     r->paths = NULL;
     forget(r);
+    return told;
+}
+
+/* Are these all the ways from the start of `fn`? When the turns of the loops
+ * before this one ask too much, or do what another order may do otherwise, they
+ * are passed over. */
+static bool follow_paths(Run *r, const Iron_Node *fn, Path **out) {
+    r->passes = r->passed = false;
+    if (all_paths(r, fn, out)) return true;
+    if (!r->passed) return false;
+    free_paths(out);
+    r->passes = true;
+    const bool told = all_paths(r, fn, out);
+    r->passes = false;
     return told;
 }
 
@@ -9460,6 +9620,7 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     free_paths(&r.from_main);
     free_paths(&r.from_home);
     arrfree(r.answers);
+    arrfree(r.leading);
     hmfree(r.on_paths);
     /* Where a turn asked more than whether there is anything, it may be for an
      * answer that two turns were not taken to share that nothing was found. */
