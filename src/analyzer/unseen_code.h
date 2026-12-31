@@ -5,7 +5,7 @@
  * rules of the checker keep that knowledge only while nothing can have
  * written the place: the narrowing of a field path that other code may
  * write (#2080) and the narrowing of a `var` parameter, which is the
- * caller's variable (#2219). Both end at a written call, and at every
+ * caller's variable (#2219). Both end at a call that can run user code, and at every
  * place where a program runs code without a call being written: the
  * `copy`, `drop`, `equals`, `hash` and `to_string` blocks of a value that
  * is copied, replaced, destroyed, compared, used as a key or printed, and
@@ -39,6 +39,8 @@ typedef enum {
     /* Always runs code written elsewhere, or builds and copies values: a
      * call, a construction, a list literal, a closure value. */
     IRON_UNSEEN_ALWAYS,
+    /* A call, except for a standard library method on scalar values. */
+    IRON_UNSEEN_METHOD,
     /* Runs the blocks of the values it copies, replaces, destroys, compares,
      * hashes or prints: only for a type that may have such a block. */
     IRON_UNSEEN_BY_VALUE,
@@ -103,8 +105,8 @@ static inline Iron_UnseenCode iron_unseen_code_of(Iron_NodeKind kind) {
         case IRON_NODE_INTERP_STRING:   return IRON_UNSEEN_BY_VALUE;  /* the text of an object: `to_string` */
         case IRON_NODE_BINARY:          return IRON_UNSEEN_BY_VALUE;  /* `==` and `!=`: `equals` */
         case IRON_NODE_INDEX:           return IRON_UNSEEN_BY_VALUE;  /* a map subscript: `hash`, `equals` */
-        case IRON_NODE_CALL:            return IRON_UNSEEN_ALWAYS;
-        case IRON_NODE_METHOD_CALL:     return IRON_UNSEEN_ALWAYS;
+        case IRON_NODE_CALL:            return IRON_UNSEEN_METHOD;
+        case IRON_NODE_METHOD_CALL:     return IRON_UNSEEN_METHOD;
         case IRON_NODE_AWAIT:           return IRON_UNSEEN_ALWAYS;  /* other tasks run while this one waits */
         case IRON_NODE_SLICE:           return IRON_UNSEEN_ALWAYS;  /* copies the elements */
         case IRON_NODE_HEAP:            return IRON_UNSEEN_ALWAYS;  /* builds a value */
@@ -127,6 +129,11 @@ static inline Iron_UnseenCode iron_unseen_code_of(Iron_NodeKind kind) {
  * call"); "this expression" or "this statement" when it has no name of its
  * own. */
 const char *iron_unseen_code_name(Iron_NodeKind kind);
+
+/* Exactly the primitive numbers, Bool and String. */
+static inline bool iron_unseen_scalar(const Iron_Type *t) {
+    return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_STRING);
+}
 
 /* Copying, replacing, destroying, comparing, hashing and printing a value
  * of this type runs no code a program wrote. */
