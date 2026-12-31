@@ -160,6 +160,32 @@ BESIDE.update({
     "counted under a lock": (N, N, L, 8, "var at = 0\n{\n    val g = GATE.lock()\n    at = g.get() + 1\n    g.set(at)\n}\nif at + 1 == 2 { val c = b }", False),
     "another answer, no matter": (N, N, L, 2, "if i == 1 { if m.len() > 2 { val t = Time.now_ms() } }\nval c = b", True),
 })
+# The last turn that lets go of a lock may go on without it: the locked copy of
+# each turn is none that it makes in the place of the other one.
+OUT = "var t = 0\n{\n    val g = GATE.lock()\n    t = g.get() + 1\n    g.set(t)\n    val c = b\n}\n"
+BESIDE.update({
+    "last out": (N, N, L, 8, OUT + "if t == 8 { val c = b }", False),
+    "last out, that asks": (N, ASKS, L, 8, OUT + "if t >= 8 { val c = b }", False),
+    "last out of as many": (N, N, L, "m.len()", OUT + "if t == m.len() { val c = b }", False),
+    "last out of as many, that asks": (N, ASKS, L, "m.len()", OUT.replace(" + 1", "").replace("g.set(t)", "g.set(t + 1)") + "if t == m.len() - 1 { val c = b }", False),
+    "last out, told under the lock": (N, N, L, 8, "var last = false\n{\n    val g = GATE.lock()\n    g.set(g.get() + 1)\n    last = g.get() == 8\n    val c = b\n}\nif last { val c = b }", False),
+    "last out, whatever": (N, N, L, 8, OUT + "if t == 8 { val c = b } else { val c = b }", True),
+    "not under the lock": (N, N, L, 8, OUT + "val c = b", True),
+})
+# What the function makes of a number, or asks about it, before the loop: then it
+# is not any number (what stands before the loop, and what a turn does).
+FEW = "if m.len() > i { val c = b }"
+BEFORE = {
+    "the last turn, by a name": (L, "m.len()", "val last = m.len() - 1", "if i >= last { val c = b }", False),
+    "a guard": (L, 8, "if m.len() > 1 { return }", FEW, False),
+    "an assert": (L, 8, "assert(m.len() < 2)", FEW, False),
+    "at most one": (L, 8, "var few = m.len()\nif few > 1 { few = 1 }", "if few > i { val c = b }", False),
+    "one of two": (L, 8, "val few = m.len() % 2", "if few > i { val c = b }", False),
+    "one": (L, 8, "val one = shared Page()\none.n = 1", "if one.n > i { val c = b }", False),
+    "opposite flags": (L, 2, "val many = m.len() > 3", "if i == 0 { if many { if m.len() < 99 { val c = b } } } else { if m.len() <= 3 { val c = b } }", False),
+    "alone": (L, "m.len()", "val alone = m.len() < 2", "if i == 0 { val c = b } else { if alone { val c = b } }", False),
+    "something else": (L, 8, "val t = Time.now_ms()", FEW, True),
+}
 # The same with a `drop` block, and what is another matter there.
 DROPS = {
     "lock between": (ASKS, N, L, 8, "val v = b\nval g = GATE.lock()\nval u = b", True),
@@ -185,6 +211,7 @@ object X {
     copy { %s }
 }
 func work(m: %s, b: X) {
+    -- before
     for i in range(%s) parallel {
 %s
     }
@@ -242,6 +269,13 @@ def beside():
     for name, (w, x, of, turns, body, race) in BESIDE.items():
         fill = ("Map()", "m.put(i, W(shared Page(), i))") if of == M else ("[]", "m.push(W(shared Page(), i))")
         yield name, BESIDE_HEAD % ((w, x, of, turns, indent(body, 8), of) + fill), race, ("off",)
+    for name, (of, turns, before, body, race) in BEFORE.items():
+        for asks in (N, ASKS):
+            text = BESIDE_HEAD % (N, asks, of, turns, indent(body, 8), of, "[]", "m.push(W(shared Page(), i))")
+            yield ("before, " + name + (", that asks" if asks is ASKS else ""), text.replace("    -- before", indent(before, 4)), race, ("off",))
+    # The same in a loop around it, which says how many there are.
+    text = BESIDE_HEAD % (N, N, L, 8, indent(FEW, 8), L, "[]", "m.push(W(shared Page(), i))")
+    yield "around, a condition", text.replace("    -- before", "    if m.len() < 2 {").replace("\n    }\n}\nfunc main", "\n    }\n    }\n}\nfunc main"), False, ("off",)
     for name, (w, x, of, turns, body, race) in DROPS.items():
         text = BESIDE_HEAD % (w, w, of, turns, indent(body, 8), of, "[]", "m.push(W(shared Page(), i))")
         yield "drop, " + name, text.replace("copy {", "drop {"), race, ("off",)

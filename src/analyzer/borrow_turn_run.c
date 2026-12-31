@@ -412,6 +412,8 @@ typedef struct {
     bool                        walks;      /* has_element is asked for a copy or an end of all, and not of the one that the program reads */
     bool                        whole_used; /* a turn copied or ended such a value, or went over it */
     bool                        tired;      /* the turn was left in a loop that asks something new in each round */
+    uint64_t                   *open;       /* stb_ds: the names of numbers and flags that may be any, for what the function says (is_given) */
+    Used                       *given;      /* stb_ds: parameters; `changes`: the function names it before the loop */
     uint64_t                   *lengths;    /* stb_ds: the names of how many there are in a list or a map */
     int                         readings;   /* how often the turn asked a clock, or for a random number */
     int                         agains;     /* how often others_run lost what others hold */
@@ -816,6 +818,84 @@ static void written_before(Run *r, int obj) {
     }
 }
 
+static bool is_open_number(const Run *r, uint64_t key) {
+    for (ptrdiff_t i = 0; i < arrlen(r->open); i++)
+        if (r->open[i] == key) return true;
+    return false;
+}
+
+typedef struct {
+    const Iron_ForStmt *loop;
+    const char         *name;     /* NULL: the loop is looked for */
+    int                 loops;    /* around what is visited */
+    const Iron_Node    *around;   /* the first of those around the loop */
+    const Iron_Node    *outer;    /* ... while it is looked for */
+    bool                found, named;
+} BeforeLoop;
+
+static bool is_loop(const Iron_Node *n) { return n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_WHILE; }
+
+static bool find_loop_visit(Iron_Visitor *v, Iron_Node *n) {
+    BeforeLoop *b = v->ctx;
+    if (n == (const Iron_Node *)b->loop) {
+        b->found = true;
+        b->around = b->loops ? b->outer : NULL;
+    }
+    if (is_loop(n) && b->loops++ == 0) b->outer = n;
+    return !b->found;
+}
+
+static void find_loop_after(Iron_Visitor *v, Iron_Node *n) {
+    if (is_loop(n)) ((BeforeLoop *)v->ctx)->loops--;
+}
+
+static bool named_before_visit(Iron_Visitor *v, Iron_Node *n) {
+    BeforeLoop *b = v->ctx;
+    const Iron_Span at = b->loop->span;
+    if (n == (const Iron_Node *)b->loop || b->named) return false;
+    if (n->kind == IRON_NODE_IDENT && strcmp(((const Iron_Ident *)n)->name, b->name) == 0)
+        b->named |= b->loops > 0 || n->span.line < at.line || (n->span.line == at.line && n->span.col < at.col);
+    return true;
+}
+
+/* Is what the object holds up to the caller alone? `work(m, n)` may be given any
+ * `n`, but `val last = n - 1` is no number of its own, and after `if n > 1 {
+ * return }` it is not any number. So it is a parameter that the function names
+ * nowhere before the loop, nor in a loop around it. */
+static bool is_given(Run *r, int obj) {
+    const Iron_Node *d = r->objs[obj].outer;
+    const char *name = r->objs[obj].global_name;
+    if (!d || !name || d->kind != IRON_NODE_PARAM || ((const Iron_Param *)d)->is_var || !r->program) return false;
+    for (ptrdiff_t i = 0; i < arrlen(r->given); i++)
+        if (r->given[i].decl == d) return !r->given[i].changes;
+    BeforeLoop b = { .loop = r->loop };
+    const Iron_Node *home = NULL;
+    const Iron_Span at = r->loop->span;
+    for (int i = 0; i < r->program->decl_count && !home; i++) {
+        Iron_Node *of = r->program->decls[i];
+        if (!of || of->span.filename != at.filename || of->span.line > at.line || of->span.end_line < at.line) continue;
+        b.loops = 0;
+        Iron_Visitor v = { &b, find_loop_visit, find_loop_after };
+        iron_ast_walk(of, &v);
+        if (b.found) home = of;
+    }
+    b.name = name;
+    b.loops = 0;
+    b.named = !home;
+    Iron_Visitor v = { &b, named_before_visit, NULL };
+    if (home) iron_ast_walk((Iron_Node *)home, &v);
+    b.loops = 1;
+    if (b.around && !b.named) iron_ast_walk((Iron_Node *)b.around, &v);
+    arrput(r->given, ((Used){ .decl = d, .name = name, .changes = b.named }));
+    return !b.named;
+}
+
+/* `v` was read out of the object: note when any number may be there. */
+static Val any_number(Run *r, int obj, Val v) {
+    if (r->deep && !is_open_number(r, v.key) && is_given(r, obj)) arrput(r->open, v.key);
+    return v;
+}
+
 static Val shared_at(Run *r, int obj, const char *name, const Iron_Type *type) {
     const Obj of = r->objs[obj];
     const char *path = path_of(r, &of, name);
@@ -826,7 +906,7 @@ static Val shared_at(Run *r, int obj, const char *name, const Iron_Type *type) {
      * the mark.) */
     if (!is_scalar(t) && declared_there(r, obj, name)) path = joined(r, path, "#");
     uint64_t key = hash_str(0x70617468, path);
-    if (is_scalar(t)) return datum(key ? key : 1);
+    if (is_scalar(t)) return any_number(r, obj, datum(key ? key : 1));
     bool handle = t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC;
     const Iron_Type *in = behind(t);
     Reach reach = *name == '[' && name[1] == '#' ? REACH_UNKNOWN : !handle || of.reach == REACH_UNKNOWN ? of.reach
@@ -2069,7 +2149,7 @@ static int counted_by(const Run *r, int obj) {
 static Val length_of(Run *r, int obj) {
     const Val v = datum(name_of(10, hash_str(11, r->objs[obj].path) | 1, 1));
     if (!is_length(r, v.key)) arrput(r->lengths, v.key);
-    return v;
+    return any_number(r, obj, v);
 }
 
 /* Has the list, whose length is not known, an element with this number? */
@@ -6965,9 +7045,10 @@ static bool says(const Turns *t, const Assumed *x) { return x->ask != ASK_YES &&
  * i { val c = m[i] }`: each turn asks something else, about one number, and both
  * can be so (#4164). That holds for the number itself, and what is so much more
  * than it (Val.from): of `n * 2` and `n / 2` it is not told which numbers they can
- * be, nor what they say of `n`. `apart`: the two can never both be right.
+ * be, nor what they say of `n`. Nor of one that the function made or asked about
+ * before the loop (is_given). `apart`: the two can never both be right.
  * `alone`: the other turn asked nothing of the kind. */
-static bool is_extra(const Assumed *x, const Write *a, const Write *b, bool *apart, bool *alone) {
+static bool is_extra(const Run *r, const Assumed *x, const Write *a, const Write *b, bool *apart, bool *alone) {
     bool number = x->ask != ASK_YES && (says(&a->turns, x) || says(&b->turns, x)), other = false;
     for (int k = 0; k < b->assumed_count; k++) {
         const Assumed *y = &b->assumed[k];
@@ -6978,10 +7059,11 @@ static bool is_extra(const Assumed *x, const Write *a, const Write *b, bool *apa
         if (x->ask != ASK_YES && y->ask != ASK_YES && x->of == y->of) number = true;
         else other |= (x->mask & y->mask) != 0;
     }
-    other |= (number && !x->raw) || (!says(&a->turns, x) && (a->turns.mask & x->mask)) || (!says(&b->turns, x) && (b->turns.mask & x->mask));
+    const bool open = x->raw && is_open_number(r, x->datum);
+    other |= (number && !open) || (!says(&a->turns, x) && (a->turns.mask & x->mask)) || (!says(&b->turns, x) && (b->turns.mask & x->mask));
     if (other || number || (x->content && x->value)) return other;
-    *alone |= x->raw;
-    return !x->raw;
+    *alone |= open;
+    return !open;
 }
 
 /* Did the turn of `a` ask something about a number that the other one did not?
@@ -6995,9 +7077,20 @@ static bool asked_else(const Write *a, const Write *b) {
     return false;
 }
 
+/* Is each lock that is held at `a` held at `b` too? */
+static bool holds_no_more(const Write *a, const Write *b) {
+    for (int i = 0; i < a->held_count; i++) {
+        bool held = false;
+        for (int k = 0; k < b->held_count && !held; k++) held = same_name(&a->held[i], &b->held[k]) && a->held[i].read == b->held[k].read;
+        if (!held) return false;
+    }
+    return true;
+}
+
 /* Does the turn make the write whatever is so of the answers in `extra`? Each
- * way of it on which the other ones are the same must come to the place, where no
- * lock keeps it from the write of the other turn. (`while M.lock().get() != i {}`
+ * way of it on which the other ones are the same must come to the place, with no
+ * lock that it does not hold at this write: the last turn that lets go of a lock
+ * may go on without it. (`while M.lock().get() != i {}`
  * waits for the other turns to be done, and comes there on every way that is
  * followed. It asks once more in each round, so one of these ways has more answers
  * than are taken both ways.) */
@@ -7010,7 +7103,8 @@ static bool writes_anyway(const Run *r, const Write *w, const Write *other, cons
             for (int q = 0; !extra[k] && q < o->assumed_count; q++)
                 elsewhere |= o->assumed[q].key == w->assumed[k].key && o->assumed[q].value != w->assumed[k].value;
         for (int k = o->first; k < o->end && !elsewhere && !comes; k++)
-            comes = strcmp(r->writes[k].path, w->path) == 0 && all_asked(r, r->writes[k].assumed, r->writes[k].assumed_count) && can_meet(&r->writes[k], other);
+            comes = strcmp(r->writes[k].path, w->path) == 0 && all_asked(r, r->writes[k].assumed, r->writes[k].assumed_count) &&
+                    holds_no_more(&r->writes[k], w) && can_meet(&r->writes[k], other);
         if (!elsewhere && (!comes || !o->assumed)) return false;
     }
     return true;
@@ -7020,7 +7114,7 @@ static bool writes_anyway(const Run *r, const Write *w, const Write *other, cons
 static bool agrees(const Run *r, const Write *a, const Write *b, bool *alone) {
     bool extra[ASSUMED_MAX] = { false }, any = false, apart = false;
     if (a->assumed_count > ASSUMED_MAX) return false;
-    for (int i = 0; i < a->assumed_count; i++) any |= extra[i] = is_extra(&a->assumed[i], a, b, &apart, alone);
+    for (int i = 0; i < a->assumed_count; i++) any |= extra[i] = is_extra(r, &a->assumed[i], a, b, &apart, alone);
     return !apart && (!any || writes_anyway(r, a, b, extra));
 }
 
@@ -7228,6 +7322,8 @@ typedef struct Pair {
     int      wait_at, writes;
     bool     in_inner, waits, met;
     Write    waiting, second;
+    int      last;           /* the last of the turns that were there in this run, ... */
+    Turns    most;           /* ... and what it says of how many there are */
     PathMap *shared;         /* stb_ds: the places that more than one turn may write, by a bit for each */
     Count   *log;            /* stb_ds: what the turn wrote */
     Count   *log_before;     /* stb_ds: the same, before a loop without an order */
@@ -7295,6 +7391,10 @@ static void rounds_end(Run *r, bool sure) {
 static void turn_body(Run *r, int turn) {
     r->turn = turn;
     enter_turn(r, &r->pair->rounds, r->pair->of[turn]);
+    if (turn > r->pair->last) {
+        r->pair->last = turn;
+        r->pair->most = r->turns;
+    }
     (void)run_block(r, r->loop->body);
     r->total += r->steps + 1;
 }
@@ -7331,6 +7431,7 @@ static bool begin_run(Run *r) {
     forget(r);
     from_start(r);
     p->events = p->writes = 0;
+    p->last = -1;
     p->in_inner = p->waits = p->met = false;
     if (!rounds_of(r, r->loop, &p->rounds)) return false;
     r->counted = p->rounds.range ? p->rounds.from.kind == V_INT && p->rounds.to.kind == V_INT : p->rounds.list.kind == V_VIEW || r->objs[p->rounds.list.obj].len >= 0;
@@ -7411,6 +7512,14 @@ static bool look_at_turns(Run *r, World *w) {
     return false;
 }
 
+/* Two turns collided, after others or beside them. Are there as many turns for
+ * what was answered? `if at == n - 1`, where each turn took its number `at` under
+ * a lock: of two turns none finds that a third one was there before it. */
+static bool all_there(const Run *r) {
+    const Write is = { .turns = r->pair->most, .assumed = r->world, .assumed_count = (int)arrlen(r->world) };
+    return possible(r, &is, &is);
+}
+
 /* The turns `outer` and `inner`, after `before` others, and with `between`
  * of them in the middle. False: no more. */
 static bool run_against(Run *r, World *w, int outer, int inner, int before, int between) {
@@ -7437,7 +7546,7 @@ static bool run_against(Run *r, World *w, int outer, int inner, int before, int 
             events = p->events;
             if (!p->waits) break;
             r->cut_short |= at == PAIR_WRITES - 1;   /* (what it writes after that is held against nothing) */
-            if (!p->met) continue;
+            if (!p->met || (r->deep && !all_there(r))) continue;
             bool known = false;
             for (ptrdiff_t i = 0; i < arrlen(w->clashes); i += 2) known |= strcmp(w->clashes[i].path, p->second.path) == 0;
             if (known) continue;
@@ -7556,12 +7665,15 @@ static void against_each_other(Run *r, Iron_TurnClash **out) {
     if (arrlen(*out) || !r->leaves) return;
     r->unsure = r->set_by_hand = false;
     run_worlds(r, &found);
-    if (arrlen(found) && r->unsure) {
+    /* (The second reading knows what is so much more than the first value, and
+     * so more of what never is there.) */
+    const bool declared = r->unsure || r->deep;
+    if (arrlen(found) && declared) {
         r->trusts = true;
         run_worlds(r, &again);
         r->trusts = false;
     }
-    if (arrlen(found) && (!r->unsure || (arrlen(again) && again[0].global == found[0].global && strcmp(again[0].name, found[0].name) == 0)))
+    if (arrlen(found) && (!declared || (arrlen(again) && again[0].global == found[0].global && strcmp(again[0].name, found[0].name) == 0)))
         arrput(*out, found[0]);
     arrfree(found);
     arrfree(again);
@@ -7706,6 +7818,8 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     arrfree(r.used);
     arrfree(r.asked_for);
     arrfree(r.lengths);
+    arrfree(r.open);
+    arrfree(r.given);
     /* Where a turn asked more than whether there is anything, it may be for an
      * answer that two turns were not taken to share that nothing was found. */
     return r.told || (r.ended && !r.unsaid);

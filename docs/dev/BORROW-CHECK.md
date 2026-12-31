@@ -4120,10 +4120,17 @@ findings, and it asks more:
   list has as many (`Turns`), and no length is less than none: with
   `for i in range(n) { if n - 1 <= i { ... } }` only the last turn comes there.
 - An answer that only one of the two asked for is no matter when that turn writes
-  the place either way (`writes_anyway`), or when the other one asked nothing of
-  the kind: `if i == 0 { if n > 3 { val c = b } } else { val c = b }`.
+  the place either way (`writes_anyway`), with no lock more than at this write, or
+  when the other one asked nothing of the kind:
+  `if i == 0 { if n > 3 { val c = b } } else { val c = b }`.
+- Both rules are for a number, or a flag, that may be any for what the function
+  says (`is_given`): a parameter, the length of one or a part of one, that the
+  function names nowhere before the loop or in a loop around it. `val last = n - 1`
+  is no number of its own, and `n` is not any number after `if n > 1 { return }`.
+- Of two turns in one state, atomics and locks have what they were declared with,
+  and there must be as many turns as ran before the two met (`all_there`).
 
-What is not told: what `n * 2`, `n / 2`, `n % 3` or `n + k` says of `n`. Two turns
+What is not told: what a name that was calculated before the loop, `n * 2`, `n / 2`, `n % 3` or `n + k` says of `n`. Two turns
 that asked different things about one of these are not compared. Two flags, one
 asked by each turn, are not either: `f` and `not f` may be what they are.
 
