@@ -63,6 +63,16 @@ typedef struct Iron_ThreadSafetyCheck {
     const Iron_Field *field;
     const char *owner;
 } Iron_ThreadSafetyCheck;
+
+/* Does the object own a tensor, a module or something made of them, which
+ * LibTorch keeps behind a number? Its type says nothing of who writes it:
+ * each native entry does (borrow_tensors.h, #4184). */
+bool iron_thread_native_decl(const Iron_ObjectDecl *od);
+bool iron_thread_native_owner(const Iron_Type *t);
+/* Is it an archive that is written to? It keeps the tensors it is given and
+ * does not change them: a write of the archive is none of theirs. */
+bool iron_thread_native_archive(const Iron_Type *t);
+
 const Iron_Field *iron_thread_field(const Iron_FieldAccess *access, const char **owner);
 const char *iron_thread_interface(const Iron_ObjectDecl *od, Iron_Scope *scope);
 void iron_thread_check_declarations(Iron_Program *program, Iron_Scope *scope, Iron_Arena *arena,

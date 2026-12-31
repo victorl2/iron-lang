@@ -750,3 +750,24 @@ void iron_thread_check_stores(Iron_Program *program, Iron_Arena *arena, Iron_Dia
         promise_error(arena, diags, c->value->span, msg);
     }
 }
+
+/* ── Objects LibTorch keeps ──────────────────────────────────────────────── */
+
+bool iron_thread_native_decl(const Iron_ObjectDecl *od) {
+    static const char *const names[] = { "MlTensorOwner", "MlModuleOwner", "MlOptimizerOwner", "MlSchedulerOwner",
+                                         "MlGradScalerOwner", "MlInputArchiveOwner", "MlOutputArchiveOwner", NULL };
+    if (!od || !od->name || strncmp(od->name, "Ml", 2) != 0 || !iron_origin_is_standard(od->span.filename)) return false;
+    for (int i = 0; names[i]; i++)
+        if (strcmp(od->name, names[i]) == 0) return true;
+    return false;
+}
+
+bool iron_thread_native_owner(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_OBJECT && iron_thread_native_decl(t->object.decl);
+}
+
+bool iron_thread_native_archive(const Iron_Type *t) {
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    return od && od->name && iron_origin_is_standard(od->span.filename) &&
+           (strcmp(od->name, "MlOutputArchive") == 0 || strcmp(od->name, "MlOutputArchiveOwner") == 0);
+}

@@ -9991,6 +9991,45 @@ func main() {
 7
 ```
 
+<!-- unreleased -->
+A `Tensor`, a layer, a model and an optimizer of the ml library (section
+9.11.3) share what LibTorch keeps for them, and their types do not say who
+writes it: `t.mul_tensor(u)` only reads `t`, `t.mul_tensor_(u)` changes it.
+The rule asks what each side does. Two that only read go together; when one
+changes a tensor that the other uses, it is `E0379`:
+
+<!-- doctest-expect-error: E0379 -->
+```iron
+import ml
+
+func count(t: Tensor) {
+    for i in range(1000) {
+        val _ = t.add_scalar_(MlScalar.int(1))
+    }
+}
+
+func run(seen: Tensor) {
+    val t = spawn("count") {
+        count(seen)
+        return 0
+    }
+    count(seen)
+    await t
+}
+
+func main() {
+    match Ml.zeros([1]) {
+        MlResult.Ok(t) -> run(t)
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}
+```
+
+A view of a tensor (`narrow`, `detach`, `m.parameters()`) is the same tensor
+here, and the result of an operator that computes one is another. Two
+parameters may be the same tensor. `docs/ml.md` lists what changes a model.
+<!-- /unreleased -->
+
 <!-- doctest-expect-error: E0379 -->
 ```iron
 //iron:borrow
@@ -10357,6 +10396,9 @@ given, and the caller is checked against that:
 | `hands(a>result)`, `hands(a.part>result)` | the handle it returns may be `a`, or one found in `a` |
 | `hands-part(a>result)`, `hands-part(a>b)`, `hands-part(a>self.f)` | a handle that is `a`, or is found in `a`, may be found in what it returns, in `b`, or under the field `f` of the receiver, when it is done |
 | `globals(c: g)`, `globals(o: g)`, `globals(h: g)` | it may write what the global `g` holds or shares without assigning `g` by name; the handle it returns may be the one of `g`; a handle of `g` may be found in what it returns or in a parameter |
+| `updates(a)` | a layer of the ml library in `a` may update the running statistics it keeps |
+| `locked(a)`, `locked-writes(a)`; `unlocked(a)`, `unlocked-writes(a)`; `open(a)`, `open-writes(a)` | it uses, or changes, tensors that `a` keeps in a lock: under the lock; after they left it, or came out of a channel; and those `a` has beside the lock |
+| `hands-locked(a>b)`, `hands-locked(a>result)` | a tensor from `a` may be put in a lock or a channel of `b`, or taken out of one and returned |
 <!-- /unreleased -->
 | `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |
 | `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |

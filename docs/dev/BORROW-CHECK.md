@@ -2389,6 +2389,63 @@ two writings get the same verdict on every seed.
 name's, so a correct program is rejected when the object in the lock can
 be written (manual 6.9.12).
 
+### Tensors and modules two threads use (#4184)
+
+A `Tensor` owns a number, and the storage it stands for is LibTorch's. `frozen`
+(thread_safety.c) asks types, and by its type a tensor is never written. Counting
+every tensor as one that can be refuses each task that computes with a model
+it shares, so the question is asked of what the two sides do.
+
+**Who writes.** Each native entry says it in its declaration
+(`MlNative` in `src/stdlib/ml*.iron`), of the parameters that are the number
+of a tensor, a module, an optimizer or an archive: `writes-within(h)`,
+`hands-part(h>result)` when the result may share the storage, `updates(m)`
+when a layer keeps running statistics, `none` when it only reads and returns
+something new. For the operators `src/ml/gen/ml_ops.py` writes the line from
+the schema (`Tensor(a!)`, `Tensor(a)`); a composite operator without an alias
+in its schema may return what it was given, unless `policy.txt` lists it as
+`fresh`. `ask_number` (borrow_handles.c) says whose owner a number was read
+from, and the facts then travel in the summaries as those of handles do.
+
+**Whose it is.** borrow_tensors.c follows a value back to where its storage
+may have been made: a call, a parameter, a global, a channel. Two uses are of
+one storage when they share such a place. A call that makes one is another
+than every other call, so two tasks with a model each share nothing; two
+parameters may be one. On a later turn of a loop the call made another,
+unless a name from outside the loop keeps it. An element of a list whose
+elements were each made for it is told apart by the loop's counter or by a
+literal index, as long as nothing reorders the list.
+
+**Locks and channels.** What is reached through a guard that is alive at the
+use is under that lock, named by its place (`p.a.lock()` and `p.b.lock()` are
+two); two uses under one lock are ordered, unless both only hold it to read.
+A tensor that leaves the guard is in no lock. What a callee does with the
+tensors behind a lock of its parameter travels as `locked(m)`,
+`locked-writes(m)`, `unlocked(m)`, `unlocked-writes(m)` (after they left the
+guard, or came out of a channel) and `open(m)`, `open-writes(m)` (what the
+object has beside the lock); `hands-locked(a>b)` says that it takes one out or
+puts one in. What an object has in its lock and what it has beside it are
+kept apart on the way back to where it was made (`Way.side`). A tensor received from a channel is what was sent on it, so a use
+by the sender counts after the send only.
+
+**When a task is over.** A handle that is not `detach`ed waits at the end of
+its block; a list of handles is awaited by a loop over all of it. A task that a
+callee leaves behind is `task-writes(MlTensorOwner)` for the tensors the caller
+may hold and `task-writes(MlTensorOwner.result)` for those in the result.
+
+**Not followed**, and so accepted: the leaves whose gradients `backward`
+adds to; what a function value that is not in view does with a tensor it is
+given or captured (most only compute, and counting them refuses every loader
+over a dataset with a transform); a tensor that a function takes out of a
+global's lock; `updates` through an interface (one `MlBatchNorm`
+anywhere would refuse each model called through `MlLayer`); options of a layer
+that make it write (`inplace`, `max_norm`).
+
+`tests/integration/ml/tensor_threads.py` and the
+`tensor_threads_shapes.txt` beside it have the cells (`gap`: accepted and
+wrong, `over`: refused and correct), and `native_facts.py` checks the
+declarations.
+
 ### A channel of new objects (#1408)
 
 Tasks of a loop that use one lock and each `send(shared Cell(i))` were

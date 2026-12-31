@@ -10,6 +10,11 @@
 #                           before the operator
 #   adapter ID REASON       needs an adapter the generator does not write
 #   skip ID REASON          outside the public C++ API
+#   fresh PATTERN...        a composite operator whose result is always a new
+#                           storage (the thread rule takes any other composite
+#                           for one that may return an argument)
+#   alias PATTERN...        the result may share an argument's storage, which
+#                           the schema does not say
 #   rename ID NAME          the Iron name, where the derived one collides
 
 # The hand-written inspection methods of Tensor (ml.iron) bind these
@@ -52,3 +57,22 @@ skip set_.source_Storage_storage_offset no Storage type in Iron; set_.source_Ten
 # The ml module runs every operation on the device's current stream and
 # exposes no streams, so there is no Stream to record.
 skip record_stream no Stream type in Iron: the ml module uses each device's current stream only
+
+# What the thread rule is told of a result (#4184). These composites end in a
+# kernel that allocates its output, whatever their arguments are.
+fresh conv1d conv1d.padding conv2d conv2d.padding conv3d conv3d.padding
+fresh conv_transpose1d conv_transpose2d.input conv_transpose3d.input
+fresh layer_norm batch_norm instance_norm group_norm rms_norm scaled_dot_product_attention
+fresh softmax.int log_softmax.int special_softmax special_log_softmax
+fresh relu6 selu prelu log_sigmoid square negative absolute clip clip.Tensor
+fresh cross_entropy_loss nll_loss nll_loss2d nll_loss_nd kl_div l1_loss
+fresh subtract.* multiply.* divide.* true_divide.* max.other min.other
+fresh greater.* greater_equal.* less.* less_equal.* not_equal.*
+fresh std std.dim std_mean std_mean.dim var var.dim var_mean var_mean.dim
+fresh concat concatenate hstack vstack dstack column_stack row_stack
+fresh outer ger tensordot cosine_similarity pairwise_distance
+
+# These return a view of an argument, or keep its storage, and their schemas
+# do not say so.
+alias resize.out resize_as.out set_.*
+alias unsafe_* lift set set.* sparse_coo_tensor* sparse_compressed_tensor*

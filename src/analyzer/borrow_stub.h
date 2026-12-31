@@ -92,7 +92,15 @@
  * `extern(NAME)in(PACKAGE)`, even when the global is private (#3767).
  *
  * Format 17 marks the getter of a public function field with
- * `//iron:callback_getter` so a client can call the stored function (#1835). */
+ * `//iron:callback_getter` so a client can call the stored function (#1835).
+ *
+ * Format 23 adds what the thread rule asks of tensors (#4184): `updates(a)`, a
+ * layer in it may update the statistics it keeps; `locked(a)`,
+ * `locked-writes(a)`, `unlocked(a)`, `unlocked-writes(a)`, `open(a)`,
+ * `open-writes(a)` and `hands-locked(a>b)`, what is done with the tensors
+ * behind a lock or a channel of `a`; and the task fact name
+ * `MlTensorOwner.result`. In a stub of an older format nothing is said: the
+ * call is accepted, as it was. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -105,7 +113,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 17
+#define IRON_STUB_BORROW_VERSION 23
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot

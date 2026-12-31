@@ -985,6 +985,17 @@ Iron_MlHandlesResult Iron_mlnative_layer_forward(int64_t m, Iron_List_int64_t in
     return r;
 }
 
+/* The same entry under two other names, for what the thread rule reads in
+ * their declarations: the layers that update running statistics call the
+ * first, those whose output is never their input the second. */
+Iron_MlHandlesResult Iron_mlnative_layer_forward_stats(int64_t m, Iron_List_int64_t inputs) {
+    return Iron_mlnative_layer_forward(m, inputs);
+}
+
+Iron_MlHandlesResult Iron_mlnative_layer_forward_new(int64_t m, Iron_List_int64_t inputs) {
+    return Iron_mlnative_layer_forward(m, inputs);
+}
+
 Iron_MlHandlesResult Iron_mlnative_layer_call(int64_t m, int64_t method, Iron_List_int64_t inputs,
                                              Iron_List_int64_t ints) {
     char *message = NULL;
