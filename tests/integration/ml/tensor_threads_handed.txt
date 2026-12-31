@@ -5978,3 +5978,111 @@ return bump_t(x) }
 j.put(w)
 val s = total(w)
 val r = await t
+
+:: again
+func det(x: Tensor) -> Tensor { return ok(x.detach()) }
+func same(x: Tensor) -> Tensor { return x }
+func loss(m: MlLinear, x: Tensor) -> Tensor { return ok(ok(m.forward(x)).sum()) }
+func xs1() -> Tensor { return ok(Ml.ones([1, 4])) }
+object LB { val ws: [Tensor] }
+func eachs1(ws: [Tensor], f: threadsafe func(Tensor) -> Int) {
+    var ts: [Task[Int]] = []
+    for w in ws {
+        val t = spawn("e") { return f(w) }
+        ts.push(t.take())
+    }
+    for t in ts { val r = await t }
+}
+func eachb1(b: LB, f: threadsafe func(Tensor) -> Int) { eachs1(b.ws, f) }
+func pick(b: LB) -> LB { return LB(b.ws.copy()) }
+
+== race cut then the storage written @again
+--
+val w = zeros()
+val d = det(w)
+val t = spawn("w") { return bump_t(d) }
+val s = total(w)
+val r = await t
+
+== race cut, clone kept by a helper @again
+--
+val w = zeros()
+val d = same(det(w))
+val t = spawn("w") { return bump_t(d) }
+val s = total(w)
+val r = await t
+
+== race loss through same @again
+--
+val m = linear()
+val l = same(loss(m, xs1()))
+val t = spawn("w") { must(l.backward())
+return 0 }
+must(m.zero_grad())
+val r = await t
+
+== ok detached loss kept by a helper @again
+--
+val m = linear()
+val l = same(det(loss(m, xs1())))
+val t = spawn("w") { return total(l) }
+must(m.zero_grad())
+val r = await t
+
+== race same closure sent twice from a lambda @again
+--
+val c: shared Channel[threadsafe func() -> Int] = shared Channel(4)
+val m = func() -> threadsafe func() -> Int { val w = zeros()
+return func() -> Int { return bump_t(w) } }
+val k = m()
+c.send(k)
+c.send(k)
+val t = spawn("w") { val f = c.recv()
+return f() }
+val f = c.recv()
+val n = f()
+val r = await t
+
+== race lambda returns closure over outside tensor, sent twice @again
+--
+val c: shared Channel[threadsafe func() -> Int] = shared Channel(4)
+val w = zeros()
+val m = func() -> threadsafe func() -> Int { return func() -> Int { return bump_t(w) } }
+c.send(m())
+c.send(m())
+val t = spawn("w") { val f = c.recv()
+return f() }
+val f = c.recv()
+val n = f()
+val r = await t
+
+== race lambda stores its tensor in an outside list @again
+--
+val c: shared Channel[threadsafe func() -> Int] = shared Channel(4)
+val k = shared Mutex([zeros()])
+val m = func() -> threadsafe func() -> Int { val w = k.lock().get()[0]
+return func() -> Int { return bump_t(w) } }
+c.send(m())
+c.send(m())
+val t = spawn("w") { val f = c.recv()
+return f() }
+val f = c.recv()
+val n = f()
+val r = await t
+
+== race box list twice through picks @again
+--
+val w = zeros()
+val b = LB([w, w])
+eachb1(pick(b), bump_t)
+
+== race copy of a copy named twice @again
+--
+val w = zeros()
+val l = [w, w]
+val u = l.copy()
+eachs1(u.copy(), bump_t)
+
+== ok box own @again
+--
+eachb1(LB([zeros(), zeros()]), bump_t)
