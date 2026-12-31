@@ -1768,6 +1768,13 @@ static int settled(const Run *r, uint64_t of, AskKind ask, long long n) {
             else high = a->n < high ? a->n : high;
         }
     }
+    for (ptrdiff_t i = 0, k = 0; k < 2 && i < arrlen(all); i++) {
+        const Assumed *a = &all[i];
+        if (a->ask != ASK_EQUAL || a->of != of || a->value || low >= high || (a->n != low && a->n != high)) continue;
+        if (a->n == low) low++;
+        else high--;
+        i = -1, k++;   /* (the next one may be the end now) */
+    }
     if (ask == ASK_EQUAL) return n < low || n > high ? 0 : low == high ? 1 : is;
     if (ask == ASK_LESS) return high < n ? 1 : low >= n ? 0 : -1;
     return low > n ? 1 : high <= n ? 0 : -1;
@@ -3444,8 +3451,10 @@ static bool copy_each(Run *r, const Iron_Node *call, const Rounds *q, int depth)
         Val v;
         r->steps++;
         if (!round_at(r, q, k, false, &v) || r->left) break;
+        const ptrdiff_t asked = arrlen(r->assumed);
         quiet &= copy_parts(r, call, v, q->elem, v.kind == V_OBJ ? v.obj : -1, depth + 1);
         apart_round(r, any, false);
+        if (count < 0 && quiet && arrlen(r->assumed) == asked) break;   /* (nor do the others) */
     }
     loop_done(r, obj);
     apart_end(r, any, &around);
@@ -3476,7 +3485,9 @@ static bool copy_parts(Run *r, const Iron_Node *call, Val v, const Iron_Type *t,
         if (!is_whole(r, v.obj)) {   /* what the others do is not known */
             if (!has_entry(r, v.obj)) return !r->left;
             const Val in = slot_get(r, v.obj, FIRST_ENTRY, t->object.elem2);
-            (void)copy_parts(r, call, in, t->object.elem2, in.kind == V_OBJ && own >= 0 ? in.obj : -1, depth + 1);
+            const ptrdiff_t asked = arrlen(r->assumed);
+            /* (one that asked nothing of its value does what the others do) */
+            if (copy_parts(r, call, in, t->object.elem2, in.kind == V_OBJ && own >= 0 ? in.obj : -1, depth + 1) && arrlen(r->assumed) == asked) return true;
             (void)stop(r);
             return false;
         }
@@ -3538,12 +3549,19 @@ static bool copy_parts(Run *r, const Iron_Node *call, Val v, const Iron_Type *t,
     return !r->left;
 }
 
+/* Was nothing asked but whether values hold something, and do they? */
+static bool only_there(const Run *r) {
+    for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++)
+        if (!r->assumed[i].content || !r->assumed[i].value) return false;
+    return true;
+}
+
 /* `v`, of the type `t`, is copied here. When a `copy` block of it did
  * something the turn is not followed any further. */
 static void copy_made(Run *r, const Iron_Node *call, Val v, const Iron_Type *t) {
     if (r->left || !copies_out(r, t)) return;
     if (!copy_parts(r, call, v, t, -1, 0)) (void)stop(r);
-    else if (r->quiet && !r->left && !r->in_main && !arrlen(r->assumed) && !arrlen(r->world)) arrput(*r->quiet, call);
+    else if (r->quiet && !r->left && !r->in_main && !arrlen(r->world) && only_there(r)) arrput(*r->quiet, call);
 }
 
 /* What `e` gave is kept in another place. */
@@ -3989,6 +4007,37 @@ static Val run_task(Run *r, const Iron_SpawnStmt *t) {
     return r->left ? unknown(0) : handle;
 }
 
+/* `val n = m.len()`, `val none = m == null`, before the loop: asked in a turn
+ * it says the same, when `m` is a `val` or a parameter, which keeps what it
+ * holds, and is not another question than `m.len()` (#4135). Is it calculated
+ * from such, and numbers, alone? `asks`: from one at all. */
+static bool says_how_many(Run *r, const Iron_Node *e, int depth, bool *asks) {
+    if (!e || depth > 8) return false;
+    if (e->kind == IRON_NODE_INT_LIT || e->kind == IRON_NODE_BOOL_LIT || e->kind == IRON_NODE_NULL_LIT) return true;
+    if (e->kind == IRON_NODE_UNARY) {
+        const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)e;
+        return (u->op == (Iron_OpKind)IRON_TOK_MINUS || u->op == (Iron_OpKind)IRON_TOK_NOT) && says_how_many(r, u->operand, depth + 1, asks);
+    }
+    if (e->kind == IRON_NODE_BINARY) {
+        const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)e;
+        return says_how_many(r, b->left, depth + 1, asks) && says_how_many(r, b->right, depth + 1, asks);
+    }
+    const bool len = e->kind == IRON_NODE_METHOD_CALL && is_method((const Iron_MethodCallExpr *)e, "len", 0);
+    const Iron_Node *of = len ? ((const Iron_MethodCallExpr *)e)->object : e;
+    const Iron_Symbol *sym = of && of->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)of)->resolved_sym : NULL;
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    const Iron_Type *t = type_of(of);
+    if (!d || !t || !(is_global(d) || binding_of(r, sym) == OUTSIDE)) return false;
+    const Iron_ValDecl *v = d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+    if (!v && (d->kind != IRON_NODE_PARAM || ((const Iron_Param *)d)->is_var)) return false;
+    if (len || t->kind == IRON_TYPE_NULLABLE) {
+        const Iron_Type *in = bare(t);
+        *asks = true;
+        return in && in->kind != IRON_TYPE_RC && (!len || in->kind == IRON_TYPE_ARRAY || is_table(in));
+    }
+    return is_scalar(t) && (!v || v->binding_count || !v->init || says_how_many(r, v->init, depth + 1, asks));
+}
+
 static Val eval_name(Run *r, const Iron_Node *e) {
     const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
     if (!sym || !sym->decl_node || !sym->name || sym->sym_kind == IRON_SYM_TYPE) return stop(r);
@@ -4010,6 +4059,11 @@ static Val eval_name(Run *r, const Iron_Node *e) {
         if (init && init->kind == IRON_NODE_LAMBDA) return (Val){ .kind = V_FUNC, .func = init, .frame = r->frames[0].id };
         long long n;
         if (constant(init, &n, 0) && iron_turn_fits(type_of(e), n)) return number(n);
+    }
+    if (!r->declaring && !r->in_main && sym->decl_node->kind == IRON_NODE_VAL_DECL && (is_global(sym->decl_node) || binding_of(r, sym) == OUTSIDE)) {
+        const Iron_ValDecl *v = (const Iron_ValDecl *)sym->decl_node;
+        bool asks = false;
+        if (v->binding_count == 0 && says_how_many(r, v->init, 0, &asks) && asks) return eval(r, v->init);
     }
     Place p;
     return place_of(r, e, &p) ? read_place(r, p, type_of(e)) : unknown(0);
@@ -5782,6 +5836,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
         bool same = left_nothing(r, &t);
         if (go == GO_BREAK || go == GO_RETURN) break;
         if (first >= 0 && !same) (void)stop(r);
+        if (same && q.table >= 0 && r->objs[q.list.obj].picked) break;   /* (nothing is known of the other entries that it does not know of this one) */
         if (same && counts && named < 0) named = names_variable(f);
         if (same && counts && !named) break;
         pack(r, before, names);
@@ -6079,6 +6134,43 @@ static bool all_asked(const Assumed *a, int count) {
     return true;
 }
 
+/* `if (m.len() + 7) / 8 == 0 { val z = m.copy() }`: a question that something
+ * was calculated for, from how many there are too, may say that there is none.
+ * Was one answered beside the one whether there is one? */
+static bool may_deny(const Assumed *a, ptrdiff_t count) {
+    for (ptrdiff_t i = 0; i < count; i++)
+        for (ptrdiff_t k = 0; a[i].content && a[i].value && k < count; k++)
+            if (!a[k].content && !a[k].raw && (a[k].mask & a[i].mask)) return true;
+    return false;
+}
+
+static bool holds_one(const Assumed *a, ptrdiff_t count) {
+    for (ptrdiff_t i = 0; i < count; i++)
+        if (a[i].content && a[i].value) return true;
+    return false;
+}
+
+/* Do the two have other answers to a question of the program? */
+static bool answered_apart(const Write *a, const Write *b) {
+    for (int i = 0; i < a->assumed_count; i++)
+        for (int k = 0; !a->assumed[i].content && k < b->assumed_count; k++)
+            if (a->assumed[i].key == b->assumed[k].key && a->assumed[i].value != b->assumed[k].value) return true;
+    return false;
+}
+
+/* `if none { val z = m.copy() } else { val g = GATE.lock(); val z = m.copy() }`:
+ * the turn copies `m` on both ways, and takes a lock on one. What the condition
+ * says of `m` is not known then: it may be that nothing is in it. */
+static bool in_doubt(const Run *r, const Write *w) {
+    if (!holds_one(w->assumed, w->assumed_count)) return false;
+    if (may_deny(w->assumed, w->assumed_count)) return true;
+    for (ptrdiff_t i = 0; i < arrlen(r->writes); i++) {
+        const Write *o = &r->writes[i];
+        if (o->turn == w->turn && strcmp(o->path, w->path) == 0 && answered_apart(o, w) && !can_meet(o, o)) return true;
+    }
+    return false;
+}
+
 /* Was a value taken to be empty? */
 static bool held_nothing(const Assumed *a, ptrdiff_t count) {
     for (ptrdiff_t i = 0; i < count; i++)
@@ -6169,7 +6261,7 @@ static bool asks_type(const Write *w) {
  * place on every way to it: where one assumed no more than the other. (Two
  * that each assumed something else may never both be right.) */
 static bool both_happen(const Run *r, const Write *a, const Write *b) {
-    if (asks_type(a) || asks_type(b)) return false;
+    if (asks_type(a) || asks_type(b) || in_doubt(r, a) || in_doubt(r, b)) return false;
     if (strcmp(a->path, a->global_name) == 0) return within(a, b) || within(b, a);
     return within(a, b) && within(b, a) && only_whether(r, a) && only_whether(r, b);
 }
@@ -6554,6 +6646,17 @@ static bool in_no_other_place(const World *all, const World *w, int turn, const 
     return true;
 }
 
+/* Is there a world where the turn writes the place, and no other one meets it
+ * there? */
+static bool meets_no_other(const World *all, const World *w, const Write *a) {
+    for (ptrdiff_t i = 0; i < arrlen(all); i++) {
+        bool met = &all[i] == w || !times_in(all[i].alone[a->turn], a->path);
+        for (ptrdiff_t k = 0; !met && k < arrlen(all[i].clashes); k++) met = strcmp(all[i].clashes[k].path, a->path) == 0;
+        if (!met) return true;
+    }
+    return false;
+}
+
 static void run_worlds(Run *r, Iron_TurnClash **out) {
     Pair pair;
     World *all = NULL;
@@ -6581,7 +6684,8 @@ static void run_worlds(Run *r, Iron_TurnClash **out) {
             bool sure = every && ended;
             /* A setting that is made before the loop, as `mode.set(1)` is. */
             if (!sure && r->set_by_hand) continue;
-            if (!sure && (asks_type(a) || asks_type(b))) continue;
+            if (!sure && (asks_type(a) || asks_type(b) || may_deny(a->assumed, a->assumed_count) || may_deny(b->assumed, b->assumed_count))) continue;
+            if (!sure && holds_one(a->assumed, a->assumed_count) && meets_no_other(all, &all[i], a)) continue;   /* (in_doubt) */
             if (!sure && strcmp(a->path, a->global_name) == 0) sure = within(a, b) || within(b, a);
             else if (!sure) sure = ended && within(a, b) && within(b, a) && in_no_other_place(all, &all[i], a->turn, a->path) &&
                                    in_no_other_place(all, &all[i], b->turn, b->path);

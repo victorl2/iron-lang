@@ -141,6 +141,15 @@ PLACES = {
 }
 OWN = "func main() {\n    for i in range(8) parallel {\n        val p = shared Page()\n        val m: %(type)s = %(make)s\n%(turn)s    }\n}\n"
 
+MADE = """
+import time
+func mk(n: Int) -> [W] {
+    var l: [W] = []
+    for i in range(n) { l.push(fresh()) }
+    return l
+}
+"""
+
 # Loops that are no way of WAYS: the text after HEAD, with `copy` blocks, and
 # is it to be refused.
 OTHER = {
@@ -224,6 +233,73 @@ object L {
 func main() {
     val m = L()
     for i in range(8) parallel { val z = m }
+}
+"""),
+    # What the program asked before the loop says whether there is anything.
+    "without a lock when it is empty": (False, MADE + """
+func main() {
+    val m = mk(Time.now_ms() % 3)
+    val n = m.len()
+    for i in range(8) parallel {
+        if n == 0 {
+            val z = m.copy()
+        } else {
+            val g = GATE.lock()
+            val z = m.copy()
+        }
+    }
+}
+"""),
+    "without a lock when it is not empty": (True, MADE + """
+func main() {
+    val m = mk(Time.now_ms() % 3)
+    val n = m.len()
+    for i in range(8) parallel {
+        if n > 0 {
+            val z = m.copy()
+        } else {
+            val g = GATE.lock()
+            val z = m.copy()
+        }
+    }
+}
+"""),
+    "without a lock when it is null": (False, MADE + """
+func work(m: W?) {
+    val found = m != null
+    for i in range(8) parallel {
+        if found {
+            val g = GATE.lock()
+            val z = m
+        } else {
+            val z = m
+        }
+    }
+}
+func main() { }
+"""),
+    "a count that a loop made": (False, MADE + """
+func main() {
+    val m = mk(Time.now_ms() % 3)
+    var count = 0
+    for w in m { count += 1 }
+    val n = count
+    for i in range(8) parallel {
+        if n == 0 {
+            val z = m.copy()
+        } else {
+            val g = GATE.lock()
+            val z = m.copy()
+        }
+    }
+}
+"""),
+    "calculated from the length": (False, MADE + """
+func main() {
+    val m = mk(Time.now_ms() % 3)
+    for i in range(8) parallel {
+        if (m.len() + 7) / 8 == 0 { val z = m.copy() }
+    }
 }
 """),
     "the block writes its own copy": (False, """
@@ -378,6 +454,26 @@ func main() {
 }
 """),
 }
+
+# A block that a setting turns off, for each kind of `m`.
+for name, kind, turn in (("list", "[S]", "val z = m.copy()"), ("filter", "[S]", "val z = m.filter(func(s: S) -> Bool { return true })"),
+                         ("map", "Map[Int, S]", "val z = m.copy()"), ("values", "Map[Int, S]", "val z = m.values()"),
+                         ("map loop", "Map[Int, S]", "for (k, v) in m { val z = v }"), ("optional", "S?", "val z = m")):
+    for block in ("copy", "drop"):
+        OTHER["a %s block that is off, %s" % (block, name)] = (False, """
+val DEBUG = false
+object S {
+    val p: shared Page
+    init() { self.p = shared Page() }
+    %s { if DEBUG { hit(self.p) } }
+}
+func work(m: %s) {
+    for i in range(8) parallel {
+        %s
+    }
+}
+func main() { }
+""" % (block, kind, turn))
 
 
 def indent(body, by):

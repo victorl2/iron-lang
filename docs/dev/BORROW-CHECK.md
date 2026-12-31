@@ -4014,10 +4014,31 @@ objects that `main` made when it is followed to the loop (`name_behind`). Two
 turns that write one are `E0379`, since no global is involved. Only what lies
 behind a handle is named: the value itself is a turn's to read (`E0208`).
 
-What the value holds may not be known, as with `m: [W]` that is a parameter: the
-turn is left at a list that may be empty. `turn_outer_copies` (borrow_threads.c)
-runs when no turn could be followed to its end, and takes the block from its
-summary: a copy of
+**When it is not known what the value holds (#4135)**, as with `m: [W]` that is a
+parameter or that a function filled by the clock, the turn asks: is there
+anything in it? It is one answer for every turn. `has_element`, `has_entry`,
+`holds_some` and the variant of an enum are asked where a copy or an end needs
+it, and are marked `Assumed.content`. Both answers are followed, but the way
+where the value is empty says nothing against a write of the other one
+(`only_whether`, and a world with that answer counts for nothing in
+`in_every_world` and `run_worlds`): a value with such a block that never holds
+anything is no reason to accept the loop. What the program itself asks,
+`m.len() > 3` or `m != null`, stays a condition like any other. (A way where `m`
+is null, and that was left with no write until then, as in a long loop that
+takes a lock, is taken to write nothing: `Assumed.there`.)
+
+Of a list there is the element `[0]`, of a map the entry that a loop comes to
+first (`FIRST_ENTRY`), which is the same one for every turn and may have any key.
+`values()`, `filter` and `map` give a list of unknown length that has a first
+element (`Obj.picked`). After the first one ended the others end too: what is
+shared is not known from there on (`others_end`), as after a lock. The value
+itself stays what it is under a lock, since no turn writes it (`Obj.part`,
+E0208). A task has a copy of what it captures, and of a list it reads the one
+that is there (`run_task`).
+
+`turn_outer_copies` (borrow_threads.c) is for a turn that could not be followed
+to its end, for another reason too: a call of code that is not in view before the
+copy. It takes the block from its summary: a copy of
 a part of `m` that is the same in every turn, which each turn comes to where no
 lock can order it (`IRON_OPEN_ALWAYS`), and a block with `shared_writes` that
 takes no lock and puts no other handle there (`moves`). For a `drop` block the
@@ -4026,8 +4047,15 @@ with which handle, is not looked up. A copy whose block was followed and did
 nothing (`Run.quiet`) is left out. So the facts
 about handles are inferred for each program with such a block
 (`iron_borrow_handles_matter`), also when no global has a handle.
-`turn_outer_handle_matrix.py` has each kind of value with each way to copy it;
-its `GAPS` are #4135.
+
+`turn_outer_handle_matrix.py` has each kind of value with each way to copy it and
+what may stand around the copy. `turn_unknown_fuzz.py` writes random turns over
+one such value; an interpreter of its own, held against the compiled program,
+says which of them race. Still accepted: a race after a copy whose `copy` block
+did something (the last thing that is followed), one that needs two lengths at
+once, two ways to one entry of a map (`m.get(0)` in one turn, `m.values()` in
+another), a `copy` block that writes only for some values of what it finds, and
+a copy under a condition after a call of code that is not in view.
 
 *Numbers with a point* (`Val.real`, #3901) are compared as the program does it:
 `index_of`, `contains`, `starts_with`, `ends_with` and `equals` of a view look

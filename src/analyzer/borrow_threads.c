@@ -7183,7 +7183,8 @@ static bool outer_copy_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_BorrowParamSummary *self = s && s->has_self ? iron_borrow_summary_param(s, 0) : NULL;
         if (!self || !self->shared_writes || self->moves || !s->steady || s->locks || s->by_hand || s->touches_guarded) continue;
         bool quiet = false;
-        for (ptrdiff_t k = 0; k < arrlen(o->quiet) && !((const Iron_MethodDecl *)blocks[i])->is_drop; k++) quiet |= o->quiet[k] == n;
+        for (ptrdiff_t k = 0; k < arrlen(o->quiet) && !((const Iron_MethodDecl *)blocks[i])->is_drop; k++)
+            quiet |= o->quiet[k] == n || (n->kind == IRON_NODE_IDENT && o->quiet[k] == iron_flow_ident_binding(n).decl);   /* (what a loop over a map copied) */
         const Iron_CaptureEntry *cap = quiet ? NULL : outer_place(o->turn, copied_place(n));
         if (!cap || !(iron_lock_places_open(o->places, n, IRON_OPEN_ALL) & IRON_OPEN_ALWAYS)) continue;
         o->at = n;
