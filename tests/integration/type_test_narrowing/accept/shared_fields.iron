@@ -1,0 +1,44 @@
+-- #2212 and #2343. The checked value is in the same shared object
+-- through a parameter, a local handle, or a field of an outer object.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func bump() { self.n += 1 }
+}
+object H {
+    var slot: P?
+    var m: Int
+    init() {
+        self.slot = P(3)
+        self.m = 0
+    }
+}
+object O { val h: shared H }
+func via(h: shared H) -> Int {
+    if h.slot != null {
+        return h.slot.n
+    }
+    return 0
+}
+func nested(o: O) -> Int {
+    if o.h.slot == null { return 0 }
+    o.h.slot.n += 1
+    o.h.m = 4
+    return o.h.slot.n + o.h.m
+}
+func main() {
+    val s = shared H()
+    if s.slot != null {
+        val k = s.slot.n
+        println("{k}")
+    }
+    println("{via(s)} {nested(O(s))}")
+    if s.slot != null {
+        s.m += 1
+        s.slot.n = s.m
+        s.slot.bump()
+    }
+    println("{via(s)}")
+    s.slot = null
+    println("{via(s)} {nested(O(s))}")
+}

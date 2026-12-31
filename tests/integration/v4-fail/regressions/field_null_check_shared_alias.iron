@@ -1,0 +1,22 @@
+-- @expected-error: E0204
+-- The paths have a common root, but two different fields of it
+-- can hold handles to the same object.
+object H {
+    var slot: String?
+    init() { self.slot = "here" }
+}
+object Both {
+    val a: shared H
+    val b: shared H
+}
+func read(v: Both) -> Int {
+    if v.a.slot != null {
+        v.b.slot = null
+        return v.a.slot.len()
+    }
+    return 0
+}
+func main() {
+    val h = shared H()
+    println("{read(Both(h, h))}")
+}
