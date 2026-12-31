@@ -4015,8 +4015,9 @@ what they hold is their own (`own_key`): it is one table for all turns, so the
 order of its entries is asked once and not for each turn (`may_ask`). What a
 turn puts into a table that others have too is not followed at such a key.
 
-A compound assignment ends what its index was read out of with the block: the
-turn is left there. It is left too at a `match` with a `copy` block on an
+The turn is left at a compound assignment whose index was read out of an unnamed
+value (that value ended with the block until #4035, and ends with the assignment
+now). It is left too at a `match` with a `copy` block on an
 interface value that is no name, at a field of an element of a list in a value
 with no name (`LEFT` in `turn_copy_order_matrix.py`), and, where a `drop` block
 can be seen, at a `try`, after an argument that was read out of an unnamed
@@ -4099,8 +4100,8 @@ to a turn that did not ask what is in `m`.
 
 A condition is taken to be true for some value that a caller may give, also when
 the one caller in the program never does: `copy { if self.id == 1 { hit(self.p) } }`
-with a list whose element has the id 0 is refused. So are `if m.len() > 3` and
-any other condition on a parameter.
+with a list whose element has the id 0 is refused (#4165). So are
+`if m.len() > 3` and any other condition on a parameter.
 
 *Two answers about one number (#4164).* `if m.len() > i { val c = b }`: turn 0
 asks `m.len() > 0` and turn 1 `m.len() > 1`. Both can be so, and then they race.
@@ -4143,8 +4144,8 @@ asks whether there are more (`Obj.as_many`). That way is left for its length.
 followed to its end, or that asked more than whether a value holds anything
 (`Run.unsaid`): two turns that each asked something else may not have been
 compared, and both may copy `b` whatever the answers are.
-It takes the block from its summary: a copy of a part of `m` that is the same in every turn, which each turn comes to where no
-lock can order it (`IRON_OPEN_ALWAYS`), and a block with `shared_writes` that
+It takes the block from its summary: a copy of a part of `m` that is the same in
+every turn, which each turn comes to where no lock can order it (`IRON_OPEN_ALWAYS`), and a block with `shared_writes` that
 takes no lock and puts no other handle there (`moves`). For a `drop` block the
 loop has no lock at all and the copy is a `val`, since where the copy ends, and
 with which handle, is not looked up. A copy whose block was followed and did
@@ -4368,6 +4369,32 @@ says nothing.
   to one is not taken to be two.
 - A value that was changed through one handle is not read through another one
   that may lead to the same object (`stale`).
+
+**One turn writes what another one reads (#4029).** `put(c, cur)`, and then
+`if k == 0 { go(c) } else { peek() }`, where `go` writes what it takes out of the
+channel and `peek` reads `cur.v`. No global is written by its name, so nothing else
+says it in every build. When no two turns meet at a write, the orders are tried once
+more with the reads of numbers, strings and handles counted (`Pair.reads`): one turn
+stands before a write and the other before a read of the same place. It is reported
+only when it is so for every answer to what is not known.
+
+- A turn that cannot be followed to its end alone may do more than it was seen to
+  do (`Pair.open`): it waits for a message of the other one, or loops 20,000 times.
+  So another turn is stopped at each place it uses, not only where the two are
+  known to meet.
+- The same place is one stop until the turn uses a lock, an atomic or a channel
+  again (`Pair.stops`), so a loop does not use up the twelve that are tried.
+- `next`, `recv_or_stop` and `recv_timeout` take a message that is there. With none
+  there the turn is left.
+- `for x in xs parallel` has been rewritten to a loop over the indices by the type
+  checker. Its new names have no symbol, and none of the readings followed such a
+  loop before.
+- A lambda that is given to the function of the loop reads the names of its callers.
+
+`turn_object_matrix.py` has the shapes, each race beside a correct twin that is run.
+`turn_object_fuzz.py` holds random turns that receive, use and send objects against a
+model of every order. Not found: what needs the turns to stop half way more than
+once, and an object that went through a map (`m.put(1, ch.recv())`, `m.get(1)`).
 
 `turn_state_fuzz.py` holds this against a model that steps three turns with
 counts, free places, atomics and channels through every order.
@@ -5939,7 +5966,7 @@ wrote freed memory.
   nothing.
 - A store is given a place, as a method that changes its receiver is
   (`xs.push(f(xs))` runs on what `f` left), and the compound assignment
-  already evaluated its index first (`lower_ca_operand_dual` hoists it).
+  already evaluated its index first (`ca_evaluate_place` hoists it).
   So the target is found after the index (`store_target_after`): the
   indexes on the way are evaluated first, in the order written
   (`inline_array_place_after`), then the index, then the array is
