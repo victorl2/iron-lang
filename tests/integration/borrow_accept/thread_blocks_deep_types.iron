@@ -2,7 +2,6 @@
 -- deep of an object with no block while the first thread uses a global that
 -- the `drop` block of another type writes: the list runs no block, so there
 -- is no race. A walk that stopped 16 levels down took it for any block.
-import atomic
 
 object Cell {
     var v: Int

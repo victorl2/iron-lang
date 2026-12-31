@@ -47,6 +47,11 @@ unsigned iron_lock_places_open(const Iron_LockPlaces *p, const Iron_Node *at, un
 /* The same for a touch by code that runs at a time the body does not
  * show: a function named as a value, a `drop` block. */
 unsigned iron_lock_places_open_later(const Iron_LockPlaces *p, unsigned bits);
+/* The same for the `drop` or `copy` block `block` of a value at the node
+ * `at`: a copy is made there, and a value ends later. */
+unsigned iron_lock_places_open_block(const Iron_LockPlaces *p, const Iron_Node *at,
+                                     const Iron_BlockReads *reads, const Iron_Node *block,
+                                     unsigned bits);
 /* May the body use a lock that another thread can reach, at all? One made
  * by hand? */
 bool iron_lock_places_any(const Iron_LockPlaces *p);

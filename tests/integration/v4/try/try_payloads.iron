@@ -1,5 +1,3 @@
-import io
-
 enum LoadErr { Missing(String), Bad(Int) }
 
 interface Shape { readonly func area() -> Int }

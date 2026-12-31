@@ -52,7 +52,8 @@ class Kind:
 
     def __init__(self, kid, ty, decls, deps=(), implicit=True, capture=True,
                  hashable=False, listable=True, obj=False, counted=False,
-                 nullable=False, depth=0, copy=True, optcopy=False, inline=None):
+                 nullable=False, depth=0, copy=True, optcopy=False, inline=None,
+                 single=False, io=False):
         self.id = kid
         self.ty = ty
         self.own_decls = decls
@@ -68,6 +69,11 @@ class Kind:
         self.counted = counted      # holds an object that counts its drops
         self.nullable = nullable    # the type is already a `T?`
         self.depth = depth
+        # one owner: no copy of a value, or of a list or a map of them, and a
+        # function returns one it makes, not one it bound (manual 6.7)
+        self.single = single or any(d.single for d in self.deps)
+        # reading one is I/O, which a `readonly` method may not do (E0278)
+        self.io = io or any(d.io for d in self.deps)
 
     def mk(self, e):
         return 'mk_%s(%s)' % (self.id, e)
@@ -81,6 +87,10 @@ class Kind:
         if self.implicit:
             return x
         return '%s.copy()' % x if self.copy else None
+
+    def give(self, x):
+        """The value in x, given to the caller."""
+        return self.mk('i + 11') if self.single else x
 
     def opt_ty(self):
         return self.ty + '?'
@@ -321,10 +331,102 @@ func use_weak(x: weak Res) -> Int {
 }'''], counted=True)
 
 
+# Kinds with a single owner (#2456): no scenario copies one. A value is moved
+# into what keeps it, and lent to what reads it.
+
+def k_own():
+    """An object declared `nocopy`, with a `drop` block and a list."""
+    return Kind('own', 'Own', [RES_DECL, '''nocopy object Own {
+    var items: [String]
+    var res: Res
+    init(i: Int) {
+        self.items = [text(i), text(i + 1)]
+        self.res = mk_res(i)
+        made.add(1)
+    }
+    drop {
+        dropped.add(1)
+    }
+}
+
+func mk_own(i: Int) -> Own {
+    return Own(i)
+}
+
+func use_own(x: Own) -> Int {
+    return x.items.len() + x.res.name.len()
+}'''], single=True, implicit=False, capture=False, copy=False, obj=True, counted=True,
+                inline=lambda x: '%s.items.len() + %s.res.name.len()' % (x, x))
+
+
+def k_mtx():
+    return Kind('mtx', 'Mutex[Res]', [RES_DECL, '''func mk_mtx(i: Int) -> Mutex[Res] {
+    return Mutex(mk_res(i))
+}
+
+func use_mtx(x: Mutex[Res]) -> Int {
+    x.lock().set(mk_res(3))
+    return use_res(x.lock().get())
+}'''], single=True, implicit=False, copy=False, counted=True,
+                inline=lambda x: '%s.lock().get().name.len()' % x)
+
+
+def k_rwl():
+    return Kind('rwl', 'RWLock[[String]]', ['''func mk_rwl(i: Int) -> RWLock[[String]] {
+    return RWLock([text(i)])
+}
+
+func use_rwl(x: RWLock[[String]]) -> Int {
+    x.write().set([text(1), text(2)])
+    return x.read().get().len()
+}'''], single=True, implicit=False, copy=False,
+                inline=lambda x: '%s.read().get().len()' % x)
+
+
+def k_chn():
+    """A channel, which keeps one item more each time it is used."""
+    return Kind('chn', 'Channel[Res]', [RES_DECL, '''func mk_chn(i: Int) -> Channel[Res] {
+    return Channel[Res](64)
+}
+
+func use_chn(x: Channel[Res]) -> Int {
+    x.send(mk_res(7))
+    x.send(mk_res(8))
+    val r = x.recv()
+    return use_res(r)
+}'''], single=True, implicit=False, copy=False, counted=True)
+
+
+# A file that is not closed is one descriptor less: a run of some thousand
+# rounds stops when there is none left (`expect`).
+def k_file():
+    return Kind('file', 'shared FileHandle', ['import filehandle', '''func mk_file(i: Int) -> shared FileHandle {
+    return FileHandle.open("/dev/null", OpenMode.Read).expect("a file")
+}
+
+func use_file(x: shared FileHandle) -> Int {
+    return x.read(4).expect("a read").len() + 1
+}'''], io=True)
+
+
+def k_rdr():
+    """A reader of lines, which has a file and a buffer."""
+    return Kind('rdr', 'LineReader', ['import filehandle', '''func mk_rdr(i: Int) -> LineReader {
+    return LineReader.open("/dev/null").expect("a file")
+}
+
+func use_rdr(x: LineReader) -> Int {
+    return x.at % 7 + 1
+}'''], single=True, io=True, implicit=False, capture=False, copy=False, obj=True,
+                inline=lambda x: '%s.at %% 7' % x)
+
+
 BASE = {
     'str': k_str, 'res': k_res, 'plain': k_plain, 'bag': k_bag,
     'shape': k_shape, 'ev': k_ev, 'clo': k_clo, 'shres': k_shres,
     'shlist': k_shlist, 'weak': k_weak,
+    'own': k_own, 'mtx': k_mtx, 'rwl': k_rwl, 'chn': k_chn, 'file': k_file,
+    'rdr': k_rdr,
 }
 
 
@@ -453,7 +555,7 @@ func mk_%(id)s(i: Int) -> %(ty)s {
 func use_%(id)s(x: %(ty)s) -> Int {
     return %(use)s + x.n %% 3
 }''' % dict(id=kid, ty=ty, kty=k.ty, mk=k.mk('i'), use=k.use('x.slot'))],
-                deps=[k], implicit=k.implicit, capture=k.capture, obj=True,
+                deps=[k], implicit=k.implicit, capture=k.capture and not k.single, obj=True,
                 counted=k.counted, depth=k.depth + 1, copy=k.dup('x') is not None,
                 optcopy=k.dup('x') is not None,
                 inline=lambda x: '%s + %s.n %% 3' % (k.use(x + '.slot'), x))
@@ -472,7 +574,7 @@ def w_cell(k):
 func use_%(id)s(x: %(ty)s) -> Int {
     return %(use)s + x.n %% 3
 }''' % dict(id=kid, ty=ty, mk=k.mk('i'), use=k.use('x.v'))], deps=[k],
-                implicit=k.implicit, capture=k.capture, obj=True,
+                implicit=k.implicit, capture=k.capture and not k.single, obj=True,
                 counted=k.counted, depth=k.depth + 1, copy=k.dup('x') is not None,
                 optcopy=k.dup('x') is not None,
                 inline=lambda x: '%s + %s.n %% 3' % (k.use(x + '.v'), x))
@@ -505,7 +607,7 @@ func use_%(id)s(x: %(ty)s) -> Int {
     }
     return 0
 }''' % dict(id=kid, ty=ty, kty=k.ty, mk=k.mk('i'), use=k.use('v'))], deps=[k],
-                implicit=k.implicit, capture=k.capture, counted=k.counted,
+                implicit=k.implicit, capture=k.capture and not k.single, counted=k.counted,
                 depth=k.depth + 1, copy=False)
 
 
@@ -599,12 +701,14 @@ def wrappers_for(k):
         out += [w_list, w_mapv]
     if k.hashable:
         out += [w_mapk, w_set]
-    if k.inline is not None and k.dup('x') is not None:
+    if k.inline is not None and (k.single or k.dup('x') is not None):
         out.append(w_shared)
     if k.capture:
         out.append(w_clo)
     if not k.optable():
         out.remove(w_opt)
+    if k.io:
+        out.remove(w_iface)
     if k.dup('x') is None:
         # a tuple is taken apart from a copy of it
         out.remove(w_tuple)
@@ -648,6 +752,7 @@ class Scenario:
         self.decls = decls
         self.when = when or (lambda k: True)
         self.slow = slow
+        self.reads_in_readonly = re.search(r'readonly func [^\n]*\n[^\n]*\buse\(', decls) is not None
 
 
 def any_kind(k):
@@ -656,6 +761,10 @@ def any_kind(k):
 
 def listable(k):
     return k.listable
+
+
+def list_copyable(k):
+    return k.listable and not k.single
 
 
 def capturable(k):
@@ -669,7 +778,7 @@ def implicit(k):
 def pub_field(k):
     # A `pub` field whose type holds an interface value or a function is
     # E0280 today (the getter made for it is readonly, #1834, #1835).
-    return k.listable and not set(k.id.split('_')) & {'shape', 'clo', 'c', 'i'}
+    return list_copyable(k) and not set(k.id.split('_')) & {'shape', 'clo', 'c', 'i'}
 
 
 SCENARIOS = []
@@ -698,7 +807,7 @@ scenario('returned', '''
 func relay_$ID(i: Int) -> $T {
     val a = mk(i)
     val spare = mk(i + 1)
-    return a
+    return $GIVE(a)
 }
 ''')
 
@@ -1023,6 +1132,18 @@ scenario('list_copy_take', '''
     val zs = xs.take()
     xs.push(mk(i + 2))
     return xs.len() + ys.len() + zs.len()
+''', when=list_copyable)
+
+scenario('list_take', '''
+    var xs: [$T] = [mk(i), mk(i + 1)]
+    val ys = xs.take()
+    xs.push(mk(i + 2))
+    val zs = take_$ID(xs)
+    return xs.len() + ys.len() + use(ys[0]) + zs.len()
+''', decls='''
+func take_$ID(var xs: [$T]) -> [$T] {
+    return xs.take()
+}
 ''', when=listable)
 
 scenario('list_loops', '''
@@ -1223,7 +1344,7 @@ scenario('reduce_owning_accumulator', '''
         return next
     })
     return all.len() + same.len() + kept.len() + use(one) + use(unused) + table.len() + from_ints.len()
-''', when=listable)
+''', when=list_copyable)
 
 # A place reached through a `shared` handle that a call made for the
 # statement (#1861): the handle is evaluated once, the store goes to the
@@ -1930,7 +2051,7 @@ object Wrap2_$ID {
     }
     func make(i: Int) -> $T {
         val fresh = mk(i)
-        return fresh
+        return $GIVE(fresh)
     }
     func take_in(x: $T) -> Int {
         return use(x) + use(self.slot)
@@ -2094,7 +2215,7 @@ func launch_$ID(i: Int) -> Task[$T] {
     val spare = mk(i + 1)
     val h = spawn("outlives") {
         val n = use(spare)
-        return a
+        return $GIVE(a)
     }
     return h.take()
 }
@@ -2139,6 +2260,11 @@ scenario('pool_jobs', '''
     return t
 ''', slow=True)
 
+# (What the closure in an implementor does is not in view there: E0380.)
+def no_function_behind_interface(k):
+    return re.search(r'(^|_)i_(\w+_)?(c|clo)(_|$)', k.id) is None
+
+
 scenario('parallel_for', '''
     val total = AtomicInt.new(0)
     for j in range(8) parallel {
@@ -2146,7 +2272,7 @@ scenario('parallel_for', '''
         total.add(use(a) % 3)
     }
     return total.get()
-''', slow=True)
+''', when=no_function_behind_interface, slow=True)
 
 # ------------------------------------------------- features of one type
 #
@@ -3068,17 +3194,18 @@ def feature_program(name):
 FAST_PER_SLOW = 64     # an "all" run calls the slow scenarios this rarely
 
 
-def subst(text, k):
+def expand(text, name, with_):
+    """`text` with each call `name...)` replaced by with_(its argument)."""
     out = []
     pos = 0
     while True:
-        at = text.find('$DUP(', pos)
+        at = text.find(name, pos)
         if at < 0:
             out.append(text[pos:])
-            break
+            return ''.join(out)
         out.append(text[pos:at])
         depth = 0
-        end = at + 4
+        end = at + len(name) - 1
         while True:
             if text[end] == '(':
                 depth += 1
@@ -3087,9 +3214,13 @@ def subst(text, k):
                 if depth == 0:
                     break
             end += 1
-        out.append(k.dup(text[at + 5:end]) or k.mk('i + 11'))
+        out.append(with_(text[at + len(name):end]))
         pos = end + 1
-    text = ''.join(out)
+
+
+def subst(text, k):
+    text = expand(text, '$DUP(', lambda x: k.dup(x) or k.mk('i + 11'))
+    text = expand(text, '$GIVE(', k.give)
     text = text.replace('$ID', k.id).replace('$OPT', k.opt_ty()).replace('$T', k.ty)
     text = re.sub(r'\bmk\(', 'mk_%s(' % k.id, text)
     text = re.sub(r'\buse\(', 'use_%s(' % k.id, text)
@@ -3175,11 +3306,13 @@ func main(args: [String]) {
 
 def program(k, only=None):
     """The text of the program over kind k and its manifest."""
-    scen = [s for s in SCENARIOS if s.when(k)]
+    scen = [s for s in SCENARIOS if s.when(k) and not (k.io and s.reads_in_readonly)]
     if only is not None:
         scen = [s for s in scen if s.name in only]
-    out = [PRELUDE]
-    out += k.decls()
+    decls = k.decls()
+    imports = [d + '\n' for d in decls if d.startswith('import ')]
+    out = [''.join(imports) + PRELUDE]
+    out += [d for d in decls if not d.startswith('import ')]
     funcs = []
     for n, s in enumerate(scen):
         if s.decls:
@@ -3232,6 +3365,9 @@ FIXED = [
     'c_str', 'c_res', 'c_shres',
     'i_str', 'i_res', 'i_bag',
     'l_l_str', 'm_l_res', 'l_m_str', 'o_l_res', 'l_o_res', 'h_o_bag',
+    'own', 'mtx', 'rwl', 'chn', 'file', 'rdr',
+    'l_own', 'o_own', 'm_own', 'h_own', 'e_own', 'g_own', 'sh_own', 'i_own', 'l_h_own',
+    'l_mtx', 'm_chn', 'h_mtx', 'c_mtx', 'c_chn', 'o_l_own', 'l_file',
     'l_h_l_res', 'm_e_res', 'e_l_shape', 'sh_h_l_res', 'h_l_ev', 'l_c_res', 'o_h_shres',
 ]
 
