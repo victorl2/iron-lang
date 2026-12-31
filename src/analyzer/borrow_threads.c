@@ -7051,7 +7051,17 @@ static void turn_read(Ctx *c, Iron_Node *loop, TurnPass *tp) {
     c->turn = NULL;
 }
 
-/* Two turns that surely write one place of a global, found by following the
+/* E0208 has named what a statement of the body does. */
+static bool loop_refused(const Ctx *c, const Iron_Node *loop) {
+    for (int i = 0; i < c->diags->count; i++) {
+        const Iron_Diagnostic *d = &c->diags->items[i];
+        if (d->code == IRON_ERR_PARALLEL_MUTATION && d->span.line >= loop->span.line && d->span.line <= loop->span.end_line) return true;
+    }
+    return false;
+}
+
+/* Two turns that surely write one place of a global, or one writes what the
+ * other one reads, found by following the
  * first turns with the values they have (#3818, borrow_turn_run.c), and the
  * locks they hold (#3829): none orders what is found, so this is said of a
  * loop that is left to the checked modes as well. Was a turn followed to its
@@ -7071,11 +7081,27 @@ static bool turn_clashes(Ctx *c, Iron_Node *loop, const Iron_Node ***quiet) {
         if (hmgeti(c->turn_reported, key) >= 0) continue;
         hmput(c->turn_reported, key, 1);
         hmput(c->reported, key, 1);
-        if (x->callee->kind == IRON_NODE_LAMBDA) snprintf(act, sizeof(act), "calls a closure");
+        if (!x->call || (!x->callee && loop_refused(c, loop))) continue;
+        if (!x->callee) snprintf(act, sizeof(act), "has a statement");
+        else if (x->callee->kind == IRON_NODE_LAMBDA) snprintf(act, sizeof(act), "calls a closure");
         else snprintf(act, sizeof(act), "calls `%s`", callee_label(x->callee, name, sizeof(name)));
-        snprintf(msg, sizeof(msg), "%s %s, which writes %s without a lock: turns %lld and %lld%s both write `%s`",
+        bool reads = x->first_reads || x->second_reads;
+        const char *does = x->second_reads ? "reads" : "writes", *before = x->first_reads ? "reads" : "writes";
+        if (reads) snprintf(msg, sizeof(msg), "%s %s, which %s %s without a lock: turn %lld %s `%s` and turn %lld%s %s it",
+                            who, act, does, what, x->first, before, x->place, x->second,
+                            x->counted ? "" : " (when there are as many)", does);
+        else snprintf(msg, sizeof(msg), "%s %s, which writes %s without a lock: turns %lld and %lld%s both write `%s`",
                  who, act, what, x->first, x->second, x->counted ? "" : " (when there are as many)", x->place);
-        if (x->first_lock || x->second_lock) {
+        if (reads && (x->first_lock || x->second_lock)) {
+            char first[120] = "no lock that others take", second[120] = "no lock that others take";
+            if (x->first_lock) snprintf(first, sizeof(first), "`%s`", x->first_lock);
+            if (x->second_lock) snprintf(second, sizeof(second), "`%s`", x->second_lock);
+            snprintf(msg, sizeof(msg),
+                     "%s %s, which %s %s, and no one lock is held at every use: turn %lld %s `%s` while it holds "
+                     "%s and turn %lld%s %s it while it holds %s",
+                     who, act, does, what, x->first, before, x->place, first, x->second,
+                     x->counted ? "" : " (when there are as many)", does, second);
+        } else if (x->first_lock || x->second_lock) {
             char first[120] = "no lock that others take", second[120] = "no lock that others take";
             if (x->first_lock) snprintf(first, sizeof(first), "`%s`", x->first_lock);
             if (x->second_lock) snprintf(second, sizeof(second), "`%s`", x->second_lock);
@@ -7089,7 +7115,8 @@ static bool turn_clashes(Ctx *c, Iron_Node *loop, const Iron_Node ***quiet) {
         memset(&none, 0, sizeof(none));
         iron_borrow_violation_always(c->fn, c->arena, c->diags, global ? IRON_ERR_BORROW_GLOBAL_RACE : IRON_ERR_BORROW_NOT_SENDABLE,
                                      x->call->span, iron_arena_strdup(c->arena, msg, strlen(msg)), "called here", none, NULL,
-                                     x->first_lock || x->second_lock ? "take one lock at every write of it, or keep it in a `Mutex` or an atomic"
+                                     reads ? "take one lock at every use of it, or send the turns objects of their own"
+                                     : x->first_lock || x->second_lock ? "take one lock at every write of it, or keep it in a `Mutex` or an atomic"
                                      : strcmp(x->place, x->name) == 0 ? "keep it in a `Mutex` or an atomic, or send the value on a `Channel`"
                                      : x->counted ? "give each turn an object of its own, or keep it in a `Mutex` or an atomic"
                                                 : "give each turn an object of its own (`i` itself chooses one, `i % 4` does not), "

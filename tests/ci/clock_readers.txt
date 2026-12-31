@@ -36,6 +36,7 @@ tests/integration/result_cache_smoke.sh 1
 tests/integration/schedule_seed.py 4
 tests/integration/sqlite/sqlite_read.py 2
 tests/integration/time_failure/signal_awake.iron 2
+tests/integration/time_failure/signal_unread.iron 4
 tests/integration/time_failure/sleep_signal.iron 11
 tests/integration/turn_outer_handle_matrix.py 4
 tests/integration/turn_past_clock_matrix.py 7
@@ -73,6 +74,7 @@ tests/perf/sleep_precision.iron 2
 tests/support/result_cache.sh 1
 tests/unit/lsp/obs/test_parent_watch_prctl.c 2
 tests/unit/lsp/obs/test_rss_current_bytes.c 1
+tests/unit/test_dial_lookup.c 4
 tests/unit/test_runtime_deadline.c 6
 tests/unit/test_runtime_elastic_pool.c 8
 tests/unit/test_stdlib_net_dns.c 8

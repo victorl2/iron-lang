@@ -1670,10 +1670,14 @@ static void *handle_thread_fn(void *arg) {
 }
 
 uint8_t *IronWorkerPoolOpen(const char *name, int64_t workers) {
-    if (workers < 1 || workers > INT_MAX ||
-        (uint64_t)workers > SIZE_MAX / sizeof(iron_thread_t)) {
-        fputs("panic: Pool worker count out of range\n", stderr);
-        abort();
+    int64_t most = INT_MAX;
+    if ((uint64_t)most > SIZE_MAX / sizeof(iron_thread_t)) most = (int64_t)(SIZE_MAX / sizeof(iron_thread_t));
+    if (workers < 1 || workers > most) {
+        /* (the pool is named: the call stands in the library's init, so the
+         * line of the program is not known here) */
+        char call[160];
+        snprintf(call, sizeof(call), "Pool(\"%s\")", name);
+        iron_panic_argument_range(call, "workers", workers, 1, most);
     }
     size_t bytes = strlen(name) + 1;
     char *owned_name = malloc(bytes);
@@ -1844,7 +1848,8 @@ Iron_IronTaskTicket *iron_task_ticket_create(Iron_Handle *handle) {
 static Iron_Handle *claim_ticket(Iron_IronTaskTicket *ticket) {
     Iron_Handle *h = ticket ? atomic_exchange(&ticket->handle, NULL) : NULL;
     if (!h) {
-        fputs("panic: task has already been moved or awaited\n", stderr);
+        fflush(stdout);  /* the program's earlier output comes first */
+        fputs("iron: panic: task has already been moved or awaited\n", stderr);
         iron_borrow_audit_note(NULL, 0, "B2");
         fflush(stderr);
         abort();
@@ -2245,7 +2250,9 @@ bool Iron_channel_recv_timeout(Iron_Channel *ch, void *out, int64_t ms) {
         if (rc == IRON_TIMEDWAIT_EXPIRED && left <= INT_MAX) break;
         if (rc == IRON_TIMEDWAIT_ERROR) {
             IRON_MUTEX_UNLOCK(ch->lock);
+            fflush(stdout);  /* the program's earlier output comes first */
             fprintf(stderr, "iron: panic: recv_timeout could not wait on the channel\n");
+            fflush(stderr);
             abort();
         }
     }

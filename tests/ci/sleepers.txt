@@ -36,6 +36,7 @@ tests/integration/schedule_seed.py 2
 tests/integration/sqlite/sqlite_read.py 1
 tests/integration/task_group.py 6
 tests/integration/time_failure/signal_awake.iron 1
+tests/integration/time_failure/signal_unread.iron 2
 tests/integration/time_failure/sleep_signal.iron 6
 tests/integration/time_failure/sleep_signal_task.iron 2
 tests/integration/time_failure_convention.sh 1
@@ -83,6 +84,7 @@ tests/raylib/nowindow/stream_callbacks.iron 1
 tests/raylib/xinject.c 1
 tests/unit/lsp/obs/test_parent_watch_prctl.c 3
 tests/unit/test_cancel_latency.c 1
+tests/unit/test_dial_lookup.c 1
 tests/unit/test_raylib_audio_threads.c 1
 tests/unit/test_raylib_shims.c 1
 tests/unit/test_runtime_elastic_pool.c 1

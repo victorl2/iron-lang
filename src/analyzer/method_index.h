@@ -12,7 +12,8 @@
  * list with the conditions of its old scan finds the same declaration the
  * scan found. Only method declarations with a type name and a method name
  * are indexed, and object declarations for their patch target and their
- * impl list. */
+ * impl list. A `copy` or `drop` block is in the list of its type and not
+ * under the name: a call `x.copy()` never means the block. */
 
 #include "parser/ast.h"
 
