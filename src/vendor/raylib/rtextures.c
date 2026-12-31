@@ -1077,8 +1077,8 @@ Image GenImagePerlinNoise(int width, int height, int offsetX, int offsetY, float
     {
         for (int x = 0; x < width; x++)
         {
-            float nx = (float)(x + offsetX)*(scale/(float)width);
-            float ny = (float)(y + offsetY)*(scale/(float)height);
+            float nx = (float)((long long)x + offsetX)*(scale/(float)width);
+            float ny = (float)((long long)y + offsetY)*(scale/(float)height);
 
             // Apply aspect ratio compensation to wider side
             if (width > height) nx *= aspectRatio;
@@ -3711,9 +3711,38 @@ void ImageDrawLineEx(Image *dst, Vector2 start, Vector2 end, int thick, Color co
     else if (dy != 0) ImageDrawLineSteps(dst, x1, y1, x2, y2, true, before, after, color);          // Line is more vertical
 }
 
+// Iron: a circle is drawn step by step along its edge up to this radius, and by the rows and columns of the image
+// above it, where the steps take minutes
+#define IMAGE_CIRCLE_STEPS_RADIUS 65536
+
+// Iron: half the length of the chord of a circle at a distance from its center, -1 beside the circle
+static long long ImageCircleChord(long long radius, long long distance)
+{
+    if (llabs(distance) > radius) return -1;
+
+    long long square = radius*radius - distance*distance;
+    long long half = (long long)sqrt((double)square);
+    while (half*half > square) half--;
+    while ((half + 1)*(half + 1) <= square) half++;
+
+    return half;
+}
+
 // Draw circle within an image
 void ImageDrawCircle(Image *dst, int centerX, int centerY, int radius, Color color)
 {
+    if (radius > IMAGE_CIRCLE_STEPS_RADIUS)
+    {
+        for (int row = 0; row < dst->height; row++)
+        {
+            long long half = ImageCircleChord(radius, (long long)row - centerY);
+            long long left = MAX(centerX - half, 0);
+            long long right = MIN(centerX + half, dst->width);
+            if ((half > 0) && (left < right)) ImageDrawRectangleRec(dst, (Rectangle){ (float)left, (float)row, (float)(right - left), 1.0f }, color);
+        }
+        return;
+    }
+
     // Iron: 64 bits, twice a radius and the sums with the center leave int
     long long x = 0;
     long long y = radius;
@@ -3746,6 +3775,25 @@ void ImageDrawCircleV(Image *dst, Vector2 center, int radius, Color color)
 // Draw circle outline within an image
 void ImageDrawCircleLines(Image *dst, int centerX, int centerY, int radius, Color color)
 {
+    if (radius > IMAGE_CIRCLE_STEPS_RADIUS)
+    {
+        for (int row = 0; row < dst->height; row++)
+        {
+            long long half = ImageCircleChord(radius, (long long)row - centerY);
+            if (half < 0) continue;
+            if ((centerX - half >= 0) && (centerX - half < dst->width)) ImageDrawPixel(dst, (int)(centerX - half), row, color);
+            if ((centerX + half >= 0) && (centerX + half < dst->width)) ImageDrawPixel(dst, (int)(centerX + half), row, color);
+        }
+        for (int column = 0; column < dst->width; column++)
+        {
+            long long half = ImageCircleChord(radius, (long long)column - centerX);
+            if (half < 0) continue;
+            if ((centerY - half >= 0) && (centerY - half < dst->height)) ImageDrawPixel(dst, column, (int)(centerY - half), color);
+            if ((centerY + half >= 0) && (centerY + half < dst->height)) ImageDrawPixel(dst, column, (int)(centerY + half), color);
+        }
+        return;
+    }
+
     // Iron: 64 bits, twice a radius and the sums with the center leave int
     long long x = 0;
     long long y = radius;

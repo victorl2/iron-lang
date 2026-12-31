@@ -341,6 +341,34 @@ static void sequences(void) {
         }
         free(got.items);
     }
+    /* The whole range of Int32 (#1974): max - min left int, and the values
+     * came from a part of it. 64 values lie on both sides of each quarter
+     * but once in 10^8 seeds, and the seed is fixed. */
+    Iron_random_set_seed(1974);
+    int32_t least = INT32_MAX, most = INT32_MIN;
+    for (int i = 0; i < 64; i++) {
+        int32_t value = i % 2 ? Iron_random_get_value(INT32_MIN, INT32_MAX) : Iron_random_get_value(INT32_MAX, INT32_MIN);
+        if (value < least) least = value;
+        if (value > most) most = value;
+    }
+    assert(least < INT32_MIN / 2 && most > INT32_MAX / 2);
+    for (int i = 0; i < 1000; i++) {
+        int32_t value = Iron_random_get_value(-2000000000, 2000000000);
+        assert(value >= -2000000000 && value <= 2000000000);
+        assert(Iron_random_get_value(-3, -3) == -3);
+    }
+    /* A long sequence, every value of its range once. Comparing each value
+     * with all before it took minutes (#1974). */
+    enum { long_count = 1 << 20 };
+    Iron_List_int32_t all = Iron_random_load_sequence(long_count, 1, long_count);
+    unsigned char *seen = calloc(long_count + 1, 1);
+    assert(all.count == long_count && seen);
+    for (int64_t i = 0; i < all.count; i++) {
+        assert(all.items[i] >= 1 && all.items[i] <= long_count && !seen[all.items[i]]);
+        seen[all.items[i]] = 1;
+    }
+    free(seen);
+    free(all.items);
     REFUSES(Iron_random_load_sequence(6, 1, 5), "Random.load_sequence with count outside 0 to 5\n  count: 6\n");
     REFUSES(Iron_random_load_sequence(6, 5, 1), "Random.load_sequence with count outside 0 to 5\n  count: 6\n");
 }
@@ -658,6 +686,34 @@ static void no_callback(void *env) { (void)env; }
  * of bytes, a sample size raylib has no format for, a frame count with a
  * list of samples, and the handles of loads that failed. The device is
  * miniaudio's null one. */
+/* Waves whose bytes do not fit 32 bits (#1974). The memory of the large
+ * wave is not touched but at its end, so it costs nothing until WaveCopy. */
+static void long_waves(void) {
+    const unsigned int frames = (1u << 29) + 8;  /* times 8 bits is 2^32 + 64 */
+    Wave wave = {.frameCount = frames, .sampleRate = 8000, .sampleSize = 8, .channels = 1};
+    wave.data = calloc(frames, 1);
+    assert(wave.data);
+    memcpy((unsigned char *)wave.data + (frames - 8), "the end", 8);
+    Wave copy = WaveCopy(wave);
+    assert(copy.frameCount == frames && memcmp((unsigned char *)copy.data + (frames - 8), "the end", 8) == 0);
+    UnloadWave(copy);
+    WaveCrop(&wave, (int)(frames - 8), (int)frames);  /* read the first frames */
+    assert(wave.frameCount == 8 && memcmp(wave.data, "the end", 8) == 0);
+
+    /* One frame a second becomes one second of the device's rate: a sound
+     * of more than 4 GiB, and one whose frames alone leave 32 bits. */
+    unsigned char quiet[100000];
+    memset(quiet, 128, sizeof(quiet));
+    assert(IsAudioDeviceReady());
+    unsigned int seconds[] = {20000, 100000};
+    for (size_t i = 0; i < 2; i++) {
+        Wave slow = {.frameCount = seconds[i], .sampleRate = 1, .sampleSize = 8, .channels = 1, .data = quiet};
+        Sound none = LoadSoundFromWave(slow);
+        assert(none.stream.buffer == NULL && none.frameCount == 0);
+    }
+    UnloadWave(wave);
+}
+
 static void audio(const char *wav_path) {
     struct Iron_Wave no_wave = {0};
     struct Iron_Sound no_sound = {0};
@@ -678,6 +734,7 @@ static void audio(const char *wav_path) {
         if (pass == 0) Iron_audio__init();
     }
     assert(Iron_audio_is_ready());
+    long_waves();
 
     Iron_String path = str(wav_path), wav = str(".wav");
     struct Iron_Wave wave = Iron_wave__load(path);
@@ -1013,6 +1070,57 @@ static void image_points(void) {
 
 /* An operation that replaces the pixels makes the first level only: the
  * image it gives has one level, and a copy of it reads no more. */
+static int pixels_set(Image image) {
+    const Color *pixels = image.data;
+    int set = 0;
+    for (int i = 0; i < image.width * image.height; i++) set += pixels[i].r == 255;
+    return set;
+}
+
+/* Circles of any radius, by the rows and columns of the image when the edge
+ * has too many steps, and noise at any place (#1974). */
+static void image_large_numbers(void) {
+    const Color red = {255, 0, 0, 255};
+    Image image = GenImageColor(16, 8, BLANK);
+    int radii[] = {65537, 1 << 30, INT32_MAX};
+    for (size_t i = 0; i < sizeof(radii) / sizeof(radii[0]); i++) {
+        int r = radii[i];
+        /* The image lies in the circle, and no part of the edge on it. */
+        ImageDrawCircleLines(&image, 0, 0, r, red);
+        assert(pixels_set(image) == 0);
+        ImageDrawCircle(&image, 0, 0, r, red);
+        assert(pixels_set(image) == 16 * 8);
+        ImageClearBackground(&image, BLANK);
+        /* The leftmost point of the circle is the pixel (4, 3), or (0, 3)
+         * for the largest radius: the edge is a column there, and the circle is all to the right of it. */
+        ImageDrawCircleLines(&image, r == INT32_MAX ? r : r + 4, 3, r, red);
+        assert(pixels_set(image) == 8);
+        ImageClearBackground(&image, BLANK);
+        ImageDrawCircle(&image, INT32_MIN, INT32_MIN, r, red);
+        ImageDrawCircle(&image, 0, 0, -r, red);
+        ImageDrawCircleLines(&image, 0, 0, -r, red);
+        assert(pixels_set(image) == 0);
+    }
+    /* Both ways of drawing give the same half plane, but for the column of
+     * the edge. */
+    ImageDrawCircle(&image, 65536 + 8, 4, 65536, red);
+    int steps = pixels_set(image);
+    ImageClearBackground(&image, BLANK);
+    ImageDrawCircle(&image, 65537 + 8, 4, 65537, red);
+    assert(abs(pixels_set(image) - steps) <= 8 && steps >= 7 * 8);
+    UnloadImage(image);
+
+    float scales[] = {1.0f, 1e9f, 3e38f, INFINITY, -INFINITY, NAN};
+    int offsets[] = {0, INT32_MAX, INT32_MIN};
+    for (size_t s = 0; s < sizeof(scales) / sizeof(scales[0]); s++) {
+        for (size_t o = 0; o < 3; o++) {
+            Image noise = GenImagePerlinNoise(8, 4, offsets[o], offsets[2 - o], scales[s]);
+            assert(noise.data != NULL && noise.width == 8 && noise.height == 4);
+            UnloadImage(noise);
+        }
+    }
+}
+
 static void image_levels(void) {
     struct Iron_Color red = {255, 0, 0, 255};
     Iron_List_float kernel = floats_of(9);
@@ -2207,6 +2315,7 @@ int main(int argc, char **argv) {
     GROUP("image_rectangles", image_rectangles());
     GROUP("image_points", image_points());
     GROUP("image_levels", image_levels());
+    GROUP("image_large_numbers", image_large_numbers());
     GROUP("image_formats", image_formats(argv[2]));
     GROUP("audio", audio(argv[1]));
     GROUP("textures", textures());
