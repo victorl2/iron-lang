@@ -120,10 +120,11 @@ patch object Net {
         return NetError.Other(endpoint, Net._error_errno(), Net._error_message())
     }
 
-    -- Connects to host:port. The host is an address or a name; every
-    -- address the name has is tried in turn within the one budget, and
-    -- when none connects the error is that of the last one tried, with
-    -- its address. Name resolution itself is not bounded by `timeout`.
+    -- Connects to host:port. The host is an address or a name; looking
+    -- the name up and trying each of its addresses in turn share the one
+    -- budget. When none connects the error is that of the last one tried,
+    -- with its address. A lookup that is not over in time is
+    -- NetError.TimedOut with the host and port as they were given.
     static func tcp_dial(host: String, port: Int, timeout: Int) -> Result[TcpSocket, NetError] {
         val socket = Net._tcp_dial(host, port, timeout)
         if Net._error_kind() != 0 { return Result.Err(Net._error(host, "{host}:{port}", timeout)) }
