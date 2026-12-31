@@ -360,7 +360,7 @@ putl(c, w)
 val n = total(w)
 val r = await t
 
-== gap closure in global lock by a function @ab2C
+== race closure in global lock by a function @ab2C
 --
 val w = zeros()
 hookw(w)
@@ -527,7 +527,7 @@ c.send(m)
 val n = total(w)
 val r = await t
 
-== gap channel of channels @ab2C
+== race channel of channels @ab2C
 --
 val w = zeros()
 val cc: shared Channel[shared Channel[Tensor]] = shared Channel(1)

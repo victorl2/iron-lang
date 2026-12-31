@@ -73,6 +73,7 @@ typedef struct {
     bool             layer;    /* as a layer that changes it when it is run (`forward`) */
     bool             caught;   /* captured by a function value that is in view */
     bool             grad;     /* the gradient of it */
+    bool             numbers;  /* without its graph */
     bool             seen;     /* captured by a lambda, whose body says what it does with it */
     const Iron_Node *each;     /* as the element this loop's turn picks of a list that may have one twice */
 } Way;
@@ -467,6 +468,7 @@ static void give(Iron_Tensors *t, const Iron_Node *d, const Iron_Node *expr, con
 }
 
 static bool is_guard_call(const Iron_Node *n);
+static bool is_global(const Iron_Node *d);
 
 static bool is_handle(const Iron_Type *t) {
     if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
@@ -562,31 +564,47 @@ static bool takes_var(const Iron_Node *decl) {
 
 /* An object that hands tensors on by channels alone: what a method puts in it
  * was sent. */
-static void kinds_in(const Iron_Type *t, int depth, bool *channel, bool *other) {
+static void kinds_in(const Iron_Type *t, const Iron_ObjectDecl **seen, int depth, bool *channel, bool *other) {
     while (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || t->kind == IRON_TYPE_NULLABLE))
         t = t->kind == IRON_TYPE_RC ? t->rc.inner : t->kind == IRON_TYPE_WEAK_RC ? t->weak_rc.inner : t->nullable.inner;
     if (!t || !may_hide(t)) return;
     if (is_sync(t, "Channel")) *channel = true;
-    else if (t->kind != IRON_TYPE_OBJECT || iron_sync_type(t) || !t->object.decl || depth > 4) *other = true;
-    else
+    else if (t->kind != IRON_TYPE_OBJECT || iron_sync_type(t) || !t->object.decl) *other = true;
+    else {
+        for (int i = 0; i < depth; i++)
+            if (seen[i] == t->object.decl) return;
+        if (depth == 8) {
+            *other = true;
+            return;
+        }
+        seen[depth] = t->object.decl;
         for (int i = 0; i < t->object.decl->field_count; i++) {
             const Iron_Field *f = (const Iron_Field *)t->object.decl->fields[i];
-            if (f) kinds_in(f->resolved_type, depth + 1, channel, other);
+            if (f) kinds_in(f->resolved_type, seen, depth + 1, channel, other);
         }
+    }
 }
 
 static bool is_channels(const Iron_Type *t) {
     bool channel = false, other = false;
-    kinds_in(t, 0, &channel, &other);
+    const Iron_ObjectDecl *seen[8];
+    kinds_in(t, seen, 0, &channel, &other);
     return channel && !other;
 }
 
-/* The channels that `d` is, or has: `val p = Jobs(c)` has `c`. An stb_ds array. */
-static void channels_of(const Iron_Node *d, const Iron_Node ***out, int depth) {
-    const Iron_Node *init = d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->binding_count
-                                ? ((const Iron_ValDecl *)d)->init : NULL;
+/* The channels that `d` is, or has: `val p = Jobs(c)` has `c`. NULL among
+ * them: one that is not known. An stb_ds array. */
+static void channels_of(Iron_Tensors *t, const Iron_Node *d, const Iron_Node ***out, int depth) {
+    const bool local = (d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->binding_count) || d->kind == IRON_NODE_VAR_DECL;
+    const Iron_Node *init = local ? init_of(d) : NULL;
+    if ((local && !is_global(d) && (hmgeti(t->assigned, d) >= 0 || !init)) || d->kind == IRON_NODE_FOR || d->kind == IRON_NODE_PATTERN ||
+        (d->kind == IRON_NODE_VAL_DECL && !local)) {
+        arrput(*out, (const Iron_Node *)NULL);
+        return;
+    }
     if (init && init->kind == IRON_NODE_RC) init = ((const Iron_RcExpr *)init)->inner;
     Iron_Node *const *args = NULL;
+    const Iron_Node *recv = NULL;
     int count = 0;
     if (init && init->kind == IRON_NODE_CALL) {
         args = ((const Iron_CallExpr *)init)->args;
@@ -597,25 +615,35 @@ static void channels_of(const Iron_Node *d, const Iron_Node ***out, int depth) {
     } else if (init && init->kind == IRON_NODE_METHOD_CALL) {
         args = ((const Iron_MethodCallExpr *)init)->args;
         count = ((const Iron_MethodCallExpr *)init)->arg_count;
+        recv = ((const Iron_MethodCallExpr *)init)->object;
     }
     const ptrdiff_t before = arrlen(*out);
+    if (init && !is_global(d) && init->kind != IRON_NODE_CALL && init->kind != IRON_NODE_CONSTRUCT && !recv &&
+        init->kind != IRON_NODE_IDENT && init->kind != IRON_NODE_FIELD_ACCESS)
+        arrput(*out, (const Iron_Node *)NULL);
+    if (recv && !is_type_name(recv) && is_sync(type_of(recv), "Channel")) {
+        arrput(*out, (const Iron_Node *)NULL);   /* (a channel that was sent on one) */
+    } else if (recv && depth < 8 && !is_type_name(recv) && is_channels(type_of(recv))) {
+        const Iron_Node *in = channel_of(recv);
+        if (in && in != d) channels_of(t, in, out, depth + 1);
+    }
     for (int i = 0; depth < 8 && i < count; i++) {
         if (!args[i] || !is_channels(type_of(args[i]))) continue;
         const Iron_Node *in = channel_of(args[i]);
-        if (in && in != d) channels_of(in, out, depth + 1);
+        if (in && in != d) channels_of(t, in, out, depth + 1);
     }
     if (arrlen(*out) == before) arrput(*out, d);
 }
 
 /* May the two be one channel? NULL: not known. */
-static bool one_channel(const Iron_Node *a, const Iron_Node *b) {
+static bool one_channel(Iron_Tensors *t, const Iron_Node *a, const Iron_Node *b) {
     if (!a || !b || a == b) return true;
     const Iron_Node **as = NULL, **bs = NULL;
-    channels_of(a, &as, 0);
-    channels_of(b, &bs, 0);
+    channels_of(t, a, &as, 0);
+    channels_of(t, b, &bs, 0);
     bool yes = false;
     for (ptrdiff_t i = 0; !yes && i < arrlen(as); i++)
-        for (ptrdiff_t k = 0; !yes && k < arrlen(bs); k++) yes = as[i] == bs[k];
+        for (ptrdiff_t k = 0; !yes && k < arrlen(bs); k++) yes = !as[i] || !bs[k] || as[i] == bs[k];
     arrfree(as);
     arrfree(bs);
     return yes;
@@ -644,11 +672,7 @@ static bool in_place(const Iron_Node *d) {
     return n && (m[n - 1] == '_' || strstr(m, "_out"));
 }
 
-/* An operator whose result has no gradient. */
-static bool cuts_graph(const Iron_Node *d) {
-    static const char *const names[] = { "detach", "argmax", "argmin", "argsort", "gt", "ge", "lt", "le", "eq", "ne",
-                                         "logical", "isnan", "isinf", "isfinite", "zeros_like", "ones_like", "full_like",
-                                         "rand_like", "randn_like", "empty_like", "bernoulli", "multinomial", NULL };
+static bool is_operator(const Iron_Node *d, const char *const *names) {
     const char *m = method_name_of(d);
     if (!m || !iron_origin_is_standard(d->span.filename)) return false;
     for (int i = 0; names[i]; i++) {
@@ -656,6 +680,20 @@ static bool cuts_graph(const Iron_Node *d) {
         if (strncmp(m, names[i], n) == 0 && (m[n] == '\0' || m[n] == '_')) return true;
     }
     return false;
+}
+
+/* An operator whose `backward` does not read what it was given. */
+static bool saves_nothing(const Iron_Node *d) {
+    static const char *const names[] = { "clone", "add", "sub", "sum", "mean", "neg", "cat", "stack", NULL };
+    return is_operator(d, names);
+}
+
+/* An operator whose result has no gradient. */
+static bool cuts_graph(const Iron_Node *d) {
+    static const char *const names[] = { "detach", "argmax", "argmin", "argsort", "gt", "ge", "lt", "le", "eq", "ne",
+                                         "logical", "isnan", "isinf", "isfinite", "zeros_like", "ones_like", "full_like",
+                                         "rand_like", "randn_like", "empty_like", "bernoulli", "multinomial", NULL };
+    return is_operator(d, names);
 }
 
 /* What the callee left in its arguments, and in globals, beside plain
@@ -676,10 +714,11 @@ static void read_left(Iron_Tensors *t, const Iron_Node *n, const Call *c) {
                 /* A function value over it was sent. */
                 const uint64_t bit = slot_bit(c->args[to].slot);
                 const Iron_Node *channel = channel_of(c->args[to].expr), *x = c->args[from].expr;
-                if (p->run_hands & bit) arrput(t->sends, ((Send){ channel, x, n, NULL, GIVEN_RUN }));
-                if (p->run_hands_locked & bit) arrput(t->sends, ((Send){ channel, x, n, NULL, GIVEN_RUN_LOCKED }));
-                if (p->caught_hands & bit) arrput(t->sends, ((Send){ channel, x, n, NULL, GIVEN_CAUGHT }));
-                if (p->caught_hands_locked & bit) arrput(t->sends, ((Send){ channel, x, n, NULL, GIVEN_CAUGHT_LOCKED }));
+                /* (one function value: the most that it does) */
+                const int how = p->run_hands & bit ? GIVEN_RUN : p->run_hands_locked & bit ? GIVEN_RUN_LOCKED
+                                : p->caught_hands & bit ? GIVEN_CAUGHT
+                                : p->caught_hands_locked & bit ? GIVEN_CAUGHT_LOCKED : GIVEN_ITSELF;
+                if (how != GIVEN_ITSELF) arrput(t->sends, ((Send){ channel, x, n, NULL, how }));
                 continue;
             }
             if (p && (p->run_hands & slot_bit(c->args[to].slot))) give_how(t, into, c->args[from].expr, false, GIVEN_RUN);
@@ -702,6 +741,7 @@ static void read_left(Iron_Tensors *t, const Iron_Node *n, const Call *c) {
             const int how = form == 0 ? GIVEN_ITSELF : form == 1 ? GIVEN_RUN : GIVEN_CAUGHT;
             for (ptrdiff_t i = 0; slots && i < count; i++) {
                 if (!(slots & slot_bit(c->args[i].slot))) continue;
+                if (form == 2 && (to->gets_run & slot_bit(c->args[i].slot))) continue;
                 if (channel) arrput(t->sends, ((Send){ to->decl, c->args[i].expr, n, NULL, how }));
                 else if (form) give_how(t, to->decl, c->args[i].expr, true, how);
                 else give_as(t, to->decl, c->args[i].expr, to->name, true, true);
@@ -890,6 +930,8 @@ typedef struct {
     Way              way;
     bool             itself;  /* not what was put in it */
     bool             graph;   /* everything it was computed from, too */
+    bool             unsaved; /* by an operator that keeps no number for `backward` */
+    bool             numbers; /* past a cut of the graph */
     bool             layers;  /* say which layers change when they are run */
     int              in_lambda;
     const Iron_Node *init_of; /* in the initial value of this global */
@@ -904,7 +946,6 @@ static uint64_t text_hash(const char *s) {
     return h;
 }
 
-static bool is_global(const Iron_Node *d);
 static bool is_loop(const Iron_Node *n) { return n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_WHILE; }
 
 static const Iron_Node *loop_around(Iron_Tensors *t, const Iron_Node *n) {
@@ -922,11 +963,12 @@ static bool is_within(Iron_Tensors *t, const Iron_Node *n, const Iron_Node *oute
 static bool same_way(const Way *a, const Way *b) {
     return a->lock.root == b->lock.root && a->lock.path == b->lock.path && a->lock.read == b->lock.read &&
            a->loose == b->loose && a->done == b->done && a->turn == b->turn && a->nth == b->nth && a->list == b->list && a->side == b->side &&
-           a->run == b->run && a->layer == b->layer && a->caught == b->caught && a->grad == b->grad && a->seen == b->seen && a->each == b->each;
+           a->run == b->run && a->layer == b->layer && a->caught == b->caught && a->grad == b->grad && a->seen == b->seen && a->numbers == b->numbers && a->each == b->each;
 }
 
 static void add_from(Origins *o, FromKind kind, const Iron_Node *node, const char *name) {
     From f = { kind, node, name, o->way };
+    f.way.numbers = o->numbers;
     if (o->init_of && kind != FROM_GLOBAL && kind != FROM_CHANNEL) {
         /* (what a global was made as is the global's) */
         f.kind = FROM_GLOBAL;
@@ -975,6 +1017,7 @@ static bool first_time(Origins *o, const Iron_Node *n, const char *name) {
     m.key.way.caught = o->way.caught;
     m.key.way.grad = o->way.grad;
     m.key.way.seen = o->way.seen;
+    m.key.way.numbers = o->numbers || !o->graph;
     m.key.way.each = o->way.each;
     if (hmgeti(o->met, m.key) >= 0) return false;
     hmputs(o->met, m);
@@ -1167,7 +1210,7 @@ static void in_lock(Way *way, bool known, const Lock *lock) {
     else way->loose = true;
 }
 
-typedef struct { Iron_Tensors *t; bool collect; } GuardWalk;
+typedef struct { Iron_Tensors *t; bool collect, on; } GuardWalk;
 
 static bool guard_visit(Iron_Visitor *v, Iron_Node *n) {
     GuardWalk *w = v->ctx;
@@ -1175,7 +1218,12 @@ static bool guard_visit(Iron_Visitor *v, Iron_Node *n) {
     if (w->collect) {
         const Iron_Node *init = n->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)n)->init : NULL;
         const Iron_Type *type = init ? type_of(init) : NULL;
-        if (is_named(type, "MlNoGradGuard") || is_named(type, "MlInferenceModeGuard")) arrput(t->no_grad, (const Iron_Node *)n);
+        const bool plain = init && init->kind == IRON_NODE_METHOD_CALL && !((const Iron_MethodCallExpr *)init)->arg_count;
+        const bool kept = init && ((const Iron_ValDecl *)n)->name && strcmp(((const Iron_ValDecl *)n)->name, "_") != 0;
+        if (plain && kept && (is_named(type, "MlNoGradGuard") || is_named(type, "MlInferenceModeGuard")))
+            arrput(t->no_grad, (const Iron_Node *)n);
+        /* (one that may turn them on again) */
+        else if (is_named(type, "MlGradModeGuard") || is_named(type, "MlInferenceModeGuard")) w->on = true;
         return true;
     }
     /* (one that is named again may end earlier) */
@@ -1190,10 +1238,11 @@ static bool guard_visit(Iron_Visitor *v, Iron_Node *n) {
 static bool gradients_off(Iron_Tensors *t, const Iron_Node *n) {
     if (!t->guards) {
         t->guards = true;
-        GuardWalk w = { t, true };
+        GuardWalk w = { t, true, false };
         Iron_Visitor v = { &w, guard_visit, NULL };
         iron_ast_walk((Iron_Node *)t->decl, &v);
         w.collect = false;
+        if (w.on) arrsetlen(t->no_grad, 0);
         if (arrlen(t->no_grad)) iron_ast_walk((Iron_Node *)t->decl, &v);
     }
     if (!arrlen(t->no_grad)) return false;
@@ -1216,6 +1265,7 @@ static void run_origins(Origins *o, const Iron_Node *x, int how, const Iron_Node
         in_lock(&o->way, lock_in(o->t, x, &lock), &lock);
     else if (locked && !o->way.lock.root)
         o->way.lock = (Lock){ maker, 0, false };   /* a lock that the function made around it: one for each call */
+    if (!locked) o->way.side = SIDE_ANY;           /* (it holds it, wherever it is kept itself) */
     if (how == GIVEN_CAUGHT || how == GIVEN_CAUGHT_LOCKED) o->way.caught = true;
     else o->way.run = true;
     origins(o, x);
@@ -1477,19 +1527,57 @@ static bool is_updating(Iron_Tensors *t, const Iron_Type *type) {
 }
 
 static void hidden_global(Origins *o, const Iron_BorrowGlobal *g);
+static void graph_of_args(Origins *o, const Call *c);
 
 /* What the value was computed from: every tensor that went into the call, or
  * those that its function names. */
 static void graph_origins(Origins *o, const Iron_Node *n, const Call *c) {
     const Way way = o->way;
     add_from(o, FROM_CALL, n, NULL);
-    if ((c->decl && cuts_graph(c->decl)) || gradients_off(o->t, n)) return;
+    const bool off = gradients_off(o->t, n);
+    if (off || (c->decl && cuts_graph(c->decl))) {
+        /* What it gives back of its arguments: with the graph that has, or as
+         * the numbers that a later operator keeps for `backward`. */
+        const uint64_t back = c->makes && c->s ? slot_bit(iron_borrow_summary_self_slot(c->s))
+                                               : IRON_BORROW_HANDS_RESULT | IRON_BORROW_HANDS_IN_RESULT | IRON_BORROW_HANDS_OUT_OF;
+        const bool library = c->decl && iron_origin_is_standard(c->decl->span.filename);
+        if (library && o->unsaved) return;
+        o->graph = !library;
+        const bool numbers = o->numbers;
+        o->numbers = library;
+        if (c->runs && c->runs->kind == IRON_NODE_LAMBDA && first_time(o, c->runs, "()")) given_origins(o, c->runs, NULL);
+        for (ptrdiff_t i = 0; i < arrlen(c->args); i++) {
+            if (c->told ? c->args[i].p && (c->args[i].p->hands & back) : !c->by_value) origins(o, c->args[i].expr);
+            o->way = way;
+        }
+        o->graph = true;
+        o->numbers = numbers;
+        return;
+    }
+    const bool unsaved = o->unsaved;
+    if (!says_graph(c)) o->unsaved = c->decl && saves_nothing(c->decl);
+    graph_of_args(o, c);
+    o->unsaved = unsaved;
+}
+
+static void graph_of_args(Origins *o, const Call *c) {
+    const Way way = o->way;
+    const bool unsaved = o->unsaved;
     const bool says = says_graph(c);
     const uint64_t out = c->makes && c->s ? slot_bit(iron_borrow_summary_self_slot(c->s)) : IRON_BORROW_HANDS_IN_RESULT;
     for (ptrdiff_t i = 0; i < arrlen(c->args); i++) {
         if (says && !c->args[i].p) continue;
-        if (says && !(c->args[i].p->graph_hands & out)) continue;
+        const bool back = says && (c->args[i].p->hands & (c->makes ? out : IRON_BORROW_HANDS_RESULT | IRON_BORROW_HANDS_IN_RESULT |
+                                                                           IRON_BORROW_HANDS_OUT_OF));
+        const bool computed = !says || (c->args[i].p->graph_hands & out);
+        if (!computed && !(back && !unsaved)) continue;
+        /* (what it only gives back is kept by nothing in it; and without its
+         * graph it is the numbers alone) */
+        if (says) o->unsaved = unsaved && back;
+        o->graph = computed;
         origins(o, c->args[i].expr);
+        o->graph = true;
+        o->unsaved = unsaved;
         o->way = way;
     }
     if (says) {
@@ -1911,7 +1999,7 @@ static bool value_changes_given(Iron_Tensors *t, const Iron_Node *e, From **from
         if (init) yes = value_changes_given(t, init, &inner);
         arrfree(inner);
         for (ptrdiff_t k = 0; (*from)[i].kind == FROM_CHANNEL && !yes && k < arrlen(t->sends); k++) {
-            if (!one_channel((*from)[i].node, t->sends[k].channel)) continue;
+            if (!one_channel(t, (*from)[i].node, t->sends[k].channel)) continue;
             yes = value_changes_given(t, t->sends[k].value, &inner);
             arrfree(inner);
         }
@@ -1930,7 +2018,7 @@ static void run_uses(Iron_Tensors *t, const Iron_Node *e, const Iron_Node *at, i
     const bool layers = !type || type->kind != IRON_TYPE_FUNC;
     const Iron_Node **values = NULL;
     From *from = values_in(t, e, layers, &values);
-    if (is_channels(type_of(e)) && !is_sync(type_of(e), NULL)) arrput(from, ((From){ .kind = FROM_CHANNEL, .node = channel_of(e) }));
+    if (is_channels(type_of(e))) arrput(from, ((From){ .kind = FROM_CHANNEL, .node = channel_of(e) }));
     for (ptrdiff_t i = 0; depth < 32 && i < arrlen(values); i++) {
         const ptrdiff_t before = arrlen(*uses);
         if (values[i]->kind == IRON_NODE_LAMBDA) (void)function_uses(t, values[i], at, depth, uses);
@@ -2047,7 +2135,7 @@ static void behind_uses(Iron_Tensors *t, const Iron_Node *at, const Iron_Node *e
         if (!(behind_it >> bit & 1u)) continue;
         const bool held = bit < 2, open = bit >= 4, write = bit & 1;
         From *from = origins_side(t, e, NULL, false, open ? SIDE_OPEN : SIDE_IN);
-        if (!open && !held && is_channels(type_of(e)) && !is_sync(type_of(e), NULL))
+        if (!open && !held && is_channels(type_of(e)))
             arrput(from, ((From){ .kind = FROM_CHANNEL, .node = channel_of(e) }));
         for (ptrdiff_t i = 0; i < arrlen(from); i++) {
             if (from[i].way.lock.root || open) continue;
@@ -2299,13 +2387,21 @@ static bool made_in_turn(Iron_Tensors *t, const From *f, const Iron_Node *loop) 
 static void run_uses(Iron_Tensors *t, const Iron_Node *e, const Iron_Node *at, int depth, Iron_TensorUse **uses);
 
 static bool made_in_turn(Iron_Tensors *t, const From *f, const Iron_Node *loop);
+static From *values_in(Iron_Tensors *t, const Iron_Node *e, bool layers, const Iron_Node ***values);
 
-/* Made in a lambda: two runs of it make two. */
-static bool made_by_run(Iron_Tensors *t, const From *f) {
+/* Made in the lambda that `value` is: two runs of it make two. */
+static bool made_by_run(Iron_Tensors *t, const From *f, const Iron_Node *value) {
     if (f->kind != FROM_CALL || f->way.kept) return false;
-    for (const Iron_Node *n = f->node; n; n = hmget(t->parent, n))
-        if (n->kind == IRON_NODE_LAMBDA) return true;
-    return false;
+    const Iron_Node *lambda = f->node;
+    while (lambda && lambda->kind != IRON_NODE_LAMBDA) lambda = hmget(t->parent, lambda);
+    if (!lambda) return false;
+    const Iron_Node **values = NULL;
+    From *from = values_in(t, value, true, &values);
+    bool yes = false;
+    for (ptrdiff_t i = 0; !yes && i < arrlen(values); i++) yes = values[i] == lambda;
+    arrfree(from);
+    arrfree(values);
+    return yes;
 }
 
 /* Has each turn of the loop another one? It made it, or picks it from a list. */
@@ -2348,6 +2444,14 @@ static bool changes_it(Iron_Tensors *t, const Send *s, const From *made, bool wr
     return yes;
 }
 
+/* `c.send(m())` and `c.send(m())`: what the lambda `m` made is made anew for
+ * each of the two. */
+static bool made_by_each(Iron_Tensors *t, const From *f, const Send *x, const Send *y) {
+    if (x->at == y->at || f->kind != FROM_CALL || f->way.kept || !x->value || x->value->kind != IRON_NODE_CALL) return false;
+    const Iron_Node *lambda = lambda_of(((const Iron_CallExpr *)x->value)->callee);
+    return lambda && lambda->kind == IRON_NODE_LAMBDA && is_within(t, f->node, lambda);
+}
+
 /* Two receivers run what was sent at `x` and at `y`: may one change what the
  * other uses? `loop`: they are two turns of it. */
 static bool run_clash(Iron_Tensors *t, const Send *x, const Send *y, const Iron_Node *loop) {
@@ -2358,7 +2462,8 @@ static bool run_clash(Iron_Tensors *t, const Send *x, const Send *y, const Iron_
             const From *fa = a[i].from, *fb = b[k].from;
             for (ptrdiff_t p = 0; (a[i].write || b[k].write) && !yes && p < arrlen(fa); p++)
                 for (ptrdiff_t q = 0; !yes && q < arrlen(fb); q++)
-                    yes = same_from(&fa[p], &fb[q]) && fa[p].kind != FROM_CHANNEL && !made_by_run(t, &fa[p]) && !orders(t, &fa[p], &fb[q], loop) &&
+                    yes = same_from(&fa[p], &fb[q]) && fa[p].kind != FROM_CHANNEL && !made_by_run(t, &fa[p], x->value) &&
+                          !made_by_each(t, &fa[p], x, y) && !orders(t, &fa[p], &fb[q], loop) &&
                           !(loop && turn_has_own(t, &fa[p], loop));
         }
     iron_tensors_uses_free(a);
@@ -2371,7 +2476,7 @@ static bool after_send(Iron_Tensors *t, const From *made, const From *channel, c
     read_sends(t);
     for (ptrdiff_t i = 0; i < arrlen(t->sends); i++) {
         const Send *s = &t->sends[i];
-        if (!one_channel(channel->node, s->channel)) continue;
+        if (!one_channel(t, channel->node, s->channel)) continue;
         for (ptrdiff_t k = 0; k < arrlen(s->from); k++) {
             if (!same_from(&s->from[k], made)) continue;
             if ((channel->way.run || channel->way.caught) && !changes_it(t, s, made, channel->way.run)) continue;
@@ -2397,13 +2502,14 @@ static bool sent_twice(Iron_Tensors *t, const From *a, const From *b) {
     read_sends(t);
     for (ptrdiff_t i = 0; i < arrlen(t->sends); i++) {
         const Send *x = &t->sends[i];
-        if (a->node && !(x->channel && one_channel(x->channel, a->node))) continue;
+        if (a->node && !(x->channel && one_channel(t, x->channel, a->node))) continue;
         for (ptrdiff_t k = 0; k < arrlen(t->sends); k++) {
             const Send *y = &t->sends[k];
-            if (b->node && !(y->channel && one_channel(y->channel, b->node))) continue;
+            if (b->node && !(y->channel && one_channel(t, y->channel, b->node))) continue;
             if ((a->way.run || a->way.caught) && (b->way.run || b->way.caught)) {
                 /* Both run it. */
                 if (i != k) {
+                    if (x->at == y->at && x->value == y->value) continue;   /* (said twice of one) */
                     if (!either_or(t, x->at, y->at) && run_clash(t, x, y, NULL)) return true;
                     continue;
                 }
@@ -3097,7 +3203,7 @@ static void tell_values(Found *f, const Iron_Node *e, uint64_t to, uint32_t *gai
     const Iron_Node **values = NULL;
     From *all = values_in(f->t, e, true, &values);
     for (ptrdiff_t i = 0; i < arrlen(all); i++)
-        if ((all[i].way.caught && (all[i].way.lock.root || !has_sides(f->t, &all[i]))) || is_function(&all[i]))
+        if ((all[i].way.caught && !all[i].way.seen && (all[i].way.lock.root || !has_sides(f->t, &all[i]))) || is_function(&all[i]))
             tell_caught(f, &all[i], to);
     for (ptrdiff_t i = arrlen(all) - 1; i >= 0; i--)
         if (!all[i].way.run && !(all[i].way.layer && all[i].kind == FROM_CALL)) arrdel(all, i);
@@ -3214,6 +3320,8 @@ static void tell_graph_of(Found *f, const Iron_Node *e, uint64_t to) {
     hmfree(o.met);
     for (ptrdiff_t i = 0; i < arrlen(o.found); i++) {
         const int at = slot_from(f->params, &o.found[i]);
+        /* (`hands` says what is given back without its graph) */
+        if (at >= 0 && o.found[i].way.numbers && f->own->params[f->params[at].slot].hands) continue;
         if (at >= 0) {
             if (to != slot_bit(f->params[at].slot))
                 f->changed |= grown64(&f->own->params[f->params[at].slot].graph_hands, to);
@@ -3297,7 +3405,7 @@ static void tell_gets_run(Found *f, const Iron_Node *global, const Send *s) {
 /* What it puts in the lock of a global, or sends on its channel. */
 static void tell_gets(Found *f, const Iron_Node *global, const From *from) {
     for (ptrdiff_t k = 0; k < arrlen(from); k++) {
-        const int at = slot_from(f->params, &from[k]);
+        const int at = from[k].way.run || from[k].way.caught ? -1 : slot_from(f->params, &from[k]);
         if (at >= 0) tell_global(f, global, NULL, (Iron_BorrowGlobal){ .gets = slot_bit(f->params[at].slot) });
     }
 }
@@ -3345,7 +3453,8 @@ bool iron_tensors_infer(Iron_Tensors *t, Iron_BorrowSummary *own, Iron_Arena *ar
             tell_values(&f, t->sends[i].value, slot_bit(f.params[q].slot), &gains);
         }
         for (ptrdiff_t k = 0; q >= 0 && t->sends[i].how == GIVEN_ITSELF && k < arrlen(t->sends[i].from); k++) {
-            const int at = slot_from(f.params, &t->sends[i].from[k]);
+            const From *x = &t->sends[i].from[k];
+            const int at = (x->way.run || x->way.caught) && !is_function(x) ? -1 : slot_from(f.params, x);
             if (at >= 0 && at != q)
                 f.changed |= grown64(&own->params[f.params[at].slot].behind_hands, slot_bit(f.params[q].slot));
         }
@@ -3359,6 +3468,14 @@ bool iron_tensors_infer(Iron_Tensors *t, Iron_BorrowSummary *own, Iron_Arena *ar
 
 /* Would the two be of one storage if the caller gave the function one that
  * makes them so? Then its summary asks the caller for another. */
+static bool turns_end(Iron_Tensors *t, const Iron_Node *start, const Iron_Node *loop) {
+    /* (the tasks of one run of `loop` are over before the next run of it) */
+    const Iron_Node *outer = loop_around(t, loop), *block = NULL;
+    Handle h;
+    if (!outer || start == loop) return true;
+    return start->kind == IRON_NODE_SPAWN && handle_ends(t, start, &block, &h) && block && is_within(t, block, outer);
+}
+
 static void assume(Found *f, const Iron_TensorUse *a, const Iron_TensorUse *b, const Iron_Node *start, const Iron_Node *loop) {
     const From *fa = a->from, *fb = b->from;
     for (ptrdiff_t i = 0; i < arrlen(fa); i++) {
@@ -3378,10 +3495,15 @@ static void assume(Found *f, const Iron_TensorUse *a, const Iron_TensorUse *b, c
     Iron_TensorUse w = *a;
     w.write = true;
     if (!uses_clash(f->t, &w, b, start, loop)) return;
-    /* When each turn picks another element, only a list with one twice does it. */
-    bool each = loop != NULL;
-    for (ptrdiff_t i = 0; each && i < arrlen(fa); i++) each = fa[i].way.each == loop && fa[i].kind == FROM_PARAM;
-    for (ptrdiff_t i = 0; each && i < arrlen(fb); i++) each = fb[i].way.each == loop && fb[i].kind == FROM_PARAM && fb[i].node == fa[0].node;
+    /* Two parameters, or two elements of a list, are one only for some callers. */
+    const bool turns = loop && turns_end(f->t, start, loop);
+    bool each = true;
+    for (ptrdiff_t i = 0; each && i < arrlen(fa); i++)
+        for (ptrdiff_t k = 0; each && k < arrlen(fb); k++) {
+            if (!may_be_one(f->t, &fa[i], a->at, &fb[k], b->at, start, loop)) continue;
+            each = fa[i].kind == FROM_PARAM && fb[k].kind == FROM_PARAM &&
+                   (fa[i].node != fb[k].node || (turns && fa[i].way.each == loop && fb[k].way.each == loop));
+        }
     From *from = NULL;
     (void)value_changes_given(f->t, a->given_to, &from);
     for (ptrdiff_t i = 0; i < arrlen(from); i++) {
@@ -3422,6 +3544,115 @@ static bool at_once(Iron_Tensors *t, const Iron_TensorUse *a, const Iron_TensorU
     return false;
 }
 
+/* Is each element of the list `e` a tensor of its own? */
+static bool elements_apart(Iron_Tensors *t, const Iron_Node *e, int depth) {
+    if (!e || depth > 8) return false;
+    if (e->kind == IRON_NODE_IDENT) return list_apart(t, decl_of(e), type_of(e));
+    if (e->kind == IRON_NODE_FIELD_ACCESS) return elements_apart(t, part_of(t, (const Iron_FieldAccess *)e, false), depth + 1);
+    if (e->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+        return mc->method && strcmp(mc->method, "copy") == 0 && elements_apart(t, mc->object, depth + 1);
+    }
+    if (e->kind != IRON_NODE_ARRAY_LIT) return false;
+    const Iron_ArrayLit *l = (const Iron_ArrayLit *)e;
+    const Iron_Node **made = NULL;
+    bool apart = true;
+    for (int i = 0; apart && i < l->element_count; i++) {
+        From *from = origins_of(t, l->elements[i]);
+        const ptrdiff_t before = arrlen(made);
+        for (ptrdiff_t k = 0; apart && k < arrlen(from); k++) {
+            apart = from[k].kind == FROM_CALL && !from[k].way.list && !from[k].way.turn;
+            for (ptrdiff_t m = 0; apart && m < before; m++) apart = made[m] != from[k].node;
+            arrput(made, from[k].node);
+        }
+        arrfree(from);
+    }
+    arrfree(made);
+    return apart;
+}
+
+/* A list, or an object with one, that this function was given as it is. */
+static bool is_param_list(Iron_Tensors *t, const Iron_Node *e) {
+    while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_METHOD_CALL)) {
+        const Iron_MethodCallExpr *mc = e->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)e : NULL;
+        if (mc && !(mc->method && strcmp(mc->method, "copy") == 0)) return false;
+        e = mc ? mc->object : ((const Iron_FieldAccess *)e)->object;
+    }
+    const Iron_Node *d = decl_of(e);
+    if (!d || hmgeti(t->assigned, d) >= 0) return false;
+    if (d == t->decl || own_param(t, d)) return true;
+    /* (`val us = ws.copy()`) */
+    return d->kind == IRON_NODE_VAL_DECL && !is_global(d) && init_of(d) && is_param_list(t, init_of(d));
+}
+
+/* Has an object of the type a list of tensors? */
+static bool lists_in(Iron_Tensors *t, const Iron_Type *type, int depth) {
+    if (type && type->kind == IRON_TYPE_NULLABLE) type = type->nullable.inner;
+    type = behind(type);
+    if (!type || depth > 4 || type->kind != IRON_TYPE_OBJECT || !type->object.decl || iron_sync_type(type) ||
+        iron_origin_is_standard(type->object.decl->span.filename))
+        return false;
+    for (int i = 0; i < type->object.decl->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)type->object.decl->fields[i];
+        if (f && holds(t, f->resolved_type) && (list_depth(f->resolved_type) || lists_in(t, f->resolved_type, depth + 1))) return true;
+    }
+    return false;
+}
+
+/* `val b = Batch([w, x])`: is each element of the lists in `b` another tensor? */
+static bool parts_apart(Iron_Tensors *t, const Iron_Node *e) {
+    const Iron_Node *d = decl_of(e);
+    if (d) e = d->kind == IRON_NODE_VAL_DECL && hmgeti(t->assigned, d) < 0 && !is_global(d) ? init_of(d) : NULL;
+    if (e && e->kind == IRON_NODE_RC) e = ((const Iron_RcExpr *)e)->inner;
+    if (!e || !is_call(e)) return false;
+    Call c;
+    call_of(t, e, &c);
+    bool apart = c.makes;
+    for (ptrdiff_t i = 0; apart && i < arrlen(c.args); i++) {
+        const Iron_Type *type = type_of(c.args[i].expr);
+        if (!holds(t, type)) continue;
+        if (list_depth(type)) apart = elements_apart(t, c.args[i].expr, 0);
+        else if (lists_in(t, type, 0)) apart = false;
+    }
+    arrfree(c.args);
+    return apart;
+}
+
+/* Is every tensor that the call is given another one? `*given`: when not,
+ * only because parameters of this function may be one. */
+static bool args_apart(Iron_Tensors *t, const Call *c, bool up, bool *given) {
+    bool apart = true, certain = false;
+    for (ptrdiff_t k = 0; k < arrlen(c->args); k++) {
+        const Iron_Type *type = type_of(c->args[k].expr);
+        if (!holds(t, type) || (type && type->kind == IRON_TYPE_FUNC)) continue;
+        From *a = origins_of(t, c->args[k].expr);
+        if (list_depth(type) && !elements_apart(t, c->args[k].expr, 0)) {
+            bool ours = up && arrlen(a);
+            for (ptrdiff_t i = 0; ours && i < arrlen(a); i++) ours = a[i].kind == FROM_PARAM && !a[i].way.nth;
+            if (!ours || !is_param_list(t, c->args[k].expr)) certain = true;
+            apart = false;
+        } else if (!list_depth(type) && lists_in(t, type, 0) && !parts_apart(t, c->args[k].expr)) {
+            if (!up || !is_param_list(t, c->args[k].expr)) certain = true;
+            apart = false;
+        }
+        for (ptrdiff_t m = k + 1; m < arrlen(c->args); m++) {
+            const Iron_Type *other = type_of(c->args[m].expr);
+            if (!holds(t, other) || (other && other->kind == IRON_TYPE_FUNC)) continue;
+            From *b = origins_of(t, c->args[m].expr);
+            for (ptrdiff_t i = 0; i < arrlen(a); i++)
+                for (ptrdiff_t j = 0; j < arrlen(b); j++) {
+                    if (same_from(&a[i], &b[j])) certain = true;
+                    else if (a[i].kind == FROM_CALL || b[j].kind == FROM_CALL) continue;
+                    apart = false;
+                }
+            arrfree(b);
+        }
+        arrfree(a);
+    }
+    *given = !apart && !certain;
+    return apart;
+}
+
 /* What the call `n` needs of its arguments: does one of them break it
  * (`d`)? And what of it is up to the caller of this function (`f`)? */
 static bool demand(Iron_Tensors *t, const Iron_Node *n, Found *f, Iron_TensorDemand *d) {
@@ -3458,35 +3689,32 @@ static bool demand(Iron_Tensors *t, const Iron_Node *n, Found *f, Iron_TensorDem
             arrfree(from);
         }
         if (!broken && (p->behind & IRON_BORROW_TENSOR_READS_EACH)) {
-            const Iron_Node *list = NULL;
-            bool apart = true;
-            for (ptrdiff_t k = 0; k < arrlen(c.args); k++) {
-                if (!list_depth(type_of(c.args[k].expr)) || !holds(t, type_of(c.args[k].expr))) continue;
-                if (list_apart(t, decl_of(c.args[k].expr), type_of(c.args[k].expr))) continue;
-                apart = false;
-                if (!list) list = c.args[k].expr;
-            }
+            bool given = false;    /* (it is up to the caller of this function) */
+            const bool apart = args_apart(t, &c, f != NULL, &given);
             From *from = NULL;
-            broken = !apart && value_changes_given(t, e, &from);
+            broken = !apart && value_changes_given(t, e, &from) && !(f && given);
             if (broken) d->what = IRON_DEMAND_READS_GIVEN;
             for (ptrdiff_t k = 0; !apart && f && k < arrlen(from); k++) {
                 const int at = slot_from(f->params, &from[k]);
                 if (at >= 0)
                     f->changed |= grown32(&f->own->params[f->params[at].slot].behind,
-                                          own_param(t, decl_of(list) ? decl_of(list) : t->decl) ? IRON_BORROW_TENSOR_READS_EACH
-                                                                                                 : IRON_BORROW_TENSOR_READS_GIVEN);
+                                          given ? IRON_BORROW_TENSOR_READS_EACH : IRON_BORROW_TENSOR_READS_GIVEN);
             }
             arrfree(from);
         }
         if (broken || !(p->beside || globals)) continue;
         Iron_TensorUse *run = NULL;
         used_nothing(t);
+        /* (what it does with what it is given: READS_GIVEN) */
+        const Iron_Node *asked = t->asked, *lambda = lambda_of(e);
+        if (lambda && lambda->kind == IRON_NODE_LAMBDA) t->asked = lambda;
         run_uses(t, e, n, 1, &run);
+        t->asked = asked;
         Iron_TensorUse *runs = NULL;    /* two runs of it */
         for (ptrdiff_t k = 0; k < arrlen(run); k++) {
             From *from = NULL;
             for (ptrdiff_t m = 0; m < arrlen(run[k].from); m++)
-                if (!made_by_run(t, &((const From *)run[k].from)[m])) arrput(from, ((const From *)run[k].from)[m]);
+                if (!made_by_run(t, &((const From *)run[k].from)[m], e)) arrput(from, ((const From *)run[k].from)[m]);
             Iron_TensorUse u = run[k];
             u.from = from;
             if (arrlen(from)) arrput(runs, u);

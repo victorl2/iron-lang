@@ -12,8 +12,8 @@ and refused by another: `MlFunctional` keeps a function that is not
 programs are correct and refused by this rule, which does not see what keeps
 the two apart; the test fails when one is accepted, so that the mark goes.
 
-More programs stand in tensor_threads_shapes.txt, tensor_threads_hidden.txt and
-tensor_threads_more.txt.
+More programs stand in tensor_threads_shapes.txt, tensor_threads_hidden.txt,
+tensor_threads_more.txt and tensor_threads_handed.txt.
 
 usage: tensor_threads.py IRONC [--part K/N] [NAME...]
 """
@@ -415,6 +415,7 @@ def read_shapes(file):
 read_shapes("tensor_threads_shapes.txt")
 read_shapes("tensor_threads_hidden.txt")
 read_shapes("tensor_threads_more.txt")
+read_shapes("tensor_threads_handed.txt")
 
 
 def program(name):
