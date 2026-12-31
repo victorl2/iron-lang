@@ -442,6 +442,11 @@ IronMlStatus iron_ml_optimizer_add_param_group(IronMlOptimizer *o, IronMlTensor 
                                                char **message) {
     return checked(message, [&] {
         require(o);
+        // LibTorch checks this in the constructor and asserts it in every
+        // step, but its add_param_group does not look, and a group cannot
+        // be taken out again.
+        if (o->kind == IRON_ML_OPTIM_LBFGS)
+            throw ArgumentError{"LBFGS takes one parameter group, the one it was made with"};
         std::vector<at::Tensor> ps = tensor_list(params, n);
         // A parameter already in a group would be stepped once for each
         // group it is in. LibTorch's C++ optimizers do not look; PyTorch's
