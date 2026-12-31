@@ -840,6 +840,19 @@ void emit_drop_lvalue(Iron_StrBuf *sb, int ind, EmitCtx *ctx, Iron_Type *t, cons
     }
 }
 
+static bool type_is_box(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+           strcmp(t->object.decl->name, "Box") == 0 && t->object.elem;
+}
+
+/* End the `Box` in `lv`: its value and the cell it is in. One that was given
+ * back already (`b.free()`) is empty. */
+static void emit_box_end(Iron_StrBuf *sb, int ind, EmitCtx *ctx, Iron_Type *t, const char *lv) {
+    emit_ensure_box(ctx, t->object.elem);
+    emit_indent(sb, ind);
+    iron_strbuf_appendf(sb, "%s_free(&%s);\n", emit_type_to_c(t, ctx), lv);
+}
+
 /* End the value in `lv` (a C lvalue of type `t`) that owns what it holds:
  * emit_drop_lvalue and the kinds it leaves to the `$drop` glue of a slot
  * (a String, a function value, a `shared` or `weak` handle, a list). */
@@ -16754,12 +16767,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (n > 0 && (size_t)n < sizeof(drop_fn_name_buf)) {
                 drop_fn_arg = drop_fn_name_buf;
             }
-        } else if (!od && instr->type && instr->type->kind == IRON_TYPE_RC &&
-                   instr->type->rc.inner) {
+        } else if (instr->type && instr->type->kind == IRON_TYPE_RC && instr->type->rc.inner &&
+                   (!od || type_is_box(instr->type->rc.inner))) {
             /* `shared x` of an interface value, an enum, a tuple, an
-             * optional, a string: the last reference drops the value the cell
-             * holds, as a binding's scope exit would (#1280: the cell took
-             * a copy and never let it go). */
+             * optional, a string, a function value (#3045) or a `Box`
+             * (#3370): the last reference drops the value the cell holds, as
+             * a binding's scope exit would (#1280: the cell took a copy and
+             * never let it go). */
             Iron_Type *in = instr->type->rc.inner;
             const char *esc = emit_elem_c_escaped(ctx, in);
             char lv[320];
@@ -16773,6 +16787,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     Iron_StrBuf body = iron_strbuf_create(128);
                     if (in->kind == IRON_TYPE_STRING)
                         iron_strbuf_appendf(&body, "    iron_string_release(&%s);\n", lv);
+                    else if (in->kind == IRON_TYPE_FUNC)
+                        iron_strbuf_appendf(&body, "    iron_closure_release(%s);\n", lv);
+                    else if (type_is_box(in))
+                        emit_box_end(&body, 1, ctx, in, lv);
                     else
                         emit_drop_lvalue(&body, 1, ctx, in, lv);
                     char *key = iron_arena_strdup(ctx->arena, drop_fn_name_buf, (size_t)n);
@@ -17026,7 +17044,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         struct Iron_ObjectDecl *od = (vt && vt->kind == IRON_TYPE_OBJECT) ? vt->object.decl : NULL;
         /* The cell is checked before its value is dropped: a second `free`
          * ran the drop on the cell the first one gave back (#2978). */
-        if (od && (iron_type_is_shared_handle(vt) || od_needs_drop(ctx, od))) {
+        if (od && (iron_type_is_shared_handle(vt) || type_is_box(vt) || od_needs_drop(ctx, od))) {
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "iron_heap_free_check(");
             emit_expr_to_buf(sb, instr->free_instr.value, fn, ctx, ctx->current_block_id, 0);
@@ -17056,7 +17074,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             (void)arena_c;
             break;
         }
-        if (od && iron_type_is_shared_handle(vt)) {
+        if (type_is_box(vt)) {
+            /* `heap Box(v)`: the cell holds the only `Box` (#3370). */
+            Iron_StrBuf at = iron_strbuf_create(64);
+            iron_strbuf_appendf(&at, "(*(%s *)(", emit_type_to_c(vt, ctx));
+            emit_expr_to_buf(&at, instr->free_instr.value, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(&at, ").addr)");
+            emit_box_end(sb, ind, ctx, vt, iron_strbuf_get(&at));
+            iron_strbuf_free(&at);
+        } else if (od && iron_type_is_shared_handle(vt)) {
             /* `heap Mutex(v)`: the cell holds the only handle (#1871). */
             Iron_StrBuf at = iron_strbuf_create(64);
             iron_strbuf_appendf(&at, "(*(%s *)(", emit_type_to_c(vt, ctx));
