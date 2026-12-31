@@ -295,7 +295,14 @@ typedef struct {
 
 /* One way to the loop (#4187): what was there then, and what was answered on it.
  * `guessed`: something was asked that has no name, so there may be no such way. */
-typedef struct { Start start; Assumed *assumed; bool guessed; } Path;   /* stb_ds */
+typedef struct { Iron_TurnPinned is; int left; uint64_t *in; } AtPlace;   /* what is there (left_on), and the places that it was calculated from: stb_ds */
+typedef struct {
+    Start      start;
+    Assumed   *assumed;   /* stb_ds */
+    uint64_t **about;     /* stb_ds, beside it: the places of the question; NULL: not told (or none) */
+    bool       guessed;
+    struct { uint64_t key; AtPlace value; } *at;   /* stb_ds: those that were looked up */
+} Path;
 
 /* A lock that was taken. */
 typedef struct {
@@ -448,6 +455,9 @@ typedef struct {
     int                         came;       /* how often this way came to the loop */
     Path                       *from_main, *from_home;   /* stb_ds */
     Path                      **paths;      /* the one that is being filled */
+    struct { uint64_t key; int value; } *on_paths;   /* stb_ds: what came of the answers of two turns (on_some_path) */
+    Write                       aside[2];   /* two writes that were not reported (set_aside) */
+    bool                        withheld;   /* ... there are such */
     bool                        paths_known;
     bool                        main_told, home_told;    /* these are all the ways that there are */
     long long                   turn_count; /* how many turns the loop has; -1: not known */
@@ -7041,7 +7051,13 @@ static void keep_path(Run *r) {
     Path p = { .start = r->start, .guessed = r->guessed };
     r->start = was;
     if (!p.start.known) (void)stop(r);
-    for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++) arrput(p.assumed, r->assumed[i]);
+    for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++) {
+        uint64_t *in = NULL;
+        const Assumed *x = &r->assumed[i];
+        if (!iron_turn_term_places(r->terms, x->ask == ASK_YES ? x->key : x->of, &in)) arrfree(in);
+        arrput(p.assumed, *x);
+        arrput(p.about, in);
+    }
     arrput(*r->paths, p);
     for (ptrdiff_t i = envs; i < arrlen(r->envs); i++) arrfree(r->envs[i].bindings);
     arrsetlen(r->envs, envs);
@@ -8134,6 +8150,10 @@ static void free_paths(Path **all) {
         arrfree(s->twins);
         arrfree(s->stores);
         arrfree((*all)[i].assumed);
+        for (ptrdiff_t k = 0; k < arrlen((*all)[i].about); k++) arrfree((*all)[i].about[k]);
+        arrfree((*all)[i].about);
+        for (ptrdiff_t k = 0; k < hmlen((*all)[i].at); k++) arrfree((*all)[i].at[k].value.in);
+        hmfree((*all)[i].at);
     }
     arrfree(*all);
 }
@@ -8230,7 +8250,7 @@ typedef enum { LEFT_KNOWN, LEFT_AS_IT_WAS, LEFT_UNKNOWN } LeftThere;
 
 /* What is at the place when the way comes to the loop? A parameter, and what it
  * leads to, has what the caller gave when nothing was written there. */
-static LeftThere left_on(Run *r, const Path *p, const Iron_TurnTerm *t, Iron_TurnPinned *is) {
+static LeftThere look_at(Run *r, const Path *p, const Iron_TurnTerm *t, Iron_TurnPinned *is) {
     const Start *s = &p->start;
     if (!t->decl || !t->path || strncmp(t->path, "outer ", 6) != 0) return t->part == IRON_PART_ANY ? LEFT_AS_IT_WAS : LEFT_UNKNOWN;
     for (int env = s->env, k = 0; env >= 0 && k < 16; k++) {
@@ -8281,10 +8301,23 @@ static LeftThere left_on(Run *r, const Path *p, const Iron_TurnTerm *t, Iron_Tur
     return LEFT_AS_IT_WAS;
 }
 
+static const AtPlace *left_on(Run *r, Path *p, uint64_t place) {
+    ptrdiff_t at = hmgeti(p->at, place);
+    if (at < 0) {
+        const Iron_TurnTerm t = hmget(r->terms, place);
+        AtPlace is = { .is = { .key = place } };
+        is.left = look_at(r, p, &t, &is.is);
+        if (is.left != LEFT_UNKNOWN) (void)iron_turn_term_places(r->terms, is.left == LEFT_AS_IT_WAS ? place : is.is.as, &is.in);
+        hmput(p->at, place, is);
+        at = hmgeti(p->at, place);
+    }
+    return &p->at[at].value;
+}
+
 /* Do both turns make their write when the program comes to the loop this way?
  * `home`: the parameters of the function may be any two values that no call makes
  * of one. NEVER is said only when all is told of this way. */
-static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const Path *p, bool home, const Write *a, const Write *b) {
+static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const unsigned *by, Path *p, bool home) {
     typedef struct { uint64_t key; unsigned by; } Base;
     Claims c = *claims;
     Base *base = NULL;     /* stb_ds: what the places were calculated from */
@@ -8294,19 +8327,15 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const Path *p, bool
     uint64_t *lost = NULL;   /* stb_ds: places of which it is not known what is there */
     for (ptrdiff_t i = 0; i < arrlen(claims->places); i++) {
         const Iron_TurnTerm t = hmget(r->terms, claims->places[i]);
-        Iron_TurnPinned is = { .key = claims->places[i] };
-        const LeftThere left = left_on(r, p, &t, &is);
+        const AtPlace *at = left_on(r, p, claims->places[i]);
+        const LeftThere left = (LeftThere)at->left;
         if (left == LEFT_UNKNOWN || (left == LEFT_AS_IT_WAS && !home && t.part != IRON_PART_ANY)) {
             told = false;
             arrput(lost, claims->places[i]);
             continue;
         }
-        const unsigned by = asked_by(r, a, b, claims->places[i]);
-        uint64_t *in = NULL;
-        if (left == LEFT_KNOWN) arrput(pinned, is);
-        (void)iron_turn_term_places(r->terms, left == LEFT_AS_IT_WAS ? is.key : is.as, &in);
-        for (ptrdiff_t k = 0; k < arrlen(in); k++) arrput(base, ((Base){ in[k], by }));
-        arrfree(in);
+        if (left == LEFT_KNOWN) arrput(pinned, at->is);
+        for (ptrdiff_t k = 0; k < arrlen(at->in); k++) arrput(base, ((Base){ at->in[k], by[i] }));
     }
     /* (what is said of the others may never be so all the same: `m[9]`, of a list of eight) */
     const int count = c.count;
@@ -8334,11 +8363,8 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const Path *p, bool
         more = false;
         for (ptrdiff_t i = 0; i < arrlen(p->assumed) && i < PATH_ASKS + 8; i++) {
             const Assumed *x = &p->assumed[i];
-            uint64_t *in = NULL;
-            if (taken[i] || !iron_turn_term_places(r->terms, x->ask == ASK_YES ? x->key : x->of, &in)) {
-                arrfree(in);
-                continue;
-            }
+            const uint64_t *in = p->about[i];
+            if (taken[i] || !in) continue;
             bool about = false;
             for (ptrdiff_t k = 0; k < arrlen(in) && !about; k++)
                 for (ptrdiff_t q = 0; q < arrlen(base) && !about; q++) about = in[k] == base[q].key;
@@ -8347,14 +8373,10 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const Path *p, bool
                 (void)claim_answer(r, &c, x);
                 for (ptrdiff_t k = 0; k < arrlen(in); k++) arrput(base, ((Base){ in[k], 3 }));
             }
-            arrfree(in);
         }
     }
     for (ptrdiff_t i = 0; i < arrlen(p->assumed) && i < PATH_ASKS + 8 && told; i++) {
-        uint64_t *in = NULL;
-        const Assumed *x = &p->assumed[i];
-        if (!taken[i] && (x->mask & c.mask) && !iron_turn_term_places(r->terms, x->ask == ASK_YES ? x->key : x->of, &in)) open = false;   /* (it may say otherwise) */
-        arrfree(in);
+        if (!taken[i] && (p->assumed[i].mask & c.mask) && !p->about[i]) open = false;   /* (it may say otherwise) */
     }
     c.all &= told;
     /* Each number may be there, whatever the others are. */
@@ -8391,21 +8413,39 @@ static Iron_ClaimsMeet on_path(Run *r, const Claims *claims, const Path *p, bool
 /* Is there a way to the loop on which both turns make their write? `never`: it is
  * proved for each that there is that they do not. */
 static bool on_some_path(Run *r, const Claims *c, const Write *a, const Write *b, bool *never) {
-    for (int home = 0; home < 2; home++) {
-        const Path *all = home ? r->from_home : r->from_main;
+    /* (many writes of two turns have the same answers) */
+    uint64_t key = hash_u64(hash_u64(0x70617468, (uint64_t)c->all), c->mask);
+    for (int w = 0; w < 2; w++) {
+        const Write *of = w ? b : a;
+        for (int i = 0; i < of->assumed_count; i++) key = hash_u64(hash_u64(key, of->assumed[i].key), of->assumed[i].value);
+        key = hash_u64(hash_u64(key, of->turns.of), (uint64_t)w);
+    }
+    /* (that there is the later turn says that there is the other one) */
+    key = hash_u64(key, (uint64_t)(a->turns.over > b->turns.over ? a : b)->turns.over);
+    const ptrdiff_t known = hmgeti(r->on_paths, key);
+    if (known >= 0) {
+        const int is = r->on_paths[known].value;
+        if (is == IRON_CLAIMS_NEVER) *never = r->not_ever = true;
+        return is == IRON_CLAIMS_MEET;
+    }
+    unsigned *by = NULL;   /* stb_ds, beside the places */
+    for (ptrdiff_t i = 0; i < arrlen(c->places); i++) arrput(by, asked_by(r, a, b, c->places[i]));
+    Iron_ClaimsMeet meets = IRON_CLAIMS_NOT_TOLD;
+    for (int home = 0; home < 2 && meets == IRON_CLAIMS_NOT_TOLD; home++) {
+        Path *all = home ? r->from_home : r->from_main;
         bool none = arrlen(all) > 0 && (home ? r->home_told : r->main_told);   /* (else the program never comes to the loop) */
-        for (ptrdiff_t i = 0; i < arrlen(all) && r->path_tries > 0; i++) {
-            r->path_tries -= 4;
-            const Iron_ClaimsMeet is = on_path(r, c, &all[i], home, a, b);
-            if (is == IRON_CLAIMS_MEET) return true;
+        for (ptrdiff_t i = 0; i < arrlen(all) && r->path_tries > 0 && meets == IRON_CLAIMS_NOT_TOLD; i++) {
+            r->path_tries -= 4 + 2 * (long long)c->count;
+            const Iron_ClaimsMeet is = on_path(r, c, by, &all[i], home);
+            if (is == IRON_CLAIMS_MEET) meets = is;
             none &= is == IRON_CLAIMS_NEVER;
         }
-        if (none && r->path_tries > 0) {
-            *never = r->not_ever = true;
-            return false;
-        }
+        if (none && r->path_tries > 0) meets = IRON_CLAIMS_NEVER;
     }
-    return false;
+    arrfree(by);
+    if (r->path_tries > 0) hmput(r->on_paths, key, (int)meets);
+    if (meets == IRON_CLAIMS_NEVER) *never = r->not_ever = true;
+    return meets == IRON_CLAIMS_MEET;
 }
 
 /* Does the loop have no more turns than `most`, on any way to it? `t`: what one of
@@ -8433,6 +8473,15 @@ static bool all_followed(Run *r, const Turns *t) {
     return !r->beyond;
 }
 
+/* The two would race if a caller gave other values, and no way to the loop has any
+ * with which they do. Of other writes of these turns that may not be told, and then
+ * the first two that were found stand for them: the finding is only taken back when
+ * all that the turns write was held against each other (Run.proved). */
+static void set_aside(Run *r, const Write *a, const Write *b) {
+    if (!r->withheld) r->aside[0] = *a, r->aside[1] = *b;
+    r->withheld = r->asks_apart = true;
+}
+
 /* Are there values for which both turns make their write, whatever each of them
  * asked about (#4173)? `if x.id == 1`, in turn 0 of the first element and in turn 1
  * of the second. Each place is one that a caller may give any value (any_may_be_given),
@@ -8447,7 +8496,7 @@ static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
     bool never = false;
     if (c.count) meet = on_some_path(r, &c, a, b, &never);
     if (never && !all_followed(r, &a->turns)) never = r->not_ever = false;   /* (a later turn may meet one of these) */
-    for (int known = 1; !never && known >= 0 && c.all && c.count && !meet; known--) {
+    for (int known = 1; known >= 0 && c.all && c.count && !meet; known--) {
         Iron_TurnPinned *pinned = NULL;
         bool open = true;
         Iron_TurnTerm *given = NULL;   /* stb_ds */
@@ -8507,7 +8556,7 @@ static bool share_answers(Run *r, const Write *a, const Write *b) {
     bool first = false, second = false;
     if (possible(r, a, b) &&
         ((within(a, b) && within(b, a)) || (r->deep && agrees(r, a, b, &first) && agrees(r, b, a, &second) && !(first && second))))
-        return !never_so(r, a, b) && !never_on_paths(r, a, b);
+        return !never_so(r, a, b);
     return r->weighs && sum_of_answers(r, a, b);
 }
 
@@ -8554,7 +8603,10 @@ static bool asks_type(const Write *w) {
 static bool both_happen(Run *r, const Write *a, const Write *b) {
     if (asks_type(a) || asks_type(b) || in_doubt(r, a) || in_doubt(r, b)) return false;
     if (strcmp(a->path, a->global_name) == 0) return within(a, b) || within(b, a);
-    return share_answers(r, a, b) && only_whether(r, a) && only_whether(r, b);
+    if (!share_answers(r, a, b) || !only_whether(r, a) || !only_whether(r, b)) return false;
+    const bool never = never_on_paths(r, a, b);
+    if (never) set_aside(r, a, b);
+    return !never;
 }
 
 /* The place as the message has it. */
@@ -8648,8 +8700,8 @@ static bool world_clash(Run *r, long long *values, Write *a, Write *b) {
 }
 
 static void in_every_world(Run *r, long long *values, Iron_TurnClash **out) {
-    Write a, b, one, other;
-    bool any = false;
+    Write a, b, one, other, out_of[2];
+    bool any = false, never = false;   /* `never`: in a world that no way to the loop leads to, `out_of` */
     long long first = 0, second = 0;
     r->worlds = true;
     r->total = r->ways = 0;
@@ -8657,14 +8709,20 @@ static void in_every_world(Run *r, long long *values, Iron_TurnClash **out) {
     do {
         if (!world_clash(r, values, &one, &other)) {
             if (held_nothing(r->world, arrlen(r->world))) continue;
-            any = false;
+            any = never = false;
             break;
         }
-        if (never_so(r, &one, &other) || never_on_paths(r, &one, &other)) continue;   /* (what is answered here is never so where there are two) */
+        if (never_so(r, &one, &other)) continue;   /* (what is answered here is never so where there are two) */
+        if (never_on_paths(r, &one, &other)) {
+            if (!never) out_of[0] = one, out_of[1] = other;
+            never = true;
+            continue;
+        }
         if (!any) a = one, b = other, first = values[a.turn], second = values[b.turn];
         any = true;
     } while (next_world(r));
     if (any) report(r, &a, &b, first, second, out);
+    else if (never) set_aside(r, &out_of[0], &out_of[1]);
     r->worlds = false;
 }
 
@@ -9046,7 +9104,8 @@ static void run_worlds(Run *r, bool reads, Iron_TurnClash **out) {
             if (!sure && strcmp(a->path, a->global_name) == 0) sure = within(a, b) || within(b, a);
             else if (!sure) sure = ended && share_answers(r, a, b) && in_no_other_place(all, &all[i], a->turn, a->path) &&
                                    in_no_other_place(all, &all[i], b->turn, b->path);
-            if (sure && !never_on_paths(r, a, b)) report(r, a, b, values[a->turn], values[b->turn], out);
+            if (sure && never_on_paths(r, a, b)) set_aside(r, a, b);
+            else if (sure) report(r, a, b, values[a->turn], values[b->turn], out);
         }
     for (ptrdiff_t i = 0; i < arrlen(all); i++) {
         for (int t = 0; t < PAIR_TURNS; t++) arrfree(all[i].alone[t]);
@@ -9251,6 +9310,7 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
         r.ended = ended, r.unsaid = unsaid;
         r.told |= r.proved && !arrlen(*out);
     }
+    if (!arrlen(*out) && r.withheld && !r.proved) report(&r, &r.aside[0], &r.aside[1], values[r.aside[0].turn], values[r.aside[1].turn], out);
     free_start(&r);
     r.start = r.was;
     free_start(&r);
@@ -9293,6 +9353,7 @@ bool iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_Program 
     free_paths(&r.from_main);
     free_paths(&r.from_home);
     arrfree(r.answers);
+    hmfree(r.on_paths);
     /* Where a turn asked more than whether there is anything, it may be for an
      * answer that two turns were not taken to share that nothing was found. */
     return r.told || (r.ended && !r.unsaid);

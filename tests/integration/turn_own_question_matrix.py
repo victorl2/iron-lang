@@ -142,7 +142,7 @@ WHOLE["two fields of one object"] = (SPAN + MAIN % "    work(Span(Time.now_ms() 
 for named, how, ask, race in (("a product that wraps", "seed * 6364136223846793005", "if seed > 0 { if h < 0 { val c = b } }", True),
                               ("a sum that wraps", "seed + 9223372036854775807", "if seed > 5 { if h < 0 { val c = b } }", True)):
     WHOLE[named] = ("func work(seed: Int, b: W) {\n    val h = %s\n    for i in range(8) parallel {\n        %s\n    }\n}\n" % (how, ask) +
-                    MAIN % "    work(Time.now_ms() % 1 + 2, W(shared Page()))\n", race)
+                    MAIN % "    work(Time.now_ms() % 9, W(shared Page()))\n", race)
 # Elements that `main` gives, each an id of its own: the names of the functions are those of others too.
 IDS = "    var m: [Int] = []\n    for i in range(8) { m.push(i) }\n"
 ASK = "for x in m parallel {\n        if x == 1 { val c = b }\n    }\n"
