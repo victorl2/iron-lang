@@ -2331,8 +2331,14 @@ written. It is asked with types alone:
 - When such a value is all that can be written
   (`iron_thread_written_by_value`), a function that only reads other fields
   of the object (`m.names[0]`), in its tasks too, is let through
-  (`plainly_read`). A call given the handle, a copy of it or a use of the
-  field itself is not.
+  (`plainly_read`): the local, the parameter or the loop variable that
+  holds the handle is only used to read a place that hides nothing, or is
+  given to a function that does the same with it (three calls deep, the
+  body in view). A task started by such a callee is let through too, since
+  what it reads is never written (`task_reads_plainly`). The verdict then
+  depends on the body of the callee, so the result cache keys on the fact.
+  A copy of the handle, a `var`, a method called on the object and a use
+  of the field itself are not let through.
 - Some types of the standard library keep their state in C behind a number,
   so no field shows it (`native_state`). `Hasher` and `JsonBuffer`
   (`JsonWriter`) count as written. The rest do so only inside a list, a map

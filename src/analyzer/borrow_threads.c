@@ -1979,6 +1979,7 @@ static bool reached_same(const Reached *a, const Reached *b) {
 
 static const Iron_Node *lock_place(const Iron_Node *n);
 static bool param_only_read(const Ctx *c, const Iron_Node *decl, const Iron_Node *param);
+static bool param_plainly_read(const Ctx *c, const Iron_Node *decl, const Iron_Node *param);
 
 /* A value lent to a `*T` parameter stands in the tree as the address of
  * its place: the place itself, or `n`. */
@@ -6101,7 +6102,7 @@ static bool already_e0369(const Ctx *c, const Iron_CaptureEntry *cap) {
     return false;
 }
 
-static bool plainly_read(Ctx *c, const Iron_Symbol *sym);
+static bool plainly_read(Ctx *c, const Iron_Node *body, const Iron_Node *d);
 
 static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *caps, int count) {
     char who[160], why[320], msg[640];
@@ -6141,7 +6142,8 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
                 /* An object that is written only through an interface or a
                  * function value it holds, which this function does not
                  * touch: every use of the handle reads another field. */
-                if (!iron_thread_written_by_value(cap->type) || !plainly_read(c, cap->sym))
+                if (!iron_thread_written_by_value(cap->type) || !cap->sym ||
+                    !plainly_read(c, c->fn->decl, cap->sym->decl_node))
                     other = shared_use(c, task, cap);
                 if (!other) bad = false;
             }
@@ -7546,10 +7548,11 @@ static bool type_hides(const Iron_Type *t, int depth) {
     }
 }
 
-/* Is every use of the local `sym` in the function, in its tasks and closures
- * too, a read of a place of the object that holds no handle and hides nothing
- * (`m.name`, `m.prices[i]`)? Anything else, a copy of the handle, a call given
- * it, a method called on the object, answers no. */
+/* Is every use in `body` of the local, the parameter or the loop variable
+ * `d`, in tasks and closures too, a read of a place of the object that holds
+ * no handle and hides nothing (`m.name`, `m.prices[i]`), or a call of a
+ * function that does the same with it? Anything else, a copy of the handle, a
+ * method called on the object, answers no. */
 static bool plainly_read_visit(Iron_Visitor *v, Iron_Node *n) {
     OnlyRead *o = v->ctx;
     if (o->bad) return false;
@@ -7558,17 +7561,24 @@ static bool plainly_read_visit(Iron_Visitor *v, Iron_Node *n) {
         ((const Iron_Ident *)n)->resolved_sym->decl_node != o->param)
         return true;
     ptrdiff_t i = arrlen(o->parents) - 1;
-    const Iron_Node *child = n;
-    while (i > 0) {
-        const Iron_Node *up = o->parents[i - 1];
+    const Iron_Node *child = n, *up = NULL;
+    for (; i > 0; i--, child = up) {
+        up = o->parents[i - 1];
         if (!(up->kind == IRON_NODE_FIELD_ACCESS && ((const Iron_FieldAccess *)up)->object == child) &&
             !(up->kind == IRON_NODE_INDEX && ((const Iron_IndexExpr *)up)->object == child))
             break;
-        child = up;
-        i--;
+    }
+    if (child == n) {
+        o->bad = true;
+        if (i <= 0 || up->kind != IRON_NODE_CALL) return false;
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)up;
+        CallArgs ca = call_args(o->c->summaries, up);
+        for (int a = 0; ca.decl && a < ce->arg_count && a < ca.count; a++)
+            if (ce->args[a] == n) o->bad = !param_plainly_read(o->c, ca.decl, ca.params[a]);
+        return !o->bad;
     }
     Confine k = { .c = o->c, .parents = o->parents };
-    o->bad = child == n || type_hides(((const Iron_ExprNode *)child)->resolved_type, 0) || !use_confined(&k) ||
+    o->bad = type_hides(((const Iron_ExprNode *)child)->resolved_type, 0) || !use_confined(&k) ||
              handle_use_writes(o->c, o->parents);
     return !o->bad;
 }
@@ -7578,16 +7588,51 @@ static void plainly_read_post(Iron_Visitor *v, Iron_Node *n) {
     if (arrlen(o->parents) && arrlast(o->parents) == n) (void)arrpop(o->parents);
 }
 
-static bool plainly_read(Ctx *c, const Iron_Symbol *sym) {
-    const Iron_Node *d = sym ? sym->decl_node : NULL;
-    if (!d || d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->is_global ||
-        ((const Iron_ValDecl *)d)->binding_count)
+static bool plainly_read(Ctx *c, const Iron_Node *body, const Iron_Node *d) {
+    if (!d || !body) return false;
+    if (d->kind == IRON_NODE_VAL_DECL) {
+        if (((const Iron_ValDecl *)d)->is_global || ((const Iron_ValDecl *)d)->binding_count) return false;
+    } else if (d->kind == IRON_NODE_PARAM) {
+        if (((const Iron_Param *)d)->is_var) return false;
+    } else if (d->kind != IRON_NODE_FOR) {
         return false;
+    }
     OnlyRead o = { .c = c, .param = d };
     Iron_Visitor v = { &o, plainly_read_visit, plainly_read_post };
-    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    iron_ast_walk((Iron_Node *)body, &v);
     arrfree(o.parents);
     return !o.bad;
+}
+
+static bool plainly_read_at(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                            const Iron_Node *param, int depth) {
+    if (!decl || !param || param->kind != IRON_NODE_PARAM || depth > 3 || iron_borrow_decl_is_foreign(decl))
+        return false;
+    const Iron_Type *t = ((const Iron_Param *)param)->resolved_type;
+    if (!t || t->kind != IRON_TYPE_RC || !type_hides(t, 0)) return false;
+    const Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
+                          : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->body
+                          : NULL;
+    Ctx c;
+    memset(&c, 0, sizeof(c));
+    c.summaries = table;
+    c.read_depth = depth;
+    /* The same answer whoever asks: the cache keys on it. */
+    bool on = g_hidden_on;
+    g_hidden_on = false;
+    bool ok = plainly_read(&c, body, param);
+    g_hidden_on = on;
+    ctx_release(&c);
+    return ok;
+}
+
+static bool param_plainly_read(const Ctx *c, const Iron_Node *decl, const Iron_Node *param) {
+    return plainly_read_at(c->summaries, decl, param, c->read_depth + 1);
+}
+
+bool iron_borrow_param_plainly_read(const struct Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                    const Iron_Node *param) {
+    return plainly_read_at(table, decl, param, 1);
 }
 
 static bool only_read_at(const Iron_BorrowSummaries *table, const Iron_Node *decl,

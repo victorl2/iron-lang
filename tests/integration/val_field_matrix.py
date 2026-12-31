@@ -231,6 +231,21 @@ ok('IfaceStatic', PEEK.replace('{\n', '{\n    static func make() -> Self\n', 1) 
 # Neither thread touches the field that hides the counter.
 ok('IfaceBeside', RUNS + 'object M@ {\n    val f: Step@\n    val n: [Int]\n}\n',
    'shared M@(Mut@(1), [3])', 'm.n[0]')
+BESIDE = RUNS + 'object M@ {\n    val f: Step@\n    val n: [Int]\n}\n'
+ok('IfaceBesideCallee', BESIDE + 'func in@(m: shared M@) -> Int {\n    return m.n[0]\n}\n'
+   'func out@(m: shared M@) -> Int {\n    return in@(m) + 1\n}\n', 'shared M@(Mut@(1), [3])', 'out@(m)')
+# The function that starts the task is the callee: `two` reads the other field
+# in both threads; when it runs the value instead, two callers of it race.
+STARTS = ('func %s@(m: shared M@) -> Int {\n    val t = spawn("w") {\n        var n = 0\n'
+          '        for i in range(2000) {\n            n += %s\n        }\n        return n\n    }\n'
+          '    var k = 0\n    for i in range(2000) {\n        k += %s\n    }\n    return k + await t\n}\n')
+ok('IfaceBesideStarts', BESIDE + STARTS % ('two', 'm.n[0]', 'm.n[0]'), 'shared M@(Mut@(1), [3])', 'two@(m)')
+race('IfaceBesideStartsRuns', BESIDE + STARTS % ('two', 'm.n[0]', 'm.f.step()'), 'shared M@(Mut@(1), [3])',
+     'two@(m)')
+race('IfaceBesideCalleeRuns', BESIDE + 'func in@(m: shared M@) -> Int {\n    return m.f.step()\n}\n'
+     'func out@(m: shared M@) -> Int {\n    return in@(m) + 1\n}\n', 'shared M@(Mut@(1), [3])', 'out@(m)')
+race('IfaceBesideKept', BESIDE + 'func in@(m: shared M@) -> Int {\n    val a = m\n    return a.f.step()\n}\n',
+     'shared M@(Mut@(1), [3])', 'in@(m)')
 race('IfaceBesideCall', RUNS + 'object M@ {\n    val f: Step@\n    val n: [Int]\n}\n',
      'shared M@(Mut@(1), [3])', 'm.n[0] + m.f.step()')
 race('IfaceBesideAlias', RUNS + 'object M@ {\n    val f: Step@\n    val n: [Int]\n}\n',
