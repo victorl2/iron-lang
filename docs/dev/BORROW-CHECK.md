@@ -4167,16 +4167,44 @@ The same proof takes back what the readings before this one would find: with `va
 
 A list of which nothing is known may have two elements for which the answers are the
 same, also when the one who fills it gives each an id of its own. Such a loop is
-refused, as the checked modes do. So it is where `main` is not known up to the loop,
-or comes to it more than once.
+refused, as the checked modes do. Where all the ways to the loop are followed (below),
+it is not.
 
 A `copy` block with a loop that is too long to be followed is passed over
 (`passed_over`): its first rounds say what it writes, and what it leaves there is not
 known. A place that none of these rounds wrote ends the turn.
 
-What is not told (#4187): a number that changed before the loop (`var most`), what a function
-gave (`val n = limit()`), and a list that the function of the loop filled itself, where
-`main` is not known.
+*The ways to the loop (#4187).* `var most = n * 2` and `most += 1`, `val n = limit()`, a
+list that the function filled: no one declaration says what is there when the turns
+start. So the program is run up to the loop, once, when two turns ask for the first time
+(`ways_to_loop`):
+
+- `follow_paths` runs `main`, with clocks that may say anything (`IRON_PART_ANY`), and then
+  the function that has the loop, with parameters that may be anything. A condition that
+  is not known is taken both ways (`assume_ahead`, `next_path`). Each way ends with what is
+  there (`Path.start`), as a value or as what it was calculated from, and with the answers
+  it was taken for. A way that no number leads to is left out (`are_so`).
+- `on_path` holds the answers of two turns against one way. They race when some value makes
+  all of it so on one way. They do not when that is proved for every way, and all ways are
+  told (`main_told`): then a finding of the readings above is taken back (`set_aside`,
+  `take_back`), once each two of all turns were proved.
+- When a way comes to the loop again, it goes on after it. Turns that take no lock are run
+  one after the other: in another order they leave the same, or they race. After others,
+  what a handle, a global or a lock leads to is not known, nor a list whose elements they
+  write (`turns_were_there`).
+- When turns of other loops, or functions that give nothing back, ask so much that the ways
+  are too many, these are passed over in the same manner (`pass_turns`, `pass_call`).
+- A function that a drop block, a global or a function value may call is not told by `main`
+  (`by_global`, `by_value`), and neither is anything after turns or tasks that used a lock
+  or an atomic in one order (`one_order`).
+
+At most `PATHS_MAX` ways with `PATH_ASKS` questions each are followed, and `STEPS_PATHS`
+steps in all.
+
+What is not told: a number that comes out of a lock or an atomic, what a function did that
+a global is declared with, turns after the `TURNS_DEEP` first, and a list that may be longer
+than that. A race that only another caller of the function would have is no error where
+`main` is told: the program is what is compiled.
 
 A loop over a map of unknown length comes to the entries that are named, and then
 asks whether there are more (`Obj.as_many`). That way is left for its length.
@@ -4185,6 +4213,8 @@ asks whether there are more (`Obj.as_many`). That way is left for its length.
 with `--wide` also those that ask about elements and calculated numbers.
 `turn_own_question_matrix.py` has each question with values for which two turns come
 to the copy and with values for which one does.
+`turn_before_loop_matrix.py` has what may stand before the loop, and
+`turn_answers_fuzz.py --before` writes numbers that change there.
 
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
 followed to its end, or that asked more than whether a value holds anything
