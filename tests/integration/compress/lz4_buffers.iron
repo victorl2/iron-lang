@@ -38,7 +38,7 @@ object Random {
     }
 
     func below(limit: Int) -> Int {
-        return Int(self.next() % UInt64(limit))
+        return Int.from_bits(UInt(self.next() % UInt64(limit.to_bits())))
     }
 }
 
@@ -94,7 +94,7 @@ func name_of(e: CompressError) -> String {
 -- repeat 65536 bytes back (too far), and from 6 on a period of shape - 5.
 func shaped(shape: Int, length: Int) -> [UInt8] {
     var data = fill(length, UInt8(0))
-    var random = Random(UInt64(shape * 1000003 + length))
+    var random = Random(UInt64((shape * 1000003 + length).to_bits()))
     if shape == 0 { return data }
     var period = 0
     if shape == 4 { period = 65535 }
@@ -351,7 +351,7 @@ func hex_of(data: Bytes) -> String {
 }
 
 func fuzz(count: Int, seed: Int, dir: String) {
-    var random = Random(UInt64(seed))
+    var random = Random(UInt64(seed.to_bits()))
     var files: [String] = []
     for name in IO.list_dir(dir).expect("the directory of archives") {
         if name.ends_with(".lz4") { files.push(IO.read_file("{dir}/{name}").expect("an archive")) }

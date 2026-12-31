@@ -465,7 +465,7 @@ func command_gen(path: String, rows: Int, seed: Int) {
     var w = writer_open(path)
     var out = StringBuilder.with_capacity(CHUNK_BYTES + 256)
     out.push_str("ts,open,high,low,close,volume\n")
-    var state = UInt64(seed) * UInt64(2685821657736338717) + UInt64(88172645463325252)
+    var state = UInt64(seed.to_bits()) * UInt64(2685821657736338717) + UInt64(88172645463325252)
     var price = 100 * TICKS
     for i in range(rows) {
         state = state ^ (state << 13)
