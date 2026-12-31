@@ -21,7 +21,7 @@ Storage and its end:
 | Storage | Ends when |
 |---|---|
 | a local | it is destroyed: at the end of its block, after the block's defers, in reverse order of declaration |
-| a value made in an expression that owns something | it is dropped: at the end of the statement where the call it is given to returns a pointer (#2125), else after the call |
+| a value made in an expression that owns something | it is dropped: at the end of the statement where the call it is given to returns a pointer or a value that holds one (#2125), else after the call. The head of a `for` that reads a list in place, and the subject of a `match`, keep it until the loop or the match is left |
 | a `var` captured by a closure (a cell) | the last share of the cell is released |
 | a global | never |
 | a heap value | `free` |
@@ -117,7 +117,9 @@ so both are computed together to one least fixpoint.
   call reads it.
 
 Tests: `tests/integration/receiver_gen_matrix.py`
-(`test_receiver_gen_matrix_one`, `test_receiver_gen_matrix_library`).
+(`test_receiver_gen_matrix_one`, `test_receiver_gen_matrix_library`),
+`tests/integration/receiver_temporary.iron` and `pointer_in_temporary.iron`
+for values made in an expression.
 
 **An element of a bounded vector (#2848).** A bounded vector keeps its
 elements inline, in storage that outlives them: `pop()`, `remove(i)` and

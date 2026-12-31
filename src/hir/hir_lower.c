@@ -2832,8 +2832,9 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             match_blk = iron_hir_block_create(mod);
             IronHIR_VarId sv = iron_hir_alloc_var(mod, "__match_subj", scrut_ty, false);
             subj_var = sv;
-            iron_hir_block_add_stmt(match_blk,
-                iron_hir_stmt_let(mod, sv, scrut_ty, scrut, false, span));
+            IronHIR_Stmt *let = iron_hir_stmt_let(mod, sv, scrut_ty, scrut, false, span);
+            let->let.match_subject = true;
+            iron_hir_block_add_stmt(match_blk, let);
             scrut = iron_hir_expr_ident(mod, sv, "__match_subj", scrut_ty, span);
         }
 
