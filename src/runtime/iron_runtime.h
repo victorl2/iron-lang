@@ -302,6 +302,17 @@ void     iron_view_sort_check(const void *base, int64_t count, size_t stride,
                                  (size_t)((const char *)&(lv) - (const char *)(base)),    \
                                  sizeof(lv), (how));                                \
     } while (0)
+/* The same before a `sort_by()`, which knows its order (#4113): the value at
+ * from[i] goes to i, and a view of one that stays goes on. */
+void     iron_view_rows_sort_check(const void *base, int64_t count, size_t stride, size_t at,
+                                   size_t size, int how, const size_t *from);
+#define IRON_VIEW_ROWS_SORT_CHECK(base, count, lv, how, from)                       \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_rows_sort_check((const void *)(base), (int64_t)(count), sizeof(*(base)), \
+                                      (size_t)((const char *)&(lv) - (const char *)(base)), \
+                                      sizeof(lv), (how), (from));                   \
+    } while (0)
 /* `sort()` of a list or a bounded vector of Strings: one that is in order
  * already leaves every row where it is. */
 #define IRON_VIEW_SORT_CHECK(base, count, cmp)                                      \
@@ -1549,13 +1560,12 @@ int    iron_mem_cmp(const void *a, const void *b, size_t n);
 unsigned iron_simd_cpu_features(void);
 size_t iron_cstr_len(const char *s);
 int    iron_cstr_cmp(const char *a, const char *b);
-/* The elements are the rows of one array, or the columns of a list kept in
- * columns: `bases` and `strides` have one entry for each. `tracked` is what
- * the list is pinned by. */
-void   iron_sort_by(void *const *bases, const size_t *strides, size_t columns,
-                    int64_t count, const void *tracked,
-                    const void *keys, int64_t key_count, size_t width,
-                    int (*compare)(const void *, const void *));
+/* sort_by(): the order, NULL when nothing moves, then the move of the rows
+ * or of each column (iron_os.c). `tracked` is what the list is pinned by. */
+size_t *iron_sort_by_order(int64_t count, const void *tracked,
+                           const void *keys, int64_t key_count, size_t width,
+                           int (*compare)(const void *, const void *));
+void   iron_sort_by_move(size_t *from, void *rows, int64_t count, size_t stride);
 void   iron_sort(void *base, size_t count, size_t size,
                  int (*cmp)(const void *, const void *));
 /* Allocation failure in a runtime container (iron_oom.c): reports `where`

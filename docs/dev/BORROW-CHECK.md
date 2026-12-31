@@ -10303,8 +10303,8 @@ One relaxed load when nothing is held. It is called by
 
 The sorts need nothing: `sort` exists for numbers and `String` elements
 only (`typecheck.c`), neither is held by its place, and no place lies
-inside one. A sort of anything else has to tell the holds where each
-element went before it is added.
+inside one. `sort_by` takes any element and does tell them where each went
+(`iron_list_permuting`, #4113, below).
 
 **The assignment of an element of a list kept in columns.** The old
 element is put together out of the columns into `__old_elem` and released
@@ -11006,8 +11006,14 @@ for any order what `IRON_LIST_REVERSING` does for that of a reverse
 (#4113): `iron_list_permuting` stops for the receiver of a running method,
 ends the pointers into the payloads that move, and takes the holds and the
 guards of lent values along (`match_permuted`, which the reverse uses too).
-A list kept in columns has it asked, and is sorted, column by column:
-`iron_sort_by` is given the start and the element size of each.
+A list kept in columns has it asked, and is sorted, column by column.
+The sort is two calls, `iron_sort_by_order` and an `iron_sort_by_move` for
+the rows or for each column (`emit_sort_by`, `emit_c.c`). Between them the
+views of bytes that lie in an element are asked for by the type of the
+element, as before a reverse (`emit_view_rows_check`, #3081), but by the
+order: a view of an element that stays goes on. After them a view of more
+elements than the bounded vector that came has (`emit_view_left_rows`,
+#3167).
 
 Left open: #3177, the checked modes, which accept the change; and an
 element reached through a view (#3081).
@@ -11019,7 +11025,8 @@ compiler before the change lets all 583 go on that must stop, and agrees on
 the others. `sort_by` is one of the changes there since #4113;
 `tests/integration/sort_by_reorders.py` (`test_sort_by_reorders`) has what
 it owes to the holds, for every order of three elements in rows and in
-columns.
+columns, and `tests/integration/view_reorder/matrix.py` what it owes to a
+view, in the place of each reverse of a growable list.
 
 **A pointer made from the view** (`emit_place_gen`) refers to what the
 view is at when the pointer is made, and its generation says how long

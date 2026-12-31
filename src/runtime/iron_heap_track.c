@@ -860,8 +860,8 @@ void iron_view_text_check(const void *place, size_t size) {
 
 /* IRON_VIEW_ROWS_CHECK: a pinned view that starts in the `size` bytes at
  * offset `at` of one of the `count` rows of `stride` bytes at `base`. */
-void iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t at,
-                          size_t size, int how) {
+static void view_rows_check(const void *base, int64_t count, size_t stride, size_t at,
+                            size_t size, int how, const size_t *from) {
     if (count <= 0 || !stride) return;
     int64_t middle = (how & IRON_VIEW_ROWS_TURNED) && count % 2 ? count / 2 : -1;
     bool pinned = false;
@@ -870,10 +870,20 @@ void iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t
         if (s_pins[i].kind != 5 && !(s_pins[i].kind == 4 && (how & IRON_VIEW_ROWS_ANY))) continue;
         uintptr_t off = (uintptr_t)s_pins[i].buf - (uintptr_t)base;
         if (off / stride >= (uintptr_t)count || (int64_t)(off / stride) == middle) continue;
+        if (from && from[off / stride] == off / stride) continue;
         pinned = off % stride - at < size;
     }
     pin_unlock();
     if (pinned) iron_view_pinned_panic();
+}
+void iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t at,
+                          size_t size, int how) {
+    view_rows_check(base, count, stride, at, size, how, NULL);
+}
+/* IRON_VIEW_ROWS_SORT_CHECK. */
+void iron_view_rows_sort_check(const void *base, int64_t count, size_t stride, size_t at,
+                               size_t size, int how, const size_t *from) {
+    view_rows_check(base, count, stride, at, size, how, from);
 }
 
 void iron_view_left_check(const void *data, int64_t len, int64_t cap, size_t size) {
@@ -1123,8 +1133,8 @@ bool iron_recv_pinned_in(const void *place, size_t size) {
     return pinned;
 }
 
-/* An interface value pinned in an element that a reverse of `count`
- * elements moves: all but the middle one of an odd number. */
+/* An interface value pinned in an element that the order `from` moves
+ * (iron_list_permuting). */
 static bool recv_pinned_permuted(const void *base, size_t count, size_t size, const size_t *from) {
     bool pinned = false;
     pin_lock();
@@ -1136,6 +1146,8 @@ static bool recv_pinned_permuted(const void *base, size_t count, size_t size, co
     pin_unlock();
     return pinned;
 }
+/* An interface value pinned in an element that a reverse of `count`
+ * elements moves: all but the middle one of an odd number. */
 bool iron_recv_pinned_reversed(const void *base, size_t count, size_t size) {
     size_t half = count / 2;
     if (!base || half == 0 || size == 0) return false;

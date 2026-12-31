@@ -580,6 +580,13 @@ int emit_soa_column_count(EmitCtx *ctx, Iron_ObjectDecl *od) {
     return n;
 }
 
+const Iron_Type *emit_soa_column_type(EmitCtx *ctx, Iron_ObjectDecl *od, int at) {
+    SoaMember *ms = soa_members(ctx, od, od->name);
+    const Iron_Type *t = ms[at].type;
+    arrfree(ms);
+    return t;
+}
+
 /* Appends `text` with @ replaced by the list type and $ by the element. */
 static void soa_template(Iron_StrBuf *sb, const char *text, const char *elem) {
     for (const char *p = text; *p; p++) {
