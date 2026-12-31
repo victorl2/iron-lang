@@ -1196,11 +1196,11 @@ static int64_t send_frame(WsSession *session, uint8_t opcode,
     }
     /* Without memory for the larger buffer the small one does, in more
      * writes. */
-    uint8_t small[WS_FRAME_SMALL];
-    uint8_t *piece = small;
-    size_t piece_size = sizeof(small);
+    uint8_t inline_piece[WS_FRAME_SMALL];
+    uint8_t *piece = inline_piece;
+    size_t piece_size = sizeof(inline_piece);
     size_t total = header_length + length;
-    if (total > sizeof(small)) {
+    if (total > sizeof(inline_piece)) {
         size_t wanted = total < WS_FRAME_PIECE ? total : WS_FRAME_PIECE;
         uint8_t *larger = (uint8_t *)malloc(wanted);
         if (larger) { piece = larger; piece_size = wanted; }
@@ -1222,7 +1222,7 @@ static int64_t send_frame(WsSession *session, uint8_t opcode,
         error = write_all(session, session->transport, piece, filled + count, deadline, &written);
         filled = 0;
     } while (!error && offset < length);
-    if (piece != small) free(piece);
+    if (piece != inline_piece) free(piece);
     if (error) {
         /* Only a deadline that cut nothing leaves the socket as it was,
          * and a close in another task that stopped this send before any
