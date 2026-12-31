@@ -20,6 +20,8 @@
 #include "analyzer/typo_candidate.h"
 #include "analyzer/ml_prune.h"
 #include "analyzer/scope.h"
+#include "analyzer/stdlib_private.h"
+#include "hir/stdlib_origin.h"
 #include "parser/ast.h"
 #include "util/arena.h"
 #include "vendor/stb_ds.h"
@@ -133,9 +135,20 @@ static void consider(const char *candidate,
     }
 }
 
-const char *iron_best_typo_candidate(struct Iron_Scope *scope,
-                                      Iron_Arena        *arena,
-                                      const char        *name) {
+/* The same ranking in a type position, restricted to visible type
+ * names. Primitive types are in the global scope too. */
+static bool type_candidate(const Iron_Symbol *sym, const char *file) {
+    if (sym->sym_kind != IRON_SYM_TYPE && sym->sym_kind != IRON_SYM_ENUM &&
+        sym->sym_kind != IRON_SYM_INTERFACE) return false;
+    const char *decl = sym->span.filename;
+    if (!decl || !file || strcmp(decl, file) == 0) return true;
+    if (iron_origin_is_standard(decl))
+        return !iron_stdlib_private_decl(sym->name) && !iron_stdlib_private_object(sym->name);
+    return sym->is_pub;
+}
+
+static const char *best_candidate(Iron_Scope *scope, Iron_Arena *arena, const char *name,
+                                  bool types_only, const char *file) {
     if (!name || !arena) return NULL;
 
     /* 2026-07 diagnostics remediation (E0200 help noise): scale the allowed
@@ -161,6 +174,7 @@ const char *iron_best_typo_candidate(struct Iron_Scope *scope,
             if (!e->value || !e->value->name) continue;
             /* Not a name the program can write (scope.h). */
             if (s->stdlib_scope && e->value->is_unimported) continue;
+            if (types_only && !type_candidate(e->value, file)) continue;
             consider(e->value->name, name, max_dist, &best_name, &best_dist);
         }
     }
@@ -178,6 +192,17 @@ const char *iron_best_typo_candidate(struct Iron_Scope *scope,
     size_t len = strlen(best_name);
     char *copy = iron_arena_strdup(arena, best_name, len);
     return copy; /* NULL on arena OOM, which the caller treats as "no suggestion" */
+}
+
+const char *iron_best_typo_candidate(struct Iron_Scope *scope,
+                                      Iron_Arena        *arena,
+                                      const char        *name) {
+    return best_candidate(scope, arena, name, false, NULL);
+}
+
+const char *iron_best_type_candidate(Iron_Scope *scope, Iron_Arena *arena,
+                                     const char *name, const char *file) {
+    return best_candidate(scope, arena, name, true, file);
 }
 
 /* "did you mean 'X'?" for a candidate name, or NULL. The LSP quickfix

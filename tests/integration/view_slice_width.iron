@@ -3,7 +3,6 @@
 -- (view_slice_width.sh).
 --
 --   view_slice_width known|given LENGTH START WIDTH
-import os
 
 func cut(data: Bytes, start: Int, width: Int) -> Bytes {
     match width {
