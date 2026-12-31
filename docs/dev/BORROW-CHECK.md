@@ -220,6 +220,36 @@ the task's await question had been asked). Fixtures:
 holder reached through a field, an element, a tuple part, a weak upgrade
 or a channel receive was closed afterwards (#1268, below).
 
+### What a function value gives, and does, in a summary (#4122)
+
+`via(p)` that returns `p` by way of a lambda that captured it
+(`val f = func() -> *H { return p }`, `return f()`) had no `p>result`: the
+result of a call of a function value was taken to carry the arguments of the
+call and not what the value holds. B3 judged the program by types with the
+source of `via` and by the summary against a stub, so a use of an element
+after the list grew was accepted against the stub; and `return f()` with a
+pointer to a local in `f` was accepted by B1.
+
+- `fn_value_loans` (`borrow_loans.c`): the result of `f()`, `make(p)()`,
+  `fs[0]()` and `h.f()` with `f` a field holds what the function value holds.
+- `lambda_result`: for a lambda, or a `val` bound to one, it holds what the
+  `return`s name (`result_part`), not all that the lambda captured:
+  `return Circle(r.n)` holds nothing of `r`. When the body may store one
+  pointer where another leads (an assignment of a value that holds a pointer,
+  a call given two of them, a call of a function value), or a `return` is
+  of a form not listed there, everything captured counts.
+- A function given to a callee whose summary has `f>result` is read the same
+  way when the result cannot hold the function itself (`only_runs`).
+- `run_bound_lambda`, in inference: where a call runs a lambda by the name of
+  its `val`, a copy of that `val` or an element of a local list, its body is
+  applied to the state there, so `z = p` in it reaches the captured `z`.
+
+Not told apart: a callee that returns a function and is given one. The result
+may wrap what was given, so all that the lambda captured counts, also when it
+only reads a number through it.
+
+`tests/integration/stub_result_through_lambda.py`.
+
 ### A function the callee runs, by its summary (#1723)
 
 B3 gives a lambda written as an argument, or a function named as one, the
