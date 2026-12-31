@@ -184,7 +184,10 @@ static void add_target(const Reach *x, Site *s, int unit) {
 }
 
 static void add_source(Reach *x, int unit, int arity) {
-    if (!asked(x, x->result->funcs[unit].decl)) return;
+    /* A global of a library is a unit past those of the result, as in
+     * add_target. */
+    if (x->only_elided && (unit >= x->result->count || !asked(x, x->result->funcs[unit].decl)))
+        return;
     for (int i = 0; i < (int)arrlen(x->sources); i++)
         if (x->sources[i].unit == unit && x->sources[i].arity == arity) return;
     ValueSource s = { unit, arity };
