@@ -5730,7 +5730,8 @@ call of mine holds the place `base` + steps, by value or by address".
     assigns is a parameter when all it is ever given are some;
   - an element, a field or a part of a tuple of a local `val` that was
     built from a literal or by a construction: nothing can change it
-    (E0234, E0235). A computed index, and the variable of a loop over such
+    (E0234, E0235) but a `copy` block, so an object of a type that may run
+    one is not followed. A computed index, and the variable of a loop over such
     a list, stand for each of the elements. An `init` counts when it
     mentions the field once, in `self.field = parameter`, and uses `self`
     only to name fields: a method it calls may store another function;
@@ -5750,7 +5751,8 @@ call of mine holds the place `base` + steps, by value or by address".
   else could have written, or that the text does not show whole: a `var`
   list or object, an object behind a handle, an enum payload, an object or
   a list that a call returns or `copy()` makes, a `var` that a lambda or a
-  `var` parameter gives the parameter beside another function. The callee
+  `var` parameter gives the parameter beside another function, a lambda
+  with a function parameter that is itself called out of a `var`. The callee
   then runs "a function value" and the caller is not told; pinned in
   `tests/integration/borrow_operand_gaps/parameter_pushed_to_list` and
   `parameter_kept_behind_handle` (the pin of the list stops the program).
@@ -5758,11 +5760,11 @@ call of mine holds the place `base` + steps, by value or by address".
   for that parameter would reject the caller of a function that runs
   another one while it holds the place (decided on #1534).
 - *Tests:* `tests/integration/lent_param_origin/matrix.py`
-  (`test_lent_param_origin_matrix`): 39 ways by 4 lending calls, each given
+  (`test_lent_param_origin_matrix`): 40 ways by 4 lending calls, each given
   a function that replaces the list (E0377) and one that leaves it alone
-  (accepted, runs), 13 near misses where another function runs meanwhile,
-  and 6 of the gaps. The compiler before the change accepts every way but
-  the first two.
+  (accepted, runs), 15 near misses where another function runs meanwhile,
+  and 7 of the gaps. The compiler before the change accepts 156 of the 160
+  cells of the ways that must be rejected.
 - *Rejected and correct:* `s.run(f)` where `f` is a parameter of the
   function that makes the call and `s` is a local that a closure shares:
   `f` is a function value, and a function value counts as reaching every

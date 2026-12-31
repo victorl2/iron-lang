@@ -45,6 +45,11 @@ object Armed {
     }
     func arm() { self.cb = nop }
 }
+object Copied {
+    var cb: func() -> Void
+    init(cb: func() -> Void) { self.cb = cb }
+    copy { self.cb = nop }
+}
 object Handed {
     var cb: func() -> Void
     init(cb: func() -> Void) {
@@ -97,6 +102,7 @@ WAYS = {
     'list': ('val fs = [f]', 'fs[0]'),
     'list_second': ('val fs = [nop, f]', 'fs[1]'),
     'list_index': ('val fs = [nop, f]', 'fs[n]'),
+    'list_after_mixed': ('val h = f\nvar g = nop\nval s = func() { g = h }\nval fs = [g, h]', 'fs[n]'),
     'list_of_var': ('var g = f\nval fs = [g]', 'fs[0]'),
     'list_index_val': ('val fs = [nop, f]\nval i = 1', 'fs[i]'),
     'list_of_lists': ('val fs = [[nop], [nop, f]]', 'fs[1][n]'),
@@ -118,6 +124,8 @@ WAYS = {
     'result_of_lambda': ('var g = same(func() { f() })', 'g'),
 }
 QUIET = {
+    'copy_block': ('val k = Copied(f)\nval m = k\nf()', 'm.cb'),
+    'copy_block_in_list': ('val k = Copied(f)\nval ks = [k]\nf()', 'ks[0].cb'),
     'var_put': ('var g = f\ng()\nput(g, nop)', 'g'),
     'var_lambda_put': ('var g = f\ng()\nval s = func() { g = nop }\ns()', 'g'),
     'var_set_later': ('var g = nop\nval s = func() { g = f }\nf()', 'g'),
@@ -133,6 +141,7 @@ QUIET = {
     'other_in_tuple': ('val (g, k) = (f, nop)\ng()', 'k'),
 }
 KEPT = {
+    'copy_made': ('val k = Holder(f)\nval m = k.copy()', 'm.cb'),
     'set_in_lambda': ('var g = nop\nval s = func() { g = f }\ns()', 'g'),
     'set_by_callee': ('var g = nop\nput(g, f)', 'g'),
     'in_result_object': ('val k = held(f)', 'k.cb'),

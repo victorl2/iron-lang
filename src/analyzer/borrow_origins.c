@@ -9,6 +9,7 @@
  * parameter refuses callers whose function runs at another time. */
 #include "analyzer/borrow_origins.h"
 #include "analyzer/borrow_flow.h"
+#include "analyzer/borrow_operands.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "vendor/stb_ds.h"
@@ -78,6 +79,8 @@ typedef struct {
     const Iron_Node      *binding;
     const Iron_Node     **values;     /* stb_ds */
     Iron_DefinitionReads *reads;      /* stb_ds */
+    enum { ALL_NOT_ASKED, ALL_ASKED, ALL_KNOWN } all;
+    Iron_FnOrigins        any_of;     /* ALL_KNOWN: what all its values may be */
 } VarFacts;
 
 typedef struct { const Iron_Node *decl, *binding; } VarKey;
@@ -93,6 +96,7 @@ void iron_borrow_origins_forget(void) {
     for (int i = 0; i < (int)hmlen(g_vars); i++) {
         arrfree(g_vars[i].value->values);
         free_reads(g_vars[i].value->reads);
+        iron_borrow_origins_free(&g_vars[i].value->any_of);
         free(g_vars[i].value);
     }
     hmfree(g_vars);
@@ -120,7 +124,7 @@ static void var_post(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) x->depth--;
 }
 
-static const VarFacts *var_facts(const Iron_Node *decl, const Iron_Node *d) {
+static VarFacts *var_facts(const Iron_Node *decl, const Iron_Node *d) {
     VarKey key;
     memset(&key, 0, sizeof(key));
     key.decl = decl;
@@ -142,7 +146,7 @@ static const VarFacts *var_facts(const Iron_Node *decl, const Iron_Node *d) {
 }
 
 static void var_origins(Origins *o, const Iron_Node *e, const Iron_Node *d) {
-    const VarFacts *x = var_facts(o->decl, d);
+    VarFacts *x = var_facts(o->decl, d);
     int count = (int)arrlen(x->values);
     if (count == 0) { o->out->other = true; return; }
     if (count == 1) { origins_of(o, x->values[0]); return; }
@@ -167,15 +171,17 @@ static void var_origins(Origins *o, const Iron_Node *e, const Iron_Node *d) {
     }
     /* When it is read, or assigned, is not known: it is a parameter when
      * all it is ever given are some. */
-    Iron_FnOrigins all;
-    memset(&all, 0, sizeof(all));
-    Origins every = *o;
-    every.out = &all;
-    for (int i = 0; i < count; i++) origins_of(&every, x->values[i]);
-    if (all.other || arrlen(all.lambdas) > 0) o->out->other = true;
+    if (x->all == ALL_NOT_ASKED) {
+        x->all = ALL_ASKED;
+        SeenNodes *seen = NULL;
+        Origins every = { o->table, o->decl, NULL, &x->any_of, &seen };
+        for (int i = 0; i < count; i++) origins_of(&every, x->values[i]);
+        hmfree(seen);
+        x->all = ALL_KNOWN;
+    }
+    if (x->all == ALL_ASKED || x->any_of.other || arrlen(x->any_of.lambdas) > 0) o->out->other = true;
     else
-        for (int i = 0; i < (int)arrlen(all.params); i++) add_param(o->out, all.params[i]);
-    iron_borrow_origins_free(&all);
+        for (int i = 0; i < (int)arrlen(x->any_of.params); i++) add_param(o->out, x->any_of.params[i]);
 }
 
 /* -- What a value was built with -- */
@@ -233,6 +239,8 @@ static const Iron_Node *field_built(const Iron_BorrowSummaries *table, const Iro
                                     const char *field) {
     const Iron_Type *t = whole ? ((const Iron_ExprNode *)whole)->resolved_type : NULL;
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !field) return NULL;
+    /* A `copy` block may store another function in a second name of it. */
+    if (iron_borrow_copy_block_in(t)) return NULL;
     Iron_Node **args;
     int argc;
     if (whole->kind == IRON_NODE_CONSTRUCT && !((const Iron_ConstructExpr *)whole)->desugared) {
@@ -281,6 +289,11 @@ static void add_place(const Iron_Node ***out, const Iron_Node *e) {
     arrput(*out, e);
 }
 
+/* Elements of elements of lists: each may be asked for again in every one
+ * that holds it. Past this many steps the text does not show the value. */
+enum { PLACE_STEPS = 1 << 16 };
+static _Thread_local int g_place_steps;
+
 static bool places_built(const Iron_BorrowSummaries *table, const Iron_Node *e, const Iron_Node ***out);
 
 /* The elements that the list, the array or the tuple `list` was written
@@ -313,7 +326,7 @@ static bool elements_built(const Iron_BorrowSummaries *table, const Iron_Node *l
  * `val` was built with. Any other expression stands for itself. */
 static bool places_built(const Iron_BorrowSummaries *table, const Iron_Node *e, const Iron_Node ***out) {
     e = built(e);
-    if (!e) return false;
+    if (!e || ++g_place_steps > PLACE_STEPS) return false;
     if (e->kind == IRON_NODE_FIELD_ACCESS) {
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
         const Iron_Node **wholes = NULL;
@@ -399,6 +412,7 @@ static void origins_of(Origins *o, const Iron_Node *e) {
 void iron_borrow_function_origins(const Iron_BorrowSummaries *table, const Iron_Node *decl,
                                   const Iron_Node *e, const Iron_Node *at, Iron_FnOrigins *out) {
     memset(out, 0, sizeof(*out));
+    g_place_steps = 0;
     SeenNodes *seen = NULL;
     Origins o = { table, decl, at, out, &seen };
     origins_of(&o, e);
@@ -409,6 +423,7 @@ void iron_borrow_field_call_origins(const Iron_BorrowSummaries *table, const Iro
                                     const Iron_MethodCallExpr *mc, const Iron_Node *at,
                                     Iron_FnOrigins *out) {
     memset(out, 0, sizeof(*out));
+    g_place_steps = 0;
     SeenNodes *seen = NULL;
     Origins o = { table, decl, at, out, &seen };
     const Iron_Node **wholes = NULL;
