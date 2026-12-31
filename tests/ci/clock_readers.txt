@@ -35,6 +35,7 @@ tests/integration/result_cache_smoke.sh 1
 tests/integration/schedule_seed.py 4
 tests/integration/sqlite/sqlite_read.py 2
 tests/integration/time_failure/signal_awake.iron 2
+tests/integration/time_failure/signal_unread.iron 4
 tests/integration/time_failure/sleep_signal.iron 11
 tests/integration/v3-archive/smoke_test.iron 1
 tests/integration/v3-archive/test_time.iron 1
