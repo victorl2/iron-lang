@@ -1,4 +1,5 @@
 #include "hir/hir.h"
+#include "analyzer/intrinsics.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -987,11 +988,27 @@ bool iron_hir_expr_is_borrowed_elem(const IronHIR_Expr *e) {
            strcmp(e->method_call.method, "get_unchecked") == 0;
 }
 
+/* `xs.view()`, `xs.view_mut()` and `s.bytes()`, written or made for a view
+ * parameter. */
+static bool iron_hir_makes_view(const IronHIR_Expr *e) {
+    return e && e->kind == IRON_HIR_EXPR_METHOD_CALL && e->method_call.object &&
+           (e->method_call.intrinsic == IRON_INTR_LIST_VIEW ||
+            e->method_call.intrinsic == IRON_INTR_LIST_VIEW_MUT ||
+            e->method_call.intrinsic == IRON_INTR_STRING_BYTES);
+}
+
+/* Whether `e` takes a view of a list or a String an expression made. */
+bool iron_hir_view_of_temporary(const IronHIR_Expr *e) {
+    return iron_hir_makes_view(e) && !iron_hir_expr_is_place(e->method_call.object);
+}
+
 /* A `for` loop or a `match` reads what a map's `get` lends for as long as
  * its body runs, not for the statement that evaluates it (#1523): each
  * lending `get` on the way to the value (`m.get(k)`, `m.get(k).items`,
  * `m.get(k).get(j)`) keeps its table pinned until the scope the caller
- * opened ends. Returns whether there is one. */
+ * opened ends. A list or a String an expression made whose view is on the
+ * way (`rows().view()[0]`) is kept as long (#2705). Returns whether there is
+ * one of either. */
 bool iron_hir_scope_map_loans(IronHIR_Expr *e) {
     bool any = false;
     while (e) {
@@ -1002,6 +1019,16 @@ bool iron_hir_scope_map_loans(IronHIR_Expr *e) {
                 e->method_call.scoped_loan = true;
                 any = true;
             }
+            e = e->method_call.object;
+        } else if (e->kind == IRON_HIR_EXPR_METHOD_CALL &&
+                   (e->method_call.intrinsic == IRON_INTR_VIEW_SLICE ||
+                    e->method_call.intrinsic == IRON_INTR_VIEW_AS_READ)) {
+            e = e->method_call.object;
+        } else if (iron_hir_view_of_temporary(e)) {
+            e->method_call.scoped_loan = true;
+            any = true;
+            break;
+        } else if (iron_hir_makes_view(e)) {
             e = e->method_call.object;
         } else break;
     }
