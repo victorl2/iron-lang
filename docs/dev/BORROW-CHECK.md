@@ -2304,6 +2304,37 @@ fact still reports at the call when the argument cannot cross threads.
 No rule changed; the manual and the comments in borrow_threads.c that
 called this a gap were wrong.
 
+### What a handle to an object of `val` fields shares (#1839, #4169)
+
+`frozen` (thread_safety.c) says whether something behind a handle can be
+written. It is asked with types alone:
+
+- A list, a map and a set are written only where their elements are: in a
+  `val` they are neither grown nor assigned, under any name (E0235, E0267,
+  E0266 for `self`; a `var` copy of one is E0328). It answered "can be
+  written" for all three.
+- A handle inside the object to a list, a map or a set of its own can be
+  written through. A `shared [T]` is not a list to this code: it shares a
+  `__RcList[T]`, whose one field is a `val` list that the handle does
+  change (`is_shared_list`).
+- An interface value is one of the types that implement the interface, and
+  a function value one of the closures of its type (`writers_make`, a table
+  made once for the program when it is first asked, to a fixed point). It
+  answered from the table of hidden state, which has nothing of a `var`
+  field, so two threads could call `m.f.step()` on one counter. An
+  interface all of whose methods are `readonly` or `pure` writes nothing
+  its value stores; what the value reaches through a handle has other
+  names, and still counts. The names in the table are part of
+  `iron_thread_hidden_hash`, which the result cache keys on.
+
+`holds_handle` (borrow_loans.c) says whether the result of a call can carry
+off a handle the call was given. An enum with a payload, a map and a set
+answered yes whatever they hold; now they are walked like an object. That
+is what made `return Out.Done(data[k])` count as keeping `data`.
+
+`tests/integration/val_field_matrix.py` has the cells: what a field holds,
+by reads and writes, and what a callee returns.
+
 ### Handles to synchronization objects (#1405)
 
 `handle_is_frozen` (thread_safety.c) asked whether the object behind a

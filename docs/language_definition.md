@@ -9351,7 +9351,7 @@ the program has ("Values that hide state" below).
 
 - **`shared` handles.** A `shared` or `weak` handle shares one object. When
   that object can be written (it has a `var` field, or it is a list, a map
-  or a set), the code that started the task may not use the same binding
+  or a set<!-- unreleased -->, or a `val` field of it holds an interface or a function value behind which the program can put an object that can be written<!-- /unreleased -->), the code that started the task may not use the same binding
   while the task may run: between the `spawn` and its sure `await`, or
   anywhere after a spawn that has none. A lambda that starts a task and does not `await` it on every way out has left the task running when it returns: the code after a call of the lambda is code after the spawn. A lambda held by a local `val` that is only called runs where it is called. Any other lambda (one given to a function, stored, returned, put in a list, named by another closure) may run at any time from where it is written on, and more than once, so its task counts as started there, in a loop; a lambda or a task that names the `val` of such a lambda may start the task too. A local that the task names from outside the lambda is not private in the sense below: the lambda may run more than once for each time the local is declared. A parameter of a lambda holds what each call gives it, so an object a task reaches through one (or through a `val` or a `var` that copies it by name) has no identity, as under "Objects reached another way". A spawn in a loop reached again
   while the task of an earlier turn may still run (its `await` was
@@ -9960,6 +9960,74 @@ func main() {
 ```output
 8
 ```
+
+<!-- unreleased -->
+An object all of whose fields are `val` cannot be written through a
+handle, whatever it keeps in them: a list, a map or a set in a `val` field
+is not changed there (`E0235`), so it is shared as a number is. What is
+behind a handle of its own is still written through that handle: a `val`
+field of type `shared [Int]`, or a list of `shared` objects with a `var`
+field, makes the object one that can be written.
+
+```iron
+object Market {
+    val names: [String]
+    val prices: Map[String, [Int]]
+}
+
+//iron:borrow
+func main() {
+    var prices = Map[String, [Int]]()
+    prices.put("ACME", [3, 4])
+    val market = shared Market(["ACME"], prices.take())
+    val t = spawn("last") {
+        return market.prices.get("ACME")[1]
+    }
+    println("{market.names[0]} {await t}")
+}
+```
+
+```output
+ACME 4
+```
+
+A `val` field of an interface type holds one of the types that implement
+the interface. When one of them has a `var` field, and the interface has a
+method that is neither `readonly` nor `pure`, or when one of them holds a
+handle to an object that can be written, so can the object with the field:
+
+<!-- doctest-expect-error: E0379 -->
+```iron
+interface Step {
+    func step() -> Int
+}
+
+object Counter impl Step {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func step() -> Int {
+        self.n = self.n + 1
+        return self.n
+    }
+}
+
+object Engine {
+    val step: Step
+}
+
+//iron:borrow
+func main() {
+    val engine = shared Engine(Counter())
+    val t = spawn("worker") {
+        return engine.step.step()
+    }
+    println("{engine.step.step()}")
+    await t
+}
+```
+<!-- /unreleased -->
 
 A handle to an object whose fields are all `val`, a `Mutex`, `RWLock`,
 `Channel`, `Arena`, `Pool` and the atomic types are shared freely, and
