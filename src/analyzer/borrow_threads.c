@@ -6486,7 +6486,10 @@ static bool turn_field_report(Ctx *c, const Iron_Node *key, Iron_Span span) {
     if (hmgeti(c->turn_reported, key) >= 0) return false;
     hmput(c->turn_reported, key, 1);
     if (report_once(c, key)) return true;
-    return !iron_borrow_violation_promote(c->fn, IRON_ERR_BORROW_GLOBAL_RACE, span);
+    /* (what is an error of every build there already is said by another rule:
+     * which global two turns write) */
+    const int always = iron_borrow_violations_always(c->fn);
+    return !iron_borrow_violation_promote(c->fn, IRON_ERR_BORROW_GLOBAL_RACE, span) || iron_borrow_violations_always(c->fn) == always;
 }
 
 static void check_unfollowed_call(Ctx *c, const Iron_Node *call) {
