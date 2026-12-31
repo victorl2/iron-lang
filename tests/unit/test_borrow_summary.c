@@ -1446,6 +1446,27 @@ void test_declared_globals_by_name(void) {
     TEST_ASSERT_TRUE(has_message("`9lives` in `//iron:summary` is not the name of a global"));
 }
 
+/* #4122: what a lambda returns of what it captured, and not what it reads. */
+void test_the_result_of_a_lambda_is_what_it_returns(void) {
+    Iron_BorrowResult *res = infer(
+        "func via(x: *Int, y: *Int) -> *Int {\n"
+        "    val f = func() -> *Int {\n"
+        "        println(\"{y}\")\n"
+        "        return x\n"
+        "    }\n"
+        "    return f()\n"
+        "}\n"
+        "func kept(x: *Int, y: *Int) -> *Int {\n"
+        "    var z = y\n"
+        "    val f = func() { z = x }\n"
+        "    f()\n"
+        "    return z\n"
+        "}\n"
+        "func main() {}\n");
+    expect_summary(res, "via", "x>result");
+    expect_summary(res, "kept", "x>result");
+}
+
 void test_function_values_are_pessimistic(void) {
     Iron_BorrowResult *res = infer(
         "func apply(f: func(*Int) -> *Int, x: *Int) -> *Int {\n"
@@ -1467,10 +1488,10 @@ void test_function_values_are_pessimistic(void) {
         "func main() {}\n");
     /* Nothing is known of what `f` returns. What it keeps is the caller's
      * to answer for: the caller chose the function (B4). */
-    expect_summary(res, "apply", "calls(f), x>result");
+    expect_summary(res, "apply", "f>result, calls(f), x>result");
     /* A function value found anywhere else may keep what it is given, and
      * the call is one nothing here shows the function of (#1763). */
-    expect_summary(res, "fire", "x>result, escapes(x), calls-unfollowed");
+    expect_summary(res, "fire", "h>result, x>result, escapes(x), calls-unfollowed");
     /* The closure holds what it mentions. */
     expect_summary(res, "reader", "x>result");
 }
@@ -1809,6 +1830,7 @@ int main(void) {
     RUN_TEST(test_result_into_a_function_without_a_result_is_rejected);
     RUN_TEST(test_declared_globals_by_name);
     RUN_TEST(test_calls_unfollowed_is_read_printed_and_inferred);
+    RUN_TEST(test_the_result_of_a_lambda_is_what_it_returns);
     RUN_TEST(test_function_values_are_pessimistic);
     RUN_TEST(test_interface_call_joins_the_implementors);
     RUN_TEST(test_a_declared_summary_is_not_inferred_over);
