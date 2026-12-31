@@ -295,7 +295,6 @@ KNOWN = {
     'bound_twice_in_callee': 'the function assigns the global in the loop and makes the change under a condition',
     'drop_order_change_first': 'two values of one scope end in the reverse of the order they are made in',
     'h_loop_swap_change': 'the assignment ends the object whose list the loop is over (#4180)',
-    'method_loop': 'the list is held through `self` of the method',
     'interface_call': 'the change is made by a method of an interface',
     'made_here': 'the local is not a copy of the global: `h = k` gave it to the global',
 }

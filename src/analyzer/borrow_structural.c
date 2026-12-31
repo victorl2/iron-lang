@@ -15243,8 +15243,9 @@ static const CallRec *held_rec(const Hold *h) {
 }
 
 /* The function walked reads the view `h` after it ran, or let a callee
- * run, or is in the loop `h` while it runs or lets a callee run, what it was given for params[runs - 1], with the arguments `with`
- * (NULL: none of them a place): its clash that says so (Clash.runs). A view
+ * run, or is in the loop `h` while it runs or lets a callee run, what it was
+ * given for params[runs - 1], with the arguments `with` (NULL: none of them
+ * a place): its clash that says so (Clash.runs). A view
  * of a place its callers cannot name is one of its own, and matters to them
  * when the function is given that place as well (Clash.held). */
 static void runs_clash_put(Structural *c, const Hold *h, Iron_Span span, const Iron_Node *holder,
@@ -15288,9 +15289,14 @@ static void runs_clash_put(Structural *c, const Hold *h, Iron_Span span, const I
 
 /* The loops that are running where the function walked calls, or lets a
  * callee call, what it was given for params[runs - 1] with the arguments
- * `with`: a clash each, for the caller that names the function (#2130). */
+ * `with`: a clash each, for the caller that names the function (#2130). A
+ * function that is given no place changes nothing under a parameter, and
+ * what it changes by name is held against the loops (callee_loop_holds). */
 static void loops_run(Structural *c, int runs, const CallRec *with) {
     if (!c->collect || c->view_pass || !with) return;
+    bool place = false;
+    for (int i = 0; !place && i < with->count; i++) place = with->args[i].kind == CARG_PLACE;
+    if (!place) return;
     for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--) {
         const Hold *h = &c->holds[k];
         if (h->kind == HOLD_FOR)
