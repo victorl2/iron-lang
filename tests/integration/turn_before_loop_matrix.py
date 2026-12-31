@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""What is there when the turns of a parallel `for` start (#4187).
+
+`var most = n * 2`, `most += 1`, and `if most > i { val c = b }` in the loop: what the
+turns ask about was changed before the loop, was given by a function, or lies in a
+list that the function filled. Which numbers it can be is said by the way to the
+loop, from the start of the function, or of `main`. Each loop is checked with the
+borrow checker off, with each block of BLOCKS, as
+
+    race       two turns can come to the copy: refused with E0379
+    right      no two can: accepted
+
+BEFORE has numbers that `work` makes of its parameter `n`, which `main` gives from
+CLOCK. ELEMENTS has what `main` puts into a list, and how often it calls `work`. In
+WHOLE are programs in which something else decides. GAPS are races that are
+accepted, and correct loops that are refused. Take a line off with the fix.
+
+Usage: turn_before_loop_matrix.py IRONC [--jobs N]
+"""
+import argparse
+import concurrent.futures
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+HEAD = '''import time
+object Page {
+    var n: Int
+    init() { self.n = 0 }
+}
+object W {
+    val p: shared Page
+    init(p: shared Page) { self.p = p }
+    %s
+}
+object Item {
+    val id: Int
+    init(id: Int) { self.id = id }
+}
+func limit() -> Int { return Time.now_ms() %% 4 + 2 }
+func three() -> Int { return 3 }
+func one() -> Int { return 1 }
+func less(n: Int) -> Int { return n - 1 }
+func few(n: Int) -> Int {
+    if n > 3 { return 1 }
+    return 0
+}
+'''
+BLOCKS = {
+    "copy": "copy { self.p.n += 1 }",
+    "copy long": "copy { for k in range(200000) { self.p.n = (self.p.n * 3 + 1) % 1000003 } }",
+    "copy asks": "copy { if self.p.n >= 0 { self.p.n += 1 } }",
+    "drop": "drop { self.p.n += 1 }",
+}
+
+# Before the loop; what the turn `i` of eight asks; can it be so for two of them?
+BEFORE = [
+    ("var most = n * 2; most += 1", "most > i", True), ("var most = n * 2; most += 1", "most == i", False),
+    ("var most = n; most = most % 2", "most > i", False), ("var most = n; most = most % 3", "most > i", True),
+    ("var most = 0; if n > 3 { most = 5 }", "most > i", True), ("var most = 0; if n > 3 { most = 1 }", "most > i", False),
+    ("var most = n; if most > 1 { most = 1 }", "most > i", False), ("var most = n; if most > 2 { most = 2 }", "most > i", True),
+    ("var most = n * 2; most += 1; if most > 1 { return }", "most > i", False), ("var most = n * 2; most += 1; if most > 3 { return }", "most > i", True),
+    ("var most = 0; for q in range(3) { most += n }", "most > i", True), ("var most = 0; for q in range(3) { most += n }", "most == i", False),
+    ("var most = 0; while most < n { most += 1 }", "most > i", True),
+    ("var most = 0; for x in m { if x > most { most = x } }", "most > i", True), ("var most = 0; for x in m { if x > most { most = 1 } }", "most > i", False),
+    ("val most = limit()", "most > i", True), ("val most = limit()", "most == i", False),
+    ("val most = three()", "most > i", True), ("val most = one()", "most > i", False),
+    ("val most = less(n)", "most > i", True), ("val most = few(n)", "most > i", False), ("val most = few(n) + 1", "most > i", True),
+    ("var on = false; if n > 3 { on = true }", "on", True), ("var on = false; if n > 30 { on = true }", "on", False),
+    ("var on = n > 3; on = not on", "on", True),
+    ("var on = false; var off = true; if n > 3 { on = true; off = false }", "(i == 0 and on) or (i == 1 and off)", False),
+    ("var on = false; var off = false; if n > 3 { on = true; off = true }", "(i == 0 and on) or (i == 1 and off)", True),
+    ("var l: [Int] = []; for q in range(8) { l.push(q % (n + 1)) }", "l[i] == 1", True),
+    ("var l: [Int] = []; for q in range(8) { l.push(q + n) }", "l[i] == 9", False),
+    ("var l: [Int] = []; for q in range(8) { l.push(n) }", "l[i] == 1", True),
+    ("var l: [Int] = []; for q in range(8) { l.push(q) }; l[4] = 1", "l[i] == 1", True),
+    ("var l: [Int] = []; for q in range(n + 8) { l.push(q) }", "l[i] == 1", False),
+]
+BEFORE_LOOP = '''func work(m: [Int], n: Int, b: W) {
+%s    for i in range(8) parallel {
+        if %s { val c = b }
+    }
+}
+func main() {
+    val m = [Time.now_ms() %% 9, Time.now_ms() %% 9]
+    work(m, Time.now_ms() %% 11, W(shared Page()))
+}
+'''
+
+# What `main` does with the list `m`, whose elements the turns ask whether they are 1.
+CLOCK = "Time.now_ms() % 9"
+ELEMENTS = [
+    ("for q in range(%s) { m.push(Item(q)) }; work(m, b)" % CLOCK, False), ("for q in range(%s) { m.push(Item(q / 2)) }; work(m, b)" % CLOCK, True),
+    ("for q in range(%s + 6) { m.push(Item(q %% 4)) }; work(m, b)" % CLOCK, True),
+    ("for q in range(%s) { val id = q * 2 + 1; m.push(Item(id)) }; work(m, b)" % CLOCK, False),
+    ("for q in range(8) { m.push(Item(q)) }; if %s > 4 { println(\"late\") }; work(m, b)" % CLOCK, False),
+    ("for q in range(8) { m.push(Item(q)) }; if %s > 4 { m.push(Item(1)) }; work(m, b)" % CLOCK, True),
+    ("for q in range(8) { m.push(Item(q)) }; work(m, b); work(m, b)", False),
+    ("for q in range(8) { m.push(Item(q)) }; work(m, b); m.push(Item(1)); work(m, b)", True),
+    ("for q in range(8) { m.push(Item(q)) }; work(m, b); work([Item(1), Item(1)], b)", True),
+    ("for q in range(8) { m.push(Item(q)) }; for k in range(3) { work(m, b) }", False),
+    ("for k in range(3) { m.push(Item(1)); work(m, b) }", True),
+    ("for q in range(200) { m.push(Item(q)) }; work(m, b)", False), ("for q in range(200) { m.push(Item(q % 100)) }; work(m, b)", True),
+    ("for q in range(Time.now_ms() % 400) { m.push(Item(q % 100)) }; work(m, b)", True),
+    ("for q in range(8) { m.push(Item(q)) }; m[4] = Item(1); work(m, b)", True), ("for q in range(8) { m.push(Item(q)) }; m.insert(0, Item(1)); work(m, b)", True),
+    ("for q in range(Time.now_ms() % 400) { m.push(Item(q)) }; work(m, b)", False),
+]
+ELEMENTS_LOOP = '''func work(m: [Item], b: W) {
+    for x in m parallel {
+        if x.id == 1 { val c = b }
+    }
+}
+%sfunc main() {
+    val b = W(shared Page())
+    var m: [Item] = []
+%s}
+'''
+DEAD = "func dead(m: [Item], b: W) { work(m, b) }\n"
+
+MOST = "    for i in range(8) parallel {\n        if %s { val c = b }\n    }\n"
+CELL = "object Cell {\n    var k: Int\n    init() { self.k = 1 }\n}\n"
+WHOLE = {
+    # The turns of another loop ran in one order, and may run in another one.
+    "an order of turns": ("func work(k: Int, b: W) {\n" + MOST % "k > i" + "}\nfunc main() {\n    val last = Mutex(0)\n    for i in range(2) parallel {\n"
+                          "        if i == 0 { last.lock().set(5) } else { last.lock().set(1) }\n    }\n    work(last.lock().get(), W(shared Page()))\n}\n", True),
+    "a lambda": ("func work(b: W) {\n    val f = func(k: Int) -> Void {\n" + MOST % "k > i" + "    }\n    f(1)\n    f(4)\n}\nfunc main() { work(W(shared Page())) }\n", True),
+    "a clock that says much": ("func work(k: Int, b: W) {\n" + MOST % "k > 900000000000000" + "}\nfunc main() { work(Time.now_ns(), W(shared Page())) }\n", True),
+    "a drop block that calls": ("func work(k: Int, b: W) {\n" + MOST % "k > i" + "}\nobject D {\n    val k: Int\n    val b: W\n    init(k: Int, b: W) {\n        self.k = k\n        self.b = b\n    }\n"
+                                "    drop { work(self.k, self.b) }\n}\nfunc main() {\n    val b = W(shared Page())\n    val d = D(5, b)\n    work(1, b)\n}\n", True),
+    "another name": (CELL + "func bump(var x: shared Cell) { x.k = 6 }\nfunc work(x: shared Cell, var y: shared Cell, b: W) {\n    val was = x.k\n    bump(y)\n    val most = x.k\n" + MOST % "most > i" +
+                     "}\nfunc main() {\n    val x = shared Cell()\n    var y = x\n    work(x, y, W(shared Page()))\n}\n", True),
+    "between two calls": (CELL + "func work(x: shared Cell, b: W) {\n" + MOST % "x.k > i" + "}\nfunc main() {\n    var x = shared Cell()\n    val b = W(shared Page())\n    work(x, b)\n    x.k = 5\n    work(x, b)\n}\n", True),
+    "never called": ("func work(k: Int, b: W) {\n" + MOST % "k > i" + "}\nfunc main() {}\n", True),
+    # What the turns of the first call left in a lock.
+    "a number out of a lock": ("func work(k: Mutex[Int], b: W) {\n    val most = k.lock().get()\n    for i in range(8) parallel {\n        if i == 0 { k.lock().set(5) }\n        if most > i { val c = b }\n    }\n}\n"
+                               "func main() {\n    val k = Mutex(1)\n    val b = W(shared Page())\n    work(k, b)\n    work(k, b)\n}\n", True),
+}
+# #4187: a number that was read out of a lock, and a list with more elements than turns are followed.
+GAPS = {"a number out of a lock", "elements for q in range(Time.now_ms() % 400) { m.push(Item(q)) }; work(m, b)"}
+
+
+def lines(text):
+    """The statements, one on a line."""
+    return "".join("    %s\n" % l.strip() for l in text.replace("{", "{\n").replace("}", "\n}\n").replace(";", "\n").split("\n") if l.strip())
+
+
+def cases():
+    for block in BLOCKS:
+        head = HEAD % BLOCKS[block]
+        for before, asks, race in BEFORE:
+            yield "before %s, %s" % (before, asks), block, head + BEFORE_LOOP % (lines(before), asks), race
+        for main, race in ELEMENTS:
+            for dead in ("", DEAD):
+                yield "elements " + main, block + (", never called too" if dead else ""), head + ELEMENTS_LOOP % (dead, lines(main)), race
+        for name, (body, race) in WHOLE.items():
+            yield name, block, head + body, race
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("ironc")
+    ap.add_argument("--jobs", type=int, default=2)
+    a = ap.parse_args()
+    ironc = os.path.abspath(a.ironc)
+    with tempfile.TemporaryDirectory() as tmp:
+        def one(item):
+            at, (name, block, source, race) = item
+            path = os.path.join(tmp, "%d.iron" % at)
+            with open(path, "w") as f:
+                f.write(source)
+            p = subprocess.run([ironc, "check", "--borrow-check=off", path], capture_output=True, text=True, timeout=120)
+            codes = set(re.findall(r"error\[(E\d+)\]", p.stdout + p.stderr))
+            if (p.returncode != 0) != bool(codes) or not codes <= {"E0379"}:
+                return "%s, %s: %s\n%s" % (name, block, (p.stdout + p.stderr)[:600], source)
+            gap = name in GAPS
+            if bool(codes) != (race != gap):
+                return "%s, %s: %s\n%s" % (name, block, "a gap that is closed" if gap else "refused" if codes else "accepted", source)
+            return None
+        all_of = list(cases())
+        with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
+            bad = [b for b in ex.map(one, enumerate(all_of)) if b]
+    for b in bad:
+        print(b)
+    print("turn_before_loop_matrix %s: %d loops, %d wrong" % ("FAILED" if bad else "OK", len(all_of), len(bad)))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

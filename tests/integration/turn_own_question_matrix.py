@@ -14,7 +14,7 @@ with the borrow checker off, with each block of BLOCKS, as
 OWN has each question about an element, with elements for which two turns come to
 the copy and others for which one does, and with a list of which nothing is known.
 NAMED has numbers with a name before the loop, and ranges that say something about
-what the turns ask. GAPS are races that are accepted. Take a line off with the fix.
+what the turns ask.
 
 Usage: turn_own_question_matrix.py IRONC [--jobs N]
 """
@@ -150,7 +150,6 @@ WHOLE["ids, through a function"] = ("func count(m: [Int], b: W) {\n    " + ASK +
 WHOLE["ids, in a method"] = ("object Farm {\n    val k: Int\n    func work(m: [Int], b: W) {\n    " + ASK + "    }\n}\n" + MAIN % (IDS + "    var f = Farm(1)\n    f.work(m, W(shared Page()))\n"), False)
 WHOLE["ids, of objects in main"] = (ITEM % ("Int", "Int") + "func load(n: Int) -> [Item] {\n    var l: [Item] = []\n    for i in range(n) { l.push(Item(i)) }\n    return l\n}\n" +
                                     MAIN % ("    val b = W(shared Page())\n    val m = load(5)\n    " + ASK.replace("x ==", "x.at ==")), False)
-GAPS = {"a number that changed"}  # #4187
 
 
 def cases():
@@ -185,9 +184,8 @@ def main():
             codes = set(re.findall(r"error\[(E\d+)\]", p.stdout + p.stderr))
             if (p.returncode != 0) != bool(codes) or not codes <= {"E0379"}:
                 return "%s: %s" % (name, (p.stdout + p.stderr)[:600])
-            gap = name.rsplit(", ", 1)[0] in GAPS
-            if bool(codes) != (race and not gap):
-                return "%s: %s\n%s" % (name, "refused" if codes else "accepted" if not gap else "a gap that is closed", source)
+            if bool(codes) != race:
+                return "%s: %s\n%s" % (name, "refused" if codes else "accepted", source)
             return None
         all_of = list(cases())
         with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:

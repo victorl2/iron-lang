@@ -8526,12 +8526,17 @@ static void set_aside(Run *r, const Write *a, const Write *b) {
 static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
     Claims c = { .count = 0 };
     bool extra[2][ASSUMED_MAX] = { { false } }, meet = false;
-    if (!few_enough(a, b) || r->tries <= 0) return false;
-    r->tries -= 8 + (long long)a->assumed_count * b->assumed_count;
+    if (!few_enough(a, b)) return false;
     claims_of(r, a, b, &c, extra);
     bool never = false;
     if (c.count) meet = on_some_path(r, &c, a, b, &never);
     if (never && !all_followed(r, &a->turns)) never = r->not_ever = false;   /* (a later turn may meet one of these) */
+    /* (what is taken back is looked for once: set_aside) */
+    if (!meet && (r->tries <= 0 || (never && r->withheld))) {
+        arrfree(c.places);
+        return false;
+    }
+    r->tries -= 8 + (long long)a->assumed_count * b->assumed_count;
     for (int known = 1; known >= 0 && c.all && c.count && !meet; known--) {
         Iron_TurnPinned *pinned = NULL;
         bool open = true;
