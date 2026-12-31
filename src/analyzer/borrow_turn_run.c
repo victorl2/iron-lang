@@ -452,10 +452,13 @@ typedef struct {
     bool                       *answers;    /* stb_ds: those of this way */
     bool                        guessed;    /* Path.guessed */
     bool                        never;      /* no number makes the answers of this way right */
+    bool                        one_order;  /* turns or tasks ran on it, one after the other: they may do so in another order */
+    bool                        was_ordered;   /* ... on the way of Run.was */
     int                         came;       /* how often this way came to the loop */
     Path                       *from_main, *from_home;   /* stb_ds */
     Path                      **paths;      /* the one that is being filled */
     struct { uint64_t key; int value; } *on_paths;   /* stb_ds: what came of the answers of two turns (on_some_path) */
+    Write                       met[2];     /* the two that run_worlds reported last */
     Write                       aside[2];   /* two writes that were not reported (set_aside) */
     bool                        withheld;   /* ... there are such */
     bool                        paths_known;
@@ -4845,6 +4848,7 @@ static bool is_dynamic_list(const Iron_Type *t) {
 static bool captured_own(Run *r, const Iron_CaptureEntry *c, int i, Val v, bool copied_now, int *own);
 
 static Val run_task(Run *r, const Iron_SpawnStmt *t) {
+    r->one_order = true;
     if (!t->body || r->declaring || r->frames == NULL || arrlen(r->frames) >= CALLS_MAX) return stop(r);
     if (t->pool_expr && t->pool_expr->kind != IRON_NODE_IDENT) return stop(r);
     /* It has a copy of a `val` that it names, which ends with it, and handles.
@@ -6769,7 +6773,7 @@ static bool run_main(Run *r) {
     r->steps_max = STEPS_MAIN;
     r->numbers = NUMBERS_MAIN;
     r->joint = r->trusts = r->in_main = true;
-    r->reached = false;
+    r->reached = r->one_order = false;
     forget(r);
     if (starts_plain(r)) {
         forget(r);
@@ -6872,6 +6876,7 @@ static bool many_more(Run *r, const Iron_ForStmt *f) {
 }
 
 static Go run_loop(Run *r, const Iron_ForStmt *f) {
+    r->one_order |= f->is_parallel;
     const Iron_Node *s = (const Iron_Node *)f;
     Rounds q;
     ptrdiff_t held = arrlen(r->held), temps = arrlen(r->temps);
@@ -7081,7 +7086,7 @@ static void came_to_loop(Run *r) {
         (void)stop(r);
         return;
     }
-    if (r->at_home || ++r->came >= times_come(r)) {
+    if (r->at_home || (++r->came >= times_come(r) && times_come(r) > 0)) {
         r->never = true;   /* (nothing more of this way matters) */
         (void)stop(r);
     } else {
@@ -7787,13 +7792,44 @@ static void look_for_calls(const Run *r, Callers *c) {
 }
 
 enum { MANY_TIMES = 1000 };
+
+/* Does the program run the method where it does not say so? `==` calls `eq`, and a
+ * value that ends its `drop` block. */
+static bool called_by_itself(const Iron_Node *of, const char *name) {
+    static const char *const names[] = { "init", "drop", "copy", "eq", "equals", "hash", "compare", "less", "to_string", "next", "iter", "get", "set" };
+    const Iron_MethodDecl *m = of->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)of : NULL;
+    if (m && (m->is_init || m->is_drop || m->is_copy)) return true;
+    for (size_t i = 0; m && i < sizeof(names) / sizeof(*names); i++)
+        if (strcmp(name, names[i]) == 0) return true;
+    return false;
+}
+
+typedef struct { const Iron_ForStmt *loop; int in; bool inside; } InClosure;
+
+static bool closure_visit(Iron_Visitor *v, Iron_Node *n) {
+    InClosure *c = v->ctx;
+    c->inside |= n == (const Iron_Node *)c->loop && c->in > 0;
+    c->in += n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN;
+    return true;
+}
+
+static void closure_after(Iron_Visitor *v, Iron_Node *n) { ((InClosure *)v->ctx)->in -= n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN; }
+
+/* Is the loop in a lambda or a task of the function? How often that runs, and with
+ * what, is not said by who calls the function. */
+static bool in_closure(const Run *r, const Iron_Node *home) {
+    InClosure c = { .loop = r->loop };
+    Iron_Visitor v = { &c, closure_visit, closure_after };
+    iron_ast_walk((Iron_Node *)home, &v);
+    return c.inside;
+}
 typedef struct { const Iron_Node *of; int times; } Times;   /* stb_ds */
 
 /* How often the program runs the function at the most. One that nothing calls is
  * never run. */
 static int times_run(Run *r, const Iron_Node *of, Times **known, int depth) {
     const char *name = of->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)of)->method_name : ((const Iron_FuncDecl *)of)->name;
-    if (!name || depth > 16) return MANY_TIMES;
+    if (!name || depth > 16 || called_by_itself(of, name)) return MANY_TIMES;
     for (ptrdiff_t i = 0; i < arrlen(*known); i++)
         if ((*known)[i].of == of) return (*known)[i].times;
     const ptrdiff_t at = arrlen(*known);
@@ -7825,7 +7861,7 @@ static int times_come(Run *r) {
     BeforeLoop b = { .loop = r->loop };
     Iron_Visitor v = { &b, find_loop_visit, find_loop_after };
     if (home) iron_ast_walk((Iron_Node *)home, &v);
-    if (!b.found || b.around) return MANY_TIMES;
+    if (!b.found || b.around || in_closure(r, home)) return MANY_TIMES;
     Times *known = NULL;
     r->reached_once = times_run(r, home, &known, 0);
     arrfree(known);
@@ -8193,13 +8229,13 @@ static bool follow_paths(Run *r, const Iron_Node *fn, Path **out) {
             break;
         }
         forget(r);
-        r->guessed = r->never = false;
+        r->guessed = r->never = r->one_order = false;
         r->came = 0;
         r->numbers = NUMBERS_MAIN / 8;
         if (r->at_home) (void)run_block(r, body);
         else (void)run_function(r, fn, (Val){ .kind = V_FUNC, .func = fn, .frame = -1 }, NULL, NULL, 0);
         steps += r->steps + 16;
-        told &= !r->left || r->never;
+        told &= (!r->left || r->never) && !r->one_order;
         if (!next_path(r)) break;
     }
     r->paths = NULL;
@@ -8226,7 +8262,7 @@ static void ways_to_loop(Run *r) {
     r->steps_max = STEPS_MAIN;
     forget(r);
     if (starts_plain(r)) r->main_told = follow_paths(r, fn, &r->from_main);
-    if (home != fn) {
+    if (home != fn && !in_closure(r, home)) {
         r->at_home = true;
         r->trusts = false;   /* (what globals hold when it is called is not known) */
         r->home_told = follow_paths(r, home, &r->from_home);
@@ -8519,7 +8555,7 @@ static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
         }
         arrfree(given);
         meet = open && meeting(r, &c, pinned, &r->tries) == IRON_CLAIMS_MEET;
-        const bool only = arrlen(pinned) > 0 && comes_once(r);
+        const bool only = arrlen(pinned) > 0 && comes_once(r) && !r->was_ordered;
         arrfree(pinned);
         if (only) break;
     }
@@ -9104,8 +9140,9 @@ static void run_worlds(Run *r, bool reads, Iron_TurnClash **out) {
             if (!sure && strcmp(a->path, a->global_name) == 0) sure = within(a, b) || within(b, a);
             else if (!sure) sure = ended && share_answers(r, a, b) && in_no_other_place(all, &all[i], a->turn, a->path) &&
                                    in_no_other_place(all, &all[i], b->turn, b->path);
-            if (sure && never_on_paths(r, a, b)) set_aside(r, a, b);
-            else if (sure) report(r, a, b, values[a->turn], values[b->turn], out);
+            if (!sure) continue;
+            report(r, a, b, values[a->turn], values[b->turn], out);
+            if (arrlen(*out)) r->met[0] = *a, r->met[1] = *b;
         }
     for (ptrdiff_t i = 0; i < arrlen(all); i++) {
         for (int t = 0; t < PAIR_TURNS; t++) arrfree(all[i].alone[t]);
@@ -9120,6 +9157,13 @@ static void run_worlds(Run *r, bool reads, Iron_TurnClash **out) {
     r->worlds = r->joint = false;
 }
 
+/* Takes back what run_worlds reported of `met` when no way to the loop leads there. */
+static void take_back(Run *r, const Write *met, Iron_TurnClash **out) {
+    if (!arrlen(*out) || !never_on_paths(r, &met[0], &met[1])) return;
+    set_aside(r, &met[0], &met[1]);
+    arrsetlen(*out, 0);
+}
+
 /* When other code changes a lock, an atomic or a global that the turns ask,
  * any value may be there when the loop starts. Many of them never are: a
  * count of free places is not set to what makes the turns collide. So the
@@ -9128,6 +9172,7 @@ static void against_each_other(Run *r, bool reads, Iron_TurnClash **out) {
     Iron_TurnClash *found = NULL, *again = NULL;
     r->unsure = r->set_by_hand = false;
     run_worlds(r, reads, &found);
+    const Write met[2] = { r->met[0], r->met[1] };
     /* (The second reading knows what is so much more than the first value, and
      * so more of what never is there.) */
     const bool declared = r->unsure || r->deep;
@@ -9138,6 +9183,7 @@ static void against_each_other(Run *r, bool reads, Iron_TurnClash **out) {
     }
     if (arrlen(found) && (!declared || (arrlen(again) && again[0].global == found[0].global && strcmp(again[0].name, found[0].name) == 0)))
         arrput(*out, found[0]);
+    take_back(r, met, out);
     arrfree(found);
     arrfree(again);
 }
@@ -9149,6 +9195,8 @@ static void against_after_main(Run *r, bool reads, Iron_TurnClash **out) {
     const bool unsaid = r->unsaid;
     r->unsaid = false;
     run_worlds(r, reads, out);
+    r->cut_short |= arrlen(*out) > 0;   /* (one that is taken back ended it) */
+    take_back(r, r->met, out);
     if (!reads) {
         r->ended |= !r->cut_short;
         r->told = !r->cut_short && !r->unsaid;
@@ -9164,6 +9212,7 @@ static void turn_against_turn(Run *r, Iron_TurnClash **out) {
     if (main_known && !arrlen(*out)) against_after_main(r, true, out);
     if (main_known && !arrlen(*out) && !r->was.known) {
         r->was = r->start;
+        r->was_ordered = r->one_order;
         memset(&r->start, 0, sizeof(r->start));
     }
     if (main_known) free_start(r);

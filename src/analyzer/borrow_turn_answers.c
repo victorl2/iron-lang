@@ -113,7 +113,7 @@ static int node_of(Search *s, Iron_TurnTermOf *terms, uint64_t key) {
         if (n.a < 0 || n.b < 0) return -1;
     } else if (is_place(n.t.kind)) {
         const bool flag = n.t.kind == IRON_TERM_FLAG;
-        n.place = place_add(s, key, n.t.kind, flag || n.t.kind == IRON_TERM_LENGTH ? 0 : LLONG_MIN, flag ? 1 : n.t.kind == IRON_TERM_LENGTH ? LENGTH_MAX : LLONG_MAX);
+        n.place = place_add(s, key, n.t.kind, flag || n.t.kind == IRON_TERM_LENGTH ? 0 : LLONG_MIN, flag ? 1 : n.t.kind == IRON_TERM_LENGTH && !(n.t.part == IRON_PART_ANY && n.t.type) ? LENGTH_MAX : LLONG_MAX);   /* (a clock may say more) */
         if (n.place < 0) return -1;
     }
     if (s->node_count == NODES_MAX) return -1;
