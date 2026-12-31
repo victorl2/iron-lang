@@ -227,6 +227,7 @@ void     iron_list_row_unhold(const void *buf, int64_t index);
 /* Whether a reverse (else a sort) of the `count` elements puts another one
  * where a call has an element. */
 bool     iron_list_row_moves(const void *buf, int64_t count, bool reversed);
+bool     iron_list_row_leaves(const void *buf, size_t count, const size_t *from); /* (sort_by) */
 void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#734) */
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
@@ -929,6 +930,9 @@ void   iron_list_reversing_slow(const void *base, size_t count, size_t size);
              atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed)))   \
             iron_list_reversing_slow((const void *)(base), (size_t)(count), (size)); \
     } while (0)
+/* The same before a sort_by, for the order in which the value at from[i]
+ * goes to i; the list asks for the elements lent by position itself. */
+void   iron_list_permuting(const void *base, size_t count, size_t size, const size_t *from);
 /* `place.take()` on an optional kept in a field, an element, a `var`
  * parameter or a global (#1473) moves the `size` bytes at `place` to a
  * new owner. A hold on the place, or on a place inside it, belongs to an
@@ -1545,7 +1549,11 @@ int    iron_mem_cmp(const void *a, const void *b, size_t n);
 unsigned iron_simd_cpu_features(void);
 size_t iron_cstr_len(const char *s);
 int    iron_cstr_cmp(const char *a, const char *b);
-void   iron_sort_by(void *rows, int64_t count, size_t stride, const void *tracked,
+/* The elements are the rows of one array, or the columns of a list kept in
+ * columns: `bases` and `strides` have one entry for each. `tracked` is what
+ * the list is pinned by. */
+void   iron_sort_by(void *const *bases, const size_t *strides, size_t columns,
+                    int64_t count, const void *tracked,
                     const void *keys, int64_t key_count, size_t width,
                     int (*compare)(const void *, const void *));
 void   iron_sort(void *base, size_t count, size_t size,
