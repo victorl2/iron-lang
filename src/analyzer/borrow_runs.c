@@ -481,6 +481,28 @@ static void temporary_runs(Reader *r, const Iron_Node *n) {
     arrfree(blocks);
 }
 
+/* `make().part`: the part of a value that a call of the program or a
+ * construction has just made, and nothing else holds, is moved out of it.
+ * One behind a handle, or an element, is copied. */
+static bool part_of_new(const Reader *r, const Iron_Node *n) {
+    if (n->kind != IRON_NODE_FIELD_ACCESS) return false;
+    while (n && n->kind == IRON_NODE_FIELD_ACCESS) {
+        n = ((const Iron_FieldAccess *)n)->object;
+        const Iron_Type *t = n ? type_of(n) : NULL;
+        if (!t || t->kind != IRON_TYPE_OBJECT) return false;
+    }
+    if (!n) return false;
+    if (n->kind == IRON_NODE_CONSTRUCT) return true;
+    if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL) return false;
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_Node *f = ((const Iron_CallExpr *)n)->callee;
+        const Iron_Symbol *sym = f && f->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)f)->resolved_sym : NULL;
+        if (sym && sym->sym_kind == IRON_SYM_TYPE) return true;
+    }
+    const Iron_Node *target = iron_borrow_call_target(r->table, n);
+    return target && !iron_borrow_decl_is_foreign(target);
+}
+
 /* The value a copy is made of when `n` is read there. */
 static void copy_runs(Reader *r, const Iron_Node *n) {
     ptrdiff_t top = arrlen(r->parents) - 1;
@@ -491,7 +513,7 @@ static void copy_runs(Reader *r, const Iron_Node *n) {
         const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
         if (sym && (sym->sym_kind == IRON_SYM_FUNCTION || sym->sym_kind == IRON_SYM_TYPE)) return;
         const Iron_MethodCallExpr *mc = p->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)p : NULL;
-        copies = taken_over(r, p, n) && !moves_out(p, n) && !(mc && mc->moves_binding);
+        copies = taken_over(r, p, n) && !moves_out(p, n) && !part_of_new(r, n) && !(mc && mc->moves_binding);
     } else if (n->kind == IRON_NODE_METHOD_CALL) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
         /* A copy the collection hands out, and `x.copy()`. What `map` and
