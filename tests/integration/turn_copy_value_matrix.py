@@ -12,6 +12,8 @@ loops, in which the block writes the page with the number of the value:
 
 In SAME all turns copy a value that a global or a function has: `own` is a
 race too. The race of a shape in LEFT is accepted: it is not followed.
+Those in REFUSED copy nothing and are refused all the same (#4073): a known
+false refusal, and the matrix fails when one is accepted again.
 
 OWN are correct loops where only some turns, or one after the other, copy a
 value with such a block, and RACES the same with two turns that meet.
@@ -186,6 +188,8 @@ SHAPES = {
     "enum val": "val e = E.B(Cp(n + 1))\nval f = e",
     "enum copy": "val e = E.B(Cp(n + 1))\nval f = e.copy()",
     "enum other": "val e = E.C\nval f = e",
+    "list none": "val xs: [Cp] = []\nval p = xs.copy()",
+    "list none for": "val xs: [Cp] = []\nfor x in xs { val q = x }",
     "match unused": "val e = E.B(Cp(n + 1))\nmatch e {\n    E.B(x) -> { see(0) }\n    E.A(x, y) -> { see(0) }\n    E.C -> { }\n}",
     "match used": "val e = E.B(Cp(n + 1))\nmatch e {\n    E.B(x) -> { see(0) }\n    E.A(x, y) -> { see(0) }\n    E.C -> { }\n}",
     "match val": "val e = E.B(Cp(n + 1))\nmatch e {\n    E.B(x) -> {\n        see(0)\n        val y = x\n    }\n    else -> { }\n}",
@@ -526,6 +530,11 @@ SAME = ("fret", "lret field", "lret elem", "gret", "gret2", "gbl name", "gbl ele
 LEFT = ("get temp", "frc copy", "frc name", "fshared copy", "key keys", "key copy", "key for", "set add twice",
         "set for", "set copy")
 
+# Correct, and refused since the blocks a turn runs are held to writing a
+# place of its own: a value that is always empty is the same in every turn,
+# and a field moved out of a temporary counts as copied.
+REFUSED = {}
+
 COUNTED = "var made = 0\nfunc ev(n: Int) { made += 1 }\n"
 PAGED = """object Page {
     var n: Int
@@ -589,7 +598,9 @@ def main():
             for twin, n in (("own", "i * 16"), ("race", "(i % 2) * 16")):
                 text = PAGED + HEAD + "func main() {\n    for i in range(8) parallel {\n        val n = %s\n%s    }\n}\n" % (n, indent(body, 8))
                 races = made[name] > 0 and (twin == "race" or name in SAME)
-                cells.append(("%s, %s" % (name, twin), text, races and name not in LEFT, races))
+                if name in REFUSED and made[name]:
+                    sys.exit("%s: in REFUSED and it copies: a race is no false refusal" % name)
+                cells.append(("%s, %s" % (name, twin), text, (races and name not in LEFT) or name in REFUSED, races))
         for table, races in ((OWN, False), (RACES, True)):
             for name, body in table.items():
                 text = STATE + "func main() {\n    TOK.send(1)\n    for i in range(8) parallel {\n%s    }\n    println(\"{hits}\")\n}\n" % indent(body, 8)
@@ -605,6 +616,8 @@ def main():
                 return None
             if is_refused:
                 return "%s: in LEFT and refused: take it off" % name if races else "%s: a correct program is refused: %s" % (name, out[:600])
+            if not races:
+                return "%s: in REFUSED (%s) and accepted: take it off" % (name, REFUSED[name.rsplit(", ", 1)[0]])
             return "%s: a race is accepted" % name
 
         with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
@@ -612,8 +625,8 @@ def main():
     for b in bad:
         print(b)
     copying = sum(1 for n in made.values() if n)
-    print("turn_copy_value_matrix %s: %d shapes that copy and %d that do not, %d loops, %d wrong"
-          % ("FAILED" if bad else "OK", copying, len(made) - copying, len(cells), len(bad)))
+    print("turn_copy_value_matrix %s: %d shapes that copy and %d that do not, %d loops, %d of them known false refusals, %d wrong"
+          % ("FAILED" if bad else "OK", copying, len(made) - copying, len(cells), 2 * len(REFUSED), len(bad)))
     # A table that lost its shapes must not pass.
     return 1 if bad or copying < 100 or len(made) - copying < 30 else 0
 
