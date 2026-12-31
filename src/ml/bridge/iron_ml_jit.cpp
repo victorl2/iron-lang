@@ -159,64 +159,83 @@ void check_nesting(const c10::IValue &v, const char *what) {
     if (!problem.empty()) throw ArgumentError{std::string(what) + " " + problem};
 }
 
-// upstream deepcopy copies each tensor with clone(), an operation of
-// autograd: with grad mode on, the parameters of the copy are results
-// computed from the original's (not leaves), so training the copy gives it
-// no gradients and adds them to the original; with grad mode off they do
-// not require one. The copy here is made with grad mode off, and
-// restore_requires_grad gives each tensor of it what its original has.
-void restore_requires_grad(const c10::IValue &original, const c10::IValue &copy) {
-    std::vector<std::pair<c10::IValue, c10::IValue>> todo{{original, copy}};
-    c10::IValue::HashIdentityIValues seen;
-    while (!todo.empty()) {
-        auto [from, to] = todo.back();
-        todo.pop_back();
-        if (from.isTensor() && to.isTensor()) {
-            const at::Tensor &a = from.toTensor();
-            at::Tensor b = to.toTensor();
-            if (a.defined() && b.defined() && a.requires_grad() && !b.requires_grad() && !b.is_inference())
-                b.set_requires_grad(true);
-            continue;
-        }
-        if (!is_container(from) || from.tagKind() != to.tagKind() || !seen.insert(from).second) continue;
-        auto pair_up = [&](const auto &x, const auto &y) {
-            if (x.size() != y.size()) return;
-            for (size_t i = 0; i < x.size(); i++) todo.emplace_back(x[i], y[i]);
-        };
-        if (from.isTuple()) {
-            pair_up(from.toTupleRef().elements(), to.toTupleRef().elements());
-        } else if (from.isList()) {
-            pair_up(from.toListRef(), to.toListRef());
-        } else if (from.isObject()) {
-            pair_up(from.toObjectRef().slots(), to.toObjectRef().slots());
-        } else {
-            // Both dicts keep insertion order.
-            auto x = from.toGenericDict();
-            auto y = to.toGenericDict();
-            if (x.size() != y.size()) continue;
-            for (auto i = x.begin(), j = y.begin(); i != x.end(); ++i, ++j) {
-                todo.emplace_back(i->key(), j->key());
-                todo.emplace_back(i->value(), j->value());
-            }
-        }
-    }
-}
+// A copy of a value and of everything in it; what the value holds twice is
+// one thing in the copy too. upstream's deepcopy is not used, for two
+// reasons. It copies a tensor with clone(), an operation of autograd: with
+// grad mode on, the parameters of the copy are results computed from the
+// original's (not leaves), so training the copy gives it no gradients and
+// adds them to the original. And it copies an object whose class defines
+// __getstate__ by handing the original's state to the copy's __setstate__,
+// which leaves both with the same tensors. The caller has grad mode off and
+// has checked the nesting.
+class DeepCopy {
+public:
+    // Whether a tensor of the copy requires a gradient as its original does.
+    explicit DeepCopy(bool trainable) : trainable_(trainable) {}
 
-// A module of its own with copies of every value of m, aliases kept; its
-// tensors require no gradient. new_class gives it a class of its own too
-// (upstream clone). upstream clone() copies each submodule by itself, which
-// unties a weight two submodules share; its in-place form shares the
-// values, and the deep copy after it keeps the ties.
-torch::jit::Module copy_of(const torch::jit::Module &m, bool new_class) {
+    c10::IValue operator()(const c10::IValue &v) {
+        if (!is_container(v) && !v.isTensor()) return v;
+        if (v.isTensor() && !v.toTensor().defined()) return v;
+        auto known = made_.find(v);
+        if (known != made_.end()) return known->second;
+        c10::IValue copy = make(v);
+        made_.emplace(v, copy);
+        return copy;
+    }
+
+private:
+    c10::IValue make(const c10::IValue &v) {
+        if (v.isTensor()) {
+            const at::Tensor &from = v.toTensor();
+            at::Tensor t = from.clone();
+            if (trainable_ && from.requires_grad() && !t.is_inference()) t.set_requires_grad(true);
+            return t;
+        }
+        if (v.isTuple()) {
+            const auto &tuple = v.toTupleRef();
+            std::vector<c10::IValue> items;
+            for (const auto &e : tuple.elements()) items.push_back((*this)(e));
+            auto type = tuple.type<c10::TupleType>();
+            if (type->schema()) return c10::ivalue::Tuple::createNamed(std::move(items), type);
+            return c10::ivalue::Tuple::create(std::move(items));
+        }
+        if (v.isList()) {
+            c10::List<c10::IValue> from = v.toList();
+            c10::impl::GenericList list(from.elementType());
+            list.reserve(from.size());
+            for (const auto &e : v.toListRef()) list.push_back((*this)(e));
+            return list;
+        }
+        if (v.isGenericDict()) {
+            auto from = v.toGenericDict();
+            c10::impl::GenericDict dict(from.keyType(), from.valueType());
+            dict.reserve(from.size());
+            for (const auto &entry : from) dict.insert((*this)(entry.key()), (*this)(entry.value()));
+            return dict;
+        }
+        c10::ivalue::Object &from = v.toObjectRef();
+        // An object of a C++ class (the packed weights of a quantized layer)
+        // is copied by its own state functions, which only upstream knows.
+        for (const auto &slot : from.slots())
+            if (slot.isCapsule()) return v.deepcopy(made_);
+        auto object = c10::ivalue::Object::create(c10::StrongTypePtr(from.compilation_unit(), from.type()),
+                                                  from.slots().size());
+        for (size_t i = 0; i < from.slots().size(); i++) object->setSlot(i, (*this)(from.slots()[i]));
+        return object;
+    }
+
+    bool trainable_;
+    c10::IValue::HashIdentityIValueMap made_;
+};
+
+// A module of its own with copies of every value of m. new_class gives it a
+// class of its own too (upstream clone, in place: on the copy, so that m is
+// not touched and a weight two submodules share stays shared).
+torch::jit::Module copy_of(const torch::jit::Module &m, bool new_class, bool trainable) {
     check_nesting(c10::IValue(m._ivalue()), "the module holds a value that");
     torch::NoGradGuard no_grad;
-    return new_class ? m.clone(/*inplace=*/true).deepcopy() : m.deepcopy();
-}
-
-torch::jit::Module trainable_copy_of(const torch::jit::Module &m, bool new_class) {
-    torch::jit::Module copy = copy_of(m, new_class);
-    restore_requires_grad(c10::IValue(m._ivalue()), c10::IValue(copy._ivalue()));
-    return copy;
+    torch::jit::Module copy(DeepCopy(trainable)(c10::IValue(m._ivalue())).toObject());
+    return new_class ? copy.clone(/*inplace=*/true) : copy;
 }
 
 // PyTorch's Module.to(dtype): the floating point and complex parameters and
@@ -703,8 +722,8 @@ IronMlStatus iron_ml_script_transform(IronMlScriptModule *m, int32_t what, IronM
         require_script(m);
         if (!out) throw ArgumentError{"no output slot"};
         switch (what) {
-            case IRON_ML_SCRIPT_CLONE: made.reset(new IronMlScriptModule(trainable_copy_of(m->module, true))); break;
-            case IRON_ML_SCRIPT_DEEPCOPY: made.reset(new IronMlScriptModule(trainable_copy_of(m->module, false))); break;
+            case IRON_ML_SCRIPT_CLONE: made.reset(new IronMlScriptModule(copy_of(m->module, true, true))); break;
+            case IRON_ML_SCRIPT_DEEPCOPY: made.reset(new IronMlScriptModule(copy_of(m->module, false, true))); break;
             case IRON_ML_SCRIPT_FREEZE: {
                 // upstream freeze works on an in-place clone that shares the
                 // receiver's attribute lists, and its optimizations replace
@@ -712,7 +731,7 @@ IronMlStatus iron_ml_script_transform(IronMlScriptModule *m, int32_t what, IronM
                 // its parameters, so training the receiver afterwards gives
                 // them no gradients (Python's torch.jit.freeze does the same).
                 // A deep copy is frozen, and the receiver stays as it was.
-                torch::jit::Module copy = copy_of(m->module, false);
+                torch::jit::Module copy = copy_of(m->module, false, false);
                 made.reset(new IronMlScriptModule(torch::jit::freeze(copy)));
                 break;
             }
@@ -720,7 +739,7 @@ IronMlStatus iron_ml_script_transform(IronMlScriptModule *m, int32_t what, IronM
                 // upstream optimize_for_inference works on the module it is
                 // given; the receiver stays as it was, as in Python, where
                 // it freezes a copy first.
-                torch::jit::Module copy = copy_of(m->module, false);
+                torch::jit::Module copy = copy_of(m->module, false, false);
                 made.reset(new IronMlScriptModule(torch::jit::optimize_for_inference(copy)));
                 break;
             }

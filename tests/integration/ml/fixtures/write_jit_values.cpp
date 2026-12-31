@@ -3,19 +3,21 @@
 // weight two submodules share, an integer buffer, a buffer and a parameter
 // kept in an attribute list too, and methods that return a list that
 // contains itself, a very deep one and a string with a zero byte in it.
-// jit.iron reads it. Native LibTorch C++, no bridge; written with the
+// The second file, jit_state_2_15.pt, is a module whose submodule saves and
+// restores its own state (__getstate__, __setstate__), as quantized and
+// packed layers do. jit.iron reads both. Native LibTorch C++, no bridge; written with the
 // LibTorch 2.15.0 CPU package. Every value is computed, not drawn.
 //
 //   c++ -std=c++20 -I$L/include -I$L/include/torch/csrc/api/include \
 //       write_jit_values.cpp -o write_jit_values -L$L/lib -ltorch -ltorch_cpu -lc10 \
-//       -Wl,-rpath,$L/lib && ./write_jit_values jit_values_2_15.pt
+//       -Wl,-rpath,$L/lib && ./write_jit_values jit_values_2_15.pt jit_state_2_15.pt
 #include <torch/script.h>
 
 #include <cstdio>
 
 int main(int argc, char **argv) {
-    if (argc != 2) {
-        std::fprintf(stderr, "usage: write_jit_values FILE\n");
+    if (argc != 3) {
+        std::fprintf(stderr, "usage: write_jit_values VALUES STATE\n");
         return 2;
     }
     auto leaf = [](at::Tensor t) { return t.requires_grad_(true); };
@@ -63,5 +65,24 @@ def zero_byte(self, a: str, b: str):
 )JIT");
     m.train(true);
     m.save(argv[1]);
+
+    auto unit2 = std::make_shared<torch::jit::CompilationUnit>();
+    torch::jit::Module cell("__torch__.Cell", unit2);
+    cell.register_parameter("weight", leaf(torch::tensor({2.0f, -1.0f})), false);
+    cell.register_attribute("training", c10::BoolType::get(), true);
+    cell.define(R"JIT(
+def forward(self, x):
+    return x * self.weight
+def __getstate__(self):
+    return (self.weight, self.training)
+def __setstate__(self, state: Tuple[Tensor, bool]):
+    self.weight = state[0]
+    self.training = state[1]
+)JIT");
+    torch::jit::Module top("__torch__.Top", unit2);
+    top.register_module("cell", cell);
+    top.register_parameter("gain", leaf(torch::tensor({0.5f, 4.0f})), false);
+    top.define("def forward(self, x):\n    return self.cell.forward(x) * self.gain\n");
+    top.save(argv[2]);
     return 0;
 }

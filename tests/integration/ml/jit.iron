@@ -543,6 +543,35 @@ func trained_copies(dir: String, device: MlDevice) {
     }
 }
 
+// A submodule with state functions of its own (__getstate__): the copy has
+// its own weight, and writing it leaves the module as it was.
+func stateful_copies(dir: String, device: MlDevice) {
+    val m = load(dir, "jit_state_2_15.pt", device)
+    val x = input([1.0, -0.5], [1, 2], device)
+    val before = show(ok(m.forward_tensors([x])))
+    for how in ["clone", "deepcopy"] {
+        var c = m
+        if how == "clone" {
+            c = ok(m.clone())
+        } else {
+            c = ok(m.deepcopy())
+        }
+        trained_copy("own state {how}", m, c, x)
+        {
+            val off = MlNoGradGuard.new()
+            for p in c.parameters() {
+                ok(p.zero_())
+            }
+        }
+        println("own state {how}: the module as before {show(ok(m.forward_tensors([x]))) == before}, the copy zeroed {show(ok(c.forward_tensors([x])))}")
+    }
+    expect_ok(m.eval())
+    val f = ok(m.freeze())
+    expect_ok(m.train())
+    step(m, x)
+    println("own state freeze: agrees {show(ok(f.forward_tensors([x]))) == before}, the module has gradients {grads(m)}")
+}
+
 // to_dtype converts what is floating point, with its gradients, and leaves
 // the integer buffer: 2^53 + 1 keeps its last digit and still indexes.
 func dtypes(dir: String, device: MlDevice) {
@@ -623,6 +652,7 @@ func main(args: [String]) {
         methods(args[1], device)
         copies(args[1], device, args[3])
         trained_copies(args[1], device)
+        stateful_copies(args[1], device)
         dtypes(args[1], device)
         odd_values(args[1], device, args[3])
         println("live tensors at exit: {Ml.live_tensors()}")

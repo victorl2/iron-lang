@@ -923,7 +923,8 @@ submodules share stays one tensor). The parameters of such a copy are
 leaves that require gradients as the module's do, so the copy trains on
 its own. Upstream's `clone` and `deepcopy` copy with autograd recording:
 made with grad mode on, their parameters are results computed from the
-original's, and training the copy adds to the original's gradients.
+original's, and training the copy adds to the original's gradients. It
+also shares the weights of a submodule whose class defines `__getstate__`.
 
 `to_dtype` converts the floating point and complex parameters and buffers
 and their gradients, as PyTorch's `Module.to` does, and takes only such

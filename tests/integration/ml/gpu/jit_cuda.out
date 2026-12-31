@@ -91,6 +91,15 @@ tied deepcopy: trainable leaves 3 of 3
 tied deepcopy: copy has gradients 3 of 3, the module 0 of 3
 tied deepcopy: the gradients agree true
 tied deepcopy: weights 2 shared true, the bias in the list true
+own state clone: trainable leaves 2 of 2
+own state clone: copy has gradients 2 of 2, the module 0 of 2
+own state clone: the gradients agree true
+own state clone: the module as before true, the copy zeroed Float [1,2] 0 9223372036854775808
+own state deepcopy: trainable leaves 2 of 2
+own state deepcopy: copy has gradients 2 of 2, the module 0 of 2
+own state deepcopy: the gradients agree true
+own state deepcopy: the module as before true, the copy zeroed Float [1,2] 0 9223372036854775808
+own state freeze: agrees true, the module has gradients 2 of 2
 after to_dtype: buffer steps Long [2] 9007199254740993 1
 after to_dtype: buffer scale Double [2] 4611686018427387904 4602678819172646912
 after to_dtype: first.weight Double gradient Double
