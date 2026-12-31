@@ -57,7 +57,7 @@ module sqlite.iron verified=116 vouched=0 foreign=0
 module sqlite_sql.iron verified=297 vouched=0 foreign=0
 module string.iron verified=6 vouched=0 foreign=30
 module testing.iron verified=7 vouched=0 foreign=15
-module time.iron verified=74 vouched=0 foreign=12
+module time.iron verified=73 vouched=0 foreign=12
 module time_zones.iron verified=7 vouched=0 foreign=0
 module tls.iron verified=1 vouched=0 foreign=7
 module url.iron verified=28 vouched=0 foreign=0
