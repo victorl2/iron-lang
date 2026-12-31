@@ -66,6 +66,7 @@ typedef enum {
 #define IRON_BORROW_TENSOR_GRADIENT_LOCKED 65536u
 #define IRON_BORROW_TENSOR_WRITES_NOW      131072u /* changes it itself, not a function value that it makes */
 #define IRON_BORROW_TENSOR_USES_NOW        262144u /* uses it itself */
+#define IRON_BORROW_TENSOR_READS_EACH      524288u /* READS_GIVEN, when a list that is given has a tensor twice */
 
 /* Where a handle goes: it is the result, it can be reached from the result,
  * or it is stored under a parameter, which has the bit of its slot. */
