@@ -2353,6 +2353,14 @@ off a handle the call was given. An enum with a payload, a map and a set
 answered yes whatever they hold; now they are walked like an object. That
 is what made `return Out.Done(data[k])` count as keeping `data`.
 
+A call given another argument with a lock in it was taken to be able to
+leave the handle there, whatever the lock holds. Now the question is asked
+with the type of the object (`has_place_for`): a `Mutex[Map[String, Int]]`
+or a `Channel[Int]` has no place for a `shared [Series]`, a `Mutex[K]` with
+a `shared [Series]` in `K` has one. An interface, a function value, a view,
+a pointer or a type of another library class still answers yes, and so does
+every handle when the object holds handles itself.
+
 `tests/integration/val_field_matrix.py` has the cells: what a field holds,
 by reads and writes, and what a callee returns.
 

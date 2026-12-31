@@ -375,6 +375,28 @@ look('GivesWeak', 'race', 'Bad@', 'Bad@.H(data.weak())', arms('''Bad@.H(v) -> {
             }
         }''', 'Bad@.N -> return 0'), CELL + 'enum Bad@ {\n    H(weak Cell@),\n    N,\n}\n',
      shares='shared Cell@', make='shared Cell@(1)')
+# A lock beside the handle: the function may leave the handle in it only when
+# what the lock holds has a place for one.
+def beside(name, want, held, make, leave, decls=''):
+    CELLS.append((name, want, decls + 'object St@ {\n    val l: %s\n}\nfunc take@(d: shared [Int], s: St@) -> Int {\n'
+                  '    if true {\n%s    }\n    return d[0]\n}\n' % (held, leave),
+                  'shared [7, 8]', 'take@(m, s)', None, '    val s = St@(%s)\n' % make))
+
+
+beside('LockOfInt', 'ok', 'shared Mutex[Int]', 'shared Mutex(1)',
+       '    val g = s.l.lock()\n    g.set(g.get() + 1)\n')
+beside('LockOfTable', 'ok', 'shared Mutex[Map[String, [Int]]]', 'shared Mutex(Map[String, [Int]]())',
+       '    val g = s.l.lock()\n    var t = g.get()\n    t.put("a", [d[0]])\n    g.set(t.take())\n')
+beside('LockOfOther', 'ok', 'shared Mutex[shared In@]', 'shared Mutex(shared In@(1, "a"))',
+       '    val g = s.l.lock()\n    g.set(shared In@(d[0], "b"))\n', KINDS)
+beside('ChannelOfInt', 'ok', 'shared Channel[Int]', 'shared Channel[Int](1)',
+       '    s.l.send(d[1])\n    val q = s.l.recv()\n')
+beside('LockOfList', 'race', 'shared Mutex[shared [Int]]', 'shared Mutex(shared [1])',
+       '    val g = s.l.lock()\n    g.set(d)\n    g.get().push(1)\n')
+beside('LockOfHolder', 'race', 'shared Mutex[K@]', 'shared Mutex(K@(shared [1]))',
+       '    val g = s.l.lock()\n    g.set(K@(d))\n    g.get().k.push(1)\n', 'object K@ {\n    val k: shared [Int]\n}\n')
+beside('ChannelOfList', 'race', 'shared Channel[shared [Int]]', 'shared Channel[shared [Int]](1)',
+       '    s.l.send(d)\n    s.l.recv().push(1)\n')
 look('WritesFirst', 'race', 'Out@', 'Out@.Done(1)', arms('Out@.Done(v) -> return v', 'else -> return 0'),
      pre='    data.push(2)\n')
 
@@ -385,7 +407,7 @@ def function(c):
         # Two tasks of one `spawn`, and the code around them reads nothing.
         return (decls + '''
 func cell@() -> Bool {
-    val m = %s
+%s    val m = %s
     val one = %s
     var tasks: [Task[Int]] = []
     for w in range(2) {
@@ -404,7 +426,7 @@ func cell@() -> Bool {
     }
     return sum == one * %d
 }
-''' % (make, task, ROUNDS, task, 2 * ROUNDS)).replace('@', name)
+''' % (pre, make, task, ROUNDS, task, 2 * ROUNDS)).replace('@', name)
     return (decls + '''
 func cell@() -> Bool {
 %s    val m = %s
