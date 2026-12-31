@@ -14604,8 +14604,11 @@ static bool value_change_met(Structural *c, const Iron_Node *call, const Iron_No
     }
     /* A `for` loop of this function that the call is in, as at a call that
      * makes the change by name (#2130). What is changed through an
-     * interface is left to the pin (routed_changes). */
-    bool loops = !c->view_pass && !c->collect && !c->change_routed;
+     * interface is left to the pin (routed_changes), and what a function
+     * given here changes of a global is compared where it is given
+     * (function_value_restructures). */
+    bool loops = !c->view_pass && !c->collect && !c->change_routed &&
+                 !(fn && direct && e->root == ROOT_GLOBAL);
     /* (The first walk holds the views a callee holds around a lambda the
      * call is in: runs_holds.) */
     if (handed && !e->handle) {
