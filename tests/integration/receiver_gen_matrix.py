@@ -24,6 +24,8 @@ one that ends with the call, stopped a correct program at the read.
           through an interface)
   act     direct    x.cell()
           fwd       a method that returns what another method of `self` returns
+          whole     a method that gives `self` to a `var` parameter of its type
+          wholei    one that gives it to a `var` parameter of an interface type
           vget      a function with a `var` parameter of the object's type
           iget      a function with a `var` parameter of an interface type
           iget2     one that gives its parameter to another such function
@@ -69,6 +71,8 @@ pub interface Shape {
     func cell() -> *Cell
     func fwd() -> *Cell
     func keep()
+    func whole() -> *Cell
+    func wholei() -> *Cell
 }
 var kept: ?*Cell = null
 var dead: Cell = Cell(-1)
@@ -87,6 +91,8 @@ pub object Circle impl Shape {
     pub func cell() -> *Cell { return self.c }
     pub func fwd() -> *Cell { return self.cell() }
     pub func keep() { kept = self.c }
+    pub func whole() -> *Cell { return vget(self) }
+    pub func wholei() -> *Cell { return iget2(self) }
 }
 pub func vget(var s: Circle) -> *Cell { return s.cell() }
 pub func iget(var s: Shape) -> *Cell { return s.cell() }
@@ -126,7 +132,8 @@ PLACES = {
     'ilist': ('[Shape]', '[Circle(1), Circle({n})]', '[1]', 'list'),
 }
 WHERES = ('local', 'global', 'field', 'method', 'imethod')
-ACTS = {'direct': '{e}.cell()', 'fwd': '{e}.fwd()', 'vget': 'vget({e})', 'iget': 'iget({e})',
+ACTS = {'direct': '{e}.cell()', 'fwd': '{e}.fwd()', 'whole': '{e}.whole()', 'wholei': '{e}.wholei()',
+        'vget': 'vget({e})', 'iget': 'iget({e})',
         'iget2': 'iget2({e})', 'narrow': 'narrow({e})', 'keep': '{e}.keep()', 'ikeep': 'ikeep({e})'}
 CHANGES = ('none', 'write', 'end')
 
@@ -141,7 +148,7 @@ def cells():
     for place, (typ, value, suffix, kind) in PLACES.items():
         for where in WHERES:
             for act, call in ACTS.items():
-                if kind == 'shared' and act not in ('direct', 'fwd', 'keep'):
+                if kind == 'shared' and act not in ('direct', 'fwd', 'whole', 'wholei', 'keep'):
                     continue            # a handle is no `var` argument for the object
                 if act == 'vget' and (kind == 'iface' or place == 'ilist'):
                     continue

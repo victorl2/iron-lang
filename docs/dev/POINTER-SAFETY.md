@@ -21,6 +21,7 @@ Storage and its end:
 | Storage | Ends when |
 |---|---|
 | a local | it is destroyed: at the end of its block, after the block's defers, in reverse order of declaration |
+| a value made in an expression that owns something | it is dropped: at the end of the statement where the call it is given to returns a pointer (#2125), else after the call |
 | a `var` captured by a closure (a cell) | the last share of the cell is released |
 | a global | never |
 | a heap value | `free` |
@@ -71,6 +72,7 @@ pointer was taken from has not ended".
 | Place | Generation |
 |---|---|
 | a local | the scope that owns it (I4) |
+| a temporary that owns something | one of its own, made with the first pointer into it and ended where it is dropped (`alloca.temp_gen`, #2125) |
 | a captured `var` | the cell's (`iron_cell_ptr_gen`), in the declaring frame and in the lambda |
 | a global | static (depth 0, always live) |
 | a field or inline element of a value | that of the value's own place |

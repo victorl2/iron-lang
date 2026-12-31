@@ -5243,6 +5243,17 @@ static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
     }
     switch ((int)in->kind) {
     case IRON_LIR_ALLOCA:
+        if (iron_lir_is_self_slot(fn, vid)) {
+            iron_strbuf_appendf(sb, "%s", emit_self_gen(fn));
+            return;
+        }
+        if (in->alloca.temp_gen) {
+            /* A temporary is dropped before the function's scope ends:
+             * the pointer ends with it (emit_temp_gen_end). */
+            const char *tn = emit_vname(vid);
+            iron_strbuf_appendf(sb, "(%s_tg ? %s_tg : (%s_tg = iron_gen_new(false)))", tn, tn, tn);
+            return;
+        }
         /* A `var` a closure captured lives in a counted cell, in the frame
          * that declared it and in the lambda alike: the pointer lives as
          * long as the cell (it dangled as soon as the lambda returned). */
@@ -8562,6 +8573,19 @@ static const Iron_Type *emit_reversed_elem(IronLIR_Func *fn, EmitCtx *ctx, IronL
                ? t->array.elem : NULL;
 }
 
+/* The drop of a temporary that pointers may have been made into ends them
+ * (alloca.temp_gen). */
+static void emit_temp_gen_end(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func *fn, EmitCtx *ctx) {
+    if (instr->kind != IRON_LIR_CALL || instr->call.func_decl || instr->call.arg_count != 1) return;
+    IronLIR_Instr *slot = emit_def_instr(fn, instr->call.args[0]);
+    if (!slot || slot->kind != IRON_LIR_ALLOCA || !slot->alloca.temp_gen) return;
+    IronLIR_Instr *ref = emit_def_instr(fn, instr->call.func_ptr);
+    if (!ref || ref->kind != IRON_LIR_FUNC_REF || strcmp(ref->func_ref.func_name, "$drop") != 0) return;
+    const char *tn = emit_vname(slot->id);
+    emit_indent(sb, ctx->indent);
+    iron_strbuf_appendf(sb, "if (%s_tg) { (void)iron_gen_end(%s_tg); %s_tg = 0; }\n", tn, tn, tn);
+}
+
 /* The text of the call `X_reverse(<list>);` with the look at the elements
  * written before it: what names the list is written once, by the call. */
 static void emit_reverse_checked(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func *fn, EmitCtx *ctx,
@@ -8747,6 +8771,7 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_indent(sb, ctx->indent);
         iron_strbuf_appendf(sb, "iron_list_call_line = 0;\n");
     }
+    emit_temp_gen_end(sb, instr, fn, ctx);
     /* A write that may leave null an optional place whose value a call is
      * using where it is (#2336): look at the pins once it is done. */
     if (!hold_key && emit_may_null_optional(fn, ctx, instr)) {
@@ -22504,6 +22529,15 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
          * so that no later call reads it. */
         emit_indent(sb, 1);
         iron_strbuf_appendf(sb, "iron_self_gen = 0;\n");
+    }
+    /* The generations of the temporaries that pointers are made into. */
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            const IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            if (in->kind != IRON_LIR_ALLOCA || !in->alloca.temp_gen) continue;
+            emit_indent(sb, 1);
+            iron_strbuf_appendf(sb, "uint64_t %s_tg = 0; (void)%s_tg;\n", emit_vname(in->id), emit_vname(in->id));
+        }
     }
     /* Inner block scopes (#537): their saved and current gens. */
     {

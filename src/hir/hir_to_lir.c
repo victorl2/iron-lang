@@ -530,6 +530,10 @@ typedef struct {
      * the first statement after them that is not marked. */
     StatementTemp *carried_temps;
     bool conditional_operand;
+    /* The call being lowered returns a checked pointer, which may be one into
+     * a temporary it is given: such a temporary lives to the end of the
+     * statement (note_owned_temp, #2125). */
+    bool call_returns_pointer;
 
     /* `try` (#2037). The expressions of the statement being lowered that
      * were evaluated ahead of it, innermost region last (see try_walk),
@@ -1709,18 +1713,28 @@ static IronLIR_ValueId note_owned_temp(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
     if (ae->kind == IRON_HIR_EXPR_STRING_LIT) return av;
     if (type_is_rc_like(at)) {
         if (rc_expr_transfers_ownership(ae)) {
-            TempOwned to = { av, at, false, false, false, false, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
+            /* (A pointer into the object: see statement_lifetime below.) */
+            bool lasts = ctx->call_returns_pointer;
+            TempOwned to = { av, at, false, lasts, false, false, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
             arrput(*temps, to);
+            if (lasts) (void)register_statement_temp(ctx, at, av, span);
         }
     } else if (!iron_hir_expr_is_place(ae) && type_needs_drop(at, ctx->program)) {
         IronLIR_ValueId ts = emit_alloca_in_entry(ctx, at, "__arg_tmp", span);
         iron_lir_store(ctx->current_func, ctx->current_block, ts, av, span);
+        ctx->current_func->value_table[ts]->alloca.owned_temp = true;
         /* A loan of a temporary lasts through the caller's full expression. */
-        bool statement_lifetime = iron_type_lent_part(at) != NULL;
+        bool lends = iron_type_lent_part(at) != NULL;
+        /* So does one that a pointer the call returns may point into: dropped
+         * after the call, it was read where the statement used the pointer
+         * (`show(make().cell())`, #2125). */
+        bool statement_lifetime = lends || ctx->call_returns_pointer;
         TempOwned to = { ts, at, true, statement_lifetime, false, false, NULL, false, false, false, IRON_LIR_VALUE_INVALID };
         arrput(*temps, to);
-        if (statement_lifetime)
-            return register_statement_temp(ctx, at, ts, span);
+        if (statement_lifetime) {
+            (void)register_statement_temp(ctx, at, ts, span);
+            if (lends) return ts;
+        }
     }
     return av;
 }
@@ -13407,7 +13421,19 @@ static void view_handles_end(HIR_to_LIR_Ctx *ctx, ptrdiff_t first, Iron_Span spa
 }
 
 static IronLIR_ValueId lower_expr_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr);
+static IronLIR_ValueId lower_expr_asked(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr);
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
+    bool outer = ctx->call_returns_pointer;
+    const Iron_Type *t = expr ? expr->type : NULL;
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    ctx->call_returns_pointer = t && t->kind == IRON_TYPE_PTR && !t->ptr.is_unchecked &&
+                                (expr->kind == IRON_HIR_EXPR_CALL || expr->kind == IRON_HIR_EXPR_METHOD_CALL);
+    IronLIR_ValueId v = lower_expr_asked(ctx, expr);
+    ctx->call_returns_pointer = outer;
+    return v;
+}
+
+static IronLIR_ValueId lower_expr_asked(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     /* An index of the target of an assignment, kept for the second
      * reading of the target (asked_indexes). */
     for (int i = 0; i < ctx->asked_indexes.count; i++) {
