@@ -4154,7 +4154,11 @@ different things are held against each other by trying values
   calculate other `val`s or to print them (`only_calculated`), and for what is in a
   list or a map that another function filled, `val m = load()`. After `if n > 1 {
   return }` it is not. Two parameters are any two values only when no call makes both
-  of one variable (`are_apart`): `work(f, not f)`, `work(m, m.len())`.
+  of one variable, or in a function that compares them (`are_apart`): `work(f, not
+  f)`, `work(m, m.len())`, `if k >= n { work(n, k) }`. Two fields of one object, each
+  asked by one of the turns, may have been made of one number (`lie_apart`).
+- *What never is so* is said of a product only where it cannot wrap (`stays_whole`):
+  `val h = seed * 6364136223846793005` is less than none for some seeds.
 - An answer that is not told of is no matter where the turn writes the place anyway
   (`writes_anyway`).
 
@@ -4163,7 +4167,8 @@ The same proof takes back what the readings before this one would find: with `va
 
 A list of which nothing is known may have two elements for which the answers are the
 same, also when the one who fills it gives each an id of its own. Such a loop is
-refused, as the checked modes do.
+refused, as the checked modes do. So it is where `main` is not known up to the loop,
+or comes to it more than once.
 
 A `copy` block with a loop that is too long to be followed is passed over
 (`passed_over`): its first rounds say what it writes, and what it leaves there is not

@@ -3,6 +3,7 @@
  * docs/dev/BORROW-CHECK.md. */
 #include "analyzer/borrow_turn_answers.h"
 #include "analyzer/borrow_turn_numbers.h"
+#include "analyzer/types.h"
 #include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
 
@@ -10,6 +11,7 @@
 #include <string.h>
 
 enum {
+    NEAR_MAX = 1 << 30, /* what is added where wrapping is not weighed (stays_whole) */
     DEPTH_MAX = 16,     /* sums in each other */
     PLACES_MAX = 6,     /* that are looked at together */
     CLAIMS_MAX = 80,
@@ -19,6 +21,8 @@ enum {
     TRIED_TO = 140,     /* (there are 64 turns, and halves are asked about) */
     TRIED_MAX = 512
 };
+
+static const long long LENGTH_MAX = 1ll << 48;   /* of a list, in memory */
 
 static bool is_place(Iron_TermKind k) { return k == IRON_TERM_NUMBER || k == IRON_TERM_LENGTH || k == IRON_TERM_FLAG || k == IRON_TERM_WORD; }
 
@@ -91,7 +95,7 @@ static int node_of(Search *s, Iron_TurnTermOf *terms, uint64_t key) {
         if (n.a < 0 || n.b < 0) return -1;
     } else if (is_place(n.t.kind)) {
         const bool flag = n.t.kind == IRON_TERM_FLAG;
-        n.place = place_add(s, key, n.t.kind, flag || n.t.kind == IRON_TERM_LENGTH ? 0 : LLONG_MIN, flag ? 1 : LLONG_MAX);
+        n.place = place_add(s, key, n.t.kind, flag || n.t.kind == IRON_TERM_LENGTH ? 0 : LLONG_MIN, flag ? 1 : n.t.kind == IRON_TERM_LENGTH ? LENGTH_MAX : LLONG_MAX);
         if (n.place < 0) return -1;
     }
     if (s->node_count == NODES_MAX) return -1;
@@ -155,9 +159,45 @@ static long long from(long long k, long long bound) {
     return __builtin_sub_overflow(k, bound, &n) ? (bound < 0 ? LLONG_MAX : LLONG_MIN) : n;
 }
 
+/* From where to where the node is, for what its places may be; false when it may
+ * wrap on the way. */
+static bool span(const Search *s, int node, long long *low, long long *high) {
+    const Node *n = &s->nodes[node];
+    if (n->place >= 0 || n->a < 0) {
+        *low = n->place >= 0 ? s->places[n->place].low : n->t.n;
+        *high = n->place >= 0 ? s->places[n->place].high : n->t.n;
+        return true;
+    }
+    long long a, b, c, d;
+    if (!span(s, n->a, &a, &b) || !span(s, n->b, &c, &d)) return false;
+    switch (n->t.op) {
+        case IRON_TOK_PLUS:  return !__builtin_add_overflow(a, c, low) && !__builtin_add_overflow(b, d, high);
+        case IRON_TOK_MINUS: return !__builtin_sub_overflow(a, d, low) && !__builtin_sub_overflow(b, c, high);
+        case IRON_TOK_STAR: {
+            long long at[4];
+            if (__builtin_mul_overflow(a, c, &at[0]) || __builtin_mul_overflow(a, d, &at[1]) || __builtin_mul_overflow(b, c, &at[2]) || __builtin_mul_overflow(b, d, &at[3])) return false;
+            *low = *high = at[0];
+            for (int i = 1; i < 4; i++) *low = at[i] < *low ? at[i] : *low, *high = at[i] > *high ? at[i] : *high;
+            return true;
+        }
+        default: return false;
+    }
+}
+
+/* May it be said of the sum that it does not wrap? A seed that is multiplied for a
+ * hash does. Of `n + 1` it is not weighed that `n` may be the last number that there
+ * is (as in Val.from), and as many turns as a product that wrapped are in no program. */
+static bool stays_whole(const Search *s, const Node *n, long long k, bool turns) {
+    long long low, high;
+    if (span(s, (int)(n - s->nodes), &low, &high)) return true;
+    const bool small = k >= -NEAR_MAX && k <= NEAR_MAX;
+    if (n->t.op == IRON_TOK_STAR) return small && turns;
+    return small && (turns || n->t.type->kind == IRON_TYPE_INT);
+}
+
 /* The node is from `low` to `high`: what does that say of the place that it is
- * calculated from? */
-static void bounds(Search *s, int node, long long low, long long high) {
+ * calculated from? `turns`: there are more turns than that. */
+static void bounds(Search *s, int node, long long low, long long high, bool turns) {
     const Node *n = &s->nodes[node];
     if (n->place >= 0) {
         Tried *p = &s->places[n->place];
@@ -172,27 +212,25 @@ static void bounds(Search *s, int node, long long low, long long high) {
     if (first == (a->t.kind == IRON_TERM_CONSTANT)) return;
     const int of = first ? n->a : n->b, op = n->t.op;
     const long long k = first ? b->t.n : a->t.n;
-    if (k == LLONG_MIN) return;
-    if (op == IRON_TOK_PLUS) bounds(s, of, plus(low, -k), plus(high, -k));
-    else if (op == IRON_TOK_MINUS && first) bounds(s, of, plus(low, k), plus(high, k));
-    else if (op == IRON_TOK_MINUS) bounds(s, of, from(k, high), from(k, low));
+    if (k == LLONG_MIN || (op != IRON_TOK_SLASH && !stays_whole(s, n, k, turns))) return;
+    if (op == IRON_TOK_PLUS) bounds(s, of, plus(low, -k), plus(high, -k), turns);
+    else if (op == IRON_TOK_MINUS && first) bounds(s, of, plus(low, k), plus(high, k), turns);
+    else if (op == IRON_TOK_MINUS) bounds(s, of, from(k, high), from(k, low), turns);
     else if (op == IRON_TOK_STAR && k > 0) {
         /* (the least with `x * k >= low`, and the most with `x * k <= high`) */
-        bounds(s, of, low == LLONG_MIN ? low : low / k + (low > 0 && low % k != 0), high == LLONG_MAX ? high : high / k - (high < 0 && high % k != 0));
+        bounds(s, of, low == LLONG_MIN ? low : low / k + (low > 0 && low % k != 0), high == LLONG_MAX ? high : high / k - (high < 0 && high % k != 0), turns);
     } else if (op == IRON_TOK_SLASH && first && k > 0) {
         /* (`/` goes towards zero) */
-        bounds(s, of, low > 0 ? times(low, k) : plus(times(low, k), 1 - k), high < 0 ? times(high, k) : plus(times(high, k), k - 1));
+        bounds(s, of, low > 0 ? times(low, k) : plus(times(low, k), 1 - k), high < 0 ? times(high, k) : plus(times(high, k), k - 1), turns);
     }
 }
 
-/* A product may wrap for numbers that are far from all that is asked. What is
- * said of a place by that is left out: such a list is in no program. */
 static void bounds_of(Search *s, int claim) {
     const Iron_TurnClaim *c = &s->claims[claim];
     if (s->only[claim] < 0 || c->n == LLONG_MIN || c->n == LLONG_MAX) return;
-    if (c->op == IRON_TOK_EQUALS && c->value) bounds(s, s->of[claim], c->n, c->n);
-    else if (c->op == IRON_TOK_LESS) c->value ? bounds(s, s->of[claim], LLONG_MIN, c->n - 1) : bounds(s, s->of[claim], c->n, LLONG_MAX);
-    else if (c->op == IRON_TOK_GREATER) c->value ? bounds(s, s->of[claim], c->n + 1, LLONG_MAX) : bounds(s, s->of[claim], LLONG_MIN, c->n);
+    if (c->op == IRON_TOK_EQUALS && c->value) bounds(s, s->of[claim], c->n, c->n, c->turns);
+    else if (c->op == IRON_TOK_LESS) c->value ? bounds(s, s->of[claim], LLONG_MIN, c->n - 1, c->turns) : bounds(s, s->of[claim], c->n, LLONG_MAX, c->turns);
+    else if (c->op == IRON_TOK_GREATER) c->value ? bounds(s, s->of[claim], c->n + 1, LLONG_MAX, c->turns) : bounds(s, s->of[claim], LLONG_MIN, c->n, c->turns);
 }
 
 /* ── The search ──────────────────────────────────────────────────────────── */
@@ -300,8 +338,10 @@ static Iron_ClaimsMeet meet(const Iron_TurnTermOf *terms, const Iron_TurnClaim *
     for (int k = 0; k < s.place_count; k++)
         for (int i = 0; i < pinned_count; i++)
             if (pinned[i].key == s.places[k].key) s.places[k].low = s.places[k].high = pinned[i].n;
-    for (int i = 0; i < count; i++)
-        if (s.only[i] >= 0 && s.places[s.only[i]].kind != IRON_TERM_WORD) bounds_of(&s, i);
+    /* (First what is said of a place itself, which tells how far a sum may go.) */
+    for (int sums = 0; sums < 2; sums++)
+        for (int i = 0; i < count; i++)
+            if (s.only[i] >= 0 && s.places[s.only[i]].kind != IRON_TERM_WORD && (s.nodes[s.of[i]].place < 0) == sums) bounds_of(&s, i);
     bool whole = true, none = false;
     for (int k = 0; k < s.place_count; k++) {
         values_for(&s, k);

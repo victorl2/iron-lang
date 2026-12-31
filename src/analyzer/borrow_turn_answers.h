@@ -38,8 +38,9 @@ typedef struct {
 
 typedef struct { uint64_t key; Iron_TurnTerm value; } Iron_TurnTermOf;   /* stb_ds hash map */
 
-/* `of op n`, which is `value`; IRON_TOK_EOF: `of` itself is `value`. */
-typedef struct { uint64_t of; int op; long long n; bool value; } Iron_TurnClaim;
+/* `of op n`, which is `value`; IRON_TOK_EOF: `of` itself is `value`. `turns`: it
+ * says how many turns there are. */
+typedef struct { uint64_t of; int op; long long n; bool value, turns; } Iron_TurnClaim;
 
 /* A place whose value is known. */
 typedef struct { uint64_t key; long long n; } Iron_TurnPinned;

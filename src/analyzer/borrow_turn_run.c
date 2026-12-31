@@ -7382,17 +7382,18 @@ static bool possible(const Run *r, const Write *a, const Write *b) {
 
 /* ── Numbers for which all of it is so ───────────────────────────────────── */
 
-/* Is what the calls of the function with the loop give known, and is the loop
- * come to once? */
+/* What the program does with a function: whether it calls it once, and what two of
+ * its parameters are given. */
 typedef struct {
-    const Iron_BorrowSummaries *table;
-    const Iron_Node *of;         /* the function */
+    Run             *r;
+    const Iron_Node *of;         /* the function or the method */
     const char      *name;
-    int              named, inside;    /* `inside`: loops, lambdas and tasks around what is visited */
+    int              named, calls, inside;   /* `named`: also where it is no call; `inside`: loops, lambdas and tasks around what is visited */
     bool             repeated;
     const Iron_Node *call;       /* the last one */
     int              first, second;    /* two parameters, ... */
     bool             together;   /* ... that a call gives values with something in common */
+    int              depth;
 } Callers;
 
 typedef struct { const Iron_Node **decls; int depth; } Sources;   /* stb_ds */
@@ -7413,41 +7414,88 @@ static bool sources_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
-static bool have_in_common(Iron_Node *a, Iron_Node *b) {
+static bool has_source(const Sources *s, const Iron_Node *d) {
+    for (ptrdiff_t i = 0; i < arrlen(s->decls); i++)
+        if (s->decls[i] == d) return true;
+    return false;
+}
+
+/* `k = n` and `m.push(n)`: what a variable was given later. */
+static bool given_visit(Iron_Visitor *v, Iron_Node *n) {
+    Sources *s = v->ctx;
+    const Iron_AssignStmt *to = n->kind == IRON_NODE_ASSIGN ? (const Iron_AssignStmt *)n : NULL;
+    const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    const Iron_Node *of = without_address(to ? to->target : mc ? mc->object : NULL);
+    while (of && (of->kind == IRON_NODE_FIELD_ACCESS || of->kind == IRON_NODE_INDEX))
+        of = without_address(of->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)of)->object : ((const Iron_FieldAccess *)of)->object);
+    const Iron_Symbol *sym = of && of->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)of)->resolved_sym : NULL;
+    if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_VAR_DECL || !has_source(s, sym->decl_node)) return true;
+    Iron_Visitor names = { s, sources_visit, NULL };
+    if (to) iron_ast_walk(to->value, &names);
+    for (int i = 0; mc && i < mc->arg_count; i++) iron_ast_walk(mc->args[i], &names);
+    return true;
+}
+
+static void sources_of(const Iron_Node *home, Iron_Node *e, Sources *s) {
+    Iron_Visitor names = { s, sources_visit, NULL }, later = { s, given_visit, NULL };
+    iron_ast_walk(e, &names);
+    for (ptrdiff_t had = -1; home && had != arrlen(s->decls);) {
+        had = arrlen(s->decls);
+        iron_ast_walk((Iron_Node *)home, &later);
+    }
+}
+
+typedef struct { const Sources *a, *b; bool a_named, b_named; } BothNamed;
+
+static bool both_visit(Iron_Visitor *v, Iron_Node *n) {
+    BothNamed *t = v->ctx;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    if (sym && sym->decl_node) t->a_named |= has_source(t->a, sym->decl_node), t->b_named |= has_source(t->b, sym->decl_node);
+    return true;
+}
+
+typedef struct { const Sources *a, *b; bool held; } HeldTogether;
+
+/* `if k >= n { work(n, k) }` */
+static bool held_visit(Iron_Visitor *v, Iron_Node *n) {
+    HeldTogether *h = v->ctx;
+    if (n->kind == IRON_NODE_BINARY && !h->held) {
+        BothNamed t = { h->a, h->b, false, false };
+        Iron_Visitor names = { &t, both_visit, NULL };
+        iron_ast_walk(n, &names);
+        h->held = t.a_named && t.b_named;
+    }
+    return !h->held;
+}
+
+static bool are_apart(Run *r, const Iron_Node *home, const Iron_Node *a, const Iron_Node *b, int depth);
+
+/* May the two arguments, of a call in `home`, have to do with each other? They may
+ * when both were calculated from one variable, or from two that change: these
+ * may have changed together. So they may where the function compares the two. */
+static bool have_in_common(Run *r, const Iron_Node *home, Iron_Node *a, Iron_Node *b, int depth) {
     Sources x = { NULL, 0 }, y = { NULL, 0 };
-    Iron_Visitor vx = { &x, sources_visit, NULL }, vy = { &y, sources_visit, NULL };
-    iron_ast_walk(a, &vx);
-    iron_ast_walk(b, &vy);
+    sources_of(home, a, &x);
+    sources_of(home, b, &y);
     bool common = false;
-    for (ptrdiff_t i = 0; i < arrlen(x.decls); i++)
-        for (ptrdiff_t k = 0; k < arrlen(y.decls); k++) common |= x.decls[i] == y.decls[k];
+    for (ptrdiff_t i = 0; i < arrlen(x.decls) && !common; i++)
+        for (ptrdiff_t k = 0; k < arrlen(y.decls) && !common; k++) {
+            const Iron_Node *p = x.decls[i], *q = y.decls[k];
+            common = p == q || (p->kind == IRON_NODE_VAR_DECL && q->kind == IRON_NODE_VAR_DECL) ||
+                     (p->kind == IRON_NODE_PARAM && q->kind == IRON_NODE_PARAM && !are_apart(r, home, p, q, depth + 1));
+        }
+    if (!common && arrlen(x.decls) && arrlen(y.decls) && home) {
+        HeldTogether h = { &x, &y, false };
+        Iron_Visitor v = { &h, held_visit, NULL };
+        iron_ast_walk((Iron_Node *)home, &v);
+        common = h.held;
+    }
     arrfree(x.decls);
     arrfree(y.decls);
     return common;
 }
 
 static bool runs_again(const Iron_Node *n) { return is_loop(n) || n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN; }
-
-static bool callers_visit(Iron_Visitor *v, Iron_Node *n) {
-    Callers *c = v->ctx;
-    c->inside += runs_again(n);
-    if (n->kind == IRON_NODE_IDENT && strcmp(((const Iron_Ident *)n)->name, c->name) == 0) c->named++;
-    if (n->kind != IRON_NODE_CALL || iron_borrow_call_target(c->table, n) != c->of) return true;
-    const Iron_CallExpr *call = (const Iron_CallExpr *)n;
-    c->call = n;
-    c->repeated |= c->inside > 0;
-    if (c->first >= 0 && c->second >= 0)
-        c->together |= c->first >= call->arg_count || c->second >= call->arg_count || have_in_common(call->args[c->first], call->args[c->second]);
-    return true;
-}
-
-static void callers_after(Iron_Visitor *v, Iron_Node *n) { ((Callers *)v->ctx)->inside -= runs_again(n); }
-
-static void look_for_calls(const Run *r, Callers *c) {
-    Iron_Visitor v = { c, callers_visit, callers_after };
-    for (int i = 0; i < r->program->decl_count; i++)
-        if (r->program->decls[i]) iron_ast_walk(r->program->decls[i], &v);
-}
 
 /* The declaration that has the node. */
 static const Iron_Node *home_of(const Run *r, const Iron_Node *n) {
@@ -7460,6 +7508,39 @@ static const Iron_Node *home_of(const Run *r, const Iron_Node *n) {
     return NULL;
 }
 
+static bool callers_visit(Iron_Visitor *v, Iron_Node *n) {
+    Callers *c = v->ctx;
+    c->inside += runs_again(n);
+    if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Ident *id = (const Iron_Ident *)n;
+        c->named += id->resolved_sym ? id->resolved_sym->decl_node == c->of : strcmp(id->name, c->name) == 0;
+    }
+    const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
+    const bool method = c->of->kind == IRON_NODE_METHOD_DECL;
+    const Iron_Node *to = mc || n->kind == IRON_NODE_CALL ? iron_borrow_call_target(c->r->table, n) : NULL;
+    /* (one through an interface may be of this method) */
+    if (method && mc && mc->method && strcmp(mc->method, c->name) == 0 && (!to || to == c->of || to->kind != IRON_NODE_METHOD_DECL)) c->named++;
+    if (to != c->of) return true;
+    c->calls++;
+    c->call = n;
+    c->repeated |= c->inside > 0;
+    if (c->first < 0 || c->second < 0) return true;
+    const Iron_CallExpr *call = mc ? NULL : (const Iron_CallExpr *)n;
+    const int count = mc ? mc->arg_count : call->arg_count;
+    Iron_Node **args = mc ? mc->args : call->args;
+    c->together |= (mc && mc->receiver_is_arg) || c->first >= count || c->second >= count || c->depth > 8 ||
+                   have_in_common(c->r, home_of(c->r, n), args[c->first], args[c->second], c->depth);
+    return true;
+}
+
+static void callers_after(Iron_Visitor *v, Iron_Node *n) { ((Callers *)v->ctx)->inside -= runs_again(n); }
+
+static void look_for_calls(const Run *r, Callers *c) {
+    Iron_Visitor v = { c, callers_visit, callers_after };
+    for (int i = 0; i < r->program->decl_count; i++)
+        if (r->program->decls[i]) iron_ast_walk(r->program->decls[i], &v);
+}
+
 /* Does the program come to the loop once at the most? Then what `main` left
  * there is all that the turns ever find. */
 static bool comes_once(Run *r) {
@@ -7470,41 +7551,56 @@ static bool comes_once(Run *r) {
     Iron_Visitor v = { &b, find_loop_visit, find_loop_after };
     if (home) iron_ast_walk((Iron_Node *)home, &v);
     if (!b.found || b.around) return false;
-    for (int depth = 0; depth < 16 && home && home->kind == IRON_NODE_FUNC_DECL; depth++) {
-        const char *name = ((const Iron_FuncDecl *)home)->name;
-        Callers c = { .table = r->table, .of = home, .name = name, .first = -1, .second = -1 };
+    for (int depth = 0; depth < 16 && home; depth++) {
+        const char *name = home->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)home)->method_name : ((const Iron_FuncDecl *)home)->name;
+        Callers c = { .r = r, .of = home, .name = name, .first = -1, .second = -1 };
         if (!name) return false;
         look_for_calls(r, &c);
-        if (strcmp(name, "main") == 0) return r->reached_once = c.named == 0;
-        if (c.named != 1 || !c.call || c.repeated) return false;
+        if (home->kind == IRON_NODE_FUNC_DECL && strcmp(name, "main") == 0) return r->reached_once = c.named == 0;
+        if (c.named != 1 || c.calls != 1 || c.repeated) return false;
         home = home_of(r, c.call);
     }
     return false;
 }
 
 static int parameter_of(const Iron_Node *home, const Iron_Node *decl) {
-    const Iron_FuncDecl *f = home && home->kind == IRON_NODE_FUNC_DECL ? (const Iron_FuncDecl *)home : NULL;
-    for (int i = 0; f && i < f->param_count; i++)
-        if (f->params[i] == decl) return i;
+    const bool method = home->kind == IRON_NODE_METHOD_DECL;
+    Iron_Node **params = method ? ((const Iron_MethodDecl *)home)->params : ((const Iron_FuncDecl *)home)->params;
+    const int count = method ? ((const Iron_MethodDecl *)home)->param_count : ((const Iron_FuncDecl *)home)->param_count;
+    const int first = method ? iron_method_recv_count((const Iron_MethodDecl *)home) : 0;
+    for (int i = first; i < count; i++)
+        if (params[i] == decl) return i - first;
     return -1;
 }
 
-/* May the caller give any two values for the two parameters? `work(m, m.len())`
- * and `work(f, not f)` do not. */
-static bool are_apart(Run *r, const Iron_Node *a, const Iron_Node *b) {
-    if (a == b) return true;
+/* May the callers of `home` give any two values for the two parameters? `work(m,
+ * m.len())` and `work(f, not f)` do not. */
+static bool are_apart(Run *r, const Iron_Node *home, const Iron_Node *a, const Iron_Node *b, int depth) {
     const uint64_t key = hash_u64((uint64_t)(uintptr_t)a, (uint64_t)(uintptr_t)b);
     const ptrdiff_t known = hmgeti(r->apart_of, key);
     if (known >= 0) return r->apart_of[known].value;
     hmput(r->apart_of, key, false);
-    const Iron_Node *home = home_of(r, (const Iron_Node *)r->loop);
-    Callers c = { .table = r->table, .of = home, .first = parameter_of(home, a), .second = parameter_of(home, b) };
-    if (c.first < 0 || c.second < 0) return false;
-    c.name = ((const Iron_FuncDecl *)home)->name;
-    if (!c.name) return false;
+    if (!home || depth > 8) return false;
+    Callers c = { .r = r, .of = home, .first = parameter_of(home, a), .second = parameter_of(home, b), .depth = depth };
+    c.name = home->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)home)->method_name : ((const Iron_FuncDecl *)home)->name;
+    if (c.first < 0 || c.second < 0 || !c.name) return false;
     look_for_calls(r, &c);
-    hmput(r->apart_of, key, !c.together);
-    return !c.together;
+    const bool apart = !c.together && c.named == c.calls;   /* (else the function is a value, and who calls it is not looked up) */
+    hmput(r->apart_of, key, apart);
+    return apart;
+}
+
+/* May what lies at the two places of one parameter be any two values? It may for
+ * two elements of a list. Two fields of one object may have been made of one
+ * number. */
+static bool lie_apart(const Iron_TurnTerm *a, const Iron_TurnTerm *b) {
+    const char *p = a->path, *q = b->path;
+    size_t n = 0, at = 0;
+    for (; p[n] && p[n] == q[n]; n++)
+        if (p[n] == '[') at = n + 1;
+        else if (p[n] == ']') at = 0;
+    if ((!p[n] && q[n] == '[' && a->part == IRON_PART_LENGTH) || (!q[n] && p[n] == '[' && b->part == IRON_PART_LENGTH)) return true;
+    return at > 0 && p[n] && q[n];
 }
 
 typedef struct {
@@ -7595,6 +7691,7 @@ static bool any_may_be_given(Run *r, const Iron_Node *d) {
 
 /* The value at the way `path` from `v`, among the objects that `main` left. */
 static bool value_at(const Start *s, Val v, const char *path, int depth, Val *out) {
+    while (*path == '#' && (!path[1] || strchr(".[#", path[1]))) path++;   /* (a mark: shared_at) */
     if (!*path) {
         *out = v;
         return true;
@@ -7659,23 +7756,23 @@ typedef struct {
     bool             all;       /* nothing is left out that has to do with that */
 } Claims;
 
-static void claim(Claims *c, uint64_t of, int op, long long n, bool value) {
+static void claim(Claims *c, uint64_t of, int op, long long n, bool value, bool turns) {
     for (int i = 0; i < c->count; i++) {
         Iron_TurnClaim *was = &c->claims[i];
-        if (was->of != of || was->op != op || was->value != value) continue;
+        if (was->of != of || was->op != op || was->value != value || was->turns != turns) continue;
         if (was->n == n) return;
         if (op != IRON_TOK_GREATER || !value) continue;
         was->n = n > was->n ? n : was->n;   /* (each turn says that there are more than its own number) */
         return;
     }
-    c->claims[c->count++] = (Iron_TurnClaim){ .of = of, .op = op, .n = n, .value = value };
+    c->claims[c->count++] = (Iron_TurnClaim){ .of = of, .op = op, .n = n, .value = value, .turns = turns };
 }
 
 /* Is it told what the answer is about? */
 static bool claim_answer(Run *r, Claims *c, const Assumed *x) {
     const uint64_t of = x->ask == ASK_YES ? x->key : x->of;
     if (!iron_turn_term_places(r->terms, of, &c->places)) return false;
-    claim(c, of, x->ask == ASK_EQUAL ? IRON_TOK_EQUALS : x->ask == ASK_LESS ? IRON_TOK_LESS : x->ask == ASK_MORE ? IRON_TOK_GREATER : IRON_TOK_EOF, x->n, x->value);
+    claim(c, of, x->ask == ASK_EQUAL ? IRON_TOK_EQUALS : x->ask == ASK_LESS ? IRON_TOK_LESS : x->ask == ASK_MORE ? IRON_TOK_GREATER : IRON_TOK_EOF, x->n, x->value, false);
     c->mask |= x->mask;
     return true;
 }
@@ -7689,8 +7786,8 @@ static void claims_of(Run *r, const Write *a, const Write *b, Claims *c, bool ex
     for (int w = 0; w < 2; w++) {
         for (int i = 0; i < both[w]->assumed_count; i++) out[w][i] = !claim_answer(r, c, &both[w]->assumed[i]);
         const Turns *t = &both[w]->turns;
-        if (t->of && iron_turn_term_places(r->terms, t->of, &c->places)) claim(c, t->of, IRON_TOK_GREATER, t->over, true);
-        else if (t->from && iron_turn_term_places(r->terms, t->from, &c->places)) claim(c, t->from, IRON_TOK_GREATER, t->from_over, true);
+        if (t->of && iron_turn_term_places(r->terms, t->of, &c->places)) claim(c, t->of, IRON_TOK_GREATER, t->over, true, true);
+        else if (t->from && iron_turn_term_places(r->terms, t->from, &c->places)) claim(c, t->from, IRON_TOK_GREATER, t->from_over, true, true);
         else if (t->mask) c->all = false;
     }
     /* (what `most` was calculated from is another place, of which a question that is not told may be) */
@@ -7718,7 +7815,7 @@ static void claims_of(Run *r, const Write *a, const Write *b, Claims *c, bool ex
 static Iron_ClaimsMeet meeting(Run *r, const Claims *c, const Iron_TurnPinned *pinned) {
     uint64_t h = hash_u64(0x6d656574, (uint64_t)arrlen(pinned));
     for (int i = 0; i < c->count; i++)
-        h = hash_u64(hash_u64(hash_u64(h, c->claims[i].of), (uint64_t)c->claims[i].n), (uint64_t)c->claims[i].op * 2 + c->claims[i].value);
+        h = hash_u64(hash_u64(hash_u64(h, c->claims[i].of), (uint64_t)c->claims[i].n), (uint64_t)c->claims[i].op * 4 + c->claims[i].turns * 2u + c->claims[i].value);
     for (ptrdiff_t i = 0; i < arrlen(pinned); i++) h = hash_u64(hash_u64(h, pinned[i].key), (uint64_t)pinned[i].n);
     const ptrdiff_t at = hmgeti(r->tried_before, h);
     if (at >= 0) return (Iron_ClaimsMeet)r->tried_before[at].value;
@@ -7742,6 +7839,20 @@ static bool never_so(Run *r, const Write *a, const Write *b) {
     return never;
 }
 
+/* Which of the two asked about the place: a bit for each. */
+static unsigned asked_by(const Run *r, const Write *a, const Write *b, uint64_t place) {
+    unsigned by = 0;
+    for (int w = 0; w < 2; w++) {
+        const Write *of = w ? b : a;
+        uint64_t *places = NULL;
+        for (int i = 0; i < of->assumed_count; i++)
+            if (!iron_turn_term_places(r->terms, of->assumed[i].ask == ASK_YES ? of->assumed[i].key : of->assumed[i].of, &places)) continue;
+        for (ptrdiff_t i = 0; i < arrlen(places); i++) by |= places[i] == place ? 1u << w : 0;
+        arrfree(places);
+    }
+    return by;
+}
+
 /* Are there values for which both turns make their write, whatever each of them
  * asked about (#4173)? `if x.id == 1`, in turn 0 of the first element and in turn 1
  * of the second. Each place is one that a caller may give any value (any_may_be_given),
@@ -7756,7 +7867,7 @@ static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
     for (int known = 1; known >= 0 && c.all && c.count && !meet; known--) {
         Iron_TurnPinned *pinned = NULL;
         bool open = true;
-        const Iron_Node **given = NULL;   /* stb_ds */
+        Iron_TurnTerm *given = NULL;   /* stb_ds */
         for (ptrdiff_t i = 0; i < arrlen(c.places) && open; i++) {
             const Iron_TurnTerm t = hmget(r->terms, c.places[i]);
             Iron_TurnPinned p = { .key = c.places[i] };
@@ -7764,9 +7875,15 @@ static bool sum_of_answers(Run *r, const Write *a, const Write *b) {
                 arrput(pinned, p);
                 continue;
             }
-            open = any_may_be_given(r, t.decl);
-            for (ptrdiff_t k = 0; k < arrlen(given) && open; k++) open = are_apart(r, given[k], t.decl);
-            arrput(given, t.decl);
+            /* (what a function filled it with is the same the next time) */
+            open = any_may_be_given(r, t.decl) && (known || !is_filled(r, t.decl) || !left_by_main(r, &t, &p.n));
+            const unsigned by = asked_by(r, a, b, c.places[i]);
+            for (ptrdiff_t k = 0; k < arrlen(given) && open; k++)
+                open = given[k].decl != t.decl ? are_apart(r, home_of(r, (const Iron_Node *)r->loop), given[k].decl, t.decl, 0)
+                                               : ((unsigned)given[k].n & by) != 0 || lie_apart(&given[k], &t);
+            Iron_TurnTerm one = t;
+            one.n = by;
+            arrput(given, one);
         }
         arrfree(given);
         meet = open && meeting(r, &c, pinned) == IRON_CLAIMS_MEET;

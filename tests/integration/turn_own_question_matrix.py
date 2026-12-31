@@ -125,6 +125,31 @@ WHOLE = {
     "a number that changed": ("func work(n: Int, b: W) {\n    var a = n * 2\n    a += 1\n    for i in range(8) parallel {\n        if a > i { val c = b }\n    }\n}\n"
                               "func main() { work(Time.now_ms() % 9, W(shared Page())) }\n", True),
 }
+MAIN = "func main() {\n%s}\n"
+SPLIT = "func work(n: Int, k: Int, b: W) {\n    for i in range(2) parallel {\n        if i == 0 { if n > 3 { val c = b } } else { if k < 2 { val c = b } }\n    }\n}\n"
+for named, before, call, race in (
+        ("two numbers", "", "work(Time.now_ms() % 9, Time.now_ms() % 9, W(shared Page()))", True),
+        ("one number twice", "    val n = Time.now_ms() % 9\n", "work(n, n, W(shared Page()))", False),
+        ("a number that was given another", "    val n = Time.now_ms() % 9\n    var k = 0\n    k = n\n", "work(n, k, W(shared Page()))", False),
+        ("a guard in the caller", "    val n = Time.now_ms() % 9\n    val k = Time.now_ms() % 9\n", "if k >= n { work(n, k, W(shared Page())) }", False),
+        ("a function value", "    val f = work\n    val n = Time.now_ms() % 9\n", "f(n, n, W(shared Page()))", False)):
+    WHOLE[named] = (SPLIT + MAIN % (before + "    " + call + "\n"), race)
+WHOLE["through another function"] = (SPLIT + "func mid(n: Int, k: Int, b: W) { work(n, k, b) }\n" + MAIN % "    val n = Time.now_ms() % 9\n    mid(n, n, W(shared Page()))\n", False)
+SPAN = ("object Span {\n    val low: Int\n    val high: Int\n    init(n: Int) {\n        self.low = n\n        self.high = n + 1\n    }\n}\n"
+        "func work(s: Span, b: W) {\n    for i in range(2) parallel {\n        if i == 0 { if s.low > 3 { val c = b } } else { if s.high < 2 { val c = b } }\n    }\n}\n")
+WHOLE["two fields of one object"] = (SPAN + MAIN % "    work(Span(Time.now_ms() % 9), W(shared Page()))\n", False)
+# What a seed is multiplied to for a hash wraps, and the one below is less than none for the seed 2.
+for named, how, ask, race in (("a product that wraps", "seed * 6364136223846793005", "if seed > 0 { if h < 0 { val c = b } }", True),
+                              ("a sum that wraps", "seed + 9223372036854775807", "if seed > 5 { if h < 0 { val c = b } }", True)):
+    WHOLE[named] = ("func work(seed: Int, b: W) {\n    val h = %s\n    for i in range(8) parallel {\n        %s\n    }\n}\n" % (how, ask) +
+                    MAIN % "    work(Time.now_ms() % 1 + 2, W(shared Page()))\n", race)
+# Elements that `main` gives, each an id of its own: the names of the functions are those of others too.
+IDS = "    var m: [Int] = []\n    for i in range(8) { m.push(i) }\n"
+ASK = "for x in m parallel {\n        if x == 1 { val c = b }\n    }\n"
+WHOLE["ids, through a function"] = ("func count(m: [Int], b: W) {\n    " + ASK + "}\nfunc mid(m: [Int], b: W) { count(m, b) }\n" + MAIN % (IDS + "    mid(m, W(shared Page()))\n"), False)
+WHOLE["ids, in a method"] = ("object Farm {\n    val k: Int\n    func work(m: [Int], b: W) {\n    " + ASK + "    }\n}\n" + MAIN % (IDS + "    var f = Farm(1)\n    f.work(m, W(shared Page()))\n"), False)
+WHOLE["ids, of objects in main"] = (ITEM % ("Int", "Int") + "func load(n: Int) -> [Item] {\n    var l: [Item] = []\n    for i in range(n) { l.push(Item(i)) }\n    return l\n}\n" +
+                                    MAIN % ("    val b = W(shared Page())\n    val m = load(5)\n    " + ASK.replace("x ==", "x.at ==")), False)
 GAPS = {"a number that changed"}
 
 
