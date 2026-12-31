@@ -212,8 +212,9 @@ def one(ironc, outdir, seed, valgrind):
         return seed, 'timed out', ''
     if r.returncode or r.stdout != 'ok\n' * len(WAYS):
         return seed, 'exit %d' % r.returncode, r.stdout + r.stderr[:600]
-    os.unlink(base + '.bin')
-    os.unlink(base + '.iron')
+    for end in ('.bin', '.bin.exe', '.iron'):   # (the program is a .exe on Windows)
+        if os.path.exists(base + end):
+            os.unlink(base + end)
     return seed, 'ok', ''
 
 

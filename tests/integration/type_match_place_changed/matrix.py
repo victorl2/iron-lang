@@ -413,7 +413,9 @@ def check(ironc, work, name, verdict, text, want):
         want = want if verdict == "ok" else "true false"
         if code != 0 or out.strip() != want:
             problems.append(f"prints {out.strip()!r} (exit {code}), expected {want!r}")
-        os.unlink(binary)
+        for path in (binary, binary + ".exe"):   # (the program is a .exe on Windows)
+            if os.path.exists(path):
+                os.unlink(path)
     return name, problems
 
 
