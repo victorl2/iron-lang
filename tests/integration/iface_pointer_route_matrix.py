@@ -415,6 +415,8 @@ def kept_programs():
 # Each program sets `b.p`, replaces nothing itself unless `use` says so, and
 # ends with a read of what `use` leaves.
 M = "b.p = b.sh.cell()"
+READ2 = "func read2() -> Int {\n val q = self.p2\n if q != null { return q.v }\n return 0\n}\n"
+SETS = ("func perhaps(k: Bool) { if k { self.mark() } }\nfunc mret() -> Int {\n self.p = self.sh.cell()\n return 1\n}\n")
 OWN = {
     "copied, replaced, read": ("func f() -> Int {\n val q = self.p\n self.sh = mk(5)\n if q != null { return q.v }\n return 0\n}",
                                ["println(\"{b.f()}\")"], True),
@@ -453,16 +455,138 @@ OWN = {
     "left by break": ("func f() {\n while true {\n  self.sh = mk(5)\n  break\n }\n}", ["b.f()", R], True),
     "read under another name": ("func f(var o: Holder) -> Int {\n val q = self.p\n o.turn(5)\n if q != null { return q.v }\n return 0\n}",
                                 ["var h = Holder(2)", "b.p = h.a.cell()", "println(\"{b.f(h)}\")"], True),
+    # Cleared, and stored again by something that is not an assignment here.
+    **{f"cleared, stored by {name}, replaced": (f"{SETS}func f(k: Bool) {{\n self.p = null\n {how}\n self.sh = mk(5)\n}}",
+                                                ["b.f(b.n > 0)", R], True)
+       for name, how in (("a call under a condition", "self.perhaps(k)"), ("a call with a result", "val z = self.mret()"),
+                         ("a call in a text", "println(\"{self.mret()}\")"), ("a setter of the field", "setp(self.p, self.sh.cell())"))},
+    "stored, cleared, replaced": ("func f() {\n self.p = self.sh.cell()\n self.wipe()\n}\nfunc wipe() { self.p = null }",
+                                  ["b.f()", "b.sh = mk(5)", R], False),
+    # A `defer` runs at the end of its block.
+    "replaced by the defer of an inner block": ("func f() -> Int {\n if self.n > 0 { defer self.turn(5) }\n return self.read()\n}",
+                                                ["println(\"{b.f()}\")"], True),
+    "replaced by the defer of a loop": ("func f() -> Int {\n for i in range(2) { defer self.turn(5) }\n return self.read()\n}",
+                                        ["println(\"{b.f()}\")"], True),
+    "two defers, the pointer is made first": ("func f() {\n defer self.turn(5)\n defer self.mark()\n self.p = null\n}", ["b.f()", R], True),
+    "two defers, the pointer is made last": ("func f() {\n defer self.mark()\n defer self.turn(5)\n self.p = null\n}", ["b.f()", R], False),
+    "made again by a defer": ("func f(k: Int) {\n defer self.mark()\n self.sh = mk(k)\n}", ["b.f(3)", "b.f(4)", R], False),
+    # Given to a callee under another type.
+    "given as an interface, by a function": ("func f() {}", ["b.sh = mk(5)", "println(\"{pk(b)}\")"], True),
+    "given by its address": ("func f() -> Int { return rp(self) }", ["b.sh = mk(5)", "println(\"{b.f()}\")"], True),
+    # Copied from one field to another.
+    "stored in one field and copied to another": ("func f() {\n self.p2 = self.sh.cell()\n self.p = self.p2\n}",
+                                                  ["b.f()", "b.sh = mk(5)", R], True),
+    "copied to another field, then cleared": (f"{READ2}func f() {{\n self.p = self.sh.cell()\n self.p2 = self.p\n self.turn(5)\n self.p = null\n}}",
+                                              ["b.f()", "println(\"{b.read2()}\")"], True),
+    "copied to another field after a loop": (f"{READ2}func f(k: Int) {{\n for i in range(k) {{ self.p = self.sh.cell() }}\n self.p2 = self.p\n"
+                                             " self.turn(5)\n self.p = null\n}", ["b.f(2)", "println(\"{b.read2()}\")"], True),
+    "copied to another field, and that one read here": ("func f() -> Int {\n self.p2 = self.p\n self.sh = mk(5)\n val q = self.p2\n"
+                                                        " if q != null { return q.v }\n return 0\n}", ["println(\"{b.f()}\")"], True),
+    "kept in an interface value": ("func f() {\n self.aux = Keeper(self.p)\n self.p = null\n}\nfunc ra() -> Int { return self.aux.held() }",
+                                   ["b.f()", "b.sh = mk(5)", "println(\"{b.ra()}\")"], True),
+    # One field stale and one good.
+    "one stale, one good and read": (f"{READ2}func f() -> Int {{\n self.sh = mk(6)\n return self.read2()\n}}",
+                                     ["b.sh = mk(5)", "b.p2 = b.sh.cell()", "println(\"{b.f()}\")"], True),
+    "the first stored, the second left": (f"{READ2}func f() {{\n self.p2 = self.sh.cell()\n self.sh = mk(5)\n self.p = self.sh.cell()\n}}\n"
+                                          "func g(k: Int) {\n self.sh = mk(k)\n self.p2 = self.sh.cell()\n}", ["b.f()", "b.g(6)", R], True),
+    # A pointer into a value of another object, or from its field.
+    "into another object, then replaced": ("func f(var h: Holder) {\n self.p = h.a.cell()\n h.a = mk(5)\n}", ["var h = Holder(2)", "b.f(h)", R], True),
+    "into another object, then replaced by its method": ("func f(var h: Holder) {\n self.p = h.get()\n h.turn(5)\n}",
+                                                         ["var h = Holder(2)", "b.f(h)", R], True),
+    "into another object, replaced first": ("func f(var h: Holder) {\n h.turn(5)\n self.p = h.get()\n}", ["var h = Holder(2)", "b.f(h)", R], False),
+    "into a global, then replaced": ("func f() {\n self.p = shelf.a.cell()\n shelf.a = mk(5)\n}", ["b.f()", R], True),
+    "from the field of another object": ("func f(var o: Book) { self.p = o.p }", ["var o = Book(2)", "o.p = o.sh.cell()", "b.f(o)", "o.sh = mk(5)", R], True),
+    "from the field of another object, that of this one replaced": (
+        "func f(var o: Book) { self.p = o.p }", ["var o = Book(2)", "o.p = o.sh.cell()", "b.f(o)", "b.sh = mk(5)", R], False),
+    "set by a function given the field": ("func f() { setp(self.p, self.sh.cell()) }", ["b.p = null", "b.f()", "b.sh = mk(5)", R], True),
+    # A copy made by another function: any field may hold the pointer.
+    "a copy made by a function": (READ2, ["b.p2 = b.p", "var c = dup(b)", "c.p = c.sh.cell()", "b.sh = mk(5)", "println(\"{c.read2()}\")"], True),
+    "a copy made by a function, stale in one": (READ2, ["b.p2 = b.p", "var c = dup(b)", "b.sh = mk(5)", "c.p = c.sh.cell()",
+                                                        "println(\"{c.read2()}\")"], True),
+    "a copy made by a function, counted": ("func f() {}", ["var c = dup(b)", "b.sh = mk(5)", "println(\"{c.count()}\")"], False),
+    "a copy put in an argument": ("func f() {}", ["var c = Book(2)", "put_copy(c, b)", "b.sh = mk(5)", "println(\"{c.read()}\")"], True),
+    # A refresh whose result is used.
+    "refreshed in a declaration": ("func f(k: Int) -> Int {\n val z = self.anew(k)\n val q = self.p\n if q != null { return q.v + z }\n return z\n}\n"
+                                   "func anew(k: Int) -> Int {\n self.sh = mk(k)\n self.p = self.sh.cell()\n return k\n}",
+                                   ["println(\"{b.f(3)} {b.f(4)}\")"], False),
+}
+
+OWN_TOP = """interface Reads { readonly func rr() -> Int }
+patch object Book impl Reads { readonly func rr() -> Int {
+    val q = self.p
+    if q != null { return q.v }
+    return 0
+} }
+interface Held { readonly func held() -> Int }
+object Keeper impl Held {
+    val q: ?*Cell
+    readonly func held() -> Int {
+        val q = self.q
+        if q != null { return q.v }
+        return 0
+    }
+}
+var shelf: Holder = Holder(2)
+func rd(r: Reads) -> Int { return r.rr() }
+func pk(var b: Book) -> Int { return rd(b) }
+func rp(b: *Book) -> Int { return b.rr() }
+func setp(var q: ?*Cell, c: *Cell) { q = c }
+func dup(var o: Book) -> Book { return o.copy() }
+func put_copy(var b: Book, var o: Book) { b = o.copy() }
+"""
+
+# Two values, and a pointer into each: (lines, stale).
+PAIR = """
+object Pair {
+    var a: Shape
+    var b: Shape
+    var p: ?*Cell
+    var q: ?*Cell
+    init() {
+        self.a = mk(1)
+        self.b = mk(2)
+        self.p = null
+        self.q = null
+    }
+    func sum() -> Int {
+        var t = 0
+        if self.p != null { t += self.p.v }
+        if self.q != null { t += self.q.v }
+        return t
+    }
+}
+func step(var d: Pair, k: Int) {
+    if k % 2 == 0 {
+        d.a = mk(k)
+        d.p = d.a.cell()
+    } else {
+        d.b = mk(k)
+        d.q = d.b.cell()
+    }
+}
+func cross(var d: Pair, k: Int) {
+    if k % 2 == 0 { d.a = mk(k) } else { d.b = mk(k) }
+    d.p = d.a.cell()
+}
+"""
+PAIRS = {
+    "each with its own": (["for i in range(4) {", "    step(d, i)", "    println(\"{d.sum()}\")", "}"], False),
+    "one left behind": (["step(d, 0)", "step(d, 1)", "cross(d, 3)", "println(\"{d.sum()}\")"], True),
 }
 
 
 def own_programs():
     book = BOOK.replace("    var p: ?*Cell\n", "    var p: ?*Cell\n    var p2: ?*Cell\n").replace(
         "        self.p = null\n        self.n = n\n", "        self.p = null\n        self.p2 = null\n        self.n = n\n", 1)
+    keeps = book.replace("    var p2: ?*Cell\n", "    var p2: ?*Cell\n    var aux: Held\n").replace(
+        "        self.p2 = null\n", "        self.p2 = null\n        self.aux = Keeper(null)\n", 1)
     for name, (method, lines, stale) in OWN.items():
         body = "\n    ".join(lines)
-        one = book.rstrip()[:-1] + "    " + method.replace("\n", "\n    ") + "\n}\n"
-        yield f"own / {name}", stale, f"{HEADER}{one}\nfunc main() {{\n    var b = Book(2)\n    {M}\n    {body}\n}}\n"
+        one = (keeps if "aux" in method else book).rstrip()[:-1] + "    " + method.replace("\n", "\n    ") + "\n}\n"
+        yield f"own / {name}", stale, f"{HEADER}{one}{OWN_TOP}\nfunc main() {{\n    var b = Book(2)\n    {M}\n    {body}\n}}\n"
+    for name, (lines, stale) in PAIRS.items():
+        body = "\n    ".join(lines)
+        yield f"pair / {name}", stale, f"{HEADER}{PAIR}\nfunc main() {{\n    var d = Pair()\n    {body}\n}}\n"
 
 
 # A list of such pointers: (use, stale).

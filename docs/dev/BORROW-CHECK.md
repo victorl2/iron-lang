@@ -17327,7 +17327,11 @@ hold an interface value too):
 | `reads-late(self.p)` | and may use it after it replaced a value of interface type of the object: it read `p` after the change, or copied it before |
 | `passes(self.p)` | and may leave it somewhere: in another field, in a parameter, in a closure |
 | `sets(self.p)` | `p` has another value on every way out |
-| `leaves-stale(self.p)` | on some way out `p` holds a pointer from before the last such change |
+| `leaves-stale(self.p)` | on some way out `p` holds a pointer from before the last such change; `leaves-stale(self.a>self.p)`: of the value of `a` only |
+| `stores(self.p)` | on some way out `p` may hold a pointer it stored; an `into` of a field without it was taken out again |
+| `shares(self.p)` | what it stored in `p` may be in another place too |
+| `takes(self.p)` | `p` may be left with what another field, or another argument, held |
+| `outlives(self.p)` | `p` may be left with a pointer stored before a value outside the object was replaced |
 | `revalues(self)` | it may replace a value of interface type of the object |
 | `reads(self)` | none of these is so |
 
@@ -17335,13 +17339,20 @@ At a call (`own_arg_before`, `own_arg_after`):
 
 - one that does not read a stale field is no use of it;
 - a field it sets, and does not pass on, loses the loan it had;
+- what came with a value given to the object whole (`b = dup(a)`) may be in
+  every field, and an object is stale when a field of it is (`agree_fields`);
 - a field it does not leave stale keeps its loan although the call replaces
   the value. This is what makes a refresh that returns early correct
   (`if n == self.n { return }`): the pointer and the value are both new, or
   both old;
 - a pointer the callee stored and then left stale has ended when it returns;
-- the loans of a field it passes on go to every other field that can hold a
-  pointer.
+- the loans of a field it passes on or shares go to every field that takes
+  one, of the same object or of another argument.
+
+A `defer` is read at the end of its block, once more at each `return` and
+each jump out of it. A call that is a whole statement, or the value of a
+declaration, a condition or a `return`, does to the fields what its callee
+says; one deeper in an expression is only given what it may do.
 
 `self.p != null` and `self.ps.len()` are no reads. The end of an old value
 whose type has a `drop` block is one, in a callee, where a local is given
@@ -17359,7 +17370,7 @@ hides what it reaches, so an object with one was left out. Where the whole
 program is in view, the types that implement the interface tell: if none
 can hold a handle, neither can the value (`may_hold_handle`).
 
-`tests/integration/iface_pointer_route_matrix.py` runs 232 programs: every
+`tests/integration/iface_pointer_route_matrix.py` runs 265 programs: every
 way to make the pointer by every change, each built with the checker off to
 see whether the pointer is really stale.
 

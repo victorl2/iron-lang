@@ -325,8 +325,20 @@ bool iron_borrow_summary_own_field(Iron_BorrowSummary *s, const Iron_BorrowOwnFi
         /* (The set is the summary's own.) */
         Iron_BorrowOwnField *have = &((Iron_BorrowOwnField *)s->own_fields)[at];
         bool grew = (f->reads && !have->reads) || (f->late && !have->late) || (f->sets && !have->sets) ||
-                    (f->passes && !have->passes) || (f->leaves_stale && !have->leaves_stale);
+                    (f->passes && !have->passes) || (f->leaves_stale && !have->leaves_stale) ||
+                    (f->leaves_stale && have->leaves_stale && have->stale_by &&
+                     (!f->stale_by || strcmp(f->stale_by, have->stale_by) != 0)) ||
+                    (f->shares && !have->shares) || (f->takes && !have->takes) || (f->outlives && !have->outlives) ||
+                    (f->stores && !have->stores);
+        have->stores |= f->stores;
+        have->shares |= f->shares;
+        have->takes |= f->takes;
+        have->outlives |= f->outlives;
         have->passes |= f->passes;
+        /* (Of one value, then of another: of any.) */
+        if (f->leaves_stale && !have->leaves_stale) have->stale_by = f->stale_by;
+        else if (f->leaves_stale && have->stale_by && (!f->stale_by || strcmp(f->stale_by, have->stale_by) != 0))
+            have->stale_by = NULL;
         have->leaves_stale |= f->leaves_stale;
         have->reads |= f->reads;
         have->late |= f->late;
@@ -811,7 +823,12 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
             if (f->reads) text_add(t, f->late ? "reads-late(%s.%s)" : "reads(%s.%s)", of, f->name);
             if (f->passes) text_add(t, "passes(%s.%s)", of, f->name);
             if (f->sets) text_add(t, "sets(%s.%s)", of, f->name);
-            if (f->leaves_stale) text_add(t, "leaves-stale(%s.%s)", of, f->name);
+            if (f->leaves_stale && f->stale_by) text_add(t, "leaves-stale(%s.%s>%s.%s)", of, f->stale_by, of, f->name);
+            else if (f->leaves_stale) text_add(t, "leaves-stale(%s.%s)", of, f->name);
+            if (f->shares) text_add(t, "shares(%s.%s)", of, f->name);
+            if (f->takes) text_add(t, "takes(%s.%s)", of, f->name);
+            if (f->outlives) text_add(t, "outlives(%s.%s)", of, f->name);
+            if (f->stores) text_add(t, "stores(%s.%s)", of, f->name);
         }
         if ((s->own_changes >> slot) & 1) text_add(t, "revalues(%s)", of);
         else if (!some) text_add(t, "reads(%s)", of);
@@ -2179,12 +2196,30 @@ static void read_item(Hint *h, const char *s, size_t len) {
         }
         bool late = is_word(name, name_len, "reads-late"), sets = is_word(name, name_len, "sets");
         bool passes = is_word(name, name_len, "passes"), stale = is_word(name, name_len, "leaves-stale");
-        bool revalues = is_word(name, name_len, "revalues");
-        if (late || sets || passes || stale || revalues || is_word(name, name_len, "reads")) {
+        bool revalues = is_word(name, name_len, "revalues"), shares = is_word(name, name_len, "shares");
+        bool takes = is_word(name, name_len, "takes"), outlives = is_word(name, name_len, "outlives");
+        bool stores = is_word(name, name_len, "stores");
+        bool other = sets || stale || shares || takes || outlives || stores;   /* not of what it held */
+        if (late || other || sets || passes || stale || revalues || is_word(name, name_len, "reads")) {
+            /* `leaves-stale(self.a>self.p)`: of the value of `a` only. */
+            const char *mid = stale ? memchr(arg, '>', arg_len) : NULL, *by = NULL;
+            if (mid) {
+                size_t len = (size_t)(mid - arg);
+                const char *at = memchr(arg, '.', len);
+                size_t left = at ? len - (size_t)(at - arg) - 1 : 0;
+                if (!at || !is_name(at + 1, left)) {
+                    hint_error(h, "name two fields of one object: leaves-stale(self.a>self.p)",
+                               "invalid item `%.*s` in `//iron:summary`", shown, s);
+                    return;
+                }
+                by = summary_string(h->arena, at + 1, left);
+                arg_len -= len + 1;
+                arg = mid + 1;
+            }
             const char *dot = memchr(arg, '.', arg_len);
             size_t of = dot ? (size_t)(dot - arg) : arg_len;
             size_t field = dot ? arg_len - of - 1 : 0;
-            if (dot ? revalues || !is_name(dot + 1, field) : late || sets || passes || stale) {
+            if (dot ? revalues || !is_name(dot + 1, field) : late || other || passes) {
                 hint_error(h, "name a field of the receiver or of a parameter: reads(self.p)",
                            "invalid item `%.*s` in `//iron:summary`", shown, s);
                 return;
@@ -2194,8 +2229,8 @@ static void read_item(Hint *h, const char *s, size_t len) {
             sum->own_fields_known |= (uint64_t)1 << slot;
             if (revalues) sum->own_changes |= (uint64_t)1 << slot;
             if (!dot) return;
-            Iron_BorrowOwnField f = { slot, summary_string(h->arena, dot + 1, field), !sets && !stale, late,
-                                      passes, sets, stale };
+            Iron_BorrowOwnField f = { slot, summary_string(h->arena, dot + 1, field), !other, late, passes, sets, stale,
+                                      shares, takes, outlives, stores, by };
             iron_borrow_summary_own_field(sum, &f, h->arena);
             return;
         }

@@ -13288,6 +13288,12 @@ bool iron_payload_watch_inside(const Iron_PayloadWatch *w, int place, const Iron
     return p->decl == decl && p->handle < 0;
 }
 
+const char *iron_payload_watch_field(const Iron_PayloadWatch *w, int place) {
+    if (!w || place < 0 || place >= (int)arrlen(w->places)) return NULL;
+    const Path *p = &w->places[place].hold.path;
+    return p->depth > 0 && !p->cut ? p->steps[0] : NULL;
+}
+
 bool iron_payload_watch_named(const Iron_PayloadWatch *w, int place, const Iron_Node *decl,
                               Iron_BorrowInto *in) {
     if (!w || !decl || place < 0 || place >= (int)arrlen(w->places)) return false;

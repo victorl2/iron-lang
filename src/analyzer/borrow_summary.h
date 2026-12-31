@@ -272,6 +272,12 @@ typedef struct {
     bool        passes;  /* and leave it somewhere: in another field, a parameter, a global */
     bool        sets;    /* the field has another value whenever it returns */
     bool        leaves_stale;  /* the field may hold a pointer older than the last such change */
+    bool        shares;  /* what it stored in the field may be in another place too */
+    bool        takes;   /* the field may be left with what another field, or another argument, held */
+    bool        outlives;  /* and with a pointer it stored before it replaced an interface
+                            * value outside the object */
+    bool        stores;  /* the field may hold a pointer it stored when it returns */
+    const char *stale_by;  /* with leaves_stale: only of the value of this field; NULL: of any */
 } Iron_BorrowOwnField;
 
 typedef struct Iron_BorrowSummary {
@@ -291,12 +297,13 @@ typedef struct Iron_BorrowSummary {
     const Iron_BorrowInto   *into;
     int                      into_count;
     /* `reads(self.p)`, `reads-late(self.p)`, `passes(self.p)`, `sets(self.p)`,
-     * `leaves-stale(self.p)`, and `reads(self)` with no field when there is
+     * `leaves-stale(self.p)`, `shares(self.p)`, `takes(self.p)`, `outlives(self.p)`, `stores(self.p)`, and `reads(self)` with no field when there is
      * none; `revalues(self)`: it may replace a value of interface type. Not joined into an
      * interface signature. Nothing is said of a slot whose bit is not in
      * `own_fields_known`: any field of it may be read. */
     uint64_t                 own_fields_known;
     uint64_t                 own_changes;
+    uint64_t                 own_fields_pending;   /* they will be known: the body was not read yet */
     const Iron_BorrowOwnField *own_fields;
     int                      own_field_count;
     /* Element types of the shared lists (reached through an `rc` handle or
@@ -805,6 +812,6 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
 
 /* Reads the body of a function. True when its summary grew. */
 bool iron_borrow_own_fields_infer(const Iron_Node *decl, Iron_Program *program, const Iron_BorrowSummaries *table,
-                                  Iron_BorrowSummary *own, Iron_Arena *arena);
+                                  Iron_BorrowSummary *own, Iron_Arena *arena, bool start);
 
 #endif /* IRON_BORROW_SUMMARY_H */

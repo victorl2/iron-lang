@@ -2447,6 +2447,42 @@ static bool watched_inside(const Loans *c, int i, int idx) {
     return iron_payload_watch_inside(c->watch, i, iron_flow_binding_at(c->table, idx).decl);
 }
 
+/* A local whose fields have rows and the fields agree on the watched
+ * values: what came with a value given to the local whole may be in any
+ * field, and what a field holds, or lost, the local does. */
+static void agree_fields(Loans *c, void *state) {
+    int watched = (int)arrlen(c->watch_col);
+    if (!watched || !c->frow_first) return;
+    for (int first = c->frow_base; first < c->rows;) {
+        int idx = c->frows[first - c->frow_base].owner, end = first;
+        while (end < c->rows && c->frows[end - c->frow_base].owner == idx) end++;
+        for (int i = 0; i < watched; i++) {
+            int col = c->watch_col[i], holders = 0;
+            for (int r = first; r < end; r++) holders += test(row_loans(c, state, r), col);
+            /* (Written only when it changes: a write forgets the paths.) */
+            bool here = test(row_loans(c, state, idx), col);
+            if (holders && !here) set(row_loans_mut(c, state, idx), col);
+            else if (!holders && here)
+                for (int r = first; r < end; r++) set(row_loans_mut(c, state, r), col);
+        }
+        for (int r = first; r < end; r++) {
+            if (c->dangle[r].why != IRON_LOAN_END_PAYLOAD) continue;
+            bool some = test(dang_some(c, state), r), all = test(dang_all(c, state), r);
+            if ((some || all) && !test(dang_some(c, state), idx) && !test(dang_all(c, state), idx))
+                c->dangle[idx] = c->dangle[r];
+            if (some) set(dang_some(c, state), idx);
+            if (all) set(dang_all(c, state), idx);
+        }
+        first = end;
+    }
+}
+
+/* Does the callee leave in the field a pointer into the value the place in
+ * the field `from` of the object held before? */
+static bool left_stale(const Iron_BorrowOwnField *f, const char *from) {
+    return f && f->leaves_stale && (!f->stale_by || !from || strcmp(f->stale_by, from) == 0);
+}
+
 /* The field row `r` of the local `idx` no longer holds `col`, and the local
  * does not when no other field does. */
 static void field_loan_drop(Loans *c, void *state, int idx, int r, int col) {
@@ -2460,6 +2496,7 @@ static void field_loan_drop(Loans *c, void *state, int idx, int r, int col) {
 /* The field `r` took another value: it is not stale any more, and the local
  * is not when it was only for this field. */
 static void field_fresh(Loans *c, void *state, int idx, int r) {
+    if (!test(dang_some(c, state), r) && !test(dang_all(c, state), r)) return;
     if (c->dangle[r].why != IRON_LOAN_END_PAYLOAD) return;
     clear(dang_some(c, state), r);
     clear(dang_all(c, state), r);
@@ -2489,7 +2526,7 @@ static void own_arg_before(Loans *c, void *state, const Iron_Node *arg, struct K
         for (int i = 0; i < (int)arrlen(c->watch_col); i++) {
             int col = c->watch_col[i];
             if (!test(row_loans(c, state, r), col)) continue;
-            if (!gone && ((f && f->leaves_stale) || !watched_inside(c, i, idx))) continue;
+            if (!gone && (left_stale(f, iron_payload_watch_field(c->watch, i)) || !watched_inside(c, i, idx))) continue;
             field_loan_drop(c, state, idx, r, col);
             struct Kept k = { r, col };
             if (!gone) arrput(*kept, k);
@@ -2497,29 +2534,25 @@ static void own_arg_before(Loans *c, void *state, const Iron_Node *arg, struct K
     }
 }
 
-/* May the field hold a pointer another field held? */
-static bool takes_pointer(const Iron_Type *t) {
-    t = strip(t);
-    return !t || (t->kind != IRON_TYPE_INTERFACE && t->kind != IRON_TYPE_FUNC);
-}
-
-/* After it: a pointer the callee passed on may be in any other field. */
-static void own_arg_after(Loans *c, void *state, const Iron_Node *arg) {
+/* After it: a pointer the callee passed on may be in any other field that
+ * takes one, of this object or of another it was given. */
+static void own_arg_after(Loans *c, void *state, const Iron_Node *arg, const Iron_Node *into) {
     arg = own_place(arg);
-    int idx = arg ? binding_of(c, arg) : -1, slot;
+    into = own_place(into);
+    int idx = arg ? binding_of(c, arg) : -1, slot, dest = into ? binding_of(c, into) : -1, to_slot;
     const Iron_BorrowSummary *s = own_fields_of(c, idx, arg, &slot);
-    if (!s) return;
-    int end = c->frow_first[idx];
-    while (end < c->rows && c->frows[end - c->frow_base].owner == idx) end++;
-    for (int r = c->frow_first[idx]; r < end; r++) {
+    if (!s || !own_fields_of(c, dest, into, &to_slot)) return;
+    for (int r = c->frow_first[idx]; r < c->rows && c->frows[r - c->frow_base].owner == idx; r++) {
         const Iron_BorrowOwnField *f = own_field(s, slot, c->frows[r - c->frow_base].field);
-        if (!f || !f->passes) continue;
-        bool stale = c->dangle[r].why == IRON_LOAN_END_PAYLOAD &&
+        if (!f || (!f->passes && !f->shares)) continue;
+        bool stale = f->passes && c->dangle[r].why == IRON_LOAN_END_PAYLOAD &&
                      (test(dang_some(c, state), r) || test(dang_all(c, state), r));
-        for (int o = c->frow_first[idx]; o < end; o++) {
-            if (o == r || !takes_pointer(c->frows[o - c->frow_base].type)) continue;
+        for (int o = c->frow_first[dest]; o < c->rows && c->frows[o - c->frow_base].owner == dest; o++) {
+            const Iron_BorrowOwnField *to = own_field(s, to_slot, c->frows[o - c->frow_base].field);
+            if (o == r || !to || !to->takes) continue;
             for (int i = 0; i < (int)arrlen(c->watch_col); i++)
-                if (test(row_loans(c, state, r), c->watch_col[i])) set(row_loans_mut(c, state, o), c->watch_col[i]);
+                if (test(row_loans(c, state, r), c->watch_col[i]) && !test(row_loans(c, state, o), c->watch_col[i]))
+                    set(row_loans_mut(c, state, o), c->watch_col[i]);
             if (!stale || test(dang_some(c, state), o)) continue;
             c->dangle[o] = c->dangle[r];
             set(dang_some(c, state), o);
@@ -2527,8 +2560,15 @@ static void own_arg_after(Loans *c, void *state, const Iron_Node *arg) {
     }
 }
 
+/* Argument `a` of a call, or its receiver. */
+static const Iron_Node *call_operand(const Iron_Node *call, int a) {
+    if (a >= 0) return call_arg(call, a);
+    return call->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)call)->object : NULL;
+}
+
 static void own_fields_before(Loans *c, void *state, const Iron_Node *call, struct Kept **kept) {
     if (!c->own_call || (call->kind != IRON_NODE_METHOD_CALL && call->kind != IRON_NODE_CALL)) return;
+    agree_fields(c, state);
     if (call->kind == IRON_NODE_METHOD_CALL)
         own_arg_before(c, state, ((const Iron_MethodCallExpr *)call)->object, kept);
     for (int a = 0; call_arg(call, a); a++) own_arg_before(c, state, call_arg(call, a), kept);
@@ -2540,9 +2580,10 @@ static void own_fields_after(Loans *c, void *state, const Iron_Node *call, struc
         set(row_loans_mut(c, state, kept[i].row), kept[i].col);
         set(row_loans_mut(c, state, c->frows[kept[i].row - c->frow_base].owner), kept[i].col);
     }
-    if (call->kind == IRON_NODE_METHOD_CALL)
-        own_arg_after(c, state, ((const Iron_MethodCallExpr *)call)->object);
-    for (int a = 0; call_arg(call, a); a++) own_arg_after(c, state, call_arg(call, a));
+    for (int a = IRON_LOAN_RECEIVER; a < 0 || call_arg(call, a); a++)
+        for (int b = IRON_LOAN_RECEIVER; b < 0 || call_arg(call, b); b++)
+            own_arg_after(c, state, call_operand(call, a), call_operand(call, b));
+    agree_fields(c, state);
 }
 
 /* Does the `drop` block of the local read a pointer it holds whose value
@@ -2771,6 +2812,7 @@ static void ls_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron
     forget_aggregate_rc(c, state);
     if (from) settle_elements(c, state, from->span);
     place_declare(c, state, b.decl);
+    agree_fields(c, state);
 }
 
 /* The root of `place` when every step to it stays inside the root's own
@@ -3227,6 +3269,11 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
             if (to < 0 || !iron_borrow_summary_flows(k.s, slot, to)) continue;
             ArgSets dst;
             if (!arg_sets(c, state, y, b < 0 || param_by_ref(to_param), &dst, 0)) return;
+            /* `func put(var q: *Cell, c: *Cell) { q = c }`: the place that
+             * holds the pointer takes the other one. */
+            const Iron_Type *yt = strip(expr_type(y));
+            if (b >= 0 && to_param && to_param->is_var && yt && yt->kind == IRON_TYPE_PTR && dst.row_count == 0)
+                dst.row_count = store_rows(c, state, y, dst.rows, 8);
             /* The callee replaces all `y` held (`replaces(a>b)`): a local
              * named whole no longer borrows what it did. A summary keeps
              * what was there: it only ever grows. */
@@ -3277,7 +3324,9 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
                     if (src >= 0 && (test(c->assigned, src) || test(c->pinned, src)))
                         set(expired_rows(c, state), fr >= 0 ? fr : row);
                 }
+                c->store_field = dest->kind == IRON_NODE_IDENT ? field : first_field(dest);
                 note_store(c, f, row, kept, e->span);
+                c->store_field = NULL;
                 c->via[row] = (Via){ k.decl, p->cause[IRON_BORROW_FACT_TO_PARAM],
                                      IRON_BORROW_FACT_TO_PARAM, p->name,
                                      iron_borrow_summary_param(k.s, to)->name };
@@ -4051,6 +4100,7 @@ static void ls_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
 
 static void ls_stmt_inner(Iron_Flow *f, void *state, Iron_Node *n) {
     Loans *c = (Loans *)iron_flow_ctx(f);
+    agree_fields(c, state);
     if (n->kind == IRON_NODE_ASSIGN) {
         Iron_AssignStmt *a = (Iron_AssignStmt *)n;
         if (!a->target || a->op != IRON_TOK_ASSIGN) {
@@ -4156,6 +4206,9 @@ static void ls_stmt_inner(Iron_Flow *f, void *state, Iron_Node *n) {
         else
             or_into(c, row_loans_mut(c, state, idx), loans);
         note_store(c, f, idx, loans, n->span);
+        /* (`b.inner.p = v`: the field `inner` holds it.) */
+        int part = frow_of(c, idx, c->store_field);
+        if (part >= 0) or_into(c, row_loans_mut(c, state, part), loans);
         if (c->last_via.callee) c->via[idx] = c->last_via;
         if (c->kind[idx] != KIND_ARENA_VALUE && a->value &&
             (a->value->kind == IRON_NODE_NULL_LIT || can_carry(expr_type(a->target), 0))) {
@@ -4647,6 +4700,35 @@ static int watched_at(const Loans *c, int col) {
     return -1;
 }
 
+/* The callee `k` leaves the pointer `u` in the field `field` of `row`
+ * (`fr`: its own row, or -1), or in one not known. */
+static void into_field(Loans *c, Iron_Flow *f, void *state, const Callee *k, const struct IntoUse *u,
+                       int row, int fr, const char *field) {
+    /* (Stored, and taken out again before it returned.) */
+    const Iron_BorrowOwnField *left = fr >= 0 ? own_field(k->s, u->to, field) : NULL;
+    if (fr >= 0 && ((k->s->own_fields_known >> u->to) & 1) && (!left || !left->stores)) return;
+    uint64_t *kept = scratch(c);
+    if (!kept) return;
+    set(kept, u->col);
+    if (fr >= 0) or_into(c, row_loans_mut(c, state, fr), kept);
+    or_into(c, row_loans_mut(c, state, row), kept);
+    c->store_field = field;
+    note_store(c, f, row, kept, u->call->span);
+    c->store_field = NULL;
+    /* (The call may have said already that it keeps the argument.) */
+    if (c->via[row].callee != k->decl) c->via[row] = into_via(c, k, u->in);
+    if (fr >= 0) c->via[fr] = c->via[row];
+    if (!left || !(u->own ? left_stale(left, u->in->depth ? u->in->steps[0] : NULL) : left->outlives)) return;
+    /* The callee replaced the value after it stored the pointer. */
+    c->ending_by = (Via){ k->decl, (Iron_Span){0}, IRON_BORROW_FACT_COUNT, NULL, NULL };
+    c->ending_payload = IRON_PAYLOAD_CALLEE;
+    const char *text = iron_payload_watch_text(c->watch, watched_at(c, u->col));
+    end_in_row(c, state, fr, u->col, u->call->span, IRON_LOAN_END_PAYLOAD, text);
+    end_in_row(c, state, row, u->col, u->call->span, IRON_LOAN_END_PAYLOAD, text);
+    c->ending_payload = 0;
+    c->ending_by.callee = NULL;
+}
+
 /* And those it leaves in an argument. */
 static void into_stores(Loans *c, Iron_Flow *f, void *state, const Iron_Node *call) {
     ptrdiff_t at = c->into_at ? hmgeti(c->into_at, call) : -1;
@@ -4658,41 +4740,31 @@ static void into_stores(Loans *c, Iron_Flow *f, void *state, const Iron_Node *ca
         if (u->to < 0) continue;
         bool by_ref = false;
         const Iron_Node *y = slot_arg(&k, call, u->to, &by_ref);
-        uint64_t *kept = y ? scratch(c) : NULL;
         ArgSets dst;
-        if (!kept || !arg_sets(c, state, y, by_ref, &dst, 0)) continue;
-        set(kept, u->col);
+        if (!y || !arg_sets(c, state, y, by_ref, &dst, 0)) continue;
         const Iron_Node *dest = y->kind == IRON_NODE_UNARY &&
                                 ((const Iron_UnaryExpr *)y)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS
                                     ? ((const Iron_UnaryExpr *)y)->operand : y;
         for (int r = 0; r < dst.row_count; r++) {
             int row = dst.rows[r];
-            const char *field = dest->kind == IRON_NODE_IDENT ? u->field : first_field(dest);
+            bool whole = dest->kind == IRON_NODE_IDENT;
+            const char *field = whole ? u->field : first_field(dest);
             int fr = binding_of(c, root_of(dest)) == row ? frow_of(c, row, field) : -1;
             /* A pointer the object keeps into a value of its own: followed
              * where each field has a row, so that a method that does not
              * read it is no use of it. */
             if (u->own && !c->infer && fr < 0) continue;
-            if (fr >= 0) or_into(c, row_loans_mut(c, state, fr), kept);
-            or_into(c, row_loans_mut(c, state, row), kept);
-            c->store_field = field;
-            note_store(c, f, row, kept, call->span);
-            c->store_field = NULL;
-            /* (The call may have said already that it keeps the argument.) */
-            if (c->via[row].callee != k.decl) c->via[row] = into_via(c, &k, u->in);
-            if (fr >= 0) c->via[fr] = c->via[row];
-            const Iron_BorrowOwnField *left = u->own && fr >= 0 ? own_field(k.s, u->to, field) : NULL;
-            if (!left || !left->leaves_stale) continue;
-            /* The callee replaced the value after it stored the pointer. */
-            c->ending_by = (Via){ k.decl, (Iron_Span){0}, IRON_BORROW_FACT_COUNT, NULL, NULL };
-            c->ending_payload = IRON_PAYLOAD_CALLEE;
-            const char *text = iron_payload_watch_text(c->watch, watched_at(c, u->col));
-            end_in_row(c, state, fr, u->col, call->span, IRON_LOAN_END_PAYLOAD, text);
-            end_in_row(c, state, row, u->col, call->span, IRON_LOAN_END_PAYLOAD, text);
-            c->ending_payload = 0;
-            c->ending_by.callee = NULL;
+            into_field(c, f, state, &k, u, row, fr, field);
+            const Iron_BorrowOwnField *from = whole && fr >= 0 ? own_field(k.s, u->to, field) : NULL;
+            if (!from || !from->shares) continue;
+            /* `self.p2 = self.p`: and what takes it from there has it. */
+            for (int o = c->frow_first[row]; o < c->rows && c->frows[o - c->frow_base].owner == row; o++) {
+                const Iron_BorrowOwnField *to = own_field(k.s, u->to, c->frows[o - c->frow_base].field);
+                if (o != fr && to && to->takes) into_field(c, f, state, &k, u, row, o, to->name);
+            }
         }
     }
+    agree_fields(c, state);
 }
 
 typedef struct { Loans *c; void *state; } PayloadEnds;
@@ -4701,6 +4773,7 @@ static void payload_ended(void *ctx, const Iron_PayloadEnd *e) {
     PayloadEnds *x = ctx;
     Loans *c = x->c;
     if (e->place < 0 || e->place >= (int)arrlen(c->watch_col)) return;
+    agree_fields(c, x->state);
     c->ending_by = (Via){ e->callee, e->cause, IRON_BORROW_FACT_COUNT, NULL, NULL };
     c->ending_payload = (int)e->kind;
     c->ending_other = e->other;
@@ -5025,6 +5098,11 @@ static void stale_operands(Loans *c, Iron_Flow *f, void *state, Iron_Node *e) {
          * operand, and lost the value while a later operand ran (the
          * operands are behind us here): the operation uses it after. */
         int row = bound_stale_read(c, state, ops[i], 0);
+        /* (An object whose callee says which fields it reads is looked at
+         * field by field.) */
+        if (row >= 0 && own_place(ops[i]) &&
+            stale_fields_unread(c, state, binding_of(c, own_place(ops[i])), own_place(ops[i])))
+            row = -1;
         if (row >= 0) {
             for (int j = i + 1; j < count; j++) {
                 if (!span_within(c->dangle[row].where, ops[j]->span)) continue;

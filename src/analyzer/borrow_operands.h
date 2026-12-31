@@ -441,6 +441,8 @@ bool iron_payload_watch_named(const Iron_PayloadWatch *w, int place, const Iron_
 /* Does the watched place lie in the local or parameter `decl`, and not
  * behind a pointer or a handle it holds? */
 bool iron_payload_watch_inside(const Iron_PayloadWatch *w, int place, const Iron_Node *decl);
+/* The field of its root the watched place is in, or NULL. */
+const char *iron_payload_watch_field(const Iron_PayloadWatch *w, int place);
 
 const char *iron_payload_watch_text(const Iron_PayloadWatch *w, int place);
 /* Every watched place the node `n` itself (not the nodes under it, but

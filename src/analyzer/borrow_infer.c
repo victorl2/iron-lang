@@ -355,6 +355,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
             iron_borrow_handle_replacement(x.nodes[i].decl, s);
             s->calls_field = iron_borrow_forwarded_field(x.nodes[i].decl, table);
             iron_borrow_list_operations(x.nodes[i].decl, s, table);
+            iron_borrow_own_fields_infer(x.nodes[i].decl, program, table, s, arena, true);
         }
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
         if (!x.nodes[i].visited) post_order(&x, i, &order);
@@ -417,7 +418,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
                                                cancel_flag);
         if (!x.nodes[at].symbolic)
             changed |= iron_borrow_own_fields_infer(x.nodes[at].decl, program, table,
-                                                    iron_borrow_summary_mut(table, x.nodes[at].decl), arena);
+                                                    iron_borrow_summary_mut(table, x.nodes[at].decl), arena, false);
         if (handles && !x.nodes[at].symbolic)
             changed |= iron_borrow_handles_infer(x.nodes[at].decl, table,
                                                  iron_borrow_summary_mut(table, x.nodes[at].decl), arena);
