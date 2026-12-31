@@ -4010,7 +4010,10 @@ An object that is a key of a map or a set of the turn is found as the program
 finds it, by its own `equals` and `hash` (`entry_of`). The keys lie in an object
 of their own (`Obj.keys`), under the names of their entries. When the answer of
 one of the two is not known, or `hash` tells apart what `equals` does not, the
-turn is left. So it is at such a key in `main` and in a map that others have.
+turn is left. A table that `main` filled before the loop has its keys too, when
+what they hold is their own (`own_key`): it is one table for all turns, so the
+order of its entries is asked once and not for each turn (`may_ask`). What a
+turn puts into a table that others have too is not followed at such a key.
 
 A compound assignment ends what its index was read out of with the block: the
 turn is left there. It is left too at a `match` with a `copy` block on an

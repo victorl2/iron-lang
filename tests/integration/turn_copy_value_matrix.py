@@ -14,7 +14,8 @@ In SAME all turns copy a value that a global or a function has: `own` is a
 race too. The race of a shape in LEFT is accepted: it is not followed.
 
 OWN are correct loops where only some turns, or one after the other, copy a
-value with such a block, and RACES the same with two turns that meet.
+value with such a block, and RACES the same with two turns that meet. In
+MAIN_OWN and MAIN_RACES `main` filled a table with objects as its keys.
 
 Usage: turn_copy_value_matrix.py IRONC [--jobs N]
 """
@@ -670,6 +671,33 @@ RACES = {
     "count copy": "GATE.lock().set(1)\nvar m: Map[Int, Tally] = Map()\nm.put(1, Tally())\nval p = m.copy()\nif p.get(1).n == 2 { bump() }",
 }
 
+# A table that `main` filled is the same one in every turn: what comes before
+# the loop, and the turn.
+MAIN_OWN = {
+    "one copies": ("var m: Map[Kc, Int] = Map()\nm.put(Kc(1), 5)", "if i == 3 { val z = m.copy() }"),
+    "empty": ("var m: Set[Kc] = Set()\nm.add(Kc(1))\nm.remove(Kc(1))", "val z = m.copy()"),
+    "cleared": ("var m: Set[Kc] = Set()\nm.add(Kc(1))\nm.clear()", "val z = m.values()"),
+    "held": ("var m: Set[Kc] = Set()\nm.add(Kc(1))", "val g = GATE.lock()\nval z = m.copy()"),
+    "own key": ("var m: Map[Kn, Int] = Map()\nm.put(Kn(1), 1)\nm.put(Kn(2), 2)", "if m.get(Kn(1)) == i { bump() }"),
+    "not in": ("var m: Set[Kn] = Set()\nfor q in range(4) { m.add(Kn(q)) }", "if m.has(Kn(9)) { bump() }"),
+    "global not in": ("GS.add(Kc(1))\nGS.add(Kc(2))", "if GS.has(Kc(3)) { bump() }"),
+    "after a new key": ("var m: Set[Kn] = Set()\nm.add(Kn(1))\nm.remove(Kn(1))\nm.add(Kn(2))", "var z = m.copy()\nz.add(Kn(5))\nif z.len() != 2 { bump() }"),
+}
+MAIN_RACES = {
+    "map": ("var m: Map[Kc, Int] = Map()\nm.put(Kc(1), 5)", "val z = m.copy()"),
+    "set": ("var m: Set[Kc] = Set()\nm.add(Kc(1))", "val z = m.copy()"),
+    "two": ("var m: Set[Kc] = Set()\nm.add(Kc(1))\nm.add(Kc(2))", "val z = m.copy()"),
+    "filled in a loop": ("var m: Map[Kc, Int] = Map()\nfor q in range(6) { m.put(Kc(q), q) }", "val z = m.copy()"),
+    "long loop": ("var m: Set[Kc] = Set()\nfor q in range(150) {\n    val t = [Kn(q), Kn(1)]\n    m.add(Kc(t[0].k % 2))\n}", "val z = m.copy()"),
+    "values": ("var m: Set[Kc] = Set()\nm.add(Kc(1))\nm.add(Kc(2))", "val z = m.values()"),
+    "keys": ("var m: Map[Kc, Int] = Map()\nm.put(Kc(1), 5)", "val z = m.keys()"),
+    "each": ("var m: Set[Kc] = Set()\nm.add(Kc(1))", "for k in m { val g = GATE.lock() }"),
+    "is in": ("var m: Set[Kn] = Set()\nfor q in range(4) { m.add(Kn(q)) }", "if m.has(Kn(2)) { bump() }"),
+    "global": ("GS.add(Kc(1))\nGS.add(Kc(2))", "val z = GS.copy()"),
+    "global is in": ("GS.add(Kc(1))\nGS.add(Kc(2))", "if GS.has(Kc(2)) { bump() }"),
+    "after a new key": ("var m: Set[Kn] = Set()\nm.add(Kn(1))\nm.remove(Kn(1))\nm.add(Kn(2))", "var z = m.copy()\nz.add(Kn(5))\nif z.len() == 2 { bump() }"),
+}
+
 SAME = ("fret", "lret field", "lret elem", "gret", "gret2", "gbl name", "gbl elem", "gbl copy", "gbl for", "elem temp call")
 LEFT = ()
 
@@ -741,6 +769,10 @@ def main():
             for name, body in table.items():
                 text = STATE + "func main() {\n    TOK.send(1)\n    for i in range(8) parallel {\n%s    }\n    println(\"{hits}\")\n}\n" % indent(body, 8)
                 cells.append((("race: " if races else "own: ") + name, text, races, races))
+        for table, races in ((MAIN_OWN, False), (MAIN_RACES, True)):
+            for name, (before, body) in table.items():
+                text = STATE + "var GS: Set[Kc] = Set()\nfunc main() {\n%s    hits = 0\n    for i in range(8) parallel {\n        GATE.lock().set(1)\n%s    }\n    println(\"{hits}\")\n}\n" % (indent(before, 4), indent(body, 8))
+                cells.append(("main, " + ("race: " if races else "own: ") + name, text, races, races))
         bad = []
 
         def one(at):

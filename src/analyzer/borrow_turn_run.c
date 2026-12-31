@@ -246,6 +246,7 @@ typedef struct {
     int     *twins;
     SlotName *stores;
     int      env;        /* that of the function that has the loop */
+    int      orders;     /* the last number it gave to the order of a table */
 } Start;
 
 /* The fields that the `copy` block of an object changes. */
@@ -2997,7 +2998,8 @@ static bool is_table(const Iron_Type *t) {
  * they cannot. */
 static uint64_t may_ask(Run *r, uint64_t what, int order, int questions) {
     if (r->declaring || r->in_main) return 0;
-    uint64_t of = name_of(what, name_of(51, (uint64_t)order + 1, 1), r->worlds ? (uint64_t)r->turn + 1 : 1);
+    const bool one = r->start.known && order > 0 && order <= r->start.orders;   /* `main` filled it: it is the same table in each turn */
+    uint64_t of = name_of(what, name_of(51, (uint64_t)order + 1, 1), r->worlds && !one ? (uint64_t)r->turn + 1 : 1);
     for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++)
         if (r->assumed[i].key == name_of(52, of, 1)) return of;
     if ((int)(r->worlds ? arrlen(r->world) : arrlen(r->assumed)) + questions > (r->worlds ? WORLD_BITS : WAYS_BITS)) return 0;
@@ -3080,6 +3082,16 @@ static Val key_method(Run *r, const Iron_Node *call, const Iron_ObjectDecl *od, 
     return run_with(r, call, (Val){ .kind = V_FUNC, .func = m, .frame = -1 }, &key, NULL, other, other ? 1 : 0);
 }
 
+/* Is the key all its own? What it has a handle to is also in the hands of the
+ * other turns when `main` put it there, and no name leads to it. */
+static bool own_key(const Run *r, int obj, int depth) {
+    for (ptrdiff_t i = 0; i < arrlen(r->objs[obj].slots); i++) {
+        const Val v = r->objs[obj].slots[i].v;
+        if (v.kind == V_OBJ ? depth > 16 || !own_key(r, v.obj, depth + 1) : v.kind >= V_REF) return false;
+    }
+    return true;
+}
+
 /* The name of the entry that has the key `at`, an object, in a map or a set of
  * the turn: that of an equal one, as its own `hash` and `equals` say it, or a
  * new one. NULL: that is not known. */
@@ -3087,8 +3099,8 @@ static const char *entry_of(Run *r, const Iron_Node *call, int obj, const Iron_T
     const Iron_Type *key = type->object.elem;
     const Obj o = r->objs[obj];
     const Iron_ObjectDecl *od = at.kind == V_OBJ && !at.may_be_null && key && key->kind == IRON_TYPE_OBJECT ? r->objs[at.obj].type : NULL;
-    if (!od || !od->name || od->extends_name || od->generic_param_count > 0 || !r->program || !iron_borrow_whole_program(r->program) || o.shared || o.given ||
-        r->in_main || r->declaring || r->apart.on || ends_out(r, key) || !is_whole(r, obj) || arrlen(o.slots) > LIST_MAX)
+    if (!od || !od->name || od->extends_name || od->generic_param_count > 0 || !r->program || !iron_borrow_whole_program(r->program) ||
+        (r->in_main && !own_key(r, at.obj, 0)) || r->declaring || r->apart.on || ends_out(r, key) || !is_whole(r, obj) || arrlen(o.slots) > LIST_MAX)
         return NULL;
     const char *found = NULL;
     for (ptrdiff_t i = 0; o.keys && i < arrlen(r->objs[o.keys - 1].slots) && !r->left; i++) {
@@ -3266,9 +3278,13 @@ static Val run_builtin(Run *r, const Iron_MethodCallExpr *mc, Val recv, bool cha
     Val moved;
     /* The entry or the element that is asked for, and is it surely that one? */
     const bool by_object = !list && is_table(type) && mc->arg_count && args[0].kind == V_OBJ && is_whole(r, obj);
-    const char *name = !mc->arg_count ? NULL : by_object ? entry_of(r, (const Iron_Node *)mc, obj, type, args[0]) : element_of(r, args[0]);
+    const bool others = !r->in_main && (r->objs[obj].shared || r->objs[obj].given);   /* (may have the table too) */
+    const char *name = !mc->arg_count ? NULL : !by_object ? element_of(r, args[0]) : others && changes ? NULL : entry_of(r, (const Iron_Node *)mc, obj, type, args[0]);
+    if (by_object && others && name && !slot_in(r, obj, name)) name = is_method(mc, "has", 1) ? name : NULL;   /* no entry of theirs has this name */
     const bool exact = by_object || (mc->arg_count && is_exact(args[0]));
     if (r->left) return unknown(0);
+    /* What is copied out of a table that is not known may be when `main` was run. */
+    if (is_table(type) && !is_whole(r, obj) && (copies_out(r, type->object.elem) || copies_out(r, type->object.elem2))) r->vague = true;
     if (!list && is_table(type) && is_whole(r, obj) && in_table(r, mc, obj, exact ? name : NULL, args, type, &moved)) return moved;
     if (!list && is_table(type) && r->objs[obj].entries && in_long_table(r, mc, obj, args, type, &moved)) return moved;
     if (list && is_method(mc, "sum", 0)) return of_all(r, mc, obj, part, NULL);
@@ -5422,12 +5438,14 @@ static void pack(Run *r, int first, ptrdiff_t names) {
         if (i >= first && !r->objs[i].shared && !r->objs[i].root) continue;   /* (one of a global is found by its name) */
         still_there(&p, i);
         still_there(&p, r->objs[i].base);
+        if (i < first) still_there(&p, r->objs[i].keys - 1);
         for (ptrdiff_t k = 0; i < first && k < arrlen(r->objs[i].slots); k++) still_there(&p, object_of(r->objs[i].slots[k].v));
         r->steps += i < first ? (int)arrlen(r->objs[i].slots) / 16 : 0;
     }
     while (arrlen(p.next)) {
         const int obj = arrpop(p.next);
         still_there(&p, r->objs[obj].base);
+        still_there(&p, r->objs[obj].keys - 1);
         for (ptrdiff_t k = 0; k < arrlen(r->objs[obj].slots); k++) still_there(&p, object_of(r->objs[obj].slots[k].v));
     }
     int at = first;
@@ -5441,6 +5459,7 @@ static void pack(Run *r, int first, ptrdiff_t names) {
             }
             Obj o = r->objs[i];
             if (o.base >= first) o.base = p.to[o.base - first];
+            if (o.keys > first) o.keys = p.to[o.keys - 1 - first] + 1;
             for (ptrdiff_t k = 0; k < arrlen(o.slots); k++) set_object(&o.slots[k].v, p.to, first);
             r->objs[i < first ? i : p.to[i - first]] = o;
         }
@@ -5633,6 +5652,7 @@ static void keep_start(Run *r) {
     for (ptrdiff_t i = 0; i < arrlen(r->envs); i++) arrput(r->start.envs, copy_env(&r->envs[i]));
     for (ptrdiff_t i = 0; i < arrlen(r->twins); i++) arrput(r->start.twins, r->twins[i]);
     for (ptrdiff_t i = 0; i < arrlen(r->stores); i++) arrput(r->start.stores, r->stores[i]);
+    r->start.orders = r->orders;
     r->start.known = true;
 }
 
@@ -5642,9 +5662,9 @@ static void from_start(Run *r) {
     for (ptrdiff_t i = 0; i < arrlen(r->start.objs); i++) {
         Obj o = r->start.objs[i];
         o.slots = copy_slots(o.slots);
-        if (o.order > r->orders) r->orders = o.order;
         arrput(r->objs, o);
     }
+    if (r->start.orders > r->orders) r->orders = r->start.orders;   /* (an entry has its name from it too) */
     for (ptrdiff_t i = 0; i < arrlen(r->start.envs); i++) arrput(r->envs, copy_env(&r->start.envs[i]));
     for (ptrdiff_t i = 0; i < arrlen(r->start.twins); i++) arrput(r->twins, r->start.twins[i]);
     for (ptrdiff_t i = 0; i < arrlen(r->start.stores); i++) arrput(r->stores, r->start.stores[i]);
