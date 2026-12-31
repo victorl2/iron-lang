@@ -914,21 +914,22 @@ static void spread(Handles *h) {
         ptrdiff_t at = hmgeti(h->values, it.decl);
         Named s = { NULL };
         for (ptrdiff_t k = 0; at >= 0 && k < arrlen(h->values[at].value); k++) {
-            const Value *from = &h->values[at].value[k];
-            if (!from->expr || from->expr == it.v.expr ||
-                (from->name && it.v.name && strcmp(from->name, it.v.name) != 0) ||
-                !(carries(h, type_of(from->expr)) || is_pointer(type_of(from->expr))))
+            /* (a copy: add_value below may move the list it is in) */
+            const Value from = h->values[at].value[k];
+            if (!from.expr || from.expr == it.v.expr ||
+                (from.name && it.v.name && strcmp(from.name, it.v.name) != 0) ||
+                !(carries(h, type_of(from.expr)) || is_pointer(type_of(from.expr))))
                 continue;
-            bool same = from->how == VALUE_WHOLE && from->expr->kind == IRON_NODE_IDENT;
+            bool same = from.how == VALUE_WHOLE && from.expr->kind == IRON_NODE_IDENT;
             Iron_Visitor v = { &s, named_visit, NULL };
-            iron_ast_walk((Iron_Node *)from->expr, &v);
+            iron_ast_walk((Iron_Node *)from.expr, &v);
             for (ptrdiff_t i = 0; i < arrlen(s.out); i++) {
                 Value to = it.v;
                 to.name = s.out[i]->name;
                 to.fixed = false;
                 if (!same) to.field = NULL;
                 /* What the value was made of is less deep than the value. */
-                if (!root_of(from->expr) && to.inside > 1) to.inside = 1;
+                if (!root_of(from.expr) && to.inside > 1) to.inside = 1;
                 const Iron_Node *decl = s.out[i]->decl_node;
                 ptrdiff_t have = hmgeti(h->values, decl);
                 if (have >= 0 && has_value(h->values[have].value, &to)) continue;
