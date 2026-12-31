@@ -143,10 +143,22 @@ void iron_borrow_operand_write_visit(const Iron_BorrowSummaries *table, const Ir
  * parameter or to a function value, through what its callee does
  * (iron_borrow_structural_writes_of), through a `drop` or `copy` block that
  * may run there, or by running a function value or code the list of changes
- * cannot name? An answer that errs is true. A lambda written in `n` is not
- * read: the caller walks its body. */
+ * cannot name? An answer that errs is true. A lambda written in `n`,
+ * or bound to a `val` that `n` names, is not read: the caller walks its
+ * body. `but_params`, not NULL: a call of a
+ * function that this function was given counts as one that does not. */
 bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Iron_Node *n,
-                                           const Iron_Node *global);
+                                           const Iron_Node *global, const Iron_Node *but_params);
+
+/* The same of a list of changes: that of a function its caller runs.
+ * `but_params`: leave out what a function it was given does. */
+bool iron_borrow_operand_writes_assign_global(const Iron_OperandWrite *writes,
+                                              const Iron_Node *global, bool but_params);
+
+/* May the callee of `call` call the function it is given for the argument
+ * `index` before it returns (borrow_structural.c)? */
+bool iron_borrow_call_runs_argument(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                                    int index);
 
 /* Does the node `n` of the body of `decl` (itself, not the nodes under it)
  * run a function value of an origin the code does not show: one read out

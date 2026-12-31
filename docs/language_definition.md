@@ -6910,6 +6910,34 @@ none of them awaits a task, and no lambda, task or `defer` mentions the
 copy. Otherwise the copy is a name of its own (6.9.12).
 
 <!-- unreleased -->
+Also when one of them does, the copy is a second name up to the first
+assignment of the global that may run after the copy, and a name of its own
+only after it:
+
+```iron
+object Book {
+    var items: [Int]
+    init() { self.items = [1, 2] }
+}
+
+var book: shared Book = shared Book()
+
+func main() {
+    val old = book
+    book = shared Book()
+    for x in old.items {
+        book.items = []       // another object: accepted
+        println("{x}")
+    }
+}
+```
+
+With the assignment of `book` after the loop, the change in the loop is
+rejected: `old` and `book` are one object there. A lambda that is called or
+given to a function which runs it counts where it runs.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 Two elements of one list are told apart by constant indices. A loop over
 `books[0]` whose body changes `books[1]` is accepted:
 
@@ -11004,7 +11032,9 @@ body. It is not a proof about the program, for these reasons:
     copy in a lambda, a task or a `defer`; a global `val` that copies a
     global `var`; a handle read out of a field or an element. A loop over
     the list behind one name is accepted when the list is changed through
-    the other, and stops at the list's run-time check.
+    the other, and stops at the list's run-time check.<!-- unreleased --> The
+    local copy is followed up to the assignment and in a lambda that runs at
+    the call; not across an `await`, in a task or in a `defer`.<!-- /unreleased -->
   - What a closure does when it runs later: one that a callee keeps, one
     reached through a field or a parameter, one that a callee passes on to
     another function before it is called. Only a lambda written at the

@@ -38,7 +38,7 @@ KNOWN = {
     # Accepted against the stub, rejected with the source: a second global
     # that is a copy of a handle (`pub val k = h`), which a stub shows with no
     # initializer.
-    'structural_global_copy_lambda': 'on', 'structural_global_copy_walk': 'on',
+    'structural_global_copy_lambda': 'on',
     'structural_global_val_copy': 'on',
     # A function the callee keeps, reported where it is given to be kept.
     'view_read_by_function_value_given_places_kept_global': 'on',
