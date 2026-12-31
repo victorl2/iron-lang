@@ -20,7 +20,7 @@ func main() {
     -- means \tmp on the current drive, which the hosted runners lack, so
     -- take the temp directory from TEMP there.
     val tmp = OS.env_or("TEMP", "/tmp")
-    val dir = IO.join_path(tmp, "iron_stdlib_calls_{Time.now_ms()}")
+    val dir = IO.join_path(tmp, "iron_stdlib_calls_{OS.pid()}_{Time.now_ms()}")
     println("{IO.make_dir(dir, false).is_ok()} {IO.make_dir(dir, false).is_ok()} {IO.is_dir(dir)}")
     val p = IO.join_path(dir, "a.txt")
     val w = IO.write_file(p, "one\n")

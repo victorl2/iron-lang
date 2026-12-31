@@ -106,7 +106,8 @@ def latest_release_tag() -> str:
 
 
 def released_sample(path: Path) -> str:
-    """A sample of the site (docs/site/content/samples) as the release has it.
+    """A sample of the site (docs/site/content/samples), or an example
+    (docs/examples) that llms/examples.md prints, as the release has it.
 
     A .iron file cannot carry markers, and after a breaking library change no
     one text builds with both main and the release, so the site shows the

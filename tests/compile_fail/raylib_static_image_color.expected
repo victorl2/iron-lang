@@ -1,0 +1,1 @@
+error[E0350]: 'color' is a static function of 'Image', not a method
