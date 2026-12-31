@@ -5795,6 +5795,10 @@ static bool objects_visit(Iron_Visitor *v, Iron_Node *n) {
             bool result = false;
             if (arrlen(uses) && (!iron_task_fact_result(s->task_facts[i].kind) || result_left(c, n, &result)))
                 tensor_facts(o, n, uses, result, n->span);
+            if (arrlen(uses))
+                o->changed |= check_tensor_uses(c, n, NULL, uses,
+                                                (Window){ .callee = true, .ends_by_result = iron_task_fact_result(s->task_facts[i].kind) },
+                                                o->own);
             iron_tensors_uses_free(uses);
         }
     }
@@ -5823,6 +5827,7 @@ typedef struct {
 static bool starts_visit(Iron_Visitor *v, Iron_Node *n) {
     Starts *s = v->ctx;
     if (n->kind == IRON_NODE_SPAWN || task_facts_of(s->summaries, n)) s->found = true;
+    if (s->tensors && n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel) s->found = true;
     if (s->tensors && !s->tells) {
         const Iron_Node *d = n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT
                                  ? iron_borrow_call_target(s->summaries, n) : NULL;

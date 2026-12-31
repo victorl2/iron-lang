@@ -48,6 +48,7 @@ static const struct { const char *word; uint32_t bit; } BEHIND[] = {
     { "adds-gradients-locked", IRON_BORROW_TENSOR_ADDS_LOCKED },
     { "gradient-locked", IRON_BORROW_TENSOR_GRADIENT_LOCKED },
     { "writes-now", IRON_BORROW_TENSOR_WRITES_NOW },
+    { "uses-now", IRON_BORROW_TENSOR_USES_NOW },
     { NULL, 0 },
 };
 static const struct { const char *word; uint32_t bit; } OF_RESULT[] = {
