@@ -57,6 +57,16 @@ fi
 IRON_OFFLINE=1
 IRON_ML_BACKEND=${IRON_ML_BACKEND:-cpu}
 export IRON_OFFLINE IRON_ML_BACKEND
+# A package built from other sources of the bridge than this tree's says
+# nothing about this tree (#4019).
+case "$IRON_ML_BACKEND" in
+    */*) set -- "$IRON_ML_BACKEND" ;;
+    *) set -- "${HOME:-/nonexistent}"/.iron/ml/libtorch-*-"$IRON_ML_BACKEND"-abi"$ABI" ;;
+esac
+for d in "$@"; do
+    [ -f "$d/manifest.txt" ] || continue
+    sh "$SRC/scripts/ml/bridge_sources.sh" "$SRC" --package "$d" || exit 1
+done
 # LibTorch keeps the kernels it compiles on a CUDA device (prod, det,
 # lgamma and about forty more operators) in ~/.cache/torch/kernels and does
 # not compile one it finds there. A test reads no such history: with an

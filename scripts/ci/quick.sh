@@ -19,7 +19,9 @@
 #
 # Before anything is built it reads the file list of the branch against
 # origin/main (scripts/ci/undo_check.py, #1778) and fails when the branch
-# takes back what a pull request merged shortly before it.
+# takes back what a pull request merged shortly before it, and it fails
+# when the ml bridge changed under the ABI number of the old one
+# (scripts/ml/bridge_sources.sh, #4019).
 #
 # Environment:
 #   QUICK_BASE            the branch the change merges into (default
@@ -70,6 +72,13 @@ case "$limit" in ''|*[!0-9]*|0) echo "quick: QUICK_LIMIT_SECONDS must be a posit
 cores=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "$jobs")
 [ "$jobs" -gt "$cores" ] && jobs=$cores
 case "$build_dir" in /*) ;; *) build_dir="$PWD/$build_dir" ;; esac
+
+# A change of the ml bridge under the ABI number of an older one would be
+# tested against the old bridge (#4019).
+if [ "$list_only" -eq 0 ] && ! sh "$repo/scripts/ml/bridge_sources.sh" "$repo"; then
+    echo "quick: FAILED (the ml bridge changed and its ABI number did not)" >&2
+    exit 1
+fi
 
 # The file list first: it costs a second and no build makes up for it.
 base=${QUICK_BASE:-origin/main}

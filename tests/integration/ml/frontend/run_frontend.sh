@@ -95,6 +95,11 @@ if [ -z "$root" ] || [ ! -d "$root/libtorch" ]; then
     echo "frontend SKIP: no ml backend package for bridge ABI $ABI"
     exit 77
 fi
+# A package built from other sources of the bridge than this tree's says
+# nothing about this tree (#4019).
+if [ -n "$root" ] && [ -f "$root/manifest.txt" ]; then
+    sh "$SRC/scripts/ml/bridge_sources.sh" "$SRC" --package "$root" || exit 1
+fi
 L="$root/libtorch"
 libs="-ltorch -ltorch_cpu -lc10"
 [ -e "$L/lib/libtorch_cuda.so" ] && libs="$libs -ltorch_cuda -lc10_cuda"
