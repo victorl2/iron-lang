@@ -16,7 +16,9 @@
  * what is calculated from it is neither. What such a value is made of is run
  * all the same, for what it writes: `"{bump()}"`. A loop may also make objects,
  * lists and tuples, change maps and sets of numbers, and read a list through a
- * view (#4012). When a condition asks one, or
+ * view (#4012), name values whose drop and copy blocks do the same, match enums
+ * without a payload and call a function that a field or a parameter has (#4030).
+ * When a condition asks something that is not known, or
  * the loop is longer than what may be looked at, nothing that it writes is
  * known after it (IRON_NUMBERS_LOST), as long as it surely ends. Anything
  * else, a write of a handle above all, and the loop is not read.
