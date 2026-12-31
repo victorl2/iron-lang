@@ -72,7 +72,7 @@ ANSWER = {
     "MlGradScalerOwner": (WRITTEN, "MlGradScaler", "ml"),
     "MlOutputArchiveOwner": (WRITTEN, "MlOutputArchive", "ml"),
     "MlInputArchiveOwner": (WRITTEN, "MlInputArchive", "ml"),
-    # Written by some methods only; tasks that compute with one stay accepted.
+    # Written by some methods only (#4184); tasks that compute stay accepted.
     "MlTensorOwner": (BY_METHOD, "Tensor", "ml"),
     "MlModuleOwner": (BY_METHOD, "MlModule", "ml"),
     # Of the thread that made them, or lent for one call.

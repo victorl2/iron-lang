@@ -122,7 +122,7 @@ static void frozen_free(Ctx *c) {
  * state, and any thread may use it (#4177). tests/integration/
  * native_state_matrix.py names every such type and its answer.
  *
- * A tensor and a module are written by some of their methods only, and
+ * A tensor and a module are written by some of their methods only (#4184), and
  * tasks that compute with one model are ordinary code, so for these two the
  * type is not the answer; they count only inside a list, a map or a set. */
 static bool native_state(const Ctx *c, const Iron_ObjectDecl *od) {

@@ -2352,7 +2352,7 @@ written. It is asked with types alone:
   two tasks at once in `borrow_accept/thread_native_*.iron` under the thread
   sanitizer, and the audio types in `test_raylib_audio_threads`. The owners
   of a tensor and of a module count only inside a list, a map or a set: some
-  of their methods write and most do not, and the type cannot say which.
+  of their methods write and most do not, and the type cannot say which (#4184).
 
 `holds_handle` (borrow_loans.c) says whether the result of a call can carry
 off a handle the call was given. An enum with a payload, a map and a set
