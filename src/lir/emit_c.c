@@ -4126,7 +4126,7 @@ typedef struct { IronLIR_ValueId key; bool value; } EmitValueSet;
 static bool emit_name_reads_collection(const char *name) {
     static const char *const list_reads[] = { "_len", "_get", "_contains", "_copy", "_clone", "_sum" };
     static const char *const hash_reads[] = { "get", "get_or", "find", "lookup", "lend", "pin", "has", "contains", "len",
-                                              "keys", "values", "copy", "clone" };
+                                              "keys", "values", "copy", "clone", "walk", "walk_get", "walk_lend" };
     size_t n = strlen(name);
     if (strncmp(name, "__hash.", 7) == 0) {
         for (size_t i = 0; i < sizeof(hash_reads) / sizeof(hash_reads[0]); i++)
@@ -4505,6 +4505,7 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
                 if (name && strcmp(name, "$match_moved") != 0 &&
                     (strncmp(name, "$is:", 4) == 0 || strcmp(name, "__hash.pin") == 0 ||
                      strcmp(name, "iron_list_iter_pin") == 0 || strcmp(name, "iron_list_iter_unpin") == 0 ||
+                     strcmp(name, "__hash.walk") == 0 || strcmp(name, "iron_table_unwalk") == 0 ||
                      strncmp(name, "$lent_", 6) == 0 || strncmp(name, "$hold_", 6) == 0 ||
                      strncmp(name, "$iter_", 6) == 0 || strncmp(name, "$loop_", 6) == 0 ||
                      strncmp(name, "$match_", 7) == 0 || strncmp(name, "$parts_", 7) == 0 ||
