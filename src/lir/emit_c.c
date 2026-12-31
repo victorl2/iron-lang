@@ -8013,7 +8013,7 @@ static bool emit_row_is_read_in_columns(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_
                 if (!call->call.args_by_addr || !call->call.args_by_addr[i]) return false;
                 if (name) {
                     IronLIR_Func *cf = emit_find_ir_func(ctx, name);
-                    if (!cf || cf->is_extern || (cf->block_count == 0 && !cf->is_library_decl)) return false;
+                    if (!cf || (!cf->is_library_decl && (cf->is_extern || cf->block_count == 0))) return false;
                 }
                 lent = true;
             }

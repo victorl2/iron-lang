@@ -199,7 +199,129 @@ func main() {
     m(ms[1])
 }
 ''',
+    # generic objects and functions, a row whose first member is of a type
+    # that has columns too, recursion, a local list and the variable of a loop
+    'generic': '''nocopy object Q {
+    var n: Int
+    init(k: Int) { self.n = k }
 }
+nocopy object M {
+    var q: Q
+    var n: Int
+    init(k: Int) {
+        self.q = Q(k)
+        self.n = k
+    }
+}
+nocopy object G[T] {
+    var v: T
+    var n: Int
+    init(v: T, k: Int) {
+        self.v = v
+        self.n = k
+    }
+}
+interface Num { readonly func num() -> Int }
+nocopy object N impl Num {
+    var n: Int
+    init(k: Int) { self.n = k }
+    readonly func num() -> Int { return self.n }
+}
+var qs: [Q, layout: soa] = [Q(1), Q(2)]
+var ms: [M, layout: soa] = [M(4), M(5)]
+var gs: [G[Int], layout: soa] = [G(4, 4), G(5, 5)]
+var ns: [N, layout: soa] = [N(4), N(5)]
+func bump() {
+    qs[1].n += 1
+    ms[1].q.n += 10
+    ms[1].n += 100
+    gs[1].n += 1000
+    gs[1].v += 1
+    ns[1].n += 7
+}
+func one(v: Q) {
+    bump()
+    println("{v.n}")
+}
+func two(v: M) {
+    one(v.q)
+    bump()
+    println("{v.q.n} {v.n}")
+}
+func g(v: G[Int]) {
+    bump()
+    println("{v.v} {v.n}")
+}
+func h[T](v: G[T]) {
+    bump()
+    println("{v.v} {v.n}")
+}
+func k[T: Num](v: T) {
+    bump()
+    println("{v.num()}")
+}
+func same(a: M, b: M) -> Bool {
+    bump()
+    return a.n == b.n
+}
+func deep(v: M, d: Int) -> Int {
+    bump()
+    if d == 0 { return v.n }
+    return v.n + deep(v, d - 1) + v.n
+}
+func pick(v: M) -> Int {
+    bump()
+    val (a, b) = (v.n, v.q.n)
+    bump()
+    return a * 1000 + b * 10 + v.n
+}
+func main() {
+    one(qs[1])
+    one(ms[1].q)
+    two(ms[1])
+    g(gs[1])
+    h(gs[1])
+    k(ns[1])
+    println("{same(ms[1], ms[1])} {deep(ms[1], 5)} {pick(ms[1])}")
+    val f = func(v: M) -> Int {
+        bump()
+        return v.n
+    }
+    println("{f(ms[1])}")
+    pfor()
+}
+func pfor() {
+    var local: [M, layout: soa] = [M(1), M(2)]
+    println("{twice(local[1], func() { bump() })}")
+    for m in local { println("{twice(m, func() { bump() })}") }
+}
+func twice(v: M, f: func() -> Void) -> Int {
+    f()
+    return v.n * 2
+}
+''',
+}
+
+# The object and the functions that borrow it are a library's, the list in
+# columns is the program's: two builds (plain_in_optional_matrix.library).
+USER = '''var ms: [M, layout: soa] = [M(4), M(5)]
+func set(k: Int) {
+    ms[1].n = k
+    ms[1].s = "name number {k} long enough for the heap"
+}
+func mine(v: M?) {
+    if v != null {
+        set(9)
+        show(v)
+    }
+}
+func main() {
+    read(ms[1], func() { set(8) })
+    through(ms[1], mine)
+    read(null, func() { set(7) })
+    read(M(3), func() { set(7) })
+}
+'''
 
 
 def cells():
@@ -306,6 +428,12 @@ def main():
                 count[state] += 1
                 if state == 'bad':
                     print(f'BAD {name}\n  {text}', flush=True)
+        if k == 1 and args.only in 'library':
+            shapes.USER = USER
+            problem = shapes.library(ironc, work, valgrind)
+            count['bad' if problem else 'ran'] += 1
+            if problem:
+                print(f'BAD library\n  {problem}', flush=True)
     finally:
         if not args.keep:
             shutil.rmtree(work, ignore_errors=True)

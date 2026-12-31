@@ -850,7 +850,10 @@ changes is where the bytes are<!-- unreleased -->, and that such a list has no v
 - When a method, pointer parameter, or `var` parameter borrows a whole
   element, field access refers directly to the corresponding column.
   A whole-value read gathers the current fields and assignment updates all
-  columns immediately. Other references to the same row observe those writes.
+  columns immediately. Other references to the same row observe those writes.<!-- unreleased -->
+  A by-value parameter that borrows its argument (one of a `nocopy` type,
+  6.7) refers to the columns in the same way: `read(ps[1])` reads what the
+  row is, also after another name has changed it.<!-- /unreleased -->
   The lifetime rules are the same as for the default layout. The pointer lives for the
   call (a copy the callee keeps is stale afterwards), the list is pinned
   while the call runs, and the address cannot be kept (`E0330`).
