@@ -385,6 +385,13 @@ const char *iron_net_resolve_text(int64_t eai);
  * descriptor). `peer`: a connection, whose endpoint is the other side. */
 int64_t iron_net_adopt(int64_t fd, bool peer);
 
+/* Sends what is written to a TCP connection at once (TCP_NODELAY). Every
+ * connection of http and websocket has it: a message in more than one
+ * write otherwise waits for the peer's delayed acknowledgement of the
+ * first, about 40 ms (#1948). A connection whose peer is already gone may
+ * refuse the option; the next read or write says so. */
+void iron_net_set_nodelay(int64_t fd);
+
 /* Starts an operation on the socket a value owns. 0, with *hold to give
  * to iron_net_release: the descriptor stays open, and stays this
  * registration's, until then. Otherwise IRON_ERR_NET_CLOSED (the socket

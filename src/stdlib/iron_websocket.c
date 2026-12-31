@@ -1140,10 +1140,19 @@ static int session_close_received(WsSession *session) {
 /* Sends one frame. Frame writes are serialized, and what may be sent is
  * decided inside the same section, so nothing follows a close frame.
  *
+ * The header goes out in the same write as the payload: in a write of its
+ * own the payload would be a second packet, and a second TLS record
+ * (#1948). A frame of up to WS_FRAME_PIECE bytes is one write; a longer
+ * one goes out in pieces of that size, so that sending a large message
+ * does not take a second buffer of its size.
+ *
  * A write that fails after part of the frame went out leaves the peer in
  * the middle of a frame: the session is failed and every later send
  * reports that, instead of starting a new frame inside the old one. A
  * deadline that passed before any byte went out leaves the socket usable. */
+#define WS_FRAME_SMALL 4096
+#define WS_FRAME_PIECE ((size_t)64 * 1024)
+
 static int64_t send_frame(WsSession *session, uint8_t opcode,
                           const uint8_t *payload, size_t length,
                           Iron_Deadline deadline) {
@@ -1185,24 +1194,35 @@ static int64_t send_frame(WsSession *session, uint8_t opcode,
         unlock_send(session);
         return error;
     }
-    size_t written = 0;
-    error = write_all(session, session->transport, header, header_length, deadline, &written);
-    if (!error && length > 0) {
-        if (!session->is_client) {
-            error = write_all(session, session->transport, payload, length, deadline, &written);
-        } else {
-            uint8_t buffer[4096];
-            size_t offset = 0;
-            while (!error && offset < length) {
-                size_t count = length - offset;
-                if (count > sizeof(buffer)) count = sizeof(buffer);
-                for (size_t i = 0; i < count; i++)
-                    buffer[i] = payload[offset + i] ^ mask[(offset + i) & 3];
-                error = write_all(session, session->transport, buffer, count, deadline, &written);
-                offset += count;
-            }
-        }
+    /* Without memory for the larger buffer the small one does, in more
+     * writes. */
+    uint8_t small[WS_FRAME_SMALL];
+    uint8_t *piece = small;
+    size_t piece_size = sizeof(small);
+    size_t total = header_length + length;
+    if (total > sizeof(small)) {
+        size_t wanted = total < WS_FRAME_PIECE ? total : WS_FRAME_PIECE;
+        uint8_t *larger = (uint8_t *)malloc(wanted);
+        if (larger) { piece = larger; piece_size = wanted; }
     }
+    memcpy(piece, header, header_length);
+    size_t filled = header_length;
+    size_t written = 0;
+    size_t offset = 0;
+    do {
+        size_t count = length - offset;
+        if (count > piece_size - filled) count = piece_size - filled;
+        if (session->is_client) {
+            for (size_t i = 0; i < count; i++)
+                piece[filled + i] = payload[offset + i] ^ mask[(offset + i) & 3];
+        } else if (count > 0) {
+            memcpy(piece + filled, payload + offset, count);
+        }
+        offset += count;
+        error = write_all(session, session->transport, piece, filled + count, deadline, &written);
+        filled = 0;
+    } while (!error && offset < length);
+    if (piece != small) free(piece);
     if (error) {
         /* Only a deadline that cut nothing leaves the socket as it was,
          * and a close in another task that stopped this send before any
@@ -1743,6 +1763,7 @@ Iron_WebSocket Iron_websocket__connect(
                      parsed.host, strlen(parsed.host));
         return ws_none();
     }
+    iron_net_set_nodelay(dial.v0.fd);
     WsTransport transport = { dial.v0, NULL };
     if (parsed.secure) {
         Iron_TlsStreamResult tls = iron_tls_client_connect(

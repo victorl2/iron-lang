@@ -6,6 +6,7 @@
 #include "stdlib/iron_net.h"
 #include "stdlib/iron_tls.h"
 #include "stdlib/iron_websocket.h"
+#include "support/nodelay_test.h"
 #include "support/websocket_test.h"
 
 #include <stdint.h>
@@ -96,6 +97,7 @@ typedef struct TlsServerCase {
     Iron_HttpsServer server;
     int64_t error;
     int expect_http;
+    int sends_at_once;      /* the accepted connection has TCP_NODELAY (#1948) */
     Iron_HttpRequest request;
 } TlsServerCase;
 
@@ -137,6 +139,7 @@ static void *serve_tls_once(void *pointer) {
         test->error = accepted_error;
         return NULL;
     }
+    test->sends_at_once = socket_sends_at_once(accepted.fd);
     if (test->expect_http) {
         Iron_HttpRequest request = Iron_httpsconnection__read_request(
             accepted, 16384, 1024, TEST_IO_TIMEOUT_MS);
@@ -357,6 +360,7 @@ void test_https_verified_custom_ca_roundtrip(void) {
                                  strlen("secure iron"));
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);
+    TEST_ASSERT_TRUE(server.sends_at_once);
     TEST_ASSERT_EQUAL_STRING("POST", iron_string_cstr(&server.request.method));
     TEST_ASSERT_EQUAL_STRING("{\"secure\":true}",
                              iron_string_cstr(&server.request.body));

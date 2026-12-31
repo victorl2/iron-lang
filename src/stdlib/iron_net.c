@@ -1614,6 +1614,16 @@ int64_t iron_net_adopt(int64_t fd, bool peer) {
     return iron_net_own_fd(fd, peer);
 }
 
+void iron_net_set_nodelay(int64_t fd) {
+#ifdef _WIN32
+    BOOL one = TRUE;
+    (void)setsockopt((SOCKET)fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
+#else
+    int one = 1;
+    (void)setsockopt((int)fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+#endif
+}
+
 int iron_net_hold(int64_t fd, int64_t stamp, void **hold) {
     IronNetOwned *own = NULL;
     *hold = NULL;
