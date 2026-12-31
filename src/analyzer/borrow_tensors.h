@@ -88,7 +88,7 @@ bool iron_tensors_infer(Iron_Tensors *t, Iron_BorrowSummary *own, Iron_Arena *ar
  * iron_tensors_assume puts that in its summary for the uses `a` of a task
  * and `b` of what runs beside it (`code`, NULL: another task of the start),
  * and the caller is asked with iron_tensors_demand. */
-typedef enum { IRON_DEMAND_BESIDE, IRON_DEMAND_APART, IRON_DEMAND_READS_GIVEN } Iron_TensorDemandKind;
+typedef enum { IRON_DEMAND_BESIDE, IRON_DEMAND_APART, IRON_DEMAND_READS_GIVEN, IRON_DEMAND_LOCKS_APART } Iron_TensorDemandKind;
 typedef struct {
     Iron_TensorDemandKind what;
     const Iron_Node      *at;       /* the argument */

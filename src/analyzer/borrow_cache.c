@@ -929,6 +929,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(mix(h, p->behind_hands), p->run_hands);
         h = mix(mix(mix(h, p->run_hands_locked), p->caught_hands), p->beside ^ p->caught_hands_locked * 0x9e3779b97f4a7c15ull);
         h = mix(h, p->graph_hands);
+        h = mix(mix(mix(mix(h, p->gives_hands), p->gives_graph_hands), p->adds_hands), p->takes_hands);
         h = mix(h, p->hands);
         if (p->hands_field) h = mix_str(h, p->hands_field);
         h = mix_fixed(h, &p->fixed);
@@ -978,6 +979,12 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(mix(h, g->behind_hands), g->run_hands);
         h = mix(mix(mix(mix(h, g->run_hands_locked), g->caught_hands), g->beside ^ g->caught_hands_locked * 0x9e3779b97f4a7c15ull), g->gets);
         h = mix(mix(mix(h, g->graph_hands), g->gets_run), g->gets_caught);
+        h = mix(mix(mix(mix(h, g->gives_hands), g->gives_graph_hands), g->adds_hands), g->takes_hands);
+    }
+    h = mix(h, (uint64_t)s->tensor_move_count);
+    for (int i = 0; i < s->tensor_move_count; i++) {
+        const Iron_BorrowMove *m = &s->tensor_moves[i];
+        h = mix(mix_str(mix_str(h, m->from), m->to), (m->from_decl ? 1u : 0u) | (m->to_decl ? 2u : 0u));
     }
     return h;
 }

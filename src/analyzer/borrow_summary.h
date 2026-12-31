@@ -67,6 +67,13 @@ typedef enum {
 #define IRON_BORROW_TENSOR_WRITES_NOW      131072u /* changes it itself, not a function value that it makes */
 #define IRON_BORROW_TENSOR_USES_NOW        262144u /* uses it itself */
 #define IRON_BORROW_TENSOR_READS_EACH      524288u /* READS_GIVEN, when a list that is given has a tensor twice */
+/* (#4205) */
+#define IRON_BORROW_TENSOR_KEEPS_RESULT    1048576u  /* puts in its lock, or sends on it, a tensor that it also returns */
+#define IRON_BORROW_TENSOR_USES_SENT       2097152u  /* uses a tensor after it sent it on this channel.. */
+#define IRON_BORROW_TENSOR_WRITES_SENT     4194304u  /* ..and changes it */
+#define IRON_BORROW_TENSOR_LOCKS_APART     8388608u  /* two locks in it do not hold one tensor (the caller must see to it) */
+#define IRON_BORROW_TENSOR_RELOCKS         16777216u /* puts another lock in the place of one in it */
+#define IRON_BORROW_TENSOR_LOCKS_TANGLED   33554432u /* of the result: has one tensor in two locks */
 
 /* Where a handle goes: it is the result, it can be reached from the result,
  * or it is stored under a parameter, which has the bit of its slot. */
@@ -202,6 +209,12 @@ typedef struct Iron_BorrowParamSummary {
     uint64_t    caught_hands_locked;
     /* `backward` of what is there adds to its gradient (`hands-graph(a>b)`). */
     uint64_t    graph_hands;
+    /* Where a function value goes that does more with it when it is run
+     * (#4205): it gives a tensor of it back (`hands-gives(a>b)`), or one that
+     * was computed from it (`hands-gives-graph(a>b)`); it runs `backward` of
+     * it (`hands-adds(a>b)`); it puts the tensors that it is run with in the
+     * lock or on the channel that is there (`hands-takes(a>b)`). */
+    uint64_t    gives_hands, gives_graph_hands, adds_hands, takes_hands;
     /* Bit j: a function value or a layer in this parameter runs while
      * another thread uses, or runs, what slot j has (`beside(a>b)`). */
     uint64_t    beside;
@@ -258,6 +271,7 @@ typedef struct Iron_BorrowGlobal {
     /* In `tensor_globals`: as of a parameter. */
     uint32_t         behind;
     uint64_t         behind_hands, run_hands, run_hands_locked, caught_hands, caught_hands_locked, beside, graph_hands;
+    uint64_t         gives_hands, gives_graph_hands, adds_hands, takes_hands;
     /* slots of tensors that a function value sent on it, or put in its lock, changes or uses */
     uint64_t         gets_run, gets_caught;
     /* And the slots of the parameters whose tensors are put in its lock, or
@@ -268,6 +282,12 @@ typedef struct Iron_BorrowGlobal {
      * program with a parallel `for`, whose turns are the one reader. */
     uint8_t          open;
 } Iron_BorrowGlobal;
+
+/* Two globals: see `tensor_moves`. No declaration: as in Iron_BorrowGlobal. */
+typedef struct {
+    const char      *from, *to;
+    const Iron_Node *from_decl, *to_decl;
+} Iron_BorrowMove;
 
 /* READS and WRITES: a task the function may leave running, or that a
  * function value it makes may start, reads (writes) an object of the named
@@ -342,6 +362,10 @@ typedef struct Iron_BorrowSummary {
      * tensor and no lock is in the lists above. */
     const Iron_BorrowGlobal *tensor_globals;
     int                      tensor_global_count;
+    /* A tensor out of the lock or the channel of one global goes into that of
+     * another: `tensors-move(g>h)` (#4205). */
+    const Iron_BorrowMove   *tensor_moves;
+    int                      tensor_move_count;
     /* IRON_BORROW_TENSOR_* of what it returns: `result-gains`,
      * `result-tangled`, `result-writes-given`. */
     uint32_t                 result_tensors;
@@ -545,6 +569,7 @@ bool iron_borrow_summary_join_field(const char **have, const char *field);
 /* A handle of the global `g` goes where `g->hands` says. */
 bool iron_borrow_summary_tensor_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
                                        Iron_Arena *arena);
+bool iron_borrow_summary_tensor_move(Iron_BorrowSummary *s, const Iron_BorrowMove *m, Iron_Arena *arena);
 bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
                                      Iron_Arena *arena);
 /* The function assigns the global as a whole (`g = v`): a write that is
