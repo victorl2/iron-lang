@@ -1030,6 +1030,14 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         bool shortened = impl2->decl && emit_may_run_under_view_pin(ctx) &&
                          emit_view_left_check(&left, 4, ctx, &own, row, 0);
         iron_strbuf_appendf(sb, "        case %d:%s", impl2->tag, viewed ? "\n" : "");
+        /* A call may use an interface value in it where that lies (#2849),
+         * and a pointer to an element of a bounded vector in it, or to the
+         * value of an optional, ends when the new object has none there
+         * (#2848, #2995): as where the row is a place of its own type
+         * (`<I>_store_ref`, #3823). */
+        const Iron_Type *obj = impl2->decl ? &own : NULL;
+        if (iron_type_stores_interface(obj))
+            iron_strbuf_appendf(sb, " IRON_RECV_PIN_CHECK_IN(&%s, sizeof(%s));%s", row, row, viewed ? "\n" : "");
         if (viewed) emit_view_rows_check(sb, 3, ctx, at, "1", &own, row, 0, 0);
         if (iface_variant_is_boxed(ctx, iface_mangled, impl2->type_name))
             iron_strbuf_appendf(sb, "%s %s = *_val.data.%s; iron_mem_free(_val.data.%s);",
@@ -1037,6 +1045,8 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         else
             iron_strbuf_appendf(sb, "%s %s = _val.data.%s;",
                                 viewed ? "           " : "", row, impl_c);
+        if (iron_type_stores_emptied(obj))
+            iron_strbuf_appendf(sb, " IRON_PLACE_WRITTEN(&%s, sizeof(%s));", row, row);
         if (shortened)
             iron_strbuf_appendf(sb,
                 "\n            if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {\n"
