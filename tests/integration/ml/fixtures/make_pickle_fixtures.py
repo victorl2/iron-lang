@@ -21,10 +21,15 @@
 #                             LibTorch does not read
 #   pickle_module_2_15.pt     a whole nn.Module (a Python class), which LibTorch
 #                             does not read
-#   pickle_cuda_2_15.pt       (write ... cuda) a tensor saved on cuda:0
+#   pickle_lazy_2_15.pt       a complex tensor, its lazy conjugate, and a lazy
+#                             negative (the imaginary part of a conjugate)
+#   pickle_cuda_2_15.pt       (write ... cuda) saved on cuda:0: a tensor, a slice
+#                             and a transposed view of its storage, one tensor
+#                             under two names, and a tensor on the CPU
 #
 # `print` is what `pickle pytorch DIR DEVICE` (tests/integration/ml/pickle.iron)
-# must print. Floats are printed as the bits of their double value. Run with
+# must print; on a CUDA device it also loads pickle_cuda_2_15.pt without a
+# map_location. Floats are printed as the bits of their double value. Run with
 # PyTorch 2.15.0 (pip: torch==2.15.0 from https://download.pytorch.org/whl/cpu
 # or .../cu132). One thread.
 import os
@@ -80,6 +85,18 @@ def tensors():
     }
 
 
+def lazy():
+    z = torch.complex(torch.tensor([1.0, 2.0]), torch.tensor([3.0, -4.0]))
+    w = torch.complex(torch.tensor([0.5, 0.25]), torch.tensor([-8.0, 16.0]))
+    return {"z": z, "conj": z.conj(), "neg": w.conj().imag}
+
+
+def on_cuda():
+    base = torch.tensor(dyadic(12, 2), device="cuda:0").view(3, 4)
+    return {"weight": base, "row": base[1], "view": base.t(), "tied": [base, base[1]],
+            "alone": torch.tensor(dyadic(2, 4), device="cuda:0"), "on_cpu": torch.tensor(dyadic(2, 3))}
+
+
 def nested():
     t = torch.tensor(dyadic(3, 6))
     return {
@@ -117,9 +134,9 @@ def write(d, cuda):
     torch.save(torch.tensor(dyadic(3, 1)), os.path.join(d, "pickle_legacy_2_15.pt"),
                _use_new_zipfile_serialization=False)
     torch.save(model(), os.path.join(d, "pickle_module_2_15.pt"))
+    torch.save(lazy(), os.path.join(d, "pickle_lazy_2_15.pt"))
     if cuda:
-        torch.save({"weight": torch.tensor(dyadic(4, 2), device="cuda:0")},
-                   os.path.join(d, "pickle_cuda_2_15.pt"))
+        torch.save(on_cuda(), os.path.join(d, "pickle_cuda_2_15.pt"))
 
 
 def bits(v):
@@ -127,19 +144,23 @@ def bits(v):
 
 
 NAMES = {torch.float32: "Float", torch.float64: "Double", torch.int64: "Long", torch.bool: "Bool",
-         torch.float16: "Half", torch.bfloat16: "BFloat16", torch.int8: "Char", torch.uint8: "Byte"}
+         torch.float16: "Half", torch.bfloat16: "BFloat16", torch.int8: "Char", torch.uint8: "Byte",
+         torch.complex64: "ComplexFloat"}
 
 
 def show_tensor(t):
     on = "" if t.device.type == "cpu" else f" device={t.device}"
     c = t.detach().cpu()
     sizes = ",".join(str(s) for s in c.shape)
-    strides = ",".join(str(s) for s in c.stride())
+    strides = ",".join(str(s) for s in t.stride())
     if c.dtype in (torch.int64, torch.bool, torch.int8, torch.uint8):
         vals = " ".join(str(int(v)) for v in c.flatten().tolist())
+    elif c.is_complex():
+        vals = " ".join(str(bits(v)) for v in torch.view_as_real(c.resolve_conj()).double().flatten().tolist())
     else:
         vals = " ".join(str(bits(v)) for v in c.double().flatten().tolist())
-    return f"Tensor {NAMES[c.dtype]}{on} [{sizes}] strides [{strides}] {vals}"
+    bit = (" conj" if t.is_conj() else "") + (" neg" if t.is_neg() else "")
+    return f"Tensor {NAMES[c.dtype]}{on} [{sizes}] strides [{strides}]{bit} {vals}"
 
 
 def key(k):
@@ -181,8 +202,19 @@ def show(v, pad, label):
         raise TypeError(type(v))
 
 
+def print_shared(d, dev, label):
+    v = torch.load(os.path.join(d, "pickle_cuda_2_15.pt"), map_location=dev, weights_only=True)
+    print(f"== cuda, {label}")
+    show(v, 0, "")
+    at = v["weight"].untyped_storage().data_ptr()
+    print("share the storage of weight: " + " ".join(
+        f"{k} {'true' if t.untyped_storage().data_ptr() == at else 'false'}"
+        for k, t in [("row", v["row"]), ("view", v["view"]), ("tied.0", v["tied"][0]), ("tied.1", v["tied"][1]),
+                     ("alone", v["alone"]), ("on_cpu", v["on_cpu"])]))
+
+
 def print_lines(d, dev):
-    for name in ("tensors", "state_dict", "optimizer", "nested"):
+    for name in ("tensors", "state_dict", "optimizer", "nested", "lazy"):
         v = torch.load(os.path.join(d, f"pickle_{name}_2_15.pt"), map_location=dev, weights_only=True)
         print(f"== {name}")
         show(v, 0, "")
@@ -190,6 +222,10 @@ def print_lines(d, dev):
     same = t["row"].untyped_storage().data_ptr() == t["base"].untyped_storage().data_ptr()
     view = t["view"].untyped_storage().data_ptr() == t["base"].untyped_storage().data_ptr()
     print(f"row shares the storage of base: {'true' if same else 'false'}; view: {'true' if view else 'false'}")
+    print_shared(d, dev, "to the device")
+    if torch.device(dev).type == "cuda":
+        print_shared(d, None, "where it was saved")
+        print_shared(d, "cpu", "to the CPU")
 
 
 def main():

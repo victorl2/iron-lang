@@ -9,9 +9,9 @@
 //   pickle checks DIR DEVICE WORK   the errors, saving with Ml.pickle_save and
 //                                   reading it back, a state_dict into a model
 //
-// run_ml_tests.sh compares the first with pickle_pytorch.out
-// and the second with pickle.out; on cuda:0 with the same lines, each
-// tensor on cuda:0.
+// run_ml_tests.sh compares the first with pickle_pytorch.out, on cuda:0 with
+// gpu/pickle_pytorch_cuda.out, and the second with pickle.out, on cuda:0
+// with the same lines, each tensor on cuda:0.
 import io
 import ml
 import os
@@ -90,13 +90,25 @@ func show_tensor(t: Tensor) -> String {
         for v in xs {
             vals.push("{v}")
         }
+    } elif name == "ComplexFloat" {
+        val fs: [Float] = all(ok(Ml.view_as_real(ok(t.resolve_conj()))).to_floats())
+        for v in fs {
+            vals.push("{v.to_bits()}")
+        }
     } else {
         val fs: [Float] = all(t.to_floats())
         for v in fs {
             vals.push("{v.to_bits()}")
         }
     }
-    return "Tensor {name}{on} [{ints(t.sizes())}] strides [{ints(t.strides())}] {" ".join(vals)}"
+    var bit = ""
+    if ok(t.is_conj()) {
+        bit = " conj"
+    }
+    if ok(t.is_neg()) {
+        bit = "{bit} neg"
+    }
+    return "Tensor {name}{on} [{ints(t.sizes())}] strides [{ints(t.strides())}]{bit} {" ".join(vals)}"
 }
 
 // A dict key as key() in make_pickle_fixtures.py prints it.
@@ -190,8 +202,24 @@ func entry(d: MlIValue, name: String) -> MlIValue {
 
 // ── pickle pytorch ──────────────────────────────────────────────────────
 
+// A file saved on cuda:0 whose tensors share a storage, loaded as v.
+func shared_storage(label: String, v: MlIValue) {
+    println("== cuda, {label}")
+    show(v, 0, "")
+    val weight = ok(entry(v, "weight").to_tensor())
+    val tied: [Tensor] = all(entry(v, "tied").to_tensor_list())
+    val names = ["row", "view", "tied.0", "tied.1", "alone", "on_cpu"]
+    val tensors = [ok(entry(v, "row").to_tensor()), ok(entry(v, "view").to_tensor()), tied[0], tied[1],
+                   ok(entry(v, "alone").to_tensor()), ok(entry(v, "on_cpu").to_tensor())]
+    var parts: [String] = []
+    for i in range(names.len()) {
+        parts.push("{names[i]} {lower(tensors[i].is_alias_of(weight))}")
+    }
+    println("share the storage of weight: {" ".join(parts)}")
+}
+
 func pytorch(dir: String, device: MlDevice) {
-    for name in ["tensors", "state_dict", "optimizer", "nested"] {
+    for name in ["tensors", "state_dict", "optimizer", "nested", "lazy"] {
         println("== {name}")
         show(load(dir, "pickle_{name}_2_15.pt", device), 0, "")
     }
@@ -200,6 +228,12 @@ func pytorch(dir: String, device: MlDevice) {
     val row = ok(entry(t, "row").to_tensor())
     val view = ok(entry(t, "view").to_tensor())
     println("row shares the storage of base: {lower(row.is_alias_of(base))}; view: {lower(view.is_alias_of(base))}")
+    val saved_on_cuda = IO.join_path(dir, "pickle_cuda_2_15.pt")
+    shared_storage("to the device", ok(Ml.pickle_load_to(saved_on_cuda, device)))
+    if device.is_cuda() {
+        shared_storage("where it was saved", ok(Ml.pickle_load(saved_on_cuda)))
+        shared_storage("to the CPU", ok(Ml.pickle_load_to(saved_on_cuda, MlDevice.cpu())))
+    }
 }
 
 // ── pickle checks ───────────────────────────────────────────────────────
@@ -215,7 +249,8 @@ func errors(dir: String, device: MlDevice, work: String) {
     refused("a TorchScript archive", Ml.pickle_load(IO.join_path(dir, "jit_model_2_15.pt")), "unknown type __torch__")
     refused("a damaged file", Ml.pickle_load(IO.join_path(work, "damaged.pt")), "is damaged: the record")
     refused("an empty path", Ml.pickle_load(""), "the path is empty")
-    if not device.is_cuda() {
+    if Ml.backend_kind() == "cpu" {
+        refused("a file saved on cuda:0 with the CPU package", Ml.pickle_load(IO.join_path(dir, "pickle_cuda_2_15.pt")), "CUDA")
         refused("load_to cuda:0 with the CPU package", Ml.pickle_load_to(IO.join_path(dir, "pickle_nested_2_15.pt"), MlDevice.cuda(0)), "CUDA is not available")
     }
     refused("to_tensor_dict of the optimizer's state", load(dir, "pickle_optimizer_2_15.pt", device).to_tensor_dict(), "not a Tensor")

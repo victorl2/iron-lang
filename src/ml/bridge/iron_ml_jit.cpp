@@ -18,9 +18,11 @@
 
 #include <algorithm>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 
 struct IronMlIValue {
     std::atomic<int64_t> refs{1};
@@ -371,9 +373,10 @@ void refuse_legacy_pickle(const std::string &path) {
 // not compare them: a tensor of a file that states more elements than its
 // record holds reads past the end of the bytes. Here such a file is an
 // error, and so are a value that contains itself and one nested so deep
-// that using or freeing it overflows the stack.
+// that using or freeing it overflows the stack. storages_read is how many
+// storages the file holds for the value.
 c10::IValue read_pickle(caffe2::serialize::PyTorchStreamReader &reader, const std::string &path,
-                        std::optional<c10::Device> device) {
+                        std::optional<c10::Device> device, size_t &storages_read) {
     at::DataPtr pickle;
     size_t pickle_size = 0;
     std::tie(pickle, pickle_size) = reader.getRecord("data.pkl");
@@ -401,6 +404,7 @@ c10::IValue read_pickle(caffe2::serialize::PyTorchStreamReader &reader, const st
         unpickler.set_version(reader.version());
         v = unpickler.parse_ivalue();
     }
+    storages_read = record_sizes.size();
     std::string problem = nesting_problem(v);
     if (!problem.empty()) {
         dismantle(v);
@@ -445,14 +449,16 @@ c10::IValue read_pickle(caffe2::serialize::PyTorchStreamReader &reader, const st
     return v;
 }
 
-// v with every tensor on device, a storage moved once however many tensors
-// view it (moved maps a CPU storage to its copy): what torch.load's
-// map_location does, where upstream's unpickler moves each tensor by itself
+// v with every tensor on the device next_device gives for it (asked once per
+// tensor met, in the order of tensors_met), a storage moved once however
+// many tensors view it (moved maps a CPU storage to its copy): what
+// torch.load does, where upstream's unpickler moves each tensor by itself
 // and two views of one storage stop sharing it.
-c10::IValue moved_to(const c10::IValue &v, const c10::Device &device,
+c10::IValue moved_to(const c10::IValue &v, const std::function<c10::Device()> &next_device,
                      std::unordered_map<const c10::StorageImpl *, c10::Storage> &moved) {
     if (v.isTensor()) {
         const at::Tensor &t = v.toTensor();
+        const c10::Device device = next_device();
         if (!t.defined() || t.device() == device) return v;
         if (t.layout() != c10::kStrided || !t.has_storage() || t.is_quantized()) return t.to(device);
         const c10::Storage &from = t.storage();
@@ -473,20 +479,49 @@ c10::IValue moved_to(const c10::IValue &v, const c10::Device &device,
     }
     if (v.isTuple()) {
         std::vector<c10::IValue> items;
-        for (const auto &x : v.toTupleRef().elements()) items.push_back(moved_to(x, device, moved));
+        for (const auto &x : v.toTupleRef().elements()) items.push_back(moved_to(x, next_device, moved));
         return c10::ivalue::Tuple::create(std::move(items));
     }
     if (v.isList()) {
         c10::List<c10::IValue> list = v.toList();
-        for (size_t i = 0; i < list.size(); i++) list.set(i, moved_to(list.get(i), device, moved));
+        for (size_t i = 0; i < list.size(); i++) list.set(i, moved_to(list.get(i), next_device, moved));
         return list;
     }
     if (v.isGenericDict()) {
         c10::impl::GenericDict dict = v.toGenericDict();
-        for (auto &e : dict) e.setValue(moved_to(e.value(), device, moved));
+        for (auto &e : dict) e.setValue(moved_to(e.value(), next_device, moved));
         return dict;
     }
     return v;
+}
+
+// The tensors moved_to meets in v, in its order; one met twice is there twice.
+void tensors_met(const c10::IValue &v, std::vector<at::Tensor> &out) {
+    if (v.isTensor()) {
+        out.push_back(v.toTensor());
+    } else if (v.isTuple()) {
+        for (const auto &x : v.toTupleRef().elements()) tensors_met(x, out);
+    } else if (v.isList()) {
+        for (const auto &x : v.toListRef()) tensors_met(x, out);
+    } else if (v.isGenericDict()) {
+        for (const auto &e : v.toGenericDict()) tensors_met(e.value(), out);
+    }
+}
+
+// Whether tensors the unpickler moved off the CPU, each by itself, may have
+// shared a storage in the file: there are more tensors than the storages
+// read for them. (A tensor of another layout is made of several.)
+bool unshared_by_moving(const std::vector<at::Tensor> &tensors, size_t storages) {
+    std::unordered_set<const c10::TensorImpl *> distinct;
+    bool off_cpu = false;
+    for (const auto &t : tensors) {
+        if (!t.defined()) continue;
+        distinct.insert(t.unsafeGetTensorImpl());
+        if (t.device().is_cpu()) continue;
+        if (t.layout() != c10::kStrided) return true;
+        off_cpu = true;
+    }
+    return off_cpu && distinct.size() > storages;
 }
 
 }  // namespace
@@ -963,8 +998,9 @@ IronMlStatus iron_ml_pickle_load(const char *path, int64_t path_len, int32_t dev
         std::optional<c10::Device> load_device = device;
         if (device && !device->is_cpu()) load_device = c10::Device(c10::kCPU);
         c10::IValue v;
+        size_t storages = 0;
         try {
-            v = read_pickle(reader, p, load_device);
+            v = read_pickle(reader, p, load_device, storages);
         } catch (const c10::Error &e) {
             // Upstream's unpickler reads collections.OrderedDict as None (it
             // expects one only as a tensor's empty backward hooks), and then
@@ -976,7 +1012,22 @@ IronMlStatus iron_ml_pickle_load(const char *path, int64_t path_len, int32_t dev
         }
         if (device && !device->is_cpu()) {
             std::unordered_map<const c10::StorageImpl *, c10::Storage> moved;
-            v = moved_to(v, *device, moved);
+            v = moved_to(v, [&] { return *device; }, moved);
+        } else if (!device) {
+            // Each tensor is on the device it was saved on. Where that broke
+            // up a storage several of them view, the file is read again on
+            // the CPU, where they share it, and its storages are moved.
+            std::vector<at::Tensor> tensors;
+            tensors_met(v, tensors);
+            if (unshared_by_moving(tensors, storages)) {
+                std::vector<c10::Device> devices;
+                for (const auto &t : tensors) devices.push_back(t.defined() ? t.device() : c10::Device(c10::kCPU));
+                tensors.clear();
+                v = read_pickle(reader, p, c10::Device(c10::kCPU), storages);
+                size_t next = 0;
+                std::unordered_map<const c10::StorageImpl *, c10::Storage> moved;
+                v = moved_to(v, [&] { return devices.at(next++); }, moved);
+            }
         }
         made.reset(new IronMlIValue(std::move(v)));
     });

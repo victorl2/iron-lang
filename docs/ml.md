@@ -49,12 +49,12 @@ downloads it, and later builds use it.
 
 <!-- unreleased -->
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 28); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 31); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi28 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi31 (prebuilt bridge)
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -235,7 +235,7 @@ command to run:
 
 <!-- unreleased -->
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 28, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi28; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 31, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi31; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
     (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
   `iron check` and the editor work without the backend.
@@ -979,9 +979,10 @@ What does not read, and is an error:
 - tensors saved on CUDA, loaded with `pickle_load` by a CPU package:
   `pickle_load_to(path, MlDevice.cpu())` reads them, as `map_location` does.
 
-Give the device with `pickle_load_to` when a file was saved on CUDA and its
-tensors share storages: it moves a storage once. `pickle_load` leaves the
-move to LibTorch's unpickler, which moves each tensor by itself.
+`pickle_load` puts each tensor on the device it was saved on, as
+`torch.load(path)` does. For a file saved on CUDA whose tensors share a
+storage it reads the file a second time, because LibTorch's unpickler moves
+each tensor by itself; `pickle_load_to` reads once and moves a storage once.
 
 `pickle_save` writes through a temporary file renamed over the target, as
 the archives are. The tests read files PyTorch 2.15.0 wrote
@@ -1829,10 +1830,9 @@ runs on a CUDA device:
 
 | `cuda` | Rows | Meaning |
 | --- | --- | --- |
-| `test_ml_frontend_gpu` | 186 | the row's program in `tests/integration/ml/frontend` and its C++ twin run on `cuda:0` and print the same lines: every module, loss, initialization and parameter utility, the optimizers and their checkpoints, autograd, hooks and custom functions, archives, the gradient scaler, a TorchScript module PyTorch saved, and the twelve element types |
+| `test_ml_frontend_gpu` | 192 | the row's program in `tests/integration/ml/frontend` and its C++ twin run on `cuda:0` and print the same lines: every module, loss, initialization and parameter utility, the optimizers and their checkpoints, autograd, hooks on tensors and on autograd nodes, custom functions, archives, files `torch.save` wrote, the gradient scaler, a TorchScript module PyTorch saved, and the twelve element types |
 | `test_ml_gpu` | 23 | a program of the GPU pass checks it on `cuda:0` against its own expected output, not against native C++: device calls, memory counters, determinism and cuDNN switches, the CUDA generator, checkpoints across devices, TorchScript methods and values against what PyTorch printed |
 | `host` | 20 | not a device surface: datasets, samplers, loaders and their workers, thread counts, the CPU generator, the archive fixture |
-| `none` | 6 | checked on the CPU only: files `torch.save` wrote (`Ml.pickle_load`, `pickle_save`) and hooks on the graph, whose CUDA programs exist and have not run |
 
 Both sides of a frontend program draw initial parameters and inputs on the
 CPU from the same seed and move them, so they start from the same bits on
@@ -2220,7 +2220,7 @@ the package's `libtorch/lib` is on `LD_LIBRARY_PATH`.
   reads the files `torch.save` wrote with PyTorch 2.15.0
   (`fixtures/pickle_*.pt`, made by `fixtures/make_pickle_fixtures.py`) and
   must print what `torch.load` printed (`pickle_pytorch.out`;
-  the same values, each on `cuda:0`, in the `--gpu` run), and `pickle.iron checks` the
+  `gpu/pickle_pytorch_cuda.out` on `cuda:0`), and `pickle.iron checks` the
   errors, a `state_dict` copied into a model and saving (`pickle.out`);<!-- /unreleased -->
 - `test_ml_backend_asan`: the same programs under AddressSanitizer, with
   leak checking on;

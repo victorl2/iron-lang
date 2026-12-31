@@ -6,6 +6,7 @@ a whole nn.Module: Torch Ml.pickle_load names 'Model': true
 a TorchScript archive: Torch Ml.pickle_load names 'unknown type __torch__': true
 a damaged file: Torch Ml.pickle_load names 'is damaged: the record': true
 an empty path: InvalidArgument Ml.pickle_load names 'the path is empty': true
+a file saved on cuda:0 with the CPU package: NotImplemented Ml.pickle_load names 'CUDA': true
 load_to cuda:0 with the CPU package: DeviceUnavailable Ml.pickle_load_to names 'CUDA is not available': true
 to_tensor_dict of the optimizer's state: Type MlIValue.to_tensor_dict names 'not a Tensor': true
 state_dict: fc1.weight fc1.bias norm.weight norm.bias norm.running_mean norm.running_var norm.num_batches_tracked fc2.weight fc2.bias

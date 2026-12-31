@@ -67,7 +67,6 @@
  * 28 refuses a second group of an LBFGS (#3245): a program built for it
  * must not get a bridge that takes the group and then fails every step.
  * 29 adds TorchScript modules and their values (#2815). 30 adds files
- * torch.save wrote (#2815). 30 adds files
  * torch.save wrote (#2815). 31 adds hooks on autograd nodes, hooks after a
  * gradient is accumulated and callbacks queued for the end of a backward
  * (#2815). */
