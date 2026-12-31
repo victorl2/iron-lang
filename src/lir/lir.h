@@ -400,6 +400,13 @@ struct IronLIR_Instr {
              * print.c, func_summary.c) switch exhaustively over
              * IronLIR_InstrKind under -Werror=switch-enum. */
             bool            bounds_elide;
+            /* With bounds_elide: the index is in range for a reason that is
+             * no check of another access in the same block (the condition of
+             * the loop or of the branch the access is in, or a check made
+             * before the loop). Where it is false, the access relies on a
+             * check that runs before it, and the emitter does not move a
+             * check past it (iron_lir_compute_inline_eligible, #2958). */
+            bool            bounds_in_range;
             /* 2026-07 UNCHK-IDX (per-site unchecked indexing): when true, the
              * AUTHOR opted this exact site out of the LIST-01 bounds guard via
              * the `xs.get_unchecked(i)` / `xs.set_unchecked(i, v)` intrinsic
