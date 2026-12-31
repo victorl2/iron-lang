@@ -81,6 +81,7 @@ tests/raylib/nowindow/stream_callbacks.iron 1
 tests/raylib/xinject.c 1
 tests/unit/lsp/obs/test_parent_watch_prctl.c 3
 tests/unit/test_cancel_latency.c 1
+tests/unit/test_dial_lookup.c 1
 tests/unit/test_raylib_audio_threads.c 1
 tests/unit/test_raylib_shims.c 1
 tests/unit/test_runtime_elastic_pool.c 1
