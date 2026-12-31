@@ -42,6 +42,15 @@ static bool places_in(const Iron_TurnTermOf *terms, uint64_t of, uint64_t **plac
 
 bool iron_turn_term_places(const Iron_TurnTermOf *terms, uint64_t of, uint64_t **places) { return places_in(terms, of, places, 0); }
 
+bool iron_turn_term_only_rest(const Iron_TurnTermOf *terms, uint64_t of, uint64_t place) {
+    Iron_TurnTermOf *all = (Iron_TurnTermOf *)terms;   /* (a look-up keeps its result there) */
+    const ptrdiff_t at = hmgeti(all, of);
+    if (at < 0 || of == place) return of != place;
+    const Iron_TurnTerm t = all[at].value;
+    if (t.kind != IRON_TERM_SUM) return true;
+    return (t.op == IRON_TOK_PERCENT && t.a == place) || (iron_turn_term_only_rest(terms, t.a, place) && iron_turn_term_only_rest(terms, t.b, place));
+}
+
 /* ── What is tried ───────────────────────────────────────────────────────── */
 
 typedef struct { uint64_t key; Iron_TurnTerm t; int a, b, place; } Node;   /* `place`: which one it is, -1 */
@@ -65,6 +74,8 @@ typedef struct {
     int             only[CLAIMS_MAX];    /* the place when it is about one alone; -1 */
     const Iron_TurnClaim *claims;
     int             count;
+    const Iron_TurnPinned *pinned;
+    int             pinned_count;
     long long      *left;
     bool            loose;   /* `x % 3` is any number from -2 to 2, whatever `x` is */
 } Search;
@@ -77,11 +88,18 @@ static int place_add(Search *s, uint64_t key, Iron_TermKind kind, long long low,
 }
 
 static int node_of(Search *s, Iron_TurnTermOf *terms, uint64_t key) {
+    for (int i = 0; i < s->pinned_count; i++)
+        if (s->pinned[i].key == key && s->pinned[i].as) {
+            key = s->pinned[i].as;
+            break;
+        }
     for (int i = 0; i < s->node_count; i++)
         if (s->nodes[i].key == key) return i;
     const ptrdiff_t at = hmgeti(terms, key);
     if (at < 0) return -1;
     Node n = { .key = key, .t = terms[at].value, .a = -1, .b = -1, .place = -1 };
+    for (int i = 0; i < s->pinned_count && is_place(n.t.kind) && n.t.kind != IRON_TERM_WORD; i++)
+        if (s->pinned[i].key == key && !s->pinned[i].as) n.t = (Iron_TurnTerm){ .kind = IRON_TERM_CONSTANT, .n = s->pinned[i].n };
     const bool sum = n.t.kind == IRON_TERM_SUM;
     const ptrdiff_t by = sum ? hmgeti(terms, n.t.b) : -1;
     const long long k = by >= 0 && terms[by].value.kind == IRON_TERM_CONSTANT ? terms[by].value.n : 0;
@@ -323,6 +341,8 @@ static Iron_ClaimsMeet meet(const Iron_TurnTermOf *terms, const Iron_TurnClaim *
     s.count = count;
     s.left = left;
     s.loose = loose;
+    s.pinned = pinned;
+    s.pinned_count = pinned_count;
     for (int i = 0; i < count; i++) {
         s.of[i] = node_of(&s, (Iron_TurnTermOf *)terms, claims[i].of);
         if (s.of[i] < 0) return IRON_CLAIMS_NOT_TOLD;
@@ -337,7 +357,7 @@ static Iron_ClaimsMeet meet(const Iron_TurnTermOf *terms, const Iron_TurnClaim *
     }
     for (int k = 0; k < s.place_count; k++)
         for (int i = 0; i < pinned_count; i++)
-            if (pinned[i].key == s.places[k].key) s.places[k].low = s.places[k].high = pinned[i].n;
+            if (pinned[i].key == s.places[k].key && !pinned[i].as) s.places[k].low = s.places[k].high = pinned[i].n;
     /* (First what is said of a place itself, which tells how far a sum may go.) */
     for (int sums = 0; sums < 2; sums++)
         for (int i = 0; i < count; i++)

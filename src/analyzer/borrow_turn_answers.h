@@ -23,7 +23,9 @@ typedef enum {
     IRON_TERM_SUM        /* `a op b`, or a comparison of the two */
 } Iron_TermKind;
 
-typedef enum { IRON_PART_VALUE, IRON_PART_LENGTH, IRON_PART_THERE, IRON_PART_VARIANT } Iron_TermPart;
+/* ANY: it is no place, but what a clock says or how many rounds a loop has, which
+ * may be any number. */
+typedef enum { IRON_PART_VALUE, IRON_PART_LENGTH, IRON_PART_THERE, IRON_PART_VARIANT, IRON_PART_ANY } Iron_TermPart;
 
 typedef struct {
     Iron_TermKind           kind;
@@ -42,8 +44,8 @@ typedef struct { uint64_t key; Iron_TurnTerm value; } Iron_TurnTermOf;   /* stb_
  * says how many turns there are. */
 typedef struct { uint64_t of; int op; long long n; bool value, turns; } Iron_TurnClaim;
 
-/* A place whose value is known. */
-typedef struct { uint64_t key; long long n; } Iron_TurnPinned;
+/* A place whose value is known: `n`, or what has the name `as` when that is not 0. */
+typedef struct { uint64_t key; long long n; uint64_t as; } Iron_TurnPinned;
 
 typedef enum { IRON_CLAIMS_NEVER, IRON_CLAIMS_MEET, IRON_CLAIMS_NOT_TOLD } Iron_ClaimsMeet;
 
@@ -56,5 +58,9 @@ bool iron_turn_term_places(const Iron_TurnTermOf *terms, uint64_t of, uint64_t *
  * value that a place could have was tried. `left`: how many more may be tried. */
 Iron_ClaimsMeet iron_turn_claims_meet(const Iron_TurnTermOf *terms, const Iron_TurnClaim *claims, int count,
                                       const Iron_TurnPinned *pinned, int pinned_count, long long *left);
+
+/* Is the place only divided there, `t % 9`? What the rest is says nothing of another
+ * place that is no less than it. */
+bool iron_turn_term_only_rest(const Iron_TurnTermOf *terms, uint64_t of, uint64_t place);
 
 #endif /* IRON_BORROW_TURN_ANSWERS_H */
