@@ -631,6 +631,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_PATCH_ADDS_FIELD           253   /* PATCH-05 */
 #define IRON_ERR_PATCH_TARGET_NOT_FOUND     254   /* PATCH-04 */
 #define IRON_ERR_PATCH_CONFLICT             255   /* PATCH-03 */
+#define IRON_ERR_PATCH_BUILTIN_IMPL         304   /* `impl` in a patch of a built-in type (#1512) */
 
 /* Phase 87 IFACE + SELF range (256-259).
  * E0256: interfaces cannot declare init (IFACE-04 upgrade from the Phase 85
