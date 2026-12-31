@@ -341,6 +341,34 @@ static void sequences(void) {
         }
         free(got.items);
     }
+    /* The whole range of Int32 (#1974): max - min left int, and the values
+     * came from a part of it. 64 values lie on both sides of each quarter
+     * but once in 10^8 seeds, and the seed is fixed. */
+    Iron_random_set_seed(1974);
+    int32_t least = INT32_MAX, most = INT32_MIN;
+    for (int i = 0; i < 64; i++) {
+        int32_t value = i % 2 ? Iron_random_get_value(INT32_MIN, INT32_MAX) : Iron_random_get_value(INT32_MAX, INT32_MIN);
+        if (value < least) least = value;
+        if (value > most) most = value;
+    }
+    assert(least < INT32_MIN / 2 && most > INT32_MAX / 2);
+    for (int i = 0; i < 1000; i++) {
+        int32_t value = Iron_random_get_value(-2000000000, 2000000000);
+        assert(value >= -2000000000 && value <= 2000000000);
+        assert(Iron_random_get_value(-3, -3) == -3);
+    }
+    /* A long sequence, every value of its range once. Comparing each value
+     * with all before it took minutes (#1974). */
+    enum { long_count = 1 << 20 };
+    Iron_List_int32_t all = Iron_random_load_sequence(long_count, 1, long_count);
+    unsigned char *seen = calloc(long_count + 1, 1);
+    assert(all.count == long_count && seen);
+    for (int64_t i = 0; i < all.count; i++) {
+        assert(all.items[i] >= 1 && all.items[i] <= long_count && !seen[all.items[i]]);
+        seen[all.items[i]] = 1;
+    }
+    free(seen);
+    free(all.items);
     REFUSES(Iron_random_load_sequence(6, 1, 5), "Random.load_sequence with count outside 0 to 5\n  count: 6\n");
     REFUSES(Iron_random_load_sequence(6, 5, 1), "Random.load_sequence with count outside 0 to 5\n  count: 6\n");
 }
@@ -440,8 +468,7 @@ static bool image_is_empty(struct Iron_Image image) {
  * number: the loaders read that many bytes, and never more than the list
  * holds (#1944). */
 static void sizes_with_lists(void) {
-    struct Iron_Image none = {0};
-    struct Iron_Image picture = Iron_image_color(none, 16, 16, white);
+    struct Iron_Image picture = Iron_image_color(16, 16, white);
     assert(!image_is_empty(picture));
     Iron_String png = str(".png");
     Iron_List_uint8_t file = Iron_image__export_to_memory(picture, png);
@@ -546,9 +573,8 @@ static Iron_List_Iron_GlyphInfo glyphs_of(int64_t count, int32_t width, int32_t 
 
 static void no_atlas(Iron_List_Iron_GlyphInfo glyphs, int32_t font_size, int32_t padding,
                      int32_t pack_method) {
-    struct Iron_Font no_font = {0};
     Iron_Tuple_Image__Rectangle_ atlas =
-        Iron_font_gen_image_atlas(no_font, glyphs, font_size, padding, pack_method);
+        Iron_font_gen_image_atlas(glyphs, font_size, padding, pack_method);
     if (!image_is_empty(atlas.v0) || atlas.v1.count != 0 || atlas.v1.items != NULL) {
         fprintf(stderr, "an atlas for size %d, padding %d, method %d\n",
                 (int)font_size, (int)padding, (int)pack_method);
@@ -557,13 +583,12 @@ static void no_atlas(Iron_List_Iron_GlyphInfo glyphs, int32_t font_size, int32_t
 }
 
 static void atlases(void) {
-    struct Iron_Font no_font = {0};
     Iron_List_Iron_GlyphInfo glyphs = glyphs_of(26, 6, 9);
     /* What a program asks for. */
     for (int32_t method = 0; method < 2; method++) {
         for (int32_t padding = 0; padding < 5; padding++) {
             Iron_Tuple_Image__Rectangle_ atlas =
-                Iron_font_gen_image_atlas(no_font, glyphs, 10, padding, method);
+                Iron_font_gen_image_atlas(glyphs, 10, padding, method);
             assert(!image_is_empty(atlas.v0));
             assert(atlas.v1.count == 26);
             for (int64_t i = 0; i < 26; i++) {
@@ -579,7 +604,7 @@ static void atlases(void) {
     /* A font size smaller than the glyphs: rows are added and the atlas
      * doubles its height, inside what was allocated. */
     for (int32_t size = 1; size < 10; size++) {
-        Iron_Tuple_Image__Rectangle_ atlas = Iron_font_gen_image_atlas(no_font, glyphs, size, 0, 0);
+        Iron_Tuple_Image__Rectangle_ atlas = Iron_font_gen_image_atlas(glyphs, size, 0, 0);
         assert(!image_is_empty(atlas.v0) && atlas.v1.count == 26);
         free(atlas.v1.items);
         Iron_image_unload(atlas.v0);
@@ -589,7 +614,7 @@ static void atlases(void) {
     for (int32_t size = 16; size <= 1048576; size *= 4) {
         for (int32_t method = 0; method < 2; method++) {
             Iron_Tuple_Image__Rectangle_ atlas =
-                Iron_font_gen_image_atlas(no_font, glyphs, size, size / 16, method);
+                Iron_font_gen_image_atlas(glyphs, size, size / 16, method);
             assert(image_is_empty(atlas.v0) ? atlas.v1.count == 0 : atlas.v1.count == 26);
             free(atlas.v1.items);
             Iron_image_unload(atlas.v0);
@@ -616,7 +641,7 @@ static void atlases(void) {
     no_atlas(empty, 10, 0, 0);
     no_atlas(empty, 10, 0, 1);
 
-    Iron_font_unload_data(no_font, glyphs);
+    Iron_font_unload_data(glyphs);
     free(glyphs.items);
 }
 
@@ -661,6 +686,34 @@ static void no_callback(void *env) { (void)env; }
  * of bytes, a sample size raylib has no format for, a frame count with a
  * list of samples, and the handles of loads that failed. The device is
  * miniaudio's null one. */
+/* Waves whose bytes do not fit 32 bits (#1974). The memory of the large
+ * wave is not touched but at its end, so it costs nothing until WaveCopy. */
+static void long_waves(void) {
+    const unsigned int frames = (1u << 29) + 8;  /* times 8 bits is 2^32 + 64 */
+    Wave wave = {.frameCount = frames, .sampleRate = 8000, .sampleSize = 8, .channels = 1};
+    wave.data = calloc(frames, 1);
+    assert(wave.data);
+    memcpy((unsigned char *)wave.data + (frames - 8), "the end", 8);
+    Wave copy = WaveCopy(wave);
+    assert(copy.frameCount == frames && memcmp((unsigned char *)copy.data + (frames - 8), "the end", 8) == 0);
+    UnloadWave(copy);
+    WaveCrop(&wave, (int)(frames - 8), (int)frames);  /* read the first frames */
+    assert(wave.frameCount == 8 && memcmp(wave.data, "the end", 8) == 0);
+
+    /* One frame a second becomes one second of the device's rate: a sound
+     * of more than 4 GiB, and one whose frames alone leave 32 bits. */
+    unsigned char quiet[100000];
+    memset(quiet, 128, sizeof(quiet));
+    assert(IsAudioDeviceReady());
+    unsigned int seconds[] = {20000, 100000};
+    for (size_t i = 0; i < 2; i++) {
+        Wave slow = {.frameCount = seconds[i], .sampleRate = 1, .sampleSize = 8, .channels = 1, .data = quiet};
+        Sound none = LoadSoundFromWave(slow);
+        assert(none.stream.buffer == NULL && none.frameCount == 0);
+    }
+    UnloadWave(wave);
+}
+
 static void audio(const char *wav_path) {
     struct Iron_Wave no_wave = {0};
     struct Iron_Sound no_sound = {0};
@@ -681,6 +734,7 @@ static void audio(const char *wav_path) {
         if (pass == 0) Iron_audio__init();
     }
     assert(Iron_audio_is_ready());
+    long_waves();
 
     Iron_String path = str(wav_path), wav = str(".wav");
     struct Iron_Wave wave = Iron_wave__load(path);
@@ -762,7 +816,7 @@ static void audio(const char *wav_path) {
      * default buffer and with the sizes a program can ask for. */
     int32_t buffer_sizes[] = {0, -1, INT32_MIN, 0x20000001, INT32_MAX, (1 << 20) + 1, 64, 4096};
     for (size_t b = 0; b < sizeof(buffer_sizes) / sizeof(buffer_sizes[0]); b++) {
-        Iron_audiostream_set_buffer_size_default(no_stream, buffer_sizes[b]);
+        Iron_audiostream_set_buffer_size_default(buffer_sizes[b]);
         uint32_t good[] = {8, 16, 32};
         for (size_t g = 0; g < 3; g++) {
             struct Iron_AudioStream stream = Iron_audiostream__load(44100, good[g], 2);
@@ -775,7 +829,7 @@ static void audio(const char *wav_path) {
             Iron_audiostream_unload(stream);
         }
     }
-    Iron_audiostream_set_buffer_size_default(no_stream, 0);
+    Iron_audiostream_set_buffer_size_default(0);
 
     wave = Iron_wave_format(wave, 8000, 8, 1);
     assert(wave.sampleRate == 8000 && wave.sampleSize == 8 && wave.channels == 1);
@@ -792,7 +846,7 @@ static bool same_image(struct Iron_Image a, struct Iron_Image b) {
 
 /* An image of w by h whose pixel (x, y) is {x, y, 7, 255}, in `format`. */
 static struct Iron_Image numbered(int32_t w, int32_t h, int32_t format) {
-    struct Iron_Image image = Iron_image_color((struct Iron_Image){0}, w, h, white);
+    struct Iron_Image image = Iron_image_color(w, h, white);
     uint8_t *at = (uint8_t *)image._data;
     for (int32_t i = 0; i < w * h; i++) {
         at[i * 4] = (uint8_t)(i % w);
@@ -875,7 +929,7 @@ static void image_rectangles(void) {
 
     /* What is left of a width is rounded as a float: 33, where a double has
      * 32.9999998. */
-    struct Iron_Image strip = Iron_image_color(none, 40, 2, white);
+    struct Iron_Image strip = Iron_image_color(40, 2, white);
     part = Iron_image_from_rectangle(strip, rect(-7.8f, 0, 40.8f, 2));
     assert(part.width == 33);
     Iron_image_unload(part);
@@ -885,7 +939,7 @@ static void image_rectangles(void) {
     Iron_image_unload(strip);
 
     /* A size a float does not hold. */
-    struct Iron_Image wide = Iron_image_color(none, 16777219, 1, white);
+    struct Iron_Image wide = Iron_image_color(16777219, 1, white);
     part = Iron_image_from_rectangle(wide, rect(0, 0, 1.0e9f, 1));
     assert(part.width == 16777219);
     Iron_image_unload(part);
@@ -897,7 +951,7 @@ static void image_rectangles(void) {
     Iron_image_unload(wide);
 
     /* A picture in a picture: scaled, over an edge, into itself. */
-    struct Iron_Image canvas = Iron_image_color(none, 8, 6, white);
+    struct Iron_Image canvas = Iron_image_color(8, 6, white);
     canvas = Iron_image_draw(canvas, &image, rect(1, 2, 3, 2), rect(-1, 5, 3, 2), white);
     pixel_is(canvas, 0, 5, 2, 2);
     pixel_is(canvas, 1, 5, 3, 2);
@@ -949,14 +1003,13 @@ static void image_rectangles(void) {
 
 static void image_points(void) {
     struct Iron_Color red = {255, 0, 0, 255};
-    struct Iron_Image none = {0};
     /* INT_MIN over -1 was the slope of this line. */
-    struct Iron_Image image = Iron_image_color(none, 8, 6, white);
+    struct Iron_Image image = Iron_image_color(8, 6, white);
     image = Iron_image_draw_line_ex(image, (struct Iron_Vector2){1, 1073741824.0f},
                                     (struct Iron_Vector2){0, -1073741824.0f}, 1, red);
     Iron_image_unload(image);
     /* Lines as raylib draws them, and one that comes from far away. */
-    image = Iron_image_color(none, 8, 6, white);
+    image = Iron_image_color(8, 6, white);
     image = Iron_image_draw_line(image, 0, 0, 4, 2, red);
     pixel_is(image, 0, 0, 255, 0);
     pixel_is(image, 2, 1, 255, 0);
@@ -966,14 +1019,14 @@ static void image_points(void) {
     for (int32_t x = 0; x < 8; x++) pixel_is(image, x, 5, 255, 0);
     pixel_is(image, 0, 4, 255, 255);
     Iron_image_unload(image);
-    image = Iron_image_color(none, 9, 9, white);
+    image = Iron_image_color(9, 9, white);
     image = Iron_image_draw_line_ex(image, (struct Iron_Vector2){0, 4}, (struct Iron_Vector2){9, 4}, 3, red);
     pixel_is(image, 4, 2, 255, 255);
     pixel_is(image, 4, 3, 255, 0);
     pixel_is(image, 4, 5, 255, 0);
     pixel_is(image, 4, 6, 255, 255);
     Iron_image_unload(image);
-    image = Iron_image_color(none, 9, 9, white);
+    image = Iron_image_color(9, 9, white);
     image = Iron_image_draw_circle_lines(image, 4, 4, 4, red);
     pixel_is(image, 4, 0, 255, 0);
     pixel_is(image, 0, 4, 255, 0);
@@ -985,7 +1038,7 @@ static void image_points(void) {
     pixel_is(image, 8, 8, 255, 0);
     Iron_image_unload(image);
 
-    image = Iron_image_color(none, 8, 6, white);
+    image = Iron_image_color(8, 6, white);
     int32_t far[] = {0, 3, -3, 40000, -40000, INT32_MAX, INT32_MIN};
     for (size_t i = 0; i < ODDS; i++) {
         for (size_t j = 0; j < ODDS; j++) {
@@ -1017,6 +1070,57 @@ static void image_points(void) {
 
 /* An operation that replaces the pixels makes the first level only: the
  * image it gives has one level, and a copy of it reads no more. */
+static int pixels_set(Image image) {
+    const Color *pixels = image.data;
+    int set = 0;
+    for (int i = 0; i < image.width * image.height; i++) set += pixels[i].r == 255;
+    return set;
+}
+
+/* Circles of any radius, by the rows and columns of the image when the edge
+ * has too many steps, and noise at any place (#1974). */
+static void image_large_numbers(void) {
+    const Color red = {255, 0, 0, 255};
+    Image image = GenImageColor(16, 8, BLANK);
+    int radii[] = {65537, 1 << 30, INT32_MAX};
+    for (size_t i = 0; i < sizeof(radii) / sizeof(radii[0]); i++) {
+        int r = radii[i];
+        /* The image lies in the circle, and no part of the edge on it. */
+        ImageDrawCircleLines(&image, 0, 0, r, red);
+        assert(pixels_set(image) == 0);
+        ImageDrawCircle(&image, 0, 0, r, red);
+        assert(pixels_set(image) == 16 * 8);
+        ImageClearBackground(&image, BLANK);
+        /* The leftmost point of the circle is the pixel (4, 3), or (0, 3)
+         * for the largest radius: the edge is a column there, and the circle is all to the right of it. */
+        ImageDrawCircleLines(&image, r == INT32_MAX ? r : r + 4, 3, r, red);
+        assert(pixels_set(image) == 8);
+        ImageClearBackground(&image, BLANK);
+        ImageDrawCircle(&image, INT32_MIN, INT32_MIN, r, red);
+        ImageDrawCircle(&image, 0, 0, -r, red);
+        ImageDrawCircleLines(&image, 0, 0, -r, red);
+        assert(pixels_set(image) == 0);
+    }
+    /* Both ways of drawing give the same half plane, but for the column of
+     * the edge. */
+    ImageDrawCircle(&image, 65536 + 8, 4, 65536, red);
+    int steps = pixels_set(image);
+    ImageClearBackground(&image, BLANK);
+    ImageDrawCircle(&image, 65537 + 8, 4, 65537, red);
+    assert(abs(pixels_set(image) - steps) <= 8 && steps >= 7 * 8);
+    UnloadImage(image);
+
+    float scales[] = {1.0f, 1e9f, 3e38f, INFINITY, -INFINITY, NAN};
+    int offsets[] = {0, INT32_MAX, INT32_MIN};
+    for (size_t s = 0; s < sizeof(scales) / sizeof(scales[0]); s++) {
+        for (size_t o = 0; o < 3; o++) {
+            Image noise = GenImagePerlinNoise(8, 4, offsets[o], offsets[2 - o], scales[s]);
+            assert(noise.data != NULL && noise.width == 8 && noise.height == 4);
+            UnloadImage(noise);
+        }
+    }
+}
+
 static void image_levels(void) {
     struct Iron_Color red = {255, 0, 0, 255};
     Iron_List_float kernel = floats_of(9);
@@ -1080,7 +1184,7 @@ static void image_formats(const char *scratch_dir) {
     struct Iron_Color red = {255, 0, 0, 255};
     Iron_String png = str(".png");
     for (int32_t format = 1; format <= 13; format++) {
-        struct Iron_Image image = Iron_image_format(Iron_image_color(none, 8, 8, white), format);
+        struct Iron_Image image = Iron_image_format(Iron_image_color(8, 8, white), format);
         Iron_List_uint8_t file = Iron_image__export_to_memory(image, png);
         struct Iron_Image back = Iron_image__load_from_memory(png, file);
         assert(back.width == 8 && back.height == 8);
@@ -1176,7 +1280,7 @@ static void image_formats(const char *scratch_dir) {
     Iron_image_unload(image);
 
     /* A size computed from the image's own that no image has. */
-    struct Iron_Image wide = Iron_image_color(none, 70000, 1, white);
+    struct Iron_Image wide = Iron_image_color(70000, 1, white);
     int32_t turns[] = {45, -45, 135, INT32_MIN};
     for (size_t i = 0; i < 3; i++) {
         wide = Iron_image_rotate(wide, turns[i]);
@@ -1186,7 +1290,7 @@ static void image_formats(const char *scratch_dir) {
     wide = Iron_image_rotate(wide, 90);
     assert(wide.width == 1 && wide.height == 70000);
     Iron_image_unload(wide);
-    struct Iron_Image dot = Iron_image_color(none, 1, 1, white);
+    struct Iron_Image dot = Iron_image_color(1, 1, white);
     for (int32_t turn = -360; turn <= 360; turn++) {
         dot = Iron_image_rotate(dot, turn);
         assert(dot.width >= 1 && dot.height >= 1);
@@ -1210,38 +1314,38 @@ static void images(const char *scratch_dir) {
     Iron_String word = str("text");
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         int32_t w = bad[i][0], h = bad[i][1];
-        assert(image_is_empty(Iron_image_color(none, w, h, white)));
-        assert(image_is_empty(Iron_image_gradient_linear(none, w, h, 0, white, black)));
-        assert(image_is_empty(Iron_image_gradient_radial(none, w, h, 0.5f, white, black)));
-        assert(image_is_empty(Iron_image_gradient_square(none, w, h, 0.5f, white, black)));
-        assert(image_is_empty(Iron_image_checked(none, w, h, 2, 2, white, black)));
-        assert(image_is_empty(Iron_image_white_noise(none, w, h, 0.5f)));
-        assert(image_is_empty(Iron_image_perlin_noise(none, w, h, 0, 0, 1.0f)));
-        assert(image_is_empty(Iron_image_cellular(none, w, h, 4)));
-        assert(image_is_empty(Iron_image_text(none, w, h, word)));
+        assert(image_is_empty(Iron_image_color(w, h, white)));
+        assert(image_is_empty(Iron_image_gradient_linear(w, h, 0, white, black)));
+        assert(image_is_empty(Iron_image_gradient_radial(w, h, 0.5f, white, black)));
+        assert(image_is_empty(Iron_image_gradient_square(w, h, 0.5f, white, black)));
+        assert(image_is_empty(Iron_image_checked(w, h, 2, 2, white, black)));
+        assert(image_is_empty(Iron_image_white_noise(w, h, 0.5f)));
+        assert(image_is_empty(Iron_image_perlin_noise(w, h, 0, 0, 1.0f)));
+        assert(image_is_empty(Iron_image_cellular(w, h, 4)));
+        assert(image_is_empty(Iron_image_text(w, h, word)));
     }
     /* A divisor of 0, and the one division int cannot do. */
     int32_t divisors[] = {0, -1, -8, INT32_MIN};
     for (size_t i = 0; i < sizeof(divisors) / sizeof(divisors[0]); i++) {
-        assert(image_is_empty(Iron_image_checked(none, 8, 8, divisors[i], 2, white, black)));
-        assert(image_is_empty(Iron_image_checked(none, 8, 8, 2, divisors[i], white, black)));
-        assert(image_is_empty(Iron_image_cellular(none, 8, 8, divisors[i])));
+        assert(image_is_empty(Iron_image_checked(8, 8, divisors[i], 2, white, black)));
+        assert(image_is_empty(Iron_image_checked(8, 8, 2, divisors[i], white, black)));
+        assert(image_is_empty(Iron_image_cellular(8, 8, divisors[i])));
     }
-    assert(image_is_empty(Iron_image_cellular(none, INT32_MIN, 8, -1)));
+    assert(image_is_empty(Iron_image_cellular(INT32_MIN, 8, -1)));
     /* What a program asks for. */
     struct Iron_Image made[] = {
-        Iron_image_color(none, 8, 8, white),
-        Iron_image_gradient_linear(none, 8, 8, 0, white, black),
-        Iron_image_gradient_radial(none, 8, 8, 0.5f, white, black),
-        Iron_image_gradient_square(none, 8, 8, 0.5f, white, black),
-        Iron_image_checked(none, 8, 8, 2, 2, white, black),
-        Iron_image_checked(none, 8, 8, 100, INT32_MAX, white, black),
-        Iron_image_white_noise(none, 8, 8, 0.5f),
-        Iron_image_perlin_noise(none, 8, 8, 100000, -100000, 1.0f),
-        Iron_image_cellular(none, 8, 8, 4),
-        Iron_image_cellular(none, 8, 8, INT32_MAX),
-        Iron_image_text(none, 8, 8, word),
-        Iron_image_color(none, 1, 1, white),
+        Iron_image_color(8, 8, white),
+        Iron_image_gradient_linear(8, 8, 0, white, black),
+        Iron_image_gradient_radial(8, 8, 0.5f, white, black),
+        Iron_image_gradient_square(8, 8, 0.5f, white, black),
+        Iron_image_checked(8, 8, 2, 2, white, black),
+        Iron_image_checked(8, 8, 100, INT32_MAX, white, black),
+        Iron_image_white_noise(8, 8, 0.5f),
+        Iron_image_perlin_noise(8, 8, 100000, -100000, 1.0f),
+        Iron_image_cellular(8, 8, 4),
+        Iron_image_cellular(8, 8, INT32_MAX),
+        Iron_image_text(8, 8, word),
+        Iron_image_color(1, 1, white),
     };
     for (size_t i = 0; i < sizeof(made) / sizeof(made[0]); i++) {
         assert(!image_is_empty(made[i]));
@@ -1250,7 +1354,7 @@ static void images(const char *scratch_dir) {
 
     /* Transforms: the image comes back as it was for a size or an offset
      * that has no image. */
-    struct Iron_Image image = Iron_image_checked(none, 16, 12, 4, 4, white, black);
+    struct Iron_Image image = Iron_image_checked(16, 12, 4, 4, white, black);
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         int32_t w = bad[i][0], h = bad[i][1];
         assert(same_image(Iron_image_resize(image, w, h), image));
@@ -1285,7 +1389,7 @@ static void images(const char *scratch_dir) {
         assert(copy.width == upscales[i][0] / 8 + 1);
         Iron_image_unload(copy);
     }
-    struct Iron_Image wide = Iron_image_color(none, 40000, 1, white);
+    struct Iron_Image wide = Iron_image_color(40000, 1, white);
     wide = Iron_image_resize_nn(wide, 100, 1);
     assert(wide.width == 100 && wide.height == 1);
     Iron_image_unload(wide);
@@ -1649,8 +1753,8 @@ static void textures(void) {
 static void freed_images(void) {
     struct Iron_Image none = {0};
     struct Iron_Color red = {255, 0, 0, 255};
-    struct Iron_Image img = Iron_image_color(none, 8, 8, red);
-    struct Iron_Image other = Iron_image_color(none, 8, 8, red);
+    struct Iron_Image img = Iron_image_color(8, 8, red);
+    struct Iron_Image other = Iron_image_color(8, 8, red);
     /* Drawn on in place: the value it was called on is still good. */
     struct Iron_Image drawn = Iron_image_draw_pixel(img, 1, 1, red);
     assert(drawn._held == img._held && Iron_image_is_valid(img));
@@ -1679,9 +1783,9 @@ static void freed_images(void) {
     Iron_image_unload(masked);
     Iron_image_unload(small);
     /* The allocator gives the same address to the next image of the size. */
-    struct Iron_Image first = Iron_image_color(none, 8, 8, red);
+    struct Iron_Image first = Iron_image_color(8, 8, red);
     for (int i = 0; i < 100; i++) {
-        struct Iron_Image next = Iron_image_color(none, 8, 8, red);
+        struct Iron_Image next = Iron_image_color(8, 8, red);
         assert(next._held != first._held);
         Iron_image_unload(first);
         STOPS(Iron_image_copy(first), "Image.copy uses an Image");
@@ -1696,7 +1800,7 @@ static void freed_images(void) {
     /* The table grows, and gives its entries back in any order. */
     enum { many = 1000 };
     static struct Iron_Image all[many];
-    for (int i = 0; i < many; i++) all[i] = Iron_image_color(none, 1, 1, red);
+    for (int i = 0; i < many; i++) all[i] = Iron_image_color(1, 1, red);
     for (int step = 0; step < 3; step++) {
         for (int i = step; i < many; i += 3) Iron_image_unload(all[i]);
         for (int i = 0; i < many; i++) assert(Iron_image_is_valid(all[i]) == (i % 3 > step));
@@ -1966,34 +2070,28 @@ static void freed_animations(const char *scratch_dir) {
     snprintf(file, sizeof(file), "%s/one_bone.gltf", scratch_dir);
     FILE *f = fopen(file, "w");
     assert(f != NULL && fputs(model, f) >= 0 && fclose(f) == 0);
-    struct Iron_ModelAnimation none = {0};
     struct Iron_Model no_model = {0};
     Iron_String path = str(file);
     Iron_List_Iron_ModelAnimation anims = Iron_modelanimation__load(path);
     assert(anims.count == 1 && anims.items[0].keyframeCount > 0);
     (void)Iron_model_animation_valid(no_model, &anims.items[0]);
-    Iron_modelanimation_unload_all(none, anims);
+    Iron_modelanimation_unload_all(anims);
     STOPS(Iron_model_animation_valid(no_model, &anims.items[0]), "Model.animation_valid uses a ModelAnimation");
     STOPS(Iron_modelanimation_unload(anims.items[0]), "ModelAnimation.unload uses a ModelAnimation");
-    STOPS(Iron_modelanimation_unload_all(none, anims), "ModelAnimation.unload_all uses a ModelAnimation");
+    STOPS(Iron_modelanimation_unload_all(anims), "ModelAnimation.unload_all uses a ModelAnimation");
     free(anims.items);
     remove(file);
     iron_string_release(&path);
 }
 
 static void freed_in_window(void) {
-    struct Iron_Image no_image = {0};
-    struct Iron_Font no_font = {0};
-    struct Iron_Mesh no_mesh = {0};
-    struct Iron_Model no_model = {0};
-    struct Iron_Material no_material = {0};
     struct Iron_Color white = {255, 255, 255, 255};
     struct Iron_Vector3 origin = {0, 0, 0};
     struct Iron_Matrix unit = Iron_matrix_identity();
     Iron_String text = str("abc"), title = str("t"), empty = str("");
     Iron_window__init(64, 64, title);
     assert(Iron_window_is_ready());
-    struct Iron_Image img = Iron_image_color(no_image, 8, 8, white);
+    struct Iron_Image img = Iron_image_color(8, 8, white);
 
     /* A texture, and the next one, which OpenGL gives the same name. */
     struct Iron_Texture tex = Iron_image__to_texture(img);
@@ -2019,8 +2117,8 @@ static void freed_in_window(void) {
 
     /* The default font may be asked for in every frame, and unloading it
      * does nothing, as in raylib. */
-    struct Iron_Font standard = Iron_font_default(no_font);
-    assert(standard.texture._held != 0 && standard.texture._held == Iron_font_default(no_font).texture._held);
+    struct Iron_Font standard = Iron_font_default();
+    assert(standard.texture._held != 0 && standard.texture._held == Iron_font_default().texture._held);
     Iron_font_unload(standard);
     Iron_font_unload(standard);
     assert(Iron_font_measure_ex(standard, text, 10, 1).x > 0);
@@ -2032,7 +2130,7 @@ static void freed_in_window(void) {
 
     /* A font out of an image: letters 2 pixels wide between key pixels. */
     struct Iron_Color key = {255, 0, 255, 255};
-    struct Iron_Image letters = Iron_image_color(no_image, 13, 6, key);
+    struct Iron_Image letters = Iron_image_color(13, 6, key);
     for (int i = 0; i < 4; i++) letters = Iron_image_draw_rectangle(letters, 1 + 3 * i, 1, 2, 4, white);
     struct Iron_Font font = Iron_font__from_image(&letters, key, 'a');
     assert(font.glyphCount == 4 && font.texture._held != standard.texture._held);
@@ -2050,7 +2148,7 @@ static void freed_in_window(void) {
     Iron_String zeros_ttf = iron_string_from_cstr("raylib_shims_zeros.ttf", 22);
     Iron_String missing_png = iron_string_from_cstr("raylib_shims_missing.png", 24);
     Iron_String ttf = iron_string_from_cstr(".ttf", 4), other = iron_string_from_cstr(".txt", 4);
-    struct Iron_Image plain = Iron_image_color(no_image, 4, 4, white);
+    struct Iron_Image plain = Iron_image_color(4, 4, white);
     struct Iron_Font unread[] = {
         Iron_font__load(zeros_ttf),
         Iron_font__load(missing_png),
@@ -2075,23 +2173,23 @@ static void freed_in_window(void) {
     STOPS(Iron_font_measure_codepoints(font, capitals, 10, 1), "Font.measure_codepoints uses a Font");
     STOPS(Iron_font_draw_ex(font, text, (struct Iron_Vector2){0, 0}, 10, 1, white), "Font.draw_ex uses a Font");
     STOPS(Iron_font__get_glyph_info(font, 'a'), "Font.get_glyph_info uses a Font");
-    STOPS(Iron_image_text_ex(no_image, &font, text, 10, 1, white), "Image.text_ex uses a Font");
+    STOPS(Iron_image_text_ex(&font, text, 10, 1, white), "Image.text_ex uses a Font");
     STOPS(Iron_texture_draw(font.texture, 0, 0, white), "Texture.draw uses a Texture");
     STOPS(Iron_font_unload(font), "Font.unload uses a Font");
 
     /* A mesh: uploading changes it in place, new tangents replace the old. */
-    struct Iron_Mesh cube = Iron_mesh_cube(no_mesh, 1, 1, 1);
+    struct Iron_Mesh cube = Iron_mesh_cube(1, 1, 1);
     struct Iron_Mesh with = Iron_mesh_gen_tangents(cube);
     assert(with._held == cube._held && with._tangents);
     struct Iron_Mesh again = Iron_mesh_gen_tangents(with);
     assert(again._held != with._held);
     STOPS(Iron_mesh_bounding_box(with), "Mesh.bounding_box uses a Mesh");
     STOPS(Iron_mesh_unload(cube), "Mesh.unload uses a Mesh");
-    struct Iron_Material material = Iron_material_default(no_material);
+    struct Iron_Material material = Iron_material_default();
     Iron_mesh_draw(again, &material, unit);
 
     /* Its model owns it. */
-    struct Iron_Model model = Iron_model_from_mesh(no_model, &again);
+    struct Iron_Model model = Iron_model_from_mesh(&again);
     Iron_mesh_draw(again, &material, unit);
     Iron_model_draw(Iron_model_set_mesh_material(model, 0, 0), origin, 1, white);
     Iron_model_unload(model);
@@ -2100,8 +2198,8 @@ static void freed_in_window(void) {
     STOPS(Iron_model_bounding_box(model), "Model.bounding_box uses a Model");
     STOPS(Iron_model_unload(model), "Model.unload uses a Model");
     STOPS(Iron_mesh_draw(again, &material, unit), "Mesh.draw uses a Mesh");
-    struct Iron_Mesh poly = Iron_mesh_poly(no_mesh, 5, 1);
-    struct Iron_Model early = Iron_model_from_mesh(no_model, &poly);
+    struct Iron_Mesh poly = Iron_mesh_poly(5, 1);
+    struct Iron_Model early = Iron_model_from_mesh(&poly);
     Iron_mesh_unload(poly);
     STOPS(Iron_model_draw(early, origin, 1, white), "Model.draw uses a Model");
     STOPS(Iron_model_unload(early), "Model.unload uses a Model");
@@ -2117,9 +2215,9 @@ static void freed_in_window(void) {
     struct Iron_Texture third = Iron_image__to_texture(img);
     material = Iron_material_set_texture(material, 1, &third);
     assert(!Iron_texture_is_valid(next));     /* the last map gave it up */
-    struct Iron_Mesh plane = Iron_mesh_plane(no_mesh, 1, 1, 1, 1);
+    struct Iron_Mesh plane = Iron_mesh_plane(1, 1, 1, 1);
     Iron_mesh_draw(plane, &material, unit);
-    struct Iron_Material shares = Iron_material_default(no_material);
+    struct Iron_Material shares = Iron_material_default();
     shares = Iron_material_set_texture(shares, 0, &third);
     Iron_material_unload(material);
     assert(!Iron_texture_is_valid(second) && !Iron_texture_is_valid(third));
@@ -2134,7 +2232,7 @@ static void freed_in_window(void) {
     assert(pixels.width == 8 && Iron_image_is_valid(pixels));
     Iron_image_unload(pixels);
     /* A map the material does not have: the texture is released. */
-    struct Iron_Material last = Iron_material_default(no_material);
+    struct Iron_Material last = Iron_material_default();
     last = Iron_material_set_texture(last, 12, &reuses);
     assert(!Iron_texture_is_valid(reuses));
     Iron_material_unload(last);
@@ -2176,7 +2274,7 @@ static void freed_in_a_thread(void) {
         assert(child >= 0);
         if (child == 0) {
             freopen("/dev/null", "w", stderr);
-            struct Iron_Image img = Iron_image_color((struct Iron_Image){0}, 512, 512, (struct Iron_Color){1, 2, 3, 4});
+            struct Iron_Image img = Iron_image_color(512, 512, (struct Iron_Color){1, 2, 3, 4});
             pthread_t reader;
             assert(pthread_create(&reader, NULL, copy_until_gone, &img) == 0);
             while (atomic_load(&copies) < round) sched_yield();
@@ -2217,6 +2315,7 @@ int main(int argc, char **argv) {
     GROUP("image_rectangles", image_rectangles());
     GROUP("image_points", image_points());
     GROUP("image_levels", image_levels());
+    GROUP("image_large_numbers", image_large_numbers());
     GROUP("image_formats", image_formats(argv[2]));
     GROUP("audio", audio(argv[1]));
     GROUP("textures", textures());

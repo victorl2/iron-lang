@@ -97,6 +97,11 @@ case "${IRON_ML_BACKEND:-}" in
             [ -f "$d/manifest.txt" ] && root=$d
         done ;;
 esac
+# A package built from other sources of the bridge than this tree's says
+# nothing about this tree (#4019).
+if [ -n "$root" ] && [ -f "$root/manifest.txt" ]; then
+    sh "$SRC/scripts/ml/bridge_sources.sh" "$SRC" --package "$root" || exit 1
+fi
 # Result reuse (#1560, tests/support/result_cache.sh). The native side
 # depends on its source, the C++ compiler and the package, and is kept once
 # built. A CPU run that agreed is not repeated while the Iron side's build
