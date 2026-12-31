@@ -1,5 +1,7 @@
 """Programs of the `order_` group of matrix.py (#3098) that are one shape of
 call or of value each beside its products: name -> (program, what it prints)."""
+import sys
+
 PROGRAMS = {}
 PROGRAMS["order_calls"] = ("""// What a call is given by value is copied where the call takes a lock before
 // it reads (#3098): another task writes the value and sets a number under the
@@ -821,7 +823,7 @@ func chain(n: Int) -> Link {
 }
 val m = Mutex[Int](0)
 var d = D0(D1(D2(D3(D4(D5(D6(D7(D8(D9(D10(D11(D12(D13(D14(D15(D16(D17(D18(D19(D20(D21(D22(D23(D24(D25(D26(D27(D28(D29(D30(3)))))))))))))))))))))))))))))))
-var c = chain(20000)
+var c = chain(LINKS)
 var t = Table()
 var w = Wood(3)
 func write() {
@@ -860,7 +862,7 @@ func wood(v: Wood) -> Int {
 }
 func main() {
     println("deep {deep(d)}")
-    c = chain(20000)
+    c = chain(LINKS)
     println("linked {linked(c)}")
     t = Table()
     println(table(t))
@@ -874,6 +876,9 @@ linked 33
 wood 3123
 now 70 70 4 70
 """)
+# A chain of boxes ends by recursion, and the main stack of Windows is 1 MB.
+PROGRAMS["order_shapes"] = (PROGRAMS["order_shapes"][0].replace("LINKS", "2000" if sys.platform == "win32" else "20000"),
+                            PROGRAMS["order_shapes"][1])
 PROGRAMS["order_array_loops"] = ("""// The variable of a loop over an array of fixed size or a bounded vector is
 // read out of a copy the loop owns, which has the buffers of the array: a call
 // that is given the variable, or a part of it, copies it as it copies an
