@@ -1,0 +1,14 @@
+// @leaks-by-design: an arena gives its memory back and runs no drops (W0605)
+// An arena binding of an object with a `String`, given to a `T?`: the optional
+// holds a copy of the object, not the handle of its cell (#3880).
+object Text {
+    var k: String
+    init(k: Int) { self.k = "a text too long to lie inside the string itself, {k}" }
+    readonly func show() -> String { return self.k }
+}
+func main() {
+    val space = Arena(1024)
+    val n = heap(in: space) Text(6)
+    val d: Text? = n
+    if d != null { println("arena {d.show()}") }
+}
