@@ -1,0 +1,7 @@
+-- @expect-panic: Url.build: port 70000 is outside 0..65535
+-- A port the parser would reject cannot be written by build (#2231).
+import url
+
+func main() {
+    println(Url.builder().set_host("h").set_port(70000).build())
+}
