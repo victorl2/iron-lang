@@ -203,6 +203,9 @@ def check_program(ironc, workdir, name, text, rtlib, expected_stdout=None,
         target = [] if v == 'noopt' else want
         if have != target:
             fails.append(f'{v}: fused loops (line, stages) {have}, expected {target}')
+        # An out-of-line copy hides the callback from the C optimizer (#1458).
+        if 'iron_mem_copy(&_fuse_fn_' in got[v]['c']:
+            fails.append(f'{v}: a fused loop loads its callback through iron_mem_copy')
         # W0618 is the same with and without optimization, and gone with
         # the hints.
         seen = got[v]['w0618']
