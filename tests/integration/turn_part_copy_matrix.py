@@ -443,26 +443,56 @@ def main():
         for got in ex.map(lambda part: counted(ironc, tmp, part), parts):
             copies.update(got)
 
+        def loop(cell):
+            _, name, same = cell
+            return ("    for i in range(3) parallel {\n        val N = %s\n        val M = %s\n%s    }\n"
+                    % ("3" if same == "N" else "i", "3" if same == "M" else "i", indent(every[name], 8)))
+
+        def runs_of(cell):
+            _, name, same = cell
+            return copies[name]["NM".index(same)] if same else 0
+
         def one(cell):
             at, name, same = cell
             path = os.path.join(tmp, "c%d%s.iron" % (at, same))
             with open(path, "w") as f:
-                f.write("%sfunc main() {\n    for i in range(3) parallel {\n        val N = %s\n        val M = %s\n%s    }\n}\n"
-                        % (HEAD, "3" if same == "N" else "i", "3" if same == "M" else "i", indent(every[name], 8)))
+                f.write("%sfunc main() {\n%s}\n" % (HEAD, loop(cell)))
             code, out = call([ironc, "check", "--borrow-check=off", path])
-            os.remove(path)
             codes = set(re.findall(r"error\[(E\d+)\]", out))
             if code and codes != {"E0380"}:
                 return name, "another error: " + out[:600]
-            runs = 0 if not same else copies[name]["NM".index(same)]
+            runs = runs_of(cell)
             if runs and not code:
                 return name, "a block runs %d times (%s), and that is accepted" % (runs, same)
             if code and not runs:
                 return name, "no block runs on one page (%s), and that is refused" % (same or "neither")
             return None
 
+        def group(cells):
+            """Many loops in one program. Each that does not have the answer it
+            should have is asked again on its own."""
+            text, ends = HEAD, []
+            for k, cell in enumerate(cells):
+                text += "func loop%d() {\n%s}\n" % (k, loop(cell))
+                ends.append(text.count("\n"))
+            path = os.path.join(tmp, "g%d%s%d.iron" % (cells[0][0], cells[0][2], bool(runs_of(cells[0]))))
+            with open(path, "w") as f:
+                f.write(text + "func main() {\n%s}\n" % "".join("    loop%d()\n" % k for k in range(len(cells))))
+            _, out = call([ironc, "check", "--borrow-check=off", path])
+            refused, other = set(), False
+            for code, line in re.findall(r"error\[(E\d+)\][^\n]*\n\s*--> [^\n]*?:(\d+):\d+", out):
+                other |= code != "E0380"
+                refused.add(sum(1 for end in ends if end < int(line)))
+            other |= len(re.findall(r"error\[E", out)) < len(refused)
+            again = [c for k, c in enumerate(cells) if other or (k in refused) != bool(runs_of(c))]
+            return [b for b in map(one, again) if b]
+
         cells = [(i, n, same) for i, n in enumerate(names) for same in ("", "N", "M") if same != "M" or re.search(r"\bM\b", every[n])]
-        bad = [b for b in ex.map(one, cells) if b]
+        kinds = {}
+        for cell in cells:
+            kinds.setdefault(bool(runs_of(cell)), []).append(cell)
+        groups = [kind[i:i + 20] for kind in kinds.values() for i in range(0, len(kind), 20)]
+        bad = [b for found in ex.map(group, groups) for b in found]
     silent = {name for name, why in bad if why.startswith("a block")}
     bad = [b for b in bad if not (b[0] in LEFT and b[1].startswith("a block"))]
     bad += [(name, "in LEFT and refused: take it off") for name in sorted(LEFT - silent)]
