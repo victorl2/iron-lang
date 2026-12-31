@@ -810,6 +810,64 @@ void test_https_connection_close_under_a_read_in_another_thread(void) {
     Iron_httpsserver_close(reader.server);
 }
 
+/* A request that a read_request left unfinished at its timeout is there for
+ * the next one over TLS too (#2458). */
+static void *accept_https(void *pointer) {
+    ReadWaitCase *test = (ReadWaitCase *)pointer;
+    test->connection = Iron_httpsserver__accept(test->server, TEST_IO_TIMEOUT_MS);
+    test->accept_error = iron_http_last_code();
+    return NULL;
+}
+
+void test_https_request_cut_by_the_timeout_is_read_again(void) {
+    static const char wire[] =
+        "POST /cut HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
+        "5\r\nhello\r\n6\r\n again\r\n0\r\n\r\n";
+    int64_t port = 0;
+    ReadWaitCase server;
+    memset(&server, 0, sizeof(server));
+    server.server = make_tls_server(&port);
+    TLS_THREAD thread;
+    TEST_ASSERT_EQUAL_INT(0, thread_start(&thread, accept_https, &server));
+    Iron_Result_TcpSocket_Error dialed = Iron_Net_tcp_dial_result(
+        istr("localhost"), port, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT64(0, dialed.v1.code);
+    Iron_TlsStreamResult client = iron_tls_client_connect(
+        dialed.v0, istr("localhost"), istr(certificate_path), false,
+        Iron_deadline_from_timeout_ms(TEST_IO_TIMEOUT_MS));
+    TEST_ASSERT_NOT_NULL(client.stream);
+    TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
+    TEST_ASSERT_EQUAL_INT64(0, server.accept_error);
+
+    size_t whole = strlen(wire);
+    for (size_t cut = 1; cut < whole; cut += 3) {
+        const size_t ends[] = { cut, whole };
+        size_t at = 0;
+        for (size_t part = 0; part < 2; part++) {
+            Iron_TlsIoResult sent = iron_tls_write(
+                client.stream, (const uint8_t *)wire + at, (int64_t)(ends[part] - at),
+                Iron_deadline_from_timeout_ms(TEST_IO_TIMEOUT_MS));
+            TEST_ASSERT_EQUAL_INT64((int64_t)(ends[part] - at), sent.count);
+            at = ends[part];
+            Iron_HttpRequest request = Iron_httpsconnection__read_request(
+                server.connection, 4096, 4096, part == 0 ? 1 : TEST_IO_TIMEOUT_MS);
+            int64_t error = iron_http_last_code();
+            if (part == 0) {
+                TEST_ASSERT_EQUAL_INT64_MESSAGE(9, Iron_http__error_kind(), "TimedOut");
+            } else {
+                TEST_ASSERT_EQUAL_INT64(0, error);
+                TEST_ASSERT_EQUAL_STRING("/cut", iron_string_cstr(&request.target));
+                TEST_ASSERT_EQUAL_STRING("hello again", iron_string_cstr(&request.body));
+            }
+            Iron_httprequest_dispose(request);
+        }
+    }
+    iron_tls_stream_close(client.stream);
+    Iron_tcpsocket_close(dialed.v0);
+    Iron_httpsconnection_close(server.connection);
+    Iron_httpsserver_close(server.server);
+}
+
 #ifndef _WIN32
 /* An HTTPS connection the server closed after its answer is not written
  * to: the POST that comes next goes out on a new one, once (#1910). One
@@ -1034,6 +1092,7 @@ int main(void) {
     RUN_TEST(test_https_connection_closed_twice_then_used);
     RUN_TEST(test_https_server_close_wakes_accept_in_another_thread);
     RUN_TEST(test_https_connection_close_under_a_read_in_another_thread);
+    RUN_TEST(test_https_request_cut_by_the_timeout_is_read_again);
 #ifndef _WIN32
     RUN_TEST(test_https_client_replaces_a_connection_the_server_closed);
 #endif

@@ -1,0 +1,79 @@
+-- @unchecked
+-- The receiver of a call whose argument is tried is read before the tried
+-- call, as it is without `try`: a `shared` handle the tried call replaces
+-- gave the call the new object (#2063). Printed in pairs, with `try` and
+-- without. test_try_receiver_handle builds it unchecked: the checker
+-- refuses the replacement (E0377).
+object M {
+    var n: Int
+    var name: String
+    init(n: Int) {
+        self.n = n
+        self.name = "m{n}"
+    }
+    func plus(k: Int) -> Int { return self.n + k }
+    readonly func shown(k: Int) -> String { return "{self.name}/{k}" }
+}
+object Box2 {
+    var inner: M
+    var h: shared M
+    init(n: Int) {
+        self.inner = M(n)
+        self.h = shared M(n + 1)
+    }
+}
+var g = shared M(1)
+var b = shared Box2(1)
+
+func again() {
+    g = shared M(1)
+    b = shared Box2(1)
+}
+func may(k: Int) -> Result[Int, String] {
+    g = shared M(50)
+    b = shared Box2(70)
+    if k < 0 { return Result.Err("neg") }
+    return Result.Ok(k)
+}
+func global_try(k: Int) -> Result[Int, String] { return Result.Ok(g.plus(try may(k))) }
+func global_plain(k: Int) -> Result[Int, String] { return Result.Ok(g.plus(may(k).expect("x"))) }
+func readonly_try(k: Int) -> Result[String, String] { return Result.Ok(g.shown(try may(k))) }
+func readonly_plain(k: Int) -> Result[String, String] { return Result.Ok(g.shown(may(k).expect("x"))) }
+func part_try(k: Int) -> Result[Int, String] { return Result.Ok(b.inner.plus(try may(k))) }
+func part_plain(k: Int) -> Result[Int, String] { return Result.Ok(b.inner.plus(may(k).expect("x"))) }
+func field_try(k: Int) -> Result[Int, String] { return Result.Ok(b.h.plus(try may(k))) }
+func field_plain(k: Int) -> Result[Int, String] { return Result.Ok(b.h.plus(may(k).expect("x"))) }
+
+func number(r: Result[Int, String]) -> String {
+    match r {
+        Result.Ok(v) -> { return "{v}" }
+        Result.Err(e) -> { return e }
+    }
+}
+func text(r: Result[String, String]) -> String {
+    match r {
+        Result.Ok(v) -> { return v }
+        Result.Err(e) -> { return e }
+    }
+}
+
+func main() {
+    again()
+    val a1 = number(global_try(1))
+    again()
+    println("global {a1} {number(global_plain(1))}")
+    again()
+    val a2 = text(readonly_try(1))
+    again()
+    println("readonly {a2} {text(readonly_plain(1))}")
+    again()
+    val a3 = number(part_try(1))
+    again()
+    println("part {a3} {number(part_plain(1))}")
+    again()
+    val a4 = number(field_try(1))
+    again()
+    println("field {a4} {number(field_plain(1))}")
+    again()
+    println("early {number(global_try(-1))} {number(part_try(-1))} {g.n}")
+}

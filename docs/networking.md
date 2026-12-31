@@ -252,6 +252,16 @@ connection without sending a request the error is
 `HttpError.Truncated(0, 0)`; a larger count is a head or a body that was
 cut short.
 
+<!-- unreleased -->
+A `read_request` that ends with `HttpError.TimedOut` or `HttpError.Cancelled`
+leaves the connection usable: nothing that had arrived is lost, and another
+`read_request` on it gives the same request once its rest has come. A
+connection given to `poller.park` in that state is ready again when more bytes
+arrive. What was read is kept for the connection, up to the limits of the call,
+until it is closed. After any other failure where the request ends is not known:
+answer if you want to, and close the connection.
+<!-- /unreleased -->
+
 `HttpRequest` exposes the parsed request:
 
 | Field | Meaning |
@@ -901,7 +911,8 @@ error number. Nothing reports failure as a socket that is not one, an empty
 string or a zero count, so the data cannot be read without the error having
 been looked at.
 
-`Net.tcp_dial` connects with a deadline; `TcpSocket.read` returns up to the
+`Net.tcp_dial` connects with a deadline<!-- unreleased -->, which covers looking
+up the name as well as the connection<!-- /unreleased -->; `TcpSocket.read` returns up to the
 caller's limit as a binary-safe `String` (embedded zero bytes are
 preserved), and `null` once the peer has closed the stream:
 
@@ -1024,8 +1035,14 @@ A `TcpSocket.write` that ended this way says how much went out. A
 `WebSocket` whose `Cancelled` holds `true` can be used again, by a task that was
 not asked; with `false` a frame was cut and the connection has failed.
 `close` and `abort` always work: `WebSocket.close` in such a task sends its close
-frame and does not wait for the peer's. A name that the system is looking up for
-`Net.tcp_dial` or for a client is waited for; `Net.lookup_host` is not.
+frame and does not wait for the peer's.
+<!-- /unreleased -->
+
+<!-- unreleased -->
+Pass port 0 to `Net.tcp_listen` or `Net.udp_bind` to let the system choose
+a free port. Read the assigned port with `TcpListener.port(listener)` or
+`UdpSocket.port(socket)` while the socket is still bound. Both return
+`Result[Int, NetError]`. A closed socket gives `NetError.Closed`.
 <!-- /unreleased -->
 
 ## UDP

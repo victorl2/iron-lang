@@ -20,7 +20,7 @@ func main() {
     assert(IO.remove("a").is_err(), "nonempty directory")
     val names = IO.list_dir("names").expect("names")
     assert(names.len() == 5, "one name per entry")
-    assert(names[0] == ".first" and names[1] == "A", "hidden and upper case")
+    assert(names[0] == ".first" and names[1] == "B", "hidden and upper case")
     assert(names[2] == "a" and names[3] == "a\nb" and names[4] == "é", "byte order")
     assert(IO.remove_dir_all("outside/file").is_err(), "a file")
     assert(IO.remove_dir_all("link/").is_err(), "a link")
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as work:
         (root / "link").symlink_to("outside")
         (names / "a\nb").symlink_to("../outside")
         (names / ".first").symlink_to("..")
-        for name in ("é", "a", "A"):
+        for name in ("é", "a", "B"):   # (`A` is `a` on the disks of macOS)
             (names / name).touch()
         cmd = ["../dirs"]
         if mode == "off" and shutil.which("valgrind"):
