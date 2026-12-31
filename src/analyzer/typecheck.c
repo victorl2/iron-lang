@@ -4903,18 +4903,10 @@ static bool is_unit_variant(const Iron_Node *n) {
 }
 
 /* The part of t that has no `==`, or NULL when values of t compare.
- * An operand of `==` compares when it is a number, a Bool, a String, an
- * enum whose payloads compare, a pointer, a shared or weak handle, a
- * nullable pointer or handle, or a tuple whose elements compare as tuple
- * elements. Inside a tuple (tuple_elem) the emitter compares an element
- * with C `==` unless it is a String, so only numbers, Bool, String, enums
- * without payloads, unchecked pointers and shared or weak handles compare
- * there. Every other kind (objects, lists, views, function and interface
- * values, ...) has no `==`. A generic parameter compares here: the body is
- * checked again for each instance. */
-static const Iron_Type *type_unequatable_part(const Iron_Type *t, bool tuple_elem,
-                                              int depth) {
-    if (!t || depth > 16) return NULL;
+ * Tuple elements have the same equality as operands in their own right.
+ * A generic parameter is checked again for each instance. */
+static const Iron_Type *type_unequatable_part(const Iron_Type *t, bool tuple_elem) {
+    if (!t) return NULL;
     if (iron_type_is_numeric(t)) return NULL;
     switch ((int)t->kind) {
         case IRON_TYPE_ERROR:
@@ -4923,29 +4915,21 @@ static const Iron_Type *type_unequatable_part(const Iron_Type *t, bool tuple_ele
         case IRON_TYPE_STRING:
             return NULL;
         case IRON_TYPE_ENUM:
-            if (tuple_elem)
-                return (t->enu.decl && t->enu.decl->has_payloads) ? t : NULL;
             return iron_type_enum_has_equality(t) ? NULL : t;
         case IRON_TYPE_PTR:
-            /* #1667, undecided: whether a tuple holding a checked *T compares
-             * waits for the owner; until then it is rejected (its C did not
-             * compile). */
-            if (tuple_elem && !t->ptr.is_unchecked) return t;
-            return NULL;
         case IRON_TYPE_RC:
         case IRON_TYPE_WEAK_RC:
             return NULL;
         case IRON_TYPE_NULLABLE: {
             const Iron_Type *in = t->nullable.inner;
-            if (tuple_elem || !in) return t;
+            if (!in) return t;
             return (in->kind == IRON_TYPE_PTR || in->kind == IRON_TYPE_RC ||
                     in->kind == IRON_TYPE_WEAK_RC) ? NULL : t;
         }
         case IRON_TYPE_TUPLE:
-            if (tuple_elem) return t;
             for (int i = 0; i < t->tuple.elem_count; i++) {
                 const Iron_Type *bad =
-                    type_unequatable_part(t->tuple.elem_types[i], true, depth + 1);
+                    type_unequatable_part(t->tuple.elem_types[i], true);
                 if (bad) return bad;
             }
             return NULL;
@@ -11983,11 +11967,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             }
                         }
                         const Iron_Type *bad =
-                            i == lt->tuple.elem_count ? type_unequatable_part(lt, false, 0) : NULL;
+                            i == lt->tuple.elem_count ? type_unequatable_part(lt, false) : NULL;
                         if (bad) {
-                            /* The emitter compares tuple elements with C `==`
-                             * (iron_string_equals for a String); any other
-                             * element emitted C that did not compile. (#1667) */
                             char msg[512];
                             snprintf(msg, sizeof(msg),
                                      "values of type '%s' cannot be compared with '%s': "
@@ -12080,14 +12061,14 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     } else if ((op == IRON_TOK_EQUALS || op == IRON_TOK_NOT_EQUALS) &&
                                lt->kind != IRON_TYPE_NULL && rt->kind != IRON_TYPE_NULL &&
                                !is_unit_variant(be->left) && !is_unit_variant(be->right) &&
-                               (type_unequatable_part(lt, false, 0) ||
-                                type_unequatable_part(rt, false, 0))) {
+                               (type_unequatable_part(lt, false) ||
+                                type_unequatable_part(rt, false))) {
                         /* `==` compares numbers, booleans, strings, enum
                          * values, pointers and handles; anything else has no
                          * equality, and comparing it emitted C that does not
                          * compile. Both sides are tested: `S == A` with S an
                          * interface passed when only the left one was. */
-                        const Iron_Type *bad = type_unequatable_part(lt, false, 0)
+                        const Iron_Type *bad = type_unequatable_part(lt, false)
                                                    ? lt : rt;
                         char msg[512];
                         snprintf(msg, sizeof(msg),
@@ -22700,12 +22681,16 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             for (ptrdiff_t a = 0; a < arrlen(names); a++) {
                 int same_n = 0;
                 iron_method_index_methods(tc_methods(&ctx), target, names[a].name, &same_n);
-                if (same_n < 2) continue;
+                /* (Blocks are not in the index by name.) */
+                if (same_n < 2 && !names[a].md->is_copy && !names[a].md->is_drop) continue;
                 for (ptrdiff_t b = a + 1; b < arrlen(names); b++) {
                     if (strcmp(names[a].name, names[b].name) != 0) continue;
                     /* A method and an initializer share the same name even
                      * across patches. The object scan reports E0201. */
                     if (names[a].md->is_init != names[b].md->is_init) continue;
+                    /* So do a `copy` block and a method `copy` (#3323). */
+                    if (names[a].md->is_copy != names[b].md->is_copy ||
+                        names[a].md->is_drop != names[b].md->is_drop) continue;
                     char msg[256];
                     snprintf(msg, sizeof(msg),
                              "conflicting patch definitions for '%s.%s'",

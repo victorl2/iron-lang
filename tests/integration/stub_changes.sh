@@ -927,7 +927,7 @@ pack "${STUB}" strict
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "strict: rejected with the stub as written"; }
 grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 18$/-- iron-stub-borrow: 6/' | unread "format 6"
 awk '{ if (NR > 1 && !(prev ~ /iron:changes/ && $0 ~ /^pub func peek\(/)) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "no line"
-sed '/^pub func peek(/i //iron:changes none' "${STUB}" | unread "two lines"
+awk '/^pub func peek\(/ { print "//iron:changes none" } { print }' "${STUB}" | unread "two lines"
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "handle{Nothing}{shared Cell}.s", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a type that is not listed"
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "self{Cell}.s and more", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a line that cannot be read"
 

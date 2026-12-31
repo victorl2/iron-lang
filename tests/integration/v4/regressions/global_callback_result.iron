@@ -1,0 +1,25 @@
+-- #2912. The call through a field must have its result type when
+-- the compiler checks a global initializer, just as it does in main.
+func hand(g: func() -> Void) -> Int {
+    g()
+    return 1
+}
+
+func noop() {}
+
+object K {
+    var h: func(func() -> Void) -> Int
+    init(h: func(func() -> Void) -> Int) {
+        self.h = h
+    }
+}
+
+var gk: K = K(hand)
+var gq: Int = gk.h(noop)
+
+func main() {
+    val a: Int = gk.h(noop)
+    val b: Int = K(hand).h(noop)
+    val f = func() -> Int { return gk.h(noop) }
+    println("{a} {b} {gq} {f()}")
+}
