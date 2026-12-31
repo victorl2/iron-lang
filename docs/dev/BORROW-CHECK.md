@@ -21148,14 +21148,15 @@ where the closure is written is reported there, for every kind of end
 **Not followed** (accepted, stopped at run time): a pointer that a function
 value returns (#4208); a closure given to another method of the same `self`
 (#4207); a closure in a list or in an assigned `var` that stores a pointer to
-a local of its own, or its parameter, in the `var`; what a second run by the
-same callee reads.
+a local of its own, or its parameter, in the `var`, what a second run by the
+same callee reads, and the other routes of #4213; what a closure ends through
+another closure it calls (#4212).
 
 **Refused though correct**, as the same read written in place is: a `var`
 that a closure run by a callee, out of a list or out of a field gave a good
 pointer again; a read under a `var` flag; and as for a pointer in the same
 holder: another element of the list, a method of the holder that does not
-run the closure.
+run the closure, a closure in a field of `self` that was replaced again.
 
 **Tests.** `closure_shared_var_matrix.py`: every way a pointer goes stale by
 every way the closure is held and run, each with two correct twins, and the

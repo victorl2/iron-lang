@@ -3893,6 +3893,14 @@ static uint64_t *row_set(Loans *c, const uint64_t *from) {
     return s;
 }
 
+static bool ends_in_return(const Iron_Node *body) {
+    if (body && body->kind == IRON_NODE_BLOCK) {
+        const Iron_Block *b = (const Iron_Block *)body;
+        body = b->stmt_count > 0 ? b->stmts[b->stmt_count - 1] : NULL;
+    }
+    return body && body->kind == IRON_NODE_RETURN;
+}
+
 /* The statements of a body in order: what each reads is read unless one
  * before it assigned it on every path. A nested lambda, a loop and a
  * `match` are looked at as a whole. */
@@ -3916,10 +3924,11 @@ static void cell_scan(CellScan *x, Iron_Node *stmt, int depth) {
             x->assigned = row_set(c, before);
             if (!x->assigned) { x->assigned = before; return; }
             cell_scan(x, body, depth + 1);
+            if (ends_in_return(body)) continue;   /* nothing after the `if` runs then */
             if (!every) every = x->assigned;
             else for (int w = 0; w < c->row_words; w++) every[w] &= x->assigned[w];
         }
-        x->assigned = every;
+        x->assigned = every ? every : before;
         return;
     }
     iron_ast_walk(stmt, &v);
