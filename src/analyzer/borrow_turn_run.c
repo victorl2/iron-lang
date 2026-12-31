@@ -125,6 +125,12 @@ enum {
     WAY_FEW = 8,            /* and after many others, whose steps are taken anew for each */
     WAY_AFTER = 6,          /* turns, each of which leaves something else, that may run before the two */
     WAY_PAIRS = 4,          /* and twos that are tried after these */
+    WAY_ROUNDS = 6,         /* rounds of a long loop that are followed there, before it is passed over */
+    ORDER_TURNS = 12,       /* turns whose steps are put in every order (in_every_order) */
+    ORDERS_MAX = 6000,      /* states that they come to, from one way with one way to answer */
+    STEPS_ONE = 4000,       /* nodes looked at in one turn of these, ... */
+    STEPS_ORDER = 60000,    /* ... for one way with one way to answer, ... */
+    STEPS_ORDERS = 600000,  /* ... and for all of them */
     LATE_MAX = 48,          /* turns after the ones that are followed, for a number that the program names (late_turns) */
     IN_ENV = 1 << 16     /* a binding of Run.envs, and not of Run.bindings */
 };
@@ -462,6 +468,7 @@ typedef struct {
     bool                        ahead;      /* the way to the loop is followed with each answer (follow_paths); `in_main` too */
     bool                        at_home;    /* ... from the start of the function that has the loop */
     bool                       *answers;    /* stb_ds: those of this way */
+    long long                   ordered;    /* nodes looked at to put steps in every order (in_every_order) */
     bool                        guessed;    /* Path.guessed */
     bool                        never;      /* no number makes the answers of this way right */
     bool                        around;     /* the loop is in another one of its function */
@@ -1936,7 +1943,7 @@ static bool stays(Run *r, int obj) {
     return o->reach == REACH_SURE && o->global && !may_change(r, o->global, o->global_name, false);
 }
 
-static void comes_between(Run *r);
+static void comes_between(Run *r, const Lock *want);
 
 /* A lock, an atomic or a channel is used in a round of a loop without an
  * order, where the turns run in one state: which one is first is told to the
@@ -1951,10 +1958,11 @@ static bool clash_of_events(Run *r) {
 static Val take_lock(Run *r, Val of, bool read) {
     if (r->declaring || clash_of_events(r)) return stop(r);
     r->events++;
-    comes_between(r);
-    if (r->left || of.kind != V_LOCK || of.may_be_null || arrlen(r->taken) >= LOCKS_MAX) return stop(r);
+    if (of.kind != V_LOCK || of.may_be_null || arrlen(r->taken) >= LOCKS_MAX) return stop(r);
+    Lock l = { .path = r->objs[of.obj].shared ? r->objs[of.obj].path : NULL, .obj = of.obj, .reach = r->objs[of.obj].reach, .read = read };
+    comes_between(r, &l);
+    if (r->left) return stop(r);
     const Obj *o = &r->objs[of.obj];
-    Lock l = { .path = o->shared ? o->path : NULL, .obj = of.obj, .reach = o->reach, .read = read };
     for (ptrdiff_t i = 0; i < arrlen(r->held); i++)
         if (one_lock(&r->held[i], &l, true)) return stop(r);   /* it stops the program, or waits for itself */
     for (ptrdiff_t i = 0; i < arrlen(r->others); i++)
@@ -2081,7 +2089,7 @@ static Val by_hand(Run *r, const Iron_MethodCallExpr *mc) {
         if (iron_channel_sends(m)) (void)taken_up(r, args[i]);
     }
     r->events++;
-    comes_between(r);
+    comes_between(r, NULL);
     if (r->left || of.kind != V_SYNC || of.may_be_null) return stop(r);
     int at = of.obj;
     if (named_sync(t, "Channel")) {
@@ -7110,7 +7118,7 @@ static Go run_loop(Run *r, const Iron_ForStmt *f) {
             if (k == ALIKE_AFTER && counts && fills(r, f, first_of_all + k, end)) break;
             /* Too long: it is run at once when that says what it comes to,
              * and else when the rounds until here did not end it either. */
-            bool last = k >= ALIKE_AFTER || used > r->steps_max / 2;
+            bool last = k >= (r->way ? WAY_ROUNDS : ALIKE_AFTER) || used > r->steps_max / 2;
             if (tries < 2 && (last || tries == 0) && rest > (r->steps_max - r->steps) / (used / k + 1)) {
                 tries += last ? 2 : 1;
                 if (calculates(r, s, first_of_all + k, end, last, false)) break;
@@ -9340,6 +9348,7 @@ typedef struct Pair {
     Count   *log;            /* stb_ds: what the turn wrote */
     Count   *log_before;     /* stb_ds: the same, before a loop without an order */
     bool     waited, had_met;
+    struct Orders *orders;   /* one turn runs from pause to pause (in_every_order); NULL */
 } Pair;
 
 /* What came out of one way to answer. */
@@ -9388,12 +9397,21 @@ static int times_in(const Count *log, const char *path) {
 /* Did the turn write the place until now? */
 static bool wrote_there(const Run *r, const char *path) { return times_in(r->pair->log, path) > 0; }
 
+/* Where a turn that is followed from pause to pause stands (in_every_order). */
+typedef enum { PAUSE_START, PAUSE_EVENT, PAUSE_WRITE, PAUSE_END, PAUSE_LOST } PauseKind;
+
+static void pauses(Run *r, PauseKind kind, const Lock *want, const Obj *o, const char *path);
+
 static void pair_wrote(Run *r, const Obj *o, const char *path, bool read) {
     Pair *p = r->pair;
     ptrdiff_t at = 0;
     while (at < arrlen(p->log) && (p->log[at].read != read || strcmp(p->log[at].path, path) != 0)) at++;
     if (at < arrlen(p->log)) p->log[at].times++;
     else if (at < WRITES_MAX) arrput(p->log, ((Count){ path, 1, read }));
+    if (p->orders) {
+        if (!read && !r->apart.on) pauses(r, PAUSE_WRITE, NULL, o, path);
+        return;
+    }
     if (p->in_inner) {
         ptrdiff_t s = shgeti(p->shared, path);
         if (!others_meet(p, s < 0 ? 0 : p->shared[s].value, r->turn, read) || !stops_anew(r, path, read) || p->writes++ != p->wait_at)
@@ -9469,8 +9487,12 @@ static void run_inner(Run *r) {
     if (!p->waits) (void)stop(r);
 }
 
-static void comes_between(Run *r) {
+static void comes_between(Run *r, const Lock *want) {
     Pair *p = r->pair;
+    if (p && p->orders) {
+        pauses(r, PAUSE_EVENT, want, NULL, NULL);
+        return;
+    }
     if (!p || p->in_inner || p->inner < 0 || p->waits || r->left || r->declaring) return;
     if (++p->events == p->cut) run_inner(r);
 }
@@ -10003,7 +10025,7 @@ typedef struct { const char *path; long long turn; } Writer;
 
 /* What one start is looked at with: `wrote`, all that any turn wrote until now, and
  * whether a turn wrote more after others than it does alone (`stirs`). */
-typedef struct { long long *setters; Writer *wrote; bool stirs; int most; } Looks;   /* stb_ds */
+typedef struct { long long *setters; Writer *wrote; bool stirs, any; int most; } Looks;   /* stb_ds; `any`: a turn left something else under a lock, or began to */
 
 /* The turn `k` of those that are looked at, without the ones that ran before; -1: none. */
 static long long nth_turn(const Run *r, int k) {
@@ -10065,6 +10087,7 @@ static bool turns_from_way(Run *r, Path *w, bool first, Looks *looks, Iron_TurnC
         r->stirred = 0;
         const bool whole = run_whole(r, 0, -1, 0);
         r->watched = 0;
+        looks->any |= r->stirs;
         if (first && r->stirs && whole && arrlen(*setters) < WAY_AFTER) {
             bool known = false;
             for (ptrdiff_t i = 0; i < arrlen(left); i++) known |= left[i] == r->stirred;
@@ -10109,6 +10132,349 @@ static bool turns_from_way(Run *r, Path *w, bool first, Looks *looks, Iron_TurnC
         }
     }
     return found;
+}
+
+/* ── Every order of the steps ────────────────────────────────────────────── */
+
+/* What runs above is one turn in the middle of another one. A race for which a turn
+ * is interrupted twice, or for which two of them take turns, is not among these
+ * (#4215). So each turn is cut into steps: it pauses before it uses a lock or an
+ * atomic, and before it writes what every turn finds. Between two pauses nothing
+ * that it does is up to the others, or it races there. The orders of the steps are
+ * then looked through, those with few changes from one turn to another first.
+ *
+ * No turn can be left in the middle and gone on with later. So a step is found by
+ * running the turn once more from its start, alone, with what the others had done
+ * by then put there at each pause (`Step.in`). It does the same again until the last
+ * pause, since nothing else tells it what others do. What there is at a pause
+ * (`Cells`) is what differs from what the way to the loop left. What is no change of
+ * a slot is not told by these, and a turn that made one is not followed further. */
+
+/* What is in a slot that is not what it was at the start of the loop. */
+typedef struct { int obj; const char *name; Val v; } Cell;
+typedef struct { Cell *all; uint64_t hash; } Cells;   /* `all`: stb_ds, by `obj` and `name` */
+
+typedef struct {
+    int       turn, from;    /* of Orders.turns; the step before it, -1 */
+    int       in, out;       /* of Orders.cells: what it found, and what there is at its pause */
+    PauseKind kind;          /* the pause it ends with */
+    bool      takes;         /* it waits for the lock `want` */
+    Lock      want;
+    Lock     *held;          /* arena */
+    int       held_count;
+    Write     write;
+    Turns     turns;
+} Step;
+
+typedef struct { const char *path; int held; } Stood;
+
+/* How far each turn is, and what there is. */
+typedef struct { int at[ORDER_TURNS]; int cells, last; } Order;
+
+typedef struct Orders {
+    long long   turns[ORDER_TURNS];
+    long long   value[ORDER_TURNS];   /* what the loop variable is */
+    int         count;
+    Cells      *cells;       /* stb_ds */
+    Step       *steps;       /* stb_ds */
+    struct { uint64_t key; int value; } *cells_of;    /* stb_ds: by their hash */
+    struct { uint64_t key; int value; } *step_of;     /* stb_ds: by the step before and what it found */
+    /* The turn that runs: */
+    int        *given;       /* stb_ds: what is put there at each pause */
+    int         pauses;
+    Stood      *stood;       /* stb_ds: where it paused since it last used a lock or an atomic */
+    ptrdiff_t   stores;
+    bool        done;
+    Step        made;
+} Orders;
+
+/* The same for whoever reads it. */
+static bool same_there(Val a, Val b) {
+    if (same_value(a, b)) return true;
+    if (a.kind != b.kind || a.may_be_null != b.may_be_null || (a.may_be_null && a.key != b.key)) return false;
+    switch ((int)a.kind) {
+        case V_INT: case V_BOOL: return a.n == b.n;
+        case V_NULL: return true;
+        case V_UNKNOWN: return a.key == b.key && a.negated == b.negated && a.literal == b.literal && a.real == b.real && a.n == b.n && a.drawn == b.drawn;
+        case V_FUNC: return a.func == b.func && a.frame == b.frame && a.count == b.count && a.own == b.own;
+        case V_VIEW: return a.obj == b.obj && a.n == b.n && a.count == b.count;
+        default: return a.obj == b.obj && a.weak == b.weak;
+    }
+}
+
+/* Is all of the object but its slots what it was? */
+static bool same_but_slots(const Obj *a, const Obj *b) {
+    return a->lost == b->lost && a->ended == b->ended && a->len == b->len && a->room == b->room && a->head == b->head && a->jumbled == b->jumbled &&
+           a->many == b->many && a->many_count == b->many_count && a->base == b->base && a->type == b->type && a->keys == b->keys && a->order == b->order &&
+           a->entries == b->entries && a->entry_count == b->entry_count && a->variant == b->variant && a->shared == b->shared && a->path == b->path &&
+           a->whole == b->whole && a->again == b->again && a->picked == b->picked && a->task == b->task;
+}
+
+static int by_place(const void *x, const void *y) {
+    const Cell *a = x, *b = y;
+    return a->obj != b->obj ? (a->obj < b->obj ? -1 : 1) : strcmp(a->name, b->name);
+}
+
+static const Slot *slot_of(const Obj *o, const char *name) {
+    for (ptrdiff_t i = 0; i < arrlen(o->slots); i++)
+        if (o->slots[i].name == name || strcmp(o->slots[i].name, name) == 0) return &o->slots[i];
+    return NULL;
+}
+
+static const Cell *cell_of(const Cells *c, int obj, const char *name) {
+    for (ptrdiff_t i = 0; i < arrlen(c->all); i++)
+        if (c->all[i].obj == obj && strcmp(c->all[i].name, name) == 0) return &c->all[i];
+    return NULL;
+}
+
+/* What there is now, as an index of Orders.cells; -1: that is not told. */
+static int cells_now(Run *r, Orders *o) {
+    const int count = (int)arrlen(r->start.objs);
+    for (ptrdiff_t i = o->stores; i < arrlen(r->stores); i++)
+        if (r->stores[i].obj >= count || is_vague(r->stores[i].name) || strcmp(r->stores[i].name, ANY_ELEMENT) == 0) return -1;
+    Cells c = { NULL, 0x63656c6c };
+    bool told = true;
+    for (int i = 0; i < count && told; i++) {
+        const Obj *was = &r->start.objs[i], *is = &r->objs[i];
+        told = same_but_slots(was, is);
+        for (ptrdiff_t k = 0; k < arrlen(was->slots) && told; k++) told = slot_of(is, was->slots[k].name) != NULL;
+        for (ptrdiff_t k = 0; k < arrlen(is->slots) && told; k++) {
+            const Slot *s = &is->slots[k], *before = slot_of(was, s->name);
+            if (before && same_there(before->v, s->v)) continue;
+            bool stored = !is->shared || before;   /* (else it may only have been read until now) */
+            for (ptrdiff_t q = o->stores; q < arrlen(r->stores) && !stored; q++) stored = r->stores[q].obj == i && strcmp(r->stores[q].name, s->name) == 0;
+            if (!stored) continue;
+            const ValKind kind = s->v.kind;
+            told = kind == V_UNKNOWN || kind == V_INT || kind == V_BOOL || kind == V_NULL || (kind == V_REF && s->v.obj < count);
+            arrput(c.all, ((Cell){ i, s->name, s->v }));
+        }
+    }
+    if (told && arrlen(c.all)) qsort(c.all, (size_t)arrlen(c.all), sizeof(Cell), by_place);
+    for (ptrdiff_t i = 0; i < arrlen(c.all); i++) {
+        const Val v = c.all[i].v;
+        c.hash = hash_str(hash_u64(c.hash, (uint64_t)c.all[i].obj), c.all[i].name);
+        c.hash = hash_u64(hash_u64(hash_u64(hash_u64(c.hash, v.kind), (uint64_t)v.n), v.kind == V_UNKNOWN || v.may_be_null ? v.key : 0), (uint64_t)(v.kind == V_REF ? v.obj : 0) << 2 | v.negated << 1 | v.may_be_null);
+    }
+    const ptrdiff_t at = told ? hmgeti(o->cells_of, c.hash) : -1;
+    if (!told || at >= 0) {
+        arrfree(c.all);
+        return told ? o->cells_of[at].value : -1;
+    }
+    arrput(o->cells, c);
+    hmput(o->cells_of, c.hash, (int)arrlen(o->cells) - 1);
+    return (int)arrlen(o->cells) - 1;
+}
+
+/* What the others did until now is there. */
+static void put_cells(Run *r, Orders *o, int cells) {
+    TurnState turn = turn_aside(r, -1);
+    const Cells to = o->cells[cells];
+    for (ptrdiff_t i = 0; i < arrlen(to.all) && !r->left; i++) {
+        const Slot *s = slot_in(r, to.all[i].obj, to.all[i].name);
+        if (!s || !same_there(s->v, to.all[i].v)) slot_put(r, to.all[i].obj, to.all[i].name, to.all[i].v);
+    }
+    for (int i = 0; i < (int)arrlen(r->start.objs) && !r->left; i++)   /* (it is again what it was) */
+        for (ptrdiff_t k = 0; k < arrlen(r->start.objs[i].slots) && !r->left; k++) {
+            const Slot was = r->start.objs[i].slots[k];
+            const Slot *s = slot_in(r, i, was.name);
+            if (s && !same_there(s->v, was.v) && !cell_of(&to, i, was.name)) slot_put(r, i, was.name, was.v);
+        }
+    const bool there = !r->left && cells_now(r, o) == cells;
+    turn_back(r, &turn);
+    if (!there) (void)stop(r);
+}
+
+/* The turn comes to a pause. When it was there before, it goes on with what the
+ * others did meanwhile. */
+static void pauses(Run *r, PauseKind kind, const Lock *want, const Obj *o, const char *path) {
+    Orders *all = r->pair->orders;
+    if (r->left || r->declaring || all->done) return;
+    if (kind == PAUSE_EVENT) arrsetlen(all->stood, 0);
+    else if (kind == PAUSE_WRITE) {
+        for (ptrdiff_t i = 0; i < arrlen(all->stood); i++)
+            if (all->stood[i].held <= (int)arrlen(r->held) && strcmp(all->stood[i].path, path) == 0) return;   /* (what others find is the same as there) */
+        arrput(all->stood, ((Stood){ path, (int)arrlen(r->held) }));
+    }
+    if (++all->pauses < (int)arrlen(all->given)) {
+        put_cells(r, all, all->given[all->pauses]);
+        return;
+    }
+    Step *s = &all->made;
+    all->done = true;
+    s->out = cells_now(r, all);
+    s->turns = r->turns;
+    s->takes = want != NULL;
+    if (want) s->want = *want;
+    s->held_count = (int)arrlen(r->held);
+    s->held = s->held_count ? iron_arena_alloc(r->arena, (size_t)s->held_count * sizeof(Lock), _Alignof(Lock)) : NULL;
+    if (s->held) memcpy(s->held, r->held, (size_t)s->held_count * sizeof(Lock));
+    const bool made = (kind != PAUSE_WRITE || write_made(r, o, path, &s->write)) && (s->held || !s->held_count);
+    s->kind = made && s->out >= 0 ? kind : PAUSE_LOST;
+    if (kind != PAUSE_END) (void)stop(r);
+}
+
+/* The step of the turn after `from`, when it finds `cells`; an index of Orders.steps. */
+static int step_after(Run *r, Orders *o, int from, int cells) {
+    Pair *p = r->pair;
+    const uint64_t key = hash_u64(hash_u64(0x73746570, (uint64_t)from), (uint64_t)cells);
+    const ptrdiff_t known = hmgeti(o->step_of, key);
+    if (known >= 0) return o->step_of[known].value;
+    const int turn = o->steps[from].turn;
+    arrsetlen(o->given, 0);
+    arrput(o->given, cells);
+    for (int s = from; o->steps[s].from >= 0; s = o->steps[s].from) arrins(o->given, 0, o->steps[s].in);
+    arrsetlen(o->stood, 0);
+    o->pauses = 0;
+    o->done = false;
+    o->made = (Step){ .turn = turn, .from = from, .in = cells, .out = -1, .kind = PAUSE_LOST };
+    arrsetlen(p->after, 0);
+    arrsetlen(p->log, 0);
+    p->picked = 0;
+    Val v;
+    if (begin_run(r) && round_at(r, &p->rounds, o->turns[turn], !r->drawn, &v) && !r->left) {
+        o->stores = arrlen(r->stores);
+        o->value[turn] = v.kind == V_INT ? v.n : o->turns[turn];
+        TurnState none = turn_aside(r, loop_env(r));
+        p->now = o->turns[turn];
+        put_cells(r, o, o->given[0]);
+        if (!r->left) {
+            r->turn = turn;
+            enter_turn(r, &p->rounds, v);
+            r->round_of = r->loop;
+            (void)run_block(r, r->loop->body);
+            pauses(r, PAUSE_END, NULL, NULL, NULL);
+        }
+        p->now = -1;
+        const int steps = r->steps;
+        turn_back(r, &none);
+        r->ordered += steps;
+    }
+    r->ordered += 16 + arrlen(r->objs) / 4;
+    arrsetlen(p->log, 0);
+    arrput(o->steps, o->made);
+    hmput(o->step_of, key, (int)arrlen(o->steps) - 1);
+    return (int)arrlen(o->steps) - 1;
+}
+
+/* Does the turn wait for a lock that another one holds? */
+static bool waits(const Orders *o, const Order *is, int turn) {
+    const Step *s = &o->steps[is->at[turn]];
+    for (int t = 0; s->takes && t < o->count; t++)
+        for (int i = 0; t != turn && i < o->steps[is->at[t]].held_count; i++)
+            if (one_lock(&o->steps[is->at[t]].held[i], &s->want, true)) return true;
+    return false;
+}
+
+/* Two turns are about to write one place: `turn`, and which one? -1: none. */
+static int writes_with(const Orders *o, const Order *is, int turn, int after) {
+    const Step *s = &o->steps[is->at[turn]];
+    for (int t = after; s->kind == PAUSE_WRITE && t < o->count; t++) {
+        const Step *with = &o->steps[is->at[t]];
+        if (t != turn && with->kind == PAUSE_WRITE && with->write.global == s->write.global && strcmp(with->write.path, s->write.path) == 0) return t;
+    }
+    return -1;
+}
+
+static bool race_in_order(Run *r, Path *w, const Orders *o, const Order *is, int turn, Iron_TurnClash **out) {
+    for (int with = writes_with(o, is, turn, 0); with >= 0; with = writes_with(o, is, turn, with + 1)) {
+        int last = -1;   /* the last one of the loop that did something here */
+        for (int t = 0; t < o->count; t++)
+            if (o->steps[is->at[t]].from >= 0 && (last < 0 || o->turns[t] > o->turns[last])) last = t;
+        if (!so_on_way(r, w, &o->steps[is->at[last]].turns)) continue;
+        const int a = o->turns[turn] < o->turns[with] ? turn : with, b = a == turn ? with : turn;
+        report(r, &o->steps[is->at[a]].write, &o->steps[is->at[b]].write, o->value[a], o->value[b], out);
+        if (arrlen(*out)) return true;
+    }
+    return false;
+}
+
+static uint64_t order_hash(const Orders *o, const Order *is) {
+    uint64_t h = hash_u64(0x6f72646572, (uint64_t)is->cells);
+    for (int t = 0; t < o->count; t++) h = hash_u64(h, (uint64_t)is->at[t]);
+    return h;
+}
+
+/* The turn is one of those whose steps are looked at. */
+static void add_turn(Run *r, Orders *o, long long turn) {
+    if (o->count >= ORDER_TURNS) return;
+    for (int i = 0; i < o->count; i++)
+        if (o->turns[i] == turn) return;
+    o->turns[o->count] = turn;
+    arrput(o->steps, ((Step){ .turn = o->count, .from = -1, .kind = PAUSE_START }));
+    /* (One that does nothing for others, and asks nothing of them, is left out.) */
+    const int start = (int)arrlen(o->steps) - 1, first = step_after(r, o, start, 0);
+    const Step *s = &o->steps[first];
+    if (s->kind == PAUSE_LOST || (s->kind == PAUSE_END && s->out == 0)) return;
+    o->steps[start].out = 0;
+    o->count++;
+}
+
+static void in_every_order(Run *r, Path *w, const Looks *looks, Iron_TurnClash **out) {
+    Pair *p = r->pair;
+    if (r->ordered >= STEPS_ORDERS) return;
+    Orders o;
+    memset(&o, 0, sizeof(o));
+    p->orders = &o;
+    arrput(o.cells, ((Cells){ NULL, 0x63656c6c }));
+    hmput(o.cells_of, (uint64_t)0x63656c6c, 0);
+    const long long end = r->ordered + STEPS_ORDER;
+    r->steps_max = STEPS_ONE;
+    for (ptrdiff_t i = 0; i < arrlen(looks->setters); i++) add_turn(r, &o, looks->setters[i]);
+    for (ptrdiff_t i = 0; i < arrlen(looks->wrote); i++) add_turn(r, &o, looks->wrote[i].turn);
+    for (int k = 0; k < WAY_TURNS + arrlen(r->late); k++) {
+        arrsetlen(p->after, 0);
+        const long long t = nth_turn(r, k);
+        if (t >= 0) add_turn(r, &o, t);
+    }
+    /* `now`: as many changes from one turn to another as were made until now; `then`: one more. */
+    Order *now = NULL, *then = NULL;   /* stb_ds */
+    struct { uint64_t key; bool value; } *seen = NULL;   /* stb_ds */
+    Order first = { .cells = 0, .last = -1 };
+    for (ptrdiff_t s = 0; s < arrlen(o.steps); s++)
+        if (o.steps[s].from < 0 && o.steps[s].turn < o.count) first.at[o.steps[s].turn] = (int)s;
+    arrput(now, first);
+    int states = 0;
+    bool found = false;
+    while (arrlen(now) && !found && o.count > 1) {
+        while (arrlen(now) && !found && states < ORDERS_MAX && r->ordered < end) {
+            const Order is = arrpop(now);
+            for (int t = 0; t < o.count && !found; t++) {
+                const PauseKind kind = o.steps[is.at[t]].kind;
+                if (kind == PAUSE_END || waits(&o, &is, t)) continue;
+                const int s = step_after(r, &o, is.at[t], is.cells);
+                if (o.steps[s].kind == PAUSE_LOST) continue;
+                Order next = is;
+                next.at[t] = s;
+                next.cells = o.steps[s].out;
+                next.last = t;
+                const uint64_t key = order_hash(&o, &next);
+                if (hmgeti(seen, key) >= 0) continue;
+                hmput(seen, key, true);
+                states++;
+                found = race_in_order(r, w, &o, &next, t, out);
+                if (t == is.last || is.last < 0) arrput(now, next);
+                else arrput(then, next);
+            }
+        }
+        if (states >= ORDERS_MAX || r->ordered >= end) break;
+        Order *none = now;
+        now = then;
+        then = none;
+        arrsetlen(then, 0);
+    }
+    hmfree(seen);
+    arrfree(now);
+    arrfree(then);
+    for (ptrdiff_t i = 0; i < arrlen(o.cells); i++) arrfree(o.cells[i].all);
+    arrfree(o.cells);
+    arrfree(o.steps);
+    arrfree(o.given);
+    arrfree(o.stood);
+    hmfree(o.cells_of);
+    hmfree(o.step_of);
+    arrsetlen(p->after, 0);
+    p->orders = NULL;
+    r->steps_max = STEPS_PAIR;
 }
 
 /* The next answers for all that the turns ask: first each of them both ways, for as
@@ -10169,6 +10535,7 @@ static void from_way(Run *r, Path *w, long long *steps, Iron_TurnClash **out) {
             found = turns_from_way(r, w, false, &looks, out);
             break;
         }
+        if (!found && looks.any) in_every_order(r, w, &looks, out);
         arrfree(looks.setters);
         arrfree(looks.wrote);
         *steps -= r->total + 64;
