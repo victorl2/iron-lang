@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""What a closure reads of a `var` it captured is what the `var` holds when
+the closure runs (#2338).
+
+The closure is made while `p` points to a good object. `p` is then given a
+pointer that goes stale, and the closure runs: E0376. Two correct twins stand
+beside each program: the closure runs before the pointer goes stale, and `p`
+is given a good pointer again before it runs. Every way a pointer goes stale
+is crossed with every way the closure is held and run. OTHER has the programs
+that do not come from the table.
+
+Each program is checked with the borrow checker on and strict. With the
+checker off the wrong ones must stop at run time and the others must print
+what they say: a verdict that the run does not bear out fails.
+
+    closure_shared_var_matrix.py IRONC [--jobs N] [--part K/N]
+"""
+import os, re, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+HEAD = """object World {
+    var seed: Int
+    init(seed: Int) { self.seed = seed }
+}
+interface Shape { func cell() -> *World }
+object Sq impl Shape {
+    var c: World
+    init(n: Int) { self.c = World(n) }
+    func cell() -> *World { return self.c }
+}
+object Rd impl Shape {
+    val pad: Int
+    var c: World
+    init(n: Int) {
+        self.pad = n
+        self.c = World(n)
+    }
+    func cell() -> *World { return self.c }
+}
+object Kept { val w: World }
+object Case { val f: func() -> Int }
+object Outer { val b: Case }
+interface Goes { readonly func go() -> Int }
+object Runner impl Goes {
+    val f: func() -> Int
+    readonly func go() -> Int { return self.f() }
+}
+enum Held {
+    Some(func() -> Int),
+    None,
+}
+func shape(n: Int) -> Shape {
+    if n % 2 == 0 { return Sq(n) }
+    return Rd(n)
+}
+func apply(f: func() -> Int) -> Int { return f() }
+func relay(f: func() -> Int) -> Int { return apply(f) }
+func same(f: func() -> Int) -> func() -> Int { return f }
+func open_box(b: Case) -> Int { return b.f() }
+"""
+
+# How the pointer in `p` goes stale: what is made first, the store, the end.
+STALE = {
+    "free": ("    val world = heap World(42)\n", "    p = world\n", "    free world\n"),
+    "arena": ("    val a = Arena(4096)\n    val world = heap(in: a) World(42)\n", "    p = world\n",
+              "    a.reset()\n"),
+    "payload": ("    var sh: Shape = shape(42)\n", "    p = sh.cell()\n", "    sh = shape(3)\n"),
+    "shared": ("    var s = shared Kept(World(42))\n", "    p = s.w\n", "    s = shared Kept(World(3))\n"),
+}
+
+F = "    val f = func() -> Int { return p.seed }\n"
+# How the closure is held, and the expression or statement that runs it.
+ROUTES = {
+    "named": (F, "    println(\"{f()}\")\n"),
+    "other name": (F + "    val g = f\n", "    println(\"{g()}\")\n"),
+    "named later": (F, "    val g = f\n    println(\"{g()}\")\n"),
+    "field": (F + "    val b = Case(f)\n", "    println(\"{b.f()}\")\n"),
+    "field of a field": (F + "    val o = Outer(Case(f))\n", "    println(\"{o.b.f()}\")\n"),
+    "object given": (F + "    val b = Case(f)\n", "    println(\"{open_box(b)}\")\n"),
+    "method of its object": (F + "    val r = Runner(f)\n", "    println(\"{r.go()}\")\n"),
+    "interface value": (F + "    val r: Goes = Runner(f)\n", "    println(\"{r.go()}\")\n"),
+    "list": (F + "    val fs = [f]\n", "    println(\"{fs[0]()}\")\n"),
+    "pushed": (F + "    var fs: [func() -> Int] = []\n    fs.push(f)\n",
+               "    for g in fs { println(\"{g()}\") }\n"),
+    "map": (F + "    var m: Map[String, func() -> Int] = Map()\n    m.put(\"a\", f)\n",
+            "    val g = m.get(\"a\")\n    if g != null { println(\"{g()}\") }\n"),
+    "enum": (F + "    val h = Held.Some(f)\n",
+             "    match h {\n        Held.Some(g) -> println(\"{g()}\")\n        Held.None -> println(\"none\")\n    }\n"),
+    "given": (F, "    println(\"{apply(f)}\")\n"),
+    "given on": (F, "    println(\"{relay(f)}\")\n"),
+    "returned": (F + "    val g = same(f)\n", "    println(\"{g()}\")\n"),
+    "list method": ("    val f = func(x: Int) -> Int { return x + p.seed }\n",
+                    "    val ys = [0].map(f)\n    println(\"{ys[0]}\")\n"),
+    "closure of a closure": (F + "    val g = func() -> Int { return f() }\n", "    println(\"{g()}\")\n"),
+    "closure in a closure": ("    val g = func() -> Int {\n        val h = func() -> Int { return p.seed }\n"
+                             "        return h()\n    }\n", "    println(\"{g()}\")\n"),
+    "lambda that calls it": (F, "    println(\"{apply(func() -> Int { return f() })}\")\n"),
+    "var": ("    var g = func() -> Int { return 0 }\n    g = func() -> Int { return p.seed }\n",
+            "    println(\"{g()}\")\n"),
+    "one of two": ("    var g = func() -> Int { return 0 }\n"
+                   "    if keep.seed == 1 { g = func() -> Int { return p.seed } }\n", "    println(\"{g()}\")\n"),
+    "through a local": ("    val f = func() -> Int {\n        val q = p\n        return q.seed\n    }\n",
+                        "    println(\"{f()}\")\n"),
+    "read, then assigned": ("    val f = func() -> Int {\n        val n = p.seed\n        p = good\n"
+                            "        return n\n    }\n", "    println(\"{f()}\")\n"),
+    "assigned on one path": ("    val f = func() -> Int {\n        if keep.seed == 2 { p = good }\n"
+                             "        return p.seed\n    }\n", "    println(\"{f()}\")\n"),
+}
+
+OBJ = "    val world = heap World(42)\n    val keep = heap World(1)\n    val good: *World = keep\n" \
+      "    val bad: *World = world\n    var p: *World = keep\n"
+END = "    free keep\n"
+
+
+def main(body, decls=""):
+    return HEAD + decls + "func main() {\n" + body + "}\n"
+
+
+HUB = "object Hub {\n    var p: *World\n    var q: *World\n    init(p: *World) {\n        self.p = p\n        self.q = p\n    }\n}\n"
+GUARD = "object Guard {\n    val f: func() -> Int\n    drop { println(\"drop {self.f()}\") }\n}\n"
+# name: (code or None when it is correct, what a correct run prints, the program)
+OTHER = {
+    # What a closure stores in the `var` is there after it ran.
+    "stored by a closure": ("E0376", "", main(OBJ + F + "    val put = func() { p = bad }\n    put()\n    free world\n    println(\"{f()}\")\n" + END)),
+    "stored by a closure, read here": ("E0376", "", main(OBJ + "    val put = func() { p = bad }\n    put()\n    free world\n    println(\"{p.seed}\")\n" + END)),
+    "argument stored by a closure": ("E0376", "", main(OBJ + F + "    val put = func(q: *World) { p = q }\n    put(world)\n    free world\n    println(\"{f()}\")\n" + END)),
+    "stored by a closure of a list": ("E0376", "", main(OBJ + F + "    val put = func() { p = bad }\n    val ps = [put]\n    for q in ps { q() }\n    free world\n    println(\"{f()}\")\n" + END)),
+    "stored by a closure given on": ("E0376", "", main(OBJ + F + "    val put = func() { p = bad }\n    run(put)\n    free world\n    println(\"{f()}\")\n" + END, "func run(f: func() -> Void) { f() }\n")),
+    "repaired by a closure": (None, "1", main(OBJ + F + "    val fix = func() { p = good }\n    p = world\n    free world\n    fix()\n    println(\"{f()}\")\n" + END)),
+    "repaired by a closure, read here": (None, "1", main(OBJ + "    val fix = func() { p = good }\n    p = world\n    free world\n    fix()\n    println(\"{p.seed}\")\n" + END)),
+    # A closure that assigns the `var` first reads nothing of what it held.
+    "assigned first": (None, "1", main(OBJ + "    val f = func() -> Int {\n        p = good\n        return p.seed\n    }\n    p = world\n    free world\n    println(\"{f()}\")\n" + END)),
+    "assigned first, in a list": (None, "1", main(OBJ + "    val fs = [func() -> Int {\n        p = good\n        return p.seed\n    }]\n    p = world\n    free world\n    for f in fs { println(\"{f()}\") }\n" + END)),
+    "only assigned": (None, "3", main(OBJ + "    val f = func() -> Int {\n        p = good\n        return 3\n    }\n    p = world\n    free world\n    println(\"{f()}\")\n" + END)),
+    # What the `var` held where the closure was written is not what it reads.
+    "first object freed": (None, "42", main(OBJ + F + "    p = world\n    free keep\n    println(\"{f()}\")\n    free world\n")),
+    "never called": (None, "", main(OBJ + F + "    p = world\n    free world\n" + END)),
+    "named, kept and put back": (None, "1", main(OBJ + F + "    p = world\n    free world\n    val b = Case(f)\n    p = keep\n    println(\"{b.f()}\")\n" + END)),
+    # A `val` is copied where the closure is written.
+    "stale copy": ("E0376", "", main("    val world = heap World(42)\n    val q: *World = world\n    free world\n    val f = func() -> Int { return q.seed }\n    println(\"{f()}\")\n")),
+    "copy of the first": (None, "1", main(OBJ + "    val q = p\n    val f = func() -> Int { return q.seed }\n    p = world\n    free world\n    println(\"{f()}\")\n" + END)),
+    # A field of a captured object, and its neighbour.
+    "field": ("E0376", "", main(OBJ + "    var h = Hub(keep)\n    val f = func() -> Int { return h.p.seed }\n    h.p = world\n    free world\n    println(\"{f()}\")\n" + END, HUB)),
+    "field of a list of closures": ("E0376", "", main(OBJ + "    var h = Hub(keep)\n    val fs = [func() -> Int { return h.p.seed }]\n    h.p = world\n    free world\n    for f in fs { println(\"{f()}\") }\n" + END, HUB)),
+    "other field": (None, "1", main(OBJ + "    var h = Hub(keep)\n    val f = func() -> Int { return h.q.seed }\n    h.p = world\n    free world\n    println(\"{f()}\")\n" + END, HUB)),
+    "other field, in a list": (None, "1", main(OBJ + "    var h = Hub(keep)\n    val fs = [func() -> Int { return h.q.seed }]\n    h.p = world\n    free world\n    for f in fs { println(\"{f()}\") }\n" + END, HUB)),
+    # Paths, loops, blocks and defers.
+    "local of a block": ("E0376", "", main("    val keep = heap World(1)\n    var p: *World = keep\n" + F + "    if keep.seed == 1 {\n        val a = World(5)\n        p = a\n    }\n    println(\"{f()}\")\n" + END)),
+    "on one path": ("E0376", "", main(OBJ + F + "    if keep.seed == 1 { p = world }\n    free world\n    println(\"{f()}\")\n" + END)),
+    "on the other path": (None, "", main(OBJ + F + "    val c = keep.seed == 1\n    if c { p = world }\n    free world\n    if not c { println(\"{f()}\") }\n" + END)),
+    "next round": ("E0376", "", main("    val keep = heap World(1)\n    var p: *World = keep\n" + F + "    for i in range(2) {\n        println(\"{f()}\")\n        val t = heap World(i)\n        p = t\n        free t\n    }\n" + END)),
+    "same round": (None, "0 1", main("    val keep = heap World(1)\n    var p: *World = keep\n" + F + "    for i in range(2) {\n        val t = heap World(i)\n        p = t\n        println(\"{f()}\")\n        free t\n    }\n" + END)),
+    "a variable of each round": (None, "1 1 1", main("    val keep = heap World(1)\n    var fs: [func() -> Int] = []\n    for i in range(3) {\n        var p: *World = keep\n        val t = heap World(i)\n        p = t\n        free t\n        for g in fs { println(\"{g()}\") }\n        p = keep\n        fs.push(func() -> Int { return p.seed })\n    }\n" + END)),
+    "stale at the end of its round": ("E0376", "", main("    val keep = heap World(1)\n    var fs: [func() -> Int] = []\n    for i in range(3) {\n        for g in fs { println(\"{g()}\") }\n        var p: *World = keep\n        fs.push(func() -> Int { return p.seed })\n        val t = heap World(i)\n        p = t\n        free t\n    }\n" + END)),
+    "deferred": ("E0376", "", main(OBJ + F + "    defer println(\"{f()}\")\n    p = world\n    free world\n")),
+    "drop block": ("E0376", "", main("    val keep = heap World(1)\n    defer free keep\n    var p: *World = keep\n    val g = Guard(func() -> Int { return p.seed })\n    val a = World(5)\n    p = a\n", GUARD)),
+    # The closure leaves the function.
+    "returned, freed": ("E0376", "", main("    val f = mk()\n    println(\"{f()}\")\n", "func mk() -> func() -> Int {\n    val keep = heap World(1)\n    val world = heap World(2)\n    var p: *World = keep\n    val f = func() -> Int { return p.seed }\n    p = world\n    free world\n    return f\n}\n")),
+    "returned, local": ("E0376", "", main("    val f = mk()\n    println(\"{f()}\")\n", "func mk() -> func() -> Int {\n    val keep = heap World(1)\n    var p: *World = keep\n    val f = func() -> Int { return p.seed }\n    val a = World(5)\n    p = a\n    return f\n}\n")),
+    "returned, of a parameter": ("E0376", "", main("    val world = heap World(42)\n    val keep = heap World(1)\n    val f = mk(keep, world)\n    free world\n    println(\"{f()}\")\n" + END, "func mk(a: *World, b: *World) -> func() -> Int {\n    var p = a\n    val f = func() -> Int { return p.seed }\n    p = b\n    return f\n}\n")),
+    "kept by the caller": ("E0378", "", main("    val keep = heap World(1)\n    var k = Keeper(func() -> Int { return 0 })\n    give(k, keep)\n    println(\"{k.go()}\")\n" + END, "object Keeper {\n    var f: func() -> Int\n    init(f: func() -> Int) { self.f = f }\n    func go() -> Int { return self.f() }\n}\nfunc give(var k: Keeper, w: *World) {\n    var p = w\n    k.f = func() -> Int { return p.seed }\n    val a = World(5)\n    p = a\n}\n")),
+}
+
+
+def programs():
+    for s, (made, store, end) in STALE.items():
+        for r, (hold, run) in ROUTES.items():
+            start = made + "    val keep = heap World(1)\n    val good: *World = keep\n    var p: *World = keep\n" + hold
+            tail = ""
+            yield f"{s}: {r}", "E0376", "", main(start + store + end + run + END), r == "named" or s == "free"
+            yield f"{s}: {r}, before", None, "42", main(start + store + run + end + tail + END), r == "named" or s == "free"
+            yield f"{s}: {r}, put back", None, "1", main(start + store + end + "    p = keep\n" + run + END), r == "named" or s == "free"
+    for name, (code, out, text) in OTHER.items():
+        yield name, code, out, text, True
+
+
+def main_():
+    args = sys.argv[2:]
+    ironc = os.path.abspath(sys.argv[1])
+    jobs = int(args[args.index("--jobs") + 1]) if "--jobs" in args else 2
+    k, n = map(int, args[args.index("--part") + 1].split("/")) if "--part" in args else (1, 1)
+    todo = list(programs())[k - 1::n]
+    bad = []
+    with tempfile.TemporaryDirectory() as tmp:
+        def one(item):
+            i, (name, code, out, text, run) = item
+            src = os.path.join(tmp, f"p{i}.iron")
+            with open(src, "w") as f:
+                f.write(text)
+            said = []
+            for mode in ("on", "strict"):
+                r = subprocess.run([ironc, "check", f"--borrow-check={mode}", src], capture_output=True,
+                                   text=True, timeout=120)
+                codes = sorted(set(re.findall(r"error\[(E\d+)\]", r.stdout + r.stderr)))
+                if codes != ([code] if code else []):
+                    said.append(f"{name}: {mode} says {codes or 'nothing'}, not {code or 'nothing'}\n{r.stderr}")
+            if run:
+                exe = os.path.join(tmp, f"p{i}.bin")
+                b = subprocess.run([ironc, "build", "--borrow-check=off", src, "-o", exe], cwd=tmp,
+                                   capture_output=True, text=True, timeout=240)
+                if b.returncode:
+                    return said + [f"{name}: does not build\n{b.stderr}"]
+                r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+                stopped = r.returncode != 0 and re.search("stale pointer|dangling stack pointer", r.stderr)
+                if code and not stopped:
+                    said.append(f"{name}: is refused, but runs: {r.stdout!r} {r.stderr!r}")
+                if not code and (r.returncode or r.stdout.split() != out.split()):
+                    said.append(f"{name}: prints {r.stdout!r} {r.stderr!r}, not {out!r}")
+            return said
+        with ThreadPoolExecutor(jobs) as pool:
+            for said in pool.map(one, enumerate(todo)):
+                bad += said
+    for b in bad:
+        print(b)
+    built = sum(1 for t in todo if t[4])
+    print(f"{len(todo)} programs, {built} of them run, {len(bad)} wrong")
+    if not bad and todo:
+        print("closure_shared_var OK")
+    return 1 if bad else 0
+
+
+sys.exit(main_())

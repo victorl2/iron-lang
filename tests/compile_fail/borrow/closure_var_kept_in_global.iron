@@ -1,0 +1,21 @@
+-- B4: a closure kept in a global reads `p` after the function returned, so a
+-- pointer to a local may not be stored in `p` afterwards (#2338).
+object World {
+    var seed: Int
+    init(seed: Int) { self.seed = seed }
+}
+
+val first = World(1)
+var reader: func() -> Int = func() -> Int { return 0 }
+
+func keep_reader() {
+    var p: *World = first
+    reader = func() -> Int { return p.seed }
+    val local = World(5)
+    p = local
+}
+
+func main() {
+    keep_reader()
+    println("{reader()}")
+}

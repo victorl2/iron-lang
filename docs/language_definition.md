@@ -6417,6 +6417,16 @@ block, or a list of such values, may not be destroyed after a local it
 points to: declare that local first.
 
 <!-- unreleased -->
+A closure copies a `val` it uses and shares a `var`, so what it reads of a
+`var` is what the `var` holds when the closure runs. A call of the closure
+after `p = world` and `free world` is `E0376`, also when the closure was
+written while `p` pointed to something else, and a call after `p` was given
+a pointer to storage that is still there is not. The same is asked where
+the closure is given to a function that can call it, is returned, or is
+kept in a place that outlives the function.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 A condition that is tested twice selects the same paths both times when
 nothing can change its value in between: a comparison or a `Bool` made of
 literals, local `val`s, parameters that are not `var` and loop variables. A
