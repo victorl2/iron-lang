@@ -71,7 +71,7 @@ typedef struct WsServerCase {
     Iron_String binary;
     Iron_String protocol;
     atomic_int release;     /* modes 14, 15: the test lets the peer go on */
-    Iron_WebSocket socket;  /* mode 16: the socket, for the test to close */
+    Iron_WebSocket socket;  /* modes 16, 17: the socket, for the test to close */
     atomic_int ready;       /* mode 16: `socket` is set */
 } WsServerCase;
 
@@ -132,7 +132,8 @@ static void short_pause(int ms) {
 static void *serve_websocket(void *pointer) {
     WsServerCase *test = (WsServerCase *)pointer;
     Iron_WebSocket socket;
-    int64_t max_message = test->mode == 3 ? 5 : (test->mode == 5 ? 70000 : 1024);
+    int64_t max_message = test->mode == 3 ? 5 : test->mode == 5 ? 70000
+                        : test->mode == 17 ? 64 * 1024 * 1024 : 1024;
     int error = server_upgrade(test, &socket, max_message);
     if (error) { test->error = error; return NULL; }
     if (test->mode == 0) {
@@ -304,6 +305,11 @@ static void *serve_websocket(void *pointer) {
         WsReceived message = ws_receive(socket, TEST_IO_TIMEOUT_MS);
         test->error = message.error;
         ws_received_release(message);
+        return NULL;
+    } else if (test->mode == 17) {
+        /* #3086: the socket under test is this side's; the test sends on
+         * it and closes it from threads of its own. */
+        test->socket = socket;
         return NULL;
     } else if (test->mode == 7 || test->mode == 13) {
         WsReceived close = ws_receive(socket, TEST_IO_TIMEOUT_MS);
@@ -890,10 +896,12 @@ static void *send_until_closed(void *pointer) {
     WriterCase *writer = (WriterCase *)pointer;
     char payload[512];
     memset(payload, 'a' + writer->index % 26, sizeof(payload));
+    Iron_String data = istrn(payload, sizeof(payload));
     do {
         writer->error = Iron_websocket__send_bytes(
-            writer->socket, istrn(payload, sizeof(payload)), TEST_IO_TIMEOUT_MS);
+            writer->socket, data, TEST_IO_TIMEOUT_MS);
     } while (writer->error == 0);
+    iron_string_release(&data);
     return NULL;
 }
 
@@ -995,12 +1003,9 @@ static void *close_from_thread(void *pointer) {
  * stopped by a close and fail as closed. A send stopped before any byte
  * of its frame went out leaves the stream in step: the close frame
  * follows whole frames, the peer answers it and close succeeds. The
- * frames are empty, so each is one write of six bytes, but the system
- * may still take part of one when the connection fills up; then the
- * frame is cut, no close frame can follow it and close says the socket
- * had failed. Which of the two a run sees is the system's choice (the
- * test says which in its output); that the writers and close return,
- * and what each reports, is not. */
+ * system may take part of a frame when the connection fills up: that
+ * writer finishes it once the peer reads (#3086), so close succeeds
+ * then as well. */
 void test_websocket_close_stops_waiting_writers_and_still_closes(void) {
     enum { SENDERS = 3 };
     int64_t port = 0;
@@ -1035,17 +1040,87 @@ void test_websocket_close_stops_waiting_writers_and_still_closes(void) {
         TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_CLOSED, writers[i].error);
     }
     TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
-    TEST_ASSERT_TRUE(closer.error == 0 || closer.error == IRON_WS_ERROR_FAILED);
-    if (closer.error == 0) {
-        /* The peer received the close frame after whole frames only. */
-        TEST_ASSERT_EQUAL_INT64(0, server.error);
-        TEST_MESSAGE("close under waiting writers: closing handshake done");
-    } else {
-        TEST_MESSAGE("close under waiting writers: a frame was cut");
-    }
+    TEST_ASSERT_EQUAL_INT64(0, closer.error);
+    /* The peer received the close frame after whole frames only. */
+    TEST_ASSERT_EQUAL_INT64(0, server.error);
     ws_opened_release(connected);
     release_server_case(&server);
     Iron_httpserver_close(server.server);
+}
+
+enum { WS_LARGE_FRAME = 32 * 1024 * 1024 };
+
+typedef struct LargeSend {
+    Iron_WebSocket socket;
+    int64_t error;
+} LargeSend;
+
+static void *send_large_frame(void *pointer) {
+    LargeSend *send = (LargeSend *)pointer;
+    char *payload = (char *)malloc(WS_LARGE_FRAME);
+    if (!payload) { send->error = -1; return NULL; }
+    memset(payload, 'p', WS_LARGE_FRAME);
+    Iron_String data = istrn(payload, WS_LARGE_FRAME);
+    free(payload);
+    send->error = Iron_websocket__send_bytes(send->socket, data, TEST_IO_TIMEOUT_MS);
+    iron_string_release(&data);
+    return NULL;
+}
+
+/* #3086: close while a send in another thread has part of its frame out,
+ * which is certain here: the peer has read the frame's header, and the
+ * frame is larger than what the system holds for a connection. When the
+ * peer reads on, the send finishes and succeeds, the close frame follows
+ * a whole frame and close succeeds. It used to cut the frame after a
+ * tenth of a second and to report a failed connection. When the peer
+ * reads nothing more, close cuts the connection at its own time limit. */
+void test_websocket_close_lets_a_send_finish_its_frame(void) {
+    for (int stalled = 0; stalled < 2; stalled++) {
+        int64_t port = 0;
+        WsServerCase server;
+        WS_THREAD server_thread, sender_thread, closer_thread;
+        start_server_case(&server, &server_thread, 17, &port);
+        Iron_TcpSocket raw = raw_upgrade(port);
+        TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
+        TEST_ASSERT_EQUAL_INT64(0, server.error);
+        LargeSend sender = { server.socket, 0 };
+        TEST_ASSERT_EQUAL_INT(0, thread_start(&sender_thread, send_large_frame, &sender));
+        uint8_t header[10];
+        raw_read_exact(raw, header, sizeof(header));
+        TEST_ASSERT_EQUAL_HEX8(0x82, header[0]);
+        TEST_ASSERT_EQUAL_HEX8(127, header[1]);
+        CloserCase closer = { server.socket, stalled ? 400 : TEST_IO_TIMEOUT_MS, 0 };
+        TEST_ASSERT_EQUAL_INT(0, thread_start(&closer_thread, close_from_thread, &closer));
+        while (Iron_websocket_is_open(server.socket)) short_pause(5);
+        if (stalled) {
+            TEST_ASSERT_EQUAL_INT(0, thread_join(closer_thread));
+            TEST_ASSERT_EQUAL_INT(0, thread_join(sender_thread));
+            TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_TIMED_OUT, closer.error);
+            TEST_ASSERT_EQUAL_INT64(IRON_WS_ERROR_CLOSED, sender.error);
+        } else {
+            /* Longer than a send waits before it looks for a close. */
+            short_pause(350);
+            uint8_t *rest = (uint8_t *)malloc(WS_LARGE_FRAME);
+            TEST_ASSERT_NOT_NULL(rest);
+            raw_read_exact(raw, rest, WS_LARGE_FRAME);
+            TEST_ASSERT_EQUAL_HEX8('p', rest[0]);
+            TEST_ASSERT_EQUAL_HEX8('p', rest[WS_LARGE_FRAME - 1]);
+            free(rest);
+            uint8_t close[8];
+            const uint8_t expected[8] = { 0x88, 6, 0x03, 0xe8, 'd', 'o', 'n', 'e' };
+            raw_read_exact(raw, close, sizeof(close));
+            TEST_ASSERT_EQUAL_MEMORY(expected, close, sizeof(close));
+            const uint8_t mask[4] = { 1, 2, 3, 4 };
+            raw_send_masked(raw, 0x88, expected + 2, 2, mask);
+            TEST_ASSERT_EQUAL_INT(0, thread_join(closer_thread));
+            TEST_ASSERT_EQUAL_INT(0, thread_join(sender_thread));
+            TEST_ASSERT_EQUAL_INT64(0, sender.error);
+            TEST_ASSERT_EQUAL_INT64(0, closer.error);
+        }
+        Iron_tcpsocket_close(raw);
+        release_server_case(&server);
+        Iron_httpserver_close(server.server);
+    }
 }
 
 typedef struct TrickleCase {
@@ -1281,6 +1356,7 @@ int main(void) {
     RUN_TEST(test_websocket_calls_in_other_threads_end_as_closed);
     RUN_TEST(test_websocket_abort_wakes_writers_waiting_in_a_write);
     RUN_TEST(test_websocket_close_stops_waiting_writers_and_still_closes);
+    RUN_TEST(test_websocket_close_lets_a_send_finish_its_frame);
     RUN_TEST(test_websocket_close_is_bounded_under_a_receive_inside_a_frame);
     RUN_TEST(test_websocket_failed_receive_fails_the_connection);
     RUN_TEST(test_websocket_sends_nothing_after_close_frame);
