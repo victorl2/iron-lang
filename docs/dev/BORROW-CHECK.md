@@ -4094,8 +4094,19 @@ for the others. A turn that ran before another one asked for a new name runs
 again. `within` lets one of the two know more: that `m` has an entry is no matter
 to a turn that did not ask what is in `m`.
 
+`m.has(2)` asks the same question as a copy of `m` that comes to the entry 2
+(`has_key`), for as long as the turn did not change `m`.
+
+A condition is taken to be true for some value that a caller may give, also when
+the one caller in the program never does: `copy { if self.id == 1 { hit(self.p) } }`
+with a list whose element has the id 0 is refused. So are `if m.len() > 3` and
+any other condition on a parameter.
+
 `turn_outer_copies` (borrow_threads.c) is for a turn that could still not be
-followed to its end. It takes the block from its summary: a copy of a part of `m` that is the same in every turn, which each turn comes to where no
+followed to its end, or that asked more than whether a value holds anything
+(`Run.unsaid`): two turns that each asked something else, `m.len() > 0` and
+`m.len() > 1`, are not compared, and both may copy `b` whatever the answers are.
+It takes the block from its summary: a copy of a part of `m` that is the same in every turn, which each turn comes to where no
 lock can order it (`IRON_OPEN_ALWAYS`), and a block with `shared_writes` that
 takes no lock and puts no other handle there (`moves`). For a `drop` block the
 loop has no lock at all and the copy is a `val`, since where the copy ends, and
@@ -4110,7 +4121,10 @@ one such value; an interpreter of its own, held against the compiled program,
 says which of them race. Still accepted: a race that needs two lengths at once
 (`if m.len() > i { val c = m[i] }` beside `m.filter(...)`), one where a flag that
 nothing relates to `m` chooses between a copy under a lock and one without, and
-one that needs more than `WAYS_BITS` answers: a clock, another clock, and a block that asks twice.
+one that needs more than `WAYS_BITS` answers: a clock, another clock, and a block
+that asks twice. Also a copy under a condition on the entry of a map that a loop
+comes to (`for (k, v) in m { if v.id == 1 { val c = v } }`) and a `drop` block
+that asks, when a lock is taken between two copies.
 `turn_unknown_fuzz.py --wide` writes turns with clocks and such blocks, and
 `turn_past_clock_matrix.py` has each block with each way to copy.
 

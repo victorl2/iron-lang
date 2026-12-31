@@ -17,7 +17,8 @@ each mode as
     own        each turn has a value of its own: the same
 
 PAIRS are two ways to the entries of one map or list, one for the even turns
-and one for the odd ones, and what is expected of them.
+and one for the odd ones, and what is expected of them. BESIDE are loops over a
+value that `main` fills by the clock, some with another value beside it.
 
 GAPS are races that are accepted. Take a line off with the fix.
 
@@ -101,7 +102,66 @@ PAIRS = {
     "get, len": (MAP, GET, "val c = m.len()", False),
 }
 
-GAPS = {}
+# Whole loops over `m`, of which nothing says how much is in it, beside another
+# value `b` with a block of its own: (the block of `W`, the block of `X`, the type
+# of `m`, the turns, what a turn does, is it a race).
+N, ASKS, TIMED = "self.p.n += 1", "if self.p.n >= 0 { hit(self.p) }", "if Time.now_ms() % 2 == 0 { hit(self.p) }"
+LOCKS = "val g = GATE.lock()\n        self.p.n += 1"
+L, M = "[W]", "Map[Int, W]"
+BESIDE = {
+    "has, get": (N, N, M, 8, "if m.has(2) { val c = m.get(2) }", True),
+    "has, get, in two turns": (N, N, M, 2, "if m.has(2) { val c = m.get(2) }", True),
+    "has, values": (N, N, M, 8, "if m.has(2) { val c = m.values() }", True),
+    "has, other": (N, N, M, 8, "if m.has(2) { val c = b }", True),
+    "has not, other": (N, N, M, 8, "if m.has(0) { val t = Time.now_ms() } else { val c = b }", True),
+    "has, get, that asks": (ASKS, N, M, 8, "if m.has(0) { val c = m.values() }", True),
+    "own entry": (N, N, M, 8, "if m.has(i) { val c = m.get(i) }", False),
+    "own element, other": (N, ASKS, L, 8, "if m.len() > i { val c = m[i] }\nval d = b", True),
+    "own element": (ASKS, N, L, 8, "if m.len() > i { val c = m[i] }", False),
+    "own element, all": (N, N, L, 2, "if m.len() > i { val c = m[i] }\nval d = m.copy()", True),
+    "own entry, all": (ASKS, N, M, 2, "if i % 2 == 0 { if m.has(i) { val c = m.get(i) } }\nval d = m.copy()", True),
+    "a later turn, all": (ASKS, ASKS, M, 2, "if i > 0 { val c = b }\nval d = m.copy()", True),
+    "all or has, other": (N, N, M, 4, "if i == 3 {\n    val c = m.copy()\n} else {\n    if m.has(2) { val c = m.copy() }\n}\nval d = b", True),
+    "a clock in the block": (TIMED, N, L, 8, "val c = m.copy()", True),
+    "a clock in the block, map": (TIMED, N, M, 8, "for (k, v) in m { val c = v }", True),
+    "a clock in the block, held": (TIMED, N, M, 8, "val g = GATE.lock()\nfor (k, v) in m { val c = v }", False),
+    "other, a clock in the block": (TIMED, ASKS, L, 4, "val c = b\nval d = m.copy()", True),
+    "a clock in the block, other": (TIMED, N, M, 4, "val c = m.values()\nval d = b", True),
+    "a lock in the block": (LOCKS, N, L, 4, "val c = m.copy()", False),
+    "a lock in the block, other": (LOCKS, N, L, 2, "{ val c = m.copy() }\nval d = m.filter(func(w: W) -> Bool { return true })\nval e = b", True),
+    "a condition on the entry": (ASKS, N, M, 8, "for (k, v) in m { if v.id == 1 { val c = v } }", True),
+    "a condition on the element": (ASKS, N, L, 8, "for v in m { if v.id == 1 { val c = v } }", True),
+}
+BESIDE_HEAD = HEAD[:HEAD.index("object W {")] + '''val GATE = Mutex(0)
+object W {
+    val p: shared Page
+    val id: Int
+    init(p: shared Page, id: Int) {
+        self.p = p
+        self.id = id
+    }
+    copy {
+        %s
+    }
+}
+object X {
+    val p: shared Page
+    init(p: shared Page) { self.p = p }
+    copy { %s }
+}
+func work(m: %s, b: X) {
+    for i in range(%d) parallel {
+%s
+    }
+}
+func main() {
+    var m: %s = %s
+    for i in range(Time.now_ms() %% 9) { %s }
+    work(m, X(shared Page()))
+}
+'''
+
+GAPS = {"a condition on the entry"}
 
 
 def indent(body, by):
@@ -143,6 +203,12 @@ def cells():
                 yield name + ", all", program(kind, block, holder, turn), True, every
 
 
+def beside():
+    for name, (w, x, of, turns, body, race) in BESIDE.items():
+        fill = ("Map()", "m.put(i, W(shared Page(), i))") if of == M else ("[]", "m.push(W(shared Page(), i))")
+        yield name, BESIDE_HEAD % ((w, x, of, turns, indent(body, 8), of) + fill), race, ("off",)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("ironc")
@@ -150,7 +216,7 @@ def main():
     ap.add_argument("--keep", help="write the programs into this directory")
     a = ap.parse_args()
     ironc = os.path.abspath(a.ironc)
-    todo, bad = list(cells()), []
+    todo, bad = list(cells()) + list(beside()), []
     with tempfile.TemporaryDirectory() as tmp:
         where = a.keep or tmp
         os.makedirs(where, exist_ok=True)
