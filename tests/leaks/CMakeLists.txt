@@ -31,17 +31,6 @@ if(NOT WIN32 AND Python3_EXECUTABLE)
         LABELS "leak" PROCESSORS 2
         PASS_REGULAR_EXPRESSION "leak_run OK")
 
-    # The full suite: every fixed program, a short native run and a run
-    # under valgrind, which names a single lost block. Without valgrind the
-    # runner says so and checks the counts and the resident memory only.
-    add_test(NAME test_leak_programs
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/leak_run.py
-            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/leak_programs
-            --self-test --suite -j 4)
-    set_tests_properties(test_leak_programs PROPERTIES
-        LABELS "leak;memcheck" PROCESSORS 4 TIMEOUT 3600
-        PASS_REGULAR_EXPRESSION "leak_run OK")
-
     # The long run: 200000 iterations of every fixed program and of forty
     # random kinds, several million create and drop steps for each family
     # of scenarios, with the resident memory compared between a quarter of

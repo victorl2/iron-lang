@@ -4,6 +4,7 @@
     leak_run.py IRONC OUTDIR [--quick | --nightly] [--kinds A,B,...]
                 [--seeds FIRST..LAST] [--iters N] [--valgrind-iters N]
                 [--no-valgrind] [--each] [-j N]
+    leak_run.py IRONC OUTDIR --suite-part K/N
     leak_run.py IRONC OUTDIR --self-test
 
 For every program:
@@ -350,6 +351,19 @@ def self_test(ironc, outdir, use_valgrind):
     return ok
 
 
+def suite_names():
+    return list(dict.fromkeys(leak_gen.feature_names() + leak_gen.FIXED + leak_modules.MODULES))
+
+
+def suite_part(spec):
+    # Round robin spreads the more expensive module programs over the parts.
+    index, count = map(int, spec.split('/'))
+    names = suite_names()
+    if not 1 <= index <= count <= len(names):
+        raise ValueError('invalid leak suite part ' + spec)
+    return names[index - 1::count]
+
+
 def main(argv):
     if len(argv) < 2 or argv[0] in ('-h', '--help'):
         print(__doc__)
@@ -369,8 +383,12 @@ def main(argv):
         if a == '--quick':
             names += leak_gen.QUICK
             iters, viters = 3000, 12
-        elif a == '--suite':
-            names += leak_gen.feature_names() + leak_gen.FIXED + leak_modules.MODULES
+        elif a in ('--suite', '--suite-part'):
+            if a == '--suite-part':
+                i += 1
+                names += suite_part(rest[i])
+            else:
+                names += suite_names()
             iters, viters = 2000, 24
         elif a == '--modules':
             names += leak_modules.MODULES

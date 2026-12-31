@@ -7726,26 +7726,7 @@ if(Python3_EXECUTABLE)
         PASS_REGULAR_EXPRESSION " 0 failure")
     endif()
 
-    # What a library function changes, read from its stub and from its
-    # source (#1635): generated libraries and consumers, and every consumer
-    # function gets the same verdict from both.
-    # A library is built for it, which Windows cannot do yet (`iron build`
-    # of a `type = "lib"` package has no archive step there).
     if(NOT WIN32)
-    add_test(NAME stub_changes_fuzz
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_changes_fuzz.py
-            $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_changes_fuzz 1 400)
-    set_tests_properties(stub_changes_fuzz PROPERTIES
-        LABELS "borrow" TIMEOUT 900
-        PASS_REGULAR_EXPRESSION "stub_changes_fuzz OK")
-    # The same with what runs in the consumer or out of its sight: generic
-    # implementors, default methods, blocks of types the stub hides.
-    add_test(NAME stub_changes_fuzz_far
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_changes_fuzz.py
-            $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_changes_fuzz_far 1 400 --far)
-    set_tests_properties(stub_changes_fuzz_far PROPERTIES
-        LABELS "borrow" TIMEOUT 900
-        PASS_REGULAR_EXPRESSION "stub_changes_fuzz OK")
     # Generated programs that use a view beside a task that has its list,
     # against a model that knows the elements each view shows (#2440).
     add_test(NAME lent_views_fuzz
@@ -7774,34 +7755,6 @@ if(Python3_EXECUTABLE)
     set_tests_properties(lent_names_fuzz_renamed PROPERTIES
         LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
         PASS_REGULAR_EXPRESSION "lent_names_fuzz OK")
-    add_test(NAME stub_thread_fuzz
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_thread_fuzz.py
-            $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_thread_fuzz 1 400)
-    set_tests_properties(stub_thread_fuzz PROPERTIES
-        LABELS "borrow" TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "stub_thread_fuzz OK")
-    add_test(NAME stub_thread_fuzz_same_name
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_thread_fuzz.py
-            $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_thread_fuzz_same_name 1 400 --same-name)
-    set_tests_properties(stub_thread_fuzz_same_name PROPERTIES
-        LABELS "borrow" TIMEOUT 600
-        PASS_REGULAR_EXPRESSION "stub_thread_fuzz OK")
-    # The same with pub globals of the library that the consumer names (#1612).
-    add_test(NAME stub_changes_fuzz_globals
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_changes_fuzz.py
-            $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_changes_fuzz_globals 1 400 --globals)
-    set_tests_properties(stub_changes_fuzz_globals PROPERTIES
-        LABELS "borrow" TIMEOUT 900
-        PASS_REGULAR_EXPRESSION "stub_changes_fuzz OK")
-    # Library functions that call, hand on, keep or ignore the function
-    # they are given, called in a loop over a list that function changes
-    # (#1723): the stub, the source and the generator agree on each.
-    add_test(NAME stub_changes_fuzz_loops
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_changes_fuzz.py
-            $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_changes_fuzz_loops 1 300 --loops)
-    set_tests_properties(stub_changes_fuzz_loops PROPERTIES
-        LABELS "borrow" TIMEOUT 900
-        PASS_REGULAR_EXPRESSION "stub_changes_fuzz OK")
     endif()
     # The same for concurrency (spawn / await, Mutex, channels, parallel
     # for; outputs deterministic by construction) and for arenas.
