@@ -20181,6 +20181,19 @@ So an assignment of as many elements as the view reads, or more, is E0377
 where the function that makes it has a name and runs under a function value.
 The length is not known to the rule.
 
+An object that is assigned through a `var` parameter of an interface type
+lies where the caller keeps it, and `<I>_store_ref` writes over it there.
+Until #3823 that function asked for none of this: a view of the object read
+what was written over it, also the text of a short String, a pointer to an
+element of a bounded vector or into an optional in the object stayed good when
+there was none any more, and a method of an interface value in the object went
+on with the new value as its own type. It asks all of it now, by the type of
+the object, as an assignment of the place by its name does
+(`emit_replaced_before`, `emit_replaced_after`), and the assignment of a row
+of a list of interface values (`Iron_SplitList_<I>_set`) asks the last two as
+well. `test_iface_var_assign_matrix_*` has what is in use of the object by
+where it lies and how it is assigned.
+
 Each check is one relaxed load where nothing is pinned, and none is written in
 a program that takes no pin.
 
